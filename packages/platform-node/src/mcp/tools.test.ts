@@ -9,13 +9,14 @@ import {
   type TaskEvent,
   TaskFailed,
 } from "@runbooks/blocks-core/contract"
-import { MAX_PROVIDER_WORDS } from "@runbooks/core/credential/lifecycle"
+import { MAX_PROVIDER_WORDS, MAX_ROW_NAME } from "@runbooks/core/credential/lifecycle"
 import { writeRendered } from "@runbooks/core/domain/files/writeRendered"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
   type EngineClient,
   FieldView,
+  LIMITS,
   type SessionId,
   type SettingsChange,
   ValidationView,
@@ -35,7 +36,8 @@ import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
-import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
+import { INVISIBLE_CHARACTER, MAX_MARKS, markedInvisible } from "@runbooks/core/document/invisible"
+import { HOSTILE_NAME, isGivenAsName } from "../test-utils/hostileName.ts"
 import { MCP_LIMITS, TOOLS, type ToolsServed } from "./contract.ts"
 import { makeMcpServer } from "./tools.ts"
 
@@ -289,15 +291,13 @@ const FINISHING = "/rb/finishing.mdx"
 
 /**
  * Two display blocks that read view data, each text `fill` `size` times
- * over: one whose marks fit, and one whose marks take it past the bound:
- * 521,000 characters with 1,000 marks of 9, which fit `MAX_MARKS` and so
- * are all written, for 528,000.
+ * over: one whose marks fit, and one whose marks take it past the bound.
  */
 const GAUGES = "/rb/gauges.mdx"
 const LARGE_FILL = `a\u200b${"x".repeat(519)}`
 const GAUGES_TEXT = [
   '<Gauge id="small" value="1" size={2} fill={"a\\u202e"} />',
-  `<Gauge id="large" value="2" size={1000} fill={"a\\u200b${"x".repeat(519)}"} />`,
+  `<Gauge id="large" value="2" size={${MAX_MARKS}} fill={"a\\u200b${"x".repeat(519)}"} />`,
 ].join("\n\n")
 
 const ASKING = "/rb/asking.mdx"
@@ -490,16 +490,6 @@ const HOSTILE_IDENTITY_MARKED = {
   },
   warnings: [{ message: `Verify${MARKED} the roles.` }],
 }
-
-const HOSTILE_NAME = `Fa\u{202E}k\u{200D}e\u001B[2J\nx\uD800${"n".repeat(1_000)}`
-const MARKED_NAME_START = "Fa[U+202E]k[U+200D]e[U+001B][2J[U+000A]x[U+D800]"
-
-/** Whether `name` is a name as an agent is given one: that start, 199 characters and an ellipsis. */
-const isNameGiven = (name: unknown): boolean =>
-  typeof name === "string" &&
-  name.startsWith(MARKED_NAME_START) &&
-  name.length === 200 &&
-  name.endsWith("n…")
 
 const hostileProvider = (identity: typeof HOSTILE_IDENTITY): ScriptedProvider => ({
   info: {
@@ -1436,6 +1426,10 @@ describe("the MCP tools", () => {
   it("marks each string of a block's view data in get_block and wait_for_block, and gives TooLarge once marks take it past the bound, where a window gets it as read", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const session = await person((client) => openTrusted(client, GAUGES))
+      expect(LARGE_FILL.length * MAX_MARKS).toBeLessThanOrEqual(LIMITS.maxViewDataChars)
+      expect(markedInvisible(LARGE_FILL).length * MAX_MARKS).toBeGreaterThan(
+        LIMITS.maxViewDataChars,
+      )
       const read = async (block: string) => {
         for (let tries = 0; tries < 500; tries++) {
           const viewData = (await call(mcp, "get_block", { session, block })).structured?.result
@@ -1461,7 +1455,7 @@ describe("the MCP tools", () => {
       const { shown } = await person((client) => client.GetSession({ session }))
       expect(shown.map(({ viewData }) => viewData)).toEqual([
         { _tag: "Read", data: { value: 1, text: "a\u202ea\u202e" } },
-        { _tag: "Read", data: { value: 2, text: LARGE_FILL.repeat(1_000) } },
+        { _tag: "Read", data: { value: 2, text: LARGE_FILL.repeat(MAX_MARKS) } },
       ])
     })
   })
@@ -1945,11 +1939,13 @@ describe("the MCP tools", () => {
       expect(ready.text).not.toContain("\u200b")
       const huge = await found("huge", "Found")
       expect(huge.isError).toBe(false)
-      expect(huge.structured?.result.credential.identity.principal).toBe(`${"p".repeat(199)}…`)
+      expect(huge.structured?.result.credential.identity.principal).toBe(
+        `${"p".repeat(MAX_ROW_NAME - 1)}…`,
+      )
     })
   })
 
-  it("gives an agent the targets a choice lists, and what its own choice asks to act on, as lines cut to 200 characters, in every tool that gives them", async () => {
+  it("gives an agent the targets a choice lists, and what its own choice asks to act on, as lines cut to the length of a row's name, in every tool that gives them", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const session = await person((client) => openTrusted(client, HOSTILE_RUNBOOK))
       const read = () => call(mcp, "get_block", { session, block: "hostile" })
@@ -1980,7 +1976,7 @@ describe("the MCP tools", () => {
       )
       const choosing = await reach("ChoosingTarget")
       const { options, identity } = choosing.structured?.result.credential ?? {}
-      expect(options.map((option: { name: string }) => isNameGiven(option.name))).toEqual([
+      expect(options.map((option: { name: string }) => isGivenAsName(option.name))).toEqual([
         true,
         true,
       ])
@@ -1994,7 +1990,7 @@ describe("the MCP tools", () => {
       expect(asked.structured?.result._tag).toBe("AwaitingApproval")
       const approvalOf = (approval: { target: { id: string; name: string } }) => {
         expect(approval.target.id).toBe("t-2")
-        expect(isNameGiven(approval.target.name)).toBe(true)
+        expect(isGivenAsName(approval.target.name)).toBe(true)
         return approval
       }
       const result = (view: Awaited<ReturnType<typeof call>>) => {
@@ -2034,10 +2030,9 @@ describe("the MCP tools", () => {
       )
       expect(changed.length).toBeGreaterThan(0)
       for (const state of changed)
-        expect(state.options.map((option: { name: string }) => isNameGiven(option.name))).toEqual([
-          true,
-          true,
-        ])
+        expect(state.options.map((option: { name: string }) => isGivenAsName(option.name))).toEqual(
+          [true, true],
+        )
     })
   })
 

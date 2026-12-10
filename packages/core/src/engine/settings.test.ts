@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { Context, Effect, Exit, Fiber, Layer, Option, Scope, Stream } from "effect"
 import { MAX_SETTINGS_BYTES } from "../services/SettingsFile.ts"
+import { shapeOf } from "../test-utils/schemaShape.ts"
 import {
   type MemorySettingsFile,
   memorySettingsFile,
@@ -10,11 +11,16 @@ import {
   Caller,
   HIDDEN_LIMITS,
   type Origin,
-  type Settings,
+  Settings,
   type SettingsChange,
   type SettingsView,
 } from "./protocol.ts"
-import { DEFAULT_SETTINGS, SettingsStore, type SettingsStoreShape } from "./settings.ts"
+import {
+  DEFAULT_SETTINGS,
+  SETTINGS_VERSION,
+  SettingsStore,
+  type SettingsStoreShape,
+} from "./settings.ts"
 
 const fileOf = (settings: Record<string, unknown>, version = 1) =>
   JSON.stringify({ version, settings })
@@ -292,6 +298,15 @@ describe("the settings store", () => {
       }),
     )
     expect(seen.map(({ settings }) => settings.theme)).toEqual(["system"])
+  })
+})
+
+describe("the settings file's settings", () => {
+  const SHAPES: Readonly<Record<number, string>> = { 1: "d8d2599777336cc5" }
+
+  it("match the shape listed for SETTINGS_VERSION: a rename, a removal or a new meaning is listed with a new version, an added setting as an addition an older release keeps", () => {
+    expect(Object.hasOwn(SHAPES, SETTINGS_VERSION)).toBe(true)
+    expect(shapeOf(Settings)).toBe(SHAPES[SETTINGS_VERSION]!)
   })
 })
 

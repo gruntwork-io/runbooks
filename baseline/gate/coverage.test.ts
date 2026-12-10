@@ -5,6 +5,7 @@ import * as registry from "@runbooks/blocks"
 import { type AnyBlock, blocksOf, isAlias, type Registry } from "@runbooks/blocks-core/registry"
 import type { TestCase } from "@runbooks/cli/testFile"
 import { parseRunbook } from "@runbooks/core/document/parse"
+import { shrinkOnly } from "@runbooks/core/test-utils/shrinkOnly"
 import { AGENT_REFUSED, NOT_DRIVEN } from "../step3.ts"
 import {
   buildMatrix,
@@ -113,10 +114,7 @@ const TAKES_PART: {
 /**
  * The cells of the baseline's 22 tags that no fixture and no test of the
  * block's own covers: only a toy of its class does, or the block an alias
- * names. A cell leaves the list once its block has a test of its own, and
- * may not join it: a fixture or ledger entry lost shows as a cell here the
- * list lacks. A block added since is not named, so adding one edits nothing
- * here.
+ * names. A block added since is not named, so adding one edits nothing here.
  */
 const ONLY_BY_TOY_OR_ALIAS: Readonly<Record<string, ReadonlyArray<Interaction>>> = {
   Admonition: [],
@@ -275,6 +273,10 @@ describe("the block coverage matrix's cells", () => {
       ]
     })
     expect(problems).toEqual([])
+  })
+
+  it("lists no cell it did not list before: a fixture or ledger entry lost cannot be silenced by adding its cell", () => {
+    shrinkOnly(Object.values(ONLY_BY_TOY_OR_ALIAS).flat(), 50)
   })
 
   it("covers an alias's cell as the block it names, whatever order the tags sort in, and by its own test where it has one", () => {

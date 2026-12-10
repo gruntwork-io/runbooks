@@ -71,6 +71,76 @@ describe("loadRunbook", () => {
     expect(after.hash.combined).not.toBe(before.hash.combined)
   })
 
+  it("orders the files its hash covers by path, whatever order the blocks name them or the system lists a folder", async () => {
+    const files = {
+      [RUNBOOK]:
+        '<Run id="b" path="scripts/b.sh" />\n\n<Run id="t" path="templates" />\n\n<Run id="a" path="scripts/a.sh" />',
+      "/rb/scripts/a.sh": "a\n",
+      "/rb/scripts/b.sh": "b\n",
+      "/rb/templates/one.tf": "1\n",
+      "/rb/templates/two.tf": "2\n",
+    }
+    const hashOf = (reverse: boolean) =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem
+          for (const dir of ["/rb", "/rb/scripts", "/rb/templates"]) yield* fs.mkdir(dir)
+          const listing = {
+            ...fs,
+            readdirWithTypes: (dir: string) =>
+              Effect.map(fs.readdirWithTypes(dir), (entries) =>
+                reverse ? [...entries].reverse() : entries,
+              ),
+          }
+          const result = yield* loadRunbook(RUNBOOK, TOY_REGISTRY, { appVersion: "0.31.0" }).pipe(
+            Effect.provideService(FileSystem, listing),
+          )
+          if (result._tag === "Invalid") throw new Error("invalid")
+          return result.document.hash
+        }).pipe(Effect.provide(makeTestFileSystem(files))),
+      )
+    const listed = await hashOf(false)
+    expect(Object.keys(listed.files)).toEqual(["scripts/a.sh", "scripts/b.sh", "templates"])
+    expect(await hashOf(true)).toEqual(listed)
+  })
+
+  it("reads each file a block names once, so its hash and its text come from the same bytes", async () => {
+    const reads = new Map<string, number>()
+    const counted = (path: string) => reads.set(path, (reads.get(path) ?? 0) + 1)
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem
+        for (const dir of ["/rb", "/rb/templates"]) yield* fs.mkdir(dir)
+        const watching = {
+          ...fs,
+          readFile: (path: string) => (counted(path), fs.readFile(path)),
+          readFileUpTo: (path: string, limit: number) => (
+            counted(path),
+            fs.readFileUpTo(path, limit)
+          ),
+          readFileBuffer: (path: string) => (counted(path), fs.readFileBuffer(path)),
+          readFileRange: (path: string, start: number, end: number) => (
+            counted(path),
+            fs.readFileRange(path, start, end)
+          ),
+        }
+        return yield* loadRunbook(RUNBOOK, TOY_REGISTRY, { appVersion: "0.31.0" }).pipe(
+          Effect.provideService(FileSystem, watching),
+        )
+      }).pipe(
+        Effect.provide(
+          makeTestFileSystem({
+            [RUNBOOK]: '<Run id="a" path="scripts/a.sh" />\n\n<Run id="t" path="templates" />',
+            "/rb/scripts/a.sh": "echo hi\n",
+            "/rb/templates/main.tf": "x\n",
+          }),
+        ),
+      ),
+    )
+    expect([...reads.keys()].sort()).toEqual([RUNBOOK, "/rb/scripts/a.sh", "/rb/templates/main.tf"])
+    expect([...reads.values()]).toEqual([1, 1, 1])
+  })
+
   it("hashes a folder as one entry, and reads the template references in its files", async () => {
     const files = {
       [RUNBOOK]:

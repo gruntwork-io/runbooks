@@ -630,6 +630,27 @@ describe("the values a reader gets", () => {
   })
 })
 
+describe("a value a field refuses", () => {
+  it("is entered all the same, kept in the form as entered with its error, until it is changed, and is saved as entered", () => {
+    const form = formOf(
+      toyFormSpec([
+        field("region", { validations: [{ kind: "regex", pattern: "^[a-z]+-[0-9]$" }] }),
+        field("count", { type: "int" }),
+      ]),
+    )
+    const entered = enter(form, { region: "Ireland", count: "three" }, "person", NONE)
+    expect(entered.rejected).toEqual({})
+    const views = fieldViews(entered.form, NONE)
+    expect(views.map((view) => [view.name, view.value, view.error])).toEqual([
+      ["region", { _tag: "Shown", value: "Ireland" }, "Must match ^[a-z]+-[0-9]$"],
+      ["count", { _tag: "Shown", value: "three" }, expect.any(String)],
+    ])
+    expect(savedValuesOf(entered.form).values).toEqual({ region: "Ireland", count: "three" })
+    const changed = enter(entered.form, { region: "eu-1" }, "person", NONE).form
+    expect(fieldErrors(changed, NONE).map(([name]) => name)).toEqual(["count"])
+  })
+})
+
 describe("a form's problems", () => {
   it("are a linked default that never renders as written, naming each field and where it goes wrong", () => {
     const spec = toyFormSpec([

@@ -12,6 +12,8 @@ import {
   type SpawnOptions,
 } from "@runbooks/core/services/ProcessSpawner"
 import { VcsCredentials, type VcsCredentialsShape } from "@runbooks/core/services/VcsCredentials"
+import { PASTE_SHELLS } from "@runbooks/core/test-utils/pasteShells"
+import { savedEnv } from "@runbooks/core/test-utils/savedEnv"
 import { ChildProcessSpawnerLive } from "@runbooks/platform-node/layers/ChildProcessSpawner"
 import { GitCliClientLive } from "@runbooks/platform-node/layers/GitCliClient"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
@@ -47,7 +49,7 @@ describe("authHintForHost (golang parity)", () => {
 })
 
 describe("the host in the command an auth hint names", () => {
-  const SHELLS = ["sh", "bash", "zsh", "dash", "ksh"].map((shell) => ({
+  const SHELLS = PASTE_SHELLS.map((shell) => ({
     shell,
     installed: spawnSync("sh", ["-c", `command -v ${shell}`]).status === 0,
   }))
@@ -614,7 +616,7 @@ describe("resolveRemoteRunbook (real git)", () => {
 
   let root = ""
   let clones = ""
-  const savedEnv: Record<string, string | undefined> = {}
+  const env = savedEnv(process.env)
   const spawns: Array<{ args: string[]; env?: Record<string, string | undefined> | undefined }> = []
   const tokenLookups: string[] = []
 
@@ -668,11 +670,7 @@ describe("resolveRemoteRunbook (real git)", () => {
     )
   const tokenInAnyArg = () => spawns.some((s) => s.args.some((arg) => arg.includes(TOKEN)))
 
-  const setEnv = (key: string, value: string | undefined) => {
-    if (!(key in savedEnv)) savedEnv[key] = process.env[key]
-    if (value === undefined) delete process.env[key]
-    else process.env[key] = value
-  }
+  const setEnv = env.set
 
   beforeAll(() => {
     root = nodeFs.realpathSync(
@@ -743,10 +741,7 @@ describe("resolveRemoteRunbook (real git)", () => {
   })
 
   afterAll(() => {
-    for (const [key, value] of Object.entries(savedEnv)) {
-      if (value === undefined) delete process.env[key]
-      else process.env[key] = value
-    }
+    env.restore()
     nodeFs.rmSync(root, { recursive: true, force: true })
   })
 
@@ -1013,6 +1008,45 @@ describe("resolveRemoteRunbook (real git)", () => {
       async (_step, source) => {
         const err = await openError(source)
         expect(err.message).toBe(`failed to download runbook: ${kept.join("\n")}`)
+      },
+      30_000,
+    )
+  })
+
+  describe("a git whose failure echoes the token it was sent", () => {
+    let savedPath: string | undefined
+
+    beforeAll(() => {
+      const bin = nodePath.join(root, "echoing-git")
+      nodeFs.mkdirSync(bin)
+      nodeFs.writeFileSync(
+        nodePath.join(bin, "git"),
+        "#!/bin/sh\n" +
+          'if [ "$1" = config ]; then exit 0; fi\n' +
+          `echo "fatal: unable to update url base from redirection: https://x-access-token:${TOKEN}@git.example.com/org/repo.git" >&2\n` +
+          `echo "> ${AUTH_HEADER}" >&2\n` +
+          `echo "token=${TOKEN}" >&2\n` +
+          "exit 128\n",
+        { mode: 0o755 },
+      )
+      savedPath = process.env.PATH
+      process.env.PATH = `${bin}${nodePath.delimiter}${savedPath ?? ""}`
+    })
+
+    afterAll(() => {
+      process.env.PATH = savedPath
+    })
+
+    it.each([
+      ["clone", "git::https://git.example.com/org/repo.git//runbooks/vpc"],
+      ["ref lookup", "https://git.example.com/org/repo/tree/main/runbooks/vpc"],
+    ])(
+      "fails a %s with an error that holds neither the token nor its header",
+      async (_step, source) => {
+        const err = await openError(source)
+        expect(tokenLookups).toEqual(["git.example.com"])
+        expect(JSON.stringify(err)).not.toContain(TOKEN)
+        expect(JSON.stringify(err)).not.toContain(btoa(`x-access-token:${TOKEN}`))
       },
       30_000,
     )

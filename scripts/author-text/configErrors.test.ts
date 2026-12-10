@@ -1,4 +1,4 @@
-import { describe, it } from "bun:test"
+import { describe, expect, it } from "bun:test"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import * as registry from "@runbooks/blocks"
@@ -7,22 +7,10 @@ import type { ConfigError, ConfigWarning } from "@runbooks/core/document/configE
 import type { ParseResult } from "@runbooks/core/document/document"
 import { INVISIBLE_CHARACTER, markedOneLine } from "@runbooks/core/document/invisible"
 import { parseRunbook, type WrittenProp, writtenProps } from "@runbooks/core/document/parse"
+import { SAID_CHARS, SAID_PATH_CHARS } from "@runbooks/core/domain/boilerplate/said"
+import { shrinkOnly } from "@runbooks/core/test-utils/shrinkOnly"
 
-/** The most characters one text of an error or warning may hold: a name quoted is cut at 60 (`said`) and a path at 1,024, so a message holds several and no 10,000-character value. */
 const MAX_CHARACTERS = 2_000
-
-interface Exemption {
-  readonly name: string
-  readonly reason: string
-}
-
-/**
- * The cases that fail on the tree today, each by its test's name in full
- * (the tag, then the case). This list only shrinks: an entry is removed when
- * its case is fixed, and none is added without the reason it is safe. A case
- * that passes with an entry fails the test, so the list can't go stale.
- */
-const CONFIG_ERROR_EXEMPTIONS: ReadonlyArray<Exemption> = []
 
 const LONG = 10_000
 
@@ -215,10 +203,7 @@ const check = (tag: string, test: Listed): void => {
       `${name} reaches no message: change the case so the parser lists an error or a warning for it, or drop it`,
     )
   const bad = badTexts(tag, test.name, test.problems)
-  const exemption = CONFIG_ERROR_EXEMPTIONS.find((entry) => entry.name === name)
-  if (exemption === undefined && bad.length > 0) throw new Error(`${bad.join("\n")}\n${FIX}`)
-  if (exemption !== undefined && bad.length === 0)
-    throw new Error(`remove this entry from CONFIG_ERROR_EXEMPTIONS: ${name} now passes`)
+  if (bad.length > 0) throw new Error(`${bad.join("\n")}\n${FIX}`)
 }
 
 const reachesMessage = ({ problems }: Listed): boolean =>
@@ -239,14 +224,6 @@ const HELD_TAGS: ReadonlyArray<string> = DROPPED_LINES.filter((line) =>
   line.startsWith(TAG_LINE),
 ).map((line) => line.slice(TAG_LINE.length))
 
-/**
- * Each case of a held tag that writes a prop and lists no error or warning
- * on the tree today: it has nothing to check, and is dropped. This list
- * only shrinks. A case of a held tag dropped that isn't on it fails, as a
- * check that gave it a message is gone (a parser that stops refusing a
- * value); a case on it that lists a message now fails until its entry is
- * removed.
- */
 const LISTED_DROPPED: ReadonlyArray<string> = DROPPED_LINES.filter(
   (line) => !line.startsWith(TAG_LINE),
 )
@@ -254,8 +231,6 @@ const LISTED_DROPPED: ReadonlyArray<string> = DROPPED_LINES.filter(
 const DROPPED = new Map<string, string>()
 
 const PROP_CASES = new Set<string>()
-
-const NAMES = new Set<string>()
 
 for (const [tag, entry] of Object.entries(registry satisfies Registry)) {
   describe(tag, () => {
@@ -266,7 +241,6 @@ for (const [tag, entry] of Object.entries(registry satisfies Registry)) {
     }
     const tests = [...props.filter(reachesMessage), ...otherCases(tag).map(listed)]
     for (const test of tests) {
-      NAMES.add(`${tag} ${test.name}`)
       it(test.name, () => check(tag, test))
     }
   })
@@ -274,12 +248,15 @@ for (const [tag, entry] of Object.entries(registry satisfies Registry)) {
 
 describe("deprecated ids", () => {
   for (const test of DEPRECATED_IDS.map(listed)) {
-    NAMES.add(`deprecated ids ${test.name}`)
     it(test.name, () => check("deprecated ids", test))
   }
 })
 
 describe("cases that list no message", () => {
+  it(`are no more than ${DROPPED_LIST} lists today: an entry leaves with its case, and none joins`, () => {
+    shrinkOnly(LISTED_DROPPED, 296)
+  })
+
   it(`are each listed in ${DROPPED_LIST}, for each tag it names`, () => {
     const held = new Set(HELD_TAGS)
     const onTheList = new Set(LISTED_DROPPED)
@@ -317,12 +294,9 @@ describe("cases that list no message", () => {
   })
 })
 
-describe("exemptions", () => {
-  it("each names a case this test makes", () => {
-    const gone = CONFIG_ERROR_EXEMPTIONS.filter((entry) => !NAMES.has(entry.name))
-    if (gone.length > 0)
-      throw new Error(
-        `remove from CONFIG_ERROR_EXEMPTIONS, which makes no such case: ${gone.map((entry) => entry.name).join(", ")}`,
-      )
+describe("the limits of a message", () => {
+  it("holds a path and a name quoted, and is shorter than the values the cases write", () => {
+    expect(SAID_PATH_CHARS + SAID_CHARS).toBeLessThanOrEqual(MAX_CHARACTERS)
+    expect(MAX_CHARACTERS).toBeLessThan(LONG)
   })
 })

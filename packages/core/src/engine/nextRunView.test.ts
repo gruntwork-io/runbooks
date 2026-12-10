@@ -34,6 +34,7 @@ import {
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
 const toPath = Schema.decodeSync(RunbookPath)
+const variableSize = (name: string, value: string) => name.length + 1 + value.length + 1
 
 const shell = defineTask({
   name: "Shell",
@@ -498,7 +499,7 @@ describe("a task's next run", () => {
       })
       expect(result.env.map((variable) => variable.tooLarge)).toEqual([
         undefined,
-        RUN_ENV_LIMITS.variableBytes + 6,
+        variableSize("LONG", long),
         undefined,
       ])
       expect(JSON.stringify(result).length).toBeLessThanOrEqual(LIMITS.maxNextRunChars)
@@ -556,7 +557,7 @@ describe("a task's next run", () => {
       })
       expect(result.env.map((variable) => [variable.name, variable.tooLarge])).toEqual([
         ["PIN", undefined],
-        ["TAG", RUN_ENV_LIMITS.variableBytes + 5],
+        ["TAG", variableSize("TAG", long)],
         ["KEY", undefined],
         ["NOTE", undefined],
       ])
@@ -582,7 +583,7 @@ describe("a task's next run", () => {
       expect(message).toContain(
         `PIN in env is over the ${RUN_ENV_LIMITS.variableBytes} bytes a process can take for one variable, as NAME=value with its NUL. It reads a sensitive value, so its size is not told.`,
       )
-      expect(message).toContain(`TAG in env is ${RUN_ENV_LIMITS.variableBytes + 5} bytes`)
+      expect(message).toContain(`TAG in env is ${variableSize("TAG", tag)} bytes`)
       const told = [
         message,
         ...result.events.flatMap((event) =>
@@ -591,7 +592,7 @@ describe("a task's next run", () => {
         ...logged,
       ].join("\n")
       expect(told).toContain(message)
-      for (const size of [RUN_ENV_LIMITS.variableBytes + 7, RUN_ENV_LIMITS.variableBytes + 2])
+      for (const size of [variableSize("PIN", pin), pin.length])
         expect(told).not.toContain(String(size))
     })
   })

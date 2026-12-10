@@ -1,9 +1,15 @@
-import { describe, expect, it } from "bun:test"
+import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import { assetUrl } from "@runbooks/core/document/assetUrl"
+import { installDom } from "@runbooks/ui/test-dom"
 import { iframeForm, iframePage } from "./block.ts"
 import { IframeView } from "./View.tsx"
+
+const uninstall = installDom()
+afterAll(uninstall)
+const { cleanup, fireEvent, render, screen } = await import("@testing-library/react")
+afterEach(cleanup)
 
 const decodeProps = Schema.decodeUnknownSync(iframePage.props)
 
@@ -29,6 +35,18 @@ describe("Iframe's view", () => {
     expect(html).not.toContain("<webview")
     expect(html).not.toContain("<iframe")
     expect(html).not.toContain('aria-label="Reload"')
+  })
+
+  it("draws the loaded page's webview with its page, title and size and no security attribute: main locks each guest down", () => {
+    const { container } = render(
+      <IframeView
+        props={decodeProps({ src: "https://example.com/", height: 300 })}
+        assetUrl={ASSET}
+      />,
+    )
+    fireEvent.click(screen.getByText("Load page"))
+    const webview = container.querySelector("webview")
+    expect(webview?.getAttributeNames().sort()).toEqual(["class", "src", "style", "title"])
   })
 
   it("keeps a long host's end in view: its location is drawn right to left", () => {

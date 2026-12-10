@@ -40,6 +40,11 @@ import {
   type StreamItem,
   type StreamMethod,
 } from "@runbooks/core/plugin/transport"
+import {
+  CONTRACT_PROTOCOL,
+  type PluginSubject,
+  pluginProcessContract,
+} from "@runbooks/core/test-utils/pluginProcessContract"
 import { binaryName, nodePluginProcess } from "./NodePluginProcess.ts"
 
 const sha256Of = (bytes: string | Uint8Array): Sha256 =>
@@ -152,8 +157,7 @@ const notifyWrong: StreamMethod<typeof Empty.Type, { readonly i: number }, { rea
     ...method("notifyWrong", Empty, Schema.Struct({ n: Schema.Int })),
     notification: { method: "count.tick", params: Schema.Struct({ i: Schema.Int }) },
   }
-/** The text the stub puts in each message that breaks the protocol (pluginStub.ts). */
-const PLUGIN_TEXT = "plugin-text-4242"
+const PLUGIN_TEXT = /const PLUGIN_TEXT = "([^"]+)"/.exec(readFileSync(STUB, "utf8"))?.[1] ?? ""
 
 const stubProtocol = (
   configureTimeoutMillis?: number,
@@ -1164,3 +1168,26 @@ describe("closing the session", () => {
     WAITS_OUT_GRACE,
   )
 })
+
+const spawned: PluginSubject = {
+  using: (plugin, use) =>
+    run(
+      Effect.exit(
+        Effect.gen(function* () {
+          const owner = yield* PluginProcess
+          const session = yield* owner.open(
+            CONTRACT_PROTOCOL,
+            "stub",
+            given({
+              ...(plugin.speaks === undefined ? {} : { STUB_SPEAKS: plugin.speaks }),
+              ...(plugin.answers === undefined ? {} : { STUB_ANSWERS: plugin.answers }),
+            }),
+            (fields) => fields,
+          )
+          return yield* use(session)
+        }),
+      ),
+    ),
+}
+
+pluginProcessContract("nodePluginProcess", () => spawned)

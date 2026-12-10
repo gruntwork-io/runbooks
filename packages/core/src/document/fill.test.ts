@@ -1,4 +1,6 @@
 import { describe, expect, it } from "bun:test"
+import { readFileSync } from "node:fs"
+import path from "node:path"
 import { Redacted, Result, Schema } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
@@ -21,13 +23,12 @@ const sources = (
   inputs: Readonly<Record<string, FieldValue | Redacted.Redacted<FieldValue>>> = {},
   outputs: Readonly<Record<string, OutputValue>> = {},
 ): FillSources => ({
-  input: (path) => inputs[path.join(".")],
+  input: (names) => inputs[names.join(".")],
   output: (block, key) => outputs[`${block}.${key}`],
 })
 
 const filled = (text: string, from: FillSources = sources()) => fill(text, from).value
 
-// The title docs/src/content/docs/authoring/inputs-and-outputs.mdx gives.
 const MERGED =
   'Check the {{ if eq .outputs.git_auth.GIT_PROVIDER "gitlab" }}Merge Request{{ else }}Pull Request{{ end }} Is Merged'
 
@@ -93,6 +94,17 @@ describe("a fill", () => {
     expect(filled("[{{ .inputs.on }}]", sources({ on: Redacted.make<FieldValue>(false) }))).toBe(
       "[<redacted>]",
     )
+  })
+
+  it("chooses the title the inputs-and-outputs docs page gives, word for word", () => {
+    const page = readFileSync(
+      path.resolve(
+        import.meta.dirname,
+        "../../../../docs/src/content/docs/authoring/inputs-and-outputs.mdx",
+      ),
+      "utf8",
+    )
+    expect(page.includes(`title='${MERGED}'`)).toBe(true)
   })
 
   it("chooses its text with if, else if, else and end, nested, as today's app does", () => {
@@ -288,6 +300,7 @@ describe("a markdown fill", () => {
     expect(emphasis).toEqual(paragraph({ type: "emphasis", children: [text("x")] }))
     expect(value).toEqual(paragraph(text("*x*")))
     expect(value).toEqual(fillMarkdown(either, sources({ mode: "b", v: "*x*" })).value)
+    expect(kept.size).toBe(2)
   })
 
   it("gives no tree for text of more than MAX_BLOCK_MARKDOWN_CHARS characters as written, and still names the references it has no value for", () => {

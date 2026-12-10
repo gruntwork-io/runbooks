@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { beforeEach, describe, expect, it } from "bun:test"
 import {
   DateTime,
   Deferred,
@@ -46,6 +46,8 @@ import {
   type ScriptedProvider,
   testCredentialProviders,
 } from "../test-utils/TestCredentialProviders.ts"
+import { eventually } from "../test-utils/eventually.ts"
+import { settle } from "../test-utils/settle.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import {
   type TestCipherOptions,
@@ -97,10 +99,8 @@ const blockId = Schema.decodeSync(BlockId)
 
 const line = (text: string): TaskEvent<string> => ({ _tag: "Log", stream: "stdout", line: text })
 
-/** How many times each script that runs differently after its first run has run (`SCRIPTS`). Each test that uses one empties it. */
 const laterRuns = { deployThenHang: 0, deployThenFail: 0 }
 
-/** How many times the `counted` script has run (`SCRIPTS`). Each test that uses it empties it. */
 const counted = { runs: 0 }
 
 const SCRIPTS: Readonly<Record<string, Stream.Stream<TaskEvent<string>, TaskError>>> = {
@@ -111,8 +111,9 @@ const SCRIPTS: Readonly<Record<string, Stream.Stream<TaskEvent<string>, TaskErro
   ),
   half: Stream.make({ _tag: "Output", key: "url", value: "https://half" }),
   noisy: Stream.fromIterable(Array.from({ length: 600 }, (_, n) => line(`line ${n}`))),
-  // Five lines as long as a log line may be: 81,920 characters.
-  wide: Stream.fromIterable(["a", "b", "c", "d", "e"].map((c) => line(c.repeat(16_384)))),
+  wide: Stream.fromIterable(
+    ["a", "b", "c", "d", "e"].map((c) => line(c.repeat(LIMITS.maxLogLineLength))),
+  ),
   hang: Stream.never,
   counted: Stream.suspend(() => {
     counted.runs++
@@ -188,18 +189,21 @@ const FINDERS: Readonly<
 
 class CheckBroke extends Error {}
 
-/**
- * The check of a `<Checked>` whose `url` ends in `slow.git`: it answers
- * that the folder is gone once `release` is done, then does `answered`.
- * Each test that uses it makes both anew.
- */
 const slowCheck = {
   release: Deferred.makeUnsafe<void>(),
   answered: Deferred.makeUnsafe<void>(),
 }
 
-/** The `url` of each `<Checked>` whose check started, in order. Each test that counts them empties it. */
 const checksAsked: string[] = []
+
+beforeEach(() => {
+  laterRuns.deployThenHang = 0
+  laterRuns.deployThenFail = 0
+  counted.runs = 0
+  checksAsked.length = 0
+  slowCheck.release = Deferred.makeUnsafe()
+  slowCheck.answered = Deferred.makeUnsafe()
+})
 
 const checked = defineTask({
   ...TOY_REGISTRY.Clone,
@@ -1034,7 +1038,7 @@ describe("resuming a session", () => {
       total: 5,
       lines: ["b", "c", "d", "e"].map((c) => ({
         stream: "stdout",
-        text: c.repeat(16_384),
+        text: c.repeat(LIMITS.maxLogLineLength),
         at: expect.anything(),
       })),
     })
@@ -2766,6 +2770,44 @@ describe("the saved sessions", () => {
     expect([...found.outcomes].sort()).toEqual(["Opened", "UnknownSession"])
     expect(found.open).toBe(1)
   })
+
+  const onSaved = (saved: SessionId) => {
+    const answered = Effect.match({
+      onFailure: ({ _tag }: { readonly _tag: string }) => _tag,
+      onSuccess: ({ _tag }: { readonly _tag: string }) => _tag,
+    })
+    return {
+      open: engineDo((engine) => engine.openSession({ path: RUNBOOK })).pipe(answered),
+      resume: engineDo((engine) => engine.resumeSession({ session: saved })).pipe(answered),
+      delete: engineDo((engine) => engine.deleteSavedSession({ session: saved })).pipe(answered),
+    }
+  }
+
+  const savesOfOneOpen = async () => {
+    const on = machine(FORM)
+    await leftAlone(on)
+    const before = on.database.calls("putSession")
+    await start(on, open)
+    return on.database.calls("putSession") - before
+  }
+
+  for (const first of ["open", "resume", "delete"] as const)
+    for (const second of ["open", "resume", "delete"] as const)
+      it(`opens each session id at most once for a ${first} and a ${second} of a saved session sent at once, before either has yielded`, async () => {
+        const perSession = await savesOfOneOpen()
+        const on = machine(FORM)
+        const row = await leftAlone(on)
+        const before = on.database.calls("putSession")
+        const listed = await start(
+          on,
+          Effect.gen(function* () {
+            const commands = onSaved(decodeId(row.id))
+            yield* Effect.all([commands[first], commands[second]], { concurrency: 2 })
+            return (yield* opens).length
+          }),
+        )
+        expect(on.database.calls("putSession") - before).toBe(perSession * listed)
+      })
 
   const starts: Record<
     "reset" | "open",
@@ -5203,26 +5245,16 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     expect(seen.dropped.notices).toBeUndefined()
   })
 
-  /** Each check runs in a fiber of its own and applies its answer there, so yielding lets every one finish. */
-  const settle = Effect.gen(function* () {
-    for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow
-  })
-
   const askedSoFar = Effect.andThen(
     settle,
     Effect.sync(() => [...checksAsked]),
   )
 
   const askedAtLeast = (count: number) =>
-    Effect.gen(function* () {
-      for (let tries = 0; tries < 5000; tries++) {
-        if (checksAsked.length >= count) return [...checksAsked]
-        yield* Effect.sleep("1 millis")
-      }
-      return yield* Effect.die(
-        new Error(`Fewer than ${count} checks started: ${checksAsked.join(", ")}`),
-      )
-    })
+    eventually(
+      Effect.sync(() => [...checksAsked]),
+      (asked) => asked.length >= count,
+    )
 
   it("checks nothing of a session that comes back untrusted until the person trusts it, then each run once", async () => {
     const { on, disk } = machineWithDisk(
@@ -5246,7 +5278,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     )
     await Effect.runPromise(disk.rm(made, { recursive: true }))
     on.files["/rb/deploy.sh"] = "echo 2"
-    checksAsked.length = 0
     const resumed = await start(
       on,
       Effect.gen(function* () {
@@ -5292,7 +5323,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
       }),
     )
     await Effect.runPromise(disk.rm(made, { recursive: true }))
-    checksAsked.length = 0
     const resumed = await start(
       on,
       Effect.gen(function* () {
@@ -5330,7 +5360,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     )
     await Effect.runPromise(disk.rm(made, { recursive: true }))
     on.files["/rb/deploy.sh"] = "echo 2"
-    checksAsked.length = 0
     const seen = await start(
       on,
       Effect.gen(function* () {
@@ -5387,7 +5416,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     )
     await Effect.runPromise(Effect.forEach(made, (path) => disk.rm(path, { recursive: true })))
     on.files["/rb/deploy.sh"] = "echo 2"
-    checksAsked.length = 0
     const seen = await start(
       on,
       Effect.gen(function* () {
@@ -5422,7 +5450,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
       }),
     )
     on.files["/rb/deploy.sh"] = "echo 2"
-    checksAsked.length = 0
     const asked = await start(
       on,
       Effect.gen(function* () {
@@ -5457,7 +5484,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
       }),
     )
     on.files["/rb/deploy.sh"] = "echo 2"
-    checksAsked.length = 0
     const asked = await start(
       on,
       Effect.gen(function* () {
@@ -5502,7 +5528,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     )
     await Effect.runPromise(Effect.forEach(made, (path) => disk.rm(path, { recursive: true })))
     on.files["/rb/deploy.sh"] = "echo 2"
-    checksAsked.length = 0
     const seen = await start(
       on,
       Effect.gen(function* () {
@@ -5537,8 +5562,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         yield* rb.run("reset")
       }),
     )
-    slowCheck.release = Deferred.makeUnsafe()
-    slowCheck.answered = Deferred.makeUnsafe()
     const after = await start(
       on,
       Effect.gen(function* () {
@@ -5743,8 +5766,6 @@ describe("a resumed script's outputs from an earlier run (BlockView.fromEarlierR
   })
 
   it("keeps the mark when a rerun is cancelled, as the outputs are the earlier run's still, and drops it when the rerun fails, which withdraws them", async () => {
-    laterRuns.deployThenHang = 0
-    laterRuns.deployThenFail = 0
     const on = machine(
       [
         LOGINS,
@@ -5782,7 +5803,6 @@ describe("a resumed script's outputs from an earlier run (BlockView.fromEarlierR
   })
 
   it("leaves a cancelled rerun of a run this session made unmarked: the outputs it keeps are this session's", async () => {
-    laterRuns.deployThenHang = 0
     const on = machine(
       [
         LOGINS,
@@ -6509,7 +6529,6 @@ describe("a person's mark that a block is done (MarkDone)", () => {
   })
 
   it("in a trusted session runs nothing and satisfies nothing: what waits for the marked block stays blocked and refused, its script never runs, and a sign-out leaves a sign-in's mark", async () => {
-    counted.runs = 0
     const on = machine(
       [
         '<Run id="first" command="counted" outputs={["url"]} />',

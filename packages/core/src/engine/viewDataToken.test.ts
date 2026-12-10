@@ -4,6 +4,7 @@ import { BlockId } from "@runbooks/blocks-core/contract"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
+import { eventually } from "../test-utils/eventually.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { makeHold, memorySessionDatabase } from "../test-utils/TestSessionDatabase.ts"
@@ -40,12 +41,7 @@ describe("a read of a block's view data that ends while a reset persists", () =>
           (got) => got.shown.find((one) => one.index === 0)?.viewData,
         )
         const until = (done: () => boolean) =>
-          Effect.gen(function* () {
-            for (let tries = 0; !done(); tries++) {
-              if (tries === 5_000) return yield* Effect.die(new Error("It never came."))
-              yield* Effect.sleep("1 millis")
-            }
-          })
+          Effect.asVoid(eventually(Effect.sync(done), (got) => got))
         yield* engine.trustSession({ session, hash: trust.hash })
         yield* until(() => renders === 1)
         expect((yield* engine.runBlock(block))._tag).toBe("Started")

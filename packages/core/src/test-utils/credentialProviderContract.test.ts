@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { Effect, Layer, Option, Redacted, Stream } from "effect"
 import { CredentialError } from "@runbooks/blocks-core/contract"
 import type { Identity, ProviderConfig, ProviderInfo } from "../credential/provider.ts"
+import { MIN_SECRET_LENGTH } from "../domain/vcs/redact.ts"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import {
   accountCases,
@@ -751,8 +752,7 @@ describe("the contract suite's scenarios", () => {
         ],
       }),
     )
-    const refused =
-      "a name holding none of the scenarios' values, nor a run of 8 or more token characters in one, since the test's name is printed"
+    const refused = `a name holding none of the scenarios' values, nor a run of ${MIN_SECRET_LENGTH} or more token characters in one, since the test's name is printed`
     expect(message?.split("\n").slice(1)).toEqual([
       `account.detections[1].name: ${refused}`,
       `account.signIns[1].name: ${refused}`,

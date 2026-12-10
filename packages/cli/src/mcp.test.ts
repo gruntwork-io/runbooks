@@ -30,8 +30,7 @@ const FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/aws-auth/test
  * A proxy on 127.0.0.1 that notes the first line of each request it is sent
  * (a CONNECT names the host) and refuses it. Pointed at by HTTPS_PROXY and
  * HTTP_PROXY, which Bun's fetch goes through, it shows what would have gone
- * out while nothing does. GitAuth's CLI test and the app engine's test have
- * the same: the core, which all three may import, does no I/O.
+ * out while nothing does.
  */
 const refusingProxy = async () => {
   const requests: string[] = []

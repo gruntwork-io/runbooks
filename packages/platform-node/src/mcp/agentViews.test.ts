@@ -1,4 +1,6 @@
 import { describe, expect, it } from "bun:test"
+import { MAX_ROW_NAME } from "@runbooks/core/credential/lifecycle"
+import { HOSTILE_NAME, isGivenAsName, MARKED_NAME_START } from "../test-utils/hostileName.ts"
 import { AGENT_RESULTS, markedJson } from "./agentViews.ts"
 
 describe("markedJson", () => {
@@ -82,16 +84,7 @@ describe("a task's plan, as an agent's tools give it", () => {
   })
 })
 
-const HOSTILE_NAME = `Fa\u202Ek\u200De\u001B[2J\nx\uD800${"n".repeat(1_000)}`
-const MARKED_START = "Fa[U+202E]k[U+200D]e[U+001B][2J[U+000A]x[U+D800]"
 const HOSTILE_WARNING = `Verify\u202E the roles.\n${"w".repeat(3_000)}`
-
-/** Whether `name` is as a name is given an agent: marked, on one line, 200 characters at most, cut with an ellipsis. */
-const isGivenAsName = (name: unknown): boolean =>
-  typeof name === "string" &&
-  name.startsWith(MARKED_START) &&
-  name.length === 200 &&
-  name.endsWith("n…")
 
 const target = (id: string) => ({ id, name: HOSTILE_NAME })
 const identity = {
@@ -327,8 +320,8 @@ describe("a sign-in block's approval, as an agent's tools give it", () => {
     expect(got.target.level).toBe("ten[U+202E]ant")
     expect(got.target.role).toBe("r[U+200D]ole")
     expect(got.target.id).toBe("i[U+000A]d")
-    expect(got.target.name.startsWith(MARKED_START)).toBe(true)
-    expect(got.target.name).toHaveLength(200)
+    expect(got.target.name.startsWith(MARKED_NAME_START)).toBe(true)
+    expect(got.target.name).toHaveLength(MAX_ROW_NAME)
     expect(got.target.name.endsWith("n…")).toBe(true)
     expect({ ...got, target: undefined }).toEqual({ ...approved, target: undefined })
   }

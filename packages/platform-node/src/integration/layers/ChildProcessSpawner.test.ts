@@ -4,7 +4,11 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Effect, Fiber, Option, Stream } from "effect"
-import { collectOutput, ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
+import {
+  collectOutput,
+  MAX_WHOLE_LINE_CHARS,
+  ProcessSpawner,
+} from "@runbooks/core/services/ProcessSpawner"
 import {
   ChildProcessSpawnerLive,
   PENDING_LIMIT,
@@ -348,6 +352,14 @@ describe("the spawner, on real processes", () => {
       Effect.sync(() => lengths.push(line.length)),
     )
     expect(lengths).toEqual([MAX_LINE_LENGTH, MAX_LINE_LENGTH, 10])
+  })
+
+  it("gives a line one character over the longest `wholeLines` joins in two pieces, the first as long as that", async () => {
+    const lengths: number[] = []
+    await run(`head -c ${MAX_WHOLE_LINE_CHARS + 1} /dev/zero | tr '\\0' a`, (line) =>
+      Effect.sync(() => lengths.push(line.length)),
+    )
+    expect(lengths).toEqual([MAX_WHOLE_LINE_CHARS, 1])
   })
 })
 

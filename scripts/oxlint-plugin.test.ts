@@ -793,6 +793,42 @@ describe("no-import-meta-in-core-or-blocks", () => {
   })
 })
 
+describe("the packages that do no I/O", () => {
+  it("are those the I/O imports of .oxlintrc.json cover, and those no-import-meta-in-core-or-blocks reports in", () => {
+    const config = Bun.JSONC.parse(readFileSync(path.join(REPO, ".oxlintrc.json"), "utf8")) as {
+      readonly overrides: ReadonlyArray<{
+        readonly files: ReadonlyArray<string>
+        readonly rules?: Readonly<Record<string, unknown>>
+      }>
+    }
+    const covered = config.overrides
+      .filter((override) =>
+        JSON.stringify(override.rules?.["no-restricted-imports"] ?? "").includes("node:fs"),
+      )
+      .flatMap((override) => override.files.map((glob) => glob.replace(/\/\*\*$/, "")))
+    const reported = Object.entries(PACKAGES)
+      .filter(([, { dir }]) =>
+        covered.some((prefix) => dir === prefix || dir.startsWith(`${prefix}/`)),
+      )
+      .map(([name]) => name)
+      .sort()
+    expect(reported.length).toBeGreaterThan(0)
+    const files = Object.fromEntries(
+      Object.entries(PACKAGES).map(([name, { dir }]) => [
+        `${dir}/a.ts`,
+        `export const ${name.replace(/\W/g, "_")} = import.meta.url\n`,
+      ]),
+    )
+    const found = lint(files).filter((f) => f.rule === "no-import-meta-in-core-or-blocks")
+    expect(
+      Object.entries(PACKAGES)
+        .filter(([, { dir }]) => found.some((f) => f.file === `${dir}/a.ts`))
+        .map(([name]) => name)
+        .sort(),
+    ).toEqual(reported)
+  })
+})
+
 describe("no-test-import-in-core-or-blocks", () => {
   it("reports an import of a test file, in any form, in the core's and the blocks' code, and not in their tests or other packages", () => {
     const code = [

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Deferred, Effect, Fiber, Layer, Redacted, Schema, Stream } from "effect"
+import { Deferred, Effect, Fiber, Layer, Option, Redacted, Schema, Stream } from "effect"
 import {
   BlockId,
   defineTask,
@@ -9,6 +9,7 @@ import {
 } from "@runbooks/blocks-core/contract"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
+import { eventually } from "../test-utils/eventually.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import {
   type MemorySessionDatabase,
@@ -190,16 +191,6 @@ const withEngine = <A, E>(
     ),
   )
 
-const eventually = <A, E, R>(get: Effect.Effect<A, E, R>, done: (got: A) => boolean) =>
-  Effect.gen(function* () {
-    for (let tries = 0; tries < 5000; tries++) {
-      const got = yield* get
-      if (done(got)) return got
-      yield* Effect.sleep("1 millis")
-    }
-    return yield* Effect.die(new Error(`It never came: ${JSON.stringify(yield* get)}`))
-  })
-
 const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
   Effect.provideService(command, Caller, { origin: "agent" })
 
@@ -281,6 +272,7 @@ const commandsFor = (
       getSession: engine.getSession({ session }),
       close: engine.closeSession({ session }),
       folderExists: (folder: string) => fs.exists(folder),
+      modeOf: (folder: string) => Effect.map(fs.stat(folder), ({ mode }) => mode),
     }
   })
 
@@ -607,6 +599,10 @@ describe("a task's next files", () => {
           yield* rb.folderExists(first ?? ""),
           yield* rb.folderExists(last ?? ""),
         ]).toEqual([false, false, true])
+        expect([
+          yield* rb.modeOf(last ?? ""),
+          yield* rb.modeOf(`/state/${rb.session}/renders`),
+        ]).toEqual([Option.some(0o700), Option.some(0o700)])
         yield* rb.close
         expect(yield* rb.folderExists(last ?? "")).toBe(false)
       }),

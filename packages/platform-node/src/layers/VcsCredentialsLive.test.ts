@@ -424,6 +424,45 @@ describe("VcsCredentialsLive — glab token binding in the GitLab CLI leg", () =
   })
 })
 
+describe("VcsCredentialsLive: a CLI's config file is read only when the CLI is absent", () => {
+  const GH_HOSTS = "github.com:\n    oauth_token: gho_file\n"
+  const GLAB_CONFIG = "hosts:\n    gitlab.com:\n        token: glpat-file\n"
+
+  const harnessOf = (installed: boolean) =>
+    makeHarness({
+      env: { GH_CONFIG_DIR: "/cfg", HOME: "/home/u" },
+      files: {
+        "/cfg/hosts.yml": GH_HOSTS,
+        "/home/u/.config/glab-cli/config.yml": GLAB_CONFIG,
+      },
+      respond: installed
+        ? respondWith({
+            "gh version": () => ghVersion,
+            "gh auth": () => ({ lines: [], exitCode: 1 }),
+            "glab version": () => glabVersion,
+            "glab config": () => ({ lines: [], exitCode: 0 }),
+          })
+        : () => "ENOENT",
+    })
+
+  it.each([
+    ["gh", "github.com", "gho_file"],
+    ["glab", "gitlab.com", "glpat-file"],
+  ])(
+    "reads %s's file for its token with the CLI absent, and with it there never",
+    async (_, host, token) => {
+      const absent = harnessOf(false)
+      const present = harnessOf(true)
+      const detect = (vcs: VcsCredentialsShape) =>
+        host === "github.com" ? vcs.detectGitHubCli(host) : vcs.detectGitLabCli(host)
+      expect((await absent.use(detect)).outcome).not.toBe("absent")
+      expect((await absent.use((vcs) => vcs.tokenForHost(host))) ?? "").toBe(token)
+      expect((await present.use(detect)).outcome).toBe("absent")
+      expect(await present.use((vcs) => vcs.tokenForHost(host))).toBeUndefined()
+    },
+  )
+})
+
 describe("VcsCredentialsLive — cliStatus", () => {
   it("runs the gh/glab version probes with the same hygiene env as every other CLI spawn", async () => {
     const harness = makeHarness({

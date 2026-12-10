@@ -6,6 +6,7 @@ import { RenderError } from "../errors/index.ts"
 import { MAX_LIST_ITEMS } from "../document/markdownWork.ts"
 import type { RenderBounds, RenderedText } from "../services/WasmRuntime.ts"
 import { FileSystem } from "../services/FileSystem.ts"
+import { eventually } from "../test-utils/eventually.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { makeTestGitClient } from "../test-utils/TestLayer.ts"
@@ -140,16 +141,17 @@ const open = Effect.gen(function* () {
 const configRendered = (session: SessionId) =>
   Effect.gen(function* () {
     const engine = yield* Engine
-    for (let tries = 0; tries < 200; tries++) {
-      const fields = fieldsOf(yield* engine.getBlock({ session, block: CONFIG }))
-      const rendering = fields?.some((field) =>
-        field.parts?.some(({ value }) =>
-          value.some((part) => part._tag === "Part" && part.state._tag === "Rendering"),
-        ),
-      )
-      if (rendering !== true) return
-      yield* Effect.sleep("5 millis")
-    }
+    yield* eventually(
+      Effect.gen(function* () {
+        const fields = fieldsOf(yield* engine.getBlock({ session, block: CONFIG }))
+        return fields?.some((field) =>
+          field.parts?.some(({ value }) =>
+            value.some((part) => part._tag === "Part" && part.state._tag === "Rendering"),
+          ),
+        )
+      }),
+      (rendering) => rendering !== true,
+    )
   })
 
 describe("a value typed with a template only the renderer renders", () => {
@@ -514,10 +516,7 @@ const SHARED = [
 const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
   Effect.provideService(command, Caller, { origin: "agent" })
 
-const until = (done: () => boolean) =>
-  Effect.gen(function* () {
-    for (let tries = 0; tries < 200 && !done(); tries++) yield* Effect.sleep("5 millis")
-  })
+const until = (done: () => boolean) => Effect.asVoid(eventually(Effect.sync(done), (got) => got))
 
 const slowUntil =
   (release: Latch.Latch): Answer =>
@@ -1008,21 +1007,21 @@ describe("a field's renders", () => {
           const session = yield* open
           yield* let_
           const slow = (block: string) =>
-            Effect.gen(function* () {
-              for (let tries = 0; tries < 1_000; tries++) {
-                const fields = fieldsOf(
-                  yield* engine.getBlock({
-                    session,
-                    block: Schema.decodeSync(BlockId)(block),
-                  }),
-                )
-                const field = fields?.find(({ name }) => name === "Slow")
-                if (field?.error !== undefined || field?.resolvedValue !== undefined)
-                  return { error: field.error, resolvedValue: field.resolvedValue }
-                yield* Effect.sleep("2 millis")
-              }
-              return yield* Effect.die(new Error(`${block}'s Slow never rendered`))
-            })
+            Effect.map(
+              eventually(
+                Effect.gen(function* () {
+                  const fields = fieldsOf(
+                    yield* engine.getBlock({
+                      session,
+                      block: Schema.decodeSync(BlockId)(block),
+                    }),
+                  )
+                  return fields?.find(({ name }) => name === "Slow")
+                }),
+                (field) => field?.error !== undefined || field?.resolvedValue !== undefined,
+              ),
+              (field) => ({ error: field?.error, resolvedValue: field?.resolvedValue }),
+            )
           const spent = yield* slow("config")
           yield* (yield* FileSystem).writeFile(RUNBOOK, formOf("other", "{{ took 5 1 }}"))
           const reloaded = yield* engine.reloadRunbook(session, "read")

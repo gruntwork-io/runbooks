@@ -38,6 +38,14 @@ const FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/command/testd
 const TRAP_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/command/testdata/trap")
 const CLOSE_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/command/testdata/close")
 const STUCK = ["one", "two", "three"].map((id) => Schema.decodeSync(BlockId)(id))
+const TRAP_MS =
+  Number(
+    /cleanup\(\) \{\s+sleep (\d+)/.exec(
+      readFileSync(path.join(CLOSE_FIXTURE, "scripts/stuck.sh"), "utf8"),
+    )?.[1],
+  ) * 1000
+const CLOSE_WITHIN_MS = 4000
+const ENGINE_CLOSE_WITHIN_MS = 3500
 
 let folder: string
 beforeEach(() => {
@@ -161,8 +169,7 @@ const PLATFORM = Schema.decodeUnknownSync(Platform)(
  * A proxy on 127.0.0.1 that notes the first line of each request it is sent
  * (a CONNECT names the host) and refuses it. Pointed at by HTTPS_PROXY and
  * HTTP_PROXY, which Bun's fetch goes through, it shows what would have gone
- * out while nothing does. GitAuth's CLI test and the runbooks mcp test have
- * the same: the core, which all three may import, does no I/O.
+ * out while nothing does.
  */
 const refusingProxy = async () => {
   const requests: string[] = []
@@ -827,7 +834,13 @@ describe("the app's engine", () => {
       expect(existsSync(path.dirname(file))).toBe(false)
   })
 
-  // Each trap takes two seconds: stopped in turn, three take six.
+  it("bounds a close between one trap and the traps stopped in turn", () => {
+    expect(TRAP_MS).toBeLessThan(ENGINE_CLOSE_WITHIN_MS)
+    expect(2 * TRAP_MS).toBeGreaterThan(ENGINE_CLOSE_WITHIN_MS)
+    expect(TRAP_MS).toBeLessThan(CLOSE_WITHIN_MS)
+    expect(STUCK.length * TRAP_MS).toBeGreaterThan(CLOSE_WITHIN_MS)
+  })
+
   it("stops a closing session's running scripts at once, each with its grace", async () => {
     const closed = await withClient(
       (client) =>
@@ -840,7 +853,7 @@ describe("the app's engine", () => {
       { env: { CLOSE_RUNS_FOR: "300" } },
     )
     expect(stoppedIn(closed.session)).toHaveLength(3)
-    expect(closed.took).toBeLessThan(4000)
+    expect(closed.took).toBeLessThan(CLOSE_WITHIN_MS)
   }, 30_000)
 
   it("stops every session's running scripts at once when the engine closes", async () => {
@@ -859,6 +872,6 @@ describe("the app's engine", () => {
     )
     const took = Date.now() - began
     for (const session of sessions) expect(stoppedIn(session)).toHaveLength(1)
-    expect(took).toBeLessThan(3500)
+    expect(took).toBeLessThan(ENGINE_CLOSE_WITHIN_MS)
   }, 30_000)
 })

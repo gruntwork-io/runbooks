@@ -31,6 +31,8 @@ import {
   withLiveEnvironment,
   withReserved,
 } from "./env.ts"
+import { LOG_CHANNELS } from "../domain/exec/logChannels.ts"
+import { RUN_ENV_LIMITS } from "./envLimits.ts"
 import { type EventEnvelope, type FileChange, LIMITS } from "./protocol.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -998,6 +1000,28 @@ describe("a run's generated files", () => {
     expect(view.filesTruncated).toBeUndefined()
   })
 
+  it("the variables a run adds, with paths of the longest a system takes, come to less than the room the total leaves of its argument space", async () => {
+    const PATH_BYTES = 4096
+    const POINTER_BYTES = 8
+    const { result } = await withFiles(
+      [
+        '<Clone id="clone" url="https://example.com/infra.git" />',
+        '<Script id="in" label="in" repository="clone" />',
+      ].join("\n\n"),
+      (rb) =>
+        Effect.gen(function* () {
+          for (const block of ["clone", "in"]) expect(yield* rb.run(block)).toEqual(done)
+          return rb.runFilesOf("in")
+        }),
+    )
+    const names = [...Object.keys(result), ...LOG_CHANNELS.map(({ envVar }) => envVar)]
+    const entry = (name: string) => `${name}=`.length + PATH_BYTES + 1 + POINTER_BYTES
+    const argument = PATH_BYTES + 1 + POINTER_BYTES
+    const added = names.reduce((sum, name) => sum + entry(name), 0) + 2 * argument
+    expect(Object.keys(result)).toContain("REPO_FILES")
+    expect(added).toBeLessThan(1024 * 1024 - RUN_ENV_LIMITS.totalBytes)
+  })
+
   it("$REPO_FILES is the repository a task names, and is unset for a task that names none", async () => {
     const { result } = await withFiles(
       [
@@ -1243,34 +1267,53 @@ describe("the environment's size", () => {
   // Each variable counts NAME=value, its NUL and an 8-byte pointer: macOS's execve takes 1 MiB (kern.argmax).
   const LIMIT = 1024 * 1024 - 64 * 1024
 
+  const wrote = (block: string, count: number, bytes: number) =>
+    new Map(
+      Array.from({ length: count }, (_, i) => [
+        `${block.toUpperCase()}_${i}`,
+        Redacted.make("v".repeat(bytes)),
+      ]),
+    )
+
   const writes = (block: string, count: number, bytes: number): EnvSource =>
-    taskSource(
-      blockId(block),
-      new Map(
-        Array.from({ length: count }, (_, i) => [
-          `${block.toUpperCase()}_${i}`,
-          Redacted.make("v".repeat(bytes)),
-        ]),
-      ),
+    taskSource(blockId(block), wrote(block, count, bytes))
+
+  const counted = (variables: ReadonlyMap<string, Redacted.Redacted<string>>) =>
+    [...variables].reduce(
+      (total, [name, held]) => total + name.length + 1 + Redacted.value(held).length + 1 + 8,
+      0,
     )
 
   it("fails a run past what a process can be started with, naming its size, the limit and the sources that gave most", async () => {
+    const base = new Map([["PATH", Redacted.make("/usr/bin")]])
+    const [small, m1, m2, m3] = [
+      wrote("small", 1, 10),
+      wrote("m1", 7, 100_000),
+      wrote("m2", 7, 120_000),
+      wrote("m3", 7, 110_000),
+    ]
     const result = await build({
-      base: new Map([["PATH", Redacted.make("/usr/bin")]]),
+      base,
       sources: [
-        writes("small", 1, 10),
-        writes("m1", 7, 100_000),
-        writes("m2", 7, 120_000),
-        writes("m3", 7, 110_000),
+        taskSource(blockId("small"), small),
+        taskSource(blockId("m1"), m1),
+        taskSource(blockId("m2"), m2),
+        taskSource(blockId("m3"), m3),
       ],
       own: {},
     })
     const failure = Result.isFailure(result) ? result.failure : undefined
     expect(failure?._tag).toBe("TaskFailed")
     const message = failure?.message ?? ""
-    expect(message).toContain("2310343 bytes")
+    expect(message).toContain(
+      `${[base, small, m1, m2, m3].reduce((total, each) => total + counted(each), 0)} bytes`,
+    )
     expect(message).toContain(`${LIMIT} bytes`)
-    expect(message).toMatch(/m2 \(840098 bytes\).*m3 \(770098 bytes\).*m1 \(700098 bytes\)/)
+    expect(message).toMatch(
+      new RegExp(
+        `m2 \\(${counted(m2)} bytes\\).*m3 \\(${counted(m3)} bytes\\).*m1 \\(${counted(m1)} bytes\\)`,
+      ),
+    )
     expect(message).not.toContain("small")
   })
 
@@ -1298,18 +1341,16 @@ describe("the environment's size", () => {
 
   it("takes a base variable past the per-variable bound, which the machine itself started with, and counts it in the whole", async () => {
     // macOS has no per-variable bound, so a person's own environment can hold one.
-    const big = Redacted.make("x".repeat(200_000))
-    expect(
-      Result.isSuccess(await build({ base: new Map([["BIG", big]]), sources: [], own: {} })),
-    ).toBe(true)
+    const base = new Map([["BIG", Redacted.make("x".repeat(200_000))]])
+    expect(Result.isSuccess(await build({ base, sources: [], own: {} }))).toBe(true)
     const result = await build({
-      base: new Map([["BIG", big]]),
+      base,
       sources: [writes("m1", 7, 120_000)],
       own: {},
     })
     const message = Result.isFailure(result) ? result.failure.message : ""
-    expect(message).toContain("1040111 bytes")
-    expect(message).toContain("the base environment (200013 bytes)")
+    expect(message).toContain(`${counted(base) + counted(wrote("m1", 7, 120_000))} bytes`)
+    expect(message).toContain(`the base environment (${counted(base)} bytes)`)
     expect(message).not.toContain("BIG")
   })
 
@@ -1353,16 +1394,19 @@ describe("the environment's size", () => {
       sources: [writes("m1", 1, 100_000)],
       own,
     }
+    const ownBytes = counted(new Map(Object.entries(own)))
+    const m1Bytes = counted(wrote("m1", 1, 100_000))
+    const baseBytes = counted(layers.base)
     const told = await build({ ...layers, sensitive: new Set(["V3"]) })
     const plain = await build(layers)
     const message = Result.isFailure(told) ? told.failure.message : ""
     expect(Result.isFailure(plain) ? plain.failure.message : "").toContain(
-      "The run's environment is 1060132 bytes, over the 983040 bytes a process can be started with. Most of it came from the block's env (960096 bytes), m1 (100014 bytes) and the base environment (22 bytes).",
+      `The run's environment is ${ownBytes + m1Bytes + baseBytes} bytes, over the ${LIMIT} bytes a process can be started with. Most of it came from the block's env (${ownBytes} bytes), m1 (${m1Bytes} bytes) and the base environment (${baseBytes} bytes).`,
     )
     expect(message).toContain(
-      "The run's environment is over the 983040 bytes a process can be started with. Most of it came from the block's env, m1 (100014 bytes) and the base environment (22 bytes). A variable in it reads a sensitive value, so no size that counts it is told.",
+      `The run's environment is over the ${LIMIT} bytes a process can be started with. Most of it came from the block's env, m1 (${m1Bytes} bytes) and the base environment (${baseBytes} bytes). A variable in it reads a sensitive value, so no size that counts it is told.`,
     )
-    expect(message).not.toContain("1060132")
-    expect(message).not.toContain("960096")
+    expect(message).not.toContain(String(ownBytes + m1Bytes + baseBytes))
+    expect(message).not.toContain(String(ownBytes))
   })
 })

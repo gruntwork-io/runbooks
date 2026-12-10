@@ -23,17 +23,18 @@ import { configErrors } from "@runbooks/core/document/document"
 import { drawsAsMarkdown } from "@runbooks/core/document/markdown"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
-import { makeInProcessClient } from "@runbooks/core/inProcess"
 import { memoryPluginProcess } from "@runbooks/core/plugin/memory"
-import type { BlockView, DocumentView, EngineClient, SessionId } from "@runbooks/core/protocol"
+import type { BlockView, EngineClient } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { once, openTrusted, type TrustedSession } from "@runbooks/core/test-utils/credentialSession"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
+import { PASTE_SHELLS } from "@runbooks/core/test-utils/pasteShells"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
-import { asCredential, asTask, statusOf } from "@runbooks/core/test-utils/views"
+import { asCredential, asTask, statusOf, viewWhen } from "@runbooks/core/test-utils/views"
 import { type GoogleAuthProps, googleAuth, instruction, request } from "./block.ts"
 import { ADMIN_SCOPE, GOOGLE_FAKE, type GcloudMachine, googleFake } from "./fake.ts"
 
@@ -637,7 +638,7 @@ describe("GoogleAuth's instruction", () => {
     ])
   })
 
-  const SHELLS = ["sh", "bash", "zsh", "dash", "ksh"].map((shell) => ({
+  const SHELLS = PASTE_SHELLS.map((shell) => ({
     shell,
     installed: spawnSync("sh", ["-c", `command -v ${shell}`]).status === 0,
   }))
@@ -831,12 +832,7 @@ interface Call {
   readonly params: { readonly [name: string]: unknown }
 }
 
-interface Opened {
-  readonly client: EngineClient
-  readonly session: SessionId
-  readonly document: () => Effect.Effect<DocumentView, unknown>
-  readonly view: (block: string) => Effect.Effect<BlockView, unknown>
-  readonly sent: () => Effect.Effect<ReadonlyArray<unknown>>
+interface Opened extends TrustedSession {
   readonly calls: () => ReadonlyArray<Call>
   readonly started: () => ReadonlyArray<{ readonly [name: string]: string }>
 }
@@ -867,23 +863,9 @@ const trusted = <A>(
   return Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const client = yield* makeInProcessClient("person")
-        const open = yield* client.OpenSession({ path: RUNBOOK })
-        if (open._tag !== "Opened") throw new Error(open.errors.map((e) => e.message).join())
-        const { session } = open.session
-        yield* client.TrustSession({ session, hash: open.session.trust.hash })
-        const { sequence } = yield* client.GetSession({ session })
+        const s = yield* openTrusted(RUNBOOK)
         return yield* use({
-          client,
-          session,
-          document: () => client.GetDocument({ session }),
-          view: (block) => client.GetBlock({ session, block: blockId(block) }),
-          sent: () =>
-            Stream.runCollect(
-              client
-                .Events({ session, ...(sequence === undefined ? {} : { after: sequence }) })
-                .pipe(Stream.interruptWhen(Effect.sleep("200 millis"))),
-            ).pipe(Effect.orDie),
+          ...s,
           calls: () => [...calls],
           started: () => [...started],
         })
@@ -910,30 +892,6 @@ const trusted = <A>(
     ),
   )
 }
-
-const once = (s: Opened, block: string, tag: string) =>
-  Effect.gen(function* () {
-    for (;;) {
-      const view = asCredential(yield* s.view(block))
-      if (view.credential?._tag === tag) return view
-      yield* s.client.WaitForBlock({ session: s.session, block: blockId(block), timeoutMillis: 50 })
-    }
-  })
-
-/** The view once `done` holds, or as it is after 500 looks; a look returns as soon as the block changes or stops. */
-const viewWhen = <V extends BlockView>(
-  s: Opened,
-  block: string,
-  as: (view: BlockView) => V,
-  done: (view: V) => boolean,
-) =>
-  Effect.gen(function* () {
-    for (let tries = 1; ; tries++) {
-      const view = as(yield* s.view(block))
-      if (done(view) || tries === 500) return view
-      yield* s.client.WaitForBlock({ session: s.session, block: blockId(block), timeoutMillis: 50 })
-    }
-  })
 
 const ran = (s: Opened, block: string) =>
   Effect.gen(function* () {

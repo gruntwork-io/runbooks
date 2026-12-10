@@ -10,7 +10,8 @@ import type { FieldValue } from "@runbooks/blocks-core/form"
 import { registryProblems } from "@runbooks/blocks-core/registry"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { configErrors } from "@runbooks/core/document/document"
-import { MAX_GITLINKS } from "@runbooks/core/domain/git/env"
+import { MAX_SHELL_WORD } from "@runbooks/core/domain/exec/blockEnv"
+import { LIST_CONFIG, MAX_GITLINKS } from "@runbooks/core/domain/git/env"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
@@ -40,6 +41,7 @@ import {
   makeTestGitHubClient,
   makeTestGitLabClient,
 } from "@runbooks/core/test-utils/TestLayer"
+import { PASTE_SHELLS } from "@runbooks/core/test-utils/pasteShells"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { gitClone } from "./block.ts"
@@ -828,7 +830,7 @@ describe("GitClone's instruction", () => {
     ])
   })
 
-  const SHELLS = ["sh", "bash", "zsh", "dash", "ksh"].map((shell) => ({
+  const SHELLS = PASTE_SHELLS.map((shell) => ({
     shell,
     installed: spawnSync("sh", ["-c", `command -v ${shell}`]).status === 0,
   }))
@@ -1203,18 +1205,13 @@ describe("GitClone runs no git", () => {
   })
 })
 
-/**
- * What a system says of a path it can't use: its reason, which names a path
- * the repository or the author chose, past the 4,096 characters a message
- * keeps of it, with a line break and a right-to-left override in it.
- */
 const REASON_START = "EACCES: permission denied, rename 'evil\n\u202E"
-const REASON = `${REASON_START}${"r".repeat(5_000)}'`
+const REASON = `${REASON_START}${"r".repeat(MAX_SHELL_WORD + 1_000)}'`
 const NAMED_REASON_START = "EACCES: permission denied, rename 'evil<U+000A><U+202E>"
-const SHOWN_REASON = `${NAMED_REASON_START}${"r".repeat(4_096 - NAMED_REASON_START.length)}…`
+const SHOWN_REASON = `${NAMED_REASON_START}${"r".repeat(MAX_SHELL_WORD - NAMED_REASON_START.length)}…`
 const expectNamed = (message: string) => {
   expect(message).not.toMatch(/[\p{Cc}\p{Cf}]/u)
-  expect(message.length).toBeLessThan(5_000)
+  expect(message.length).toBeLessThan(MAX_SHELL_WORD + 1_000)
 }
 
 describe("a clone", () => {
@@ -1231,7 +1228,7 @@ describe("a clone", () => {
     expect(ended).toEqual({ _tag: "Done", outcome: "success" })
     expect(spawns[0]?.cwd).toBe(working)
     expect(spawns.map((g) => g.args)).toEqual([
-      ["config", "--list", "--show-scope", "-z"],
+      LIST_CONFIG,
       ["clone", "--progress", "--", REPO_URL, `${working}/infra`],
       ["-C", `${working}/infra`, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
       ["-C", `${working}/infra`, "ls-files"],
@@ -1311,6 +1308,38 @@ describe("a clone", () => {
     ])
     expect(spawns.map((g) => g.args)[5]).toEqual(["-C", dest, "checkout"])
     expect(outputs).toMatchObject({ clone_path: { value: dest } })
+  })
+
+  it("gives git no prop that starts with - as an option: each is refused, or comes after --", async () => {
+    const words = ["--upload-pack=touch", "--exec=touch", "-c core.sshCommand=touch"]
+    const cases = [
+      ['prefilledUrl="--upload-pack=touch"', {}],
+      ['prefilledUrl="' + REPO_URL + '" prefilledRef="--upload-pack=touch"', REMOTE],
+      ['prefilledUrl="' + REPO_URL + '" prefilledRepoPath="--exec=touch"', REMOTE],
+      ['prefilledUrl="' + REPO_URL + '" prefilledLocalPath="-c core.sshCommand=touch"', REMOTE],
+    ] as const
+    const asOptions: Array<string> = []
+    let spawned = 0
+    for (const [props, world] of cases) {
+      const spawns = await withSession(
+        `<GitClone id="c" title="Clone" ${props} />`,
+        (s) => s.run("c").pipe(Effect.as(s.spawns)),
+        world,
+      )
+      for (const { args } of spawns) {
+        spawned += 1
+        args.forEach((arg, at) => {
+          if (
+            arg.startsWith("-") &&
+            words.some((word) => arg.includes(word)) &&
+            !args.slice(0, at).includes("--")
+          )
+            asOptions.push(arg)
+        })
+      }
+    }
+    expect(asOptions).toEqual([])
+    expect(spawned).toBeGreaterThan(0)
   })
 
   it("runs every git with the settings that keep a repository's own config from running a command, after the config its environment passes", async () => {

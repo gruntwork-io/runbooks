@@ -9,12 +9,13 @@ import { Effect, Layer, Result } from "effect"
 import { gitSpawnEnvIn } from "@runbooks/core/domain/git/gitCliClient"
 import { GitClient, type GitClientShape } from "@runbooks/core/services/GitClient"
 import { ProcessSpawner, type SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
+import { REAL_GIT_TEST_TIMEOUT_MS } from "@runbooks/core/test-utils/realProcessTimeout"
+import { savedEnv } from "@runbooks/core/test-utils/savedEnv"
 import { ChildProcessSpawnerLive } from "../../../layers/ChildProcessSpawner.ts"
 import { GitCliClientLive } from "../../../layers/GitCliClient.ts"
 import { NodeFileSystemLive } from "../../../layers/NodeFileSystem.ts"
 
-// Real git processes, several per test: more than bun's 5 s default under load.
-setDefaultTimeout(30_000)
+setDefaultTimeout(REAL_GIT_TEST_TIMEOUT_MS)
 
 const client = GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive))
 
@@ -39,15 +40,14 @@ const pktLine = (text: string) =>
   `${(Buffer.byteLength(text) + 4).toString(16).padStart(4, "0")}${text}`
 
 describe("a checkout's own git config and hooks (real git)", () => {
-  const saved = new Map<string, string | undefined>()
+  const saved = savedEnv(process.env)
   let tmp: string
   let marks: string
   let globalConfig: string
   let repo: string
 
   beforeEach(() => {
-    for (const key of ENV_KEYS) saved.set(key, process.env[key])
-    for (const key of ENV_KEYS) delete process.env[key]
+    for (const key of ENV_KEYS) saved.set(key, undefined)
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-repoconfig-"))
     marks = path.join(tmp, "marks")
     fs.mkdirSync(marks)
@@ -69,11 +69,7 @@ describe("a checkout's own git config and hooks (real git)", () => {
 
   afterEach(() => {
     fs.rmSync(tmp, { recursive: true, force: true })
-    for (const key of ENV_KEYS) {
-      const value = saved.get(key)
-      if (value === undefined) delete process.env[key]
-      else process.env[key] = value
-    }
+    saved.restore()
   })
 
   /**

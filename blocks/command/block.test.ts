@@ -20,7 +20,12 @@ import {
   type ProviderCall,
   testCredentialProviders,
 } from "@runbooks/core/test-utils/TestCredentialProviders"
-import { type BashDoes, type BashSpawn, testBash } from "@runbooks/core/test-utils/TestBash"
+import {
+  type BashDoes,
+  type BashSpawn,
+  testBash,
+  writtenScript,
+} from "@runbooks/core/test-utils/TestBash"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
@@ -541,7 +546,7 @@ describe("running alone", () => {
           return {
             afterMigrating,
             whileBuilding,
-            ran: s.spawns.map(({ script }) => script.split("; ").at(-1)),
+            ran: s.spawns.map(writtenScript),
           }
         }),
       { does: ({ script }) => (script.endsWith("lint") ? {} : { exit: "never" }) },

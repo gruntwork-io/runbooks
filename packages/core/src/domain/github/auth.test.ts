@@ -2,6 +2,7 @@ import { describe, it, expect } from "bun:test"
 import { Effect } from "effect"
 import {
   cliScopes,
+  GH_ENV_OVERRIDES,
   detectTokenType,
   detectEnvCredentials,
   detectCliCredentials,
@@ -16,6 +17,7 @@ import { makeTestSpawner, makeRecordingSpawner } from "../../test-utils/TestSpaw
 import { makeTestFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { Layer } from "effect"
 import { COLLECTED_OUTPUT_BOUNDS, type OutputLine } from "../../services/ProcessSpawner.ts"
+import { GITHUB_ENTERPRISE_TOKEN_ENV_VARS, GITHUB_TOKEN_ENV_VARS } from "../git/github-host.ts"
 
 const stderrFlood: OutputLine[] = Array.from(
   { length: COLLECTED_OUTPUT_BOUNDS.lines + 1 },
@@ -217,6 +219,32 @@ describe("cliScopes", () => {
       cliScopes().pipe(Effect.provide(Layer.merge(layer, makeTestEnvironment()))),
     )
     expect(result).toEqual(["repo", "workflow"])
+  })
+
+  it("runs gh with the hygiene env: no ambient token or host, prompts off", async () => {
+    const { layer, calls } = makeRecordingSpawner(() => ({ lines: [], exitCode: 0 }))
+    const ambient = Object.fromEntries(
+      [...GITHUB_TOKEN_ENV_VARS, ...GITHUB_ENTERPRISE_TOKEN_ENV_VARS, "GH_HOST"].map((name) => [
+        name,
+        "ambient",
+      ]),
+    )
+    await Effect.runPromise(
+      cliScopes().pipe(
+        Effect.provide(Layer.merge(layer, makeTestEnvironment({ ...ambient, PATH: "/usr/bin" }))),
+      ),
+    )
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.env).toEqual({ PATH: "/usr/bin", ...GH_ENV_OVERRIDES.set })
+  })
+})
+
+describe("GH_ENV_OVERRIDES", () => {
+  it("unsets each variable gh reads a token or a host from, and sets none of them", () => {
+    for (const name of [...GITHUB_TOKEN_ENV_VARS, ...GITHUB_ENTERPRISE_TOKEN_ENV_VARS, "GH_HOST"]) {
+      expect(GH_ENV_OVERRIDES.unset).toContain(name)
+      expect(Object.keys(GH_ENV_OVERRIDES.set)).not.toContain(name)
+    }
   })
 })
 

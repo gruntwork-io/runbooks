@@ -11,6 +11,8 @@ import {
 } from "@runbooks/blocks-core/contract"
 import type { ProviderConfig, ProviderInfo } from "../credential/provider.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
+import { jsonAround } from "../test-utils/jsonAround.ts"
+import { settle } from "../test-utils/settle.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
@@ -86,9 +88,8 @@ const find = defineTask({
             Effect.onInterrupt(() => Effect.sync(() => void stopped.push("hang"))),
           )
         case "sized":
-          // A reply whose JSON, `{"said":"…"}`, is `request.chars` characters.
           return Effect.succeed({
-            said: "x".repeat(request.chars - JSON.stringify({ said: "" }).length),
+            said: "x".repeat(request.chars - jsonAround((text) => ({ said: text }))),
           })
         case "wait":
           return Effect.gen(function* () {
@@ -399,11 +400,11 @@ describe("a task's lookup, asked by a person", () => {
 
   it("takes a request of 4096 characters as JSON at the protocol, and refuses one of a character more, before any block sees it", () => {
     const payload = Schema.toCodecJson(Lookup.payloadSchema)
-    // `{"ask":"…"}` is 10 characters round the text.
+    const askOf = (text: string) => ({ ask: text })
     const request = (chars: number) => ({
       session: "s1",
       block: "find",
-      request: { ask: "x".repeat(chars - 10) },
+      request: askOf("x".repeat(chars - jsonAround(askOf))),
     })
     expect(JSON.stringify(request(4_096).request).length).toBe(4_096)
     expect(() => Schema.decodeUnknownSync(payload)(request(4_096))).not.toThrow()
@@ -418,7 +419,7 @@ describe("a task's lookup, asked by a person", () => {
           return yield* Effect.forkChild(asks(person, session, { ask: "wait", gate }))
         }),
       )
-      for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow
+      yield* settle
       return open
     })
 
@@ -446,7 +447,7 @@ describe("a task's lookup, asked by a person", () => {
       Effect.gen(function* () {
         yield* signIn
         const fiber = yield* Effect.forkChild(asks(person, session, { ask: "hang" }))
-        for (let turn = 0; turn < 20; turn++) yield* Effect.yieldNow
+        yield* settle
         yield* Fiber.interrupt(fiber)
         expect(stopped).toEqual(["hang"])
         const open = yield* holding(person, session, ["h0", "h1", "h2", "h3"])

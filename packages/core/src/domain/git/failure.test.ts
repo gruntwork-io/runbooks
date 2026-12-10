@@ -260,12 +260,21 @@ const KNOWN_LIMIT: ReadonlyArray<
   ],
 ]
 
-/**
- * One line of each kind, in the order gitFailureOf reads them: a stderr
- * with lines of two kinds reads as the earlier, wherever its line is. The
- * last is git's line after any ssh failure, read only when no other says
- * more.
- */
+type ReadKind = Exclude<GitFailure["kind"], "other" | "stoppedByRunbooks">
+
+const READ_KINDS: Record<ReadKind, true> = {
+  hostKeyNotTrusted: true,
+  stalled: true,
+  unreachable: true,
+  authenticationRefused: true,
+  repositoryNotFound: true,
+  dubiousOwnership: true,
+  branchExists: true,
+  objectsMissing: true,
+  sparseUnsupported: true,
+}
+
+// The last is git's line after any ssh failure, read only when no other says more.
 const PRECEDENCE: ReadonlyArray<readonly [kind: GitFailure["kind"], line: string]> = [
   ["dubiousOwnership", "fatal: detected dubious ownership in repository at '/srv/infra'"],
   ["branchExists", "fatal: a branch named 'main' already exists"],
@@ -282,6 +291,14 @@ const PRECEDENCE: ReadonlyArray<readonly [kind: GitFailure["kind"], line: string
 const kindOf = (stderr: string) => gitFailureOf({ stderr }).kind
 
 describe("gitFailureOf", () => {
+  it("has a line in the precedence and a row in what git said for each kind it reads", () => {
+    const kinds = Object.keys(READ_KINDS).sort()
+    const kindsIn = (found: ReadonlyArray<string>) =>
+      [...new Set(found)].filter((kind) => kind !== "other").sort()
+    expect(kindsIn(PRECEDENCE.map(([kind]) => kind))).toEqual(kinds)
+    expect(kindsIn(SAID.map(([, , kind]) => kind))).toEqual(kinds)
+  })
+
   it.each(SAID)("reads %s as its failure: %s", (_source, stderr, kind) => {
     expect(kindOf(stderr)).toBe(kind)
   })

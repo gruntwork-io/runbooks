@@ -9,6 +9,8 @@ import {
 } from "@runbooks/blocks-core/form"
 import { parseYaml, yamlData } from "../../document/yamlData.ts"
 import { goRegexRule } from "./goRegex.ts"
+import { parseRuleText } from "./ruleText.ts"
+import { showWhenProblems } from "./showWhen.ts"
 import {
   boilerplateFileIn,
   joinedPath,
@@ -43,6 +45,74 @@ const goRule = (pattern: string, message?: string) =>
 
 const length = (min: number, max: number, message?: string) =>
   LengthRule.make({ kind: "length", min, max, ...(message === undefined ? {} : { message }) })
+
+const MALFORMED = [
+  "x-sections:",
+  "  - { name: Where }",
+  "  - { name: Nowhere }",
+  "  - { name: Where, collapsed: yes }",
+  "  - { collapsed: true }",
+  "  - just text",
+  "variables:",
+  "  - name: region",
+  "    x-section: Where",
+  "    order: 1.5",
+  "    x-locked: yes",
+  "    x-hidden: 1",
+  "    sensitive: maybe",
+  "    x-show-when: Mode",
+  "  - name: region",
+  "    type: map",
+  "    description: [a, list]",
+  "    x-section: { a: 1 }",
+  "    x-schema: [email]",
+  "    x-schema-instance-label: [x]",
+  "  - name: size",
+  "    type: enum",
+  "    options: [small, [nested], { label: no value }]",
+  "    validations: required",
+  "  - name: tags",
+  "    type: list",
+  "    x-options: not a reference",
+  "    validations: [required, 3]",
+  `    default: ${"[".repeat(MAX_VALUE_DEPTH + 1)}x${"]".repeat(MAX_VALUE_DEPTH + 1)}`,
+].join("\n")
+
+const WOULD_DO_NOTHING = [
+  "variables:",
+  "  - name: name",
+  "    validations:",
+  "      - { type: regex, regex: '[' }",
+  "      - regex",
+  "      - { type: length, min: 3 }",
+  "      - { type: length, min: x, max: 9 }",
+  "      - { message: no type }",
+  "  - { name: tags, type: list, options: [a] }",
+  "  - { name: count, type: int, options: [1], x-options: [2] }",
+  "  - { name: mode, type: enum }",
+  "  - { name: size, type: enum, options: [] }",
+  "  - { name: hidden, x-hidden: 'true' }",
+].join("\n")
+
+const EVERY_SETTING_WRONG = [
+  "variables:",
+  "  - name: a",
+  "    type: map",
+  "    order: x",
+  "    description: [1]",
+  "    options: [a]",
+  "    x-options: [1]",
+  "    validations: 5",
+  "    sensitive: maybe",
+  "    x-schema: 7",
+  "    x-schema-instance-label: [1]",
+  "    x-section: [1]",
+  "    x-locked: maybe",
+  "    x-hidden: maybe",
+  "    x-show-when: 3",
+].join("\n")
+
+const isClause = (text: string) => !/^\p{Lu}/u.test(text) && !/[.!?]$/.test(text)
 
 describe("a boilerplate config's form", () => {
   it("reads each setting of a field", () => {
@@ -289,39 +359,7 @@ describe("a boilerplate config's form", () => {
   })
 
   it("finds each malformed setting, at its path, naming the field", () => {
-    const { problems } = read(
-      [
-        "x-sections:",
-        "  - { name: Where }",
-        "  - { name: Nowhere }",
-        "  - { name: Where, collapsed: yes }",
-        "  - { collapsed: true }",
-        "  - just text",
-        "variables:",
-        "  - name: region",
-        "    x-section: Where",
-        "    order: 1.5",
-        "    x-locked: yes",
-        "    x-hidden: 1",
-        "    sensitive: maybe",
-        "    x-show-when: Mode",
-        "  - name: region",
-        "    type: map",
-        "    description: [a, list]",
-        "    x-section: { a: 1 }",
-        "    x-schema: [email]",
-        "    x-schema-instance-label: [x]",
-        "  - name: size",
-        "    type: enum",
-        "    options: [small, [nested], { label: no value }]",
-        "    validations: required",
-        "  - name: tags",
-        "    type: list",
-        "    x-options: not a reference",
-        "    validations: [required, 3]",
-        `    default: ${"[".repeat(MAX_VALUE_DEPTH + 1)}x${"]".repeat(MAX_VALUE_DEPTH + 1)}`,
-      ].join("\n"),
-    )
+    const { problems } = read(MALFORMED)
     expect(problems).toEqual([
       {
         path: ["variables", 0, "order"],
@@ -417,24 +455,79 @@ describe("a boilerplate config's form", () => {
     ])
   })
 
+  it("gives the problems of a field with every setting wrong in the order its settings are read", () => {
+    const keys = read(EVERY_SETTING_WRONG).problems.map((problem) => problem.path.at(-1))
+    expect(keys).toEqual([
+      "order",
+      "description",
+      "options",
+      "x-options",
+      "validations",
+      "sensitive",
+      "x-schema",
+      "x-schema-instance-label",
+      "x-section",
+      "x-locked",
+      "x-hidden",
+      "x-show-when",
+    ])
+  })
+
+  it("words each problem it finds, and each rule text's and show-when's, as a clause: no capital first, no closing period", () => {
+    const messages = [
+      EVERY_SETTING_WRONG,
+      MALFORMED,
+      WOULD_DO_NOTHING,
+      "- a list",
+      "variables: none",
+    ]
+      .flatMap((yaml) => read(yaml).problems)
+      .map(({ message }) => message)
+    const ruleTexts = [
+      "length(1)",
+      "length(a, 2)",
+      "length(1, b)",
+      "length(3, 1)",
+      `length(1, ${"9".repeat(30)})`,
+      "regex(abc)",
+      'regex("a"b")',
+      "regex(",
+    ]
+    for (const text of ruleTexts) {
+      const parsed = parseRuleText(text)
+      if (parsed?._tag === "Failure") messages.push(parsed.failure.problem)
+      else throw new Error(`${text} is no problem`)
+    }
+    const text = (name: string, showWhen?: Record<string, string[]>): Field => ({
+      name,
+      type: "string",
+      description: "",
+      required: false,
+      validations: [],
+      sensitive: false,
+      locked: false,
+      hidden: false,
+      ...(showWhen && { showWhen }),
+    })
+    const mode: Field = {
+      ...text("Mode"),
+      type: "enum",
+      options: { _tag: "Listed", values: ["a", "b"] },
+    }
+    for (const problem of showWhenProblems([
+      mode,
+      text("Gone", { Missing: ["x"] }),
+      text("Wrong", { Mode: ["c"] }),
+      text("One", { Two: ["x"] }),
+      text("Two", { One: ["x"] }),
+    ]))
+      messages.push(problem.message)
+    expect(messages.filter((message) => !isClause(message))).toEqual([])
+    expect(messages.length).toBeGreaterThan(ruleTexts.length)
+  })
+
   it("finds each setting that would do nothing: a validation it can't check, options where the type takes none, an enum with no options", () => {
-    const { problems } = read(
-      [
-        "variables:",
-        "  - name: name",
-        "    validations:",
-        "      - { type: regex, regex: '[' }",
-        "      - regex",
-        "      - { type: length, min: 3 }",
-        "      - { type: length, min: x, max: 9 }",
-        "      - { message: no type }",
-        "  - { name: tags, type: list, options: [a] }",
-        "  - { name: count, type: int, options: [1], x-options: [2] }",
-        "  - { name: mode, type: enum }",
-        "  - { name: size, type: enum, options: [] }",
-        "  - { name: hidden, x-hidden: 'true' }",
-      ].join("\n"),
-    )
+    const { problems } = read(WOULD_DO_NOTHING)
     const bounds =
       "needs two finite numbers, its least and greatest length, such as { type: length, min: 1, max: 20 }"
     expect(problems).toEqual([

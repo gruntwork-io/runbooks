@@ -54,6 +54,13 @@ describe("the e2e specs' counterparts", () => {
     expect(ASSERTION_HELPERS.filter((helper) => !definesHelper(fixtures, helper))).toEqual([])
   })
 
+  it("test each assertion helper in clean-checks.spec.ts, in a describe of its name", () => {
+    const spec = textOf("e2e/clean-checks.spec.ts")
+    expect(
+      ASSERTION_HELPERS.filter((helper) => !spec.includes(`test.describe("${helper}"`)),
+    ).toEqual([])
+  })
+
   it("say, of each spec with no counterpart, what it tested", () => {
     expect(
       Object.entries(E2E_COUNTERPARTS)

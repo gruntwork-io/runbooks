@@ -2,11 +2,18 @@ import { describe, it, expect, afterEach } from "bun:test"
 import { Effect, Fiber, Option } from "effect"
 import { TestClock } from "effect/testing"
 import { ERROR_TEXT_BOUNDS } from "@runbooks/core/services/ProcessSpawner"
+import { UNPARSEABLE_FORGE_HOSTS } from "@runbooks/core/test-utils/unparseableForgeHosts"
 import { FORGE_HTTP, makeForgeHttp } from "./forgeHttp.ts"
 import { GitLabHttpClientLive, makeGitLabHttpClient } from "./GitLabHttpClient.ts"
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import { GitLabApiError } from "@runbooks/core/errors"
-import { makeFakeFetch, makeHangingFetch, makeHeldFetch, paced } from "../test-utils/FakeFetch.ts"
+import {
+  makeFakeFetch,
+  makeHangingFetch,
+  makeHeldFetch,
+  paced,
+  stepToReadPages,
+} from "../test-utils/FakeFetch.ts"
 import { serveForge, trustingTestCa } from "../test-utils/TlsStandIn.ts"
 
 const originalFetch = globalThis.fetch
@@ -230,7 +237,6 @@ describe("GitLabHttpClient bounds", () => {
     expect(pages).toBeLessThan(needed + 5)
   })
 
-  // A whole list has 2 minutes, on top of each request's 30 seconds.
   describe("a list's FORGE_HTTP.listMillis", () => {
     const pageNumber = (url: string) => Number(new URL(url).searchParams.get("page"))
 
@@ -239,7 +245,7 @@ describe("GitLabHttpClient bounds", () => {
       globalThis.fetch = held.fetch
       const error = await Effect.runPromise(
         paced(Effect.flip(listLabels), held, {
-          stepMillis: 20_000,
+          stepMillis: stepToReadPages(5),
           steps: 10,
           respond: (url) =>
             new Response(JSON.stringify(fullPage(pageNumber(url))), {
@@ -267,7 +273,7 @@ describe("GitLabHttpClient bounds", () => {
       globalThis.fetch = held.fetch
       const error = await Effect.runPromise(
         paced(Effect.flip(listLabels), held, {
-          stepMillis: 20_000,
+          stepMillis: stepToReadPages(5),
           steps: 10,
           inFlight: (step) => (step === 0 ? 1 : 5),
           respond: (url) =>
@@ -289,7 +295,7 @@ describe("GitLabHttpClient bounds", () => {
       globalThis.fetch = held.fetch
       const labels = await Effect.runPromise(
         paced(listLabels, held, {
-          stepMillis: 19_000,
+          stepMillis: stepToReadPages(5) * 0.95,
           steps: 10,
           respond: (url) =>
             pageNumber(url) < 6
@@ -862,11 +868,9 @@ describe("GitLabHttpClient — self-hosted base URL", () => {
     expect(urls).toContain("https://gitlab.com/api/v4/user")
   })
 
-  // Mirrors GitHubHttpClient's resolveHost: a base URL that was given but
-  // doesn't parse is a caller error, never a reason to use gitlab.com.
+  // A base URL that was given but doesn't parse is never a reason to use gitlab.com.
   it.each([
-    "https://ho%st",
-    "ftp://gitlab.corp",
+    ...UNPARSEABLE_FORGE_HOSTS,
     "https://[fe80::1%eth0]",
     "https://a$(id).example",
     "https://a`id`.example",
@@ -1059,7 +1063,7 @@ describe("GitLabHttpClient — repository browser", () => {
         ),
         held,
         {
-          stepMillis: 25_000,
+          stepMillis: stepToReadPages(4),
           steps: 10,
           respond: (url) => {
             const page = Number(new URL(url).searchParams.get("page"))

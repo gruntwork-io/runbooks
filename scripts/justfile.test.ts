@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { readFileSync } from "node:fs"
 import path from "node:path"
 
 const ROOT = path.resolve(import.meta.dir, "..")
@@ -10,24 +11,14 @@ const FETCHES = ["fetch-boilerplate", "fetch-plugins"]
 const INSTALL = "_bun-install"
 const INSTALL_BODY = "@mise x bun -- bun scripts/bun-install.ts"
 
-/**
- * The recipes that run nothing from node_modules or the repo's packages, so
- * need no install. Every other recipe reaches INSTALL through its
- * dependencies, so a checkout just cloned or pulled needs no `bun install`.
- */
-const NEEDS_NO_INSTALL = [
-  // Lists the recipes.
-  "default",
-  // Removes what the build and the fetches wrote.
-  "clean",
-  INSTALL,
-  // Reads folders with Node's own modules, and runs before an install.
-  "_no-nested-node-modules",
-  // Runs the CLI a package holds, which needs no node_modules.
-  "check-packaged-cli",
-  // Installs docs/'s own dependencies, from docs/bun.lock.
-  "test-docs",
-]
+const NEEDS_NO_INSTALL: Readonly<Record<string, string>> = {
+  default: "lists the recipes",
+  clean: "removes build output",
+  [INSTALL]: "is the install",
+  "_no-nested-node-modules": "runs a script that imports only Node's modules",
+  "check-packaged-cli": "runs the package's compiled CLI",
+  "test-docs": "installs the docs site's own packages",
+}
 
 interface Dump {
   readonly modules: Readonly<Record<string, unknown>>
@@ -86,18 +77,42 @@ describe("the justfile", () => {
       )
     }
     expect(
-      NEEDS_NO_INSTALL.filter((recipe) => !dependencies.has(recipe)),
+      Object.keys(NEEDS_NO_INSTALL).filter((recipe) => !dependencies.has(recipe)),
       "NEEDS_NO_INSTALL names a recipe the justfile doesn't have",
     ).toEqual([])
     expect(
       [...dependencies.keys()].filter(
-        (recipe) => !NEEDS_NO_INSTALL.includes(recipe) && !installs(recipe),
+        (recipe) => !Object.hasOwn(NEEDS_NO_INSTALL, recipe) && !installs(recipe),
       ),
       `add ${INSTALL} to each of these recipes' dependencies, or, if it runs nothing from node_modules or the repo's packages, to NEEDS_NO_INSTALL with the reason`,
     ).toEqual([])
     expect(
-      NEEDS_NO_INSTALL.filter((recipe) => installs(recipe)),
+      Object.keys(NEEDS_NO_INSTALL).filter((recipe) => installs(recipe)),
       "these recipes install, so take them out of NEEDS_NO_INSTALL",
+    ).toEqual([])
+    expect(
+      Object.entries(NEEDS_NO_INSTALL)
+        .filter(([, reason]) => reason.trim() === "")
+        .map(([recipe]) => recipe),
+      "NEEDS_NO_INSTALL gives each recipe its reason",
+    ).toEqual([])
+  })
+
+  it("asks for the same cleanup of a nested node_modules in each entry point: _no-nested-node-modules, and package.json's typecheck and test", () => {
+    const SCRIPT = "scripts/no-nested-node-modules.ts"
+    const recipe = dump(ROOT).recipes["_no-nested-node-modules"]
+    expect(JSON.stringify(recipe?.body)).toContain(SCRIPT)
+    const { scripts } = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as {
+      readonly scripts: Readonly<Record<string, string>>
+    }
+    expect(
+      ["typecheck", "test"].filter((name) => !scripts[name]?.startsWith(`bun ${SCRIPT} && `)),
+    ).toEqual([])
+    const dependencies = dependenciesOf(ROOT)
+    expect(
+      ["typecheck", "test-unit"].filter(
+        (name) => !dependencies.get(name)?.includes("_no-nested-node-modules"),
+      ),
     ).toEqual([])
   })
 

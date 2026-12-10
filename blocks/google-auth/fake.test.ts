@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { type FakeAnswer, openFake, refusalOf } from "@runbooks/core/test-utils/fakePluginCalls"
 import { GOOGLE_FAKE, googleFake } from "./fake.ts"
+import { GOOGLE_REGIONS } from "./regions.ts"
 
 // What the Google fake answers to a call a block never sends, in the words
 // of the Google plugin's refusals.
@@ -510,5 +511,16 @@ describe("the Google fake's refusal of a pin to a project the login can't read",
       message:
         "The block uses project fake-project-dev, which fake-deployer@fake-project-prod.iam.gserviceaccount.com can't read. Sign in as an identity with access to it.",
     })
+  })
+})
+
+describe("GoogleAuth's regions", () => {
+  it("lists each region once, each a region name the fake takes as a default region", async () => {
+    const values = GOOGLE_REGIONS.map(({ value }) => value)
+    expect(new Set(values).size).toBe(values.length)
+    for (const value of values) {
+      const { configured } = await openFake(GOOGLE_FAKE, { settings: { defaultRegion: value } })
+      expect([value, "result" in configured]).toEqual([value, true])
+    }
   })
 })

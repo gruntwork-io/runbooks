@@ -10,18 +10,12 @@
  * out (`INVISIBLE_CHARACTER`), or percent-decoded. A scrubber that takes out
  * part of a token and leaves a run of it has not hidden it.
  *
- * It imports no other module of the repository than `invisible.ts`, so the
- * tests that use it also run on an older tree, to show where they fail.
+ * The tests that use it also run on an older tree, to show where they fail.
  */
 import { codePointName, INVISIBLE_CHARACTER } from "../document/invisible.ts"
 
-/**
- * How many characters of a secret in a row are a leak. It is
- * MIN_SECRET_LENGTH in `redact.ts`, the shortest value redaction looks for,
- * but a literal: a change of that number must not change what these checks
- * hold the scrubbers to.
- */
-const RUN_LENGTH = 8
+/** A literal, not MIN_SECRET_LENGTH: a change of that number must not change what these checks hold the scrubbers to. */
+export const RUN_LENGTH = 8
 
 const PLAIN_TOKEN = "Kx7aq2ZpkW9mR3tY2vLb8NcD4hQ"
 const SYMBOL_TOKEN = "Kx7/q+Zp=W9mR3tY2vLb8NcD4hQ"
@@ -253,6 +247,51 @@ const SOURCE_SHAPES: ReadonlyArray<Hidden> = [
   ),
 ]
 
+const STRIPPED_URL_SHAPES: ReadonlyArray<Hidden> = [
+  asGiven(
+    "userAndPassword",
+    "the password in an http URL's userinfo",
+    PLAIN_TOKEN,
+    `https://user:${PLAIN_TOKEN}@example.com/o/r.git`,
+  ),
+  asGiven(
+    "userOnly",
+    "the whole userinfo of an http URL",
+    PLAIN_TOKEN,
+    `http://${PLAIN_TOKEN}@example.com/o/r.git`,
+  ),
+  asGiven(
+    "emptyPassword",
+    "the user name of an http URL whose password is empty",
+    PLAIN_TOKEN,
+    `https://${PLAIN_TOKEN}:@example.com/o/r.git`,
+  ),
+  asGiven(
+    "sshPassword",
+    "the password of an ssh URL",
+    PLAIN_TOKEN,
+    `ssh://git:${PLAIN_TOKEN}@example.com/o/r.git`,
+  ),
+  asGiven(
+    "atInPassword",
+    "a password that holds an @, in an http URL's userinfo",
+    AT_TOKEN,
+    `https://user:${AT_TOKEN}@example.com/o/r.git`,
+  ),
+  asGiven(
+    "query",
+    "the value of a parameter in a URL's query",
+    PLAIN_TOKEN,
+    `https://example.com/o/r.git?token=${PLAIN_TOKEN}`,
+  ),
+  asGiven(
+    "fragment",
+    "a URL's fragment",
+    PLAIN_TOKEN,
+    `https://example.com/o/r.git#${PLAIN_TOKEN}`,
+  ),
+]
+
 const WHITESPACE_CHARACTER = "whitespace character"
 const CONTROL_CHARACTER = "control character"
 const FORMAT_CHARACTER = "format character"
@@ -368,6 +407,13 @@ export const SCRUBBERS = {
     splits: false,
     fix: (how) => `make redactSourceCredentials remove a credential that is ${how}`,
   },
+  stripUrlCredentials: {
+    label: "stripUrlCredentials",
+    file: "packages/core/src/domain/git/url.ts",
+    cases: STRIPPED_URL_SHAPES,
+    splits: false,
+    fix: (how) => `make stripUrlCredentials remove a secret that is ${how}`,
+  },
   gitCredentialProvider: {
     label: "the git credential provider's sign-in error",
     file: "packages/core/src/domain/gitAuth/live.ts",
@@ -399,14 +445,7 @@ const URL_USER_NOT_COVERED =
   "not covered yet: a token in a URL's user name, with no password or an empty one, is not found, and the pattern for a URL's password needs user:password@"
 const EXACT_MATCH_ONLY = "exact match only: a template's error quotes the value as it was given"
 
-/**
- * The cases in which a scrubber is known to let a run of a token through.
- *
- * This list only shrinks: an entry is removed when its case is fixed, and
- * none is added without the reason it is safe.
- *
- * An entry whose case passes fails its test, so the list can't go stale.
- */
+/** The cases in which a scrubber is known to let a run of a token through. */
 export const SCRUBBER_EXEMPTIONS: ReadonlyArray<Exemption> = [
   { scrubber: "redactSecrets", transform: "crlf", reason: WHITESPACE_NOT_COVERED },
   ...REDACT_SECRETS_WHITESPACE.map((codePoint): Exemption => ({

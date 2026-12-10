@@ -21,6 +21,7 @@ import { RUNBOOK_FILE_LIMITS } from "../document/files.ts"
 import { MarkdownRefusal } from "../document/tree.ts"
 import { scriptSources } from "../domain/exec/scriptTask.ts"
 import { MAX_SETTINGS_BYTES } from "../services/SettingsFile.ts"
+import { jsonAround } from "../test-utils/jsonAround.ts"
 import { RUN_ENV_LIMITS } from "./envLimits.ts"
 import {
   ActResult,
@@ -132,12 +133,16 @@ import {
   WINDOW_COMMANDS,
   WindowCommandSent,
   type WatchMode,
+  CredentialApproval,
+  RunApproval,
 } from "./protocol.ts"
 
 const session = Schema.decodeUnknownSync(SessionId)("s1")
 const blockId = Schema.decodeUnknownSync(BlockId)
 
 const STRICT = { onExcessProperty: "error" } as const
+
+const noteOf = (text: string) => ({ note: text })
 
 const OTHER_THAN_TASK = [
   { class: "display", step: false, effects: [] },
@@ -351,9 +356,10 @@ describe("engine protocol", () => {
 
     const secret = "s3cr3t-value-never-shown"
     const fill = (chars: number) => secret + "x".repeat(chars - secret.length)
-    // `{"token":"…"}` is 12 characters around the value.
-    expect(message({ token: fill(LIMITS.maxValuesChars - 12) })).toBe("decoded")
-    const over = message({ token: fill(LIMITS.maxValuesChars - 11) })
+    const token = (text: string) => ({ token: text })
+    const around = jsonAround(token)
+    expect(message(token(fill(LIMITS.maxValuesChars - around)))).toBe("decoded")
+    const over = message(token(fill(LIMITS.maxValuesChars - around + 1)))
     expect(over).toContain(`Expected values of at most ${LIMITS.maxValuesChars} characters`)
     expect(over).toContain('at ["values"]')
     expect(over).not.toContain(secret)
@@ -377,10 +383,10 @@ describe("engine protocol", () => {
     )
     const secret = "s3cr3t-output-never-shown"
     const fill = (chars: number) => secret + "x".repeat(chars - secret.length)
-    // `[{"block":"b","key":"k","value":"…"}]` is 36 characters around the value.
-    const one = (chars: number) => [{ block: "b", key: "k", value: fill(chars) }]
-    expect(message(one(LIMITS.maxValuesChars - 36))).toBe("decoded")
-    const over = message(one(LIMITS.maxValuesChars - 35))
+    const one = (text: string) => [{ block: "b", key: "k", value: text }]
+    const around = jsonAround(one)
+    expect(message(one(fill(LIMITS.maxValuesChars - around)))).toBe("decoded")
+    const over = message(one(fill(LIMITS.maxValuesChars - around + 1)))
     expect(over).toContain(`Expected outputs of at most ${LIMITS.maxValuesChars} characters`)
     expect(over).toContain('at ["outputs"]')
     expect(over).not.toContain(secret)
@@ -405,9 +411,10 @@ describe("engine protocol", () => {
     )
     const secret = "s3cr3t-part-never-shown"
     const fill = (chars: number) => secret + "x".repeat(chars - secret.length)
-    // `{"b":[{"key":"k","value":"…"}]}` is 30 characters around the value.
-    expect(message({ b: [{ key: "k", value: fill(LIMITS.maxValuesChars - 30) }] })).toBe("decoded")
-    const over = message({ b: [{ key: "k", value: fill(LIMITS.maxValuesChars - 29) }] })
+    const part = (text: string) => ({ b: [{ key: "k", value: text }] })
+    const around = jsonAround(part)
+    expect(message(part(fill(LIMITS.maxValuesChars - around)))).toBe("decoded")
+    const over = message(part(fill(LIMITS.maxValuesChars - around + 1)))
     expect(over).toContain(`Expected parts of at most ${LIMITS.maxValuesChars} characters`)
     expect(over).toContain('at ["parts"]')
     expect(over).not.toContain(secret)
@@ -692,8 +699,7 @@ describe("engine protocol", () => {
     const view = taskView(Schema.decodeUnknownSync(json)({ ...base, findings }))
     expect(view.findings).toEqual(findings)
     expect(Schema.encodeSync(json)(view)).toEqual({ ...base, findings })
-    // As JSON, `{"note":"x...x"}` is 11 characters and the note.
-    const note = (chars: number) => ({ note: "x".repeat(chars - 11) })
+    const note = (chars: number) => ({ note: "x".repeat(chars - jsonAround(noteOf)) })
     expect(JSON.stringify(note(LIMITS.maxFindingsChars)).length).toBe(LIMITS.maxFindingsChars)
     expect(
       taskView(Schema.decodeUnknownSync(json)({ ...base, findings: note(LIMITS.maxFindingsChars) }))
@@ -870,8 +876,7 @@ describe("engine protocol", () => {
         viewData,
       )
     }
-    // As JSON, `{"note":"x...x"}` is 11 characters and the note: the data at its limit is kept, one more is no view.
-    const note = (chars: number) => ({ note: "x".repeat(chars - 11) })
+    const note = (chars: number) => ({ note: "x".repeat(chars - jsonAround(noteOf)) })
     expect(LIMITS.maxViewDataChars).toBe(524_288)
     expect(JSON.stringify(note(LIMITS.maxViewDataChars)).length).toBe(LIMITS.maxViewDataChars)
     const read = (data: Schema.Json) => ({ _tag: "Read" as const, data })
@@ -4078,5 +4083,65 @@ describe("a session's trust, which a person may keep until its runbook changes",
       remote: true,
     })
     expect(() => Schema.decodeUnknownSync(SessionSummary)({ ...summary, remote: false })).toThrow()
+  })
+})
+
+describe("LIMITS, which come from one another", () => {
+  it("keeps 128 full log batches of events, and bounds a next run to a log batch and a quarter of an events page", () => {
+    expect(LIMITS.maxLogBatchChars).toBeGreaterThanOrEqual(LIMITS.maxLogLineLength)
+    expect<number>(LIMITS.keptEventChars).toBe(128 * LIMITS.maxLogBatchChars)
+    expect(LIMITS.maxNextRunChars).toBe(LIMITS.maxLogBatchChars)
+    expect<number>(LIMITS.maxNextRunChars).toBe(LIMITS.maxEventPageChars / 4)
+    expect(128 * LIMITS.maxNextRunChars).toBeLessThanOrEqual(LIMITS.keptEventChars)
+  })
+
+  it("waits for renders twice as long as one may take", () => {
+    expect<number>(LIMITS.maxRenderWaitMillis).toBe(2 * LIMITS.previewTimeLimitMillis)
+  })
+
+  it("gives the text of eight generated files at their largest", () => {
+    expect<number>(LIMITS.maxGeneratedChars).toBe(8 * LIMITS.maxGeneratedFileBytes)
+  })
+
+  it("renders eight times what a template's folder may hold, in memory 2.5 times the worst a render of it takes", () => {
+    expect<number>(LIMITS.maxRenderedBytes).toBe(8 * RUNBOOK_FILE_LIMITS.folderBytes)
+    expect(LIMITS.maxRenderMemoryBytes).toBeGreaterThanOrEqual(2.5 * 6.4 * LIMITS.maxRenderedBytes)
+  })
+})
+
+describe("the engine's events", () => {
+  const tagOf = (member: (typeof EngineEvent.members)[number]) => member.fields._tag.schema.literal
+
+  it("each carry the session, in the envelope that holds them", () => {
+    expect(EventEnvelope.fields.session).toBe(SessionId)
+    expect(EventEnvelope.fields.event).toBe(EngineEvent)
+  })
+
+  it("name their block by its id, and the events that name none are these", () => {
+    const named = EngineEvent.members.filter((member) => "block" in member.fields)
+    expect(
+      named.filter((member) => (member.fields as { block?: unknown }).block !== BlockId),
+    ).toEqual([])
+    expect(EngineEvent.members.filter((member) => !("block" in member.fields)).map(tagOf)).toEqual([
+      "TrustChanged",
+      "DocumentChanged",
+      "ReloadHeldChanged",
+      "Unwatched",
+      "NotSavedChanged",
+      "ShownChanged",
+      "ApprovalRequested",
+      "ApprovalResolved",
+      "Warning",
+      "SessionRenamed",
+      "SessionClosed",
+    ])
+  })
+
+  it("name a block that shows by its place, and an approval's block by the approval's id", () => {
+    const shown = EngineEvent.members.find((member) => tagOf(member) === "ShownChanged")
+    expect(shown?.fields).toHaveProperty("shown", ShownView)
+    expect(ShownView.fields.index).toBeDefined()
+    expect(RunApproval.fields.block).toBe(BlockId)
+    expect(CredentialApproval.fields.block).toBe(BlockId)
   })
 })

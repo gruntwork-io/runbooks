@@ -3,6 +3,7 @@ import { type ChildProcess, spawn, spawnSync } from "node:child_process"
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { Schema } from "effect"
+import { STOP_GRACE_MS } from "@runbooks/platform-node/layers/ChildProcessSpawner"
 import { EXIT, TestReport } from "./contract.ts"
 import { tempFolder } from "./test-utils/runCliForTest.ts"
 
@@ -98,8 +99,6 @@ describe("the test binary has no open", () => {
 
 describe("stopping runbooks test", () => {
   const STOP_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/command/testdata/stop")
-  /** How long a stopped script has to end before it is killed: the spawner's grace. */
-  const STOP_GRACE_MILLIS = 5_000
 
   interface Run {
     readonly cli: ChildProcess
@@ -248,7 +247,7 @@ describe("stopping runbooks test", () => {
     await eventually("the script to end", 10_000, () => !alive(script))
     r.cli.kill("SIGINT")
     const { code, exitedAt, survivors } = await finish(r)
-    expect(exitedAt - stopped).toBeLessThan(STOP_GRACE_MILLIS)
+    expect(exitedAt - stopped).toBeLessThan(STOP_GRACE_MS)
     expect(survivors).toEqual([])
     expect(reported(r)).toBe(false)
     expect(code).toBe(130)
@@ -266,7 +265,7 @@ describe("stopping runbooks test", () => {
       r.cli.kill(second)
       const ended = await finish(r)
       expect(ended.survivors).toEqual([])
-      expect(ended.exitedAt - stopped).toBeLessThan(STOP_GRACE_MILLIS)
+      expect(ended.exitedAt - stopped).toBeLessThan(STOP_GRACE_MS)
       expect(r.stderr()).toContain("Stopped at once")
       expect(r.stdout()).toBe("")
       expect(ended.code).toBe(code)

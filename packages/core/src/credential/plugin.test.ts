@@ -20,7 +20,7 @@ import {
   Stream,
 } from "effect"
 import { TestClock } from "effect/testing"
-import { CredentialError } from "@runbooks/blocks-core/contract"
+import { CredentialError, MAX_REACH_ID } from "@runbooks/blocks-core/contract"
 import * as Wire from "../plugin/generated/credential.ts"
 import { memoryPluginProcess, type PluginHandler, type PluginRefusal } from "../plugin/memory.ts"
 import {
@@ -32,7 +32,9 @@ import {
   type PluginTransportError,
   PROTOCOL_VERSION,
 } from "../plugin/transport.ts"
+import { MIN_SECRET_LENGTH } from "../domain/vcs/redact.ts"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
+import { ERROR_TEXT_BOUNDS } from "../services/ProcessSpawner.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import {
   CREDENTIAL_LIMITS,
@@ -45,7 +47,6 @@ import {
 import { type CredentialProvider, CredentialProviders, type ProviderConfig } from "./provider.ts"
 
 const STATE = "/state/s1/cloud"
-/** Long enough to be looked for: the client ignores a secret under 8 characters. */
 const SECRET = "typed-secret-0001"
 const RETURNED_SECRET = "returned-secret-0001"
 
@@ -656,6 +657,11 @@ describe("the strings a secret scan reads", () => {
 })
 
 describe("the secret rules", () => {
+  it("uses secrets long enough for the client to look for", () => {
+    expect(SECRET.length).toBeGreaterThanOrEqual(MIN_SECRET_LENGTH)
+    expect(RETURNED_SECRET.length).toBeGreaterThanOrEqual(MIN_SECRET_LENGTH)
+  })
+
   const quotesNoSecret = (error: CredentialError) => {
     expect(error.message).not.toContain(SECRET)
     expect(error.message).not.toContain(RETURNED_SECRET)
@@ -758,8 +764,10 @@ describe("the secret rules", () => {
     })
   })
 
-  // quoteLines cuts a line at 1,000 characters, which could cut a secret in two.
   it("does not show what a plugin that stopped wrote, when a line's cut splits a secret it knows", async () => {
+    const padding = ERROR_TEXT_BOUNDS.lineChars - 10
+    expect(padding).toBeLessThan(ERROR_TEXT_BOUNDS.lineChars)
+    expect(padding + RETURNED_SECRET.length).toBeGreaterThan(ERROR_TEXT_BOUNDS.lineChars)
     const error = await withProvider(
       { env: answers({ values: [value("CLOUD_TOKEN", RETURNED_SECRET, { sensitive: true })] }) },
       (provider) =>
@@ -773,7 +781,7 @@ describe("the secret rules", () => {
           error: new PluginExited({
             plugin: "test",
             code: 1,
-            stderr: `${"x".repeat(990)}${RETURNED_SECRET} was refused\n`,
+            stderr: `${"x".repeat(padding)}${RETURNED_SECRET} was refused\n`,
           }),
         },
       },
@@ -1168,6 +1176,12 @@ describe("reach and signInTo", () => {
       reaching,
     )
     expect(result).toEqual({ kind: "notSignedIn", started: 1 })
+  })
+
+  it("takes an id of the most code points the wire takes, and no more", () => {
+    const reach = (id: string) => Schema.is(Wire.ReachParams)({ level: "tenant", ids: [id] })
+    expect(reach("\u{1F600}".repeat(MAX_REACH_ID))).toBe(true)
+    expect(reach("\u{1F600}".repeat(MAX_REACH_ID + 1))).toBe(false)
   })
 
   it("takes the most ids the wire takes, and refuses more before it starts the plugin", async () => {

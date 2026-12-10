@@ -1,5 +1,6 @@
 import { Effect, Fiber } from "effect"
 import { TestClock } from "effect/testing"
+import { FORGE_HTTP } from "../layers/forgeHttp.ts"
 
 /** Bun's `fetch` also carries `preconnect`, which no test calls, so the fake's is a no-op. */
 export function makeFakeFetch(
@@ -70,6 +71,16 @@ const waitUntil = (ready: () => boolean) =>
       })
     }
   })
+
+/** The step of a `paced` list at which `pages` pages are read before FORGE_HTTP.listMillis ends it. */
+export const stepToReadPages = (pages: number): number => {
+  const step = FORGE_HTTP.listMillis / (pages + 1)
+  if (step >= FORGE_HTTP.requestMillis)
+    throw new Error(
+      `A step of ${step} ms is not under FORGE_HTTP.requestMillis (${FORGE_HTTP.requestMillis} ms): each request would time out before the list does.`,
+    )
+  return step
+}
 
 export const paced = <A, E>(
   call: Effect.Effect<A, E>,

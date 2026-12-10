@@ -3,6 +3,7 @@ import { Schema } from "effect"
 import { BlockStatus } from "@runbooks/blocks-core/status"
 import type { LookedUp } from "@runbooks/ui/lookup"
 import { installDom } from "@runbooks/ui/test-dom"
+import { markedOneLine } from "@runbooks/core/document/invisible"
 import { codePointName, FieldView } from "@runbooks/core/protocol"
 import type { ChangesReply, PullRequestReply } from "./asks.ts"
 import type { PullRequestFindings } from "./findings.ts"
@@ -40,7 +41,6 @@ const makeLookup = () => {
   return { asked, stopped, lookup: lookup as never }
 }
 
-/** The frame's one-line drawing (`ViewProps.oneLine`) as these tests see it: U+202E, U+200B, a tab and a line break each as ‹U+XXXX›. */
 const oneLine = (text: string) =>
   text.replace(/[\u202E\u200B\t\r\n]/gu, (found) => `‹${codePointName(found.codePointAt(0) ?? 0)}›`)
 
@@ -129,6 +129,11 @@ const draw = (
 }
 
 describe("GitPullRequest's view asks for the repository's labels", () => {
+  it("is given a one-line drawing that marks U+202E, U+200B, a tab and a line break as the frame's does", () => {
+    for (const text of ["a\u202Eb", "a\u200Bb", "a\tb", "a\nb", "a\r\nb", "plain"])
+      expect(oneLine(text)).toBe(markedOneLine(text).replaceAll("[", "‹").replaceAll("]", "›"))
+  })
+
   it("asks once for them, when its block can run, and says it is loading in the box that is still there to type in", () => {
     const look = makeLookup()
     const { given } = draw(look, IDLE)

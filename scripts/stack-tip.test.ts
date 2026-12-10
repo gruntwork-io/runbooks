@@ -115,10 +115,28 @@ describe("below", () => {
 
 describe("isTesting", () => {
   const job = (name: string, status: string) => ({ name, status })
+  const TEST_YML = path.join(import.meta.dir, "../.github/workflows/test.yml")
+  interface Job {
+    readonly name: string
+    readonly needs?: ReadonlyArray<string>
+  }
 
   it("is a run whose Stack tip finished and a test of which is queued or running", () => {
     expect(isTesting([job("Stack tip", "completed"), job("E2E Tests", "in_progress")])).toBe(true)
     expect(isTesting([job("Stack tip", "completed"), job("Unit Tests", "queued")])).toBe(true)
+  })
+
+  it("counts as a test each job test.yml's CI Summary waits on but Stack tip, and no other", () => {
+    const jobs = (Bun.YAML.parse(readFileSync(TEST_YML, "utf8")) as { jobs: Record<string, Job> })
+      .jobs
+    const tests = new Set((jobs["ci-summary"]?.needs ?? []).filter((id) => id !== "stack-tip"))
+    expect(tests.size).toBeGreaterThan(0)
+    const counted = Object.values(jobs).filter(({ name }) =>
+      isTesting([job("Stack tip", "completed"), job(name, "queued")]),
+    )
+    expect(counted.map(({ name }) => name).sort()).toEqual(
+      [...tests].map((id) => jobs[id]?.name ?? id).sort(),
+    )
   })
 
   it("is not a run still deciding, nor one whose tests were skipped", () => {

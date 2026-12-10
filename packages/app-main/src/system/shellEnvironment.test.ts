@@ -80,8 +80,8 @@ async function rejection(promise: Promise<unknown>): Promise<Error> {
 
 /** The ceiling costs a passing test nothing and is far above what a loaded machine takes to reap a killed group. */
 const until = async (holds: () => boolean) => {
-  for (let i = 0; i < 1000 && !holds(); i++) await Bun.sleep(10)
-  if (!holds()) throw new Error("It did not happen within ten seconds.")
+  for (let i = 0; i < UNTIL_MS / 10 && !holds(); i++) await Bun.sleep(10)
+  if (!holds()) throw new Error(`It did not happen within ${UNTIL_MS / 1000} seconds.`)
 }
 
 let tmpDir = ""
@@ -133,16 +133,13 @@ async function stoppedAtBound<T>(
     const start = performance.now()
     const result = await read(bound)
     expect(performance.now() - start).toBeGreaterThanOrEqual(bound - TIMER_SLACK_MS)
-    if (fs.existsSync(startedFile) || bound >= BOUND_MS * 4) {
+    if (fs.existsSync(startedFile) || bound >= LAST_BOUND_MS) {
       expect(sinceShellStarted()).toBeLessThan(bound + MARGIN_MS)
       await until(stuckGroupGone)
       return { result, bound }
     }
   }
 }
-/** A test's time limit with `stoppedAtBound`'s three bounds, the last one's margin and the wait for the group. */
-const STOPPED_TEST_MS = 60_000
-
 function gone(pid: number): boolean {
   try {
     process.kill(pid, 0)
@@ -162,12 +159,31 @@ function stuckGroupGone(): boolean {
 const BOUND_MS = 2_500
 /**
  * How much later than its bound, counted from when the shell started, a
- * stopped read may return: the timer's lateness on a busy event loop. Less
- * than the bound, so a read stopped at twice its bound fails.
+ * stopped read may return: the timer's lateness on a busy event loop.
  */
 const MARGIN_MS = 1_000
 const TIMER_SLACK_MS = 50
 const CAP_MARGIN_MS = 2_000
+const LAST_BOUND_MS = BOUND_MS * 4
+const UNTIL_MS = 10_000
+const CAP_TIMEOUT_MS = 20_000
+const STOPPED_TEST_MS = 2 * (2 * LAST_BOUND_MS - BOUND_MS + MARGIN_MS + UNTIL_MS)
+
+describe("the limits of the tests that stop a shell", () => {
+  it("keeps the margin under the bound, so a read stopped at twice its bound fails", () => {
+    expect(MARGIN_MS).toBeLessThan(BOUND_MS)
+  })
+
+  it("hangs the shell for longer than any read is allowed to take", () => {
+    expect(HANG_S * 1000).toBeGreaterThan(Math.max(CAP_TIMEOUT_MS, LAST_BOUND_MS + MARGIN_MS))
+  })
+
+  it("gives a test time for each bound, the last one's margin and the wait for the group", () => {
+    expect(STOPPED_TEST_MS).toBeGreaterThan(
+      BOUND_MS + 2 * BOUND_MS + LAST_BOUND_MS + MARGIN_MS + UNTIL_MS,
+    )
+  })
+})
 
 const loud = (bytes: number): string => `head -c ${bytes} /dev/zero | tr '\\0' x`
 
@@ -248,7 +264,7 @@ describe.skipIf(process.platform === "win32")("populateShellEnv", () => {
       platform: "linux",
       env,
       log: (line) => logged.push(line),
-      timeoutMs: 20_000,
+      timeoutMs: CAP_TIMEOUT_MS,
       outputCapBytes: 1_000,
     })
     expect(sinceShellStarted()).toBeLessThan(CAP_MARGIN_MS)
@@ -317,7 +333,7 @@ describe.skipIf(process.platform === "win32")("readLoginShellPath", () => {
       readLoginShellPath({
         platform: "linux",
         env: { SHELL: shell },
-        timeoutMs: 20_000,
+        timeoutMs: CAP_TIMEOUT_MS,
         outputCapBytes: 1_000,
       }),
     )
@@ -336,7 +352,7 @@ describe.skipIf(process.platform === "win32")("readLoginShellPath", () => {
         readLoginShellPath({
           platform: "linux",
           env: { SHELL: shell },
-          timeoutMs: 20_000,
+          timeoutMs: CAP_TIMEOUT_MS,
           outputCapBytes: 1_000,
         }),
       )

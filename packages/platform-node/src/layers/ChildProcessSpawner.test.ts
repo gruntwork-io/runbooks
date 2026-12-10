@@ -2,7 +2,21 @@ import { describe, it, expect, beforeEach, afterEach } from "bun:test"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
-import { openFileTail, TAIL_CHUNK_BYTES } from "./ChildProcessSpawner.ts"
+import { Effect } from "effect"
+import { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
+import { processSpawnerContract } from "@runbooks/core/test-utils/processSpawnerContract"
+import { ChildProcessSpawnerLive, openFileTail, TAIL_CHUNK_BYTES } from "./ChildProcessSpawner.ts"
+
+processSpawnerContract("on this machine", () => {
+  const spawn = (command: string, args: string[]) =>
+    Effect.flatMap(Effect.provide(ProcessSpawner, ChildProcessSpawnerLive), (spawner) =>
+      spawner.spawn(command, args),
+    )
+  return {
+    running: spawn("sleep", ["30"]),
+    ended: spawn("echo", ["done"]),
+  }
+})
 
 describe("openFileTail", () => {
   let dir: string

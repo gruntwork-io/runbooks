@@ -3,6 +3,7 @@ import { Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
+import { eventually } from "../test-utils/eventually.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import {
   type MemorySessionDatabase,
@@ -92,19 +93,6 @@ const withFolders = <A, E>(
     ),
   )
 }
-
-const eventually = <A, B extends A, E, R>(
-  get: Effect.Effect<A, E, R>,
-  done: (got: A) => got is B,
-): Effect.Effect<B, E, R> =>
-  Effect.gen(function* () {
-    for (let tries = 0; tries < 5000; tries++) {
-      const got = yield* get
-      if (done(got)) return got
-      yield* Effect.sleep("1 millis")
-    }
-    return yield* Effect.die(new Error("It never came."))
-  })
 
 const viewDataOf = (view: BlockView) => {
   if (view.class === "credential")

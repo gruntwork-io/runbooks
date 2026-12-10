@@ -1,5 +1,13 @@
 import { describe, expect, it } from "bun:test"
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { isBuiltin } from "node:module"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -46,6 +54,37 @@ function otherBlocks(file: string, { files }: ImportGraph): string[] {
     )
     .map(chain)
 }
+
+function loopsOf(
+  files: ReadonlyArray<string>,
+  graphOfFile: (file: string) => ImportGraph,
+): string[] {
+  return files.flatMap((file) => {
+    const loaded = graphOfFile(file).files.filter(({ name }) => name !== file)
+    for (const other of loaded) {
+      const back = graphOfFile(other.name).files.find(({ name }) => name === file)
+      if (back !== undefined)
+        return [[...other.via, other.name, ...back.via.slice(1), file].join(" -> ")]
+    }
+    return []
+  })
+}
+
+describe("loopsOf", () => {
+  it("names each file that loads itself through another, with its loop, and not one that loads a loop", () => {
+    const files = {
+      "a.ts": 'import { b } from "./b.ts"\nexport const a = () => b\n',
+      "b.ts":
+        'import { c } from "./c.ts"\nimport { a } from "./a.ts"\nexport const b = () => [a, c]\n',
+      "c.ts": "export const c = 1\n",
+      "d.ts": 'import { a } from "./a.ts"\nexport const d = a\n',
+    }
+    expect(loopsOf(Object.keys(files), (entry) => graphOf(files, {}, entry))).toEqual([
+      "a.ts -> b.ts -> a.ts",
+      "b.ts -> a.ts -> b.ts",
+    ])
+  })
+})
 
 describe("importGraph", () => {
   it("follows relative imports, aliases and string import(), and not type imports", () => {
@@ -160,11 +199,6 @@ describe("importGraph", () => {
   })
 })
 
-/**
- * Each module from outside the tree that a file of the core or the blocks
- * may load, and why it does no I/O. Their tests and the core's test-utils,
- * which only tests load, are not checked.
- */
 const CORE_MAY_LOAD: Readonly<Record<string, string>> = {
   effect:
     "data types, schemas and the runtime: its I/O is in modules of its own, effect/http and effect/socket",
@@ -200,10 +234,31 @@ const VIEWS_MAY_LOAD: Readonly<Record<string, string>> = {
   "canvas-confetti": "Finish's confetti, drawn on a canvas in the page",
 }
 
-function unnamed({ modules }: ImportGraph, view: boolean): string[] {
-  const named = view ? { ...CORE_MAY_LOAD, ...VIEWS_MAY_LOAD } : CORE_MAY_LOAD
-  return modules.filter(({ name }) => !Object.hasOwn(named, name)).map(chain)
+const WINDOW_MAY_LOAD: Readonly<Record<string, string>> = {
+  ...Object.fromEntries(Object.entries(CORE_MAY_LOAD).filter(([name]) => !isBuiltin(name))),
+  ...VIEWS_MAY_LOAD,
+  "react-dom": "draws React's tree into the page",
+  "react-dom/client": "starts the window's React tree in the page",
+  "@radix-ui/react-dropdown-menu": "the kit's menu, which opens a list over the page",
+  "@radix-ui/react-tooltip": "the kit's tooltip, which shows a note beside an element in the page",
+  "ansi-to-react": "draws a script's colours as elements in the page",
+  jszip: "writes the files a person saves as a zip in memory, which the page downloads",
+  "refractor/core": "colours code as tokens in memory",
+  "refractor/bash": "colours Bash as tokens in memory",
+  "refractor/go": "colours Go as tokens in memory",
+  "refractor/hcl": "colours HCL as tokens in memory",
+  "refractor/json": "colours JSON as tokens in memory",
+  "refractor/markdown": "colours Markdown as tokens in memory",
+  "refractor/python": "colours Python as tokens in memory",
+  "refractor/typescript": "colours TypeScript as tokens in memory",
+  "refractor/yaml": "colours YAML as tokens in memory",
 }
+
+const unnamedIn = (named: Readonly<Record<string, string>>, { modules }: ImportGraph): string[] =>
+  modules.filter(({ name }) => !Object.hasOwn(named, name)).map(chain)
+
+const unnamed = (graph: ImportGraph, view: boolean): string[] =>
+  unnamedIn(view ? { ...CORE_MAY_LOAD, ...VIEWS_MAY_LOAD } : CORE_MAY_LOAD, graph)
 
 describe("unnamed", () => {
   it("names each module not named here, and a view's module only in a file that is not a view", () => {
@@ -259,10 +314,78 @@ describe("each file of the core and the blocks", () => {
       Object.keys({ ...CORE_MAY_LOAD, ...VIEWS_MAY_LOAD }).filter((name) => !loaded.has(name)),
     ).toEqual([])
   })
+
+  it("loads no file of them that loads it in turn", () => {
+    expect(loopsOf(files, graphOfFile)).toEqual([])
+  })
+
+  it("gives each module it may load its reason", () => {
+    expect(
+      Object.entries({ ...CORE_MAY_LOAD, ...VIEWS_MAY_LOAD })
+        .filter(([, reason]) => reason.trim() === "")
+        .map(([name]) => name),
+    ).toEqual([])
+  })
+})
+
+describe("each file of the window", () => {
+  const files = [...new Bun.Glob("packages/app-renderer/src/**/*.{ts,tsx}").scanSync({ cwd: REPO })]
+    .filter(
+      (file) =>
+        !/\.test\.tsx?$/.test(file) &&
+        !file.startsWith("packages/app-renderer/src/test-utils/") &&
+        file !== "packages/app-renderer/src/testDom.ts",
+    )
+    .sort()
+  const graphs = new Map(files.map((file) => [file, importGraph(REPO, file)]))
+
+  it("is found", () => {
+    expect(files).toContain("packages/app-renderer/src/main.tsx")
+    expect(files).toContain("packages/app-renderer/src/app.tsx")
+  })
+
+  it.each(files)("%s loads only modules named as doing no Node or SDK I/O", (file) => {
+    expect(unnamedIn(WINDOW_MAY_LOAD, graphs.get(file) ?? importGraph(REPO, file))).toEqual([])
+  })
+
+  it("names only modules one of them loads", () => {
+    const loaded = new Set(
+      [...graphs.values()].flatMap((graph) => graph.modules.map(({ name }) => name)),
+    )
+    expect(Object.keys(WINDOW_MAY_LOAD).filter((name) => !loaded.has(name))).toEqual([])
+  })
+
+  it("names no Node built-in", () => {
+    expect(Object.keys(WINDOW_MAY_LOAD).filter((name) => isBuiltin(name))).toEqual([])
+  })
+
+  it("names a Node built-in and an SDK a file of it loads as unnamed", () => {
+    const graph = graphOf(
+      { "a.tsx": 'import "react"\nimport "node:fs"\nimport "@aws-sdk/client-sts"\n' },
+      {},
+      "a.tsx",
+    )
+    expect(unnamedIn(WINDOW_MAY_LOAD, graph)).toEqual([
+      "a.tsx -> node:fs",
+      "a.tsx -> @aws-sdk/client-sts",
+    ])
+  })
 })
 
 /** Loaded with no page, Radix's popover never opens: React DOM's client and Radix decide as they load. */
-const DECIDES_AS_IT_LOADS = /^(react-dom\/client|@testing-library\/react|@radix-ui\/|cmdk$)/
+const DECIDES_AS_IT_LOADS =
+  /^(react-dom\/client|@testing-library\/(react|dom)(\/|$)|@radix-ui\/|cmdk$)/
+
+describe("secretLeaks.ts", () => {
+  it("imports no module of the repository but invisible.ts, and no package", () => {
+    const graph = importGraph(REPO, "packages/core/src/test-utils/secretLeaks.ts", { types: true })
+    const direct = ({ via }: Loaded) => via.length === 1
+    expect(graph.files.filter(direct).map(({ name }) => name)).toEqual([
+      "packages/core/src/document/invisible.ts",
+    ])
+    expect(graph.modules.filter(direct)).toEqual([])
+  })
+})
 
 describe("each window, kit or block test file", () => {
   const tests = ["packages/{app-renderer,ui}/src/**/*.test.{ts,tsx}", "blocks/**/*.test.{ts,tsx}"]
@@ -391,5 +514,33 @@ describe("each block's block.ts", () => {
 
   it.each(blocks)("%s loads no Node or Bun built-in, no React and no view", (block) => {
     expect(forbidden(importGraph(REPO, block))).toEqual([])
+  })
+})
+
+describe("the CLI that runs a runbook's tests", () => {
+  const SAVES_FOR_THE_APP = [
+    "packages/platform-node/src/layers/NodeSessionDatabase.ts",
+    "packages/platform-node/src/layers/NodeSettingsFile.ts",
+  ]
+
+  it("loads neither the app's session database nor its settings file", () => {
+    for (const file of SAVES_FOR_THE_APP) expect(existsSync(path.join(REPO, file))).toBe(true)
+    const loaded = importGraph(REPO, "packages/cli/src/main.ts").files.map(({ name }) => name)
+    expect(loaded.filter((name) => SAVES_FOR_THE_APP.includes(name))).toEqual([])
+  })
+})
+
+describe("each script that runs before the packages are installed", () => {
+  const BOOTSTRAP = [
+    "scripts/bun-install.ts",
+    "scripts/no-nested-node-modules.ts",
+    "scripts/stack-tip.ts",
+    "scripts/docs/site-pages.ts",
+  ]
+
+  it.each(BOOTSTRAP)("%s loads only Node's own modules", (script) => {
+    const { files, modules } = importGraph(REPO, script)
+    expect(files.map(({ name }) => name)).toEqual([script])
+    expect(modules.filter(({ name }) => !isBuiltin(name)).map(({ name }) => name)).toEqual([])
   })
 })

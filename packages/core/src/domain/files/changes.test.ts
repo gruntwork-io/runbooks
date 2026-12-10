@@ -577,11 +577,12 @@ describe("summarizing a repository's changed files", () => {
 
   it("counts the lines of each untracked file as git would add them, however long the file: one past what the tab shows, one with no final line break, CRLF lines, an empty one", async () => {
     const bytes = (text: string) => new TextEncoder().encode(text)
+    const big = bytes("0123456789\n".repeat(60_000))
+    expect(big.length).toBeGreaterThan(LIMITS.maxRepositoryFileBytes)
     const summary = await summarize(
       {
         files: {
-          // 660,000 bytes: past the 524,288 the tab reads.
-          "big.txt": bytes("0123456789\n".repeat(60_000)),
+          "big.txt": big,
           "nofinal.txt": bytes("a\nb"),
           "crlf.txt": bytes("a\r\nb\r\n"),
           "empty.txt": bytes(""),

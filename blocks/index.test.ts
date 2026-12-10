@@ -28,11 +28,6 @@ describe("the registry", () => {
   })
 })
 
-/**
- * Each folder under blocks/ that holds a block.ts. baseline/step3.ts takes
- * the same folders, and runs each fixture in their testdata through the
- * test CLI, MCP and the app.
- */
 const BLOCK_FOLDERS = readdirSync(import.meta.dir, { withFileTypes: true })
   .filter(
     (entry) =>
@@ -357,6 +352,25 @@ const NOT_SECRETS: ReadonlySet<string> = new Set([
   "GITLAB_URI",
   "GL_HOST",
 ])
+
+describe("every credential block's sign-in methods", () => {
+  const refusal = (block: (typeof CREDENTIAL_BLOCKS)[number], props: Record<string, unknown>) => {
+    const result = Schema.decodeUnknownResult(block.props)({ title: "Sign in", ...props })
+    return Result.isFailure(result) ? String(result.failure) : undefined
+  }
+
+  for (const block of CREDENTIAL_BLOCKS)
+    it(`${block.name}: takes defaultTab and methods, each refused when it names no method of the block, or lists none`, () => {
+      expect(refusal(block, {})).toBeUndefined()
+      expect(refusal(block, { defaultTab: "no-such-tab" })).toContain(
+        "the method the block opens on",
+      )
+      expect(refusal(block, { methods: [] })).toContain("it lists no method: list one or more of")
+      expect(refusal(block, { methods: ["no-such-tab"] })).toContain(
+        "which the block has no method for",
+      )
+    })
+})
 
 describe("every credential block's envNames", () => {
   for (const block of CREDENTIAL_BLOCKS)

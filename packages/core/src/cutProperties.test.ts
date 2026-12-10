@@ -1,4 +1,4 @@
-import { describe, it } from "bun:test"
+import { describe, expect, it } from "bun:test"
 import { cutText } from "./cut-text.ts"
 import {
   holdsInvisibleCharacter,
@@ -7,6 +7,8 @@ import {
   markedOneLineWithin,
 } from "./document/invisible.ts"
 import { namedWord } from "./domain/exec/blockEnv.ts"
+import { ENGLAND } from "./test-utils/emoji.ts"
+import { shrinkOnly } from "./test-utils/shrinkOnly.ts"
 
 const atom = (...codePoints: ReadonlyArray<number>): string => String.fromCodePoint(...codePoints)
 
@@ -16,7 +18,7 @@ const ATOMS: ReadonlyArray<string> = [
   atom(0xe9),
   atom(0x1f600),
   atom(0x1f469, 0x200d, 0x1f469, 0x200d, 0x1f467),
-  atom(0x1f3f4, 0xe0067, 0xe0062, 0xe0065, 0xe006e, 0xe0067, 0xe007f),
+  ENGLAND,
   atom(0x200d),
   atom(0x31, 0xfe0f, 0x20e3),
   atom(0x202e),
@@ -204,12 +206,6 @@ interface Exemption {
   readonly reason: string
 }
 
-/**
- * The failures on the tree today. This list only shrinks: an entry is
- * removed when its case is fixed, and none is added without the reason it is
- * safe. An entry that exempts no failing case fails the test, so the list
- * can't go stale.
- */
 const CUT_EXEMPTIONS: ReadonlyArray<Exemption> = [
   {
     name: "markedOneLineWithin at a max of 0",
@@ -247,6 +243,11 @@ describe("cutText, markedOneLineWithin and namedWord", () => {
       )
     })
   }
+
+  it("only shrinks its exemptions, each with its reason", () => {
+    shrinkOnly(CUT_EXEMPTIONS, 1)
+    for (const entry of CUT_EXEMPTIONS) expect(entry.reason.trim()).not.toBe("")
+  })
 
   it("each exemption still exempts a failing case", () => {
     const failures = PROPERTIES.flatMap(failuresOf)

@@ -6,7 +6,14 @@ import { FileReadError } from "../../errors/index.ts"
 import { FileSystem, type FileSystemShape, type WalkEntry } from "../../services/FileSystem.ts"
 import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { readPlanDir } from "./planDir.ts"
-import { summarizePlanDir, type PlanSummary, type PlanUnit } from "./summary.ts"
+import {
+  HELD_PLAN_CHARS,
+  mergeFileSummaries,
+  summarizeFile,
+  summarizePlanDir,
+  type PlanSummary,
+  type PlanUnit,
+} from "./summary.ts"
 
 const MiB = 1024 * 1024
 const DIR = "/run/plans"
@@ -401,9 +408,11 @@ describe("readPlanDir's memory", () => {
 })
 
 describe("readPlanDir's bounds on what the files hold together", () => {
+  const RESOURCES = 500
+  const FILES = 400
   const dense = JSON.stringify({
     format_version: "1.2",
-    resource_changes: Array.from({ length: 500 }, (_, i) => ({
+    resource_changes: Array.from({ length: RESOURCES }, (_, i) => ({
       address: `aws_x.r${i}`,
       change: {
         actions: ["create"],
@@ -415,9 +424,20 @@ describe("readPlanDir's bounds on what the files hold together", () => {
     })),
   })
 
+  const unitChars = JSON.stringify(
+    mergeFileSummaries([
+      summarizeFile({ relativePath: "u/tfplan.json", content: { json: JSON.parse(dense) } }),
+    ])?.units[0],
+  ).length
+
+  it("reads a file whose unit is within the size held, and files whose units come to more", () => {
+    expect(unitChars).toBeLessThan(HELD_PLAN_CHARS)
+    expect(FILES * unitChars).toBeGreaterThan(HELD_PLAN_CHARS)
+  })
+
   it("holds at most 4 MiB of the units of 400 files of dense plans, with every unit counted", async () => {
     const files = Array.from(
-      { length: 400 },
+      { length: FILES },
       (_, i) => [`u${String(i).padStart(4, "0")}/tfplan.json`, dense.length] as const,
     )
     const fs: FileSystemShape = {
@@ -431,9 +451,9 @@ describe("readPlanDir's bounds on what the files hold together", () => {
       .reduce((sum, r) => sum + r.attributes.length, 0)
     expect(attributes).toBeLessThan(100_000)
     expect(JSON.stringify(summary).length).toBeLessThanOrEqual(4_194_304)
-    expect(summary.units.length + (summary.omittedUnits ?? 0)).toBe(400)
-    expect(summary.totals.add).toBe(200_000)
-    expect(summary.units.every((u) => u.counts.add === 500)).toBe(true)
+    expect(summary.units.length + (summary.omittedUnits ?? 0)).toBe(FILES)
+    expect(summary.totals.add).toBe(FILES * RESOURCES)
+    expect(summary.units.every((u) => u.counts.add === RESOURCES)).toBe(true)
   }, 120_000)
 })
 

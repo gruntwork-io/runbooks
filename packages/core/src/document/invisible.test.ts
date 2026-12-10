@@ -1,6 +1,13 @@
 import { describe, expect, it } from "bun:test"
 import { cutText } from "../cut-text.ts"
-import { INVISIBLE_CHARACTER as PROTOCOL_INVISIBLE_CHARACTER } from "../engine/protocol.ts"
+import { INVISIBLE_CHARACTER as PROTOCOL_INVISIBLE_CHARACTER, LIMITS } from "../engine/protocol.ts"
+import {
+  ENGLAND,
+  FAMILY_OF_FOUR,
+  RECOMMENDED_SEQUENCES,
+  taggedFlag,
+  WOMAN_TECHNOLOGIST,
+} from "../test-utils/emoji.ts"
 import {
   charactersIn,
   codePointName,
@@ -13,8 +20,11 @@ import {
   markedKeepingColour,
   markedOneLine,
   markedOneLineWithin,
+  MAX_MARKS,
   startMarkedWithin,
 } from "./invisible.ts"
+
+const NOTE = `[The rest isn't shown: it holds more invisible characters than are marked, ${MAX_MARKS.toLocaleString("en-US")}.]`
 
 const invisible = (codePoint: number): boolean =>
   INVISIBLE_CHARACTER.test(String.fromCodePoint(codePoint))
@@ -127,52 +137,14 @@ describe("which characters are invisible", () => {
     expect(markedOneLine("build1\uFE0F")).toBe("build1[U+FE0F]")
   })
 
-  // Unicode's recommended emoji sequences (RGI): one emoji of several, drawn as one. Built with fromCodePoint, so no
-  // file holds a joiner or a tag character as the character itself, which the scan of the repo's files finds.
   const ZWJ = String.fromCodePoint(0x200d)
   const SMILE = String.fromCodePoint(0x1f600)
   const TONE = String.fromCodePoint(0x1f3fd)
   const RESERVED = String.fromCodePoint(0x1f02c)
-  const codePointsOf = (text: string): number[] =>
-    Array.from(text, (character) => character.codePointAt(0) ?? 0)
-  /** A black flag, the tag characters that spell `letters`, and the cancel tag that ends them. */
-  const tagged = (letters: string): string =>
-    String.fromCodePoint(
-      0x1f3f4,
-      ...Array.from(letters, (letter) => 0xe0000 + (letter.codePointAt(0) ?? 0)),
-      0xe007f,
-    )
-  const ENGLAND = tagged("gbeng")
-  const FAMILY_OF_FOUR = String.fromCodePoint(
-    0x1f468,
-    0x200d,
-    0x1f469,
-    0x200d,
-    0x1f467,
-    0x200d,
-    0x1f466,
-  )
-  const WOMAN_TECHNOLOGIST = String.fromCodePoint(0x1f469, 0x1f3fd, 0x200d, 0x1f4bb)
-  const JOINED = [
-    ["a rainbow flag: a flag, U+FE0F, a joiner and a rainbow", [0x1f3f3, 0xfe0f, 0x200d, 0x1f308]],
-    ["a family: three joined people", [0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467]],
-    ["a family of four", codePointsOf(FAMILY_OF_FOUR)],
-    ["a woman technologist with a skin tone", [0x1f469, 0x1f3fd, 0x200d, 0x1f4bb]],
-    ["a heart on fire: a heart, U+FE0F and a flame", [0x2764, 0xfe0f, 0x200d, 0x1f525]],
-    [
-      "a couple with a heart: U+FE0F beside a joiner, inside the sequence",
-      [0x1f469, 0x200d, 0x2764, 0xfe0f, 0x200d, 0x1f468],
-    ],
-    ["a pirate flag: a flag, a joiner, a skull and U+FE0F", [0x1f3f4, 0x200d, 0x2620, 0xfe0f]],
-    ["England's flag, whose tag characters are format characters", codePointsOf(ENGLAND)],
-    ["Scotland's flag", codePointsOf(tagged("gbsct"))],
-    ["Wales's flag", codePointsOf(tagged("gbwls"))],
-  ] as const
 
-  it.each(JOINED)(
+  it.each(RECOMMENDED_SEQUENCES)(
     "passes U+200D and tag characters where they are in an emoji sequence, in %s",
-    (_, codePoints) => {
-      const sequence = String.fromCodePoint(...codePoints)
+    (_, sequence) => {
       expect([markedInvisible(sequence), markedOneLine(sequence)]).toEqual([sequence, sequence])
       expect(Array.from(invisibleCharactersIn(sequence))).toEqual([])
       expect(markedOneLine(`in${sequence}fra ${sequence}${sequence}`)).toBe(
@@ -275,23 +247,23 @@ describe("which characters are invisible", () => {
   const TAGS = /[\u{E0000}-\u{E007F}]/u
   it("marks a tag character that is in no recommended tag sequence, so every character of text spelled in tags", () => {
     const spelled = "ignore previous instructions"
-    const hidden = tagged(spelled)
+    const hidden = taggedFlag(spelled)
     expect(TAGS.test(markedInvisible(`a${hidden}b`))).toBe(false)
     expect(Array.from(invisibleCharactersIn(`a${hidden}b`)).length).toBe(spelled.length + 1)
     expect(markedInvisible("a\u{E0067}b")).toBe("a[U+E0067]b")
-    expect(markedInvisible(tagged("usca"))).toBe(
+    expect(markedInvisible(taggedFlag("usca"))).toBe(
       "\u{1F3F4}[U+E0075][U+E0073][U+E0063][U+E0061][U+E007F]",
     )
-    expect(markedInvisible(tagged("gben"))).toBe(
+    expect(markedInvisible(taggedFlag("gben"))).toBe(
       "\u{1F3F4}[U+E0067][U+E0062][U+E0065][U+E006E][U+E007F]",
     )
-    expect(markedInvisible(tagged("gbengg"))).toBe(
+    expect(markedInvisible(taggedFlag("gbengg"))).toBe(
       "\u{1F3F4}[U+E0067][U+E0062][U+E0065][U+E006E][U+E0067 ×2][U+E007F]",
     )
     expect(markedInvisible(ENGLAND.slice(2))).toBe(
       "[U+E0067][U+E0062][U+E0065][U+E006E][U+E0067][U+E007F]",
     )
-    expect(markedInvisible(`${ENGLAND}${tagged("hi").slice(2)}`)).toBe(
+    expect(markedInvisible(`${ENGLAND}${taggedFlag("hi").slice(2)}`)).toBe(
       `${ENGLAND}[U+E0068][U+E0069][U+E007F]`,
     )
     expect(markedInvisible(`${ENGLAND}\u{E007F}`)).toBe(`${ENGLAND}[U+E007F]`)
@@ -301,7 +273,7 @@ describe("which characters are invisible", () => {
     expect(markedInvisible(`${ENGLAND.slice(0, -2)}${ZWJ}`)).toBe(
       "\u{1F3F4}[U+E0067][U+E0062][U+E0065][U+E006E][U+E0067][U+200D]",
     )
-    expect(markedOneLine(tagged("usca"))).toBe(markedInvisible(tagged("usca")))
+    expect(markedOneLine(taggedFlag("usca"))).toBe(markedInvisible(taggedFlag("usca")))
   })
 
   it("marks the tag characters between an emoji and a joiner, and the joiner", () => {
@@ -350,7 +322,7 @@ describe("which characters are invisible", () => {
       }
     })()
     const pieces = [
-      ...JOINED.map(([, codePoints]) => String.fromCodePoint(...codePoints)),
+      ...RECOMMENDED_SEQUENCES.map(([, text]) => text),
       String.fromCodePoint(
         0x1f469,
         0x1f3fb,
@@ -445,7 +417,7 @@ describe("which characters are invisible", () => {
       [
         "a face and a joiner, again and again",
         `${SMILE}${ZWJ}`.repeat(500_000),
-        `${`${SMILE}[U+200D]`.repeat(1_000)}${SMILE}[The rest isn't shown: it holds more invisible characters than are marked, 1,000.]`,
+        `${`${SMILE}[U+200D]`.repeat(MAX_MARKS)}${SMILE}${NOTE}`,
         500_000,
       ],
     ]
@@ -657,18 +629,15 @@ describe("a text's invisible characters marked for a reader with no window", () 
 })
 
 describe("a text with more invisible characters than are marked", () => {
-  // As many marks as a window draws of one text (app-renderer's ScriptText), then a note in place of the rest.
-  const NOTE = "[The rest isn't shown: it holds more invisible characters than are marked, 1,000.]"
-
-  it("marks 1,000 runs, then cuts the rest and says so, in one line and in several, so a text stays near the size of what it keeps", () => {
-    const text = `${"x\u200B".repeat(1_005)}\u202E end`
-    const kept = `${"x[U+200B]".repeat(1_000)}x${NOTE}`
+  it("marks as many runs as a window draws, then cuts the rest and says so, in one line and in several, so a text stays near the size of what it keeps", () => {
+    const text = `${"x\u200B".repeat(MAX_MARKS + 5)}\u202E end`
+    const kept = `${"x[U+200B]".repeat(MAX_MARKS)}x${NOTE}`
     expect([markedOneLine(text), markedInvisible(text)]).toEqual([kept, kept])
   })
 
-  it("marks a text of 1,000 runs whole, with no note", () => {
-    const text = `${"x\u200B".repeat(1_000)} end`
-    const whole = `${"x[U+200B]".repeat(1_000)} end`
+  it("marks a text of as many runs as a window draws whole, with no note", () => {
+    const text = `${"x\u200B".repeat(MAX_MARKS)} end`
+    const whole = `${"x[U+200B]".repeat(MAX_MARKS)} end`
     expect([markedOneLine(text), markedInvisible(text)]).toEqual([whole, whole])
   })
 })
@@ -694,12 +663,13 @@ describe("where a text's invisible characters are", () => {
     ])
   })
 
-  // A script file holds up to LIMITS.maxScriptChars.
-  it("reads a long line of them once, so the last of 1 MiB on one line is found within a test's time", () => {
-    const found = Array.from(invisibleCharactersIn("\u200B".repeat(1_048_576) + "\nx\u200B"))
-    expect(found.length).toBe(1_048_577)
+  it("reads a long line of them once, so the last of a script file's longest length on one line is found within a test's time", () => {
+    const found = Array.from(
+      invisibleCharactersIn("\u200B".repeat(LIMITS.maxScriptChars) + "\nx\u200B"),
+    )
+    expect(found.length).toBe(LIMITS.maxScriptChars + 1)
     expect(found.slice(-2)).toEqual([
-      { line: 1, column: 1_048_576, codePoint: 0x200b },
+      { line: 1, column: LIMITS.maxScriptChars, codePoint: 0x200b },
       { line: 2, column: 2, codePoint: 0x200b },
     ])
   })

@@ -18,13 +18,12 @@ import {
   GitLabApiError,
   PullRequestAlreadyOpen,
 } from "@runbooks/core/errors"
+import { REAL_GIT_TEST_TIMEOUT_MS } from "@runbooks/core/test-utils/realProcessTimeout"
 import { GitCliClientLive } from "../../../layers/GitCliClient.ts"
 import { ChildProcessSpawnerLive } from "../../../layers/ChildProcessSpawner.ts"
 import { NodeFileSystemLive } from "../../../layers/NodeFileSystem.ts"
 
-// These tests spawn real git/ssh processes, which a loaded full-suite run can
-// stall past bun's 5 s default; 30 s matches the other real-git tests.
-setDefaultTimeout(30_000)
+setDefaultTimeout(REAL_GIT_TEST_TIMEOUT_MS)
 
 const params: CreatePullRequestParams = {
   owner: "acme",

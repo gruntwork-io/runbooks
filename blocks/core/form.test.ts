@@ -38,6 +38,11 @@ describe("FieldValue", () => {
     expect(Schema.decodeUnknownSync(FieldValue)(entries)).toEqual(entries)
   })
 
+  it("takes a map of entries, each a map of values: the three levels a form's own values nest", () => {
+    const value = { dev: { tags: { env: "prod" } }, ops: { tags: { env: "stage" } } }
+    expect(Schema.decodeUnknownSync(FieldValue)(value)).toEqual(value)
+  })
+
   it("refuses one level more, in a list or a map, quoting none of the value", () => {
     for (const inMaps of [false, true]) {
       const message = refusal(decode(nested(MAX_VALUE_DEPTH + 1, "fake-secret-d33p", inMaps)))

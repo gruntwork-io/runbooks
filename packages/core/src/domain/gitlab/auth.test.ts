@@ -2,6 +2,8 @@ import { describe, it, expect } from "bun:test"
 import { Effect, Layer } from "effect"
 import {
   detectTokenType,
+  GITLAB_TOKEN_ENV_VARS,
+  GLAB_ENV_OVERRIDES,
   detectEnvCredentials,
   detectCliCredentialsForHost,
   readGlabTokenForHost,
@@ -257,6 +259,15 @@ describe("envTokenHost — the binding rule", () => {
       expect(mayAutoSendEnvToken(target, {}, "CI_")).toBe(false)
     },
   )
+})
+
+describe("GLAB_ENV_OVERRIDES", () => {
+  it("unsets each token variable glab reads and NO_PROMPT, and sets NO_PROMPT never", () => {
+    for (const name of [...GITLAB_TOKEN_ENV_VARS, "NO_PROMPT"]) {
+      expect(GLAB_ENV_OVERRIDES.unset).toContain(name)
+      expect(Object.keys(GLAB_ENV_OVERRIDES.set)).not.toContain(name)
+    }
+  })
 })
 
 describe("detectCliCredentialsForHost — the three exit contracts", () => {
@@ -690,6 +701,18 @@ describe("readGlabHostMeta", () => {
 
   it("reads the use_keyring marker", () => {
     expect(readGlabHostMeta(yaml, "keyringhost.example").useKeyring).toBe(true)
+  })
+
+  it("reads nothing of a host's skip_tls_verify, set or not", () => {
+    const skipping = "hosts:\n    git.corp.example:\n        token: glpat-pat\n"
+    for (const value of ["true", "false", '"true"']) {
+      expect(
+        readGlabHostMeta(`${skipping}        skip_tls_verify: ${value}\n`, "git.corp.example"),
+      ).toEqual(readGlabHostMeta(skipping, "git.corp.example"))
+    }
+    expect(Object.keys(readGlabHostMeta(skipping, "git.corp.example"))).not.toContain(
+      "skipTlsVerify",
+    )
   })
 
   it("reads api_protocol (lowercased), unset when the host has none", () => {

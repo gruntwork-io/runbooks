@@ -6,14 +6,14 @@ import * as nodePath from "node:path"
 import { Effect, Layer, Schema } from "effect"
 import { readRepositoryChanges, repositoryChangeSummary } from "@runbooks/core/domain/files/changes"
 import { LIMITS, RepositoryChanges } from "@runbooks/core/protocol"
-import { GitClient } from "@runbooks/core/services/GitClient"
+import { GIT_FILE_BOUNDS, GitClient, type GitClientShape } from "@runbooks/core/services/GitClient"
 import { ProcessSpawner, type SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
+import { REAL_GIT_TEST_TIMEOUT_MS } from "@runbooks/core/test-utils/realProcessTimeout"
 import { ChildProcessSpawnerLive } from "../../../layers/ChildProcessSpawner.ts"
 import { GitCliClientLive } from "../../../layers/GitCliClient.ts"
 import { NodeFileSystemLive } from "../../../layers/NodeFileSystem.ts"
 
-// Real git processes, several per test: more than bun's 5 s default under load.
-setDefaultTimeout(30_000)
+setDefaultTimeout(REAL_GIT_TEST_TIMEOUT_MS)
 
 const ENV_KEYS = ["HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM"]
 const saved = new Map<string, string | undefined>()
@@ -157,8 +157,7 @@ describe("reading a repository's changed files with real git", () => {
   }, 120_000)
 
   it("reads a modified file whose committed text is more than a mebibyte as too large, with git's counts, not as a git failure", async () => {
-    // Past the 1,048,576 characters of a file's committed text that GitClient's diff holds.
-    const big = `${"x".repeat(1_200_000)}\n`
+    const big = `${"x".repeat(GIT_FILE_BOUNDS.chars + 1)}\n`
     nodeFs.writeFileSync(at("repo", "big.log"), big)
     git("add", ".")
     git("commit", "-q", "-m", "big")
@@ -188,6 +187,57 @@ describe("reading a repository's changed files with real git", () => {
     const failed = await Effect.runPromise(Effect.flip(reading))
     expect(failed._tag).toBe("RepositoryUnreadable")
     expect(failed.message).toStartWith(`git could not list the changes in ${at("repo")}`)
+  })
+})
+
+describe("the index of a repository read with real git", () => {
+  const gitFolderOf = () => {
+    const found = new Map<string, string>()
+    const walk = (folder: string) => {
+      for (const entry of nodeFs.readdirSync(folder, { withFileTypes: true })) {
+        const full = nodePath.join(folder, entry.name)
+        if (entry.isDirectory()) walk(full)
+        else
+          found.set(
+            nodePath.relative(at("repo", ".git"), full),
+            nodeFs.readFileSync(full).toString("hex"),
+          )
+      }
+    }
+    walk(at("repo", ".git"))
+    return found
+  }
+
+  const touched = () => {
+    nodeFs.writeFileSync(at("repo", "main.tf"), MAIN_TF.replace("us-east-1", "eu-west-1"))
+    const later = new Date(Date.now() + 60_000)
+    nodeFs.utimesSync(at("repo", "modules", "vpc.tf"), later, later)
+    nodeFs.utimesSync(at("repo", "old.txt"), later, later)
+  }
+
+  it("is rewritten by a plain git diff, for a file whose time changed with nothing else", () => {
+    touched()
+    const before = gitFolderOf()
+    git("diff", "HEAD", "--numstat")
+    expect(gitFolderOf().get("index")).not.toBe(before.get("index"))
+  })
+
+  it.each([
+    ["diff", (client: GitClientShape) => client.diff(at("repo"))],
+    [
+      "diffCounts",
+      (client: GitClientShape) => client.diffCounts(at("repo"), ["main.tf", "old.txt"]),
+    ],
+    ["status", (client: GitClientShape) => client.status(at("repo"))],
+  ])("is left, with the rest of .git, byte for byte as it was by %s", async (_name, operation) => {
+    touched()
+    const before = gitFolderOf()
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        return yield* operation(yield* GitClient)
+      }).pipe(Effect.provide(realGit)),
+    )
+    expect(gitFolderOf()).toEqual(before)
   })
 })
 

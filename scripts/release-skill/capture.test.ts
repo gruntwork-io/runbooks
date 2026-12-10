@@ -20,6 +20,7 @@ import {
   requireTool,
   scratchFolder,
 } from "../../.claude/skills/release/capture-checks.ts"
+import { ID_WORD } from "@runbooks/blocks-core/contract"
 
 const SKILL = path.join(import.meta.dir, "../../.claude/skills/release")
 const SOURCE = readFileSync(path.join(SKILL, "capture.ts"), "utf8")
@@ -57,6 +58,19 @@ describe("capture.ts's launch", () => {
 
   it("signs in against the fakes, never a real account", () => {
     expect(BASE_ENV.RUNBOOKS_FAKE_CREDENTIALS).toBe("1")
+  })
+
+  it("runs a script with the system's folders on its PATH, bash, /tmp and a UTF-8 locale", () => {
+    expect(BASE_ENV).toMatchObject({
+      PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+      SHELL: "/bin/bash",
+      TMPDIR: "/tmp",
+      LANG: "en_US.UTF-8",
+    })
+  })
+
+  it("names the blocks it shoots by what a block's id may hold, as the contract says", () => {
+    expect(/^const ID_WORD = (\/.*\/)$/mu.exec(SOURCE)?.[1]).toBe(String(ID_WORD))
   })
 
   it("commits as a made-up person, whom a picture of a commit may show", () => {

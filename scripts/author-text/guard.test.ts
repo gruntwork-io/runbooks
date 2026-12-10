@@ -143,8 +143,7 @@ const withWatchNotes =
 
 const PLAN_LABELS = ["plan.unit", "plan.address", "plan.value"]
 const PLAN_HIDDEN = "\u202E\u200B\u0000\n"
-/** A unit's name runs on past what a tooltip says of it (`TOOLTIP_MAX`). */
-const PLAN_UNIT = `${PLAN_LABELS[0]}${PLAN_HIDDEN}${"u".repeat(300)}`
+const PLAN_UNIT = `${PLAN_LABELS[0]}${PLAN_HIDDEN}${"u".repeat(TOOLTIP_MAX + 100)}`
 const PLAN_JSON = JSON.stringify({
   format_version: "1.2",
   resource_changes: [

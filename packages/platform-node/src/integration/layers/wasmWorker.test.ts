@@ -18,6 +18,7 @@ const REPOSITORY = path.resolve(import.meta.dir, "../../../../..")
 const VENDORED = path.join(REPOSITORY, "resources/wasm")
 const FETCH = "Run `just fetch-boilerplate` before these tests."
 const WORKER = path.resolve(import.meta.dir, "../../layers/wasmWorker.ts")
+const PAST_WORKER_BYTES = 1_500_000_000
 
 /** A thread's `exit` event can come seconds late, or never, when every core is busy, so `terminate` is recorded. */
 const workers: Array<{ terminated: boolean; ended: boolean }> = []
@@ -54,10 +55,6 @@ const runtimeOver = (worker = WORKER) =>
     ),
   )
 
-/**
- * The bounds TemplateInline renders its file within: the engine's time
- * for a render a block shows, and the most characters it shows.
- */
 const PREVIEW = { timeLimitMillis: LIMITS.previewTimeLimitMillis, maxChars: 262_144 }
 
 const previewOf = (
@@ -290,9 +287,8 @@ describe("a template's render, in a worker thread of its own", () => {
   }, 20_000)
 
   it("stops a render that would grow the WASM's memory past a worker's 1 GiB, as Go does out of memory", async () => {
-    // 1.5 GB of text: under the 4 GiB a WASM module may take, past a worker's bound.
     const failed = await shared.runPromise(
-      Effect.flip(renderWith('{{ len (repeat 1500000000 "x") }}')),
+      Effect.flip(renderWith(`{{ len (repeat ${PAST_WORKER_BYTES} "x") }}`)),
     )
     expect(failed.message).toContain("as Go does when it runs out of memory")
     expect(await shared.runPromise(renderWith("{{ .a }}", { a: "next" }))).toBe("next")

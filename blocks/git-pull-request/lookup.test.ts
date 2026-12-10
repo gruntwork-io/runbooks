@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
-import { BlockId, defineCredential, defineTask, LookupFailed } from "@runbooks/blocks-core/contract"
-import type { ProviderConfig, ProviderInfo } from "@runbooks/core/credential/provider"
+import { BlockId, defineTask, LookupFailed } from "@runbooks/blocks-core/contract"
 import { GitError, GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
@@ -11,10 +10,7 @@ import type { GitClientShape, StatusEntry } from "@runbooks/core/services/GitCli
 import type { GitHubClientShape } from "@runbooks/core/services/GitHubClient"
 import type { GitLabClientShape } from "@runbooks/core/services/GitLabClient"
 import { SystemTrust, type SystemTrustShape } from "@runbooks/core/services/SystemTrust"
-import {
-  blockOfStateDir,
-  testCredentialProviders,
-} from "@runbooks/core/test-utils/TestCredentialProviders"
+import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
@@ -25,6 +21,13 @@ import {
   makeTestGitLabClient,
 } from "@runbooks/core/test-utils/TestLayer"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
+import {
+  type Call,
+  COMMON_ACCOUNTS,
+  type Forges,
+  forgeLogin,
+  forgeProvider,
+} from "@runbooks/core/test-utils/forgeLogin"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { asCredential, asTask } from "@runbooks/core/test-utils/views"
 import { gitHubPullRequest, gitPullRequest } from "./block.ts"
@@ -34,9 +37,7 @@ const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
 
 const ACCOUNTS = {
-  gh: { provider: "github", host: "github.com", token: "ghp-fake-token-for-github-1" },
-  ghe: { provider: "github", host: "git.acme.dev", token: "ghp-fake-token-for-ghes-22" },
-  gl: { provider: "gitlab", host: "gitlab.com", token: "glpat-fake-token-for-gitlab-3" },
+  ...COMMON_ACCOUNTS,
   corp: { provider: "gitlab", host: "gitlab.corp.example", token: "glpat-fake-token-corp-66" },
   corpurl: {
     provider: "gitlab",
@@ -48,12 +49,14 @@ const ACCOUNTS = {
     host: "https://git.acme.dev/api/v3",
     token: "ghp-fake-token-ghes-url-88",
   },
-  other: { provider: "bitbucket", host: "bitbucket.org", token: "bb-fake-token-for-other-5" },
-  // Tokens of no shape the redaction knows (ghp_, glpat-): only the lookup's own check hides them.
-  ghplain: { provider: "github", host: "github.com", token: "FAKESECRET1234" },
-  glplain: { provider: "gitlab", host: "gitlab.com", token: "FAKESECRET5678" },
 } as const
 type Account = keyof typeof ACCOUNTS
+
+const forge = forgeProvider(ACCOUNTS)
+
+const holdsNoToken = (text: string) => {
+  for (const { token } of Object.values(ACCOUNTS)) expect(text).not.toContain(token)
+}
 
 const REMOTES: Readonly<Record<string, string | undefined>> = {
   infra: "https://github.com/acme/infra.git",
@@ -111,81 +114,6 @@ const PAGE = {
 } as const satisfies Record<string, { tag?: string; repository: string; account?: Account }>
 type Page = keyof typeof PAGE
 
-const FORGE_INFO: ProviderInfo = {
-  methods: [
-    {
-      name: "token",
-      label: "Token",
-      fields: [{ name: "token", label: "Token", required: true, secret: true }],
-    },
-  ],
-  levels: [],
-  sources: [],
-  requirements: [],
-  names: ["FORGE_PROVIDER", "FORGE_HOST", "FORGE_TOKEN"],
-}
-
-const forgeLogin = defineCredential({
-  name: "ForgeLogin",
-  since: "0.1.0",
-  class: "credential",
-  props: Schema.Struct({}),
-  children: { kind: "none" },
-  references: {},
-  runbookFiles: () => [],
-  provides: ["env"],
-  effects: ["network"],
-  scope: "git",
-  provider: "forge",
-  envNames: ["FORGE_PROVIDER", "FORGE_HOST", "FORGE_TOKEN"],
-  outputs: () => ({}),
-  request: () => ({
-    detect: [],
-    pins: {},
-    requirements: [],
-    settings: {},
-    methods: Option.none(),
-    defaultMethod: Option.none(),
-    methodDefaults: {},
-  }),
-  instruction: () => [],
-  gitCredential: (values) => {
-    const provider = values.get("FORGE_PROVIDER")
-    const host = values.get("FORGE_HOST")
-    const token = values.get("FORGE_TOKEN")
-    return provider === undefined || host === undefined || token === undefined
-      ? Option.none()
-      : Option.some({ provider: Redacted.value(provider), host: Redacted.value(host), token })
-  },
-})
-
-const forge = (config: ProviderConfig) => {
-  const account = ACCOUNTS[blockOfStateDir(config.stateDir) as Account]
-  const given = (name: string, value: string, sensitive: boolean) => ({
-    name,
-    value: Redacted.make(value),
-    sensitive,
-    to: ["env" as const],
-    file: false,
-  })
-  return {
-    info: FORGE_INFO,
-    signIn: () =>
-      Stream.make({
-        _tag: "SignedIn" as const,
-        identity: { principal: "ada", kind: "user" as const, method: "token", targets: {} },
-      }),
-    env: Effect.succeed({
-      values: [
-        given("FORGE_PROVIDER", account.provider, false),
-        given("FORGE_HOST", account.host, false),
-        given("FORGE_TOKEN", account.token, true),
-      ],
-      expiresAt: Option.none(),
-    }),
-  }
-}
-
 interface World {
   readonly status: ReadonlyArray<StatusEntry>
   readonly files?: Readonly<Record<string, string>>
@@ -213,18 +141,6 @@ const checkout = defineTask({
   run: () => Stream.make({ _tag: "CheckedOut" as const, branch: "trunk" }),
   instruction: () => [],
 })
-
-interface Call {
-  readonly call: string
-  readonly token: string
-  readonly host: string | undefined
-  readonly args: ReadonlyArray<unknown>
-}
-
-interface Forges {
-  readonly github?: Partial<GitHubClientShape>
-  readonly gitlab?: Partial<GitLabClientShape>
-}
 
 interface Lookups {
   readonly person: EngineClient
@@ -431,11 +347,20 @@ const withLookups = <A>(
           counted,
           signIn,
           ask: (block, request) =>
-            person.Lookup({
-              session,
-              block: blockId(block),
-              request: request as never,
-            }),
+            person
+              .Lookup({
+                session,
+                block: blockId(block),
+                request: request as never,
+              })
+              .pipe(
+                Effect.tap((reply) => Effect.sync(() => holdsNoToken(JSON.stringify(reply)))),
+                Effect.tapError((failure) =>
+                  Effect.sync(() =>
+                    holdsNoToken(failure instanceof LookupFailed ? failure.message : ""),
+                  ),
+                ),
+              ),
           wire: (reply) => JSON.stringify(reply),
         })
       }),

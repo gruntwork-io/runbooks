@@ -10,6 +10,9 @@ import {
 import type { RenderBounds } from "../services/WasmRuntime.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
+import { eventually } from "../test-utils/eventually.ts"
+import { jsonAround } from "../test-utils/jsonAround.ts"
+import { settle } from "../test-utils/settle.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
@@ -29,6 +32,7 @@ type RenderPreview = BoilerplateRendererShape["renderPreview"]
 
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
+const GAUGE_AROUND = jsonAround((text) => ({ value: 1, text }))
 
 interface Call {
   readonly template: string
@@ -116,21 +120,6 @@ const heldBy =
       gate.await,
       Effect.sync(() => fakeRender(template, variables)),
     )
-
-const settle = Effect.gen(function* () {
-  for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow
-})
-
-/** What `get` gives once `done` holds of it, polling each millisecond. Dies after five seconds. */
-const eventually = <A, E, R>(get: Effect.Effect<A, E, R>, done: (got: A) => boolean) =>
-  Effect.gen(function* () {
-    for (let tries = 0; tries < 5000; tries++) {
-      const got = yield* get
-      if (done(got)) return got
-      yield* Effect.sleep("1 millis")
-    }
-    return yield* Effect.die(new Error("It never came."))
-  })
 
 const commandsFor = (view: SessionView) =>
   Effect.gen(function* () {
@@ -403,9 +392,8 @@ describe("a block's view data", () => {
     )
   })
 
-  // As JSON, `{"value":1,"text":"x...x"}` is 21 characters and the text.
   it("keeps data of `maxViewDataChars` characters as JSON, none longer, none its schema can't encode, and none of a read that dies or throws", async () => {
-    const at = LIMITS.maxViewDataChars - 21
+    const at = LIMITS.maxViewDataChars - GAUGE_AROUND
     await withViewData(
       [
         `<Gauge value="1" size={${at}} />`,
@@ -599,7 +587,7 @@ describe("a block's view data", () => {
   })
 
   it("keeps the session's view data to `maxSessionViewDataChars` characters as JSON: a read past it isn't kept, and no other block's is dropped", async () => {
-    const size = LIMITS.maxViewDataChars - 21
+    const size = LIMITS.maxViewDataChars - GAUGE_AROUND
     expect(LIMITS.maxSessionViewDataChars / LIMITS.maxViewDataChars).toBe(16)
     await withViewData(
       Array.from(
@@ -639,9 +627,8 @@ describe("a block's view data", () => {
     )
   })
 
-  /** A Gauge whose view data, `{"value":0,"text":"..."}`, is `chars` characters as JSON: 21 and its text. */
   const gaugeOf = (id: string, value: number, chars: number) =>
-    `<Gauge id="${id}" value="${value}" size={${chars - 21}} />`
+    `<Gauge id="${id}" value="${value}" size={${chars - GAUGE_AROUND}} />`
   const statesOf = (session: SessionView["session"]) =>
     Effect.gen(function* () {
       const engine = yield* Engine
@@ -659,17 +646,16 @@ describe("a block's view data", () => {
   const isNot = (before: unknown) => (got: ViewDataView | undefined) =>
     JSON.stringify(gaugeRead(got)) !== JSON.stringify(before)
 
-  // 15 blocks at `maxViewDataChars`, one 21 short of it, and one of 21 come to `maxSessionViewDataChars`.
   it("holds view data of exactly `maxSessionViewDataChars` characters as JSON, and gives SessionFull to a read one character past it, in place of that block's own earlier data", async () => {
     const full = LIMITS.maxViewDataChars
-    expect(15 * full + (full - 21) + 21).toBe(LIMITS.maxSessionViewDataChars)
+    expect(15 * full + (full - GAUGE_AROUND) + GAUGE_AROUND).toBe(LIMITS.maxSessionViewDataChars)
     const runbook = (last: number) =>
       [
         ...Array.from({ length: 15 }, (_, index) => gaugeOf(`g${index}`, index % 10, full)),
-        gaugeOf("small", 0, 21),
+        gaugeOf("small", 0, GAUGE_AROUND),
         gaugeOf("last", 0, last),
       ].join("\n\n")
-    await withViewData(runbook(full - 21), () =>
+    await withViewData(runbook(full - GAUGE_AROUND), () =>
       Effect.gen(function* () {
         const rb = yield* open
         yield* rb.trust
@@ -677,8 +663,11 @@ describe("a block's view data", () => {
           tags.every((tag) => tag !== undefined && tag !== "Reading"),
         )
         expect(states).toEqual(Array.from({ length: 17 }, () => "Read"))
-        yield* rb.reload(runbook(full - 20))
-        const last = yield* rb.viewDataOnce(16, isNot({ value: 0, length: full - 42 }))
+        yield* rb.reload(runbook(full - GAUGE_AROUND + 1))
+        const last = yield* rb.viewDataOnce(
+          16,
+          isNot({ value: 0, length: full - 2 * GAUGE_AROUND }),
+        )
         expect(gaugeRead(last)).toBe("SessionFull")
         expect(yield* statesOf(rb.session)).toEqual([
           ...Array.from({ length: 16 }, () => "Read" as const),
@@ -703,8 +692,8 @@ describe("a block's view data", () => {
         )
         expect(states).toEqual(Array.from({ length: 16 }, () => "Read"))
         yield* rb.reload(runbook(6))
-        const last = yield* rb.viewDataOnce(15, isNot({ value: 5, length: full - 21 }))
-        expect(gaugeRead(last)).toEqual({ value: 6, length: full - 21 })
+        const last = yield* rb.viewDataOnce(15, isNot({ value: 5, length: full - GAUGE_AROUND }))
+        expect(gaugeRead(last)).toEqual({ value: 6, length: full - GAUGE_AROUND })
         expect(yield* statesOf(rb.session)).toEqual(Array.from({ length: 16 }, () => "Read"))
       }),
     )

@@ -1,7 +1,10 @@
 import { Effect, Layer, Stream } from "effect"
+import { LIST_CONFIG, LIST_INDEX } from "../domain/git/env.ts"
 import { ProcessSpawner, scopedSpawner } from "../services/ProcessSpawner.ts"
 import type { OutputLine, SpawnedProcess, SpawnOptions } from "../services/ProcessSpawner.ts"
 import { SpawnError } from "../errors/index.ts"
+
+export const KILLED_EXIT_CODE = 128 + 15
 
 export interface SpawnExpectation {
   readonly command: string
@@ -82,8 +85,6 @@ export const makeControlledSpawner = (opts: { deferSpawn?: boolean } = {}) => {
   const layer = Layer.succeed(
     ProcessSpawner,
     scopedSpawner((command, args, options) =>
-      // Like ChildProcessSpawner, the spawn effect has no canceler: an
-      // interrupted caller stops waiting, but the child is already running.
       Effect.callback<SpawnedProcess>((resume) => {
         let killed = false
         let ended = false
@@ -100,12 +101,11 @@ export const makeControlledSpawner = (opts: { deferSpawn?: boolean } = {}) => {
           output: Stream.unwrap(Effect.map(result, (r) => Stream.fromIterable(r.lines))),
           exitCode: Effect.map(result, (r) => r.exitCode),
           overMemoryLimit: Effect.sync(() => overMemory),
-          // A killed process exits as ChildProcessSpawner reports a signal death: no output left, exit code 1.
           kill: Effect.sync(() => {
             if (ended) return
             kills++
             killed = true
-            finish({ exitCode: 1, lines: [] })
+            finish({ exitCode: KILLED_EXIT_CODE, lines: [] })
           }),
         }
         const completeSpawn = () => resume(Effect.succeed(spawned))
@@ -128,20 +128,16 @@ export const makeControlledSpawner = (opts: { deferSpawn?: boolean } = {}) => {
   return { layer, processes, kills: () => kills }
 }
 
-/**
- * git reading its config and finding none: what gitSpawnEnvIn runs before
- * each git in a folder.
- */
 export const NO_GIT_CONFIG: SpawnExpectation = {
   command: "git",
-  args: ["config", "--list", "--show-scope", "-z"],
+  args: LIST_CONFIG,
   outputLines: [],
   exitCode: 0,
 }
 
 export const NO_GITLINKS: SpawnExpectation = {
   command: "git",
-  args: ["ls-files", "--stage", "--", ":/"],
+  args: LIST_INDEX,
   outputLines: [],
   exitCode: 0,
 }

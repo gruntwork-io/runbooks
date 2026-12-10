@@ -1,10 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { debugQuoted, escapeDebug } from "./rustDebug.ts"
 
-// The expected text is what `format!("{:?}", text)` prints under Rust 1.100
-// (Unicode 18), the toolchain the credential plugins are built with. Code
-// points are numbers, so a formatter or an editor can't turn an escape into
-// the invisible character itself.
+// The expected text is what Rust 1.100 (Unicode 18) prints for `{:?}`, the toolchain the plugins use.
 
 const quoted = (...codes: ReadonlyArray<number>) => debugQuoted(String.fromCodePoint(...codes))
 const written = (code: number) => `"\\u{${code.toString(16)}}"`

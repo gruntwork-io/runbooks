@@ -3,9 +3,6 @@
  * runs without them: an element's classes, its text with its runs of
  * whitespace collapsed, and its accessible name as Testing Library computes
  * it for a query by role and name.
- *
- * A test loads this after installDom (testDom.ts), as it loads Testing
- * Library: Testing Library's `screen` keeps the document it loaded with.
  */
 import { getRoles, queryAllByRole } from "@testing-library/dom"
 

@@ -51,12 +51,31 @@ const bounded = (parts: ReadonlyArray<FileSummary>, heldChars: number) => {
 const heldBy = (summary: PlanSummary | null): number =>
   (summary?.units ?? []).reduce((sum, unit) => sum + JSON.stringify(unit).length, 0)
 
+const narrowestOf = (parts: ReadonlyArray<FileSummary>): number => {
+  for (let held = 1; held <= 10_000; held++)
+    if ((bounded(parts, held)?.units.length ?? 0) > 0) return held
+  throw new Error("no size holds a unit of the parts")
+}
+
+const narrowest = (part: FileSummary): number => narrowestOf([part])
+
+const roomFor = (...parts: ReadonlyArray<FileSummary>): number =>
+  parts.reduce((sum, part) => sum + narrowest(part), 0)
+
+const FIRST_SIX = roomFor(...TEN.slice(0, 6))
+
+const unread = (name: string) =>
+  summarizeFile({
+    relativePath: `${name}.json`,
+    content: { error: "The file couldn't be read." },
+  })
+
 describe("mergingFileSummaries", () => {
   it("holds at most the size it is given, cutting from the last unit back, and counts the units it leaves out", () => {
     const whole = mergeFileSummaries(TEN)
     expect(heldBy(whole)).toBeGreaterThan(30_000)
-    const held = bounded(TEN, 1_200)
-    expect(heldBy(held)).toBeLessThanOrEqual(1_200)
+    const held = bounded(TEN, FIRST_SIX)
+    expect(heldBy(held)).toBe(FIRST_SIX)
     expect(held?.units.map((u) => [u.name, u.resources.length])).toEqual(
       "abcdef".split("").map((name) => [name, 0]),
     )
@@ -94,24 +113,19 @@ describe("mergingFileSummaries", () => {
   it("lets a unit a later file names again take the place of the first, one left out or not", () => {
     const big = unitFile("z", 20, 10)
     const small = unitFile("z", 1, 1)
-    const merge = mergingFileSummaries(1_200)
+    const merge = mergingFileSummaries(FIRST_SIX)
     for (const part of [...TEN, big, small]) merge.add(part)
     const summary = merge.finish()
     expect(summary?.totals.add).toBe(2 * 55 + 1)
     expect(summary?.units.map((u) => u.name)).toEqual("abcdef".split(""))
     expect(summary?.omittedUnits).toBe(5)
-    const reversed = mergingFileSummaries(1_200)
+    const reversed = mergingFileSummaries(FIRST_SIX)
     for (const part of [small, ...TEN, big]) reversed.add(part)
     expect(reversed.finish()?.totals.add).toBe(2 * 55 + 20)
   })
 
   it("holds a unit a later file names again in place of the first, and counts its size once", () => {
-    const unread = (name: string) =>
-      summarizeFile({
-        relativePath: `${name}.json`,
-        content: { error: "The file couldn't be read." },
-      })
-    const merge = mergingFileSummaries(400)
+    const merge = mergingFileSummaries(roomFor(unread("d"), unitFile("a", 0, 0)))
     for (const part of [unread("d"), unread("d"), unitFile("a", 0, 0)]) merge.add(part)
     const summary = merge.finish()
     expect(summary?.units.map((u) => u.name)).toEqual(["a", "d"])
@@ -120,16 +134,18 @@ describe("mergingFileSummaries", () => {
 
   it("brings back a unit it left out when a later file names it again, if the later one fits", () => {
     const first = [unitFile("a", 0, 0), unitFile("c", 0, 0), unitFile("d", 3, 10)]
-    const merge = mergingFileSummaries(480)
-    for (const part of first) merge.add(part)
-    const left = merge.finish()
-    expect(left?.units.map((u) => u.name)).toEqual(["a", "c"])
-    expect(left?.omittedUnits).toBe(1)
     const empty = summarizeFile({
       relativePath: "d/tfplan.json",
       content: { json: { format_version: "1.2", resource_changes: [] } },
     })
-    const again = mergingFileSummaries(480)
+    const room = roomFor(first[0]!, first[1]!, empty)
+    expect(narrowest(first[2]!)).toBeGreaterThan(narrowest(empty))
+    const merge = mergingFileSummaries(room)
+    for (const part of first) merge.add(part)
+    const left = merge.finish()
+    expect(left?.units.map((u) => u.name)).toEqual(["a", "c"])
+    expect(left?.omittedUnits).toBe(1)
+    const again = mergingFileSummaries(room)
     for (const part of [...first, empty]) again.add(part)
     const summary = again.finish()
     expect(summary?.units.map((u) => u.name)).toEqual(["a", "c", "d"])
@@ -152,9 +168,11 @@ describe("mergingFileSummaries", () => {
   })
 
   it("gives a report's result to the unit it names if it is held, and none to a unit a plan names that is left out", () => {
-    const merge = mergingFileSummaries(1_200)
+    const report = reportFile(["a", "failed"], ["j", "succeeded"])
+    const resultChars = narrowestOf([TEN[0]!, reportFile(["a", "failed"])]) - narrowest(TEN[0]!)
+    const merge = mergingFileSummaries(FIRST_SIX + resultChars)
     for (const part of TEN) merge.add(part)
-    merge.add(reportFile(["a", "failed"], ["j", "succeeded"]))
+    merge.add(report)
     const summary = merge.finish()
     const named = (name: string) => summary?.units.find((u) => u.name === name)
     expect(named("a")).toMatchObject({ planned: true, result: "failed" })
@@ -164,7 +182,7 @@ describe("mergingFileSummaries", () => {
   })
 
   it("holds a unit only a report names in its place by name, a unit of no changes, and leaves out the last one held to make room", () => {
-    const merge = mergingFileSummaries(1_200)
+    const merge = mergingFileSummaries(FIRST_SIX)
     for (const part of TEN) merge.add(part)
     merge.add(reportFile(["0nowhere", "failed"]))
     const summary = merge.finish()
@@ -176,7 +194,7 @@ describe("mergingFileSummaries", () => {
   })
 
   it("counts a unit only a report names that sorts after what is held as left out, and holds nothing of it", () => {
-    const merge = mergingFileSummaries(1_200)
+    const merge = mergingFileSummaries(FIRST_SIX)
     for (const part of TEN) merge.add(part)
     merge.add(reportFile(["zz", "failed"], ["zzz", "failed"], ["zz", "failed"]))
     const summary = merge.finish()
@@ -185,7 +203,7 @@ describe("mergingFileSummaries", () => {
   })
 
   it("counts a unit only a report names each time it is left out: held from one report, cut by a plan, and named by a second", () => {
-    const merge = mergingFileSummaries(400)
+    const merge = mergingFileSummaries(roomFor(unitFile("a", 0, 0), unitFile("b", 0, 0)))
     merge.add(reportFile(["m", "failed"]))
     expect(merge.finish()?.units.map((u) => u.name)).toEqual(["m"])
     merge.add(unitFile("a", 0, 0))
@@ -198,7 +216,7 @@ describe("mergingFileSummaries", () => {
   })
 
   it("gives a unit a plan names later the result a report gave it first, held or not", () => {
-    for (const held of [1_000_000, 1_200]) {
+    for (const held of [1_000_000, FIRST_SIX]) {
       const merge = mergingFileSummaries(held)
       merge.add(reportFile(["b", "failed"]))
       for (const part of TEN) merge.add(part)

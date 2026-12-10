@@ -169,6 +169,73 @@ function sandboxGitConfig(): void {
   })
 }
 
+describe("GitCliClientLive's command lines (real repo)", () => {
+  let repoPath: string
+  sandboxGitConfig()
+  const spawned: Array<ReadonlyArray<string>> = []
+  const recording = GitCliClientLive.pipe(
+    Layer.provide(
+      Layer.effect(
+        ProcessSpawner,
+        Effect.gen(function* () {
+          const inner = yield* ProcessSpawner
+          return {
+            spawn: (command: string, args: string[], options?: SpawnOptions) => {
+              spawned.push(args)
+              return inner.spawn(command, args, options)
+            },
+          }
+        }),
+      ).pipe(Layer.provide(ChildProcessSpawnerLive)),
+    ),
+  )
+  const run = <A>(program: (git: GitClientShape) => Effect.Effect<A, unknown>) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        return yield* program(yield* GitClient)
+      }).pipe(Effect.provide(recording), Effect.result),
+    )
+  const named = (verb: string) => spawned.filter((args) => args.includes(verb))
+
+  beforeEach(() => {
+    spawned.length = 0
+    repoPath = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitargv-"))
+    git(repoPath, "init")
+    fs.writeFileSync(path.join(repoPath, "tracked.txt"), "one\n")
+    git(repoPath, "add", "tracked.txt")
+    git(repoPath, "commit", "-m", "initial")
+    git(repoPath, "remote", "add", "origin", "https://example.invalid/o/r.git")
+  })
+
+  afterEach(() => {
+    fs.rmSync(repoPath, { recursive: true, force: true })
+  })
+
+  it("runs each diff and show with no external diff and no textconv", async () => {
+    fs.writeFileSync(path.join(repoPath, "tracked.txt"), "two\n")
+    await run((client) => client.diff(repoPath))
+    expect(named("diff").length).toBeGreaterThan(0)
+    expect(named("show").length).toBeGreaterThan(0)
+    for (const args of named("diff"))
+      expect(args).toEqual(expect.arrayContaining(["--no-ext-diff", "--no-textconv"]))
+    for (const args of named("show")) expect(args).toContain("--no-textconv")
+  })
+
+  it("pushes with no file protocol, no submodule and git's own receive-pack", async () => {
+    await run((client) => client.push(repoPath, "origin", "main"))
+    expect(named("push")).toHaveLength(1)
+    const [args = []] = named("push")
+    const flags = args.slice(0, args.indexOf("push") + 3)
+    expect(flags).toEqual(
+      expect.arrayContaining([
+        "protocol.file.allow=never",
+        "--recurse-submodules=no",
+        "--receive-pack=git-receive-pack",
+      ]),
+    )
+  })
+})
+
 describe("GitCliClientLive.diff (real repo)", () => {
   let repoPath: string
   sandboxGitConfig()

@@ -9,12 +9,12 @@ import {
   readRepositoryFolder,
   readRepositoryInfo,
 } from "@runbooks/core/domain/files/repositoryFiles"
+import { REAL_GIT_TEST_TIMEOUT_MS } from "@runbooks/core/test-utils/realProcessTimeout"
 import { ChildProcessSpawnerLive } from "../../../layers/ChildProcessSpawner.ts"
 import { GitCliClientLive } from "../../../layers/GitCliClient.ts"
 import { NodeFileSystemLive } from "../../../layers/NodeFileSystem.ts"
 
-// Real git processes, several per test: more than bun's 5 s default under load.
-setDefaultTimeout(30_000)
+setDefaultTimeout(REAL_GIT_TEST_TIMEOUT_MS)
 
 const ENV_KEYS = ["HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM"]
 const saved = new Map<string, string | undefined>()

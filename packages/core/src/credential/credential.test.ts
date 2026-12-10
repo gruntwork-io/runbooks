@@ -1,6 +1,8 @@
 import { describe, expect, expectTypeOf, it } from "bun:test"
+import { readFileSync } from "node:fs"
+import path from "node:path"
 import { DateTime, Effect, Option, Redacted, Schema } from "effect"
-import { CredentialError, type CredentialErrorKind } from "@runbooks/blocks-core/contract"
+import { CredentialError, CredentialErrorKind } from "@runbooks/blocks-core/contract"
 import * as Wire from "../plugin/generated/credential.ts"
 import {
   CredentialAction,
@@ -22,6 +24,8 @@ import {
   CredentialProviders,
   Identity,
   Level,
+  MAX_CHOICES,
+  MAX_TYPED_TARGET,
   Method,
   MethodField,
   noCredentialProviders,
@@ -274,8 +278,61 @@ describe("credential wire schema", () => {
     expect(() => decode(Wire.RequirementKind)("groups")).toThrow()
   })
 
-  it("has no error kind the engine cannot name", () => {
+  it("has no error kind the engine cannot name, and none beyond the wire's but providerFailed and unknown", () => {
     expectTypeOf<Wire.ErrorKind>().toExtend<CredentialErrorKind>()
+    expect(
+      CredentialErrorKind.literals.filter(
+        (kind) => kind !== "providerFailed" && kind !== "unknown",
+      ),
+    ).toEqual([...Wire.ErrorKind.literals])
+  })
+})
+
+describe("the limits the wire states", () => {
+  interface Bounds {
+    readonly maxItems?: number
+    readonly maxLength?: number
+  }
+  interface Defs {
+    readonly field: { readonly properties: { readonly choices: Bounds } }
+    readonly method: {
+      readonly properties: { readonly oneOf: Bounds & { readonly items: Bounds } }
+    }
+    readonly identity: { readonly properties: { readonly warnings: Bounds } }
+    readonly targetsParams: { readonly properties: { readonly typed: Bounds } }
+  }
+  const { $defs: wire } = JSON.parse(
+    readFileSync(
+      path.resolve(import.meta.dirname, "../../../../plugin/credential.schema.json"),
+      "utf8",
+    ),
+  ) as { readonly $defs: Defs }
+  const many = <A>(count: number, one: A) => Array.from({ length: count }, () => one)
+
+  it("are the most a field lists choices of, and a typed target's code points", () => {
+    expect(MAX_CHOICES).toBe(wire.field.properties.choices.maxItems!)
+    expect(MAX_TYPED_TARGET).toBe(wire.targetsParams.properties.typed.maxLength!)
+  })
+
+  it("are the most warnings an identity carries, and the most groups and names in a method's oneOf, the app's schemas taking that many and no more", () => {
+    const warnings = wire.identity.properties.warnings.maxItems!
+    const identityOf = (count: number) => ({
+      ...identity,
+      warnings: many(count, { message: "not enabled" }),
+    })
+    expect(Schema.is(Identity)(identityOf(warnings))).toBe(true)
+    expect(Schema.is(Identity)(identityOf(warnings + 1))).toBe(false)
+    const { maxItems: groups, items } = wire.method.properties.oneOf
+    const methodOf = (oneOf: ReadonlyArray<ReadonlyArray<string>>) => ({
+      name: "m",
+      label: "M",
+      fields: [{ name: "a", label: "A", required: true, secret: false }],
+      oneOf,
+    })
+    const names = many(items.maxItems!, "a")
+    expect(Schema.is(Method)(methodOf(many(groups!, names)))).toBe(true)
+    expect(Schema.is(Method)(methodOf(many(groups! + 1, names)))).toBe(false)
+    expect(Schema.is(Method)(methodOf([many(items.maxItems! + 1, "a")]))).toBe(false)
   })
 })
 

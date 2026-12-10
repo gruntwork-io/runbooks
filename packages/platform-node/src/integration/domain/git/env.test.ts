@@ -10,26 +10,18 @@ import { resolveSshCommand } from "@runbooks/core/domain/git/gitCliClient"
 import { resolveRef } from "@runbooks/core/remote-source"
 import { ChildProcessSpawnerLive } from "../../../layers/ChildProcessSpawner.ts"
 import { GitCliClientLive } from "../../../layers/GitCliClient.ts"
+import { savedEnv } from "@runbooks/core/test-utils/savedEnv"
 import { makeControlledSpawner } from "@runbooks/core/test-utils/TestSpawner"
 
 const SSH_OPTIONS =
   "-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=2"
 
 function isolateEnv(keys: string[]): void {
-  const saved = new Map<string, string | undefined>()
+  const env = savedEnv(process.env)
   beforeEach(() => {
-    for (const key of keys) {
-      saved.set(key, process.env[key])
-      delete process.env[key]
-    }
+    for (const key of keys) env.set(key, undefined)
   })
-  afterEach(() => {
-    for (const key of keys) {
-      const value = saved.get(key)
-      if (value === undefined) delete process.env[key]
-      else process.env[key] = value
-    }
-  })
+  afterEach(env.restore)
 }
 
 /**

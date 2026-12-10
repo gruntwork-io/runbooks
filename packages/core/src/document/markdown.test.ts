@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Result } from "effect"
+import { LIMITS } from "../engine/protocol.ts"
 import type { TreeNode } from "./tree.ts"
 import {
   allowedParts,
@@ -217,9 +218,7 @@ describe("previewTree", () => {
   describe("fenced code that plain markdown does not read as code", () => {
     // A preview's text is read as CommonMark: four spaces before three
     // backticks are indented code, not a fence, and a fence in a list item
-    // ends with the item. Each text is under the 65,536 characters a preview takes.
-    const MOST_PREVIEW_CHARS = 65_536
-
+    // ends with the item.
     it.each([
       ["emphasis behind a fence indented by four spaces", `    \`\`\`\n${"*a_".repeat(21_000)}`],
       [
@@ -235,7 +234,7 @@ describe("previewTree", () => {
         `    \`\`\`\n${"[".repeat(8_000)}a${"](x)".repeat(8_000)}`,
       ],
     ])("refuses %s, as it refuses the same text with no fence before it", (_what, source) => {
-      expect(source.length).toBeLessThan(MOST_PREVIEW_CHARS)
+      expect(source.length).toBeLessThan(LIMITS.maxPreviewMarkdownChars)
       expect(refusalOf(source)?.reason).toBe("tooMuch")
     })
   })

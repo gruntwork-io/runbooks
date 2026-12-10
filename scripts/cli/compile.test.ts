@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { Schema } from "effect"
-import { TestReport } from "@runbooks/cli/contract"
+import { CLI_ALIASES, TestReport } from "@runbooks/cli/contract"
 import { Platform } from "@runbooks/core/plugin/transport"
 import { cliFileName, compileCli, main, platformOf } from "./compile.ts"
 
@@ -234,6 +234,17 @@ describe("compile-test-cli's script", () => {
       "linux-amd64": "runbooks-test",
       "windows-amd64": "runbooks-test.exe",
     })
+  })
+
+  it("names the compiled CLI by one of the names the CLI answers to besides its own", () => {
+    expect(
+      PLATFORMS.filter(
+        (platform) =>
+          !(CLI_ALIASES as ReadonlyArray<string>).includes(
+            cliFileName(platform).replace(/\.exe$/, ""),
+          ),
+      ),
+    ).toEqual([])
   })
 
   let stand = ""

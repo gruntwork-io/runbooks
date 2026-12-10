@@ -2,6 +2,7 @@ import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import { BlockStatus } from "@runbooks/blocks-core/status"
+import { markedOneLine } from "@runbooks/core/document/invisible"
 import { codePointName, FieldView } from "@runbooks/core/protocol"
 import { installClipboard, installDom } from "@runbooks/ui/test-dom"
 import type { CloneFindings } from "./findings.ts"
@@ -21,7 +22,6 @@ const LOCAL_FOUND = { ...FOUND, local: { remote: REMOTE } }
 const LOCAL_WITHOUT_REMOTE = { ...FOUND, local: {} }
 const MARKDOWN = "<p>Clone the repository.</p>"
 
-/** The frame's one-line drawing (`ViewProps.oneLine`) as these tests see it: U+202E, a tab and a line break each as ‹U+XXXX›. */
 const oneLine = (text: string) =>
   text.replace(/[\u202E\t\n]/gu, (found) => `‹${codePointName(found.codePointAt(0) ?? 0)}›`)
 
@@ -46,6 +46,11 @@ const lines = (markup: string) =>
   )
 
 describe("GitClone's view", () => {
+  it("is given a one-line drawing that marks U+202E, a tab and a line break as the frame's does", () => {
+    for (const text of ["a\u202Eb", "a\tb", "a\nb", "plain"])
+      expect(oneLine(text)).toBe(markedOneLine(text).replaceAll("[", "‹").replaceAll("]", "›"))
+  })
+
   it("draws its markdown, then today's green summary once a clone is done: a check, Clone complete, how many files, and the local path in the working folder, the whole of it on hover and copied by its button", () => {
     const markup = drawn(DONE, FOUND)
     expect(markup.startsWith(MARKDOWN)).toBe(true)

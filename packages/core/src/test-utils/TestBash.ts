@@ -3,6 +3,7 @@ import { SpawnError } from "../errors/index.ts"
 import { scopedSpawner } from "../services/ProcessSpawner.ts"
 import type { OutputLine, ProcessSpawnerShape } from "../services/ProcessSpawner.ts"
 import type { testFileSystem } from "./TestFileSystem.ts"
+import { KILLED_EXIT_CODE } from "./TestSpawner.ts"
 
 export interface BashSpawn {
   readonly command: string
@@ -12,6 +13,8 @@ export interface BashSpawn {
   readonly script: string
   readonly killed: () => boolean
 }
+
+export const writtenScript = (spawn: BashSpawn | undefined) => spawn?.script.split("; ").at(-1)
 
 export interface BashDoes {
   readonly outputs?: ReadonlyArray<string>
@@ -59,7 +62,7 @@ export const testBash = (
         kill: Effect.suspend(() => {
           if (exited) return Effect.void
           killed = true
-          return Deferred.succeed(ended, 1)
+          return Deferred.succeed(ended, KILLED_EXIT_CODE)
         }),
       }
     }),

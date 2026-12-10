@@ -6,15 +6,9 @@ import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import { CredentialProviders } from "@runbooks/core/credential/provider"
 import { serveEngine } from "@runbooks/core/handlers"
-import { makeInProcessClient } from "@runbooks/core/inProcess"
-import type {
-  BlockView,
-  DocumentView,
-  EngineClient,
-  SessionId,
-  WatchMode,
-} from "@runbooks/core/protocol"
+import type { BlockView, EngineClient, WatchMode } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { once, openTrusted, type TrustedSession } from "@runbooks/core/test-utils/credentialSession"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
@@ -22,7 +16,7 @@ import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-util
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { saveRunbook } from "@runbooks/core/test-utils/saveRunbook"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
-import { asCredential, asTask, statusOf } from "@runbooks/core/test-utils/views"
+import { asCredential, asTask, statusOf, viewWhen } from "@runbooks/core/test-utils/views"
 import { type AwsAuthProps, awsAuth, instruction, request } from "./block.ts"
 import { AWS_FAKE } from "./fake.ts"
 
@@ -373,14 +367,7 @@ const WAITING_FOR_ASSUME_ROLE: BlockStatus = {
   by: [{ _tag: "WaitingFor", block: blockId("assume_role"), capability: "run" }],
 }
 
-interface Opened {
-  readonly client: EngineClient
-  readonly session: SessionId
-  readonly document: () => Effect.Effect<DocumentView, unknown>
-  readonly view: (block: string) => Effect.Effect<BlockView, unknown>
-  /** Every event the session has sent since it was trusted, as it would cross to a window. */
-  readonly sent: () => Effect.Effect<ReadonlyArray<unknown>>
-  /** Saves `runbook` and waits until the session reloads it: in a session opened with `watch`. */
+interface Opened extends TrustedSession {
   readonly save: (runbook: string) => Effect.Effect<void, unknown>
 }
 
@@ -394,28 +381,10 @@ const trusted = <A>(
   return Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const client = yield* makeInProcessClient("person")
-        const open = yield* client.OpenSession({
-          path: RUNBOOK,
-          ...(watch === undefined ? {} : { watch }),
-        })
-        if (open._tag !== "Opened") throw new Error(open.errors.map((e) => e.message).join())
-        const { session } = open.session
-        yield* client.TrustSession({ session, hash: open.session.trust.hash })
-        const { sequence } = yield* client.GetSession({ session })
-        const view = (block: string) => client.GetBlock({ session, block: blockId(block) })
+        const s = yield* openTrusted(RUNBOOK, watch)
         return yield* use({
-          client,
-          session,
-          document: () => client.GetDocument({ session }),
-          view,
-          sent: () =>
-            Stream.runCollect(
-              client
-                .Events({ session, ...(sequence === undefined ? {} : { after: sequence }) })
-                .pipe(Stream.interruptWhen(Effect.sleep("200 millis"))),
-            ).pipe(Effect.orDie),
-          save: (text) => saveRunbook(client, session, fs, RUNBOOK, text),
+          ...s,
+          save: (text) => saveRunbook(s.client, s.session, fs, RUNBOOK, text),
         })
       }).pipe(
         Effect.provide(
@@ -445,34 +414,6 @@ const trusted = <A>(
     ),
   )
 }
-
-const once = (s: Opened, block: string, tag: string) =>
-  Effect.gen(function* () {
-    for (;;) {
-      const view = asCredential(yield* s.view(block))
-      if (view.credential?._tag === tag) return view
-      yield* s.client.WaitForBlock({ session: s.session, block: blockId(block), timeoutMillis: 50 })
-    }
-  })
-
-/**
- * The block's view, of the class `as` takes, once `done` holds of it, or as
- * it is after 500 looks. A look returns as soon as the block changes, or is
- * not running.
- */
-const viewWhen = <V extends BlockView>(
-  s: Opened,
-  block: string,
-  as: (view: BlockView) => V,
-  done: (view: V) => boolean,
-) =>
-  Effect.gen(function* () {
-    for (let tries = 1; ; tries++) {
-      const view = as(yield* s.view(block))
-      if (done(view) || tries === 500) return view
-      yield* s.client.WaitForBlock({ session: s.session, block: blockId(block), timeoutMillis: 50 })
-    }
-  })
 
 describe("AwsAuth against the fake", () => {
   it("signs in with a typed secret key, and no event, view or output holds the key", async () => {

@@ -2,9 +2,10 @@ import { describe, it, expect, afterEach } from "bun:test"
 import { Cause, Effect, Exit, Fiber, Option, Redacted } from "effect"
 import { TestClock } from "effect/testing"
 import { ERROR_TEXT_BOUNDS } from "@runbooks/core/services/ProcessSpawner"
+import { UNPARSEABLE_FORGE_HOSTS } from "@runbooks/core/test-utils/unparseableForgeHosts"
 import { FORGE_HTTP } from "./forgeHttp.ts"
 import { GitHubHttpClientLive, makeGitHubHttpClient } from "./GitHubHttpClient.ts"
-import { makeHangingFetch, makeHeldFetch, paced } from "../test-utils/FakeFetch.ts"
+import { makeHangingFetch, makeHeldFetch, paced, stepToReadPages } from "../test-utils/FakeFetch.ts"
 import { serveForge, trustingTestCa } from "../test-utils/TlsStandIn.ts"
 import { GitHubClient, type GitHubClientShape } from "@runbooks/core/services/GitHubClient"
 import type { PullRequestParams } from "@runbooks/core/services/ForgeClient"
@@ -231,7 +232,6 @@ describe("GitHubHttpClient bounds", () => {
     expect(pages).toBe(needed)
   })
 
-  // A whole list has 2 minutes, on top of each request's 30 seconds.
   describe("a list's FORGE_HTTP.listMillis", () => {
     const fullPage = (page: number) =>
       Array.from({ length: 100 }, (_, i) => ({ name: `label-${page}-${i}` }))
@@ -242,7 +242,7 @@ describe("GitHubHttpClient bounds", () => {
       globalThis.fetch = held.fetch
       const error = await Effect.runPromise(
         paced(Effect.flip(withClient(listLabels)), held, {
-          stepMillis: 20_000,
+          stepMillis: stepToReadPages(5),
           steps: 10,
           respond: (url) => json(fullPage(pageNumber(url))),
         }),
@@ -267,7 +267,7 @@ describe("GitHubHttpClient bounds", () => {
       globalThis.fetch = held.fetch
       const labels = await Effect.runPromise(
         paced(withClient(listLabels), held, {
-          stepMillis: 19_000,
+          stepMillis: stepToReadPages(5) * 0.95,
           steps: 10,
           respond: (url) =>
             json(pageNumber(url) < 6 ? fullPage(pageNumber(url)) : [{ name: "last" }]),
@@ -1147,13 +1147,7 @@ describe("GitHubHttpClient host routing", () => {
   })
 
   describe("an unparseable host fails with status 400 and makes NO request", () => {
-    const BAD_HOSTS = [
-      "ftp://ghes.example.com",
-      "https://user:pw@ghes.example.com",
-      "not a host",
-      "",
-      "   ",
-    ]
+    const BAD_HOSTS = [...UNPARSEABLE_FORGE_HOSTS, "not a host", "   "]
 
     for (const bad of BAD_HOSTS) {
       it(`validateToken(${JSON.stringify(bad)})`, async () => {

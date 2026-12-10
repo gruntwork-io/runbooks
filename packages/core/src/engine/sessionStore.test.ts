@@ -18,8 +18,10 @@ import {
   memorySessionDatabase,
 } from "../test-utils/TestSessionDatabase.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
+import { shapeOf } from "../test-utils/schemaShape.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { GeneratedHash, LIMITS, SessionId, SessionsUnreadable } from "./protocol.ts"
+import { MAX_RUN_LOG_CHARS } from "./session.ts"
 import {
   MAX_EXPIRED_PER_START,
   MAX_KEPT_SESSIONS,
@@ -30,6 +32,7 @@ import {
   MAX_SAVED_LOG_LINES,
   MAX_SAVED_PAYLOAD_CHARS,
   MAX_SAVED_REVIEWED_CHARS,
+  MAX_SAVED_PLAN_CHARS,
   MAX_SAVED_REVIEWED_TEXT_CHARS,
   MAX_SESSION_AGE_MILLIS,
   fileHashesOf,
@@ -38,9 +41,16 @@ import {
   SAVED_SESSION_VERSION,
   SEQUENCE_RESERVE,
   type Saved,
+  SavedCredential,
+  SavedEntered,
   type SavedEvent,
+  type SavedKind,
+  SavedMarkedDone,
+  SavedRun,
+  SavedValues,
   savedFilesOf,
   savedLogOf,
+  SavedReview,
   savedReviewIn,
   savedReviewOf,
   type SavedSession,
@@ -940,6 +950,50 @@ describe("a finished session", () => {
   })
 })
 
+describe("the saved-state budgets", () => {
+  it("leave the plan, log, files and findings half of a saved state, and the reviewed files' paths and texts within it", () => {
+    expect(
+      MAX_SAVED_PLAN_CHARS + MAX_SAVED_LOG_CHARS + MAX_SAVED_FILES_CHARS + LIMITS.maxFindingsChars,
+    ).toBeLessThanOrEqual(MAX_SAVED_PAYLOAD_CHARS / 2)
+    expect(MAX_SAVED_REVIEWED_CHARS + MAX_SAVED_REVIEWED_TEXT_CHARS).toBeLessThanOrEqual(
+      MAX_SAVED_PAYLOAD_CHARS,
+    )
+  })
+
+  it("keep a run's log in 128 lines of the longest a log line may be, and in no fewer characters than are saved", () => {
+    expect(MAX_RUN_LOG_CHARS).toBe(128 * LIMITS.maxLogLineLength)
+    expect(MAX_RUN_LOG_CHARS).toBeGreaterThanOrEqual(MAX_SAVED_LOG_CHARS)
+  })
+})
+
+describe("the saved state's schemas", () => {
+  const SCHEMAS: { readonly [kind in SavedKind]: Schema.Top } = {
+    values: SavedValues,
+    entered: SavedEntered,
+    markedDone: SavedMarkedDone,
+    run: SavedRun,
+    credential: SavedCredential,
+    review: SavedReview,
+  }
+  const SHAPES: Readonly<Record<number, { readonly [kind in SavedKind]: string }>> = {
+    2: {
+      values: "fd67b3080ea25d3f",
+      entered: "5d894f8721d4677c",
+      markedDone: "1ff7f89240b7ae65",
+      run: "cf624ab7faf0b8e9",
+      credential: "d516b932eca4cddd",
+      review: "b7afed120cf31e3f",
+    },
+  }
+
+  it("match the shapes listed for SAVED_SESSION_VERSION: a change to one is listed with a new version, or as an addition an older save reads the same", () => {
+    expect(Object.hasOwn(SHAPES, SAVED_SESSION_VERSION)).toBe(true)
+    expect(
+      Object.fromEntries(Object.entries(SCHEMAS).map(([kind, schema]) => [kind, shapeOf(schema)])),
+    ).toEqual(SHAPES[SAVED_SESSION_VERSION]!)
+  })
+})
+
 describe("a run's saved log", () => {
   const out = (text: string) => ({ stream: "stdout" as const, text, at: LOGGED_AT })
 
@@ -951,17 +1005,17 @@ describe("a run's saved log", () => {
   })
 
   it(`keeps no more than ${MAX_SAVED_LOG_CHARS} characters, whole lines from the end`, () => {
-    // Five lines as long as a log line may be, then one character.
-    const wide = ["a", "b", "c", "d", "e"].map((c) => out(c.repeat(16_384)))
+    const wide = ["a", "b", "c", "d", "e"].map((c) => out(c.repeat(LIMITS.maxLogLineLength)))
     const saved = savedLogOf([...wide, out("f")], 6)
     expect(saved).toEqual({ omitted: 2, lines: [...wide.slice(2), out("f")] })
   })
 
   it("counts characters as JavaScript counts a string's length, in UTF-16 code units: an emoji is two", () => {
-    // Five lines of 16,384 code units each, 8,193 characters to a person: four fit the bound, the fifth is over it.
     const emoji = String.fromCodePoint(0x1f600)
-    const wide = ["a", "b", "c", "d", "e"].map((c) => out(`${emoji.repeat(8_191)}${c}${c}`))
-    expect(wide.map(({ text }) => text.length)).toEqual(wide.map(() => 16_384))
+    const wide = ["a", "b", "c", "d", "e"].map((c) =>
+      out(`${emoji.repeat(LIMITS.maxLogLineLength / 2 - 1)}${c}${c}`),
+    )
+    expect(wide.map(({ text }) => text.length)).toEqual(wide.map(() => LIMITS.maxLogLineLength))
     expect(savedLogOf(wide, 5)).toEqual({ omitted: 1, lines: wide.slice(1) })
   })
 })

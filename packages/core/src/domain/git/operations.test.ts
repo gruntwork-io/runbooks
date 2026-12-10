@@ -1,6 +1,7 @@
 import { describe, it, expect } from "bun:test"
 import { Effect, Layer } from "effect"
 import { isValidGitURL, deleteBranch, createPullRequest, createMergeRequest } from "./operations.ts"
+import { repositoryChangeSummary } from "../files/changes.ts"
 import { makeTestLayer } from "../../test-utils/TestLayer.ts"
 import {
   GitError,
@@ -346,6 +347,49 @@ describe("createMergeRequest", () => {
     expect(stagedExcludes).toEqual(["sub"])
     expect(result.number).toBe(9)
     expect(logs.some((l) => /Skipping 1 embedded git repository/.test(l))).toBe(true)
+  })
+
+  it("skips the repositories of its own that the summary of its changes leaves out", async () => {
+    let stagedExcludes: string[] | undefined
+    const layer = makeTestLayer({
+      files: {
+        "/repo/file.txt": "line\n",
+        "/repo/sub/.git": "gitdir: ...",
+        "/repo/tools/cli/.git": "gitdir: ...",
+      },
+      git: {
+        getRemoteUrl: () => Effect.succeed("git@gitlab.com:group/subgroup/project.git"),
+        status: () =>
+          Effect.sync(() => [
+            { path: "file.txt", status: stagedExcludes ? "A" : "??" },
+            { path: "sub/", status: "??" },
+            { path: "tools/cli/", status: "??" },
+          ]),
+        createBranch: () => Effect.void,
+        stageAll: (_repoPath, excludePaths) =>
+          Effect.sync(() => {
+            stagedExcludes = excludePaths
+          }),
+        commit: () => Effect.void,
+        push: () => Effect.void,
+      },
+      gitlab: {
+        createPullRequest: (_token, p) =>
+          Effect.succeed({
+            url: "https://gitlab.com/g/p/-/merge_requests/9",
+            number: 9,
+            branch: p.headBranch,
+          }),
+      },
+    })
+    const summary = await Effect.runPromise(
+      createMergeRequest("tok", params, () => {}).pipe(
+        Effect.andThen(repositoryChangeSummary("/repo", undefined)),
+        Effect.provide(layer),
+      ),
+    )
+    expect(summary.nested).toEqual(["sub", "tools/cli"])
+    expect([...(stagedExcludes ?? [])].sort()).toEqual([...summary.nested])
   })
 })
 

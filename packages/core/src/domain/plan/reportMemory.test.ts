@@ -48,6 +48,8 @@ console.log(JSON.stringify({
   units: summary?.units.length,
   omittedUnits: summary?.omittedUnits ?? 0,
   totalAdd: summary?.totals.add,
+  unread: summary?.unread === true,
+  unreadUnits: summary?.units.filter((unit) => unit.error !== undefined).length,
 }))
 `
 
@@ -62,6 +64,8 @@ const readReports = (files: number) => {
     units: number
     omittedUnits: number
     totalAdd: number
+    unread: boolean
+    unreadUnits: number
   }
 }
 
@@ -75,6 +79,7 @@ describe("readPlanDir's memory for a run report", () => {
     expect(read.units).toBeLessThan(30_000)
     expect(read.units + read.omittedUnits).toBe(1_800_000)
     expect(read.totalAdd).toBe(0)
+    expect([read.unread, read.unreadUnits]).toEqual([false, 0])
   }, 120_000)
 
   it("holds under 700 MiB at its peak for four such reports, 253 MB in all, each name read in each", () => {
@@ -84,5 +89,6 @@ describe("readPlanDir's memory for a run report", () => {
     expect(read.peakMiB).toBeLessThan(700)
     expect(read.units).toBeLessThan(30_000)
     expect(read.totalAdd).toBe(0)
+    expect([read.unread, read.unreadUnits]).toEqual([false, 0])
   }, 120_000)
 })

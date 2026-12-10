@@ -39,6 +39,7 @@ import {
   type ScriptedProvider,
   testCredentialProviders,
 } from "../test-utils/TestCredentialProviders.ts"
+import { eventually } from "../test-utils/eventually.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import {
   makeHold,
@@ -1215,15 +1216,7 @@ describe("reloading a session's runbook", () => {
           "file" in got.data
             ? got.data["file"]
             : undefined
-        const until = <A, E>(get: Effect.Effect<A, E>, done: (got: A) => boolean) =>
-          Effect.gen(function* () {
-            for (let tries = 0; !done(yield* get); tries++) {
-              if (tries === 2_000)
-                return yield* Effect.die(new Error(`It is ${JSON.stringify(yield* get)}.`))
-              yield* Effect.sleep("1 millis")
-            }
-          })
-        yield* until(viewDataAt(2), (got) => got?._tag === "Read")
+        yield* eventually(viewDataAt(2), (got) => got?._tag === "Read")
         yield* rb.start("first")
         yield* Deferred.await(gate.taken)
         database.holding.set("putEvent", saving)
@@ -1231,10 +1224,10 @@ describe("reloading a session's runbook", () => {
         yield* Deferred.await(saving.reached)
         expect((yield* rb.status("first"))._tag).toBe("Done")
         const reloading = yield* Effect.forkChild(rb.save(runbookOf(first, still, shows)))
-        yield* until(viewDataAt(1), (got) => fileOf(got) === "still.txt")
+        yield* eventually(viewDataAt(1), (got) => fileOf(got) === "still.txt")
         yield* Deferred.succeed(saving.release, undefined)
         expect(yield* Fiber.join(reloading)).toEqual({ _tag: "Reloaded" })
-        yield* until(viewDataAt(2), (got) => got?._tag === "Read")
+        yield* eventually(viewDataAt(2), (got) => got?._tag === "Read")
         // Past the turn a read started at place 1 waits for.
         yield* Effect.sleep(2 * LIMITS.viewDataEveryMillis)
         expect([...rendered].sort()).toEqual(["still", "{{ .outputs.first.out }}"])

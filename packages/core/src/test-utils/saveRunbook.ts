@@ -1,9 +1,9 @@
 import { Duration, Effect, Option, Stream } from "effect"
 import type { EngineClient, SessionId } from "../engine/protocol.ts"
+import { WATCH_DEBOUNCE } from "../engine/watcher.ts"
 import type { FileSystemShape } from "../services/FileSystem.ts"
 
-/** How long it waits for the reload: well past the watcher's debounce, and within a test's 5 seconds. */
-const RELOADED_WITHIN = Duration.seconds(4)
+export const RELOADED_WITHIN = Duration.times(WATCH_DEBOUNCE, 12)
 
 export const saveRunbook = Effect.fnUntraced(function* (
   client: EngineClient,

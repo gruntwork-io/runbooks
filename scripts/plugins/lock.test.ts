@@ -22,6 +22,8 @@ import { type Context, EXIT, LIMITS, get, main, writeAll } from "./lock.ts"
 
 const TEST_LIMITS = { ...LIMITS, retryMillis: 0 }
 
+const MORE_TRIES = 3
+
 const sha256 = (bytes: string | Uint8Array) => createHash("sha256").update(bytes).digest("hex")
 
 const RELEASES = "/gruntwork-io/runbooks-plugins/releases"
@@ -457,8 +459,10 @@ describe("asking the release host again", () => {
       served(AWS),
     ])
     expect(await run(["fetch"], { releases: host.releases })).toBe(EXIT.mismatch)
-    expect(stderr()).toContain(`${ASSET}: HTTP 502 from ${assetUrl(host.origin)}, after 4 tries`)
-    expect(host.arrivals).toHaveLength(4)
+    expect(stderr()).toContain(
+      `${ASSET}: HTTP 502 from ${assetUrl(host.origin)}, after ${MORE_TRIES + 1} tries`,
+    )
+    expect(host.arrivals).toHaveLength(MORE_TRIES + 1)
     expect(installed()).toEqual([])
     expect(staging()).toEqual([])
   })
@@ -469,7 +473,7 @@ describe("asking the release host again", () => {
     const limits = { ...TEST_LIMITS, retryMillis }
     expect(await run(["fetch"], { releases: host.releases, limits })).toBe(EXIT.ok)
     const gaps = host.arrivals.slice(1).map((at, i) => at - (host.arrivals[i] ?? at))
-    expect(gaps).toHaveLength(3)
+    expect(gaps).toHaveLength(MORE_TRIES)
     // At least 100, 200 and 400 ms; a timer can fire up to a millisecond early.
     for (const [i, gap] of gaps.entries()) {
       expect(gap).toBeGreaterThanOrEqual(retryMillis * 2 ** i - 1)
@@ -485,10 +489,10 @@ describe("asking the release host again", () => {
     expect(await run(["fetch"], { releases: host.releases, limits })).toBe(EXIT.mismatch)
     const took = performance.now() - started
     expect(stderr()).toContain(`${ASSET}: download from ${assetUrl(host.origin)} failed: `)
-    expect(stderr()).toContain(", after 4 tries")
+    expect(stderr()).toContain(`, after ${MORE_TRIES + 1} tries`)
     // The reason's own full stop ("The operation timed out.") goes before the count.
     expect(stderr()).not.toContain("., after")
-    expect(host.arrivals).toHaveLength(4)
+    expect(host.arrivals).toHaveLength(MORE_TRIES + 1)
     // Timed from here, not by the host: a late arrival would shorten the gap the host sees.
     expect(took).toBeGreaterThanOrEqual(4 * requestMillis - 4)
   }, 3000)
@@ -933,5 +937,24 @@ describe("usage", () => {
     expect(await run(args)).toBe(EXIT.usage)
     expect(stderr()).toContain("usage:")
     expect(requests).toEqual([])
+  })
+})
+
+describe("the Electron download's retries", () => {
+  const ROOT = path.resolve(import.meta.dirname, "../..")
+  const waitsIn = (text: string) =>
+    [...text.matchAll(/for wait in ([\d ]+); do/g)].map(([, list]) =>
+      (list ?? "").trim().split(/\s+/).map(Number),
+    )
+  const asked = Array.from({ length: MORE_TRIES }, (_, i) => (LIMITS.retryMillis * 2 ** i) / 1000)
+
+  it("are asked, in the justfile and in each test.yml job, as often and as far apart as the fetchers ask", () => {
+    const recipe = /^_electron-binary:[^\n]*\n((?:[ \t]+[^\n]*\n|\n)+)/m.exec(
+      readFileSync(path.join(ROOT, "justfile"), "utf8"),
+    )?.[1]
+    expect(waitsIn(recipe ?? "")).toEqual([asked])
+    const jobs = waitsIn(readFileSync(path.join(ROOT, ".github/workflows/test.yml"), "utf8"))
+    expect(jobs.length).toBeGreaterThan(0)
+    expect(jobs).toEqual(jobs.map(() => [...asked, 0]))
   })
 })

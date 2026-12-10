@@ -2,11 +2,13 @@ import { describe, expect, it } from "bun:test"
 import { Redacted } from "effect"
 import { withoutValues } from "@runbooks/blocks-core/template"
 import { redactSourceCredentials } from "../../remote-source.ts"
+import { stripUrlCredentials } from "../git/url.ts"
 import {
   type Exemption,
   firstLeak,
   type Hidden,
   problemWith,
+  RUN_LENGTH,
   SCRUBBER_EXEMPTIONS,
   SCRUBBERS,
   type ScrubberName,
@@ -14,6 +16,7 @@ import {
   splitsProblemWith,
   unknownExemptions,
 } from "../../test-utils/secretLeaks.ts"
+import { shrinkOnly } from "../../test-utils/shrinkOnly.ts"
 import { quoted } from "./forge-failure.ts"
 import { redactSecrets } from "./redact.ts"
 
@@ -23,6 +26,7 @@ const CHECKED = [
   "quoted",
   "withoutValues",
   "redactSourceCredentials",
+  "stripUrlCredentials",
 ] as const satisfies ReadonlyArray<ScrubberName>
 
 const SCRUBS: Record<(typeof CHECKED)[number], (hidden: Hidden) => string> = {
@@ -32,6 +36,7 @@ const SCRUBS: Record<(typeof CHECKED)[number], (hidden: Hidden) => string> = {
   withoutValues: ({ text, token }) =>
     withoutValues(text, new Map([["v", Redacted.make(token)]]), new Map()),
   redactSourceCredentials: ({ text }) => redactSourceCredentials(text),
+  stripUrlCredentials: ({ text }) => stripUrlCredentials(text),
 }
 
 const expectNone = (problem: string | undefined): void => {
@@ -244,5 +249,15 @@ describe("SCRUBBER_EXEMPTIONS", () => {
   it("names only scrubbers and forms of a token that are checked, each with its reason", () => {
     expect(unknownExemptions()).toEqual([])
     expect(SCRUBBER_EXEMPTIONS.filter(({ reason }) => reason.trim() === "")).toEqual([])
+  })
+
+  it("only shrinks", () => {
+    shrinkOnly(SCRUBBER_EXEMPTIONS, 49)
+  })
+})
+
+describe("the run of a token that is a leak", () => {
+  it("is 8 characters, whatever MIN_SECRET_LENGTH is", () => {
+    expect(RUN_LENGTH).toBe(8)
   })
 })

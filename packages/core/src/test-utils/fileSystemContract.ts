@@ -1,16 +1,22 @@
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
-import { Effect, Option, Stream } from "effect"
-import type { FileSystemShape, FolderUse } from "../services/FileSystem.ts"
+import { Effect, Fiber, Option, Stream } from "effect"
+import type { FileSystemShape, FolderUse, WatchEvent } from "../services/FileSystem.ts"
+import { eventually } from "./eventually.ts"
 
 export interface FileSystemSubject {
   readonly fs: FileSystemShape
   readonly root: string
+  readonly ignoresModes?: boolean
 }
 
 type SubjectLinks = Readonly<Record<string, string>>
 
 const NO_BOUND = { bytes: Infinity, entries: Infinity }
+
+const WATCH_POLLS = 10_000
+
+const WATCH_TEST_MILLIS = 20_000
 
 export function fileSystemContract(
   name: string,
@@ -184,12 +190,178 @@ export function fileSystemContract(
       expect(await identity("folder")).not.toEqual(one)
     })
 
+    it("fails to stat, realpath or read a link that leads back to itself, with a read error, and says it does not exist", async () => {
+      const { fs, root } = make({ loop: "loop" })
+      const loop = path.join(root, "loop")
+      const failed = (call: Effect.Effect<unknown, { readonly _tag: string }>) =>
+        Effect.runPromise(Effect.map(Effect.flip(call), (error) => error._tag))
+      expect([
+        await failed(fs.stat(loop)),
+        await failed(fs.realpath(loop)),
+        await failed(fs.readFile(loop)),
+      ]).toEqual(["FileReadError", "FileReadError", "FileReadError"])
+      expect(await Effect.runPromise(fs.exists(loop))).toBe(false)
+    })
+
+    it("copies the file a link leads to", async () => {
+      const { fs, root } = make({ link: "one.txt" })
+      const at = (file: string) => path.join(root, file)
+      await Effect.runPromise(fs.writeFile(at("one.txt"), "one"))
+      await Effect.runPromise(fs.copyFile(at("link"), at("copy.txt")))
+      expect(await Effect.runPromise(fs.readFile(at("copy.txt")))).toBe("one")
+    })
+
+    it("cannot read a file made without the owner's read bit", async () => {
+      const subject = make()
+      if (subject.ignoresModes === true) return
+      const { fs, root } = subject
+      await Effect.runPromise(fs.writeFile(path.join(root, "write-only.txt"), "x", { mode: 0o200 }))
+      const error = await Effect.runPromise(
+        Effect.flip(fs.readFile(path.join(root, "write-only.txt"))),
+      )
+      expect(error._tag).toBe("FileReadError")
+    })
+
+    describe("watch", () => {
+      const watching = async (
+        fs: FileSystemShape,
+        paths: Array<string>,
+        options: { readonly depth?: number },
+        steps: ReadonlyArray<
+          readonly [change: Effect.Effect<unknown, unknown>, reported: WatchEvent]
+        >,
+      ) => {
+        const seen: Array<WatchEvent> = []
+        const fiber = Effect.runFork(
+          Stream.runForEach(fs.watch(paths, options), (event) =>
+            Effect.sync(() => seen.push(event)),
+          ),
+        )
+        const reported = (event: WatchEvent) =>
+          Effect.runPromise(
+            eventually(
+              Effect.sync(() => ({
+                found: seen.some((got) => JSON.stringify(got) === JSON.stringify(event)),
+                seen: [...seen],
+              })),
+              (got) => got.found,
+              WATCH_POLLS,
+            ),
+          )
+        try {
+          await reported({ type: "ready" })
+          for (const [change, event] of steps) {
+            await Effect.runPromise(change)
+            await reported(event)
+          }
+          return seen
+        } finally {
+          await Effect.runPromise(Fiber.interrupt(fiber))
+        }
+      }
+
+      const reportedPaths = (events: ReadonlyArray<WatchEvent>) =>
+        events.flatMap((event) => (event.type === "ready" ? [] : [event.path]))
+
+      it(
+        "says it is ready, then reports a file written, appended to and removed directly in a folder watched at depth 0, and none deeper",
+        async () => {
+          const { fs, root } = make()
+          const at = (file: string) => path.join(root, file)
+          await Effect.runPromise(
+            Effect.all([fs.mkdir(at("lib")), fs.writeFile(at("deploy.sh"), "echo hi\n")]),
+          )
+          const events = await watching(fs, [root], { depth: 0 }, [
+            [
+              Effect.andThen(
+                fs.writeFile(at("lib/deep.sh"), "deep"),
+                fs.writeFile(at("new.sh"), "new"),
+              ),
+              { type: "add", path: at("new.sh") },
+            ],
+            [
+              fs.appendFile(at("deploy.sh"), "echo again\n"),
+              { type: "change", path: at("deploy.sh") },
+            ],
+            [fs.rm(at("new.sh")), { type: "unlink", path: at("new.sh") }],
+          ])
+          expect(reportedPaths(events)).not.toContain(at("lib/deep.sh"))
+        },
+        WATCH_TEST_MILLIS,
+      )
+
+      it(
+        "says it is ready, then reports a file at any depth in a folder watched with no depth, a file copied to it, and no folder",
+        async () => {
+          const { fs, root } = make()
+          const at = (file: string) => path.join(root, file)
+          await Effect.runPromise(fs.mkdir(at("lib"), { recursive: true }))
+          await Effect.runPromise(fs.writeFile(at("lib/a.sh"), "a"))
+          const events = await watching(fs, [at("lib")], {}, [
+            [
+              Effect.andThen(
+                fs.writeFile(at("other.sh"), "not watched"),
+                Effect.andThen(fs.mkdir(at("lib/deep")), fs.writeFile(at("lib/deep/b.sh"), "b")),
+              ),
+              { type: "add", path: at("lib/deep/b.sh") },
+            ],
+            [fs.copyFile(at("lib/a.sh"), at("lib/c.sh")), { type: "add", path: at("lib/c.sh") }],
+          ])
+          expect(reportedPaths(events)).not.toContain(at("other.sh"))
+          expect(reportedPaths(events)).not.toContain(at("lib/deep"))
+        },
+        WATCH_TEST_MILLIS,
+      )
+    })
+
     it("deletes a folder with the folders in it", async () => {
       const { fs, root } = make()
       const at = (file: string) => path.join(root, file)
       await Effect.runPromise(fs.mkdir(at("gone/inner/deeper"), { recursive: true }))
       await Effect.runPromise(fs.rm(at("gone"), { recursive: true, force: true }))
       expect(await Effect.runPromise(fs.exists(at("gone/inner/deeper")))).toBe(false)
+    })
+  })
+}
+
+export function caseFoldingContract(
+  name: string,
+  make: () => FileSystemSubject,
+  volumeMayNotFold: boolean,
+): void {
+  describe(`${name}: names that fold`, () => {
+    const foldsTo = async ({ fs, root }: FileSystemSubject, made: string, asked: string) => {
+      await Effect.runPromise(fs.writeFile(path.join(root, made), "probe"))
+      const there = await Effect.runPromise(fs.exists(path.join(root, asked)))
+      await Effect.runPromise(fs.rm(path.join(root, made)))
+      return there
+    }
+
+    const oneFile = async ({ fs, root }: FileSystemSubject, made: string, asked: string) => {
+      const at = (file: string) => path.join(root, file)
+      await Effect.runPromise(fs.writeFile(at(made), "first"))
+      await Effect.runPromise(fs.writeFile(at(asked), "second"))
+      const identity = (file: string) =>
+        Effect.runPromise(Effect.map(fs.stat(at(file)), (stat) => stat.identity))
+      expect(await Effect.runPromise(fs.readFile(at(made)))).toBe("second")
+      expect(await Effect.runPromise(fs.readFile(at(asked)))).toBe("second")
+      expect(Option.isSome(await identity(made))).toBe(true)
+      expect(await identity(asked)).toEqual(await identity(made))
+      expect(await Effect.runPromise(fs.readdir(root))).toEqual([made])
+    }
+
+    it("reads and writes one file, with one identity and the name it was made with, by names that differ in case", async () => {
+      const subject = make()
+      if (volumeMayNotFold && !(await foldsTo(subject, "Probe.txt", "probe.txt"))) return
+      await oneFile(subject, "README.txt", "readme.txt")
+    })
+
+    it("reads and writes one file, with one identity and the name it was made with, by names that differ in Unicode normalization", async () => {
+      const subject = make()
+      const composed = "caf\u00e9.txt"
+      const decomposed = "cafe\u0301.txt"
+      if (volumeMayNotFold && !(await foldsTo(subject, composed, decomposed))) return
+      await oneFile(subject, composed, decomposed)
     })
   })
 }

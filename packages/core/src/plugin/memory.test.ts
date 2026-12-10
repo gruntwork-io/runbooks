@@ -1,5 +1,10 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Exit, Option, Schema, Stream } from "effect"
+import {
+  CONTRACT_PROTOCOL,
+  type PluginSubject,
+  pluginProcessContract,
+} from "../test-utils/pluginProcessContract.ts"
 import { memoryPluginProcess, type PluginFactory, type PluginHandler } from "./memory.ts"
 import {
   type Method,
@@ -212,3 +217,75 @@ describe("a plugin in memory", () => {
     expect(Exit.isSuccess(exit) && exit.value).toEqual({ after: 30 })
   })
 })
+
+const stubbed =
+  (speaks: string, answers: string): PluginFactory =>
+  () =>
+    Effect.succeed<PluginHandler>({
+      answer: (method, params, notify) => {
+        const given = params as { readonly [field: string]: unknown }
+        switch (method) {
+          case "configure":
+            return given.protocolVersion === speaks
+              ? Effect.succeed({
+                  protocolVersion: answers,
+                  driverVersion: "0.0.0",
+                  received: given,
+                  pid: 0,
+                })
+              : Effect.fail({
+                  kind: "unsupportedProtocolVersion",
+                  message: `this plugin speaks ${speaks}`,
+                })
+          case "echo":
+            return Effect.succeed(given)
+          case "hang":
+            return Effect.never
+          case "remoteError":
+            return Effect.fail({
+              kind: String(given.kind),
+              message: "the stub refused",
+              data: { detail: given.detail },
+            })
+          case "count":
+            return Effect.andThen(
+              Effect.forEach(
+                Array.from({ length: Number(given.n) }, (_, i) => i + 1),
+                (i) => notify("count.tick", { i }),
+                { discard: true },
+              ),
+              Effect.succeed({ n: Number(given.n) }),
+            )
+          case "notifyWrong":
+            return Effect.andThen(notify("plugin-text-4242", { i: 1 }), Effect.never)
+          default:
+            return Effect.fail({ kind: "invalidParams", message: `no method ${method}` })
+        }
+      },
+    })
+
+const inMemory: PluginSubject = {
+  using: (wanted, use) =>
+    Effect.runPromise(
+      Effect.exit(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const owner = yield* PluginProcess
+            const session = yield* owner.open(CONTRACT_PROTOCOL, "stub", {}, (fields) => fields)
+            return yield* use(session)
+          }),
+        ),
+      ).pipe(
+        Effect.provide(
+          memoryPluginProcess("runbooks/test", {
+            "credential/stub": stubbed(
+              wanted.speaks ?? PROTOCOL_VERSION,
+              wanted.answers ?? wanted.speaks ?? PROTOCOL_VERSION,
+            ),
+          }),
+        ),
+      ),
+    ),
+}
+
+pluginProcessContract("memoryPluginProcess", () => inMemory)

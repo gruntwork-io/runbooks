@@ -7,7 +7,10 @@ import * as nodePath from "node:path"
 import { Effect, Option, Predicate, Result, Stream } from "effect"
 import { passedBound } from "@runbooks/core/domain/git/cloneBounds"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
-import { fileSystemContract } from "@runbooks/core/test-utils/fileSystemContract"
+import {
+  caseFoldingContract,
+  fileSystemContract,
+} from "@runbooks/core/test-utils/fileSystemContract"
 import {
   type FolderReader,
   folderUse,
@@ -34,8 +37,18 @@ fileSystemContract("on disk", (links = {}) => {
     nodeFs.mkdirSync(nodePath.dirname(nodePath.join(root, at)), { recursive: true })
     nodeFs.symlinkSync(nodePath.join(root, to), nodePath.join(root, at))
   }
-  return { fs: Effect.runSync(Effect.provide(FileSystem, NodeFileSystemLive)), root }
+  return {
+    fs: Effect.runSync(Effect.provide(FileSystem, NodeFileSystemLive)),
+    root,
+    ignoresModes: process.getuid?.() === 0,
+  }
 })
+
+caseFoldingContract(
+  "on disk",
+  () => ({ fs: Effect.runSync(Effect.provide(FileSystem, NodeFileSystemLive)), root }),
+  true,
+)
 
 const readUpTo = (path: string, maxBytes: number) =>
   Effect.runPromise(

@@ -1,5 +1,13 @@
+import { Effect, Schema } from "effect"
+import { BlockId } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
-import type { BlockSummary, BlockView, DocumentBlock } from "../engine/protocol.ts"
+import type {
+  BlockSummary,
+  BlockView,
+  DocumentBlock,
+  EngineClient,
+  SessionId,
+} from "../engine/protocol.ts"
 
 type Shown = BlockSummary | BlockView
 type ClassOf = Shown["class"]
@@ -54,3 +62,31 @@ export const configured = <C extends DocumentBlock["class"]>(
   if (isConfigured(blockClass)(block)) return block
   throw new Error(`Expected a configured ${blockClass} block, not ${JSON.stringify(block)}.`)
 }
+
+export interface ViewSession {
+  readonly client: EngineClient
+  readonly session: SessionId
+  readonly view: (block: string) => Effect.Effect<BlockView, unknown>
+}
+
+const MOST_LOOKS = 500
+const LOOK_WAIT_MILLIS = 50
+
+/** The view once `done` holds, or as it is after 500 looks; a look returns as soon as the block changes or stops. */
+export const viewWhen = <V extends BlockView>(
+  s: ViewSession,
+  block: string,
+  as: (view: BlockView) => V,
+  done: (view: V) => boolean,
+) =>
+  Effect.gen(function* () {
+    for (let tries = 1; ; tries++) {
+      const view = as(yield* s.view(block))
+      if (done(view) || tries === MOST_LOOKS) return view
+      yield* s.client.WaitForBlock({
+        session: s.session,
+        block: Schema.decodeSync(BlockId)(block),
+        timeoutMillis: LOOK_WAIT_MILLIS,
+      })
+    }
+  })

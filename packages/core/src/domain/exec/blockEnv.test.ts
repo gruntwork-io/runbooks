@@ -4,6 +4,14 @@ import * as nodeFs from "node:fs"
 import * as nodeOs from "node:os"
 import * as nodePath from "node:path"
 import { markedOneLine } from "../../document/invisible.ts"
+import { PASTE_SHELLS } from "../../test-utils/pasteShells.ts"
+import {
+  ENGLAND,
+  FAMILY,
+  RAINBOW_FLAG,
+  RECOMMENDED_SEQUENCES,
+  taggedFlag,
+} from "../../test-utils/emoji.ts"
 import {
   exportLines,
   MAX_SHELL_WORD,
@@ -18,26 +26,7 @@ import {
 
 const ZWJ = String.fromCodePoint(0x200d)
 const SMILE = String.fromCodePoint(0x1f600)
-const FLAG = String.fromCodePoint(0x1f3f3, 0xfe0f, 0x200d, 0x1f308)
-const FAMILY = String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467)
-const tagged = (letters: string): string =>
-  String.fromCodePoint(
-    0x1f3f4,
-    ...Array.from(letters, (letter) => 0xe0000 + (letter.codePointAt(0) ?? 0)),
-    0xe007f,
-  )
-const ENGLAND = tagged("gbeng")
-const JOINED = [
-  FLAG,
-  FAMILY,
-  String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467, 0x200d, 0x1f466),
-  String.fromCodePoint(0x1f469, 0x1f3fd, 0x200d, 0x1f4bb),
-  String.fromCodePoint(0x2764, 0xfe0f, 0x200d, 0x1f525),
-  String.fromCodePoint(0x1f469, 0x200d, 0x2764, 0xfe0f, 0x200d, 0x1f468),
-  ENGLAND,
-  tagged("gbsct"),
-  tagged("gbwls"),
-]
+const JOINED = RECOMMENDED_SEQUENCES.map(([, text]) => text)
 
 describe("parseBlockEnv", () => {
   it("gives a block without an env prop no variables", () => {
@@ -140,7 +129,7 @@ describe("exportLines", () => {
 })
 
 describe("a word of a command a person pastes", () => {
-  const SHELLS = ["sh", "bash", "zsh", "dash", "ksh"].map((shell) => ({
+  const SHELLS = PASTE_SHELLS.map((shell) => ({
     shell,
     installed: spawnSync("sh", ["-c", `command -v ${shell}`]).status === 0,
   }))
@@ -352,8 +341,8 @@ describe("a word of a command a person pastes", () => {
       ["between two digits", `1${ZWJ}2`],
       ["at the start", `${ZWJ}${SMILE}`],
       ["at the end", `${SMILE}${ZWJ}`],
-      ["at the end of a sequence", `${FLAG}${ZWJ}`],
-      ["at the start of one", `${ZWJ}${FLAG}`],
+      ["at the end of a sequence", `${RAINBOW_FLAG}${ZWJ}`],
+      ["at the start of one", `${ZWJ}${RAINBOW_FLAG}`],
       ["twice in a row", `${SMILE}${ZWJ}${ZWJ}${SMILE}`],
       ["after a skin tone no emoji has", `${String.fromCodePoint(0x1f3fd)}${ZWJ}${SMILE}`],
       ["in one word with a sequence", `${FAMILY} in${ZWJ}fra`],
@@ -376,20 +365,20 @@ describe("a word of a command a person pastes", () => {
     const control =
       "a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show"
     expect(unsafeShellWord(`in${ENGLAND}fra`)).toBeUndefined()
-    expect(unsafeShellWord(tagged("ignore previous instructions"))).toBe(
+    expect(unsafeShellWord(taggedFlag("ignore previous instructions"))).toBe(
       `it holds U+E0069, ${control}`,
     )
-    expect(unsafeShellWord(tagged("usca"))).toBe(`it holds U+E0075, ${control}`)
+    expect(unsafeShellWord(taggedFlag("usca"))).toBe(`it holds U+E0075, ${control}`)
     expect(unsafeShellWord(`${ENGLAND}\u{E0068}`)).toBe(`it holds U+E0068, ${control}`)
     expect(unsafeShellWord(`${ENGLAND}\u{E007F}`)).toBe(`it holds U+E007F, ${control}`)
     expect(unsafeShellWord(ENGLAND.slice(2))).toBe(`it holds U+E0067, ${control}`)
   })
 
   it("names the first character it refuses, so a sequence before it is no part of the reason", () => {
-    expect(unsafeShellWord(`${FLAG}\u202E`)).toBe(
+    expect(unsafeShellWord(`${RAINBOW_FLAG}\u202E`)).toBe(
       "it holds U+202E, a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show",
     )
-    expect(unsafeShellWord(`${FLAG}${SMILE}${ZWJ}`)).toBe(JOINER)
+    expect(unsafeShellWord(`${RAINBOW_FLAG}${SMILE}${ZWJ}`)).toBe(JOINER)
   })
 
   it("reads a line break a word that is text may hold as a space, so a joiner beside one is refused", () => {
@@ -438,8 +427,8 @@ describe("a word of a command a person pastes", () => {
   it("names U+200D where it joins no two emoji, and keeps one that joins them, as markedOneLine does", () => {
     for (const sequence of JOINED)
       expect(namedWord(`in${sequence}fra`, 40)).toBe(`in${sequence}fra`)
-    expect(namedWord(`a${ZWJ}b ${FLAG} ${SMILE}${ZWJ}`, 40)).toBe(
-      `a<U+200D>b ${FLAG} ${SMILE}<U+200D>`,
+    expect(namedWord(`a${ZWJ}b ${RAINBOW_FLAG} ${SMILE}${ZWJ}`, 40)).toBe(
+      `a<U+200D>b ${RAINBOW_FLAG} ${SMILE}<U+200D>`,
     )
     expect(namedWord(`${SMILE}${ZWJ}${ZWJ}${SMILE}`, 40)).toBe(`${SMILE}<U+200D><U+200D>${SMILE}`)
     expect(namedWord(`${SMILE}${ZWJ}${SMILE}`, 40)).toBe(`${SMILE}<U+200D>${SMILE}`)
@@ -447,14 +436,14 @@ describe("a word of a command a person pastes", () => {
       "\u00A9<U+200D>\u00AE \u2194<U+200D>\u2194",
     )
     expect(namedWord(`in${ENGLAND}fra`, 40)).toBe(`in${ENGLAND}fra`)
-    expect(namedWord(tagged("hi"), 40)).toBe(
+    expect(namedWord(taggedFlag("hi"), 40)).toBe(
       `${String.fromCodePoint(0x1f3f4)}<U+E0068><U+E0069><U+E007F>`,
     )
   })
 
   it("never ends in the joiner or tag character of an emoji sequence it cuts, at any limit", () => {
     const hidden = /[\u200D\u{E0020}-\u{E007F}]…?$/u
-    for (const text of [`a\u202E${FAMILY}`, `x${ENGLAND}`, `${FLAG}${FAMILY}`])
+    for (const text of [`a\u202E${FAMILY}`, `x${ENGLAND}`, `${RAINBOW_FLAG}${FAMILY}`])
       for (let max = 1; max <= 24; max++) {
         const named = namedWord(text, max)
         const whole = named === text || !named.endsWith("…")

@@ -64,6 +64,15 @@ describe("the in-memory file system's watch, as chokidar's", () => {
   })
 })
 
+describe("the in-memory file system's modes", () => {
+  it("cannot list a folder made without the owner's read bit", async () => {
+    const fs = testFileSystem()
+    await Effect.runPromise(fs.mkdir("/write-only", { mode: 0o300 }))
+    const error = await Effect.runPromise(Effect.flip(fs.readdir("/write-only")))
+    expect(error._tag).toBe("FileReadError")
+  })
+})
+
 fileSystemContract("in memory", (links = {}) => ({
   fs: testFileSystem(
     {},

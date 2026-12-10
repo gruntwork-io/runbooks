@@ -5,6 +5,7 @@ import os from "node:os"
 import path from "node:path"
 import { Deferred, Effect, Fiber, Layer, Queue, type Scope, Stream } from "effect"
 import { type Rpc, RpcClient, type RpcMessage, RpcSerialization, type RpcServer } from "effect/rpc"
+import { MAX_RUNBOOK_BYTES } from "@runbooks/core/document/load"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
   type EngineClient,
@@ -1141,8 +1142,9 @@ describe("a runbook a later launch names", () => {
       expect(line.length).toBeLessThanOrEqual(MAX_NOTICE_LINE)
       const said = line.slice(file.length).replace(/^:\d+:\d+: /, "")
       expect(said).toStartWith(remedy)
-      // A runbook holds at most 256 KiB, so its place is at most 6 digits and 6 digits.
-      expect(said.length).toBeLessThanOrEqual(MAX_NOTICE_LINE - 200 - ":262144:262144: ".length)
+      expect(said.length).toBeLessThanOrEqual(
+        MAX_NOTICE_LINE - 200 - `:${MAX_RUNBOOK_BYTES}:${MAX_RUNBOOK_BYTES}: `.length,
+      )
     },
   )
 

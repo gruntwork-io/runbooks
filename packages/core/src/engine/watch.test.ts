@@ -14,6 +14,7 @@ import type { FileFact } from "../document/files.ts"
 import { FileWatchError, FileWatchLimitError } from "../errors/index.ts"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
+import { settle } from "../test-utils/settle.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
@@ -169,10 +170,6 @@ const withWatch = async <A, E>(
   )
   return { result, watching }
 }
-
-const settle = Effect.gen(function* () {
-  for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow
-})
 
 const tick = (millis: number) =>
   Effect.andThen(settle, Effect.andThen(TestClock.adjust(millis), settle))

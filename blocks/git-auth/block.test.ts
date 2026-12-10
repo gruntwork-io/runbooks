@@ -4,7 +4,7 @@ import * as nodeFs from "node:fs"
 import * as nodeOs from "node:os"
 import * as nodePath from "node:path"
 import { DateTime, Effect, Layer, Option, Redacted, Schema } from "effect"
-import { BlockId, CredentialError } from "@runbooks/blocks-core/contract"
+import { BlockId, CredentialError, MAX_TARGET_CHARS } from "@runbooks/blocks-core/contract"
 import { resolveTag } from "@runbooks/blocks-core/registry"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
 import type { CredentialProvider } from "@runbooks/core/credential/provider"
@@ -15,12 +15,14 @@ import { type GitAuthServices, makeGitProvider } from "@runbooks/core/domain/git
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { credentialOnce, openTrusted } from "@runbooks/core/test-utils/credentialSession"
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
+import { PASTE_SHELLS } from "@runbooks/core/test-utils/pasteShells"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { asCredential } from "@runbooks/core/test-utils/views"
 import {
@@ -515,8 +517,7 @@ describe("GitAuth's instruction", () => {
 })
 
 describe("GitAuth's glab command, pasted", () => {
-  /** The shells a person may paste into: one not installed here is a named skip, not a silent drop. */
-  const SHELLS = ["sh", "bash", "zsh", "dash", "ksh"].map((shell) => ({
+  const SHELLS = PASTE_SHELLS.map((shell) => ({
     shell,
     installed: spawnSync("sh", ["-c", `command -v ${shell}`]).status === 0,
   }))
@@ -708,7 +709,7 @@ describe("GitAuth's props, as the parser reports them", () => {
     for (const { message } of errors) expect(message).not.toContain(SECRET)
   })
 
-  it("names the instance an http:// or allowPlainHttp refusal is about by its start, in at most 253 characters, each character a reader doesn't see as its code point", () => {
+  it("names the instance an http:// or allowPlainHttp refusal is about by its start, in at most MAX_TARGET_CHARS characters, each character a reader doesn't see as its code point", () => {
     const filler = "a".repeat(100_000)
     const errors = errorsIn(
       '<Run id="mint" command="make" outputs={["host"]} />',
@@ -716,7 +717,7 @@ describe("GitAuth's props, as the parser reports them", () => {
       `<GitLabAuth id="b" title="t" instanceUrl="http://{{ .outputs.mint.host ${filler} }}" />`,
       `<GitLabAuth id="c" title="t" instanceUrl="HTTPS://${filler}{{ .outputs.mint.host }}" allowPlainHttp />`,
     )
-    const cut = (text: string) => `${text}${"a".repeat(253 - text.length)}…`
+    const cut = (text: string) => `${text}${"a".repeat(MAX_TARGET_CHARS - text.length)}…`
     expect(errors.map(({ line, prop, message }) => [line, prop, message.length < 700])).toEqual([
       [3, "instanceUrl", true],
       [5, "instanceUrl", true],
@@ -1690,11 +1691,7 @@ describe("GitAuth's provider from a value", () => {
     const seen = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const person = yield* makeInProcessClient("person")
-          const open = yield* person.OpenSession({ path: RUNBOOK })
-          if (open._tag !== "Opened") throw new Error(open.errors.map((e) => e.message).join())
-          const { session } = open.session
-          yield* person.TrustSession({ session, hash: open.session.trust.hash })
+          const { client: person, session } = yield* openTrusted(RUNBOOK)
           const block = blockId("git")
           const view = Effect.map(person.GetBlock({ session, block }), asCredential)
           const once = (done: (shown: GitAuthView) => boolean) =>
@@ -1859,22 +1856,14 @@ const throughEngine = <A>(
   return Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const person = yield* makeInProcessClient("person")
         const agent = yield* makeInProcessClient("agent")
-        const open = yield* person.OpenSession({ path: RUNBOOK })
-        if (open._tag !== "Opened") throw new Error(open.errors.map((e) => e.message).join())
-        const { session } = open.session
-        yield* person.TrustSession({ session, hash: open.session.trust.hash })
-        const once = (id: string, tag: string) =>
-          Effect.gen(function* () {
-            const block = blockId(id)
-            for (;;) {
-              const { credential } = asCredential(yield* person.GetBlock({ session, block }))
-              if (credential?._tag === tag) return credential
-              yield* person.WaitForBlock({ session, block, timeoutMillis: 50 })
-            }
-          })
-        return yield* use({ person, agent, session, once })
+        const opened = yield* openTrusted(RUNBOOK)
+        return yield* use({
+          person: opened.client,
+          agent,
+          session: opened.session,
+          once: (block, tag) => credentialOnce(opened, block, tag),
+        })
       }),
     ).pipe(
       Effect.provide(

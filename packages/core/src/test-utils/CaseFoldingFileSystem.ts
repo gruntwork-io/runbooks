@@ -4,15 +4,7 @@ import { testFileSystem } from "./TestFileSystem.ts"
 
 const folded = (path: string): string => path.normalize("NFD").toLowerCase()
 
-/**
- * The in-memory file system (`testFileSystem`) with names that ignore case
- * and Unicode normalization, as macOS's and Windows's file systems do: a
- * path leads to the file or folder whose name folds to the same, so
- * `README.txt` and `readme.txt` are one file with one identity, and a write
- * to one keeps the name the file was made with. The Linux CI this runs on is
- * case-sensitive, so a test of what a case-insensitive system does goes
- * through this.
- */
+/** The in-memory file system with names that fold case and Unicode normalization: Linux CI's is case-sensitive, so a test of one that folds goes through this. */
 export const caseFoldingFileSystem = (
   files: Record<string, string | Uint8Array> = {},
   folders: ReadonlyArray<string> = [],

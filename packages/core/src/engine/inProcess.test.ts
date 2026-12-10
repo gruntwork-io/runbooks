@@ -2086,6 +2086,66 @@ describe("the session's document", () => {
     )
   })
 
+  it("sends the value a Hidden reference of a next run reads in nothing a client reads, a person or an agent: not the next run, the document, a block, the outputs, nor any page of events", async () => {
+    const SECRET = "fake-secret-hidden-reference-6e0a"
+    const minting: Script = () =>
+      Stream.make({ _tag: "Output", key: "secret_token", value: SECRET })
+    const runbook = [
+      '<Form id="config">\n```yaml\n- name: token\n  type: string\n  sensitive: true\n```\n</Form>',
+      '<Run id="mint" command="mint" outputs={["secret_token"]} />',
+      '<Script id="deploy" command="deploy" inputsId={["config"]} env={{ FROM_FIELD: "{{ .inputs.token }}", FROM_OUTPUT: "{{ .outputs.mint.secret_token }}" }} />',
+    ].join("\n\n")
+    await withClients(
+      { runbook, scripts: { mint: minting }, settings: AGENTS_ALLOWED },
+      ({ person, agent }) =>
+        Effect.gen(function* () {
+          const view = yield* opened(person)
+          const { session } = view
+          yield* person.SetValues({ session, block: blockId("config"), values: { token: SECRET } })
+          yield* person.ConfirmValues({ session, block: blockId("config") })
+          yield* person.TrustSession({ session, hash: view.trust.hash })
+          yield* person.RunBlock({ session, block: blockId("mint") })
+          yield* person.WaitForBlock({ session, block: blockId("mint"), timeoutMillis: 5000 })
+          const reads = (client: EngineClient) =>
+            Effect.gen(function* () {
+              const read: Array<unknown> = [
+                yield* client.GetSession({ session }),
+                yield* client.GetDocument({ session }),
+                yield* client.GetOutputs({ session }),
+                yield* client.ListSessions(),
+              ]
+              for (const block of ["config", "mint", "deploy"])
+                read.push(yield* client.GetBlock({ session, block: blockId(block) }))
+              for (let after: number | undefined, more = true; more;) {
+                const page = yield* client.ReadEvents({
+                  session,
+                  timeoutMillis: 0,
+                  ...(after === undefined ? {} : { after }),
+                })
+                read.push(page)
+                more = page.events.length > 0
+                after = page.next
+              }
+              return read
+            })
+          const shown = (yield* person.GetSession({ session })).shown
+          expect(
+            shown.flatMap(({ nextRun }) =>
+              (nextRun?.env ?? []).map(({ name, parts }) => [
+                name,
+                parts.map((part) => (part._tag === "Reference" ? part.state : part)),
+              ]),
+            ),
+          ).toEqual([
+            ["FROM_FIELD", [{ _tag: "Hidden" }]],
+            ["FROM_OUTPUT", [{ _tag: "Hidden" }]],
+          ])
+          for (const client of [person, agent])
+            for (const text of printed(yield* reads(client))) expect(text).not.toContain(SECRET)
+        }),
+    )
+  })
+
   it("sends a block's view its forms' values only when its viewValues says so: a sensitive one <redacted>, an empty one left out, and again once they change", async () => {
     const runbook = [
       '<Form id="config">',
@@ -2312,80 +2372,80 @@ describe("the in-process transport's caller", () => {
   })
 })
 
-describe("agent access", () => {
-  const everyCommand = (agent: EngineClient, view: SessionView) => {
-    const { session } = view
-    const block = (id: string) => ({ session, block: blockId(id) })
-    const commands: Record<EngineCommand["_tag"], Effect.Effect<unknown, unknown>> = {
-      OpenSession: agent.OpenSession({ path: RUNBOOK }),
-      CloseSession: agent.CloseSession({ session }),
-      ListSessions: agent.ListSessions(),
-      GetSession: agent.GetSession({ session }),
-      GetDocument: agent.GetDocument({ session }),
-      TrustSession: agent.TrustSession({ session, hash: view.trust.hash, remember: true }),
-      ForgetTrust: agent.ForgetTrust({ session }),
-      RenameSession: agent.RenameSession({ session, name: "agent-session" }),
-      ListSavedSessions: agent.ListSavedSessions(),
-      LaunchRunbook: agent.LaunchRunbook({}),
-      GetSessionFolder: agent.GetSessionFolder({ session }),
-      ResumeSession: agent.ResumeSession({ session }),
-      ResetSession: agent.ResetSession({ session }),
-      DeleteSavedSession: agent.DeleteSavedSession({ session }),
-      Events: Stream.runCollect(agent.Events({ session })),
-      ReadEvents: agent.ReadEvents({ session }),
-      GetBlock: agent.GetBlock(block("greet")),
-      GetScriptFiles: agent.GetScriptFiles(block("greet")),
-      GetNextFiles: agent.GetNextFiles(block("greet")),
-      GetGeneratedFiles: agent.GetGeneratedFiles({ session }),
-      ReviewGeneratedFiles: agent.ReviewGeneratedFiles({
-        session,
-        files: [{ path: "README.md" }],
-      }),
-      GetRepositories: agent.GetRepositories({ session }),
-      GetRepositoryChanges: agent.GetRepositoryChanges(block("greet")),
-      GetRepositoryInfo: agent.GetRepositoryInfo(block("greet")),
-      GetRepositoryFolder: agent.GetRepositoryFolder(block("greet")),
-      GetRepositoryFile: agent.GetRepositoryFile({ ...block("greet"), path: "main.tf" }),
-      Lookup: agent.Lookup({ ...block("greet"), request: {} }),
-      PreviewMarkdown: agent.PreviewMarkdown({ text: "# Summary" }),
-      SetValues: agent.SetValues({ ...block("config"), values: { region: "eu-west-1" } }),
-      EnterOutputs: agent.EnterOutputs({
-        ...block("greet"),
-        outputs: [{ block: blockId("config"), key: "region", value: "eu-west-1" }],
-      }),
-      MarkDone: agent.MarkDone({ ...block("greet"), done: true }),
-      ConfirmValues: agent.ConfirmValues(block("config")),
-      RunBlock: agent.RunBlock(block("greet")),
-      CancelBlock: agent.CancelBlock(block("hang")),
-      ResetBlock: agent.ResetBlock(block("greet")),
-      ReloadFiles: agent.ReloadFiles({ ...block("greet"), hash: view.trust.hash }),
-      WaitForBlock: agent.WaitForBlock({ ...block("greet"), timeoutMillis: 1 }),
-      GetOutputs: agent.GetOutputs({ session }),
-      ActOnCredential: agent.ActOnCredential({ ...block("cloud"), action: { _tag: "Confirm" } }),
-      ResolveApproval: agent.ResolveApproval({
-        session,
-        approval: Schema.decodeSync(ApprovalId)("a1"),
-        approve: true,
-      }),
-      GetSettings: agent.GetSettings(),
-      ChangeSettings: agent.ChangeSettings({ changes: { theme: "dark" } }),
-      HideInRunbook: agent.HideInRunbook({ session, key: "welcome" }),
-      WatchSettings: Stream.runCollect(agent.WatchSettings()),
-      WatchAgentListener: Stream.runCollect(agent.WatchAgentListener()),
-      WatchLoginPath: Stream.runCollect(agent.WatchLoginPath()),
-      SendWindowCommand: agent.SendWindowCommand({ command: "find" }),
-      WatchWindowCommands: Stream.runCollect(agent.WatchWindowCommands()),
-      SendAppCommand: agent.SendAppCommand({ command: "installCli" }),
-      WatchAppCommands: Stream.runCollect(agent.WatchAppCommands()),
-      OpenFromUrl: agent.OpenFromUrl({ source: "github.com/org/repo" }),
-      InstallCli: agent.InstallCli(),
-      PickPath: agent.PickPath({ kind: "folder" }),
-      GetCustomCa: agent.GetCustomCa(),
-      TakeLaunchNotice: agent.TakeLaunchNotice(),
-    }
-    return commands
+const everyCommand = (agent: EngineClient, view: SessionView) => {
+  const { session } = view
+  const block = (id: string) => ({ session, block: blockId(id) })
+  const commands: Record<EngineCommand["_tag"], Effect.Effect<unknown, unknown>> = {
+    OpenSession: agent.OpenSession({ path: RUNBOOK }),
+    CloseSession: agent.CloseSession({ session }),
+    ListSessions: agent.ListSessions(),
+    GetSession: agent.GetSession({ session }),
+    GetDocument: agent.GetDocument({ session }),
+    TrustSession: agent.TrustSession({ session, hash: view.trust.hash, remember: true }),
+    ForgetTrust: agent.ForgetTrust({ session }),
+    RenameSession: agent.RenameSession({ session, name: "agent-session" }),
+    ListSavedSessions: agent.ListSavedSessions(),
+    LaunchRunbook: agent.LaunchRunbook({}),
+    GetSessionFolder: agent.GetSessionFolder({ session }),
+    ResumeSession: agent.ResumeSession({ session }),
+    ResetSession: agent.ResetSession({ session }),
+    DeleteSavedSession: agent.DeleteSavedSession({ session }),
+    Events: Stream.runCollect(agent.Events({ session })),
+    ReadEvents: agent.ReadEvents({ session }),
+    GetBlock: agent.GetBlock(block("greet")),
+    GetScriptFiles: agent.GetScriptFiles(block("greet")),
+    GetNextFiles: agent.GetNextFiles(block("greet")),
+    GetGeneratedFiles: agent.GetGeneratedFiles({ session }),
+    ReviewGeneratedFiles: agent.ReviewGeneratedFiles({
+      session,
+      files: [{ path: "README.md" }],
+    }),
+    GetRepositories: agent.GetRepositories({ session }),
+    GetRepositoryChanges: agent.GetRepositoryChanges(block("greet")),
+    GetRepositoryInfo: agent.GetRepositoryInfo(block("greet")),
+    GetRepositoryFolder: agent.GetRepositoryFolder(block("greet")),
+    GetRepositoryFile: agent.GetRepositoryFile({ ...block("greet"), path: "main.tf" }),
+    Lookup: agent.Lookup({ ...block("greet"), request: {} }),
+    PreviewMarkdown: agent.PreviewMarkdown({ text: "# Summary" }),
+    SetValues: agent.SetValues({ ...block("config"), values: { region: "eu-west-1" } }),
+    EnterOutputs: agent.EnterOutputs({
+      ...block("greet"),
+      outputs: [{ block: blockId("config"), key: "region", value: "eu-west-1" }],
+    }),
+    MarkDone: agent.MarkDone({ ...block("greet"), done: true }),
+    ConfirmValues: agent.ConfirmValues(block("config")),
+    RunBlock: agent.RunBlock(block("greet")),
+    CancelBlock: agent.CancelBlock(block("hang")),
+    ResetBlock: agent.ResetBlock(block("greet")),
+    ReloadFiles: agent.ReloadFiles({ ...block("greet"), hash: view.trust.hash }),
+    WaitForBlock: agent.WaitForBlock({ ...block("greet"), timeoutMillis: 1 }),
+    GetOutputs: agent.GetOutputs({ session }),
+    ActOnCredential: agent.ActOnCredential({ ...block("cloud"), action: { _tag: "Confirm" } }),
+    ResolveApproval: agent.ResolveApproval({
+      session,
+      approval: Schema.decodeSync(ApprovalId)("a1"),
+      approve: true,
+    }),
+    GetSettings: agent.GetSettings(),
+    ChangeSettings: agent.ChangeSettings({ changes: { theme: "dark" } }),
+    HideInRunbook: agent.HideInRunbook({ session, key: "welcome" }),
+    WatchSettings: Stream.runCollect(agent.WatchSettings()),
+    WatchAgentListener: Stream.runCollect(agent.WatchAgentListener()),
+    WatchLoginPath: Stream.runCollect(agent.WatchLoginPath()),
+    SendWindowCommand: agent.SendWindowCommand({ command: "find" }),
+    WatchWindowCommands: Stream.runCollect(agent.WatchWindowCommands()),
+    SendAppCommand: agent.SendAppCommand({ command: "installCli" }),
+    WatchAppCommands: Stream.runCollect(agent.WatchAppCommands()),
+    OpenFromUrl: agent.OpenFromUrl({ source: "github.com/org/repo" }),
+    InstallCli: agent.InstallCli(),
+    PickPath: agent.PickPath({ kind: "folder" }),
+    GetCustomCa: agent.GetCustomCa(),
+    TakeLaunchNotice: agent.TakeLaunchNotice(),
   }
+  return commands
+}
 
+describe("agent access", () => {
   it("refuses every command an agent sends while it is off, as its default is, and changes nothing", async () => {
     await withClients({ runbook: RUNBOOK_TEXT, scripts: { greet } }, ({ person, agent }) =>
       Effect.gen(function* () {
@@ -2450,6 +2510,162 @@ describe("agent access", () => {
   })
 })
 
+describe("a secret the engine holds", () => {
+  const TYPED = "fake-secret-typed-9d4b"
+  const SIGNED_IN = "fake-secret-sign-in-1c7e"
+  const MINTED = "fake-secret-minted-52fa"
+  const FIELD_DEFAULT = "fake-secret-default-77a0"
+  const SIGN_IN_DEFAULT = "fake-secret-sign-in-default-e1d3"
+  const PROVIDER_OUTPUT = "tok-SECRET"
+  const SECRETS = [TYPED, SIGNED_IN, MINTED, FIELD_DEFAULT, SIGN_IN_DEFAULT, PROVIDER_OUTPUT]
+  const STREAMS = [
+    "Events",
+    "WatchSettings",
+    "WatchAgentListener",
+    "WatchLoginPath",
+    "WatchWindowCommands",
+    "WatchAppCommands",
+  ] as const satisfies ReadonlyArray<EngineCommand["_tag"]>
+  const LAST = [
+    "CloseSession",
+    "DeleteSavedSession",
+    "ResetSession",
+  ] as const satisfies ReadonlyArray<EngineCommand["_tag"]>
+
+  const runbook = [
+    `<Form id="config">\n\`\`\`yaml\n- name: region\n  type: string\n  default: us-east-1\n- name: password\n  type: string\n  sensitive: true\n  default: ${FIELD_DEFAULT}\n\`\`\`\n</Form>`,
+    '<Run id="greet" command="greet" outputs={["greeting", "secret_token"]} />',
+    '<Run id="hang" command="hang" />',
+    `<CloudLogin id="cloud" detect={false} defaults={{ keys: { accessKey: "AKIA-shown", secretKey: "${SIGN_IN_DEFAULT}" } }} />`,
+    '<Run id="mint" command="mint" outputs={["secret_token"]} />',
+    '<Script id="deploy" command="deploy" inputsId={["config"]} env={{ FROM_FIELD: "{{ .inputs.password }}", FROM_OUTPUT: "{{ .outputs.mint.secret_token }}" }} />',
+  ].join("\n\n")
+  const minting: Script = () => Stream.make({ _tag: "Output", key: "secret_token", value: MINTED })
+
+  it("is in no answer to a command, no error, no event, no log line and no span, whoever asks and by whichever command it came in", async () => {
+    const answers: Array<unknown> = []
+    const asked = new Set<string>()
+    const logged: Array<string> = []
+    const spans: Array<Tracer.NativeSpan> = []
+    const signedInWith: Array<Readonly<Record<string, Redacted.Redacted<string>>>> = []
+    const capture = Logger.make<unknown, void>(({ message, cause }) => {
+      logged.push(inspect({ message, cause }, { depth: 6 }))
+    })
+    const tracer = Tracer.make({
+      span: (options) => {
+        const span = new Tracer.NativeSpan(options)
+        spans.push(span)
+        return span
+      },
+    })
+    await withClients(
+      {
+        runbook,
+        scripts: { greet, mint: minting },
+        signedInWith,
+        settings: AGENTS_ALLOWED,
+      },
+      ({ person, agent }) =>
+        Effect.gen(function* () {
+          const view = yield* opened(person)
+          const { session } = view
+          const config = { session, block: blockId("config") }
+          const login = { session, block: blockId("cloud") }
+          const ask = <A, E>(command: EngineCommand["_tag"], sent: Effect.Effect<A, E>) =>
+            Effect.exit(sent).pipe(
+              Effect.tap((exit) =>
+                Effect.sync(() => {
+                  asked.add(command)
+                  answers.push(exit)
+                }),
+              ),
+            )
+          const recordings = [
+            yield* subscribed(person.Events({ session }, { asQueue: true })),
+            yield* subscribed(agent.Events({ session }, { asQueue: true })),
+          ]
+
+          yield* ask("TrustSession", person.TrustSession({ session, hash: view.trust.hash }))
+          yield* ask("SetValues", person.SetValues({ ...config, values: { password: TYPED } }))
+          yield* ask("SetValues", person.SetValues({ ...config, values: { nope: TYPED } }))
+          yield* ask(
+            "SetValues",
+            person.SetValues({ session, block: blockId("gone"), values: { password: TYPED } }),
+          )
+          yield* ask("ConfirmValues", person.ConfirmValues(config))
+          yield* ask("RunBlock", person.RunBlock({ session, block: blockId("greet") }))
+          yield* person.WaitForBlock({ session, block: blockId("greet"), timeoutMillis: 5000 })
+          yield* ask("RunBlock", person.RunBlock({ session, block: blockId("mint") }))
+          yield* ask(
+            "WaitForBlock",
+            person.WaitForBlock({ session, block: blockId("mint"), timeoutMillis: 5000 }),
+          )
+          yield* ask(
+            "ActOnCredential",
+            person.ActOnCredential({
+              ...login,
+              action: {
+                _tag: "SignIn",
+                method: "no-such-method",
+                fields: { secretKey: Redacted.make(SIGNED_IN) },
+              },
+            }),
+          )
+          yield* ask(
+            "ActOnCredential",
+            person.ActOnCredential({
+              ...login,
+              action: {
+                _tag: "SignIn",
+                method: "keys",
+                fields: {
+                  accessKey: Redacted.make("AKIA-id"),
+                  secretKey: Redacted.make(SIGNED_IN),
+                },
+              },
+            }),
+          )
+          yield* ask("WaitForBlock", person.WaitForBlock({ ...login, timeoutMillis: 5000 }))
+          expect(signedInWith.map((fields) => Redacted.value(fields.secretKey!))).toEqual([
+            SIGNED_IN,
+          ])
+
+          for (const client of [person, agent])
+            for (const [command, sent] of Object.entries(everyCommand(client, view)))
+              if (!([...STREAMS, ...LAST] as ReadonlyArray<string>).includes(command))
+                yield* ask(command as EngineCommand["_tag"], sent)
+          for (const client of [person, agent])
+            for (const [command, sent] of Object.entries(everyCommand(client, view)))
+              if (
+                ([...LAST] as ReadonlyArray<string>).includes(command) &&
+                command !== "CloseSession"
+              )
+                yield* ask(command as EngineCommand["_tag"], sent)
+          yield* ask("CloseSession", person.CloseSession({ session }))
+          for (const recording of recordings) answers.push(yield* recording)
+        }).pipe(
+          Effect.provide(Logger.layer([capture])),
+          Effect.provideService(Tracer.Tracer, tracer),
+        ),
+    )
+    expect([...asked].sort()).toEqual(
+      [...EngineProtocol.requests.keys()]
+        .filter((command) => !(STREAMS as ReadonlyArray<string>).includes(command))
+        .sort(),
+    )
+    const recorded = spans.map((span) => ({
+      attributes: [...span.attributes],
+      events: span.events,
+      failure:
+        span.status._tag === "Ended" && Exit.isFailure(span.status.exit)
+          ? span.status.exit.cause
+          : undefined,
+    }))
+    const sent = [...printed(answers), ...logged, inspect(recorded, { depth: 10 })]
+    for (const text of sent) for (const secret of SECRETS) expect(text).not.toContain(secret)
+  })
+})
+
 describe("a person's mark that a block is done", () => {
   it("refuses an agent's MarkDone, which marks nothing, and shows an agent the mark a person makes, in its session and block views", async () => {
     await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
@@ -2503,6 +2719,32 @@ describe("a person's preview of markdown", () => {
         expect(yield* refused("*a ".repeat(MAX_INLINE_MARKS + 1))).toBe("tooMuch")
         expect(yield* refused("- a\n".repeat(MAX_LIST_ITEMS + 1))).toBe("tooMuch")
         expect(yield* refused(`${"> ".repeat(MAX_NESTING)}x`)).toBe("tooDeep")
+      }),
+    )
+  })
+
+  it("quotes none of the text in the message of any refusal the engine's own reading gives, as the text may hold a secret", async () => {
+    const SECRET = "ghp-fake-token-for-the-preview-test"
+    const texts = {
+      tooMuchMarks: `${SECRET} ${"*a ".repeat(MAX_INLINE_MARKS + 1)}`,
+      tooMuchItems: `${SECRET}\n\n${"- a\n".repeat(MAX_LIST_ITEMS + 1)}`,
+      tooDeep: `${SECRET}\n\n${"> ".repeat(MAX_NESTING)}x`,
+      tooLarge: `${SECRET}\n\n${">a\n\n".repeat(Math.floor((LIMITS.maxPreviewMarkdownChars - SECRET.length - 2) / 4))}`,
+    }
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        const refusals = yield* Effect.forEach(Object.values(texts), (text) =>
+          Effect.flip(person.PreviewMarkdown({ text })),
+        )
+        for (const refusal of refusals) {
+          expect(refusal).toBeInstanceOf(MarkdownNotPreviewed)
+          expect(JSON.stringify(refusal)).not.toContain(SECRET)
+        }
+        expect(
+          refusals.map((refusal) =>
+            refusal instanceof MarkdownNotPreviewed ? refusal.reason : "",
+          ),
+        ).toEqual(["tooMuch", "tooMuch", "tooDeep", "tooLarge"])
       }),
     )
   })
@@ -2839,12 +3081,14 @@ describe("the in-process transport's streams", () => {
     await Effect.runPromise(
       Effect.gen(function* () {
         const client = yield* makeInProcessClient("person").pipe(Effect.provide(handlers))
-        const events = yield* client.Events({ session: SESSION }, { asQueue: true })
+        const events = yield* client.Events(
+          { session: SESSION },
+          { asQueue: true, streamBufferSize: STREAM_BUFFER },
+        )
         expect((yield* Queue.take(events)).sequence).toBe(0)
         yield* Effect.sleep(Duration.millis(50))
       }).pipe(Effect.scoped),
     )
-    // The client's buffer (16 by default), the one taken, and the chunk the server holds.
     expect(produced).toBeLessThanOrEqual(STREAM_BUFFER + 2)
   })
 

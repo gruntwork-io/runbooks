@@ -17,6 +17,7 @@ import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { ContentHash } from "../document/contentHash.ts"
 import type { TreeNode } from "../document/tree.ts"
 import { MAX_NESTING } from "../document/mdx.ts"
+import { MAX_INLINE_MARKS } from "../document/markdownWork.ts"
 import type { CredentialAction } from "../credential/lifecycle.ts"
 import type { CredentialProviders, ProviderInfo } from "../credential/provider.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
@@ -28,6 +29,7 @@ import {
   type MemorySessionDatabase,
   memorySessionDatabase,
 } from "../test-utils/TestSessionDatabase.ts"
+import { settle } from "../test-utils/settle.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { makeTestFileSystem, testFileSystem } from "../test-utils/TestFileSystem.ts"
 import * as markdownModule from "../document/markdown.ts"
@@ -1089,6 +1091,35 @@ describe("Engine", () => {
         expect((yield* Effect.flip(rb.close))._tag).toBe("UnknownSession")
         expect(yield* engine.listSessions).toEqual([])
       }),
+    )
+  })
+
+  it("holds the session's lock through a stop that waits on a run: a command that changes values waits for it, and a read does not", async () => {
+    const stopping = makeHold()
+    await withEngine(
+      `${CONFIG}\n\n<Run id="a" command="slow" />`,
+      { slow: slowToStop(stopping) },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* rb.run("a")
+        const cancelling = yield* Effect.forkChild(rb.cancel("a"))
+        yield* Deferred.await(stopping.reached)
+        const setting = yield* Effect.forkChild(rb.set("config", { count: 4 }))
+        yield* settle
+        expect(statusOf(yield* rb.block("config"))).toEqual({ _tag: "Idle" })
+        expect((yield* rb.view).blocks.length).toBe(2)
+        expect(setting.pollUnsafe()).toBeUndefined()
+        yield* Deferred.succeed(stopping.release, undefined)
+        expect(yield* Fiber.join(cancelling)).toBe("cancelled")
+        yield* Fiber.join(setting)
+        expect(fieldsOf(yield* rb.block("config"))?.find((f) => f.name === "count")?.value).toEqual(
+          {
+            _tag: "Shown",
+            value: 4,
+          },
+        )
+      }).pipe(Effect.ensuring(Deferred.succeed(stopping.release, undefined))),
     )
   })
 
@@ -5129,9 +5160,8 @@ describe("what a block shows, filled", () => {
   })
 
   it("gives a description of more than 1,000 characters no tree, written or filled, so the window draws its text and the event stays the size of the text", async () => {
-    // 5,600 characters of emphasis, 2,800 marks, under the 3,000 a runbook may hold: its tree
-    // would come to over 100 KB.
     const long = `${"*a* ".repeat(1_400)}{{ .inputs.name }}`
+    expect(long.split("*").length - 1).toBeLessThan(MAX_INLINE_MARKS)
     await withEngine(
       withFields(`<Form id="config" description="${long}">`, ["- name: name", "  type: string"]),
       {},

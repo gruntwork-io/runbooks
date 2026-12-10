@@ -8,11 +8,7 @@ import * as nodePath from "node:path"
 const MAIN = nodePath.resolve(import.meta.dirname, "../../packages/cli/src/main.ts")
 const TESTDATA = nodePath.join(import.meta.dirname, "testdata")
 
-/**
- * The first line of each request the proxy here was sent: a CONNECT names
- * its host. It refuses each one. The app engine's test and the runbooks mcp
- * test have the same: the core, which all three may import, does no I/O.
- */
+/** The first line of each request the proxy here was sent: a CONNECT names its host. It refuses each one. */
 const requests: string[] = []
 const proxy = createServer((socket) => {
   socket.once("data", (data) => {

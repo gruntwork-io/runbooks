@@ -34,6 +34,7 @@ import {
   CredentialProviders,
   type Identity,
   type Level,
+  MAX_SIGN_IN_FIELD,
   MAX_TYPED_TARGET,
   type ProviderConfig,
   type ProviderInfo,
@@ -53,6 +54,7 @@ import {
   testCredentialProviders,
 } from "../test-utils/TestCredentialProviders.ts"
 import { memoryPluginProcess, type PluginFactory } from "../plugin/memory.ts"
+import { LIMITS as PLUGIN_LIMITS } from "../plugin/transport.ts"
 import type { FileSystem } from "../services/FileSystem.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
@@ -80,6 +82,7 @@ import type { FormValues } from "./session.ts"
 import { SettingsStore } from "./settings.ts"
 import type { MethodLookView } from "../credential/lifecycle.ts"
 import { MAX_BLOCK_MARKDOWN_CHARS } from "../document/markdown.ts"
+import { MAX_INLINE_MARKS } from "../document/markdownWork.ts"
 import type { TreeNode } from "../document/tree.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -1924,7 +1927,7 @@ describe("walking a credential block's detection sources in order", () => {
   it("keeps at most MAX_UNMET_NAMES of what a login lacks, each redacted and cut, and counts the rest in unmetMore", async () => {
     const TOKEN = "tok-unmet-SECRET-0042"
     const huge = `${TOKEN}${"s".repeat(1_040_000)}`
-    const others = Array.from({ length: 24 }, (_, at) => `scope${at + 1}`)
+    const others = Array.from({ length: MAX_UNMET_NAMES + 4 }, (_, at) => `scope${at + 1}`)
     let state: unknown
     let status: unknown
     await withCloud(
@@ -1952,7 +1955,7 @@ describe("walking a credential block's detection sources in order", () => {
     const first = `[REDACTED]${"s".repeat(MAX_UNMET_NAME - 1 - "[REDACTED]".length)}…`
     const kept = {
       unmet: [{ kind: "scopes", scopes: [first, ...others.slice(0, MAX_UNMET_NAMES - 1)] }],
-      unmetMore: 6,
+      unmetMore: [huge, ...others].length + 1 - MAX_UNMET_NAMES,
     }
     expect(state).toEqual({ _tag: "RequirementNotMet", message: "Lacks scopes.", ...kept })
     expect(status).toMatchObject({ _tag: "Failed", error: { kind: "requirementNotMet", ...kept } })
@@ -1985,7 +1988,7 @@ describe("walking a credential block's detection sources in order", () => {
     `[REDACTED]${letter.repeat(MAX_UNMET_NAME - 1 - "[REDACTED]".length)}…`
 
   it("keeps at most MAX_UNMET_NAMES roles, each role and scope redacted and cut, and counts the rest in unmetMore", async () => {
-    const others = Array.from({ length: 22 }, (_, at) => ({
+    const others = Array.from({ length: MAX_UNMET_NAMES + 2 }, (_, at) => ({
       role: `Role${at + 1}`,
       scope: `/s${at + 1}`,
     }))
@@ -2013,33 +2016,38 @@ describe("walking a credential block's detection sources in order", () => {
           ],
         },
       ],
-      unmetMore: 4,
+      unmetMore: others.length + 2 - MAX_UNMET_NAMES,
     })
   })
 
   it("keeps the first MAX_UNMET_NAMES names across scopes and roles, in order, leaving out a requirement with none kept", async () => {
     const names = (prefix: string, count: number) =>
       Array.from({ length: count }, (_, at) => `${prefix}${at + 1}`)
+    const scopes = names("scope", MAX_UNMET_NAMES - 5)
     const roles = names("Role", 10).map((role) => ({ role }))
+    const later = names("later", 3)
     expect(
       await refusedLacking([
-        { kind: "scopes", scopes: names("scope", 15) },
+        { kind: "scopes", scopes },
         { kind: "roles", roles },
-        { kind: "scopes", scopes: names("later", 3) },
+        { kind: "scopes", scopes: later },
       ]),
     ).toEqual({
       _tag: "RequirementNotMet",
       message: "Lacks scopes.",
       unmet: [
-        { kind: "scopes", scopes: names("scope", 15) },
-        { kind: "roles", roles: roles.slice(0, 5) },
+        { kind: "scopes", scopes },
+        { kind: "roles", roles: roles.slice(0, MAX_UNMET_NAMES - scopes.length) },
       ],
-      unmetMore: 8,
+      unmetMore: scopes.length + roles.length + later.length - MAX_UNMET_NAMES,
     })
   })
 
   it("keeps at most MAX_UNMET_NAMES of what a login lacks in a refused confirmation's last error, each cut, and counts the rest", async () => {
-    const scopes = [longName("s"), ...Array.from({ length: 24 }, (_, at) => `scope${at + 1}`)]
+    const scopes = [
+      longName("s"),
+      ...Array.from({ length: MAX_UNMET_NAMES + 4 }, (_, at) => `scope${at + 1}`),
+    ]
     let state: unknown
     await withCloud(
       '<CloudLogin id="cloud" />',
@@ -2065,7 +2073,7 @@ describe("walking a credential block's detection sources in order", () => {
       lastError: {
         kind: "requirementNotMet",
         unmet: [{ kind: "scopes", scopes: [keptName("s"), ...scopes.slice(1, MAX_UNMET_NAMES)] }],
-        unmetMore: 5,
+        unmetMore: scopes.length - MAX_UNMET_NAMES,
       },
     })
   })
@@ -2808,7 +2816,11 @@ describe("signing in", () => {
     )
   })
 
-  // The line a provider is sent holds each field, and holds at most 1 MiB. A field is cut off well before.
+  it("leaves a provider's line room for each field of a method at the most a field may hold", () => {
+    const widest = Math.max(...CLOUD_INFO.methods.map((method) => method.fields.length))
+    expect(MAX_SIGN_IN_FIELD * widest).toBeLessThan(PLUGIN_LIMITS.maxLineBytes)
+  })
+
   it("fails a sign-in whose field holds more than 32,768 characters before it calls its provider, naming the field and the limit", async () => {
     await withCloud(
       '<CloudLogin id="cloud" detect={false} />',
@@ -2997,11 +3009,11 @@ describe("signing in", () => {
           yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields })
           const state = yield* rb.until("cloud", "SignedOut")
           const message = state._tag === "SignedOut" ? (state.lastError?.message ?? "") : ""
+          expect(message.length).toBeLessThan(MAX_PROVIDER_WORDS / 4)
           const name = `${"<U+200B>".repeat(7)}…`
           expect(message).toBe(
             `${name} (33,000), ${name} (33,001), ${name} (33,002), ${name} (33,003), ${name} (33,004) and 3 more are longer than 32,768 characters, the most a sign-in takes. Shorten them and sign in again.`,
           )
-          expect(message.length).toBeLessThan(500)
         }),
     )
   })
@@ -5654,9 +5666,8 @@ describe("the sign-in methods a block offers (its request's `methods`)", () => {
         children: [{ type: "text", value: over }],
       })),
     )
-    // The text in a runbook holds at most 3,000 of the characters that make emphasis (`MAX_INLINE_MARKS`).
-    // This one holds 2,800, in 5,600 characters, and is sent three times: as trees it comes to 370 KB.
     const marks = "*a* ".repeat(1_400)
+    expect(marks.split("*").length - 1).toBeLessThan(MAX_INLINE_MARKS)
     expect((await lookOf(marks)).size).toBeLessThan(25_000)
   })
 
@@ -6471,11 +6482,14 @@ describe("a login that cannot be used", () => {
 })
 
 describe("the provider's words, in each place the state carries them", () => {
-  /** A megabyte of words, as a plugin's line may hold, and the page of them every client gets. */
   const MEGABYTE = "x".repeat(1_048_000)
   const NOTE = "… cut here: the provider's text is 1,048,000 characters long."
   const PAGE = `${"x".repeat(MAX_PROVIDER_WORDS - NOTE.length)}${NOTE}`
   const VIEW_BOUND = 4 * MAX_PROVIDER_WORDS
+
+  it("sends words no longer than a plugin's line may hold", () => {
+    expect(MEGABYTE.length).toBeLessThanOrEqual(PLUGIN_LIMITS.maxLineBytes)
+  })
 
   it("cuts a RequirementNotMet's message to a page, in the state, the status and the block's view", async () => {
     const unmet = [{ kind: "scopes" as const, scopes: ["repo"] }]
@@ -9782,7 +9796,6 @@ describe("the actions a block's view lists (credentialActions)", () => {
 
   const LISTED_YET_NOT_ALLOWED: ReadonlySet<string> = new Set(["ChoosingTarget:SignInTo"])
 
-  /** The states no scenario reaches, each with why. */
   const NOT_REACHED = {
     SigningInTo:
       "only a block that lists roles to sign in to (`reach`, as AzureAuth's tenants) is in it, and no toy block does",
@@ -9964,14 +9977,18 @@ describe("the actions a block's view lists (credentialActions)", () => {
       Rec.keys(TRANSITIONS).filter((tag) => !reached.has(tag) && !Object.hasOwn(NOT_REACHED, tag)),
     ).toEqual([])
     expect(Rec.keys(NOT_REACHED).filter((tag) => reached.has(tag))).toEqual([])
+    expect(Object.values(NOT_REACHED).filter((why) => why.trim() === "")).toEqual([])
   })
 
   it("lists an action exactly when the engine does not refuse it NotAllowed, in each state, with detection on and off", async () => {
     const problems: Array<string> = []
+    const takenIn = new Map<string, Set<string>>()
     for (const scenario of SCENARIOS)
       for (const action of Rec.keys(PROBES)) {
         const where = `${scenario.state} (detection ${scenario.detection}), ${action}`
         const { reached, listed, result } = await probe(scenario, action)
+        if (reached === scenario.state && result._tag !== "NotAllowed")
+          takenIn.set(action, (takenIn.get(action) ?? new Set()).add(scenario.state))
         if (reached !== scenario.state) problems.push(`${where}: the block is ${reached}`)
         else if (listed.includes(action)) {
           const excepted = LISTED_YET_NOT_ALLOWED.has(`${scenario.state}:${action}`)
@@ -9987,5 +10004,11 @@ describe("the actions a block's view lists (credentialActions)", () => {
           problems.push(`${where}: not listed, and refused NotAllowed as ${result.state}`)
       }
     expect(problems).toEqual([])
+    const statesTaking = (action: string) => [...(takenIn.get(action) ?? [])].sort()
+    expect(statesTaking("ChooseTarget")).toEqual(["ChoosingTarget", "Ready"])
+    expect(statesTaking("Switch")).toEqual(["Ready"])
+    expect(
+      Rec.keys(PROBES).filter((action) => takenIn.get(action)?.has("Unavailable") === true),
+    ).toEqual(["CheckAgain"])
   }, 120_000)
 })

@@ -164,11 +164,9 @@ describe("drainOutput", () => {
   })
 
   it("holds no more of a stderr line than it keeps, however many pieces it comes in", async () => {
-    // 2,200,000 pieces of 1,000 characters: more than a string holds under
-    // Bun (2^31 - 1), so a drain that held the line, or a part of each
-    // piece, would fail.
     const PIECES = 2_200_000
     const piece = "c".repeat(1_000)
+    expect(PIECES * piece.length).toBeGreaterThan(2 ** 31 - 1)
     function* line(): Generator<OutputLine> {
       for (let i = 0; i < PIECES; i++) yield { line: piece, source: "stderr", continues: true }
       yield { line: "", source: "stderr" }

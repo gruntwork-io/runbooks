@@ -5,6 +5,8 @@ import { Effect, Random, Result } from "effect"
 import { fuzzValue } from "./fuzz.ts"
 import { type FuzzConfig, FUZZ_LIMITS } from "./testFile.ts"
 
+const VARIABLE_BYTES = 128 * 1024
+
 const SAMPLES = 40
 const SEEDS = Array.from({ length: SAMPLES }, (_, i) => i)
 const MANY = Array.from({ length: 400 }, (_, i) => i)
@@ -382,15 +384,12 @@ describe("list and map", () => {
   })
 
   it("fit one environment variable at the largest their capped settings draw, as text", () => {
-    // What execve takes in one `NAME=value` and its NUL on Linux (MAX_ARG_STRLEN), as the
-    // engine holds a run's env to it (`RUN_ENV_LIMITS.variableBytes`).
-    const variableBytes = 128 * 1024
     const largest = { count: FUZZ_LIMITS.count, minLength: FUZZ_LIMITS.length } as const
     for (const seed of SEEDS.slice(0, 4))
       for (const type of ["list", "map"] as const) {
         const value = text({ type, ...largest }, seed)
         expect(Object.keys(JSON.parse(value) as object)).toHaveLength(FUZZ_LIMITS.count)
-        expect(Buffer.byteLength(`REGION=${value}`) + 1).toBeLessThan(variableBytes)
+        expect(Buffer.byteLength(`REGION=${value}`) + 1).toBeLessThan(VARIABLE_BYTES)
       }
   })
 

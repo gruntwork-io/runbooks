@@ -99,13 +99,17 @@ describe("a next run's script", () => {
     expect(asScript(script)).toEqual(script)
   })
 
-  it("lists the first 100 invisible characters, and counts the rest", () => {
+  it("lists the first LIMITS.maxInvisibleCharacters invisible characters, and counts the rest", () => {
     const at = (count: number) =>
       nextRunScript({ _tag: "Prop", prop: "command" }, "\u200B".repeat(count), "bash")
     const all = at(LIMITS.maxInvisibleCharacters)
     expect(all.invisible).toHaveLength(LIMITS.maxInvisibleCharacters)
     expect(all.invisibleCut).toBeUndefined()
-    expect(all.invisible.at(-1)).toEqual({ line: 1, column: 100, codePoint: 0x200b })
+    expect(all.invisible.at(-1)).toEqual({
+      line: 1,
+      column: LIMITS.maxInvisibleCharacters,
+      codePoint: 0x200b,
+    })
     const over = at(LIMITS.maxInvisibleCharacters + 150)
     expect(over.invisible).toHaveLength(LIMITS.maxInvisibleCharacters)
     expect(over.invisibleCut).toBe(150)

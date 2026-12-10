@@ -11,7 +11,12 @@ import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { EngineClient, SessionId } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
-import { type BashDoes, type BashSpawn, testBash } from "@runbooks/core/test-utils/TestBash"
+import {
+  type BashDoes,
+  type BashSpawn,
+  testBash,
+  writtenScript,
+} from "@runbooks/core/test-utils/TestBash"
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
@@ -91,8 +96,6 @@ const withSession = <A>(
   )
 }
 
-const written = (spawn: BashSpawn | undefined) => spawn?.script.split("; ").at(-1)
-
 const spawned = (s: Session, count: number) =>
   Effect.gen(function* () {
     while (s.spawns.length < count) yield* Effect.sleep(5)
@@ -161,7 +164,7 @@ describe("a check", () => {
       Effect.gen(function* () {
         const before = yield* s.status("c")
         yield* s.run("c")
-        return [before, written(s.spawns[0])] as const
+        return [before, writtenScript(s.spawns[0])] as const
       }),
     )
     expect(ready).toEqual({ _tag: "Idle" })

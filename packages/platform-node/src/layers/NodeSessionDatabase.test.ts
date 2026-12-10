@@ -294,11 +294,7 @@ describe("the sessions database file", () => {
   })
 })
 
-/**
- * How long the other writer holds its lock once it says so. Short of the
- * layer's 1-second busy timeout by enough that its commit lands in time on a
- * loaded machine, and long enough that the open starts while it is held.
- */
+/** Long enough that the open starts while the other writer holds its lock. */
 const HOLD_MILLIS = 75
 
 /** `node:sqlite` blocks its thread while it waits for a lock, so the holder cannot be this process. */

@@ -26,17 +26,7 @@ const MAX_LINKS_FOLLOWED = 40
  * An in-memory filesystem holding `files`, `folders` as folders, and `links`,
  * each a symbolic link to the path it maps to. A link is followed only as the
  * last part of a path, not as a folder in one, and is neither a file nor a
- * folder in a listing. Past MAX_LINKS_FOLLOWED links (a cycle) a path can't
- * be read, as the OS's ELOOP: `stat`, `realpath` and a read fail with a
- * FileReadError, and `exists` says false. A file or folder created with a mode that lacks the
- * owner's read bit can't be read, as for any user but root.
- *
- * A watch reports that it is `ready` as it starts, then each file written,
- * appended to, copied to or removed after, as chokidar does with
- * `ignoreInitial`: a watched file,
- * or a file in a watched folder no more than `depth` folders below it (0:
- * directly in it; unset: at any depth). Folders themselves are not
- * reported, as chokidar's `addDir` and `unlinkDir` are not.
+ * folder in a listing.
  *
  * Each method reads its files, folders and modes when its Effect or Stream
  * runs, not when it is made, as the Node layer's do: one made once and run

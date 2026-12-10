@@ -10,6 +10,7 @@ import { coldReadSystemPems } from "../domain/tls/system-ca.ts"
 import { probeGhStatus, probeGlabStatus } from "../domain/vcs/cli-status.ts"
 import { makeTestEnvironment } from "../test-utils/TestEnvironment.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
+import { shrinkOnly } from "../test-utils/shrinkOnly.ts"
 import { makeControlledSpawner } from "../test-utils/TestSpawner.ts"
 import type { Environment } from "./Environment.ts"
 import type { FileSystem } from "./FileSystem.ts"
@@ -178,10 +179,6 @@ const OTHER_CALLS: Readonly<Record<string, GivesUp>> = {
 /**
  * The calls that don't give up on a silent process, each with the reason
  * that is safe.
- *
- * This list only shrinks: an entry is removed when its call gives up, and
- * none is added without the reason it is safe to wait. An entry whose call
- * now gives up fails the test until it is removed.
  */
 const SILENT_PEER_EXEMPTIONS: Readonly<Record<string, string>> = {
   "GitClient.start":
@@ -198,10 +195,6 @@ const RUN_HERE: ReadonlySet<string> = new Set([
  * ProcessSpawner: covered by a test it names, or exempt with its reason. A
  * file a case here runs is in RUN_HERE, from the cases themselves, so a
  * case taken away takes its file out with it.
- *
- * This list only shrinks in its exemptions: a site is never made exempt
- * without the reason it is safe to wait, and a site that stops spawning
- * fails the test until its entry is removed.
  */
 const SPAWN_SITES: Readonly<
   Record<
@@ -294,6 +287,10 @@ const check = async (name: string, call: GivesUp | StartsNone) => {
 }
 
 describe("a call that gives up on a process that never answers", () => {
+  it("is followed for more than one day, so a fallback started after one silent process is followed to its end", () => {
+    expect(DAYS).toBeGreaterThan(1)
+  })
+
   describe("GitClient", () => {
     for (const [method, call] of Object.entries(GIT_METHODS))
       it(`GitClient.${method}`, () => check(`GitClient.${method}`, call))
@@ -328,15 +325,26 @@ const programFiles = (): ReadonlyArray<string> =>
       ),
   )
 
-/**
- * Whether `text` spawns through a ProcessSpawner: a `.spawn(` on one. It
- * misses a spawn reached another way, such as `const { spawn } = yield*
- * ProcessSpawner` then `spawn(…)`, which no file does today.
- */
 const spawnsThroughSpawner = (text: string) =>
-  /\bProcessSpawner\b/.test(text) && /\.\s*spawn\(/.test(text)
+  /\bProcessSpawner\b/.test(text) &&
+  (/\.\s*spawn\(/.test(text) ||
+    /\{[^{}]*\bspawn\b[^{}]*\}\s*=\s*(?:yield\*\s*)?ProcessSpawner\b/.test(text))
 
 describe("each spawn site", () => {
+  it("is found by a `.spawn(` on a ProcessSpawner and by a spawn taken out of one", () => {
+    for (const text of [
+      "const spawner = yield* ProcessSpawner\nspawner.spawn(command)",
+      "const { spawn } = yield* ProcessSpawner\nspawn(command)",
+      "const { spawn: start, other } = yield* ProcessSpawner",
+    ])
+      expect(spawnsThroughSpawner(text), text).toBe(true)
+    for (const text of [
+      "const spawner = yield* ProcessSpawner",
+      'const { spawn } = require("node:child_process")',
+    ])
+      expect(spawnsThroughSpawner(text), text).toBe(false)
+  })
+
   const sites = programFiles().filter((file) =>
     spawnsThroughSpawner(readFileSync(resolve(REPO_ROOT, file), "utf8")),
   )
@@ -347,6 +355,16 @@ describe("each spawn site", () => {
       unnamed,
       `these files spawn through ProcessSpawner and nothing here names them: give each call a case in OTHER_CALLS that gives up on a silent process, or name in SPAWN_SITES the test that shows it does`,
     ).toEqual([])
+  })
+
+  it("only shrinks its exemptions, each with its reason", () => {
+    shrinkOnly(Object.keys(SILENT_PEER_EXEMPTIONS), 1)
+    for (const reason of Object.values(SILENT_PEER_EXEMPTIONS)) expect(reason.trim()).not.toBe("")
+    const exempt = Object.values(SPAWN_SITES).flatMap((site) =>
+      "exempt" in site ? [site.exempt] : [],
+    )
+    shrinkOnly(exempt, 2)
+    for (const reason of exempt) expect(reason.trim()).not.toBe("")
   })
 
   it("is named once: run here or in SPAWN_SITES, not both", () => {

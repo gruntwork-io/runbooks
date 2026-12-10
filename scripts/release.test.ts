@@ -21,6 +21,10 @@ const at = (value: unknown, key: string): unknown => (isRecord(value) ? value[ke
 setDefaultTimeout(30_000)
 
 const ROOT = path.join(import.meta.dir, "..")
+const BETA_READERS = [
+  ".github/scripts/release/create-draft.sh",
+  ".github/scripts/release/enforce-uptick.sh",
+]
 const workflow: unknown = Bun.YAML.parse(
   readFileSync(path.join(ROOT, ".github/workflows/release.yml"), "utf8"),
 )
@@ -184,6 +188,32 @@ const REFUSED = { code: 1, annotated: true, missing: [] }
 
 describe("Validate Release in release.yml: the version is vX.Y.Z or vX.Y.Z-beta.N", () => {
   const SCRIPT = ".github/scripts/release/validate-semver.sh"
+
+  it("is a beta by the same pattern in each script that reads one", () => {
+    const betaPattern = (script: string): RegExp => {
+      const found = /^readonly BETA_RE='(.+)'$/m.exec(readFileSync(path.join(ROOT, script), "utf8"))
+      return new RegExp(found?.[1] ?? "(?!)")
+    }
+    const patterns = [SCRIPT, ...BETA_READERS].map(betaPattern)
+    const versions = [
+      "v0.36.0-beta.1",
+      "v10.20.30-beta.123",
+      "v1.0.0-beta.0",
+      "v1.0.0-beta.01",
+      "v1.0.0-beta",
+      "v1.0.0-rc.1",
+      "v1.0.0",
+      "v01.0.0-beta.1",
+      "v1.0.0-beta.1\n",
+      "v1.0.0-beta.1-beta.1",
+    ]
+    for (const pattern of patterns)
+      expect(versions.map((version) => pattern.test(version))).toEqual(
+        versions.map((version) => patterns[0]!.test(version)),
+      )
+    expect(patterns[0]!.test("v0.36.0-beta.1")).toBe(true)
+    expect(patterns[0]!.test("v1.0.0-rc.1")).toBe(false)
+  })
 
   it("passes a version of the form vX.Y.Z", () => {
     for (const version of ["v0.35.1", "v1.0.0", "v10.20.30"])
@@ -1002,6 +1032,16 @@ describe("Validate Release in release.yml: CI passed at the commit", () => {
         [RUNS]: { out: JSON.stringify({ total_count: runs.length, workflow_runs: runs }) },
       },
     )
+
+  it("reads the runs of the workflow named CI, which is a file under .github/workflows", () => {
+    const named = /^readonly CI_WORKFLOW="([^"]+)"$/m.exec(
+      readFileSync(path.join(ROOT, SCRIPT), "utf8"),
+    )
+    const file = path.join(ROOT, ".github/workflows", named?.[1] ?? "")
+    expect(named).not.toBeNull()
+    expect(at(Bun.YAML.parse(readFileSync(file, "utf8")), "name")).toBe("CI")
+    expect(RUNS).toContain(`/workflows/${named?.[1]}/runs`)
+  })
 
   it("passes when CI has a run for the commit, on a push to main, that concluded success", () => {
     const { code, calls } = ci(ciRun(1, "completed", "failure"), ciRun(2, "completed", "success"))
@@ -1874,6 +1914,58 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
       VERSION: "${{ needs.validate.outputs.version }}",
       COMMIT: "${{ needs.validate.outputs.commit }}",
     })
+  })
+})
+
+describe("release.yml's electron-builder runs", () => {
+  const runsOf = (job: string): ReadonlyArray<string> =>
+    stepsOf(job)
+      .map((step) => at(step, "run"))
+      .flatMap((run) => (typeof run === "string" ? run.split("\n") : []))
+      .map((line) => line.trim())
+      .filter((line) => /\b(?:electron-builder|package) --/.test(line) && !line.startsWith("#"))
+
+  it("each pass --publish never, since Upload Release Assets is the sole uploader", () => {
+    const runs = Object.keys(jobs as object).flatMap(runsOf)
+    expect(runs.length).toBeGreaterThanOrEqual(3)
+    expect(runs.filter((line) => !line.includes("--publish never"))).toEqual([])
+  })
+
+  it("package macOS one arch at a time in one job: no matrix, and --arm64 and --x64 in separate passes", () => {
+    expect(at(at(at(jobs, "build-macos"), "strategy"), "matrix")).toBeUndefined()
+    const passes = runsOf("build-macos").filter((line) => line.startsWith("package --"))
+    expect(
+      passes.map((line) => ["--arm64", "--x64"].filter((arch) => line.includes(arch))),
+    ).toEqual([["--arm64"], ["--x64"]])
+    expect(passes.filter((line) => !line.includes("--mac"))).toEqual([])
+  })
+})
+
+describe("release.yml's uploaded artifacts and the checksums of them", () => {
+  const uploaded = Object.keys(jobs as object)
+    .flatMap((job) => stepsOf(job))
+    .filter((step) => String(at(step, "uses")).startsWith("actions/upload-artifact@"))
+    .flatMap((step) => String(at(at(step, "with"), "path")).split("\n"))
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
+
+  it("are the same files: each installer and archive uploaded is checksummed, the update manifests aside", () => {
+    const script = readFileSync(
+      path.join(ROOT, ".github/scripts/release/generate-checksums.sh"),
+      "utf8",
+    )
+    const checksummed = /local -a files=\(([^)]*)\)/.exec(script)?.[1]?.trim().split(/\s+/) ?? []
+    expect(uploaded.length).toBeGreaterThan(0)
+    expect(
+      uploaded
+        .filter((line) => !line.startsWith("out/latest"))
+        .map((line) => line.replace("out/", ""))
+        .sort(),
+    ).toEqual(checksummed.sort())
+  })
+
+  it("name the update manifests by a pattern, which no checksum covers", () => {
+    expect(uploaded.filter((line) => line.startsWith("out/latest"))).not.toEqual([])
   })
 })
 

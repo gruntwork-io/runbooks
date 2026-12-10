@@ -1928,8 +1928,10 @@ describe("parseRunbook", () => {
     const bad = (count: number, first = 0) =>
       Array.from({ length: count }, (_, index) => `<Run id="b${first + index}" command={5} />`)
 
-    const withFile = (text: string, source = '<Run id="t" path="files/t.txt" />') =>
-      parseRunbook(
+    const withFile = (text: string, source = '<Run id="t" path="files/t.txt" />') => {
+      const bytes = Buffer.from(text)
+      expect(bytes.length).toBeLessThanOrEqual(RUNBOOK_FILE_LIMITS.fileBytes)
+      return parseRunbook(
         source,
         TOY_REGISTRY,
         { file: "demo/runbook.mdx", appVersion: "0.31.0" },
@@ -1939,11 +1941,12 @@ describe("parseRunbook", () => {
             {
               _tag: "Found",
               hash: toHash(`sha256:${createHash("sha256").update(text).digest("hex")}`),
-              texts: [{ path: "files/t.txt", text, bytes: Buffer.from(text), mode: 0o644 }],
+              texts: [{ path: "files/t.txt", text, bytes, mode: 0o644 }],
             },
           ],
         ]),
       )
+    }
 
     const reads = (count: number, block = "gone") =>
       Array.from({ length: count }, (_, index) => `{{ .outputs.${block}.k${index} }}`).join("\n")

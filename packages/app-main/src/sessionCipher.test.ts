@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { createRequire } from "node:module"
 import { Effect, Logger, Option, Redacted, References } from "effect"
 import { SessionCipher, type SessionCipherShape } from "@runbooks/core/services/SessionCipher"
 import {
@@ -8,8 +9,17 @@ import {
   safeStorageCipher,
 } from "./sessionCipher.ts"
 
-// The cipher over stand-ins for Electron's safeStorage, which behave as
-// Electron 45's does on each platform.
+const CHECKED_ON_ELECTRON = 45
+
+it("has stand-ins for safeStorage that were checked against the Electron installed", () => {
+  const { version }: { readonly version: string } = createRequire(import.meta.url)(
+    "electron/package.json",
+  )
+  expect(
+    Number(version.split(".")[0]),
+    `Electron is ${version}; recheck fakeSafeStorage's backends and what it throws on each platform, then update CHECKED_ON_ELECTRON`,
+  ).toBe(CHECKED_ON_ELECTRON)
+})
 
 const SECRET = "the-secret-access-key-0001"
 

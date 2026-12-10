@@ -29,13 +29,12 @@ import {
 } from "../credential/provider.ts"
 import { stringsIn } from "../credential/plugin.ts"
 import { isOwnerOnly, prepareStateDir } from "../credential/stateDir.ts"
+import { MIN_SECRET_LENGTH } from "../domain/vcs/redact.ts"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 
-/** The shortest value the suite hides from what it reports, as the credential client looks for a secret. */
-const MIN_HIDDEN = 8
-const TOKEN_RUN = new RegExp(`[A-Za-z0-9+/=_.~-]{${MIN_HIDDEN},}`, "g")
+const TOKEN_RUN = new RegExp(`[A-Za-z0-9+/=_.~-]{${MIN_SECRET_LENGTH},}`, "g")
 const HIDDEN = "[hidden]"
 const HOME_VARIABLE = "${HOME}"
 
@@ -128,7 +127,7 @@ const expandedBy = (entry: Given): ReadonlyArray<string> => [
 
 const hiddenIn = (given: ReadonlyArray<string>): ReadonlyArray<string> =>
   [...new Set(given.flatMap((text) => [text, ...(text.match(TOKEN_RUN) ?? [])]))]
-    .filter((text) => text.length >= MIN_HIDDEN)
+    .filter((text) => text.length >= MIN_SECRET_LENGTH)
     .sort((a, b) => b.length - a.length)
 
 const hide = (text: string, hidden: ReadonlyArray<string>) =>
@@ -173,8 +172,7 @@ const namesHoldNoValue = Schema.makeFilter((scenarios: GivenScenarios) => {
         ? [
             {
               path: ["account", list, index, "name"],
-              issue:
-                "a name holding none of the scenarios' values, nor a run of 8 or more token characters in one, since the test's name is printed",
+              issue: `a name holding none of the scenarios' values, nor a run of ${MIN_SECRET_LENGTH} or more token characters in one, since the test's name is printed`,
             },
           ]
         : [],

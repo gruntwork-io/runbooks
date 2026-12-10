@@ -4,6 +4,7 @@ import { BlockId, type BlockOutputs } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { bigOverSmall } from "../test-utils/linear.ts"
 import { allStrings } from "../test-utils/allStrings.ts"
+import { fill } from "./fill.ts"
 import {
   type ActionSpan,
   actionSpans,
@@ -69,6 +70,22 @@ describe("a value template", () => {
         sources({ v: "x" }),
       ),
     ).toBe("--format {{.Names}} {{ }}\naxb")
+  })
+
+  it("reads a comment, a string constant and a trim as a fill does", () => {
+    const from = sources({ v: "x" }, outputs({ build: { path: "/out" } }))
+    const filling = {
+      input: (path: ReadonlyArray<string>) => (path.join(".") === "v" ? "x" : undefined),
+      output: (block: string, key: string) =>
+        `${block}.${key}` === "build.path" ? "/out" : undefined,
+    }
+    for (const template of [
+      "{{/* gone */}}a  {{- .inputs.v -}}  b",
+      '{{ "{{" }} {{`{{.Names}}`}} {{ "}}" }} {{ .outputs.build.path }}',
+      "x {{- /* trimmed */ -}} y {{ .inputs.v }}",
+      "plain } { text",
+    ])
+      expect(fill(template, filling).value, template).toBe(rendered(template, from))
   })
 
   it("leaves text with no `{{` as written", () => {

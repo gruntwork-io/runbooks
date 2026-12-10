@@ -12,26 +12,21 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { PACKAGES } from "./packages.ts"
 
 const ROOT = path.resolve(import.meta.dir, "..")
 
-/** The projects that read a block's class, and those they import. */
-const PROJECTS = [
-  "blocks/core",
-  "blocks",
-  "packages/ui",
-  "packages/core",
-  "packages/platform-node",
-  "packages/cli",
-  "packages/app-renderer",
-]
+const PROJECTS = Object.values(PACKAGES).map(({ dir }) => dir)
 
 const CLIENTS = [
-  "packages/core/src/document/",
-  "packages/core/src/engine/",
-  "packages/cli/src/",
-  "packages/app-renderer/src/",
+  `${PACKAGES.core.dir}/src/document/`,
+  `${PACKAGES.core.dir}/src/engine/`,
+  `${PACKAGES.cli.dir}/src/`,
+  `${PACKAGES["app-renderer"].dir}/src/`,
+  `${PACKAGES["platform-node"].dir}/src/mcp/`,
 ]
+
+const TEST_SUPPORT = /\.test\.tsx?$|\/test-utils\//
 
 /**
  * Each choice by class where an implicit else would hide a new class, by its
@@ -235,6 +230,7 @@ interface FifthClassOutcome {
   readonly unfound: ReadonlyArray<string>
   readonly wrongEdits: ReadonlyArray<CheckError>
   readonly quiet: ReadonlyArray<string>
+  readonly unlisted: ReadonlyArray<string>
   readonly unseen: ReadonlyArray<string>
   readonly errors: ReadonlyArray<CheckError>
 }
@@ -272,6 +268,18 @@ function addFifthClass(edits: ReadonlyArray<readonly [string, string, string]>):
           !(error.code === MISSING_CASE_ERROR && inChoice(error)),
       ),
       quiet: CLIENTS.filter((client) => !errors.some(({ file }) => file.startsWith(client))),
+      unlisted: [
+        ...new Set(
+          errors
+            .filter(
+              ({ file }) =>
+                !edited.has(file) &&
+                !TEST_SUPPORT.test(file) &&
+                !CLIENTS.some((client) => file.startsWith(client)),
+            )
+            .map(({ file }) => file),
+        ),
+      ],
       unseen: choices.flatMap(({ file, name, from, to }) =>
         errors.some((error) => error.file === file && error.line >= from && error.line <= to)
           ? []
@@ -286,7 +294,8 @@ function addFifthClass(edits: ReadonlyArray<readonly [string, string, string]>):
 
 describe("a fifth class", () => {
   it("fails the typecheck in each client, at each choice that names every class", () => {
-    const { before, unapplied, unfound, wrongEdits, quiet, unseen } = addFifthClass(FIFTH_CLASS)
+    const { before, unapplied, unfound, wrongEdits, quiet, unlisted, unseen } =
+      addFifthClass(FIFTH_CLASS)
     expect(before, "the copy fails the typecheck before a fifth class is added").toEqual([])
     expect(unapplied).toEqual([])
     expect(
@@ -302,6 +311,15 @@ describe("a fifth class", () => {
         .map(
           (client) =>
             `a fifth block class does not fail the typecheck anywhere in ${client}: switch on the block's class with every case listed where it picks what a block does`,
+        )
+        .join("\n"),
+    ).toEqual([])
+    expect(
+      unlisted,
+      unlisted
+        .map(
+          (file) =>
+            `a fifth block class fails the typecheck in ${file}, which CLIENTS does not name`,
         )
         .join("\n"),
     ).toEqual([])

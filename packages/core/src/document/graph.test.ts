@@ -189,6 +189,30 @@ describe("the reference graph", () => {
   })
 
   describe("configuration errors", () => {
+    it("refuses an *AuthId that names a block giving environment variables of another scope or of none", () => {
+      expect(
+        brief(
+          errors([
+            '<CloudLogin id="aws" />',
+            '<Run id="env" command="ls" />',
+            '<Run id="a" command="ls" githubAuthId="aws" />',
+            '<Run id="b" command="ls" githubAuthId="env" />',
+          ]),
+        ),
+      ).toEqual([
+        [
+          "missingCapability",
+          5,
+          '`githubAuthId` on <Run id="a"> names <CloudLogin id="aws">, and `githubAuthId` names only a block that gives git credentials: <GitHubLogin>, <GitLogin>. To give the run the variables of <CloudLogin id="aws">, name it in `envFrom` in place of `githubAuthId`.',
+        ],
+        [
+          "missingCapability",
+          7,
+          '`githubAuthId` on <Run id="b"> names <Run id="env">, and `githubAuthId` names only a block that gives git credentials: <GitHubLogin>, <GitLogin>. To give the run the variables of <Run id="env">, name it in `envFrom` in place of `githubAuthId`.',
+        ],
+      ])
+    })
+
     it("refuses a reference to no block, with the nearest id", () => {
       const [missing] = errors([
         '<Run id="set-up" command="make" />',

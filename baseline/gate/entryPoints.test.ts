@@ -23,6 +23,7 @@ const ROOT = path.resolve(import.meta.dir, "../..")
 /** How long a gate's run may take before it is killed; each takes about a second. */
 const RUN_WITHIN = 20_000
 const TEST_WITHIN = RUN_WITHIN + 10_000
+const WAITS_PAST_RUN_WITHIN = `sleep ${(RUN_WITHIN / 1000) * 3}`
 
 const trees: Array<string> = []
 afterAll(() => {
@@ -340,8 +341,7 @@ describe("bun baseline/gate/toyBlock.ts run", () => {
 
   /**
    * The gate's run at `root` once its lint step has started: the copy's own
-   * `lint` script, which waits, so a signal comes while a step runs. It
-   * waits past RUN_WITHIN, so a gate that left the step running is killed.
+   * `lint` script, which waits, so a signal comes while a step runs.
    */
   async function runningLint(root: string) {
     const gate = Bun.spawn({
@@ -363,7 +363,7 @@ describe("bun baseline/gate/toyBlock.ts run", () => {
   ] as const)(
     "on %s while a step runs, takes the toys out and exits %d",
     async (signal, code) => {
-      const root = treeRunning({ lint: "sleep 60" })
+      const root = treeRunning({ lint: WAITS_PAST_RUN_WITHIN })
       const before = registryOf(root)
       const gate = await runningLint(root)
       gate.kill(signal)
@@ -381,7 +381,7 @@ describe("bun baseline/gate/toyBlock.ts run", () => {
   it(
     "on SIGINT with a toy it can't take out, says that toy is still in the tree and how to take it out by hand, and exits 3, not 130",
     async () => {
-      const root = treeRunning({ lint: "sleep 60" })
+      const root = treeRunning({ lint: WAITS_PAST_RUN_WITHIN })
       const before = registryOf(root)
       const gate = await runningLint(root)
       const form = path.join(root, "blocks/toy-form")
@@ -588,7 +588,11 @@ describe("bun baseline/gate/fakes.ts", () => {
     TEST_WITHIN,
   )
 
-  const PROOFS_READ = ["resources/plugins.lock", "blocks/aws-auth/testdata/detect/runbook.mdx"]
+  const PROOFS_READ = [
+    "resources/plugins.lock",
+    "blocks/aws-auth/testdata/detect/runbook.mdx",
+    "blocks/command/testdata/close/scripts/stuck.sh",
+  ]
 
   it(
     "exits 1 for an entry that imports the fake provider past no guard, naming the entry and the fake, with no other fault",

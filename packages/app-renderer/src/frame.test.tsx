@@ -44,6 +44,9 @@ const { act: inReact, cleanup, fireEvent, render, screen } = await import("@test
 const { userEvent } = await import("@testing-library/user-event")
 const { default: confetti } = await import("canvas-confetti")
 
+const ANNOUNCED_AFTER_MILLIS = 150
+const REST_MILLIS = 400
+
 /**
  * Each status region on the page, drawn empty, then, once a screen reader
  * would have them, the same regions with their words: each region's lines.
@@ -51,7 +54,7 @@ const { default: confetti } = await import("canvas-confetti")
 const announced = async (): Promise<ReadonlyArray<ReadonlyArray<string | null>>> => {
   const regions = screen.getAllByRole("status")
   expect(regions.map((region) => region.textContent)).toEqual(regions.map(() => ""))
-  await inReact(() => Effect.runPromise(Effect.sleep(150)))
+  await inReact(() => Effect.runPromise(Effect.sleep(ANNOUNCED_AFTER_MILLIS)))
   expect(screen.getAllByRole("status")).toEqual(regions)
   return regions.map((region) => Array.from(region.querySelectorAll("p"), (p) => p.textContent))
 }
@@ -596,10 +599,9 @@ describe("a block's id", () => {
     )
   const CHECK_GIT = placed({ id: "check_git", idAsWritten: "check-git", title: "Check Git" })
   const badge = () => screen.getByRole("button", { name: "Copy block ID" })
-  /** Waits past the time a pointer must rest on the badge before it opens. */
   const rest = () =>
     new Promise<void>((resolve) => {
-      setTimeout(resolve, 400)
+      setTimeout(resolve, REST_MILLIS)
     })
 
   it("shows a small ID at the block's top right, which names the id as written, and no step mark or tag", () => {

@@ -699,10 +699,9 @@ describe("DirPicker", () => {
     const past = `env-${MAX_FOLDERS_PER_LEVEL}`
     const [, inPast] = await levelsOf({ ...many, [`/rb/envs/${past}/inner/main.tf`]: "" }, past)
     expect(inPast).toEqual({ _tag: "Listed", folders: ["inner"] })
-    // Long names: no more than MAX_LISTED_CHARS of them in all, each quoted as JSON writes it.
     const long = (index: number) => `${String(index).padStart(3, "0")}${"x".repeat(1_997)}`
     const [longFirst] = await levelsOf(named(200, long))
-    const kept = Math.floor(MAX_LISTED_CHARS / 2_002)
+    const kept = Math.floor(MAX_LISTED_CHARS / JSON.stringify(long(0)).length)
     expect(longFirst).toEqual({
       _tag: "Listed",
       folders: Array.from({ length: kept }, (_, index) => long(index)),
@@ -735,7 +734,7 @@ describe("DirPicker", () => {
         }),
       files,
     )
-    const left = MAX_LISTED_CHARS - 3 - 100 * 2_002
+    const left = MAX_LISTED_CHARS - 3 - 100 * JSON.stringify(long(0)).length
     expect(left).toBe(61_941)
     expect(levels).toEqual([
       { _tag: "Listed", folders: ["a"] },
@@ -766,7 +765,7 @@ describe("DirPicker", () => {
         }),
       files,
     )
-    expect(MAX_LISTED_CHARS - 128 * 2_002).toBe(5_888)
+    expect(MAX_LISTED_CHARS - 128 * JSON.stringify(long(0)).length).toBe(5_888)
     expect(levels).toEqual([
       { _tag: "Listed", folders: Array.from({ length: 128 }, (_, index) => long(index)) },
       { _tag: "Listed", folders: [long(0), long(1)], truncated: true },
@@ -832,8 +831,9 @@ describe("DirPicker", () => {
     )
     expect(level).toEqual({
       _tag: "Listed",
-      folders: Array.from({ length: Math.floor(MAX_LISTED_CHARS / 906) }, (_, index) =>
-        name(index),
+      folders: Array.from(
+        { length: Math.floor(MAX_LISTED_CHARS / JSON.stringify(markedOneLine(name(0))).length) },
+        (_, index) => name(index),
       ),
       truncated: true,
     })
