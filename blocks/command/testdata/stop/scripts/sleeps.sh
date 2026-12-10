@@ -8,10 +8,22 @@
 #   with their output redirected, so they outlive it. The first takes a second
 #   to clean up on SIGTERM, then writes "cleaned" to that file; the second
 #   ignores SIGTERM.
+# - SLEEPS_WRITERS set to a number: the script and that many subshells ignore
+#   SIGINT and SIGTERM, and each subshell makes folders under writes/ in the
+#   working folder, by their full path, until SIGKILL ends it.
 : "${SLEEPS_PIDS_FILE:?set by packages/cli/src/main.test.ts}"
 pids=$SLEEPS_PIDS_FILE
 echo $$ >> "$pids"
-if [ -n "$SLEEPS_CLEANED_FILE" ]; then
+if [ -n "$SLEEPS_WRITERS" ]; then
+  trap '' INT TERM
+  for writer in $(seq "$SLEEPS_WRITERS"); do
+    (
+      i=0
+      while :; do i=$((i + 1)); mkdir -p "$PWD/writes/$writer/$i"; done
+    ) &
+    echo $! >> "$pids"
+  done
+elif [ -n "$SLEEPS_CLEANED_FILE" ]; then
   (
     trap 'sleep 1; echo cleaned >> "$SLEEPS_CLEANED_FILE"; exit' TERM
     sleep 300 &

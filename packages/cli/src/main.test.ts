@@ -224,6 +224,7 @@ describe("stopping runbooks validate at once", () => {
 
 describe("stopping runbooks test", () => {
   const STOP_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/command/testdata/stop")
+  const WRITERS = 8
 
   interface Run {
     readonly cli: ChildProcess
@@ -259,11 +260,14 @@ describe("stopping runbooks test", () => {
     }
   }
 
-  async function start(stop: "ends" | "ignored" | "outlived"): Promise<Run> {
-    const runbook = path.join(folder.path, "stop")
-    const pidsFile = path.join(folder.path, "pids")
-    const home = path.join(folder.path, "home")
-    const tmp = path.join(folder.path, "tmp")
+  async function start(
+    stop: "ends" | "ignored" | "outlived" | "written",
+    at = folder.path,
+  ): Promise<Run> {
+    const runbook = path.join(at, "stop")
+    const pidsFile = path.join(at, "pids")
+    const home = path.join(at, "home")
+    const tmp = path.join(at, "tmp")
     cpSync(STOP_FIXTURE, runbook, { recursive: true })
     mkdirSync(home)
     mkdirSync(tmp)
@@ -278,7 +282,8 @@ describe("stopping runbooks test", () => {
         BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
         SLEEPS_PIDS_FILE: pidsFile,
         ...(stop === "ignored" ? { SLEEPS_IGNORE_STOP: "1" } : {}),
-        ...(stop === "outlived" ? { SLEEPS_CLEANED_FILE: path.join(folder.path, "cleaned") } : {}),
+        ...(stop === "outlived" ? { SLEEPS_CLEANED_FILE: path.join(at, "cleaned") } : {}),
+        ...(stop === "written" ? { SLEEPS_WRITERS: String(WRITERS) } : {}),
       },
       stdio: ["ignore", "pipe", "pipe"],
     })
@@ -298,7 +303,7 @@ describe("stopping runbooks test", () => {
     }
     await eventually("the script and its processes to start", 30_000, () => {
       if (ended !== undefined) throw new Error(`runbooks test ended first:\n${stderr}`)
-      return readPids().length === (stop === "outlived" ? 4 : 3)
+      return readPids().length === { ends: 3, ignored: 3, outlived: 4, written: WRITERS + 1 }[stop]
     })
     return run
   }
@@ -377,6 +382,27 @@ describe("stopping runbooks test", () => {
     expect(reported(r)).toBe(false)
     expect(code).toBe(130)
   }, 60_000)
+
+  it("leaves no folder of its own on a second Ctrl-C while the script's processes still make folders in the case's, and exits 130", async () => {
+    for (const round of [1, 2, 3, 4, 5]) {
+      const at = path.join(folder.path, String(round))
+      mkdirSync(at)
+      const r = await start("written", at)
+      r.cli.kill("SIGINT")
+      await Bun.sleep(300)
+      r.cli.kill("SIGINT")
+      const { code, survivors } = await finish(r)
+      const left = readdirSync(path.join(at, "tmp")).filter((name) =>
+        /^runbooks-(?:test|open)-/u.test(name),
+      )
+      expect({ round, code, survivors, left }).toEqual({
+        round,
+        code: 130,
+        survivors: [],
+        left: [],
+      })
+    }
+  }, 120_000)
 
   for (const [second, code] of [
     ["SIGINT", 130],
