@@ -1466,7 +1466,7 @@ describe(".oxlintrc.json", () => {
     )
   })
 
-  it("keeps the process, by Node's or Bun's API, out of the CLI's code but main.ts and writeTestFileSchema.ts, and its tests, and Electron out of all of it", () => {
+  it("keeps the process, by Node's or Bun's API, out of the CLI's code but main.ts and writeTestFileSchema.ts, and its tests, and Electron out of all of it; globalThis.process is not seen", () => {
     const code = [
       'import { argv } from "node:process"',
       'import proc from "process"',
@@ -1495,7 +1495,7 @@ describe(".oxlintrc.json", () => {
     )
   })
 
-  it("keeps stdout, by the process, Bun or Effect's Console, to the CLI, its environment, the fixtures that speak to the app and tests, and console to error and warn in the packages, the blocks and their tests, but the fixture that runs the preview parser", () => {
+  it("keeps stdout, by the process, Bun or Effect's Console, to the CLI, its environment, the fixtures that speak to the app and tests, and console to error and warn in the packages, the blocks and their tests, but the fixture that runs the preview parser; writeSync(1), a console method taken out of console or node:console, globalThis.process.stdout and Bun.write to /dev/stdout are not seen", () => {
     const code = [
       'export const a = () => console.log("a")',
       'export const b = () => console.info("b")',
@@ -1519,18 +1519,24 @@ describe(".oxlintrc.json", () => {
         "dir({})",
         "dirxml({})",
         "group()",
-        "groupCollapsed()",
+        'withGroup(Effect.void, { label: "g" })',
         'time("t")',
         'timeLog("t")',
-        'timeEnd("t")',
+        'withTime(Effect.void, "t")',
         'count("c")',
         'trace("x")',
       ].map((call, at) => `export const n${at} = Console.${call}`),
+      'import { Effect } from "effect"',
+      'import { log } from "effect/Console"',
+      'import * as EC from "effect/Console"',
+      'import { error } from "effect/Console"',
+      "export const o = [log, EC, error]",
     ].join("\n")
     const CONSOLE = [1, 2, 3]
     const STDOUT = [6, 8, 9]
     const EFFECT_CONSOLE = [10, 11, 12, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
     const IMPORTED = [15, 16]
+    const CONSOLE_IMPORTED = [...IMPORTED, 29, 30]
     const expected: Record<
       string,
       {
@@ -1542,28 +1548,28 @@ describe(".oxlintrc.json", () => {
       "packages/platform-node/src/layers/out.ts": {
         console: CONSOLE,
         properties: [...STDOUT, ...EFFECT_CONSOLE],
-        imports: IMPORTED,
+        imports: CONSOLE_IMPORTED,
       },
       "packages/app-main/src/out.ts": {
         console: CONSOLE,
         properties: [...STDOUT, ...EFFECT_CONSOLE],
-        imports: IMPORTED,
+        imports: CONSOLE_IMPORTED,
       },
       "packages/app-main/src/main.ts": {
         console: CONSOLE,
         properties: [...STDOUT, ...EFFECT_CONSOLE],
-        imports: IMPORTED,
+        imports: CONSOLE_IMPORTED,
       },
       "packages/cli/src/out.ts": { console: CONSOLE, properties: STDOUT, imports: IMPORTED },
       "packages/platform-node/src/fixtures/out.ts": {
         console: CONSOLE,
         properties: [...STDOUT, ...EFFECT_CONSOLE],
-        imports: IMPORTED,
+        imports: CONSOLE_IMPORTED,
       },
       "packages/platform-node/src/fixtures/previewParserUnderNode.ts": {
         console: [],
         properties: [...STDOUT, ...EFFECT_CONSOLE],
-        imports: IMPORTED,
+        imports: CONSOLE_IMPORTED,
       },
       "packages/platform-node/src/fixtures/credentialFake.ts": {
         console: CONSOLE,

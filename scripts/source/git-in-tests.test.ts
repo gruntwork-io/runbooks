@@ -35,6 +35,12 @@ const SETS_ENV = /^(?:setEnv|stubEnv|env\.set)$/u
 const LOOKUP = /(?:command\s+-v|which|type(?:\s+-p)?|whereis)\s+git(?![\w-])/u
 const LOOKUP_CALL = /^(?:which|whichSync|resolve\w*|find\w*|locate\w*)$/u
 const TEMP_FOLDER_CALL = /^(?:mkdtemp|mkdtempSync)$/u
+const JOIN_CALL = /^join$/u
+const TMPDIR_CALL = /^tmpdir$/u
+const FS_MODULE = /^(?:node:)?fs(?:\/promises)?$/u
+const PATH_MODULE = /^(?:node:)?path(?:\/(?:posix|win32))?$/u
+const OS_MODULE = /^(?:node:)?os$/u
+const SUB_MODULE = new Set(["promises", "posix", "win32"])
 const PATH_CALL =
   /^(?:join|resolve|normalize|relative|dirname|realpath(?:Sync)?|native|toString|String|trim|replace|slice|concat|format|fileURLToPath)$/u
 const DESCRIBE_CALL = /^(?:[\w$]+\.)?describe(?:\.\w+)*$/u
@@ -81,6 +87,7 @@ type Setting = { readonly node: Expression } | { readonly text: string } | "inhe
 type EnvMap = ReadonlyMap<string, Setting>
 type Envs = ReadonlyArray<EnvMap> | undefined
 type Verdict = "sandbox" | "developer" | "unshown"
+type NodeModule = "fs" | "path" | "os"
 
 interface Site {
   readonly node: CallExpression | TaggedTemplateExpression
@@ -116,6 +123,8 @@ interface Facts {
   readonly namespaces: Set<string>
   readonly bunSpawns: Map<string, string>
   readonly bunNames: Set<string>
+  readonly named: Map<string, { readonly module: NodeModule; readonly imported: string }>
+  readonly modules: Map<string, NodeModule>
   readonly bindings: Map<string, Value[]>
   readonly returned: Map<object, Expression[]>
   readonly params: Map<string, Array<{ readonly fn: Fn; readonly index: number }>>
@@ -260,23 +269,33 @@ function moduleOf(source: string): "child" | "bun" | undefined {
   return BUN_MODULE.test(source) ? "bun" : undefined
 }
 
-function loadedModule(node: Expression): "child" | "bun" | undefined {
+function nodeModuleOf(source: string): NodeModule | undefined {
+  if (FS_MODULE.test(source)) return "fs"
+  if (PATH_MODULE.test(source)) return "path"
+  return OS_MODULE.test(source) ? "os" : undefined
+}
+
+function loadedSpecifier(node: Expression): string | undefined {
   const value = unwrap(node)
-  if (value.type === "AwaitExpression") return loadedModule(value.argument)
-  const named = (argument: Expression | undefined): string | undefined => stringOf(argument)
-  if (value.type === "ImportExpression") {
-    const spec = named(value.source)
-    return spec === undefined ? undefined : moduleOf(spec)
-  }
+  if (value.type === "AwaitExpression") return loadedSpecifier(value.argument)
+  if (value.type === "ImportExpression") return stringOf(value.source)
   if (
     value.type === "CallExpression" &&
     value.callee.type === "Identifier" &&
     value.callee.name === "require"
-  ) {
-    const spec = named(plain(value.arguments[0]))
-    return spec === undefined ? undefined : moduleOf(spec)
-  }
+  )
+    return stringOf(plain(value.arguments[0]))
   return undefined
+}
+
+function loadedModule(node: Expression): "child" | "bun" | undefined {
+  const spec = loadedSpecifier(node)
+  return spec === undefined ? undefined : moduleOf(spec)
+}
+
+function loadedNodeModule(node: Expression): NodeModule | undefined {
+  const spec = loadedSpecifier(node)
+  return spec === undefined ? undefined : nodeModuleOf(spec)
 }
 
 interface Placement {
@@ -349,6 +368,8 @@ function factsOf(file: string, source: string): Facts {
     namespaces: new Set(),
     bunSpawns: new Map(),
     bunNames: new Set(["Bun"]),
+    named: new Map(),
+    modules: new Map(),
     bindings: new Map(),
     returned: new Map(),
     params: new Map(),
@@ -388,21 +409,38 @@ function factsOf(file: string, source: string): Facts {
   walk(program, (node, ancestors) => {
     if (node.type === "ImportDeclaration") {
       const module = moduleOf(node.source.value)
-      if (module === undefined) return
+      const nodeModule = nodeModuleOf(node.source.value)
       for (const specifier of node.specifiers) {
-        if (specifier.type !== "ImportSpecifier") registerNamespace(module, specifier.local.name)
-        else
-          register(
-            module,
-            specifier.local.name,
-            specifier.imported.type === "Identifier"
+        const imported =
+          specifier.type !== "ImportSpecifier"
+            ? undefined
+            : specifier.imported.type === "Identifier"
               ? specifier.imported.name
-              : String(specifier.imported.value),
-          )
+              : String(specifier.imported.value)
+        if (nodeModule !== undefined) {
+          if (imported === undefined) facts.modules.set(specifier.local.name, nodeModule)
+          else facts.named.set(specifier.local.name, { module: nodeModule, imported })
+        }
+        if (module === undefined) continue
+        if (imported === undefined) registerNamespace(module, specifier.local.name)
+        else register(module, specifier.local.name, imported)
       }
     } else if (node.type === "VariableDeclarator" && node.init !== null) {
       const module = loadedModule(node.init)
       const init = unwrap(node.init)
+      const nodeModule =
+        loadedNodeModule(node.init) ??
+        (init.type === "Identifier" ? facts.modules.get(init.name) : undefined)
+      if (nodeModule !== undefined && node.id.type === "Identifier")
+        facts.modules.set(node.id.name, nodeModule)
+      if (nodeModule !== undefined && node.id.type === "ObjectPattern")
+        for (const property of node.id.properties) {
+          if (property.type !== "Property") continue
+          const local =
+            property.value.type === "AssignmentPattern" ? property.value.left : property.value
+          if (local.type === "Identifier" && property.key.type === "Identifier")
+            facts.named.set(local.name, { module: nodeModule, imported: property.key.name })
+        }
       if (node.id.type === "Identifier") {
         if (module !== undefined) registerNamespace(module, node.id.name)
         bind(node.id.name, node.init)
@@ -1041,6 +1079,43 @@ function pathVerdict(
   return verdict
 }
 
+function isNodeModule(node: Expression, module: NodeModule, facts: Facts): boolean {
+  const value = unwrap(node)
+  if (value.type === "Identifier") {
+    if (facts.modules.get(value.name) === module) return true
+    const named = facts.named.get(value.name)
+    return named?.module === module && SUB_MODULE.has(named.imported)
+  }
+  if (loadedNodeModule(value) === module) return true
+  const member = memberOf(value)
+  return (
+    member !== undefined &&
+    SUB_MODULE.has(member.name) &&
+    isNodeModule(member.object, module, facts)
+  )
+}
+
+function isNodeCall(callee: Expression, module: NodeModule, names: RegExp, facts: Facts): boolean {
+  const value = unwrap(callee)
+  if (value.type === "Identifier") {
+    const named = facts.named.get(value.name)
+    return named?.module === module && names.test(named.imported)
+  }
+  const member = memberOf(value)
+  return (
+    member !== undefined && names.test(member.name) && isNodeModule(member.object, module, facts)
+  )
+}
+
+function isTestOutputPath(callee: Expression): boolean {
+  const member = memberOf(callee)
+  if (member?.name !== "outputPath") return false
+  const { object } = member
+  if (object.type === "Identifier") return object.name === "testInfo"
+  const info = object.type === "CallExpression" ? memberOf(object.callee) : undefined
+  return info?.name === "info" && info.object.type === "Identifier" && info.object.name === "test"
+}
+
 function isTempRoot(node: Expression | null | undefined, facts: Facts, depth = 0): boolean {
   if (node === null || node === undefined || depth > 3) return false
   const value = unwrap(node)
@@ -1049,7 +1124,7 @@ function isTempRoot(node: Expression | null | undefined, facts: Facts, depth = 0
     return values.length > 0 && values.every((one) => isTempRoot(one, facts, depth + 1))
   }
   if (value.type === "AwaitExpression") return isTempRoot(value.argument, facts, depth + 1)
-  return value.type === "CallExpression" && calleeName(value.callee) === "tmpdir"
+  return value.type === "CallExpression" && isNodeCall(value.callee, "os", TMPDIR_CALL, facts)
 }
 
 function verdictOf(value: Expression, facts: Facts, memo: Map<object, Verdict>): Verdict {
@@ -1092,10 +1167,9 @@ function verdictOf(value: Expression, facts: Facts, memo: Map<object, Verdict>):
         ? [fn.body]
         : (facts.returned.get(fn) ?? []),
     )
-    if (name === "tmpdir") return "unshown"
+    if (isNodeCall(callee, "os", TMPDIR_CALL, facts)) return "unshown"
     const makesTempFolder =
-      name !== undefined &&
-      (TEMP_FOLDER_CALL.test(name) || (name === "outputPath" && callee.type === "MemberExpression"))
+      isNodeCall(callee, "fs", TEMP_FOLDER_CALL, facts) || isTestOutputPath(callee)
     if (makesTempFolder && local.length === 0) return "sandbox"
     const given = value.arguments.map((argument) =>
       argument.type === "SpreadElement" ? argument.argument : argument,
@@ -1107,7 +1181,9 @@ function verdictOf(value: Expression, facts: Facts, memo: Map<object, Verdict>):
         callee.type === "MemberExpression" ? callee.object : undefined,
         ...(joined ? given : []),
       ]),
-      joined && given.length > 1 && given.some((one) => isTempRoot(one, facts))
+      isNodeCall(callee, "path", JOIN_CALL, facts) &&
+      given.length > 1 &&
+      given.some((one) => isTempRoot(one, facts))
         ? "sandbox"
         : "unshown",
     ])
@@ -1242,7 +1318,8 @@ function gitStartsIn(file: string, source: string): number {
 
 describe("git a test starts", () => {
   const SANDBOXED = `{ GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" }`
-  const CP = `import { execFileSync } from "node:child_process"`
+  const NODE = `import fs from "node:fs"; import os from "node:os"; import path from "node:path"`
+  const CP = `import { execFileSync } from "node:child_process"; ${NODE}`
   const MKDTEMP = `const home = fs.mkdtempSync(path.join(os.tmpdir(), "x-"))`
   const faults = (source: string, file = "packages/x/y.test.ts") => gitFaultsIn(file, source, true)
   const from = (env: string, before = "") =>
@@ -1409,9 +1486,46 @@ describe("git a test starts", () => {
         `{ HOME: tempHome(), GIT_CONFIG_NOSYSTEM: "1" }`,
         `const tempHome = () => fs.mkdtempSync(path.join(os.tmpdir(), "x-"))`,
       ),
-      from(`{ HOME: mkdtempSync(path.join(tmpdir(), "x")), GIT_CONFIG_NOSYSTEM: "1" }`),
-      from(`{ HOME: await fsp.mkdtemp(path.join(os.tmpdir(), "x-")), GIT_CONFIG_NOSYSTEM: "1" }`),
-      from(`{ HOME: await mkdtemp(\`\${os.tmpdir()}/x-\`), GIT_CONFIG_NOSYSTEM: "1" }`),
+      from(`{ HOME: testInfo.outputPath("h"), GIT_CONFIG_NOSYSTEM: "1" }`),
+      from(`{ HOME: test.info().outputPath("h"), GIT_CONFIG_NOSYSTEM: "1" }`),
+      from(
+        `{ HOME: mkdtempSync(path.join(tmpdir(), "x")), GIT_CONFIG_NOSYSTEM: "1" }`,
+        `import { mkdtempSync } from "node:fs"\nimport { tmpdir } from "node:os"`,
+      ),
+      from(
+        `{ HOME: makeFolder(join(scratch(), "x")), GIT_CONFIG_NOSYSTEM: "1" }`,
+        `import { mkdtempSync as makeFolder } from "fs"\nimport { tmpdir as scratch } from "os"\nimport { join } from "path"`,
+      ),
+      from(
+        `{ HOME: await fsp.mkdtemp(path.join(os.tmpdir(), "x-")), GIT_CONFIG_NOSYSTEM: "1" }`,
+        `import fsp from "node:fs/promises"`,
+      ),
+      from(
+        `{ HOME: await mkdtemp(\`\${os.tmpdir()}/x-\`), GIT_CONFIG_NOSYSTEM: "1" }`,
+        `import { mkdtemp } from "node:fs/promises"`,
+      ),
+      from(
+        `{ HOME: nodeFs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), "x-")), GIT_CONFIG_NOSYSTEM: "1" }`,
+        `import * as nodeFs from "fs"\nimport * as nodePath from "path"\nimport * as nodeOs from "os"`,
+      ),
+      from(
+        `{ HOME: await fsp.mkdtemp(path.join(os.tmpdir(), "x-")), GIT_CONFIG_NOSYSTEM: "1" }`,
+        `import { promises as fsp } from "node:fs"`,
+      ),
+      from(
+        `{ HOME: fs.promises.mkdtemp(path.posix.join(os.tmpdir(), "x-")), GIT_CONFIG_NOSYSTEM: "1" }`,
+      ),
+      from(
+        `{ HOME: nodeFs.mkdtempSync(path.join(os.tmpdir(), "x-")), GIT_CONFIG_NOSYSTEM: "1" }`,
+        `const nodeFs = require("node:fs")`,
+      ),
+      from(
+        `{ HOME: mkdtempSync(path.join(os.tmpdir(), "x-")), GIT_CONFIG_NOSYSTEM: "1" }`,
+        `const { mkdtempSync } = require("fs")`,
+      ),
+      from(
+        `{ HOME: (await import("node:fs/promises")).mkdtemp(path.join(os.tmpdir(), "x-")), GIT_CONFIG_NOSYSTEM: "1" }`,
+      ),
       `const GIT = ["git"]\nBun.spawnSync([...GIT, "init"], { env: ${SANDBOXED} })`,
       `const run = Bun.spawnSync\nrun(["git", "init"], { env: ${SANDBOXED} })`,
     ]
@@ -1556,6 +1670,38 @@ describe("git a test starts", () => {
         `import * as homes from "./homes.ts"`,
       ),
     ).toEqual(unshown("HOME", "homes\\.tempHome\\(\\)"))
+    const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
+    const homes = `import * as homes from "./homes.ts"`
+    for (const [shown, line] of [
+      [`homes.outputPath("h")`, homes],
+      [`test.outputPath("h")`, ""],
+      [`homes.info().outputPath("h")`, homes],
+      [`info().outputPath("h")`, `import { info } from "./homes.ts"`],
+      [`mkdtemp(os.tmpdir())`, `import { mkdtemp } from "./local.ts"`],
+      [`mkdtempSync(os.tmpdir())`, `import { mkdtempSync } from "./local.ts"`],
+      [`mkdtempSync(os.tmpdir())`, `import { mkdtempSync } from "fs-extra"`],
+      [`mkdtempSync(os.tmpdir())`, ""],
+      [`local.mkdtempSync(os.tmpdir())`, `import * as local from "./local.ts"`],
+      [`local.mkdtemp(os.tmpdir())`, `import local from "./local.ts"`],
+      [`nodeFs.mkdtempSync(os.tmpdir())`, `const nodeFs = require("./local.ts")`],
+      [`path.resolve(os.tmpdir(), "h")`, ""],
+      [`resolve(os.tmpdir(), "h")`, `import { resolve } from "node:path"`],
+      [`join(os.tmpdir(), "h")`, `import { join } from "./paths.ts"`],
+      [`paths.join(os.tmpdir(), "h")`, `import * as paths from "./paths.ts"`],
+      [`path.join(tmpdir(), "h")`, `import { tmpdir } from "./local.ts"`],
+    ] as const)
+      expect(home(`{ HOME: ${shown}, GIT_CONFIG_NOSYSTEM: "1" }`, line), shown).toEqual(
+        unshown("HOME", escaped(shown)),
+      )
+    expect(
+      home(
+        `{ HOME: path.join(tmpdir(), "h"), GIT_CONFIG_NOSYSTEM: "1" }`,
+        `const tmpdir = () => os.homedir()`,
+      ),
+    ).toEqual(developer("HOME", ".*"))
+    expect(
+      home(`{ HOME: path.resolve(os.tmpdir(), os.homedir()), GIT_CONFIG_NOSYSTEM: "1" }`),
+    ).toEqual(developer("HOME", ".*"))
     expect(
       home(`{ HOME: tempHome(), GIT_CONFIG_NOSYSTEM: "1" }`, "declare function tempHome(): string"),
     ).toEqual(unshown("HOME", "tempHome\\(\\)"))

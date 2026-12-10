@@ -1042,7 +1042,7 @@ describe("--verbose's log, when a block's lines miss its events", () => {
       ),
     )
 
-  it("stops waiting 5 seconds into the close, and says for each block how many lines it did not print", async () => {
+  it("stops waiting 5 seconds into the close, and once the session's last save ends says for each block how many lines it did not print", async () => {
     const { printed, closedAt, sessionClosed } = await slowlyPrintedOf(
       [
         [0, logged("a", "r1", 0, linesFrom(0, 10))],

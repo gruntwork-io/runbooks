@@ -92,7 +92,7 @@ describe("GoogleAuth's request", () => {
     })
   })
 
-  it('gives the key, its file and its project example placeholders, the file a picker and the project help, and asks "How do I get a key?"', () => {
+  it('gives the key a placeholder saying how to give it, its file and its project example placeholders, the file a picker and the project help, and asks "How do I get a key?"', () => {
     const fieldsOf = (looks: ReturnType<typeof request>["methodLooks"]) =>
       Object.fromEntries(Object.entries(looks ?? {}).map(([method, look]) => [method, look.fields]))
     const looks = request(props({})).methodLooks
