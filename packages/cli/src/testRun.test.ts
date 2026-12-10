@@ -1,20 +1,22 @@
 import { describe, expect, it } from "bun:test"
-import { Clock, DateTime, Deferred, Effect, Result, Schema, Stream } from "effect"
+import { Clock, DateTime, Deferred, Effect, Result, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import {
   BlockView,
   DocumentView,
-  EventEnvelope,
   EventPage,
   Forbidden,
-  GetBlock,
   LIMITS,
   RunResult,
   SessionId,
-  SessionView,
   UnknownSession,
 } from "@runbooks/core/protocol"
+import {
+  type FakeSessionOptions,
+  fakeSession,
+  type HeldLog,
+} from "@runbooks/core/test-utils/fakeSession"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { statusOf } from "@runbooks/core/test-utils/views"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
@@ -670,16 +672,6 @@ describe("a sign-in step, as the engine answers", () => {
 
 describe("--verbose's log, when a block's lines miss its events", () => {
   const AT = DateTime.makeUnsafe("2026-12-03T00:00:00Z")
-  const envelopeOf = Schema.decodeUnknownSync(EventEnvelope)
-  const blockViewOf = Schema.decodeUnknownSync(BlockView)
-  const sessionViewOf = Schema.decodeUnknownSync(SessionView)
-
-  interface Held {
-    readonly run: string
-    readonly start: number
-    readonly lines: ReadonlyArray<string>
-    readonly running?: boolean
-  }
 
   const settle = Effect.gen(function* () {
     for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow
@@ -734,120 +726,15 @@ describe("--verbose's log, when a block's lines miss its events", () => {
       0,
     )
 
-  interface Fake {
-    readonly closing?: ReadonlyArray<unknown>
-    readonly readable?: boolean
-    readonly sequence?: number
-    readonly fails?: boolean
-    readonly duringRead?: ReadonlyArray<readonly [number, unknown]>
-  }
-
-  const fakeSession = (
-    events: ReadonlyArray<readonly [number, unknown]>,
-    held: Readonly<Record<string, Held>>,
-    fake: Fake = {},
-  ) =>
-    Effect.gen(function* () {
-      const closed = yield* Deferred.make<void>()
-      const reading = yield* Deferred.make<void>()
-      const inHand = yield* Deferred.make<void>()
-      const envelopesOf = (kept: ReadonlyArray<readonly [number, unknown]>) =>
-        kept.map(([sequence, event]) => envelopeOf({ session: SESSION, sequence, at: AT, event }))
-      const last = [...events, ...(fake.duringRead ?? [])].at(-1)?.[0] ?? 0
-      const late = [...(fake.closing ?? []), { _tag: "SessionClosed" }].map((event, at) =>
-        envelopeOf({ session: SESSION, sequence: last + 1 + at, at: AT, event }),
-      )
-      const summary = (block: string) => ({
-        block,
-        tag: "Run",
-        class: "task",
-        status:
-          held[block]?.running === true
-            ? { _tag: "Running" }
-            : { _tag: "Done", outcome: "success" },
-        actions: [],
-      })
-      let reads = 0
-      const kept = Stream.fromIterable(envelopesOf(events))
-      const whileReading = Stream.unwrap(
-        Effect.as(
-          Deferred.await(reading),
-          Stream.fromIterable(envelopesOf(fake.duringRead ?? [])).pipe(
-            Stream.tap(() => Deferred.succeed(inHand, undefined)),
-          ),
-        ),
-      )
-      const closing = Stream.unwrap(
-        Deferred.await(closed).pipe(
-          Effect.andThen(Effect.yieldNow),
-          Effect.as(Stream.fromIterable(late)),
-        ),
-      )
-      const client = {
-        Events: () =>
-          fake.fails === true
-            ? Stream.concat(kept, Stream.fail(new UnknownSession({ session: SESSION })))
-            : fake.duringRead === undefined
-              ? Stream.concat(kept, closing)
-              : kept.pipe(Stream.concat(whileReading), Stream.concat(closing)),
-        GetSession: () =>
-          Effect.succeed(
-            sessionViewOf({
-              session: SESSION,
-              name: "rb",
-              path: FILE,
-              sequence: fake.sequence ?? events.at(-1)?.[0] ?? 0,
-              trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
-              blocks: Object.keys(held).map(summary),
-              shown: [],
-              warnings: [],
-            }),
-          ),
-        GetBlock: (payload: unknown) =>
-          Effect.gen(function* () {
-            const {
-              block,
-              logOffset = 0,
-              logLimit = LIMITS.defaultLogLimit,
-            } = Schema.decodeUnknownSync(GetBlock.payloadSchema)(payload)
-            if (logLimit > 0) {
-              reads++
-              if (fake.duringRead !== undefined) {
-                yield* Deferred.succeed(reading, undefined)
-                yield* Deferred.await(inHand)
-              }
-            }
-            if (fake.readable === false || (yield* Deferred.isDone(closed)))
-              return yield* new UnknownSession({ session: SESSION })
-            const log = held[block]!
-            const from = Math.max(logOffset, log.start)
-            return blockViewOf({
-              ...summary(block),
-              outputs: {},
-              log: {
-                run: log.run,
-                offset: from,
-                total: log.start + log.lines.length,
-                lines: log.lines
-                  .slice(from - log.start, from - log.start + logLimit)
-                  .map((text) => ({ stream: "stdout", text, at: AT })),
-              },
-            })
-          }),
-        CloseSession: () => Deferred.succeed(closed, undefined),
-      }
-      return { client, reads: () => reads, isClosed: Deferred.isDone(closed) }
-    })
-
   const printedOf = (
     events: ReadonlyArray<readonly [number, unknown]>,
-    held: Readonly<Record<string, Held>>,
-    fake: Fake = {},
+    held: Readonly<Record<string, HeldLog>>,
+    fake: FakeSessionOptions = {},
   ) =>
     Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const { client, reads } = yield* fakeSession(events, held, fake)
+          const { client, reads } = yield* fakeSession(SESSION, events, held, fake)
           const printed: string[] = []
           const log = yield* streamLogs(client, SESSION, (block, text) =>
             Effect.andThen(
@@ -1083,6 +970,7 @@ describe("--verbose's log, when a block's lines miss its events", () => {
       Effect.scoped(
         Effect.gen(function* () {
           const { client } = yield* fakeSession(
+            SESSION,
             [[0, logged("deploy", "r1", 0, ["one"])]],
             { deploy: { run: "r1", start: 0, lines: ["one"] } },
             { sequence: 3, fails: true },
@@ -1116,13 +1004,13 @@ describe("--verbose's log, when a block's lines miss its events", () => {
 
   const slowlyPrintedOf = (
     events: ReadonlyArray<readonly [number, unknown]>,
-    held: Readonly<Record<string, Held>>,
-    fake: Fake = {},
+    held: Readonly<Record<string, HeldLog>>,
+    fake: FakeSessionOptions = {},
   ) =>
     Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const { client, isClosed } = yield* fakeSession(events, held, fake)
+          const { client, isClosed } = yield* fakeSession(SESSION, events, held, fake)
           const printed: Array<readonly [number, string]> = []
           const log = yield* streamLogs(client, SESSION, (block, text) =>
             Effect.gen(function* () {
