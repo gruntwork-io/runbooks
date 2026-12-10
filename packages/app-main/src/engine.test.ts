@@ -679,9 +679,9 @@ describe("the app's engine", () => {
   })
 
   it("keeps and resumes its sessions in a user data folder that holds the sessions.db 0.35 wrote, and leaves that file as it was", async () => {
-    const todays = path.join(userData(), "v0", "sessions", "db", "sessions.db")
-    mkdirSync(path.dirname(todays), { recursive: true })
-    const db = new DatabaseSync(todays)
+    const v0Database = path.join(userData(), "v0", "sessions", "db", "sessions.db")
+    mkdirSync(path.dirname(v0Database), { recursive: true })
+    const db = new DatabaseSync(v0Database)
     db.exec(`PRAGMA journal_mode = WAL;
       CREATE TABLE sessions (
         id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, runbook_path TEXT NOT NULL,
@@ -702,7 +702,7 @@ describe("the app's engine", () => {
       CREATE INDEX session_events_by_session ON session_events (session_id, seq);
       PRAGMA user_version = 1;`)
     db.close()
-    const before = readFileSync(todays)
+    const before = readFileSync(v0Database)
 
     const saved = await withClient((client) =>
       Effect.gen(function* () {
@@ -717,7 +717,7 @@ describe("the app's engine", () => {
       problems: [],
       name: { _tag: "Shown", value: "web" },
     })
-    expect(readFileSync(todays)).toEqual(before)
+    expect(readFileSync(v0Database)).toEqual(before)
   })
 
   it("drops a session unused for MAX_SESSION_AGE_MILLIS, with its working folder, when the engine starts", async () => {

@@ -152,7 +152,7 @@ describe("GitAuth's request", () => {
     ).toEqual({ oauth: "Sign in with GitHub", pat: undefined })
   })
 
-  it("draws each tab with its icon and its line, the token's naming the providers the block offers", () => {
+  it("draws OAuth with an external-link icon and the token tab with a key, each with its line, the token's naming the providers the block offers", () => {
     const drawn = (looks: ReturnType<typeof request>["methodLooks"]) =>
       Object.fromEntries(
         Object.entries(looks ?? {}).map(([method, look]) => [

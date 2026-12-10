@@ -51,7 +51,7 @@ test.describe("Saved sessions", () => {
     expect(fs.readFileSync(file, "utf8")).toBe(garbage)
   })
 
-  function writeTodaysSessions(userDataDir: string): {
+  function writeV0Sessions(userDataDir: string): {
     readonly v0: string
     readonly beside: string
   } {
@@ -66,7 +66,7 @@ test.describe("Saved sessions", () => {
     return { v0, beside }
   }
 
-  function expectTodaysSessionsKept(v0: string): void {
+  function expectV0SessionsKept(v0: string): void {
     expect(fs.readFileSync(path.join(v0, "sessions", "db", "sessions.db"), "utf8")).toBe("sqlite")
     expect(fs.readFileSync(path.join(v0, "sessions", "dirs", "s-1", "values.tfvars"), "utf8")).toBe(
       "a = 1\n",
@@ -77,14 +77,14 @@ test.describe("Saved sessions", () => {
     launch,
     userDataDir,
   }) => {
-    const { v0 } = writeTodaysSessions(userDataDir)
+    const { v0 } = writeV0Sessions(userDataDir)
 
     const { page } = await launch({ args: [RUNBOOK] })
     await expectCleanRunbook(page)
     // Past the page's first load, which is when a packaged app removes it.
     await page.waitForTimeout(1_000)
 
-    expectTodaysSessionsKept(v0)
+    expectV0SessionsKept(v0)
   })
 
   // Electron answers `app.isPackaged` true for an app started from a file when ELECTRON_FORCE_IS_PACKAGED is set.
@@ -92,7 +92,7 @@ test.describe("Saved sessions", () => {
     launch,
     userDataDir,
   }) => {
-    const { v0 } = writeTodaysSessions(userDataDir)
+    const { v0 } = writeV0Sessions(userDataDir)
 
     const { app, page } = await launch({
       args: [RUNBOOK],
@@ -105,14 +105,14 @@ test.describe("Saved sessions", () => {
     // Past the page's first load, which is when a packaged app removes it.
     await page.waitForTimeout(1_000)
 
-    expectTodaysSessionsKept(v0)
+    expectV0SessionsKept(v0)
   })
 
   test(
     "removes the folder 0.35 keeps its sessions in, v0, when it starts packaged, and nothing beside it",
     { tag: "@packaged-only" },
     async ({ launch, userDataDir }) => {
-      const { v0, beside } = writeTodaysSessions(userDataDir)
+      const { v0, beside } = writeV0Sessions(userDataDir)
 
       const { page } = await launch()
       await expect(page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()

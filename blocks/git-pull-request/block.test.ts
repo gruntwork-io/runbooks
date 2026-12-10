@@ -2264,7 +2264,7 @@ describe("GitPullRequest's run", () => {
     expect(replaced.logs).toContain("Deleting the local branch add-vpc…")
   })
 
-  it("asks git through GitClient alone, so no git it runs gets the run's GITHUB_TOKEN (#972)", async () => {
+  it("asks git through GitClient alone, so no git it runs gets the run's GITHUB_TOKEN", async () => {
     const result = await run(
       {},
       { repo: { ...github(), branches: new Set(["main", "add-vpc"]) } },

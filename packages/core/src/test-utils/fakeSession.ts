@@ -41,6 +41,7 @@ export const fakeSession = (
     const reading = yield* Deferred.make<void>()
     const inHand = yield* Deferred.make<void>()
     const lastSave = yield* Deferred.make<void>()
+    const handedClosed = yield* Deferred.make<void>()
     const envelopesOf = (kept: ReadonlyArray<readonly [number, unknown]>) =>
       kept.map(([sequence, event]) => envelopeOf({ session, sequence, at: AT, event }))
     const keptLog = envelopesOf(events)
@@ -93,13 +94,27 @@ export const fakeSession = (
             if (unknown !== undefined) return Stream.fail(unknown)
             const all =
               options.fails === true
-                ? Stream.concat(kept, Stream.fail(new UnknownSession({ session })))
+                ? Stream.concat(
+                    kept,
+                    Stream.unwrap(
+                      Effect.as(
+                        Deferred.succeed(handedClosed, undefined),
+                        Stream.fail(new UnknownSession({ session })),
+                      ),
+                    ),
+                  )
                 : options.duringRead === undefined
                   ? Stream.concat(kept, closing)
                   : kept.pipe(Stream.concat(whileReading), Stream.concat(closing))
-            return after === undefined
-              ? all
-              : Stream.filter(all, (envelope) => envelope.sequence > after)
+            return (
+              after === undefined
+                ? all
+                : Stream.filter(all, (envelope) => envelope.sequence > after)
+            ).pipe(
+              Stream.tap((envelope) =>
+                envelope === late.at(-1) ? Deferred.succeed(handedClosed, undefined) : Effect.void,
+              ),
+            )
           }),
         ),
       ReadEvents: ({
@@ -185,6 +200,19 @@ export const fakeSession = (
       reads: () => reads,
       isClosed: Deferred.isDone(closed),
       closed: Deferred.await(closed),
+      closedHanded: Deferred.await(handedClosed),
       lastSaved: Deferred.succeed(lastSave, undefined),
     }
   })
+
+export const SAVE_MILLIS = 500
+
+export const savingFakeSession = (...args: Parameters<typeof fakeSession>) =>
+  Effect.tap(fakeSession(...args), (fake) =>
+    Effect.forkChild(
+      Effect.andThen(
+        Effect.raceFirst(fake.closedHanded, Effect.andThen(fake.closed, Effect.sleep(SAVE_MILLIS))),
+        fake.lastSaved,
+      ),
+    ),
+  )

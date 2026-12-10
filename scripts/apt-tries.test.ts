@@ -124,7 +124,7 @@ describe("apt-tries.sh", () => {
     expect(stdout).toContain("One mirror is left, so the next try uses it again.")
   })
 
-  it("tries again as before where there is no mirror list, and says so", () => {
+  it("tries again on the same sources where there is no mirror list, and says so", () => {
     const { code, stdout, after } = runTries([100, 0])
     expect(code).toBe(0)
     expect(after).toBeUndefined()

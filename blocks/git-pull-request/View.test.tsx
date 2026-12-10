@@ -431,7 +431,7 @@ describe("GitPullRequest's view draws what the request would commit", () => {
     expect(span("3")?.className).not.toMatch(/text-(success|destructive)/)
   })
 
-  it("says only the side of the lines that is not zero, and no parentheses when neither is, as earlier versions did", () => {
+  it("says only the side of the lines that is not zero, and no parentheses when neither is", () => {
     const sentence = (counts: { additions: number; deletions: number }, files = 1) => {
       opened(changes({ files, counted: files, ...counts }))
       const text = said()

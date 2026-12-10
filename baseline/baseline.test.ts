@@ -30,11 +30,11 @@ describe("the frozen baseline, against the tree", () => {
 
   it("freezes 22 tags, and the docs list every frozen tag with every frozen prop; a tag they add drops nothing", () => {
     const frozen = JSON.parse(read(PROPS_FILE)) as Record<string, string[]>
-    const today = documentedProps()
+    const documented = documentedProps()
     expect(Object.keys(frozen)).toHaveLength(22)
-    expect(sorted(Object.keys(frozen)).filter((tag) => !(tag in today))).toEqual([])
+    expect(sorted(Object.keys(frozen)).filter((tag) => !(tag in documented))).toEqual([])
     const dropped = Object.entries(frozen).flatMap(([tag, props]) =>
-      props.filter((p) => !today[tag]?.includes(p)).map((p) => `${tag}.${p}`),
+      props.filter((p) => !documented[tag]?.includes(p)).map((p) => `${tag}.${p}`),
     )
     expect(dropped).toEqual([])
   })

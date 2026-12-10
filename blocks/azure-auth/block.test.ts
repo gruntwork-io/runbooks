@@ -92,7 +92,7 @@ describe("AzureAuth's request", () => {
     })
   })
 
-  it("draws each tab with its icon, and the two that sign in in a browser with a line saying how", () => {
+  it("draws the az login tab with a terminal icon, the device code tab with a smartphone and the service principal with a key, and the two that sign in in a browser with a line saying how", () => {
     const drawn = (looks: ReturnType<typeof request>["methodLooks"]) =>
       Object.fromEntries(
         Object.entries(looks ?? {}).map(([method, look]) => [
@@ -113,7 +113,7 @@ describe("AzureAuth's request", () => {
     })
   })
 
-  it("gives each tab's Tenant ID, and the service principal's fields, their placeholders and help", () => {
+  it("gives each tab's Tenant ID an example ID or domain and help for a guest, and the service principal an example client ID and an example certificate path with a file picker and help", () => {
     const fieldsOf = (looks: ReturnType<typeof request>["methodLooks"]) =>
       Object.fromEntries(Object.entries(looks ?? {}).map(([method, look]) => [method, look.fields]))
     const tenant = {

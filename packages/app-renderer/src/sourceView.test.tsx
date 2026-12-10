@@ -71,7 +71,7 @@ describe("a block's source view", () => {
     )
   })
 
-  it("says the block does not name the file when what the window read lacks it", () => {
+  it('says "The block no longer names this file." when what the window read lacks it', () => {
     const shown = drawn(true, { _tag: "Read", files: [UTIL] })
     expect(shown).toContain('<p class="source-view-note">The block no longer names this file.</p>')
   })

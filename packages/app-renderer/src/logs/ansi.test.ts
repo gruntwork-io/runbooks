@@ -174,7 +174,7 @@ const PIECES: ReadonlyArray<string> = [
   "\u6f22",
 ]
 
-const SEED = 1748
+const SEED = 7919
 
 describe("stripAnsi, against a reference regex, on generated text", () => {
   const textOf = (next: () => number, size: number) => {

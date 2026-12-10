@@ -61,7 +61,7 @@ describe("the Custom CA Certificate menu item", () => {
 })
 
 describe("Choose File…", () => {
-  it("asks for a pem, crt, cer or cert file with a Trust button, starting in the folder of the one the setting names", () => {
+  it("asks for a pem, crt, cer or cert file, or any file under All Files, with a Trust button, starting in the folder of the one the setting names", () => {
     expect(chooseDialogOptions(null)).toEqual({
       title: "Choose a CA Certificate",
       buttonLabel: "Trust",

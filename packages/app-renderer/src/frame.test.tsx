@@ -2637,7 +2637,7 @@ describe("a task's default view", () => {
     ])
   })
 
-  it("draws a run button at the size its block declares: small for a task with a form of its own, the default size where its labels say so", () => {
+  it("draws a run button at the size its block declares: small unless its labels say the default, with or without a form of its own", () => {
     const run = (labels: Record<string, unknown>, own: Record<string, unknown>) =>
       rowOf(
         page(
@@ -4596,7 +4596,7 @@ describe("the window asking the engine for a block", () => {
     expect(answered.map((values) => JSON.parse(values).values.region)).toEqual(["e", "eu"])
   })
 
-  it("answers an agent's request as the person, and says when the engine does not hold it", async () => {
+  it("answers an agent's request as the person, and says \"The engine no longer holds the agent's request\" when it does not", async () => {
     const resolving = async (answer: unknown, approve: boolean) => {
       const main = fakeMain((tag) => (tag === "ResolveApproval" ? answer : undefined))
       const said = await Effect.runPromise(

@@ -1158,7 +1158,7 @@ describe("GitClone's form", () => {
     }
   })
 
-  it("draws its run at the frame's small size on each source, Clone and Use This Repo: its words declare no size", async () => {
+  it("declares no size in its labels, for a repository to clone or a folder to use, so the frame draws its run small", async () => {
     const labels = await withSession(
       [
         `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,

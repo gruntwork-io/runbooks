@@ -77,7 +77,7 @@ describe("GoogleAuth's request", () => {
     ).toEqual({ service_account: undefined, oauth: "Sign in with Google", gcloud: "Continue" })
   })
 
-  it("draws each tab with its icon and the line saying what its method does", () => {
+  it("draws the service account tab with a key-file icon, OAuth with an external link and gcloud with a terminal, each with the line saying what its method does", () => {
     const drawn = (looks: ReturnType<typeof request>["methodLooks"]) =>
       Object.fromEntries(
         Object.entries(looks ?? {}).map(([method, look]) => [
@@ -92,7 +92,7 @@ describe("GoogleAuth's request", () => {
     })
   })
 
-  it('gives the key\'s fields their placeholders and help, and asks "How do I get a key?"', () => {
+  it('gives the key, its file and its project example placeholders, the file a picker and the project help, and asks "How do I get a key?"', () => {
     const fieldsOf = (looks: ReturnType<typeof request>["methodLooks"]) =>
       Object.fromEntries(Object.entries(looks ?? {}).map(([method, look]) => [method, look.fields]))
     const looks = request(props({})).methodLooks
@@ -558,7 +558,7 @@ describe("GoogleAuth's instruction", () => {
     ])
   })
 
-  it("leaves out the gcloud configuration without gcloud Config, and the command without it and Google Sign-In, as main's does", () => {
+  it("leaves out the gcloud configuration without gcloud Config, and the command without it and Google Sign-In", () => {
     const p = { gcloudConfiguration: "production", scopes: ["openid"] }
     const texts = (methods: ReadonlyArray<string>) =>
       steps({ ...p, methods }).map((step) =>

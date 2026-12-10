@@ -1648,7 +1648,7 @@ describe("parseRunbook", () => {
       expect(warningsOf(result)).toEqual([])
     })
 
-    it("gives no warning for a reference whose braces the shell's quotes split, or in an earlier version's escape", () => {
+    it("gives no warning for a reference whose braces the shell's quotes split, or one escaped in a backquoted template string, as {{`{{ .inputs.name }}`}}", () => {
       const result = withScripts(
         '<Sh id="c" path="scripts/use.sh" />',
         [

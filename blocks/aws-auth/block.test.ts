@@ -60,7 +60,7 @@ describe("AwsAuth's request", () => {
     ).toEqual({ credentials: undefined, sso: "Sign in with SSO", profile: "Use Selected Profile" })
   })
 
-  it("draws each tab with its icon, and AWS SSO with a line saying what it does", () => {
+  it("draws the credentials tab with a key icon, the profile tab with a user and AWS SSO with an external link and a line saying what it does", () => {
     const drawn = (looks: ReturnType<typeof request>["methodLooks"]) =>
       Object.fromEntries(
         Object.entries(looks ?? {}).map(([method, look]) => [
@@ -78,7 +78,7 @@ describe("AwsAuth's request", () => {
     })
   })
 
-  it("gives each field its placeholder, and each tab's Default Region its help and its picker", () => {
+  it("gives the access keys and the SSO start URL example values as placeholders, the session token a note that it is for temporary credentials, and each tab's Default Region its help and its picker", () => {
     const fieldsOf = (looks: ReturnType<typeof request>["methodLooks"]) =>
       Object.fromEntries(Object.entries(looks ?? {}).map(([method, look]) => [method, look.fields]))
     const region = {

@@ -14,8 +14,9 @@ import {
 } from "@runbooks/core/protocol"
 import {
   type FakeSessionOptions,
-  fakeSession,
   type HeldLog,
+  SAVE_MILLIS,
+  savingFakeSession,
 } from "@runbooks/core/test-utils/fakeSession"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { statusOf } from "@runbooks/core/test-utils/views"
@@ -726,11 +727,6 @@ describe("--verbose's log, when a block's lines miss its events", () => {
       0,
     )
 
-  const savedAtClose = (...args: Parameters<typeof fakeSession>) =>
-    Effect.tap(fakeSession(...args), (fake) =>
-      Effect.forkChild(Effect.andThen(fake.closed, fake.lastSaved)),
-    )
-
   const printedOf = (
     events: ReadonlyArray<readonly [number, unknown]>,
     held: Readonly<Record<string, HeldLog>>,
@@ -739,7 +735,7 @@ describe("--verbose's log, when a block's lines miss its events", () => {
     Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const { client, reads } = yield* savedAtClose(SESSION, events, held, fake)
+          const { client, reads } = yield* savingFakeSession(SESSION, events, held, fake)
           const printed: string[] = []
           const log = yield* streamLogs(client, SESSION, (block, text) =>
             Effect.andThen(
@@ -974,7 +970,7 @@ describe("--verbose's log, when a block's lines miss its events", () => {
     const closed = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const { client } = yield* savedAtClose(
+          const { client } = yield* savingFakeSession(
             SESSION,
             [[0, logged("deploy", "r1", 0, ["one"])]],
             { deploy: { run: "r1", start: 0, lines: ["one"] } },
@@ -1015,7 +1011,7 @@ describe("--verbose's log, when a block's lines miss its events", () => {
     Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const { client, isClosed } = yield* savedAtClose(SESSION, events, held, fake)
+          const { client, isClosed } = yield* savingFakeSession(SESSION, events, held, fake)
           const printed: Array<readonly [number, string]> = []
           const log = yield* streamLogs(client, SESSION, (block, text) =>
             Effect.gen(function* () {
@@ -1062,10 +1058,10 @@ describe("--verbose's log, when a block's lines miss its events", () => {
         [0, "a | line 0"],
         [1500, "a | line 1"],
         [3000, "a | line 2"],
-        [5000, stoppedFor("a", 7)],
-        [6500, stoppedFor("b", 3)],
+        [5000 + SAVE_MILLIS, stoppedFor("a", 7)],
+        [6500 + SAVE_MILLIS, stoppedFor("b", 3)],
       ],
-      closedAt: 8000,
+      closedAt: 8000 + SAVE_MILLIS,
       sessionClosed: true,
     })
   })
@@ -1081,7 +1077,7 @@ describe("--verbose's log, when a block's lines miss its events", () => {
         b: { run: "r2", start: 0, lines: ["b0"] },
       },
     )
-    expect(printed.at(-1)).toEqual([6500, stoppedFor("b", 1)])
+    expect(printed.at(-1)).toEqual([6500 + SAVE_MILLIS, stoppedFor("b", 1)])
   })
 
   it("stops waiting 5 seconds into the close for the events the session logs as it closes too", async () => {
@@ -1117,9 +1113,9 @@ describe("--verbose's log, when a block's lines miss its events", () => {
       [0, "d | d0"],
       [1500, "a | line 0"],
       [3000, "a | line 1"],
-      [5000, stoppedFor("a", 8)],
-      [6500, stoppedFor("c")],
-      [8000, stoppedFor("d")],
+      [5000 + SAVE_MILLIS, stoppedFor("a", 8)],
+      [6500 + SAVE_MILLIS, stoppedFor("c")],
+      [8000 + SAVE_MILLIS, stoppedFor("d")],
     ])
   })
 

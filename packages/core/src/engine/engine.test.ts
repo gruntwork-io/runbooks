@@ -3555,7 +3555,7 @@ describe("Engine values", () => {
   const emptyInput = (block: string, input: string) =>
     ({ _tag: "EmptyInput", block: blockId(block), input }) as const
 
-  it("waits for each input its env reads to have a value, an empty field counting as none, unless it has a default (#489)", async () => {
+  it("waits for each input its env reads to have a value, an empty field counting as none, unless it has a default", async () => {
     const { script, envs } = envRecorder()
     const runbook = [
       withFields('<Form id="config">', [

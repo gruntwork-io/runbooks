@@ -34,7 +34,7 @@ const ENV_OPTION = /^-/u
 const SETS_ENV = /^(?:setEnv|stubEnv|env\.set)$/u
 const LOOKUP = /(?:command\s+-v|which|type(?:\s+-p)?|whereis)\s+git(?![\w-])/u
 const LOOKUP_CALL = /^(?:which|whichSync|resolve\w*|find\w*|locate\w*)$/u
-const TEMP_CALL = /mkdtemp|tmp|temp(?!l)|scratch|sandbox|outputPath/iu
+const TEMP_FOLDER_CALL = /^(?:mkdtemp|mkdtempSync)$/u
 const PATH_CALL =
   /^(?:join|resolve|normalize|relative|dirname|realpath(?:Sync)?|native|toString|String|trim|replace|slice|concat|format|fileURLToPath)$/u
 const DESCRIBE_CALL = /^(?:[\w$]+\.)?describe(?:\.\w+)*$/u
@@ -1093,7 +1093,10 @@ function verdictOf(value: Expression, facts: Facts, memo: Map<object, Verdict>):
         : (facts.returned.get(fn) ?? []),
     )
     if (name === "tmpdir") return "unshown"
-    if (name !== undefined && local.length === 0 && TEMP_CALL.test(name)) return "sandbox"
+    const makesTempFolder =
+      name !== undefined &&
+      (TEMP_FOLDER_CALL.test(name) || (name === "outputPath" && callee.type === "MemberExpression"))
+    if (makesTempFolder && local.length === 0) return "sandbox"
     const given = value.arguments.map((argument) =>
       argument.type === "SpreadElement" ? argument.argument : argument,
     )
@@ -1406,6 +1409,9 @@ describe("git a test starts", () => {
         `{ HOME: tempHome(), GIT_CONFIG_NOSYSTEM: "1" }`,
         `const tempHome = () => fs.mkdtempSync(path.join(os.tmpdir(), "x-"))`,
       ),
+      from(`{ HOME: mkdtempSync(path.join(tmpdir(), "x")), GIT_CONFIG_NOSYSTEM: "1" }`),
+      from(`{ HOME: await fsp.mkdtemp(path.join(os.tmpdir(), "x-")), GIT_CONFIG_NOSYSTEM: "1" }`),
+      from(`{ HOME: await mkdtemp(\`\${os.tmpdir()}/x-\`), GIT_CONFIG_NOSYSTEM: "1" }`),
       `const GIT = ["git"]\nBun.spawnSync([...GIT, "init"], { env: ${SANDBOXED} })`,
       `const run = Bun.spawnSync\nrun(["git", "init"], { env: ${SANDBOXED} })`,
     ]
@@ -1532,6 +1538,27 @@ describe("git a test starts", () => {
         `import { file } from "./home.ts"`,
       ),
     ).toEqual(unshown("GIT_CONFIG_GLOBAL", "file"))
+    for (const [name, line] of [
+      ["tempHome", `import { tempHome } from "./homes.ts"`],
+      ["scratchDir", `import { scratchDir } from "./homes.ts"`],
+      ["sandboxHome", `import { sandboxHome } from "./homes.ts"`],
+      ["tmpHome", `import { tmpHome } from "./homes.ts"`],
+      ["outputPath", `import { outputPath } from "./homes.ts"`],
+      ["tempHome", `import tempHome from "./homes.ts"`],
+      ["tempHome", `const { tempHome } = require("./homes.ts")`],
+    ] as const)
+      expect(home(`{ HOME: ${name}(), GIT_CONFIG_NOSYSTEM: "1" }`, line), line).toEqual(
+        unshown("HOME", `${name}\\(\\)`),
+      )
+    expect(
+      home(
+        `{ HOME: homes.tempHome(), GIT_CONFIG_NOSYSTEM: "1" }`,
+        `import * as homes from "./homes.ts"`,
+      ),
+    ).toEqual(unshown("HOME", "homes\\.tempHome\\(\\)"))
+    expect(
+      home(`{ HOME: tempHome(), GIT_CONFIG_NOSYSTEM: "1" }`, "declare function tempHome(): string"),
+    ).toEqual(unshown("HOME", "tempHome\\(\\)"))
     expect(home(`{ GIT_CONFIG_GLOBAL: "gitconfig", GIT_CONFIG_NOSYSTEM: "1" }`)).toEqual(
       unshown("GIT_CONFIG_GLOBAL", '"gitconfig"'),
     )
@@ -1755,7 +1782,7 @@ describe("git a test starts", () => {
       expect(TEST_FILE.test(file), file).toBe(false)
   })
 
-  it("is held in every test file of the repo, for each start a file writes itself or reaches through a helper it declares: the app's tests pass a sandboxed env, and none names --global or --system", () => {
+  it("is held in every test file of the repo for each start a file writes itself or reaches through a helper it declares, though a start inside a helper imported from another file is not seen: the app's tests pass a sandboxed env, and none names --global or --system", () => {
     const files = trackedText(ROOT).filter(
       ([file]) => SOURCE_FILE.test(file) && TEST_FILE.test(file),
     )

@@ -1408,7 +1408,7 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
       ])
     })
 
-    it("creates a release's draft as before, not marked as a pre-release, though betas of it are published", () => {
+    it("creates a new draft for the release, not marked as a pre-release and editing no beta's, though betas of it are published", () => {
       const { code, calls } = runScript(
         SCRIPT,
         [],

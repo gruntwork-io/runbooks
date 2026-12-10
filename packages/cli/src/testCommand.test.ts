@@ -3320,7 +3320,7 @@ tests:
         step.passed,
       ])
 
-    it("is left as it is when it needs input: its step expects skip, and the message names the field", async () => {
+    it("is left as it is when it needs input: its step is reported skipped and passes, and the message names the field", async () => {
       runbook(
         FORMS,
         "version: 1\ntests:\n  - name: every block\n    inputs:\n      pair.a: x\n      pair.b: y\n",
