@@ -56,6 +56,24 @@ const CASES: ReadonlyArray<readonly [string, unknown, ReadonlyArray<readonly [st
     ],
   ],
   [
+    "two dependencies of one name, before a skip_files entry with no path",
+    {
+      skip_files: [{ if: true }],
+      dependencies: [dependency({}), dependency({ "output-folder": "p" })],
+    },
+    [
+      [
+        "dependencies.1.name",
+        'two dependencies are named "a": each dependency needs a name of its own',
+      ],
+      [
+        "skip_files.0.if",
+        'the `if` of a `skip_files` entry must be text, not `true`: write it in quotes, as "true"',
+      ],
+      ["skip_files.0", "each entry in `skip_files` needs a `path` or a `not_path`, its text"],
+    ],
+  ],
+  [
     "a dependency entry that is a list",
     { dependencies: [["a"]] },
     [
