@@ -1514,10 +1514,22 @@ describe(".oxlintrc.json", () => {
       'import { stdout as out } from "node:process"',
       'import { stdout as out2 } from "process"',
       "export const m = [out, out2]",
+      ...[
+        "table([1])",
+        "dir({})",
+        "dirxml({})",
+        "group()",
+        "groupCollapsed()",
+        'time("t")',
+        'timeLog("t")',
+        'timeEnd("t")',
+        'count("c")',
+        'trace("x")',
+      ].map((call, at) => `export const n${at} = Console.${call}`),
     ].join("\n")
     const CONSOLE = [1, 2, 3]
     const STDOUT = [6, 8, 9]
-    const EFFECT_CONSOLE = [10, 11, 12]
+    const EFFECT_CONSOLE = [10, 11, 12, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
     const IMPORTED = [15, 16]
     const expected: Record<
       string,
