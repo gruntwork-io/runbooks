@@ -46,6 +46,7 @@ export interface LinkLookup {
     template: string,
     variables: Readonly<Record<string, unknown>>,
     field: string,
+    secret: boolean,
   ) => ValueRender | undefined
 }
 
@@ -618,6 +619,7 @@ function partComesTo(
       ),
     },
     field,
+    sensitive,
   )
   if (rendered === undefined) return { _tag: "Rendering" }
   if (rendered._tag === "OutOfTime")

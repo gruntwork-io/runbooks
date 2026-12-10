@@ -12,6 +12,7 @@ import { testCredentialProviders } from "../test-utils/TestCredentialProviders.t
 import { eventually } from "../test-utils/eventually.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import {
+  makeHold,
   type MemorySessionDatabase,
   memorySessionDatabase,
 } from "../test-utils/TestSessionDatabase.ts"
@@ -20,6 +21,7 @@ import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { asTask } from "../test-utils/views.ts"
+import { sameOrNew } from "../test-utils/sameOrNew.ts"
 import { Engine } from "./engine.ts"
 import {
   type ApprovalId,
@@ -727,6 +729,100 @@ describe("a task's next files", () => {
         }),
         AGENTS,
       )
+    })
+
+    it("learn nothing from them of whether a value it sets in a sensitive field was the value there", async () => {
+      const seenAfter = (guess: string) =>
+        withEngine(
+          RUNBOOK_TEXT,
+          Effect.gen(function* () {
+            const engine = yield* Engine
+            const rb = yield* opened()
+            yield* rb.start()
+            yield* rb.wait
+            yield* rb.rendered()
+            const first = yield* rb.state
+            yield* rb.set({ token: "s3cret" })
+            yield* rb.rendered(first)
+            const before = yield* asAgent(rb.getSession)
+            yield* asAgent(rb.set({ token: guess }))
+            yield* Effect.sleep("50 millis")
+            yield* asAgent(rb.wait)
+            const { events } = yield* asAgent(
+              engine.readEvents({
+                session: rb.session,
+                timeoutMillis: 0,
+                ...(before.sequence === undefined ? {} : { after: before.sequence }),
+              }),
+            )
+            const view = yield* asAgent(rb.getSession)
+            return sameOrNew(before, { events: events.map(({ event }) => event), view })
+          }),
+          AGENTS,
+        )
+      expect(await seenAfter("s3cret")).toEqual(await seenAfter("guess"))
+    })
+
+    it("drop a render that ends after an equal set to a sensitive value it reads asked again, and show one version", async () => {
+      const machine = machineOf(RUNBOOK_TEXT)
+      const versionsShown = await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const rb = yield* opened()
+          yield* rb.start()
+          yield* rb.wait
+          yield* rb.rendered()
+          const first = yield* rb.state
+          yield* rb.set({ token: "s3cret" })
+          yield* rb.rendered(first)
+          const gate = yield* Deferred.make<void>()
+          renderGate = gate
+          yield* rb.set({ main: "two" })
+          expect(yield* rb.state).toEqual({ _tag: "Rendering" })
+          const after = (yield* rb.getSession).sequence
+          const saving = makeHold()
+          machine.database.holding.set("putEvent", saving)
+          const setting = yield* Effect.forkChild(rb.set({ token: "s3cret" }))
+          yield* Deferred.await(saving.reached)
+          const rendered = rendersInto.length
+          renderGate = undefined
+          yield* Deferred.succeed(gate, undefined)
+          yield* eventually(
+            Effect.sync(() => rendersInto.length),
+            (count) => count > rendered,
+          )
+          yield* Effect.sleep("20 millis")
+          machine.database.holding.delete("putEvent")
+          yield* Deferred.succeed(saving.release, undefined)
+          yield* Fiber.join(setting)
+          yield* eventually(
+            Effect.sync(() => rendersInto.length),
+            (count) => count > rendered + 1,
+          )
+          yield* eventually(rb.state, (state) => state?._tag === "Rendered")
+          yield* Effect.sleep("100 millis")
+          const { events } = yield* engine.readEvents({
+            session: rb.session,
+            timeoutMillis: 0,
+            ...(after === undefined ? {} : { after }),
+          })
+          return events.flatMap(({ event }) =>
+            event._tag === "ShownChanged" && event.shown.nextFiles?._tag === "Rendered"
+              ? [event.shown.nextFiles.version]
+              : [],
+          )
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              renderGate = undefined
+            }),
+          ),
+        ),
+        {},
+        machine,
+      )
+      expect(versionsShown).toHaveLength(1)
     })
 
     it("may Update over its output as the block wrote it, writing the next files shown, without sending their version", async () => {

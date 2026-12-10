@@ -549,22 +549,19 @@ export function enter(
       (refusalFor(entry.field) ?? tooManyFor(entry.field, sentValue)) !== undefined
     )
       return entry
-    const value = fill(entry.field, sentValue)
-    const changed =
-      !sameValue(revealed(entry), value === undefined ? undefined : reveal(value)) ||
-      entry.entered.size > 0
     return {
       ...entry,
-      value,
+      value: fill(entry.field, sentValue),
       entered: NONE_ENTERED,
-      reviewed: reviewedAfter(entry, origin, changed),
+      reviewed: reviewedAfter(origin),
     }
   })
   const withParts = enterParts(valued, parts, origin, settable, inherited)
   const refused = new Map(rejected)
   for (const [name, reason] of withParts.rejected)
     refused.set(name, refused.has(name) ? `${refused.get(name)} ${reason}` : reason)
-  const chars = JSON.stringify(savedValuesOf(withParts.form)).length
+  const saved = savedValuesOf(withParts.form)
+  const chars = JSON.stringify({ ...saved, unedited: Object.keys(saved.values) }).length
   if (chars > LIMITS.maxValuesChars) {
     const tooMuch = `Not entered: the form's values would come to ${chars} characters as JSON, more than the ${LIMITS.maxValuesChars} a form's values may hold.`
     for (const name of [...sent.keys(), ...Object.keys(parts)])
@@ -600,13 +597,7 @@ function enterParts(
     for (const { key, value } of sent)
       if (value === null) entered.delete(key)
       else entered.set(key, hold(false, value))
-    const changed =
-      entered.size !== entry!.entered.size ||
-      Array.from(entered).some(([key, held]) => {
-        const before = entry!.entered.get(key)
-        return before === undefined || reveal(before) !== reveal(held)
-      })
-    entries.set(name, { ...entry!, entered, reviewed: reviewedAfter(entry!, origin, changed) })
+    entries.set(name, { ...entry!, entered, reviewed: reviewedAfter(origin) })
   }
   return { form: form.map((entry) => entries.get(entry.field.name)!), rejected }
 }
@@ -698,12 +689,12 @@ export const resumeValues = (form: Form, saved: SavedValues): Form => {
   })
 }
 
-function reviewedAfter(entry: Entry, origin: Origin, changed: boolean): boolean {
+function reviewedAfter(origin: Origin): boolean {
   switch (origin) {
     case "agent":
       return true
     case "person":
-      return entry.reviewed && !changed
+      return false
   }
 }
 
@@ -723,6 +714,16 @@ export const fieldErrors = (
 ): ReadonlyArray<readonly [string, string]> =>
   check(form, sources).flatMap(({ field, error }) =>
     error === undefined ? [] : [[field.name, error]],
+  )
+
+export const namesSecret = (
+  form: Form,
+  sources: FormSources,
+  names: ReadonlySet<string>,
+): boolean =>
+  check(form, sources).some(
+    (checked) =>
+      names.has(checked.field.name) && (checked.field.sensitive || givenOf(checked).sensitive),
   )
 
 export const isReadable = (form: Form, sources: FormSources): boolean =>
