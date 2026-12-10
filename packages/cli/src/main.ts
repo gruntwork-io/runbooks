@@ -4,7 +4,10 @@ import { constants, tmpdir } from "node:os"
 import path from "node:path"
 import { Effect, Layer } from "effect"
 import * as registry from "@runbooks/blocks"
-import { ChildProcessSpawnerLive } from "@runbooks/platform-node/layers/ChildProcessSpawner"
+import {
+  ChildProcessSpawnerLive,
+  killUnfinished,
+} from "@runbooks/platform-node/layers/ChildProcessSpawner"
 import { GitCliClientLive } from "@runbooks/platform-node/layers/GitCliClient"
 import { GitHubHttpClientLive } from "@runbooks/platform-node/layers/GitHubHttpClient"
 import { GitLabHttpClientLive } from "@runbooks/platform-node/layers/GitLabHttpClient"
@@ -81,15 +84,20 @@ const onSignal = (signal: "SIGINT" | "SIGTERM") => {
   const stop = onStop
   onStop = undefined
   if (stop !== undefined) return stop()
-  writeSync(2, stoppedAtOnce(atOnce.command))
+  killUnfinished()
   try {
-    for (const folder of atOnce.folders) rmSync(folder, { recursive: true, force: true })
-  } finally {
-    // A folder that can't be removed doesn't hold up the exit.
-    process.exit(
-      typeof process.exitCode === "number" ? process.exitCode : 128 + constants.signals[signal],
-    )
+    writeSync(2, stoppedAtOnce(atOnce.command))
+  } catch {}
+  for (const folder of atOnce.folders) {
+    try {
+      rmSync(folder, { recursive: true, force: true, maxRetries: 3 })
+    } catch {
+      // A folder that can't be removed doesn't hold up the exit.
+    }
   }
+  process.exit(
+    typeof process.exitCode === "number" ? process.exitCode : 128 + constants.signals[signal],
+  )
 }
 process.on("SIGINT", () => onSignal("SIGINT"))
 process.on("SIGTERM", () => onSignal("SIGTERM"))
