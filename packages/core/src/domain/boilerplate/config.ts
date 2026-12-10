@@ -45,7 +45,7 @@
  * Pure: it takes the data, or a file's text, and gives the config or each
  * problem at its place, a path in the data or a line and column in the text.
  */
-import { Array as Arr, Effect, Option, Predicate, Result, Schema, SchemaIssue } from "effect"
+import { Array as Arr, Effect, Option, Order, Predicate, Result, Schema, SchemaIssue } from "effect"
 import { FieldType } from "@runbooks/blocks-core/form"
 import { nearest } from "../../document/nearest.ts"
 import { nodeAt, parseYaml, yamlData } from "../../document/yamlData.ts"
@@ -255,6 +255,8 @@ function variableProblems(variable: Raw, place: VariableIn): Found {
 /** A variable's other settings, as written. */
 const rest = Schema.Record(Schema.String, Schema.Unknown)
 
+const isRaw = Schema.is(rest)
+
 /** Where a variable is written: a config's own `variables`, or an entry of its `dependencies`. */
 type VariableIn = ConfigOf | "entry"
 
@@ -400,11 +402,11 @@ const Dependency = Schema.StructWithRest(
   )
 
 /** The problem with each dependency named like an earlier one: Boilerplate refuses two of a name. */
-function duplicateNames(
-  dependencies: ReadonlyArray<{ readonly name: string }> | null | undefined,
-): Found {
+function duplicateNames(dependencies: ReadonlyArray<unknown>): Found {
   const seen = new Set<string>()
-  return (dependencies ?? []).flatMap(({ name }, index): Found => {
+  return dependencies.flatMap((entry, index): Found => {
+    const name = isRaw(entry) ? entry["name"] : undefined
+    if (!Predicate.isString(name)) return []
     const again = seen.has(name)
     seen.add(name)
     return again
@@ -430,10 +432,13 @@ function skipFileProblems(entry: Raw): Found {
     if (value !== undefined && !Predicate.isString(value))
       found.push({ path: [key], issue: notText(`the \`${key}\` of a \`skip_files\` entry`, value) })
   }
-  if (found.length > 0) return found
   const set = ["path", "not_path"].filter((key) => entry[key] !== undefined && entry[key] !== "")
-  if (set.length === 1) return []
-  return [{ path: [], issue: set.length === 0 ? SKIP_FILE_NEEDS_A_PATH : SKIP_FILE_TAKES_ONE_PATH }]
+  if (set.length !== 1)
+    found.push({
+      path: [],
+      issue: set.length === 0 ? SKIP_FILE_NEEDS_A_PATH : SKIP_FILE_TAKES_ONE_PATH,
+    })
+  return found
 }
 
 const SkipFile = rest
@@ -450,6 +455,23 @@ const SkipFile = rest
       } => skipFileProblems(entry).length === 0,
     ),
   )
+
+/** Each problem a filter reports only once the parts it holds decode, found in the data as written: a dependency's settings, and each name two share. */
+function gatedProblems(data: unknown): Found {
+  const listed = isRaw(data) ? data["dependencies"] : undefined
+  const entries: ReadonlyArray<unknown> = Array.isArray(listed) ? listed : []
+  return [
+    ...entries.flatMap((entry, index): Found =>
+      isRaw(entry)
+        ? dependencyProblems(entry).map(({ path, issue }) => ({
+            path: ["dependencies", index, ...path],
+            issue,
+          }))
+        : [],
+    ),
+    ...duplicateNames(entries),
+  ]
+}
 
 /** A config's `dependencies`, each entry read as `entry` reads it. */
 const dependenciesOf = <S extends Schema.Top>(entry: S) => ({
@@ -468,9 +490,7 @@ const configSchema = <V extends Schema.Top>(variable: V) =>
       ),
     }),
     [rest],
-  )
-    .annotate({ message: NOT_A_MAP })
-    .check(Schema.makeFilter((config) => duplicateNames(config.dependencies), undefined, true))
+  ).annotate({ message: NOT_A_MAP })
 
 /** A template's own config. */
 const TemplateConfig = configSchema(Variable)
@@ -533,9 +553,38 @@ function readerOf<S extends Schema.Decoder<unknown>>(schema: S) {
  */
 export type ConfigOf = "template" | "dependency"
 
+/** A problem's place in a config: its setting, in the schema's order, then its entry in the list. */
+const inDataOrder = Arr.sortBy<Arr.NonEmptyReadonlyArray<ConfigProblem>>(
+  Order.mapInput(Order.Number, ({ path }) =>
+    ["variables", "dependencies", "skip_files"].indexOf(String(path[0])),
+  ),
+  Order.mapInput(Order.Number, ({ path }) => (typeof path[1] === "number" ? path[1] : 0)),
+)
+
+/** `read`, and each problem `gatedProblems` finds that it left out, each listed once. */
+const withGatedProblems =
+  <T>(read: (data: unknown) => Result.Result<T, Arr.NonEmptyReadonlyArray<ConfigProblem>>) =>
+  (data: unknown): Result.Result<T, Arr.NonEmptyReadonlyArray<ConfigProblem>> => {
+    const strict = read(data)
+    const seen = new Set<string>()
+    const problems = [
+      ...(Result.isFailure(strict) ? strict.failure : []),
+      ...gatedProblems(data ?? {}).map(({ path, issue }): ConfigProblem => ({
+        path,
+        message: issue,
+      })),
+    ].filter(({ path, message }) => {
+      const key = JSON.stringify([path, message])
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    return Arr.isReadonlyArrayNonEmpty(problems) ? Result.fail(inDataOrder(problems)) : strict
+  }
+
 const configReaders = {
-  template: readerOf(TemplateConfig),
-  dependency: readerOf(DependencyConfig),
+  template: withGatedProblems(readerOf(TemplateConfig)),
+  dependency: withGatedProblems(readerOf(DependencyConfig)),
 }
 
 /** A config's variables and dependencies, or each problem in them: of a variable's `type`, and of the lists and maps around it. */
