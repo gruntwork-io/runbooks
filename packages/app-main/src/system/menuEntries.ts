@@ -1,4 +1,3 @@
-/** It imports nothing from electron, so bun tests it. */
 import { SESSIONS_MENU } from "../sessions/menu.ts"
 import { type CliActions, cliMenu } from "./cliInstallDialogs.ts"
 import { customCaMenu } from "./customCaChoice.ts"

@@ -1,4 +1,3 @@
-/** Only `import type` from electron, so bun tests it. */
 import type { MenuItemConstructorOptions } from "electron"
 import type { WindowCommand } from "@runbooks/core/protocol"
 

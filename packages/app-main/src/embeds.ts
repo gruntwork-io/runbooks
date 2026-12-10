@@ -1,4 +1,3 @@
-/** Only `import type` from electron, so the tests run without Electron. */
 import type { WebPreferences } from "electron"
 import { isSessionHost } from "./runbookAssets.ts"
 import { ASSET_SCHEME } from "@runbooks/core/document/assetUrl"

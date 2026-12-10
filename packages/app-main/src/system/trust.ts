@@ -1,4 +1,3 @@
-/** No electron import, so bun tests it with stand-ins for node:tls. */
 import {
   closeSync,
   constants,

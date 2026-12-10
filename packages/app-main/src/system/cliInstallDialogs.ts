@@ -1,4 +1,3 @@
-/** Only `import type` from electron, so bun tests it with stand-ins. */
 import type { Dialog, MessageBoxOptions } from "electron"
 import { Effect } from "effect"
 import { CliInstaller } from "@runbooks/core/domain/system/cliInstaller"

@@ -1,4 +1,3 @@
-/** Only `import type` from electron, so bun tests it with stand-ins. */
 import type { BrowserWindow, Dialog, OpenDialogOptions } from "electron"
 import { Effect, Schema, Semaphore } from "effect"
 import { PathPicker } from "@runbooks/core/domain/system/pathPicker"

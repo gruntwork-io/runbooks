@@ -1,4 +1,3 @@
-/** Only `import type` from electron, so bun tests it with a stand-in. */
 import type { BrowserWindowConstructorOptions, NativeTheme, TitleBarOverlayOptions } from "electron"
 import { Effect, type Scope, Stream } from "effect"
 import { makeInProcessClient } from "@runbooks/core/inProcess"

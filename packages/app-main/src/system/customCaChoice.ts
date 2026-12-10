@@ -1,4 +1,3 @@
-/** Only `import type` from electron, so bun tests it with stand-ins. */
 import path from "node:path"
 import type { BrowserWindow, Dialog, OpenDialogOptions } from "electron"
 import { Effect, type Scope } from "effect"

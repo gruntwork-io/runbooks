@@ -1,4 +1,3 @@
-/** Only `import type` from electron and electron-updater, so bun tests it with stand-ins. */
 import type { Dialog } from "electron"
 import type { AppUpdater } from "electron-updater"
 import { errorMessage } from "@runbooks/core/errors/message"

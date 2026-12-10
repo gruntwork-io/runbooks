@@ -1,5 +1,3 @@
-/** Nothing from electron, so the tests drive it with stand-ins. */
-
 export interface Download {
   getURL(): string
 }

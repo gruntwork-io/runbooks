@@ -1,4 +1,3 @@
-/** Only `import type` from electron, so the tests drive it with stand-ins. */
 import type { IpcMainEvent } from "electron"
 import { Deferred, Effect, FiberSet, Option, Queue, Schema, type Scope } from "effect"
 import { type RpcMessage, RpcSerialization, RpcServer } from "effect/rpc"

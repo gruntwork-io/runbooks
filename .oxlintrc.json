@@ -124,6 +124,42 @@
       }
     },
     {
+      "files": ["packages/app-main/src/**"],
+      "excludeFiles": [
+        "packages/app-main/src/**/*.test.ts",
+        "packages/app-main/src/main.ts",
+        "packages/app-main/src/preload.ts",
+        "packages/app-main/src/embedPreload.ts",
+        "packages/app-main/src/system/applicationMenu.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "electron",
+                "allowTypeImports": true,
+                "message": "bun tests app-main's files with stand-ins, outside Electron, so they import no Electron value: take what Electron gives as an argument, typed by `import type`. Only main.ts, preload.ts, embedPreload.ts and system/applicationMenu.ts import its values."
+              },
+              {
+                "name": "electron-updater",
+                "allowTypeImports": true,
+                "message": "bun tests app-main's files with stand-ins, outside Electron, so they import no Electron value: take what Electron gives as an argument, typed by `import type`. Only main.ts, preload.ts, embedPreload.ts and system/applicationMenu.ts import its values."
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["electron/*"],
+                "allowTypeImports": true,
+                "message": "bun tests app-main's files with stand-ins, outside Electron, so they import no Electron value: take what Electron gives as an argument, typed by `import type`. Only main.ts, preload.ts, embedPreload.ts and system/applicationMenu.ts import its values."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "files": ["packages/app-renderer/**"],
       "rules": {
         "no-restricted-imports": [
