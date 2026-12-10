@@ -26,6 +26,9 @@ import { OutputView } from "@runbooks/core/protocol"
 export const CLI_NAME = "runbooks"
 export const CLI_ALIASES = ["runbooks-test"] as const
 
+/** The commands that run: what a failure or a stop says of the one it ended. */
+export type CommandName = "test" | "validate" | "mcp"
+
 /**
  * Documented. A script may rely on them.
  *

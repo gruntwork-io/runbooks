@@ -2,16 +2,17 @@
  * `runbooks test`: each runbook's `runbook_test.yml`, run by the engine in
  * process (`testRun.ts`), and one report in the format asked for.
  *
- * Every runbook and every test file is loaded, and every runbook opened to
- * find its configuration errors, before anything runs, so a test file that
- * does not decode stops the command before any block runs.
+ * Every runbook and every test file is loaded, and every runbook the
+ * `--test` filter chooses opened to find its configuration errors, before
+ * anything runs, so a test file that does not decode stops the command
+ * before any block runs.
  * Then the runbooks run, up to `--max-parallel` at once; a runbook whose
  * settings say `parallelizable: false` runs alone, after the others. The
  * report keeps the runbooks in path order, however they ran.
  *
- * Ctrl-C or SIGTERM (`stop`) cancels the running block of each runbook,
- * starts nothing more, and ends with the report so far, the failure
- * `Cancelled` and exit 1.
+ * Ctrl-C or SIGTERM (`stop`) opens no more runbooks, cancels the running
+ * block of each runbook, starts nothing more, and ends with the report so
+ * far, the failure `Cancelled` and exit 1.
  */
 import path from "node:path"
 import {
@@ -31,6 +32,7 @@ import { loadRunbook } from "@runbooks/core/document/load"
 import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import type { GitClient } from "@runbooks/core/services/GitClient"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
+import type { AtOnce } from "./atOnce.ts"
 import { describeFailure } from "./cliFailure.ts"
 import { shownPath } from "./configProblems.ts"
 import type {
@@ -59,6 +61,8 @@ interface TestOptions<R extends Registry> {
   readonly stop: Deferred.Deferred<void>
   /** What each test case's credential blocks sign in with. */
   readonly credentialProviders: Layer.Layer<CredentialProviders, never, FileSystem>
+  /** Where a second Ctrl-C or SIGTERM finds the folder the runbooks open in. */
+  readonly atOnce?: AtOnce
 }
 
 type Services<R extends Registry> =
@@ -193,16 +197,24 @@ export const test = <R extends Registry>(
       ? args.fuzzSeed.value
       : String(yield* Random.nextIntBetween(0, 2 ** 32 - 1))
     let fuzzed = false
+    const wanted = args.test._tag === "Some" ? args.test.value : undefined
 
     const prepared = yield* Effect.result(
       Effect.gen(function* () {
         const files = yield* runbooksWithTests(args.paths, options.cwd)
         const problemsOf = yield* openingProblems(options)
-        const all: Found[] = []
+        const chosen: Chosen[] = []
         for (const file of files) {
+          if (yield* Deferred.isDone(options.stop))
+            return yield* Effect.fail<CliFailure>({ _tag: "Cancelled" })
           const { parsed, testFile, targets } = yield* load(file, options)
+          const tests = Result.isFailure(testFile)
+            ? []
+            : testFile.success.tests.filter((t) => wanted === undefined || t.name === wanted)
+          // A test file that could not be loaded is chosen: its runbook fails its `config` test.
+          if (Result.isSuccess(testFile) && tests.length === 0) continue
           const { errors, warnings } = yield* problemsOf(parsed)
-          all.push({
+          chosen.push({
             file,
             label: shownPath(file, options.cwd),
             document: parsed._tag === "Parsed" ? parsed.document : undefined,
@@ -210,24 +222,17 @@ export const test = <R extends Registry>(
             testFile,
             errors,
             warnings,
+            tests,
           })
         }
-        return all
+        return { runbookCount: files.length, chosen }
       }).pipe(Effect.scoped),
     )
     if (prepared._tag === "Failure") failure = prepared.failure
     else {
-      const wanted = args.test._tag === "Some" ? args.test.value : undefined
-      const chosen = prepared.success.flatMap((found): ReadonlyArray<Chosen> => {
-        const { testFile } = found
-        if (Result.isFailure(testFile)) return [{ ...found, testFile, tests: [] }]
-        const tests = testFile.success.tests.filter(
-          (t) => wanted === undefined || t.name === wanted,
-        )
-        return tests.length === 0 ? [] : [{ ...found, testFile, tests }]
-      })
+      const { runbookCount, chosen } = prepared.success
       if (wanted !== undefined && chosen.length === 0)
-        failure = { _tag: "TestCaseNotFound", name: wanted, runbooks: prepared.success.length }
+        failure = { _tag: "TestCaseNotFound", name: wanted, runbooks: runbookCount }
       else {
         fuzzed = chosen.some((found) =>
           found.tests.some((t) =>
@@ -298,7 +303,7 @@ export const test = <R extends Registry>(
       ...(fuzzed ? { fuzzSeed } : {}),
       ...(failure === undefined ? {} : { failure }),
     }
-    if (failure !== undefined) yield* Console.error(describeFailure(failure))
+    if (failure !== undefined) yield* Console.error(describeFailure(failure, "test"))
     const rendered = renderTestReport(report, args.output, {
       cwd: options.cwd,
       verbose: args.verbose,

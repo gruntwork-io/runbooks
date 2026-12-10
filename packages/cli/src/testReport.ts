@@ -93,7 +93,7 @@ function text(report: TestReport, cwd: string, verbose: boolean): string {
         `Fuzz seed: ${report.fuzzSeed} (${fuzzSeedFlag(report.fuzzSeed)} draws the same values)`,
       ),
     )
-  if (report.failure !== undefined) lines.push(plain(describeFailure(report.failure)))
+  if (report.failure !== undefined) lines.push(plain(describeFailure(report.failure, "test")))
   return lines
     .map((line) => (line.colour ? markedKeepingColour(line.text) : markedInvisible(line.text)))
     .join("\n")

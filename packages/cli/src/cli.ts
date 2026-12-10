@@ -36,9 +36,11 @@ import type { GitClient } from "@runbooks/core/services/GitClient"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { StdioStreams } from "@runbooks/platform-node/mcp/stdio"
 import { markedOneLine } from "@runbooks/core/document/invisible"
+import type { AtOnce } from "./atOnce.ts"
 import { describeFailure } from "./cliFailure.ts"
 import {
   type CliFailure,
+  type CommandName,
   EXIT,
   makeCli,
   TestReport,
@@ -65,6 +67,8 @@ export interface CliOptions<R extends Registry = Registry> {
    * next one.
    */
   readonly interrupted: Effect.Effect<void>
+  /** What the entry point needs of the command that runs, to stop the process at once. */
+  readonly atOnce?: AtOnce
   /**
    * What each command signs its credential blocks in with. GitAuth's `git`
    * provider is served in process: `runbooks test` takes a token at face
@@ -255,12 +259,19 @@ const stopOnInterrupt = <R extends Registry>(options: CliOptions<R>, stopping: s
     return stop
   })
 
+/** Tells the entry point which command runs, for what it says if a second Ctrl-C or SIGTERM stops the process at once. */
+const running = (atOnce: AtOnce | undefined, command: CommandName) =>
+  Effect.sync(() => {
+    if (atOnce !== undefined) atOnce.command = command
+  })
+
 /** `runbooks test`, stopped by the first Ctrl-C or SIGTERM. */
 const testUntilInterrupted = <R extends Registry>(
   args: Parameters<typeof test>[0],
   options: CliOptions<R>,
 ) =>
   Effect.gen(function* () {
+    yield* running(options.atOnce, "test")
     const stop = yield* stopOnInterrupt(options, "cancelling the running blocks")
     return yield* test(args, {
       ...options,
@@ -275,6 +286,7 @@ const validateUntilInterrupted = <R extends Registry>(
   options: CliOptions<R>,
 ) =>
   Effect.gen(function* () {
+    yield* running(options.atOnce, "validate")
     const stop = yield* stopOnInterrupt(options, "checking no more runbooks")
     return yield* validate(args, { ...options, stop })
   }).pipe(Effect.scoped)
@@ -298,7 +310,10 @@ export const runCli = <R extends Registry>(
   >({
     mcp: (args) =>
       Effect.flatMap(
-        mcp(args, { ...options, credentialProviders: options.credentialProviders.mcp }),
+        Effect.andThen(
+          running(options.atOnce, "mcp"),
+          mcp(args, { ...options, credentialProviders: options.credentialProviders.mcp }),
+        ),
         mcpEnded,
       ),
     test: (args) => Effect.flatMap(testUntilInterrupted(args, options), failUnless),
@@ -316,7 +331,7 @@ export const runCli = <R extends Registry>(
           const command = jsonCommand(commandPath, argv, options.env)
           if (command !== undefined && errors.length > 0) {
             const failure = badFlag(errors, argv, options.env)
-            yield* Console.error(describeFailure(failure))
+            yield* Console.error(describeFailure(failure, command))
             yield* Console.log(JSON.stringify(refusedReport(command, failure), null, 2))
           }
           return EXIT.failure

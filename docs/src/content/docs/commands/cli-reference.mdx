@@ -34,9 +34,9 @@ Each path is a runbook file or a folder. End a folder with `/...` to test every 
 | `--max-parallel N` | `RUNBOOKS_MAX_PARALLEL` | `1` | Tests this many runbooks at once, at least 1. Each runbook's tests still run in order. |
 | `--fuzz-seed SEED` | `RUNBOOKS_FUZZ_SEED` | a new seed for each run | Draws fuzz inputs from this seed. A report names the seed it used, and passing that seed draws the same values again. An empty `--fuzz-seed` is refused. An empty `RUNBOOKS_FUZZ_SEED` counts as unset. |
 
-Before anything runs, it opens each runbook to find its configuration errors, in an empty folder it makes in the system's temporary folder (`TMPDIR`, or `TEMP` on Windows) and removes. If it can't make that folder, nothing runs, and the report's `failure` is `NoTempFolder`.
+Before anything runs, it opens each runbook it will test, those that have a test case `--test` chooses, to find their configuration errors, in an empty folder it makes in the system's temporary folder (`TMPDIR`, or `TEMP` on Windows) and removes. If it can't make that folder, nothing runs, and the report's `failure` is `NoTempFolder`.
 
-The first Ctrl-C or SIGTERM stops the test run. The running block is cancelled, nothing after it runs, and the report says `Cancelled`. A second one ends the command at once and kills the processes its scripts started.
+The first Ctrl-C or SIGTERM stops the test run. It opens no more runbooks, the running block is cancelled, nothing after it runs, and the report says `Cancelled`. A second one ends the command at once, removes the folder it opens runbooks in, and kills the processes its scripts started.
 
 ## `runbooks validate`
 
@@ -60,7 +60,7 @@ The paths are the same as for `runbooks test`.
 
 A runbook with warnings and no errors is valid. The first path that names nothing, or a runbook that can't be read, stops the command, and the report holds the runbooks checked before it.
 
-The first Ctrl-C or SIGTERM stops the command: it checks no more runbooks, removes its temporary folder, and writes the report of the runbooks checked, with the failure `Cancelled`. A second one ends the command at once, before it writes a report.
+The first Ctrl-C or SIGTERM stops the command: it checks no more runbooks, removes its temporary folder, and writes the report of the runbooks checked, with the failure `Cancelled`. A second one ends the command at once, before it writes a report, and removes that folder.
 
 A runbook's own words reach a terminal, so `text` writes each character a reader doesn't see in them, such as one that reverses the text after it (U+202E), as its code point, `[U+202E]`. That holds for a message, the path of a runbook, a test's name, a failed step's log, whose colors stay, and each line of the log that `runbooks test` streams to stderr when it prints every step's log, colors kept. A name a message quotes, such as an `env` variable's, is put in quotes with each such character written as `<U+202E>`, and cut at 60 characters. `json` and `junit` are data for programs: a message there marks only what Runbooks quotes of the runbook, and a test's name, a log and the other words stay as written.
 

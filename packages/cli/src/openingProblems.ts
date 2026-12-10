@@ -21,6 +21,7 @@ import { bugInRunbooks } from "@runbooks/core/errors/bug"
 import { errorMessage } from "@runbooks/core/errors/message"
 import type { Forbidden } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
+import type { AtOnce } from "./atOnce.ts"
 import type { CliFailure } from "./contract.ts"
 import { countErrors, documentErrors } from "./documentErrors.ts"
 import { engineFor } from "./testRun.ts"
@@ -31,6 +32,8 @@ export interface OpeningOptions<R extends Registry> {
   readonly appVersion: string
   /** The environment the engine starts from: the process's. */
   readonly env: Readonly<Record<string, string>>
+  /** Where a second Ctrl-C or SIGTERM finds the folder the runbooks open in. */
+  readonly atOnce?: AtOnce
 }
 
 export interface OpeningProblems {
@@ -79,8 +82,12 @@ export const openingProblems = <R extends Registry>(options: OpeningOptions<R>) 
           _tag: "NoTempFolder",
           message: errorMessage(cause),
         })),
+        Effect.tap((dir) => Effect.sync(() => options.atOnce?.folders.add(dir))),
       ),
-      (dir) => Effect.ignore(fs.rm(dir, { recursive: true, force: true })),
+      (dir) =>
+        Effect.ignore(fs.rm(dir, { recursive: true, force: true })).pipe(
+          Effect.andThen(Effect.sync(() => options.atOnce?.folders.delete(dir))),
+        ),
     )
     const engine = yield* Layer.build(
       engineFor(
@@ -114,7 +121,15 @@ export const openingProblems = <R extends Registry>(options: OpeningOptions<R>) 
             UnknownSession: () => bugInRunbooks("the session OpenSession opened was not open"),
             ...cannotHappen,
           }),
-          Effect.ensuring(Effect.ignore(client.CloseSession({ session }))),
+          Effect.ensuring(
+            client.CloseSession({ session }).pipe(
+              Effect.catchTags({
+                UnknownSession: () =>
+                  bugInRunbooks("the session OpenSession opened was not open to close"),
+                ...cannotHappen,
+              }),
+            ),
+          ),
         )
         const { errors, total } = documentErrors(
           document.blocks.flatMap((block) => (block._tag === "Misconfigured" ? [block] : [])),

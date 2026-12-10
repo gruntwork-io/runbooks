@@ -4,7 +4,7 @@
  * working directory, runs the command over the Node layers, and sets the
  * process's exit code. Nothing else here reads the process.
  */
-import { writeSync } from "node:fs"
+import { rmSync, writeSync } from "node:fs"
 import { constants, tmpdir } from "node:os"
 import path from "node:path"
 import { Effect, Layer } from "effect"
@@ -19,6 +19,7 @@ import { nodeWasmRuntime } from "@runbooks/platform-node/layers/NodeWasmRuntime"
 import { ProcessEnvironmentLive } from "@runbooks/platform-node/layers/ProcessEnvironment"
 import { wasmBoilerplate } from "@runbooks/platform-node/layers/WasmBoilerplate"
 import { appVersion } from "./appVersion.ts" with { type: "macro" }
+import type { AtOnce } from "./atOnce.ts"
 import { runCli } from "./cli.ts"
 import {
   cliCredentialProviders,
@@ -89,22 +90,37 @@ const interrupted = Effect.callback<void>((resume) => {
   })
 })
 
+/** The command that runs and the folders it holds: what a second Ctrl-C or SIGTERM says and removes as it ends the process. */
+const atOnce: AtOnce = { command: undefined, folders: new Set() }
+
+/** What the process says as it ends at once: `test` and `mcp` run scripts, which the spawner kills as it exits. */
+const stoppedAtOnce = (command: AtOnce["command"]): string =>
+  command === "test" || command === "mcp"
+    ? "Stopped at once: any script still running was killed.\n"
+    : "Stopped at once.\n"
+
 /**
  * Ctrl-C (SIGINT) and SIGTERM. The first, while `runbooks test`, `validate`
  * or `mcp` runs, stops it, and a stopped script gets the spawner's grace to end. Any other
- * stops the process at once: as it exits, the spawner kills every process
- * group it has not seen end. The exit code is the one the command gave, if
- * it has ended; otherwise 128 plus the signal's number, as a shell reports
- * a process the signal killed.
+ * stops the process at once: it removes the folders the command still
+ * holds, and as it exits, the spawner kills every process group it has not
+ * seen end. The exit code is the one the command gave, if it has ended;
+ * otherwise 128 plus the signal's number, as a shell reports a process the
+ * signal killed.
  */
 const onSignal = (signal: "SIGINT" | "SIGTERM") => {
   const stop = onStop
   onStop = undefined
   if (stop !== undefined) return stop()
-  writeSync(2, "Stopped at once: any script still running was killed.\n")
-  process.exit(
-    typeof process.exitCode === "number" ? process.exitCode : 128 + constants.signals[signal],
-  )
+  writeSync(2, stoppedAtOnce(atOnce.command))
+  try {
+    for (const folder of atOnce.folders) rmSync(folder, { recursive: true, force: true })
+  } finally {
+    // A folder that can't be removed doesn't hold up the exit.
+    process.exit(
+      typeof process.exitCode === "number" ? process.exitCode : 128 + constants.signals[signal],
+    )
+  }
 }
 process.on("SIGINT", () => onSignal("SIGINT"))
 process.on("SIGTERM", () => onSignal("SIGTERM"))
@@ -117,6 +133,7 @@ process.exitCode = await Effect.runPromise(
     credentialProviders: CREDENTIAL_PROVIDERS,
     env,
     interrupted,
+    atOnce,
     stdio: { input: process.stdin, output: process.stdout },
   }).pipe(
     Effect.provide(

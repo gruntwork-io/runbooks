@@ -1,17 +1,21 @@
 /** What a person reads when a command could not do what it was asked. */
 import { markedInvisible } from "@runbooks/core/document/invisible"
-import type { CliFailure } from "./contract.ts"
+import type { CliFailure, CommandName } from "./contract.ts"
+
+/** What a stop says it did, by the command it stopped. */
+const STOPPED: Record<CommandName, string> = {
+  test: "Stopped by Ctrl-C or SIGTERM: the running block was cancelled, and nothing after it ran.",
+  validate: "Stopped by Ctrl-C or SIGTERM: no more runbooks were checked.",
+  mcp: "Stopped by Ctrl-C or SIGTERM.",
+}
 
 /** `command` is the one that failed, for what a failure says of it: `Cancelled`. */
-export function describeFailure(
-  failure: CliFailure,
-  command: "test" | "validate" = "test",
-): string {
+export function describeFailure(failure: CliFailure, command: CommandName): string {
   return markedInvisible(failureWords(failure, command))
 }
 
 /** The words, which quote a path or a name the person gave or a runbook holds as they are. */
-function failureWords(failure: CliFailure, command: "test" | "validate"): string {
+function failureWords(failure: CliFailure, command: CommandName): string {
   switch (failure._tag) {
     case "NoRunbooks":
       return `No runbook found in ${failure.patterns.join(", ")}.`
@@ -26,9 +30,7 @@ function failureWords(failure: CliFailure, command: "test" | "validate"): string
     case "BadFlag":
       return `${failure.flag}: ${failure.message}`
     case "Cancelled":
-      return command === "validate"
-        ? "Stopped by Ctrl-C or SIGTERM: no more runbooks were checked."
-        : "Stopped by Ctrl-C or SIGTERM: the running block was cancelled, and nothing after it ran."
+      return STOPPED[command]
     case "NoTempFolder":
       return `A temporary folder to open the runbooks in could not be made: ${failure.message}. Set TMPDIR (TEMP on Windows) to a folder you can write to.`
     default: {
