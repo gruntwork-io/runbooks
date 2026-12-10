@@ -237,11 +237,13 @@ export function fileSystemContract(
             Effect.sync(() => seen.push(event)),
           ),
         )
-        const reported = (event: WatchEvent) =>
+        const reported = (event: WatchEvent, since: number) =>
           Effect.runPromise(
             eventually(
               Effect.sync(() => ({
-                found: seen.some((got) => JSON.stringify(got) === JSON.stringify(event)),
+                found: seen
+                  .slice(since)
+                  .some((got) => JSON.stringify(got) === JSON.stringify(event)),
                 seen: [...seen],
               })),
               (got) => got.found,
@@ -249,10 +251,11 @@ export function fileSystemContract(
             ),
           )
         try {
-          await reported({ type: "ready" })
+          await reported({ type: "ready" }, 0)
           for (const [change, event] of steps) {
+            const since = seen.length
             await Effect.runPromise(change)
-            await reported(event)
+            await reported(event, since)
           }
           return seen
         } finally {
