@@ -551,3 +551,47 @@ describe("an enum's options from a block's output, in a dependency, which nothin
       expect(message).toContain("`options`")
     })
 })
+
+// Boilerplate reads a dependency's own config as it reads any, and an
+// entry's variables only for their values.
+describe("a variable's settings Boilerplate reads differently in a dependency's config and in an entry's variables", () => {
+  const CASES = [
+    {
+      label: "an enum's options with labels",
+      lines: ["- name: Value", "  type: enum", "  options: [{value: a, label: A}]", "  default: a"],
+      config: false,
+      entry: true,
+    },
+    {
+      label: 'validations: "required"',
+      lines: ["- name: Value", '  validations: "required"', "  default: x"],
+      config: false,
+      entry: false,
+    },
+    {
+      label: "validations: [required]",
+      lines: ["- name: Value", "  validations: [required]", "  default: x"],
+      config: true,
+      entry: true,
+    },
+    {
+      label: "an enum's options: []",
+      lines: ["- name: Value", "  type: enum", "  options: []", "  default: a"],
+      config: false,
+      entry: true,
+    },
+  ] as const
+
+  for (const { label, lines, config, entry } of CASES)
+    for (const [place, valid] of [
+      ["a dependency's config", config],
+      ["a dependency entry's variables", entry],
+    ] as const)
+      it(`${label} in ${place}: the CLI and the render check each ${verdictOf(valid)}`, async () => {
+        const dir = PLACES[place](lines)
+        expect({ cli: rendered(dir), check: (await checked(dir)) === undefined }).toEqual({
+          cli: valid,
+          check: valid,
+        })
+      })
+})
