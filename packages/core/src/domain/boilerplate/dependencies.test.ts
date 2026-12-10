@@ -91,6 +91,27 @@ describe("a template's dependency folders", () => {
     ).toEqual(["templates/src", "templates/lib"])
   })
 
+  it("are named from a dependency entry whose variables hold a type Boilerplate refuses, and from the entries beside one that isn't a map", () => {
+    const config = [
+      "variables: []",
+      "dependencies:",
+      "  - name: a",
+      '    template-url: "../one"',
+      '    output-folder: "./a"',
+      "    variables:",
+      "      - name: x",
+      "        type: Enum",
+      "  - just text",
+      "  - name: c",
+      '    template-url: "../two"',
+      '    output-folder: "./c"',
+    ].join("\n")
+    expect(named("templates/unit", { "templates/unit/boilerplate.yml": config })).toEqual([
+      "templates/one",
+      "templates/two",
+    ])
+  })
+
   it("name nothing from a config whose alias names a node that holds it, which the form can't read", () => {
     const holdingItself = [
       "variables: []",
