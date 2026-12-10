@@ -1,17 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import path from "node:path"
-import { Effect, Layer, Schema } from "effect"
+import { Deferred, Effect, Layer, Schema } from "effect"
 import { CliError } from "effect/cli"
 import * as blocks from "@runbooks/blocks"
 import { blocksOf, isAlias, type Registry } from "@runbooks/blocks-core/registry"
-import { FileReadError } from "@runbooks/core/errors"
+import { FileReadError, FileWriteError } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { refusedName } from "./cli.ts"
+import { describeFailure } from "./cliFailure.ts"
 import { MAX_ERRORS } from "@runbooks/core/document/configError"
-import { EXIT, ValidateReport } from "./contract.ts"
+import { EXIT, TestReport, ValidateReport } from "./contract.ts"
 import { MAX_WALKED_ENTRIES } from "./runbookPaths.ts"
 import { runCliForTest, tempFolder } from "./test-utils/runCliForTest.ts"
 
@@ -338,6 +339,180 @@ describe("runbooks validate", () => {
     const run = await validate(["good"], { RUNBOOKS_OUTPUT: "xml" })
     expect(run.code).toBe(EXIT.failure)
     expect(run.stdout).toBe("")
+  })
+})
+
+describe("a temporary folder that can't be made", () => {
+  const REASON = "ENOTDIR: not a directory, mkdtemp '/cfg/tmp-is-a-file/runbooks-open-x1Y2z3'"
+  const SAID = `A temporary folder to open the runbooks in could not be made: ${REASON}. Set TMPDIR (TEMP on Windows) to a folder you can write to.`
+
+  /** The Node file system, which makes no temporary folder, failing with `reason`, and counts its tries. */
+  const noTempFolder = (reason: string) => {
+    const tries = { count: 0 }
+    const layer = Layer.effect(
+      FileSystem,
+      Effect.gen(function* () {
+        const fs = yield* FileSystem
+        return FileSystem.of({
+          ...fs,
+          mkdtemp: (prefix) =>
+            Effect.suspend(() => {
+              tries.count++
+              return Effect.fail(new FileWriteError({ path: prefix, cause: new Error(reason) }))
+            }),
+        })
+      }),
+    ).pipe(Layer.provide(NodeFileSystemLive))
+    return { tries, layer }
+  }
+
+  const ran = (
+    command: "validate" | "test",
+    paths: ReadonlyArray<string>,
+    fileSystem: Layer.Layer<FileSystem>,
+    output: "json" | "text" = "json",
+  ) =>
+    runCliForTest([command, ...paths, "--output", output], {
+      registry: TOY_REGISTRY,
+      cwd: folder.path,
+      fileSystem,
+    })
+
+  const reportOf = (command: "validate" | "test", stdout: string) =>
+    command === "validate"
+      ? Schema.decodeUnknownSync(ValidateReport)(JSON.parse(stdout))
+      : Schema.decodeUnknownSync(TestReport)(JSON.parse(stdout))
+
+  it.each(["validate", "test"] as const)(
+    "fails runbooks %s with NoTempFolder, the OS's reason and what to set, exit 1 and no stack",
+    async (command) => {
+      runbook("good", GOOD)
+      writeFileSync(
+        path.join(folder.path, "good", "runbook_test.yml"),
+        "version: 1\ntests:\n  - name: opens\n    steps: []\n",
+      )
+      const run = await ran(command, ["good"], noTempFolder(REASON).layer)
+      expect(run.code).toBe(EXIT.failure)
+      expect(run.stderr.split("\n")).toContain(SAID)
+      expect(run.stderr).not.toMatch(/^\s+at /m)
+      const report = reportOf(command, run.stdout)
+      expect(report.failure).toEqual({ _tag: "NoTempFolder", message: REASON })
+      expect(report.runbooks).toEqual([])
+      expect(report.outcome).toBe(command === "validate" ? "invalid" : "failed")
+    },
+  )
+
+  it("says so in text too, with nothing on stdout, under runbooks validate", async () => {
+    runbook("good", GOOD)
+    const run = await ran("validate", ["good"], noTempFolder(REASON).layer, "text")
+    expect(run.code).toBe(EXIT.failure)
+    expect(run.stdout).toBe("")
+    expect(run.stderr).toBe(SAID)
+  })
+
+  it("marks a character a reader doesn't see in the OS's reason, as TMPDIR may hold one", async () => {
+    runbook("good", GOOD)
+    const hidden = "ENOTDIR: not a directory, mkdtemp '/cfg/a‮b/runbooks-open-x1Y2z3'"
+    const run = await ran("validate", ["good"], noTempFolder(hidden).layer, "text")
+    expect(run.stderr).toContain("/cfg/a[U+202E]b/runbooks-open-x1Y2z3")
+    expect(run.stderr).not.toMatch(/‮/u)
+  })
+
+  it.each(["validate", "test"] as const)(
+    "still says first, under runbooks %s, that a path names nothing or no runbook is under it, and tries no folder",
+    async (command) => {
+      mkdirSync(path.join(folder.path, "empty"))
+      const { tries, layer } = noTempFolder(REASON)
+      const missing = await ran(command, ["nope"], layer)
+      expect(missing.code).toBe(EXIT.failure)
+      expect(reportOf(command, missing.stdout).failure).toMatchObject({ _tag: "PathNotFound" })
+      const none = await ran(command, ["empty/..."], layer)
+      expect(none.code).toBe(EXIT.failure)
+      expect(reportOf(command, none.stdout).failure).toEqual({
+        _tag: "NoRunbooks",
+        patterns: ["empty/..."],
+      })
+      expect(tries.count).toBe(0)
+    },
+  )
+})
+
+describe("stopping runbooks validate", () => {
+  /**
+   * The Node file system, which completes `read` as it reads `file`, and
+   * keeps the temporary folders it makes and the runbooks it reads.
+   */
+  const watched = (file: string, read: Deferred.Deferred<void>) => {
+    const seen = { folders: [] as string[], reads: [] as string[] }
+    const layer = Layer.effect(
+      FileSystem,
+      Effect.gen(function* () {
+        const fs = yield* FileSystem
+        return FileSystem.of({
+          ...fs,
+          mkdtemp: (prefix) =>
+            fs
+              .mkdtemp(prefix)
+              .pipe(Effect.tap((made) => Effect.sync(() => seen.folders.push(made)))),
+          readFileUpTo: (at, maxBytes) =>
+            Effect.sync(() => seen.reads.push(at)).pipe(
+              Effect.andThen(at === file ? Deferred.succeed(read, undefined) : Effect.void),
+              Effect.andThen(fs.readFileUpTo(at, maxBytes)),
+            ),
+        })
+      }),
+    ).pipe(Layer.provide(NodeFileSystemLive))
+    return { seen, layer }
+  }
+
+  it("checks no runbook after the first Ctrl-C, removes its folder, and reports the runbooks checked before it as Cancelled", async () => {
+    const [a, b, c] = ["a", "b", "c"].map((dir) => runbook(dir, GOOD))
+    const read = Deferred.makeUnsafe<void>()
+    const { seen, layer } = watched(a!, read)
+    const run = await runCliForTest(["validate", "a", "b", "c", "--output", "json"], {
+      registry: TOY_REGISTRY,
+      cwd: folder.path,
+      fileSystem: layer,
+      interrupted: Deferred.await(read),
+    })
+    expect(run.code).toBe(EXIT.failure)
+    expect(run.stderr.split("\n")).toEqual([
+      "Stopping: checking no more runbooks. Press Ctrl-C again to stop at once.",
+      "Stopped by Ctrl-C or SIGTERM: no more runbooks were checked.",
+    ])
+    const report = decodeReport(run.stdout)
+    expect(report.outcome).toBe("invalid")
+    expect(report.failure).toEqual({ _tag: "Cancelled" })
+    expect(report.runbooks).toEqual([{ path: a!, errors: [], warnings: [] }])
+    expect(seen.reads).not.toContain(b!)
+    expect(seen.reads).not.toContain(c!)
+    expect(seen.folders).toHaveLength(1)
+    expect(existsSync(seen.folders[0]!)).toBe(false)
+  })
+
+  it("checks none when stopped before the first, and its text names none", async () => {
+    const [a] = ["a", "b"].map((dir) => runbook(dir, GOOD))
+    const { seen, layer } = watched(a!, Deferred.makeUnsafe<void>())
+    const run = await runCliForTest(["validate", "a", "b"], {
+      registry: TOY_REGISTRY,
+      cwd: folder.path,
+      fileSystem: layer,
+      interrupted: Effect.void,
+    })
+    expect(run.code).toBe(EXIT.failure)
+    expect(run.stdout).toBe("")
+    expect(run.stderr).toContain("Stopped by Ctrl-C or SIGTERM: no more runbooks were checked.")
+    expect(seen.reads.filter((at) => at.endsWith("runbook.mdx"))).toEqual([])
+    for (const made of seen.folders) expect(existsSync(made)).toBe(false)
+  })
+
+  it("says what a stop did in the words of the command it stopped", () => {
+    expect(describeFailure({ _tag: "Cancelled" }, "validate")).toBe(
+      "Stopped by Ctrl-C or SIGTERM: no more runbooks were checked.",
+    )
+    expect(describeFailure({ _tag: "Cancelled" })).toBe(
+      "Stopped by Ctrl-C or SIGTERM: the running block was cancelled, and nothing after it ran.",
+    )
   })
 })
 

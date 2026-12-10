@@ -1,9 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { type ChildProcess, spawn, spawnSync } from "node:child_process"
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs"
 import path from "node:path"
 import { Schema } from "effect"
-import { EXIT, TestReport } from "./contract.ts"
+import { EXIT, TestReport, ValidateReport } from "./contract.ts"
 import { tempFolder } from "./test-utils/runCliForTest.ts"
 
 // The `runbooks` binary as a person runs it, over the registry it ships
@@ -64,6 +72,57 @@ describe("runbooks test", () => {
     expect(ran.stdout).toContain("Results: 0 passed, 1 failed, 0 skipped")
     expect(ran.status).toBe(1)
   })
+})
+
+// TMPDIR as a person may have left it: a file, a folder they can't write
+// to, or a folder that is gone. Each command opens its runbooks in a
+// temporary folder, so neither can run, and says what to set.
+describe("a TMPDIR runbooks can't make a folder in", () => {
+  const CASES = [
+    ["a file", "ENOTDIR", (at: string) => writeFileSync(at, "")],
+    ["a folder that can't be written to", "EACCES", (at: string) => mkdirSync(at, 0o500)],
+    ["a folder that isn't there", "ENOENT", () => {}],
+  ] as const
+
+  for (const [label, code, make] of CASES)
+    for (const command of ["validate", "test"] as const)
+      it(`fails runbooks ${command}, with TMPDIR ${label}, saying why and what to set, exit 1 and no stack`, () => {
+        const tmp = path.join(folder.path, "tmp")
+        make(tmp)
+        const rb = path.join(folder.path, "rb")
+        mkdirSync(rb)
+        writeFileSync(path.join(rb, "runbook.mdx"), "# Hello\n")
+        writeFileSync(path.join(rb, "runbook_test.yml"), "version: 1\ntests:\n  - name: opens\n")
+        const ran = spawnSync(process.execPath, [MAIN, command, "rb", "--output", "json"], {
+          cwd: folder.path,
+          env: {
+            PATH: process.env["PATH"],
+            HOME: folder.path,
+            TMPDIR: tmp,
+            BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+          },
+          encoding: "utf8",
+          timeout: 60_000,
+        })
+        if (existsSync(tmp)) chmodSync(tmp, 0o700)
+        expect(ran.status).toBe(EXIT.failure)
+        expect(ran.stderr).toStartWith(
+          `A temporary folder to open the runbooks in could not be made: ${code}: `,
+        )
+        expect(ran.stderr).toContain(path.join(tmp, "runbooks-open-"))
+        expect(ran.stderr.trimEnd()).toEndWith(
+          "Set TMPDIR (TEMP on Windows) to a folder you can write to.",
+        )
+        expect(ran.stderr).not.toMatch(/^\s+at /m)
+        const report = Schema.decodeUnknownSync(
+          command === "validate" ? ValidateReport : TestReport,
+        )(JSON.parse(ran.stdout))
+        expect(report.failure).toMatchObject({ _tag: "NoTempFolder" })
+        expect(report.failure?._tag === "NoTempFolder" && report.failure.message).toStartWith(
+          `${code}: `,
+        )
+        expect(report.runbooks).toEqual([])
+      })
 })
 
 // This binary is the test runner, and 0.35.0's had no `open` either: the
