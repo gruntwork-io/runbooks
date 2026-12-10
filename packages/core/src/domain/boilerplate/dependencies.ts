@@ -4,7 +4,9 @@
  * (`runbookFilesFrom`). The boilerplate CLI renders a dependency from its
  * `template-url`, joined to the folder of the config that names it, so a
  * template may share a folder with another beside it, as
- * testdata/sample-runbooks/lambda's `../lambda-src/python` does.
+ * testdata/sample-runbooks/lambda's `../lambda-src/python` does. The block
+ * also reads the config of each dependency whose folder it holds
+ * (`dependencyConfigs`).
  */
 import { Result, Schema } from "effect"
 import { RunbookPath, type RunbookTexts } from "@runbooks/blocks-core/contract"
@@ -48,20 +50,14 @@ const isIn = (inner: string, folder: string) =>
   folder === "." || inner === folder || inner.startsWith(`${folder}/`)
 
 /**
- * Each folder the template at `template` renders a dependency from, and
- * each one's own dependencies, that its own folder doesn't hold, relative
- * to the runbook's folder, given the texts read so far. A template-url is
- * named when it is a relative path, or one from `{{ templateFolder }}`,
- * whose folder names the CLI reads as local; one that holds another value,
- * is absolute, or may be fetched names nothing, and the render refuses it.
- * One that leaves the runbook's folder is named, so the engine refuses it,
- * as it does a path a block names there.
+ * The folders of the templates whose configs are read, the template's first,
+ * then each dependency's, inside its folder or not; and each one that its
+ * own folder doesn't hold, relative to the runbook's folder.
  */
-export function dependencyFolders(
+function reachedFolders(
   template: string,
   texts: RunbookTexts,
-): ReadonlyArray<RunbookPath> {
-  // Each template whose config is read: the template, then each dependency, inside its folder or not.
+): { readonly visited: ReadonlyArray<string>; readonly named: ReadonlyArray<string> } {
   const visited: string[] = [template]
   const named: string[] = []
   for (let at = 0; at < visited.length; at++) {
@@ -80,5 +76,42 @@ export function dependencyFolders(
         named.push(dependency)
     }
   }
-  return named.map((folder) => toPath(folder))
+  return { visited, named }
+}
+
+/**
+ * Each folder the template at `template` renders a dependency from, and
+ * each one's own dependencies, that its own folder doesn't hold, relative
+ * to the runbook's folder, given the texts read so far. A template-url is
+ * named when it is a relative path, or one from `{{ templateFolder }}`,
+ * whose folder names the CLI reads as local; one that holds another value,
+ * is absolute, or may be fetched names nothing, and the render refuses it.
+ * One that leaves the runbook's folder is named, so the engine refuses it,
+ * as it does a path a block names there.
+ */
+export function dependencyFolders(
+  template: string,
+  texts: RunbookTexts,
+): ReadonlyArray<RunbookPath> {
+  return reachedFolders(template, texts).named.map((folder) => toPath(folder))
+}
+
+/**
+ * The `boilerplate.yml` of each dependency the texts hold, of the template at
+ * `template` and of each dependency, with its path as `texts` keys it: the
+ * file the render reads, which is no `boilerplate.yaml`. A dependency
+ * `dependencyFolders` doesn't reach, or whose folder `texts` doesn't hold,
+ * has none here: only the render reads it.
+ */
+export function dependencyConfigs(
+  template: string,
+  texts: RunbookTexts,
+): ReadonlyArray<{ readonly file: string; readonly text: string }> {
+  return reachedFolders(template, texts)
+    .visited.slice(1)
+    .flatMap((folder) => {
+      const file = joinedPath(folder, "boilerplate.yml")
+      const text = texts.get(file)
+      return text === undefined ? [] : [{ file, text }]
+    })
 }

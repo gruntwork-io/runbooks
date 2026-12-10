@@ -34,18 +34,19 @@ import {
 } from "@runbooks/blocks-core/form"
 import { nearest } from "../../document/nearest.ts"
 import {
+  type ConfigOf,
   type ConfigProblem,
   type FileProblem,
   nameOf,
   nameProblem,
   needsOptions,
-  NOT_A_MAP,
   notAListOrOutput,
   parseConfigText,
+  readConfigFile,
+  readShape,
   readVariable,
   typeOf,
   VARIABLE_NEEDS_A_NAME,
-  VARIABLES_NOT_A_LIST,
 } from "./config.ts"
 import { goRegexRule } from "./goRegex.ts"
 import { listedOptions, optionItemsOf, parseOptionsReference } from "./options.ts"
@@ -129,9 +130,9 @@ export function readBoilerplateForm(
       list.push({ path: at, message })
   const report = reportTo(found.problems)
   const ignored = reportTo(found[ignoredAs])
-  if (!isAbsent(data) && !isMap(data)) report([], NOT_A_MAP)
+  const shape = readShape(data)
+  if (Result.isFailure(shape)) for (const { path, message } of shape.failure) report(path, message)
   const listed = isMap(data) ? data["variables"] : undefined
-  if (!isAbsent(listed) && !Array.isArray(listed)) report(["variables"], VARIABLES_NOT_A_LIST)
   const variables: ReadonlyArray<unknown> = Array.isArray(listed) ? listed : []
   const read: Array<{ readonly field: Field; readonly order: number }> = []
   const indexOf = new Map<string, number>()
@@ -641,6 +642,9 @@ export interface FileRead {
   readonly warnings: ReadonlyArray<FileProblem>
 }
 
+/** `why`, a clause about the config in `file`, as a problem in it is worded. */
+const invalidIn = (file: string, why: string) => `The YAML in ${file} isn't valid: ${why}`
+
 /**
  * The form a boilerplate file gives and each setting it ignores, or every
  * problem in it, each at its place in the file and saying which file,
@@ -653,7 +657,7 @@ export function readBoilerplateFile(
   text: string,
   ignoredAs: IgnoredAs = IGNORED_SETTING,
 ): Result.Result<FileRead, Arr.NonEmptyReadonlyArray<FileProblem>> {
-  const invalid = (why: string) => `The YAML in ${file} isn't valid: ${why}`
+  const invalid = (why: string) => invalidIn(file, why)
   const ignored = (setting: string) =>
     `The YAML in ${file} has a setting that does nothing: ${setting}`
   const parsed = parseConfigText(text)
@@ -669,6 +673,24 @@ export function readBoilerplateFile(
   return Arr.isReadonlyArrayNonEmpty(unread)
     ? Result.fail(unread)
     : Result.succeed({ spec: read.spec, warnings: placed(read.warnings, ignored) })
+}
+
+/**
+ * Each problem Boilerplate has with the settings of the config in `file`, a
+ * template's own or a dependency's (`of`), as `readConfigFile` reads them,
+ * each at its place in the file and worded as `readBoilerplateFile`'s are:
+ * a problem both find is the same one, so a caller that reads both lists it
+ * once.
+ */
+export function readConfigProblems(
+  file: string,
+  text: string,
+  of: ConfigOf,
+): ReadonlyArray<FileProblem> {
+  const read = readConfigFile(text, of)
+  return Result.isFailure(read)
+    ? read.failure.map(({ message, ...place }) => ({ ...place, message: invalidIn(file, message) }))
+    : []
 }
 
 /**

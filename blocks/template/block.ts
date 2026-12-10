@@ -8,7 +8,9 @@
  *   template's too, refused as `path` is; the form is its `boilerplate.yml`,
  *   or else its `boilerplate.yaml`, read by the shared boilerplate reader
  *   (`formSpec.ts`), as an Inputs block's `path` is. A folder with neither,
- *   or a malformed config, is a configuration error at `path`.
+ *   or a malformed config, is a configuration error at `path`. So is a
+ *   setting Boilerplate refuses in its `dependencies` or `skip_files`, or
+ *   in a dependency's `boilerplate.yml` the runbook holds, at its line there.
  * - Its form is its own (`TaskBlock.fields`), and it provides `values`, so
  *   another block's `inputsId` may name it and read its fields. A variable
  *   a form its `inputsId` names has too is that form's, read-only
@@ -55,12 +57,17 @@ import {
 import type { FormSpec } from "@runbooks/blocks-core/form"
 import { templateVariables, withoutValues } from "@runbooks/blocks-core/template"
 import { boilerplateOptionsConfig } from "@runbooks/core/domain/boilerplate/boilerplateOptions"
-import { dependencyFolders } from "@runbooks/core/domain/boilerplate/dependencies"
+import type { FileProblem } from "@runbooks/core/domain/boilerplate/config"
+import {
+  dependencyConfigs,
+  dependencyFolders,
+} from "@runbooks/core/domain/boilerplate/dependencies"
 import {
   boilerplateFileIn,
   ignoredInFile,
   joinedPath,
   readBoilerplateFile,
+  readConfigProblems,
 } from "@runbooks/core/domain/boilerplate/formSpec"
 import { shellQuote, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import {
@@ -150,7 +157,41 @@ function templateFiles(
 /** The mode of a config the block writes itself: the umask decides the rest, as for any file a run makes. */
 const DEFAULT_MODE = 0o644
 
-/** The form the template's config gives, or why there is none. */
+/** A problem in a file of the template's or of a dependency's, where a `PropError` places it. */
+interface Located extends FileProblem {
+  readonly file: string
+}
+
+const located =
+  (file: string) =>
+  (problem: FileProblem): Located => ({ file, ...problem })
+
+const propErrors = (problems: Arr.NonEmptyReadonlyArray<Located>): PropErrors =>
+  Arr.map(
+    problems,
+    ({ file, line, column, message }) =>
+      new PropError({ prop: "path", message, at: { file, line, column } }),
+  )
+
+/** Each of `found` that `listed` doesn't hold, and once: the same place and message is the same problem. */
+function unlisted(listed: ReadonlyArray<Located>, found: ReadonlyArray<Located>): Array<Located> {
+  const key = ({ file, line, column, message }: Located) => `${file}:${line}:${column}:${message}`
+  const seen = new Set(listed.map(key))
+  return found.filter((problem) => {
+    if (seen.has(key(problem))) return false
+    seen.add(key(problem))
+    return true
+  })
+}
+
+/**
+ * The form the template's config gives, or why there is none: each problem
+ * in the form's reading of it, then each in what Boilerplate reads of it and
+ * of each dependency's config the runbook holds that the form doesn't
+ * report. A dependency whose config the runbook doesn't hold, such as one a
+ * value in its `template-url` leads to, fails when the template renders
+ * (`checkWrites`).
+ */
 function templateForm(p: TemplateProps, files: RunbookTexts): Effect.Effect<FormSpec, PropErrors> {
   if (files.has(p.path))
     return Effect.fail([
@@ -168,17 +209,27 @@ function templateForm(p: TemplateProps, files: RunbookTexts): Effect.Effect<Form
       }),
     ])
   const read = readBoilerplateFile(found.file, found.text)
+  // What Boilerplate reads of the config and of each dependency's: the form reports some alike.
+  const reader = [
+    ...readConfigProblems(found.file, found.text, "template").map(located(found.file)),
+    ...dependencyConfigs(p.path, files).flatMap(({ file, text }) =>
+      readConfigProblems(file, text, "dependency").map(located(file)),
+    ),
+  ]
   // Each problem is an error of its own, at its place in the file, as an
   // Inputs block's.
-  return Result.isFailure(read)
-    ? Effect.fail(
-        Arr.map(
-          read.failure,
-          ({ line, column, message }) =>
-            new PropError({ prop: "path", message, at: { file: found.file, line, column } }),
-        ),
-      )
-    : Effect.succeed(read.success.spec)
+  return Result.match(read, {
+    onFailure: (failure) => {
+      const form = Arr.map(failure, located(found.file))
+      return Effect.fail(propErrors(Arr.appendAll(form, unlisted(form, reader))))
+    },
+    onSuccess: ({ spec }) => {
+      const more = unlisted([], reader)
+      return Arr.isReadonlyArrayNonEmpty(more)
+        ? Effect.fail(propErrors(more))
+        : Effect.succeed(spec)
+    },
+  })
 }
 
 const failed = (message: string) => new TaskFailed({ message })
