@@ -9,7 +9,9 @@
  * another, a number or true/false for text and null for any, at load. Each
  * is a problem at the setting, saying what to write:
  * - a variable's `name` and `description`: text; its `order`: a whole number;
- *   its `type`: one of the seven in lowercase, or none, which is `string`.
+ *   its `type`: one of the seven in lowercase, or none, which is `string`;
+ *   its `options`: only on an `enum`, there a list, or a block's output that
+ *   holds one, which Runbooks rewrites for Boilerplate (`boilerplateOptions.ts`).
  * - a dependency's `name`, `template-url`, `output-folder`, `skip` and
  *   `for_each_reference`: text; its `for_each` and `var_files`: a list of text,
  *   or none; its `dont-inherit-variables`: true or false; no two share a `name`.
@@ -34,6 +36,7 @@ import { Array as Arr, Effect, Option, Predicate, Result, Schema, SchemaIssue } 
 import { FieldType } from "@runbooks/blocks-core/form"
 import { nodeAt, parseYaml, yamlData } from "../../document/yamlData.ts"
 import { bugInRunbooksError } from "../../errors/bug.ts"
+import { parseOptionsReference } from "./options.ts"
 import { said, saidInCode } from "./said.ts"
 
 /** What is wrong in a boilerplate config, and where in its data. */
@@ -146,17 +149,50 @@ function typeProblem(variable: Raw): string {
   return `the \`type\` of ${of} must be ${TYPES}, in lowercase, or left out for \`string\`, not ${writtenType(written)}`
 }
 
+/** The problem with an enum that has no `options`; `field` names it, as `the enum field "X"`. */
+export const needsOptions = (field: string): string =>
+  `${field} needs \`options\`: a list of at least one, or a block's output that holds one`
+
+/** The problem with an `options` or `x-options` that is no list or block's output; `field` names its variable, as `the field "X"`. */
+export const notAListOrOutput = (key: string, field: string): string =>
+  `the \`${key}\` of ${field} must be a list, or a block's output that holds one, such as "{{ fromJson .outputs.<block_id>.<output_name> }}"`
+
+/**
+ * Why the `options` of `variable`, of the type `type`, are none Boilerplate
+ * reads, as a clause. Only an enum takes them, with a list, or with text that
+ * is a block's output. An empty list passes: Boilerplate takes it at load, and
+ * the form refuses it (`formSpec.ts`).
+ */
+function optionsProblem(variable: Raw, type: FieldType): string | undefined {
+  const options = variable["options"]
+  const name = nameOf(variable["name"])
+  if (type !== "enum") {
+    if (options === undefined) return undefined
+    const quoted = name === undefined ? "a variable" : `"${said(name)}"`
+    return `\`options\` is only for an enum field, and ${quoted} has the type ${type}${type === "list" ? ": a list's choices are its `x-options`" : ""}`
+  }
+  if (options === undefined || options === null)
+    return needsOptions(name === undefined ? "an enum field" : `the enum field "${said(name)}"`)
+  if (
+    Array.isArray(options) ||
+    (typeof options === "string" && parseOptionsReference(options) !== undefined)
+  )
+    return undefined
+  return notAListOrOutput("options", variableOf(variable))
+}
+
 /**
  * Each setting of `variable` Boilerplate refuses, in the order they are
  * read: a `name`, a `type`, an `order` that is no whole number, a
- * `description` that is no text. A key with no value (`order:`) is null,
- * which Boilerplate refuses too.
+ * `description` that is no text, `options` its type doesn't take. A key with
+ * no value (`order:`) is null, which Boilerplate refuses too.
  */
 function variableProblems(variable: Raw): Found {
   const found: Found = []
   const name = nameProblem(variable["name"])
   if (name !== undefined) found.push({ path: name.path, issue: name.message })
-  if (typeOf(variable) === undefined) found.push({ path: ["type"], issue: typeProblem(variable) })
+  const type = typeOf(variable)
+  if (type === undefined) found.push({ path: ["type"], issue: typeProblem(variable) })
   const of = variableOf(variable)
   const order = variable["order"]
   if (order !== undefined && !(typeof order === "number" && Number.isInteger(order)))
@@ -170,6 +206,8 @@ function variableProblems(variable: Raw): Found {
       path: ["description"],
       issue: `the \`description\` of ${of} must be text${quoteHint(description)}`,
     })
+  const options = type === undefined ? undefined : optionsProblem(variable, type)
+  if (options !== undefined) found.push({ path: ["options"], issue: options })
   return found
 }
 

@@ -6,12 +6,12 @@
  *
  * Each setting is read here, once, except the ones Boilerplate reads, which
  * every reader of a config reads alike (`config.ts`): a variable's `name`,
- * `type`, `order` and `description`. Each way a setting can be malformed
- * is a problem at the path of what is wrong in the data, so that whoever
- * holds the YAML can give the line, and each problem names the field it is
- * on. A problem is a configuration error, and the form is not made: today's
- * app warned about some of these and ignored the setting, and passed others
- * through.
+ * `type`, `order`, `description` and where `options` may be. Each way a
+ * setting can be malformed is a problem at the path of what is wrong in the
+ * data, so that whoever holds the YAML can give the line, and each problem
+ * names the field it is on. A problem is a configuration error, and the form
+ * is not made: today's app warned about some of these and ignored the
+ * setting, and passed others through.
  *
  * What the docs say the form takes leniently, it still takes: an unknown
  * validation is `custom`, never checked. A config with no `variables` is a
@@ -38,7 +38,9 @@ import {
   type FileProblem,
   nameOf,
   nameProblem,
+  needsOptions,
   NOT_A_MAP,
+  notAListOrOutput,
   parseConfigText,
   readVariable,
   typeOf,
@@ -276,9 +278,9 @@ function fieldOf(
 }
 
 /**
- * Options only where the type takes them, as Boilerplate has it: `options`
- * on an enum, which needs some, and `x-options` on a list. Elsewhere they
- * would do nothing.
+ * Options only where the type takes them: an enum needs at least one, and
+ * `x-options` are on a list. Elsewhere they would do nothing. `options` where
+ * Boilerplate refuses them is a problem of the variable (`config.ts`).
  */
 function optionsPlaced(
   raw: Raw,
@@ -287,18 +289,9 @@ function optionsPlaced(
   of: (key: string) => Path,
   report: Report,
 ): void {
-  if (type === "enum") {
-    const written = raw["options"]
-    if (isAbsent(written) || (Array.isArray(written) && written.length === 0))
-      report(
-        of("options"),
-        `the enum field "${shown}" needs \`options\`: a list of at least one, or a block's output that holds one`,
-      )
-  } else if (raw["options"] !== undefined)
-    report(
-      of("options"),
-      `\`options\` is only for an enum field, and "${shown}" has the type ${type}${type === "list" ? ": a list's choices are its `x-options`" : ""}`,
-    )
+  const written = raw["options"]
+  if (type === "enum" && Array.isArray(written) && written.length === 0)
+    report(of("options"), needsOptions(`the enum field "${shown}"`))
   if (type !== "list" && !isAbsent(raw["x-options"]))
     report(
       of("x-options"),
@@ -389,10 +382,8 @@ function optionsOf(
   const reference = typeof raw === "string" ? parseOptionsReference(raw) : undefined
   if (reference !== undefined)
     return { _tag: "FromOutput", block: reference.blockId, output: reference.outputName }
-  report(
-    at,
-    `the \`${key}\` of the field "${shown}" must be a list, or a block's output that holds one, such as "{{ fromJson .outputs.<block_id>.<output_name> }}"`,
-  )
+  // An enum's `options` that is neither is read with the variable (`config.ts`); a list's `x-options` here.
+  if (!scalars) report(at, notAListOrOutput(key, `the field "${shown}"`))
   return undefined
 }
 
