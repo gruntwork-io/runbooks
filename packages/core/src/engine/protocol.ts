@@ -2093,7 +2093,7 @@ export type NextRun = typeof NextRun.Type
  * guess was the value.
  */
 export const NextFilesState = Schema.Union([
-  /** Rendering, since a run of it ended or something it reads changed. */
+  /** Rendering, since a run of it ended or something it reads was set or changed. */
   Schema.TaggedStruct("Rendering", {}),
   /** Rendered and diffed against its output folder: `GetNextFiles` gives the diff at `version`. */
   Schema.TaggedStruct("Rendered", { version: NextFilesVersion }),

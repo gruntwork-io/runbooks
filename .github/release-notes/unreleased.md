@@ -89,4 +89,4 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 
 ## 🐛 Fixes
 
-- What an AI agent sees after it sets a value in a sensitive field, its events, outputs, next files, review state and render times, is the same whether the value matched the one already there or the one a person enters after it. In v0.36.0-beta.1 these differed, so an agent could test a guess. A sensitive value is hidden from what tools show, not from an agent with access to the runbook. [Docs](https://runbooks.gruntwork.io/commands/mcp/)
+- What an AI agent sees after it sets a value in a sensitive field, its events, outputs, next files, review state and render times, is the same whether the value matched the one already there or the one a person enters after it. In v0.36.0-beta.1 these differed, so an agent could test a guess. A sensitive value is hidden from what tools show, not from an agent with access to the runbook. An agent can still learn a sensitive value in other ways, such as a template it types into a field. [Docs](https://runbooks.gruntwork.io/commands/mcp/)

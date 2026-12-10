@@ -5223,7 +5223,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /**
    * Publishes a form's or credential block's outputs as it becomes done or
-   * they change, and withdraws them as it stops being done.
+   * they change, and a form's again after a SetValues to it or to a form it
+   * reads (`valuesSentTo`); withdraws them as it stops being done.
    */
   const derivedOutputChanges = (): ReadonlyArray<EngineEvent> => {
     const sentTo = Array.from(valuesSentTo)
@@ -5683,9 +5684,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /**
    * The tasks whose next files render again, in the caller's step, as
    * `viewDataToRead` has it: each whose request (`nextFilesRequestOf`)
-   * changed since it last asked, which shows `Rendering` until its render
-   * ends, and each with a render running that it asks for no more. One
-   * that asks for none shows none, and keeps none.
+   * changed since it last asked, or that reads a place the step moved
+   * (`movedPlaces`), which shows `Rendering` until its render ends, and each
+   * with a render running that it asks for no more. One that asks for none
+   * shows none, and keeps none.
    */
   const nextFilesToRender = (): ReadonlyArray<number> =>
     inOnePass(() => {
