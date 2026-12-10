@@ -56,7 +56,7 @@ describe("a boilerplate config's form", () => {
       [
         "variables:",
         "  - name: Region",
-        "    type: Enum",
+        "    type: enum",
         "    description: Where to **deploy**",
         "    default: us-east-1",
         "    options:",
@@ -130,14 +130,12 @@ describe("a boilerplate config's form", () => {
     expect(spec.sections).toEqual([{ name: "Where", collapsed: false }])
   })
 
-  it("takes leniently what the docs say it takes: any type, and any validation", () => {
+  it("takes leniently what the docs say it takes: no type, which is string, and any validation", () => {
     const { spec, problems } = read(
       [
         "dependencies: [ignored]",
         "variables:",
         "  - name: NoType",
-        "  - name: Odd",
-        "    type: Decimal",
         "  - name: 7",
         "    type: bool",
         "    description: 42",
@@ -153,7 +151,6 @@ describe("a boilerplate config's form", () => {
     expect(problems).toEqual([])
     expect(spec.fields).toEqual([
       plain("NoType"),
-      plain("Odd"),
       { ...plain("7", "bool"), description: "42" },
       {
         ...common("Size"),
@@ -178,6 +175,38 @@ describe("a boilerplate config's form", () => {
         problems: [],
         warnings: [],
       })
+  })
+
+  // As Boilerplate v0.17.1 reads a type: one of seven, in lowercase, or no `type` key at all.
+  it("refuses a type Boilerplate refuses, at its path, and takes each of the seven in lowercase", () => {
+    const typed = (type: unknown) => readBoilerplateForm({ variables: [{ name: "a", type }] })
+    for (const type of ["string", "int", "float", "bool", "list", "map"] as const) {
+      const { spec, problems } = typed(type)
+      expect(problems).toEqual([])
+      expect(spec.fields[0]?.type).toBe(type)
+    }
+    const { spec, problems } = typed("enum")
+    expect(problems).toEqual([])
+    expect(spec.fields[0]?.type).toBe("enum")
+    for (const type of [
+      "String",
+      "STRING",
+      "sTrInG",
+      "Enum",
+      "Int",
+      "nonsense",
+      "",
+      " string",
+      null,
+      5,
+      true,
+      ["string"],
+    ])
+      expect(typed(type).problems.map((problem) => problem.path)).toContainEqual([
+        "variables",
+        0,
+        "type",
+      ])
   })
 
   // No options are none to choose from, so the list is a tuple, as in today's app.
@@ -549,7 +578,7 @@ describe("a boilerplate config's form", () => {
       "    options: [a, b]",
       "    x-schema-instance-label: Choice",
       "  - name: Kind",
-      "    type: Object",
+      "    type: bool",
       "    x-schema: { a: string }",
       "  - name: Note",
       "    type: string",
@@ -592,7 +621,7 @@ describe("a boilerplate config's form", () => {
       {
         line: 15,
         column: 5,
-        message: `${ignored} \`x-schema\` is only for a list or map field, and "Kind" has the type Object: remove it.`,
+        message: `${ignored} \`x-schema\` is only for a list or map field, and "Kind" has the type bool: remove it.`,
       },
       {
         line: 18,
@@ -615,7 +644,7 @@ describe("a boilerplate config's form", () => {
     expect([name, mode, kind, note, items].map((field) => field?.type)).toEqual([
       "string",
       "enum",
-      "string",
+      "bool",
       "string",
       "list",
     ])

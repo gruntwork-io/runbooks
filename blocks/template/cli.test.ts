@@ -171,6 +171,28 @@ describe("runbooks test, on a runbook with a template", () => {
   })
 
   // A dependency's `output-folder: ../x` escapes the output folder.
+  // As Boilerplate v0.17.1 reads a type: one of seven, in lowercase, or none.
+  it("is misconfigured by a type Boilerplate refuses in its boilerplate.yml, at the type's line, which a config_error step expects", () => {
+    const { code, out } = runbooksTest(
+      {
+        "runbook.mdx": '<Template id="t" path="templates/t" />',
+        "templates/t/boilerplate.yml": [
+          "variables:",
+          "  - name: Env",
+          "    type: Enum",
+          "    options: [dev, prod]",
+          "    default: dev",
+          "",
+        ].join("\n"),
+        "templates/t/a.txt": "{{ .Env }}\n",
+        "runbook_test.yml": testFile("      - block: t\n        expect: config_error\n"),
+      },
+      "type-case",
+    )
+    expect(out).toMatch(/templates\/t\/boilerplate\.yml:3:\d+: error badProp: /m)
+    expect(code).toBe(0)
+  })
+
   it("fails a template whose dependency would write outside the generated folder, writing nothing", () => {
     const { code, out } = runbooksTest(
       {
