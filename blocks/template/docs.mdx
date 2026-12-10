@@ -127,7 +127,7 @@ Before it renders, the block reads the config's `dependencies` and `skip_files` 
 
 - A dependency needs a `name`, a `template-url` and an `output-folder`, each text. A number or `true`/`false` is refused, so write `"7"` in quotes. Two dependencies can't share a `name`.
 - A dependency's `skip` is text, so `skip: true` is refused: write `skip: "true"`. Its `for_each` and `var_files` are none or lists of text, its `for_each_reference` is text, and its `dont-inherit-variables` is `true` or `false` without quotes.
-- A dependency's `variables` are read as the template's are: a `name` that isn't text, an `order` that isn't a whole number, a `description` that isn't text, a `type` Boilerplate refuses, `options` on a variable that isn't an `enum`, or an `enum` whose `options` are missing, or are neither a list nor a block's output, is an error.
+- A dependency's `variables` are read as the template's are: a `name` that isn't text, an `order` that isn't a whole number, a `description` that isn't text, a `type` Boilerplate refuses, `options` on a variable that isn't an `enum`, or an `enum` whose `options` are missing, or are neither a list nor a block's output, is an error. An `enum`'s `options` from a block's output work only in the template's own config: in a dependency's `variables`, or in a dependency's own `boilerplate.yml`, they must be a list.
 - A `skip_files` entry is a map with one `path` or one `not_path`, an empty one counting as none. Its `path`, `not_path` and `if` are text.
 
 <Aside type="caution">

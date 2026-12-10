@@ -10,8 +10,10 @@
  * is a problem at the setting, saying what to write:
  * - a variable's `name` and `description`: text; its `order`: a whole number;
  *   its `type`: one of the seven in lowercase, or none, which is `string`;
- *   its `options`: only on an `enum`, there a list, or a block's output that
- *   holds one, which Runbooks rewrites for Boilerplate (`boilerplateOptions.ts`).
+ *   its `options`: only on an `enum`, there a list, or in a template's own
+ *   config a block's output that holds one, which Runbooks rewrites for
+ *   Boilerplate (`boilerplateOptions.ts`). A dependency's variables, in its
+ *   own config or in an entry of `dependencies`, take only a list.
  * - a dependency's `name`, `template-url`, `output-folder`, `skip` and
  *   `for_each_reference`: text; its `for_each` and `var_files`: a list of text,
  *   or none; its `dont-inherit-variables`: true or false; no two share a `name`.
@@ -153,17 +155,21 @@ function typeProblem(variable: Raw): string {
 export const needsOptions = (field: string): string =>
   `${field} needs \`options\`: a list of at least one, or a block's output that holds one`
 
+/** The problem with an enum's `options` that is a block's output in a dependency, where Runbooks fills none in; `field` names its variable, as `the field "X"`. */
+const outputInDependency = (field: string): string =>
+  `the \`options\` of ${field} in a dependency must be a list: Runbooks fills in a block's output only in the template's own config`
+
 /** The problem with an `options` or `x-options` that is no list or block's output; `field` names its variable, as `the field "X"`. */
 export const notAListOrOutput = (key: string, field: string): string =>
   `the \`${key}\` of ${field} must be a list, or a block's output that holds one, such as "{{ fromJson .outputs.<block_id>.<output_name> }}"`
 
 /**
  * Why the `options` of `variable`, of the type `type`, are none Boilerplate
- * reads, as a clause. Only an enum takes them, with a list, or with text that
- * is a block's output. An empty list passes: Boilerplate takes it at load, and
- * the form refuses it (`formSpec.ts`).
+ * reads, as a clause. Only an enum takes them, with a list, or, where
+ * `outputs`, with text that is a block's output. An empty list passes:
+ * Boilerplate takes it at load, and the form refuses it (`formSpec.ts`).
  */
-function optionsProblem(variable: Raw, type: FieldType): string | undefined {
+function optionsProblem(variable: Raw, type: FieldType, outputs: boolean): string | undefined {
   const options = variable["options"]
   const name = nameOf(variable["name"])
   if (type !== "enum") {
@@ -173,11 +179,9 @@ function optionsProblem(variable: Raw, type: FieldType): string | undefined {
   }
   if (options === undefined || options === null)
     return needsOptions(name === undefined ? "an enum field" : `the enum field "${said(name)}"`)
-  if (
-    Array.isArray(options) ||
-    (typeof options === "string" && parseOptionsReference(options) !== undefined)
-  )
-    return undefined
+  if (Array.isArray(options)) return undefined
+  if (typeof options === "string" && parseOptionsReference(options) !== undefined)
+    return outputs ? undefined : outputInDependency(variableOf(variable))
   return notAListOrOutput("options", variableOf(variable))
 }
 
@@ -185,9 +189,10 @@ function optionsProblem(variable: Raw, type: FieldType): string | undefined {
  * Each setting of `variable` Boilerplate refuses, in the order they are
  * read: a `name`, a `type`, an `order` that is no whole number, a
  * `description` that is no text, `options` its type doesn't take. A key with
- * no value (`order:`) is null, which Boilerplate refuses too.
+ * no value (`order:`) is null, which Boilerplate refuses too. `outputs` is
+ * whether an enum's `options` may be a block's output.
  */
-function variableProblems(variable: Raw): Found {
+function variableProblems(variable: Raw, outputs: boolean): Found {
   const found: Found = []
   const name = nameProblem(variable["name"])
   if (name !== undefined) found.push({ path: name.path, issue: name.message })
@@ -206,7 +211,7 @@ function variableProblems(variable: Raw): Found {
       path: ["description"],
       issue: `the \`description\` of ${of} must be text${quoteHint(description)}`,
     })
-  const options = type === undefined ? undefined : optionsProblem(variable, type)
+  const options = type === undefined ? undefined : optionsProblem(variable, type, outputs)
   if (options !== undefined) found.push({ path: ["options"], issue: options })
   return found
 }
@@ -214,33 +219,42 @@ function variableProblems(variable: Raw): Found {
 /** A variable's other settings, as written. */
 const rest = Schema.Record(Schema.String, Schema.Unknown)
 
-const Variable = Schema.StructWithRest(
-  Schema.Struct({
-    // Whatever is written, checked next: a problem needs the variable's name.
-    type: Schema.optionalKey(Schema.Unknown).pipe(
-      Schema.withDecodingDefaultKey(Effect.succeed("string")),
-    ),
-  }),
-  [rest],
-)
-  .annotate({ message: VARIABLE_NEEDS_A_NAME })
-  .check(Schema.makeFilter((variable) => variableProblems(variable), undefined, true))
-  .pipe(
-    Schema.refine(
-      (
-        variable,
-      ): variable is Raw & {
-        readonly name: string
-        readonly type: FieldType
-        readonly order?: number
-        readonly description?: string
-      } => variableProblems(variable).length === 0,
-    ),
+/** A variable, where an enum's `options` may be a block's output only if `outputs`. */
+const variableSchema = (outputs: boolean) =>
+  Schema.StructWithRest(
+    Schema.Struct({
+      // Whatever is written, checked next: a problem needs the variable's name.
+      type: Schema.optionalKey(Schema.Unknown).pipe(
+        Schema.withDecodingDefaultKey(Effect.succeed("string")),
+      ),
+    }),
+    [rest],
   )
+    .annotate({ message: VARIABLE_NEEDS_A_NAME })
+    .check(Schema.makeFilter((variable) => variableProblems(variable, outputs), undefined, true))
+    .pipe(
+      Schema.refine(
+        (
+          variable,
+        ): variable is Raw & {
+          readonly name: string
+          readonly type: FieldType
+          readonly order?: number
+          readonly description?: string
+        } => variableProblems(variable, outputs).length === 0,
+      ),
+    )
 
-const Variables = Schema.NullOr(Schema.Array(Variable)).annotate({
-  message: VARIABLES_NOT_A_LIST,
-})
+/** A variable in a template's own config. */
+const Variable = variableSchema(true)
+
+/** A variable in a dependency's own config or in an entry of `dependencies`. */
+const DependencyVariable = variableSchema(false)
+
+const listOfVariables = <S extends Schema.Top>(variable: S) =>
+  Schema.NullOr(Schema.Array(variable)).annotate({
+    message: VARIABLES_NOT_A_LIST,
+  })
 
 /** How a message names a dependency: `the dependency "X"`, or `a dependency` with no name text. */
 function dependencyOf(dependency: Raw): string {
@@ -279,7 +293,8 @@ function textListProblems(of: string, entry: Raw, key: string, example: string):
  * a `template-url` and an `output-folder` that are no text, or none; a `skip`
  * and a `for_each_reference` that are no text; a `for_each` and `var_files`
  * that are no list of text; a `dont-inherit-variables` that is neither true
- * nor false. The `variables` are read as every variable is.
+ * nor false. The `variables` are read as every variable is, but for an
+ * enum's `options` from a block's output.
  */
 function dependencyProblems(dependency: Raw): Found {
   const of = dependencyOf(dependency)
@@ -302,7 +317,7 @@ function dependencyProblems(dependency: Raw): Found {
 }
 
 const Dependency = Schema.StructWithRest(
-  Schema.Struct({ variables: Schema.optionalKey(Variables) }),
+  Schema.Struct({ variables: Schema.optionalKey(listOfVariables(DependencyVariable)) }),
   [rest],
 )
   .annotate({ message: DEPENDENCY_NEEDS_A_URL })
@@ -383,18 +398,25 @@ const dependenciesOf = <S extends Schema.Top>(entry: S) => ({
   ),
 })
 
-const BoilerplateConfig = Schema.StructWithRest(
-  Schema.Struct({
-    variables: Schema.optionalKey(Variables),
-    ...dependenciesOf(Dependency),
-    skip_files: Schema.optionalKey(
-      Schema.NullOr(Schema.Array(SkipFile)).annotate({ message: SKIP_FILES_NOT_A_LIST }),
-    ),
-  }),
-  [rest],
-)
-  .annotate({ message: NOT_A_MAP })
-  .check(Schema.makeFilter((config) => duplicateNames(config.dependencies), undefined, true))
+const configSchema = <V extends Schema.Top>(variable: V) =>
+  Schema.StructWithRest(
+    Schema.Struct({
+      variables: Schema.optionalKey(listOfVariables(variable)),
+      ...dependenciesOf(Dependency),
+      skip_files: Schema.optionalKey(
+        Schema.NullOr(Schema.Array(SkipFile)).annotate({ message: SKIP_FILES_NOT_A_LIST }),
+      ),
+    }),
+    [rest],
+  )
+    .annotate({ message: NOT_A_MAP })
+    .check(Schema.makeFilter((config) => duplicateNames(config.dependencies), undefined, true))
+
+/** A template's own config. */
+const TemplateConfig = configSchema(Variable)
+
+/** A dependency's own config. */
+const DependencyConfig = configSchema(DependencyVariable)
 
 /** A dependency's settings as written, `{}` for an entry that is no map. Its `variables` stay unread. */
 const DependencyAsWritten = rest.pipe(Schema.catchDecoding(() => Effect.succeed(Option.some({}))))
@@ -416,7 +438,7 @@ export type BoilerplateVariable = typeof Variable.Type
 export type BoilerplateDependency = typeof Dependency.Type
 
 /** A config, as every reader of it reads it. */
-export type BoilerplateConfig = typeof BoilerplateConfig.Type
+export type BoilerplateConfig = typeof TemplateConfig.Type
 
 const problemsOf = SchemaIssue.makeFormatterStandardSchemaV1()
 
@@ -439,8 +461,20 @@ function readerOf<S extends Schema.Decoder<unknown>>(schema: S) {
     })
 }
 
+/**
+ * Whose config is read: a template's own, or a dependency's. Runbooks fills
+ * in a block's output as an enum's `options` only in a template's own.
+ */
+export type ConfigOf = "template" | "dependency"
+
+const configReaders = {
+  template: readerOf(TemplateConfig),
+  dependency: readerOf(DependencyConfig),
+}
+
 /** A config's variables and dependencies, or each problem in them: of a variable's `type`, and of the lists and maps around it. */
-export const readBoilerplateConfig = readerOf(BoilerplateConfig)
+export const readBoilerplateConfig = (data: unknown, of: ConfigOf = "template") =>
+  configReaders[of](data)
 
 /** A config's `dependencies`, each entry as written, or what is wrong with the list: a problem in a variable is not read. */
 export const readDependencies = readerOf(ConfigDependencies)
@@ -492,11 +526,12 @@ export function parseConfigText(
 /** What `readBoilerplateConfig` gives for a file's text, or each problem in it, as a sentence at its line and column. */
 export function readConfigFile(
   text: string,
+  of: ConfigOf = "template",
 ): Result.Result<BoilerplateConfig, Arr.NonEmptyReadonlyArray<FileProblem>> {
   const parsed = parseConfigText(text)
   if (Result.isFailure(parsed)) return Result.fail(parsed.failure)
   const { data, at } = parsed.success
-  return Result.mapError(readBoilerplateConfig(data), (found) =>
+  return Result.mapError(readBoilerplateConfig(data, of), (found) =>
     Arr.map(found, ({ path, message }) => ({ ...at(path), message: `${message}.` })),
   )
 }

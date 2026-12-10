@@ -378,7 +378,7 @@ export const checkWrites = (
       const text = yield* fs
         .readFile(config)
         .pipe(Effect.mapError(() => refused(`Runbooks could not read ${config}.`)))
-      const read = readConfigFile(text)
+      const read = readConfigFile(text, depth === 0 ? "template" : "dependency")
       if (Result.isFailure(read)) {
         const [{ line, message }] = read.failure
         return yield* refused(`The YAML in ${config} isn't valid at line ${line}: ${message}`)
