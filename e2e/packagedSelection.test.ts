@@ -68,7 +68,7 @@ const PACKAGED = [
 ]
 
 describe("the packaged e2e run", () => {
-  it("runs at least the 25 specs tagged @packaged and @packaged-only, each tagged so", () => {
+  it("runs every spec listed as tagged @packaged or @packaged-only, and only tagged ones", () => {
     const run = listed("e2e/playwright.packaged.config.ts")
     const names = run.map(({ test }) => test)
     expect([...PACKAGED, ...PACKAGED_ONLY].filter((test) => !names.includes(test))).toEqual([])

@@ -75,7 +75,7 @@ const UNNAMED_GIT_CREDENTIAL_WARNING =
 const WARNINGS = [...AUTH_ID_WARNINGS, UNNAMED_GIT_CREDENTIAL_WARNING]
 
 test.describe("kitchen-sink in the window", () => {
-  test("opens clean but for its three *AuthId warnings and its clone's gitAuthId one, with its emphasis, strikethrough and table, and all 39 block ids at once", async ({
+  test("opens clean but for its *AuthId warnings and its clone's gitAuthId one, with its emphasis, strikethrough and table, and all its block ids at once", async ({
     launch,
   }, testInfo) => {
     const { page } = await launch({ args: [kitchenSink(testInfo)] })
