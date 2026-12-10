@@ -119,8 +119,44 @@ const find = defineTask({
   }),
 })
 
+/** Where a `Stuck` run is: started, stopping, and stopped once `release` opens. */
+const stuck = {
+  started: Deferred.makeUnsafe<void>(),
+  stopping: Deferred.makeUnsafe<void>(),
+  release: Deferred.makeUnsafe<void>(),
+  stopped: false,
+}
+
+/** A task whose run goes on until it is stopped, and whose stop ends only once `stuck.release` opens. */
+const stuckTask = defineTask({
+  name: "Stuck",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({}),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: [],
+  outputs: () => ({}),
+  paths: () => ({}),
+  run: () =>
+    Stream.fromEffectDrain(
+      Deferred.succeed(stuck.started, undefined).pipe(
+        Effect.andThen(Effect.never),
+        Effect.onInterrupt(() =>
+          Deferred.succeed(stuck.stopping, undefined).pipe(
+            Effect.andThen(Deferred.await(stuck.release)),
+            Effect.andThen(Effect.sync(() => (stuck.stopped = true))),
+          ),
+        ),
+      ),
+    ),
+  instruction: () => [],
+})
+
 /** A task that declares no lookup, and one whose configuration is wrong. */
-const registry = { ...TOY_REGISTRY, Find: find }
+const registry = { ...TOY_REGISTRY, Find: find, Stuck: stuckTask }
 
 const GIT_INFO: ProviderInfo = {
   methods: [
@@ -327,6 +363,34 @@ describe("a task's lookup, asked by a person", () => {
           expect(seen).toHaveLength(0)
         }),
       { instructionMode: true },
+    )
+  })
+
+  it("answers while a reset holds the session until the run it stops has ended", async () => {
+    stuck.started = Deferred.makeUnsafe<void>()
+    stuck.stopping = Deferred.makeUnsafe<void>()
+    stuck.release = Deferred.makeUnsafe<void>()
+    stuck.stopped = false
+    await withLookups('<Stuck id="stuck" />\n\n<Find id="find" />', ({ person, session }) =>
+      Effect.gen(function* () {
+        yield* person.RunBlock({ session, block: blockId("stuck") })
+        yield* Deferred.await(stuck.started)
+        const reset = yield* Effect.forkChild(
+          person.ResetBlock({ session, block: blockId("stuck") }),
+        )
+        yield* Deferred.await(stuck.stopping)
+        const reply = yield* asks(person, session, { ask: "echo" }).pipe(
+          Effect.timeoutOption("2 seconds"),
+        )
+        const stoppedFirst = stuck.stopped
+        yield* Deferred.succeed(stuck.release, undefined)
+        yield* Fiber.join(reset)
+        expect({ reply, stoppedFirst }).toEqual({
+          reply: Option.some({ said: "no credential" }),
+          stoppedFirst: false,
+        })
+        expect(stuck.stopped).toBe(true)
+      }),
     )
   })
 
