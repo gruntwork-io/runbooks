@@ -1,7 +1,5 @@
 /**
- * Block output values, shared by the main process, the test CLI and the
- * renderer. The renderer bundles it directly, so it must stay free of Node and Electron
- * imports.
+ * Block output values.
  *
  * An output the script marked `sensitive:`, and the secret credentials an auth
  * block publishes (AwsAuth's secret key and session token, GitAuth's token),
@@ -10,14 +8,7 @@
  * using it where a string is expected. So a consumer that forgets about
  * sensitive outputs shows `<redacted>`, not the secret.
  *
- * Two helpers cover every consumer:
- *
- *  - `revealOutput` returns the real value. It is the only caller of
- *    `Redacted.value`, and `revealOutputs` (and the renderer's
- *    `revealTemplateOutputs`) build on it, so grepping for `reveal\w*Outputs?`
- *    finds every place that reads a secret: template rendering, the auth
- *    blocks' credential detection, the copy button on a View Outputs row,
- *    the test CLI's assertion comparisons.
+ *  - `revealOutput` returns the real value.
  *  - `maskOutput` returns what to show: the value, or `<redacted>` for a
  *    sensitive one (unless it's empty).
  */
@@ -73,14 +64,7 @@ export function maskOutputs(values: OutputValues): Record<string, string> {
   return mapValues(values, maskOutput)
 }
 
-/**
- * One output as it crosses IPC. Structured clone copies only an object's own
- * properties, and a `Redacted` keeps its value elsewhere, so a `Redacted` sent
- * as is arrives as `{}`. The main process sends this flat form instead, and
- * the renderer rebuilds the `Redacted` on receipt. The renderer sends a run's
- * outputs back in the same form for the session's history, which the main
- * process encrypts.
- */
+/** One output in a form structured clone copies: a `Redacted` sent as is arrives as `{}`. */
 export interface EncodedOutputValue {
   value: string
   sensitive: boolean

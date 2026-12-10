@@ -433,10 +433,8 @@ export const follow = (
         const mode = stale.instructionMode ?? instructionMode
         if (stale.session) {
           const now = yield* engine.GetSession({ session })
-          // The stream goes on, rather than starting again after `now`: the
-          // events it brings that `now` reflects are skipped, which comes to
-          // the same, without stopping it or asking main again for what it
-          // sent.
+          // The stream goes on: the events it brings that `now` reflects are
+          // skipped, without stopping it or asking main again for what it sent.
           if (now.sequence !== undefined) next = now.sequence + 1
           document = yield* engine.GetDocument({ session })
           blocks.clear()

@@ -13,9 +13,7 @@
  *
  * Each shows as the session's events say, and the held reload and the
  * unsaved session go when one clears them. None shows once the window
- * stopped following the session, since nothing reloads or saves then. The
- * words are plain: the old app held no reload back, and its watch-mode spec
- * says nothing of either.
+ * stopped following the session, since nothing reloads or saves then.
  * Each message is the system's or the runbook's words, so each invisible
  * character in one is marked where it is (`ScriptText`).
  */

@@ -1,10 +1,9 @@
 /**
- * A log body, as today's log view's LogScroll draws one: a run's lines on a
- * dark box, each as a terminal shows it (`terminalText.tsx`), as text find in
- * page reads, after the time the engine took it, in the person's locale
- * ("10:00:14 PM"). The stylesheet draws the time (`data-time`), so find in
- * page, the log's search and a copy leave it out, as today's did. While it
- * `paints`, its search's matches are painted over the text
+ * A log body: a run's lines on a dark box, each as a terminal shows it
+ * (`terminalText.tsx`), as text find in page reads, after the time the engine
+ * took it, in the person's locale ("10:00:14 PM"). The stylesheet draws the
+ * time (`data-time`), so find in page, the log's search and a copy leave it
+ * out. While it `paints`, its search's matches are painted over the text
  * (`highlights.ts`), the current one as such, and marked along its right edge;
  * with only matching lines shown, those, and how many of the lines show. It
  * scrolls itself and keeps to its end as lines arrive while it is there. Jump
@@ -59,7 +58,7 @@ export function LogBody({
   readonly page: LogPage
   /** Whether the run goes on, which counts new lines and keeps jumps instant. */
   readonly running: boolean
-  /** Whether long lines wrap; else they scroll, as today's default. */
+  /** Whether long lines wrap; else they scroll. */
   readonly wrap: boolean
   /** The search's matches, in order, and the index of the current one. */
   readonly matches: ReadonlyArray<LogMatch>
@@ -248,7 +247,7 @@ export function LogBody({
               {"\n"}
             </span>
           ))}
-          {/* As today's: under the last line while the run goes on. */}
+          {/* Under the last line while the run goes on. */}
           {running ? (
             <span className="log-running" {...FIND_IGNORE}>
               Running...
@@ -302,7 +301,7 @@ export function LogBody({
   )
 }
 
-/** A button floating in a log body's corner, drawn for its dark background, as today's. */
+/** A button floating in a log body's corner, drawn for its dark background. */
 function JumpButton({
   label,
   shortcut,

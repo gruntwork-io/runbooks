@@ -65,9 +65,9 @@ export const GLAB_ENV_OVERRIDES: CliEnvOverrides = {
 }
 
 // glab rewrites config.yml with no file locking, and the OAuth staleness path
-// deliberately triggers such a rewrite (`glab auth status`). Serializing OUR
-// spawns per host guarantees we never race glab's rewrite against our own
-// re-read. (A user-run glab in a terminal can still race it — accepted.)
+// triggers such a rewrite (`glab auth status`). Serializing OUR spawns per
+// host guarantees we never race glab's rewrite against our own re-read. (A
+// user-run glab in a terminal can still race it.)
 const glabHostSemaphores = new Map<string, Semaphore.Semaphore>()
 
 const glabSemaphoreFor = (host: string): Semaphore.Semaphore => {
@@ -419,8 +419,7 @@ export function parseGlabExpiry(value: unknown): Date | undefined {
  * `oauth2_expiry_date`, `api_protocol`, `use_keyring` (host-level,
  * falling back to the top-level `use_keyring`). These are observed glab
  * behavior, not stable APIs — every read is tolerant. `skip_tls_verify` is
- * deliberately NEVER read: we never disable verification. Exported for
- * testing.
+ * NEVER read: we never disable verification. Exported for testing.
  */
 export function readGlabHostMeta(yamlContent: string, host: string): GlabHostMeta {
   return hostMetaFromConfig(parseGlabConfig(yamlContent), host)

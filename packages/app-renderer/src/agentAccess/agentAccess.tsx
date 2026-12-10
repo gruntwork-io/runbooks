@@ -1,23 +1,21 @@
 /**
- * The window's agent access, as today's app draws it: the AI Agent Access
- * dialog, which the menu's "AI Agent Access…" opens
- * (`AgentAccessControl.open`), and the indicator at the bottom left.
+ * The window's agent access: the AI Agent Access dialog, which the menu's
+ * "AI Agent Access…" opens (`AgentAccessControl.open`), and the indicator
+ * at the bottom left.
  *
  * - The dialog's two switches are the `agentAccess` and `confirmAgentRuns`
  *   settings. While access is on, it says where agents reach the app, with
  *   the command and the configuration that connect Claude Code, each with
  *   a copy icon at the top right of its box, or why no agent can.
  * - The indicator shows while access is on. For two minutes after an
- *   agent's last command it says so, as today's does, with what the agent
- *   last did that changes something, as the engine says it
- *   (`AgentAccessState.agent`): a command and a block. It opens the
- *   dialog, and its X turns access off.
+ *   agent's last command it says so, with what the agent last did that
+ *   changes something, as the engine says it (`AgentAccessState.agent`): a
+ *   command and a block. It opens the dialog, and its X turns access off.
  * - Neither shows the token. The HTTP configuration names the headers file,
- *   which a client's `headersHelper` reads, where today's dialog gave a
- *   command with the token in it.
+ *   which a client's `headersHelper` reads.
  * - The dialog is the window's kind (`@runbooks/ui/app-modal`): a backdrop
- *   dims the page as today's does, and a click on it, Escape, the dialog's
- *   X or focus leaving it closes it.
+ *   dims the page, and a click on it, Escape, the dialog's X or focus
+ *   leaving it closes it.
  */
 import { Bot, X } from "lucide-react"
 import { type ReactNode, useEffect, useSyncExternalStore } from "react"
@@ -30,8 +28,7 @@ import type { CommandSource } from "../palette/commands.ts"
 import type { AgentAccessControl, AgentAccessView } from "./control.ts"
 
 /**
- * The Header menu's AI Agent Access… item, as today's: it opens the dialog.
- * Today's palette doesn't list it, nor does this one.
+ * The Header menu's AI Agent Access… item: it opens the dialog.
  */
 export const agentAccessCommands =
   (control: AgentAccessControl): CommandSource =>
@@ -67,7 +64,7 @@ interface Shown {
   readonly control: AgentAccessControl
 }
 
-/** What an agent last did, in today's words where today's app has them. */
+/** What an agent last did. */
 export function actionWords({ command, block }: AgentAction): string {
   const named = block ?? "a block"
   switch (command) {
@@ -94,7 +91,7 @@ export function actionWords({ command, block }: AgentAction): string {
   }
 }
 
-/** The indicator's line: an agent acting, as today's says it, or that access is on. */
+/** The indicator's line: an agent acting, or that access is on. */
 function indicatorLine({ agent, listener }: AgentAccessView): string {
   if (agent !== null)
     return agent.lastAction === null

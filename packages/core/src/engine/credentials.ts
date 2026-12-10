@@ -2694,7 +2694,6 @@ export function makeCredentials(
       const { pins, requirements } = requestOf(credential)
       let identity: Identity | undefined
       let shown = signingIn(method)
-      /** Shows a prompt on top of what the earlier ones showed. */
       const show = (prompt: Partial<Omit<SigningIn, "_tag" | "method">>) => {
         shown = { ...shown, ...prompt }
         return record(credential, turn, shown)
@@ -2895,7 +2894,6 @@ export function makeCredentials(
           message: `The ${credential.slot.block.provider} credential provider cannot sign in to a tenant. The app and the provider do not match: update the app.`,
         })
       let showing = shown
-      /** Shows a prompt on top of what the earlier ones showed. */
       const show = (prompt: Partial<Pick<SigningInTo, "url" | "code" | "waiting">>) => {
         showing = { ...showing, ...prompt }
         return record(credential, turn, showing)

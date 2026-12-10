@@ -288,7 +288,8 @@ export async function loadWasm(
   }
 }
 
-// Each side decodes what it receives: a message crosses a thread, and its type does not.
+// The main thread and the worker each decode what they receive: a message
+// crosses a thread, and its type does not.
 
 /** What the main thread asks the worker: one template's render. */
 export const RenderRequest = Schema.Struct({

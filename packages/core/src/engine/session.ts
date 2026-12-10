@@ -10,10 +10,10 @@
  * for each whose actions changed while its status did not.
  *
  * A form is done while it is submitted and nothing stops it: a change that
- * makes it invalid takes it out of `Done`, and fixing it brings it back, as
- * the app's Inputs keeps a submitted form submitted. Outputs exist exactly
- * while a block is done, so a form's are derived the same way, and so are a
- * credential block's, from what its provider gave (`./credentials.ts`).
+ * makes it invalid takes it out of `Done`, and fixing it brings it back.
+ * Outputs exist exactly while a block is done, so a form's are derived the
+ * same way, and so are a credential block's, from what its provider gave
+ * (`./credentials.ts`).
  *
  * Concurrency: a command that changes a block's run or values (run, submit,
  * cancel, reset, set or confirm values, answer an approval, close) holds the
@@ -547,7 +547,6 @@ function batches<A>(
   return runs
 }
 
-/** A log line's characters as JSON. */
 const lineChars = (line: LogLine) => JSON.stringify(line).length
 
 const encodeEnvelope = Schema.encodeSync(Schema.toCodecJson(EventEnvelope))
@@ -959,7 +958,6 @@ interface BlockRecord {
    * may have changed since. Saved with the session.
    */
   wrote: Wrote | undefined
-  /** Its form: none for a block without one. */
   form: BlockForm | undefined
   /**
    * The warnings under it (`BlockView.notices`), oldest first, at most
@@ -1146,7 +1144,6 @@ const decodeRunId = Schema.decodeSync(RunId)
 
 const sameFields = Schema.toEquivalence(Schema.Array(FieldView))
 
-/** A block that names no files. */
 const NO_FILES: RunbookTexts = new Map()
 const NO_FILE_BYTES: RunbookFiles = new Map()
 
@@ -1167,7 +1164,7 @@ const withEnvPrefix = (request: CredentialRequest, prefix: string | undefined): 
         ],
       }
 
-/** `$REPO_FILES`, for a process task's run: the repository the task names, as today's app gives it. */
+/** `$REPO_FILES`, for a process task's run: the repository the task names. */
 const repoFiles = (at: RunRoots): { readonly REPO_FILES?: string } =>
   Option.match(at.repository, { onNone: () => ({}), onSome: (ref) => ({ REPO_FILES: ref.path }) })
 
@@ -1224,7 +1221,6 @@ const outputOf = (paths: Readonly<Record<string, string>>): Effect.Effect<string
 /** A run's environment, and which block gave each variable. */
 type RunEnvBuilt = Pick<TaskInput, "env" | "envSources">
 
-/** A block's notices (`BlockRecord.notices`). */
 type Notices = Arr.NonEmptyReadonlyArray<Notice>
 
 /**
@@ -1663,7 +1659,6 @@ const propsIn = (props: Schema.Json): EncodedProps =>
     ? {}
     : Object.fromEntries(Object.entries(props))
 
-/** The props of `props`, an encoded block's, that `names` names, as they are. */
 const pickedProps = (props: Schema.Json, names: ReadonlyArray<string>): EncodedProps =>
   Object.fromEntries(Object.entries(propsIn(props)).filter(([name]) => names.includes(name)))
 
@@ -1897,7 +1892,6 @@ function nestedMarkdownOf(
   })
 }
 
-/** What a read of `block`'s view data may do (`ViewData.does`), for a block that declares it. */
 const viewDataDoesOf = (block: AnyBlock): string | undefined => viewDataOf(block)?.does
 
 /**
@@ -2260,15 +2254,13 @@ const restoredEntered = (saved: SavedEntered): EnteredOutputs =>
 export type FormValues = "afterSubmit" | "live"
 
 /**
- * Whether a run's plan is read, as today's app reads it: once its script
- * exits, whatever the exit code (its events end, or fail as a script's exit
- * code fails them, `TaskFailed`), and once its time limit stops it
- * (`TaskTimedOut`). A run the person cancels is interrupted, so it never
- * gets here: it has none, as today's has none. By the time a stopped run's
- * events end, its script's processes have been asked to end and, past a
- * grace, killed (`ProcessSpawner`'s `kill`), so nothing writes to the
- * folder as it is read; a file cut short reads as a unit whose plan could
- * not be read.
+ * Whether a run's plan is read: once its script exits, whatever the exit code
+ * (its events end, or fail as a script's exit code fails them, `TaskFailed`),
+ * and once its time limit stops it (`TaskTimedOut`). A run the person cancels
+ * is interrupted, so it never gets here: it has none. By the time a stopped
+ * run's events end, its script's processes have been asked to end and, past a
+ * grace, killed (`ProcessSpawner`'s `kill`), so nothing writes to the folder as
+ * it is read; a file cut short reads as a unit whose plan could not be read.
  */
 const planIsRead = (ran: Exit.Exit<unknown, TaskError>): boolean =>
   Exit.isSuccess(ran) ||
@@ -3114,9 +3106,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   readonly formValues: FormValues
   /**
    * Renders a template a form's value or default holds that the fill does
-   * not render (linked.ts), with the variables it reads, as today's app
-   * renders one: boilerplate's functions, `shell` off. It reads nothing
-   * outside, so it renders before the session is trusted too.
+   * not render (linked.ts), with the variables it reads: boilerplate's
+   * functions, `shell` off. It reads nothing outside, so it renders
+   * before the session is trusted too.
    */
   readonly renderValue: (
     template: string,
@@ -3449,7 +3441,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       throw bugInRunbooksError(`the session has no record of a block at place ${index}`)
     return record
   }
-  /** The latest run of the block at `index`: none while it is idle. */
   const runAt = (index: number): Run | undefined => records.get(index)?.run
   /**
    * What the block at `index` last wrote: its latest run's, else what a
@@ -3459,7 +3450,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const run = runAt(index)
     return run === undefined ? records.get(index)?.wrote : wroteOf(run)
   }
-  /** The form of the block at `index` as it is now: none for a block without one. */
   const formNowAt = (index: number): Form | undefined => records.get(index)?.form?.now
   /** The `order` the next request asked of the person takes (`PersonRequest`). */
   let nextRequestOrder = 0
@@ -3858,9 +3848,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /**
    * The form at `index` as a block that reads it gets it: as it starts, from
-   * its defaults, until its first Submit, as today's app registers a form's
-   * values when it appears; then as it is, each change live. A task's own
-   * form, and a form nested in a task, have no Submit: they are always live.
+   * its defaults, until its first Submit; then as it is, each change live. A
+   * task's own form, and a form nested in a task, have no Submit: they are
+   * always live.
    */
   const readFormAt = (index: number): Form | undefined =>
     readsLive(index) ? formNowAt(index) : records.get(index)?.form?.start
@@ -3897,8 +3887,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /**
    * The first form the block reads that its readers get as it starts, not
    * yet Submitted, as what an agent's run waits for: the agent set or saw
-   * values the run would not get. A person's runs with the starting values,
-   * as today's app does; an agent's is refused.
+   * values the run would not get. A person's runs with the starting
+   * values; an agent's is refused.
    */
   const unsubmittedFor = (
     slot: Slot,
@@ -4047,11 +4037,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /**
    * Whether `wait` is a form's on a block of which it reads only outputs
    * its fields read (`fieldOutputsOf`), and no field asked for waits for
-   * its options from (`optionsWaitFor`), as today's Inputs: the form may
-   * be submitted while a linked default waits, and its readers wait for
-   * what the default comes to (`isReadable`); a value typed over it waits
-   * for nothing. A field's options still to come hold the form, while the
-   * field is asked for, and so does an output any other part of it reads.
+   * its options from (`optionsWaitFor`): the form may be submitted while
+   * a linked default waits, and its readers wait for what the default
+   * comes to (`isReadable`); a value typed over it waits for nothing. A
+   * field's options still to come hold the form, while the field is asked
+   * for, and so does an output any other part of it reads.
    */
   const waitsOnlyForFields = (slot: Slot, { target, blocker }: Wait): boolean => {
     const form = formNowAt(slot.index)
@@ -5119,7 +5109,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     tally.decided()
     if (slot.node.class === "credential") return credentialStatusOf(slot)
     if (slot.node._tag === "Misconfigured") return { _tag: "Misconfigured" }
-    // A task's own form has no Submit: it counts as submitted, as today's app has it.
+    // A task's own form has no Submit: it counts as submitted.
     if (submitStateOf(slot.index) === "submitted" || slot.node.nestedIn !== undefined)
       return notReady(slot) ?? { _tag: "Done", outcome: "success" }
     const run = runAt(slot.index)
@@ -6822,7 +6812,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       }
     })
 
-  /** Why a block holds no form to put a value in. */
   const noForm = (slot: Slot): string =>
     slot.node._tag === "Misconfigured"
       ? `The block's configuration has errors, so it holds no values: ${slot.node.errors.map((e) => e.message).join(" ")}`

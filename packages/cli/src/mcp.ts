@@ -14,8 +14,7 @@
  * - Agent access is on and `confirmAgentRuns` off: no window is there to
  *   ask.
  * - Each session's working folder is under a new temporary folder, named
- *   on stderr and kept, as today's is. Credential state is removed when the
- *   command ends.
+ *   on stderr and kept. Credential state is removed when the command ends.
  * - Nothing but the protocol goes to stdout.
  * - It ends when the agent closes stdin, or at the first Ctrl-C or SIGTERM,
  *   which stops what still runs. A message over 4 MiB closes the
@@ -91,7 +90,6 @@ const engineFor = <R extends Registry>(options: McpOptions<R>, folder: string) =
     workingFolders: path.join(folder, "working"),
     stateFolders: path.join(folder, "state"),
     processEnvironment: options.env,
-    // As today's runner: a service principal's tenants are not checked.
     servicePrincipalTenants: "ignore",
   }).pipe(
     Layer.provideMerge(DefaultSettings),

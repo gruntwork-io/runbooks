@@ -1,9 +1,8 @@
 /**
- * A repository's All files tab, as today's: a tree of its files, folders
- * closed at first and listed as the person opens them, what git ignores
- * dimmed, and the file picked, read from the engine. Each folder and the
- * file picked are read again as what changed in the repository does
- * (allFiles.ts).
+ * A repository's All files tab: a tree of its files, folders closed at
+ * first and listed as the person opens them, what git ignores dimmed, and
+ * the file picked, read from the engine. Each folder and the file picked
+ * are read again as what changed in the repository does (allFiles.ts).
  */
 import { useEffect, useState, useSyncExternalStore } from "react"
 import type { EngineClient, Repository, SessionId } from "@runbooks/core/protocol"

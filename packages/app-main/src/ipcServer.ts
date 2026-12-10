@@ -60,7 +60,6 @@ export const DROPPED = {
   flooded: `The engine ended the page's connection: the page sent more than ${MAX_QUEUED} messages before the engine took them.`,
 } as const
 
-/** A frame as the sender check reads it. */
 interface Frame {
   readonly url: string
   readonly parent: unknown
@@ -69,7 +68,6 @@ interface Frame {
   readonly routingId: number
 }
 
-/** The web contents as the sender check reads them. */
 interface Contents {
   readonly mainFrame: Frame
   isDestroyed(): boolean
@@ -79,7 +77,6 @@ interface Contents {
 /** The events of the window's contents the server ends a connection on. */
 type ConnectionEvent = "did-navigate" | "render-process-gone" | "destroyed"
 
-/** A listener of the page's messages on the contents' IPC. */
 type PageListener = (event: IpcMainEvent, message: unknown) => void
 
 /** The app window's web contents, as the server uses them: `WebContents` in main. */

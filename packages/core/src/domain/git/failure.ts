@@ -66,13 +66,11 @@ const curlReason = (line: string): string | undefined => {
 /** How one kind of failure reads a line (lowercase, its end trimmed): the failure, or undefined. */
 type Reader = (line: string) => GitFailure | undefined
 
-/** A reader that matches any of `shapes`, and reads as `failure`. */
 const shaped =
   (failure: GitFailure, ...shapes: ReadonlyArray<RegExp>): Reader =>
   (line) =>
     shapes.some((shape) => shape.test(line)) ? failure : undefined
 
-/** A reader of curl's reason (curlReason), for a line that quotes one. */
 const curl =
   (failure: GitFailure, reason: RegExp): Reader =>
   (line) => {

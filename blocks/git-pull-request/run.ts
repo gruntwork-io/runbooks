@@ -5,17 +5,19 @@
  * (packages/core/src/domain/git/operations.ts), which push only through
  * GitCliClient.push.
  *
- * Before any of that, it checks without changing anything.
+ * Before any of that it checks the provider, the token and its host, origin,
+ * the branch names and the changes, and changes nothing until each passes.
  *
  * A request already open from the branch is not a failure: the run pushed
  * the new commits to its branch, so the request has them, and the run
  * ends with that request's number and URL as its outputs, as when it
  * opens one (the domain's adoptOpenRequest). That is how a person adds
  * changes to a request the block opened: run it again with the same
- * branch, as its view's Git Push does. When that request can't be found, from the same branch of the
- * same repository into the base, the run ends as a warning that says why,
- * with no outputs. A lookup the provider refuses the token for, or
- * rate-limits, fails the run as the create's would (`apiFailure`).
+ * branch, as its view's Git Push does. When that request can't be found,
+ * from the same branch of the same repository into the base, the run ends
+ * as a warning that says why, with no outputs. A lookup the provider
+ * refuses the token for, or rate-limits, fails the run as the create's
+ * would (`apiFailure`).
  */
 import { Clock, Effect, Option, Queue, Redacted, Stream } from "effect"
 import {
@@ -92,7 +94,7 @@ const branchThere = (branch: string, current: string, noun: string): string =>
   `To add changes to the ${noun} open from ${branch}, as Git Push does, check out ${branch} in the repository (git switch ${branch}), then run this block again. ` +
   `To open a new ${noun}, set Replace Existing Branch to delete ${branch} first, or choose another Branch Name.`
 
-/** Whether git refused to make a branch that is there. Each kind is named, so a new one fails the build here. */
+/** Whether git refused to make a branch that is there. */
 const isBranchExists = (failure: GitFailure): boolean => {
   switch (failure.kind) {
     case "branchExists":
@@ -111,7 +113,7 @@ const isBranchExists = (failure: GitFailure): boolean => {
   }
 }
 
-/** Its outputs, as today's: the request's number and its web URL. */
+/** Its outputs: the request's number and its web URL. */
 export const OUTPUTS = {
   PR_ID: { sensitive: false },
   PR_URL: { sensitive: false },
@@ -228,9 +230,9 @@ const queryFailed = (repo: string) => () =>
   failed(`Runbooks could not ask git about the repository at ${repo}.`)
 
 /**
- * Refuses a change the commit would carry that leads into a `.git` folder
- * (row 4u): one git reports under a part it reads as `.git` (`gitFolderPart`),
- * or a symbolic link that does once its links are followed
+ * Refuses a change the commit would carry that leads into a `.git` folder:
+ * one git reports under a part it reads as `.git` (`gitFolderPart`), or a
+ * symbolic link that does once its links are followed
  * (`gitFolderPartReal`). The branch would carry the link to everyone who
  * checks it out, and a later write through it, by a block or a person,
  * changes git's config or hooks. A link whose target isn't there yet is
@@ -433,7 +435,7 @@ const pullRequest = (
       Effect.mapError(refusalFailed),
     )
 
-    // An empty Base Branch is the branch the clone checked out, as in today's app.
+    // An empty Base Branch is the branch the clone checked out.
     const base = textOf(values, names.baseBranch) || Option.getOrUndefined(repository.branch)
     if (base === undefined)
       return yield* failed(

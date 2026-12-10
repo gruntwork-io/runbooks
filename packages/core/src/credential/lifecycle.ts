@@ -24,11 +24,11 @@ import { TreeNode } from "../document/tree.ts"
 import { FieldChoices, Identity, Level, Method, ReachStatus, Target } from "./provider.ts"
 
 /**
- * How long before expiry the block asks to sign in again: 5 minutes, as
- * today. It is also how close to expiry a plugin's `env` refreshes a
- * credential: `envResult`'s description in plugin/credential.schema.json
- * states the same 5 minutes, and plugins built from that schema keep them,
- * so a change here is a protocol change.
+ * How long before expiry the block asks to sign in again: 5 minutes. It is also
+ * how close to expiry a plugin's `env` refreshes a credential: `envResult`'s
+ * description in plugin/credential.schema.json states the same 5 minutes, and
+ * plugins built from that schema keep them, so a change here is a protocol
+ * change.
  */
 export const EXPIRY_WARNING_MILLIS = 5 * 60_000
 

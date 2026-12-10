@@ -17,7 +17,7 @@ export interface CliStatus {
 
 /** `gh version 2.40.1 (2023-12-13)` */
 const GH_VERSION_PATTERN = /gh version (\d+\.\d+\.\d+)/
-/** `glab 1.55.0` and older `glab version 1.22.0` — loose on purpose. */
+/** `glab 1.55.0` and older `glab version 1.22.0` */
 const GLAB_VERSION_PATTERN = /glab (?:version )?(\d+\.\d+\.\d+)/
 
 const PROBE_TIMEOUT_MS = 5_000

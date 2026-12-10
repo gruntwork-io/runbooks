@@ -87,7 +87,6 @@ const byteLength = (value: string): number => encoder.encode(value).length
 
 /**
  * Validates string length is within specified range, counted as Boilerplate counts it
- * @param value - The string to validate
  * @param min - Minimum length (inclusive; 0 or less for none)
  * @param max - Maximum length (inclusive; 0 or less for none)
  */
@@ -166,8 +165,6 @@ const matches = (rule: RegexRule, value: string): boolean => {
  * arguments it needs, so none is skipped for lack of them: a length has its
  * two bounds, counted in UTF-8 bytes, and a regex its compiled pattern,
  * matched anywhere in the value unless it is anchored.
- * @param value - The string value to validate
- * @param rule - The validation rule to apply
  * @param label - How a message names the variable
  * @returns Error message if validation fails, undefined if passes
  */
@@ -216,7 +213,6 @@ const requiredMessage = (label: string): string => `${label} is required`
  * Validates a value against a variable's definition: the required check
  * first, then each validation rule against the value's string form.
  * @param variable - The variable definition (required flag and rules)
- * @param value - The value to validate
  * @param label - How the required message names the variable (defaults to its name)
  * @returns The first error message, or undefined if the value is valid
  */

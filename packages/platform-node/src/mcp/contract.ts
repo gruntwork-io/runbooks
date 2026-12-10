@@ -55,7 +55,7 @@ interface ToolHints {
 }
 
 export interface ToolDescriptor {
-  /** The tool's name: today's in-app server's for the ten baseline commands, the tag in snake case for the rest. */
+  /** The tool's name. */
   readonly name: string
   readonly title: string
   /** What an agent reads to choose the tool and its arguments. */
@@ -345,8 +345,8 @@ export const MCP_LIMITS = {
   maxResultChars: 2_097_152,
   /**
    * The bytes of a request: an HTTP body, or on stdin what is held unread
-   * at once (a message not yet ended and the chunk read after it). Today's
-   * server's and the SDK's default.
+   * at once (a message not yet ended and the chunk read after it). The SDK's
+   * default.
    */
   maxRequestBytes: 4_194_304,
   /** The values, keys and items of one call's arguments, as the SDK counts them. */
@@ -354,9 +354,9 @@ export const MCP_LIMITS = {
 } as const
 
 /**
- * Where the app listens while agent access is on: loopback only, as today.
- * An app that is not packaged listens on `TEST_PORT_VARIABLE`'s port instead,
- * 0 for any free one, so tests on one machine do not collide.
+ * Where the app listens while agent access is on: loopback only. An app that
+ * is not packaged listens on `TEST_PORT_VARIABLE`'s port instead, 0 for any
+ * free one, so tests on one machine do not collide.
  */
 export const DEFAULT_PORT = 47821
 export const MCP_PATH = "/mcp"
@@ -365,9 +365,8 @@ export const TEST_PORT_VARIABLE = "RUNBOOKS_TEST_AGENT_PORT"
 /**
  * The files the app writes in its user data folder while it listens, each
  * readable by its owner only from the moment it is created, and removes when
- * it stops listening and when it starts. `HEADERS_FILE` is today's, which a
- * client's `headersHelper` reads; `ENDPOINT_FILE` is what `runbooks mcp
- * --app` reads.
+ * it stops listening and when it starts. `HEADERS_FILE` is what a client's
+ * `headersHelper` reads; `ENDPOINT_FILE` is what `runbooks mcp --app` reads.
  */
 export const HEADERS_FILE = "agent-mcp-headers.json"
 export const ENDPOINT_FILE = "agent-mcp.json"
@@ -375,9 +374,9 @@ export const ENDPOINT_FILE = "agent-mcp.json"
 /**
  * The app's user data folder, in the OS's app data folder, unless it was
  * started with `--user-data-dir`: where `runbooks mcp --app` looks for
- * `ENDPOINT_FILE`. It is today's app's folder, so a user who updates keeps
- * today's settings; release.yml's validate refuses a release where it is
- * not (.github/scripts/release/enforce-app-user-data.sh).
+ * `ENDPOINT_FILE`. It is 0.35's folder, so a user who updates keeps 0.35's
+ * settings; release.yml's validate refuses a release where it is not
+ * (.github/scripts/release/enforce-app-user-data.sh).
  */
 export const APP_USER_DATA = "runbooks"
 

@@ -1,8 +1,8 @@
 /**
- * Main's TLS trust, and the trust it hands on to the processes runs start,
- * as today's app has them: Node's bundled roots, the OS trust store, and the
- * certificates of the custom CA file the `caBundleFile` setting names.
- * Verification is never turned off.
+ * Main's TLS trust, and the trust it hands on to the processes runs start:
+ * Node's bundled roots, the OS trust store, and the certificates of the
+ * custom CA file the `caBundleFile` setting names. Verification is never
+ * turned off.
  *
  * - Every Node TLS client in main trusts them: `setDefaultCACertificates`,
  *   installed once at start and again when the custom CA changes.
@@ -433,8 +433,7 @@ export function makeMainTrust({
  * change by then.
  *
  * It returns once the settings' first custom CA is trusted, so what main
- * serves after it (the window's launch, agent access) starts trusting it,
- * as today's app does from start.
+ * serves after it (the window's launch, agent access) starts trusting it.
  */
 export const serveCustomCa = (
   trust: MainTrust,

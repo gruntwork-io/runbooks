@@ -10,9 +10,8 @@
  *   none offers all three. `defaultTab` names the one it opens on, which
  *   `methods` must list; none opens the first listed, else Static
  *   Credentials. An id it has no method for, or no method listed, is a
- *   configuration error (`methodTab`, `methodList`), where today's block
- *   opened Static Credentials. Detection is the same whatever it offers:
- *   a source holds keys, not a method.
+ *   configuration error (`methodTab`, `methodList`). Detection is the same
+ *   whatever it offers: a source holds keys, not a method.
  * - `detectCredentials` lists where to look for a login first: the
  *   environment (`"env"`), the environment under a prefix, and a block's
  *   outputs (`{ block }`, at most one). `false` turns detection off. By
@@ -29,7 +28,7 @@
  *   does not.
  * - `ssoAccountId` with `ssoRoleName` pins the account and role: a login
  *   that cannot reach them is refused, and one that can needs no
- *   confirmation. `ssoAccountId` alone pins nothing, as today.
+ *   confirmation. `ssoAccountId` alone pins nothing.
  * - Its outputs are the region and the credential's expiry: identity, not
  *   keys. The keys reach a run only through `envFrom`.
  */
@@ -75,9 +74,8 @@ const LABELS = {
 } satisfies Record<(typeof METHODS)[number], string>
 
 /**
- * Each tab's Default Region, with today's help, picked from today's list
- * of regions. It has no row that empties it, as today's: every tab has a
- * default, `defaultRegion` or us-east-1.
+ * Each tab's Default Region, picked from the list of regions. It has no row
+ * that empties it: every tab has a default, `defaultRegion` or us-east-1.
  */
 const REGION_LOOK = {
   defaultRegion: {
@@ -87,7 +85,6 @@ const REGION_LOOK = {
   },
 }
 
-/** How each method's tab is drawn, in today's words. */
 const LOOKS = {
   credentials: {
     icon: "key-round",
@@ -108,12 +105,12 @@ const LOOKS = {
   profile: { icon: "user", submit: "Use Selected Profile", fields: REGION_LOOK },
 } satisfies Record<(typeof METHODS)[number], MethodLook>
 
-/** What today's block uses when the author names no region. */
+/** What the block uses when the author names no region. */
 const US_EAST_1 = "us-east-1"
 
 /**
- * Where to look for a login. A prefix is any string, as today's block
- * passes it on: `PROD_` reads PROD_AWS_ACCESS_KEY_ID.
+ * Where to look for a login. A prefix is any string: `PROD_` reads
+ * PROD_AWS_ACCESS_KEY_ID.
  */
 const Source = Schema.Union([
   Schema.Literal("env"),
@@ -122,7 +119,6 @@ const Source = Schema.Union([
 ])
 
 const AwsAuthProps = Schema.Struct({
-  /** Its heading, which it must have (`requiredTitle`): today's default, "AWS Authentication", is gone. */
   title: requiredTitle('name it, such as title="Sign in to AWS"'),
   ssoStartUrl: Schema.optionalKey(
     Schema.String.annotate({

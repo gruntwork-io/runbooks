@@ -5,9 +5,9 @@
  * an agent's client, so the engine refuses what an agent may not do, and
  * holds what waits for the person's approval for the window to answer.
  *
- * - The bearer token is made once a launch, as today's is: turning access
- *   off and on again keeps it, and a client registered with it keeps
- *   working until the app quits.
+ * - The bearer token is made once a launch: turning access off and on again
+ *   keeps it, and a client registered with it keeps working until the app
+ *   quits.
  * - It listens on `DEFAULT_PORT`. An app that is not packaged (Electron's
  *   `app.isPackaged`, which an environment can set true with
  *   ELECTRON_FORCE_IS_PACKAGED: that app keeps `DEFAULT_PORT`) listens on

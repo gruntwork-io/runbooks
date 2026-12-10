@@ -49,8 +49,8 @@ export class PathTraversalError extends Data.TaggedError("PathTraversalError")<{
 
 /**
  * Transport-failure classification for VCS API errors, set by
- * classifyTlsError (src/domain/tls/system-ca.ts). Present only
- * when the failure happened below HTTP (no response was received):
+ * classifyTlsError. Present only when the failure happened below HTTP (no
+ * response was received):
  *  - "tls": trust-store-fixable verification failure (custom/unknown CA)
  *  - "server-cert": the server's own certificate is bad (expired, or issued
  *    for a different hostname) — installing a CA cannot fix it

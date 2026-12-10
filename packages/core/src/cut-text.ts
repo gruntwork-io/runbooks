@@ -1,9 +1,6 @@
 /**
  * Text a person reads, cut to a limit: by UTF-16 code units, as
  * `String.length` counts them, without leaving half a character.
- *
- * It imports nothing, so a block's definition can use it (a block.ts loads
- * no Node built-in), and so can a worker thread.
  */
 
 /**

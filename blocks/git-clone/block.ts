@@ -56,8 +56,8 @@
  *   (`effects`), so a test never gives it, and the trust prompt names it.
  * - A resumed session checks that a done block's repository is still a
  *   checkout there (`checkResumed`): one that is gone starts the block
- *   over, and the block says so, as today's does. One on another branch
- *   than the run checked out keeps the run, and the block says so.
+ *   over, and the block says so. One on another branch than the run checked
+ *   out keeps the run, and the block says so.
  */
 import { Effect, Option, Result, Schema, type Stream } from "effect"
 import {
@@ -85,7 +85,6 @@ import { CloneFindings } from "./findings.ts"
 import { browseLookup, type LookupServices } from "./lookup.ts"
 import { checkResumed, type CloneEvent, emptyClone, OUTPUTS, runGitClone } from "./run.ts"
 
-/** The folded section a clone's optional settings are in, as today's form folds them. */
 const SETTINGS = "Additional Settings"
 
 /**
@@ -117,14 +116,13 @@ const notInWorkingFolder = (written: string): string | undefined => {
     : undefined
 }
 
-/** A folder prop: empty, as today, means unset; otherwise inside the working folder. */
+/** A folder prop: empty means unset; otherwise inside the working folder. */
 const WorkingFolderPath = Schema.String.check(
   Schema.makeFilter((written: string) =>
     written.trim() === "" ? undefined : notInWorkingFolder(written),
   ),
 )
 
-/** Where a checkout outside the working folder goes instead: it is adopted. */
 const ADOPT_INSTEAD =
   "A checkout anywhere else on this machine is adopted: choose Clone, and set Adopt Checkout, in Additional Settings, to its full path."
 
@@ -150,7 +148,6 @@ const NOT_ABSOLUTE = Option.toArray(
 )
 
 const GitCloneProps = Schema.Struct({
-  /** Today's default title, "Clone Repository", is gone: every GitClone names itself. */
   title: requiredTitle('name it, such as title="Clone the infrastructure repository"'),
   gitAuthId: Schema.optionalKey(
     BlockId.annotate({
@@ -227,7 +224,7 @@ const startingSource = (p: GitCloneProps): Source =>
   p.source ??
   (p.prefilledRepoDir !== undefined && p.prefilledRepoDir.trim() !== "" ? "local" : "clone")
 
-/** A text field with no default unless `start` holds text, its help behind an (i), as today's. */
+/** A text field with no default unless `start` holds text, its help behind an (i). */
 const textField = (
   name: string,
   description: string,
@@ -301,7 +298,6 @@ const formOf = (p: GitCloneProps): FormSpec => ({
         section: SETTINGS,
         setBy: "person",
         placeholder: "/path/to/your/repo",
-        // Today's Browse…: any folder on this machine, whole.
         browse: { kind: "folder" },
         ...onlyFor("clone"),
       },
@@ -314,14 +310,13 @@ const formOf = (p: GitCloneProps): FormSpec => ({
         required: true,
         placeholder: "path/to/your/repo",
         validations: NOT_ABSOLUTE,
-        // Today's Browse…, from the working folder: a folder picked in it is entered relative to it.
         browse: { kind: "folder", relativeTo: "working" },
         ...onlyFor("local"),
       },
     ),
   ],
-  // Open when a prefilled setting is in it, as today's, so the runbook's values show; its toggle
-  // folds it either way, as today's.
+  // Open when a prefilled setting is in it, so the runbook's values show; its toggle folds it
+  // either way.
   sections: [
     {
       name: SETTINGS,
@@ -333,7 +328,6 @@ const formOf = (p: GitCloneProps): FormSpec => ({
   ],
 })
 
-/** The folder the repository is in, relative to the working folder. */
 const folderOf = (values: TaskValues): RootedPath => ({
   root: "working",
   path:
@@ -404,17 +398,16 @@ const instructionOf = (p: GitCloneProps): Instruction => {
 
 /**
  * The question a clone asks when its folder is already there, about that
- * folder, in today's words: "Local path already exists", offering Delete &
- * Clone and Use existing. When the folder holds the empty clone of Git
- * URL's repository an earlier run kept (`emptyClone`), it asks instead
- * about that, in today's words: "This repository has no commits yet",
- * offering Create default branch and Delete & Clone. Its message says
- * Create default branch pushes to the repository, and names it: the
- * window marks only a destructive choice, and a runbook trusted until it
- * changes shows no trust prompt that names the push. The window shows the
- * folder above the message, as `session/<folder>` in the working folder
- * (`labelInside`), the whole path on hover, or the whole path where its
- * text gives no label.
+ * folder: "Local path already exists", offering Delete & Clone and Use
+ * existing. When the folder holds the empty clone of Git URL's repository
+ * an earlier run kept (`emptyClone`), it asks instead about that: "This
+ * repository has no commits yet", offering Create default branch and Delete
+ * & Clone. Its message says Create default branch pushes to the repository,
+ * and names it: the window marks only a destructive choice, and a runbook
+ * trusted until it changes shows no trust prompt that names the push. The
+ * window shows the folder above the message, as `session/<folder>` in the
+ * working folder (`labelInside`), the whole path on hover, or the whole
+ * path where its text gives no label.
  */
 const folderThere = (folder: string, url: string, working: string) =>
   Effect.gen(function* () {
@@ -443,9 +436,8 @@ const folderThere = (folder: string, url: string, working: string) =>
 
 export const gitClone = defineTask({
   name: "GitClone",
-  // Today's: a done clone's summary takes the form's place, and View Outputs starts closed.
+  // A done clone's summary takes the form's place, and View Outputs starts closed.
   folds: ["form", "outputs"],
-  // It first shipped in v0.5.0 (9a47e6f4).
   since: "0.5.0",
   class: "task",
   props: GitCloneProps,
@@ -488,12 +480,11 @@ export const gitClone = defineTask({
   // The whole run, a sparse clone's steps and an adoption's clone included. A local checkout's
   // run asks git a few questions, each stopped at 30 seconds, so it ends long before.
   timeLimit: () => CLONE_DEADLINE_MS,
-  // A resumed session's: is its repository still there, as today's checks a restored one.
   checkResumed: (_p, resumed) => checkResumed(resumed),
   instruction: instructionOf,
-  // Today's words on each source: Clone and Cloning, or Use This Repo and Selecting. The frame's
+  // The words on each source: Clone and Cloning, or Use This Repo and Selecting. The frame's
   // status line has no ellipsis, as Check's "Checking" has none. Once it is done, its reset button
-  // takes the run's place with today's Clone again, or Stop using this repo for a checkout.
+  // takes the run's place with Clone again, or Stop using this repo for a checkout.
   labels: (_p, values) =>
     sourceOf(values) === "local"
       ? { run: "Use This Repo", running: "Selecting", reset: "Stop using this repo" }

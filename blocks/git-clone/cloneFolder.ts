@@ -21,8 +21,8 @@ export const isCloneUrl = (url: string): boolean => {
 
 /**
  * The folder a clone goes in when Local Path is empty: the repository's
- * name, as today, or `repo` for a name that is no folder of its own: none,
- * `.` or `..`, or one git reads as `.git`, such as `https://host/acme/.git.git`'s.
+ * name, or `repo` for a name that is no folder of its own: none, `.` or
+ * `..`, or one git reads as `.git`, such as `https://host/acme/.git.git`'s.
  */
 export const repositoryFolder = (url: string): string => {
   const name = gitRemoteOwnerRepo(url)?.repo ?? ""

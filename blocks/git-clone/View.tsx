@@ -1,35 +1,34 @@
 /**
- * GitClone's view: its markdown, then, once a run is done, today's green
- * summary. A clone's has a check and "Clone complete", a
- * folder and how many files it downloaded, and the local path in the
- * session's working folder. A local checkout's has a check and "Using local
- * checkout", a folder and how many files it tracks, its remote and its
- * repository path. The path is shown as `session/target-repo`, the whole
- * path on hover, with a button that copies the whole path, as a terminal
- * or an editor wants it. The path and the remote are drawn as the frame
- * draws one line (`ViewProps.oneLine`), and said in each tooltip with
- * their invisible characters, tabs and line breaks marked
- * (`markedOneLine`), so none reorders what the person reads.
- * It draws the summary from what the run found (`CloneFindings`), which a
- * run that is Use existing's doesn't give, so that one draws only the
- * markdown. Today's "Clone again" and "Stop using this repo" are the
- * frame's button below the summary, the words the block names for its
- * reset (`TaskLabels.reset`). The frame's task view below draws the form,
- * the buttons, the log and the outputs. As the block
- * folds them (`folds`), the frame draws no form while the summary shows,
- * and the outputs start folded, as today's.
+ * GitClone's view: its markdown, then, once a run is done, a green
+ * summary. A clone's has a check and "Clone complete", a folder and how
+ * many files it downloaded, and the local path in the session's working
+ * folder. A local checkout's has a check and "Using local checkout", a
+ * folder and how many files it tracks, its remote and its repository
+ * path. The path is shown as `session/target-repo`, the whole path on
+ * hover, with a button that copies the whole path, as a terminal or an
+ * editor wants it. The path and the remote are drawn as the frame draws
+ * one line (`ViewProps.oneLine`), and said in each tooltip with their
+ * invisible characters, tabs and line breaks marked (`markedOneLine`), so
+ * none reorders what the person reads. It draws the summary from what the
+ * run found (`CloneFindings`), which a run that is Use existing's doesn't
+ * give, so that one draws only the markdown. "Clone again" and "Stop
+ * using this repo" are the frame's button below the summary, the words
+ * the block names for its reset (`TaskLabels.reset`). The frame's task
+ * view below draws the form, the buttons, the log and the outputs. As the
+ * block folds them (`folds`), the frame draws no form while the summary
+ * shows, and the outputs start folded.
  *
- * Under the form's Local Path it draws, as today's does, where the clone
- * will go before any run: `session/<Local Path, or the repository's name>`
- * (`Destination`), once the window has read the session's folder.
+ * Under the form's Local Path it draws where the clone will go before any
+ * run: `session/<Local Path, or the repository's name>` (`Destination`),
+ * once the window has read the session's folder.
  *
  * Under the form's Git URL it draws, once its block's credential names a
- * forge to browse (its lookup's Source), today's repository browser
+ * forge to browse (its lookup's Source), the repository browser
  * (`RepositoryBrowser`) and, for an SSH URL on that forge's host, the note
  * that the URL uses SSH keys, not the sign-in (`SshUrlNote`); and it puts
- * that forge's instance in the URL's empty box, as today's does. None while
- * the block waits for its credential, which has no account to list, or in
- * instruction mode, which asks for no trust and so lists nothing.
+ * that forge's instance in the URL's empty box. None while the block waits
+ * for its credential, which has no account to list, or in instruction mode,
+ * which asks for no trust and so lists nothing.
  */
 import { Check, CheckCircle, Copy, FolderOpen, Info } from "lucide-react"
 import type { ReactNode } from "react"
@@ -163,7 +162,6 @@ const enteredText = (
   return held._tag === "Shown" && typeof held.value === "string" ? held.value : undefined
 }
 
-/** What the Git URL's empty box suggests, on the forge's instance, as today's. */
 const placeholderOf = (forge: Forge, host: string): string =>
   forge === "gitlab" ? `https://${host}/group/project.git` : `https://${host}/org/repo.git`
 
@@ -179,10 +177,10 @@ const seedOf = (url: string | undefined, host: string): string | undefined => {
 }
 
 /**
- * Today's note under the Git URL: an SSH URL on the
- * forge's host uses the person's SSH keys, not the sign-in, which the clone
- * sends a token only over HTTPS. The button puts the same repository's HTTPS
- * URL in the Git URL, where there is one.
+ * The note under the Git URL: an SSH URL on the forge's host uses the
+ * person's SSH keys, not the sign-in, which the clone sends a token only
+ * over HTTPS. The button puts the same repository's HTTPS URL in the Git
+ * URL, where there is one.
  */
 function SshUrlNote({
   forge,
@@ -219,7 +217,7 @@ function SshUrlNote({
   )
 }
 
-/** Today's words for the files: what a clone downloaded, or a checkout tracks. */
+/** The words for the files: what a clone downloaded, or a checkout tracks. */
 const filesSaid = (files: number, tracked: boolean): string => {
   const noun = files === 1 ? "file" : "files"
   return tracked ? `${files} tracked ${noun}` : `Downloaded ${files} ${noun}`

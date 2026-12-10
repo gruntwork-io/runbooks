@@ -60,6 +60,9 @@ import { INVISIBLE_CHARACTER } from "../document/invisible.ts"
 import { PlanSummary } from "../domain/plan/summary.ts"
 import { RUN_ENV_LIMITS } from "./envLimits.ts"
 
+// The window imports the core and the block contract through this module only
+// (its tsconfig maps no other), so what it uses of them is re-exported here.
+
 /** Why main opened no runbook from a URL (`OpenFromUrl`): the window says its message. */
 export { RemoteSourceError } from "../errors/index.ts"
 
@@ -398,10 +401,9 @@ export const LIMITS = {
    */
   maxInvisibleCharacters: 100,
   /**
-   * The scripts a task's next run lists (`NextRun.scripts`). Today's blocks
-   * give one; four, each listing `maxInvisibleCharacters`, take under a
-   * third of `maxNextRunChars`. A block whose props give more is a
-   * configuration error when the runbook opens.
+   * The scripts a task's next run lists (`NextRun.scripts`). Four, each listing
+   * `maxInvisibleCharacters`, take under a third of `maxNextRunChars`. A block
+   * whose props give more is a configuration error when the runbook opens.
    */
   maxNextRunScripts: 4,
   /**
@@ -428,10 +430,10 @@ export const LIMITS = {
   maxNextRunChars: 65_536,
   /**
    * The files `GetGeneratedFiles` lists: the first the engine finds in the
-   * generated folder, as today's Files panel lists its first 500.
+   * generated folder.
    */
   maxGeneratedFiles: 500,
-  /** The bytes of a generated file whose text `GetGeneratedFiles` gives, as today's 512 KB. */
+  /** The bytes of a generated file whose text `GetGeneratedFiles` gives. */
   maxGeneratedFileBytes: 524_288,
   /**
    * The characters of text one `GetGeneratedFiles` gives, all its files
@@ -440,8 +442,7 @@ export const LIMITS = {
    */
   maxGeneratedChars: 4_194_304,
   /**
-   * The changed files `GetRepositoryChanges` lists, in path order, as
-   * today's Files panel lists at most 500.
+   * The changed files `GetRepositoryChanges` lists, in path order.
    */
   maxRepositoryChanges: 500,
   /**
@@ -456,9 +457,7 @@ export const LIMITS = {
    */
   maxRepositoryDiffChars: 4_194_304,
   /**
-   * The entries of one folder `GetRepositoryFolder` lists, in name order:
-   * today's panel loaded a folder of more than 500 entries only when it
-   * was opened.
+   * The entries of one folder `GetRepositoryFolder` lists, in name order.
    */
   maxRepositoryEntries: 1000,
   /**
@@ -662,7 +661,7 @@ export type PartState = typeof PartState.Type
  * markers applied, comments gone, constants as their text), or a part,
  * which a window draws as a chip: a reference to a field or an output, or
  * the whole string when it calls a function or holds a conditional, a
- * loop or a variable, as today's app splits it.
+ * loop or a variable.
  */
 export const ValuePart = Schema.Union([
   Schema.TaggedStruct("Text", { text: Schema.String }),
@@ -672,7 +671,7 @@ export const ValuePart = Schema.Union([
      * names it: `inputs.<Name>` (and the keys after it) for a field,
      * `outputs.<block>.<key>` for an output, `=<the string as written>` for
      * a whole string. Parts that read the same share it, so a value
-     * entered for one stands for each, as today's chips do.
+     * entered for one stands for each.
      */
     key: Schema.String,
     /**
@@ -816,13 +815,12 @@ const fieldViewFields = {
   /**
    * What a field that holds a template comes to now, as the form's readers
    * get it: its linked default as written, or a value typed with `{{ }}`
-   * in it, which renders as today's app renders one, boilerplate's
-   * functions with `shell` off. `value` stays as typed: an agent sees both.
-   * Absent while it comes to nothing yet (`unresolved`, or the renderer
-   * still renders it), or cannot (`error`), for a typed value that can't
-   * render, or comes to text still holding a `{{ }}`, which the readers
-   * get as typed, and for a sensitive field's typed value, which is taken
-   * as typed.
+   * in it, which renders boilerplate's functions with `shell` off.
+   * `value` stays as typed: an agent sees both. Absent while it comes to
+   * nothing yet (`unresolved`, or the renderer still renders it), or
+   * cannot (`error`), for a typed value that can't render, or comes to
+   * text still holding a `{{ }}`, which the readers get as typed, and
+   * for a sensitive field's typed value, which is taken as typed.
    */
   resolvedValue: Schema.optionalKey(FieldValueView),
   /**
@@ -923,8 +921,7 @@ export const LogLine = Schema.Struct({
   text: Schema.String.check(Schema.isMaxLength(LIMITS.maxLogLineLength)),
   /**
    * When the engine took the line from the run, or wrote it of the run (an
-   * output it dropped, a warning): a window starts the line with it, as
-   * today's does.
+   * output it dropped, a warning): a window starts the line with it.
    */
   at: Schema.DateTimeUtc,
 })
@@ -1286,8 +1283,8 @@ const needsInput = {
    * anything else holds it too: its status `Blocked`, a run going, or a
    * task that stays done. It says what a done or failed task's status,
    * which stays its run's, does not. A window offers the run's button, and
-   * its press shows the fields' errors and asks nothing, as today's
-   * Generate does. A hidden task keeps it, and shows no button.
+   * its press shows the fields' errors and asks nothing. A hidden task
+   * keeps it, and shows no button.
    */
   runNeedsInput: Schema.optionalKey(
     Schema.Literal(true).annotate({
@@ -1414,7 +1411,6 @@ export const FileOnDisk = Schema.Union([
 ])
 export type FileOnDisk = typeof FileOnDisk.Type
 
-/** What `LIMITS.maxDiffChars` counts. */
 const diffChars = (files: ReadonlyArray<FileOnDisk>): number =>
   files.reduce(
     (total, file) =>
@@ -1570,9 +1566,9 @@ const viewKeys = {
   /**
    * For a task whose block has its own words for its run, for an alias its
    * block's (`TaskBlock.labels` in the block contract), for its props and
-   * the values it reads now. Absent for a task whose block has none: the
-   * window says "Run" and "Running", on a small button, and draws no reset
-   * button.
+   * the values it reads now: the words and size of its buttons
+   * (`TaskLabels`). Absent for a task whose block has none: the window says
+   * "Run" and "Running", on a small button, and draws no reset button.
    */
   labels: Schema.optionalKey(TaskLabels),
   log: Schema.optionalKey(LogPage),
@@ -2272,10 +2268,8 @@ export type SessionSummary = typeof SessionSummary.Type
  * them (in the order they were opened or answered): the last one a person
  * opened, or undefined when a person opened none. An agent's sessions are the
  * agent's: the window doesn't show them, and closing or replacing the
- * shown runbook leaves them open. Today's app had no agent tool that opens
- * a runbook, so its window always showed the person's runbook; this keeps
- * that. Main's Close Runbook and in-place open, and the window's page,
- * each ask it, so they agree on one session.
+ * shown runbook leaves them open. Main's Close Runbook and in-place open,
+ * and the window's page, each ask it, so they agree on one session.
  */
 export const shownSession = (
   sessions: ReadonlyArray<SessionSummary>,
@@ -3080,10 +3074,10 @@ export const LaunchResult = Schema.Union([
    * runbook file now, or another command is opening, replacing, closing or
    * deleting it now: a launch has no session shown to try again from, so
    * it answers this rather than `SessionBusy`. The window shows its welcome
-   * screen, as today's does. So it does when the sessions database can't
-   * say, which the engine's log says, rather than `SessionsUnreadable`: a
-   * launch has nothing to resume either way, and the person opens a runbook
-   * from the welcome screen as from any other.
+   * screen. So it does when the sessions database can't say, which the
+   * engine's log says, rather than `SessionsUnreadable`: a launch has
+   * nothing to resume either way, and the person opens a runbook from the
+   * welcome screen as from any other.
    */
   Schema.TaggedStruct("NothingToResume", {}),
 ])
@@ -3824,7 +3818,7 @@ export type SessionFolder = typeof SessionFolder.Type
 /**
  * Person only. The open session's folder, which the window's Copy session
  * directory copies. No client but the window asks for it, so MCP has no
- * tool for it, and an agent's tools stay the baseline's.
+ * tool for it.
  */
 export class GetSessionFolder extends Rpc.make("GetSessionFolder", {
   payload: session,
@@ -4044,7 +4038,6 @@ export const GeneratedFile = Schema.Struct({
 })
 export type GeneratedFile = typeof GeneratedFile.Type
 
-/** What `LIMITS.maxGeneratedChars` counts. */
 const generatedChars = (files: ReadonlyArray<GeneratedFile>): number =>
   files.reduce(
     (total, { content }) => total + (content._tag === "Text" ? content.text.length : 0),
@@ -4089,9 +4082,9 @@ export class GeneratedFolderUnreadable extends Schema.TaggedError<GeneratedFolde
 
 /**
  * Person only. The files in the session's generated folder now, with their
- * text. A file there may hold a value a run wrote into it, a sensitive one
- * too, which no protocol read redacts, so an agent's is `Forbidden` and MCP
- * has no tool for it.
+ * text: what the window's Files panel shows. A file there may hold a value
+ * a run wrote into it, a sensitive one too, which no protocol read
+ * redacts, so an agent's is `Forbidden` and MCP has no tool for it.
  */
 export class GetGeneratedFiles extends Rpc.make("GetGeneratedFiles", {
   payload: session,
@@ -4200,7 +4193,6 @@ export const RepositoryChange = Schema.Struct({
 })
 export type RepositoryChange = typeof RepositoryChange.Type
 
-/** What `LIMITS.maxRepositoryDiffChars` counts. */
 const repositoryDiffChars = (files: ReadonlyArray<RepositoryChange>): number =>
   files.reduce(
     (total, { diff }) =>
@@ -4310,7 +4302,6 @@ export const NextFile = Schema.Struct({
 })
 export type NextFile = typeof NextFile.Type
 
-/** What `LIMITS.maxNextFilesChars` counts. */
 const nextFilesChars = (files: ReadonlyArray<NextFile>): number =>
   files.reduce(
     (total, { diff }) =>
@@ -4320,7 +4311,6 @@ const nextFilesChars = (files: ReadonlyArray<NextFile>): number =>
     0,
   )
 
-/** What `LIMITS.maxNextFilesLines` counts. */
 const nextFilesLines = (files: ReadonlyArray<NextFile>): number =>
   files.reduce((total, { diff }) => (diff._tag === "Lines" ? total + diff.lines.length : total), 0)
 
@@ -4376,7 +4366,7 @@ export class GetNextFiles extends Rpc.make("GetNextFiles", {
   error: Schema.Union([UnknownSession, UnknownBlock, Forbidden, NoNextFiles]),
 }) {}
 
-/** What the Files panel says of a repository's checkout, as today's metadata bar. */
+/** What the Files panel says of a repository's checkout. */
 export const RepositoryInfo = Schema.Struct({
   /** The repository's top folder, absolute. */
   folder: AbsolutePath,
@@ -4415,7 +4405,7 @@ export const RepositoryEntry = Schema.Struct({
   name: RepositoryName,
   /** A symbolic link is a `file`, as the engine does not follow one to list it. */
   kind: Schema.Literals(["file", "folder"]),
-  /** git ignores it: today's panel shows it dimmed. */
+  /** git ignores it. */
   ignored: Schema.optionalKey(Schema.Literal(true)),
 })
 export type RepositoryEntry = typeof RepositoryEntry.Type
@@ -5012,9 +5002,7 @@ export class WatchLoginPath extends Rpc.make("WatchLoginPath", {
 /**
  * The docs site (docs/astro.config.mjs's `site`) and the issue tracker:
  * what main's Help > Learn More and Report Issue open, and the command
- * palette's Open documentation and Report an issue, one link each for
- * both. Each is written as openInBrowser passes it to the OS
- * (`URL.parse(...).href`, which adds the root's slash).
+ * palette's Open documentation and Report an issue, one link each for both.
  */
 export const DOCS_URL = "https://runbooks.gruntwork.io/"
 export const ISSUES_URL = "https://github.com/gruntwork-io/runbooks/issues"
@@ -5353,15 +5341,9 @@ export const PERSON_ONLY = [
 export type PersonOnly = (typeof PERSON_ONLY)[number]
 
 /**
- * The MCP baseline is the ten tools of 0.34.0's in-app server. Each maps
- * to the command that serves it, and keeps its name. Its arguments and
- * results are the command's payload and success, as every MCP tool's are,
- * not 0.34.0's: `block`, not `block_id`, and `{ _tag: "Started", run }`,
- * not `{ started: true }`, as each tool is generated from its command,
- * with no adapter. 0.34.0's CLI server, `runbooks mcp`, has another ten:
- * open_runbook, get_runbook, run_all, skip_block, close_runbook, and five
- * of the names here. Matching it would change this table, and `run_all`
- * and `skip_block` would need commands.
+ * The MCP baseline is the ten tools. Each maps to the command that serves it,
+ * and keeps its name. Its arguments and results are the command's payload and
+ * success, as each tool is generated from its command, with no adapter.
  */
 export const BASELINE_MCP_TOOLS = {
   list_sessions: "ListSessions",

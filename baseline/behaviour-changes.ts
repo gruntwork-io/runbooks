@@ -1,18 +1,16 @@
 /**
- * The fifty-seven behaviour changes the rebuild makes on purpose
- * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
- * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
- * one of them. Today's app still runs the originals, so the patches stay out
- * of the tree until the new tree runs them: `git apply
- * baseline/behaviour-changes/*.patch`. The chapters demo's Finish title is
- * in the tree already: the window opens the demo as the tree holds it, and
- * today's Finish reads a title as the rebuilt one does. The old app's e2e
- * specs that relied on the old behaviour are not patched:
- * baseline/gate/e2eSpecs.ts names, for each, the change and where e2e/
- * covers the new behaviour.
+ * The fifty-seven behaviour changes the rebuild makes (`CHANGES`), applied to
+ * the baseline fixtures, kitchen-sink among them, that rely on the old
+ * behaviour. Each patch in `behaviour-changes/` rewrites one of them. The
+ * patches stay out of the tree:
+ * `git apply baseline/behaviour-changes/*.patch`. The chapters demo's Finish
+ * title is in the tree already: the window opens the demo as the tree holds
+ * it. The e2e specs that relied on the old behaviour are not patched:
+ * baseline/gate/e2eSpecs.ts names, for each, the change and where e2e/ covers
+ * the new behaviour.
  *
- * `behaviour-changes.test.ts` checks that every patch still applies to
- * today's tree, so a later change to a fixture cannot leave its patch stale.
+ * `behaviour-changes.test.ts` checks that every patch still applies, so a
+ * later change to a fixture cannot leave its patch stale.
  */
 import { readdirSync, readFileSync } from "node:fs"
 import path from "node:path"
@@ -85,7 +83,6 @@ interface Change {
   readonly unpinned?: string
 }
 
-/** The plan's "What an author will notice" table, one entry per row, and the changes made since. */
 export const CHANGES: Record<BehaviourChange, Change> = {
   envFrom: {
     before: "Five *AuthId props name credentials",
@@ -135,8 +132,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after: "Must name its repository",
     /**
      * The patches go one step further: every block that reads or writes a
-     * repository names it, since the plan's environment section has no
-     * "active" repository for any block.
+     * repository names it.
      */
   },
   scriptTemplates: {
@@ -144,10 +140,9 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after: "The script runs as written; a value reaches it only through the block's env",
   },
   /**
-   * A runbook's `<style>` applies to the whole window, and today's CSP allows
-   * inline styles, so one can hide the trust banner. `<meta>` and `<link>`
-   * hand the window another document to load, and `<base>` moves where every
-   * relative URL in the window resolves.
+   * A runbook's `<style>` applies to the whole window, so one can hide the
+   * trust banner. `<meta>` and `<link>` hand the window another document to
+   * load, and `<base>` moves where every relative URL in the window resolves.
    */
   metadataElements: {
     before: "A runbook's <style>, <link>, <meta> and <base> reach the window",
@@ -185,15 +180,12 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after: "It is Refused: Blocked, waiting for the form's values",
   },
   /**
-   * No block can default a shared prop, so the twelve whose title today's app
-   * defaults require one. They are AwsAuth, GoogleAuth, GitAuth, GitHubAuth,
-   * GitLabAuth, Finish, GitClone, Prerequisites, GitPullRequest,
-   * GitHubPullRequest, GitLabMergeRequest and DirPicker. AzureAuth, whose
-   * title today's app also defaults ("Azure Authentication"), follows the
-   * same rule. A patch gives a block the title today's app defaults it to, so
-   * the window draws the same heading. A block built later gets its patches
-   * with it: the test that every patched runbook decodes with each block's
-   * title says which.
+   * No block can default a shared prop, so the twelve require one. They are
+   * AwsAuth, GoogleAuth, GitAuth, GitHubAuth, GitLabAuth, Finish, GitClone,
+   * Prerequisites, GitPullRequest, GitHubPullRequest, GitLabMergeRequest and
+   * DirPicker. AzureAuth follows the same rule. A block built later gets its
+   * patches with it: the test that every patched runbook decodes with each
+   * block's title says which.
    */
   requiredTitle: {
     before: 'Thirteen blocks default their title, such as <Finish>\'s "Finish this runbook"',
@@ -201,13 +193,11 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   },
   /**
    * Template's "What changed" (blocks/template/docs.mdx, "Generate, then
-   * Update"). Today's Template writes again, and removes the files an
-   * earlier run wrote that its template no longer gives, as an input
-   * changes, with no say for the person. Once the block has generated, the
-   * rebuilt one shows what Update would add, change and remove against the
-   * files in its folder, and writes only a click on Update, and nothing
-   * over a file edited since it showed. TemplateInline with `generateFile`
-   * does the same (blocks/template-inline/docs.mdx).
+   * Update"). Once the block has generated, the rebuilt one shows what
+   * Update would add, change and remove against the files in its folder,
+   * and writes only a click on Update, and nothing over a file edited since
+   * it showed. TemplateInline with `generateFile` does the same
+   * (blocks/template-inline/docs.mdx).
    */
   templateGenerate: {
     before:
@@ -227,19 +217,12 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after:
       "It is a folder in the session's working folder, named relative to it; a checkout at any other path is adopted, cloned with `git clone --no-local` into the session's working folder",
   },
-  /**
-   * One of the old GitAuth behaviours the rebuild wrote and never called,
-   * dropped: a CA file another tool's configuration names no longer widens
-   * what the app trusts.
-   */
   caCertHarvest: {
     before: "Listing GitLab hosts trusts each CA file glab's config names in a host's ca_cert",
     after: "Only the custom CA setting adds a CA to trust",
   },
   /**
-   * One of the old GitAuth behaviours the rebuild wrote and never called,
-   * dropped: the app signs in only to a host whose certificate it trusts.
-   * Today's app did it for gh as well as glab.
+   * The app signs in only to a host whose certificate it trusts.
    */
   degradedSignIn: {
     before:
@@ -247,14 +230,11 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after: "It stays unreachable, with the TLS error",
   },
   /**
-   * One of the old GitAuth behaviours the rebuild wrote and never called,
-   * dropped: the person types a host under the host list's Other
-   * instance…, so no list of past hosts is kept. It refuses only what is
-   * no host to send a token to (`typedHostOf`,
-   * packages/core/src/domain/gitAuth/provider.ts): text that looks like a
-   * token, text that is no host at all, a name with no dot other than
-   * localhost or an IPv6 literal, and an http:// host. The host picked last, which today's app reselected,
-   * is dropped with the lists.
+   * The person types a host under the host list's Other instance…, so no
+   * list of past hosts is kept. It refuses only what is no host to send a
+   * token to (`typedHostOf`, packages/core/src/domain/gitAuth/provider.ts):
+   * text that looks like a token, text that is no host at all, a name with
+   * no dot other than localhost or an IPv6 literal, and an http:// host.
    */
   recentHosts: {
     before:
@@ -265,8 +245,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
    * A form's Submit is its run, and a submitted form is Done, so it offers
    * what a Done block offers unless it stays done, as Finish does
    * (`runActionsOf`, packages/core/src/engine/session.ts): its run, as
-   * Submit, and its reset, as Undo Submit, rather than a form-only rule
-   * that hides one.
+   * Submit, and its reset, as Undo Submit.
    */
   submitStays: {
     before: "A submitted form hides Submit",
@@ -286,9 +265,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   /**
    * Each session keeps its own storage, so a new session's pages start
    * without what an earlier one stored. A local page's origin is its
-   * runbook's session's id (packages/app-main/src/runbookAssets.ts), where
-   * today's derives it from the runbook's path or remote URL
-   * (`runbookAssetHost`, electron/main/ipc/path-guard.ts).
+   * runbook's session's id (packages/app-main/src/runbookAssets.ts).
    */
   pageStoragePerSession: {
     before: "A runbook's local pages keep one storage for the runbook, across its sessions",
@@ -297,10 +274,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   },
   /**
    * The engine holds a person's mark that a step is done, in its session, so
-   * a new session starts with none. Today's hook keeps it in localStorage,
-   * under a key scoped to the runbook's identity
-   * (web/src/components/mdx/_shared/hooks/useBlockCompletion.ts), across
-   * every session of the runbook.
+   * a new session starts with none.
    */
   markedDonePerSession: {
     before:
@@ -313,11 +287,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
    * there offers three answers: delete it and clone, to start over; use it as
    * it is; or cancel. Only the person deletes the folder (an agent's delete
    * is Forbidden, `personOnlyChoice`), and a runbook test's step answers with
-   * `answer`. Today's agent clone deleted it with `overwrite: true`
-   * (web/src/components/mdx/GitClone/GitClone.tsx:702), after the person's
-   * approval while confirmRuns is on, its default; today's test CLI ran git
-   * clone into it (cli/test/executor.ts:2458), which git refuses unless the
-   * folder is empty.
+   * `answer`.
    */
   existingFolder: {
     before:
@@ -345,10 +315,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
    * A script task shows its next run before Run, so the person sees what Run
    * runs. A run sends the version of the next run its frame drew
    * (`RunBlock.nextRunVersion`), and the engine refuses one renewed since
-   * (`NextRunChanged`). Today's ScriptBlock.tsx ran with the values at the
-   * click, and its EnvVars.tsx printed each value, a sensitive input field's too,
-   * where a sensitive output showed as `<redacted>`
-   * (web/src/components/mdx/_shared/lib/outputOverrides.ts).
+   * (`NextRunChanged`).
    */
   commandPreview: {
     before:
@@ -360,10 +327,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   },
   /**
    * A chip that waits for a block's output goes to that block, where the
-   * person can run it; chips are otherwise as today's. Today's chip, waiting
-   * or not, types a value on a click (`ValueChip`,
-   * web/src/components/mdx/_shared/components/ValueChip.tsx); a waiting one's
-   * pencil does now.
+   * person can run it.
    */
   waitingChipLinks: {
     before:
@@ -382,8 +346,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
    * checkout's clone has only the time limit: the person picked the checkout
    * and can see its size, and many monorepo checkouts pass 100,000 files. A
    * folder Use existing takes is one the person put there, as it is, and
-   * isn't measured. Today's app sets a remote runbook's clone no limit
-   * either.
+   * isn't measured.
    */
   cloneLimits: {
     before:
@@ -398,9 +361,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
    * blocks.md, "Progress"). Each block a person acts on to make something
    * that later blocks, or the person, need is a step: a TemplateInline with
    * `generateFile` has Generate, which writes its file, and an Iframe with
-   * `outputs` has Submit, which gives later blocks its outputs. Today's
-   * counted neither, so a runbook with one shows a total one higher for
-   * each: kitchen-sink's 31 steps where today's shows 30.
+   * `outputs` has Submit, which gives later blocks its outputs.
    */
   producingSteps: {
     before:
@@ -441,9 +402,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
    * DirPicker's folders are its view data (blocks/dir-picker/block.ts,
    * `viewData`), which the engine reads for any block only once the session
    * is trusted, since a read reaches the person's machine as a run does.
-   * The trust prompt lists its tag by what its read does. Today's
-   * DirPicker listed as the runbook opened, with no trust
-   * (web/src/components/mdx/DirPicker/hooks/useDirPicker.ts, `fetchDirs`).
+   * The trust prompt lists its tag by what its read does.
    */
   dirPickerAfterTrust: {
     before: "DirPicker's dropdowns list the folders under its root as the runbook opens",
@@ -453,11 +412,8 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "No baseline fixture or old e2e spec reads DirPicker's dropdowns before trust: kitchen-sink.spec.ts checks only that its DirPicker shows its title and no error, which it still does. blocks/dir-picker/View.test.tsx, packages/core/src/engine/formViewData.test.ts and packages/app-renderer/src/trustPrompt.test.tsx test the new behaviour, and e2e/dir-picker.spec.ts drives it.",
   },
   /**
-   * Prerequisites' "What changed" (blocks/prerequisites/docs.mdx). Today's
-   * check read PATH again only for a tool it didn't find, and when it
-   * couldn't, said so in a warning in its logs, which stay closed, at the
-   * check's end (src/domain/prerequisites/check.ts:117). The engine reads
-   * PATH again before every check (`TaskBlock.freshPath`), and when it
+   * Prerequisites' "What changed" (blocks/prerequisites/docs.mdx). The engine
+   * reads PATH again before every check (`TaskBlock.freshPath`), and when it
    * can't, says so as the run starts, in a notice under the block's
    * description, which goes when the block runs again or is reset; its log
    * says so too.
@@ -471,9 +427,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "No baseline fixture or old e2e spec makes a read of PATH fail: a fixture's checks find their tools on the PATH the app has. e2e/system.spec.ts tests the notice, with a login shell that fails, and packages/core/src/engine/env.test.ts when the engine posts it and takes it away.",
   },
   /**
-   * The trust prompt's checkbox. Today's banner kept "Don't show me this
-   * again" in the window's localStorage, by the runbook's path
-   * (web/src/components/MDXContainer.tsx:161).
+   * The trust prompt's checkbox.
    */
   trustUntilChanged: {
     before:
@@ -484,9 +438,8 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "No baseline fixture or old e2e spec checks the banner's \"Don't show me this again\": each trusts its runbook in the session it opens. packages/core/src/engine/rememberedTrust.test.ts tests the new behaviour in the engine, packages/core/src/test-utils/sessionDatabaseContract.ts how the sessions database keeps it, packages/app-renderer/src/trustPrompt.test.tsx the prompt, and e2e/trust.spec.ts drives it.",
   },
   /**
-   * Template's and TemplateInline's render runs the boilerplate CLI, which
-   * today's app lets run as long as it takes. It is stopped past
-   * LIMITS.previewTimeLimitMillis (packages/core/src/domain/files/
+   * Template's and TemplateInline's render runs the boilerplate CLI. It is
+   * stopped past LIMITS.previewTimeLimitMillis (packages/core/src/domain/files/
    * renderTimeLimit.ts), as a command's preview is, for Generate, Update
    * and the next files the block shows.
    */
@@ -499,10 +452,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   },
   /**
    * Template's variable a form its `inputsId` names has too
-   * (`TaskBlock.inheritsFields`; blocks/template/docs.mdx). It was read-only
-   * and synced in the app, and today's test CLI took the imported value over
-   * a value a test set for it (cli/test/executor.test.ts, "gives a Template's
-   * shared variables the value of the block it imports"), saying nothing.
+   * (`TaskBlock.inheritsFields`; blocks/template/docs.mdx).
    */
   inheritedVariable: {
     before:
@@ -513,11 +463,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "No baseline fixture or old e2e spec sets such a variable. blocks/template/block.test.ts tests that a value typed in it is refused, and blocks/template/cli.test.ts that a test's input for it fails",
   },
   /**
-   * Template's "What changed" (blocks/template/docs.mdx). Today's Template
-   * waited only for the outputs its files read
-   * (web/src/components/mdx/Template/Template.tsx,
-   * `computeUnmetOutputDependencies`), so an empty field a file read as
-   * `{{ .inputs.X }}` rendered empty.
+   * Template's "What changed" (blocks/template/docs.mdx).
    */
   templateInputWait: {
     before: "A Template renders an empty field its files read as {{ .inputs.X }} as empty",
@@ -525,9 +471,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "Generate waits for the field to have a value, unless it has a default, as a Command waits for the values its env reads",
   },
   /**
-   * Today's app waited for a value at the path (web/src/lib/templateUtils.ts,
-   * `computeUnmetInputDependencies`), which a field that isn't a map never
-   * has. The engine refuses the read when the session opens
+   * The engine refuses the read when the session opens
    * (packages/core/src/engine/session.ts, `withKeyedReads`).
    */
   keyOfKeylessField: {
@@ -569,7 +513,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   },
   /**
    * A typed value that reads a field whose default reads it back can never
-   * be worked out. Today's app used the value as typed.
+   * be worked out.
    */
   typedValueLoop: {
     before:
@@ -579,11 +523,6 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     unpinned:
       "No baseline fixture or old e2e spec types such a value: no runbook_test.yml input in testdata/ holds {{ }}. packages/core/src/engine/form.test.ts tests the error for a value that reads itself, one that reads a default that reads it, and two that read each other, in every order the form lists them.",
   },
-  /**
-   * Today's app gave the blocks that read a typed value the {{ }} as
-   * written until the output it names existed; the rebuild waits for it, as
-   * it does for a default.
-   */
   typedValueWaits: {
     before:
       "A value typed with {{ }} that uses a block's output gives the blocks that read it the {{ }} as written until that block has run",
@@ -605,10 +544,6 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after:
       "It goes in a password box, which the window gets back empty, until the block has run; once it has, and the output isn't a secret, the value shows",
   },
-  /**
-   * Today's test CLI listed a runbook's configuration errors and failed no
-   * test case for them: only a step that ran a block with an error failed.
-   */
   testsFailOnConfigErrors: {
     before:
       "A runbook with configuration errors in blocks no step runs passes its test cases; the errors are listed",
@@ -620,7 +555,6 @@ export const CHANGES: Record<BehaviourChange, Change> = {
    * read (`RUNBOOK_FILE_LIMITS`, packages/core/src/document/files.ts;
    * docs/src/content/docs/authoring/migrating.mdx, "Limits"). The loader
    * refuses a path past the first four, and the parse counts the inputs.
-   * Today's app reads any path a block names, and any number of inputs.
    */
   fileLimits: {
     before: "A file or folder a block names, and the inputs its files read, have no limit",
@@ -633,8 +567,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
    * What reading a runbook may cost (packages/core/src/document/
    * expressionWork.ts, markdownWork.ts and mdx.ts; migrating.mdx,
    * "Limits"): each limit is checked as the runbook is read, so the app
-   * is not held for minutes by a runbook that takes them. Today's app
-   * reads any runbook, however long that takes.
+   * is not held for minutes by a runbook that takes them.
    */
   slowRunbooks: {
     before:
@@ -662,7 +595,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   },
   /**
    * The rebuilt app keeps its sessions in `v1`, in a database of its own,
-   * and reads nothing of today's, which sit in `v0` in the same user data
+   * and reads nothing of 0.35's, which sit in `v0` in the same user data
    * folder (packages/app-main/src/system/userData.ts). Left there, they
    * would sit on the disk unread, with the sign-in files of each session.
    */
@@ -675,9 +608,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   },
   /**
    * The token variables gh and glab read stay out of every git GitClone
-   * runs (`FORGE_TOKENS` in blocks/git-clone/run.ts). Today's git ran with
-   * the app's environment (electron/main/ipc/git.ts, gitSpawnEnv), where a
-   * credential helper of the person's could answer any host with one.
+   * runs (`FORGE_TOKENS` in blocks/git-clone/run.ts).
    */
   forgeTokensOutOfGit: {
     before:
@@ -688,11 +619,8 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "No baseline fixture or old e2e spec clones through a credential helper that reads a token from git's environment: the fixtures that clone blank GITHUB_TOKEN and GH_TOKEN (feature-demos/git-clone, kitchen-sink, next-app). blocks/git-clone/block.test.ts (\"a forge's token among the run's variables\") and cli.test.ts, with blocks/git-clone/testdata/credential-helper, test the new behaviour.",
   },
   /**
-   * Which token a clone sends without `gitAuthId`. Today's GitClone knew the
-   * provider of a URL only by its host's name (electron/main/ipc/git.ts:
-   * gitlab.com, or `isGitHubHost` with no known hosts), so a GitHub
-   * Enterprise Server or self-managed GitLab clone got no token without a
-   * login. The rule the token is read by is packages/core/src/domain/git/token-host.ts.
+   * Which token a clone sends without `gitAuthId`. The rule the token is read
+   * by is packages/core/src/domain/git/token-host.ts.
    */
   cloneTokenByHost: {
     before:
@@ -703,10 +631,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       'No baseline fixture or old e2e spec clones a GitHub Enterprise Server or self-managed GitLab host, or has both tokens for one host: none sets GITHUB_HOST, GH_HOST or GITLAB_HOST for a clone. blocks/git-clone/block.test.ts ("the token a clone sends") and packages/core/src/domain/git/token-host.test.ts test the new behaviour.',
   },
   /**
-   * The provider of a pull request block without `provider`. Today's took
-   * origin's host name, then GitHub (GitPullRequest.mdx, "Provider
-   * detection"); the rebuilt one reads the tokens the run has, so a
-   * self-managed GitLab named by GITLAB_HOST needs no `provider`.
+   * The provider of a pull request block without `provider`.
    */
   pullRequestProviderByToken: {
     before:
@@ -719,16 +644,15 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   /**
    * A block that takes `gitAuthId` and leaves it out, in a runbook with one
    * git credential block (packages/core/src/document/parse.ts,
-   * `unnamedGitCredentials`). Today's app warned of nothing, and its GitHub
-   * repository browser used any GitHub token the session held. The rebuilt
-   * browser and Labels list only through `gitAuthId`, so the warning says
-   * to name the block. No patch adds `gitAuthId` to the fixtures that warn:
-   * a warning fails no runbook test. In feature-demos/git-clone, naming the
-   * block would make the clones wait for a sign-in that
-   * generic-clone-public-repo and clone-with-show-file-tree-false never step.
-   * kitchen-sink's clone-test would pass either way, as its only test that
-   * steps the clone signs in first; it stays unnamed as the window's sample
-   * of the warning, which e2e/kitchen-sink.spec.ts expects.
+   * `unnamedGitCredentials`). The browser and Labels list only through
+   * `gitAuthId`, so the warning says to name the block. No patch adds
+   * `gitAuthId` to the fixtures that warn: a warning fails no runbook test.
+   * In feature-demos/git-clone, naming the block would make the clones wait
+   * for a sign-in that generic-clone-public-repo and
+   * clone-with-show-file-tree-false never step. kitchen-sink's clone-test
+   * would pass either way, as its only test that steps the clone signs in
+   * first; it stays unnamed as the window's sample of the warning, which
+   * e2e/kitchen-sink.spec.ts expects.
    */
   unnamedGitCredential: {
     before:
@@ -738,9 +662,8 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   },
   /**
    * GitAuth's hint when detection finds no login (`nothingFoundHintOf`,
-   * blocks/git-auth/block.ts). Today's app asked main whether gh and glab
-   * were installed (vcs:cli-status) to pick one of two hints. The rebuilt
-   * block says one that holds either way, so nothing probes for the CLI.
+   * blocks/git-auth/block.ts). The block says one that holds either way, so
+   * nothing probes for the CLI.
    */
   cliInstallHint: {
     before:
@@ -750,11 +673,8 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   },
   /**
    * A host picked in the signed-out GitAuth form (CheckAgain with
-   * `targets`, packages/core/src/engine/credentials.ts, `lookAt`). Today's
-   * GitAuth ran its detection again at the host picked
-   * (web/src/components/mdx/GitAuth/GitAuth.tsx) and signed in with what it
-   * found, as a block locked to its provider does at start. The rebuilt
-   * block looks there alone, on a provider of its own, and offers what it
+   * `targets`, packages/core/src/engine/credentials.ts, `lookAt`). The block
+   * looks there alone, on a provider of its own, and offers what it
    * finds to confirm: the person picked a host to look at, not a login.
    */
   hostPickConfirms: {

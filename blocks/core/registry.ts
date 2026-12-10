@@ -74,7 +74,6 @@ export type FindingsOf<B> = B extends { readonly variants: ReadonlyArray<infer V
     ? F
     : never
 
-/** A block's view data (`ViewData`), or never for one that declares none. */
 type ViewDataDeclared<B> = B extends { readonly viewData?: infer D } ? NonNullable<D> : never
 
 /**
@@ -96,7 +95,6 @@ export type BlockTags<R extends Registry> = {
 }[keyof R] &
   string
 
-/** The variants of `E`, a block or a chooser: the block itself, or each of the chooser's. */
 type VariantsOf<E> = E extends { readonly variants: ReadonlyArray<infer V> } ? V : E
 
 /** The tags of `R`'s blocks of class `C`, and of its choosers with a variant of class `C`. */
@@ -235,8 +233,7 @@ export const findingsSchemaOf = (block: AnyBlock): Schema.Codec<unknown, unknown
  * and what its members make it give. A task that names the path it makes a
  * repository in (`TaskBlock.repository`) provides `repository`, and a
  * credential block that maps its values to a git credential
- * (`CredentialBlock.gitCredential`) provides `git-credential`, so neither
- * can be listed without the member that serves it, or the reverse.
+ * (`CredentialBlock.gitCredential`) provides `git-credential`.
  */
 export function providesOf(block: AnyBlock): ReadonlyArray<Capability> {
   switch (block.class) {
@@ -341,7 +338,6 @@ function blockProblems(tag: string, block: AnyBlock): ReadonlyArray<string> {
   return problems
 }
 
-/** What is wrong with a chooser's variants (`Chooser`). */
 function chooserProblems(tag: string, chooser: AnyChooser): ReadonlyArray<string> {
   const problems: string[] = []
   if (chooser.variants.length < 2) problems.push(`${tag}: a chooser has two or more variants`)

@@ -45,7 +45,6 @@ export const GH_ENV_OVERRIDES: CliEnvOverrides = {
   set: { GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1" },
 }
 
-// Re-exported here so existing importers keep working.
 export { ENV_PREFIX_PATTERN }
 
 /**
@@ -101,8 +100,7 @@ export interface GitHubEnvCredential {
    * both-set-and-differ visibility: set to the LOSING variable when both
    * GITHUB_TOKEN and GH_TOKEN are set with different values, so the UI can
    * surface "GH_TOKEN is also set and differs; Runbooks used GITHUB_TOKEN —
-   * gh would use GH_TOKEN." (we keep the golang-tested GITHUB_TOKEN > GH_TOKEN
-   * order; gh itself prefers GH_TOKEN).
+   * gh would use GH_TOKEN." (gh itself prefers GH_TOKEN).
    */
   readonly shadowedVar?: string
 }
@@ -188,9 +186,8 @@ export const githubSessionEnv = (
 /**
  * Detect a GitHub token for `host` (default github.com) from environment
  * variables, per the gh-convention host binding above: GITHUB_TOKEN then
- * GH_TOKEN (golang-parity order, beta-v0.9.0 api/remote_token_test.go) for
- * the standard-bound host; GH_ENTERPRISE_TOKEN then GITHUB_ENTERPRISE_TOKEN
- * for the GHES host GH_HOST names.
+ * GH_TOKEN for the standard-bound host; GH_ENTERPRISE_TOKEN then
+ * GITHUB_ENTERPRISE_TOKEN for the GHES host GH_HOST names.
  *
  * With a `prefix` (the `{env:{prefix}}` variant), looks up the same names
  * with the prefix (`<PREFIX>GITHUB_TOKEN`, …), bound by `<PREFIX>GH_HOST`.
@@ -215,9 +212,8 @@ const GH_CLI_SCOPE_PATTERN = /Token scopes?:\s*(.+)/
 
 /**
  * Parse OAuth scopes from `gh auth status` output. Tolerates singular
- * "Token scope:", single/double/no quotes, and stray whitespace (the golang
- * test matrix). Returns undefined when no scopes line is present.
- * Exported for testing.
+ * "Token scope:", single/double/no quotes, and stray whitespace. Returns
+ * undefined when no scopes line is present. Exported for testing.
  */
 export function parseGhCliScopes(statusOutput: string): string[] | undefined {
   const match = GH_CLI_SCOPE_PATTERN.exec(statusOutput)
@@ -238,8 +234,8 @@ export function parseGhCliScopes(statusOutput: string): string[] | undefined {
  * Supplement scopes for a CLI-sourced token via
  * `gh auth status --hostname <host>`: fine-grained PATs have no
  * X-OAuth-Scopes header, but gh knows its own token's scopes. Output goes to
- * either stream depending on gh version, so both are parsed (golang used
- * CombinedOutput). Failures are ignored — scopes are advisory enrichment.
+ * either stream depending on gh version, so both are parsed. Failures are
+ * ignored — scopes are advisory enrichment.
  */
 export const cliScopes = (host: string = DEFAULT_GITHUB_HOST) =>
   Effect.gen(function* () {

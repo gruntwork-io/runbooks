@@ -198,7 +198,6 @@ const addCounts = (a: PlanCounts, b: PlanCounts): Counting => ({
   move: a.move + b.move,
 })
 
-/** A unit with no plan to show. */
 const unplannedUnit = (name: string): PlanUnit => ({
   name,
   planned: false,
@@ -207,7 +206,6 @@ const unplannedUnit = (name: string): PlanUnit => ({
   outputs: [],
 })
 
-/** A unit whose plan file wasn't read, or couldn't be: `error` says why. */
 const unreadUnit = (name: string, error: string): PlanUnit => ({ ...unplannedUnit(name), error })
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
@@ -902,7 +900,6 @@ interface FromReport {
   readonly cause?: string
 }
 
-/** What `entry` gives a unit: its result, and its reason and cause where it has them. */
 const fromReport = (entry: ReportEntry): FromReport => ({
   result: entry.result,
   ...(entry.reason ? { reason: entry.reason } : {}),
@@ -939,7 +936,6 @@ const REPORT_UNIT_CHARS = JSON.stringify({ ...unplannedUnit(""), result: "failed
 export function mergingFileSummaries(heldChars: number): FileMerge {
   /** The units held, in order by name. */
   const held: Sized[] = []
-  /** The names of the units held. */
   const heldNames = new Set<string>()
   /** The length of the held units' JSON. */
   let size = 0
@@ -974,7 +970,6 @@ export function mergingFileSummaries(heldChars: number): FileMerge {
     return -1
   }
 
-  /** Takes the unit at `index` out of what is held. */
   const remove = (index: number): Sized | undefined => {
     const [entry] = held.splice(index, 1)
     if (entry !== undefined) {

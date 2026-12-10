@@ -1,7 +1,7 @@
 /**
- * The saved sessions, as today's Sessions dialog has them. File > Switch
- * Session… (`SessionRequests.switchSession`) opens it, and so does a new
- * session's notice after a finished one, with a session open or none:
+ * The saved sessions. File > Switch Session… (`SessionRequests.switchSession`)
+ * opens it, and so does a new session's notice after a finished one, with a
+ * session open or none:
  *
  * - Every saved session, grouped by runbook, the runbook the window shows
  *   first, each with when it was last used, and Finished when a run or a
@@ -286,8 +286,6 @@ function SessionsList({
   const groups = groupByRunbook(listed?.sessions ?? [], query, current?.path)
   return (
     <AppModal
-      // The dialog's own width, as today's: it asked for max-w-2xl, which
-      // the dialog's sm:max-w-lg overrode from a small window up.
       className="sessions-dialog"
       backdrop="sessions-backdrop"
       onClose={onClose}

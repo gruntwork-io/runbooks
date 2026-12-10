@@ -2,14 +2,12 @@
  * The form a boilerplate config gives: the variables of a `boilerplate.yml`
  * as a `FormSpec`, read from the data its YAML holds. A form block reads its
  * fields through it, from a file its `path` names or from the YAML inside
- * it, and a Template's variables will be read through it too.
+ * it.
  *
  * Each setting is read here, once. Each way a setting can be malformed is a
  * problem at the path of what is wrong in the data, so that whoever holds
  * the YAML can give the line, and each problem names the field it is on. A
- * problem is a configuration error, and the form is not made: today's app
- * warned about some of these and ignored the setting, and passed others
- * through.
+ * problem is a configuration error, and the form is not made.
  *
  * What the docs say the form takes leniently, it still takes: a missing or
  * unknown type, in any case, is `string`, and an unknown validation is
@@ -60,9 +58,9 @@ export interface ConfigRead {
 
 /**
  * What a setting that does nothing where it is written is, such as an
- * `x-schema` on a string: a warning, and the form is read without it, as
- * earlier versions ignored it; or, as "problems", a configuration error.
- * This is the one place that says which.
+ * `x-schema` on a string: a warning, and the form is read without it;
+ * or, as "problems", a configuration error. This is the one place
+ * that says which.
  */
 const IGNORED_SETTING: IgnoredAs = "warnings"
 
@@ -540,7 +538,7 @@ function elementTypeOf(raw: unknown): ElementType {
 /**
  * Whether each section `x-sections` names starts folded. Naming a section
  * no field is in is a problem; a section named twice takes its last
- * settings, as today.
+ * settings.
  */
 function foldedOf(
   raw: unknown,

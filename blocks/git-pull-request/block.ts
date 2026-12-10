@@ -11,7 +11,7 @@
  *   the host it is for, which must be the host of the repository's origin
  *   (`run.ts`).
  * - It pushes (`push`), so it is external: a runbook test never runs it.
- * - Its outputs are `PR_ID` and `PR_URL`, as today's.
+ * - Its outputs are `PR_ID` and `PR_URL`.
  */
 import { Effect, Schema } from "effect"
 import {
@@ -32,14 +32,14 @@ import { PullRequestFindings } from "./findings.ts"
 import { pullRequestLookup } from "./lookup.ts"
 import { DEFAULT_COMMIT_MESSAGE, OUTPUTS, runPullRequest } from "./run.ts"
 
-/** The folded section the commit's settings are in, as today's form folds them. */
+/** The folded section the commit's settings are in. */
 export const COMMIT_SECTION = "Customize commit"
 
 /**
- * A branch prop: empty means unset, as today; otherwise a name git takes
- * for a new branch. One that reads other values (`add-{{ .inputs.Name }}`)
- * is not checked here: the form fills it from the forms the block reads,
- * and a run checks the name it comes to.
+ * A branch prop: empty means unset; otherwise a name git takes for a new
+ * branch. One that reads other values (`add-{{ .inputs.Name }}`) is not
+ * checked here: the form fills it from the forms the block reads, and a run
+ * checks the name it comes to.
  */
 const BranchName = Schema.String.check(
   Schema.makeFilter((written: string) =>
@@ -48,7 +48,6 @@ const BranchName = Schema.String.check(
 )
 
 export const GitPullRequestProps = Schema.Struct({
-  /** Today's default title, "Create Pull Request" or "Create Merge Request", is gone. */
   title: requiredTitle('name it, such as title="Open a pull request"'),
   provider: Schema.optionalKey(
     Schema.Literals(PROVIDERS).annotate({
@@ -139,7 +138,6 @@ export const formOf = (p: GitPullRequestProps): FormSpec => {
         type: "string",
         multiline: true,
         markdown: true,
-        // As today's box had it.
         placeholder: "Describe the changes...",
         ...startingWith(p.prefilledPullRequestDescription),
       },
@@ -256,7 +254,6 @@ export const gitPullRequest = defineTask({
   folds: ["form"],
   lookup: pullRequestLookup,
   instruction: instructionOf,
-  // Today's button: `Create ${noun.singular}`, and `Creating ${noun.singular}...` while it runs.
   labels: (p) => {
     const { title } = formNoun(p.provider)
     return { run: `Create ${title}`, running: `Creating ${title}...` }
@@ -267,15 +264,15 @@ export const gitPullRequest = defineTask({
 })
 
 /*
- * GitPullRequest's two other tags, as today's, each with `provider` locked:
- * an author who sets `provider` on one gets a configuration error. Each
- * needs `title` and `repository`, as GitPullRequest does, and its form,
- * words and instruction are the provider's, from the locked prop.
+ * GitPullRequest's two other tags, each with `provider` locked: an author
+ * who sets `provider` on one gets a configuration error. Each needs `title`
+ * and `repository`, as GitPullRequest does, and its form, words and
+ * instruction are the provider's, from the locked prop.
  */
 
 export const gitHubPullRequest: Alias<typeof GitPullRequestProps> = {
   name: "GitHubPullRequest",
-  // It first shipped in v0.11.0 (643473eb), as a block of its own.
+  // It first shipped in v0.11.0, as a block of its own.
   since: "0.11.0",
   of: "GitPullRequest",
   locked: { provider: "github" },

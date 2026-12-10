@@ -1,10 +1,9 @@
 /**
- * A log search's matches, painted with the CSS Custom Highlight API, as
- * today's log view paints them: the log's text stays as it is in the page, for
- * find in page to read: a line's text nodes, with its colours' and links'
- * elements between them. app.css colours the two names; find in page's own
- * tests read the current match by `LOG_ACTIVE_HIGHLIGHT`. Without the API
- * (jsdom), nothing is painted.
+ * A log search's matches, painted with the CSS Custom Highlight API: the
+ * log's text stays as it is in the page, for find in page to read: a line's
+ * text nodes, with its colours' and links' elements between them. app.css
+ * colours the two names; find in page's own tests read the current match by
+ * `LOG_ACTIVE_HIGHLIGHT`. Without the API (jsdom), nothing is painted.
  */
 
 /** Every match of the open log searches. */
@@ -58,7 +57,7 @@ export function clearLogMatches(owner: object): void {
 
 /**
  * A Range over characters `start` to `end` of the text `el` draws, across
- * its text nodes, as today's rangeInRun; null when it draws fewer.
+ * its text nodes; null when it draws fewer.
  */
 export function textRange(el: Element, start: number, end: number): Range | null {
   const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT)

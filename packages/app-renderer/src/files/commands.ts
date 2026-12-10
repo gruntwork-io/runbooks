@@ -1,9 +1,9 @@
 /**
- * The files package's palette command, as today's has it: "Show generated
- * files" or "Hide generated files", under Navigate while a runbook is open,
- * whichever the layout calls for. From 1250px wide it shows or hides the
- * Files panel beside the runbook; narrower, it shows the files in place of
- * the runbook, or the runbook back, as the Code and Markdown toggle does
+ * The files package's palette command: "Show generated files" or "Hide
+ * generated files", under Navigate while a runbook is open, whichever the
+ * layout calls for. From 1250px wide it shows or hides the Files panel
+ * beside the runbook; narrower, it shows the files in place of the runbook,
+ * or the runbook back, as the Code and Markdown toggle does
  * (filesPanel.tsx). The palette's moves to a place in the runbook bring it
  * back first (`revealRunbook`).
  */
@@ -20,8 +20,7 @@ export interface GeneratedFilesShown {
    * Brings the runbook back into view, and returns once it is on screen:
    * narrow, the Code toggle shows the files in its place, and this is
    * Markdown's; wide, the runbook stays in view. Go to a page and Jump to
-   * section call it first (palette/commands.ts), as today's palette calls
-   * `onRevealRunbook`.
+   * section call it first (palette/commands.ts).
    */
   readonly revealRunbook: () => void
 }

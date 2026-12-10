@@ -1,9 +1,9 @@
 /**
- * The Files panel's Changed files view of a repository, as today's, from
- * what the engine read (`GetRepositoryChanges`): how many files changed and
- * their lines added and deleted, a tree of the changed files, and each
- * file's card with its diff. Picking a file in the tree opens its card and
- * scrolls to it.
+ * The Files panel's Changed files view of a repository, from what the
+ * engine read (`GetRepositoryChanges`): how many files changed and their
+ * lines added and deleted, a tree of the changed files, and each file's
+ * card with its diff. Picking a file in the tree opens its card and scrolls
+ * to it.
  */
 import { useState } from "react"
 import type { RepositoryChanges } from "@runbooks/core/protocol"
@@ -11,10 +11,10 @@ import { ChangeIcon, changeWord, DiffCard, diffCardId, Proportion } from "./diff
 import { FileTree } from "./fileTree.tsx"
 import { filesInTreeOrder, rowsOf, type TreeNode, treeOf } from "./tree.ts"
 
-/** Past this many files, every card starts folded, as today's. */
+/** Past this many files, every card starts folded. */
 export const FOLD_CARDS_OVER = 25
 
-/** Past this many files, every folder of the tree starts closed, as today's. */
+/** Past this many files, every folder of the tree starts closed. */
 export const CLOSE_FOLDERS_OVER = 200
 
 /** "1 changed file", "3 changed files". */

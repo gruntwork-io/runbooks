@@ -1,16 +1,16 @@
 /**
- * The rules of the divider between the runbook and the Files panel, as
- * today's: the runbook is at least 400px wide and leaves the panel at least
+ * The rules of the divider between the runbook and the Files panel:
+ * the runbook is at least 400px wide and leaves the panel at least
  * 432px (27rem, the panel's 25rem and the divider's room), an arrow key
  * moves it 16px, and the width the person dragged is the
- * `Settings.runbookWidth` the engine keeps, null for the layout's own. Not
- * as today's: a press drags only once it moves past `DRAG_THRESHOLD`.
+ * `Settings.runbookWidth` the engine keeps, null for the layout's own.
+ * A press drags only once it moves past `DRAG_THRESHOLD`.
  */
 
 /** The narrowest the runbook's pane is dragged. */
 export const MIN_RUNBOOK_WIDTH = 400
 
-/** What the pane leaves the divider and the panel, at the least: `max-width: calc(100% - 27rem)` in app.css. */
+/** What the pane leaves the divider and the panel, at the least: `max-w-[calc(100%-27rem)]` in app.css. */
 export const PANEL_ROOM = 432
 
 /** How far an arrow key moves the divider. */

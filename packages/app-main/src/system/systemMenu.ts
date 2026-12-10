@@ -3,8 +3,7 @@
  * app menu on macOS, editing, reload and zoom, the window's), File's Open
  * Runbook… and Close Runbook, Help's links, and the items the window runs,
  * macOS's Preferences…, File > Open from URL…, Edit > Find…, Find Next
- * and Find Previous and View > Command Palette…, each with today's id and
- * accelerator. What an item does in main
+ * and Find Previous and View > Command Palette…. What an item does in main
  * comes in as `SystemActions`. Open Runbook…'s is `askToOpenRunbook`,
  * which the welcome screen's Open Runbook (the `openRunbook` app command)
  * runs too. Close Runbook's is `closeRunbook`, which the window's Header
@@ -56,7 +55,6 @@ export function systemMenu(platform: NodeJS.Platform, actions: SystemActions): M
   const appMenu: MenuEntry[] = mac
     ? [
         { menu: "app", section: "about", item: { role: "about" } },
-        // Today's has no Preferences… on Linux and Windows, nor an id for it.
         {
           menu: "app",
           section: "settings",
@@ -224,9 +222,9 @@ export interface OpenRunbookOptions {
  * Asks for a runbook file or folder in the OS's dialog over `window`, and
  * opens the one chosen as a later launch does (`waitToOpen`), in place of
  * the runbook the window shows. The dialog starts in the shown runbook's
- * folder, as today's, and in the OS's own when none is shown: `client`, a person's, lists the sessions `shownSession`
- * finds it in. Cancelled, it does nothing. Why it could not ask goes to
- * `log`.
+ * folder, and in the OS's own when none is shown: `client`, a person's,
+ * lists the sessions `shownSession` finds it in. Cancelled, it does
+ * nothing. Why it could not ask goes to `log`.
  */
 export const askToOpenRunbook = (
   client: EngineClient,

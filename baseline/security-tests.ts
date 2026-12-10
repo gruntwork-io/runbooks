@@ -1,6 +1,6 @@
 /**
  * The security regression tests the rebuild must carry, by name. Each guard
- * lists today's tests word for word, in the old app's files, as the record
+ * lists tests word for word, in the old app's files, as the record
  * of where each came from. The new tree ports each test under the same
  * name, at the place `portsTo` names, or under the name `PORTED_AS` gives.
  *

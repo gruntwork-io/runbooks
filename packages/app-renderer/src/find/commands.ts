@@ -82,8 +82,8 @@ export function onFindCommand(handle: (command: FindCommand) => void): () => voi
 
 /**
  * The action a key press asks for: Cmd+F, Cmd+G and Shift+Cmd+G on macOS,
- * Ctrl+F, Ctrl+G and Shift+Ctrl+G elsewhere, as today's Edit menu binds them
- * (CmdOrCtrl). On macOS, Ctrl+F stays the text field's move forward.
+ * Ctrl+F, Ctrl+G and Shift+Ctrl+G elsewhere (CmdOrCtrl). On macOS, Ctrl+F
+ * stays the text field's move forward.
  */
 function shortcutAction(event: KeyboardEvent, mac: boolean): FindAction | undefined {
   const modifier = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey

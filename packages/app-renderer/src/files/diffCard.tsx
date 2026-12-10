@@ -1,9 +1,9 @@
 /**
- * A changed repository file's card in the Files panel, as today's: a header
- * that folds the card, with how the file changed, its path, a button that
- * copies the path, and its counts of added and deleted lines; and under it
- * the file's diff against the commit, its unchanged runs folded behind
- * "Expand N hidden lines", or why it has none.
+ * A changed repository file's card in the Files panel: a header that folds
+ * the card, with how the file changed, its path, a button that copies the
+ * path, and its counts of added and deleted lines; and under it the file's
+ * diff against the commit, its unchanged runs folded behind "Expand N
+ * hidden lines", or why it has none.
  */
 import {
   ArrowDownToLine,
@@ -28,7 +28,6 @@ import { sizeText } from "./words.ts"
 
 type Change = RepositoryChange["change"]
 
-/** How a file changed, as a word and the icon today's panel shows. */
 const CHANGES = {
   created: { word: "Added", Icon: FilePlus },
   modified: { word: "Modified", Icon: FileDiff },
@@ -45,8 +44,8 @@ export function ChangeIcon({ change }: { readonly change: Change }) {
 const BOXES = ["first", "second", "third", "fourth", "fifth"] as const
 
 /**
- * Today's five boxes of a file's or a repository's added and deleted
- * lines: each kind that has a line at least one box, and grey for none.
+ * Five boxes of a file's or a repository's added and deleted lines: each kind
+ * that has a line at least one box, and grey for none.
  */
 export const proportionOf = (
   additions: number,
@@ -93,7 +92,7 @@ export function DiffCard({
 }: {
   readonly file: RepositoryChange
   readonly folded: boolean
-  /** Picked in the tree: today's ring around the card. */
+  /** Picked in the tree: a ring around the card. */
   readonly selected: boolean
   readonly onFold: () => void
 }) {

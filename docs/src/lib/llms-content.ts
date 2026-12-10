@@ -3,7 +3,7 @@ import path from "node:path";
 // These are internal Starlight modules. We import via a relative path to bypass
 // the package.json exports map, which doesn't expose utils publicly. Since
 // Starlight 0.42 the package ships compiled JavaScript with type declarations
-// under dist/ (no more TypeScript sources), so these paths track that layout.
+// under dist/, so these paths track that layout.
 import { getSidebar } from "../../node_modules/@astrojs/starlight/dist/utils/navigation.js";
 import { routes } from "../../node_modules/@astrojs/starlight/dist/utils/routing/index.js";
 import { slugToPathname } from "../../node_modules/@astrojs/starlight/dist/utils/slugs.js";
@@ -47,7 +47,6 @@ const INLINE_CODE_RE = /(?<!`)(`+)(?!`)(.*?)(?<!`)\1(?!`)/g;
 /** An MDX component tag that MDX didn't see escaped, as `\<Inputs\>` is. */
 const COMPONENT_TAG_RE = /(?<!\\)<\/?([A-Z][A-Za-z]*)/;
 
-/** Applies `fn` to the parts of a prose line outside its inline code spans. */
 function outsideInlineCode(line: string, fn: (text: string) => string): string {
   let result = "";
   let last = 0;
@@ -75,6 +74,7 @@ function fenceFor(text: string): string {
  */
 function toMarkdown(body: string, pageId: string): string {
   const out: string[] = [];
+  // The fence of the code block being copied, if any: emit keeps its blank lines.
   let fence: string | undefined;
   // The <Aside>s, ::: directives and <TabItem>s the line is in, innermost
   // last. An Aside or directive is a blockquote. `indent` is how far the
@@ -212,7 +212,6 @@ function collectPages(entries: SidebarEntry[], trail: string[], pages: Page[]): 
   }
 }
 
-/** A page's heading: the sidebar groups it sits in, then its title. */
 function pageHeading({ route, trail }: Page): string {
   return [...trail, route.entry.data.title || route.id].join(" › ");
 }

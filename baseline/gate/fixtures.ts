@@ -1,7 +1,7 @@
 /**
  * The baseline gate's fixtures: every fixture in `FIXTURES`, with the
- * behaviour-change patches that rewrite fixtures applied, through the
- * rebuilt `runbooks test`:
+ * behaviour-change patches that rewrite fixtures applied, through
+ * `runbooks test`:
  *
  *   just gate-fixtures [folder...]   (bun baseline/gate/fixtures.ts [folder...])
  *

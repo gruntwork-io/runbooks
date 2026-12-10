@@ -1,5 +1,5 @@
 /**
- * The find bar: find in page, as today's app has it.
+ * The find bar: find in page.
  *
  * - Find… (Cmd/Ctrl+F, or `find` and `findInPage` in commands.ts) opens it,
  *   or puts focus back in its input, with its text selected. It keeps its

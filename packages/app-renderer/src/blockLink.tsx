@@ -1,13 +1,12 @@
 /**
- * A link to a block's frame, as the old app's `BlockLink` is: the frame's
- * element id, a scroll that brings the frame to the middle of the window,
- * and the link itself, which the frame's "Waiting for:" list, the page's
- * notes and a form's waiting chip draw. On the page shown it scrolls only,
- * as 0.35 and earlier did; a form's waiting chip moves focus to the frame
- * too (`focus`), this app's own choice, so a person at the keyboard goes on
- * from the block the chip waits for. A frame on a page of the runbook the
- * window hides (`pages.tsx`) shows its page first, and takes focus: the page
- * the link was on is hidden by it, and focus would fall to nothing.
+ * A link to a block's frame: the frame's element id, a scroll that brings
+ * the frame to the middle of the window, and the link itself, which the
+ * frame's "Waiting for:" list, the page's notes and a form's waiting chip
+ * draw. On the page shown it scrolls only; a form's waiting chip moves focus
+ * to the frame too (`focus`), so a person at the keyboard goes on from the
+ * block the chip waits for. A frame on a page of the runbook the window
+ * hides (`pages.tsx`) shows its page first, and takes focus: the page the
+ * link was on is hidden by it, and focus would fall to nothing.
  */
 import { createContext, type ReactNode, useContext } from "react"
 import { tellJumped } from "./jumps.ts"
@@ -28,7 +27,7 @@ export const PagesContext = createContext<Pages>({ show: () => false })
 /** The element id of a block's frame, which a link to the block scrolls to. */
 export const frameId = (block: string): string => `runbook-block-${block}`
 
-/** Scrolls the frame of `block` to the middle of the window, as the old app's `BlockLink` does. */
+/** Scrolls the frame of `block` to the middle of the window. */
 export function scrollToBlock(
   document: {
     readonly getElementById: (

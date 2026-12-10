@@ -1,8 +1,6 @@
 /**
- * The terminal escape sequences in a run's log, as today's log view reads
- * them (web/src/lib/logs.ts, with main's draft #1748: an OSC ends at its
- * first BEL or ST). Found by character, not by regex: a regex
- * that matches the escape character trips no-control-regex
+ * The terminal escape sequences in a run's log. Found by character, not by
+ * regex: a regex that matches the escape character trips no-control-regex
  * (packages/core/src/domain/gitAuth/live.ts reads control characters the
  * same way).
  */
@@ -22,7 +20,7 @@ const isAny = (char: string | undefined) =>
 
 /**
  * The end of the sequence that starts with the ESC at `at`, or -1 when none
- * does, as ANSI_REGEX matches one with main's draft #1748:
+ * does:
  *
  * - CSI: ESC [, parameters (digits, `;`, `?`), a letter. Colours, cursor moves.
  * - OSC: ESC ], up to its first BEL or ST; else up to the next ESC, or the
@@ -56,7 +54,6 @@ export function stripAnsi(text: string): string {
     }
     kept += text.slice(at, esc)
     const end = sequenceEnd(text, esc)
-    // Not a sequence: the ESC stays, as today's.
     if (end < 0) {
       kept += ESC
       at = esc + 1
@@ -66,15 +63,16 @@ export function stripAnsi(text: string): string {
 }
 
 /**
- * `text` without what ansi-to-react can't draw, as today's stripNonColorAnsi:
- * character set designations (ESC ( B, from tput sgr0), then OSC sequences (ESC
- * ] ... BEL or ST, such as gh's background colour queries), the ST optional.
+ * `text` without what ansi-to-react can't draw: character set designations (ESC
+ * ( B, from tput sgr0), then OSC sequences (ESC ] ... BEL or ST, such as gh's
+ * background colour queries), the ST optional.
  */
 export function stripNonColorAnsi(text: string): string {
   if (!text.includes(ESC)) return text
   return withoutEach(withoutEach(text, charsetEnd), oscEnd)
 }
 
+/** The end of ESC, one of `()*` `/+-`, and the character after it if any, at `at`; else -1. */
 function charsetEnd(text: string, at: number): number {
   const next = text[at + 1]
   if (next === undefined || !"()*/+-".includes(next)) return -1
@@ -176,10 +174,9 @@ export function drawnText(text: string): string {
 
 /**
  * The text TerminalText draws for a line of output (`terminalText.tsx`), so
- * a search matches what is on screen, as today's shownText. A line with
- * colour goes through ansi-to-react, which drops its CSI sequences; any
- * other line shows without its escape sequences. terminalText.test.tsx
- * checks the two agree.
+ * a search matches what is on screen. A line with colour goes through
+ * ansi-to-react, which drops its CSI sequences; any other line shows
+ * without its escape sequences. terminalText.test.tsx checks the two agree.
  */
 export function shownText(text: string): string {
   const drawn = drawnText(text)

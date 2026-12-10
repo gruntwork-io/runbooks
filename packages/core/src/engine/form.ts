@@ -89,7 +89,6 @@ interface Entry {
   readonly field: Field
   /** The field's description as the window walks it, parsed once, when the form is made. */
   readonly description: TreeNode
-  /** The section it is in (`Field.section`), as the form's spec lists it. */
   readonly section: Section | undefined
   /** Absent while the field is empty. */
   readonly value: Held<FieldValue> | undefined
@@ -178,9 +177,9 @@ function fill(field: Field, value: FieldValue | undefined): Held<FieldValue> | u
 
 /**
  * What a field starts with: its default, else what its control shows
- * untouched, as today's form and `runbooks test` start it: an unticked
- * box, or a tuple's elements, false for a bool and "" for any other, in
- * position order (an object's whole-number keys come in that order).
+ * untouched: an unticked box, or a tuple's elements, false for a bool and
+ * "" for any other, in position order (an object's whole-number keys come
+ * in that order).
  */
 const startOf = (field: Field): FieldValue | undefined =>
   field.default ??
@@ -428,10 +427,9 @@ type Holds = "default" | "typed"
 
 /**
  * The template the entry holds while it is asked for: its linked default
- * as written (`followsLink`), or a value typed with `{{ }}` in it, as
- * today's app renders one (`resolveInputTemplates`). A sensitive field's
- * typed value is taken as typed: a secret is text, and nobody sees what
- * it would come to.
+ * as written (`followsLink`), or a value typed with `{{ }}` in it. A
+ * sensitive field's typed value is taken as typed: a secret is text,
+ * and nobody sees what it would come to.
  */
 function holdsOf(entry: Entry): Holds | undefined {
   if (followsLink(entry)) return "default"
@@ -864,9 +862,8 @@ function partRefusal(
  * Whether nobody has edited the field: it holds the value it started with
  * (`startOf`), compared by content, and none of its template's parts has a
  * value entered. A person who sets a field back to its default has left it
- * unedited, as today's app counts it. A text box with no default emptied
- * holds `""`, which is an edit there too; a number box emptied holds
- * nothing, as it started.
+ * unedited. A text box with no default emptied holds `""`, which is an
+ * edit there too; a number box emptied holds nothing, as it started.
  */
 const isUnedited = (entry: Entry): boolean =>
   entry.entered.size === 0 && sameValue(revealed(entry), startOf(entry.field))
@@ -1056,12 +1053,11 @@ export function fieldOutputsOf(form: Form): ReadonlyMap<BlockId, ReadonlySet<str
  * field the input names (the part before its first `.`): `absent` for a
  * form without that field; `empty` while the field is asked for, has no
  * error, and gives a task nothing at `input`, so the block waits for a
- * value (#489); otherwise `ready`. Nothing is `""`, or no entry at a map's
- * key. A default, `""` included, lets the field itself stay `""`, as
- * today's app has it, but not a key in it. A field with an error, or one
- * that waits, holds the block already, as the form's own check
- * (`isReadable`), and a field its `showWhen` hides is not asked for: it
- * gives its default.
+ * value; otherwise `ready`. Nothing is `""`, or no entry at a map's key. A
+ * default, `""` included, lets the field itself stay `""`, but not a key
+ * in it. A field with an error, or one that waits, holds the block
+ * already, as the form's own check (`isReadable`), and a field its
+ * `showWhen` hides is not asked for: it gives its default.
  *
  * The form is checked once for every input asked of the function it
  * returns, as `inputReader` does: a check costs about what the form holds,

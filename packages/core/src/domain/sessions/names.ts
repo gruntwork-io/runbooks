@@ -1,8 +1,7 @@
 /**
  * Names for sessions that a person can read and say: an adjective and a noun,
- * as in `elegant-elephant`, today's app's. The
- * engine names each session it starts, the window shows the name, and no
- * two saved or open sessions share one.
+ * as in `elegant-elephant`. The engine names each session it starts, the
+ * window shows the name, and no two saved or open sessions share one.
  */
 
 const ADJECTIVES = [

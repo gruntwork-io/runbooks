@@ -158,7 +158,6 @@ import {
 import { SettingsStore } from "./settings.ts"
 import { watchSession } from "./watcher.ts"
 
-/** Serves one protocol command, with the command's own payload, success and error types. */
 type Command<R extends Rpc.Any, Requires = never> = (
   payload: Rpc.Payload<R>,
 ) => Effect.Effect<Rpc.Success<R>, Rpc.Error<R>, Requires>
@@ -364,32 +363,28 @@ export interface EngineOptions<R extends Registry> {
   /**
    * Whether a task's own time limit (`TaskBlock.timeLimit`) applies.
    * `runbooks test` sets `"ignore"`: its `timeout` setting limits every step
-   * instead, as today's test runner does. Absent: `"apply"`.
+   * instead. Absent: `"apply"`.
    */
   readonly blockTimeLimits?: "apply" | "ignore"
   /**
    * When the blocks that read a form get what is entered in it. Absent, or
    * `"afterSubmit"`: each field's starting value until the form's first
-   * Submit, then each change, live, as today's app. `runbooks test` sets
-   * `"live"`: today's test runner gives a test's inputs to each block that
-   * reads them, with no Submit.
+   * Submit, then each change, live. `runbooks test` sets `"live"`.
    */
   readonly formValues?: FormValues
   /**
    * A prefix for each credential block, by id, that the block asks the
    * environment under first, before the sources its props give, even when
    * they turn detection off. `runbooks test` sets each from a test step's
-   * `env_prefix`, as today's test runner read a block's variables under it
-   * first. Absent: none.
+   * `env_prefix`. Absent: none.
    */
   readonly envPrefixes?: ReadonlyMap<BlockId, string>
   /**
    * Whether a step that needs a tenant of a sign-in that is a service
    * principal waits for the sign-in to reach it. A service principal has no
    * user to sign in again, so its rows are shown and checked either way.
-   * `runbooks test` and `runbooks mcp` set `"ignore"`: today's runner never
-   * checked a service principal's tenants, so a step it ran still runs.
-   * Absent: `"check"`, as the app does.
+   * `runbooks test` and `runbooks mcp` set `"ignore"`. Absent: `"check"`,
+   * as the app does.
    */
   readonly servicePrincipalTenants?: "check" | "ignore"
 }
@@ -1423,8 +1418,8 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             }).pipe(
               // Deleted, opening, closing or being replaced meanwhile: none to resume.
               Effect.catchTag(["UnknownSession", "SessionBusy"], () => Effect.succeed(nothing)),
-              // A launch the database can't answer shows the welcome screen, as
-              // today's does, and the engine's log says why (LaunchRunbook).
+              // A launch the database can't answer shows the welcome screen, and the engine's log
+              // says why (LaunchRunbook).
               Effect.catchTag("SessionsUnreadable", (error) =>
                 Effect.as(Effect.logWarning(error.message), nothing),
               ),
@@ -1508,7 +1503,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                   Option.none(),
                   replacedWatch(session),
                   "person",
-                  // It takes over the launch folder of the session it replaces, as today's does.
+                  // It takes over the launch folder of the session it replaces.
                   openOf(session)?.launchedFrom ?? Option.none(),
                 )
                 return yield* replace(started, { id: session, found })

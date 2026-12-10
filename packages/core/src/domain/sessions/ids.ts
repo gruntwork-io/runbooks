@@ -1,10 +1,9 @@
 import { bugInRunbooksError } from "../../errors/bug.ts"
 
 /**
- * A session's id: a version 7 UUID (RFC 9562), as today's app makes. Its
- * first 48 bits are when the session started, in milliseconds since the
- * epoch, and 74 of the rest are random, so the id names the session's
- * folders and no other session's.
+ * A session's id: a version 7 UUID (RFC 9562). Its first 48 bits are when the
+ * session started, in milliseconds since the epoch, and 74 of the rest are
+ * random, so the id names the session's folders and no other session's.
  */
 export function sessionIdAt(millis: number, random: Uint8Array): string {
   if (random.length !== RANDOM_BYTES)

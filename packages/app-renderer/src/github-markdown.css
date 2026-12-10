@@ -216,10 +216,7 @@
 
   /*
    * Raised and lowered by vertical-align, which moves their text and grows
-   * the line, not by position and an offset, which moved a block in one as
-   * well, over what came before it, and without bound when they nested
-   * around headings. `static` undoes Tailwind's preflight, which offsets
-   * them as github-markdown-css did.
+   * the line. `static` undoes Tailwind's preflight, which offsets them.
    */
   .markdown-body sub,
   .markdown-body sup {

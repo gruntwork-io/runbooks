@@ -5,9 +5,9 @@
  * the one the panel shows: the one the person chose, or the first listed.
  * The window reads them when it starts following the session, again after
  * a block's files or the kind of its status change, as for the generated
- * files, and every few seconds while there is a repository, as today's
- * panel polls, for what the person changes in it themselves. It never
- * runs git or reads the disk itself.
+ * files, and every few seconds while there is a repository, for what the
+ * person changes in it themselves. It never runs git or reads the disk
+ * itself.
  */
 import { Effect } from "effect"
 import type {
@@ -21,7 +21,7 @@ import { catchUnlessInterrupted, failureLines } from "../defect.ts"
 import type { LiveStore } from "../live.ts"
 import { makeRereadStore, type RereadStore } from "./reread.ts"
 
-/** How often the window reads a repository's changes again: today's 3 seconds. */
+/** How often the window reads a repository's changes again: 3 seconds. */
 export const POLL_MILLIS = 3000
 
 /** What the panel has of one repository's changes: reading, the first time it shows it. */

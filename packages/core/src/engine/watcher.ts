@@ -14,16 +14,15 @@
  * again, is not lost.
  *
  * Saves less than `WATCH_DEBOUNCE` apart are taken together, once the last
- * is that old, as the old app's watcher took them. The watcher takes one
- * batch at a time, so a reload's reads come after every read before them.
- * It watches through the `FileSystem` service, in the session's scope, and
- * watches again what a reload names, however the reload came: from a save,
- * or held back until a run ended. It learns of a reload from its
- * `DocumentChanged`, or from a jump in `sequence`, which shows events the
- * session dropped before the watcher took them: on either, it watches again
- * if the session names other paths now. A watch the system refuses ends
- * the watching, and the session says why and what to do
- * (`Session.unwatched`).
+ * is that old. The watcher takes one batch at a time, so a reload's reads
+ * come after every read before them. It watches through the `FileSystem`
+ * service, in the session's scope, and watches again what a reload names,
+ * however the reload came: from a save, or held back until a run ended. It
+ * learns of a reload from its `DocumentChanged`, or from a jump in
+ * `sequence`, which shows events the session dropped before the watcher
+ * took them: on either, it watches again if the session names other paths
+ * now. A watch the system refuses ends the watching, and the session says
+ * why and what to do (`Session.unwatched`).
  */
 import path from "node:path"
 import { Duration, Effect, Option, Stream } from "effect"
@@ -36,7 +35,7 @@ import { type FileChangeEvent, FileSystem } from "../services/FileSystem.ts"
 import type { EventEnvelope, UnknownSequence, UnknownSession, WatchMode } from "./protocol.ts"
 import type { ReloadFilesFrom } from "./session.ts"
 
-/** How long the watcher waits after a save for another, as the old app's `DEBOUNCE_MS`. */
+/** How long the watcher waits after a save for another. */
 export const WATCH_DEBOUNCE = Duration.millis(300)
 
 /** What a watcher needs of its session. */

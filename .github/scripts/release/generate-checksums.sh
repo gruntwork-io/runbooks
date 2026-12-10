@@ -17,7 +17,7 @@ function main {
 	pushd "$bin_dir" >/dev/null || return 1
 
 	# Checksum the user-facing installers/archives. The latest*.yml update
-	# manifests are uploaded but deliberately excluded here (electron-updater
+	# manifests are uploaded but excluded here (electron-updater
 	# verifies them via its own sha512). *.blockmap delta files are not uploaded
 	# to the release at all (omitted at the upload-artifact step in release.yml).
 	shopt -s nullglob

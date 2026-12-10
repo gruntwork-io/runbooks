@@ -1,7 +1,7 @@
 /**
  * A fuzz input's value: drawn at random within its `fuzz` settings in
- * `runbook_test.yml`, as today's runner draws it (`cli/test/fuzz.ts`) and
- * the testing docs describe it. A setting left empty is unset.
+ * `runbook_test.yml`, as the testing docs describe it. A setting left
+ * empty is unset.
  *
  * It draws from the `Random` service and reads the time from `Clock`, so
  * the same seed and time draw the same value.
@@ -169,7 +169,7 @@ const DATE_FORMS = [/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/u, /^\d{4}-\d{2}-\d{2}
 /**
  * A `minDate` or `maxDate` as epoch milliseconds, undefined when it is
  * unset or empty. A date-time with no offset is read in the machine's
- * zone, as today's runner reads it.
+ * zone.
  */
 function instant(
   config: FuzzConfig,
@@ -251,7 +251,7 @@ const drawWords = Effect.fnUntraced(function* (config: FuzzConfig) {
   return words.join(" ")
 })
 
-/** A list of text items, as JSON text: what today's runner gives, and the docs say. */
+/** A list of text items, as JSON text. */
 const drawList = Effect.fnUntraced(function* (config: FuzzConfig) {
   const count = setting(config, "count") ?? (yield* sizeIn(config, "minCount", "maxCount", 2, 3))
   const [minLength, maxLength] = yield* range(config, "minLength", "maxLength", 5, 7)
@@ -263,8 +263,7 @@ const drawList = Effect.fnUntraced(function* (config: FuzzConfig) {
 
 /**
  * Entries of random names: with a `schema`, each a map of its names to
- * text, as a map; without, each text, as JSON text. As today's runner, and
- * the docs.
+ * text, as a map; without, each text, as JSON text.
  */
 const drawMap = Effect.fnUntraced(function* (config: FuzzConfig) {
   const count = setting(config, "count") ?? (yield* sizeIn(config, "minCount", "maxCount", 2, 2))

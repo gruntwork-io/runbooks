@@ -2,10 +2,9 @@
  * What `runbooks test` and `runbooks mcp` sign credential blocks in with.
  *
  * - The providers in `@runbooks/blocks/inProcess` run in process, GitAuth's
- *   `git` among them. `runbooks test` takes what they find at face value,
- *   as today's test runner; `runbooks mcp` runs them live, as the app:
- *   `git` checks a token with its host, reads gh's and glab's logins, and
- *   offers Sign in with GitHub.
+ *   `git` among them. `runbooks test` takes what they find at face value;
+ *   `runbooks mcp` runs them live, as the app: `git` checks a token with
+ *   its host, reads gh's and glab's logins, and offers Sign in with GitHub.
  * - Every other provider is the plugin of its name, from the vendored
  *   plugins (`vendoredPlugins`, `nodeCredentialProviders`), as in the app.
  * - From source, asked for them (`fakeCredentialsOn`), they sign in against the

@@ -1,7 +1,7 @@
 /**
  * The app's MCP endpoint while agent access is on: Streamable HTTP at
  * http://127.0.0.1:<port>/mcp (`MCP_PATH`), serving the tools over an
- * agent's engine client. Every request must, as today's:
+ * agent's engine client. Every request must:
  *
  * - arrive on the loopback address: it listens on 127.0.0.1 only;
  * - name that address in its Host header, so a web page can't reach it
@@ -103,6 +103,7 @@ const text = (response: http.ServerResponse, status: number, message: string) =>
   response.writeHead(status, headers).end(message)
 }
 
+/** Serves a request `refusal` let through: it checks no token, host or origin itself. */
 async function answer(
   handler: McpHttpHandler,
   port: number,

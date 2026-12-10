@@ -76,7 +76,6 @@ export const MOST_WAITING_PREVIEWS = 4
  */
 const WORKER_HEAP = { maxOldGenerationSizeMb: 512, maxYoungGenerationSizeMb: 64 }
 
-/** What a worker said, or how it failed before it could. */
 type Heard<A> = A | { readonly _tag: "Failed"; readonly message: string }
 
 interface Reading {

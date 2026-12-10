@@ -58,7 +58,7 @@ export const oauthClientIdFor = (
   host: string,
 ): string | undefined => settings[oauthClientIdSetting(host)]
 
-/** What the device flow asks for when the block names nothing: today's. */
+/** What the device flow asks for when the block names nothing. */
 export const DEFAULT_OAUTH_SCOPES: ReadonlyArray<string> = ["repo"]
 
 /**
@@ -87,7 +87,7 @@ export const GITLAB_NAMES = [
   "GL_HOST",
 ] as const
 
-/** The provider a login is for, given to outputs only, as today's block gives it. */
+/** The provider a login is for, given to outputs only. */
 export const GIT_PROVIDER_OUTPUT = "GIT_PROVIDER"
 
 /** What another block may read of each provider's login: identity, never the token. */

@@ -1,21 +1,20 @@
 /**
  * TemplateInline's view: the file the block shows, under a bar that names
- * it, as today's app draws it: its lines numbered, in mono, with no
- * highlighting. The engine renders it (the block's view data,
- * `RenderedFile`), so the view draws what the engine last sent:
+ * it: its lines numbered, in mono, with no highlighting. The engine
+ * renders it (the block's view data, `RenderedFile`), so the view draws
+ * what the engine last sent:
  *
  * - before trust, nothing is rendered: the box says so. Instruction mode
  *   asks for no trust, so there it says the file renders only in a
  *   session trusted before, and draws the template as written, each
  *   invisible character marked as the engine marks a rendered file's;
  * - waiting, it says what for, each block a link to it (`blockers`);
- * - rendering, and failed, with the template's error, the boxes today's
- *   app shows;
+ * - rendering, and failed, with the template's error;
  * - rendered, the file, and under it how much a cut left out. Its bar
- *   has today's two copy buttons: Copy local path, beside the name, and
- *   Copy raw file, at the right, for a file shown whole. Each copies what
- *   the block shows, a sensitive value `<redacted>`; Copy raw file copies
- *   an invisible character the file holds as itself (`RenderedFile.raw`),
+ *   has two copy buttons: Copy local path, beside the name, and Copy raw
+ *   file, at the right, for a file shown whole. Each copies what the block
+ *   shows, a sensitive value `<redacted>`; Copy raw file copies an
+ *   invisible character the file holds as itself (`RenderedFile.raw`),
  *   where the text drawn marks it;
  * - took too long, too large to render or to show, or a fault in the
  *   render, a box that says so.
@@ -35,7 +34,7 @@ import { type DisplayProps, MAX_PREVIEW_CHARS, type RenderedFile } from "./block
 type Shown = ViewDataDecoded<RenderedFile>
 type Blockers = Extract<Shown, { readonly _tag: "Waiting" }>["by"]
 
-/** The width of a line number's column, in digits of the last one, as today's Prism gives it. */
+/** The width of a line number's column, in digits of the last one. */
 const NUMBER_WIDTH = [
   "min-w-[1.25em]",
   "min-w-[2.25em]",
@@ -46,7 +45,7 @@ const NUMBER_WIDTH = [
   "min-w-[7.25em]",
 ] as const
 
-/** Today's LoadingDisplay: a muted box that says what is under way. */
+/** A muted box that says what is under way. */
 function Note({ children }: { readonly children: ReactNode }) {
   return (
     <div className="rounded-lg border border-border bg-muted p-6">
@@ -55,7 +54,7 @@ function Note({ children }: { readonly children: ReactNode }) {
   )
 }
 
-/** Today's ErrorDisplay: a red box with the error, and under it what to know. */
+/** A red box with the error, and under it what to know. */
 function Failure({ message, details }: { readonly message: string; readonly details?: string }) {
   return (
     <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive-muted p-6">
@@ -71,9 +70,9 @@ function Failure({ message, details }: { readonly message: string; readonly deta
 const NOT_COPIED_FOR_MS = 6000
 
 /**
- * One of the bar's copy buttons, as today's: a click copies `text`, and for
- * two seconds its icon is a check mark and its tip says "Copied!". Where
- * today's says nothing when the clipboard takes nothing, its tip says why.
+ * One of the bar's copy buttons: a click copies `text`, and for two seconds its
+ * icon is a check mark and its tip says "Copied!". When the clipboard takes
+ * nothing, its tip says why.
  */
 function CopyButton({
   label,
@@ -115,9 +114,9 @@ function CopyButton({
 }
 
 /**
- * The file's bar, as today's CodeFileHeader draws it: its name and Copy
- * local path, and at the right Copy raw file, which copies `text`. A file
- * cut to show has no Copy raw file: it would copy part of the file.
+ * The file's bar: its name and Copy local path, and at the right Copy raw
+ * file, which copies `text`. A file cut to show has no Copy raw file: it
+ * would copy part of the file.
  */
 function FileBar({ file, text }: { readonly file: string; readonly text: string | undefined }) {
   return (
@@ -134,8 +133,8 @@ function FileBar({ file, text }: { readonly file: string; readonly text: string 
 }
 
 /**
- * The file's text, each line numbered, as today's Prism draws it with no
- * language: the empty line after a file's last line break among them.
+ * The file's text, each line numbered: the empty line after a file's last
+ * line break among them.
  */
 function FileText({ text }: { readonly text: string }) {
   const lines = text.split("\n")
@@ -309,9 +308,7 @@ export function TemplateInlineView({
   readonly props?: Partial<Pick<DisplayProps, "template">>
   /** The file as the engine last rendered it: `blocks/viewMap.ts`'s `ViewProps.viewData`. Absent before trust. */
   readonly viewData?: Shown
-  /** The frame's "Waiting for:" list: `ViewProps.blockers`. */
   readonly blockers?: (by: Blockers) => ReactNode
-  /** Whether the window is in instruction mode: `ViewProps.instructionMode`. */
   readonly instructionMode?: boolean
 }) {
   return (

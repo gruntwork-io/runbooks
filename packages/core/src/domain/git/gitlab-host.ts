@@ -20,9 +20,9 @@ export const DEFAULT_GITLAB_BASE_URL = "https://gitlab.com"
  * does not name one. The renderer resolves an explicit host (an authored
  * `host` prop, the user's pick from the host picker, or a manually-entered
  * instance URL) and threads it through; this is only the fallback for
- * single-host setups and backward compatibility. glab's config.yml stores
- * tokens per host (`hosts: { <host>: ... }`), so a self-hosted instance is
- * read by passing its host instead.
+ * single-host setups. glab's config.yml stores tokens per host
+ * (`hosts: { <host>: ... }`), so a self-hosted instance is read by passing
+ * its host instead.
  */
 export const DEFAULT_GITLAB_HOST = new URL(DEFAULT_GITLAB_BASE_URL).host
 
@@ -34,8 +34,7 @@ export const DEFAULT_GITLAB_HOST = new URL(DEFAULT_GITLAB_BASE_URL).host
  * credentials, a host the URL parser rewrites (`hostAsWritten`), or a host
  * that is no DNS name or IPv6 literal, never
  * gitlab.com: reading a typo as gitlab.com would send a corporate host's token
- * there. (No lenient variant is left; a caller that wants gitlab.com when
- * nothing names an instance says so with DEFAULT_GITLAB_BASE_URL.)
+ * there.
  *
  * GitLab installed under a URL sub-path (relative URL root) is out of scope —
  * only the origin is kept.

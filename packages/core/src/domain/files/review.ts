@@ -1,8 +1,7 @@
 /**
  * Which generated files changed since the person last reviewed them
  * (`GeneratedFile.review`), and what a review records
- * (`ReviewGeneratedFiles`), as today's Files panel marks them
- * (web/src/lib/fileReview.ts). The engine keeps the state of each session;
+ * (`ReviewGeneratedFiles`). The engine keeps the state of each session;
  * these are pure, so they are tested without one.
  *
  * - A file the person has not reviewed since it appeared is `Added`.
@@ -11,8 +10,7 @@
  *   endings alone, or of the final newline, has no lines, and no mark.
  * - A file the engine gave no hash, too large or unreadable, is reviewed by
  *   its path, and goes unmarked while it has none. Once the engine gives it
- *   one it is `Modified`, with no lines: what it was is not known. Today's
- *   app reviews it as empty text, so every line shows as added.
+ *   one it is `Modified`, with no lines: what it was is not known.
  * - A file that is gone is new again if it comes back.
  */
 import { lineDiff } from "./lineDiff.ts"
@@ -48,7 +46,7 @@ export const emptyReview: ReviewState = { reviewed: new Map(), given: new Map() 
  */
 export const MAX_REVIEWED_CHARS = LIMITS.maxGeneratedChars
 
-/** The lines of `after` that changed from `before`, as today's `lineChanges`. */
+/** The lines of `after` that changed from `before`. */
 export const reviewLines = (before: string, after: string): ReviewLines => {
   const changed: Array<{ from: number; to: number }> = []
   const removedBefore: number[] = []

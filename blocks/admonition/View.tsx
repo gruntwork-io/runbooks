@@ -1,10 +1,9 @@
 /**
  * Admonition's view: the callout box in its type's colors, with its
  * heading, its description or else the markdown written inside it, and the
- * buttons that dismiss it, as today's app draws it. The frame draws
- * nothing around the box (`drawsItself`), so closing or confirming takes
- * all of it off the page once it has faded out, until the runbook is drawn
- * again.
+ * buttons that dismiss it. The frame draws nothing around the box
+ * (`drawsItself`), so closing or confirming takes all of it off the page
+ * once it has faded out, until the runbook is drawn again.
  */
 import { AlertCircle, AlertTriangle, CheckCircle, Info, type LucideIcon, X } from "lucide-react"
 import { createElement, type ReactNode, useEffect, useState } from "react"
@@ -26,8 +25,8 @@ interface Hidden {
 
 /**
  * Each type's name, its icon, and the theme's colors for its box, its icon
- * and its button, as today's. A warning's button is red, as a danger's is:
- * white text on amber is hard to read.
+ * and its button. A warning's button is red, as a danger's is: white text
+ * on amber is hard to read.
  */
 const LOOK: {
   readonly [T in AdmonitionType]: {
@@ -70,7 +69,6 @@ const LOOK: {
 
 type Phase = "shown" | "confirmed" | "fading" | "gone"
 
-/** How long a confirmed box waits before it fades, and how long it fades for, as today's. */
 const BEFORE_FADE_MS = 250
 const FADE_MS = 1000
 

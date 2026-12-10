@@ -250,10 +250,9 @@ const write = (
       })
 
 /**
- * Today's instruction: the boilerplate command that renders the same
- * files. A path or a variable's name that can't be pasted
- * (`unsafeShellWord`) gives way to a placeholder or is left out, and a
- * step says why.
+ * The instruction: the boilerplate command that renders the same files. A
+ * path or a variable's name that can't be pasted (`unsafeShellWord`) gives
+ * way to a placeholder or is left out, and a step says why.
  */
 function instruction(p: TemplateProps, values: TaskValues): Instruction {
   const into = p.target === "worktree" ? "<repository folder>" : "./generated"
@@ -293,7 +292,6 @@ export const template = defineTask({
   runbookFilesFrom: (p, texts) => dependencyFolders(p.path, texts),
   // A file at `path` is an error at session open (`templateForm`), so its settings are none.
   ignoredSettings: (p, texts) => (texts.has(p.path) ? [] : ignoredInFile(texts, p.path, "path")),
-  // Today's app said "Template directory not found".
   runbookFileNoun: "template directory",
   provides: ["run", "values"],
   effects: ["files"],
@@ -309,7 +307,7 @@ export const template = defineTask({
   renderOutput: renderTemplate,
   run: write,
   instruction: (p, reads) => instruction(p, reads.values),
-  // Today's Generate is a button of the kit's default size, where Clone and Create Pull Request are small.
+  // Generate is a button of the kit's default size, where Clone and Create Pull Request are small.
   labels: {
     run: "Generate",
     running: "Generating",

@@ -18,14 +18,10 @@
  * trees the engine sends (`ShownProps.nestedMarkdown`).
  *
  * Above them, a line says how the check stands, in the words of the
- * message props, or today's: running, passed, warned or failed. The line
- * is there in every status, empty before a run, so the list never moves.
- * When PATH couldn't be read again before a check, the frame says so
- * under the block's description (`BlockView.notices`).
- *
- * It looks as today's: the line in small bold type, blue while it runs,
- * then green, amber or red, and the list in the theme's colours, so the
- * view follows dark mode.
+ * message props: running, passed, warned or failed. The line is there in
+ * every status, empty before a run, so the list never moves. When PATH
+ * couldn't be read again before a check, the frame says so under the
+ * block's description (`BlockView.notices`).
  */
 import { Check as Tick, Dot, Minus, X } from "lucide-react"
 import type { ReactNode } from "react"
@@ -44,7 +40,7 @@ type Message = "successMessage" | "warnMessage" | "failMessage" | "runningMessag
 /** The markdown the view draws, where the window has a tree: its messages', and each text in the list's, by key. */
 type Markdown = { readonly [K in Message | NestedMarkdownKey<Props>]?: ReactNode }
 
-/** Today's messages, for a block that gives none of its own. */
+/** The messages for a block that gives none of its own. */
 export const MESSAGES: { readonly [M in Message]: string } = {
   successMessage: "The tools this runbook needs are installed.",
   warnMessage: "The required tools are installed. Some optional ones are missing or out of date.",
@@ -70,7 +66,6 @@ export function messageFor(status: BlockStatus | undefined): Message | undefined
   }
 }
 
-/** Each message's colour, as today's. */
 const TONE: { readonly [M in Message]: string } = {
   successMessage: "text-success",
   warnMessage: "text-warning",
@@ -106,8 +101,6 @@ const textAt = (
   written: string,
 ): ReactNode => drawing.markdown[nestedMarkdownKey<Props>("yaml", textKey(place, text))] ?? written
 
-// The markup follows today's ToolList.
-
 function OptionalBadge() {
   return <span className="rounded-sm bg-muted px-1.5 text-xs text-muted-foreground">optional</span>
 }
@@ -131,7 +124,7 @@ function MarkIcon({ mark }: { readonly mark: Mark }) {
   }
 }
 
-/** A finding's line, as today's: the words before the tool's path, the path, and the words after it. */
+/** A finding's line: the words before the tool's path, the path, and the words after it. */
 function resultParts(tool: Tool, found: ToolFinding): readonly [string, string, string] {
   switch (found.status) {
     case "found":
@@ -340,7 +333,7 @@ export function PrerequisitesView({
   const message = messageFor(status)
   const drawing: Drawing = {
     markdown,
-    // Instruction mode checks nothing, so it marks each tool unchecked, as today's.
+    // Instruction mode checks nothing, so it marks each tool unchecked.
     found: new Map(instructionMode ? [] : Object.entries(findings?.tools ?? {})),
     checked: !instructionMode,
   }

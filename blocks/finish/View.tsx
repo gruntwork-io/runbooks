@@ -1,13 +1,9 @@
 /**
  * Finish's view: the author's next steps, its markdown children, under the
- * success message, drawn only once the block is done with a pass, as
- * today's Finish shows them. Before that, and after a warning or a
- * failure, it draws nothing, and the frame's task view below it says how
- * the block stands. The message is `successMessage`, filled, or today's
- * "You finished this runbook!".
- *
- * The message is today's green success line, and the next steps today's
- * MarkdownChildren in the text colour.
+ * success message, drawn only once the block is done with a pass. Before that, and
+ * after a warning or a failure, it draws nothing, and the frame's task view below it
+ * says how the block stands. The message is `successMessage`, filled, or "You
+ * finished this runbook!".
  *
  * It celebrates (`@runbooks/ui/celebrate`) as the block goes from a status it had to
  * done with a pass, each time it does, and never for one it first draws
@@ -23,7 +19,7 @@ import { celebrate } from "@runbooks/ui/celebrate"
 
 type Props = ViewPropsOf<typeof finish>
 
-/** Today's success message. */
+/** The success message. */
 export const FINISHED = "You finished this runbook!"
 
 /** Whether `status` is done with a pass: undefined until the window has the block's status. */

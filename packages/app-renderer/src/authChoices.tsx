@@ -1,23 +1,22 @@
 /**
- * The levels a sign-in form asks (SignedOut's `choices`), as today's GitAuth
- * asks its host: above the tabs, a select of the targets the engine listed,
- * then the chosen one's badges and Reload, which looks for a login again
- * (CheckAgain). Signed out, picking a target looks for a login there alone,
- * as today's GitAuth did at a host picked (CheckAgain with `targets`); in the
- * method's form, above its fields, the block's field for a typed target, as
- * today's GitLab Instance URL, takes the place of the one picked when it
- * holds text. At a level that takes a typed target, the select's last choice
- * is the level's own ("Other instance…"): it focuses that field, or opens one
- * labelled as the picker is when the block gives none.
+ * The levels a sign-in form asks (SignedOut's `choices`): above the tabs, a
+ * select of the targets the engine listed, then the chosen one's badges and
+ * Reload, which looks for a login again (CheckAgain). Signed out, picking a
+ * target looks for a login there alone (CheckAgain with `targets`); in the
+ * method's form, above its fields, the block's field for a typed target takes
+ * the place of the one picked when it holds text. At a level that takes a
+ * typed target, the select's last choice is the level's own ("Other
+ * instance…"): it focuses that field, or opens one labelled as the picker is
+ * when the block gives none.
  *
  * A level shows when it offers a choice: two targets or more, or one
- * typed. It starts on the target the engine marks as the default (today's
- * order: the environment's, else the CLI's own, else the public one),
- * else on the only one listed, else on none, and Authenticate stays off
- * until one is picked. What the person picked is kept by id; once a
- * listing no longer holds it, as after Reload, none is shown until they
- * pick again, and the token typed while it was shown goes (`key`): a
- * token reaches only the target that was shown when it was typed.
+ * typed. It starts on the target the engine marks as the default (the
+ * environment's, else the CLI's own, else the public one), else on the only
+ * one listed, else on none, and Authenticate stays off until one is picked.
+ * What the person picked is kept by id; once a listing no longer holds it, as
+ * after Reload, none is shown until they pick again, and the token typed
+ * while it was shown goes (`key`): a token reaches only the target that was
+ * shown when it was typed.
  */
 import { RefreshCw } from "lucide-react"
 import { type BlockView, MAX_TYPED_TARGET, providerWords } from "@runbooks/core/protocol"
@@ -162,7 +161,7 @@ export function ChoiceRows({
     const selectId = `${id}-${level.name}-pick`
     const choose = (value: string) => {
       if (value !== OTHER) {
-        // A pick takes the place of what was typed, as today's did.
+        // A pick takes the place of what was typed.
         const listed = options[Number(value)]?.id
         pick(level.name, { id: listed ?? "" })
         if (listed !== undefined) lookAt?.(level.name, listed)

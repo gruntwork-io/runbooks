@@ -27,7 +27,7 @@ function DropdownMenuTrigger({
  * (animate-out), and Radix keeps it listening for a click outside it until
  * then: without this, a click on the trigger in that time opened the menu
  * and the closing one took the same pointerdown as a click outside it and
- * closed it again at once, so a second Download Logs, say, opened nothing.
+ * closed it again at once.
  */
 function DropdownMenuContent({
   className,

@@ -1,5 +1,5 @@
 /**
- * The instance is per-call (each method's trailing `host`: gitlab.com when
+ * The GitLab instance is per call (each method's trailing `host`: gitlab.com when
  * omitted, an error when it doesn't parse: see resolveBaseUrl) so a
  * self-hosted GitLab is supported. A bare host or a full URL is accepted; the
  * client normalizes it. Each request goes through `forgeHttp` (cancelled with
@@ -323,17 +323,12 @@ const validateUserToken = (
   baseUrl: string,
 ): Effect.Effect<TokenValidation, GitLabApiError> =>
   Effect.gen(function* () {
-    // Bearer-first: Bearer accepts both glpat- PATs and glab's
-    // unprefixed OAuth tokens (which PRIVATE-TOKEN rejects with 401), so the
-    // common case is one round trip. Retry with PRIVATE-TOKEN only on 401 (old
-    // self-hosted instances): a 403 means the token authenticated but lacks
-    // the scope to read /user, which a scheme change (same token, same scopes)
-    // can't fix.
+    // A 403 means the token authenticated but lacks the scope to read /user,
+    // which a scheme change (same token, same scopes) can't fix.
     const { answer, scheme } = yield* gitlabSendAs(`${gitlabApiBase(baseUrl)}/user`, token)
     const data = yield* http
       .ok(answer)
       .pipe(Effect.flatMap((ok) => http.decode(User, ok, "a user")))
-    // GET /user exposes no scopes; introspect them with the scheme that validated.
     const { scopes, expiresAt } = yield* fetchTokenInfo(token, scheme, baseUrl)
     return {
       user: {

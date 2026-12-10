@@ -10,13 +10,12 @@ set -uo pipefail
 #   apt-tries.sh bunx playwright install-deps chromium
 #
 # A download from the mirror can slow to a trickle, and apt has no time
-# limit of its own, nor one on a download that keeps sending: a trickle has
-# held Playwright's deps step to its 10-minute timeout, where the install
-# takes 12 to 33 seconds. The try runs as root, so `timeout` can stop apt,
-# which runs as root, and not only the command that started it. A try
-# stopped mid-download resumes from apt's partial files; one stopped while
-# dpkg installs leaves packages half configured, which the next try
-# finishes first. scripts/apt-tries.test.ts runs it with stubs.
+# limit of its own, nor one on a download that keeps sending. The try runs
+# as root, so `timeout` can stop apt, which runs as root, and not only the
+# command that started it. A try stopped mid-download resumes from apt's
+# partial files; one stopped while dpkg installs leaves packages half
+# configured, which the next try finishes first. scripts/apt-tries.test.ts
+# runs it with stubs.
 #
 # A slow mirror is never left on its own: the runner's apt reads its
 # mirrors from a list (mirror+file:), one per line in the order it uses

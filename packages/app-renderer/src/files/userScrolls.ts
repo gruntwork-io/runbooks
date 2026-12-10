@@ -1,8 +1,7 @@
 /**
- * The scrolls of an element the person makes, as today's: the Files panel
- * reviews a generated file once the person scrolls down past it, and a
- * scroll the window makes, as picking a file brings it into view, is not
- * one.
+ * The scrolls of an element the person makes: the Files panel reviews a
+ * generated file once the person scrolls down past it, and a scroll the
+ * window makes, as picking a file brings it into view, is not one.
  */
 import { useEffect, useEffectEvent } from "react"
 import type { Scroll } from "./review.ts"

@@ -1,8 +1,8 @@
 /**
  * What an Iframe's view and its local page say to each other, through the
- * relay main gives the page's guest (packages/core/src/document/embedMessages.ts),
- * as today's app's protocol has it. The page posts to `parent`, and listens
- * for messages from it, as it would in an iframe:
+ * relay main gives the page's guest (packages/core/src/document/embedMessages.ts).
+ * The page posts to `parent`, and listens for messages from it, as it would
+ * in an iframe:
  *
  * - page to view: `{ type: "runbooks:set-outputs", outputs: { region: "us-east-1" } }`
  *   and `{ type: "runbooks:get-inputs" }`;
@@ -20,7 +20,7 @@ const GET_INPUTS = "runbooks:get-inputs"
 const SET_OUTPUTS = "runbooks:set-outputs"
 const INPUTS = "runbooks:inputs"
 
-/** The longest value a page may set an output to, in UTF-16 code units: today's. */
+/** The longest value a page may set an output to, in UTF-16 code units. */
 export const MAX_OUTPUT_LENGTH = 64 * 1024
 
 export type PageMessage =

@@ -5,8 +5,7 @@
  * `azure` provider, whose answers the engine moves the block through. The
  * common auth view draws it.
  *
- * - It must have a `title` (`requiredTitle`): today's default, "Azure
- *   Authentication", is gone.
+ * - It must have a `title` (`requiredTitle`).
  * - Its sign-in methods are the provider's: Azure CLI, Device Code and
  *   Service Principal, each through `az`. The view draws each field the
  *   provider describes, a Service Principal's Federated Token among them.
@@ -14,7 +13,7 @@
  *   three. `defaultTab` names the tab it opens on, which `methods` must
  *   list; none opens the first listed, else Azure CLI. An id it has no
  *   method for, or no method listed, is a configuration error
- *   (`methodTab`, `methodList`), where today's block opened Azure CLI.
+ *   (`methodTab`, `methodList`).
  * - `detectCredentials` lists where to look for a login first: a service
  *   principal in the environment (`"env"`), the environment under a
  *   prefix, the person's own `az` login (`"cli"`), and a block's outputs
@@ -149,7 +148,7 @@ const LABELS = {
   service_principal: "Service Principal",
 } satisfies Record<(typeof METHODS)[number], string>
 
-/** Each tab's Tenant ID, with today's placeholder and help. */
+/** Each tab's Tenant ID, with its placeholder and help. */
 const TENANT_LOOK = {
   tenantId: {
     placeholder: "00000000-0000-0000-0000-000000000000 or contoso.onmicrosoft.com",
@@ -157,7 +156,6 @@ const TENANT_LOOK = {
   },
 }
 
-/** How each method's tab is drawn, in today's words. */
 const LOOKS = {
   cli: {
     icon: "terminal",
@@ -191,7 +189,7 @@ const LOOKS = {
 /** The detection sources that find a method's login, by source: the person's own `az` login is Azure CLI's. */
 const TIES = { cli: "cli" } as const
 
-/** Where today's block looks with no `detectCredentials`. */
+/** Where the block looks with no `detectCredentials`. */
 const DEFAULT_SOURCES = ["env", "cli"] as const
 
 /** The plugin's rule for a prefix (`is_prefix`): it refuses any other. */
@@ -218,7 +216,7 @@ const RequiredRole = Schema.Struct({
 
 /**
  * Text with something in it, trimmed as the plugin trims it (Rust's trim, not
- * JavaScript's), or undefined for none: a blank prop sets nothing, as today.
+ * JavaScript's), or undefined for none: a blank prop sets nothing.
  */
 const given = (text: string | undefined): string | undefined => {
   const trimmed = text === undefined ? undefined : trimLikeRust(text)
@@ -353,8 +351,7 @@ export const request = (p: AzureAuthProps): CredentialRequest => {
     methodLooks: LOOKS,
     levelFields: { tenant: "tenantId" },
     offersChange: true,
-    // Today's app offers Change tenant with neither the tenant nor the subscription pinned. A
-    // pinned subscription with a free tenant would pick a pair that may not exist, for any login.
+    // A pinned subscription with a free tenant would pick a pair that may not exist, for any login.
     // A service principal is in the one tenant it signed in to.
     changeFixedFor: {
       tenant:
@@ -366,11 +363,11 @@ export const request = (p: AzureAuthProps): CredentialRequest => {
 }
 
 /**
- * Instruction mode's "Sign in to Azure", as today's: the tenant it pins
- * in the heading, then the `az cloud set` command for a cloud other than
- * the public one, az's own, the tenant, the subscription and each role it
- * requires, at its scope or the subscription. A value that can't be pasted
- * is left out (`hintLines`), and its hint says why.
+ * Instruction mode's "Sign in to Azure": the tenant it pins in the heading,
+ * then the `az cloud set` command for a cloud other than the public one,
+ * az's own, the tenant, the subscription and each role it requires, at its
+ * scope or the subscription. A value that can't be pasted is left out
+ * (`hintLines`), and its hint says why.
  */
 export const instruction = (p: AzureAuthProps): ReadonlyArray<InstructionStep> => {
   const cloud = cloudOf(p)

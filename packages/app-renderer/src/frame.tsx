@@ -4,15 +4,15 @@
  *
  * - the header: its title, and the description under it, each filled when it
  *   reads a value (`SessionView.shown`), else as written; and at its top right,
- *   as today's, a small "ID" that opens to the id as the author wrote it and
- *   copies it (`blockIdBadge.tsx`), with the fold button beside it, and in instruction
+ *   a small "ID" that opens to the id as the author wrote it and copies it
+ *   (`blockIdBadge.tsx`), with the fold button beside it, and in instruction
  *   mode, on a progress step, the person's mark that they did it by hand
- *   (`markDoneButton.tsx`) before them. Whether it is a progress step shows in
- *   Contents and the title bar's count (`step.ts`), not on the block. A task's
- *   own form, written in its markdown (`nestedIn`), draws inside the task with
- *   no header and no status: the task's say what it waits for. A configured
- *   display block has neither: its view draws all of it (`drawsItself`), so it
- *   can take itself off the page;
+ *   (`markDoneButton.tsx`) before them. Whether it is a progress step shows
+ *   in Contents and the title bar's count (`step.ts`), not on the block. A
+ *   task's own form, written in its markdown (`nestedIn`), draws inside the
+ *   task with no header and no status: the task's say what it waits for. A
+ *   configured display block has neither: its view draws all of it
+ *   (`drawsItself`), so it can take itself off the page;
  * - what an agent asked of the block that waits for the person to approve
  *   it (`BlockView.approval`), with Approve and Deny (`approvalRequest.tsx`),
  *   under the header, on a folded block too;
@@ -28,19 +28,18 @@
  *   frame, when the page draws one. A task that runs is "Running...", or
  *   what its block calls a run going (`BlockView.labels`). A task that names
  *   its messages (`DocumentBlock.messages`) says the one for its status in
- *   their place, filled when it reads a value (`SessionView.shown`), as
- *   today's Command and Check say theirs (`messageOf`);
+ *   their place, filled when it reads a value (`SessionView.shown`);
  * - folding: a task or credential block that asks to (`autoCollapse`)
  *   folds to its header each time it is done, and opens when the person
  *   opens it. A form never folds, nor a display block, which is never done.
  *   A task whose block folds parts of its frame (`DocumentBlock.folds`)
  *   draws no form, and no run button, while a run is done with a pass and
- *   findings, which its view draws in the form's place, as today's
- *   GitClone's summary, and starts its outputs folded. A run started from
- *   there keeps the form folded, and its view the findings, until it ends.
- *   One that folds its log keeps it closed through a run, and holds, unseen,
- *   the room of the status line and of the outputs' bar while it has none
- *   (`holdsSize`), so the block keeps its size through a run;
+ *   findings, which its view draws in the form's place, and starts its
+ *   outputs folded. A run started from there keeps the form folded, and its
+ *   view the findings, until it ends. One that folds its log keeps it closed
+ *   through a run, and holds, unseen, the room of the status line and of the
+ *   outputs' bar while it has none (`holdsSize`), so the block keeps its
+ *   size through a run;
  * - the body: the block's own view, when the view map has a line for it
  *   (`@runbooks/blocks/viewMap`), or its class's default. A display block's
  *   view gets its props filled when they read a value, but those its block
@@ -61,30 +60,29 @@
  *   it has run, what its next run would write (`ShownView.nextFiles`,
  *   `nextFilesView.tsx`) above its buttons, and its run names the files shown,
  *   or is not offered while they are on their way or would change nothing. A
- *   task's default draws today's buttons for its class, each off while the
- *   engine doesn't offer its action (`BlockView.actions`, `buttonsFor`), and a
- *   run on while only the block's own fields hold it (`BlockView.runNeedsInput`),
- *   whose press shows their errors and how many, as today's Generate: a run as
- *   Run or its block's own word for one, and once a run has ended its word for another, as "Check
- *   again" (`BlockView.labels`); and shows its latest run's log and outputs, as
- *   text; a form's draws its fields (`formView.tsx`), then its Submit. A task
- *   with its own form (`BlockView.fields`) draws its fields above its actions,
- *   with the same view. A credential block's default is not written yet, and a
- *   display block always has a view;
+ *   task's default draws buttons for its class, each off while the engine
+ *   doesn't offer its action (`BlockView.actions`, `buttonsFor`), and a run
+ *   on while only the block's own fields hold it
+ *   (`BlockView.runNeedsInput`), whose press shows their errors and how
+ *   many: a run as Run or its block's own word for one, and once a run has
+ *   ended its word for another, as "Check again" (`BlockView.labels`); and
+ *   shows its latest run's log and outputs, as text; a form's draws its
+ *   fields (`formView.tsx`), then its Submit. A task with its own form
+ *   (`BlockView.fields`) draws its fields above its actions, with the same
+ *   view. A credential block's default is not written yet, and a display
+ *   block always has a view;
  * - under the body, a source view ("View Source Code") for each script file
  *   the block names (`DocumentBlock.scriptFiles`) that its next run doesn't
  *   show above its actions, closed at first (`sourceView.tsx`);
  * - hiding: a block the engine hides (`ShownView.hidden`), by its show
  *   condition or one of a block it is written inside, is drawn with the
- *   `hidden` attribute, so it keeps what it holds, as today's ShowWhen keeps its
- *   content mounted. In instruction mode nothing hides, and a block with a show
- *   condition (`DocumentBlock.showWhen`) says it first, under its header: "Only
- *   when check_plan fails:";
+ *   `hidden` attribute, so it keeps what it holds. In instruction mode
+ *   nothing hides, and a block with a show condition
+ *   (`DocumentBlock.showWhen`) says it first, under its header: "Only when
+ *   check_plan fails:";
  * - its text, the page's own (`FRAME_TEXT`), set as a style prop: an element
  *   the author wraps a block in keeps none of the author's style
- *   (`markdown.tsx`), but its own look would reach the block. 60 `<small>`s
- *   drew its words at 0.03px, a `<sub>`'s line-height of 0 drew a paragraph
- *   0px tall, and a `<pre>` kept it from wrapping;
+ *   (`markdown.tsx`), but its own look would reach the block;
  * - its place above what is around it, and the edges that clip what it
  *   holds (`FRAME_LAYER`): no markdown, inside a block or outside one, paints
  *   over another block or takes a click on it.
@@ -109,10 +107,8 @@
  * as that run's view would (`@runbooks/ui/celebrate`). Out of instruction
  * mode the frame shows no mark.
  *
- * It looks as today's blocks do: a card tinted by the block's status, a task's
- * or a credential block's status icon in a column at its left, and today's
- * buttons (`@runbooks/ui/button`). The card's colours come from app.css, by the
- * class, status and outcome the section carries.
+ * The card's colours come from app.css, by the class, status and outcome the
+ * section carries.
  *
  * Classes, statuses, blockers and errors are closed sets: each switch over
  * one names every member, so a new one fails the build here.
@@ -271,6 +267,7 @@ function markdownOf(
   )
 }
 
+/** Whether instruction mode shows a block of `kind` as its instruction. */
 function instructedIn(kind: DocumentBlock["class"]): boolean {
   switch (kind) {
     case "task":
@@ -312,11 +309,10 @@ const FRAME_TEXT = {
 /**
  * A block's place above what is around it: each frame is a stacking context
  * over the markdown beside it, so no box the markdown draws paints over it,
- * wherever a default style moves that box. An author sets no position,
- * z-index, transform, opacity or filter (`markdown.tsx`), so nothing the
- * markdown draws is above 1. What a block draws past its own box, a menu or
- * a popover, is drawn at the end of the page's body (Radix's portal), out of
- * the frames' order; the page bar's z-index is 10, so it stays over them.
+ * wherever a default style moves that box. What a block draws past its own
+ * box, a menu or a popover, is drawn at the end of the page's body (Radix's
+ * portal), out of the frames' order; the page bar's z-index is 10, so it
+ * stays over them.
  *
  * Every frame is at 1, so of two the later is drawn over the earlier, and
  * what it holds with it. So a frame clips what it holds at its top: text
@@ -451,18 +447,13 @@ export function BlockFrame({
   const status = statusOf(view)
   // What only a task's view holds: its notices, kept outputs and words for a run.
   const task = view?.class === "task" ? view : undefined
-  // A form's fields, or a task's own.
   const withForm = view?.class === "form" || view?.class === "task" ? view : undefined
   const following = useContext(FollowingContext)
   const instructionMode = useInstructionMode()
   const instructed = instructionMode && instructedIn(block.class)
   const hidden = useHidden(runbook)
   const [said, setSaid] = useState<string>()
-  // What shows the form's errors since the block last reset: the fields the person left, or a
-  // press of its run (`ShownErrors`). `Held`: the press found only the fields in the way, so it asked
-  // nothing, and the frame counts their errors under its buttons.
   const [revealed, setRevealed] = useState<Revealed>(NONE_LEFT)
-  // The values typed in the block's fields that the engine has not answered (`Entering`).
   const [entering, setEntering] = useState<Entering>(NONE_ENTERING)
   // Whether the view has every value typed in: none waits, and it is at or after the last answer.
   const answeredView =
@@ -484,11 +475,11 @@ export function BlockFrame({
           Effect.sync(() => setSaid(line)),
         )
   const act = (request: ViewRequest) => {
-    // A press of the block's run shows every error from then, as today's; a
-    // reset holds them back again. Only the fields hold the run, by a view that has every
-    // value typed in: the press asks nothing. Before then it goes to the engine
-    // after the values, which runs it or refuses it for the fields that still
-    // hold it, so a press made while the last value is on its way is not lost.
+    // A press of the block's run shows every error from then; a reset holds them back
+    // again. Only the fields hold the run, by a view that has every value typed in: the
+    // press asks nothing. Before then it goes to the engine after the values, which runs
+    // it or refuses it for the fields that still hold it, so a press made while the last
+    // value is on its way is not lost.
     if (request._tag === "RunBlock") {
       const held = runNeedsInputOf(view) && answeredView
       setRevealed(held ? HELD : PRESSED)
@@ -562,7 +553,7 @@ export function BlockFrame({
       ),
     )
   }
-  // Its block's view draws what the run found in the form's place, as today's GitClone's summary.
+  // Its block's view draws what the run found in the form's place.
   const foldedFor = useFoldedFor(
     block._tag === "Configured" && block.class === "task" && block.folds?.includes("form") === true,
     task?.status,
@@ -636,7 +627,7 @@ export function BlockFrame({
   const marks =
     instructionMode && block._tag === "Configured" && block.step && block.id !== undefined
   const marked = marks && markedIn(view, instructionMode)
-  // Marked done, it folds as a block done by a run does, as today's did.
+  // Marked done, it folds as a block done by a run does.
   const doneOrMarked = done || marked
   const folds =
     block._tag === "Configured" && block.autoCollapse === true && foldsWhenDone(block.class)
@@ -881,12 +872,11 @@ export function BlockFrame({
 }
 
 /**
- * The icon in a task's or a credential block's left column, as today's Command
- * and AwsAuth draw it: the block's own picture while nothing happened (a
- * sign-in's a key), then a spinner, a tick, a warning or a cross. A task whose
- * block names no picture has no column, as today's Template has none. It says
- * nothing a screen reader needs: the status says it in words, or its buttons
- * that it can run.
+ * The icon in a task's or a credential block's left column: the block's own
+ * picture while nothing happened (a sign-in's a key), then a spinner, a tick,
+ * a warning or a cross. A task whose block names no picture has no column. It
+ * says nothing a screen reader needs: the status says it in words, or its
+ * buttons that it can run.
  */
 function StatusIcon({
   kind,
@@ -898,7 +888,7 @@ function StatusIcon({
   readonly status: BlockStatus | undefined
 }) {
   const icon = iconOf(kind, named, status)
-  // One of lucide's, picked by status: drawn with createElement, as today's StatusIcon.
+  // One of lucide's, picked by status: drawn with createElement.
   return icon === undefined
     ? null
     : createElement(icon, { className: "block-icon", "aria-hidden": "true" })
@@ -1002,7 +992,6 @@ function messageOf(
   runbook: string,
   session: string,
 ): ReactNode | undefined {
-  // Only a task names its messages.
   const messages = block.class === "task" ? block.messages : undefined
   const prop = messages === undefined ? undefined : messagePropFor(messages, status)
   const { props } = block
@@ -1033,7 +1022,7 @@ function Status({
   kept,
 }: {
   readonly status: BlockStatus
-  /** A task says what it waits for at its buttons, as today's do (`TaskView`), not here. */
+  /** A task says what it waits for at its buttons (`TaskView`), not here. */
   readonly blockersAtActions: boolean
   /** The block holds its size (`holdsSize`): where the frame draws no line, it keeps the room of one. */
   readonly holdsRoom: boolean
@@ -1057,9 +1046,9 @@ function Status({
     </p>
   ) : null
   switch (status._tag) {
-    // Nothing, as today's: a ready block's buttons say it can run, and an
-    // empty field says under it that it needs a value. A block that holds
-    // its size keeps the room of the line its run brings.
+    // Nothing: a ready block's buttons say it can run, and an empty field
+    // says under it that it needs a value. A block that holds its size
+    // keeps the room of the line its run brings.
     case "Idle":
     case "NeedsInput":
       return held
@@ -1183,8 +1172,7 @@ function alone(runsAlone: Extract<Blocker, { readonly _tag: "Exclusive" }>["runs
 /**
  * A warning the engine posted under a block's description
  * (`BlockView.notices`), its heading over its message: what a resumed
- * session found gone of the block's run, in the block's words, as today's
- * GitClone says "This block's repository is gone"; or that its run used the
+ * session found gone of the block's run, in the block's words; or that its run used the
  * PATH from before. Each goes when the block runs again or is reset.
  */
 function BlockNotice({
@@ -1223,11 +1211,10 @@ type Cancel = (block: BlockView["block"]) => void
 /**
  * What a blocked block waits for: trust, and each block it waits for, as a link
  * to it. With `cancel`, a block it waits for whose view offers a cancel
- * (`BlockView.actions`), as a running one does, has a button that cancels it,
- * as today's "Stop" beside "Waiting for a running block" did. The values it
- * waits for come first, as today's "Waiting for input values": each form's
- * empty fields by their labels, as the form says them (`ValuesWaited`), then a
- * line that says to fill them in.
+ * (`BlockView.actions`), as a running one does, has a button that cancels it.
+ * The values it waits for come first: each form's empty fields by their labels,
+ * as the form says them (`ValuesWaited`), then a line that says to fill them
+ * in.
  */
 function Blockers({
   by,
@@ -1401,14 +1388,14 @@ function CancelWaited({
 }
 
 /**
- * The block's foot, as today's draws a script block's: full-width bars under
- * its icon column. A task's plan first, once a run has written one, then its
- * log, from before any run, then its outputs, then a source view for each
- * script file it names. Once a run has ended, its panels take a tint from how
- * (`data-panel-tone`: success, warn or fail), which bg-panel reads (theme.css),
- * as today's. A task that runs no process has no log, as today's Template has
- * none, unless its run wrote lines, which say what it left undone. Instruction
- * mode shows the script in the instruction, so the frame draws no foot there.
+ * The block's foot: full-width bars under its icon column. A task's plan
+ * first, once a run has written one, then its log, from before any run, then
+ * its outputs, then a source view for each script file it names. Once a run
+ * has ended, its panels take a tint from how (`data-panel-tone`: success,
+ * warn or fail), which bg-panel reads (theme.css). A task that runs no
+ * process has no log, unless its run wrote lines, which say what it left
+ * undone. Instruction mode shows the script in the instruction, so the frame
+ * draws no foot there.
  */
 function Foot({
   block,
@@ -1426,7 +1413,6 @@ function Foot({
   const { id } = block
   // The log, which View Plan's Show in logs asks for a unit's lines.
   const logs = useRef<LogViewHandle>(null)
-  // Only a task runs script files, and has a log and outputs at its foot.
   const scriptFiles = block.class === "task" ? (block.scriptFiles ?? []) : []
   const task = block.class === "task" && view?.class === "task" ? view : undefined
   // A task that runs no process logs only what went wrong (Template's skipped links).
@@ -1471,10 +1457,10 @@ function Foot({
 }
 
 /**
- * A task's plan, as today's ScriptBlock draws it above its log. Show in logs
- * asks the log for a unit's lines, and is there for a unit whose `[unit]` a
- * line of the log has as the log shows it, colors taken out: the lines the log
- * holds, as its search reads them.
+ * A task's plan, above its log. Show in logs asks the log for a unit's lines,
+ * and is there for a unit whose `[unit]` a line of the log has as the log
+ * shows it, colors taken out: the lines the log holds, as its search reads
+ * them.
  */
 function FootPlan({
   block,
@@ -1574,9 +1560,7 @@ function Body({
   readonly instructionMode: boolean
   /** The ids of the blocks on the page, which a link to one scrolls to. */
   readonly onPage: ReadonlySet<string>
-  /** The runbook file. */
   readonly runbook: string
-  /** The id of the session that has it open. */
   readonly session: string
   /** The values its view is sent (`ShownView.values`), for a block whose view is sent them. */
   readonly values: ShownView["values"]
@@ -1638,7 +1622,6 @@ function Body({
   // A form's view gets its fields, and a task's what its latest run found.
   const form = view?.class === "form" ? view : undefined
   const task = view?.class === "task" ? view : undefined
-  // The fields of the block's own form, which a form block's and a task's both have.
   const ownFields = form?.fields ?? task?.fields
   // What its latest run found, or, through a run started from its folded form, what it was folded for.
   const findings = task?.findings ?? foldedFor
@@ -1753,11 +1736,10 @@ function Body({
 
 /**
  * The values of a form whose every field its own view sets
- * (`FieldView.readOnly` `view`), as a block's outputs are drawn: today's
- * Iframe lists what its page set so, in a footer, and has no fields and no
- * Submit. A field its view has not set is not listed, and a form that was reset
- * lists none: it keeps its values, but its page set none of them since.
- * Undefined for any other form.
+ * (`FieldView.readOnly` `view`), as a block's outputs are drawn. A field
+ * its view has not set is not listed, and a form that was reset lists none:
+ * it keeps its values, but its page set none of them since. Undefined for
+ * any other form.
  */
 function outputsSetByView(form: ViewOf<"form">): Readonly<Record<string, OutputView>> | undefined {
   const { fields } = form
@@ -1798,7 +1780,6 @@ interface Entering {
 
 const NONE_ENTERING: Entering = { waiting: 0, answered: undefined }
 
-/** The later of two sequences, either of which may be absent. */
 const laterOf = (one: Sequence | undefined, other: Sequence | undefined): Sequence | undefined =>
   one === undefined ? other : other === undefined ? one : Math.max(one, other)
 
@@ -1807,7 +1788,7 @@ interface Action {
   readonly label: string
   readonly request: ViewRequest
   readonly look: ButtonLook
-  /** Off: drawn, as today's, but the engine doesn't offer its action now. */
+  /** Off: drawn, but the engine doesn't offer its action now. */
   readonly off: boolean
 }
 
@@ -1838,8 +1819,7 @@ function runButtonFor(
 
 /**
  * What a task's run is called, on its button and in its status while it
- * runs, unless its block says. The status adds "...", as today's
- * "Running..." does.
+ * runs, unless its block says. The status adds "...".
  */
 const RUN_WORDS: TaskLabels = { run: "Run", running: "Running" }
 
@@ -1878,26 +1858,23 @@ interface ButtonWords {
 const FORM_WORDS: ButtonWords = { run: "Submit", reset: "Undo Submit" }
 
 /**
- * Which of today's action rows a block draws:
- * - `script`: a task with no form of its own, as today's Command, Check and
- *   Prerequisites. A small outline run and a red Stop with a square, each
- *   drawn, off while it can't act. A task that runs no process has nothing to
- *   stop until its run can be: its Stop shows only then.
- * - `ownForm`: a task with a form of its own, as today's GitClone and Template.
- *   Its run is a small filled button, as Clone and Create Pull Request are,
- *   drawn, off while it can't act, and a red Cancel shows while its run can be
- *   cancelled. A block that declares a larger one (`TaskLabels.size`), as
- *   Template's Generate, has that.
+ * Which action row a block draws:
+ * - `script`: a task with no form of its own. A small outline run and a red
+ *   Stop with a square, each drawn, off while it can't act. A task that runs no
+ *   process has nothing to stop until its run can be: its Stop shows only then.
+ * - `ownForm`: a task with a form of its own. Its run is a small filled button,
+ *   as Clone and Create Pull Request are, drawn, off while it can't act, and a
+ *   red Cancel shows while its run can be cancelled. A block that declares a
+ *   larger one (`TaskLabels.size`), as Template's Generate, has that.
  * - `form`: a form's Submit, filled, drawn, off while anything but its
  *   own fields holds it, and Undo Submit once submitted.
  *
  * A task's reset button shows only where its block names its words
- * (`TaskLabels.reset`), which today's tasks have none of but GitClone's Clone
- * again, and only once a run has ended, never while it runs, where it would sit
- * by Stop and a misclick would undo the run. In the `script` row it is a quiet
- * text button after Stop, done or failed. In the `ownForm` row it is an outline
- * button in place of the run once the task is done, as today's Clone again is:
- * a failed run keeps its form and its run. While the form is folded (`folded`,
+ * (`TaskLabels.reset`), and only once a run has ended, never while it runs,
+ * where it would sit by Stop and a misclick would undo the run. In the `script`
+ * row it is a quiet text button after Stop, done or failed. In the `ownForm`
+ * row it is an outline button in place of the run once the task is done: a
+ * failed run keeps its form and its run. While the form is folded (`folded`,
  * `TaskFold`), its view draws in its place what comes next, so the row draws no
  * run: only the reset, if the block names one, and Cancel while a run can be
  * cancelled.
@@ -1907,7 +1884,6 @@ type ActionRow =
   | { readonly _tag: "ownForm"; readonly folded: boolean }
   | { readonly _tag: "form" }
 
-/** Today's small outline button. */
 const OUTLINE: ButtonLook = { variant: "outline", size: "sm" }
 
 const QUIET: ButtonLook = {
@@ -1916,7 +1892,7 @@ const QUIET: ButtonLook = {
   className: "text-muted-foreground hover:text-foreground",
 }
 
-/** Today's red outline button, Stop's and GitClone's Cancel. */
+/** Red outline button, Stop's and GitClone's Cancel. */
 const RED =
   "text-destructive hover:text-destructive hover:bg-destructive-muted disabled:text-muted-foreground disabled:hover:bg-transparent"
 
@@ -1940,7 +1916,7 @@ function buttonOf(action: BlockAction): "run" | "cancel" | "reset" | undefined {
 
 /**
  * The buttons `row` draws while the engine offers `actions`, labelled with
- * `words`, in today's order: the run, its stop, then a reset the engine offers
+ * `words`, in order: the run, its stop, then a reset the engine offers
  * and the block names. The run is on too while only the block's own fields
  * hold it (`runNeedsInput`): its press shows their errors.
  */
@@ -1999,7 +1975,7 @@ export function buttonsFor(
   }
 }
 
-/** A row of today's buttons, each asking the engine for its request. */
+/** A row of buttons, each asking the engine for its request. */
 function Actions({
   buttons,
   act,
@@ -2020,12 +1996,11 @@ function Actions({
   )
 }
 
-/** How today's app draws a button. */
 interface ButtonLook {
   readonly variant: "default" | "outline" | "ghost"
   readonly size: "default" | "sm"
   readonly className?: string
-  /** Before its words, as today's Stop's square. */
+  /** Before its words. */
   readonly icon?: LucideIcon
 }
 
@@ -2045,9 +2020,8 @@ function TaskView({
   nextFiles,
 }: {
   readonly view: ViewOf<"task"> | undefined
-  /** What it waits for, drawn above its buttons, as today's (`Blockers`). */
+  /** What it waits for, drawn above its buttons (`Blockers`). */
   readonly blockers: ReactNode
-  /** Which of today's action rows it draws (`ActionRow`). */
   readonly row: ActionRow
   readonly act: (request: ViewRequest) => void
   /** As `act`, ending with what the frame said of the answer, for the block's question. */
@@ -2089,14 +2063,14 @@ const orList = (labels: ReadonlyArray<string>) =>
 
 /**
  * The question a task's run asks before it starts (`BlockView.question`), in
- * its block's words, as today's GitClone asks before it clones over a folder: a
- * warning icon, its heading, what it is about on a line of its own (its
- * `subjectLabel`, such as the folder in the session's working folder, or else
- * its `subject`, the whole `subject` on hover), its message, and a button for
- * each of its choices, in the block's order, a destructive one in today's red,
- * then Cancel, which withdraws the question and leaves the block as it was.
- * Each answer is the engine's, naming the subject: a run with `answer`, or
- * CancelBlock with it, which stops no run another window's answer started.
+ * its block's words: a warning icon, its heading, what it is about on a line
+ * of its own (its `subjectLabel`, such as the folder in the session's working
+ * folder, or else its `subject`, the whole `subject` on hover), its message,
+ * and a button for each of its choices, in the block's order, a destructive
+ * one in red, then Cancel, which withdraws the question and leaves the block
+ * as it was. Each answer is the engine's, naming the subject: a run with
+ * `answer`, or CancelBlock with it, which stops no run another window's
+ * answer started.
  *
  * It takes one answer at a time, as ApprovalRequest does: its buttons are
  * off from a press until the engine answers, and stay off once the engine
@@ -2191,19 +2165,18 @@ function BlockQuestion({
   )
 }
 
-/** Today's mask for a sensitive value: of a fixed length, so it doesn't tell the value's. */
+/** The mask for a sensitive value: of a fixed length, so it doesn't tell the value's. */
 const SENSITIVE_MASK = "••••••••"
 
 /**
- * Today's table cut a value at 100 characters, the whole of it on hover: a
- * value longer than that has its whole on hover here too, and app.css cuts it
- * to three lines, about as long, so its text stays whole for a find or a copy
- * of the page. A value is one line, as today's is: a line break in it is drawn
- * as a mark, in the chip and on hover.
+ * A value longer than 100 characters has its whole on hover, and app.css cuts
+ * it to three lines, about as long, so its text stays whole for a find or a
+ * copy of the page. A value is one line: a line break in it is drawn as a
+ * mark, in the chip and on hover.
  */
 const SHOWN_CHARS = 100
 
-/** An output as Copy JSON gives it: a hidden one redacted, as today's. */
+/** An output as Copy JSON gives it: a hidden one redacted. */
 function copiedValue(output: OutputView): string {
   switch (output._tag) {
     case "Shown":
@@ -2218,18 +2191,16 @@ function copiedValue(output: OutputView): string {
 }
 
 /**
- * The outputs the block gives the blocks that read it, by name, as today's View
- * Outputs draws them: a bar with their count that folds them, open from the
- * start, as today's Command's are once a run gave some, or folded, as today's
- * GitClone's (`startsFolded`), and Copy JSON beside it. Today's Name and Value
- * head the list, for the eye: a screen reader reads each name and value as the
- * list says them. Each value is text, a path in the session's folder shown from
- * `session` (`sessionFolder.ts`), cut to three lines, its whole on hover when
- * it shows otherwise, with its own copy button, which copies the whole, or a
- * mask for a hidden one, whose value the window never gets. A task's latest
- * done run's, also once a rerun after it was cancelled (`BlockView.keptOutputs`).
- * The bar carries the badge of outputs from an earlier run (`fromEarlierRun`),
- * as today's does.
+ * The outputs the block gives the blocks that read it, by name: a bar with their
+ * count that folds them, open from the start, or folded (`startsFolded`), and
+ * Copy JSON beside it. Name and Value head the list, for the eye: a screen reader
+ * reads each name and value as the list says them. Each value is text, a path in
+ * the session's folder shown from `session` (`sessionFolder.ts`), cut to three
+ * lines, its whole on hover when it shows otherwise, with its own copy button,
+ * which copies the whole, or a mask for a hidden one, whose value the window
+ * never gets. A task's latest done run's, also once a rerun after it was
+ * cancelled (`BlockView.keptOutputs`). The bar carries the badge of outputs from
+ * an earlier run (`fromEarlierRun`).
  */
 function Outputs({
   outputs,
@@ -2422,8 +2393,7 @@ function InstructionBody({
  * In instruction mode, the own view of a task with view data
  * (`ShownView.viewData`), drawn above its instruction, so the person sees
  * what it read, as TemplateInline's file rendered, and writes it
- * themselves, as today's TemplateInline shows its file there and writes
- * nothing. It gets the view data, the blockers and the asset URLs as in
+ * themselves. It gets the view data, the blockers and the asset URLs as in
  * `Body`, and no markdown children, which the instruction's body draws.
  * Its `act` is the frame's, which in instruction mode sends nothing but a
  * form's values.

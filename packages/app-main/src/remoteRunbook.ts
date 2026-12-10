@@ -1,7 +1,7 @@
 /**
  * The runbook a remote source names (`isRemoteSource` in the core): a GitHub
  * or GitLab browser URL, or a go-getter source. It is cloned, and opened from
- * the clone, as the old app did it, with the same steps, hints and failures.
+ * the clone.
  *
  * - Each clone gets a folder of its own, readable by its owner only, in the
  *   clones folder under the app's user data folder (`clonesFolder`). A failed
@@ -40,8 +40,8 @@ import { LAYOUT_FOLDER } from "./system/userData.ts"
 
 /**
  * The environment variables that give `host` a token and the CLI login that
- * stores one, as the Go CLI's api.AuthHintForHost; undefined for a host that
- * is neither provider. Case does not matter.
+ * stores one; undefined for a host that is neither provider. Case does not
+ * matter.
  *
  * For a self-hosted GitLab the remedy names both halves: GITLAB_TOKEN alone
  * goes only to GITLAB_HOST's instance (gitlab.com by default). The same holds
@@ -97,9 +97,8 @@ type Transport = "https" | "http" | "ssh"
 
 /**
  * What a failed clone or ref lookup tells the user, from why git failed
- * (`gitFailureOf`, the reading every git caller shares). The auth hints are
- * the Go CLI's, but the command ends the hint, in no quotes of its own: its
- * host may be quoted
+ * (`gitFailureOf`, the reading every git caller shares). The command ends
+ * the hint, in no quotes of its own: its host may be quoted
  * (`authHintForHost`), and a copy that took a quote around it with it
  * would leave the host bare.
  *
@@ -188,8 +187,8 @@ export function classifyCloneError(opts: {
       return { kind: "network", hint: `Could not reach ${host}. Check your internet connection.` }
     case "authenticationRefused":
       return refused(false)
-    // A private repository is a 404 to a client without access, as in the Go
-    // CLI, and so is one that isn't there.
+    // A private repository is a 404 to a client without access, and so is one
+    // that isn't there.
     case "repositoryNotFound":
       return refused(true)
     case "stoppedByRunbooks":

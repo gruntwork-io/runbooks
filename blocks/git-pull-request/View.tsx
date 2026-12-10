@@ -137,17 +137,11 @@ export function GitPullRequestView({
   readonly findings?: PullRequestFindings
   /** Runs it again on the request's branch, or resets it (`ViewProps.act`). */
   readonly act: (request: Request) => void
-  /** Whether the window is in instruction mode: `ViewProps.instructionMode`. */
   readonly instructionMode: boolean
-  /** The frame's drawing of one line of text (`ViewProps.oneLine`). */
   readonly oneLine: (text: string) => ReactNode
-  /** Asks the block's lookup (`ViewProps.lookup`). */
   readonly lookup: Lookup
-  /** The form's fields, as the engine has them (`ViewProps.fields`). */
   readonly fields?: ReadonlyArray<FieldView>
-  /** Draws in the block's own form (`ViewProps.slot`). */
   readonly slot: Slot
-  /** Draws after a section of the block's own form (`ViewProps.sectionSlot`). */
   readonly sectionSlot: (section: string, content: { readonly node?: ReactNode }) => ReactNode
 }) {
   const [attempt, setAttempt] = useState(0)
@@ -358,10 +352,10 @@ const counted = (count: number, one: string, many: string): ReactNode => (
 )
 
 /**
- * The lines the files add and delete, in parentheses after their count, as
- * earlier versions said them: each side only when it is not zero, and no
- * parentheses when neither is. `counting`, when the lines were counted for
- * fewer files than changed, is how many, which is said whatever the sides.
+ * The lines the files add and delete, in parentheses after their count:
+ * each side only when it is not zero, and no parentheses when neither is.
+ * `counting`, when the lines were counted for fewer files than changed, is
+ * how many, which is said whatever the sides.
  */
 const lineCounts = (additions: number, deletions: number, counting: number | undefined) => {
   const parts: ReactNode[] = [
@@ -475,12 +469,12 @@ const linksTo = (url: string): boolean =>
 
 /**
  * The card in the form's place once a run opened a request or pushed to the
- * open one, as earlier versions drew it: the request, its link and branch,
- * Git Push and "or create another", then what Git Push would commit.
- * `headline`: what it says of the request, none when nothing said it was
- * opened or updated (a run that changed nothing, drawn first). `running`: a
- * run Git Push started goes, so neither is pressed again, and the
- * disclosure, which a run is not the time to ask for, is not drawn.
+ * open one: the request, its link and branch, Git Push and "or create
+ * another", then what Git Push would commit. `headline`: what it says of
+ * the request, none when nothing said it was opened or updated (a run that
+ * changed nothing, drawn first). `running`: a run Git Push started goes, so
+ * neither is pressed again, and the disclosure, which a run is not the time
+ * to ask for, is not drawn.
  */
 function Opened({
   opened,
@@ -580,7 +574,7 @@ function Opened({
   )
 }
 
-/** What Git Push would commit, from the lookup's answer, in earlier versions' words. */
+/** What Git Push would commit, from the lookup's answer. */
 function PushSummary({
   changes,
   noun,

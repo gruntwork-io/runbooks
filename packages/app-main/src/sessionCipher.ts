@@ -17,9 +17,9 @@
  * nothing to either ("Error while decrypting the ciphertext provided to
  * safeStorage.decryptString.").
  *
- * These are safeStorage's synchronous methods, as today's app uses. Electron
- * 45 deprecates them, printing a line for each on its first call, and
- * Electron 46 removes them for `encryptStringAsync` and its kin.
+ * These are safeStorage's synchronous methods. Electron 45 deprecates them,
+ * printing a line for each on its first call, and Electron 46 removes them
+ * for `encryptStringAsync` and its kin.
  */
 import { Effect, Layer, Option, Redacted } from "effect"
 import { SessionCipher } from "@runbooks/core/services/SessionCipher"

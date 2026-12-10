@@ -8,7 +8,7 @@
  * it, enters its inputs, then runs each step in order: a task or form
  * through `RunBlock`, a credential by waiting for its state, a display
  * block by its configuration. The first step that does not end as it
- * expects ends the test case, as today.
+ * expects ends the test case.
  *
  * A runbook with configuration errors fails, before any block runs, each
  * test case that has no `config_error` step for the block an error is in. A
@@ -198,7 +198,7 @@ export interface Loaded {
   readonly testFile: TestFile
 }
 
-/** A step's time limit when `settings.timeout` sets none: today's. */
+/** A step's time limit when `settings.timeout` sets none. */
 const DEFAULT_TIMEOUT_MILLIS = 5 * 60 * 1000
 /** How long a cancelled run has to end before the step reports it still running. */
 const CANCEL_WAIT_MILLIS = 10_000
@@ -682,7 +682,7 @@ const runBlock = (
     if (node?.class === "credential") {
       const looked = yield* settleCredential(s, block, CREDENTIAL_WAIT_MILLIS)
       const state = credentialOf(looked.view)?._tag
-      // As today's runner: a login it finds is used, so the test confirms it, as the person would.
+      // A login it finds is used, so the test confirms it, as the person would.
       if (state === "Found") {
         yield* s.client.ActOnCredential({ session: s.session, block, action: { _tag: "Confirm" } })
         // Confirming, which is running, until the provider has checked the login.
@@ -697,7 +697,6 @@ const runBlock = (
           } satisfies Ended
         return signedIn(credentialEnded(checked, errors), expect)
       }
-      // As today's runner: with no login to find, the step is skipped.
       if (state === "SignedOut") return noLogin(looked.view)
       return signedIn(credentialEnded(looked, errors), expect)
     }
@@ -759,7 +758,6 @@ const runBlock = (
       // The block asks its question, and the step doesn't answer it: nothing is done unasked.
       case "Asked": {
         const view = yield* s.client.GetBlock({ session: s.session, block })
-        // Only a task's run asks a question.
         const question = view.class === "task" ? view.question : undefined
         // A choice that does more than its block (`effects`) is never a test's to give.
         const given = (question?.choices ?? []).flatMap((choice) =>
@@ -944,7 +942,7 @@ function conditionNow(
   }
 }
 
-/** The longest value `--verbose` prints of an input, as today's runner cut it. */
+/** The longest value `--verbose` prints of an input. */
 const MAX_INPUT_CHARS = 80
 
 /** A value as one line of at most `MAX_INPUT_CHARS`, each character a reader can't see written as its code point. */
@@ -1070,7 +1068,6 @@ const runStep = (
         ...(ended.exitCode === undefined ? {} : { exitCode: ended.exitCode }),
         durationMillis,
         ...(message === undefined ? {} : { message }),
-        // A display block publishes no outputs.
         outputs:
           ended.view === undefined || ended.view.class === "display" ? {} : ended.view.outputs,
         ...(log === undefined ? {} : { log }),
@@ -1082,9 +1079,8 @@ const runStep = (
         false,
         `The runbook has no block with the id "${step.block}".`,
       )
-    // Today's runner ran no DirPicker in a test with no steps. So a form the
-    // test's inputs don't name is left as it is when it needs input, and a
-    // block that reads it waits for it.
+    // A form the test's inputs don't name is left as it is when it needs
+    // input, and a block that reads it waits for it.
     if (implicit && node.class === "form" && !s.named.has(toBlockId(step.block))) {
       const view = yield* s.client.GetBlock({
         session: s.session,
@@ -1242,7 +1238,6 @@ const check = (s: Session, a: Assertion) =>
         const files = yield* s.client
           .GetBlock({ session: s.session, block: toBlockId(a.block), logLimit: 0 })
           .pipe(
-            // Only a task's run writes files.
             Effect.map((view) => Option.some(view.class === "task" ? (view.files ?? []) : [])),
             Effect.catchTag("UnknownBlock", () => Effect.succeedNone),
           )
@@ -1342,13 +1337,11 @@ const engineFor = <R extends Registry>(
     // A run's CI log is often public: the engine takes every secret of the case's environment out
     // of a provider's words, before it cuts them, other sign-in blocks' variables among them.
     secrets: secretValues(environment).map((value) => Redacted.make(value)),
-    // As today's runner: the test file's `timeout` setting, which `settle` keeps, limits every step.
+    // The test file's `timeout` setting, which `settle` keeps, limits every step.
     blockTimeLimits: "ignore",
-    // As today's runner: a test's inputs reach each block that reads them, with no Submit.
+    // A test's inputs reach each block that reads them, with no Submit.
     formValues: "live",
-    // As today's runner: a step's env_prefix names where its block looks first.
     envPrefixes,
-    // As today's runner: a service principal's tenants are not checked.
     servicePrincipalTenants: "ignore",
   }).pipe(
     Layer.provideMerge(DefaultSettings),
@@ -1594,7 +1587,6 @@ export const streamLogs = (
     const catchUp = Effect.gen(function* () {
       const view = yield* client.GetSession({ session })
       for (const summary of view.blocks) {
-        // A display block has no lifecycle, and no run.
         if (summary.class === "display") continue
         const { block, status } = summary
         const read = yield* Effect.result(client.GetBlock({ session, block, logLimit: 0 }))
@@ -1799,7 +1791,7 @@ const runCaseFrom = <R extends Registry, E, Q>(
   Effect.gen(function* () {
     const notBuilt = notBuiltForFile(loaded.testFile) ?? notBuiltForCase(test)
     if (notBuilt !== undefined) return yield* failedCase(test.name, started, notBuilt)
-    // As today's runner: every input is drawn before anything runs.
+    // Every input is drawn before anything runs.
     const answers = yield* Effect.result(answersOf(options.fuzzSeed, loaded, test))
     if (Result.isFailure(answers)) return yield* failedCase(test.name, started, answers.failure)
 

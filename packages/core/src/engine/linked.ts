@@ -13,10 +13,9 @@
  *
  * A template is in parts (`piecesOf`): its text, and each action that
  * reads a value, or, for one that calls a function or holds a
- * conditional, a loop or a variable, the whole of it, as today's app
- * splits it. A value entered in place of a part stands for it, and for
- * each other part of the field that reads the same (`Piece.key`), as
- * today's chips do (`TemplateRead`).
+ * conditional, a loop or a variable, the whole of it. A value entered in
+ * place of a part stands for it, and for each other part of the field
+ * that reads the same (`Piece.key`).
  */
 import { Result, Schema } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
@@ -52,10 +51,10 @@ export type Linked<A> =
    * It never can as things stand: a reference names nothing, or an output
    * its block did not give. `cause` "unrendered": the renderer could not
    * render a part, so the string that holds it is kept as written
-   * (`combine`), a default's as a typed value's, as today's app keeps one;
-   * its `error` reaches nobody. `cause` "outOfTime": the renderer was
-   * stopped at the time the part had (`ValueRender`), and `error`, the
-   * field's error whatever it holds, says so.
+   * (`combine`), a default's as a typed value's; its `error` reaches
+   * nobody. `cause` "outOfTime": the renderer was stopped at the time the
+   * part had (`ValueRender`), and `error`, the field's error whatever it
+   * holds, says so.
    */
   | {
       readonly _tag: "Failed"
@@ -292,7 +291,7 @@ export type Piece =
        * What a value entered in its place is kept under, which each part
        * that reads the same shares: `inputs.<path>` for a field,
        * `outputs.<block>.<key>` for an output, `=<string>` for a whole
-       * string, as today's chips key them (`chipKey`, `wholeValueKey`).
+       * string.
        */
       readonly key: string
       /** What renders the part alone: one action, or the whole string. */
@@ -311,8 +310,7 @@ const CONTROL = /^(?:if|else|end|range|with|define|block|template|break|continue
  * part for each action that reads a value. A comment is nothing, and text
  * next to text is one piece. A string with a function or a pipe, a control
  * action (`if`, `range`, `with`, ...), a variable (`$x`), or a `{{` left
- * open is one part, the whole string, as today's app shows a "computed"
- * value as one chip (parseTemplateValue).
+ * open is one part, the whole string.
  */
 export function piecesOf(text: string): ReadonlyArray<Piece> {
   const whole: ReadonlyArray<Piece> = [
@@ -562,7 +560,7 @@ interface ReadOptions {
   /**
    * A value a person or agent typed, not a default: a string of it that
    * can't render, or comes to text that still holds a `{{ }}`, stays as
-   * typed, as today's app keeps it (`resolveInputTemplates`).
+   * typed.
    */
   readonly typed?: boolean
 }
@@ -871,10 +869,10 @@ const written = (reference: Reference): string =>
  * renderer, then the value, made the field's type, held sensitive if the
  * field is or any part is. A string with a part the renderer could not
  * render (`unrendered`) is as written instead (`kept`), a default's as a
- * typed value's, as today's app keeps one. For a `typed` value, a string
- * with a part that failed otherwise, or that comes to text still holding
- * a `{{ }}`, is as typed too, and fails nothing. A part the renderer was
- * stopped for at its time (`outOfTime`) fails the value, typed or not.
+ * typed value's. For a `typed` value, a string with a part that failed
+ * otherwise, or that comes to text still holding a `{{ }}`, is as typed
+ * too, and fails nothing. A part the renderer was stopped for at its
+ * time (`outOfTime`) fails the value, typed or not.
  */
 function combine(
   field: Field,
@@ -954,7 +952,6 @@ function combine(
   }
 }
 
-/** The value a shape is of, as written. */
 function shapeText(shape: Shape): FieldValue {
   switch (shape._tag) {
     case "Plain":
@@ -1056,9 +1053,9 @@ export const linkedValue = (
 
 /**
  * `text`, what a template written as one string came to, as the field's
- * type takes it, as today's Template made it: a whole number, a number,
- * true or false, or a list or map as JSON. Text it doesn't read as one stays
- * text, which the field's check then refuses for its type.
+ * type takes it: a whole number, a number, true or false, or a list or map
+ * as JSON. Text it doesn't read as one stays text, which the field's check
+ * then refuses for its type.
  */
 function asType(field: Field, text: string): FieldValue {
   switch (field.type) {

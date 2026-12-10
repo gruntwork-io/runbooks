@@ -67,7 +67,6 @@ export interface HostileDocument {
   readonly outputs: ReadonlyArray<string>
 }
 
-/** The folder of `block`'s files: its name in kebab case. */
 const folderOf = (block: AnyBlock) =>
   path.join(
     REPOSITORY,

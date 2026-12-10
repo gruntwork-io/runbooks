@@ -1,6 +1,5 @@
 /**
- * The environment the app's scripts start from, as today's app makes it, and
- * its PATH kept current.
+ * The environment the app's scripts start from, and its PATH kept current.
  *
  * - Launched from Finder, the Dock or a desktop entry, the app inherits the
  *   GUI session's minimal environment, whose PATH has only the system's

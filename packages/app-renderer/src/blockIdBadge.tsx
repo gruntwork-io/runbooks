@@ -1,10 +1,9 @@
 /**
- * A block's id, as today's badge at a block's top right shows it: a small
- * "ID" that opens to "ID <id> [copy]" once the pointer rests on it, or the
- * keyboard focuses it, and copies the id on a click. The frame pins it to
- * the block's top right, so it opens leftward over the block without moving
- * anything. Where today's says nothing when the copy fails, this one says
- * why in its name.
+ * A block's id: a small "ID" that opens to "ID <id> [copy]" once the
+ * pointer rests on it, or the keyboard focuses it, and copies the id on a
+ * click. The frame pins it to the block's top right, so it opens leftward
+ * over the block without moving anything. When the copy fails, this one
+ * says why in its name.
  */
 import { CheckIcon, Copy } from "lucide-react"
 import { useEffect, useRef, useState } from "react"

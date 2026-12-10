@@ -22,7 +22,6 @@ import type { FileSystem } from "@runbooks/core/services/FileSystem"
 import { servedFile } from "./pathGuard.ts"
 import { PAGE_SCHEME } from "./schemes.ts"
 
-/** The scheme's one host. */
 const PAGE_HOST = "window"
 
 /** The page the window loads in a build. */

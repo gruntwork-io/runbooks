@@ -1,16 +1,16 @@
 /**
  * The Custom CA Certificate menu item, and its dialog's Choose File…, in
- * main, as today's app has them:
+ * main:
  *
  * - The item opens the window's dialog: it sends the `customCa` window
  *   command. It is in the app menu's settings on macOS, and Help's
- *   elsewhere, with today's id, `custom-ca`.
+ *   elsewhere.
  * - Choose File… (`chooseCustomCa`, which the window asks for with the
  *   `chooseCustomCa` app command) shows the OS's file dialog, then trusts
  *   the file's certificates in main and hands them on to scripts before it
- *   saves the setting, as today's setCustomCaFile does. When the file gives
- *   no certificate, the bundle can't be written or the setting can't be
- *   saved, nothing changes, and main's message box says why.
+ *   saves the setting. When the file gives no certificate, the bundle can't
+ *   be written or the setting can't be saved, nothing changes, and main's
+ *   message box says why.
  *
  * Only `import type` from electron, so bun tests it with stand-ins.
  */

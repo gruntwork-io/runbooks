@@ -1,6 +1,6 @@
 /**
- * A log's copy buttons, as today's (useCopyToClipboard): a click writes the
- * text to the clipboard, and the icon is a check mark for two seconds.
+ * A log's copy buttons (useCopyToClipboard): a click writes the text to the
+ * clipboard, and the icon is a check mark for two seconds.
  */
 import { Check, Copy, type LucideIcon } from "lucide-react"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"

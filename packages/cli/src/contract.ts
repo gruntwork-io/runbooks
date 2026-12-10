@@ -18,10 +18,9 @@ import { ConfigError, ConfigWarning } from "@runbooks/core/document/configError"
 import { OutputView } from "@runbooks/core/protocol"
 
 /**
- * The CLI is `runbooks`. `runbooks-test`, the name of 0.34.0's compiled
- * test runner, is meant to stay as an alias, so a script that calls it by
- * that name keeps running. Nothing reads this list yet: no build makes or
- * installs the alias.
+ * The CLI is `runbooks`. `runbooks-test` is meant to stay as an alias, so a
+ * script that calls it by that name keeps running. Nothing reads this list
+ * yet: no build makes or installs the alias.
  */
 export const CLI_NAME = "runbooks"
 export const CLI_ALIASES = ["runbooks-test"] as const
@@ -216,9 +215,9 @@ export interface Handlers<E, R> {
 }
 
 /**
- * The `runbooks` test runner: `test`, `validate` and `mcp`. It has no `open`,
- * as 0.35.0's had none: the `runbooks` the app installs starts the app, and
- * here `open`, a bare source and any other word are an unknown command.
+ * The `runbooks` test runner: `test`, `validate` and `mcp`. It has no `open`:
+ * the `runbooks` the app installs starts the app, and here `open`, a bare
+ * source and any other word are an unknown command.
  */
 export const makeCli = <E, R>(handlers: Handlers<E, R>) =>
   Command.make(CLI_NAME).pipe(

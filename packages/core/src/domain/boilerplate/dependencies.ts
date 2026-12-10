@@ -23,7 +23,6 @@ const TEMPLATE_FOLDER = /^\{\{\s*templateFolder\s*\}\}(?=\/|$)/
  */
 const LOCAL_PART = /^(?:\.\.?|[^.:]*)$/
 
-/** Each dependency's `template-url` in a boilerplate config, as written. */
 function templateUrls(config: string): ReadonlyArray<string> {
   const read = readYamlData(config)
   // The form reports a config it can't read: it names nothing.

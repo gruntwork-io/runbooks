@@ -1,6 +1,5 @@
 /**
- * The git commands a `<GitClone>` block runs, shared by the Electron git:clone
- * handler and the test CLI so `runbooks test` clones exactly what the app does.
+ * The git commands a `<GitClone>` block runs.
  *
  * A repo path (`prefilledRepoPath`, or the block's "Repo Path" field) makes it
  * a sparse clone: a blobless clone with no checkout, a cone-mode

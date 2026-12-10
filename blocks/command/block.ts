@@ -1,6 +1,6 @@
 /**
  * A script task (`@runbooks/core/domain/exec/scriptTask`), which says how the
- * script runs.
+ * script runs. It ends by the script's exit code.
  */
 import { Schema } from "effect"
 import { defineTask, type ScriptSource } from "@runbooks/blocks-core/contract"
@@ -63,7 +63,6 @@ export const command = defineTask({
   icon: "square-terminal",
   outputs: declaredOutputs,
   run: runScript,
-  // The old app's wording: "Run this command:" for an inline one, "Run this script:" for a file.
   instruction: (p, reads) =>
     scriptInstruction(p, reads, { inline: "Run this command:", file: "Run this script:" }),
   // Run and Running, as the frame says them for a block with no words, and the Reset the window

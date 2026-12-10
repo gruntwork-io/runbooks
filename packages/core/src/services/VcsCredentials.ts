@@ -1,8 +1,3 @@
-/**
- * Tri-state ORCHESTRATION (cold trust-refresh-and-retry on tls, session
- * writes) deliberately lives in the IPC handlers: the refresh needs the
- * Electron-side cold-read child, and this service must stay Bun-test-safe.
- */
 import { Context, Effect } from "effect"
 import type { VcsTransportErrorKind } from "../errors/index.ts"
 import type { CliStatus } from "../domain/vcs/cli-status.ts"
@@ -65,7 +60,7 @@ export interface VcsCliStatusInfo {
   readonly git?: { readonly sslBackend?: string }
 }
 
-/** Raw union. */
+/** The hosts glab is signed in to, from the first glab config.yml that names any, and glab's default host; none and gitlab.com without one. */
 export interface MergedGitLabHosts {
   readonly hosts: string[]
   readonly defaultHost: string
@@ -84,18 +79,13 @@ export interface GitHubHostsInfo {
 }
 
 export interface VcsCredentialsShape {
-  // Per-source detection legs (validated direct-fetch). The GitAuth IPC
-  // handlers call them one at a time; the source chain itself (the
-  // author's detectCredentials order — `invalid` continues, `unreachable`
-  // stops) runs in the renderer.
   // The GitLab `instance` parameters take the instance origin
   // (tryNormalizeGitLabBaseUrl output — a manually-entered `http://` scheme must
   // survive through validation); the legs derive the bare host internally for
-  // glab/config reads. A bare host normalizes to its https origin; an
-  // instance that doesn't parse is `absent`, never gitlab.com.
-  // The GitHub `host` parameters take a bare host (github.com, a GHES host,
-  // or a `<sub>.ghe.com` tenant); an unparseable host is `absent`, never
-  // github.com.
+  // glab/config reads. A bare host normalizes to its https origin; an instance
+  // that doesn't parse is `absent`, never gitlab.com. The GitHub `host`
+  // parameters take a bare host (github.com, a GHES host, or a `<sub>.ghe.com`
+  // tenant); an unparseable host is `absent`, never github.com.
   readonly detectGitHubEnv: (host: string, prefix?: string) => Effect.Effect<DetectionResult>
   readonly detectGitHubCli: (host: string) => Effect.Effect<DetectionResult>
   // `prefix` (the `{env:{prefix}}` variant) reads only <PREFIX>GITLAB_TOKEN /
@@ -113,9 +103,9 @@ export interface VcsCredentialsShape {
 
   /**
    * READ-ONLY: source reads with no network validation
-   * (golang semantics — an absent result is silent fall-through and an empty
-   * final result is NOT an error; the repo may be public). Session-env
-   * precedence is composed by the caller (it lives Electron-side).
+   * (an absent result is silent fall-through and an empty final result is NOT
+   * an error; the repo may be public). Session-env precedence is composed by
+   * the caller (it lives Electron-side).
    */
   readonly tokenForHost: (host: string) => Effect.Effect<string | undefined>
 

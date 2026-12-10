@@ -1,6 +1,6 @@
 /**
- * The props each block's docs page lists today, read from the page's
- * "Props" sections: bullet lists (`- \`name\` (type): ...`) and tables
+ * The props each block's docs page lists, read from the page's "Props"
+ * sections: bullet lists (`- \`name\` (type): ...`) and tables
  * (`| \`name\` | ...`). The frozen copy is `props.json`; regenerate it on
  * purpose with `bun baseline/props.ts`, never to make a check pass.
  */

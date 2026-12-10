@@ -1,28 +1,26 @@
 /**
  * Iframe's view: a title bar that names the page and where it comes from,
- * and the page under it once the person asks for it, as today's app draws
- * it. The frame draws nothing around it, as for any display block.
+ * and the page under it once the person asks for it. The frame draws
+ * nothing around it, as for any display block.
  *
  * - The page loads only after a click on Load page, so opening a runbook
  *   runs none of its pages' scripts. The choice lasts while the runbook is
- *   drawn: the window keeps nothing (the plan's "The window persists
- *   nothing"), so reopening the runbook asks again.
- * - The page runs in a `<webview>`, a web contents of its own, as today's
- *   does, not in an `<iframe>`: a cross-origin iframe can move keyboard
- *   focus into itself without a click and read what the person types into
- *   the window's fields. Main decides each guest's session and locks it
- *   down before it attaches; the tag asks for nothing.
+ *   drawn: the window keeps nothing, so reopening the runbook asks again.
+ * - The page runs in a `<webview>`, a web contents of its own, not in an
+ *   `<iframe>`: a cross-origin iframe can move keyboard focus into itself
+ *   without a click and read what the person types into the window's
+ *   fields. Main decides each guest's session and locks it down before it
+ *   attaches; the tag asks for nothing.
  * - The title bar shows the site's host, or the `./assets/` path, beside
- *   the title, after today's globe or file icon. A long host loses its
- *   start, not its end, so the part that names the site stays in view.
- *   Reload loads `src` again; a site also has Open in browser. Both are
- *   today's icon buttons, named for what they do. The colours are the
- *   theme's, so the view follows dark mode.
+ *   the title, after a globe or file icon. A long host loses its start,
+ *   not its end, so the part that names the site stays in view. Reload
+ *   loads `src` again; a site also has Open in browser. Both are icon
+ *   buttons, named for what they do. The colours are the theme's, so the
+ *   view follows dark mode.
  * - A local page talks to the view (`messages.ts`). An Iframe with outputs is
  *   a form whose fields only this view sets, from what the page sets; the
- *   frame lists them below this view as outputs, as today's footer does,
- *   with no fields and no Submit. The view submits them once the page set
- *   every one, as today's app takes them with no Submit click.
+ *   frame lists them below this view as outputs, with no fields and no
+ *   Submit. The view submits them once the page set every one.
  */
 import { ExternalLink, FileCode, Globe, RotateCw } from "lucide-react"
 import { useEffect, useRef, useState } from "react"

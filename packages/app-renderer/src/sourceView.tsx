@@ -1,14 +1,14 @@
 /**
- * A block's source view, "View Source Code", as the old app's Command showed
- * it for a script file: a full-width bar at the block's foot with a toggle and
- * the file's path, closed at first, and once open the script's language, its
- * lines and its text. The frame draws one for each script file a block names
- * (`DocumentBlock.scriptFiles`); an inline script has none, as in the old app.
+ * A block's source view, "View Source Code", for a script file: a full-width
+ * bar at the block's foot with a toggle and the file's path, closed at
+ * first, and once open the script's language, its lines and its text. The
+ * frame draws one for each script file a block names
+ * (`DocumentBlock.scriptFiles`); an inline script has none.
  *
  * The text is what the session holds, the text a run runs, as the author
  * wrote it: a `{{ }}` in it is text. A closed view reads nothing, so the
  * language and the lines show once it is open (`scriptFiles.ts`), but for
- * a file the block's next run runs (`nextRun.tsx`): today's metadata line
+ * a file the block's next run runs (`nextRun.tsx`): the metadata line
  * above the buttons says them from the next run (`ScriptFacts`), and the
  * open view doesn't again. Its text marks each invisible character, a next
  * run's file or not (`scriptText.tsx`), and so does its path, in the bar,
@@ -30,9 +30,8 @@ type RunbookPath = ScriptFile["path"]
 type NextRunScript = NextRun["scripts"][number]
 
 /**
- * What a next run says of a file it runs (`NextRunScript`), as today's
- * metadata line over its buttons says it: its language, its lines and its
- * path, before the window reads the file.
+ * What a next run says of a file it runs (`NextRunScript`): its language, its
+ * lines and its path, before the window reads the file.
  */
 export function ScriptFacts({
   path,

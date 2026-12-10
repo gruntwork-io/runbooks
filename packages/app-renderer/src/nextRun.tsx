@@ -1,7 +1,6 @@
 /**
  * A task's next run (`ShownView.nextRun`), drawn in its frame above Run, so
- * the person reads what Run runs, as today's Command shows its script and its
- * environment variables before Run:
+ * the person reads what Run runs:
  *
  * - each variable of the block's `env`, by name, its value in parts: the
  *   author's text as written, and each value it reads as a chip, the value
@@ -13,20 +12,19 @@
  *   there is missing; one too much to show is not shown; an output a person
  *   entered a value in place of (`EnterOutputs`) says it was typed, not
  *   given by its block. A variable a run would refuse for its size says so;
- * - each output it reads as the form's chip (`ValueChip`, templateValue.tsx),
- *   as today's EnvVars.tsx drew it with today's ValueChip: clicked, a box in
- *   its place takes a value to run with instead, which the engine keeps and
- *   the block no longer waits for; a password box that starts empty for a
- *   sensitive one, and for one its block hasn't given, which may be a secret,
- *   as the form's is. A chip with a value entered stays that box, with a reset
- *   that reads the output again. A waiting chip opens the box too, as today's
- *   did, where the form's links to the block: the words after it link to the
- *   block. None takes a value while the block runs, nor in an agent's request
- *   to run it;
- * - each script: an inline one's language, lines and text, in today's dark
- *   code box, capped in height so a long script doesn't push Run away; a
- *   file's source view (`sourceView.tsx`), folded as today's is, its language
- *   and lines in its head before it reads the file;
+ * - each output it reads as the form's chip (`ValueChip`,
+ *   templateValue.tsx): clicked, a box in its place takes a value to run
+ *   with instead, which the engine keeps and the block no longer waits for;
+ *   a password box that starts empty for a sensitive one, and for one its
+ *   block hasn't given, which may be a secret, as the form's is. A chip
+ *   with a value entered stays that box, with a reset that reads the output
+ *   again. A waiting chip opens the box too, where the form's links to the
+ *   block: the words after it link to the block. None takes a value while
+ *   the block runs, nor in an agent's request to run it;
+ * - each script: an inline one's language, lines and text, in a dark code
+ *   box, capped in height so a long script doesn't push Run away; a file's
+ *   source view (`sourceView.tsx`), folded, its language and lines in its
+ *   head before it reads the file;
  * - each invisible character in a script (`INVISIBLE_CHARACTER`), counted
  *   above it from the engine's list (`NextRunScript.invisible` and
  *   `invisibleCut`), and marked in its text, where it is, by its code
@@ -40,8 +38,6 @@
  * The script's text is the document's, which the version covers: an inline
  * one is its prop as written (`DocumentBlock.props`), a file's what the
  * session read (`GetScriptFiles`). A `{{ }}` in it is text.
- *
- * Reference states are a closed set: the switch names each one.
  */
 import { AlertTriangle, Link2 } from "lucide-react"
 import { Fragment, type ReactNode, useId } from "react"
@@ -110,7 +106,7 @@ export const filesOf = (nextRun: NextRun | undefined): ReadonlySet<string> =>
     ),
   )
 
-/** The block's `env`, filled, as today's "Environment variables" list draws it. */
+/** The block's `env`, filled. */
 function Environment({
   env,
   status,
@@ -378,10 +374,9 @@ function propText(block: Configured, prop: string): string | undefined {
 }
 
 /**
- * One script of the next run: an inline one's text, as today's draws it, its
- * code alone, or a file's language, lines and path, as today's metadata line
- * does, since its text is out of sight. Its source view is at the block's foot
- * (`sourceView.tsx`).
+ * One script of the next run: an inline one's text, its code alone, or a file's
+ * language, lines and path, since its text is out of sight. Its source view is
+ * at the block's foot (`sourceView.tsx`).
  */
 function ScriptView({ block, script }: { readonly block: Configured; readonly script: Script }) {
   const { source, language, lines } = script

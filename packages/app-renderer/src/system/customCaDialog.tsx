@@ -1,8 +1,8 @@
 /**
- * The Custom CA Certificate dialog, as today's: the file the custom CA
- * setting names, and its certificates or why they aren't trusted
- * (`GetCustomCa`, read again after each change to the settings). The
- * `customCa` window command opens it.
+ * The Custom CA Certificate dialog: the file the custom CA setting names,
+ * and its certificates or why they aren't trusted (`GetCustomCa`, read
+ * again after each change to the settings). The `customCa` window command
+ * opens it.
  *
  * - Choose File… asks main (the `chooseCustomCa` app command), which shows
  *   the OS's file dialog, trusts the file and saves the setting, or says in
@@ -65,8 +65,7 @@ export function makeDialogOpener(): DialogOpener {
 /**
  * The `customCa` window command, which opens the dialog: the application
  * menu's Custom CA Certificate… item runs it, and the palette lists it in
- * its Certificates group and the Header menu in its Connections section,
- * as today's do.
+ * its Certificates group and the Header menu in its Connections section.
  */
 export const customCaCommands =
   (opener: DialogOpener): CommandSource =>

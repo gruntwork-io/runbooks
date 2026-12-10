@@ -1,6 +1,6 @@
 /**
- * The title and description fields are named for the provider's noun, as
- * today's form labels them ("PR Title", "MR Title").
+ * The title and description fields are named for the provider's noun ("PR
+ * Title", "MR Title").
  */
 import { Redacted } from "effect"
 import type { TaskValues } from "@runbooks/blocks-core/contract"
@@ -9,7 +9,7 @@ import type { TaskValues } from "@runbooks/blocks-core/contract"
 export const PROVIDERS = ["github", "gitlab"] as const
 export type Provider = (typeof PROVIDERS)[number]
 
-/** What each provider calls the request, as today's block words it. */
+/** What each provider calls the request. */
 export const NOUN = {
   github: { abbrev: "PR", lower: "pull request", title: "Pull Request" },
   gitlab: { abbrev: "MR", lower: "merge request", title: "Merge Request" },
@@ -29,8 +29,8 @@ export const fieldsFor = (abbrev: "PR" | "MR") =>
 
 /**
  * The noun the form is named for: the provider's, when the block names one
- * (the aliases lock it), else a pull request's, as today's form shows
- * before it knows the provider.
+ * (the aliases lock it), else a pull request's, before it knows the
+ * provider.
  */
 export const formNoun = (provider: Provider | undefined) => NOUN[provider ?? "github"]
 
@@ -64,7 +64,7 @@ export const isSet = (values: TaskValues, name: string): boolean => {
 }
 
 /**
- * A prop as today's block reads it: each `\n` written in it is a line
- * break, since an MDX string attribute holds no newline of its own.
+ * A prop: each `\n` written in it is a line break, since an MDX string
+ * attribute holds no newline of its own.
  */
 export const unescapeNewlines = (written: string): string => written.replace(/\\n/g, "\n")

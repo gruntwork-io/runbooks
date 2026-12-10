@@ -1,10 +1,9 @@
 /**
  * Moves a session's folder to the system's trash (the Recycle Bin on
- * Windows), as today's app does when a session is deleted or expires, so a
- * person can take its files back. The app's layer, over Electron's
- * `shell.trashItem`, is packages/app-main/src/sessions/trash.ts. The CLI
- * and the tests have none: the engine deletes the folder there
- * (`Engine.layer`).
+ * Windows), when a session is deleted or expires, so a person can take its
+ * files back. The app's layer, over Electron's `shell.trashItem`, is
+ * packages/app-main/src/sessions/trash.ts. The CLI and the tests have none:
+ * the engine deletes the folder there (`Engine.layer`).
  */
 import { Context, Data, type Effect } from "effect"
 

@@ -1,10 +1,9 @@
 /**
  * The line the window draws under each field whose options or default read
- * outputs from an earlier run (`FieldView.fromEarlierRun`), as today's form
- * field's does. The badge on a block and on its outputs' bar is
- * `EarlierRunBadge` (earlierRunBadge.tsx). The engine decides each; the
- * window only says it. None holds anything back: the outputs are still
- * read.
+ * outputs from an earlier run (`FieldView.fromEarlierRun`). The badge on a
+ * block and on its outputs' bar is `EarlierRunBadge` (earlierRunBadge.tsx).
+ * The engine decides each; the window only says it. None holds anything
+ * back: the outputs are still read.
  */
 import { History } from "lucide-react"
 import { Fragment } from "react"

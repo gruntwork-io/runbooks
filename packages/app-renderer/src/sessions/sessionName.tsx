@@ -1,10 +1,10 @@
 /**
- * The session's name, as today's title bar has it: a pill, which says "Rename
- * session" on hover. A click on it, or File > Rename Session…
- * (`onRenameRequest`), turns it into a field. Enter renames the session, and
- * Escape or clicking elsewhere keeps the name. The field lowercases what is
- * typed, and says why a name is refused, in the engine's words
- * (`sessionNameProblem`) for one it can check itself.
+ * The session's name: a pill, which says "Rename session" on hover. A click
+ * on it, or File > Rename Session… (`onRenameRequest`), turns it into a
+ * field. Enter renames the session, and Escape or clicking elsewhere keeps
+ * the name. The field lowercases what is typed, and says why a name is
+ * refused, in the engine's words (`sessionNameProblem`) for one it can check
+ * itself.
  */
 import {
   Tooltip,
@@ -129,7 +129,7 @@ function NameField({
           setSaving(false)
           // Saving makes the field read-only, which keeps the focus, unless
           // the person clicked elsewhere meanwhile: it takes the focus back,
-          // as today's does, so what was refused can be typed over.
+          // so what was refused can be typed over.
           field.current?.focus()
         }),
       ),

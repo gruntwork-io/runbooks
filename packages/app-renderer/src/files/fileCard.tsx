@@ -1,12 +1,12 @@
 /**
- * A Files panel card of one file, as today's: a header with a file icon, its
- * path, a button that copies the path and its line count, and under it its
- * text, each line numbered, or why it has none. The generated files' tree
- * shows one for each file, and a chevron in its header folds it; a
- * repository's All files tab, one for the file picked. A generated file
- * changed since the person reviewed it says how in its header, with a
- * button that reviews it, and shows the lines that changed. Its text is
- * coloured by its language, as today's (syntax.tsx).
+ * A Files panel card of one file: a header with a file icon, its path, a
+ * button that copies the path and its line count, and under it its text,
+ * each line numbered, or why it has none. The generated files' tree shows
+ * one for each file, and a chevron in its header folds it; a repository's
+ * All files tab, one for the file picked. A generated file changed since
+ * the person reviewed it says how in its header, with a button that reviews
+ * it, and shows the lines that changed. Its text is coloured by its
+ * language (syntax.tsx).
  */
 import { CheckIcon, ChevronRight, FileCode } from "lucide-react"
 import {
@@ -63,7 +63,7 @@ export function FileCard({
       data-change={review?._tag}
     >
       <header>
-        {/* The path and its copy button side by side, as today's. */}
+        {/* The path and its copy button side by side. */}
         <span className="files-card-name">
           {fold === undefined ? (
             <span className="files-card-title">
@@ -153,17 +153,16 @@ const markAt = (line: number, lines: number) => ({
 
 /**
  * The text, its lines numbered by the stylesheet in a gutter beside it
- * (`data-numbers`), as today's: the numbers are no text, so find in page
- * and a copy leave them out. A line costs the page no element of its own:
- * plain, the text is one text node, and coloured, an element for each of
- * its tokens, which the colouring's limit bounds (syntax.tsx). When
- * `lines` says which changed, each run of changed lines is one mark under
- * the text, and so is each place removed lines stood: whatever the
- * file's length, there are no more of them than the edits the engine's
- * line diff finds, at most 1,000 (core's filesOnDisk.ts).
- * Each mark has the id of the line it starts at (`lineId`), and a run of
- * more than one line an empty mark of its last too, so a jump to a change,
- * or past one, finds either.
+ * (`data-numbers`): the numbers are no text, so find in page and a copy
+ * leave them out. A line costs the page no element of its own: plain, the
+ * text is one text node, and coloured, an element for each of its tokens,
+ * which the colouring's limit bounds (syntax.tsx). When `lines` says which
+ * changed, each run of changed lines is one mark under the text, and so is
+ * each place removed lines stood: whatever the file's length, there are no
+ * more of them than the edits the engine's line diff finds, at most 1,000
+ * (core's filesOnDisk.ts). Each mark has the id of the line it starts at
+ * (`lineId`), and a run of more than one line an empty mark of its last
+ * too, so a jump to a change, or past one, finds either.
  */
 function NumberedText({
   text,

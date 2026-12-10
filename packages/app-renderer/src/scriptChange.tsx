@@ -1,17 +1,16 @@
 /**
  * A block's "Script changed" notice: how the files it names differ on disk from
  * the text the session holds, which the block keeps until they are reloaded
- * (`BlockView.filesOnDisk`), as the old app's `ScriptChangeNotice` showed a
- * script's. The frame draws it in any block that has them, whatever its class,
- * a misconfigured one too, and in instruction mode, where an instruction shows
- * the text the session holds. It folds with its block, as the old app's did.
+ * (`BlockView.filesOnDisk`). The frame draws it in any block that has them,
+ * whatever its class, a misconfigured one too, and in instruction mode, where
+ * an instruction shows the text the session holds. It folds with its block.
  *
- * The diff (`script-change-diff`, as the old app's) is each file's hunks,
- * each under the line it starts at on either side, and each line signed as
- * a unified diff signs it: `-` for the text the session holds, `+` for the
- * text on disk, a space for context. A file the session can't take as it
- * is shows why. A file with no hunks differs only in line endings, a final
- * newline or its mode, or is empty, unless a cut diff ends in it.
+ * The diff (`script-change-diff`) is each file's hunks, each under the line it
+ * starts at on either side, and each line signed as a unified diff signs it:
+ * `-` for the text the session holds, `+` for the text on disk, a space for
+ * context. A file the session can't take as it is shows why. A file with no
+ * hunks differs only in line endings, a final newline or its mode, or is empty,
+ * unless a cut diff ends in it.
  *
  * "Reload script" asks the engine, as the person, to take the files at the
  * hash the notice shows (`Following.reload`). It is off while the engine is

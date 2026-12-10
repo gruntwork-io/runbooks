@@ -14,8 +14,8 @@
  * file through the `FileSystem` (`customCa.ts`), behind the agent access check
  * (`AgentAccessMiddleware`), which tells that store of each agent command
  * it lets through. Every transport serves this one layer: the in-process
- * transport here, and IPC and MCP (phase 3). A transport adds only
- * `CallerMiddleware`, which says who is calling.
+ * transport here, and IPC and MCP. A transport adds only `CallerMiddleware`,
+ * which says who is calling.
  */
 import { Effect, Layer, Option, Stream } from "effect"
 import type { Registry } from "@runbooks/blocks-core/registry"

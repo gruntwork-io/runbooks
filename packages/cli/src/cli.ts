@@ -67,9 +67,9 @@ export interface CliOptions<R extends Registry = Registry> {
   /**
    * What each command signs its credential blocks in with. GitAuth's `git`
    * provider is served in process: `runbooks test` takes a token at face
-   * value, opens no browser and asks no host, as today's test runner;
-   * `runbooks mcp` signs in as the app does. The others are the plugins,
-   * or the fakes behind `fakeCredentialsOn` (`credentialProviders.ts`).
+   * value, opens no browser and asks no host; `runbooks mcp` signs in as
+   * the app does. The others are the plugins, or the fakes behind
+   * `fakeCredentialsOn` (`credentialProviders.ts`).
    */
   readonly credentialProviders: {
     readonly test: Layer.Layer<CredentialProviders, never, FileSystem>
@@ -239,7 +239,6 @@ const refusedReport = (command: "test" | "validate", failure: CliFailure): unkno
  */
 const BUILT_IN_FLAGS = GlobalFlag.BuiltIns.filter((flag) => flag !== GlobalFlag.Wizard)
 
-/** `runbooks test`, stopped by the first Ctrl-C or SIGTERM. */
 const testUntilInterrupted = <R extends Registry>(
   args: Parameters<typeof test>[0],
   options: CliOptions<R>,

@@ -3,12 +3,11 @@
 //
 // Every dependency comes from the root package.json and node_modules. A
 // folder with a package.json of its own, such as docs/, is a separate project
-// and is left alone. In any other folder a node_modules is left from an old
-// per-folder install, and it shadows the root tree for imports from that
-// folder (Node, Bun, Vite and tsc all resolve the nearest node_modules first),
-// silently giving stale versions or two copies of react/effect. Entries
-// starting with "." (.vite, .vite-temp, .tmp) are tool caches, not packages,
-// so they are allowed.
+// and is left alone. In any other folder a node_modules shadows the root tree
+// for imports from that folder (Node, Bun, Vite and tsc all resolve the
+// nearest node_modules first), silently giving stale versions or two copies of
+// react/effect. Entries starting with "." (.vite, .vite-temp, .tmp) are tool
+// caches, not packages, so they are allowed.
 //
 // Run (`bun scripts/no-nested-node-modules.ts`) by the justfile's
 // _no-nested-node-modules recipe and by package.json's typecheck and test, so
@@ -46,7 +45,6 @@ export function assertNoNestedNodeModules(repoRoot: string): void {
   )
 }
 
-// import.meta.url rather than Bun's import.meta.dir, so `node` can run it too.
 if (import.meta.main) {
   try {
     assertNoNestedNodeModules(fileURLToPath(new URL("..", import.meta.url)))

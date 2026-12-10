@@ -49,15 +49,10 @@ html {
   --sl-color-white: #fafafa;
   --sl-color-gray-1: #e4e4e7;
   --sl-color-gray-2: #a1a1aa;
-  --sl-color-gray-3: #909099;  /* Lightened from #71717a — 3.66:1 on --sl-color-bg failed WCAG AA (4.5:1) for footer/edit-link/TOC text; this hits ~4.7:1+ against both --sl-color-bg and --sl-color-gray-7 */
+  --sl-color-gray-3: #909099;  /* WCAG AA (4.5:1) for footer/edit-link/TOC text; this hits ~4.7:1+ against both --sl-color-bg and --sl-color-gray-7 */
   --sl-color-gray-4: #52525b;
   --sl-color-gray-5: #52525b;  /* for better borders */
-  --sl-color-gray-6: #27272a;  /* Reverted from #3f3f46: that lighter value became the Expressive Code
-                                   editor background, and the built-in Night Owl syntax theme's comment/
-                                   keyword/string colors (tuned for a ~#23262f bg) dropped to ~3.8:1 against
-                                   it — below WCAG AA. #27272a is close to the theme's own reference bg and
-                                   restores ~5.4:1+ for those tokens; all other consumers (borders, hover
-                                   backgrounds) still pass comfortably at this value too. */
+  --sl-color-gray-6: #27272a;
   --sl-color-gray-7: #27272a;  /* for code blocks */
   --sl-color-black: #09090b;
   
@@ -337,7 +332,7 @@ html[data-has-hero] {
   padding-top: 0;
 }
 
-/* Dark hero background — content-width, matching Boilerplate */
+/* Dark hero background, content-width */
 [data-has-hero] .hero {
   background: linear-gradient(135deg, #0f172a 0%, #162038 40%, #1a2e4a 100%);
   margin: 23px calc(-1 * var(--sl-content-pad-x)) 2rem;

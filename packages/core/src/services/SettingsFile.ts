@@ -28,8 +28,8 @@ export interface SettingsFileShape {
    */
   readonly keepAside: Effect.Effect<string, FileReadError | FileWriteError>
   /**
-   * Whether today's app's settings were imported here once. The mark stays
-   * when the settings file goes, so deleting the file does not import them
+   * Whether 0.35's settings were imported here once. The mark stays when
+   * the settings file goes, so deleting the file does not import them
    * again.
    */
   readonly imported: Effect.Effect<boolean, FileReadError>

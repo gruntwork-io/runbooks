@@ -8,8 +8,8 @@
  * - `faceValueGitCredentialProvider`, for `runbooks test`, and for the app
  *   and `runbooks mcp` from source with the fake providers on: it takes a
  *   token from the environment or a block's values at face value and sends
- *   it nowhere, as today's test runner does and as the fakes stand in for
- *   every other provider. It reads no CLI and opens no browser.
+ *   it nowhere, as the fakes stand in for every other provider. It reads
+ *   no CLI and opens no browser.
  */
 import { DateTime, Effect, Layer, Option, Redacted } from "effect"
 import { CredentialError } from "@runbooks/blocks-core/contract"

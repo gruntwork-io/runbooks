@@ -1,9 +1,8 @@
 /**
  * A text's tokens in a language a Files card colours, by Prism's grammars
- * through refractor, as today's cards colour it. Only the languages
- * runbooks generate are bundled. The syntax worker runs it
- * (syntaxWorker.ts), off the window's thread: on some texts Prism takes
- * seconds (syntax.tsx).
+ * through refractor. Only the languages runbooks generate are bundled. The
+ * syntax worker runs it (syntaxWorker.ts), off the window's thread: on some
+ * texts Prism takes seconds (syntax.tsx).
  */
 import { refractor } from "refractor/core"
 import bash from "refractor/bash"
@@ -34,9 +33,8 @@ type Node = ReturnType<typeof refractor.highlight>["children"][number]
 
 /**
  * `text`'s tokens in `language`, in order, whose runs make `text`. A
- * token inside another is one run with the classes of both, as
- * react-syntax-highlighter gives it, so a card draws no element inside
- * another (syntax.tsx).
+ * token inside another is one run with the classes of both, so a card draws
+ * no element inside another (syntax.tsx).
  */
 export function tokensOf(text: string, language: Language): Token[] {
   const tokens: Token[] = []

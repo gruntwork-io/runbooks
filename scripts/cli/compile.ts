@@ -5,9 +5,8 @@
  *   bun scripts/cli/compile.ts [--os <os>] [--arch <arch>]
  *
  * - It writes resources/bin/runbooks-test, or runbooks-test.exe for
- *   Windows: the name the released app's test runner had, so a script that
- *   ran `resources/bin/runbooks-test test` or `mcp` still runs. Help and
- *   `--version` call it `runbooks`.
+ *   Windows: a script that ran `resources/bin/runbooks-test test` or `mcp` still
+ *   runs. Help and `--version` call it `runbooks`.
  * - electron-builder's extraResources ships resources/bin as the packaged
  *   app's bin folder, where the compiled CLI finds the boilerplate CLI, the
  *   WASM and the plugins (packages/cli/src/vendoredBoilerplate.ts,

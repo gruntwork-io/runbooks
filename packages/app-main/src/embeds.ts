@@ -13,8 +13,8 @@
  *   (`runbook-asset://<session id>/`) is local, and only the local
  *   partition serves that scheme, so a site can't load a runbook's files.
  *   An https:// page, or an http:// one on localhost or 127.0.0.1, is web.
- *   Both are `persist:`, as today's app has them: a sign-in to a site
- *   lasts across restarts, apart from the window's, which keeps nothing.
+ *   Both are `persist:`: a sign-in to a site lasts across restarts, apart
+ *   from the window's, which keeps nothing.
  * - Each partition's session (`installEmbedSession`) loads a main frame
  *   only inside the partition, on the host a local guest first loaded.
  *   The check is the session's `onBeforeRequest`, which sees a navigation

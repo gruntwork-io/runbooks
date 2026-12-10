@@ -1,5 +1,5 @@
 /**
- * The new tree's packages: where each lives and which packages it may import.
+ * The packages: where each lives and which packages it may import.
  *
  * A package is a TypeScript project, not a bun workspace. Its `tsconfig.json`
  * extends `tsconfig.packages.json` and references the packages it imports;
@@ -29,7 +29,7 @@ export type PackageName =
   | "cli"
 
 export const PACKAGES: Record<PackageName, Package> = {
-  /** Today's UI kit and theme, for the window and the blocks' views. Imports no package of the repo's. */
+  /** UI kit and theme, for the window and the blocks' views. Imports no package of the repo's. */
   ui: { dir: "packages/ui", mayImport: [] },
   /** The block contract, status and form types. Imports only effect. */
   "blocks-core": { dir: "blocks/core", mayImport: [] },

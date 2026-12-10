@@ -69,11 +69,11 @@ import {
  * every value as saved, as a resumed session had them.
  */
 export const SAVED_SESSION_VERSION = 2
-/** The longest payload saved or read, in characters of JSON, as today's app allows. */
+/** The longest payload saved or read, in characters of JSON. */
 export const MAX_SAVED_PAYLOAD_CHARS = 1_048_576
 /** A run's log is saved as its last lines, at most this many... */
 export const MAX_SAVED_LOG_LINES = 500
-/** ...and at most this many characters, as today's app saves it. */
+/** ...and at most this many characters. */
 export const MAX_SAVED_LOG_CHARS = 65_536
 /**
  * The files a run touched are saved as the first of them that come to at
@@ -87,8 +87,8 @@ export const MAX_SAVED_FILES_CHARS = 131_072
  */
 export const MAX_SAVED_REVIEWED_CHARS = 262_144
 /**
- * ...each with its text while their texts come to at most this many, as
- * today's app saves them. Together they fit in a saved state.
+ * ...each with its text while their texts come to at most this many. Together
+ * they fit in a saved state.
  */
 export const MAX_SAVED_REVIEWED_TEXT_CHARS = 524_288
 /**
@@ -127,7 +127,7 @@ export const SavedValues = Schema.Struct({
   /**
    * The values entered in place of parts of fields' templates
    * (`FieldView.parts`), by field name, then by the part's `key`. Absent
-   * when none is, as a session saved before parts were kept has it.
+   * when none is.
    */
   parts: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)),
@@ -739,9 +739,9 @@ export interface SessionStoreShape {
   /**
    * What the runbook's saved sessions leave its next open: the most
    * recently used one, read, unless a run or a mark finished it. Then the most
-   * recently used unfinished one used since the runbook's last finish, as
-   * today's app resumes (`latestUnfinishedSinceFinish`), or else when the
-   * run or the mark finished it. None when it has none.
+   * recently used unfinished one used since the runbook's last finish
+   * (`latestUnfinishedSinceFinish`), or else when the run or the mark finished
+   * it. None when it has none.
    */
   readonly latest: (runbook: string) => Effect.Effect<LatestSession>
   /**

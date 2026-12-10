@@ -15,7 +15,7 @@ import type { FileWriteError } from "../../errors/index.ts"
  * prints a value returns only that value through `$(...)`. When RUNBOOK_LOG
  * is unset, or the file can't be written (a background job still logging
  * after the run ended and the file was deleted), they write to stderr
- * instead of failing. Keep in sync with scripts/logging.sh.
+ * instead of failing.
  */
 export const LOGGING_FUNCTIONS = `
 # --- Runbooks Logging Functions ---

@@ -1,6 +1,5 @@
 /**
- * The window's keyboard shortcuts, as today's app has them: ⌘ on macOS, Ctrl
- * elsewhere.
+ * The window's keyboard shortcuts: ⌘ on macOS, Ctrl elsewhere.
  */
 import { useEffect } from "react"
 import { latinLetter } from "../latinLetter.ts"

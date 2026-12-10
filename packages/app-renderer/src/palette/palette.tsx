@@ -1,9 +1,9 @@
 /**
- * The command palette, as today's app draws it: a dialog with a search box over
- * the window's commands (`commands.ts`), in their groups. Typing ranks them
- * with cmdk's own fuzzy scoring, the best group first, and shows each choice of
- * a list that matches, as "Jump to section › Verify". A search command
- * (`Search`) is the last row while something is typed, whatever the rest score.
+ * The command palette: a dialog with a search box over the window's commands
+ * (`commands.ts`), in their groups. Typing ranks them with cmdk's own fuzzy
+ * scoring, the best group first, and shows each choice of a list that matches,
+ * as "Jump to section › Verify". A search command (`Search`) is the last row
+ * while something is typed, whatever the rest score.
  *
  * Enter runs the selected command: an action as the palette closes, a
  * list in the palette's place, whose Backspace on an empty search goes
@@ -12,8 +12,8 @@
  * page… puts it in the find bar. It starts afresh each time it opens.
  *
  * It is the window's kind of dialog (`@runbooks/ui/app-modal`), through
- * the kit's CommandDialog: a backdrop dims the page as today's overlay does,
- * and takes the click that closes it.
+ * the kit's CommandDialog: a backdrop dims the page, and takes the click that
+ * closes it.
  */
 import { defaultFilter } from "cmdk"
 import { CheckIcon, type LucideIcon } from "lucide-react"
@@ -46,7 +46,7 @@ export function CommandPalette({ commands }: { readonly commands: WindowCommands
       backdrop="palette-backdrop"
       showCloseButton={false}
       shouldFilter={false}
-      // Find in page neither searches it nor closes its bar for it, as today's.
+      // Find in page neither searches it nor closes its bar for it.
       {...FIND_IGNORE}
       {...FIND_BAR_WAITS}
     >
@@ -281,8 +281,7 @@ function drawRow(row: Row) {
       value={row.key}
       disabled={row.disabled ?? false}
       onSelect={row.select}
-      // As today's palette sets a section in by its level. A style prop is
-      // set through the CSSOM, which the CSP allows.
+      // A style prop is set through the CSSOM, which the CSP allows.
       style={row.depth === undefined ? undefined : { paddingLeft: `${0.5 + row.depth}rem` }}
     >
       <Icon />

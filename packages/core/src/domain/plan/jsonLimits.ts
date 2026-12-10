@@ -15,7 +15,6 @@
  * million a 63 MiB file can hold costs 2.6 GB.
  */
 
-/** The most levels a plan file's JSON may nest. */
 const MAX_JSON_DEPTH = 100
 
 /** The most objects and lists a plan file's JSON may hold, nested or not. */

@@ -2,20 +2,20 @@
  * The engine the window drives: `serveEngine` over the blocks' registry and
  * the Node layers, as the CLI's entry points build theirs. What it keeps
  * goes in the app's user data folder, which the entry point passes in, and
- * where today's app keeps its own data too:
+ * where 0.35 keeps its own data too:
  *
  * - `settings.json`, the settings store's file. On a start with no
- *   settings file, the store keeps what today's app's own files hold: the
+ *   settings file, the store keeps what 0.35's own files hold: the
  *   theme, the custom CA and agent access (`legacySettings`, below). It
- *   writes none of today's files.
+ *   writes none of 0.35's files.
  * - `v1/sessions/db/sessions.db`, the sessions database
  *   (`nodeSessionDatabase`): what each session saves, so that opening its
  *   runbook again resumes it. Each payload is encrypted with the cipher the
  *   entry point passes in (`sessionCipher.ts`), and none is saved where it
  *   gives none. Where the file cannot be used, this run's sessions are kept
- *   in memory, with a warning. Today's app's database is
+ *   in memory, with a warning. 0.35's database is
  *   `v0/sessions/db/sessions.db`, which this app can't read and never
- *   opens, so it keeps its own (`LAYOUT_FOLDER`). The engine leaves today's
+ *   opens, so it keeps its own (`LAYOUT_FOLDER`). The engine leaves 0.35's
  *   as it is; a packaged app's main removes it (`removeTodaysSessions`).
  * - `v1/sessions/dirs` and `v1/sessions/state`: each session's working
  *   folder and credential provider state, by session id. At each start the
@@ -89,10 +89,10 @@ export interface AppEngineOptions {
   /** The app's user data folder. */
   readonly userData: string
   /**
-   * The folder today's app's settings files are in: the app's user data
-   * folder, which today's app shares. On a start with no settings file,
-   * the settings store keeps what today's files there hold: the
-   * theme, the custom CA and agent access (`legacySettings.ts`).
+   * The folder 0.35's settings files are in: the app's user data folder, which
+   * 0.35 shares. On a start with no settings file, the settings store keeps
+   * what 0.35's files there hold: the theme, the custom CA and agent access
+   * (`legacySettings.ts`).
    */
   readonly legacySettings: string
   /** Checked against a runbook's `runbooks:` requirement. */

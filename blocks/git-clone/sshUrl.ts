@@ -52,7 +52,6 @@ export function sshRemoteForSignIn(
   return { httpsUrl: mapsToHttps ? `https://${signInHost}/${segments.join("/")}` : undefined }
 }
 
-/** The forge a sign-in is for, as the note names it. */
 const NAMES = { github: "GitHub", gitlab: "GitLab" } as const
 
 /** The note shown when an SSH URL will not use the linked sign-in. */

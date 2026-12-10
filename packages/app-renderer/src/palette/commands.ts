@@ -64,9 +64,8 @@ export const COMMAND_GROUPS = [
 export type CommandGroup = (typeof COMMAND_GROUPS)[number]
 
 /**
- * The Header menu's sections, in its order, which is today's: the logs, then
- * the session's items, then the dialogs for what reaches the app and what it
- * trusts. Today's palette orders its groups otherwise, Runbook before Logs.
+ * The Header menu's sections, in its order: the logs, then the session's
+ * items, then the dialogs for what reaches the app and what it trusts.
  */
 export const HEADER_MENU_SECTIONS = ["Logs", "Session", "Connections"] as const
 export type HeaderMenuSection = (typeof HEADER_MENU_SECTIONS)[number]
@@ -249,8 +248,7 @@ function sectionLabels(sections: ReadonlyArray<Section>): ReadonlyArray<string> 
  * Go to a page, when the runbook has two or more, and Jump to section,
  * when it has any. Each choice brings the runbook back into view first,
  * where the narrow layout shows its files in its place
- * (`GeneratedFilesShown.revealRunbook`), as today's palette does
- * (`onRevealRunbook`).
+ * (`GeneratedFilesShown.revealRunbook`).
  */
 const navigationCommands: CommandSource = ({ navigation, files }) => {
   if (navigation === undefined) return []
@@ -314,10 +312,10 @@ const navigationCommands: CommandSource = ({ navigation, files }) => {
 /**
  * Find in page: Find in page…, which opens the find bar as Cmd/Ctrl+F
  * does (`find`), and the last row, which finds what is typed
- * (`findInPage`), listed while a runbook is open, as today's; a runbook is
- * open while it publishes its places. Edit > Find…, Find Next and Find
- * Previous run "find", "findNext" and "findPrevious" whatever is open, as
- * the shortcuts do; the palette doesn't list the last two.
+ * (`findInPage`), listed while a runbook is open; a runbook is open while
+ * it publishes its places. Edit > Find…, Find Next and Find Previous run
+ * "find", "findNext" and "findPrevious" whatever is open, as the shortcuts
+ * do; the palette doesn't list the last two.
  */
 const findCommands: CommandSource = ({ navigation }) => {
   const runbookOpen = navigation !== undefined

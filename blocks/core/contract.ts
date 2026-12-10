@@ -3,7 +3,7 @@
  * React and does no I/O of its own. It asks for Effect services, so the app,
  * the CLI and MCP run the same code.
  *
- * This file imports `effect` only.
+ * It imports no package but `effect`.
  */
 import type { Array as Arr, Option, Redacted, SchemaAST } from "effect"
 import { Effect, Predicate, Schema, SchemaGetter, Stream } from "effect"
@@ -135,19 +135,18 @@ export const TaskMessages = Schema.Struct({
 export type TaskMessages = typeof TaskMessages.Type
 
 /**
- * A part of a task's frame that its block folds (`TaskBlock.folds`), as
- * today's GitClone folds them: `form`, its form and its run button, once a
- * run is done with a pass and findings, which its view draws in the form's
- * place, with what the person may do next, until a reset or a run that ends
- * without them: a run started from there, as one the view starts, keeps the
- * form folded and the view its findings while it runs (`ViewProps.findings`),
- * and the frame draws only the block's reset words (`TaskLabels.reset`)
- * and its Cancel in place of the run; `outputs`, its outputs, from the
- * start, for the person to open;
- * `log`, its log, which a run doesn't open, since its own view shows what
- * the run found, and the room of what a run adds, held until it does: the
- * frame's status line, and its outputs' bar while it has no outputs, so
- * the block keeps its size through a run.
+ * A part of a task's frame that its block folds (`TaskBlock.folds`): `form`,
+ * its form and its run button, once a run is done with a pass and findings,
+ * which its view draws in the form's place, with what the person may do next,
+ * until a reset or a run that ends without them: a run started from there, as
+ * one the view starts, keeps the form folded and the view its findings while it
+ * runs (`ViewProps.findings`), and the frame draws only the block's reset words
+ * (`TaskLabels.reset`) and its Cancel in place of the run; `outputs`, its
+ * outputs, from the start, for the person to open; `log`, its log, which a run
+ * doesn't open, since its own view shows what the run found, and the room of
+ * what a run adds, held until it does: the frame's status line, and its
+ * outputs' bar while it has no outputs, so the block keeps its size through a
+ * run.
  */
 export const TaskFold = Schema.Literals(["form", "outputs", "log"])
 export type TaskFold = typeof TaskFold.Type
@@ -192,8 +191,7 @@ export type BlockId = typeof BlockId.Type
  * the shared one (each prop is read once): a string with text in it. With
  * none, or a blank one, the block is a configuration error, and `hint` says
  * what to write, such as `name the chapter, such as title="Deploy"`. Chapter
- * names a page with it, and each block that gives a default title in today's
- * app requires one in its place, as no block can default a shared prop.
+ * names a page with it.
  */
 export const requiredTitle = (hint: string) =>
   Schema.String.check(
@@ -320,7 +318,7 @@ export type References<P> = {
  * reference: it makes no edge, and the text is another tool's, such as
  * docker's `{{.Names}}`. A `{{ .inputs.X }}` or `{{ .outputs.B.K }}`, or a
  * `.inputs` or `.outputs` read whole, as in `{{ index .inputs "x" }}`,
- * which earlier versions filled in, gets a `referenceInScript` warning.
+ * gets a `referenceInScript` warning.
  */
 export type ScriptSource<P> =
   | { readonly _tag: "Prop"; readonly prop: StringPropOf<P> }
@@ -395,12 +393,11 @@ export type FormOutputDecls = { readonly [output: string]: FormOutputDecl }
  * the fenced YAML, parsed, before the props are decoded.
  *
  * A task's markdown children may hold its own form: the first form block
- * in them, not inside another block, as today's Command and Check take an
- * `<Inputs>` written in them. The task reads it after the forms its
- * `inputsId` names, and the window draws it inside the task. `ownForm:
- * false` takes none, so such a form is a block of its own, as in a display
- * block's children: Finish's are next steps. Absent, a task takes its own
- * form; a block of another class never does.
+ * in them, not inside another block. The task reads it after the forms
+ * its `inputsId` names, and the window draws it inside the task.
+ * `ownForm: false` takes none, so such a form is a block of its own, as
+ * in a display block's children: Finish's are next steps. Absent, a task
+ * takes its own form; a block of another class never does.
  *
  * `fence` names the text prop that receives the text of the last fenced
  * code block in its children, in any language, as written: TemplateInline's
@@ -492,14 +489,12 @@ interface BlockBase<P> {
   /**
    * What the files it names are, in `runbookFiles` or as scripts, in the
    * words of the error that says one doesn't exist: "script file",
-   * "template directory". Today's app said "Script file not found", and a
-   * runbook test's `error_contains` may hold those words. Absent: the error
-   * says the path doesn't exist.
+   * "template directory". A runbook test's `error_contains` may hold those
+   * words. Absent: the error says the path doesn't exist.
    */
   readonly runbookFileNoun?: string
 }
 
-/** A 1-based line or column. */
 const Place = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 
 /**
@@ -901,7 +896,6 @@ interface Resolved {
   readonly "git-credential": { readonly key: "gitCredential"; readonly value: GitCredentialRef }
 }
 
-/** The capabilities the engine resolves for a run (`Resolved`). */
 type ResolvedCapability = keyof Resolved
 
 /** The props `X`, a block's references, names a block of capability `Cap` in. */
@@ -952,7 +946,6 @@ interface RequiredGitCredential {
   readonly "A required prop can't name a git credential block: when its values hold none, a run uses the environment's tokens. Make the prop optional.": never
 }
 
-/** `RequiredGitCredential` when a required prop of `P` names a git credential block. */
 type Refused<P, X> =
   RequiredNaming<P, X, "git-credential"> extends true ? RequiredGitCredential : {}
 
@@ -1137,8 +1130,7 @@ export const endWithExitCode = (exitCode: number): Stream.Stream<TaskEvent<never
 // credential block's props each form as of its latest Submit:
 // CredentialBlock), a field the task inherits being the `inputsId` form's
 // (`TaskBlock.inheritsFields`), and each output the text names, as its
-// block last published it. It evaluates what today's app evaluates in the
-// text a block shows:
+// block last published it. It evaluates, in the text a block shows:
 //
 // - `{{ .inputs.<path> }}` and `{{ .outputs.<id>.<key> }}`: the value. A
 //   List or a Map field's value is its JSON.
@@ -1149,7 +1141,7 @@ export const endWithExitCode = (exitCode: number): Stream.Stream<TaskEvent<never
 //   reference with no value is empty in C.
 // - And, as the value grammar does (packages/core/src/document/
 //   valueTemplate.ts), comments, string constants and the `{{-` and `-}}`
-//   trims, which today's app leaves as written.
+//   trims.
 //
 // A sensitive value, a field's or an output's, is `<redacted>` where it
 // is shown and in `eq` and `ne`, as `maskOutput` shows a sensitive output:
@@ -1616,10 +1608,9 @@ export interface TaskBlock<
    * read-only (the protocol's `FieldView.readOnly` `inherited`), that form
    * shows its error and what it waits for, and neither a person nor an
    * agent may set it here.
-   * Template's, as today's app has its variables: the other block's value
-   * wins, read-only, which lets a runbook's author fix a value the person
-   * can't change. Absent: its own form's value wins, as `TaskValues`
-   * merges them.
+   * Template's: the other block's value wins, read-only, which lets a
+   * runbook's author fix a value the person can't change. Absent: its own
+   * form's value wins, as `TaskValues` merges them.
    */
   readonly inheritsFields?: true
   /**
@@ -1917,15 +1908,15 @@ export interface CredentialRequest {
   readonly changeFixedFor?: { readonly [level: string]: ReadonlyArray<string> }
   /**
    * The levels the provider chooses before sign-in that the sign-in form
-   * asks, by level name, each with the block's words for it, as today's
-   * GitAuth asks its host above its tabs. The form asks such a level when
-   * the block doesn't pin it and pins every level before it, under which
-   * its targets are listed; the engine asks every other level once the
-   * person signs in. A Ready block's Switch (`Ready.switch`) uses the look
-   * too: its form asks the first such level, under the levels the login the
-   * block has fixes before it, so a block that pins no level before it may
-   * give a look for the level and ask it only when it switches. Never sent
-   * to the provider. Absent: the form asks none, and the block has no Switch.
+   * asks, by level name, each with the block's words for it. The form asks
+   * such a level when the block doesn't pin it and pins every level before
+   * it, under which its targets are listed; the engine asks every other
+   * level once the person signs in. A Ready block's Switch (`Ready.switch`)
+   * uses the look too: its form asks the first such level, under the levels
+   * the login the block has fixes before it, so a block that pins no level
+   * before it may give a look for the level and ask it only when it
+   * switches. Never sent to the provider. Absent: the form asks none, and
+   * the block has no Switch.
    */
   readonly levelLooks?: { readonly [level: string]: LevelLook }
   /**
@@ -1942,9 +1933,9 @@ export interface LevelLook {
   readonly label: string
   /**
    * At a level that takes a typed target (the provider's `Level.typed`),
-   * the field the form always shows for one, as today's GitLab Instance
-   * URL. Left blank, the picker's target is the one chosen. Absent: the
-   * picker's typed choice opens a field labelled `label`.
+   * the field the form always shows for one. Left blank, the picker's
+   * target is the one chosen. Absent: the picker's typed choice opens a
+   * field labelled `label`.
    */
   readonly typed?: {
     readonly label: string
@@ -1955,8 +1946,8 @@ export interface LevelLook {
 }
 
 /**
- * How the auth view draws one sign-in method, as today's sign-in blocks
- * did. Markdown is the block's own, drawn as a runbook's is.
+ * How the auth view draws one sign-in method. Markdown is the block's own,
+ * drawn as a runbook's is.
  */
 export interface MethodLook {
   /** Its tab's icon. */
@@ -1990,11 +1981,11 @@ export interface MethodLook {
 }
 
 /**
- * A list the auth view offers in place of a field's text box, as today's
- * region pickers: a search over values, each beside its name. The field's
- * `placeholder` is the box's words while it holds nothing. The provider
- * gets the value picked as if it were typed. A secret field takes none,
- * and a field the provider lists `choices` for keeps the provider's.
+ * A list the auth view offers in place of a field's text box: a search over
+ * values, each beside its name. The field's `placeholder` is the box's words
+ * while it holds nothing. The provider gets the value picked as if it were
+ * typed. A secret field takes none, and a field the provider lists `choices`
+ * for keeps the provider's.
  */
 export interface FieldPicker {
   /**
@@ -2437,7 +2428,6 @@ type ReturnOf<F extends BlockFunction, B = EachClass> = B extends unknown
     : never
   : never
 
-/** The services a returned effect or stream asks for. */
 type ServicesIn<A> =
   A extends Effect.Effect<unknown, unknown, infer R>
     ? R
@@ -2540,7 +2530,6 @@ export interface Alias<S extends Schema.Top> {
   readonly locked: Partial<S["Encoded"]>
 }
 
-/** A block as a chooser names its variants: its name and class. */
 interface Variant {
   readonly name: string
   readonly class: BlockClass
@@ -2575,9 +2564,8 @@ export interface Chooser<V extends ReadonlyArray<Variant>> {
 
 /**
  * Whether a boolean prop is written true, the one meaning a chooser may
- * read (`Chooser`): as a bare prop or `{true}`, or as the text "true", as
- * today's app read its text. Anything else, `false` and "false" too, is
- * not true.
+ * read (`Chooser`): as a bare prop or `{true}`, or as the text "true".
+ * Anything else, `false` and "false" too, is not true.
  */
 export const writtenTrue = (written: unknown): boolean => written === true || written === "true"
 

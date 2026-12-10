@@ -130,9 +130,10 @@ check-plugin-schemas: _bun-install
 check-plugin-pins: _bun-install
     mise x bun -- bun scripts/plugins/lock.ts pins
 
-# Remove build artifacts
 # Retries because macOS Finder can recreate .DS_Store between readdir and rmdir,
 # causing "Directory not empty" on the first pass.
+#
+# Remove build artifacts
 clean:
     #!/usr/bin/env bash
     set -u
@@ -284,7 +285,6 @@ build: _bun-install
 compile-test-cli $target_os="" $target_arch="": _bun-install
     mise x bun -- bun scripts/cli/compile.ts ${target_os:+--os "$target_os"} ${target_arch:+--arch "$target_arch"}
 
-# The compiled CLI's file name in a bin folder (compile-test-cli).
 runbooks_test := "runbooks-test" + if os() == "windows" { ".exe" } else { "" }
 
 # Run a packaged app's `runbooks`, runbooks-test in its bin folder (bin_dir,

@@ -4,7 +4,8 @@
  * the app's window, is refused at parse time, before any client shows the
  * runbook.
  *
- * The renderer renders HTML elements and their props, so the element and prop checks matter:
+ * The renderer evaluates no MDX, but it renders HTML elements and their
+ * props, so the element and prop checks still guard it:
  * - `import` / `export` statements;
  * - spread props such as `<Command {...props} />`;
  * - `{...}` in text or between blocks, unless it is empty, a comment, or a

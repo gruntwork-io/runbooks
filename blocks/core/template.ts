@@ -10,11 +10,10 @@ import type { FieldValue } from "./form.ts"
 
 /**
  * What the template reads: each value at the top level and under `inputs`,
- * and each output under `outputs`, by block and key, as today's app gives
- * them. A value named `inputs` or `outputs` is only under `inputs`, so it
- * cannot hide either. A template writes files, so it gets every value,
- * a sensitive one too; the renderer gives each to the CLI as text, never as
- * a template.
+ * and each output under `outputs`, by block and key. A value named
+ * `inputs` or `outputs` is only under `inputs`, so it cannot hide either.
+ * A template writes files, so it gets every value, a sensitive one too;
+ * the renderer gives each to the CLI as text, never as a template.
  */
 export function templateVariables(
   values: TaskValues,

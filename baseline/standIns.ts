@@ -1,10 +1,8 @@
 /**
- * A registry with today's 22 tags. Each block the real registry has is its
- * entry here. Until it has them all, the rest stand in: each tag's class and
- * effects as the plan gives them ("The classes" and "Effects and
- * capabilities"), its props taken as written, since a stand-in lets a
- * runbook parse and checks what a step may say about a block, not the
- * block's props.
+ * A registry with 22 tags. Each block the real registry has is its entry
+ * here. Until it has them all, the rest stand in: each tag's class and
+ * effects, its props taken as written, since a stand-in lets a runbook parse
+ * and checks what a step may say about a block, not the block's props.
  */
 import { Effect, Option, Schema, Stream } from "effect"
 import {
@@ -99,13 +97,11 @@ const alias = (name: string, of: string, locked: AnyProps): Alias<typeof AnyProp
 })
 
 /**
- * Today's 22 tags. GitPullRequest declares `push`, for its branch. GitClone
- * declares none: the plan's push to an empty remote isn't built, and a
+ * 22 tags. GitPullRequest declares `push`, for its branch. GitClone declares none: a
  * block that declares `push` is skipped in a test. GitClone makes a repository, which a
- * DirPicker's `gitCloneId` waits for; Template has a form of its own, the
- * template's variables. ShowWhen came from main after the plan (#564): it
- * shows its content by another block's output and does nothing itself, so
- * it stands in as a display block.
+ * DirPicker's `gitCloneId` waits for; Template has a form of its own, the template's
+ * variables. ShowWhen shows its content by another block's output and does nothing
+ * itself, so it stands in as a display block.
  */
 export const STAND_IN: Registry = {
   Admonition: display("Admonition"),

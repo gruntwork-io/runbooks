@@ -34,10 +34,7 @@ import {
 
 export const NOT_LISTENING: AgentListenerView = { _tag: "NotListening" }
 
-/**
- * How long after an agent's last command the window says one is connected,
- * as today's does.
- */
+/** How long after an agent's last command the window says one is connected. */
 export const ACTIVE_FOR = Duration.minutes(2)
 
 export interface AgentListenerShape {

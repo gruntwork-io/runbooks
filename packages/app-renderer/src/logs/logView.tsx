@@ -1,17 +1,16 @@
 /**
- * A task's run log, as the frame draws it under the task's actions, built as
- * today's log view:
+ * A task's run log, as the frame draws it under the task's actions:
  *
  * - A View Logs bar, with the log's tools, that opens and closes the log. It
- *   opens when a run starts, as today's Command and Check open theirs; a log
- *   the window finds already written stays closed until opened. Closing it
- *   closes the search; opening the search opens it.
+ *   opens when a run starts; a log the window finds already written stays
+ *   closed until opened. Closing it closes the search; opening the search
+ *   opens it.
  * - Every line the session keeps of the latest run, read and followed as
  *   the run writes (`runLog.ts`), over the page the window follows
  *   (`live.ts`) until it is read. It says which lines it shows when they
  *   are not all of the run's, as when the session dropped the oldest, and
  *   why when it can't read them (`logBody.tsx`).
- * - Search logs: today's strip (`searchBar.tsx`), "3 of 38", Match case
+ * - Search logs: the strip (`searchBar.tsx`), "3 of 38", Match case
  *   (Alt+C), Use regular expression (Alt+R) and Show only matching lines
  *   (Alt+L), Enter and Shift+Enter or the buttons to step, wrapping around,
  *   Escape to close, which hands focus back to the log. A query that
@@ -31,21 +30,21 @@
  * - Copy prompt for LLM: a prompt naming the block and the runbook file,
  *   with the log's last lines, asking what the block's status asks
  *   (`llmPrompt.ts`).
- * - Wrap long lines, or not, as today's default, and Copy logs: the log as
- *   plain text, without its escape sequences (`copyButton.tsx`).
+ * - Wrap long lines, or not, and Copy logs: the log as plain text, without
+ *   its escape sequences (`copyButton.tsx`).
  * - Download Logs: the whole log as raw (`.log`) or structured (`.json`)
  *   lines, which Electron asks the person where to save (`download.ts`).
  * - Show only a unit's lines, as View Plan's Show in logs asks through the
- *   view's handle (`LogViewHandle.showLinesWith`), as today's: the log
- *   opens on a search for the text as typed, matching case, with only the
- *   matching lines shown. Closing that search gives back the reader's own.
+ *   view's handle (`LogViewHandle.showLinesWith`): the log opens on a search
+ *   for the text as typed, matching case, with only the matching lines shown.
+ *   Closing that search gives back the reader's own.
  *
  * The log's lines stay text in the page (`terminalText.tsx`), so find in page
  * searches them as it searches the runbook; the view's own words (its
- * buttons, the search strip, its notes) carry `data-find-ignore`, as today's.
- * The log is named "Log output", as today's; the buttons with
- * "log" in their names are named by their text, not `aria-label`, so the
- * log is the only element in a block labelled with the word.
+ * buttons, the search strip, its notes) carry `data-find-ignore`. The log is
+ * named "Log output"; the buttons with "log" in their names are named by
+ * their text, not `aria-label`, so the log is the only element in a block
+ * labelled with the word.
  */
 import { Effect } from "effect"
 import {
@@ -218,8 +217,8 @@ export function LogView({
 }
 
 /**
- * The View Logs bar of a block that hasn't run, as today's shows it before a
- * run: open, it says there are no logs yet.
+ * The View Logs bar of a block that hasn't run: open, it says there are no
+ * logs yet.
  */
 function NoRunLog({
   open,
@@ -247,7 +246,7 @@ function NoRunLog({
   )
 }
 
-/** The bar's button that opens and closes the log, as today's: a chevron, a terminal, View Logs. */
+/** The bar's button that opens and closes the log: a chevron, a terminal, View Logs. */
 function ViewLogsToggle({
   open,
   controls,
@@ -301,7 +300,6 @@ function RunLog({
   const runLogs = useContext(RunLogContext)
   const [find, setFind] = useState<LogFind>(NO_SEARCH)
   const [maximized, setMaximized] = useState(false)
-  // Default to no wrap, as today's: a long line scrolls rather than wraps.
   const [wrap, setWrap] = useState(false)
   /** Why the last download or copy did nothing. */
   const [undone, setUndone] = useState<string | undefined>(undefined)
@@ -600,7 +598,7 @@ function RunLog({
             onOpen(!open)
           }}
         />
-        {/* The tools need lines; Maximize logs shows from a run's start, as today's. */}
+        {/* The tools need lines; Maximize logs shows from a run's start. */}
         {page.total === 0 && !running ? null : (
           <div className="flex items-center gap-1">
             {page.total === 0 ? null : tools}

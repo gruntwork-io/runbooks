@@ -1,11 +1,10 @@
 /**
- * The bar that says a runbook has issues, as today's ErrorSummaryBanner.tsx:
- * floating under the title bar, it counts the configuration errors of the
- * runbook's misconfigured blocks and its warnings, copies them, and goes to
- * each place the page shows one, in page order (Show details, then Next issue),
- * back to the first after the last. Each misconfigured block still shows its
- * own errors in its frame (frame.tsx), and the warnings their list
- * (runbook.tsx): those are the places it goes to.
+ * The bar that says a runbook has issues: floating under the title bar, it
+ * counts the configuration errors of the runbook's misconfigured blocks and its
+ * warnings, copies them, and goes to each place the page shows one, in page
+ * order (Show details, then Next issue), back to the first after the last. Each
+ * misconfigured block still shows its own errors in its frame (frame.tsx), and
+ * the warnings their list (runbook.tsx): those are the places it goes to.
  */
 import { AlertTriangle, CheckIcon, Copy, XCircle } from "lucide-react"
 import { useRef, useState } from "react"
@@ -38,7 +37,7 @@ function nextIndex(places: ReadonlyArray<Element>, last: Element | null): number
   return index === -1 ? 0 : index
 }
 
-/** Outlines `element` for a moment, as today's, so it stands out where it lands. */
+/** Outlines `element` for a moment, so it stands out where it lands. */
 function flash(element: Element, error: boolean) {
   // jsdom has no animations.
   if (typeof element.animate !== "function") return

@@ -125,7 +125,7 @@ export function isGitHubHost(host: string, knownHosts: Iterable<string> = []): b
   return false
 }
 
-/** The github.com / ghe.com token vars, in Runbooks' (golang-parity) order. */
+/** The github.com / ghe.com token vars, in Runbooks' order. */
 export const GITHUB_TOKEN_ENV_VARS = ["GITHUB_TOKEN", "GH_TOKEN"] as const
 
 /** The GHES token vars, in gh's own precedence order. */

@@ -160,11 +160,10 @@ const FURTHER_ROUNDS = 16
  * The props named `<cloud>AuthId` that `envFrom` replaces, each with the
  * scope of the credential block it names (`CredentialBlock.scope`). On a
  * block that takes `envFrom` and has no prop of that name, each is read as
- * one more `envFrom` source, after `envFrom`'s own, with a warning. Today's
- * app gave a run only each one's own variables, from whatever block it named,
- * so one that names a block of another kind is a configuration error: as a
- * source, it would give the run all of that block's. `githubAuthId`, the old
- * name of `gitAuthId`, has its scope.
+ * one more `envFrom` source, after `envFrom`'s own, with a warning. One
+ * that names a block of another kind is a configuration error: as a
+ * source, it would give the run all of that block's. `githubAuthId`, the
+ * old name of `gitAuthId`, has its scope.
  */
 const ENV_FROM_ALIASES: ReadonlyMap<string, string> = new Map([
   ["awsAuthId", "aws"],
@@ -328,7 +327,6 @@ const lineIn = (text: string, offset: number): number => text.slice(0, offset).s
 
 const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1()
 
-/** One prop as written: its value, where it is, and its attribute node. */
 interface Written {
   readonly value: PropValue
   readonly span: Span
@@ -336,7 +334,6 @@ interface Written {
 
 type Where = { readonly tag: string; readonly id?: string }
 
-/** The rest of an error: its details, and the block, prop and file it is in. */
 type ErrorDetail = Partial<Pick<ConfigError, "expected" | "received">> & {
   /** The likely fix, or how to search for it if the document lists the error (`FoundErrors`). */
   readonly suggestion?: NonNullable<FoundError["suggestion"]>
@@ -1809,11 +1806,11 @@ class Parse {
   }
 
   /**
-   * A task reads the first form in its own markdown children, as today's
-   * Command and Check do, after the forms its `inputsId` names: its values
-   * win. A form inside another block nested in the task is that block's.
-   * The form is the task's own (`nestedIn`). A task whose children take no
-   * form (`ChildrenSpec`'s `ownForm: false`) leaves it a block of its own.
+   * A task reads the first form in its own markdown children after the forms
+   * its `inputsId` names: its values win. A form inside another block nested in
+   * the task is that block's. The form is the task's own (`nestedIn`). A task
+   * whose children take no form (`ChildrenSpec`'s `ownForm: false`) leaves it a
+   * block of its own.
    */
   private withNestedForm(
     index: number,
@@ -2058,7 +2055,6 @@ function nodeOf(
     : { ...placed, _tag: "Misconfigured", errors: [first, ...rest] }
 }
 
-/** `block` with its class beside it (`BoundBlock`). */
 function bound(block: AnyBlock): BoundBlock {
   switch (block.class) {
     case "display":
@@ -2103,7 +2099,6 @@ function blockFiles(block: AnyBlock, props: unknown): ReadonlyArray<RunbookPath>
   return [...new Set([...named, ...files])]
 }
 
-/** A reference an earlier version filled in a script, as `scriptReferences` finds it. */
 interface ScriptReference {
   /**
    * As a template writes it, such as `{{ .inputs.bucket }}`, or the root a
@@ -2120,16 +2115,15 @@ interface ScriptReference {
    * would not paste.
    */
   readonly entry: { readonly variable: string; readonly value: string } | undefined
-  /** Where it is in the script. */
   readonly span: Span
 }
 
 /**
  * Each `.inputs` and `.outputs` in `script` that starts a chain
- * (`rootReads`), which earlier versions filled in before the script ran.
- * One that goes on from another name belongs to another tool's template,
- * so it is left out: `.inputs` in GitHub's `${{ github.event.inputs.env }}`,
- * or in `{{ .Values.inputs.env }}` in a Helm chart a script writes.
+ * (`rootReads`). One that goes on from another name belongs to another
+ * tool's template, so it is left out: `.inputs` in GitHub's
+ * `${{ github.event.inputs.env }}`, or in `{{ .Values.inputs.env }}` in
+ * a Helm chart a script writes.
  */
 function* scriptReferences(script: string): Generator<ScriptReference> {
   for (const read of rootReads(script)) {
@@ -2205,8 +2199,7 @@ const referenceInScript = (where: Where, { shown, whole, entry }: ScriptReferenc
 
 /**
  * The last fenced code block among `node`'s children, at any depth but not
- * inside a block written in it, as today's TemplateInline takes its
- * template: its text as written, and where it is.
+ * inside a block written in it: its text as written, and where it is.
  */
 function lastFence(node: MdxNode): { readonly value: string; readonly span: Span } | undefined {
   let last: { readonly value: string; readonly span: Span } | undefined
@@ -2439,7 +2432,7 @@ const MIB = 1024 * 1024
  * The rest of a `badFile` message, after "names <path>": what is wrong, and
  * what a block may name. `fact` is undefined when the path was not read.
  * `noun` is what the block calls the path (`runbookFileNoun`): a missing one
- * is "not found" in those words, as today's app said.
+ * is "not found" in those words.
  */
 export function fileProblem(
   named: RunbookPath,

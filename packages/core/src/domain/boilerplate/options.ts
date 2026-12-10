@@ -162,7 +162,6 @@ export function parseOutputOptions(
   return { ok: true, items }
 }
 
-/** A JSON value as an error message names it. */
 function describeJson(value: unknown): string {
   if (value === null) return "null"
   if (Array.isArray(value)) return "an array"

@@ -309,8 +309,7 @@ interface Walk {
   readonly inline: boolean
   /**
    * Whether a task item's box can be ticked: a runbook's can, and a block's
-   * own words' (`CodeMarkdown`), such as a description's preview, can't, as
-   * today's preview's can't.
+   * own words' (`CodeMarkdown`), such as a description's preview, can't.
    */
   readonly tickable: boolean
   /** The element id of each heading that is one of the runbook's sections, by its node. */
@@ -400,9 +399,7 @@ function frameKeysOf(blocks: DocumentView["blocks"]): Walk["frameKeys"] {
 
 interface MarkdownProps {
   readonly document: Pick<DocumentView, "tree" | "blocks">
-  /** The runbook file. */
   readonly runbook: string
-  /** The id of the session that has it open. */
   readonly session: string
   readonly page?: ((index: number, frame: ReactNode, key: Key) => ReactNode) | undefined
   readonly sections?: ReadonlyMap<TreeNode, string>
@@ -455,8 +452,8 @@ export function drawMarkdown({
 
 /**
  * A display block's markdown prop (`DisplayBlock.markdown`): `tree`, as
- * `Markdown` draws a runbook's, its paragraphs unwrapped, as today's app's
- * `InlineMarkdown` draws a prop's text. A prop's markdown holds no blocks.
+ * `Markdown` draws a runbook's, its paragraphs unwrapped. A prop's markdown
+ * holds no blocks.
  */
 export function InlineMarkdown({
   tree,
@@ -464,9 +461,7 @@ export function InlineMarkdown({
   session,
 }: {
   readonly tree: TreeNode
-  /** The runbook file. */
   readonly runbook: string
-  /** The id of the session that has it open. */
   readonly session: string
 }) {
   const walk: Walk = {
@@ -512,10 +507,9 @@ export function CodeMarkdown({
 }
 
 /**
- * Fenced code, as today's CodeBlock draws it: in a box that copies as the
- * script it holds (`ScriptCode`), with a Copy code button that shows while
- * the pointer is over the code. The button copies the code and the line
- * break its last line ends in, as a copy of a fenced block does today.
+ * Fenced code: in a box that copies as the script it holds (`ScriptCode`),
+ * with a Copy code button that shows while the pointer is over the code.
+ * The button copies the code and the line break its last line ends in.
  */
 function FencedCode({
   value,
@@ -834,7 +828,6 @@ function isAssetSource(tree: TreeNode, walk: Walk): boolean {
   return src !== undefined && assetOf(src, walk) !== undefined
 }
 
-/** An element the author wrote, named `name`. */
 function isElement(tree: TreeNode, name: string): boolean {
   const part = read(tree)
   return (

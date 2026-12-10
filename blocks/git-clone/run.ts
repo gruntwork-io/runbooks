@@ -132,7 +132,6 @@ export type CloneEvent = TaskEvent<OutputKey, CloneFindings>
 type Event = CloneEvent
 type GitEnv = Record<string, string | undefined>
 
-/** How long a short git query (a version, a root, a remote) may take. */
 const QUERY_TIMEOUT_MS = 30_000
 
 const failed = (message: string) => new TaskFailed({ message })
@@ -225,7 +224,6 @@ const gitVariables = (env: RunEnv): Record<string, string> =>
 
 const log = (line: string): Event => ({ _tag: "Log", stream: "stdout", line })
 
-/** How many of git's last lines on standard error a step's `hint` reads. */
 const HINT_LINES = 20
 
 /**
@@ -367,7 +365,7 @@ const checkedOutEvents = (branch: string | undefined): ReadonlyArray<Event> =>
 /**
  * The branch `folder`'s checkout is on, as the run says it (`CheckedOut`),
  * which the blocks that name its repository get: a GitPullRequest's empty
- * Base Branch is it, as today's was the ref the clone checked out.
+ * Base Branch is it.
  */
 const branchCheckedOut = (folder: string, env: GitEnvironment) =>
   Effect.map(branchOf(folder, env), checkedOutEvents)
@@ -400,7 +398,6 @@ const ownerAndName = (url: string | undefined) => {
   return { repo_owner: parsed?.owner ?? "", repo_name: parsed?.repo ?? "" }
 }
 
-/** The outputs a run always gives: the folder and the owner and name its URL or remote names. */
 const outputEvents = (
   outputs: Readonly<Record<Exclude<OutputKey, "org_id" | "repo_id">, string>>,
 ): ReadonlyArray<Event> =>
@@ -465,10 +462,8 @@ const githubIdsOf = (
 /** The keys of GitClone's question's choices (`gitClone.question`). */
 type CloneAnswer = "seed" | "delete" | "use"
 
-/** What GitClone's run gets: its `clone` path, its question's answer and the git credential `gitAuthId` names. */
 type CloneInput = TaskInput<"clone", CloneAnswer, GitCloneReferenced>
 
-/** The token a clone sends, as whom, the host it is for, and the provider it is from. */
 interface CloneAuth {
   readonly token: string
   readonly username: string
@@ -550,7 +545,7 @@ const tokenFor = (
   )
 }
 
-/** Whether ssh refused the host, whose key isn't known (hostKeyHint). Each kind is named, so a new one fails the build here. */
+/** Whether ssh refused the host, whose key isn't known (hostKeyHint). */
 const isHostKeyNotTrusted = (failure: GitFailure): boolean => {
   switch (failure.kind) {
     case "hostKeyNotTrusted":
@@ -569,7 +564,7 @@ const isHostKeyNotTrusted = (failure: GitFailure): boolean => {
   }
 }
 
-/** Whether Runbooks stopped git, whose sentence is then its own. Each kind is named, so a new one fails the build here. */
+/** Whether Runbooks stopped git, whose sentence is then its own. */
 const isStoppedByRunbooks = (failure: GitFailure): boolean => {
   switch (failure.kind) {
     case "stoppedByRunbooks":
@@ -588,7 +583,7 @@ const isStoppedByRunbooks = (failure: GitFailure): boolean => {
   }
 }
 
-/** Whether git won't open a checkout another user owns. Each kind is named, so a new one fails the build here. */
+/** Whether git won't open a checkout another user owns. */
 const isDubiousOwnership = (failure: GitFailure): boolean => {
   switch (failure.kind) {
     case "dubiousOwnership":
@@ -634,9 +629,9 @@ const lackingHint = (failure: GitFailure): string => {
 
 /**
  * ssh's "Host key verification failed." gives no remedy, so the failure
- * says how to trust the host, as today's app does. The URL's host is
- * whatever was typed, so the command quotes it (`shellWord`), and names
- * `<host>` for one that can't be pasted (`unsafeShellWord`).
+ * says how to trust the host. The URL's host is whatever was typed, so
+ * the command quotes it (`shellWord`), and names `<host>` for one that
+ * can't be pasted (`unsafeShellWord`).
  */
 const hostKeyHint = (url: string) => (failure: GitFailure) => {
   if (!isHostKeyNotTrusted(failure)) return ""
@@ -651,7 +646,7 @@ const hostKeyHint = (url: string) => (failure: GitFailure) => {
   return ` The SSH host key for ${remote?.host || "<host>"} isn't trusted yet. Add it to known_hosts, then clone again: ssh-keyscan ${target} >> ~/.ssh/known_hosts`
 }
 
-/** Whether the host refused the clone's access: ssh's key, or the credentials it sent. Each kind is named, so a new one fails the build here. */
+/** Whether the host refused the clone's access: ssh's key, or the credentials it sent. */
 const isAccessRefused = (failure: GitFailure): boolean => {
   switch (failure.kind) {
     case "hostKeyNotTrusted":
@@ -1853,22 +1848,20 @@ const seeded = (
     }),
   )
 
-/** Today's heading for a repository gone from disk. */
 const GONE_HEADING = "This block's repository is gone"
 
 /**
  * Whether the repository a done run made or took is still there, as a
- * resumed session asks (`TaskBlock.checkResumed`), as today's block checks
- * a restored one. It is gone when there is no folder
- * there, a file is, git finds no repository in it, or git finds it inside
- * another checkout: it is no longer the checkout the run registered. Each
- * says why, in today's words. One still there that is no longer on the
+ * resumed session asks (`TaskBlock.checkResumed`). It is gone when there
+ * is no folder there, a file is, git finds no repository in it, or git
+ * finds it inside another checkout: it is no longer the checkout the run
+ * registered. Each says why. One still there that is no longer on the
  * branch the run checked out (`RepositoryRef.branch`), on another or on
- * none, changed: the run stays, as the blocks after it expect that branch,
- * and the block says so, in today's words. The check can't tell, and so
- * keeps the run, when git can't be run, is older than a local checkout
- * needs, or can't read the folder's config, or the folder can't be read,
- * nor which branch it is on. Its git runs as a local checkout's run does
+ * none, changed: the run stays, as the blocks after it expect that
+ * branch, and the block says so. The check can't tell, and so keeps the
+ * run, when git can't be run, is older than a local checkout needs, or
+ * can't read the folder's config, or the folder can't be read, nor which
+ * branch it is on. Its git runs as a local checkout's run does
  * (`checkout`).
  */
 export const checkResumed = (

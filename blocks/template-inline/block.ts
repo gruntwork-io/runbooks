@@ -65,7 +65,7 @@ import { hasUpPart, isAbsoluteAnywhere } from "@runbooks/core/relative-path"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 
-/** The file's name when `outputPath` gives none, as today's app names it. */
+/** The file's name when `outputPath` gives none. */
 export const DEFAULT_FILE = "template.txt"
 
 /**
@@ -186,8 +186,7 @@ export type TaskProps = typeof TaskProps.Type
 
 /**
  * The template the block renders: its code fence's text, and a line break
- * after it, as today's app took it from the code element MDX drew, so the
- * file ends in one, as a text file does.
+ * after it, so the file ends in one, as a text file does.
  */
 const templateOf = (p: DisplayProps | TaskProps): string => `${p.template}\n`
 
@@ -411,9 +410,9 @@ const write = (p: TaskProps, input: TaskInput<"output">) =>
 /**
  * What instruction mode shows in place of Generate: where to save the
  * file. When the session reads its view data, the frame draws the file
- * rendered above the instruction (the task's own view of it), as today's
- * app shows it there. When it doesn't, as before trust, the instruction
- * gives the template itself, to fill in, and the path as written.
+ * rendered above the instruction (the task's own view of it). When it
+ * doesn't, as before trust, the instruction gives the template itself, to
+ * fill in, and the path as written.
  */
 function instruction(p: TaskProps, _reads: TaskReads, view?: InstructionView): Instruction {
   const where = p.target === "worktree" ? "the repository" : "your generated files folder"

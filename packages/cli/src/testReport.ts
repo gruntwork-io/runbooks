@@ -1,7 +1,6 @@
 /**
  * `runbooks test`'s report in each format: `text` for people, `junit` for
- * CI test reports, `json` for scripts (the contract's `TestReport`). Text
- * and JUnit keep today's shapes.
+ * CI test reports, `json` for scripts (the contract's `TestReport`).
  */
 import path from "node:path"
 import {

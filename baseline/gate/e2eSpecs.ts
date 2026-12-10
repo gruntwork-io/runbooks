@@ -13,15 +13,15 @@
  * focused with `only`. An item that says what
  * a test in e2e/ does cites it the same way, not by a line number. Each
  * thing no test covers is one of three (`Uncovered`): a behaviour the
- * rebuild changes on purpose, which CHANGES names; work still owed, said
- * in a sentence; or left, which nothing covers and nothing owes. The gate
- * exits 1, naming each, while a spec has no counterpart in e2e/, anything
- * is left, or a credit or citation is stale (`faultOf`): it is no
- * assertion, its file can't be read as code, or its test is gone, no
- * longer makes it, makes it twice, or is skipped or left unrun.
- * e2eSpecs.test.ts checks, with the unit tests, that the map names every
- * spec of the baseline's and only those, that each credit and citation
- * holds, in a spec `just test-e2e` runs.
+ * rebuild changes, which CHANGES names; work still owed, said in a
+ * sentence; or left, which nothing covers and nothing owes. The gate exits
+ * 1, naming each, while a spec has no counterpart in e2e/, anything is
+ * left, or a credit or citation is stale (`faultOf`): it is no assertion,
+ * its file can't be read as code, or its test is gone, no longer makes it,
+ * makes it twice, or is skipped or left unrun. e2eSpecs.test.ts checks,
+ * with the unit tests, that the map names every spec of the baseline's and
+ * only those, that each credit and citation holds, in a spec
+ * `just test-e2e` runs.
  */
 import { existsSync, readFileSync } from "node:fs"
 import path from "node:path"
@@ -47,7 +47,7 @@ export type OldSpec = (typeof E2E_SPECS)[number] | (typeof STEP_0_E2E_SPECS)[num
 
 /** The three things an old spec's test can be that no test in e2e/ does as it did. */
 type UncoveredKind =
-  /** A behaviour the rebuild changes on purpose, as CHANGES names it. */
+  /** A behaviour the rebuild changes, as CHANGES names it. */
   | { readonly what: string; readonly change: BehaviourChange }
   /** Work still owed, said in a sentence. */
   | { readonly what: string; readonly owed: string }
@@ -807,7 +807,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "stay inside their blocks in a 1024px window, identifiers in a table on one line, and the pane never scrolls sideways",
         asserts: "expect(pane.scroll).toBe(pane.client)",
       },
-      // The command box clear of the block id label (:295).
+      // The command box clear of the block id label.
       {
         file: "e2e/long-paths.spec.ts",
         test: "stay inside their blocks in a 1024px window, identifiers in a table on one line, and the pane never scrolls sideways",
@@ -1081,7 +1081,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "untrusted certificate: glab's GitLab, whose certificate no authority the app trusts signed, is refused with why and what to do, gets nothing, and is signed in to by Check again once the custom CA trusts it",
         asserts: 'await expect(gitlab.getByText("Signed in.")).toBeVisible()',
       },
-      // :331's Check again, offered beside the hint once nothing is found. The test asserts it is offered, and that the click shows no refusal.
+      // Check again, offered beside the hint once nothing is found. The test asserts it is offered, and that the click shows no refusal.
       {
         file: "e2e/check-again.spec.ts",
         test: "a sign-in block that looks in no source offers no Check again, nor Reload, and one that looked and found nothing offers it, and the engine takes it",
@@ -1192,7 +1192,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
           "])",
         ].join("\n"),
       },
-      // deploy-env's chip showing "/tmp/hello-world" before Run (:47).
+      // deploy-env's chip showing "/tmp/hello-world" before Run.
       {
         file: "e2e/chapter.spec.ts",
         test: CHAPTERS,
@@ -1304,7 +1304,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "waits for the output it reads, then gets it as data, and only that block does",
         asserts: 'await expect(fetch.locator(".block-status")).toHaveText("Done")',
       },
-      // A Check's chip naming the output it waits for (:21-23), then showing it (:48-49).
+      // A Check's chip naming the output it waits for, then showing it.
       {
         file: "e2e/script-env.spec.ts",
         test: "waits for the output it reads, then gets it as data, and only that block does",
@@ -1316,8 +1316,8 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "waits for the output it reads, then gets it as data, and only that block does",
         asserts: 'await expect(env.locator("dd")).toHaveText([TITLE])',
       },
-      // Typing a value in place of the chip, data-state entered (:26-34), the run printing it
-      // (:36-38), Reset back to waiting (:40-42), and the field for a long title inside the block (:52-57).
+      // Typing a value in place of the chip, data-state entered, the run printing it,
+      // Reset back to waiting, and the field for a long title inside the block.
       {
         file: "e2e/script-env.spec.ts",
         test: ENTERED_BY_HAND,
@@ -1554,8 +1554,8 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
           ').toHaveText(["src", "components", "WelcomeCard.tsx"])',
         ].join("\n"),
       },
-      // dual-clone's overwrite dialog (:686): a second clone into the folder asks first, its
-      // heading today's "Local path already exists", with Delete & Clone and Cancel.
+      // dual-clone's overwrite dialog: a second clone into the folder asks first, its
+      // heading "Local path already exists", with Delete & Clone and Cancel.
       {
         file: "e2e/git-clone.spec.ts",
         test: GIT_CLONE_EXISTING_FOLDER,

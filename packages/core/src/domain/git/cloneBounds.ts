@@ -42,7 +42,6 @@ export const boundText = (bound: "bytes" | "entries"): string => {
   }
 }
 
-/** How much of a path too long to open a message shows. */
 const SHOWN_PATH_CHARS = 120
 
 /**

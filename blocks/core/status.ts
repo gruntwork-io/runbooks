@@ -4,10 +4,10 @@
  * exist exactly while a block is `Done`. Outputs exist while it is `Done`,
  * and one more while: a task whose run was cancelled (`Failed` with
  * `TaskCancelled`) after it was done keeps that done run's outputs, so the
- * blocks that only read them can still run, as today's app has it. A first
- * run cancelled publishes nothing, and a rerun that fails or runs out of
- * time withdraws them. Defined as schemas because the engine protocol
- * carries them to every client.
+ * blocks that only read them can still run. A first run cancelled
+ * publishes nothing, and a rerun that fails or runs out of time withdraws
+ * them. Defined as schemas because the engine protocol carries them to
+ * every client.
  */
 import { Schema } from "effect"
 import { BlockId, Capability, CredentialError, TaskError } from "./contract.ts"

@@ -10,11 +10,11 @@
  * engine and never loses what the file holds:
  *
  * - No file: the defaults. With `importing`, and no mark that an import
- *   was saved, what today's app kept in its own files (`legacySettings.ts`),
+ *   was saved, what 0.35 kept in its own files (`legacySettings.ts`),
  *   saved and then marked imported, so it is not read again: a person who
- *   deletes the file later gets the defaults, not today's settings back.
- *   When today's files give no setting, nothing is saved or marked, and the
- *   next start with no file reads them again. Today's files are never
+ *   deletes the file later gets the defaults, not 0.35's settings back.
+ *   When 0.35's files give no setting, nothing is saved or marked, and
+ *   the next start with no file reads them again. 0.35's files are never
  *   written.
  * - A setting whose value this version does not take, or that it does not
  *   know: the default applies, a problem names it, and the file keeps it.
@@ -160,8 +160,8 @@ function settingsIn(stored: Readonly<Record<string, unknown>>): {
 }
 
 /**
- * What the store keeps of the settings today's app held: each this version
- * takes that is not its default, so the rest follow the defaults.
+ * What the store keeps of the settings 0.35 held: each this version takes that
+ * is not its default, so the rest follow the defaults.
  */
 function importable(found: Readonly<Record<string, unknown>>): SettingsChange {
   const { chosen } = settingsIn(found)
@@ -425,8 +425,8 @@ export class SettingsStore extends Context.Service<SettingsStore, SettingsStoreS
 
   /**
    * The store, which on a start with no settings file, until an import is
-   * saved, keeps what today's app's files in `legacyFolder` (its data
-   * folder) hold.
+   * saved, keeps what 0.35's files in `legacyFolder` (its data folder)
+   * hold.
    */
   static readonly importing = (
     legacyFolder: string,

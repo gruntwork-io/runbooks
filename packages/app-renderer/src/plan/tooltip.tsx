@@ -1,7 +1,7 @@
 /**
- * View Plan's tooltips, as today's kit tooltip draws them: Radix's, with a
- * provider of its own, the foreground's color, and an arrow. The kit has none, so it stays with
- * the plan, for its bars, its Show in logs and its copy buttons.
+ * View Plan's tooltips: Radix's, with a provider of its own, the foreground's color, and an
+ * arrow. The kit has none, so it stays with the plan, for its bars, its Show in logs and its
+ * copy buttons.
  */
 import { Arrow, Content, Portal, Provider, Root, Trigger } from "@radix-ui/react-tooltip"
 import type { ReactElement, ReactNode } from "react"

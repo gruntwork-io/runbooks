@@ -10,7 +10,6 @@ import { useEffect, useState } from "react"
 import { type Listing, LOADING, type Lookup, useReply } from "@runbooks/ui/lookup"
 import { BrowseReply, type BrowseRequest } from "./browse.ts"
 
-/** How long the typing settles before the forge is asked to search, as today's GitLab browser waits. */
 const SEARCH_DEBOUNCE_MS = 300
 
 /** What a view says of a reply that is no list of GitClone's. */
@@ -24,7 +23,6 @@ export function useListing(
   return useReply(lookup, request, BrowseReply, { unreadable: UNREADABLE })
 }
 
-/** A list of a kind of reply: its items, and whether the lookup cut it. */
 interface Cuttable {
   readonly truncated: boolean
 }

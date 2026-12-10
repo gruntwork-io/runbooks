@@ -1,18 +1,16 @@
 /**
- * The frozen baseline: what the rebuilt app must still do. It is today's
- * behaviour, with the rebuild's behaviour changes applied to the fixtures
- * and specs that rely on the old behaviour (`behaviour-changes.ts`).
+ * The frozen baseline: what the rebuilt app must still do.
  *
- * The baseline gate (phase 6) runs every fixture and e2e spec here on the
- * new tree, checks every frozen prop against the registry, and serves every
- * MCP tool. Until then `baseline.test.ts` checks each entry against today's
- * tree, so nothing is dropped from it unnoticed.
+ * The baseline gate runs every fixture and e2e spec here, checks every
+ * frozen prop against the registry, and serves every MCP tool.
+ * `baseline.test.ts` checks each entry, so nothing is dropped from it
+ * unnoticed.
  */
 
 /** The 22 MDX tags and their props, as their docs pages list them: `props.json`. */
 export const PROPS_FILE = "baseline/props.json"
 
-/** The `runbook_test.yml` format, as documented and as the old test CLI parsed it (cli/test/config.ts). */
+/** The `runbook_test.yml` format, as documented. */
 export const RUNBOOK_TEST_YML = {
   docs: "docs/src/content/docs/authoring/testing.mdx",
   expect: ["success", "fail", "warn", "blocked", "skip", "hidden", "config_error"],
@@ -79,7 +77,7 @@ export const FIXTURES = [
   "testdata/sample-runbooks/next-app/runbook_test.yml",
 ] as const
 
-/** Today's e2e specs. */
+/** 0.35's e2e specs. */
 export const E2E_SPECS = [
   "electron/e2e/agent-access.spec.ts",
   "electron/e2e/command-palette.spec.ts",
@@ -109,8 +107,8 @@ export const E2E_SPECS = [
 ] as const
 
 /**
- * The e2e specs step 0 writes against today's app for the files panel and
- * system integration, so their rebuilds have something to pass.
+ * The e2e specs for the files panel and system integration, so their rebuilds
+ * have something to pass.
  */
 export const STEP_0_E2E_SPECS = [
   "electron/e2e/files-panel.spec.ts",

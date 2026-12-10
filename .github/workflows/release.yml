@@ -1,6 +1,6 @@
 name: Build and Release
 
-# Manual release flow (modeled on gruntwork-io/terragrunt's release.yml):
+# Manual release flow:
 #
 #   1. A maintainer runs this workflow via "Run workflow" (or
 #      `gh workflow run release.yml -f version=vX.Y.Z -f commit=<full SHA>`),
@@ -176,16 +176,11 @@ jobs:
       #      replaces them per pass, and check-plugins refuses the pass if
       #      resources/bin, or the built app, holds any plugin binary that
       #      resources/plugins.lock does not pin for that arch.
-      #   2. A matrix had each job build BOTH arches anyway (the package.json
-      #      `mac.target` arch arrays override the `--arm64`/`--x64` flag), so
-      #      every artifact was produced twice under two artifact bundles. The
-      #      create-release `download-artifact ... merge-multiple: true` then
-      #      extracted the colliding filenames concurrently into one dir, which
-      #      tore the bytes of whichever copy lost the race and shipped a DMG
-      #      that failed `hdiutil verify` ("disk not readable"). One job, one
-      #      copy of each artifact, one upload bundle = no collision.
-      # The `arch` arrays were removed from package.json `mac.target` so the
-      # `--arm64`/`--x64` flag below actually restricts each pass to one arch.
+      #   2. create-release's `download-artifact` with `merge-multiple: true`
+      #      extracts every bundle into one folder at once, so two copies of a
+      #      file in two bundles can tear it. One job uploads one copy of each.
+      # package.json's `mac.target` holds no `arch` arrays: they override the
+      # `--arm64`/`--x64` flag below, so each pass would build both arches.
       - name: Package for macOS
         env:
           MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
@@ -218,10 +213,9 @@ jobs:
           unset MACOS_CERTIFICATE MACOS_CERTIFICATE_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
           package() { (export "${signing[@]}" && mise x node -- npx electron-builder "$@"); }
 
-          # `--publish never`: the upload-assets job is the sole uploader;
-          # electron-builder must not also push to the release (its implicit
-          # tag-publish caused duplicate, racing uploads of identically named
-          # assets).
+          # The arm64 pass. `--publish never`: the upload-assets job is the sole
+          # uploader; electron-builder must not also push to the release: its
+          # own upload races upload-assets' uploads of the same files.
           just fetch-boilerplate darwin arm64
           just fetch-plugins darwin-arm64
           just check-plugins darwin-arm64
@@ -237,7 +231,7 @@ jobs:
           # `--publish never`), so without this the arm64 entries are lost.
           cp out/latest-mac.yml out/latest-mac-arm64.yml
 
-          # Cross-built on the arm64 runner.
+          # The x64 pass, cross-built on the arm64 runner.
           just fetch-boilerplate darwin amd64
           just fetch-plugins darwin-amd64
           just check-plugins darwin-amd64

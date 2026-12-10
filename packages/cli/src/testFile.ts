@@ -1,10 +1,9 @@
 /**
  * `runbook_test.yml`: the answers a runbook's tests give and what each test
- * expects. Its format is today's (`docs/.../authoring/testing.mdx`), with
- * two changes: a key the format does not have is an error, where today it is
- * ignored (`expects:` fell back to success), and what a step may say about a
- * block comes from the block's definition in the registry. It adds one
- * token, `${RUNBOOKS_TEST_DIR}`, in a test case's env values (`EnvValue`).
+ * expects. Its format is in `docs/.../authoring/testing.mdx`. A key the
+ * format does not have is an error, and what a step may say about a block
+ * comes from the block's definition in the registry. It has one token,
+ * `${RUNBOOKS_TEST_DIR}`, in a test case's env values (`EnvValue`).
  *
  * Two layers, one source, the table of what each kind of block allows:
  *
@@ -164,8 +163,7 @@ const mayBeEmpty = <S extends Schema.Top>(schema: S) => Schema.optionalKey(Schem
  * list as JSON text is under 104 KB and a map without a `schema` under
  * 105 KB, so either fits the one environment variable a script reads a
  * value from: 128 KiB on Linux (MAX_ARG_STRLEN), as the engine holds a
- * run's `env` to it (`RUN_ENV_LIMITS.variableBytes`). Today's defaults
- * are 8 to 18 characters, 2 to 5 words, and 2 to 5 items.
+ * run's `env` to it (`RUN_ENV_LIMITS.variableBytes`).
  */
 export const FUZZ_LIMITS = {
   /** Characters in a string, a list item or a map value: `length`, `minLength`, `maxLength`. */
@@ -564,7 +562,7 @@ function stepIssues(step: Step, at: ReadonlyArray<PropertyKey>, target: Target):
 
 /**
  * The issues in `file` against the runbook's blocks. A step or assertion
- * that names no block is left to the run, which fails it, as today.
+ * that names no block is left to the run, which fails it.
  */
 function bindingIssues(file: TestFile, targets: ReadonlyMap<string, Target>): Issue[] {
   const issues: Issue[] = []
@@ -680,7 +678,6 @@ function located(
         return `${file}:${line}:${col}: ${where}${message}`
       if (keys.at(-2) === "inputs")
         return `${file}:${line}:${col}: ${where}an input is written <block id>.<field>, as config.region`
-      // A step's answer to a GitClone's folder already there was existing_folder.
       if (key === "existing_folder")
         return `${file}:${line}:${col}: ${where}there is no key existing_folder here: use answer:, as answer: delete or answer: use`
       const suggestion = nearest(key, KNOWN_KEYS)

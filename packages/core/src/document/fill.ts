@@ -1,9 +1,8 @@
 /**
  * Filling, as the block contract names it: the text a block shows, and a
  * credential block's props, with the values they read put in. It reads the
- * actions as the value grammar does (valueTemplate.ts), and evaluates what
- * today's app evaluates in the text a block shows
- * (web/src/lib/templateUtils.ts, `resolveTemplateReferences`):
+ * actions as the value grammar does (valueTemplate.ts), and evaluates, in
+ * the text a block shows:
  *
  * - `{{ .inputs.<path> }}` and `{{ .outputs.<id>.<key> }}`: the value;
  * - `{{ if C }}`, `{{ else if C }}`, `{{ else }}` and `{{ end }}`, nested,

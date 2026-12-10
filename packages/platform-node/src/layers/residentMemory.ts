@@ -6,9 +6,7 @@
  *  - Linux: `VmRSS` in `/proc/<pid>/status`, which takes no process to read.
  *  - macOS and the other Unixes: `/bin/ps -o rss= -p <pid>`, the system's, not
  *    the first `ps` on PATH.
- *  - Windows: nothing is read, so a process there has no limit. `tasklist`
- *    would give a working set, but no Windows runs this code in a test or
- *    in CI, and a reading no one has seen is not shipped.
+ *  - Windows: nothing is read, so a process there has no limit.
  */
 import { execFile } from "node:child_process"
 import { readFile } from "node:fs/promises"

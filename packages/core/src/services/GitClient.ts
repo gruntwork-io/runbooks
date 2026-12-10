@@ -25,11 +25,10 @@ export const CLONE_DEADLINE_MS = 10 * 60_000
 /**
  * How long a push may run before Runbooks stops it: 10 minutes, as for a
  * clone. The http stall bound (gitSpawnEnv) ends only an http remote that
- * stops reading, and ssh's keepalives end only a connection that drops: an
- * ssh remote that connects and then sends nothing held a push until the
- * person cancelled it. A pull request's branch carries what a run changed in
- * a repository, so a push is no larger than a clone, and this lets one as
- * large as CLONE_MAX_BYTES through at the link CLONE_DEADLINE_MS allows.
+ * stops reading, and ssh's keepalives end only a connection that drops. A
+ * pull request's branch carries what a run changed in a repository, so a
+ * push is no larger than a clone, and this lets one as large as
+ * CLONE_MAX_BYTES through at the link CLONE_DEADLINE_MS allows.
  */
 export const PUSH_DEADLINE_MS = 10 * 60_000
 
@@ -154,7 +153,6 @@ export interface GitEnvironmentOptions {
 /** The token a push sends (`PushOptions.auth`), and the URL its caller chose it for. */
 export interface PushAuth {
   readonly token: string
-  /** Basic-auth username sent with `token` (see gitCredentialUsername); defaults to `x-access-token`. */
   readonly username?: string
   /**
    * The http(s) URL whose host the caller chose `token` for, as the caller

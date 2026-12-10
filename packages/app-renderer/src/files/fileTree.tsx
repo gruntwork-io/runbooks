@@ -29,13 +29,13 @@ export function FileTree({
   readonly selected: string | undefined
   /** A folder to open or close, or a file to pick. */
   readonly onPick: (node: TreeNode) => void
-  /** A file's icon, by path: a file without one has today's plain file icon. */
+  /** A file's icon, by path: a file without one has a plain file icon. */
   readonly icons?: ReadonlyMap<string, ReactNode>
   /** What a tree item's description says of it, by path. */
   readonly descriptions?: ReadonlyMap<string, string>
   /** What shows after an item's name, by path: a generated file's review mark. */
   readonly badges?: ReadonlyMap<string, ReactNode>
-  /** The items shown dimmed, by path: what git ignores, as today's panel. */
+  /** The items shown dimmed, by path: what git ignores. */
   readonly dimmed?: ReadonlySet<string>
 }) {
   return (

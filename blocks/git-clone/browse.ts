@@ -40,7 +40,6 @@ export type Repository = typeof Repository.Type
 export const Ref = Schema.Struct({ name: Schema.String, type: Schema.Literals(["branch", "tag"]) })
 export type Ref = typeof Ref.Type
 
-/** A search the forge, or the lookup, narrows a list by. */
 const Search = Schema.optionalKey(Schema.String.check(Schema.isMaxLength(256)))
 
 export const BrowseRequest = Schema.Union([

@@ -30,23 +30,21 @@
  *
  * A provider adds a view of its own only for what this one cannot draw.
  *
- * It looks as today's AwsAuth does: amber tabs, today's fields, an amber Sign
- * in, a found login in a blue box to confirm with a blue button,
- * "Confirming…" in that box while it is checked, a signed-in card tinted
- * green, warnings in amber, and today's small outline Buttons for the rest
- * (`@runbooks/ui/button`). Signed out, the levels the block's form asks come
- * first, as today's GitAuth's host picker (`authChoices.tsx`), with Reload;
- * without them, Check again is today's blue text button above the tabs,
- * after "No existing credentials found." and the block's words for it, or
- * "Sign in below.", when detection found nothing. Each tab has the icon its
- * block gives it, the chosen one opens with the line saying what it does,
- * each field has its block's placeholder and line of help, a field its block
- * lists values for is today's region picker (`Picker`), the method's
- * questions follow its button as disclosures, and a field the method
- * doesn't need says "(optional)", as today's GoogleAuth and AwsAuth forms
- * do, but not a picker the method fills with a default and that has no row
- * to empty it, as today's AwsAuth Default Region: a picker with one, as
- * GoogleAuth's has, is optional.
+ * It draws amber tabs, fields, an amber Sign in, a found login in a blue box
+ * to confirm with a blue button, "Confirming…" in that box while it is
+ * checked, a signed-in card tinted green, warnings in amber, and small
+ * outline Buttons for the rest (`@runbooks/ui/button`). Signed out, the
+ * levels the block's form asks come first (`authChoices.tsx`), with Reload;
+ * without them, Check again is a blue text button above the tabs, after "No
+ * existing credentials found." and the block's words for it, or "Sign in
+ * below.", when detection found nothing. Each tab has the icon its block
+ * gives it, the chosen one opens with the line saying what it does, each
+ * field has its block's placeholder and line of help, a field its block
+ * lists values for is a picker (`Picker`), the method's questions follow its
+ * button as disclosures, and a field the method doesn't need says
+ * "(optional)", but not a picker the method fills with a default and that
+ * has no row to empty it: a picker with one, as GoogleAuth's has, is
+ * optional.
  *
  * A field its provider lists choices for is a select, which shows what the
  * sign-in will use: the value the person picked or the block filled in (a
@@ -118,6 +116,7 @@ type Row = NonNullable<Extract<State, { readonly _tag: "Ready" }>["reach"]>[numb
 type Method = Extract<State, { readonly _tag: "SignedOut" }>["methods"][number]
 type Action = Extract<ViewRequest, { readonly _tag: "ActOnCredential" }>["action"]
 type Choice = NonNullable<Extract<State, { readonly _tag: "SignedOut" }>["choices"]>[number]
+/** What the person typed or picked, by method name, then field name. */
 type Typed = ReadonlyMap<string, ReadonlyMap<string, string>>
 
 export function AuthView({
@@ -280,7 +279,7 @@ export function AuthView({
       )
     case "SignedOut": {
       const choices = state.choices ?? []
-      // The picker's Reload looks again, as today's GitAuth's did, in place of Check again.
+      // The picker's Reload looks again, in place of Check again.
       const reloads = anyShown(choices)
       // A pick looks for a login at what the form then shows at each level, the target picked among them.
       const lookAt = (level: string, id: string) => {
@@ -543,14 +542,13 @@ function FoundIn({
 
 /**
  * The filled button of every sign-in block, to sign in or to use a login it
- * found: today's blue, with the text colour that reads on it at 4.5:1 light
- * and dark, where today's white reads at 2.68:1 in dark (theme.test.ts). Its
- * fill stays on hover, where today's lightens, which would read at 4.14:1 in
- * light; a deeper shadow says it is under the pointer.
+ * found: blue, with the text colour that reads on it at 4.5:1 light and
+ * dark (theme.test.ts). Its fill stays on hover: a lighter one would read
+ * at 4.14:1 in light; a deeper shadow says it is under the pointer.
  */
 const FILLED = "bg-info text-info-foreground hover:bg-info hover:shadow-md"
 
-/** Today's small outline Buttons, the first a filled one in `lead`'s colours when given. */
+/** Small outline Buttons, the first a filled one in `lead`'s colours when given. */
 function Buttons({
   buttons,
   send,
@@ -614,12 +612,11 @@ const matchesQuery = (target: { readonly id: string; readonly name: string }, qu
  * The targets the engine offers at one level, a button each, None at an
  * optional level, and last, at a level that takes a typed target, its
  * label, which opens a field to type one in. A level offering more than
- * `SEARCH_FROM` has a search above them, which narrows them by name or id
- * as today's SSO account and role pickers did, and the buttons drawn are at
- * most `MAX_FORM_TARGETS`, with a line saying how many more match. What the
- * engine answers for a typed one shows at the field until the person edits
- * it, and nothing once it takes it: the block moves on. Escape closes the
- * field.
+ * `SEARCH_FROM` has a search above them, which narrows them by name or id,
+ * and the buttons drawn are at most `MAX_FORM_TARGETS`, with a line saying
+ * how many more match. What the engine answers for a typed one shows at the
+ * field until the person edits it, and nothing once it takes it: the block
+ * moves on. Escape closes the field.
  */
 function Targets({
   id: groupId,
@@ -1240,8 +1237,7 @@ function Field({
 }
 
 /**
- * A field's picker (its look's `picker`), as today's AwsAuth and GoogleAuth
- * pick a Default Region: a box showing the value picked, beside its name
+ * A field's picker (its look's `picker`): a box showing the value picked, beside its name
  * when the picker lists it, or the field's placeholder while it holds none.
  * It opens a search over the values and their names, with a check by the one
  * picked. Once a value is picked, a picker whose look has a row that empties
@@ -1249,10 +1245,6 @@ function Field({
  * present and empty, which a provider may read as "none". The value picked
  * goes into the sign-in through an input of the field's name, as a typed one
  * does.
- *
- * The popover is not modal, as the form's choices' (formView.tsx's
- * ChoicesControl): a modal one locks the page's scroll with a `<style>`
- * element, which the CSP refuses.
  */
 function Picker({
   id,
@@ -1368,10 +1360,10 @@ function Picker({
 }
 
 /**
- * A secret field: a password box, and today's eye button beside it, a
- * toggle that shows what was typed while the person asks and hides it
- * again. The box keeps what was typed; the page keeps nothing of it, and
- * a send draws the field anew, hidden (`MethodForm`).
+ * A secret field: a password box, and an eye button beside it, a toggle
+ * that shows what was typed while the person asks and hides it again. The
+ * box keeps what was typed; the page keeps nothing of it, and a send draws
+ * the field anew, hidden (`MethodForm`).
  */
 function SecretField({
   id,

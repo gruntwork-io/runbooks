@@ -1,8 +1,7 @@
 /**
- * The title bar's copy buttons, as today's has them: hovering or focusing one
- * says what it copies, and a click copies it and says so for a moment,
- * whether or not the pointer is still on it. Where today's says nothing
- * when the copy fails, this one says why.
+ * The title bar's copy buttons: hovering or focusing one says what it
+ * copies, and a click copies it and says so for a moment, whether or not
+ * the pointer is still on it. When the copy fails, it says why.
  */
 import {
   Tooltip,

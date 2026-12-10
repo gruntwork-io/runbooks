@@ -1,6 +1,5 @@
 /**
- * The argv for `git clone`, shared by the Electron IPC clone handler and the
- * `runbooks test` CLI.
+ * The argv for `git clone`.
  *
  * git reads options anywhere on its command line, so a URL or path passed
  * positionally that begins with `-` would be taken as an option: a clone URL

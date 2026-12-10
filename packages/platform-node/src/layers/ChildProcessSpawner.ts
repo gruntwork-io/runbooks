@@ -21,7 +21,6 @@ import { neverRejects } from "@runbooks/core/errors/bug"
 import { lineSplitter } from "./lineSplitter.ts"
 import { watchMemory } from "./watchMemory.ts"
 
-/** How often the spawner checks a run's log channel files for new lines. */
 const LOG_CHANNEL_POLL_MS = 100
 
 /**
@@ -109,7 +108,7 @@ export interface FileTail {
  *
  * Polling, not fs.watch: the file is on a local disk and read with plain
  * syscalls that behave the same on macOS, Linux and Windows, and fs.watch can
- * drop or merge events, so it would need a polling fallback anyway.
+ * drop or merge events.
  *
  * The reads are synchronous so that a pipe's data handler can pick up log
  * lines written before that data and record them first. Each read only
@@ -243,7 +242,7 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
       }
 
       // Lines are collected into an array and the `output` stream tails that
-      // array live (see below), dropping the lines it has handed on. We
+      // array live (`pullLine`), dropping the lines it has handed on. We
       // deliberately avoid Stream.callback: under Effect 3, ending the stream
       // from a Node.js event callback did not reliably terminate it after
       // multiple sequential invocations. Polling a plain array with a
@@ -253,7 +252,7 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
       let cursor = 0
       let streamClosed = false
       // Set when the direct child has closed (exited and its stdio ended).
-      // Gates `kill` below; deliberately not set on "error".
+      // Gates `kill` below; not set on "error".
       let exited = false
       // Set when `kill` has sent SIGTERM: the group then stays in
       // `unfinished` until its grace is over, however the child closes.

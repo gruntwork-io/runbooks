@@ -1,6 +1,5 @@
 /**
- * Git URL and credential helpers shared by the GitClient layer, the Electron
- * IPC clone handler, and the remote-source resolver.
+ * Git URL and credential helpers.
  */
 
 /** True for the URL schemes git talks to over HTTP, where a token can apply. */

@@ -194,20 +194,19 @@ export const ConfigWarningCode = Schema.Literals([
   "deprecatedProp",
   /** Two `envFrom` sources set the same variable. The later one wins. */
   "envConflict",
-  /** A prop the block does not take. It is ignored, as today. */
+  /** A prop the block does not take. It is ignored. */
   "unknownProp",
   /**
    * A setting in a block's YAML, or in a file it names, that does nothing
    * where it is written, such as a boilerplate.yml's `x-schema` on a
-   * string (`BlockBase.ignoredSettings`). It is ignored, as today. Also a
-   * front matter `title` that isn't text, which the title bar can't show.
+   * string (`BlockBase.ignoredSettings`). It is ignored. Also a front
+   * matter `title` that isn't text, which the title bar can't show.
    */
   "ignoredSetting",
   /**
    * A `{{ .inputs.X }}` or `{{ .outputs.B.K }}` in a task's script, or a
    * `.inputs` or `.outputs` it reads whole, as `{{ index .inputs "x" }}`
-   * does. The script runs as written (`ScriptSource`): earlier versions
-   * filled these in, and now the script gets the text. Another tool's
+   * does. The script runs as written (`ScriptSource`). Another tool's
    * `{{ }}`, such as docker's `{{.Names}}` or GitHub's
    * `${{ github.event.inputs.env }}`, is not one.
    */

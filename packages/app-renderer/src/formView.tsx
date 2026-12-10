@@ -17,37 +17,35 @@
  * Fields are drawn in runs of one section each, as the engine orders them
  * (`BlockView.sections`): a section that starts folded (`collapsed`), or
  * folds though it starts open (`foldable`), has a heading that opens and
- * closes it, today's small muted toggle with its chevron (as GitClone's
- * Additional Settings); any other is a heading over a rule. After each
- * section, outside its fold, it draws a mount a block's view may draw into
- * (`SectionMount`). A field the person can change back to its default has a
- * Reset that sends the default. A field that holds a template
- * (`FieldView.parts`), its linked default or, once the person leaves its
- * box, a value typed with `{{ }}` that renders, draws it as today's chips
- * (`templateValue.tsx`): a chip types over its part alone, as `SetValues`
- * takes it (`parts`), and shows what was typed until the engine has caught
- * up, as a field does; the field's Reset, which a value typed over a part
- * also shows, links the whole of it again; its Clear puts the focus in the
- * control that takes its place. A value typed over a part that reads a
- * secret shows as one (`Hidden`), as the engine's view of it does. A map
- * whose linked default is one template for the whole map draws the entries
- * it comes to, once it comes to some, as a map's rows (`linkedEntries`).
+ * closes it, a small muted toggle with its chevron (as GitClone's Additional
+ * Settings); any other is a heading over a rule. After each section, outside
+ * its fold, it draws a mount a block's view may draw into (`SectionMount`). A
+ * field the person can change back to its default has a Reset that sends the
+ * default. A field that holds a template (`FieldView.parts`), its linked
+ * default or, once the person leaves its box, a value typed with `{{ }}` that
+ * renders, draws it as chips (`templateValue.tsx`): a chip types over its
+ * part alone, as `SetValues` takes it (`parts`), and shows what was typed
+ * until the engine has caught up, as a field does; the field's Reset, which a
+ * value typed over a part also shows, links the whole of it again; its Clear
+ * puts the focus in the control that takes its place. A value typed over a
+ * part that reads a secret shows as one (`Hidden`), as the engine's view of
+ * it does. A map whose linked default is one template for the whole map draws
+ * the entries it comes to, once it comes to some, as a map's rows
+ * (`linkedEntries`).
  *
  * A field's error, a rule's as well as "is required", shows once the person
- * leaves the field, or presses the block's run (`ShownErrors`), as today's.
+ * leaves the field, or presses the block's run (`ShownErrors`).
  *
- * A text field that takes a path (`FieldView.browse`) has today's Browse…
+ * A text field that takes a path (`FieldView.browse`) has a Browse…
  * beside its box, which asks for the OS's dialog (`pick`, `pickPath.ts`)
  * and enters what the person picks as if they had typed it, then shows the
  * field's error, as leaving it does. Why no path came shows under it.
  *
  * A text field of several lines that holds markdown (`FieldView.markdown`),
- * such as a pull request's description, has today's Write and Preview over
- * its box (`writeAndPreview.tsx`): Preview shows what the engine makes of the
- * text the run will send (`FieldView.resolvedValue`, else the value), which
- * the window asks it for (`preview`).
- *
- * It looks as today's form does, with today's Buttons (`@runbooks/ui/button`).
+ * such as a pull request's description, has Write and Preview over its box
+ * (`writeAndPreview.tsx`): Preview shows what the engine makes of the text
+ * the run will send (`FieldView.resolvedValue`, else the value), which the
+ * window asks it for (`preview`).
  *
  * Field types are a closed set: the switch over them names every one.
  */
@@ -219,10 +217,10 @@ const BLOCK_ACTIONS = ".block-actions"
 type Section = NonNullable<Extract<BlockView, { readonly class: "form" }>["sections"]>[number]
 
 /**
- * Whose errors the form shows, as today's form shows them: every field's
- * once the person pressed the block's run (Submit, Clone or Run), and until
- * then those of the fields they have left. The frame keeps it, as a reset
- * of the block holds them back again.
+ * Whose errors the form shows: every field's once the person pressed the
+ * block's run (Submit, Clone or Run), and until then those of the fields
+ * they have left. The frame keeps it, as a reset of the block holds them
+ * back again.
  */
 export type ShownErrors =
   | { readonly _tag: "All" }
@@ -242,8 +240,8 @@ function showsError(shown: ShownErrors, name: string): boolean {
 }
 
 /**
- * Today's line under the form's button after a press its fields' errors
- * held: how many there are, and to fix them. Nothing once there are none.
+ * The line under the form's button after a press its fields' errors held: how
+ * many there are, and to fix them. Nothing once there are none.
  */
 export function ErrorCount({ fields }: { readonly fields: ReadonlyArray<FieldView> }) {
   const count = fields.filter((field) => field.error !== undefined).length
@@ -604,9 +602,9 @@ interface ControlProps<Field extends FieldView = FieldView> {
 }
 
 /**
- * What a read-only field's label says of why it takes no typing: as today's
- * form says it, and for a field the block's own view sets, that the view,
- * which the frame draws above the fields, sets it.
+ * What a read-only field's label says of why it takes no typing, and for a
+ * field the block's own view sets, that the view, which the frame draws above
+ * the fields, sets it.
  */
 function readOnlyMark(readOnly: NonNullable<FieldView["readOnly"]>): string {
   switch (readOnly) {
@@ -741,7 +739,6 @@ function FormField({
       ),
     )
   }
-  // Today's Browse…: an outline button beside the box.
   const control =
     browse === undefined ? (
       box
@@ -761,7 +758,6 @@ function FormField({
         </Button>
       </div>
     )
-  // Today's Write and Preview over a markdown field's box.
   const entry = writesMarkdown(field) ? (
     <WriteAndPreview text={sentText(field, value)} preview={preview}>
       {control}
@@ -793,7 +789,7 @@ function FormField({
     description === null || field.descriptionAsTip !== true ? null : (
       <FieldTip label={named}>{description}</FieldTip>
     )
-  // Today's tabs stand alone: no label, Reset or help over them; the tab list is named for the field.
+  // Tabs stand alone: no label, Reset or help over them; the tab list is named for the field.
   if (field.type === "enum" && field.tabs !== undefined && !field.sensitive)
     return (
       <div className="form-field" data-testid={`field-${markedOneLine(field.name)}`} onBlur={leave}>
@@ -844,7 +840,7 @@ function FormField({
 }
 
 /**
- * A field's description behind today's (i): a small muted button beside the
+ * A field's description behind an (i): a small muted button beside the
  * label, outside it so the control's name stays the label, whose tooltip
  * holds the description, on hover or focus.
  */
@@ -916,11 +912,11 @@ function linkedEntries(field: FieldView, value: FieldValue | undefined): Entries
 
 function Control(props: ControlProps) {
   const { id, field, onChange, onPart, onPage } = props
-  // A box stays one while the person types in it, `{{ }}` and all; leaving it draws the chips, as today's does.
+  // A box stays one while the person types in it, `{{ }}` and all; leaving it draws the chips.
   const [typing, setTyping] = useState(false)
   if (field.sensitive) return <SecretControl {...props} />
   const disabled = isReadOnly(field)
-  // Today's red border on a field in error, and its state for a screen reader.
+  // A red border on a field in error, and its state for a screen reader.
   const invalid = field.error !== undefined
   const entries = linkedEntries(field, props.value)
   const value = entries ?? props.value
@@ -1177,7 +1173,7 @@ function EnumControl({ id, field, value, onChange }: ControlProps<ViewOf<"enum">
 }
 
 /**
- * An enum drawn as today's tabs: a row over a rule, a tab per option with its
+ * An enum drawn as tabs: a row over a rule, a tab per option with its
  * icon and label, the chosen one underlined. A click sends its option; a
  * read-only field's tabs are off.
  */
@@ -1220,17 +1216,13 @@ function TabsControl({
 }
 
 /**
- * A list with `x-options`, as today's form draws one: a picker that opens a
- * popover of the options, which a search narrows by label or value, each
- * chosen or not with a click or Enter; then each chosen value as a chip that
- * removes it. A chosen value the options don't list (from a default, an
- * agent, or a runbook since edited) is a chip too, so none is dropped
- * unseen. The choices keep the options' order, then the unlisted ones'. The
- * picker and the chips are a group the field's label names.
- *
- * The popover is not modal: a modal one locks the page's scroll with a
- * `<style>` element, which the CSP refuses. It is drawn at the end of the
- * page's body, outside the runbook's box, as the window's own.
+ * A list with `x-options`: a picker that opens a popover of the options,
+ * which a search narrows by label or value, each chosen or not with a click
+ * or Enter; then each chosen value as a chip that removes it. A chosen value
+ * the options don't list (from a default, an agent, or a runbook since
+ * edited) is a chip too, so none is dropped unseen. The choices keep the
+ * options' order, then the unlisted ones'. The picker and the chips are a
+ * group the field's label names.
  */
 function ChoicesControl({
   id,
@@ -1325,10 +1317,10 @@ function ChoicesControl({
   )
 }
 
-/** Today's Add: a secondary Button. */
+/** Add: a secondary Button. */
 const ADD = "text-secondary-foreground"
 
-/** Today's remove button for a list's or map's entry: a ghost X, red on hover. */
+/** A remove button for a list's or map's entry: a ghost X, red on hover. */
 const REMOVE =
   "ml-2 size-8 text-muted-foreground hover:text-destructive hover:bg-destructive-muted shadow-none hover:shadow-none active:shadow-none active:translate-y-0"
 
@@ -1346,7 +1338,7 @@ function EntryList({
 }: {
   readonly entries: ReadonlyArray<{ readonly name: string; readonly shown: string }>
   readonly readOnly: boolean
-  /** What to say while there are none, as today's form says it for a map. */
+  /** What to say while there are none. */
   readonly none?: string
   readonly chips?: boolean
   readonly onRemove: (index: number) => void
@@ -1486,7 +1478,7 @@ const schemaOf = (
  * A map with an `x-schema`: Add opens a new entry, its name (labelled as the
  * field's `schemaInstanceLabel` says) and a box for each of the schema's
  * fields, which Save Entry adds. Each field's value is text, a true/false
- * one "false" until chosen, as today's form keeps them.
+ * one "false" until chosen.
  */
 function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<ViewOf<"map">>) {
   const map = isEntries(value) ? value : {}
@@ -1659,7 +1651,7 @@ function TupleControl({
   )
 }
 
-/** What a tuple element's box asks for, as today's form says it. */
+/** What a tuple element's box asks for. */
 function elementLabel(type: ElementType): string {
   switch (type) {
     case "int":

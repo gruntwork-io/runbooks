@@ -1,8 +1,7 @@
 /**
  * Runbook MDX as a syntax tree, and the literal values its props hold. The
- * tree is parsed with remark-parse, remark-mdx and remark-gfm, as today's
- * renderer compiles it, so authors write the same syntax. Nothing in it is
- * evaluated: a `{...}` is read as a literal value or refused.
+ * tree is parsed with remark-parse, remark-mdx and remark-gfm. Nothing in
+ * it is evaluated: a `{...}` is read as a literal value or refused.
  */
 import type { Node as EstreeNode, Program } from "estree"
 import remarkGfm from "remark-gfm"

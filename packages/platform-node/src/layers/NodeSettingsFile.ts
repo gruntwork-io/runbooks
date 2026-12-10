@@ -1,7 +1,7 @@
 /**
  * The settings file on disk: `settings.json` in the app's data folder,
  * which the entry point passes in. `settings.imported` beside it, an empty
- * file, marks that today's settings were imported.
+ * file, marks that 0.35's settings were imported.
  *
  * `replace` and `keepAside` each write a temporary file beside their
  * target and rename it into place, so a reader finds the old file or the

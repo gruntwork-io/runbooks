@@ -7,7 +7,7 @@
 ## Like `code .`, the launcher starts the app in the background with its
 ## output discarded and returns at once. The app still gets the caller's
 ## arguments, working directory and environment, so relative paths and the
-## handoff to an already running instance work as before.
+## handoff to an already running instance work.
 ##
 ## Not `open -a`: for an app that is already running, LaunchServices only
 ## activates it and drops the arguments, and it starts the app in `/` with

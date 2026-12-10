@@ -49,7 +49,7 @@ jobs:
         with:
           install_args: bun
           # install_args gives this cache a key of its own, saved in each pull
-          # request's scope (94 MiB on #1062) to spare a bun download.
+          # request's scope (94 MiB) to spare a bun download.
           cache: false
 
       - name: Decide
@@ -102,7 +102,7 @@ jobs:
         with:
           install_args: bun
           # install_args gives this cache a key of its own, saved in each pull
-          # request's scope (94 MiB on #1062) to spare a bun download.
+          # request's scope (94 MiB) to spare a bun download.
           cache: false
 
       - name: Cancel the runs below
@@ -573,8 +573,8 @@ jobs:
     # fetch-boilerplate's curls, Electron's installer and apt have no time
     # limit, so each of those steps has its own: 10 minutes each, apt's in
     # three tries of 2 minutes (.github/scripts/ci/apt-tries.sh). The job
-    # took 78 s in run 46902805737, 49 s of it the toy block's step, so 35
-    # is those 30 minutes and room for the rest.
+    # took 78 s, 49 s of it the toy block's step, so 35 is those 30 minutes
+    # and room for the rest.
     timeout-minutes: 35
     steps:
       - name: Checkout code

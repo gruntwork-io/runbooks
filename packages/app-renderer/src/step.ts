@@ -6,14 +6,12 @@
  * its errors in its place. A step is done:
  *
  * - while its block is Done, whatever its outcome, so a check that warned
- *   is, as today's Check and Prerequisites are;
+ *   is;
  * - for a task whose run finishes the session (`DocumentBlock.finishesSession`),
- *   only after a clean success, so one that warned is not, as today's
- *   Finish is not;
+ *   only after a clean success, so one that warned is not;
  * - in instruction mode, while the person marks it done (`BlockView.markedDone`),
- *   whatever its status, as today's Mark as done: the person did it by
- *   hand. Out of it the mark counts for nothing, and counts again once the
- *   mode is back on.
+ *   whatever its status: the person did it by hand. Out of it the mark
+ *   counts for nothing, and counts again once the mode is back on.
  *
  * A sign-in is Done only while it is signed in: the engine says one about
  * to expire has Failed (packages/core/src/credential/lifecycle.ts).
@@ -103,8 +101,7 @@ export const stepsLeft = (
  * The step to go to next among `left`, the steps not done, in the order of
  * `steps`, after the one gone to last (`last`): the first of `left` after
  * it, or the first of all when none is after it, or none was gone to, or
- * it is no step now, as today's runbook-issues bar goes from issue to
- * issue. None when every step is done.
+ * it is no step now. None when every step is done.
  */
 export function nextStepAfter(
   steps: ReadonlyArray<Step>,

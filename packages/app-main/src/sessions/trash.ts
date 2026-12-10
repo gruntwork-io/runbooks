@@ -1,7 +1,7 @@
 /**
  * The system's trash, where the engine moves a session's folder when the
  * person deletes the session or retention drops it (`Trash`): Electron's
- * `shell.trashItem`, as today's app.
+ * `shell.trashItem`.
  *
  * Unpackaged, with RUNBOOKS_TEST_TRASH_DIR naming a folder, it moves each
  * folder into that one instead, keeping its name, so an e2e run leaves

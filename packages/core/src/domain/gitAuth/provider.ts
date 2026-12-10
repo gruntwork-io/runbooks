@@ -136,9 +136,9 @@ export interface GitAuthServices {
   /**
    * Whether glab's token for `host` may go to `target`, an instance URL:
    * only to that host, and over plain http only where glab itself talks
-   * http to it (`mayAutoSendGlabToken`, as today's app gates glab's token).
-   * The target can come from a runbook, so `http://gitlab.com` never gets
-   * glab's gitlab.com token in cleartext.
+   * http to it (`mayAutoSendGlabToken`). The target can come from a
+   * runbook, so `http://gitlab.com` never gets glab's gitlab.com token
+   * in cleartext.
    */
   readonly glabMaySend: (
     target: string,
@@ -155,8 +155,8 @@ export interface GitAuthServices {
   ) => Effect.Effect<CliHosts>
   /**
    * `runbooks test`'s rule: RUNBOOKS_GITHUB_TOKEN comes first for
-   * github.com when an environment source has no prefix, as today's test
-   * runner reads it. The app reads no such variable.
+   * github.com when an environment source has no prefix. The app reads no
+   * such variable.
    */
   readonly runbooksGithubToken: boolean
 }
@@ -186,10 +186,9 @@ interface Candidate {
 
 /**
  * The least time between two polls of the device flow, in seconds, whatever
- * the host asks: GitHub's own (RFC 8628's default), 5, as today's app floors
- * it. A host that answered 0 was polled hundreds of thousands of times a
- * second. Only a test over a stand-in that answers at once lowers it, so
- * that it runs on the wall clock without waiting.
+ * the host asks: GitHub's own (RFC 8628's default), 5. Only a test over a
+ * stand-in that answers at once lowers it, so that it runs on the wall
+ * clock without waiting.
  */
 export const MinPollSeconds = Context.Reference<number>("runbooks/gitAuth/MinPollSeconds", {
   defaultValue: () => 5,
@@ -345,9 +344,9 @@ const providerTarget = (provider: GitProvider): Target => ({
 
 /**
  * A host as a target, with where it was found (`Target.foundIn`): `env`,
- * or the provider's CLI by its binary's name, as today's host picker
- * badges it. None for a host found nowhere, such as the public one. Its
- * `default` says a form starts on it.
+ * or the provider's CLI by its binary's name. None for a host found
+ * nowhere, such as the public one. Its `default` says a form starts on
+ * it.
  */
 const hostTarget = (
   host: string,
@@ -996,8 +995,8 @@ export const makeGitProvider =
             ...cliListed,
           ].flatMap((each) => normalizeHost(provider, each) ?? [])
           const hostIds = [...new Set(known)]
-          // The host the environment names (GH_HOST, GITLAB_HOST), as today's picker lists it:
-          // a GitLab one is signed in at over https whatever scheme the variable gives.
+          // The host the environment names (GH_HOST, GITLAB_HOST): a GitLab one is signed in at
+          // over https whatever scheme the variable gives.
           const envHost = (() => {
             const named =
               provider === "github" ? configuredGhHost(environment) : configuredEnvHost(environment)
@@ -1007,8 +1006,8 @@ export const makeGitProvider =
             return bare === undefined ? undefined : hostToBaseUrl(bare)
           })()
           const cliNamed = new Set(cliListed.flatMap((each) => normalizeHost(provider, each) ?? []))
-          // Where a form starts, as today's picker does: the environment's host, else the host the
-          // CLI uses by default, else the public host.
+          // Where a form starts: the environment's host, else the host the CLI uses by default,
+          // else the public host.
           const starts = [
             envHost,
             Option.flatMap(cliDefault, (host) =>

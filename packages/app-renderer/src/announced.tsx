@@ -3,7 +3,9 @@
  * no other way, or shows without a reader hearing it: a polite status
  * region. A screen reader announces a change to a region it already has,
  * and may miss one drawn with its words, or drawn and given them a moment
- * later.
+ * later. Use StatusRegion, drawn once and kept, for words the window says
+ * again and again; Announced is drawn as something is posted, so a reader
+ * may miss it.
  */
 import { type ReactNode, useEffect, useState } from "react"
 

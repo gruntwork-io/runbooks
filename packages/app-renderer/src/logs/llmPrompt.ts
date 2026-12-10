@@ -1,5 +1,5 @@
 /**
- * The text behind a log's Copy prompt for LLM, as today's: a prompt to paste into
+ * The text behind a log's Copy prompt for LLM: a prompt to paste into
  * an assistant that names the block and the runbook file the log comes
  * from, holds the log's last lines, and asks what the block's status asks.
  */
@@ -8,7 +8,6 @@ import type { BlockStatus } from "@runbooks/core/protocol"
 /** How many of the log's last lines the prompt holds: errors are usually near the end. */
 const INLINE_LINES = 200
 
-/** Today's instructions, by today's statuses. */
 const INSTRUCTIONS = {
   fail: "The step has failed. Analyze the failure and suggest steps for remediation to address the errors shown.",
   warn: "The step finished with warnings. Explain the warnings and suggest steps to address them.",

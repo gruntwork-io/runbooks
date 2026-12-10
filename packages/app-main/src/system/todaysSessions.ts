@@ -1,11 +1,11 @@
 /**
- * What the app does with the sessions today's app (0.35 and earlier) saved.
- * Today's app keeps them in `v0` in the user data folder: a database, a
- * folder of files for each session, and the sign-in folders of each. This
- * app reads none of it (its sessions are in `v1`, `LAYOUT_FOLDER`), so a
- * packaged app removes `v0` on its launch, and the person's saved sessions
- * don't carry over. An app that is not packaged never does: developers and
- * agents run it on machines whose `v0` belongs to the release they still use.
+ * What the app does with the sessions 0.35 and earlier saved. 0.35 keeps
+ * them in `v0` in the user data folder: a database, a folder of files for
+ * each session, and the sign-in folders of each. This app reads none of it
+ * (its sessions are in `v1`, `LAYOUT_FOLDER`), so a packaged app removes
+ * `v0` on its launch, and the person's saved sessions don't carry over. An
+ * app that is not packaged never does: developers and agents run it on
+ * machines whose `v0` belongs to the release they still use.
  *
  * Packaged is Electron's `app.isPackaged` and the app running from the
  * `app.asar` electron-builder packs it into. `isPackaged` alone is not
@@ -14,7 +14,7 @@
  * folder, has no `app.asar`.
  *
  * Main runs it once the engine has started, which has read the settings file
- * and imported today's settings, and once the window's first load has
+ * and imported 0.35's settings, and once the window's first load has
  * settled, off the path the launch waits on: a folder of sessions can hold
  * thousands of files, and removing them holds up the other async file reads
  * of main for as long as it takes (seconds, for 50,000 files). A launch
@@ -31,7 +31,7 @@ export type TodaysSessionsRefusal =
   | "UserDataIsALink"
   /** `v0` is a link to the user data folder itself. */
   | "LeadsToUserData"
-  /** `v0` is not a folder, so it isn't the folder today's app made. */
+  /** `v0` is not a folder, so it isn't the folder 0.35 made. */
   | "NotAFolder"
 
 /** What a launch did with `v0`. */

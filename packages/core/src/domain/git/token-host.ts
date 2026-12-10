@@ -1,8 +1,7 @@
 /**
  * The token a block finds among its run's variables for GitHub and for
  * GitLab, and the one host each is for: the one rule GitClone and
- * GitPullRequest send a token by, as v0.35.0's docs give it (GitHubAuth's
- * "Environment variables and hosts", GitAuth's "Hosts").
+ * GitPullRequest send a token by.
  *
  * - GitHub's token is `GITHUB_TOKEN`, or `GH_TOKEN` when `GITHUB_TOKEN`
  *   isn't set. It is for the host `GITHUB_HOST` names; without it, for

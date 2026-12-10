@@ -49,7 +49,6 @@ const hostileTarget = (target: Target): Target => ({
   name: hide(target.name, "provider.target"),
 })
 
-/** `identity` with its principal and each target's name hostile, and one more warning. */
 const hostileIdentity = (identity: Identity): Identity => ({
   ...identity,
   principal: hide(identity.principal, "provider.principal"),

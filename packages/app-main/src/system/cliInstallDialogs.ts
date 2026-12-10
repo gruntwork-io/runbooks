@@ -1,12 +1,10 @@
 /**
  * Installs or uninstalls the `runbooks` command and says how it went in the
- * OS's dialogs, as today's app does. The menu's items and the window's app
- * commands (`installCli`,
+ * OS's dialogs. The menu's items and the window's app commands (`installCli`,
  * `uninstallCli`: the command palette's rows) run these, so each reports
  * the same way. The welcome screen's Install command line tool
  * (`InstallCli`) installs the same way and says a success in the same
- * dialog, but answers why it couldn't, for the window to say, as today's
- * button did.
+ * dialog, but answers why it couldn't, for the window to say.
  *
  * Only `import type` from electron, so bun tests it with stand-ins.
  */
@@ -149,11 +147,11 @@ const DOING: { readonly [A in CliAction]: string } = {
 /**
  * The CLI actions the menu's items and the window's app commands run, and
  * the welcome screen's install (`installer`, which serves `InstallCli`).
- * One runs at a time, so the person sees one administrator prompt, as
- * today's button was disabled while it installed: an action asked for
- * while one runs is logged and dropped, and an install the window asks for
- * fails saying what main is doing. The window's install holds the others
- * off until it settles, even once the window stops waiting for it.
+ * One runs at a time, so the person sees one administrator prompt: an
+ * action asked for while one runs is logged and dropped, and an install the
+ * window asks for fails saying what main is doing. The window's install
+ * holds the others off until it settles, even once the window stops waiting
+ * for it.
  */
 export function cliActions(dialogs: CliInstallDialogs): {
   readonly actions: CliActions
@@ -201,12 +199,12 @@ export function cliActions(dialogs: CliInstallDialogs): {
   }
 }
 
-/** The menu's label for installing the command, as today's. */
+/** The menu's label for installing the command. */
 export const INSTALL_CLI = "Install 'runbooks' command in PATH"
-/** The menu's label for uninstalling it, as today's. */
+/** The menu's label for uninstalling it. */
 export const UNINSTALL_CLI = "Uninstall 'runbooks' command from PATH"
 
-/** The CLI items on `platform`: the app menu's cli section on macOS, Help's elsewhere, as today's. */
+/** The CLI items on `platform`: the app menu's cli section on macOS, Help's elsewhere. */
 export function cliMenu(platform: NodeJS.Platform, actions: CliActions): MenuEntry[] {
   const items = [
     { label: INSTALL_CLI, click: actions.installCli },

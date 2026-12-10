@@ -37,8 +37,8 @@ export interface WorkflowRun {
 const RUN_FIELDS = "databaseId,headBranch,headSha"
 
 /**
- * test.yml's push branches (`on.push.branches`), the roots every stack sits
- * on: a pull request whose head is one always tests, and none is below one.
+ * The roots every stack sits on: a pull request whose head is one always
+ * tests, and none is below one.
  */
 export const ROOTS: ReadonlySet<string> = new Set(["main"])
 
@@ -192,7 +192,7 @@ export const below = (
 /**
  * Whether a run is testing: a test job of it is queued or running. A run
  * that decided not to test is left alone, as is one still deciding. One
- * with no Stack tip job is from before it, and always tested.
+ * with no Stack tip job always tested.
  */
 export const isTesting = (jobs: ReadonlyArray<RunJob>): boolean => {
   const gate = jobs.find((job) => job.name === "Stack tip")

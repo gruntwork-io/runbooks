@@ -3,9 +3,6 @@
  * manifest entry) is read here by one rule, the same on every system, so a
  * runbook that stays in its folder on macOS does on Windows too: either
  * separator, a drive letter, and the parts Windows reads as `..`.
- *
- * It imports nothing, so a block's definition can use it (a block.ts loads
- * no Node built-in).
  */
 
 /** The parts of a path as written, split at either separator. */

@@ -12,8 +12,7 @@
  *   nothing waits for them. An output its block declares sensitive is
  *   refused; a value the engine holds as sensitive (a form's secret field)
  *   compares as `<redacted>`, so nothing secret decides what shows.
- * - It has no title of its own, and today's gives none, so none is
- *   required.
+ * - It has no title of its own, so none is required.
  */
 import { Array as Arr, Schema, SchemaGetter } from "effect"
 import { BlockId, defineDisplay, type ShowCondition } from "@runbooks/blocks-core/contract"

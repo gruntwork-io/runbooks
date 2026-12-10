@@ -1,12 +1,10 @@
 /**
- * The Runbooks logo, as today's title bar shows it
- * (web/src/assets/runbooks-logo-dark-alpha.svg and -light-alpha.svg), drawn
- * in the page: the CSP's img-src takes only runbook assets. The two files
- * differ only in their one color, which is `currentColor` here, so the
- * title bar's style picks it by theme (`.app-logo` in app.css). The cube's
- * parts carry a class each (`logo-hex`, `logo-side`, `logo-top`,
- * `logo-play`), so the welcome screen's style paints them in the brand's
- * colors, as today's -dark-color.svg and -light-color.svg (`.welcome-logo`).
+ * The Runbooks logo, drawn in the page: the CSP's img-src takes only
+ * runbook assets. Its one color is `currentColor`, so the title bar's style
+ * picks it by theme (`.app-logo` in app.css). The cube's parts carry a
+ * class each (`logo-hex`, `logo-side`, `logo-top`, `logo-play`), so the
+ * welcome screen's style paints them in the brand's colors
+ * (`.welcome-logo`).
  */
 export function Logo({ className }: { readonly className: "app-logo" | "welcome-logo" }) {
   return (

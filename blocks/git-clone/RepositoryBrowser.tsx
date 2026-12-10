@@ -1,13 +1,12 @@
 /**
- * GitClone's repository browser, today's (GitHub's and GitLab's) as one: a collapsed
- * button under the Git URL, which opens a panel of three searchable lists.
- * The account's organizations (GitHub) or groups and personal namespace
- * (GitLab), the repositories (projects) of the one picked, and the picked
- * repository's branches and tags. Picking a repository fills the Git URL
- * with its HTTPS URL and clears the Ref, and the Ref takes the
- * repository's default branch once the refs are listed; picking a ref
- * fills the Ref. It starts on the runbook's own URL's owner and repository,
- * which it leaves the form's values for.
+ * GitClone's repository browser: a collapsed button under the Git URL, which
+ * opens a panel of three searchable lists. The account's organizations
+ * (GitHub) or groups and personal namespace (GitLab), the repositories
+ * (projects) of the one picked, and the picked repository's branches and
+ * tags. Picking a repository fills the Git URL with its HTTPS URL and clears
+ * the Ref, and the Ref takes the repository's default branch once the refs
+ * are listed; picking a ref fills the Ref. It starts on the runbook's own
+ * URL's owner and repository, which it leaves the form's values for.
  *
  * What it lists, the block's lookup lists (`lookup.ts`): the window holds no
  * credential. A list the lookup cut to the most it lists says so, and
@@ -55,7 +54,7 @@ import {
 import { GitHubIcon, GitLabIcon } from "./forgeIcons.tsx"
 import { useSearched } from "./useListing.ts"
 
-/** What each forge calls its parts, as today's browsers do. */
+/** What each forge calls its parts. */
 const WORDS = {
   github: {
     browse: "Browse GitHub repositories",
@@ -110,9 +109,9 @@ const DEFAULT_BADGE =
   "text-[10px] font-medium bg-info-muted text-info px-1.5 py-0.5 rounded-full leading-none shrink-0"
 
 /**
- * One of the browser's lists: today's combobox, a button that opens a popover
- * of a search box and its items. The search narrows the loaded list as
- * it is typed, unless the forge narrows it (`onServer`).
+ * One of the browser's lists: a combobox, a button that opens a popover of a
+ * search box and its items. The search narrows the loaded list as it is typed,
+ * unless the forge narrows it (`onServer`).
  */
 function Picker({
   label,
@@ -225,10 +224,8 @@ export function RepositoryBrowser({
   const [repositorySearch, setRepositorySearch] = useState("")
   const [refSearch, setRefSearch] = useState("")
   const [picked, setPicked] = useState<Owner | undefined>(undefined)
-  // The repository chosen, by its path, and the default branch to take once its refs are listed.
   const [repository, setRepository] = useState(seed ?? "")
   const [pickedDefault, setPickedDefault] = useState("")
-  // The ref the person picked in the list, until they pick a repository again.
   const [chosenRef, setChosenRef] = useState<string | undefined>(undefined)
 
   const owners = useSearched(
@@ -274,7 +271,6 @@ export function RepositoryBrowser({
   const defaultListed =
     pickedDefault !== "" &&
     listedRefs.some(({ type, name }) => type === "branch" && name === pickedDefault)
-  // The Ref the list shows: the person's pick, else the default branch the form was given.
   const selectedRef = chosenRef ?? (defaultListed ? pickedDefault : "")
   const takeDefault = useEffectEvent(() => onRef(pickedDefault))
   useEffect(() => {
@@ -479,7 +475,7 @@ export function RepositoryBrowser({
   )
 }
 
-/** Today's Ref list: branches, then tags, the default branch badged. */
+/** The Ref list: branches, then tags, the default branch badged. */
 function RefPicker({
   refs,
   listing,

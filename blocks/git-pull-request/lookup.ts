@@ -145,6 +145,11 @@ const listed = (
       ).pipe(Effect.catch(failed))
 }
 
+/**
+ * Drops a blank name, one over MAX_LABEL_CHARS, and one with a control
+ * character or half a surrogate pair; the window marks every other invisible
+ * character when it draws a label.
+ */
 const listable = (name: string): boolean =>
   name.trim() !== "" &&
   name.length <= MAX_LABEL_CHARS &&

@@ -1,19 +1,17 @@
 /**
  * The sessions database on disk: `sessions.db` in the app's data folder,
  * which the entry point passes in. It is opened with the `node:sqlite`
- * module built into Electron's Node, as today's app does, so the app ships
- * no native SQLite addon; `bun test` runs Bun's implementation of the same
- * module.
+ * module built into Electron's Node, so the app ships no native SQLite
+ * addon; `bun test` runs Bun's implementation of the same module.
  *
  * The file is created readable and writable by its owner only before SQLite
  * opens it, and SQLite gives its journal files the file's mode. A missing
  * data folder is created for its owner only.
  *
  * A file this version cannot use is left as it is: one that is not a
- * database, one this layer did not make (today's app's `sessions.db` has a
- * schema version too), or one a newer version's schema. This run's sessions
- * are then kept in memory and forgotten at quit, so runbooks still open, as
- * in today's app.
+ * database, one this layer did not make (0.35's `sessions.db` has a schema
+ * version too), or one a newer version's schema. This run's sessions are
+ * then kept in memory and forgotten at quit, so runbooks still open.
  */
 import { constants } from "node:fs"
 import * as fs from "node:fs/promises"

@@ -1,9 +1,9 @@
 /**
  * Markdown the author wrote as a block's children, such as an Admonition's
- * body or a Finish block's next steps, as today's MarkdownChildren draws it:
- * its parts a little apart, none spaced past the box's edges, and its
- * lists with their bullets and numbers. The window's prose styles would
- * give its last part the runbook text's paragraph gap.
+ * body or a Finish block's next steps: its parts a little apart, none
+ * spaced past the box's edges, and its lists with their bullets and
+ * numbers. The window's prose styles would give its last part the runbook
+ * text's paragraph gap.
  */
 import type { ReactNode } from "react"
 

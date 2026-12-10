@@ -16,12 +16,12 @@
  *
  * - `src` is an `https://` URL, an `http://` URL on `localhost` or
  *   `127.0.0.1`, or a path in the runbook's assets folder that starts with
- *   `./assets/`, as today's app takes. It is literal: a `{{ }}` in it is a
- *   configuration error, so a value cannot choose the site the frame loads.
+ *   `./assets/`. It is literal: a `{{ }}` in it is a configuration error,
+ *   so a value cannot choose the site the frame loads.
  * - `outputs` names the values a page from `./assets/` gives the runbook,
  *   each by Command's output names' rule, and each once. A site's page
  *   sets none: an Iframe of a site with outputs is a configuration error.
- *   `outputs={[]}` is taken as no outputs, as today's app takes it.
+ *   `outputs={[]}` is taken as no outputs.
  */
 import { Effect, Schema, SchemaGetter } from "effect"
 import { defineChooser, defineDisplay, defineForm } from "@runbooks/blocks-core/contract"
@@ -109,7 +109,6 @@ const Height = Schema.Union([
   ),
 ])
 
-/** The frame's height without one: today's. */
 const DEFAULT_HEIGHT = 500
 
 /**
@@ -249,7 +248,7 @@ export const iframeForm = defineForm({
 /**
  * The tag: a form when `outputs` is written as a non-empty list, and the
  * page otherwise, by its shape alone. The page's schema takes `[]`, and
- * refuses any other `outputs` that is no list, as today's app does.
+ * refuses any other `outputs` that is no list.
  */
 export const iframe = defineChooser({
   name: "Iframe",

@@ -1,7 +1,7 @@
 /**
  * The folder a launch of the app came from, as the session it opens records
  * it (`LaunchRunbook.launchedFrom`), so that `runbooks` run there again with
- * no runbook resumes it: today's app's `launchDirContext`.
+ * no runbook resumes it.
  *
  * A folder the desktop starts the app in says nothing of where the person
  * was working, so it is none: the file system's root, where macOS starts an

@@ -102,7 +102,7 @@ export default defineConfig({
           format: "cjs",
           entryFileNames: "[name].cjs",
           // Rolldown only keeps the sources' own "use strict" directives, and
-          // these ES module sources have none, so ask for it as Rollup did.
+          // these ES module sources have none, so ask for it.
           strict: true,
         },
       },

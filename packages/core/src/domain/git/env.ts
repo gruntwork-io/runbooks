@@ -138,8 +138,7 @@ const REPOSITORY_VARIABLES = [
 
 /**
  * Environment for spawning `git` so it can never block on an interactive
- * prompt. Shared by the GitClient layer, the Electron IPC clone handler, and
- * the remote-source resolver — every place that shells out to git.
+ * prompt.
  *
  * Without these, a clone/push/ls-remote can hang forever:
  *

@@ -4,8 +4,7 @@
  * written and whether a `hasKey` guard covers it. The parser makes the
  * document's edges from it, and every other reader of a template (the
  * blockers, a Template block's files) uses it too. A script reads no
- * references (`ScriptSource`): `rootReads` finds where one is written, as
- * an earlier version read it.
+ * references (`ScriptSource`): `rootReads` finds where one is written.
  *
  * Only references inside `{{ }}` actions count, not ones in comments or text.
  *
@@ -230,7 +229,6 @@ function trimmed(s: Slice): Slice {
   return sliceOf(s, start, start + s.text.trim().length)
 }
 
-/** The tail of `s` whose text is `tail`. */
 const suffix = (s: Slice, tail: string): Slice => sliceOf(s, s.text.length - tail.length)
 
 /** Template code, and the guard keys a guard guarantees exist where it runs. */

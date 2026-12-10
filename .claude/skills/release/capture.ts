@@ -379,7 +379,6 @@ export async function stillOf(
   return { file: picture.file, ...size, bytes: fs.statSync(picture.file).size }
 }
 
-/** Draws the pointer in the page, in its middle, and gives its clicks. */
 async function pointerIn(page: Page): Promise<Pointer> {
   await page.evaluate((glide) => {
     const pointer = document.createElement("div")
@@ -547,7 +546,6 @@ interface Request {
 
 const ENV_ENTRY = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s
 
-/** The request `argv` makes, or every problem with it. */
 function requestOf(
   argv: ReadonlyArray<string>,
 ):

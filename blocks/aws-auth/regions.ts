@@ -1,6 +1,6 @@
 import type { FieldPicker } from "@runbooks/blocks-core/contract"
 
-/** Today's AwsAuth regions, each code beside its name, in its order. */
+/** AwsAuth's regions, each code beside its name, in its order. */
 export const AWS_REGIONS = [
   { value: "us-east-1", label: "US East (N. Virginia)" },
   { value: "us-east-2", label: "US East (Ohio)" },

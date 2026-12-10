@@ -1,35 +1,33 @@
 /**
  * A field that holds a template (`FieldView.parts`), its linked default as
- * written or a value typed with `{{ }}` in it, drawn as today's form draws
- * one: in a box the size of a text box, its text, and a chip for each part,
- * with an X at the right that clears the field for a value of the person's
- * own. The template as written shows on hover, as today's does.
+ * written or a value typed with `{{ }}` in it, drawn in a box the size of a
+ * text box, its text, and a chip for each part, with an X at the right that
+ * clears the field for a value of the person's own. The template as written
+ * shows on hover.
  *
- * A chip is today's: mono text, grey with a link icon while the part comes to
- * a value, which it shows ("(empty)", in italics, for an empty one); yellow,
- * naming the `block.output` it reads, while that block has not run; red while
- * it can't come to one; blue with a pencil once a value is entered in its
- * place. A part that reads a secret shows its label, never its value, and a
- * box for it is a password box that starts empty. Clicking a chip types over
- * that part alone, in a box in its place, which keeps what is typed on Enter or
- * on leaving it and drops it on Escape. A part with a value entered in its
- * place stays that box, blue, with a reset icon that links the part again; a
- * locked field's is the blue chip. Each part of the field that reads the same
- * shows the one value entered for them (`ValuePart.key`). A part the engine is
- * still working out (`Rendering`) is grey with its label, busy (`aria-busy`),
- * as no part of today's is: its render ends within a preview's 2 seconds.
+ * A chip is mono text, grey with a link icon while the part comes to a value,
+ * which it shows ("(empty)", in italics, for an empty one); yellow, naming the
+ * `block.output` it reads, while that block has not run; red while it can't
+ * come to one; blue with a pencil once a value is entered in its place. A part
+ * that reads a secret shows its label, never its value, and a box for it is a
+ * password box that starts empty. Clicking a chip types over that part alone,
+ * in a box in its place, which keeps what is typed on Enter or on leaving it
+ * and drops it on Escape. A part with a value entered in its place stays that
+ * box, blue, with a reset icon that links the part again; a locked field's is
+ * the blue chip. Each part of the field that reads the same shows the one value
+ * entered for them (`ValuePart.key`). A part the engine is still working out
+ * (`Rendering`) is grey with its label, busy (`aria-busy`): its render ends
+ * within a preview's 2 seconds.
  *
  * A waiting chip is a link to the block it waits for: clicked, or Enter,
- * it scrolls to the block's frame and focuses it (`BlockLink`'s `focus`),
- * this app's own choice. A pencil beside it types over the part, as clicking
- * the waiting chip of 0.35 and earlier did.
+ * it scrolls to the block's frame and focuses it (`BlockLink`'s `focus`).
+ * A pencil beside it types over the part.
  *
  * A task's next run draws each output its `env` reads with this chip too
- * (nextRun.tsx), as today's EnvVars.tsx drew it with today's ValueChip.
+ * (nextRun.tsx).
  *
  * A chip a person presses shows this app's focus ring (`ring-2`), as
- * its other controls do, where the chip of 0.35 and earlier had the
- * browser's outline.
+ * its other controls do.
  *
  * Its look is Tailwind's classes here, with the theme's tokens, which dark
  * mode sets again (packages/ui/src/theme.css), not app.css's, as the
@@ -68,7 +66,7 @@ export const holdsEnteredPart = (field: FieldView): boolean =>
     ),
   )
 
-/** How a chip looks: today's ValueChip states, with `failed` in its `missing` colours. */
+/** How a chip looks. */
 export type Look = "entered" | "linked" | "waiting" | "failed"
 
 const lookOf = (state: Part["state"]): Look => {
@@ -85,7 +83,6 @@ const lookOf = (state: Part["state"]): Look => {
   }
 }
 
-/** Today's ValueChip's classes, as they are. */
 const CHIP =
   "mx-0.5 inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-px align-middle font-mono text-xs text-left"
 const CHIP_LOOK: Readonly<Record<Look, string>> = {
@@ -100,10 +97,10 @@ const ICON_LOOK: Readonly<Record<Look, string>> = {
   waiting: "text-warning",
   failed: "text-destructive",
 }
-/** A chip a person presses: today's, and a focus ring. */
+/** A chip a person presses, with a focus ring. */
 const PRESSED =
   "cursor-pointer outline-none hover:border-ring focus-visible:ring-2 focus-visible:ring-ring"
-/** Today's small icon button beside a chip. */
+/** A small icon button beside a chip. */
 const ICON_BUTTON =
   "cursor-pointer rounded-sm p-0.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
 
@@ -201,13 +198,12 @@ function describe(part: Part): string {
 }
 
 /**
- * One value as today's ValueChip: a chip that shows its value when that is
- * known and shown, else what it links to; pressed, a box in its place for
- * a value to use instead. A waiting chip is a link to its block, and its
- * pencil puts the box in its place. A value that can't be entered
- * (`refuse`) stays in the box, with why under it. A box whose value holds
- * a character a reader doesn't see has the form's note under it
- * (`ValueNote`), but a password box.
+ * One value: a chip that shows its value when that is known and shown, else
+ * what it links to; pressed, a box in its place for a value to use instead.
+ * A waiting chip is a link to its block, and its pencil puts the box in its
+ * place. A value that can't be entered (`refuse`) stays in the box, with
+ * why under it. A box whose value holds a character a reader doesn't see
+ * has the form's note under it (`ValueNote`), but a password box.
  */
 export function ValueChip({
   chip: { look, label, value, secret, description, waitsFor, reset, busy },
@@ -232,7 +228,6 @@ export function ValueChip({
   const [refused, setRefused] = useState<string>()
   // How the person is leaving the box: Enter keeps what's in it, Escape drops it.
   const leaving = useRef<"enter" | "escape" | null>(null)
-  // A value that reads a secret shows none, and its box starts empty.
   const initial = value === undefined || secret ? "" : value
   const text = value === undefined ? label : value === "" ? "(empty)" : value
   // As a name, a tooltip or a placeholder says the label: no mark can be drawn there.
@@ -266,7 +261,7 @@ export function ValueChip({
         {content}
       </BlockLink>
     ) : undefined
-  // The pencil types over the part, as clicking today's waiting chip does; a locked field has none.
+  // The pencil types over the part; a locked field has none.
   if (link !== undefined)
     return (
       <span data-state={look} className="inline-flex max-w-full items-center align-middle">

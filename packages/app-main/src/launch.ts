@@ -26,9 +26,8 @@
  *   came from no folder, and the session keeps its own.
  * - It opens in the watch mode the command line's flags ask for
  *   (`watchModeOf`), as does each runbook a later launch names: the flags are
- *   read only when they start the app, as the old app's were, so a later
- *   launch's runbook opens in the first launch's mode, whatever flags it
- *   passes.
+ *   read only when they start the app, so a later launch's runbook opens in
+ *   the first launch's mode, whatever flags it passes.
  * - What keeps it from opening goes to `log`, one line each: main's standard
  *   error. A line shows a remote source without its credentials, and no
  *   token (`redactSecrets`). Main keeps it for the window too
@@ -41,17 +40,16 @@
  *   One that doesn't open leaves the page as it is: its line goes to this
  *   app's standard error, and main tells the window why (`Launches.tell`).
  *   File > Open Runbook…, Open from URL… and a drop open later launches too.
- * - A launch that names a runbook shows the session it is open in, as
- *   today's app did: the engine answers the session a person has open of
- *   it, one that no run or mark finished and that holds the file as it is
- *   on disk now, with that session as it is, and lists it last. A remote
- *   source's is the one open on a clone of the
- *   same source, whichever clone, that holds the new clone's file. A
- *   runbook with none, as one edited since it opened or written over by
- *   another file, opens a session of it, resumed or new, which reads the
- *   file as it is. A launch that names none resumes one only from a folder,
- *   and shows it only if it was not open: one open already answers as it
- *   is, and stays where it is listed.
+ * - A launch that names a runbook shows the session it is open in: the
+ *   engine answers the session a person has open of it, one that no run or
+ *   mark finished and that holds the file as it is on disk now, with that
+ *   session as it is, and lists it last. A remote source's is the one open
+ *   on a clone of the same source, whichever clone, that holds the new
+ *   clone's file. A runbook with none, as one edited since it opened or
+ *   written over by another file, opens a session of it, resumed or new,
+ *   which reads the file as it is. A launch that names none resumes one only
+ *   from a folder, and shows it only if it was not open: one open already
+ *   answers as it is, and stays where it is listed.
  * - A file the OS asks the app to open (macOS's `open-file`: a double-click in
  *   Finder, Open With, a drop on the Dock icon) is a launch too
  *   (`makeFileLaunches`), from no folder. Windows and Linux put the path on
@@ -128,10 +126,9 @@ const WATCH_FLAG = "--watch"
 const DISABLE_LIVE_FILE_RELOAD_FLAG = "--disable-live-file-reload"
 
 /**
- * The watch mode `argv` (`process.argv`) asks for, as the old app's flags
- * did. Each flag is a switch, matched whole, anywhere on the line. Any
- * other switch is Chromium's or Electron's, and ignored, as
- * `launchArgument` ignores it.
+ * The watch mode `argv` (`process.argv`) asks for. Each flag is a switch,
+ * matched whole, anywhere on the line. Any other switch is Chromium's or
+ * Electron's, and ignored, as `launchArgument` ignores it.
  *
  * - No flags: `notice`. A session watches the files its blocks name, and a
  *   block whose files change says so until the person reloads them.
@@ -140,8 +137,7 @@ const DISABLE_LIVE_FILE_RELOAD_FLAG = "--disable-live-file-reload"
  * - `--watch --disable-live-file-reload`: `runbook`. Each save reloads the
  *   runbook, and the files it names keep the text the session holds.
  * - `--disable-live-file-reload` alone: `notice`. It says what a reload of
- *   the runbook reads, and without `--watch` the runbook doesn't reload. The
- *   old app took it so too, and still watched its blocks' script files.
+ *   the runbook reads, and without `--watch` the runbook doesn't reload.
  */
 export function watchModeOf(argv: ReadonlyArray<string>): WatchMode {
   const flags = new Set(argv.slice(1))
@@ -262,8 +258,8 @@ export function launchOf(
  * `workingDirectory`, or none. A folder that is not absolute names nothing:
  * a relative argument then names nothing, rather than a runbook in this
  * app's folder. A launch that names no runbook and comes from no folder (the
- * dock, a shortcut, the home folder) opens nothing, as today's does: the
- * window, which main focuses, already shows a session or the welcome screen.
+ * dock, a shortcut, the home folder) opens nothing: the window, which main
+ * focuses, already shows a session or the welcome screen.
  */
 export function laterLaunch(
   argv: ReadonlyArray<string>,
@@ -286,7 +282,6 @@ export const makeLaterLaunches = (): Effect.Effect<Queue.Queue<Launch>> =>
 const shownArgument = (argument: string): string =>
   isRemoteSource(argument) ? redactSourceCredentials(argument) : argument
 
-/** What `launch` opens, as a line shows it. */
 const shownLaunch = ({ argument, launchedFrom }: Launch): string => {
   if (argument !== undefined) return shownArgument(argument)
   return launchedFrom === undefined
@@ -349,7 +344,6 @@ export function makeFileLaunches(
   }
 }
 
-/** Why the launch's runbook did not open. */
 type LaunchFailure =
   | LaunchProblem
   | RemoteSourceError
@@ -365,7 +359,6 @@ type NotOpened =
   | { readonly _tag: "Failed"; readonly what: string; readonly reason: string }
   | { readonly _tag: "Refused"; readonly what: string; readonly errors: ReadonlyArray<string> }
 
-/** What `failure` kept from opening, and why. */
 const failureOf = (failure: LaunchFailure): NotOpened => {
   const notOpened = (what: string, reason: string): NotOpened => ({
     _tag: "Failed",
@@ -465,7 +458,6 @@ const noticeLine = (line: string): string => {
   return `${kept}… (${COUNT.format(marked.length - kept.length)} characters cut)`
 }
 
-/** `text` with its first letter a capital, as a sentence of its own starts. */
 const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1)
 
 /**
@@ -548,7 +540,6 @@ export function oneBoxAtATime(
   return tell
 }
 
-/** The services cloning a remote source takes. */
 type RemoteServices = VcsCredentials | GitClient | ProcessSpawner | Environment
 
 /** The launches main opens runbooks for, and what it does with them. */
@@ -628,7 +619,6 @@ export const openFromUrl = (
     ),
   )
 
-/** Whether `dropped` is a drop as the preload sends one (`Dropped`). */
 const isDropped = (dropped: unknown): dropped is Dropped =>
   typeof dropped === "object" &&
   dropped !== null &&

@@ -504,6 +504,7 @@ export function followingOf(
 
 type BlockId = BlockView["block"]
 
+/** Sends the block's request; gives what to tell the person, or undefined when there is nothing to say. */
 const ask = (
   engine: EngineClient,
   session: SessionId,

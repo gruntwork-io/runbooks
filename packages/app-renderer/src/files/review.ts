@@ -2,8 +2,8 @@
  * What the Files panel says of the generated files changed since the
  * person last reviewed them, as the engine marks them
  * (`GeneratedFile.review`), and what it tells the engine they reviewed
- * (`ReviewGeneratedFiles`), as today's. The engine works out the marks: the
- * window only draws them.
+ * (`ReviewGeneratedFiles`). The engine works out the marks: the window only
+ * draws them.
  */
 import type {
   GeneratedFile,
@@ -12,7 +12,7 @@ import type {
   ReviewedFile,
 } from "@runbooks/core/protocol"
 
-/** What a tree item's description says of a changed file, as today's tree. */
+/** What a tree item's description says of a changed file. */
 export const markText = (review: GeneratedReview): string =>
   review._tag === "Added"
     ? "Added since you last reviewed it"
@@ -106,9 +106,9 @@ export interface Scroll {
 }
 
 /**
- * The files a scroll down went past, as today's: each whose end crossed the
- * top of the panel. `ends` is where each changed file ends, in the panel's
- * scroll coordinates. A scroll up goes past none.
+ * The files a scroll down went past: each whose end crossed the top of the
+ * panel. `ends` is where each changed file ends, in the panel's scroll
+ * coordinates. A scroll up goes past none.
  */
 export const scrolledPast = (
   ends: ReadonlyMap<string, number>,

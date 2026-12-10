@@ -5,21 +5,18 @@
  * `google` provider, whose answers the engine moves the block through. The
  * common auth view draws it.
  *
- * - It must have a `title` (`requiredTitle`): today's default, "Google
- *   Cloud Authentication", is gone.
+ * - It must have a `title` (`requiredTitle`).
  * - Its sign-in methods are the provider's: Service Account Key, Google
  *   Sign-In and gcloud Config. `methods` lists those it offers, in its
  *   order, and none offers all three. `defaultTab` names the one it opens
  *   on, which `methods` must list; none opens the first listed, else
  *   Service Account Key. An id it has no method for, or no method
- *   listed, is a configuration error (`methodTab`, `methodList`), where
- *   today's block opened Service Account Key.
+ *   listed, is a configuration error (`methodTab`, `methodList`).
  * - The `adc` and `gcloud` sources find gcloud's own login, a gcloud
  *   Config login (`TIES`): a block whose `methods` leaves out gcloud
  *   Config may not list them, and by default looks in the environment
  *   only. Instruction mode then leaves out the configuration, and the
- *   gcloud command too when it leaves out Google Sign-In as well, as
- *   main's does.
+ *   gcloud command too when it leaves out Google Sign-In as well.
  * - `detectCredentials` lists where to look for a login first: the
  *   environment (`"env"`), the environment under a prefix, gcloud's
  *   Application Default Credentials (`"adc"`), its active configuration
@@ -42,7 +39,7 @@
  *   for, and every login must hold (a service account is exempt: the
  *   plugin's rule). `defaultRegion` and `defaultZone` are the region and
  *   zone a run gets, over the ones the login comes with. `defaultRegion`
- *   also fills in each tab's Default Region, picked from today's list of
+ *   also fills in each tab's Default Region, picked from the list of
  *   regions, in the field the Google plugin describes on each method.
  * - Its outputs are identity. The credential, and the file that holds it,
  *   reach a run only through `envFrom`.
@@ -122,7 +119,7 @@ const LABELS = {
   gcloud: "gcloud Config",
 } satisfies Record<(typeof METHODS)[number], string>
 
-/** Today's "How do I get a key?", the key given in either field: pasted, or as a file chosen with Browse…. */
+/** "How do I get a key?", the key given in either field: pasted, or as a file chosen with Browse…. */
 const KEY_STEPS = `1. In the Google Cloud console, open [Service accounts](https://console.cloud.google.com/iam-admin/serviceaccounts) and select a project.
 2. Click the email address of the service account you want to use.
 3. On the **Keys** tab, click **Add key**, then **Create new key**.
@@ -132,9 +129,9 @@ const KEY_STEPS = `1. In the Google Cloud console, open [Service accounts](https
 Organizations created on or after 3 May 2024 block new keys by default.`
 
 /**
- * Today's "How do I create an OAuth client?", in two parts so that each
- * is drawn as markdown (`drawsAsMarkdown`): Google Sign-In needs a Desktop
- * app OAuth client, which the tab takes as an ID and secret or as a file.
+ * "How do I create an OAuth client?", in two parts so that each is drawn as
+ * markdown (`drawsAsMarkdown`): Google Sign-In needs a Desktop app OAuth
+ * client, which the tab takes as an ID and secret or as a file.
  */
 const OAUTH_STEPS = `1. Select a project you administer in the Google Cloud [project selector](https://console.cloud.google.com/projectselector2/home/dashboard), or create one.
 2. Turn on the [Cloud Resource Manager API](https://console.developers.google.com/apis/api/cloudresourcemanager.googleapis.com/overview) for it. The block lists your projects through it after you sign in.
@@ -144,10 +141,10 @@ const OAUTH_STEPS = `1. Select a project you administer in the Google Cloud [pro
 6. Enter the file's path in **OAuth client file**, or choose it with **Browse…**.`
 
 /**
- * Today's "If using an External OAuth app", for a project that is not in an
+ * "If using an External OAuth app", for a project that is not in an
  * organization: the scopes the block asks for are the ones to add in Data
- * Access, as today's listed them. A list that would take the text past what
- * is drawn as markdown (`drawsAsMarkdown`) is cut, saying how many more.
+ * Access. A list that would take the text past what is drawn as markdown
+ * (`drawsAsMarkdown`) is cut, saying how many more.
  */
 const externalSteps = (scopes: ReadonlyArray<string>): string => {
   const written = (listed: ReadonlyArray<string>, more: number): string =>
@@ -170,7 +167,7 @@ const externalSteps = (scopes: ReadonlyArray<string>): string => {
   return written(scopes.slice(0, shown), scopes.length - shown)
 }
 
-/** Today's login steps for gcloud Config, shown there when no login was found. */
+/** The login steps for gcloud Config, shown there when no login was found. */
 const GCLOUD_STEPS = `1. If you do not have gcloud, [install the Google Cloud CLI](https://docs.cloud.google.com/sdk/docs/install).
 2. Run \`gcloud auth application-default login\` in a terminal. It opens your browser.
 3. Choose the account you want to sign in as.
@@ -180,11 +177,11 @@ const GCLOUD_STEPS = `1. If you do not have gcloud, [install the Google Cloud CL
 To sign in as another account, run the command again and choose that account.`
 
 /**
- * Each tab's Default Region, in today's words, picked from today's list of
- * regions. A region is optional, so the list has a row that empties the
- * field, as today's, whether or not the block names a `defaultRegion`: a
- * sign-in the person emptied it for gives the plugin the field empty, and
- * the run then gets the region the credentials name.
+ * Each tab's Default Region, picked from the list of regions. A region is
+ * optional, so the list has a row that empties the field, whether or not
+ * the block names a `defaultRegion`: a sign-in the person emptied it for
+ * gives the plugin the field empty, and the run then gets the region the
+ * credentials name.
  */
 const REGION_LOOK = {
   defaultRegion: {
@@ -199,10 +196,7 @@ const REGION_LOOK = {
   },
 }
 
-/**
- * How each method's tab is drawn, in today's words. `scopes` are the ones
- * Google Sign-In asks for, which its External app's steps list.
- */
+/** `scopes` are the ones Google Sign-In asks for, which its External app's steps list. */
 const looksOf = (scopes: ReadonlyArray<string>) =>
   ({
     service_account: {
@@ -247,7 +241,7 @@ const TIES = { adc: "gcloud", gcloud: "gcloud" } as const
 /** The detection sources the provider names itself. */
 const NAMED_SOURCES = ["adc", "gcloud"] as const
 
-/** Where today's block looks with no `detectCredentials`. */
+/** Where the block looks with no `detectCredentials`. */
 const DEFAULT_SOURCES = ["env", "adc"] as const
 
 /** The scopes Google Sign-In asks for when the block requires none: the plugin's own. */
@@ -275,7 +269,7 @@ const Source = Schema.Union([
 
 /**
  * Text with something in it, trimmed as the plugin trims it (Rust's trim, not
- * JavaScript's), or undefined for none: a blank prop sets nothing, as today.
+ * JavaScript's), or undefined for none: a blank prop sets nothing.
  */
 const given = (text: string | undefined): string | undefined => {
   const trimmed = text === undefined ? undefined : trimLikeRust(text)

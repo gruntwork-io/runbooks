@@ -2,7 +2,7 @@
  * What the Sessions dialog asks the engine (`sessionsDialog.tsx`), and how
  * it lists the answer. Each ask gives what it got, or the sentence to tell
  * the person when it got nothing: the dialog shows that sentence in
- * itself, as today's does, since none of these is a runbook's error.
+ * itself, since none of these is a runbook's error.
  */
 import { Effect } from "effect"
 import type {

@@ -1,14 +1,11 @@
 /**
- * DirPicker's view: today's cascading dropdowns, one for each level of
- * folders the engine listed for the block's path (its view data,
- * `DirPickerFolders`), labelled by `dirLabels`, or "Level N" past them.
- * Picking a folder sets the path through `SetValues`: the engine lists the
- * levels again for it, and the form's Path box, which the frame draws below
- * this view, shows it. Under the dropdowns, `pathLabel` and
- * `pathLabelDescription` caption that Path box, as today's label and
- * description of it.
- *
- * It draws with today's classes, in the theme's colours.
+ * DirPicker's view: cascading dropdowns, one for each level of folders the
+ * engine listed for the block's path (its view data, `DirPickerFolders`),
+ * labelled by `dirLabels`, or "Level N" past them. Picking a folder sets
+ * the path through `SetValues`: the engine lists the levels again for it,
+ * and the form's Path box, which the frame draws below this view, shows it.
+ * Under the dropdowns, `pathLabel` and `pathLabelDescription` caption that
+ * Path box.
  */
 import { type ReactNode, useId, useState } from "react"
 import type { ViewPropsOf } from "@runbooks/blocks-core/registry"

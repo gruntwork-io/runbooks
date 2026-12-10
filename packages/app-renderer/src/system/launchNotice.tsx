@@ -4,7 +4,7 @@
  * the window's pane, over the welcome screen the window shows then, as the
  * PATH notice is drawn (pathNotice.tsx). It says it in the words main's
  * box gives a later launch's (packages/app-main/src/launch.ts `noticeOf`),
- * its message the heading and each line of its detail a line, in today's
+ * its message the heading and each line of its detail a line, in the
  * colors for a runbook that couldn't open, until the person dismisses it. The
  * welcome screen under it opens another.
  *

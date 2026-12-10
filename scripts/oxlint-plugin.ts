@@ -1,8 +1,7 @@
 /**
- * The new tree's own lint rules, loaded by oxlint as a JS plugin
- * (.oxlintrc.json `jsPlugins`). Each takes an optional `{ root }`, the folder
- * holding the packages, which is this repository unless a test lints a
- * folder of its own.
+ * The repo's own lint rules, loaded by oxlint as a JS plugin (.oxlintrc.json
+ * `jsPlugins`). Each takes an optional `{ root }`, the folder holding the
+ * packages, which is this repository unless a test lints a folder of its own.
  *
  * no-relative-import-across-packages: a relative import may not cross a
  * package boundary in either direction. The compiler already refuses a
@@ -601,7 +600,6 @@ const calleeName = (node: Node | undefined): string | undefined =>
       ? node.property?.name
       : undefined
 
-/** Node's functions that run a shell command line. */
 const SHELL_LINE_CALLS: ReadonlySet<string> = new Set(["exec", "execSync"])
 
 /** Whether `tag` is Bun's shell: `$` or `Bun.$`. */

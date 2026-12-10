@@ -1,12 +1,11 @@
 /**
- * How far through the runbook the session is, in the title bar, as today's: a
- * count, such as "2 of 5 steps done", green with a check once every step is, and a bar
- * along the header's bottom edge, filled in proportion. Which blocks are
- * steps, and when one is done, is `step.ts`'s, as Contents counts them per
- * page. A runbook with no steps shows neither. While a step is left, the
- * count is a button that goes to the next one not done. After a jump in the
- * runbook (`jumps.ts`), the title bar tells a screen reader where the
- * person is among the steps (`StepPlace`).
+ * How far through the runbook the session is, in the title bar: a count, such as "2 of
+ * 5 steps done", green with a check once every step is, and a bar along the header's
+ * bottom edge, filled in proportion. Which blocks are steps, and when one is done, is
+ * `step.ts`'s, as Contents counts them per page. A runbook with no steps shows
+ * neither. While a step is left, the count is a button that goes to the next one not
+ * done. After a jump in the runbook (`jumps.ts`), the title bar tells a screen reader
+ * where the person is among the steps (`StepPlace`).
  */
 import {
   Tooltip,
@@ -69,8 +68,7 @@ const progressText = ({ done, total }: Progress) =>
  * The count, which the title bar shows from 1250px up. Once every step is done
  * it is only text; before, it is a button that scrolls to the next step not
  * done: each click to the one after the step the last went to, and from the
- * last back to the first, as today's runbook-issues bar goes from issue to
- * issue. A step on a page the window hides shows its page first, as a link to
+ * last back to the first. A step on a page the window hides shows its page first, as a link to
  * it does (`Navigation.showHidden`). The button keeps focus, so Enter goes on
  * to the next.
  */

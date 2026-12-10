@@ -1,6 +1,6 @@
 /**
  * Find in page's matching, highlighting and scrolling, over the page as it
- * is drawn, as today's app does them.
+ * is drawn.
  *
  * Electron's webContents.findInPage can't back an in-page find bar: Chromium
  * counts the text in the bar's own input as a match, and every call clears

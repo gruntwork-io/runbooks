@@ -938,7 +938,6 @@ async function run(window: boolean): Promise<number> {
   )
   for (const [name, handler] of handlers) process.on(name, handler)
   const results: Array<StepResult> = []
-  /** Runs `check` as the step `name`, but once interrupted, and records how it ended, but if interrupted. */
   const ran = async (
     name: string,
     kind: StepKind,

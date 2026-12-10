@@ -1,13 +1,11 @@
 /**
  * What the window says of how the session opened, at the top of the
- * runbook until the person dismisses it, as today's SessionResumedNotice
- * and FinishedSessionNotice say it:
+ * runbook until the person dismisses it:
  *
  * - The engine resumed a saved session (`SessionView.resumed`): its name,
  *   when it was last used, when its runbook was finished in it if it was,
- *   and what it did not take back (`ResumeProblem`), which today's app
- *   does not say. Start new session starts the runbook over instead
- *   (`onStartOver`).
+ *   and what it did not take back (`ResumeProblem`). Start new session
+ *   starts the runbook over instead (`onStartOver`).
  * - The engine started a new session in place of a finished one
  *   (`SessionView.previousFinished`): its name and when it was finished.
  *   Switch session… opens the Sessions dialog (`onSwitch`), to go back to

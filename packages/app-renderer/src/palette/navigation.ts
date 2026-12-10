@@ -12,9 +12,8 @@ import type { Section } from "./sections.ts"
 
 /**
  * Whether the heading `id` names is drawn, by find in page's rule
- * (`isDrawn`), as today's palette leaves out a heading not shown
- * (`collectHeadings`): one in an author's closed
- * `<details>`, or hidden any other way, is no place to jump to.
+ * (`isDrawn`): one in an author's closed `<details>`, or hidden any other
+ * way, is no place to jump to.
  */
 function drawn(id: string): boolean {
   const heading = globalThis.document.getElementById(id)

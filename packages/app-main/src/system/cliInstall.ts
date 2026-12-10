@@ -30,8 +30,8 @@
  * Electron app; the exported entry points take the app's `CliHost`, which
  * main.ts reads from `app` and `process`.
  *
- * The launchers it writes are the old app's, byte for byte, so either app
- * takes the other's for its own.
+ * The launchers it writes are 0.35's, byte for byte, so either app takes the
+ * other's for its own.
  */
 import { execFile as execFileCb } from "node:child_process"
 import * as fs from "node:fs"
@@ -117,9 +117,9 @@ export function shellSingleQuote(value: string): string {
 
 /**
  * With this anywhere in its arguments, the launcher runs the app in the
- * foreground as releases before it did: attached to the terminal, printing
- * the app's logs, and returning its exit code when it quits. It is passed on
- * to the app too, which ignores flags it does not know (see parseCliArgs).
+ * foreground: attached to the terminal, printing the app's logs, and
+ * returning its exit code when it quits. It is passed on to the app too,
+ * which ignores flags it does not know (see parseCliArgs).
  */
 const VERBOSE_FLAG = "--verbose"
 

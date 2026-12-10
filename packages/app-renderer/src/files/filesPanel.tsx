@@ -1,6 +1,5 @@
 /**
- * The Files panel beside the runbook, and the divider between them, as
- * today's:
+ * The Files panel beside the runbook, and the divider between them:
  *
  * - From 1250px wide the panel stands beside the runbook's pane. It starts
  *   hidden and shows itself once the session has generated files, until
@@ -75,7 +74,10 @@ import { colouredFiles } from "./syntax.tsx"
 import { filesInTreeOrder, type TreeNode, treeOf } from "./tree.ts"
 import { clampWidth, DRAG_THRESHOLD, type Held, keyedWidth, shownWidth } from "./width.ts"
 
-/** Where the panel stands beside the runbook, as app.css's breakpoint has it. */
+/**
+ * Where the panel stands beside the runbook, as theme.css's --breakpoint-lg,
+ * which app.css's media queries repeat, has it.
+ */
 const WIDE = "(width >= 1250px)"
 
 /** The window's media query for `WIDE`: a page with none, as jsdom, counts as wide. */
@@ -257,11 +259,10 @@ function Divider({
     // A click leaves the width as it was.
     if (drag.width !== undefined) onSave(drag.width)
   }
-  // The browser took the pointer back: the width last dragged to is kept,
-  // as today's (useResizableSplit's endDrag). Losing the pointer capture
-  // (lostpointercapture) doesn't end a drag, on purpose: on the Linux CI
-  // runner the X server releases it mid-drag with a move at its own
-  // pointer, and the drag goes on to its release (run 47061290994).
+  // The browser took the pointer back: the width last dragged to is kept.
+  // Losing the pointer capture (lostpointercapture) doesn't end a drag: on
+  // the Linux CI runner the X server releases it mid-drag with a move at
+  // its own pointer, and the drag goes on to its release.
   const cancel = () => {
     if (drag === undefined) return
     setDrag(undefined)
@@ -316,7 +317,7 @@ export function FilesPanel({
   readonly onChoose: (block: Repository["block"]) => void
   readonly onHide: () => void
 }) {
-  // Undefined until the person picks one: the repository, once there is one, as today's.
+  // Undefined until the person picks one: the repository, once there is one.
   const [chosen, setChosen] = useState<Context | undefined>(undefined)
   const [tab, setTab] = useState<Tab>("all")
   // What scrolls: the generated files review as the person scrolls past them.
@@ -324,9 +325,9 @@ export function FilesPanel({
   const generated = read._tag === "Read" ? read.generated.files.length : 0
   const changed = read._tag === "Read" && read.generated.files.some(({ review }) => review)
   const repository = repositories._tag === "Read" ? repositories.shown : undefined
-  // Changes appearing in the repository shown show them, as today's panel:
-  // its Changed files, in the Repository context. A read that is out or
-  // failed changes nothing.
+  // Changes appearing in the repository shown show them: its Changed files,
+  // in the Repository context. A read that is out or failed changes
+  // nothing.
   const total = repository?.changes._tag === "Read" ? repository.changes.changes.total : undefined
   const [seenTotal, setSeenTotal] = useState(0)
   if (total !== undefined && total !== seenTotal) {
@@ -433,7 +434,7 @@ function FilesRead({
   }
 }
 
-/** "A" or "M" after a changed file's name in the tree, as today's; a dot after a folder holding one. */
+/** "A" or "M" after a changed file's name in the tree; a dot after a folder holding one. */
 function Mark({ review }: { readonly review: GeneratedReview | undefined }) {
   return review === undefined ? (
     <i className="files-dot" aria-hidden />
@@ -457,7 +458,7 @@ function Generated({
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
   const [selected, setSelected] = useState<string | undefined>(undefined)
   // What the person folded or opened, by path; the rest start open, or
-  // folded past FOLD_CARDS_OVER files, as today's.
+  // folded past FOLD_CARDS_OVER files.
   const [cards, setCards] = useState<ReadonlyMap<string, boolean>>(new Map())
   const folded = (path: string) => cards.get(path) ?? generated.files.length > FOLD_CARDS_OVER
   const tree = treeOf(generated.files.map(({ path }) => path))
@@ -486,9 +487,9 @@ function Generated({
         return file?.review === undefined ? [] : [reviewedOf(file)]
       }),
     )
-  // Scrolling down past a changed file reviews it, as today's: past its last
-  // change, or its card when the engine gives no lines. Many changes then
-  // take no Dismiss each. A folded card shows no change, so it reviews none.
+  // Scrolling down past a changed file reviews it: past its last change, or
+  // its card when the engine gives no lines. Many changes then take no
+  // Dismiss each. A folded card shows no change, so it reviews none.
   useUserScrolls(scroller, (scroll) => {
     if (scroller === null || marks.size === 0) return
     const top = scroller.getBoundingClientRect().top - scroller.scrollTop
@@ -585,7 +586,7 @@ function Generated({
         })}
       </section>
       {/* Room below the files while some are left to review, so the last of
-        them can be scrolled past the panel's top too, as today's. */}
+        them can be scrolled past the panel's top too. */}
       {marks.size > 0 ? <div className="files-review-room" aria-hidden /> : null}
     </>
   )

@@ -1,7 +1,7 @@
 /**
- * A Files card's text, coloured by its language as today's cards colour it,
- * with the language from the file's name, as today's reads it. A file in a
- * language not bundled (syntaxTokens.ts) shows plain.
+ * A Files card's text, coloured by its language, with the language from the
+ * file's name. A file in a language not bundled (syntaxTokens.ts) shows
+ * plain.
  *
  * The card shows its text plain at once, and asks the colourer
  * (colourer.ts) for its tokens, which a worker thread finds; once they
@@ -15,10 +15,10 @@ import { type Colourer, makeColourer } from "./colourer.ts"
 import type { Language, Token } from "./syntaxTokens.ts"
 
 /**
- * The extensions today's names one of those languages for, as it reads them:
- * lower case. As there, `.env` and the JSON settings files' names name a
- * file with a stem (`prod.env`, `base.tsconfig`); a bare `.env` or
- * `.eslintrc` has no extension, and shows plain.
+ * The extensions that name one of those languages: lower case. `.env` and
+ * the JSON settings files' names name a file with a stem (`prod.env`,
+ * `base.tsconfig`); a bare `.env` or `.eslintrc` has no extension, and
+ * shows plain.
  */
 const EXTENSIONS: ReadonlyMap<string, Language> = new Map([
   [".tf", "hcl"],
@@ -151,13 +151,7 @@ export const makeWindowColourer = (): Colourer =>
  * "plain" if they never will; a text the card doesn't colour has none.
  *
  * A token is a span with its classes, and the text outside every token no
- * element at all. Giving that text a span too, as react-syntax-highlighter's
- * own renderer does, takes 2.22 times the elements of the HCL files under
- * testdata/ that fit a card (64 at this commit), and 2.04 times those of
- * its YAML files (88): the `<span`s react-syntax-highlighter 16.1.2's
- * PrismLight renders for each file, with no line numbers, over the spans
- * drawn here, in all. Minified JSON takes the same, where nearly every
- * character is a token: package.json, minified, 643 spans each.
+ * element at all.
  *
  * Plain or coloured, each character a reader doesn't see is a mark that
  * names its code point (`ScriptText`), which stands between the spans of

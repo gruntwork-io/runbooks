@@ -43,16 +43,9 @@ import { RenderError } from "@runbooks/core/errors"
 import { checkWrites } from "./boilerplateWrites.ts"
 
 /**
- * Written as JSON, which is valid YAML: every string is quoted, so boilerplate
- * (whose YAML parser follows YAML 1.1) reads each value back with the type it
- * had. Plain YAML leaves a string like `2026-11-01T00:00:00Z`, `yes` or `0123`
- * unquoted, and boilerplate then reads a timestamp, a bool or an octal number,
- * and rejects it for a string variable. The file is written to a unique path
- * under `os.tmpdir()` and is the caller's responsibility to rm.
- */
-/**
- * The `--var-file` text for `variables`: JSON, so every string stays a
- * string, and each text in it literal (`literal`).
+ * The --var-file text for `variables`: JSON, which is YAML with every string
+ * quoted, so boilerplate's YAML 1.1 parser reads `yes`, `0123` or a timestamp
+ * back as a string; and each text in it literal (`literal`).
  */
 export function varFileContent(variables: Record<string, unknown> | undefined): string {
   return `${JSON.stringify(literal(variables ?? {}), null, 2)}\n`
@@ -78,6 +71,7 @@ function literal(value: unknown): unknown {
   return value
 }
 
+/** Writes `varFileContent` into a new temporary folder; the caller removes it. */
 function writeVarFile(variables: Record<string, unknown>) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem
@@ -274,9 +268,8 @@ export const wasmBoilerplate = (cli: BoilerplateCli) =>
           wasm.renderTemplate(templateContent, JSON.stringify(variables ?? {})).pipe(
             // The WASM build hard-codes `OnMissingKey=ExitWithError`. Surface
             // missing-key / parse-time failures inline rather than blanking
-            // the whole preview — matches the permissive UX the hand-rolled
-            // engine used to provide for previews. Never use this for
-            // content that runs: see renderFileStrict.
+            // the whole preview. Never use this for content that runs: see
+            // renderFileStrict.
             Effect.catchTag("WasmError", (err) =>
               err.kind === "internal"
                 ? Effect.succeed(`[template error: ${err.message}]`)

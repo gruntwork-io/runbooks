@@ -1,8 +1,7 @@
 /**
- * The window's title bar, as today's app draws it. The window has no frame
- * (packages/app-main/src/system/theme.ts), so the header is where the window is dragged from,
- * and each control in it, and the runbook's name, is not (`.app-header`
- * in app.css). Left to right:
+ * The window's title bar. The window has no frame (packages/app-main/src/system/theme.ts), so
+ * the header is where the window is dragged from, and each control in it, and the runbook's
+ * name, is not (`.app-header` in app.css). Left to right:
  *
  * - the logo, past macOS's traffic lights (`logo.tsx`);
  * - for an open runbook (`RunbookTitle`): a button that copies the path of its
@@ -70,9 +69,8 @@ export function TitleBar({
 }
 
 /**
- * The name of the folder that holds the runbook, as today's title bar names the
- * runbook. None for a runbook at the root, as in today's. The engine's path is
- * the system's: on Windows its separator is `\`.
+ * The name of the folder that holds the runbook. None for a runbook at the
+ * root. The engine's path is the system's: on Windows its separator is `\`.
  */
 const folderName = (file: string): string | undefined => file.split(/[\\/]/).at(-2) || undefined
 
@@ -86,8 +84,8 @@ interface RunbookName {
  * The runbook's name, for the runbook at `file` whose front matter has
  * `title`: the title, when it sets one, with the folder's name and the
  * file's path in its tooltip, so a reader can tell two runbooks of one
- * title apart; else the folder's name, whole in its tooltip, as today's.
- * None for a runbook at the root with no title.
+ * title apart; else the folder's name, whole in its tooltip. None for a
+ * runbook at the root with no title.
  */
 function runbookNameOf(title: string | undefined, file: string): RunbookName | undefined {
   const folder = folderName(file)

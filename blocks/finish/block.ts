@@ -31,7 +31,6 @@ const hasFinalCheck = (p: ScriptProps): boolean => p.command !== undefined || p.
 
 const FinishProps = Schema.Struct({
   ...scriptProps,
-  /** Its heading, which it must have (`requiredTitle`): today's default, "Finish this runbook", is gone. */
   title: requiredTitle('name it, such as title="Finish this runbook"'),
   successMessage: Schema.optionalKey(
     Schema.String.annotate({
@@ -81,7 +80,7 @@ export const finish = defineTask({
   icon: "flag",
   outputs: declaredOutputs,
   run: (p, input) => (hasFinalCheck(p) ? runScript(p, input) : Stream.empty),
-  // The old app's wording; a Finish with no final check has nothing to say to run.
+  // A Finish with no final check has nothing to say to run.
   instruction: (p, reads) =>
     hasFinalCheck(p)
       ? scriptInstruction(p, reads, {
@@ -89,16 +88,16 @@ export const finish = defineTask({
           file: "Run this final check script:",
         })
       : [],
-  // Today's button and running line. The frame's status line has no ellipsis, as Check's "Checking" has none.
-  // A Finish with no final check names a Reset: once it is done it has no Finish to press again, and
-  // today's disabled one left no way to start it over. With a final check, Finish runs it again.
+  // The frame's status line has no ellipsis, as Check's "Checking" has none.
+  // A Finish with no final check names a Reset: once it is done it has no Finish to press again.
+  // With a final check, Finish runs it again.
   labels: (p) => ({
     run: "Finish",
     running: "Running the final check",
     ...(hasFinalCheck(p) ? {} : { reset: "Reset" }),
   }),
   finishesSession: true,
-  // As today's, whose button a Finish with no final check disables once it passed: a run again would do nothing.
+  // A Finish with no final check stays done once it passed: a run again would do nothing.
   staysDone: (p) => !hasFinalCheck(p),
   shown: {
     props: ["successMessage", "warnMessage", "failMessage", "runningMessage"],

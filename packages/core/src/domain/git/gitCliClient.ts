@@ -194,8 +194,8 @@ const populated = (
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
-    // A `.git` that can't be read counts as not there. That is safe here:
-    // git runs as the same user, so it can't enter one either.
+    // A `.git` that can't be read counts as not there. git runs as the same user, so it can't enter
+    // one either.
     if (!(yield* fs.exists(`${inFolder(cwd, gitlink)}/.git`))) return false
     const { exitCode } = yield* readGit(
       inherited,
@@ -1215,7 +1215,7 @@ function makeGitClient(deps: Deps): GitClientShape {
         }
 
         // Get remote URL, minus any token a checkout carries in it: this is
-        // returned to the renderer (git:local-repo, workspace:tree).
+        // returned to the renderer.
         const remoteUrl = yield* runGit(deps, ["remote", "get-url", "origin"], repoPath).pipe(
           Effect.map((lines) => lines[0] && stripUrlCredentials(lines[0])),
           Effect.orElseSucceed(() => undefined),

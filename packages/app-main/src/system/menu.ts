@@ -28,7 +28,7 @@ export type MenuName = (typeof MENUS)[number]
 
 /**
  * Each menu's sections, in order, in groups. File's Close Runbook runs on
- * from the session items with no separator, as today's.
+ * from the session items with no separator.
  */
 export const SECTIONS = {
   app: [["about"], ["settings"], ["cli"], ["services"], ["hide"], ["quit"]],

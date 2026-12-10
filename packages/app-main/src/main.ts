@@ -172,18 +172,17 @@ const BOILERPLATE = appBoilerplate(
 )
 
 // The app's user data folder, in the OS's app data folder: APP_USER_DATA,
-// today's app's folder too. A user who updates keeps today's settings,
-// which the app imports from it until it has settings of its own, and
-// the app keeps its own sessions there, apart from today's (`LAYOUT_FOLDER`),
-// which a packaged app removes (`removeTodaysSessions`). An app Electron
-// starts from a file, as electron-vite and Playwright start this one, is
-// named "Electron", and every such app would share that name's folder.
+// 0.35's folder too. A user who updates keeps 0.35's settings, which the
+// app imports from it until it has settings of its own, and the app keeps
+// its own sessions there, apart from 0.35's (`LAYOUT_FOLDER`), which a
+// packaged app removes (`removeTodaysSessions`). An app Electron starts
+// from a file, as electron-vite and Playwright start this one, is named
+// "Electron", and every such app would share that name's folder.
 // `--user-data-dir` still chooses another, as `just dev` does.
 if (!app.commandLine.hasSwitch("user-data-dir")) {
   app.setPath("userData", path.join(app.getPath("appData"), APP_USER_DATA))
 }
 
-/** Where main clones the runbooks URLs name. */
 const clones = clonesFolder(app.getPath("userData"))
 
 /**
@@ -245,8 +244,7 @@ const removeTodaysSessionsAfter = (loaded: Effect.Effect<void>) =>
 // past what the first response delivered makes Chromium's media loader send
 // a second range request, which fails for a non-standard scheme with
 // PIPELINE_ERROR_READ. `stream` tells media elements to expect a streamed
-// body; without it the old app's media failed with "Format error" before it
-// answered range requests. Both secure, so neither is mixed content.
+// body. Both secure, so neither is mixed content.
 protocol.registerSchemesAsPrivileged([
   { scheme: PAGE_SCHEME, privileges: { standard: true, secure: true } },
   { scheme: ASSET_SCHEME, privileges: { standard: true, secure: true, stream: true } },
@@ -262,10 +260,8 @@ protocol.registerSchemesAsPrivileged([
 const firstInstance = app.requestSingleInstanceLock()
 if (!firstInstance) app.quit()
 
-/** Whether this is an unpackaged run, and the folders the desktop starts the app in. */
 const launchContext = { defaultApp: process.defaultApp === true, desktop: desktopFolders() }
 
-/** The runbooks later launches name, waiting to open. */
 const laterLaunches = Effect.runSync(makeLaterLaunches())
 
 /**
@@ -278,7 +274,6 @@ const fileLaunches = makeFileLaunches(
   (line) => console.error(line),
 )
 
-/** Why the first launch did not open, for the window to take. */
 const firstLaunch = firstLaunchNotice()
 
 app.on("second-instance", (_event, argv, workingDirectory) => {
@@ -552,13 +547,11 @@ if (firstInstance)
                   appVersion: __RUNBOOKS_VERSION__,
                   processEnvironment,
                   liveEnvironment: {
-                    // Main's custom CA variables, and PATH as the login shell has it now.
                     now: Effect.map(
                       Effect.all([trust.runEnvironment, livePath.runEnvironment]),
                       ([caBundle, loginPath]) => ({ ...caBundle, ...loginPath }),
                     ),
                     freshPath: livePath.freshPath,
-                    // What the window's notice says of them.
                     reads: livePath.reads,
                   },
                   customCa: trust.changes,
@@ -576,11 +569,9 @@ if (firstInstance)
                     (item) => shell.trashItem(item),
                     testTrashFolderOn(app.isPackaged, processEnvironment),
                   ),
-                  // The welcome screen's Install command line tool: the menu's install, answering why it couldn't.
                   cliInstaller: cli.installer,
                   pathPicker: dialogPathPicker({ window: appWindow, dialog }),
                   firstLaunch: firstLaunch.service,
-                  // File > Open from URL…'s clone, opened in place of the shown runbook.
                   remoteRunbooks: remoteRunbooksLayer({
                     later: laterLaunches,
                     clones,
@@ -658,7 +649,7 @@ function openWindow(devServer: URL | undefined): BrowserWindow {
     minWidth: 1024,
     minHeight: 600,
     // Hidden until its page's first paint, in the theme's colors
-    // (app-renderer/src/main.tsx), as today's window is.
+    // (app-renderer/src/main.tsx).
     show: false,
     // No frame: the page's header is the title bar (system/theme.ts).
     ...windowFrame(process.platform, nativeTheme),

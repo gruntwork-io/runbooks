@@ -10,15 +10,14 @@
  * - The path is relative, with no `..` part, by either separator, nor a
  *   part Windows reads as one: a typed path, or one an agent sets, that
  *   would leave the root is the field's error, and never reaches a reader.
- * - Its view picks the path from the root's folders, one level at a time,
- *   as today's dropdowns do: one level per `dirLabels` label, unless
- *   `dirLabelsExtra` or no labels let it go deeper. They are its view data
- *   (`viewData`): the engine reads them, through the block's file system,
- *   once the session is trusted, and again as its path changes. A level
- *   whose real path leaves the root's folder, through a symbolic link, is
- *   refused, not listed; a folder whose name starts with `.` and a link
- *   are not listed; and each level, how many levels, and all the names
- *   together, are bounded.
+ * - Its view picks the path from the root's folders, one level at a time:
+ *   one level per `dirLabels` label, unless `dirLabelsExtra` or no labels
+ *   let it go deeper. They are its view data (`viewData`): the engine reads
+ *   them, through the block's file system, once the session is trusted, and
+ *   again as its path changes. A level whose real path leaves the root's
+ *   folder, through a symbolic link, is refused, not listed; a folder whose
+ *   name starts with `.` and a link are not listed; and each level, how many
+ *   levels, and all the names together, are bounded.
  * - `dirLabels`, `dirLabelsExtra`, `pathLabel` and `pathLabelDescription`
  *   are props its view only shows (`shown`): what they read is filled in
  *   them, and nothing waits for it. Its path is the only input.
@@ -72,7 +71,6 @@ const isRunbookFolder = (written: string): boolean =>
   pathParts(written).every((part) => part === "" || part === ".")
 
 const DirPickerProps = Schema.Struct({
-  /** Its heading, which it must have (`requiredTitle`): today's default, "Select Directory", is gone. */
   title: requiredTitle('name it, such as title="Pick the environment folder"'),
   rootDir: Schema.optionalKey(
     Schema.NonEmptyString.check(
@@ -105,7 +103,6 @@ const DirPickerProps = Schema.Struct({
       default: false,
     }),
   ),
-  /** The caption over the path's box, as today's label of it: "Target Path". */
   pathLabel: Schema.optionalKey(
     Schema.String.annotate({
       description: "A caption over the Path box, such as `Target Path`.",
@@ -140,7 +137,7 @@ const rootOf = (p: DirPickerProps): string =>
       ? "the runbook's folder"
       : `${inlineCode(p.rootDir)}, in the runbook's folder`
 
-/** The most levels the view lists, the root's the first: today's `maxLevels`. */
+/** The most levels the view lists, the root's the first. */
 export const MAX_LEVELS = 32
 
 /** The most folders one level lists, the first in order. */
@@ -196,8 +193,8 @@ const isRefused = Effect.fnUntraced(function* (base: string, at: string) {
 
 /**
  * How many levels the view lists: one per label, unless `dirLabelsExtra`
- * or no labels leave it to `MAX_LEVELS`, as today's `maxLevels`; at
- * least one, at most `MAX_LEVELS`.
+ * or no labels leave it to `MAX_LEVELS`; at least one, at most
+ * `MAX_LEVELS`.
  */
 export const depthOf = (p: DirPickerProps): number =>
   p.dirLabelsExtra === true || p.dirLabels === undefined || p.dirLabels.length === 0
@@ -211,8 +208,8 @@ export const depthOf = (p: DirPickerProps): number =>
 const FolderLevel = Schema.Union([
   Schema.TaggedStruct("Listed", {
     /**
-     * Each folder's name, sorted by UTF-16 code unit as today's app sorts
-     * them, none whose name starts with `.`, and no symbolic link. At most
+     * Each folder's name, sorted by UTF-16 code unit, none whose name
+     * starts with `.`, and no symbolic link. At most
      * `MAX_FOLDERS_PER_LEVEL`, the first in that order, and fewer when the
      * names before, counted by `listedChars`, reach `MAX_LISTED_CHARS`.
      * Each as it is on disk, since the person's path names the folder by
@@ -289,7 +286,7 @@ const levelOf = Effect.fnUntraced(function* (base: string, at: string, left: num
         } satisfies LevelRead)
   const listed = yield* Effect.result(fs.readdirWithTypes(at))
   if (listed._tag === "Failure") return unreadable
-  // A folder that is a symbolic link is not a folder in a listing, as today's.
+  // A folder that is a symbolic link is not a folder in a listing.
   const folders = listed.success
     .filter((entry) => entry.isDirectory && !entry.name.startsWith("."))
     .map((entry) => entry.name)

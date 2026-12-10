@@ -3,7 +3,7 @@
  * warnings the engine found in it, and its markdown,
  * walked (`markdown.tsx`), as the session holds it now: the page redraws
  * when the session reloads it (`live.ts`). Its name is in the title bar
- * (`titleBar.tsx`), as today's is.
+ * (`titleBar.tsx`).
  *
  * An author's style keeps nothing that moves or layers an element
  * (`markdown.tsx`), and the markdown sits in the body's box:
@@ -64,7 +64,6 @@ export function Runbook({
       <article className="runbook markdown-body">
         {ended === undefined ? null : <p className="ended">{ended}</p>}
         {instructionMode ? (
-          // The old app's banner, its dash a colon.
           <p className="instruction-mode">
             Instruction mode: nothing here runs automatically. Each step shows the exact command to
             copy and run yourself.

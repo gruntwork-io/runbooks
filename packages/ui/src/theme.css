@@ -1,12 +1,10 @@
 /*
- * The theme of 0.35 and earlier, for the window and the blocks' views: its
- * tokens and base styles, as they were.
- * A stylesheet that imports this after `@import "tailwindcss"` gets the kit's
- * classes too (`@source` below).
+ * The theme for the window and the blocks' views: its tokens and base
+ * styles. A stylesheet that imports this after `@import "tailwindcss"` gets
+ * the kit's classes too (`@source` below).
  *
  * Light by default. The `dark` class on <html> selects the dark tokens and the
- * `dark:` variant, as the ThemeContext of 0.35 and earlier set it. The window
- * sets it as the `theme` setting says
+ * `dark:` variant. The window sets it as the `theme` setting says
  * (packages/app-renderer/src/system/colorScheme.ts).
  */
 @import "tw-animate-css";
@@ -89,23 +87,21 @@
   --card-foreground: oklch(0.145 0 0);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.5 0.15 240); /* Medium blue */
-  --primary-foreground: oklch(0.98 0 0); /* White text */
+  --primary: oklch(0.5 0.15 240);
+  --primary-foreground: oklch(0.98 0 0);
   --secondary: oklch(90.365% 0.0001 271.152);
   --secondary-foreground: oklch(0.145 0 0);
   --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(
-    0.5 0 0
-  ); /* 4.5:1 or more on each tinted surface (theme.test.ts): today's 0.556 reads at 4.22:1 on warning-muted */
+  --muted-foreground: oklch(0.5 0 0); /* 4.5:1 or more on each tinted surface (theme.test.ts) */
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(
     0.556 0.245 27.325
-  ); /* Red. 4.5:1 or more on each tinted surface (theme.test.ts): today's 0.577 reads at 4.25:1 on warning-muted */
-  --destructive-foreground: oklch(0.98 0 0); /* White text */
+  ); /* 4.5:1 or more on each tinted surface (theme.test.ts) */
+  --destructive-foreground: oklch(0.98 0 0);
   --destructive-muted: oklch(0.971 0.013 17.38); /* Subtle red surface (bg-red-50) */
   --success: oklch(0.627 0.17 150); /* Green (text-green-600) */
-  --success-foreground: oklch(0.985 0 0); /* White text */
+  --success-foreground: oklch(0.985 0 0);
   --success-muted: oklch(0.97 0.03 150); /* Subtle green surface (bg-green-50) */
   --success-muted-foreground: oklch(
     0.48 0.13 150
@@ -113,10 +109,8 @@
   --warning: oklch(0.69 0.16 70); /* Amber (text-amber-600) */
   --warning-foreground: oklch(0.41 0.11 60); /* Dark amber text (text-amber-800) */
   --warning-muted: oklch(0.96 0.05 90); /* Subtle amber surface (bg-amber-50) */
-  --info: oklch(
-    0.544 0.18 255
-  ); /* Blue. 4.5:1 or more on each tinted surface (theme.test.ts): today's 0.55 reads at 4.39:1 on warning-muted */
-  --info-foreground: oklch(0.985 0 0); /* White text */
+  --info: oklch(0.544 0.18 255); /* 4.5:1 or more on each tinted surface (theme.test.ts) */
+  --info-foreground: oklch(0.985 0 0);
   --info-muted: oklch(0.97 0.02 255); /* Subtle blue surface (bg-blue-50) */
   /* Panel surfaces: bg-muted's lightness with a little of the state's hue, and
      a darker step for what's selected. Text on them meets 4.5:1 in the
@@ -144,7 +138,7 @@
   --panel-warning-stripe: var(--warning-foreground);
   /* A red fill on a panel surface, such as View Plan's destroy. */
   --panel-destructive-fill: var(--destructive);
-  --bg-default: hsl(48deg, 33.3%, 97.1%); /* Warm cream app background */
+  --bg-default: hsl(48deg, 33.3%, 97.1%);
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
@@ -180,19 +174,19 @@
   --accent: oklch(0.269 0 0);
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
-  --destructive-muted: oklch(0.28 0.08 25); /* Subtle red surface */
-  --success: oklch(0.77 0.16 150); /* Green */
-  --success-foreground: oklch(0.205 0 0); /* Dark text */
-  --success-muted: oklch(0.27 0.05 150); /* Subtle green surface */
+  --destructive-muted: oklch(0.28 0.08 25);
+  --success: oklch(0.77 0.16 150);
+  --success-foreground: oklch(0.205 0 0);
+  --success-muted: oklch(0.27 0.05 150);
   --success-muted-foreground: oklch(
     0.77 0.16 150
   ); /* As success, which reads at 7.59:1 on success-muted */
-  --warning: oklch(0.83 0.15 80); /* Amber */
-  --warning-foreground: oklch(0.92 0.09 90); /* Light amber text */
-  --warning-muted: oklch(0.3 0.06 70); /* Subtle amber surface */
-  --info: oklch(0.7 0.15 255); /* Blue */
-  --info-foreground: oklch(0.205 0 0); /* Dark text */
-  --info-muted: oklch(0.28 0.07 255); /* Subtle blue surface */
+  --warning: oklch(0.83 0.15 80);
+  --warning-foreground: oklch(0.92 0.09 90);
+  --warning-muted: oklch(0.3 0.06 70);
+  --info: oklch(0.7 0.15 255);
+  --info-foreground: oklch(0.205 0 0);
+  --info-muted: oklch(0.28 0.07 255);
   --surface-success: oklch(0.269 0.02 150);
   --surface-success-selected: oklch(0.31 0.02 150);
   --surface-destructive: oklch(0.269 0.02 25);
@@ -210,7 +204,7 @@
      update differ in lightness for a reader who can't tell their hues apart,
      with its edge still 3:1 or more on the panel. */
   --panel-destructive-fill: oklch(0.66 0.2 23);
-  --bg-default: oklch(0.18 0 0); /* Dark app background */
+  --bg-default: oklch(0.18 0 0);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.556 0 0);

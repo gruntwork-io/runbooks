@@ -197,7 +197,6 @@ function asked(action: Approval["action"], switching: boolean): string {
   }
 }
 
-/** What comes of approving `action`, as today's app's confirmation said it. */
 function consequence(action: Approval["action"], switching: boolean): string {
   switch (action) {
     case "run":

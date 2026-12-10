@@ -1,9 +1,8 @@
 /**
- * A run's log as today's log view downloads it: the lines as plain text
- * (`.log`), or as structured entries (`.json`), each with its ANSI escape codes
- * taken out. The page hands the file to the browser's download, and Electron's
- * main process asks the person where to save it
- * (`app-main/src/logs/downloads.ts`).
+ * A run's log: the lines as plain text (`.log`), or as structured entries
+ * (`.json`), each with its ANSI escape codes taken out. The page hands the file
+ * to the browser's download, and Electron's main process asks the person where
+ * to save it (`app-main/src/logs/downloads.ts`).
  */
 import { DateTime } from "effect"
 import type { LogLine } from "@runbooks/core/protocol"
@@ -12,7 +11,7 @@ import { stripAnsi } from "./ansi.ts"
 /** The two files a log downloads as. */
 export type LogFormat = "raw" | "json"
 
-/** A log entry in the `.json` download, as today's app writes it. */
+/** A log entry in the `.json` download. */
 export interface StructuredLogEntry {
   /**
    * When the engine took the line that starts the entry (`LogLine.at`), in
@@ -80,7 +79,7 @@ export function logFile(lines: ReadonlyArray<LogLine>, block: string, format: Lo
   }
 }
 
-/** The name a log file is offered under: `runbook-<block>-<when>.log`, as today's. */
+/** The name a log file is offered under: `runbook-<block>-<when>.log`. */
 export function logFileName(block: string, format: LogFormat, now: Date): string {
   const when = now.toISOString().replace(/[:.]/g, "-")
   return `runbook-${block}-${when}.${format === "raw" ? "log" : "json"}`

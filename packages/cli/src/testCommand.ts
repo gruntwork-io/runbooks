@@ -155,7 +155,7 @@ const load = <R extends Registry>(file: string, options: TestOptions<R>) =>
     }
   })
 
-/** The one test of a runbook whose test file could not be loaded, as today's CLI names it. */
+/** The one test of a runbook whose test file could not be loaded. */
 const badTestFile = (message: string): TestCaseReport => ({
   name: "config",
   outcome: "failed",

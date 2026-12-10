@@ -1,11 +1,11 @@
 /*
  * A Files card's syntax colours (syntax.tsx), on the classes Prism gives
- * each token. Light is today's theme, coy (react-syntax-highlighter's
- * styles/prism/coy.js), on the card's light background as today's. Dark
- * is VS Code's Dark+ (styles/prism/vsc-dark-plus.js), whose background is
- * the nearest of Prism's dark themes to the card's. Each keeps its own
- * groups of tokens, keyed off the app's `.dark` class on <html>
- * (system/colorScheme.ts), as github-markdown.css's colours are.
+ * each token. Light is coy (react-syntax-highlighter's
+ * styles/prism/coy.js), on the card's light background. Dark is VS Code's
+ * Dark+ (styles/prism/vsc-dark-plus.js), whose background is the nearest of
+ * Prism's dark themes to the card's. Each keeps its own groups of tokens,
+ * keyed off the app's `.dark` class on <html> (system/colorScheme.ts), as
+ * github-markdown.css's colours are.
  *
  * Those themes leave some colours under 4.5:1 on the panel or on a
  * changed line's mark. Coy's comment #7d8b99, string #2f9c0a, operator
@@ -17,8 +17,7 @@
  * syntax.test.ts pins; it asks 4.5 of the rest.
  *
  * A token inside another is one span with the classes of both, as is a
- * token and its alias (syntaxTokens.ts); today's highlighter's inline
- * styles let the last class win. Here, rules of equal weight, the later
+ * token and its alias (syntaxTokens.ts). Rules of equal weight, the later
  * one wins, so each theme's rules run from the tokens that hold others (a
  * string holds an interpolation) to those inside them (punctuation).
  */

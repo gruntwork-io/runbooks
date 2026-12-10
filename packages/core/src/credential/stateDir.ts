@@ -1,17 +1,14 @@
 /**
  * A credential block's state directory, in its session's state folder
- * (`stateDirOf`): where its provider keeps the files it writes. The plan's third secret
- * rule puts a credential that can live in a file there, readable by its
- * owner only. The engine makes the directory before it opens the provider,
- * so a plugin that writes there, and one that only checks it is there,
- * both find it owner-only.
+ * (`stateDirOf`): where its provider keeps the files it writes. The
+ * engine makes the directory before it opens the provider, so a plugin
+ * that writes there, and one that only checks it is there, both find it
+ * owner-only.
  *
- * On Windows the owner-only check here does nothing: it reads permission
- * bits, which Windows doesn't keep (the file system gives no mode there,
- * and `isOwnerOnly` counts none as owner-only). Windows restricts a file
- * with its ACL, and a plugin that writes files here (Google's, Azure's)
- * gives them an owner-only one with icacls. Reading the ACL here is a
- * follow-up.
+ * On Windows the owner-only check passes everything: it reads permission
+ * bits, which Windows doesn't keep, and `isOwnerOnly` counts none as
+ * owner-only. A plugin that writes here (Google's, Azure's) sets an
+ * owner-only ACL with icacls; nothing here reads ACLs.
  */
 import { createHash } from "node:crypto"
 import path from "node:path"

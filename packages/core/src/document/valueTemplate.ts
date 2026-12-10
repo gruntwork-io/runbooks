@@ -7,8 +7,8 @@
  * space beside them. Any other action (`if`, a pipe, a function) is refused.
  *
  * The same reading of the actions serves the fill of the text a block shows
- * and a credential block's props (fill.ts), which also takes today's
- * conditionals: `if`, `else if`, `else` and `end`, with `eq` and `ne`.
+ * and a credential block's props (fill.ts), which also takes conditionals:
+ * `if`, `else if`, `else` and `end`, with `eq` and `ne`.
  */
 import { Redacted, Result, Schema } from "effect"
 import { BlockId, type BlockOutputs, type TaskValues } from "@runbooks/blocks-core/contract"
@@ -32,7 +32,7 @@ type Reference =
 /** What a condition compares: a reference's value, or a double-quoted string's text. */
 export type Operand = Reference | { readonly _tag: "Constant"; readonly text: string }
 
-/** An `if` condition as today's app evaluates it in the text a block shows. */
+/** An `if` condition in the text a block shows. */
 export type Condition =
   /** True as Go's `if` decides on the operand's value (`isTemplateTrue`): not false, 0, or an empty text, list or map. */
   | { readonly _tag: "Set"; readonly operand: Operand }
@@ -295,7 +295,7 @@ const INPUT = /^\.inputs((?:\.[A-Za-z0-9_-]+)+)$/
 const OUTPUT = /^\.outputs\.([A-Za-z0-9_-]+)\.(\w+)$/
 /** A value by name at the top, as boilerplate reads it: a Go identifier, then a map's keys. */
 const NAMED = /^\.([A-Za-z_][A-Za-z0-9_]*)((?:\.[A-Za-z0-9_-]+)*)$/
-/** An operand of a condition: a reference, or a double-quoted string, as today's app reads one. */
+/** An operand of a condition: a reference, or a double-quoted string. */
 const OPERANDS: Record<ValueNames, string> = {
   inputs: String.raw`(\.(?:inputs|outputs)\.[A-Za-z0-9_.-]+|"(?:[^"\\]|\\.)*")`,
   boilerplate: String.raw`(\.[A-Za-z0-9_.-]+|"(?:[^"\\]|\\.)*")`,

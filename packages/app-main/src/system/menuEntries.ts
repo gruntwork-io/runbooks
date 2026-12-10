@@ -1,8 +1,7 @@
 /**
  * Every package's menu entries on a platform: the one list the application
  * menu is built from (`serveApplicationMenu`), and that menu.test.ts
- * checks against today's menu. A package with menu items adds its entries
- * here.
+ * checks. A package with menu items adds its entries here.
  *
  * Only `import type` from electron, so bun tests it.
  */

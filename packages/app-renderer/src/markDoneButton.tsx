@@ -1,9 +1,8 @@
 /**
- * The person's mark that they did a step by hand, as today's checkbox at an
- * instruction's top right: "Mark as done" with an empty box, and "Done" with a
- * ticked one once marked. The frame draws it in the block's corner, in
- * instruction mode, on a progress step only, and asks the engine for the mark
- * (`MarkDone`): the engine holds it, not the window.
+ * The person's mark that they did a step by hand: "Mark as done" with an
+ * empty box, and "Done" with a ticked one once marked. The frame draws it in
+ * the block's corner, in instruction mode, on a progress step only, and asks
+ * the engine for the mark (`MarkDone`): the engine holds it, not the window.
  *
  * Its name is "Mark as done: " and the step's title, or its id with no
  * title, so each step's is its own and holds the words the button shows

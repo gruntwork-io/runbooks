@@ -9,10 +9,10 @@
  * Going through bash, rather than searching PATH here, means bash's rules
  * apply: on Windows, for one, Git Bash finds `tofu.exe` for `tofu`. Only an
  * executable file on PATH counts. A function or alias from an rc file does
- * not: a script cannot use it either. Today's check read PATH again only
- * when a tool was missing; the engine now reads it before every check
- * (`TaskBlock.freshPath`), and when it couldn't, the engine says so,
- * in a notice under the block's description: the run is told nothing.
+ * not: a script cannot use it either. The engine reads PATH again before
+ * every check (`TaskBlock.freshPath`), and when it couldn't, the engine
+ * says so, in a notice under the block's description: the run is told
+ * nothing.
  */
 import { Clock, Effect, Option, Redacted, Result, Stream } from "effect"
 import {
@@ -59,7 +59,7 @@ export const LOOKUP_TIMEOUT_MS = 10_000
 /** How long a tool gets to print its version. */
 export const PROBE_TIMEOUT_MS = 15_000
 
-/** How many version commands run at once, as today. */
+/** How many version commands run at once. */
 export const PROBE_CONCURRENCY = 4
 
 /**

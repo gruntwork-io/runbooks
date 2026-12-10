@@ -104,7 +104,6 @@ const methods: Record<string, (id: number, params: Params) => void> = {
     }
     next()
   },
-  /** Writes the next group of the `sized` stream that waits. */
   release: (id) =>
     release === undefined ? refuse(id, "invalidParams", "no sized stream waits") : release(id),
   /** A result line of exactly `bytes` bytes, without its newline. */

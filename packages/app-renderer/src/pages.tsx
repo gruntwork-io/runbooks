@@ -1,8 +1,7 @@
 /**
  * The runbook's pages (`DocumentBlock.page`): the page blocks the document
  * places at the top of the runbook, in order, a misconfigured one too. With
- * two or more, the window shows one at a time, as today's app shows its
- * chapters:
+ * two or more, the window shows one at a time:
  *
  * - Every page stays drawn while hidden, so its blocks keep what they
  *   hold. Content outside every page shows with each, where it is written.
@@ -26,9 +25,6 @@
  *   shown, only a waiting chip's does. A fragment link and an agent's
  *   request leave focus where it is. A request the window has not seen is
  *   new, one it finds as it reads the session too.
- *
- * They look as today's chapter bar and pager do, drawn with today's Button and
- * DropdownMenu (`@runbooks/ui`).
  *
  * The window names no block: its words for a page are its block's noun.
  * The bar and the links are the window's, drawn in the runbook's box, as a

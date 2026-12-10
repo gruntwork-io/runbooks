@@ -64,7 +64,6 @@ import {
   tryNormalizeGitHubHost,
 } from "@runbooks/core/domain/git/github-host"
 
-// exact copies — contracts.
 const GH_KEYRING_HINT = "gh stores this token in the OS keyring; install gh or paste a token."
 const GLAB_KEYRING_BLOCKED_HINT =
   "glab stores this token in the OS keyring but could not read it — unlock your keyring or paste a token."
@@ -81,7 +80,7 @@ const glabOAuthStaleWarning = (host: string) =>
   `GitLab CLI token for ${host} has expired. To refresh it, run: glab auth login --hostname ${shellWord(host)}`
 const glabInvalidWarning = (host: string) => `glab token for ${host} is invalid or expired`
 
-/** glab OAuth tokens rot in 2h. */
+/** Short: a glab OAuth token expires after 2 hours, and a cached one would be served after it has. */
 const CLI_READ_TTL_MS = 5 * 60_000
 
 interface CacheEntry<T> {
@@ -150,9 +149,7 @@ const toDetection = (
   // classifyTlsError did not recognize is STILL unreachable, never "invalid":
   // a 401/403 always carries an HTTP status, so status 0 cannot be a credential
   // outcome. Default it to the untrusted-chain kind ("tls"), whose message
-  // says how to trust the chain's authority. Without this backstop an
-  // unenumerated cert code (e.g. a future/rare X509_V_ERR_*) resurrects the
-  // "Invalid credentials detected" misdiagnosis the tri-state exists to kill.
+  // says how to trust the chain's authority.
   if (validation.status === 0) {
     return {
       outcome: "unreachable",
@@ -365,7 +362,7 @@ export const VcsCredentialsLive = Layer.effect(
             token = read.token
             break
           case "keyring-blocked":
-            // Contract (c): distinct copy, never "install glab".
+            // Distinct copy, never "install glab".
             return absent(GLAB_KEYRING_BLOCKED_HINT)
           case "oauth-stale":
             return {

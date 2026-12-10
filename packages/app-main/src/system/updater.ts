@@ -1,6 +1,6 @@
 /**
- * Updates, as today's app has them, through electron-updater and the GitHub
- * release feed electron-builder publishes:
+ * Updates through electron-updater and the GitHub release feed
+ * electron-builder publishes:
  *
  * - A packaged app checks once, 10 seconds after it starts, so the window
  *   has time to appear. An unpackaged one (`just dev`, the e2e tests)

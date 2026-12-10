@@ -1,11 +1,11 @@
 /*
  * The find bar (findBar.tsx) and the matches it paints with the CSS Custom
- * Highlight API (matches.ts), as today's app draws them.
+ * Highlight API (matches.ts).
  */
 @layer components {
   /*
    * At the top right of the runbook's pane, under the header. Below lg it
-   * sits lower, where it stays clear of today's Markdown/Code toggle.
+   * sits lower, where it stays clear of the Markdown/Code toggle.
    */
   .find-bar {
     @apply fixed top-32 right-4 z-50 flex items-center gap-1 rounded-md border border-border bg-popover py-1 pr-1 pl-2 text-popover-foreground shadow-md lg:top-18;

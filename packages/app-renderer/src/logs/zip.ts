@@ -1,11 +1,9 @@
 /**
- * Every block's run log as one zip, as today's command palette and Header menu
- * download them, "Download logs (Raw)" and "Download logs (JSON)": a file for
- * each block whose latest run wrote a line, `<block>.log` or `<block>.json`, as
- * the block's own download writes it (`download.ts`), in
- * `runbook-logs-<when>.zip`. Each log is the
- * whole log the session keeps, read as a block's download reads it
- * (`runLog.ts`).
+ * Every block's run log as one zip, "Download logs (Raw)" and "Download logs
+ * (JSON)": a file for each block whose latest run wrote a line, `<block>.log`
+ * or `<block>.json`, as the block's own download writes it (`download.ts`), in
+ * `runbook-logs-<when>.zip`. Each log is the whole log the session keeps, read
+ * as a block's download reads it (`runLog.ts`).
  */
 import { Effect } from "effect"
 import JSZip from "jszip"
@@ -20,7 +18,7 @@ type BlockId = BlockView["block"]
 /**
  * The blocks whose latest run wrote a line, as the window has them now
  * (`Live.blocks`): what the zip holds. None, and the commands are
- * disabled, as today's are without logs.
+ * disabled.
  */
 export const blocksWithLogs = (live: LiveStore): ReadonlyArray<BlockId> =>
   [...live.get().blocks.values()]
@@ -67,7 +65,7 @@ export const logsZip = (
     return { zip: bytes, files, unread }
   })
 
-/** The name the zip is offered under: `runbook-logs-<when>.zip`, as today's. */
+/** The name the zip is offered under: `runbook-logs-<when>.zip`. */
 export const logsZipName = (now: Date): string =>
   `runbook-logs-${now.toISOString().replace(/[:.]/g, "-")}.zip`
 

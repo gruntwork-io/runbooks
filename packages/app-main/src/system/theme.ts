@@ -7,11 +7,11 @@
  * on Linux, Electron does not change the page's `prefers-color-scheme` for
  * themeSource.
  *
- * The window has no frame, as today's has none: the page's header is its
- * title bar (packages/app-renderer/src/titleBar.tsx). On macOS the traffic
- * lights sit inset in it. On Windows and Linux, Electron draws minimize,
- * maximize and close over the header's right end, in the window's colors,
- * which follow the theme as the page's do.
+ * The window has no frame: the page's header is its title bar
+ * (packages/app-renderer/src/titleBar.tsx). On macOS the traffic lights sit
+ * inset in it. On Windows and Linux, Electron draws minimize, maximize and
+ * close over the header's right end, in the window's colors, which follow
+ * the theme as the page's do.
  *
  * Only `import type` from electron, so bun tests it with a stand-in.
  */
@@ -21,11 +21,10 @@ import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { EngineServed } from "@runbooks/core/protocol"
 
 /**
- * The window's colors, as today's app has them, by whether the theme is
- * dark: `color` is its background before its page paints, the page's own
- * (`--bg-default`), and on Windows and Linux the title bar controls'
- * background, with their symbols in `symbolColor`, the page's
- * `--muted-foreground`.
+ * The window's colors by whether the theme is dark: `color` is its background
+ * before its page paints, the page's own (`--bg-default`), and on Windows and
+ * Linux the title bar controls' background, with their symbols in
+ * `symbolColor`, the page's `--muted-foreground`.
  */
 export const WINDOW_COLORS = {
   light: { color: "#FAF9F5", symbolColor: "#6B7280" },

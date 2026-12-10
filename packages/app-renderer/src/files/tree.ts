@@ -1,8 +1,7 @@
 /**
  * The Files panel's tree of the generated files: their folders and files
- * by name, folders first and each kind in the order today's panel sorts
- * them (`localeCompare`), and the rows it shows, a folder's only while it is
- * open.
+ * by name, folders first and each kind in the order (`localeCompare`), and
+ * the rows it shows, a folder's only while it is open.
  */
 
 export type TreeNode =
@@ -20,7 +19,7 @@ interface Building {
   readonly files: Array<string>
 }
 
-/** Today's panel's order of names in a folder (`localeCompare`), for every tree it shows. */
+/** The order of names in a folder (`localeCompare`), for every tree it shows. */
 export const byName = (a: { readonly name: string }, b: { readonly name: string }) =>
   a.name.localeCompare(b.name)
 

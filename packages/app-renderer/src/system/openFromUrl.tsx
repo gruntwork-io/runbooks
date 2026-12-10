@@ -1,15 +1,14 @@
 /**
- * The Open from URL dialog, as today's: a field for a runbook's
- * link, which Open or Enter sends main (`OpenFromUrl`). Main clones its
- * repository and opens the runbook in place of the one the window shows,
- * then reloads the page, which shows it. Why it couldn't shows under the
- * field, in main's words (`RemoteSourceError`), until the field changes:
- * a link longer than `OpenFromUrl` takes (`LIMITS.maxRemoteSourceLength`)
- * is not sent, and the dialog says so in its own.
- * Cancel, Escape, a click outside it or focus leaving it closes it, and
- * stops a clone under way, so nothing opens. File > Open from URL… and the
- * palette's row (the `openFromUrl` window command, system/commands.ts) open
- * it (`WindowCommands.openFromUrl`).
+ * The Open from URL dialog: a field for a runbook's link, which Open or
+ * Enter sends main (`OpenFromUrl`). Main clones its repository and opens
+ * the runbook in place of the one the window shows, then reloads the page,
+ * which shows it. Why it couldn't shows under the field, in main's words
+ * (`RemoteSourceError`), until the field changes: a link longer than
+ * `OpenFromUrl` takes (`LIMITS.maxRemoteSourceLength`) is not sent, and the
+ * dialog says so in its own. Cancel, Escape, a click outside it or focus
+ * leaving it closes it, and stops a clone under way, so nothing opens. File
+ * > Open from URL… and the palette's row (the `openFromUrl` window command,
+ * system/commands.ts) open it (`WindowCommands.openFromUrl`).
  */
 import { Effect, type Fiber } from "effect"
 import { Loader2 } from "lucide-react"

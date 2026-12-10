@@ -1,9 +1,9 @@
 /**
- * What the Repository context's header says of a repository's checkout,
- * as today's: its name, from `origin`, linked to its web page when the URL
- * names a host; the branch or tag checked out, or the commit when detached;
- * and the commit. With two or more repositories, a dropdown in its place
- * shows another one.
+ * What the Repository context's header says of a repository's checkout: its
+ * name, from `origin`, linked to its web page when the URL names a host;
+ * the branch or tag checked out, or the commit when detached; and the
+ * commit. With two or more repositories, a dropdown in its place shows
+ * another one.
  */
 import { FolderGit2, GitBranch, GitCommitHorizontal, Tag } from "lucide-react"
 import { markedOneLine, type Repository, type RepositoryInfo } from "@runbooks/core/protocol"

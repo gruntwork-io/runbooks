@@ -1,12 +1,11 @@
 /**
- * The logs package's commands, as today's Header menu and palette have them:
- * Download logs (Raw) and Download logs (JSON), each a zip of every block's
- * whole log (`downloadLogs`), which Electron's main asks where to save.
+ * The logs package's commands: Download logs (Raw) and Download logs
+ * (JSON), each a zip of every block's whole log (`downloadLogs`), which
+ * Electron's main asks where to save.
  *
  * - The Header menu lists both in its Logs section, with or without a
  *   runbook open; the palette lists them while one is.
- * - Each is disabled while no block's latest run wrote a line, as today's are
- *   without logs.
+ * - Each is disabled while no block's latest run wrote a line.
  * - A log that couldn't be read is left out of the zip, and the console
  *   says why, as it says why a settings change failed.
  */
@@ -27,7 +26,6 @@ export interface SessionLogs {
   readonly live: LiveStore
 }
 
-/** Each download, as today's names it. */
 const DOWNLOADS: ReadonlyArray<{
   readonly id: string
   readonly format: LogFormat

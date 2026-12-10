@@ -180,7 +180,7 @@ export const oneScript = Schema.makeFilter((p: ScriptProps) => {
   return undefined
 })
 
-/** What its `path` names is (`runbookFileNoun`): today's app said "Script file not found". */
+/** What its `path` names is (`runbookFileNoun`). */
 export const SCRIPT_FILE_NOUN = "script file"
 
 /** Where its script is (`scripts`): its `path`, a file the engine reads, hashes and watches as one of its files. */

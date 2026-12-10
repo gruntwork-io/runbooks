@@ -3,8 +3,7 @@
  * (`GetGeneratedFiles`): each regular file in it, with its size and text,
  * within the protocol's bounds, and the hash of what was read of it, which
  * the person's review names (review.ts). A read writes nothing, follows no
- * symbolic link, and lists nothing in a folder git reads as `.git`, as
- * today's panel lists no `.git` (`src/domain/workspace/file-tree.ts`).
+ * symbolic link, and lists nothing in a folder git reads as `.git`.
  */
 import { createHash } from "node:crypto"
 import path from "node:path"

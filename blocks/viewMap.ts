@@ -60,7 +60,6 @@ type ViewRpc =
   | typeof SetValues
   | typeof ActOnCredential
 
-/** Each command a view sends, as a view sends it. */
 type Requested = ViewRpc extends infer R
   ? R extends ViewRpc
     ? { readonly _tag: Rpc.Tag<R> } & Omit<Rpc.Payload<R>, "session" | "block">
@@ -108,8 +107,8 @@ export interface ViewProps<P, F = never, V = never> {
    * props it shows: `ShownProps.markdown`) that has a tree, and each
    * markdown text nested in a prop it shows (`ShownProps.nestedMarkdown`)
    * under its `nestedMarkdownKey`, rendered by the window's walk inline,
-   * its paragraphs unwrapped, as today's app's `InlineMarkdown` draws
-   * them. A view draws the text from `props` where this has none.
+   * its paragraphs unwrapped. A view draws the text from `props` where
+   * this has none.
    */
   readonly markdown: Readonly<Partial<Record<StringPropOf<P> | NestedMarkdownKey<P>, ReactNode>>>
   /** Absent for a display block, which has no lifecycle. */
@@ -259,10 +258,8 @@ export type ViewsFor<R extends Registry> = {
  */
 type JsonView = View<Schema.Json, Schema.Json, Schema.Json>
 
-/** A line in a block's place that says what of the engine's JSON the window can't read. */
 const unread = (what: string) => createElement("p", { className: "block-no-view" }, what)
 
-/** What a block's schemas for its view decode: its props, its runs' findings, its view data. */
 interface Codecs<P, F, V> {
   readonly props: Schema.Codec<P, unknown>
   readonly findings: Schema.Codec<F, unknown> | undefined

@@ -35,7 +35,6 @@ import { commitsAheadOfBase } from "../git/operations.ts"
 
 type Change = RepositoryChange["change"]
 
-/** A file git listed as changed. */
 interface Listed {
   readonly path: string
   readonly change: Change

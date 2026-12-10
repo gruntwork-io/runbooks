@@ -1,12 +1,12 @@
 /**
- * A markdown field's Write and Preview (`FieldView.markdown`), as today's
- * description box draws them: two tabs over one box. Write is the field's own
- * control, as the form draws it. Preview is the text the run will send, as the
- * engine reads it (`previewMarkdown.ts`) and the walk draws a text that is no
- * runbook's (`CodeMarkdown`): HTML shows as text, an image as its alt text and
- * address with nothing loaded, and a link as the walk allows one, and a task's
- * box can't be ticked. It is as tall as the control it takes the place of and
- * scrolls inside, as today's does, so the form below doesn't jump.
+ * A markdown field's Write and Preview (`FieldView.markdown`): two tabs over
+ * one box. Write is the field's own control, as the form draws it. Preview is
+ * the text the run will send, as the engine reads it (`previewMarkdown.ts`)
+ * and the walk draws a text that is no runbook's (`CodeMarkdown`): HTML shows
+ * as text, an image as its alt text and address with nothing loaded, and a
+ * link as the walk allows one, and a task's box can't be ticked. It is as tall
+ * as the control it takes the place of and scrolls inside, so the form below
+ * doesn't jump.
  *
  * The tabs are a tablist: the arrow keys move between them, Home and End go
  * to the first and the last, and only the chosen one is in the tab order.

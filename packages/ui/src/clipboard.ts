@@ -1,8 +1,7 @@
 /**
  * The window's one way to the clipboard, and the feedback each copy button
- * gives, as today's `useCopyToClipboard`: a copy says it copied for a
- * moment, then the button is as it was. Where today's says nothing when the
- * clipboard refuses, this says why, for the button to show.
+ * gives: a copy says it copied for a moment, then the button is as it was.
+ * When the clipboard refuses, this says why, for the button to show.
  *
  * It writes through the page's `navigator`. In the tests' page that is
  * Bun's, which a test gives a clipboard of its own, as user-event replaces
@@ -16,13 +15,13 @@ export type CopyResult =
   /** `reason`: the clipboard's, or the caller's when it had nothing to copy (`notCopied`). */
   | { readonly _tag: "NotCopied"; readonly reason: string }
 
-/** How long a copy says it copied, unless the button says otherwise: as today's copy buttons mostly do. */
+/** How long a copy says it copied, unless the button says otherwise. */
 const COPIED_FOR_MS = 2_000
 
 /**
  * How long a copy button whose tooltip says what its click came to says it:
- * as long as today's says it copied, and long enough to read a sentence that
- * says why it did not. The sessions' buttons and View Plan's use it.
+ * long enough to read a sentence that says why it did not. The sessions'
+ * buttons and View Plan's use it.
  */
 export const COPY_TOOLTIP_FEEDBACK = { copiedForMs: 1500, notCopiedForMs: 6000 } as const
 

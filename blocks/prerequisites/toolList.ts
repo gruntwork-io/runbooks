@@ -350,7 +350,7 @@ function readVersion(
   issues: Issue[],
 ): boolean {
   if (version === undefined) return false
-  // An unquoted 1.10 arrives as the number 1.1, so a number is refused rather than turned back into text.
+  // An unquoted 1.10 arrives as the number 1.1, so a number is refused.
   if (typeof version === "number") {
     issues.push({
       path,

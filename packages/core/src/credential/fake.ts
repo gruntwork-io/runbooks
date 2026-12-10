@@ -20,9 +20,9 @@
  * answers `timedOut` a second before its method's limit; and `signOut`
  * deletes the file it wrote. A script can make any method answer any
  * error kind, one the app does not know included, and `faults` break the
- * secret rules on purpose, for the client's tests. A script may also read
- * what its machine holds from the environment (`machine`): the choices a
- * field lists, and what a sign-in's fields are refused for.
+ * secret rules, for the client's tests. A script may also read what its machine holds from
+ * the environment (`machine`): the choices a field lists, and what a sign-in's fields are
+ * refused for.
  *
  * Each fake still differs from its plugin, in the plugin's favour. The
  * differences all three share:
@@ -321,7 +321,6 @@ export interface DetectFailure {
 
 const notSignedInWords = (script: FakeScript): string => script.notSignedInWords ?? "Sign in first."
 
-/** The most ids a `reach` takes, as the plugin counts them. */
 const MAX_REACH_IDS = 100
 
 /** A way to break the secret rules or the declared names, for the credential client's tests. */

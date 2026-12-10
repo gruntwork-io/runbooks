@@ -20,9 +20,9 @@
  * Reading is bounded (`RUN_FILE_LIMITS`). Any line Runbooks cannot read
  * fails the run, naming the file and the line, never what the line held.
  *
- * The run also gets `$GENERATED_FILES`, an empty folder of its own, as
- * today's app gives one. Once the run has ended well, the engine copies what
- * the script left there into the session's generated folder.
+ * The run also gets `$GENERATED_FILES`, an empty folder of its own. Once
+ * the run has ended well, the engine copies what the script left there
+ * into the session's generated folder.
  *
  * And `$RUNBOOK_PLAN_DIR`, an empty folder for the plans it writes as JSON
  * (domain/plan/summary.ts), which the engine reads once the script has
@@ -301,10 +301,10 @@ export interface Copied {
 
 /**
  * Copies what a run's script left in `$GENERATED_FILES` (`from`) into the
- * session's generated folder, as today's app does: folders and files, not
- * symbolic links. A file is `modified` if the generated folder had one at
- * its path, else `created`. A file whose place in the generated folder leads
- * out of it, through a link there, is refused, and the run fails.
+ * session's generated folder: folders and files, not symbolic links. A
+ * file is `modified` if the generated folder had one at its path, else
+ * `created`. A file whose place in the generated folder leads out of it,
+ * through a link there, is refused, and the run fails.
  *
  * A copy that stops part way fails with what it had copied by then, since
  * those files are in the generated folder.

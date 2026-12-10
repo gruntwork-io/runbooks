@@ -102,8 +102,7 @@ const Endings = Schema.Union([Ending, Schema.Array(Ending)])
 const SHOW_WHEN_BLOCK_KEYS: ReadonlySet<string> = new Set(["id", "status"])
 
 /**
- * `showWhenBlock={{ id: "check-plan", status: "fail" }}`, as today's, with
- * no other key.
+ * `showWhenBlock={{ id: "check-plan", status: "fail" }}`, with no other key.
  */
 const ShowWhenBlock = Schema.Record(Schema.String, Schema.Unknown)
   .annotate({

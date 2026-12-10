@@ -120,8 +120,8 @@ const PatternChars = Schema.String.check(Schema.isMaxLength(MAX_PATTERN_CHARS))
  * the pattern is written in:
  *
  * - `javascript`: a block's own rule for one of its fields. `regexp` is
- *   `pattern` compiled with no flags, as today's app compiled it: a RegExp's
- *   `source` would write a `/` as `\/` and no pattern as `(?:)`.
+ *   `pattern` compiled with no flags: a RegExp's `source` would write a `/`
+ *   as `\/` and no pattern as `(?:)`.
  * - `go`: Go's syntax (RE2), as a `boilerplate.yml` writes it, which
  *   Boilerplate itself compiles when it renders a template. `regexp` is
  *   the core's RE2 matcher for `pattern` (`goRegexRule`), whose time is in
@@ -260,8 +260,8 @@ export type Options = typeof Options.Type
 
 /**
  * The type of one element of an `x-schema`: a field's type, or `number`,
- * which today's app draws as a number box that takes any number, as a
- * `float`'s does, and labels "number".
+ * which draws as a number box that takes any number, as a `float`'s
+ * does, and labels "number".
  */
 export const ElementType = Schema.Literals([...FieldType.literals, "number"])
 export type ElementType = typeof ElementType.Type
@@ -328,13 +328,13 @@ export type PathKind = typeof PathKind.Type
 
 /**
  * A text field that takes a path on this machine, which the window offers
- * to pick in the OS's dialog, as today's GitClone's Browse… does: a
- * `folder` or a `file` (`kind`). With `relativeTo: "working"`, the path is
- * relative to the session's working folder: the dialog starts there, and a
- * path picked inside it is entered relative to it. Otherwise, and for a
- * path picked anywhere else, the path is entered whole. Either way the
- * window enters it as if the person had typed it, so the field's rules and
- * the block's run check it as they check a typed one. Absent: no Browse….
+ * to pick in the OS's dialog: a `folder` or a `file` (`kind`). With
+ * `relativeTo: "working"`, the path is relative to the session's working
+ * folder: the dialog starts there, and a path picked inside it is entered
+ * relative to it. Otherwise, and for a path picked anywhere else, the path
+ * is entered whole. Either way the window enters it as if the person had
+ * typed it, so the field's rules and the block's run check it as they
+ * check a typed one. Absent: no Browse….
  */
 export const Browse = Schema.optionalKey(
   Schema.Struct({
@@ -464,7 +464,6 @@ export type Field = typeof Field.Type
 /** A text field: a `Field` whose type is `string`. */
 export type TextField = Extract<Field, { readonly type: "string" }>
 
-/** A list's options: its items' when they are chosen from them. */
 const listOptions = (items: ListItems | undefined): Options | undefined => {
   switch (items?._tag) {
     case "Choices":
@@ -506,9 +505,8 @@ export const Section = Schema.Struct({
   collapsed: Schema.Boolean,
   /**
    * The section folds though it starts open (`collapsed: false`): the
-   * window draws its heading as the toggle a folded one has, as today's
-   * GitClone draws Additional Settings opened for a prefilled value in it.
-   * Absent: a section that starts open is a heading that doesn't fold.
+   * window draws its heading as the toggle a folded one has. Absent:
+   * a section that starts open is a heading that doesn't fold.
    */
   foldable: Schema.optionalKey(Schema.Literal(true)),
 })

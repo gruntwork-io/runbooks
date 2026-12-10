@@ -32,7 +32,6 @@ import {
 } from "./toolList.ts"
 
 const PrerequisitesProps = Schema.Struct({
-  /** Its heading, which it must have (`requiredTitle`): today's default, "Tools this runbook needs", is gone. */
   title: requiredTitle('name it, such as title="Tools this runbook needs"'),
   /** The tools, from the ```yaml fence inside it: only there, as the parser reads it. */
   yaml: ToolListYaml,
@@ -81,7 +80,7 @@ function requirementLines(requirement: Requirement): ReadonlyArray<string> {
   ]
 }
 
-/** Today's instruction mode: the tools, with every install hint, and the commands that check them. */
+/** Instruction mode: the tools, with every install hint, and the commands that check them. */
 const instruction = (list: ToolList): Instruction => [
   { kind: "text", markdown: list.requirements.flatMap(requirementLines).join("\n") },
   { kind: "text", markdown: "To check them, run:" },
@@ -104,9 +103,9 @@ export const prerequisites = defineTask({
   run: (p, input) => runCheck(p.yaml, input),
   findings: CheckFindings,
   instruction: (p) => instruction(p.yaml),
-  // Today's button says "Check", which names another block here (the lint's block-name rule), so
-  // it says what it checks, then today's "Check again". The frame's status line has no ellipsis,
-  // as Check's "Checking" has none.
+  // "Check" names another block here (the lint's block-name rule), so the button says what it
+  // checks, then "Check again". The frame's status line has no ellipsis, as Check's "Checking" has
+  // none.
   labels: { run: "Check the tools", running: "Checking the tools", again: "Check again" },
   // The tool list shows what the check found: the log and the outputs stay closed, and the block its size.
   folds: ["log", "outputs"],
