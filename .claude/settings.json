@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && bun --no-install scripts/comment-budget.ts --diff --hook",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

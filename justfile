@@ -270,6 +270,10 @@ typecheck: _no-nested-node-modules _bun-install
 # Run all checks (lint + format check + unused code + typecheck)
 check: lint fmt-check knip typecheck
 
+# Count comment lines against the 1.5% budget; --files lists each file, --diff [base] the branch
+comment-budget *args: _bun-install
+    mise x bun -- bun scripts/comment-budget.ts {{args}}
+
 # Build the app into app-out/
 build: _bun-install
     mise x node -- npx electron-vite build -c electron.vite.app.config.ts
