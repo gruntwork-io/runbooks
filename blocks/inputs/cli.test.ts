@@ -80,3 +80,65 @@ describe("runbooks test, on an Inputs block whose form file has an error", () =>
     expect(code).toBe(1)
   }, 60_000)
 })
+
+/** `runbooks <command> <runbook> --output json` on a runbook folder written by `runbooksTest`, as a script reads it. */
+const runbooksJson = (command: "test" | "validate", name: string) => {
+  const home = nodeFs.mkdtempSync(nodePath.join(folder, "home-"))
+  const ran = spawnSync(
+    "/bin/bash",
+    [
+      "-c",
+      'exec env -i PATH="$PATH" HOME="$1" TMPDIR="$1" BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 bun "$2" "$3" "$4" --output json',
+      "-",
+      home,
+      MAIN,
+      command,
+      nodePath.join(folder, name),
+    ],
+    { encoding: "utf8", timeout: 60_000 },
+  )
+  const report = JSON.parse(ran.stdout) as {
+    readonly outcome: string
+    readonly runbooks: ReadonlyArray<{
+      readonly errors: ReadonlyArray<{ readonly code: string }>
+      readonly warnings: ReadonlyArray<unknown>
+    }>
+  }
+  return { code: ran.status, report }
+}
+
+// `runbooks validate` reports what `runbooks test` reports once it opens the
+// runbook, so a runbook validate passes opens with no error.
+describe("runbooks validate, on an Inputs block whose form file isn't YAML", () => {
+  const OPENS_ONLY = "version: 1\ntests:\n  - name: opens\n    steps: []\n"
+
+  it("lists the error runbooks test lists, and fails", () => {
+    runbooksTest("not-yaml", {
+      "runbook.mdx": '# Probe\n\n<Inputs id="form1" path="cfg" />\n',
+      "cfg/boilerplate.yml": "variables:\n  - name: Foo\n    type: nonsense_type\n  - : : bad\n",
+      "runbook_test.yml": OPENS_ONLY,
+    })
+    const tested = runbooksJson("test", "not-yaml")
+    const validated = runbooksJson("validate", "not-yaml")
+    const [opened] = tested.report.runbooks
+    expect(opened?.errors.map(({ code }) => code)).toContain("badProp")
+    expect(tested.code).toBe(1)
+    const [checked] = validated.report.runbooks
+    expect(checked?.errors).toEqual(opened?.errors ?? [])
+    expect(checked?.warnings).toEqual(opened?.warnings ?? [])
+    expect(validated.report.outcome).toBe("invalid")
+    expect(validated.code).toBe(1)
+  }, 60_000)
+
+  it("passes the same runbook once its form file is fixed, as runbooks test opens it", () => {
+    runbooksTest("fixed", {
+      "runbook.mdx": '# Probe\n\n<Inputs id="form1" path="cfg" />\n',
+      "cfg/boilerplate.yml": "variables:\n  - name: Foo\n    type: string\n",
+      "runbook_test.yml": OPENS_ONLY,
+    })
+    expect(runbooksJson("test", "fixed").report.runbooks[0]?.errors).toEqual([])
+    const validated = runbooksJson("validate", "fixed")
+    expect(validated.report.outcome).toBe("valid")
+    expect(validated.code).toBe(0)
+  }, 60_000)
+})
