@@ -90,7 +90,18 @@ const eventsAfter = (engine: Engine["Service"], session: SessionId, after: numbe
     ({ events }) => events.map(({ event }) => event),
   )
 
-const seenAfter = (runbook: string, forms: ReadonlyArray<string>, guess: string) =>
+type AgentSet = Pick<Parameters<Engine["Service"]["setValues"]>[0], "values" | "parts">
+
+/** `seen` with each `guess` in it as `<G>`: a field that is not sensitive shows the agent what it set. */
+const masked = (seen: unknown, guess: string): unknown =>
+  JSON.parse(JSON.stringify(seen).split(JSON.stringify(guess).slice(1, -1)).join("<G>"))
+
+const seenAfterSet = (
+  runbook: string,
+  forms: ReadonlyArray<string>,
+  set: AgentSet,
+  guess: string,
+) =>
   inEngine(runbook, (engine, session, renders) =>
     Effect.gen(function* () {
       yield* engine.setValues({ session, block: CFG, values: { Token: SECRET } })
@@ -98,20 +109,19 @@ const seenAfter = (runbook: string, forms: ReadonlyArray<string>, guess: string)
       yield* settled
       const before = yield* asAgent(engine.getSession({ session }))
       const rendersBefore = renders()
-      const answer = yield* asAgent(
-        engine.setValues({ session, block: CFG, values: { Token: guess } }),
-      )
+      const answer = yield* asAgent(engine.setValues({ session, block: CFG, ...set }))
       yield* settled
-      return {
-        renders: renders() - rendersBefore,
-        seen: sameOrNew(before, {
-          answer,
-          events: yield* eventsAfter(engine, session, before.sequence),
-          view: yield* asAgent(engine.getSession({ session })),
-        }),
-      }
+      const seen = sameOrNew(before, {
+        answer,
+        events: yield* eventsAfter(engine, session, before.sequence),
+        view: yield* asAgent(engine.getSession({ session })),
+      })
+      return { renders: renders() - rendersBefore, seen: masked(seen, guess) }
     }),
   )
+
+const seenAfter = (runbook: string, forms: ReadonlyArray<string>, guess: string) =>
+  seenAfterSet(runbook, forms, { values: { Token: guess } }, guess)
 
 describe("an agent that sets a guess in a sensitive field learns nothing of whether it was the value", () => {
   it("from a form that reads the field", async () => {
@@ -132,6 +142,22 @@ describe("an agent that sets a guess in a sensitive field learns nothing of whet
     const runbook = form('<Form id="cfg">', [...TOKEN, ...LABEL])
     const equal = await seenAfter(runbook, ["cfg"], SECRET)
     expect(equal).toEqual(await seenAfter(runbook, ["cfg"], "guess"))
+    expect(equal.renders).toBeGreaterThan(0)
+  })
+
+  it("from a field that held what the renderer made of it, set to that, which another field reads with it", async () => {
+    const runbook = form('<Form id="cfg">', [
+      ...TOKEN,
+      "- name: L",
+      "  type: string",
+      '  default: "{{ .Token | upper }}"',
+      "- name: Both",
+      "  type: string",
+      '  default: "{{ .L | lower }}{{ .Token | upper }}"',
+    ])
+    const seen = (guess: string) => seenAfterSet(runbook, ["cfg"], { values: { L: guess } }, guess)
+    const equal = await seen(SECRET.toUpperCase())
+    expect(equal).toEqual(await seen("GUESS"))
     expect(equal.renders).toBeGreaterThan(0)
   })
 
@@ -200,6 +226,28 @@ describe("an agent that plants a guess in a part that reads a sensitive field", 
     const equal = await seenOnce("guess")
     expect(equal.taken).toEqual([{}, {}])
     expect(equal).toEqual(await seenOnce(SECRET))
+  })
+
+  it("learns nothing of whether its guess was the value from a field that reads the part's field and the sensitive one", async () => {
+    const runbook = form('<Form id="cfg">', [
+      ...TOKEN,
+      "- name: Link",
+      "  type: string",
+      '  default: "{{ .Token }}-link"',
+      "- name: Both",
+      "  type: string",
+      '  default: "{{ .Link | lower }}{{ .Token | upper }}"',
+    ])
+    const seen = (guess: string) =>
+      seenAfterSet(
+        runbook,
+        ["cfg"],
+        { values: {}, parts: { Link: [{ key: "inputs.Token", value: guess }] } },
+        guess,
+      )
+    const equal = await seen(SECRET)
+    expect(equal).toEqual(await seen("guess"))
+    expect(equal.renders).toBeGreaterThan(0)
   })
 })
 
