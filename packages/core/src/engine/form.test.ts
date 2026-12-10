@@ -2024,14 +2024,14 @@ describe("a field's template in parts", () => {
     expect(given(after)).toMatchObject({ bucket: "acme-us-state", tucked: "acme" })
   })
 
-  it("counts an agent's part as reviewed, and a person's change to one, or Reset of the field, as not", () => {
+  it("counts an agent's part as reviewed, and a person's set of one, equal or not, or Reset of the field, as not", () => {
     const set = (value: string) => ({ bucket: [{ key: "inputs.Project", value }] })
     const agent = enterParts(formOf(spec), set("x"), "agent").form
     expect(unreviewedOf(agent, NONE)).not.toContain("bucket")
     const person = enterParts(agent, set("y")).form
     expect(unreviewedOf(person, NONE)).toContain("bucket")
     const same = enterParts(agent, set("x")).form
-    expect(unreviewedOf(same, NONE)).not.toContain("bucket")
+    expect(unreviewedOf(same, NONE)).toContain("bucket")
     const reset = enter(agent, { bucket: spec.fields[2]!.default! }, "person", NONE).form
     expect(unreviewedOf(reset, NONE)).toContain("bucket")
   })
