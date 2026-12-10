@@ -23,7 +23,7 @@ import { Effect, Predicate, Result } from "effect"
 import type { Registry } from "@runbooks/blocks-core/registry"
 import type { TestCaseReport } from "@runbooks/cli/contract"
 import { kindOf, parseTestFile, type TestFile } from "@runbooks/cli/testFile"
-import { configErrors } from "@runbooks/core/document/document"
+import { configErrors } from "@runbooks/core/test-utils/configErrors"
 import { parseRunbook } from "@runbooks/core/document/parse"
 
 /** Where the repository's own runbook tests are, from its root. */
