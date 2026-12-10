@@ -17,22 +17,15 @@ import { chapter } from "./block.ts"
 
 type TreeNode = DocumentView["tree"]
 
-// Chapter through the engine, as a window sees it: the real parser and the real session, over an
-// in-memory file system, with the toy blocks for the blocks written inside a chapter. A display
-// block gives the runbook nothing and has no lifecycle, so what there is to see is what the
-// document says of it and of its content, and the props it sends the view.
-
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
 
 interface Opened {
   readonly document: DocumentView
   readonly view: (block: string) => Effect.Effect<BlockView, unknown>
-  /** The session as the window is sent it, trusted first when `trusted`. */
   readonly session: Effect.Effect<SessionView, unknown>
 }
 
-/** A session of `runbook`, trusted when `trusted`: a display block needs no trust to be drawn. */
 const opened = <A>(
   runbook: string,
   use: (s: Opened) => Effect.Effect<A, unknown>,

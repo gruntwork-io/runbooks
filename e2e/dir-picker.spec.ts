@@ -1,13 +1,3 @@
-/**
- * DirPicker in the window, end to end: each of its test runbooks
- * (blocks/dir-picker/testdata) opened in place and trusted through the
- * trust prompt, which says the block may list the folders under its root,
- * as it lists none before, then used as its runbook_test.yml uses it: the
- * path picked through the folder dropdowns, one level at a time, and
- * submitted, and the block that reads `PATH` run, with each block's status
- * and outputs as the window shows them; a typed path that the dropdowns
- * follow; and each configuration error in its block's place.
- */
 import path from "node:path"
 import type { Locator } from "@playwright/test"
 import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
@@ -15,7 +5,6 @@ import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "dir-picker", "testdata", name)
 
-/** The blocks a blocked block waits for, each with what it waits for that block to do. */
 async function expectWaitingFor(block: Locator, waiting: ReadonlyArray<string>) {
   await expect(block.locator(".block-blockers").getByRole("listitem")).toHaveText([...waiting])
 }
@@ -28,8 +17,6 @@ test.describe("DirPicker in the window", () => {
     await expectCleanRunbook(page)
     const target = page.locator("#runbook-block-target")
     const show = page.locator("#runbook-block-show")
-    // Listing reads this computer, so the block lists nothing until the runbook is trusted:
-    // it says so, with no dropdown to show empty, and the prompt says what it will read.
     await expect(
       target.getByText("Lists folders to pick from once you trust this runbook."),
     ).toBeVisible()
@@ -51,7 +38,6 @@ test.describe("DirPicker in the window", () => {
     await expect(target.getByText("Target Path", { exact: true })).toBeVisible()
     await expect(target.getByText("The folder show reads.")).toBeVisible()
 
-    // One level at a time: each dropdown lists the folders in the one picked above it.
     const field = target.getByRole("textbox", { name: "Path" })
     const environment = target.getByRole("combobox", { name: "Environment" })
     const region = target.getByRole("combobox", { name: "Region" })
@@ -61,8 +47,6 @@ test.describe("DirPicker in the window", () => {
       "staging",
     ])
     await expect(region).toHaveCount(0)
-    // The pick shows at once, as the change event ends: the dropdown doesn't snap back while
-    // the engine lists the folders in it.
     const shownAtOnce = await environment.evaluate((select: HTMLSelectElement) => {
       select.value = "production"
       select.dispatchEvent(new Event("change", { bubbles: true }))
@@ -77,10 +61,8 @@ test.describe("DirPicker in the window", () => {
     ])
     await region.selectOption("us-east-1")
     await expect(field).toHaveValue("production/us-east-1")
-    // Two labels, two levels: us-east-1 has no folders, and none is listed below it anyway.
     await expect(target.getByRole("combobox")).toHaveCount(2)
     await expect(target).toHaveAttribute("data-status", "Idle")
-    // Until the first Submit, the reader still waits.
     await expectWaitingFor(show, ["target to run successfully"])
     await target.getByRole("button", { name: "Submit" }).click()
     await expect(target).toHaveAttribute("data-status", "Done")
@@ -99,7 +81,6 @@ test.describe("DirPicker in the window", () => {
     await expect(region).toHaveValue("us-east-1")
     await expect(region.locator("option")).toHaveText(["Select region...", "us-east-1"])
 
-    // Select empties the path, which takes PATH back: the reader keeps its run, and once reset it waits again.
     await environment.selectOption("")
     await expect(field).toHaveValue("")
     await expect(region).toHaveCount(0)

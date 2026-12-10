@@ -22,15 +22,10 @@ import { EngineHandlers } from "./handlers.ts"
 import { makeInProcessClient } from "./inProcess.ts"
 import { Forbidden, Lookup, LookupRefused, type EngineClient, type SessionId } from "./protocol.ts"
 
-// A task's lookup (`TaskBlock.lookup`) through the engine, as a person's
-// client asks it: what the engine hands the block, and what it refuses and
-// bounds whatever the block does. A toy task answers by what it is asked.
-
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
 const TOKEN = "ghp-fake-token-for-the-lookup-test"
 
-/** What the toy's lookup was given, one entry for each answer it started. */
 const seen: Array<{
   readonly credential: Option.Option<GitCredentialRef>
   readonly repository: Option.Option<RepositoryRef>
@@ -45,10 +40,8 @@ const Request = Schema.Union([
   Schema.Struct({ ask: Schema.Literal("wait"), gate: Schema.String }),
 ])
 
-/** The lookups the toy was interrupted in the middle of. */
 const stopped: Array<string> = []
 
-/** Gates a `wait` request holds on, by name. */
 const gates = new Map<string, Deferred.Deferred<void>>()
 
 const Reply = Schema.Struct({ said: Schema.String })
@@ -108,7 +101,6 @@ const find = defineTask({
   }),
 })
 
-/** A task that declares no lookup, and one whose configuration is wrong. */
 const registry = { ...TOY_REGISTRY, Find: find }
 
 const GIT_INFO: ProviderInfo = {
@@ -171,7 +163,6 @@ interface Clients {
   readonly agent: EngineClient
   readonly session: SessionId
   readonly trust: Effect.Effect<unknown, unknown>
-  /** Signs the `git` block in and waits until the `find` task that names it is not blocked. */
   readonly signIn: Effect.Effect<void, unknown>
 }
 
@@ -223,7 +214,6 @@ describe("a task's lookup, asked by a person", () => {
         yield* signIn
         const reply = yield* asks(person, session, { ask: "echo" })
         expect(reply).toEqual({ said: "github at github.com" })
-        // The block was given the token, which the reply and the request never held.
         const given = seen[0]?.credential
         expect(given !== undefined && Option.isSome(given)).toBe(true)
         if (given !== undefined && Option.isSome(given))
@@ -245,7 +235,6 @@ describe("a task's lookup, asked by a person", () => {
           expect(refused).toBeInstanceOf(LookupRefused)
           expect(refused).toMatchObject({ reason: "notSignedIn", block: "find" })
           expect(refused instanceof LookupRefused && refused.message).toContain("git")
-          // Only the block that names none got to answer.
           expect(seen).toHaveLength(1)
         }),
     )
@@ -270,7 +259,6 @@ describe("a task's lookup, asked by a person", () => {
             expect(given.value.block).toBe(blockId("clone"))
             expect(given.value.path).toMatch(/^\/work\/.+\/infra$/)
           }
-          // A task that names none gets none, whatever else was made.
           expect(yield* repositoryAsked("bare")).toEqual(Option.none())
           yield* person.ResetBlock({ session, block: blockId("clone") })
           expect(yield* repositoryAsked("find")).toEqual(Option.none())
@@ -370,7 +358,6 @@ describe("a task's lookup, asked by a person", () => {
         expect(failed instanceof LookupFailed && failed.message).toContain("find")
       }).pipe(Effect.provide(Logger.layer([capture]))),
     )
-    // The log tells the block's author it died, and holds no token.
     expect(logged.some((line) => line.includes("find failed to answer a lookup"))).toBe(true)
     expect(logged.join("\n")).not.toContain(TOKEN)
   })
@@ -383,7 +370,6 @@ describe("a task's lookup, asked by a person", () => {
           yield* signIn
           const fiber = yield* Effect.forkChild(Effect.flip(asks(person, session, { ask: "hang" })))
           yield* Effect.yieldNow
-          // A minute, to the millisecond: a lookup still going a millisecond before is not stopped.
           yield* TestClock.adjust(59_999)
           expect(fiber.pollUnsafe()).toBeUndefined()
           yield* TestClock.adjust(1)
@@ -424,7 +410,6 @@ describe("a task's lookup, asked by a person", () => {
     expect(() => Schema.decodeUnknownSync(payload)(request(4_097))).toThrow(/4096/)
   })
 
-  /** Starts a lookup for each of `names`, each held until its gate is opened, and lets them all start. */
   const holding = (person: EngineClient, session: SessionId, names: ReadonlyArray<string>) =>
     Effect.gen(function* () {
       const open = yield* Effect.forEach(names, (gate) =>
@@ -464,7 +449,6 @@ describe("a task's lookup, asked by a person", () => {
         for (let turn = 0; turn < 20; turn++) yield* Effect.yieldNow
         yield* Fiber.interrupt(fiber)
         expect(stopped).toEqual(["hang"])
-        // The interrupted lookup frees its place: four more are under way at once, none refused as busy.
         const open = yield* holding(person, session, ["h0", "h1", "h2", "h3"])
         for (const gate of gates.values()) yield* Deferred.succeed(gate, undefined)
         expect(yield* Effect.forEach(open, Fiber.join)).toEqual([

@@ -1,18 +1,3 @@
-/**
- * AwsAuth in the window, end to end: AwsAuth's test runbooks
- * (blocks/aws-auth/testdata) opened in place, signed in as a person signs
- * in, in the app's dev mode (RUNBOOKS_FAKE_CREDENTIALS=1,
- * packages/app-main/src/engine.ts). Its blocks sign in against the fake AWS
- * provider (blocks/aws-auth/fake.ts), in memory: nothing starts a plugin
- * binary or contacts AWS.
- *
- * A secret access key typed into the Static Credentials tab signs the block
- * in and reaches the run of a block that names it in `envFrom`, with the
- * Default Region the person picked; a wrong one is refused. Neither is in a message the window's page gets from main,
- * recorded where its preload gets it (`recordReceivedByPage`), in the page,
- * in what main writes to its output, or in a file the app leaves in its
- * user data folder.
- */
 import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
@@ -32,15 +17,12 @@ const ROLE_SESSION = "fake-aws-role-0001"
 const KEY_ID = "AKIAFAKE0001"
 const ROLE_KEY_ID = "ASIAFAKE0001"
 
-/** A secret access key the fake knows no login for. */
 const WRONG_SECRET = "fake-aws-wrong-secret-7c3a"
 
-/** The fake AWS providers, for this launch only. */
 const DEV_MODE = { RUNBOOKS_FAKE_CREDENTIALS: "1" }
 
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 
-/** The card of who the block with id `id` signed in as: each term, then its value. */
 const cardOf = (page: Page, id: string) =>
   blockOf(page, id).getByLabel("Signed in as").locator("dt, dd")
 
@@ -60,7 +42,6 @@ test.describe("AwsAuth in the window", () => {
     await expect(keys.getByLabel("Configuration errors", { exact: true })).toHaveCount(0)
     await expect(keys.getByRole("alert")).toHaveCount(0)
 
-    // A long description wraps inside the block, which stays inside the runbook.
     const description = keys.locator(".block-description")
     await expect(description).toContainText("/very/long/path/")
     const fits = await description.evaluate((element) => {
@@ -73,7 +54,6 @@ test.describe("AwsAuth in the window", () => {
     })
     expect(fits).toEqual({ inside: true, within: true })
 
-    // A tab per sign-in method the provider describes, on the block's default.
     await expect(keys.getByRole("tab")).toHaveText([
       "Static Credentials",
       "AWS SSO",
@@ -88,10 +68,8 @@ test.describe("AwsAuth in the window", () => {
     const deploy = blockOf(page, "deploy")
     await expect(deploy.getByRole("button", { name: "Run" })).toBeDisabled()
 
-    // Authenticate is off until the key and its secret are both typed.
     const authenticate = keys.getByRole("button", { name: "Authenticate" })
     await expect(authenticate).toBeDisabled()
-    // A key the fake knows no login for: the alert says the engine's lastError.
     await keys.getByLabel(/^Access Key ID/).fill("AKIAFAKEEXAMPLE")
     await expect(authenticate).toBeDisabled()
     await keys.getByLabel(/^Secret Access Key/).fill(WRONG_SECRET)
@@ -99,12 +77,10 @@ test.describe("AwsAuth in the window", () => {
     await expect(keys.getByRole("alert")).toContainText(
       "Not signed in: The token is not one the fake knows.",
     )
-    // The tab and the key id stay as the person left them; the secret goes.
     await expect(keys.getByRole("tab", { selected: true })).toHaveText("Static Credentials")
     await expect(keys.getByLabel(/^Access Key ID/)).toHaveValue("AKIAFAKEEXAMPLE")
     await expect(keys.getByLabel(/^Secret Access Key/)).toHaveValue("")
 
-    // The person picks another Default Region, found by a search of its name.
     const region = keys.getByRole("combobox", { name: /^Default Region/ })
     await region.click()
     const regions = page.getByRole("dialog", { name: "Default Region" })
@@ -124,7 +100,6 @@ test.describe("AwsAuth in the window", () => {
       "fake-production (111111111111)",
     ])
 
-    // The run gets the key through envFrom, its script exiting 7 without one, and the region picked.
     await deploy.getByRole("button", { name: "Run" }).click()
     await expect(deploy).toHaveAttribute("data-status", "Done")
     await expect(deploy).toHaveAttribute("data-outcome", "success")
@@ -132,10 +107,8 @@ test.describe("AwsAuth in the window", () => {
       "region: us-west-2",
     )
 
-    // No message the window's page got holds a secret; they hold the sign-in and its error.
     const secrets = [WRONG_SECRET, SECRET]
     const { received, unwrapped } = await read()
-    // Every listener in the preload was the recorder's, and each message was text on no port: none passed it unread.
     expect(unwrapped).toEqual([])
     expect(
       received.filter(
@@ -170,14 +143,12 @@ test.describe("AwsAuth in the window", () => {
     const regions = page.getByRole("dialog", { name: "Default Region" })
     const search = regions.getByRole("combobox", { name: "Search Default Region" })
 
-    // A search that leaves one row, then the whole query replaced at once, as a paste does.
     await search.pressSequentially("frank")
     await expect(regions.getByRole("option")).toHaveText([/^eu-central-1\s*Europe \(Frankfurt\)$/])
     await search.press("ControlOrMeta+a")
     await page.keyboard.insertText("eu-west")
     await expect(search).toHaveValue("eu-west")
 
-    // The first row shown is the best match, and it is the one selected.
     const first = regions.getByRole("option").first()
     await expect(first).toHaveText(/^eu-west-1\s*Europe \(Ireland\)$/)
     await expect(first).toHaveAttribute("aria-selected", "true")
@@ -215,7 +186,6 @@ test.describe("AwsAuth in the window", () => {
     await trust(page)
     const sso = blockOf(page, "sso")
 
-    // defaultTab and ssoStartUrl: the tab it opens on, its start URL filled in, the region's default.
     await expect(sso.getByRole("tab", { selected: true })).toHaveText("AWS SSO")
     await expect(sso.getByLabel(/^SSO Start URL/)).toHaveValue("https://fake.awsapps.example/start")
     await expect(sso.getByLabel("SSO Region")).toHaveValue("us-east-1")
@@ -228,7 +198,6 @@ test.describe("AwsAuth in the window", () => {
     ])
     await accounts.getByRole("button", { name: "fake-staging (222222222222)" }).click()
 
-    // The roles are the chosen account's.
     const roles = sso.getByRole("group", { name: "Choose the Role" })
     await expect(roles.getByRole("button")).toHaveText(["Admin"])
     await roles.getByRole("button", { name: "Admin" }).click()
@@ -270,9 +239,7 @@ test.describe("AwsAuth in the window", () => {
       aws.getByText("Found a login in the environment Runbooks started in. Use it?"),
     ).toBeVisible()
     await expect(cardOf(page, "aws")).toContainText(["arn:aws:iam::111111111111:user/fake-dev"])
-    // Until it is confirmed, no block gets it.
     await expect(blockOf(page, "deploy").getByRole("button", { name: "Run" })).toBeDisabled()
-    // prod pins the account and role the login reaches: it needs no confirmation.
     await expect(blockOf(page, "prod").getByText("Signed in.")).toBeVisible()
 
     await aws.getByRole("button", { name: "Use this login" }).click()
@@ -294,7 +261,6 @@ test.describe("AwsAuth in the window", () => {
     await expect(aws.locator(".block-title")).toHaveText("Sign in to 111111111111")
     await expect(region).toHaveText(/^eu-west-1\s*Europe \(Ireland\)$/)
 
-    // Typed but not submitted, the form's values are not yet the block's.
     await form.getByRole("textbox", { name: "Account ID" }).fill("222222222222")
     await form.getByRole("textbox", { name: "Region" }).fill("us-west-2")
     await expect(region).toHaveText(/^eu-west-1\s*Europe \(Ireland\)$/)
@@ -303,7 +269,6 @@ test.describe("AwsAuth in the window", () => {
     await expect(aws.locator(".block-title")).toHaveText("Sign in to 222222222222")
     await expect(region).toHaveText(/^us-west-2\s*US West \(Oregon\)$/)
 
-    // The account it pins is the form's: the sign-in selects it, and the role, without asking.
     await aws.getByRole("tab", { name: "AWS SSO" }).click()
     await aws.getByLabel(/^SSO Start URL/).fill("https://fake.awsapps.example/start")
     await aws.getByRole("button", { name: "Sign in with SSO" }).click()

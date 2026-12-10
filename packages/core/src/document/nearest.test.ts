@@ -10,8 +10,6 @@ describe("nearest", () => {
     expect(nearest(sixty.toUpperCase() + "A", [`${sixty}a`])).toBe(`${sixty}a`)
   })
 
-  // Comparing two names costs the product of their lengths, and a message
-  // quotes at most 60 characters of either.
   it("suggests no name over 60 characters, and nothing for a name that long", () => {
     const sixty = "x".repeat(60)
     expect(nearest(`${sixty}a`, [`${sixty}b`])).toBeUndefined()
@@ -19,8 +17,6 @@ describe("nearest", () => {
     expect(nearest(`${sixty}A`, [`${sixty}a`])).toBeUndefined()
   })
 
-  // Each candidate costs up to 60 x 60 steps, and a form of a MiB holds
-  // 12,000 fields.
   it("reads a bounded part of 12,000 candidates, and suggests none of them", () => {
     let read = 0
     function* fields() {
@@ -30,7 +26,6 @@ describe("nearest", () => {
       }
     }
     expect(nearest("regoin", fields())).toBeUndefined()
-    // The one past the bound shows there are too many.
     expect(read).toBeLessThanOrEqual(501)
   })
 

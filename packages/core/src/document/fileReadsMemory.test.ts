@@ -12,13 +12,6 @@ import { PEAK_MIB_SOURCE } from "../test-utils/peakMemory.ts"
 
 const DOCUMENT = import.meta.dirname
 
-/**
- * Parses a runbook of `blocks` blocks that each name one folder of `files`
- * files, each of `reads` reads of an output of a block no block has, or of
- * an input, each its own (a key, a name of its own), and prints what it
- * listed and the peak memory of the process in MiB. A read is
- * `{{.outputs.g.k0_12345}}` or `{{.inputs.k0_12345}}`, 20 to 22 characters.
- */
 const CHILD = `
 import { createHash } from "node:crypto"
 ${PEAK_MIB_SOURCE}
@@ -67,7 +60,6 @@ const parseInChild = (
   }
 }
 
-/** What a document says of the errors it does not list. */
 const more = (count: number) => `And ${count} more errors from here on, not listed one by one.`
 
 describe("what a runbook's Template files hold of the outputs and inputs they read", () => {
@@ -94,7 +86,6 @@ describe("what a runbook's Template files hold of the outputs and inputs they re
     expect(read.last).toContain("1,000 distinct inputs")
   }, 120_000)
 
-  // Each of 1,000 blocks that read the same 1,000 inputs holds an entry for each of them.
   it("holds under 300 MiB at its peak for 1,000 blocks that name one folder of 1,000 inputs, and refuses each block past the tenth", () => {
     const blocks = 1_000
     const read = parseInChild(blocks, 1, 1_000, "inputs")

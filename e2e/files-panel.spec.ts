@@ -1,18 +1,3 @@
-/**
- * The Files panel beside the runbook, end to end.
- *
- * Launches the app on a runbook written at test time: a Template, a
- * TemplateInline and a Command generate files; a Command checks out a
- * local bare repository, a GitClone block takes it, and a Command edits it.
- * The tests pin what the panel shows the person: the generated file tree,
- * how it matches the folder on disk and its files' syntax colours, a
- * changed repository file's diff, the list of changed files, switching
- * between the repository and the generated files, the marks on generated
- * files changed since the person last reviewed them, and the divider
- * between the runbook and the panel.
- * No network, no credentials: git runs with a sandboxed HOME and
- * GIT_CONFIG_GLOBAL/SYSTEM=/dev/null.
- */
 import { execFileSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as os from "node:os"
@@ -29,8 +14,6 @@ import {
   trust,
 } from "./fixtures.ts"
 
-// The app's default size, which shows the panel beside the runbook (from
-// 1250px wide).
 const WINDOW_WIDTH = 1280
 const WINDOW_HEIGHT = 900
 
@@ -52,7 +35,6 @@ port: 8080
 `,
 }
 
-/** The files the Template generates with its default input, by path. */
 const GENERATED_DEFAULT: Record<string, string> = {
   "README.md": "# alpha\n\nThis line stays the same.\n",
   "config/app.yaml": "name: alpha\nport: 8080\n",
@@ -74,7 +56,6 @@ mkdir -p "$GENERATED_FILES/logs"
 echo captured > "$GENERATED_FILES/logs/run.log"
 `
 
-/** `size` characters of `line` on each line. */
 const linesOf = (line: string, size: number) =>
   `${line}\n`.repeat(Math.ceil(size / (line.length + 1))).slice(0, size)
 
@@ -88,19 +69,16 @@ const SLOW_FILES: Record<string, string> = {
   "slow.sh": linesOf("'`", 8192),
 }
 
-/** Copies the files in `slowDir` into the generated folder, as `slow`. */
 const slowScript = (slowDir: string) => `#!/bin/bash
 set -euo pipefail
 cp "${slowDir}"/* "$GENERATED_FILES/"
 `
 
-/** Checks out the bare repository at `bareDir` into the working folder, as `checkout`. */
 const checkoutScript = (bareDir: string) => `#!/bin/bash
 set -euo pipefail
 git clone -q "${bareDir}" checkout
 `
 
-// Modifies one tracked file, adds one and deletes one.
 const EDIT_REPO_SCRIPT = `#!/bin/bash
 set -euo pipefail
 cat > "$REPO_FILES/main.tf" <<'EOF'
@@ -168,7 +146,6 @@ function writeFiles(dir: string, files: Record<string, string>): void {
   }
 }
 
-/** Every file under `dir`, as sorted paths relative to it. */
 function filesOnDisk(dir: string): string[] {
   return fs
     .readdirSync(dir, { recursive: true, withFileTypes: true })
@@ -199,7 +176,6 @@ test.beforeEach(() => {
     TERM_PROGRAM: "runbooks-e2e",
   }
 
-  // A bare repository with one commit, and a checkout of it.
   const seedDir = path.join(tmpDir, "seed")
   fs.mkdirSync(seedDir)
   git(["init", "-q", "-b", "main"], seedDir)
@@ -230,11 +206,6 @@ test.afterEach(() => {
 
 type Launch = (options?: LaunchOptions) => Promise<Launched>
 
-/**
- * Launch on the runbook, wait for it to render, and trust it. A launch
- * after the first in a test keeps its user data, so it resumes the session,
- * and with it the session's trust (`resumed`): it asks for none.
- */
 async function open(launch: Launch, { resumed = false } = {}): Promise<Launched> {
   const launched = await launch({ args: [runbookDir], env, cwd: tmpDir })
   const { app, page } = launched
@@ -243,31 +214,19 @@ async function open(launch: Launch, { resumed = false } = {}): Promise<Launched>
   await expect(runbookHeading(page, "Files panel")).toBeVisible({
     timeout: 60_000,
   })
-  // The window draws the runbook before it reads the session, then the
-  // session's trust prompt and each frame's status in one render.
   await expect(page.locator("[data-status]").first()).toBeAttached()
   if (resumed) await expect(page.getByRole("region", { name: "Trust this runbook" })).toHaveCount(0)
   else await trust(page)
   return launched
 }
 
-/**
- * A block's id as the app keeps it and names its frame: each `-` read as
- * `_`, as `BlockId` decodes one (blocks/core/contract.ts's `sameIdAs`). The
- * specs import nothing of the packages' (no-relative-import-across-packages),
- * so this is that rule's copy.
- */
 const blockId = (written: string): string => written.replaceAll("-", "_")
 
-/** A block in the runbook, by its id as the runbook writes it. */
 function block(page: Page, id: string): Locator {
   return page.locator(`#runbook-block-${blockId(id)}`)
 }
 
-/**
- * Text in the Files panel. The narrow layout's copy of the panel stays in the
- * page, hidden, so text matches are limited to what is on screen.
- */
+/** The narrow layout's hidden copy of the panel stays in the page, so matches are limited to what is on screen. */
 function panelText(page: Page, text: string | RegExp): Locator {
   return page.getByText(text, { exact: true }).filter({ visible: true })
 }
@@ -276,10 +235,6 @@ function treeItem(page: Page, name: string): Locator {
   return page.getByRole("treeitem", { name, exact: true })
 }
 
-/**
- * A generated file's code in the panel, by its path. A TemplateInline shows
- * its file in the runbook too.
- */
 function generatedFile(page: Page, filePath: string): Locator {
   return page
     .getByTestId("filetree-generated")
@@ -291,10 +246,7 @@ function fileDiff(page: Page, filePath: string): Locator {
   return page.getByTestId(`diff-file-${filePath}`).filter({ visible: true })
 }
 
-/**
- * Wait for the panel to finish sliding in. A function, not a string: the
- * window's CSP refuses the eval a string predicate needs.
- */
+/** A function, not a string: the window's CSP refuses the eval a string predicate needs. */
 async function settled(page: Page): Promise<void> {
   await page.waitForFunction(() => document.getAnimations().length === 0)
 }
@@ -303,33 +255,26 @@ async function generate(page: Page): Promise<void> {
   await block(page, "app").getByRole("button", { name: "Generate", exact: true }).click()
 }
 
-/** Clicks the Template's Update, which it offers once it has generated and shows what a value changed. */
 async function update(page: Page): Promise<void> {
   await block(page, "app").getByRole("button", { name: "Update", exact: true }).click()
 }
 
-/** Runs the Command `id`, and waits for it to end well, saying `successMessage`. */
 async function run(page: Page, id: string, successMessage: string): Promise<void> {
   const ran = block(page, id)
   await ran.getByRole("button", { name: "Run" }).click()
   await expect(ran).toHaveAttribute("data-status", "Done", { timeout: 30_000 })
   await expect(ran).toHaveAttribute("data-outcome", "success")
-  // In place of "Done": the block's own words.
   await expect(ran.locator(".block-status")).toHaveText(successMessage)
   await expect(ran.getByText(successMessage, { exact: true })).toBeVisible()
 }
 
-/** Register the checkout in the working folder through the local source of the GitClone block `id`. */
 async function useRepo(page: Page, id: string): Promise<void> {
   const repo = block(page, id)
   await repo.getByRole("button", { name: "Use This Repo", exact: true }).click()
-  // The run's state, as `run` waits on it: the status line says a block's
-  // own words when it has a success message.
   await expect(repo).toHaveAttribute("data-status", "Done", { timeout: 20_000 })
   await expect(repo).toHaveAttribute("data-outcome", "success")
 }
 
-/** Check out the repository in the working folder, and register it through the GitClone block's local source. */
 async function useCheckout(page: Page): Promise<void> {
   await run(page, "checkout", "Checked out")
   await useRepo(page, "repo")
@@ -341,7 +286,6 @@ test("generated files appear in the tree as blocks write them, and match the fol
   const { app, page } = await open(launch)
   await expect(page.getByRole("treeitem")).toHaveCount(0)
 
-  // A Template's files. Folders start collapsed.
   await generate(page)
   await expect(panelText(page, "3 files generated")).toBeVisible({ timeout: 20_000 })
   await expect(treeItem(page, "README.md")).toBeVisible()
@@ -364,8 +308,6 @@ test("generated files appear in the tree as blocks write them, and match the fol
   await fold.click()
   await expect(readme.locator("pre")).toBeVisible()
 
-  // Coloured by its language: YAML's tokens in colours of their own, and a
-  // .txt file plain.
   const yaml = generatedFile(page, "config/app.yaml").locator(".files-text")
   await expect(yaml.locator(".token.number")).toHaveText(["8080"])
   const [text, number] = await yaml.evaluate((shown) => [
@@ -377,7 +319,6 @@ test("generated files appear in the tree as blocks write them, and match the fol
     0,
   )
 
-  // TemplateInline: writes its file on Generate, once its input has a value.
   const note = block(page, "note")
   await note.getByRole("textbox", { name: "Note" }).fill("hello from inline")
   await note.getByRole("button", { name: "Submit" }).click()
@@ -390,8 +331,6 @@ test("generated files appear in the tree as blocks write them, and match the fol
   await expect(panelText(page, "5 files generated")).toBeVisible({ timeout: 20_000 })
   await expect(treeItem(page, "logs")).toBeVisible()
 
-  // The panel's copy button gives the folder on disk, and the panel shows
-  // each file in it with its content.
   await runInMain(app, ({ clipboard }) => clipboard.clear(), undefined)
   await page
     .getByRole("button", { name: /^Copy full path/ })
@@ -422,8 +361,6 @@ test("a file Prism takes seconds to color leaves the window answering, and shows
   await generate(page)
   const yaml = generatedFile(page, "config/app.yaml").locator(".files-text")
   await expect(yaml.locator(".token.number")).toHaveText(["8080"])
-  // From here, the window's thread's longest task, and how long each click
-  // waits to be handled: a long task blocks both.
   await page.evaluate(() => {
     const probe = { longest: 0, clicks: [] as number[] }
     Object.assign(globalThis, { probe })
@@ -445,7 +382,6 @@ test("a file Prism takes seconds to color leaves the window answering, and shows
   const md = generatedFile(page, "slow.md").locator(".files-text")
   await expect(md).toBeVisible()
   expect((await probed()).longest).toBeLessThan(100)
-  // Shown plain at once; while a worker colours it, the window answers.
   await expect(md).toHaveAttribute("data-colour", "colouring")
   await treeItem(page, "README.md").click()
   await expect(treeItem(page, "README.md")).toHaveAttribute("aria-selected", "true")
@@ -458,7 +394,6 @@ test("a file Prism takes seconds to color leaves the window answering, and shows
   expect(longest).toBeLessThan(100)
   expect(clicks).toHaveLength(2)
   expect(Math.max(...clicks)).toBeLessThan(100)
-  // A file colours as before.
   await expect(yaml.locator(".token.number")).toHaveText(["8080"])
 })
 
@@ -473,7 +408,6 @@ test("a changed repository file opens to its diff against the committed version"
   await treeItem(page, "main.tf").click()
   const diff = fileDiff(page, "main.tf")
   await expect(diff).toBeVisible({ timeout: 20_000 })
-  // The committed line, removed, and the line that replaced it, added.
   await expect(diff.getByRole("row").filter({ hasText: "us-east-1" })).toHaveText(
     /-\s*region = "us-east-1"$/,
   )
@@ -505,7 +439,6 @@ test("the changed files view lists each added, modified and deleted file, and no
   await expect(panelText(page, "+2")).toBeVisible()
   await expect(panelText(page, "-2")).toBeVisible()
 
-  // An added file is all additions, a deleted one all deletions.
   await expect(fileDiff(page, "added.txt").getByRole("row")).toHaveText([/\+\s*new file$/])
   await expect(fileDiff(page, "old.txt").getByRole("row")).toHaveText([/-\s*remove me$/])
 })
@@ -516,7 +449,6 @@ test("a registered repository shows in the panel, and the panel switches between
   const { page } = await open(launch)
   await generate(page)
   await expect(panelText(page, "3 files generated")).toBeVisible({ timeout: 20_000 })
-  // With only generated files there is nothing to switch to.
   await expect(page.getByRole("button", { name: "Repository", exact: true })).toHaveCount(0)
 
   await useCheckout(page)
@@ -556,14 +488,11 @@ test("a repository whose GitClone sets showFileTree={false} stays out of the pan
   fs.writeFileSync(path.join(runbookDir, "runbook.mdx"), runbookMdx({ keptOut: true }))
   const { page } = await open(launch)
   await run(page, "checkout", "Checked out")
-  // The kept-out one is registered first, so the list the panel reads once `repo` is registered holds it if it ever would.
   await useRepo(page, "kept")
   await useRepo(page, "repo")
   await expect(treeItem(page, "main.tf")).toBeVisible({ timeout: 20_000 })
-  // With two repositories listed, the panel would offer which to show.
   await expect(page.getByLabel("Repository shown")).toHaveCount(0)
 
-  // A block that names the kept-out one is still given it, and starts in it.
   await run(page, "edit-kept", "Edited")
 })
 
@@ -571,10 +500,6 @@ const ADDED = "Added since you last reviewed it"
 const MODIFIED = "Modified since you last reviewed it"
 const HOLDS_CHANGES = "Holds files changed since you last reviewed them"
 
-/**
- * A card's border colour, its header's, and the colour of what its header
- * says of a change, when it says one.
- */
 function borders(card: Locator): Promise<{ card: string; header: string; summary: string }> {
   return card.evaluate((shown) => ({
     card: getComputedStyle(shown).borderTopColor,
@@ -582,7 +507,6 @@ function borders(card: Locator): Promise<{ card: string; header: string; summary
     summary: getComputedStyle(shown.querySelector(".files-card-summary") ?? shown).color,
   }))
 }
-/** The header's count of files changed: not "unchanged", which static.txt's text is. */
 const CHANGED_COUNT = /^\d+ changed$/
 
 test("generated files changed since the user reviewed them are marked until reviewed", async ({
@@ -596,8 +520,6 @@ test("generated files changed since the user reviewed them are marked until revi
   await expect(treeItem(page, "README.md")).toHaveAccessibleDescription(ADDED)
   await expect(treeItem(page, "config")).toHaveAccessibleDescription(HOLDS_CHANGES)
   await expect(generatedFile(page, "README.md")).toContainText("Added")
-  // An added file's card has a green border, the colour its "Added" is, not
-  // the grey its header's is.
   const added = await borders(generatedFile(page, "README.md"))
   expect(added.card).toBe(added.summary)
   expect(added.card).not.toBe(added.header)
@@ -609,8 +531,6 @@ test("generated files changed since the user reviewed them are marked until revi
   await expect(treeItem(page, "README.md")).toHaveAccessibleDescription("")
   await expect(treeItem(page, "config")).toHaveAccessibleDescription("")
 
-  // A new input value, once Update writes the Template again: only the
-  // files it changed are marked, with their line counts.
   await block(page, "app").getByRole("textbox", { name: "Name" }).fill("beta")
   await update(page)
   await expect(panelText(page, "2 changed")).toBeVisible({ timeout: 20_000 })
@@ -621,8 +541,6 @@ test("generated files changed since the user reviewed them are marked until revi
   await expect(treeItem(page, "config")).toHaveAccessibleDescription(HOLDS_CHANGES)
   await expect(generatedFile(page, "README.md")).toContainText("Modified +1 -1")
 
-  // A selected file stays marked; it counts as reviewed once the user
-  // selects another.
   await treeItem(page, "README.md").click()
   await expect(treeItem(page, "README.md")).toHaveAccessibleDescription(MODIFIED)
   await treeItem(page, "app.yaml").click()
@@ -643,8 +561,7 @@ test("scrolling down past a changed generated file reviews it", async ({ launch 
   await generate(page)
   await expect(panelText(page, "3 changed")).toBeVisible({ timeout: 20_000 })
 
-  // The wheel over the files, once the panel has stopped sliding in: a
-  // scroll the app or the test makes doesn't count, only the user's.
+  // The wheel, once the panel stopped sliding: a scroll the app or the test makes doesn't count, only the user's.
   await settled(page)
   const box = await generatedFile(page, "README.md").boundingBox()
   if (!box) throw new Error("README.md isn't on screen")
@@ -664,19 +581,16 @@ async function dividerBox(page: Page): Promise<{ x: number; width: number }> {
   return box
 }
 
-/** The Files panel's own box, which the divider's 16px reach into past its 6px stripe. */
 async function panelBox(page: Page): Promise<{ x: number; width: number }> {
   const box = await page.getByRole("complementary", { name: "Files" }).boundingBox()
   if (!box) throw new Error("The Files panel isn't on screen")
   return box
 }
 
-/** Where the divider is across the window, in pixels. */
 async function dividerX(page: Page): Promise<number> {
   return (await dividerBox(page)).x
 }
 
-/** Show the Files panel beside the runbook, once it has finished sliding in. */
 async function showFiles(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Show generated files" }).click()
   await settled(page)
@@ -686,8 +600,6 @@ test("the divider between the runbook and the panel drags, keeps its place acros
   launch,
 }) => {
   let { app, page } = await open(launch)
-  // Hidden, the panel's show button stands beside the runbook's card, at
-  // its top, not at the window's edge.
   const card = await page.locator(".runbook").boundingBox()
   const show = await page.getByRole("button", { name: "Show generated files" }).boundingBox()
   if (!card || !show) throw new Error("The runbook's card or the show button isn't on screen")
@@ -696,7 +608,6 @@ test("the divider between the runbook and the panel drags, keeps its place acros
   expect(Math.abs(show.y - card.y)).toBeLessThan(2)
   await showFiles(page)
   const defaultX = await dividerX(page)
-  // The divider takes the layout its stripe's 6px: the panel starts there.
   expect((await panelBox(page)).x - defaultX).toBeCloseTo(6, 1)
 
   await dragBy(page, divider(page), 120)
@@ -705,10 +616,8 @@ test("the divider between the runbook and the panel drags, keeps its place acros
   await app.close()
   ;({ app, page } = await open(launch, { resumed: true }))
   await showFiles(page)
-  // The saved width comes from the engine's settings after the page draws.
   await expect.poll(async () => Math.abs((await dividerX(page)) - (defaultX + 120))).toBeLessThan(1)
 
-  // The panel keeps at least 25rem (400px): the divider stops short of it.
   await dragBy(page, divider(page), WINDOW_WIDTH)
   const panel = await panelBox(page)
   expect(panel.width).toBeGreaterThanOrEqual(400)

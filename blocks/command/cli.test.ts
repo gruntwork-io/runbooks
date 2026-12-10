@@ -4,12 +4,6 @@ import * as nodeFs from "node:fs"
 import * as os from "node:os"
 import * as nodePath from "node:path"
 
-// Command with a real bash, the real file system and the real engine, through
-// the `runbooks test` entry point, as an author runs it: no window. The
-// command runs with only PATH from this process's environment, a home and a
-// temporary folder of its own, and no bun cache, so the test sees whether it
-// wrote there.
-
 const MAIN = nodePath.resolve(import.meta.dirname, "../../packages/cli/src/main.ts")
 const folder = nodeFs.realpathSync(
   nodeFs.mkdtempSync(nodeFs.realpathSync(os.tmpdir()) + "/runbooks-command-cli-"),
@@ -45,7 +39,6 @@ const runbooksTest = (
   return { code: ran.status, out: ran.stdout + ran.stderr, home }
 }
 
-/** A value that runs a command, splits and globs, if bash reads it as code. */
 const HOSTILE = "it's $(touch pwned) * `touch pwned`"
 
 const TEST_FILE = `version: 1
@@ -81,7 +74,6 @@ describe("runbooks test, on a runbook of commands", () => {
       ].join("\n"),
       "scripts/use.sh": [
         "#!/bin/bash",
-        // Another tool's `{{ }}` reaches bash as written.
         `format='{{.Names}}'; [ "\${#format}" = 10 ] || exit 1`,
         `[ "$VALUE" = ${shellQuoted(HOSTILE)} ] || exit 1`,
         `[ "$COUNT" = 2 ] || exit 1`,
@@ -98,7 +90,6 @@ describe("runbooks test, on a runbook of commands", () => {
   })
 
   it("shows a 100 MB line with no newline as its start, and says how much of it was cut", () => {
-    // --verbose prints each log line as it comes.
     const { code, out } = runbooksTest(
       "long-line",
       {

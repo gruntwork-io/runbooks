@@ -28,7 +28,7 @@ describe("authHintForHost (golang parity)", () => {
   it.each([
     ["github.com", "GITHUB_TOKEN", "gh auth login"],
     ["gitlab.com", "GITLAB_TOKEN", "glab auth login"],
-    ["GitHub.com", "GITHUB_TOKEN", "gh auth login"], // case-insensitive
+    ["GitHub.com", "GITHUB_TOKEN", "gh auth login"],
     ["GitLab.com", "GITLAB_TOKEN", "glab auth login"],
   ])("%s → %s / %s", (host, envRemedy, cliCmd) => {
     expect(authHintForHost(host)).toEqual({ envRemedy, cliCmd })
@@ -39,8 +39,6 @@ describe("authHintForHost (golang parity)", () => {
   })
 
   it("includes --hostname and the GITLAB_HOST binding for self-hosted GitLab instances", () => {
-    // GITLAB_TOKEN alone is only released to GITLAB_HOST's instance, so
-    // the env remedy for a non-default host must name both halves.
     expect(authHintForHost("gitlab.corp.example")).toEqual({
       envRemedy: "GITLAB_TOKEN and GITLAB_HOST=gitlab.corp.example",
       cliCmd: "glab auth login --hostname gitlab.corp.example",
@@ -48,17 +46,12 @@ describe("authHintForHost (golang parity)", () => {
   })
 })
 
-// A person pastes the command, so the owner quotes the host (`shellWord`), and the command ends
-// the hint, in no quotes of its own, which a copy could take with it.
-
 describe("the host in the command an auth hint names", () => {
-  /** The shells a person may paste into: one not installed here is a named skip, not a silent drop. */
   const SHELLS = ["sh", "bash", "zsh", "dash", "ksh"].map((shell) => ({
     shell,
     installed: spawnSync("sh", ["-c", `command -v ${shell}`]).status === 0,
   }))
 
-  /** The hint a failed clone of `source` gives, from the source as parsed. */
   const hintFor = (source: string, opts: { hadToken: boolean; provider?: "github" | "gitlab" }) => {
     const parsed = Effect.runSync(parseRemoteSource(source))
     return classifyCloneError({
@@ -70,11 +63,6 @@ describe("the host in the command an auth hint names", () => {
     }).hint
   }
 
-  /**
-   * Each argument `command` gives the program it names, run by `shell` in a
-   * fresh folder with a stub of that program on PATH printing each one
-   * NUL-ended, and a stub `id` that leaves a file if anything runs it.
-   */
   const run = (shell: string, command: string) => {
     const home = nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), "auth-hint-"))
     try {
@@ -388,7 +376,6 @@ describe("authHintForHost: GitHub enterprise hosts", () => {
       envRemedy: "GH_ENTERPRISE_TOKEN and GH_HOST=ghes.example.com",
       cliCmd: "gh auth login --hostname ghes.example.com",
     })
-    // lowercased, port kept
     expect(authHintForHost("GHES.example.com:8443", "github")).toEqual({
       envRemedy: "GH_ENTERPRISE_TOKEN and GH_HOST=ghes.example.com:8443",
       cliCmd: "gh auth login --hostname ghes.example.com:8443",
@@ -518,8 +505,7 @@ describe("classifyCloneError: SSH and owner-less sources", () => {
     "ssh: Could not resolve hostname git.corp.net: nodename nor servname provided, or not known",
     "ssh: connect to host git.corp.net port 22: Connection refused",
   ])("an SSH network failure is a network error, not a key problem: %s", (sshStderr) => {
-    // After any ssh failure git adds "Could not read from remote repository",
-    // which on its own reads as an auth failure.
+    // After any ssh failure git adds "Could not read from remote repository", which alone reads as an auth failure.
     const result = classifyCloneError({
       host: "git.corp.net",
       owner: "o",
@@ -610,11 +596,6 @@ describe("removeClones", () => {
   })
 })
 
-// The whole remote open against real git. The true boundaries are replaced: the remote host
-// (git's own url.<base>.insteadOf, in a global config of the test's own, points it at a local
-// fixture repo), ssh (a stub first on PATH), and the user's credential store (a VcsCredentials
-// that hands out TOKEN for any host).
-
 describe("resolveRemoteRunbook (real git)", () => {
   const TOKEN = "ghp_REMOTE_OPEN_TEST_TOKEN"
   const AUTH_HEADER = `Authorization: Basic ${btoa(`x-access-token:${TOKEN}`)}`
@@ -648,15 +629,12 @@ describe("resolveRemoteRunbook (real git)", () => {
   ).pipe(Layer.provide(ChildProcessSpawnerLive))
   const credentials: VcsCredentialsShape = {
     enumerateGitHubHosts: () => Effect.succeed({ configHosts: [], defaultHost: "github.com" }),
-    // Every host counts as GitHub, so only the transport decides whether a
-    // token is looked up.
     detectProvider: () => Effect.succeed("github" as const),
     tokenForHost: (host: string) =>
       Effect.sync(() => {
         tokenLookups.push(host)
         return TOKEN
       }),
-    // The rest aren't reached by a clone.
     detectGitHubEnv: () => Effect.die("detectGitHubEnv not used"),
     detectGitHubCli: () => Effect.die("detectGitHubCli not used"),
     detectGitLabEnv: () => Effect.die("detectGitLabEnv not used"),
@@ -682,7 +660,6 @@ describe("resolveRemoteRunbook (real git)", () => {
       Effect.flip(resolveRemoteRunbook(source, folder)).pipe(Effect.provide(testLayer)),
     )
   const openError = (source: string) => openErrorIn(clones, source)
-  /** Whether a `git <subcommand>` ran with TOKEN's auth header in its environment. */
   const sentToken = (subcommand: string) =>
     spawns.some(
       (s) =>
@@ -691,7 +668,6 @@ describe("resolveRemoteRunbook (real git)", () => {
     )
   const tokenInAnyArg = () => spawns.some((s) => s.args.some((arg) => arg.includes(TOKEN)))
 
-  /** Sets (or, with undefined, unsets) a variable until the describe ends. */
   const setEnv = (key: string, value: string | undefined) => {
     if (!(key in savedEnv)) savedEnv[key] = process.env[key]
     if (value === undefined) delete process.env[key]
@@ -704,9 +680,6 @@ describe("resolveRemoteRunbook (real git)", () => {
     )
     clones = nodePath.join(root, "user data", "v1", "clones")
 
-    // git runs sandboxed: a HOME of its own, the test's global config and no
-    // system config, and only the file and ssh transports, so no test can
-    // reach a real host over http(s). Nothing inherited picks the ssh client.
     const home = nodePath.join(root, "home")
     nodeFs.mkdirSync(home)
     const remotes = nodePath.join(root, "remotes")
@@ -732,7 +705,6 @@ describe("resolveRemoteRunbook (real git)", () => {
     ])
       setEnv(name, undefined)
 
-    // ssh stub: fails the way a real ssh would, with whatever FAKE_SSH_STDERR says.
     const bin = nodePath.join(root, "bin")
     nodeFs.mkdirSync(bin)
     nodeFs.writeFileSync(
@@ -742,11 +714,9 @@ describe("resolveRemoteRunbook (real git)", () => {
     )
     setEnv("PATH", `${bin}${nodePath.delimiter}${process.env.PATH ?? ""}`)
 
-    // Outside the clone: what a symlink in the repo points at.
     nodeFs.mkdirSync(nodePath.join(root, "outside"))
     nodeFs.writeFileSync(nodePath.join(root, "outside", "runbook.mdx"), "# outside\n")
 
-    // The remote: git.example.com/org/repo.git.
     const repo = nodePath.join(remotes, "org", "repo.git")
     nodeFs.mkdirSync(nodePath.join(repo, "runbooks", "vpc"), { recursive: true })
     nodeFs.mkdirSync(nodePath.join(repo, "docs"))
@@ -758,8 +728,7 @@ describe("resolveRemoteRunbook (real git)", () => {
     git(repo, "add", ".")
     git(repo, "commit", "-m", "initial")
 
-    // Remotes with their runbook at the root: git.example.com/org/setup-vpc.git,
-    // and org/aux.git, whose name Windows reserves for a device.
+    // org/aux.git is there because Windows reserves the name aux for a device.
     for (const [name, heading] of [
       ["setup-vpc", "Setup VPC"],
       ["aux", "Aux"],
@@ -889,8 +858,6 @@ describe("resolveRemoteRunbook (real git)", () => {
   })
 
   it("the ref lookup and the clone both run the user's core.sshCommand, in batch mode", async () => {
-    // A url.<ssh>.insteadOf rewrite sends even an https browser URL over ssh,
-    // so the ls-remote must wrap the same ssh client as the clone.
     setEnv("GIT_CONFIG_COUNT", "1")
     setEnv("GIT_CONFIG_KEY_0", "core.sshCommand")
     setEnv("GIT_CONFIG_VALUE_0", "ssh -i /keys/id_work")
@@ -912,8 +879,6 @@ describe("resolveRemoteRunbook (real git)", () => {
   }, 30_000)
 
   it("runs no command that the config of a repository-looking folder around its clones names", async () => {
-    // A folder git would take for a bare repository, whose config names an
-    // ssh command. The clone's git starts in the clones folder below it.
     const looksBare = nodePath.join(root, "looks-bare")
     const marker = nodePath.join(root, "ran-the-folder-ssh-command")
     const command = nodePath.join(root, "bin", "folder-ssh")
@@ -945,8 +910,6 @@ describe("resolveRemoteRunbook (real git)", () => {
   }, 30_000)
 
   it("an http:// auth failure says tokens need https, not which token to set", async () => {
-    // The fixture has no such repo; git's "does not appear to be a git
-    // repository" reads as not found, which a hidden repository also is.
     const err = await openError("git::http://git.example.com/org/missing.git//runbooks/vpc")
     expect(err.message).toBe(
       "authentication required for git.example.com/org/missing: access tokens are sent only over https, so use an https:// URL, or check that the repository exists",
@@ -998,8 +961,6 @@ describe("resolveRemoteRunbook (real git)", () => {
   )
 
   it("a failed ref lookup gets the classified hint and never clones on a guessed ref", async () => {
-    // The fixture has no such repo, so the ls-remote that splits the browser
-    // URL's ref and path fails ("does not appear to be a git repository").
     const err = await openError("https://git.example.com/org/missing/tree/main/runbooks/vpc")
 
     expect(err.message).toBe(
@@ -1012,9 +973,6 @@ describe("resolveRemoteRunbook (real git)", () => {
   }, 30_000)
 
   describe("a git whose failure floods its error", () => {
-    // A stub git first on PATH, as a remote that sends `remote:` lines
-    // without end would make git print them: 400,000 lines, then git's
-    // own last word.
     const FLOOD = 400_000
     const LAST = "fatal: the remote hung up after all that"
     let savedPath: string | undefined
@@ -1061,8 +1019,6 @@ describe("resolveRemoteRunbook (real git)", () => {
   })
 
   describe("a server that takes the connection and never answers", () => {
-    // stall.example.com goes to it. git gives up after 2 seconds without a
-    // byte, as the app's environment says; gitSpawnEnv sets the rest.
     const held = new Set<nodeNet.Socket>()
     const server = nodeNet.createServer((socket) => void held.add(socket))
     const STALL = { GIT_ALLOW_PROTOCOL: "file:ssh:http", GIT_HTTP_LOW_SPEED_TIME: "2" }

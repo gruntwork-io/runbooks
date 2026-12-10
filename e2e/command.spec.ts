@@ -1,22 +1,3 @@
-/**
- * Command in the window, end to end: each of Command's test runbooks
- * (blocks/command/testdata) opened in place and trusted through the trust
- * prompt, then run in the window as its runbook_test.yml runs it, block by
- * block: each block's status, log and outputs as the window shows them, and
- * what its script left on disk, and the messages runbook's words in the
- * status line in place of the window's. The stop runbook's test is
- * packages/cli/src/main.test.ts's: it stops the run, here with Stop.
- *
- * terragrunt-plan's runs against its stand-in terragrunt (its test-stubs),
- * which writes the plans OpenTofu wrote for its change where the script
- * points it: View Plan shows them above the log, and Show in logs filters
- * the log to a unit's lines.
- *
- * The suite's command-preview runbook (e2e/runbooks) checks what a Command
- * shows of its next run before Run: its script, its env as a run would get
- * it, following the form it reads; Run runs what it shows; and a sensitive
- * value never shows.
- */
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
@@ -25,10 +6,9 @@ import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "command", "testdata", name)
-/** A runbook of the e2e suite's own (e2e/runbooks). */
 const runbook = (name: string) => path.join(import.meta.dirname, "runbooks", name)
 
-/** Whether `pid` is a live process: a zombie waiting to be reaped has ended. */
+/** A zombie waiting to be reaped has ended, so it is not a live process. */
 function alive(pid: number): boolean {
   const stat = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).stdout
   return stat.trim() !== "" && !stat.trim().startsWith("Z")
@@ -47,8 +27,7 @@ test.describe("Command in the window", () => {
     await trust(page)
 
     await expect(setup).toHaveAttribute("data-status", "Idle")
-    // consume reads setup's output and variables. Its env's chip for that output is a button too, and
-    // its name ("Waiting for setup to run.") holds "run".
+    // The env's chip for that output is a button too, and its name ("Waiting for setup to run.") holds "run".
     await expect(consume.getByText("Waiting for:")).toBeVisible()
     await expect(consume.getByRole("button", { name: "Run", exact: true })).toBeDisabled()
 
@@ -58,7 +37,6 @@ test.describe("Command in the window", () => {
     await expect(setup.getByLabel("Log output", { exact: true })).toHaveText(
       /^\[[\dTZ:-]+\] \[INFO\] +setting up\n$/,
     )
-    // Started with the time the engine took it: the stylesheet's, so no text of the log's.
     await expect(
       setup.getByLabel("Log output", { exact: true }).locator("[data-log-line]"),
     ).toHaveAttribute("data-time", /^\d{1,2}:\d{2}:\d{2}/)
@@ -99,26 +77,22 @@ test.describe("Command in the window", () => {
     const fails = page.locator("#runbook-block-fails")
     await trust(page)
 
-    // The messages read Name and Token, which have no value yet: neither block waits.
     await expect(greet).toHaveAttribute("data-status", "Idle")
     await expect(fails).toHaveAttribute("data-status", "Idle")
 
     await who.getByRole("textbox", { name: "Name" }).fill("Ada")
     await who.getByRole("textbox", { name: "Token" }).fill("tok-FAKE-e2e-77")
     await who.getByRole("button", { name: "Submit", exact: true }).click()
-    // The Submit renews greet's next run: a Run of the one drawn before it is refused.
     await expect(who).toHaveAttribute("data-status", "Done")
 
     await greet.getByRole("button", { name: "Run" }).click()
     await expect(greet).toHaveAttribute("data-status", "Done")
-    // In place of "Done": its markdown drawn, and the sensitive token redacted.
     await expect(greet.locator(".block-status")).toHaveText("Greeted Ada with <redacted>")
     await expect(greet.locator(".block-status strong")).toHaveText("Ada")
     await expect(page.getByText("tok-FAKE-e2e-77")).toHaveCount(0)
 
     await fails.getByRole("button", { name: "Run" }).click()
     await expect(fails).toHaveAttribute("data-status", "Failed")
-    // In place of "Failed: The script exited with code 1."
     await expect(fails.locator(".block-status")).toHaveText("Could not greet Ada: read the log")
   })
 
@@ -132,7 +106,6 @@ test.describe("Command in the window", () => {
     const later = page.locator("#runbook-block-later")
     const envOf = (block: Locator) => block.getByRole("region", { name: "Environment variables" })
     const TOKEN = "tok-FAKE-e2e-preview-31"
-    // greet's and later's markup, text and attributes, which never hold the token.
     const holdingToken = async () => {
       const held: string[] = []
       for (const [id, frame] of [
@@ -144,14 +117,10 @@ test.describe("Command in the window", () => {
     }
     await trust(page)
 
-    // Before Run, and before the form is submitted: the script as written, its env with the
-    // form's starting value, and the sensitive Token by its name only. Token is empty, so greet
-    // waits for it and offers no Run.
     const script = greet.getByLabel("Script", { exact: true })
     await expect(script).toHaveText(
       'echo "Hello, $GREETING_NAME" && echo "token: ${#API_TOKEN} characters" && echo "greeted=$GREETING_NAME" >> "$RUNBOOK_OUTPUT"',
     )
-    // Capped at 16rem, so a long script scrolls inside its box and leaves Run in reach.
     await expect(script).toHaveCSS("max-height", "256px")
     await expect(envOf(greet).locator("dt")).toHaveText(["GREETING_NAME", "API_TOKEN"])
     await expect(envOf(greet).locator("dd")).toHaveText(["world", "Token hidden: it is sensitive"])
@@ -169,13 +138,11 @@ test.describe("Command in the window", () => {
     await expect(envOf(greet).locator("dd")).toHaveText(["Ada", "Token hidden: it is sensitive"])
     expect(await holdingToken()).toEqual([])
 
-    // Typed after the Submit, a value shows at once, and Run runs what the window shows.
     await who.getByRole("textbox", { name: "Name" }).fill("Bob")
     await expect(envOf(greet).locator("dd")).toHaveText(["Bob", "Token hidden: it is sensitive"])
     await greet.getByRole("button", { name: "Run", exact: true }).click()
     await expect(greet).toHaveAttribute("data-status", "Done")
     await expect(greet).toHaveAttribute("data-outcome", "success")
-    // The run got the hidden token: the script prints its length, never the token.
     const log = greet.getByLabel("Log output", { exact: true })
     await expect(log).toContainText("Hello, Bob")
     await expect(log).toContainText(`token: ${TOKEN.length} characters`)
@@ -187,7 +154,6 @@ test.describe("Command in the window", () => {
   test("stops a running Command with Stop: it says it was cancelled, and none of its processes outlives it", async ({
     launch,
   }, testInfo) => {
-    // The script writes its own pid and its two sleeps' here (scripts/sleeps.sh).
     const pidsFile = testInfo.outputPath("pids")
     const pids = () =>
       fs.existsSync(pidsFile)
@@ -209,11 +175,9 @@ test.describe("Command in the window", () => {
 
       await sleeps.getByRole("button", { name: "Stop" }).click()
       await expect(sleeps.locator(".block-status")).toHaveText("Cancelled")
-      // The block answered once its processes had ended.
       expect(pids().filter(alive)).toEqual([])
       await expect(sleeps.getByRole("button", { name: "Run" })).toBeVisible()
     } finally {
-      // A failed test may leave the script's processes running.
       for (const pid of pids().filter(alive)) process.kill(pid, "SIGKILL")
     }
   })
@@ -222,7 +186,6 @@ test.describe("Command in the window", () => {
     launch,
   }) => {
     const folder = fs.realpathSync(testdata("terragrunt-plan"))
-    // As its runbook_test.yml runs it: the stand-in terragrunt first on PATH.
     const { page } = await launch({
       args: [folder],
       env: { PATH: `${path.join(folder, "test-stubs", "bin")}:/usr/bin:/bin` },
@@ -250,9 +213,7 @@ test.describe("Command in the window", () => {
     await expect(
       viewPlan.getByRole("img", { name: /^2 to destroy, 1 to replace, 3 to change\./ }),
     ).toBeVisible()
-    // dev and staging change, in the stack's order; prod changes nothing, and folds.
     const units = viewPlan.getByRole("region", { name: "Units" })
-    // Each row's crumb: the unit's parent, then its own name.
     await expect(units.getByRole("button", { name: /^subscriptions\/(dev|staging): / })).toHaveText(
       [/^subscriptions \/ dev/, /^subscriptions \/ staging/],
     )

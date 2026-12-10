@@ -6,11 +6,9 @@ const context = (text: string): DiffLine => ({ kind: "context", text })
 const deletion = (text: string): DiffLine => ({ kind: "deletion", text })
 const addition = (text: string): DiffLine => ({ kind: "addition", text })
 
-/** Lines `from` to `to` of an unchanged file, each its number. */
 const unchanged = (from: number, to: number) =>
   Array.from({ length: to - from + 1 }, (_, i) => context(String(from + i)))
 
-/** Each section's tag, and its lines' texts. */
 const shape = (lines: ReadonlyArray<DiffLine>) =>
   diffSections(lines).map((section) => [
     section._tag === "Folded" ? `Folded ${section.at}` : "Shown",

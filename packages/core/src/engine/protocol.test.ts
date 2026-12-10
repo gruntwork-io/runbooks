@@ -137,26 +137,21 @@ import {
 const session = Schema.decodeUnknownSync(SessionId)("s1")
 const blockId = Schema.decodeUnknownSync(BlockId)
 
-/** A decode that refuses a key its schema doesn't name, as the MCP server decodes a call's arguments. */
 const STRICT = { onExcessProperty: "error" } as const
 
-/** A configured block of each class but a task, as `DocumentBlock` has it: what makes one of another class. */
 const OTHER_THAN_TASK = [
   { class: "display", step: false, effects: [] },
   { class: "form", step: true, effects: [] },
   { class: "credential", step: true, effects: [] },
 ] as const
 
-/** A status of a block with a lifecycle: a form's, task's or credential block's view has one. */
 const idle = { _tag: "Idle" } as const
 
-/** `view`, which the test made a task's: any other fails the test. */
 const taskView = (view: BlockView) => {
   if (view.class !== "task") throw new Error(`Expected a task's view, got a ${view.class} block's.`)
   return view
 }
 
-/** `view`, which the test made a form's: any other fails the test. */
 const formView = (view: BlockView) => {
   if (view.class !== "form") throw new Error(`Expected a form's view, got a ${view.class} block's.`)
   return view
@@ -169,7 +164,6 @@ const at = DateTime.makeUnsafe("2026-11-24T12:00:00Z")
 
 const unused = () => Effect.die("not used in this test")
 
-/** A stand-in engine: just enough to show each kind of answer crossing the protocol. */
 const Handlers = EngineProtocol.toLayer({
   OpenSession: unused,
   CloseSession: unused,
@@ -263,11 +257,9 @@ const Handlers = EngineProtocol.toLayer({
   TakeLaunchNotice: unused,
 })
 
-/** What each transport does: say who is calling. */
 const callerIs = (origin: Origin) =>
   Layer.succeed(CallerMiddleware)((effect) => Effect.provideService(effect, Caller, { origin }))
 
-/** The engine's agent access check, letting every caller through: its own tests are inProcess.test.ts's. */
 const everyoneThrough = Layer.succeed(AgentAccessMiddleware)((effect) => effect)
 
 const withClient = <A, E>(
@@ -328,7 +320,6 @@ describe("engine protocol", () => {
   })
 
   it("refuses a SetValues value nested deeper than a form's values may be, as a malformed command, not a defect", () => {
-    // An untyped caller's JSON, as the server decodes it: MCP sends what an agent wrote.
     const set = Schema.decodeUnknownExit(Schema.toCodecJson(SetValues.payloadSchema))
     let deep: unknown = "x"
     for (let level = 0; level < 10_000; level++) deep = [deep]
@@ -594,7 +585,6 @@ describe("engine protocol", () => {
     })
     const longest = logged("x".repeat(16_384))
     expect(Schema.decodeUnknownSync(json)(Schema.encodeSync(json)(longest))).toEqual(longest)
-    // When the line was taken goes out as ISO text, as the envelope's does.
     expect(JSON.stringify(Schema.encodeSync(json)(logged("hi")))).toContain(
       '"lines":[{"stream":"stdout","text":"hi","at":"2026-11-24T12:00:00.000Z"}]',
     )
@@ -619,7 +609,6 @@ describe("engine protocol", () => {
   })
 
   it("carries Events' refusal of a sequence not logged through JSON, as the typed error", () => {
-    // A stream's error crosses in the exit that ends it.
     const json = Schema.toCodecJson(Rpc.exitSchema(Events))
     const refused = new UnknownSequence({ session, after: 5, next: 2 })
     const wire = JSON.parse(JSON.stringify(Schema.encodeSync(json)(Exit.fail(refused))))
@@ -628,7 +617,6 @@ describe("engine protocol", () => {
   })
 
   it("carries the contract's instruction, every kind of step, through JSON", () => {
-    // The contract's steps, and a text step's tree beside its markdown.
     expectTypeOf<Omit<Extract<Instruction[number], { kind: "text" }>, "tree">>().toEqualTypeOf<
       Extract<ContractInstruction[number], { kind: "text" }>
     >()
@@ -731,13 +719,11 @@ describe("engine protocol", () => {
     const view = taskView(Schema.decodeUnknownSync(json)({ ...base, notices }))
     expect([...(view.notices ?? [])]).toEqual(notices)
     expect(Schema.encodeSync(json)(view)).toEqual({ ...base, notices })
-    // None is no key, not an empty list; one past the limit, or one without its message, is no view.
     expect(taskView(Schema.decodeUnknownSync(json)(base)).notices).toBeUndefined()
     for (const wrong of [[], [...notices, notice(LIMITS.maxNotices)], [{ heading: "Gone" }]])
       expect(() => Schema.decodeUnknownSync(json)({ ...base, notices: wrong })).toThrow(
         /at \["notices"\]/,
       )
-    // Each text at most its limit, as a question's.
     const long = "x".repeat(LIMITS.maxNoticeChars + 1)
     for (const text of ["heading", "message"] as const) {
       expect(() =>
@@ -829,7 +815,6 @@ describe("engine protocol", () => {
               {
                 heldLine: 1,
                 diskLine: 1,
-                // 8 for the path, 2 for the "y" line, and 1 for this line's ending.
                 lines: [line("deletion", "x".repeat(length - 11)), line("addition", "y")],
               },
             ],
@@ -907,7 +892,6 @@ describe("engine protocol", () => {
         viewData: read(note(LIMITS.maxViewDataChars + 1)),
       }),
     ).toThrow(/at \["viewData"\]/)
-    // Waiting names what for; a credential block reads nothing for its view.
     expect(() =>
       Schema.decodeUnknownSync(view)({ ...base, viewData: { _tag: "Waiting", by: [] } }),
     ).toThrow(/at \["viewData"\]/)
@@ -958,7 +942,6 @@ describe("engine protocol", () => {
         ],
       },
     ]
-    // 8 for the path, and 1 for each line's ending.
     expect(decode(onDisk(blankLines(65_528))).filesOnDisk?.files).toHaveLength(1)
     expect(() => decode(onDisk(blankLines(65_529)))).toThrow(/at \["filesOnDisk"\]/)
 
@@ -997,7 +980,6 @@ describe("engine protocol", () => {
       /at \["blocks"\]/,
     )
 
-    // Person only, as TrustSession is.
     const errors = Schema.toCodecJson(ReloadFiles.errorSchema)
     const refused = {
       _tag: "Forbidden",
@@ -1055,7 +1037,6 @@ describe("engine protocol", () => {
       /at \["files"\]\[0\]\["language"\]/,
     )
 
-    // A person and an agent may both read them, as GetBlock.
     const errors = Schema.toCodecJson(GetScriptFiles.errorSchema)
     const unknown = { _tag: "UnknownBlock", session: "s1", block: "gone" }
     expect(
@@ -1094,7 +1075,6 @@ describe("engine protocol", () => {
     expect(() => decode({ ...read, folder: "generated" })).toThrow(/Expected an absolute path/)
     expect(() => decode({ ...read, truncated: false })).toThrow(/at \["truncated"\]/)
 
-    // A path stays inside the folder: relative, its parts joined with `/`, none `.` or `..`.
     const named = (path: string) => ({
       folder: "/work/s1/generated",
       files: [{ path, size: 0, content: { _tag: "Text", text: "" } }],
@@ -1103,7 +1083,6 @@ describe("engine protocol", () => {
     for (const outside of ["", "/etc/passwd", "../up", "a/../b", "./a", "a/.", "a//b", "a/"])
       expect(() => decode(named(outside)), outside).toThrow(/at \["files"\]\[0\]\["path"\]/)
 
-    // Bounded: files, one file's text, and every text together.
     const text = (chars: number) => ({ _tag: "Text", text: "x".repeat(chars) })
     const file = (i: number, content: unknown) => ({ path: `f${i}`, size: 1, content })
     const many = Array.from({ length: LIMITS.maxGeneratedFiles + 1 }, (_, i) =>
@@ -1124,7 +1103,6 @@ describe("engine protocol", () => {
       /Expected at most 4194304 characters of text/,
     )
 
-    // Person only: an agent's is Forbidden, as the engine refuses it.
     const errors = Schema.decodeUnknownSync(Schema.toCodecJson(GetGeneratedFiles.errorSchema))
     const refused = {
       _tag: "Forbidden",
@@ -1206,7 +1184,6 @@ describe("engine protocol", () => {
       expect(() => decode(lines(bad)), JSON.stringify(bad)).toThrow(/\["review"\]/)
     expect(() => decode(withFile({ review: { _tag: "Removed" } }))).toThrow(/\["review"\]/)
 
-    // What the person reviewed: each file by its path, with the hash it was given.
     const payload = Schema.decodeUnknownSync(Schema.toCodecJson(ReviewGeneratedFiles.payloadSchema))
     const reviewed = { session: "s1", files: [{ path: "a.md", hash: fileHash }, { path: "e.log" }] }
     expect(payload(reviewed)).toEqual({ session, files: reviewed.files })
@@ -1222,7 +1199,6 @@ describe("engine protocol", () => {
       LIMITS.maxGeneratedFiles,
     )
 
-    // Person only: an agent's is Forbidden, as the engine refuses it.
     const errors = Schema.decodeUnknownSync(Schema.toCodecJson(ReviewGeneratedFiles.errorSchema))
     const refused = {
       _tag: "Forbidden",
@@ -1310,7 +1286,6 @@ describe("engine protocol", () => {
       /at \["files"\]\[0\]\["additions"\]/,
     )
 
-    // A path stays inside the repository, as a generated file's in its folder.
     const named = (path: string) => ({
       folder: "/r",
       files: [{ path, change: "created", additions: 0, deletions: 0, diff: { _tag: "Binary" } }],
@@ -1320,7 +1295,6 @@ describe("engine protocol", () => {
     for (const outside of ["", "/etc/passwd", "../up", "a/../b", "./a", "a/.", "a//b", "a/"])
       expect(() => decode(named(outside)), outside).toThrow(/at \["files"\]\[0\]\["path"\]/)
 
-    // Bounded: the files listed, and every file's lines together.
     const file = (i: number, diff: unknown) => ({
       path: `f${i}`,
       change: "modified",
@@ -1337,7 +1311,6 @@ describe("engine protocol", () => {
     expect(decode({ folder: "/r", files: many.slice(1), total: 9000 }).files).toHaveLength(
       LIMITS.maxRepositoryChanges,
     )
-    // A line counts its text and its line ending.
     const lines = (chars: number) => ({
       _tag: "Lines",
       lines: [line("context", "x".repeat(chars - 1))],
@@ -1348,7 +1321,6 @@ describe("engine protocol", () => {
       /Expected at most 4194304 characters of diff lines/,
     )
 
-    // Person only, both: an agent's is Forbidden, as the engine refuses it.
     const errors = Schema.decodeUnknownSync(Schema.toCodecJson(GetRepositoryChanges.errorSchema))
     const refused = {
       _tag: "Forbidden",
@@ -1403,7 +1375,6 @@ describe("engine protocol", () => {
     const payload = Schema.decodeUnknownSync(Schema.toCodecJson(GetRepositoryFolder.payloadSchema))
     expect(payload({ session: "s1", block: "repo" })).toEqual({ session, block: blockId("repo") })
     expect(() => payload({ session: "s1", block: "repo", path: "../up" })).toThrow(/\["path"\]/)
-    // A name is one part of a path; the list is bounded.
     for (const name of ["", ".", "..", "a/b"])
       expect(
         () =>
@@ -1467,10 +1438,7 @@ describe("engine protocol", () => {
 
   it("holds each key of a block's summary and view only on the classes that have it, through JSON", () => {
     type Keys<U, C> = keyof Extract<U, { readonly class: C }>
-    // A person's mark that a block is done is every class's.
     type Head = "block" | "tag" | "class" | "title" | "actions" | "hidden" | "markedDone"
-    // A display block has no lifecycle; only a task asks a question; an approval is a run's or a sign-in's;
-    // only a form's or a task's own fields may hold its run.
     expectTypeOf<Keys<BlockSummary, "display">>().toEqualTypeOf<Head>()
     expectTypeOf<Keys<BlockSummary, "form">>().toEqualTypeOf<Head | "status" | "runNeedsInput">()
     expectTypeOf<Keys<BlockSummary, "task">>().toEqualTypeOf<
@@ -1481,8 +1449,6 @@ describe("engine protocol", () => {
     type CredentialSummary = Extract<BlockSummary, { readonly class: "credential" }>
     expectTypeOf<NonNullable<TaskSummary["approval"]>["action"]>().toEqualTypeOf<"run">()
     expectTypeOf<"run">().not.toExtend<NonNullable<CredentialSummary["approval"]>["action"]>()
-    // A run's log, files, findings, plan, labels and notices are a task's; a sign-in's state, and the
-    // actions it takes, a credential block's.
     type Lifecycle = Head | "status" | "sequence" | "outputs" | "filesOnDisk"
     expectTypeOf<Keys<BlockView, "display">>().toEqualTypeOf<
       Head | "sequence" | "filesOnDisk" | "viewData"
@@ -1538,7 +1504,6 @@ describe("engine protocol", () => {
       ["credential", "viewData", { _tag: "Reading" }],
       ["task", "credential", { _tag: "Ready" }],
     ]
-    // A client that checks the schema refuses another class's key; one that doesn't drops it.
     for (const [kind, key, value] of elsewhere) {
       const view = { ...minimal[kind], [key]: value }
       expect(() => Schema.decodeUnknownSync(json, STRICT)(view)).toThrow(
@@ -1551,7 +1516,6 @@ describe("engine protocol", () => {
 
   it("holds each key of a document's block only on the classes that carry it, configured or not", () => {
     type Configured<C> = Extract<DocumentBlock, { readonly _tag: "Configured"; readonly class: C }>
-    // The keys of each variant, as a form has two: a step, and a task's own form.
     type Keys<T> = T extends unknown ? keyof T : never
     type Head =
       | "_tag"
@@ -1570,7 +1534,6 @@ describe("engine protocol", () => {
       | "effects"
       | "props"
       | "markdown"
-    // A page is a display block's; a task's own form is a form's; a run's words, scripts and icon a task's.
     expectTypeOf<Keys<Configured<"display">>>().toEqualTypeOf<
       Head | "page" | "viewDataDoes" | "showWhen"
     >()
@@ -1587,7 +1550,6 @@ describe("engine protocol", () => {
       | "icon"
     >()
     expectTypeOf<Keys<Configured<"credential">>>().toEqualTypeOf<Head>()
-    // A display or form block declares no effect, and only a task's own form is no step.
     expectTypeOf<Configured<"display" | "form">["effects"]>().toEqualTypeOf<readonly []>()
     expectTypeOf<Configured<"display">["step"]>().toEqualTypeOf<false>()
     expectTypeOf<Configured<"task" | "credential">["step"]>().toEqualTypeOf<true>()
@@ -1652,20 +1614,16 @@ describe("engine protocol", () => {
     expect(taskView(Schema.decodeUnknownSync(json)({ ...probe, labels: twoWords })).labels).toEqual(
       twoWords,
     )
-    // A form's button is Submit, and a credential block's view has its own words: neither has the key.
     for (const kind of ["form", "credential"])
       expect(() => Schema.decodeUnknownSync(json, STRICT)({ ...probe, class: kind })).toThrow(
         /Expected no excess property\n  at \["labels"\]/,
       )
-    // A size the window has no name for is refused.
     expect(() =>
       Schema.decodeUnknownSync(json)({ ...probe, labels: { ...probe.labels, size: "huge" } }),
     ).toThrow(/at \["labels"\]\["size"\]/)
-    // Both words, or neither.
     expect(() => Schema.decodeUnknownSync(json)({ ...probe, labels: { run: "Probe" } })).toThrow(
       /at \["labels"\]\["running"\]/,
     )
-    // The document says none: a block's words follow the values it reads, which its view does.
     expect("labels" in DocumentBlock.members[0].fields).toBe(false)
   })
 
@@ -1795,7 +1753,6 @@ describe("engine protocol", () => {
       )
       expect(wire).toEqual(block)
     }
-    // Only a task's variant has the key: a client that checks the schema refuses it on another class.
     const others = [
       { ...shell, class: "display", effects: [], step: false },
       { ...shell, class: "form", effects: [] },
@@ -1904,7 +1861,6 @@ describe("engine protocol", () => {
     }
     const decoded = Schema.decodeUnknownSync(json)(wire)
     expect(JSON.parse(JSON.stringify(Schema.encodeSync(json)(decoded)))).toEqual(wire)
-    // A name is a path, never a file's text: the window never gets the text from here.
     expect(() =>
       Schema.decodeUnknownSync(json)({
         ...wire,
@@ -1983,7 +1939,6 @@ describe("engine protocol", () => {
       Exit.isSuccess(Schema.decodeUnknownExit(json)(value, { onExcessProperty: "error" }))
     expect(strict({ ...wire, type: "enum", options: ["a"] })).toBe(false)
     const { multiline: _, ...oneLine } = wire
-    // Markdown is a text box's flag, true or absent.
     expect(strict({ ...wire, markdown: true })).toBe(true)
     expect(strict({ ...wire, markdown: false })).toBe(false)
     expect(strict({ ...oneLine, type: "enum", options: ["a"], markdown: true })).toBe(false)
@@ -1993,14 +1948,12 @@ describe("engine protocol", () => {
       true,
     )
     expect(strict({ ...oneLine, validations: [{ kind: "length", min: 1 }] })).toBe(false)
-    // A placeholder is a text box's, and tabs an enum's, each with icons from the set.
     expect(strict({ ...wire, placeholder: "acme", descriptionAsTip: true })).toBe(true)
     expect(strict({ ...oneLine, type: "enum", placeholder: "acme" })).toBe(false)
     expect(strict({ ...oneLine, tabs: { icons: {} } })).toBe(false)
     const tabs = (icon: string) => ({ ...oneLine, type: "enum", tabs: { icons: { a: icon } } })
     expect(strict(tabs("cloud"))).toBe(true)
     expect(strict(tabs("rocket"))).toBe(false)
-    // Browse… is a text box's: a folder or a file, whole or in the working folder.
     for (const browse of [{ kind: "folder", relativeTo: "working" }, { kind: "file" }])
       expect(strict({ ...oneLine, browse })).toBe(true)
     expect(strict({ ...oneLine, browse: { kind: "symlink" } })).toBe(false)
@@ -2126,7 +2079,6 @@ describe("engine protocol", () => {
     expect(() =>
       Schema.decodeUnknownSync(json)({ ...wire, sections: [{ name: "Advanced" }] }),
     ).toThrow(/at \["sections"\]\[0\]\["collapsed"\]/)
-    // A section folds or it doesn't: `foldable` is true or absent.
     expect(() =>
       Schema.decodeUnknownSync(json)({
         ...wire,
@@ -2139,7 +2091,6 @@ describe("engine protocol", () => {
         fields: [{ ...wire.fields[0], schema: { id: "uuid" } }],
       }),
     ).toThrow(/at \["fields"\]\[0\]\["schema"\]\["id"\]/)
-    // The window only walks a description: it never gets the text to parse.
     expect(() =>
       Schema.decodeUnknownSync(json)({
         ...wire,
@@ -2165,12 +2116,10 @@ describe("engine protocol", () => {
     }
     const wire = JSON.parse(JSON.stringify(Schema.encodeSync(json)(nested)))
     expect(Schema.decodeUnknownSync(json)(wire)).toEqual(nested)
-    // A form that is a step, or a task, is no task's own form.
     for (const refused of [{ step: true }, { class: "task", tag: "Run", block: "Run", step: true }])
       expect(() => Schema.decodeUnknownSync(json, STRICT)({ ...wire, ...refused })).toThrow(
         /Expected no excess property\n  at \["nestedIn"\]/,
       )
-    // A task's own form is never a step.
     expect(() => Schema.decodeUnknownSync(json)({ ...wire, step: true, nestedIn: 0 })).not.toThrow()
     expect(Schema.decodeUnknownSync(json)({ ...wire, step: true })).not.toHaveProperty("nestedIn")
     const { nestedIn: _, ...placed } = wire
@@ -2271,7 +2220,6 @@ describe("engine protocol", () => {
       placeholder: "gitlab.example.com",
     })
     expect(Schema.decodeUnknownSync(json)(wire)).toEqual(envelope)
-    // A client draws the choice by its label, so a level whose typed has none is no level.
     wire.event.state.level.typed = { placeholder: "gitlab.example.com" }
     expect(() => Schema.decodeUnknownSync(json)(wire)).toThrow()
   })
@@ -2284,7 +2232,6 @@ describe("engine protocol", () => {
       const decoded: unknown = Schema.decodeUnknownSync(json)(asked)
       expect(decoded).toEqual(asked)
     }
-    // None starts anything on the machine or uses a login.
     for (const action of ["Submit", "Decline", "Cancel", "CheckAgain", "approve"])
       expect(() => Schema.decodeUnknownSync(json)({ approval, block: greet, action })).toThrow()
     expectTypeOf<Exclude<Approval["action"], "run">>().toExtend<CredentialAction["_tag"]>()
@@ -2318,11 +2265,9 @@ describe("engine protocol", () => {
     const json = Schema.toCodecJson(ActResult)
     const refused: ActResult = { _tag: "Refused", reason }
     const wire = JSON.parse(JSON.stringify(Schema.encodeSync(json)(refused)))
-    // The shape of a refused run, so an agent reads the two alike.
     const run: RunResult = { _tag: "Refused", reason }
     expect(wire).toEqual(Schema.encodeSync(Schema.toCodecJson(RunResult))(run))
     expect(Schema.decodeUnknownSync(json)(wire)).toEqual(refused)
-    // Only what blocks it: a credential block has no fields of its own, and no run.
     for (const other of [{ _tag: "NeedsInput", fields: ["region"] }, { _tag: "AlreadyRunning" }])
       expect(() => Schema.decodeUnknownSync(json)({ _tag: "Refused", reason: other })).toThrow(
         /at \["reason"\]/,
@@ -2799,7 +2744,6 @@ describe("engine protocol", () => {
       session,
       replacing: Schema.decodeSync(SessionId)("s2"),
     })
-    // One an agent has open is not the window's to take.
     const resumed = Schema.toCodecJson(ResumeResult)
     expect(JSON.parse(JSON.stringify(Schema.encodeSync(resumed)({ _tag: "SessionOpen" })))).toEqual(
       { _tag: "SessionOpen" },
@@ -2843,12 +2787,10 @@ describe("engine protocol", () => {
       expect(decoded).toBeInstanceOf(SessionsUnreadable)
       expect(decoded).toMatchObject({ message: unreadable.message })
       expect(JSON.parse(JSON.stringify(Schema.encodeSync(errors)(decoded)))).toEqual(unreadable)
-      // The window shows why: there is always a reason.
       expect(() => Schema.decodeUnknownSync(errors)({ _tag: "SessionsUnreadable" })).toThrow(
         /message/,
       )
     }
-    // Starting the open session over reads no saved session, so it can't fail so.
     expect(() =>
       Schema.decodeUnknownSync(Schema.toCodecJson(ResetSession.errorSchema))(unreadable),
     ).toThrow()
@@ -2862,7 +2804,6 @@ describe("engine protocol", () => {
       {},
     ] as const)
       expect(Schema.decodeUnknownSync(payload)(JSON.parse(JSON.stringify(asked)))).toEqual(asked)
-    // A folder is an absolute path, as a runbook's is, and is bounded, as the session saves it.
     expect(() => Schema.decodeUnknownSync(payload)({ launchedFrom: "infra" })).toThrow()
     // Linux's longest path, as the session saves it.
     expect(LIMITS.maxLaunchFolderLength).toBe(4096)
@@ -2988,7 +2929,6 @@ describe("engine protocol", () => {
     expect(payload({ text: longest })).toEqual({ text: longest })
     expect(payload({ text: "" })).toEqual({ text: "" })
     expect(() => payload({ text: `${longest}a` })).toThrow()
-    // The text may hold a value filled into it, a secret among them: the refusal says the limit, never the text.
     const refusal = (() => {
       try {
         payload({ text: `secret${longest}` })
@@ -3104,7 +3044,6 @@ describe("engine protocol", () => {
   })
 
   it("carries what a block shows, filled, keyed by its place in the document, through JSON", () => {
-    // A display block written without an id has only its place; a task has both.
     const note = {
       index: 0,
       title: "Deploying to prod",
@@ -3128,7 +3067,6 @@ describe("engine protocol", () => {
     const wire = JSON.parse(JSON.stringify(Schema.encodeSync(view)(shown)))
     expect(wire.shown).toEqual([note, task])
     expect(Schema.decodeUnknownSync(view)(wire)).toEqual(shown)
-    // The window draws from the list whatever it holds, so a view always has one.
     const { shown: _, ...none } = wire
     expect(() => Schema.decodeUnknownSync(view)(none)).toThrow(/at \["shown"\]/)
 
@@ -3152,7 +3090,6 @@ describe("engine protocol", () => {
 
   it("carries a block's markdown props as trees, written and filled, a value as text, through JSON", () => {
     const span = { start: { line: 3, column: 1 }, end: { line: 3, column: 60 } }
-    // `**Deploy** to {{ .inputs.env }}`, filled with `[x](https://evil)`: the value is one text node's text.
     const filled = {
       type: "root",
       children: [
@@ -3194,7 +3131,6 @@ describe("engine protocol", () => {
       JSON.stringify(Schema.encodeSync(block)(Schema.decodeUnknownSync(block)(note))),
     )
     expect(wire).toEqual(note)
-    // A task's shown markdown props come as a display block's do, with the props they are of.
     const task = { ...note, class: "task", tag: "Run", block: "Run", step: true }
     expect(Schema.encodeSync(block)(Schema.decodeUnknownSync(block)(task))).toEqual(task)
     const { props: _written, ...noProps } = task
@@ -3216,7 +3152,6 @@ describe("engine protocol", () => {
       JSON.stringify(Schema.encodeSync(shown)(Schema.decodeUnknownSync(shown)(view))),
     )
     expect(shownWire).toEqual(view)
-    // Trees go with the props they are of: props shown as written show their trees as written.
     const { props: _, ...treesAlone } = view
     expect(() => Schema.decodeUnknownSync(shown)(treesAlone)).toThrow(
       /Expected markdown trees only with the props they are of/,
@@ -3276,7 +3211,6 @@ describe("a task's next run, which a window draws before Run", () => {
   const drawn = "0123456789abcdef0123456789abcdef"
   const version = Schema.decodeUnknownSync(NextRunVersion)(drawn)
   const scriptPath = Schema.decodeUnknownSync(RunbookPath)("scripts/check.sh")
-  // Command and Check declare their scripts with scriptSources: the `command` prop, or the file `path` names.
   const inline = { _tag: "Prop", prop: "command" } as const
   const file = { _tag: "File", path: scriptPath } as const
   const bash = { source: inline, language: "bash", lines: 1, invisible: [] }
@@ -3376,7 +3310,6 @@ describe("a task's next run, which a window draws before Run", () => {
   })
 
   it("is none for a task that runs no script: a next run holds one script or more", () => {
-    // A Finish with no final check declares no script.
     expect(scriptSources({})).toEqual([])
     expect(Schema.decodeUnknownSync(ShownView)({ index: 4 })).toEqual({ index: 4 })
     expect(() =>
@@ -3397,7 +3330,6 @@ describe("a task's next run, which a window draws before Run", () => {
     expect(JSON.stringify(Schema.encodeUnknownSync(state)(leaky))).toBe('{"_tag":"Hidden"}')
     expect(Schema.decodeUnknownSync(state)(leaky)).toEqual({ _tag: "Hidden" })
 
-    // A whole view a bug filled with the value, as an engine would send it, a ShownChanged's too.
     const shown = {
       index: 1,
       nextRun: {
@@ -3425,8 +3357,6 @@ describe("a task's next run, which a window draws before Run", () => {
 
   it("flags an invisible character by the repo scan's rule, by line and column, in order, the first 100 and how many more", () => {
     const character = Schema.decodeUnknownSync(InvisibleCharacter)
-    // What scripts/source/invisible-characters.test.ts finds written literally, a
-    // Hangul filler, a joiner and variation selectors too...
     for (const codePoint of [
       0x200b, 0x202e, 0xfeff, 0x2066, 0x2069, 0x00ad, 0x2060, 0x206a, 0xe0041, 0x3164, 0x034f,
       0xfe00, 0xe0100, 0x2028, 0x2029, 0x2800, 0xfe0f,
@@ -3436,8 +3366,6 @@ describe("a task's next run, which a window draws before Run", () => {
         column: 4,
         codePoint,
       })
-    // ...U+FE0F too, which the script's text lists when no character before it takes it, and what
-    // the rule passes, with a letter and code points that are none.
     for (const codePoint of [
       0x200a, 0x2010, 0x2030, 0xfefe, 0xff00, 0x00e9, 0x2764, 0x41, -1, 0x110000,
     ])
@@ -3488,7 +3416,6 @@ describe("a task's next run, which a window draws before Run", () => {
     })
     expect(variable(reading(shown)).tooLarge).toBe(RUN_ENV_LIMITS.variableBytes + 1)
     expect(() => variable(reading({ _tag: "Hidden" }))).toThrow(/no Hidden value/)
-    // A value a person entered in place of an output: Hidden while it is sensitive, as the output's own.
     const entered = (value: EnteredValue) => ({
       ...over,
       parts: [
@@ -3502,7 +3429,6 @@ describe("a task's next run, which a window draws before Run", () => {
     })
     expect(variable(entered(shown)).tooLarge).toBe(RUN_ENV_LIMITS.variableBytes + 1)
     expect(() => variable(entered({ _tag: "Hidden" }))).toThrow(/no Hidden value/)
-    // Shown carries the value whole, and no length of its own.
     expectTypeOf<Extract<ReferenceState, { readonly _tag: "Shown" }>>().toEqualTypeOf<{
       readonly _tag: "Shown"
       readonly value: string
@@ -3514,7 +3440,6 @@ describe("a task's next run, which a window draws before Run", () => {
 
   it("is bounded whole: its scripts, its variables, each variable's parts and its characters as JSON, each at its limit and one past", () => {
     const decode = Schema.decodeUnknownSync(NextRun)
-    // Decoded from what a wire would carry, so each array may pass its limit.
     const next = (fields: Readonly<Record<string, unknown>>) => ({
       version,
       document: hash,
@@ -3529,8 +3454,7 @@ describe("a task's next run, which a window draws before Run", () => {
 
     const scripts = Array.from({ length: LIMITS.maxNextRunScripts }, () => bash)
     expect(decode(next({ scripts })).scripts).toHaveLength(4)
-    // Four scripts of a MiB each, every one listing 100 invisible characters at the
-    // end of its last line, take under a third of the whole.
+    // Four scripts of a MiB each, each listing 100 invisible characters at its end, take under a third of the whole.
     const last = 1_048_577
     const heavy = {
       ...bash,
@@ -3553,7 +3477,6 @@ describe("a task's next run, which a window draws before Run", () => {
     expect(decode(parts(LIMITS.maxEnvParts)).env[0]?.parts).toHaveLength(256)
     expect(() => decode(parts(LIMITS.maxEnvParts + 1))).toThrow(/at \["env"\]\[0\]\["parts"\]/)
 
-    // A Shown value padded to the limit, then one character past it.
     const holding = (value: string) =>
       next({
         env: [
@@ -3573,8 +3496,7 @@ describe("a task's next run, which a window draws before Run", () => {
     expect(JSON.stringify(decode(holding(fill))).length).toBe(LIMITS.maxNextRunChars)
     expect(() => decode(holding(`${fill}x`))).toThrow(/at most 65536 characters as JSON, got 65537/)
 
-    // The probe: 70 variables of one 131,072-character value each,
-    // 9.18 million characters in one ShownChanged.
+    // The probe: 70 variables of one 131,072-character value each, 9.18 million characters in one ShownChanged.
     const probe = next({
       env: Array.from({ length: 70 }, (_, index) => ({
         name: `V${index}`,
@@ -3608,7 +3530,6 @@ describe("a task's next run, which a window draws before Run", () => {
         ],
       }),
     ).toThrow(/at \["parts"\]\[0\]\["source"\]\["path"\]/)
-    // Only an output has a value a person entered in its place.
     const entered = { _tag: "Entered", value: { _tag: "Shown", value: "typed" } }
     expect(
       variable({
@@ -3641,9 +3562,7 @@ describe("a task's next run, which a window draws before Run", () => {
     const payload = Schema.decodeUnknownSync(Schema.toCodecJson(RunBlock.payloadSchema))
     const shown = { session: "s1", block: "greet", nextRunVersion: drawn }
     expect(payload(shown)).toEqual({ session, block: greet, nextRunVersion: version })
-    // None, as the test CLI's run and an agent's that sends none.
     expect(payload({ session: "s1", block: "greet" })).toEqual({ session, block: greet })
-    // 128 random bits as 32 lowercase hex digits, and nothing else.
     for (const nextRunVersion of [
       "",
       drawn.slice(1),
@@ -3668,7 +3587,6 @@ describe("a task's next run, which a window draws before Run", () => {
     const sent = JSON.parse(JSON.stringify(Schema.encodeSync(json)(asked)))
     expect(sent).toEqual({ approval: "a1", block: "greet", action: "run", nextRunVersion: drawn })
     expect(Schema.decodeUnknownSync(json)(sent)).toEqual(asked)
-    // A credential action's approval has no key for one, so a strict decode refuses it.
     type ActionApproval = Exclude<Approval, { readonly action: "run" }>
     expectTypeOf<ActionApproval>().not.toBeNever()
     expectTypeOf<"nextRunVersion" | "answer">().not.toExtend<keyof ActionApproval>()
@@ -3713,7 +3631,6 @@ describe("a task's next files, which a window draws before Update", () => {
         version: "v1",
       }),
     ).toThrow(/at \["version"\]/)
-    // A state holds no file, no line and no count of either.
     expect(
       Schema.decodeUnknownSync(Schema.toCodecJson(NextFilesState))({
         _tag: "Rendered",
@@ -3776,14 +3693,12 @@ describe("a task's next files, which a window draws before Update", () => {
     }
     const json = Schema.toCodecJson(NextFiles)
     expect(JSON.parse(JSON.stringify(Schema.encodeSync(json)(decode(read))))).toEqual(read)
-    // Nothing to change: no file, a total of none.
     expect(decode({ version: drawn, folder: "/o", files: [], total: 0 }).files).toEqual([])
     expect(() => decode({ ...read, folder: "generated" })).toThrow(/Expected an absolute path/)
     expect(() => decode({ ...read, version: drawn.toUpperCase() })).toThrow(/at \["version"\]/)
     expect(() => decode({ ...read, files: [{ ...changed, change: "renamed" }] })).toThrow(
       /at \["files"\]\[0\]\["change"\]/,
     )
-    // A path stays inside the output folder.
     for (const outside of ["", "/etc/passwd", "../up", "a/../b", "./a", "a//b", "a/"])
       expect(() => decode({ ...read, files: [{ ...changed, path: outside }] }), outside).toThrow(
         /at \["files"\]\[0\]\["path"\]/,
@@ -3807,7 +3722,6 @@ describe("a task's next files, which a window draws before Update", () => {
     expect(() => decode({ version: drawn, folder: "/o", files: [changed], total: 0 })).toThrow(
       /a total of at least the 1 files listed/,
     )
-    // Each line counts its text and its line ending.
     const lines = (chars: number) => ({
       ...changed,
       diff: { _tag: "Lines", lines: [line("addition", "x".repeat(chars - 1))] },
@@ -3824,7 +3738,6 @@ describe("a task's next files, which a window draws before Update", () => {
         total: 1,
       }),
     ).toThrow(new RegExp(`Expected at most ${LIMITS.maxNextFilesChars} characters of diff lines`))
-    // A file's lines, and all the files' together: empty lines cost a row each, never a character.
     const empty = (count: number, more?: number) => ({
       ...changed,
       diff: {
@@ -3851,7 +3764,6 @@ describe("a task's next files, which a window draws before Update", () => {
         total: 1,
       }),
     ).toThrow(/at \["files"\]\[0\]\["diff"\]/)
-    // Five files, each within a file's limit, that together come to the total's or one line more.
     const each = LIMITS.maxNextFilesLines / 5
     const together = (lastFile: number) =>
       Array.from({ length: 5 }, (_, i) => ({
@@ -3887,7 +3799,6 @@ describe("a task's next files, which a window draws before Update", () => {
     const sent = JSON.parse(JSON.stringify(Schema.encodeSync(json)(asked)))
     expect(sent).toEqual({ approval: "a1", block: "greet", action: "run", nextFilesVersion: drawn })
     expect(Schema.decodeUnknownSync(json)(sent)).toEqual(asked)
-    // A credential action's approval has no key for one, so a strict decode refuses it.
     type ActionApproval = Exclude<Approval, { readonly action: "run" }>
     expectTypeOf<"nextFilesVersion">().not.toExtend<keyof ActionApproval>()
     expect(() => Schema.decodeUnknownSync(json, STRICT)({ ...sent, action: "SignIn" })).toThrow(
@@ -3939,19 +3850,16 @@ describe("a task's question, which it asks before its run", () => {
     }
     const refused = (question: object) =>
       expect(() => Schema.decodeUnknownSync(json)({ ...asked, origin: "person", ...question }))
-    // A question needn't label its subject: a window then shows the subject.
     expect(Schema.decodeUnknownSync(json)({ ...unlabelled, origin: "person" })).not.toHaveProperty(
       "subjectLabel",
     )
     refused({ origin: undefined }).toThrow(/at \["origin"\]/)
     refused({ choices: [] }).toThrow(/at \["choices"\]/)
-    // A choice says only the person gives it, or what it does: one that says neither is no choice.
     for (const choice of [
       { key: "keep", label: "Keep" },
       { key: "keep", label: "Keep", personOnly: false },
     ])
       refused({ choices: [choice] }).toThrow(/at \["choices"\]\[0\]/)
-    // A choice the person alone gives may push, beyond its block: none other, and only push.
     const seed = {
       key: "seed",
       label: "Create default branch",
@@ -3976,7 +3884,6 @@ describe("a task's question, which it asks before its run", () => {
         choices: [{ key: "seed", label: "Seed", does: "It pushes.", effects: ["push"] }],
       }).choices,
     ).toEqual([{ key: "seed", label: "Seed", does: "It pushes." }])
-    // Only a choice the person alone gives is destructive: one an agent may give is drawn plain.
     const drop = { key: "drop", label: "Drop", does: "It drops the folder." }
     expect(
       Schema.decodeUnknownSync(json)({
@@ -4006,7 +3913,6 @@ describe("a task's question, which it asks before its run", () => {
 
   it("takes an answer to the block's question on RunBlock, a reply naming its subject or one sent ahead, through JSON", () => {
     const payload = Schema.decodeUnknownSync(Schema.toCodecJson(RunBlock.payloadSchema))
-    // The block's own choices, whatever they are: the engine checks the key against them.
     for (const choice of ["delete", "use", "skip"])
       for (const answer of [{ choice, ahead: true } as const, { choice, subject: "/work/s/infra" }])
         expect(payload({ session: "s1", block: "greet", answer })).toEqual({
@@ -4014,7 +3920,6 @@ describe("a task's question, which it asks before its run", () => {
           block: greet,
           answer,
         })
-    // A forgotten subject is not an answer ahead: it fails to decode, as `ahead` other than true does.
     for (const answer of [
       "use",
       { choice: "use" },
@@ -4022,14 +3927,12 @@ describe("a task's question, which it asks before its run", () => {
       { choice: "use", ahead: "true" },
       { choice: 1, ahead: true },
       { choice: "use", subject: "x".repeat(LIMITS.maxQuestionChars + 1) },
-      // An empty subject names no question; an empty or overlong key, no choice.
       { choice: "use", subject: "" },
       { choice: "", ahead: true },
       { choice: "k".repeat(LIMITS.maxChoiceKeyChars + 1), ahead: true },
     ])
       expect(() => payload({ session: "s1", block: "greet", answer })).toThrow(/at \["answer"\]/)
 
-    // A Cancel on the question names its subject, as a reply does.
     const cancel = Schema.decodeUnknownSync(Schema.toCodecJson(CancelBlock.payloadSchema))
     expect(cancel({ session: "s1", block: "greet", subject: "/work/s/infra" })).toEqual({
       session,
@@ -4062,7 +3965,6 @@ describe("a task's question, which it asks before its run", () => {
       ).toEqual(sent)
     expect(() => Schema.decodeUnknownSync(result)({ _tag: "Asked" })).toThrow(/subject/)
 
-    // An agent's run that names a choice is approved with what the choice does.
     const json = Schema.toCodecJson(Approval)
     const approval = Schema.decodeUnknownSync(ApprovalId)("a1")
     const use: Approval = {

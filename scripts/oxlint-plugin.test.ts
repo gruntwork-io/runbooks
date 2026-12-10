@@ -1,8 +1,3 @@
-/**
- * Runs oxlint over a tree of its own, in a temporary folder, with this
- * plugin's rules or with the repo's .oxlintrc.json, and reads what each rule
- * reports.
- */
 import { describe, expect, it } from "bun:test"
 import {
   mkdirSync,
@@ -60,12 +55,10 @@ interface Config {
   readonly overrides?: ReadonlyArray<{ readonly rules?: Record<string, unknown> }>
 }
 
-/** Every name a no-restricted-globals list in `config` denies, its overrides' included. */
 function deniedGlobals(config: Config): string[] {
   return [config.rules, ...(config.overrides ?? []).map(({ rules }) => rules)].flatMap((rules) => {
     const rule: unknown = rules?.["no-restricted-globals"]
     if (!Array.isArray(rule)) return []
-    // After the severity, each entry is a name, or an object with its name and message.
     return rule.slice(1).flatMap((entry: unknown) => {
       if (typeof entry === "string") return [entry]
       if (typeof entry === "object" && entry !== null && "name" in entry) {
@@ -76,11 +69,6 @@ function deniedGlobals(config: Config): string[] {
   })
 }
 
-/**
- * The repo's .oxlintrc.json, made to run from another folder: its plugins by
- * absolute path, and no type-aware rules, which need a TypeScript project the
- * tree doesn't have. Its overrides match paths from the tree's root.
- */
 function repoConfig(): Config {
   const config = JSON.parse(readFileSync(path.join(REPO, ".oxlintrc.json"), "utf8")) as Config
   const { typeAware: _, ...options } = config.options ?? {}
@@ -96,12 +84,6 @@ function repoConfig(): Config {
   }
 }
 
-/**
- * Runs oxlint over `files`, in a temporary folder, with `args`: with every
- * rule of this plugin, or with `config` when one is given. A config with
- * `typeAware` gets the repo's tsgolint, which runs the type-aware rules
- * over the project a `tsconfig.json` in `files` names.
- */
 function oxlint(files: Record<string, string>, args: ReadonlyArray<string>, config?: Config) {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "runbooks-lint-")))
   try {
@@ -128,7 +110,6 @@ function oxlint(files: Record<string, string>, args: ReadonlyArray<string>, conf
   }
 }
 
-/** What oxlint reports on `files`, by its rule code and path from the tree's root, in file and line order. */
 function diagnose(files: Record<string, string>, config?: Config): Finding[] {
   const { diagnostics } = JSON.parse(oxlint(files, ["-f", "json"], config).output) as {
     diagnostics: ReadonlyArray<Diagnostic>
@@ -143,14 +124,12 @@ function diagnose(files: Record<string, string>, config?: Config): Finding[] {
     .sort((a, b) => (a.file === b.file ? a.line - b.line : a.file < b.file ? -1 : 1))
 }
 
-/** What this plugin's rules report on `files`, by rule name. */
 function lint(files: Record<string, string>): Finding[] {
   return diagnose(files)
     .filter((f) => f.rule.startsWith("runbooks("))
     .map((f) => ({ ...f, rule: f.rule.slice("runbooks(".length, -1) }))
 }
 
-/** Each finding as `rule file:line`. */
 const brief = (found: ReadonlyArray<Finding>) => found.map((f) => `${f.rule} ${f.file}:${f.line}`)
 
 describe("no-relative-import-across-packages", () => {
@@ -265,7 +244,6 @@ describe("no-node-in-block-ts", () => {
 })
 
 describe("block-name-outside-its-folder", () => {
-  /** Command and GitHubAuth (an alias) are registered; Check is not. */
   const tree = {
     "blocks/index.ts": [
       "/** The registry. */",
@@ -437,7 +415,6 @@ describe("block-name-outside-its-folder", () => {
 })
 
 describe("plugin-binary-outside-owner", () => {
-  /** The transport contract as it is, so the rule reads today's kinds from it. */
   const TRANSPORT = "packages/core/src/plugin/transport.ts"
   const contract = { [TRANSPORT]: readFileSync(path.join(REPO, TRANSPORT), "utf8") }
   const OWNER = "packages/platform-node/src/layers/NodePluginProcess.ts"
@@ -481,7 +458,6 @@ describe("plugin-binary-outside-owner", () => {
         'export const author = "runbooks-noreply@gruntwork.io"',
         'export const adc = "/tmp/runbooks-gcp-A7oaHl/adc.json"',
       ].join("\n"),
-      // git's owner, where git starts.
       "packages/core/src/domain/git/gitCliClient.ts":
         'export const git = (spawner: any, url: string) => spawner.spawn("git", ["clone", "--", url])\n',
       "src/legacy.ts": 'export const old = "runbooks-credential-aws"\n',
@@ -699,8 +675,6 @@ describe("no-throw-in-blocks", () => {
     expect(found[9]?.message).toStartWith("die ends the Effect with a defect")
   })
 
-  // Each global here and in the plugin's sets is probed, so one dropped from a set fails,
-  // and so does one added to a set and not here.
   it("reports each global that throws on a bad value, called or constructed, and JSON.parse in each form", () => {
     const called = [
       "BigInt",
@@ -711,7 +685,6 @@ describe("no-throw-in-blocks", () => {
       "encodeURIComponent",
     ]
     const constructed = ["RegExp", "URL"]
-    /** Each probe: what it uses, the line that uses it, and the name its finding gives. */
     const probes: ReadonlyArray<readonly [use: string, line: string, name: string]> = [
       ...[...new Set([...called, ...THROWING_CALLS])].map(
         (name, i) => [`${name}()`, `export const c${i} = (x: string) => ${name}(x)`, name] as const,
@@ -783,7 +756,6 @@ describe("blocks-core-imports-only-effect", () => {
 })
 
 describe("no-import-meta-in-core-or-blocks", () => {
-  // `import.meta.require("node:fs")` loads node:fs under Bun.
   it("reports import.meta, in any form, in the core's and the blocks' code, and not in their tests, other packages, or new.target", () => {
     const code = [
       'export const a = import.meta.require("node:fs")',
@@ -878,19 +850,15 @@ describe("die-outside-bug-in-runbooks", () => {
       'export const i = Cause.makeDieReason("no")',
       'export const j = Effect.orDieWith(Effect.fail("no"), () => 1)',
       'export const { ["die"]: k } = Effect',
-      // A key held in a variable is past what a lint rule can read.
       'const key = "die"',
       "export const l = Effect[key]",
-      // A promise that rejects ends the Effect with a defect, whatever it was rejected with.
       "export const m = Effect.promise(() => Promise.resolve(1))",
       'export const n = Effect["promise"](() => Promise.resolve(1))',
       'import { promise as lift } from "effect/Effect"',
       "export const { promise } = Effect",
-      // Failing with a typed error is the way, and `promise` is a member of other things.
       "export const o = Effect.tryPromise(() => Promise.resolve(1))",
       "export const p = Promise.withResolvers<number>().promise",
       "export const q = (job: { promise: Promise<number> }) => job.promise",
-      // A `promise` that is not Effect's: a key of another object, an import from another module.
       "export const { promise: settled } = Promise.withResolvers<number>()",
       'import { promise as made } from "x"',
       "export const r = [settled, made]",
@@ -915,7 +883,6 @@ describe("die-outside-bug-in-runbooks", () => {
     expect(found[0]?.message).toContain(
       "die through bugInRunbooks (packages/core/src/errors/bug.ts), whose message says so",
     )
-    // What to do instead of a promise that may reject, and for one that cannot.
     const promised = found.find(({ line }) => line === 17)?.message ?? ""
     expect(promised).toContain("Effect.tryPromise")
     expect(promised).toContain("neverRejects (packages/core/src/errors/bug.ts)")
@@ -923,9 +890,7 @@ describe("die-outside-bug-in-runbooks", () => {
 })
 
 describe("no-focused-tests", () => {
-  // A `test.only` left in a spec runs that one test and reports the rest as
-  // not run, in a green run. Oxlint's own rule reads only the names a
-  // test framework's module exports, and misses `it` from "bun:test".
+  // Oxlint's own rule reads only the names a test framework's module exports, and misses `it` from bun:test.
   it("reports a test or describe focused with only, in bun's, Playwright's and Jest's forms, and not a comment, a string or another receiver", () => {
     const code = [
       'import { describe, it } from "bun:test"',
@@ -961,14 +926,9 @@ describe("no-focused-tests", () => {
 })
 
 describe(".oxlintrc.json", () => {
-  /** What the repo's config reports on `files` under `rule`, a built-in rule's code. */
   const reported = (rule: string, files: Record<string, string>) =>
     diagnose(files, repoConfig()).filter((f) => f.rule === rule)
 
-  /**
-   * The globals the core and the blocks may not use: those that reach the
-   * OS (under Bun, `self` is `globalThis`), the page, or a timer.
-   */
   const REACHES_THE_OS = [
     "fetch",
     "XMLHttpRequest",
@@ -993,8 +953,6 @@ describe(".oxlintrc.json", () => {
   const REACHES_THE_PAGE = ["window", "document", "location"]
   const KEEPS_TIME = ["setTimeout", "setInterval", "setImmediate"]
 
-  // Each file is probed with every name here and every name a list in .oxlintrc.json denies, so
-  // a name dropped from a list fails, and so does one added to a list and not here.
   it("keeps the core, the contract and each block.ts off every global that reaches the OS, the page or a timer, and every other block file off those that reach the OS", () => {
     const config = repoConfig()
     const all = [...REACHES_THE_OS, ...REACHES_THE_PAGE, ...KEEPS_TIME]
@@ -1010,7 +968,6 @@ describe(".oxlintrc.json", () => {
       "packages/core/src/io.test.ts": [],
       "packages/platform-node/src/io.ts": [],
     }
-    /** Why the lint says `name` is denied in `file`: its message's first words after the name. */
     const why = (file: string, name: string) => {
       const block = file.startsWith("blocks/")
       if (KEEPS_TIME.includes(name))
@@ -1047,7 +1004,6 @@ describe(".oxlintrc.json", () => {
     )
   })
 
-  // `(0, eval)("process")` and `new Function("return Bun")()` reach process and Bun under Bun.
   it("refuses eval, the Function constructor and a string a timer would run, as errors, in the core's and the blocks' code and their tests, and not in the layers", () => {
     const code = [
       'export const a = eval("process")',
@@ -1095,7 +1051,6 @@ describe(".oxlintrc.json", () => {
           `eslint(no-eval) ${file}:2`,
           `eslint(no-new-func) ${file}:3`,
           `eslint(no-new-func) ${file}:4`,
-          // The Function constructor is an implied eval too.
           `typescript(no-implied-eval) ${file}:3`,
           `typescript(no-implied-eval) ${file}:4`,
           `typescript(no-implied-eval) ${file}:6`,
@@ -1177,12 +1132,10 @@ describe(".oxlintrc.json", () => {
       "export const c = (text: string) => navigator?.clipboard?.writeText(text)",
       "export const d = () => { const { clipboard } = navigator; return clipboard }",
       "export const e = (text: string) => window.navigator.clipboard.writeText(text)",
-      // A member read as a call takes no `.clipboard`, which no-restricted-properties reads.
       'export const f = (text: string) => Reflect.get(navigator, "clipboard").writeText(text)',
       "export const g = () => Reflect.get(window.navigator, `clipboard`)",
       'export const h = () => Reflect.getOwnPropertyDescriptor(navigator, "clipboard")',
       'export const i = () => Object.getOwnPropertyDescriptor(Navigator.prototype, "clipboard")',
-      // Not the clipboard, and not a name held in a variable, which a rule can't read.
       'export const j = () => Reflect.get(navigator, "userAgent")',
       "export const k = (name: string) => Reflect.get(navigator, name)",
     ].join("\n")
@@ -1198,7 +1151,6 @@ describe(".oxlintrc.json", () => {
       "packages/app-renderer/src/copy.tsx",
       "packages/ui/src/menu.tsx",
     ]
-    // The members, by the repo's config.
     const members = reported("eslint(no-restricted-properties)", files)
     expect(brief(members)).toEqual(
       sources.flatMap((file) =>
@@ -1206,7 +1158,6 @@ describe(".oxlintrc.json", () => {
       ),
     )
     expect(members.find(({ line }) => line === 1)?.message).toContain("'clipboard' is restricted")
-    // The members read by a call, by the plugin, whose rules lint holds to a root of their own.
     const calls = lint(files).filter((f) => f.rule === "clipboard-outside-owner")
     expect(brief(calls)).toEqual(
       sources.flatMap((file) =>

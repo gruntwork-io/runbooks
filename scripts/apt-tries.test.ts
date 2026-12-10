@@ -12,13 +12,6 @@ import {
 import { tmpdir } from "node:os"
 import path from "node:path"
 
-/**
- * .github/scripts/ci/apt-tries.sh, which runs CI's apt installs in bounded
- * tries, run with bash and stubs for `sudo`, `dpkg` and `timeout`: `sudo`
- * and `timeout` log their arguments and run the command, so each try's
- * exit is the command's. That `timeout` stops a try is coreutils'; what is
- * tested here is what the script does with each try's exit.
- */
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
@@ -40,22 +33,11 @@ const stub = (dir: string, name: string, body: string) => {
   chmodSync(path.join(dir, name), 0o755)
 }
 
-/**
- * The runner image's apt mirror list: each mirror, a tab, its priority.
- * The script drops its first line before each later try.
- */
 const AZURE = "http://azure.archive.ubuntu.com/ubuntu/\tpriority:1"
 const ARCHIVE = "https://archive.ubuntu.com/ubuntu/\tpriority:2"
 const SECURITY = "https://security.ubuntu.com/ubuntu/\tpriority:3"
 const IMAGE_MIRRORS = [AZURE, ARCHIVE, SECURITY]
 
-/**
- * Runs the script on `install-packages` with `args`, which exits with
- * `exits` in turn, one per try, and with `mirrors` as its mirror list
- * (none: no list there, as on a machine that isn't GitHub's runner).
- * Gives the script's exit, stdout and stderr, the log of each stub's call,
- * one per line, the list each try saw, and the list after.
- */
 const runTries = (
   exits: ReadonlyArray<number>,
   args: ReadonlyArray<string> = [],
@@ -72,7 +54,6 @@ const runTries = (
   if (mirrors !== undefined) writeFileSync(list, mirrors.map((line) => `${line}\n`).join(""))
   stub(bin, "sudo", `echo "sudo $1" >> "${log}"\nexec "$@"`)
   stub(bin, "dpkg", `echo "dpkg $*" >> "${log}"`)
-  // timeout --kill-after=N SECONDS command...: logs its bounds, then runs the command.
   stub(bin, "timeout", `echo "timeout $1 $2" >> "${log}"\nshift 2\nexec "$@"`)
   stub(
     bin,
@@ -164,7 +145,6 @@ describe("apt-tries.sh", () => {
   })
 })
 
-/** The workflows, each step's `run` with the job it is in. */
 const runs = readdirSync(path.join(ROOT, ".github/workflows"))
   .filter((file) => file.endsWith(".yml"))
   .flatMap((file) => {

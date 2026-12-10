@@ -1,13 +1,3 @@
-/**
- * Main's trust of the OS trust store: from start, main trusts Node's own
- * roots and the certificates in the store (packages/app-main/src/system/
- * trust.ts), for GitAuth's checks and every other connection main makes.
- *
- * A canary: Electron's reader finds certificates in the store wherever
- * this machine's Node does, so an Electron whose reader finds none fails
- * here first. A macOS keychain that holds no certificate of its own reads
- * none in both.
- */
 import { getCACertificates } from "node:tls"
 import { readFromMain } from "./main-process.ts"
 import { expect, test } from "./fixtures.ts"
@@ -15,12 +5,9 @@ import { expect, test } from "./fixtures.ts"
 test("trusts Node's own roots and the OS trust store from start, and finds certificates in the store where this machine's Node does", async ({
   launch,
 }) => {
-  // What this machine's Node finds in the store: Playwright runs the test in Node.
   const found = getCACertificates("system").length
-  // GitHub Actions sets CI, and its ubuntu runner's store (/etc/ssl/certs) holds certificates:
-  // there, none found would make the assertions below say nothing.
+  // On CI the ubuntu runner's store holds certificates: none found would make the assertions below say nothing.
   if (process.env.CI) expect(found, "the certificates Node finds in CI's store").toBeGreaterThan(0)
-  // This process's environment, so the app looks for the store where Node does.
   const { app } = await launch()
   const main = await readFromMain(
     app,
@@ -42,7 +29,6 @@ test("trusts Node's own roots and the OS trust store from start, and finds certi
     },
     undefined,
   )
-  // Electron's reader finds certificates whenever Node's does.
   expect(main.system).toBeGreaterThanOrEqual(Math.min(found, 1))
   expect(main.untrusted).toEqual({ system: 0, bundled: 0 })
 })

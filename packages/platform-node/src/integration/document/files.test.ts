@@ -1,5 +1,4 @@
-// Each world is a folder of its own under the OS's temp folder; nothing
-// touches HOME. The unreadable cases need a user other than root, as CI's.
+// The unreadable cases need a user other than root, as CI's.
 import { afterAll } from "bun:test"
 import * as nodeFs from "node:fs"
 import * as os from "node:os"
@@ -14,7 +13,6 @@ import {
 import { NodeFileSystemLive } from "../../layers/NodeFileSystem.ts"
 
 const worlds: string[] = []
-/** Folders laid out without the owner's permissions, given them back before they are removed. */
 const locked: string[] = []
 
 afterAll(() => {
@@ -49,7 +47,6 @@ runbookFilesContract("on disk", {
           break
       }
     }
-    // A folder's mode last, once what it holds is written.
     for (const [relative, entry] of entries) {
       if (entry.kind !== "folder") continue
       const at = nodePath.resolve(folder, relative)

@@ -9,11 +9,9 @@ const ROOT = path.join(import.meta.dirname, "..")
 const RUNBOOK = "kitchen-sink"
 const PATCH = "kitchen-sink.patch"
 const patchText = fs.readFileSync(path.join(ROOT, "baseline", "behaviour-changes", PATCH), "utf8")
-/** Each file the patch changes, from the repository's root. */
 const NAMED = [...patchText.matchAll(/^diff --git a\/(\S+) /gmu)].map(([, name = ""]) => name)
 
 let tmp = ""
-/** A repository that tracks the runbook where this one does, as the one a test's output folder is in. */
 let repo = ""
 const gitEnv = () => ({
   PATH: process.env.PATH ?? "",
@@ -72,9 +70,7 @@ describe("patchedTestdata", () => {
   })
 
   it("throws when git skips the patch's files and exits 0", () => {
-    // git looks for no repository above the copy's folder (GIT_CEILING_DIRECTORIES). To make it
-    // skip anyway, the folder holds a .git file naming a repository whose work tree is above it:
-    // git then applies only paths under the folder, as inside a repository without the ceiling.
+    // A .git file naming a repository whose work tree is above makes git skip paths outside the folder.
     git(["config", "core.worktree", repo])
     const folder = path.join(repo, "test-results", "copy")
     fs.mkdirSync(folder, { recursive: true })

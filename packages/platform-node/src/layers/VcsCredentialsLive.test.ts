@@ -21,7 +21,7 @@ import type { GitHubClientShape } from "@runbooks/core/services/GitHubClient"
 import type { GitLabClientShape } from "@runbooks/core/services/GitLabClient"
 
 afterEach(() => {
-  setSystemTime() // restore the real clock
+  setSystemTime()
 })
 
 const OCTOCAT = { login: "octocat", name: "Octo Cat" }
@@ -35,7 +35,6 @@ interface HarnessOptions {
   gitlab?: Partial<GitLabClientShape>
 }
 
-/** Build a fresh VcsCredentials layer with fakes. Each call gets its own caches. */
 const makeHarness = (options: HarnessOptions = {}) => {
   const spawner = makeRecordingSpawner(options.respond ?? (() => "ENOENT"))
   const deps = Layer.mergeAll(
@@ -47,8 +46,6 @@ const makeHarness = (options: HarnessOptions = {}) => {
     gitClientOver(spawner.layer, { environment: makeTestEnvironment(options.env ?? {}) }),
   )
   const layer = Layer.provide(VcsCredentialsLive, deps)
-  // A ManagedRuntime memoizes the layer, so the service instance — and its
-  // caches — persist across `use` calls, matching production.
   const runtime = ManagedRuntime.make(layer)
   const use = <A, E>(f: (vcs: VcsCredentialsShape) => Effect.Effect<A, E>) =>
     runtime.runPromise(Effect.flatMap(VcsCredentials, f))
@@ -87,10 +84,6 @@ describe("VcsCredentialsLive — detection leg outcomes", () => {
   })
 
   it("detectGitHubEnv: an UNCLASSIFIED transport failure (status 0, no kind) is unreachable+tls, never invalid", async () => {
-    // e.g. a cert-verification code classifyTlsError does not enumerate
-    // (CERT_REVOKED on an old build, a future X509_V_ERR_*): the API error
-    // carries status 0 and no `kind`. The status-0 backstop must still route it
-    // away from the "Invalid credentials detected" misdiagnosis.
     const harness = makeHarness({
       env: { GITHUB_TOKEN: "ghp_env" },
       github: {
@@ -100,7 +93,7 @@ describe("VcsCredentialsLive — detection leg outcomes", () => {
     })
     const result = await harness.use((vcs) => vcs.detectGitHubEnv("github.com"))
     expect(result).toMatchObject({ outcome: "unreachable", errorKind: "tls" })
-    expect(result).not.toHaveProperty("warnings") // never a token warning for a transport failure
+    expect(result).not.toHaveProperty("warnings")
   })
 
   it("detectGitHubEnv: a real 401 (HTTP status, no kind) is still invalid — status 0 is the discriminant", async () => {
@@ -129,7 +122,6 @@ describe("VcsCredentialsLive — detection leg outcomes", () => {
 })
 
 describe("VcsCredentialsLive: what each outcome holds", () => {
-  /** The GitHub env leg for github.com, its token validated as `validateToken` answers. */
   const envLeg = (validateToken: GitHubClientShape["validateToken"]) =>
     makeHarness({ env: { GITHUB_TOKEN: "ghp_env" }, github: { validateToken } }).use((vcs) =>
       vcs.detectGitHubEnv("github.com"),
@@ -185,7 +177,6 @@ describe("VcsCredentialsLive: what each outcome holds", () => {
   })
 
   it("types the fields each outcome must carry, though one may hold undefined", () => {
-    /** The keys of `T` a value of it must carry. */
     type CarriedKeys<T> = {
       [K in keyof T]-?: Partial<Pick<T, K>> extends Pick<T, K> ? never : K
     }[keyof T]
@@ -215,12 +206,10 @@ describe("VcsCredentialsLive — env binding in the GitLab leg", () => {
         },
       },
     })
-    // Requested host ≠ envHost → absent, no validation call at all.
     const other = await harness.use((vcs) => vcs.detectGitLabEnv("gitlab.com"))
     expect(other.outcome).toBe("absent")
     expect(validatedAgainst).toBeUndefined()
 
-    // Requested host === envHost → validated against exactly that host.
     const bound = await harness.use((vcs) => vcs.detectGitLabEnv("git.corp.example"))
     expect(bound.outcome).toBe("valid")
     expect(validatedAgainst).toBe("https://git.corp.example")
@@ -237,7 +226,6 @@ describe("VcsCredentialsLive — env binding in the GitLab leg", () => {
         },
       },
     })
-    // A runbook-supplied http:// instance for the bound host: absent, no request.
     expect((await harness.use((vcs) => vcs.detectGitLabEnv("http://gitlab.com"))).outcome).toBe(
       "absent",
     )
@@ -255,7 +243,6 @@ describe("VcsCredentialsLive — env binding in the GitLab leg", () => {
     ])
   })
 
-  // Read as gitlab.com, an instance that doesn't parse would be the bound host.
   it("never sends an env token for an instance that doesn't parse", async () => {
     const validated: Array<string | undefined> = []
     const harness = makeHarness({
@@ -330,7 +317,6 @@ describe("VcsCredentialsLive — env binding in the GitLab leg", () => {
       env: {
         CI_GITLAB_TOKEN: "glpat-ci",
         CI_GITLAB_HOST: "git.corp.example",
-        // The unprefixed host var never rebinds a prefixed token.
         GITLAB_HOST: "gitlab.com",
       },
       gitlab: {
@@ -357,7 +343,6 @@ describe("VcsCredentialsLive — glab token binding in the GitLab CLI leg", () =
     "git.corp.example": "glpat-corp",
   }
 
-  /** glab stores TOKENS; `glabInstalled: false` exercises the config.yml fallback. */
   const harnessFor = (config: string, validated: string[], glabInstalled = true) =>
     makeHarness({
       env: { HOME: "/home/u" },
@@ -391,7 +376,6 @@ describe("VcsCredentialsLive — glab token binding in the GitLab CLI leg", () =
       expect(http.outcome).toBe("absent")
       expect(validated).toEqual([])
 
-      // https, explicit or as a bare host, is unchanged.
       expect((await harness.use((vcs) => vcs.detectGitLabCli("https://gitlab.com"))).outcome).toBe(
         "valid",
       )
@@ -402,7 +386,6 @@ describe("VcsCredentialsLive — glab token binding in the GitLab CLI leg", () =
       ])
     })
 
-    // Read as gitlab.com, an instance that doesn't parse would get glab's gitlab.com token.
     it(`never sends glab's token for an instance that doesn't parse (glab ${glabInstalled ? "installed" : "absent"})`, async () => {
       const validated: string[] = []
       const harness = harnessFor(DOTCOM, validated, glabInstalled)
@@ -430,7 +413,6 @@ describe("VcsCredentialsLive — glab token binding in the GitLab CLI leg", () =
         [CONFIG]:
           'hosts:\n    "[::1]:8443":\n        token: !!null abc123\n        is_oauth2: "true"\n        oauth2_expiry_date: 2000-01-02 15:04:05 -0700 MST\n',
       },
-      // `glab auth status`, which refreshes the token, fails.
       respond: respondWith({ "glab auth": () => ({ lines: [], exitCode: 1 }) }),
     })
     const stale = await harness.use((vcs) => vcs.detectGitLabCli("https://[::1]:8443"))
@@ -486,7 +468,6 @@ describe("VcsCredentialsLive — CLI read cache", () => {
     const reads = () => harness.calls.filter((c) => c.command === "gh" && c.args[1] === "token")
     expect(reads()).toHaveLength(1)
 
-    // Past the TTL the read happens again.
     setSystemTime(new Date("2030-01-01T00:05:01Z"))
     await harness.use((vcs) => vcs.tokenForHost("github.com"))
     expect(reads()).toHaveLength(2)
@@ -529,7 +510,6 @@ describe("VcsCredentialsLive — CLI read cache", () => {
     valid = true
     const second = await harness.use((vcs) => vcs.detectGitHubCli("github.com"))
     expect(second.outcome).toBe("valid")
-    // The invalid validation flushed the cache → two real reads.
     expect(harness.calls.filter((c) => c.command === "gh" && c.args[1] === "token")).toHaveLength(2)
   })
 })
@@ -601,9 +581,7 @@ describe("VcsCredentialsLive — tokenForHost classification (golang parity)", (
         "glab version": () => glabVersion,
       }),
     })
-    // gitlab.com is NOT the bound host → CLI token, never the env token.
     expect(await harness.use((vcs) => vcs.tokenForHost("gitlab.com"))).toBe("glpat-cli")
-    // The bound host gets the env token.
     expect(await harness.use((vcs) => vcs.tokenForHost("git.corp.example"))).toBe("gl-bound")
   })
 })
@@ -613,7 +591,6 @@ describe("VcsCredentialsLive — GitHub enterprise hosts", () => {
   const GHEC = "acme.ghe.com"
   const HOSTS_YML = `github.com:\n    user: octocat\n${GHES}:\n    user: alice\n`
 
-  /** gh answers `auth token --hostname <h>` with a per-host token. */
   const ghPerHost = (tokens: Record<string, string>) =>
     respondWith({
       "gh version": () => ghVersion,
@@ -630,7 +607,6 @@ describe("VcsCredentialsLive — GitHub enterprise hosts", () => {
       "glab version": () => glabVersion,
     })
 
-  /** A GitHubClient that records which host each validation targeted. */
   const recordingGitHub = () => {
     const validated: Array<{ token: string; host?: string | undefined }> = []
     const github: Partial<GitHubClientShape> = {
@@ -651,7 +627,6 @@ describe("VcsCredentialsLive — GitHub enterprise hosts", () => {
       const read = harness.calls.find((c) => c.command === "gh" && c.args[1] === "token")!
       expect(read.args).toEqual(["auth", "token", "--hostname", GHES])
       expect(read.env!.GH_HOST).toBeUndefined()
-      // validated against the SAME host
       expect(validated).toEqual([{ token: "ghp_ghes", host: GHES }])
     })
 
@@ -693,7 +668,6 @@ describe("VcsCredentialsLive — GitHub enterprise hosts", () => {
       })
       expect(await harness.use((vcs) => vcs.tokenForHost("github.com"))).toBe("gho_dotcom")
       expect(await harness.use((vcs) => vcs.tokenForHost(GHES))).toBe("ghp_ghes")
-      // cached per host on the second round — still the right token each
       expect(await harness.use((vcs) => vcs.tokenForHost("github.com"))).toBe("gho_dotcom")
       expect(await harness.use((vcs) => vcs.tokenForHost(GHES))).toBe("ghp_ghes")
       const reads = harness.calls.filter((c) => c.command === "gh" && c.args[1] === "token")
@@ -729,7 +703,6 @@ describe("VcsCredentialsLive — GitHub enterprise hosts", () => {
       const reads = harness.calls
         .filter((c) => c.command === "gh" && c.args[1] === "token")
         .map((c) => c.args[3])
-      // github.com read once (cached); GHES re-read after its 401 flush
       expect(reads.filter((h) => h === "github.com")).toHaveLength(1)
       expect(reads.filter((h) => h === GHES)).toHaveLength(2)
     })
@@ -790,7 +763,6 @@ describe("VcsCredentialsLive — GitHub enterprise hosts", () => {
       expect((await harness.use((vcs) => vcs.detectGitHubEnv(GHES))).outcome).toBe("absent")
       expect((await harness.use((vcs) => vcs.detectGitHubEnv(GHEC))).outcome).toBe("absent")
       expect(validated).toEqual([])
-      // ...but it is for github.com
       await harness.use((vcs) => vcs.detectGitHubEnv("github.com"))
       expect(validated).toEqual([{ token: "d_tok", host: "github.com" }])
     })
@@ -833,8 +805,6 @@ describe("VcsCredentialsLive — GitHub enterprise hosts", () => {
     })
 
     it("the env and gh legs for one host read only that host's sources", async () => {
-      // The renderer chains the legs (env, then cli) for the picked host; the
-      // github.com GITHUB_TOKEN must not satisfy the GHES env leg.
       const { validated, github } = recordingGitHub()
       const harness = makeHarness({
         env: { GITHUB_TOKEN: "d_tok" },
@@ -856,9 +826,6 @@ describe("VcsCredentialsLive — GitHub enterprise hosts", () => {
       expect(validated).toEqual([{ token: "ghp_pat", host: GHES }])
     })
 
-    // ForgeClient.ts: a host that doesn't parse fails with status 400, so a
-    // token goes only to the host its caller named. Read as gitlab.com, it
-    // would go to gitlab.com.
     it("gitlab: an instance that doesn't parse is refused with status 400, the token sent nowhere", async () => {
       const asked: string[] = []
       const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (

@@ -13,7 +13,6 @@ import {
 
 const FOLDER = "/work/s1/generated"
 
-/** A text file as the engine reads it. */
 const text = (path: string, of: string): GeneratedFile => ({
   path,
   size: of.length,
@@ -21,15 +20,12 @@ const text = (path: string, of: string): GeneratedFile => ({
   hash: hashOf(of),
 })
 
-/** What the engine gives of `files`, marked, and the state after. */
 const mark = (state: ReviewState, files: ReadonlyArray<GeneratedFile>, truncated = false) =>
   markGenerated(state, { folder: FOLDER, files, ...(truncated ? { truncated: true } : {}) })
 
-/** Each file's path and its mark. */
 const marks = (state: ReviewState, files: ReadonlyArray<GeneratedFile>) =>
   mark(state, files).generated.files.map(({ path, review }) => [path, review])
 
-/** The state once `files` are given and the person reviewed each as given. */
 const reviewedAll = (files: ReadonlyArray<GeneratedFile>, from = emptyReview) => {
   const given = mark(from, files).state
   return reviewFiles(
@@ -55,7 +51,6 @@ describe("the lines a file changed by", () => {
       ],
       removedBefore: [],
     })
-    // Removed before line 2, and at the end: one past the last line.
     expect(reviewLines("a\nx\nb\nc\ny\n", "a\nb\nc\n")).toEqual({
       additions: 0,
       deletions: 2,
@@ -105,10 +100,8 @@ describe("marking the generated files", () => {
           lines: { additions: 1, deletions: 1, changed: [{ from: 2, to: 2 }], removedBefore: [] },
         },
       ],
-      // Not text now: no lines.
       ["logo.png", { _tag: "Modified" }],
     ])
-    // Not text then: no lines.
     expect(marks(reviewedAll([binary]), [text("logo.png", "now text")])).toEqual([
       ["logo.png", { _tag: "Modified" }],
     ])
@@ -126,17 +119,14 @@ describe("marking the generated files", () => {
     ).toEqual([
       ["a.txt", undefined],
       ["b.txt", undefined],
-      // Too large when reviewed: what it was is not known, so it shows no lines.
       ["c.log", { _tag: "Modified" }],
     ])
-    // Still too large: nothing to tell it by.
     expect(marks(state, [tooLarge("c.log")])).toEqual([["c.log", undefined]])
   })
 
   it("forgets a file that is gone from a listing that holds them all, so it is added when it comes back", () => {
     const files = [text("a.txt", "a"), text("b.txt", "b")]
     const state = reviewedAll(files)
-    // A listing cut short may only have left it out.
     const cut = mark(state, [files[0]!], true).state
     expect(marks(cut, files)).toEqual([
       ["a.txt", undefined],
@@ -157,7 +147,6 @@ describe("reviewing files", () => {
   it("reviews each file as the engine last gave it, and not one that changed since or it never gave", () => {
     const state = reviewFiles(given, [
       { path: "a.txt", hash: hashOf("a") },
-      // Changed since the window read it.
       { path: "b.txt", hash: hashOf("old b") },
       { path: "c.txt" },
       { path: "d.txt", hash: hashOf("d") },
@@ -165,7 +154,6 @@ describe("reviewing files", () => {
     expect(marks(state, files)).toEqual([
       ["a.txt", undefined],
       ["b.txt", { _tag: "Added" }],
-      // The engine gave it a hash: one named without it changed since.
       ["c.txt", { _tag: "Added" }],
     ])
     expect(Array.from(state.reviewed.keys())).toEqual(["a.txt"])
@@ -175,7 +163,6 @@ describe("reviewing files", () => {
     const large: GeneratedFile = { path: "big.log", size: 1_000_000, content: { _tag: "TooLarge" } }
     const state = reviewFiles(mark(emptyReview, [large]).state, [{ path: "big.log" }])
     expect(marks(state, [large])).toEqual([["big.log", undefined]])
-    // A hash the engine never gave names nothing.
     const named = reviewFiles(mark(emptyReview, [large]).state, [
       { path: "big.log", hash: hashOf("x") },
     ])
@@ -189,7 +176,6 @@ describe("reviewing files", () => {
     expect(state.reviewed.get("b.txt")?.text).toBe(half)
     expect(state.reviewed.get("c.txt")).toEqual({ hash: hashOf("c\n") })
     expect(marks(state, [text("c.txt", "d\n")])).toEqual([["c.txt", { _tag: "Modified" }]])
-    // Reviewed again, a file's own text makes room for its new one.
     const next = `${half.slice(1)}y`
     const again = reviewFiles(mark(state, [text("a.txt", next), ...big.slice(1)]).state, [
       { path: "a.txt", hash: hashOf(next) },

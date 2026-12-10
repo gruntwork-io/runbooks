@@ -1,14 +1,3 @@
-/**
- * A read of a block's view data lands only if the block still asks for the
- * ask it was started for (`ViewDataAsk.token`), not merely for the same
- * read (`ViewDataAsk.key`): a reset asks again for the same key, and a read
- * that ends between that step and the interruption of the read it replaces
- * must not show what the block read before the reset.
- *
- * The step that asks again takes the session's `persist` before it starts
- * the new read, and the old read's own step needs no lock: so a read that
- * ends while that save runs lands first, unless its token is checked.
- */
 import { describe, expect, it } from "bun:test"
 import { Deferred, Effect, Fiber, Layer, Schema } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
@@ -27,7 +16,6 @@ import { Caller, type ViewDataView } from "./protocol.ts"
 const RUNBOOK = "/rb/runbook.mdx"
 const RENDER = ['<Render id="r" file="out.txt">', "```hcl", "hello", "```", "</Render>"].join("\n")
 
-/** The text a toy render's view data holds, if it is a `Read`. */
 const textOf = (got: ViewDataView | undefined): unknown =>
   got?._tag === "Read" && typeof got.data === "object" && got.data !== null && "text" in got.data
     ? got.data["text"]
@@ -36,7 +24,6 @@ const textOf = (got: ViewDataView | undefined): unknown =>
 describe("a read of a block's view data that ends while a reset persists", () => {
   it("is never shown, and the reset's own read runs: the block asks again for the same read, so only its token tells the two apart", async () => {
     const database = memorySessionDatabase()
-    /** Each render waits for its own latch: the first until the test says, the second too. */
     const first = Deferred.makeUnsafe<void>()
     const second = Deferred.makeUnsafe<void>()
     const latches = [first, second]
@@ -60,25 +47,20 @@ describe("a read of a block's view data that ends while a reset persists", () =>
             }
           })
         yield* engine.trustSession({ session, hash: trust.hash })
-        // The first read is under way, and the block has a done run for the reset to delete.
         yield* until(() => renders === 1)
         expect((yield* engine.runBlock(block))._tag).toBe("Started")
         yield* engine.waitForBlock({ ...block, timeoutMillis: 5_000 })
-        // The reset's step has asked again, and its save, which comes before it starts the read, waits.
         const saving = makeHold()
         database.holding.set("deleteEvent", saving)
         const resetting = yield* Effect.forkChild(engine.resetBlock(block))
         yield* Deferred.await(saving.reached)
-        // The first read ends now: it is for the ask the reset replaced.
         yield* Deferred.succeed(first, undefined)
         yield* Effect.sleep("100 millis")
-        // What it read before the reset is not shown while the reset still saves.
         const during = yield* viewData
         // The save goes on before this asserts, so a failure ends the test at once, not at its timeout.
         yield* Deferred.succeed(saving.release, undefined)
         expect(textOf(during)).toBe("Reading")
         yield* Fiber.join(resetting)
-        // The reset's read starts, and is the one the block shows.
         yield* until(() => renders === 2)
         yield* Deferred.succeed(second, undefined)
         let after = yield* viewData
@@ -119,7 +101,6 @@ describe("a read of a block's view data that ends while a reset persists", () =>
         Effect.provideService(Caller, { origin: "person" }),
       ),
     )
-    // What it read before the reset is not shown after it, and it reads again.
     expect(shown).toEqual({ during: "Reading", after: "render #2", renders: 2 })
   })
 })

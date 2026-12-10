@@ -231,7 +231,6 @@ describe("the AWS fake's refusal of a sign-in's fields", () => {
 })
 
 describe("the AWS fake's values for a run", () => {
-  /** What `env` gives a run, by name: its value, whether it is sensitive, and where it goes. */
   const runOf = async (answer: Promise<FakeAnswer>) => {
     const answered = await answer
     if (!("result" in answered)) throw new Error(`refused: ${answered.refusal.message}`)
@@ -253,7 +252,6 @@ describe("the AWS fake's values for a run", () => {
     expect(await runOf(session.call("env", {}))).toEqual({
       AWS_ACCESS_KEY_ID: { value: "AKIATYPED", sensitive: false, to: BOTH },
       AWS_SECRET_ACCESS_KEY: { value: SECRET, sensitive: true, to: BOTH },
-      // The variable is left unset; the output is empty.
       AWS_SESSION_TOKEN: { value: "", sensitive: true, to: ["output"] },
       AWS_REGION: { value: "us-east-1", sensitive: false, to: BOTH },
     })

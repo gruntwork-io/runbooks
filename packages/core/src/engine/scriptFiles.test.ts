@@ -1,9 +1,3 @@
-/**
- * `GetScriptFiles` through the engine: the files a block runs as scripts,
- * as the session holds them, with the hash of the document they are from.
- * A file is rewritten in the test file system, as an editor saving it
- * would, and taken as the session's watcher and a person would take it.
- */
 import { describe, expect, it } from "bun:test"
 import { Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { BlockId, defineTask, RunbookPath } from "@runbooks/blocks-core/contract"
@@ -31,7 +25,6 @@ const ScriptProps = Schema.Struct({
   shell: Schema.optionalKey(Schema.String),
 })
 
-/** A task that runs its `command`, then the file its `path` names, then its `teardown` file, each written in its `shell`. */
 const script = defineTask({
   name: "Script",
   since: "0.1.0",
@@ -57,11 +50,9 @@ const script = defineTask({
   instruction: () => [],
 })
 
-/** As `Script`, saying nothing of what its scripts are written in. */
 const { scriptLanguage: _, ...saysNoLanguage } = script
 const unnamed = defineTask({ ...saysNoLanguage, name: "Unnamed" })
 
-/** As `Script`, naming its script files only as scripts, none in `runbookFiles`, and giving the text its run gets of its `path`. */
 const scriptsOnly = defineTask({
   ...script,
   name: "ScriptsOnly",
@@ -75,7 +66,6 @@ const scriptsOnly = defineTask({
     } as const),
 })
 
-/** As `Script`, with a run that never ends by itself and stops only once `stopping` is released, after saying it was asked to. */
 const slowToStop = (stopping: Hold) =>
   defineTask({
     ...script,
@@ -93,7 +83,6 @@ const slowToStop = (stopping: Hold) =>
       ),
   })
 
-/** The blocks a test's runbook may hold, its `Slow` stopping as `stopping` lets it. */
 const registryWith = (stopping: Hold) => ({
   ...TOY_REGISTRY,
   Script: script,
@@ -102,7 +91,6 @@ const registryWith = (stopping: Hold) => ({
   Slow: slowToStop(stopping),
 })
 
-/** Runs `program` against an engine for a folder that holds `runbook` at `/rb/runbook.mdx` and `files`. */
 const withEngine = <A, E>(
   runbook: string,
   program: Effect.Effect<A, E, Engine | Caller | FileSystem>,
@@ -132,7 +120,6 @@ const withEngine = <A, E>(
     ),
   )
 
-/** The commands a test sends to the runbook's session, opened now. */
 const opened = Effect.gen(function* () {
   const engine = yield* Engine
   const files = yield* FileSystem
@@ -150,12 +137,9 @@ const opened = Effect.gen(function* () {
     trust: engine.trustSession({ session, hash: trust.hash }),
     run: (block: string) => engine.runBlock(target(block)),
     cancel: (block: string) => engine.cancelBlock(target(block)),
-    /** Saves `text` at `file`, as an editor would. */
     write: (file: string, text: string) => files.writeFile(file, text),
-    /** Saves `text` as the runbook, then reloads the session as its watcher would, reading each file again. */
     save: (text: string) =>
       Effect.andThen(files.writeFile(RUNBOOK, text), engine.reloadRunbook(session, "read")),
-    /** What the session's watcher does when files the runbook names change on disk. */
     seen: (...paths: ReadonlyArray<string>) =>
       engine.filesChanged(
         session,
@@ -168,7 +152,6 @@ const opened = Effect.gen(function* () {
 
 const runbookOf = (...blocks: ReadonlyArray<string>) => blocks.join("\n\n")
 
-/** The file at `path`, as `GetScriptFiles` gives it. */
 const fileAt = (path: string, language: string, text: string) => ({
   path: toPath(path),
   language,
@@ -198,7 +181,6 @@ describe("a block's script files", () => {
           document: (yield* rb.document).hash,
           files: [fileAt("deploy.sh", "bash", "echo v1\n")],
         })
-        // Its run gets its text.
         yield* rb.trust
         yield* rb.run("deploy")
         yield* Effect.flatMap(Engine, (engine) =>
@@ -211,14 +193,12 @@ describe("a block's script files", () => {
         expect(asTask(yield* rb.block("deploy")).outputs).toEqual({
           script: { _tag: "Shown", value: "echo v1\n" },
         })
-        // The watcher watches it, as each file a block names.
         yield* rb.write("/rb/deploy.sh", "echo v2\n")
         yield* rb.seen("deploy.sh")
         expect((yield* rb.block("deploy")).filesOnDisk).toBeDefined()
       }),
       { "/rb/deploy.sh": "echo v1\n" },
     )
-    // One that is not there stops its block, as a file `runbookFiles` names does.
     await withEngine(
       runbookOf('<ScriptsOnly id="deploy" path="missing.sh" />'),
       Effect.gen(function* () {
@@ -244,7 +224,6 @@ describe("a block's script files", () => {
         yield* rb.seen("deploy.sh")
         const shown = (yield* rb.block("deploy")).filesOnDisk
         if (shown === undefined) throw new Error("deploy shows no files on disk")
-        // The file on disk differs, and the session still holds the text it read.
         expect(yield* rb.scriptFiles("deploy")).toEqual(held)
 
         expect(yield* rb.reloadFiles("deploy", shown.hash)).toEqual({ _tag: "Reloaded" })
@@ -295,7 +274,6 @@ describe("a block's script files", () => {
             fileAt("after.sh", "zsh", "echo after\n"),
           ],
         })
-        // A block that says nothing of what its scripts are written in gives plain text.
         expect((yield* rb.scriptFiles("plain")).files).toEqual([
           fileAt("plain.sh", "text", "echo plain\n"),
         ])
@@ -371,7 +349,6 @@ describe("a block's script files", () => {
           document: document.hash,
           files: [fileAt("after.sh", "bash", "echo after\n")],
         })
-        // A file the reloaded runbook names first is named in its document and read as it holds it.
         expect(document.blocks[1]).toMatchObject({ scriptFiles: ["added.sh"] })
         expect((yield* rb.scriptFiles("added")).files).toEqual([
           fileAt("added.sh", "bash", "echo added\n"),
@@ -390,7 +367,6 @@ describe("a block's script files", () => {
         yield* rb.run("slow")
         const cancelling = yield* Effect.forkChild(rb.cancel("slow"))
         yield* Deferred.await(stopping.reached)
-        // The stop holds the session's lock until its run ends.
         const read = yield* rb
           .scriptFiles("slow")
           .pipe(

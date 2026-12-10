@@ -1,9 +1,3 @@
-/**
- * A run's environment. The engine tests run toy tasks
- * that note the environment they were given; a credential source is tested
- * through its seam with a toy handle, and `credentials.test.ts` runs one in
- * a session.
- */
 import { describe, expect, it } from "bun:test"
 import { Deferred, Effect, Layer, Option, Redacted, Result, Schema } from "effect"
 import { BlockId, CredentialError, defineChooser } from "@runbooks/blocks-core/contract"
@@ -42,13 +36,10 @@ import { type EventEnvelope, type FileChange, LIMITS } from "./protocol.ts"
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
 
-/** The view of `block`, which the test made a task, as it is now. */
 const taskView = (rb: EnvSession, block: string) => Effect.map(rb.view(block), asTask)
 
-/** Each spawn a `Shell` block made, with the env it handed the spawner. */
 let spawns: RecordedSpawn[] = []
 
-/** A trusted session of `runbook`, its engine given `processEnvironment`. */
 const withSession = <A>(
   runbook: string,
   processEnvironment: Readonly<Record<string, string>>,
@@ -70,7 +61,6 @@ const withSession = <A>(
 
 const done: BlockStatus = { _tag: "Done", outcome: "success" }
 
-/** An app environment with the toy GitLogin's credentials and a reserved name in it. */
 const AMBIENT = {
   PATH: "/usr/bin:/bin",
   HOME: "/home/someone",
@@ -100,7 +90,6 @@ describe("the live environment over the base", () => {
     expect(
       Object.fromEntries([...live].map(([name, value]) => [name, Redacted.value(value)])),
     ).toEqual({ PATH: "/usr/bin", SSL_CERT_FILE: "/data/custom-ca-bundle.pem" })
-    // The base itself is unchanged.
     expect(Redacted.value(base.get("GIT_SSL_CAINFO")!)).toBe("/etc/corp.pem")
   })
 
@@ -141,11 +130,6 @@ describe("PATH read again for a run (TaskBlock.freshPath)", () => {
   const ENVIRONMENT = { PATH: "/usr/bin:/bin" }
   const TWO = '<Fresh id="f" command="f" />\n\n<Run id="r" command="r" />'
 
-  /**
-   * An entry point whose reads of PATH, once `released` lets them end, give
-   * each of `reads` in turn, and the last again after it. A read that ends
-   * well (none) adds /opt/new. `asked` says a run asked.
-   */
   const entryPoint = (...reads: ReadonlyArray<Option.Option<{ readonly message: string }>>) => {
     let path = ENVIRONMENT.PATH
     let asks = 0
@@ -171,14 +155,8 @@ describe("PATH read again for a run (TaskBlock.freshPath)", () => {
 
   const WHY = { message: "Runbooks couldn't read PATH again from your login shell: zsh exited." }
 
-  /**
-   * What the engine says under the block of a run whose PATH wasn't read
-   * again. The window's own notice of a failed read is "PATH wasn't read
-   * again".
-   */
   const NOTICE = { heading: "The run used the PATH from before", message: WHY.message }
 
-  /** What it says in the run's log. */
   const LOGGED = `${WHY.message} The run used the PATH from before.`
 
   const noticesChanged = (events: ReadonlyArray<EventEnvelope>) =>
@@ -203,7 +181,6 @@ describe("PATH read again for a run (TaskBlock.freshPath)", () => {
       Effect.gen(function* () {
         yield* rb.start("f")
         yield* Deferred.await(live.asked)
-        // Running, and waiting on the read: the block's own run hasn't started.
         const waiting = { status: yield* rb.status("f"), started: rb.inputOf("f") !== undefined }
         yield* Deferred.succeed(live.released, undefined)
         const ended = yield* rb.wait("f")
@@ -222,7 +199,6 @@ describe("PATH read again for a run (TaskBlock.freshPath)", () => {
     expect(seen.waiting).toEqual({ status: { _tag: "Running" }, started: false })
     expect(seen.ended).toEqual(done)
     expect(Redacted.value(seen.fresh!.env["PATH"]!)).toBe("/usr/bin:/bin:/opt/new")
-    // The Run after it gets the read's PATH too, but asked for none.
     expect(live.asks()).toBe(1)
     expect(Redacted.value(seen.other!.env["PATH"]!)).toBe("/usr/bin:/bin:/opt/new")
     expect(seen.views.fresh.notices).toBeUndefined()
@@ -247,7 +223,6 @@ describe("PATH read again for a run (TaskBlock.freshPath)", () => {
       text: LOGGED,
       at: expect.anything(),
     })
-    // Said as the run starts: before the run's end.
     const said = seen.events.findIndex(({ event }) => event._tag === "NoticesChanged")
     const ended = seen.events.findIndex(
       ({ event }) => event._tag === "BlockStatusChanged" && event.status._tag === "Done",
@@ -307,7 +282,6 @@ describe("PATH read again for a run (TaskBlock.freshPath)", () => {
     )
     expect(seen.failed.notices).toEqual([NOTICE])
     expect(seen.read.notices).toBeUndefined()
-    // Said, then gone as the next run starts.
     expect(noticesChanged(seen.events)).toEqual([blockId("f"), blockId("f")])
 
     const failing = entryPoint(Option.some(WHY))
@@ -482,8 +456,6 @@ describe("a run's environment", () => {
     )
   })
 
-  // A credential block gives a run its variables only while it is Ready.
-  // This one's provider does not exist, so it is Unavailable.
   it("waits for a credential block it names", async () => {
     const runbook = '<GitLogin id="git" />\n\n<Run id="c" command="c" envFrom={["git"]} />'
     await withSession(runbook, AMBIENT, (rb) =>
@@ -514,7 +486,6 @@ describe("a run's environment", () => {
     )
   })
 
-  // There is no session environment: what a block gets for its run reaches no other.
   it("does not write a run's block-scoped env overrides into the session", async () => {
     const runbook = [
       '<Run id="src" command="src" args={["TOKEN=from-src"]} />',
@@ -550,7 +521,6 @@ describe("a run's environment", () => {
             ].join("\n"),
           },
         })
-        // The app's RUNBOOK_OUTPUT is not the run's: the engine's file is.
         expect(yield* rb.run("c")).toEqual(done)
         expect(rb.runFilesOf("c")).toEqual({
           RUNBOOK_OUTPUT: expect.stringMatching(/^runbooks-run-\w+\/output$/),
@@ -571,8 +541,6 @@ describe("a run's environment", () => {
     )
   })
 
-  // A run that fails for a token it read from its environment names the
-  // block that gave it, so the window can link to it.
   it("tells the run which block gave each variable a source gave, and no block for the base environment's or the block's own", async () => {
     const runbook = [
       '<Run id="first" command="first" args={["X=one", "Y=1", "OWN=first"]} />',
@@ -676,7 +644,6 @@ describe("a run's environment", () => {
   })
 })
 
-/** A form whose region would run a command if a shell read it as code. */
 const CONFIG = [
   '<Form id="config">',
   "```yaml",
@@ -819,7 +786,6 @@ const value = (
   file: false,
 })
 
-/** A toy credential block's handle: it gives `values`, or fails with `error`. */
 const toyHandle = (
   values: ReadonlyArray<CredentialValue>,
   error?: CredentialError,
@@ -830,14 +796,11 @@ const toyHandle = (
       : Effect.fail(error),
 })
 
-/** A credential block that lists no roles. */
 const NO_ROLES = () => new Map<string, string>()
 
-/** The toy GitLogin through its seam, declaring what the toy registry's GitLogin does. */
 const gitLogin = (values: ReadonlyArray<CredentialValue>, block = GIT): EnvSource =>
   credentialSource(block, TOY_REGISTRY.GitLogin.envNames, toyHandle(values), NO_ROLES)
 
-/** Builds a run's environment from `layers`, no variable of its own `env` reading a sensitive value unless they say. */
 const build = (
   layers: Omit<RunEnvLayers, "sensitive"> & { readonly sensitive?: RunEnvLayers["sensitive"] },
 ) =>
@@ -851,10 +814,6 @@ const build = (
   )
 
 describe("a run's generated files", () => {
-  /**
-   * A session of `runbook` on a filesystem whose files the test can read
-   * after, where copying a file named `full` fails, as on a full disk.
-   */
   const withFiles = <A>(runbook: string, use: UseEnvSession<A>, full?: string) => {
     const files: Record<string, string> = { [RUNBOOK]: runbook }
     const base = testFileSystem(files)
@@ -896,7 +855,6 @@ describe("a run's generated files", () => {
       { path: `${generated}/main.tf`, change: "created" },
       { path: `${generated}/vpc/vpc.tf`, change: "created" },
     ])
-    // A rerun lists its own files: the same paths, now replaced.
     expect(again).toEqual([
       { path: `${generated}/main.tf`, change: "modified" },
       { path: `${generated}/vpc/vpc.tf`, change: "modified" },
@@ -924,7 +882,6 @@ describe("a run's generated files", () => {
             files: [{ path: "main.tf", hash: hashOf("resource") }],
           })
           const reviewed = yield* engine.getGeneratedFiles({ session })
-          // A rerun that writes the same text changes no mark.
           expect(yield* rb.run("s")).toEqual(done)
           const rerun = yield* engine.getGeneratedFiles({ session })
           return {
@@ -1061,9 +1018,6 @@ describe("a run's generated files", () => {
 })
 
 describe("a credential source", () => {
-  // The next three run on the layers: the session builds them before it
-  // resolves a path or starts the block, so a refused source runs nothing.
-  // `credentials.test.ts` runs the first in a session too.
   it("refuses names no auth block passes, before creating or spawning anything", async () => {
     const result = await build({
       base: baseEnvironment({ PATH: "/usr/bin" }, TOY_REGISTRY),
@@ -1090,7 +1044,6 @@ describe("a credential source", () => {
   })
 
   it("refuses an override that isn't an auth block's, and runs nothing", async () => {
-    // AWS_ACCESS_KEY_ID is a credential variable, but not one GitLogin declares.
     const result = await build({
       base: new Map(),
       sources: [gitLogin([value("GITHUB_TOKEN", "t"), value("AWS_ACCESS_KEY_ID", "AKIAEXAMPLE")])],
@@ -1137,8 +1090,6 @@ describe("a credential source", () => {
     expect(Result.isSuccess(result) && result.success.env).toEqual({ GITHUB_TOKEN: "t" })
   })
 
-  // An expired sign-in gets its own words, so the person knows what
-  // happened and which block to sign in again at.
   it("fails the run for an expired sign-in in plain words, naming the block and the kind", async () => {
     const expired = new CredentialError({ kind: "expired", message: "The token has expired." })
     const result = await build({
@@ -1185,7 +1136,6 @@ describe("a credential source", () => {
 })
 
 describe("the layers", () => {
-  // The runbook's own vars are the reserved names: no layer sets one.
   it("sets the block's env over the session's and the auth block's, under the runbook's own vars", async () => {
     const result = await build({
       base: baseEnvironment(
@@ -1290,13 +1240,9 @@ describe("the layers", () => {
 })
 
 describe("the environment's size", () => {
-  // Counted as a process is started with it: each variable is NAME=value
-  // in UTF-8, its NUL, and an 8-byte pointer. macOS's execve takes 1 MiB
-  // (kern.argmax) of that and the arguments together; 64 KiB of it is left
-  // for the arguments and the variables Runbooks sets after.
+  // Each variable counts NAME=value, its NUL and an 8-byte pointer: macOS's execve takes 1 MiB (kern.argmax).
   const LIMIT = 1024 * 1024 - 64 * 1024
 
-  /** `count` variables of `bytes` each, named by the block, from task `block`. */
   const writes = (block: string, count: number, bytes: number): EnvSource =>
     taskSource(
       blockId(block),
@@ -1319,8 +1265,6 @@ describe("the environment's size", () => {
       ],
       own: {},
     })
-    // PATH 22 bytes, SMALL_0 27, and m1, m2 and m3 7 variables each of
-    // 4 + 1 + value + 1 + 8: 2,310,343 in all.
     const failure = Result.isFailure(result) ? result.failure : undefined
     expect(failure?._tag).toBe("TaskFailed")
     const message = failure?.message ?? ""
@@ -1331,7 +1275,6 @@ describe("the environment's size", () => {
   })
 
   it("takes an environment at the limit, and refuses one a byte past it", async () => {
-    // Seven variables of 2 + 1 + 131,068 + 1 + 8 bytes, and one of the rest.
     const rest = LIMIT - 7 * 131_080 - (2 + 1 + 1 + 8)
     const at = (last: number) =>
       build({
@@ -1364,7 +1307,6 @@ describe("the environment's size", () => {
       sources: [writes("m1", 7, 120_000)],
       own: {},
     })
-    // BIG is 3 + 1 + 200,000 + 1 + 8 bytes, and m1 7 variables of 4 + 1 + 120,000 + 1 + 8.
     const message = Result.isFailure(result) ? result.failure.message : ""
     expect(message).toContain("1040111 bytes")
     expect(message).toContain("the base environment (200013 bytes)")
@@ -1387,7 +1329,6 @@ describe("the environment's size", () => {
   })
 
   it("names a variable that reads a sensitive value past the bound, but not its size", async () => {
-    // SECRET is 6 + 1 + 140,000 + 1 bytes; PLAIN_0, from a task, 7 + 1 + 140,000 + 1.
     const result = await build({
       base: new Map(),
       sources: [writes("plain", 1, 140_000)],
@@ -1404,7 +1345,6 @@ describe("the environment's size", () => {
   })
 
   it("fails a run past what a process can be started with, telling no size that counts a variable that reads a sensitive value", async () => {
-    // The block's env: 8 variables of 2 + 1 + 120,000 + 1 + 8 bytes, one reading a sensitive value.
     const own = Object.fromEntries(
       Array.from({ length: 8 }, (_, i) => [`V${i}`, Redacted.make("v".repeat(120_000))]),
     )
@@ -1416,7 +1356,6 @@ describe("the environment's size", () => {
     const told = await build({ ...layers, sensitive: new Set(["V3"]) })
     const plain = await build(layers)
     const message = Result.isFailure(told) ? told.failure.message : ""
-    // With m1's 4 + 1 + 100,000 + 1 + 8 bytes and PATH's 22, the whole is 1,060,132.
     expect(Result.isFailure(plain) ? plain.failure.message : "").toContain(
       "The run's environment is 1060132 bytes, over the 983040 bytes a process can be started with. Most of it came from the block's env (960096 bytes), m1 (100014 bytes) and the base environment (22 bytes).",
     )

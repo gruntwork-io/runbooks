@@ -5,9 +5,6 @@ import { ScriptFiles } from "@runbooks/core/protocol"
 import type { ScriptFilesShown } from "./scriptFiles.ts"
 import { linesIn, ScriptFacts, SourceCode } from "./sourceView.tsx"
 
-// A block's source view, "View Source Code", rendered to the markup the
-// page would hold: closed, and open with what the window read.
-
 const READ = Schema.decodeUnknownSync(ScriptFiles)({
   document: `sha256:${"1".repeat(64)}`,
   files: [
@@ -29,7 +26,6 @@ const TRICKY = Schema.decodeUnknownSync(ScriptFiles)({
 }).files[0]?.path
 if (TRICKY === undefined) throw new Error("TRICKY names a file")
 
-/** The text of `markup`, its tags left out: a mark's code point name stands where its character was. */
 const textOf = (markup: string) => markup.replace(/<[^>]+>/g, "")
 
 const drawn = (open: boolean, shown: ScriptFilesShown | undefined, path = GREET_SH) =>
@@ -56,7 +52,6 @@ describe("a block's source view", () => {
     expect(shown).toContain(
       '<pre class="source-view-code" aria-label="Source code"><code class="language-bash">#!/bin/bash\necho &quot;{{ .inputs.token }}&quot; &lt;done&gt;\n</code></pre>',
     )
-    // The block's other file is not this one.
     expect(shown).not.toContain("echo util")
   })
 

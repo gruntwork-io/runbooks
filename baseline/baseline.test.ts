@@ -15,8 +15,6 @@ const missing = (files: ReadonlyArray<string>) =>
   files.filter((f) => !existsSync(path.join(ROOT, f)))
 
 describe("the frozen baseline, against today's tree", () => {
-  // 38 frozen, and kitchen-sink, which exercises every feature. Every
-  // runbook_test.yml under testdata/ is one.
   it("names 39 fixtures, every one there is, and each exists", () => {
     const found = [...new Bun.Glob("testdata/**/runbook_test.yml").scanSync(ROOT)]
     expect(FIXTURES).toHaveLength(39)
@@ -34,7 +32,6 @@ describe("the frozen baseline, against today's tree", () => {
     const frozen = JSON.parse(read(PROPS_FILE)) as Record<string, string[]>
     const today = documentedProps()
     expect(Object.keys(frozen)).toHaveLength(22)
-    // Each frozen tag is documented. The rebuild may add one: an addition drops nothing.
     expect(sorted(Object.keys(frozen)).filter((tag) => !(tag in today))).toEqual([])
     const dropped = Object.entries(frozen).flatMap(([tag, props]) =>
       props.filter((p) => !today[tag]?.includes(p)).map((p) => `${tag}.${p}`),
@@ -43,7 +40,6 @@ describe("the frozen baseline, against today's tree", () => {
   })
 
   it("freezes runbook_test.yml's expect values and assertion types, which the rebuilt CLI parses, each", () => {
-    // Each frozen value is parsed. The rebuilt format may add one: an addition drops nothing.
     const parsed: ReadonlyArray<string> = ExpectedStatus.literals
     expect(RUNBOOK_TEST_YML.expect.filter((value) => !parsed.includes(value))).toEqual([])
     expect(sorted(Assertion.members.map((member) => member.fields.type.literal))).toEqual(

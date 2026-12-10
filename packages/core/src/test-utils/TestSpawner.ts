@@ -11,11 +11,6 @@ export interface SpawnExpectation {
   readonly source?: "stdout" | "stderr"
 }
 
-// Recording spawner: records each spawn's argv + received env, supports mixed
-// stdout/stderr lines, spawn-ENOENT simulation, per-spawn delay (for
-// serialization assertions), and tracks the max number of concurrently
-// running children.
-
 export interface SpawnResponse {
   readonly lines: OutputLine[]
   readonly exitCode: number
@@ -28,11 +23,6 @@ export interface RecordedSpawn {
   readonly stdin?: string | undefined
 }
 
-/**
- * A spawner that records each spawn and answers it with `respond`, given
- * the folder it runs in. `delayMs` is how long each process runs, for all
- * of them or for each one's args and folder.
- */
 export const makeRecordingSpawner = (
   respond: (command: string, args: string[], cwd: string | undefined) => SpawnResponse | "ENOENT",
   opts: { delayMs?: number | ((args: string[], cwd: string | undefined) => number) } = {},
@@ -76,24 +66,11 @@ export const makeRecordingSpawner = (
   return { layer, calls, maxConcurrent: () => maxConcurrent }
 }
 
-// Controlled spawner: every spawned process keeps running until the test
-// finishes it or something kills it, so tests can interrupt, supersede or
-// abandon work while a subprocess is live. Records each spawn and counts
-// kills.
-
 export interface ControlledProcess {
   readonly command: string
   readonly args: string[]
   readonly options: SpawnOptions | undefined
-  /**
-   * Emit `lines`, then exit with `exitCode`, and with `overMemory`, as the
-   * spawner reports a process it stopped for its memory limit.
-   */
   readonly finish: (exitCode: number, lines?: OutputLine[], overMemory?: true) => void
-  /**
-   * With `deferSpawn`, resolve the pending `spawn` effect. Until then the
-   * child exists but its caller has not got hold of it yet.
-   */
   readonly completeSpawn: () => void
   readonly killed: () => boolean
 }
@@ -123,9 +100,7 @@ export const makeControlledSpawner = (opts: { deferSpawn?: boolean } = {}) => {
           output: Stream.unwrap(Effect.map(result, (r) => Stream.fromIterable(r.lines))),
           exitCode: Effect.map(result, (r) => r.exitCode),
           overMemoryLimit: Effect.sync(() => overMemory),
-          // A killed process exits the way ChildProcessSpawner reports a
-          // signal death: no output left, exit code 1. As there, killing
-          // one that has ended does nothing.
+          // A killed process exits as ChildProcessSpawner reports a signal death: no output left, exit code 1.
           kill: Effect.sync(() => {
             if (ended) return
             kills++
@@ -164,10 +139,6 @@ export const NO_GIT_CONFIG: SpawnExpectation = {
   exitCode: 0,
 }
 
-/**
- * git listing the index and finding no gitlink: what gitSpawnEnvIn runs
- * after NO_GIT_CONFIG.
- */
 export const NO_GITLINKS: SpawnExpectation = {
   command: "git",
   args: ["ls-files", "--stage", "--", ":/"],

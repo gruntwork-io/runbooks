@@ -87,17 +87,8 @@ describe("the block coverage matrix", () => {
   })
 })
 
-/** The interactions every block takes part in, whatever its class. */
 const EVERY_BLOCK: ReadonlyArray<Interaction> = ["reads", "chapters", "cli", "mcp", "window"]
 
-/**
- * What each class takes part in, as the matrix's legend (`INTERACTION_TEXT`)
- * says each interaction is between: `always` for every block of the class,
- * and `declared` only for a block that says it has what the interaction
- * needs: view data for trust, and for a task's sign-in the `process` effect
- * or a reference that asks for `env` or `git-credential`. A class added to
- * the contract fails the typecheck here until it says what it takes part in.
- */
 const TAKES_PART: {
   readonly [C in AnyBlock["class"]]: {
     readonly always: ReadonlyArray<Interaction>
@@ -257,7 +248,6 @@ describe("the block coverage matrix's cells", () => {
 
   it("keeps the coverage each block of the baseline's 22 tags had: the cells only a toy of its class or an alias covers are those listed, no more and no fewer", () => {
     const tags = Object.keys(ONLY_BY_TOY_OR_ALIAS)
-    // Each of the 22 tags props.json freezes is listed, one with no such cell too, so an entry can't be dropped unseen.
     const frozen = Object.keys(
       JSON.parse(readFileSync(path.join(import.meta.dir, "../props.json"), "utf8")) as object,
     )
@@ -288,7 +278,6 @@ describe("the block coverage matrix's cells", () => {
   })
 
   it("covers an alias's cell as the block it names, whatever order the tags sort in, and by its own test where it has one", () => {
-    // GitHubPullRequest and GitLabMergeRequest sort before GitPullRequest.
     expect(cell("GitHubPullRequest", "reads")).toEqual({ kind: "alias", of: "GitPullRequest" })
     expect(cell("GitLabMergeRequest", "reads")).toEqual({ kind: "alias", of: "GitPullRequest" })
     expect(cell("GitLabAuth", "waits")).toEqual({ kind: "alias", of: "GitAuth" })
@@ -419,7 +408,6 @@ describe("the ledger's check of each test it names", () => {
   const UNIT = "blocks/finish/block.test.ts"
   const SPEC = "e2e/finish.spec.ts"
 
-  /** The files `texts` gives by path: no other is there, and Playwright runs the e2e specs it truly does. */
   const filesOf = (texts: Readonly<Record<string, string>>): TestFiles => ({
     text: (file) => texts[file],
     runs: repoFiles.runs,
@@ -444,7 +432,6 @@ describe("the ledger's check of each test it names", () => {
   const holds = `it("${TITLE}", () => {\n  expect(1 + 1).toBe(2)\n})`
   const e2eHolds = `  test("${TITLE}", async ({ page }) => {\n    await expect(page).toHaveTitle("x")\n  })`
 
-  /** What the ledger's check finds of a file `source` that the tag's entry names. */
   const problemsOf = (tag: string, file: string, source: string) =>
     ledgerProblems(registry, filesOf({ [file]: source }), [entryOf(tag, file)])
 
@@ -528,9 +515,7 @@ describe("the ledger's check of each test it names", () => {
 
   it("names an e2e test that never names the block, though another test in its spec does", () => {
     const naming = `  test("draws the Check block", async ({ page }) => {\n    await expect(page.getByText("Check")).toBeVisible()\n  })`
-    // Another test names Check; the one the entry credits, and the describe around it, do not.
     expect(problemsOf("Check", SPEC, spec(naming, e2eHolds))).toHaveLength(1)
-    // It does when its body names the block, or its folder, or the title of a describe around it.
     expect(
       problemsOf("Check", SPEC, spec(e2eHolds.replace('toHaveTitle("x")', 'toHaveTitle("Check")'))),
     ).toEqual([])
@@ -589,7 +574,6 @@ describe("a fixture's cells", () => {
   const parsed = parseRunbook(RUNBOOK, registry, { file: "/rb/runbook.mdx", appVersion: "0.34.0" })
   if (parsed._tag !== "Parsed") throw new Error("The runbook doesn't open.")
 
-  /** Each tag's cells that `testCase` covers, run by `runbooks test` alone. */
   const cellsOf = (testCase: TestCase, document = parsed.document) => {
     const cells: Found = new Map()
     noteFixture(cells, "rb", document, [testCase], {

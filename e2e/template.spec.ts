@@ -1,39 +1,17 @@
-/**
- * Template in the window, end to end: its test runbook
- * (blocks/template/testdata/generate) opened in place and trusted through
- * the trust prompt, its form filled in, and Generate clicked, with the
- * vendored boilerplate CLI rendering the files into the session's generated
- * folder. Nothing is written before the click, or when the session comes
- * back in a second start of the app. Once generated, a changed input shows
- * what Update would change, and only Update writes it. A variable the form
- * it reads (`inputsId`) has is that form's, read-only. A file named for a
- * block's output waits for that block to run.
- */
 import fs from "node:fs"
 import path from "node:path"
 import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 const GENERATE = path.join(import.meta.dirname, "..", "blocks", "template", "testdata", "generate")
 
-/**
- * Lets Linux's hardcoded key encrypt, where there is no secret service, as
- * saved-sessions.spec.ts does: without it the app saves no run there, so
- * none comes back. Other platforms ignore it.
- */
+/** Lets Linux's hardcoded key encrypt, where there is no secret service. */
 const INSECURE_KEY = { RUNBOOKS_TEST_INSECURE_SESSION_KEY: "1" }
 
-/** Each file named `name` under the app's session folders, by its path from `userData`. */
 const filesNamed = (userData: string, name: string) =>
   fs
     .readdirSync(userData, { recursive: true, encoding: "utf8" })
     .filter((file) => path.basename(file) === name)
 
-/**
- * Each file named `name` in the sessions' own folders (`v1/sessions/dirs`),
- * by its path from `userData`: not in the renders of what Update would
- * write, which the engine keeps in the sessions' state folders once a
- * block has generated.
- */
 const writtenNamed = (userData: string, name: string) =>
   filesNamed(userData, name).filter((file) =>
     file.startsWith(path.join("v1", "sessions", "dirs") + path.sep),
@@ -127,7 +105,6 @@ test.describe("Template in the window", () => {
     await first.app.close()
 
     const second = await launch({ args: [GENERATE], env: INSECURE_KEY })
-    // The session comes back with its run, and the file as the person left it.
     await expect(second.page.locator("#runbook-block-vpc")).toHaveAttribute("data-status", "Done")
     await expect(second.page.locator("#runbook-block-vpc")).toHaveAttribute(
       "data-outcome",
@@ -179,7 +156,6 @@ test.describe("Template in the window", () => {
     const { page } = await launch({ args: [runbook] })
     await trust(page)
     const app = page.locator("#runbook-block-app")
-    // The form's default, not the template's, and no typing in it.
     const environment = app.getByRole("textbox", { name: "Environment (inherited)" })
     await expect(environment).toHaveValue("prod")
     await expect(environment).not.toBeEditable()

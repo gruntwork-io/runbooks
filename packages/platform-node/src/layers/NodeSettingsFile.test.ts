@@ -10,7 +10,6 @@ import { NodeFileSystemLive } from "./NodeFileSystem.ts"
 import { nodeSettingsFile } from "./NodeSettingsFile.ts"
 
 let root = ""
-/** The data folder the entry point would pass: missing until something is written. */
 let data = ""
 let file = ""
 
@@ -95,7 +94,6 @@ describe("the settings file", () => {
   })
 
   it("leaves no temporary file behind when a write fails", async () => {
-    // A folder where the file goes: the rename into place fails.
     nodeFs.mkdirSync(nodePath.join(file, "in-the-way"), { recursive: true })
     const failed = await run((settings) =>
       Effect.flip(settings.replace('{"version":1,"settings":{}}')),
@@ -215,7 +213,6 @@ describe("the settings store over the file", () => {
       expect(nodeFs.readFileSync(nodePath.join(legacy, name), "utf8")).toBe(text)
     expect(modeOf(nodePath.join(data, "settings.imported"))).toBe(0o600)
 
-    // A person deletes the settings file: the next start has the defaults, not 0.35's settings.
     nodeFs.rmSync(file)
     expect((await start()).settings).toEqual(DEFAULT_SETTINGS)
     expect(nodeFs.existsSync(file)).toBe(false)
@@ -242,7 +239,6 @@ describe("the settings store over the file", () => {
     expect(nodeFs.existsSync(file)).toBe(false)
     expect(nodeFs.existsSync(nodePath.join(data, "settings.imported"))).toBe(false)
 
-    // 0.35, run again, saves a dark theme: the next start imports it.
     nodeFs.writeFileSync(nodePath.join(legacy, "theme.json"), JSON.stringify({ theme: "dark" }))
     expect((await start()).settings).toEqual({ ...DEFAULT_SETTINGS, theme: "dark" })
     expect(JSON.parse(nodeFs.readFileSync(file, "utf8"))).toEqual({

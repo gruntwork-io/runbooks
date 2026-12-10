@@ -1,8 +1,3 @@
-/**
- * What the summary holds at most, past the per-unit limits (which
- * summary.test.ts covers): a unit's outputs, and each text a plan or a run
- * report gives, which a script writes and nothing else bounds.
- */
 import { describe, expect, it } from "bun:test"
 import { parseRunReport, summarizePlan, summarizePlanDir } from "./summary.ts"
 
@@ -12,7 +7,6 @@ const plan = (resourceChanges: unknown[], extra: Record<string, unknown> = {}) =
   ...extra,
 })
 
-/** The outputs of a plan that creates `count` of them, `out_000` on. */
 const outputs = (count: number) =>
   Object.fromEntries(
     Array.from({ length: count }, (_, i) => [
@@ -21,7 +15,6 @@ const outputs = (count: number) =>
     ]),
   )
 
-/** The changes of a plan that creates `count` resources, `r_000` on. */
 const creating = (count: number) =>
   Array.from({ length: count }, (_, i) => ({
     address: `aws_x.r_${String(i).padStart(3, "0")}`,
@@ -67,7 +60,6 @@ describe("a unit's outputs", () => {
 
 describe("a text the plan or the run report gives", () => {
   const long = "a".repeat(10_000)
-  /** `text` cut to 4,096 characters, the last one the … that marks the cut. */
   const cut = (text: string) => `${text.slice(0, 4095)}…`
 
   it("is cut to 4,096 characters, with … at the cut, in a resource's address, previous address and reason", () => {

@@ -1,9 +1,3 @@
-/**
- * Runs the live GitClient against a real temporary git repository: the workspace unit tests stub
- * `git.diff` to *return* `originalContent`, so they pass even when the real implementation never
- * populates it. The same goes for path quoting: stubs hand back clean paths, while real git
- * C-quotes any path with a space or non-ASCII character unless run with -z.
- */
 import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from "bun:test"
 import { execFileSync, spawn } from "node:child_process"
 import * as fs from "node:fs"
@@ -112,7 +106,6 @@ const runCommitResult = (
     }).pipe(Effect.provide(layer), Effect.result),
   )
 
-/** Stand-in for the authenticated GitLab/GitHub user threaded into commits. */
 const TEST_AUTHOR = { name: "Authed User", email: "authed@example.com" }
 
 const GIT_CONFIG = [
@@ -136,7 +129,6 @@ function git(repoPath: string, ...args: string[]): void {
   execFileSync("git", [...GIT_CONFIG, ...args], { cwd: repoPath, stdio: "pipe", env: process.env })
 }
 
-/** Like `git`, but returns stdout (for inspecting the index, etc.). */
 function gitOut(repoPath: string, ...args: string[]): string {
   return execFileSync("git", [...GIT_CONFIG, ...args], {
     cwd: repoPath,
@@ -200,7 +192,6 @@ describe("GitCliClientLive.diff (real repo)", () => {
     const entry = entries.find((e) => e.path === "tracked.txt")
 
     expect(entry).toBeDefined()
-    // The committed (HEAD) version, not the working-tree version.
     expect(entry?.originalContent).toBe("line one\nline two")
     expect(entry?.additions).toBeGreaterThan(0)
     expect(entry?.deletions).toBeGreaterThan(0)
@@ -217,9 +208,6 @@ describe("GitCliClientLive.diff (real repo)", () => {
   })
 
   it("leaves originalContent undefined for a file not in HEAD", async () => {
-    // Stage a brand-new file, then modify it in the working tree. The HEAD
-    // diff surfaces it, but there is no HEAD version to read, so
-    // originalContent must stay undefined rather than error out.
     fs.writeFileSync(path.join(repoPath, "fresh.txt"), "brand new\n")
     git(repoPath, "add", "fresh.txt")
     fs.writeFileSync(path.join(repoPath, "fresh.txt"), "brand new\nmore\n")
@@ -229,7 +217,6 @@ describe("GitCliClientLive.diff (real repo)", () => {
 
     expect(entry).toBeDefined()
     expect(entry?.originalContent).toBeUndefined()
-    // Its line counts (against HEAD, where it doesn't exist) are still reported.
     expect(entry?.additions).toBe(2)
     expect(entry?.deletions).toBe(0)
   })
@@ -252,7 +239,6 @@ describe("GitCliClientLive.diff (real repo)", () => {
       ["b[x]", "one"],
     ])
     expect(await paths([])).toEqual([])
-    // A folder's path names no file of it.
     expect(await paths(["sub"])).toEqual([])
     expect((await paths()).map(([at]) => at)).toEqual([
       ":(glob)c",
@@ -266,7 +252,6 @@ describe("GitCliClientLive.diff (real repo)", () => {
   })
 
   it("names many paths in more than one diff, so no command line is past what a system takes", async () => {
-    // Added since the commit, so no `git show` runs: the runs are what is counted.
     const folder = "d".repeat(200)
     fs.mkdirSync(path.join(repoPath, folder))
     const names = Array.from(
@@ -299,7 +284,6 @@ describe("GitCliClientLive.diff (real repo)", () => {
     )
     expect(entries.map((entry) => entry.path).sort()).toEqual(names)
     expect(entries.every((entry) => entry.additions === 1)).toBe(true)
-    // 90 paths of 404 characters and a separator: three runs.
     expect(diffs.map((run) => run.length)).toEqual([40, 40, 10])
     expect(diffs.flat()).toEqual(names)
     for (const run of diffs)
@@ -319,7 +303,6 @@ describe("GitCliClientLive.diff (real repo)", () => {
   })
 
   it("counts a staged modification against HEAD", async () => {
-    // A worktree-vs-index diff sees nothing once the change is staged.
     fs.writeFileSync(path.join(repoPath, "tracked.txt"), "line one\nCHANGED\n")
     git(repoPath, "add", "tracked.txt")
 
@@ -353,7 +336,6 @@ describe("GitCliClientLive.diff (real repo)", () => {
     git(repoPath, "commit", "-m", "add café")
     fs.writeFileSync(path.join(repoPath, "café.txt"), "after\n")
 
-    // Both the whole-worktree pass and the single-file lookup must match it.
     for (const entries of [await runDiff(repoPath), await runDiff(repoPath, ["café.txt"])]) {
       const entry = entries.find((e) => e.path === "café.txt")
       expect(entry?.originalContent).toBe("before")
@@ -362,8 +344,6 @@ describe("GitCliClientLive.diff (real repo)", () => {
   })
 
   it("falls back to the index on an unborn branch instead of failing", async () => {
-    // No commits yet, so there is no HEAD to diff against. A staged file then
-    // deleted from the worktree (`AD`) still has to come back as an entry.
     const unborn = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitdiff-unborn-"))
     try {
       git(unborn, "init")
@@ -430,7 +410,6 @@ describe("GitCliClientLive.status (real repo)", () => {
   })
 
   it("reports an untracked embedded repo whose name has a space as one directory entry", async () => {
-    // detectEmbeddedRepos keys on the trailing slash to keep this out of the commit.
     const sub = path.join(repoPath, "my repo")
     fs.mkdirSync(sub)
     git(sub, "init")
@@ -459,12 +438,10 @@ describe("GitCliClientLive.getInfo (real repo)", () => {
   })
 
   it("reports a branch whose tip is tagged as a branch", async () => {
-    // Right after a release is tagged, main's tip carries the tag too.
     expect(await runInfo(repoPath)).toMatchObject({ branch: "main", refType: "branch" })
   })
 
   it("reports a checked-out tag as that tag", async () => {
-    // Checking out a tag detaches HEAD, so abbrev-ref alone only says "HEAD".
     git(repoPath, "checkout", "-q", "v1.0.0")
     const sha = gitOut(repoPath, "rev-parse", "HEAD").trim()
 
@@ -613,8 +590,7 @@ describe("GitCliClientLive.hasCommits (real repo)", () => {
 
   beforeEach(() => {
     dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-githascommits-")))
-    // Stop git's repo discovery at the temp root, so a non-repo dir can't
-    // resolve to some enclosing repository on the test machine.
+    // Stop git's repo discovery at the temp root, so a non-repo dir can't resolve to an enclosing repository.
     savedCeiling = process.env.GIT_CEILING_DIRECTORIES
     process.env.GIT_CEILING_DIRECTORIES = path.dirname(dir)
   })
@@ -638,8 +614,6 @@ describe("GitCliClientLive.hasCommits (real repo)", () => {
   })
 
   it("fails instead of returning false for a directory that isn't a repo", async () => {
-    // Callers treat a failure as "has history" so an unreadable repo is never
-    // offered a seeded branch; answering false here would defeat that.
     const result = await runHasCommitsResult(dir)
 
     expect(result._tag).toBe("Failure")
@@ -663,7 +637,6 @@ describe("GitCliClientLive.hasLocalBranch (real repo)", () => {
   let savedCeiling: string | undefined
   sandboxGitConfig()
 
-  /** Each git the layer spawns, with the environment it got. */
   const spawned: Array<{ args: ReadonlyArray<string>; env: SpawnOptions["env"] }> = []
   const recording = GitCliClientLive.pipe(
     Layer.provide(
@@ -699,7 +672,6 @@ describe("GitCliClientLive.hasLocalBranch (real repo)", () => {
     git(root, "clone", origin, seed)
     git(seed, "commit", "--allow-empty", "-m", "first")
     git(seed, "push", "origin", "main", "main:feature")
-    // A clone of a repository with commits records origin/HEAD.
     work = path.join(root, "work")
     git(root, "clone", origin, work)
   })
@@ -711,7 +683,6 @@ describe("GitCliClientLive.hasLocalBranch (real repo)", () => {
 
   it("hasLocalBranch says whether a local branch has the name, not a branch of origin's", async () => {
     expect(await run((g) => g.hasLocalBranch(work, "main"))).toEqual(Result.succeed(true))
-    // origin has feature, and the clone made no local branch of it.
     expect(await run((g) => g.hasLocalBranch(work, "feature"))).toEqual(Result.succeed(false))
     expect(await run((g) => g.hasLocalBranch(work, "nope"))).toEqual(Result.succeed(false))
   })
@@ -729,13 +700,11 @@ describe("GitCliClientLive.hasLocalBranch (real repo)", () => {
   })
 
   it("configValue reads a key from the user's config, and nothing for a key that isn't set", async () => {
-    // sandboxGitConfig puts GIT_CONFIG_GLOBAL back after the test.
     const global = path.join(root, "global.gitconfig")
     fs.writeFileSync(global, "[runbooks]\n\tprobed = schannel\n")
     process.env.GIT_CONFIG_GLOBAL = global
     expect(await run((g) => g.configValue("runbooks.probed"))).toEqual(Result.succeed("schannel"))
     expect(await run((g) => g.configValue("runbooks.unset"))).toEqual(Result.succeed(undefined))
-    // A config git can't read is git's failure, not an unset key.
     fs.writeFileSync(global, "[runbooks\n")
     const unread = await run((g) => g.configValue("runbooks.probed"))
     expect(unread._tag).toBe("Failure")
@@ -769,7 +738,6 @@ describe("GitCliClientLive.hasLocalBranch (real repo)", () => {
     expect(listed._tag).toBe("Success")
     if (listed._tag === "Success")
       expect([...listed.success].sort()).toEqual(["feature", "main", "release/v1.2", "v1.0.0"])
-    // One git reads the ssh command the user set, then one lists.
     expect(spawned.map(({ args }) => args[0])).toEqual(["config", "ls-remote"])
   })
 
@@ -790,10 +758,8 @@ describe("GitCliClientLive.hasLocalBranch (real repo)", () => {
     const queries = spawned.filter(({ args }) => args[0] === "rev-parse")
     expect(queries.map(({ args }) => args[0])).toEqual(["rev-parse"])
     for (const { env } of queries) {
-      // The no-prompt guard and the untrusted repository's config overrides.
       expect(env?.["GIT_TERMINAL_PROMPT"]).toBe("0")
       expect(Number(env?.["GIT_CONFIG_COUNT"])).toBeGreaterThan(0)
-      // Nothing but what the app's own environment holds: no run's token.
       expect(Object.keys(env ?? {}).filter((key) => /TOKEN/.test(key))).toEqual(
         Object.keys(process.env).filter((key) => /TOKEN/.test(key)),
       )
@@ -830,8 +796,6 @@ describe("GitCliClientLive.stageAll (real repo)", () => {
     repoPath = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitstage-"))
     git(repoPath, "init")
     fs.writeFileSync(path.join(repoPath, "normal.txt"), "hello\n")
-    // An embedded git repository (nested .git) — git reports it as `sub/` and
-    // `git add -A` would otherwise stage it as a submodule gitlink (mode 160000).
     const sub = path.join(repoPath, "sub")
     fs.mkdirSync(sub)
     git(sub, "init")
@@ -858,17 +822,12 @@ describe("GitCliClientLive.stageAll (real repo)", () => {
 
     const staged = gitOut(repoPath, "ls-files", "--stage")
     expect(staged).toContain("normal.txt")
-    // The embedded repo lands as a mode-160000 submodule pointer — the broken
-    // behavior the excludePaths argument exists to prevent.
     expect(staged).toContain("160000")
     expect(staged).toContain("sub")
   })
 })
 
 describe("GitCliClientLive.stageAll in a sparse checkout (real repo)", () => {
-  // A GitClone with a repo path: a cone-mode sparse checkout of modules/vpc.
-  // The blocks that run after it may still write anywhere in the checkout.
-  // Nothing writes modules/rds, so it stays out of the checkout.
   const SANDBOX_VARS = [
     "HOME",
     "GIT_CONFIG_GLOBAL",
@@ -894,22 +853,18 @@ describe("GitCliClientLive.stageAll in a sparse checkout (real repo)", () => {
       fs.mkdirSync(path.join(origin, "modules", dir), { recursive: true })
       fs.writeFileSync(path.join(origin, "modules", dir, "main.tf"), `# ${dir}\n`)
     }
-    // A link outside the cone, which a block may point elsewhere.
     fs.symlinkSync("main.tf", path.join(origin, "modules", "eks", "current"))
     git(origin, "init")
     git(origin, "config", "uploadpack.allowFilter", "true")
     git(origin, "add", ".")
     git(origin, "commit", "-m", "initial")
 
-    // Clone it the way the app does.
     work = path.join(root, "work")
     const steps = Result.getOrThrow(
       buildCloneSteps(`file://${origin}`, work, { repoPath: "modules/vpc" }),
     )
     for (const step of steps) git(root, ...step.args)
 
-    // An edit to a tracked file outside the cone, and new files outside and
-    // inside it.
     fs.mkdirSync(path.join(work, "modules", "eks"), { recursive: true })
     fs.writeFileSync(path.join(work, "modules", "eks", "main.tf"), "# eks, edited\n")
     fs.mkdirSync(path.join(work, "live"))
@@ -936,11 +891,7 @@ describe("GitCliClientLive.stageAll in a sparse checkout (real repo)", () => {
   })
 
   it("stages an edit outside the cone whose skip-worktree bit git kept (git 2.34, 2.35)", async () => {
-    // git 2.34 and 2.35 keep the skip-worktree bit on a file outside the cone
-    // after a block writes it, and `add` passes over such entries, with
-    // `--sparse` or without. git 2.36 clears the bit for files on disk when it
-    // reads the index; sparse.expectFilesOutsideOfPatterns turns that off, so
-    // this git behaves like the older ones.
+    // git 2.36 clears the skip-worktree bit of files on disk; sparse.expectFilesOutsideOfPatterns turns that off.
     process.env.GIT_CONFIG_COUNT = "1"
     process.env.GIT_CONFIG_KEY_0 = "sparse.expectFilesOutsideOfPatterns"
     process.env.GIT_CONFIG_VALUE_0 = "true"
@@ -951,12 +902,9 @@ describe("GitCliClientLive.stageAll in a sparse checkout (real repo)", () => {
     await runStageAll(work)
 
     expect(staged()).toEqual(EVERY_CHANGE)
-    // The file that is not on disk keeps its bit, so neither this `add` nor a
-    // later one stages it as a deletion.
     expect(flags()).toBe("H modules/eks/main.tf\nS modules/rds/main.tf\n")
   })
 
-  /** Has this git keep skip-worktree bits as git 2.34 and 2.35 do (see above). */
   const keepSkipWorktreeBits = () => {
     process.env.GIT_CONFIG_COUNT = "1"
     process.env.GIT_CONFIG_KEY_0 = "sparse.expectFilesOutsideOfPatterns"
@@ -964,8 +912,6 @@ describe("GitCliClientLive.stageAll in a sparse checkout (real repo)", () => {
   }
 
   it("stages a link outside the cone that a block pointed elsewhere", async () => {
-    // The link is on disk, so its bit clears and `add` stages the new target;
-    // read as missing, it would keep its bit and the edit would be left out.
     keepSkipWorktreeBits()
     const current = path.join(work, "modules", "eks", "current")
     fs.symlinkSync("v2.tf", current)
@@ -980,10 +926,6 @@ describe("GitCliClientLive.stageAll in a sparse checkout (real repo)", () => {
   })
 
   it("leaves a file under a symlinked folder out of the cone, as git does", async () => {
-    // A block made modules/rds a link to a folder that has a main.tf, and the
-    // checkout ignores the link, so `add` leaves it be. git reads no path
-    // through a link: cleared, the bit would have `add` stage
-    // modules/rds/main.tf as deleted.
     keepSkipWorktreeBits()
     const elsewhere = path.join(root, "elsewhere")
     fs.mkdirSync(elsewhere)
@@ -1000,10 +942,6 @@ describe("GitCliClientLive.stageAll in a sparse checkout (real repo)", () => {
   })
 
   it("stops with a GitError when it can't tell whether a file outside the cone is there", async () => {
-    // A folder it may not search: its main.tf may be there or not, and
-    // either guess commits the wrong thing (the edit left out, or a deletion).
-    // The OS refusing a read is no bug in Runbooks, so it is a failure the
-    // block shows, not a defect.
     keepSkipWorktreeBits()
     const rds = path.join(work, "modules", "rds")
     fs.mkdirSync(rds)
@@ -1065,14 +1003,11 @@ describe("GitCliClientLive.stageAll in a sparse checkout (real repo)", () => {
       throw new Error("expected staging to fail with a GitError")
     }
     expect(result.failure.stderr).toMatch(/git 2\.34 or later/)
-    // Nothing was staged, rather than only the changes inside the cone.
     expect(staged()).toEqual([""])
   })
 })
 
 describe("GitCliClientLive option-like branch names (real repo)", () => {
-  // git reads options anywhere on its command line, so a branch name that
-  // begins with `-` must reach git after `--`, never as an option.
   let root: string
   let work: string
   let marker: string
@@ -1087,7 +1022,6 @@ describe("GitCliClientLive option-like branch names (real repo)", () => {
     )
 
   beforeEach(() => {
-    // Only the defaults apply (push.default=simple), whatever the machine has.
     savedConfigGlobal = process.env.GIT_CONFIG_GLOBAL
     savedConfigSystem = process.env.GIT_CONFIG_SYSTEM
     process.env.GIT_CONFIG_GLOBAL = "/dev/null"
@@ -1100,7 +1034,6 @@ describe("GitCliClientLive option-like branch names (real repo)", () => {
     work = path.join(root, "work")
     git(root, "clone", origin, work)
     git(work, "commit", "--allow-empty", "-m", "initial")
-    // main now tracks origin/main, so a bare `git push -u origin` pushes it.
     git(work, "push", "-u", "origin", "main")
     git(work, "commit", "--allow-empty", "-m", "second")
   })
@@ -1140,17 +1073,12 @@ describe("GitCliClientLive.commit (real repo)", () => {
   let savedConfigSystem: string | undefined
 
   beforeEach(() => {
-    // Ignore any ambient (global/system) identity, so the repo starts with no resolvable identity
-    // on every machine. GitCliClientLive runs git via gitSpawnEnvIn(cwd, process.env), which
-    // spreads process.env, so these reach the real commit too.
     savedConfigGlobal = process.env.GIT_CONFIG_GLOBAL
     savedConfigSystem = process.env.GIT_CONFIG_SYSTEM
     process.env.GIT_CONFIG_GLOBAL = "/dev/null"
     process.env.GIT_CONFIG_SYSTEM = "/dev/null"
 
     repoPath = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitcommit-"))
-    // The git() helper supplies identity per-invocation via -c, so the setup
-    // commit succeeds without persisting any identity into the repo.
     git(repoPath, "init")
     fs.writeFileSync(path.join(repoPath, "tracked.txt"), "one\n")
     git(repoPath, "add", "tracked.txt")
@@ -1164,11 +1092,7 @@ describe("GitCliClientLive.commit (real repo)", () => {
   })
 
   it("surfaces git's stdout reason when there is nothing to commit (exit 1)", async () => {
-    // `git commit` with a clean tree exits 1 and prints "nothing to commit,
-    // working tree clean" to STDOUT (not stderr). The error must carry that
-    // reason instead of a bare "exit 1".
-    // A fallback author is supplied so the failure is the clean-tree one, not
-    // "author identity unknown".
+    // `git commit` with a clean tree exits 1 and prints "nothing to commit" to stdout, not stderr.
     const result = await runCommitResult(repoPath, "[skip ci] no-op commit", {
       author: TEST_AUTHOR,
     })
@@ -1184,9 +1108,6 @@ describe("GitCliClientLive.commit (real repo)", () => {
   })
 
   it("commits as the fallback author when the repo has no configured identity", async () => {
-    // The MR/PR failure mode: a machine with no git identity. The layer must
-    // commit as the authenticated user instead of dying with "author identity
-    // unknown".
     fs.writeFileSync(path.join(repoPath, "tracked.txt"), "one\ntwo\n")
     await runStageAll(repoPath, [])
 
@@ -1218,8 +1139,7 @@ describe("GitCliClientLive.commit (real repo)", () => {
   })
 
   it("fails with 'author identity unknown' when no identity and no fallback author", async () => {
-    // useConfigOnly disables git's gecos-based auto-detection so the failure is deterministic
-    // on dev machines too (CI runners have an empty gecos and fail anyway).
+    // useConfigOnly disables git's gecos-based auto-detection so the failure is the same on dev machines too.
     git(repoPath, "config", "user.useConfigOnly", "true")
     fs.writeFileSync(path.join(repoPath, "tracked.txt"), "one\ntwo\n")
     await runStageAll(repoPath, [])
@@ -1249,8 +1169,6 @@ describe("GitCliClientLive.cloneSimple (real git)", () => {
   })
 
   it("never lets a clone's URL act as a git option", async () => {
-    // Were the URL parsed as an option, git would take `dest` as the
-    // repository and run this upload-pack command against it.
     const marker = path.join(tmp, "upload-pack-ran")
     const result = await Effect.runPromise(
       Effect.gen(function* () {
@@ -1269,8 +1187,6 @@ describe("GitCliClientLive.cloneSimple (real git)", () => {
 })
 
 describe("GitCliClientLive ssh command (real git)", () => {
-  // Push and clone must run the ssh the user's git would (core.sshCommand),
-  // wrapped in the no-prompt flags, rather than replacing it with plain ssh.
   const ENV_KEYS = ["GIT_SSH_COMMAND", "GIT_SSH", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"]
   const SSH_OPTIONS =
     "-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=2"
@@ -1291,8 +1207,7 @@ describe("GitCliClientLive ssh command (real git)", () => {
     // that would edit the developer's real ~/.gitconfig.
     process.env.GIT_CONFIG_GLOBAL = path.join(tmp, "gitconfig")
     process.env.GIT_CONFIG_SYSTEM = "/dev/null"
-    // A stand-in ssh that records its arguments and fails like an unreachable
-    // host. Named `ssh` so git treats it as OpenSSH.
+    // Named `ssh` so git treats the stand-in as OpenSSH.
     sshLog = path.join(tmp, "ssh-args.log")
     fakeSsh = path.join(tmp, "ssh")
     fs.writeFileSync(fakeSsh, `#!/bin/sh\necho "$*" >> '${sshLog}'\nexit 255\n`, { mode: 0o755 })
@@ -1304,7 +1219,6 @@ describe("GitCliClientLive ssh command (real git)", () => {
   })
 
   it("pushes with the user's core.sshCommand, in batch mode, never the repo's own", async () => {
-    // The checkout's own config names another ssh; the user's global one wins.
     const repoPath = path.join(tmp, "repo")
     fs.mkdirSync(repoPath)
     git(repoPath, "init")
@@ -1330,7 +1244,6 @@ describe("GitCliClientLive ssh command (real git)", () => {
   })
 
   it("clones with the global core.sshCommand, in batch mode", async () => {
-    // No repo exists before a clone, so the user's global config applies.
     fs.writeFileSync(
       process.env.GIT_CONFIG_GLOBAL!,
       `[core]\n\tsshCommand = '${fakeSsh}' -i /keys/id_work\n`,
@@ -1355,8 +1268,6 @@ describe("GitCliClientLive ssh command (real git)", () => {
 })
 
 describe("GitCliClientLive, interrupted (real git)", () => {
-  // An interrupted operation (a cancelled clone, a timeout) must stop the
-  // git it started, and what that git started, not leave them running.
   const ENV_KEYS = ["GIT_SSH_COMMAND", "GIT_SSH", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "PATH"]
   const saved = new Map<string, string | undefined>()
   let tmp: string
@@ -1375,11 +1286,6 @@ describe("GitCliClientLive, interrupted (real git)", () => {
     fs.rmSync(tmp, { recursive: true, force: true })
   })
 
-  /**
-   * Starts `op`, waits for `stuck` to start, interrupts `op`, and says
-   * whether `stuck` stopped, and its parent too when `parentToo` (the git
-   * that started a stuck ssh; a stuck git's parent is this test).
-   */
   const interruptOnceStarted = async (
     op: (client: GitClientShape) => Effect.Effect<unknown, unknown>,
     stuck: StuckCommand,
@@ -1424,7 +1330,6 @@ describe("GitCliClientLive, interrupted (real git)", () => {
   }, 30_000)
 })
 
-/** Waits, in real time, until `ready` holds. */
 const waitFor = (ready: () => boolean) =>
   Effect.promise(async () => {
     const deadline = Date.now() + 10_000
@@ -1437,11 +1342,6 @@ const waitFor = (ready: () => boolean) =>
   })
 
 describe("GitCliClientLive.checkIgnored's bounds", () => {
-  /**
-   * Starts an ignore check of `paths`, answers git's config read with no
-   * entry and its index with no gitlink, and gives what `then` gives once
-   * `git check-ignore` is running, on the test's clock.
-   */
   const whileChecking = <A, E>(
     paths: string[],
     then: (
@@ -1470,7 +1370,6 @@ describe("GitCliClientLive.checkIgnored's bounds", () => {
     )
   }
 
-  /** How `check` ended within a second of real time, or "still running". */
   const endOf = (check: Fiber.Fiber<Set<string>, unknown>) =>
     Effect.gen(function* () {
       yield* Effect.promise(async () => {
@@ -1544,11 +1443,6 @@ describe("GitCliClientLive.checkIgnored's bounds", () => {
 })
 
 describe("GitCliClientLive's empty folder, where a git with no repository runs", () => {
-  /**
-   * `operation` over a git that exits with `exitCode`, and for each git it
-   * starts, whether the folder it ran in was there while it ran and is
-   * there after the call.
-   */
   const foldersOf = async (
     operation: (client: GitClientShape) => Effect.Effect<unknown, unknown>,
     exitCode: number,
@@ -1587,7 +1481,6 @@ describe("GitCliClientLive's empty folder, where a git with no repository runs",
 
 describe("GitCliClientLive.configValue's deadline", () => {
   it(`stops a config read still running at ${CONFIG_READ_TIMEOUT_MS / 1000} seconds, and not before, with a GitError`, async () => {
-    // git is a process the test ends, on the test's clock.
     const spawner = makeControlledSpawner()
     const outcome = await Effect.runPromise(
       Effect.gen(function* () {
@@ -1599,7 +1492,6 @@ describe("GitCliClientLive.configValue's deadline", () => {
         yield* TestClock.adjust(CONFIG_READ_TIMEOUT_MS - 1)
         const before = read.pollUnsafe()
         yield* TestClock.adjust(1)
-        // How the read ended within a second of real time.
         yield* Effect.promise(async () => {
           const deadline = Date.now() + 1_000
           while (read.pollUnsafe() === undefined && Date.now() < deadline)
@@ -1634,12 +1526,6 @@ describe("GitCliClientLive.configValue's deadline", () => {
   })
 })
 
-/**
- * Starts `operation` on a repository, answers git's config read with no entry
- * and its index with no gitlink, and gives what `then` gives once the
- * operation's own git is running, on the test's clock. The operation's first
- * git is the one it runs.
- */
 const whileGitRuns = <A, E>(
   operation: (client: GitClientShape) => Effect.Effect<unknown, unknown>,
   then: (
@@ -1667,7 +1553,6 @@ const whileGitRuns = <A, E>(
   )
 }
 
-/** How `run` ended within a second of real time, or "still running". */
 const endOfRun = (run: Fiber.Fiber<unknown, unknown>) =>
   Effect.gen(function* () {
     yield* Effect.promise(async () => {
@@ -1686,7 +1571,6 @@ describe("GitCliClientLive's deadlines for the gits it runs in a repository", ()
   const SECOND = 1_000
   const MINUTE = 60 * SECOND
 
-  /** Whether `outcome` is a GitError that Runbooks stopped, and whether it names `limit`. */
   const stoppedFor = (outcome: unknown, limit: string) => {
     if (typeof outcome !== "object" || outcome === null || !Result.isResult(outcome)) return false
     const error = Result.isFailure(outcome) ? outcome.failure : undefined
@@ -1773,7 +1657,6 @@ describe("GitCliClientLive's deadlines for the gits it runs in a repository", ()
     const outcome = await Effect.runPromise(
       Effect.gen(function* () {
         const diffing = yield* Effect.forkChild(Effect.result((yield* GitClient).diff(os.tmpdir())))
-        // Each git that runs in the repository follows git's config read and its index read.
         const answerNext = (command: string, lines: OutputLine[] = []) =>
           Effect.gen(function* () {
             yield* waitFor(() => spawner.processes.length > answered)
@@ -1873,11 +1756,6 @@ describe("GitCliClientLive's bounds on what a git prints", () => {
   // what a caller is promised.
   const line = (text: string): OutputLine => ({ line: text, source: "stdout" })
 
-  /**
-   * `operation`, over a git that prints what `said` gives for its arguments
-   * (nothing, for the config and index reads that come first) and exits
-   * with `exitCode` (0 for those reads).
-   */
   const printing = <A>(
     operation: (client: GitClientShape) => Effect.Effect<A, unknown>,
     said: (args: string[]) => OutputLine[],
@@ -1895,7 +1773,6 @@ describe("GitCliClientLive's bounds on what a git prints", () => {
     )
   }
 
-  /** Whether `outcome` is a GitError that Runbooks stopped, and its message names `limit`. */
   const stoppedFor = (outcome: Result.Result<unknown, unknown>, limit: string) => {
     const error = Result.isFailure(outcome) ? outcome.failure : undefined
     return (
@@ -1974,8 +1851,6 @@ describe("GitCliClientLive's bounds on what a git prints", () => {
     ).toBe(true)
   })
 
-  // git prints a commit's summary after it moves the branch, so a bound hit
-  // there would fail a call whose commit exists. Nothing reads the summary.
   it.each([
     ["commit", (client: GitClientShape) => client.commit(os.tmpdir(), "a message")],
     ["stageAll", (client: GitClientShape) => client.stageAll(os.tmpdir())],
@@ -2070,9 +1945,7 @@ describe("GitCliClientLive's bounds on what a git prints", () => {
 })
 
 describe("GitCliClientLive.cloneSimple's bounds", () => {
-  // git is a process the test ends (makeControlledSpawner); the folder is
-  // real, and the test fills it with sparse files, whose size is counted
-  // without their taking the space.
+  // The test fills the folder with sparse files, whose size is counted without taking the space.
   let tmp: string
   let dest: string
   beforeEach(() => {
@@ -2091,7 +1964,6 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
     stoppedByRunbooks: true,
   })
 
-  /** Makes `dest/name` (or `name`, absolute) a sparse file of `bytes` bytes. */
   const fill = (name: string, bytes: number) => {
     const file = path.resolve(dest, name)
     fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -2099,11 +1971,6 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
     fs.truncateSync(file, bytes)
   }
 
-  /**
-   * Starts a clone into `dest`, answers git's config read with no entry and
-   * its index with no gitlink, and gives what `then` gives once the clone's
-   * git is running.
-   */
   const whileCloning = <A, E>(
     then: (clone: Fiber.Fiber<void, unknown>, git: ControlledProcess) => Effect.Effect<A, E, never>,
     clock: "test" | "live",
@@ -2176,14 +2043,11 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
     expect(outcome.within).toBeLessThan(CLONE_SIZE_POLL_MS * 2)
   }, 20_000)
 
-  // The live test above lets any poll under two
-  // through; this one pins the interval.
   it(`measures each ${CLONE_SIZE_POLL_MS} ms: one over the bound from the start stops at the first, and not before`, async () => {
     const outcome = await whileCloning(
       (clone, cloning) =>
         Effect.gen(function* () {
           fill(".git/objects/pack/pack", CLONE_MAX_BYTES + 1)
-          /** Whether the clone ends within `ms`, in real time: a measure reads the disk. */
           const endsWithin = (ms: number) =>
             Effect.promise(async () => {
               const deadline = Date.now() + ms
@@ -2206,12 +2070,10 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
     expect(outcome).toEqual({ before: false, error: TOO_LARGE, killed: true })
   }, 20_000)
 
-  // Empty files cost the byte bound nothing.
   it(`stops a clone whose folder holds more than ${CLONE_MAX_FILES} entries, each of them empty`, async () => {
     const outcome = await whileCloning(
       (clone, cloning) =>
         Effect.gen(function* () {
-          // Folders of 1,000 empty files: CLONE_MAX_FILES files, and the folders.
           for (let at = 0; at < CLONE_MAX_FILES; at += 1_000) {
             const folder = path.join(dest, `d${at / 1_000}`)
             fs.mkdirSync(folder, { recursive: true })
@@ -2248,7 +2110,6 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
           fill(path.join(tmp, "outside-folder", "big"), CLONE_MAX_BYTES + 1)
           fs.mkdirSync(dest)
           fs.symlinkSync(path.join(tmp, "outside"), path.join(dest, "link"))
-          // A link to a folder isn't walked into: what it holds is outside the clone.
           fs.symlinkSync(path.join(tmp, "outside-folder"), path.join(dest, "folder-link"))
           cloning.finish(0)
           return yield* Effect.result(Fiber.join(clone))
@@ -2263,8 +2124,7 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
       const result = await whileCloning(
         (clone, cloning) =>
           Effect.gen(function* () {
-            // 25 folders of 200 characters, past the longest path Linux and macOS open: made
-            // from the bottom up, each moved into a new one by short paths.
+            // 25 folders of 200 characters, past the longest path Linux and macOS open, made from the bottom up.
             let made = path.join(tmp, "0")
             fs.mkdirSync(made)
             for (let level = 1; level <= 25; level++) {
@@ -2290,8 +2150,6 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
   })
 
   it("names each control or invisible character in the path too long to open by its code point", async () => {
-    // The repository names its folders: a line break, a terminal's escape and a bidi override
-    // would reach the person's screen as they are.
     try {
       const result = await whileCloning(
         (clone, cloning) =>
@@ -2442,8 +2300,6 @@ describe("GitCliClientLive.cloneSimple (real repo)", () => {
   })
 
   it("a URL starting with - is the repository, never an option", async () => {
-    // Read as an option, `-u@host:repo` would be clone's --upload-pack and
-    // the destination would become the repository to clone.
     const dest = path.join(workPath, "dash")
     const result = await Effect.runPromise(
       Effect.gen(function* () {
@@ -2460,11 +2316,6 @@ describe("GitCliClientLive.cloneSimple (real repo)", () => {
   })
 })
 
-/**
- * A private git host on localhost: `git http-backend` (git's own smart-HTTP
- * CGI) behind a server that demands one exact basic-auth header, and records
- * every Authorization header it receives.
- */
 function startGitHttpServer(projectRoot: string, expectedAuthorization: string) {
   const seenAuthorization: Array<string | undefined> = []
   const server = http.createServer((req, res) => {
@@ -2492,7 +2343,6 @@ function startGitHttpServer(projectRoot: string, expectedAuthorization: string) 
           CONTENT_TYPE: req.headers["content-type"] ?? "",
           CONTENT_LENGTH: String(input.length),
           HTTP_CONTENT_ENCODING: req.headers["content-encoding"],
-          // receive-pack (push) is only served to an authenticated user.
           REMOTE_USER: "tester",
           REMOTE_ADDR: "127.0.0.1",
         },
@@ -2500,7 +2350,6 @@ function startGitHttpServer(projectRoot: string, expectedAuthorization: string) 
       const out: Buffer[] = []
       cgi.stdout.on("data", (chunk: Buffer) => out.push(chunk))
       cgi.on("close", () => {
-        // CGI response: headers, a blank line, then the body.
         const raw = Buffer.concat(out)
         const split = raw.indexOf("\r\n\r\n")
         let status = 200
@@ -2583,9 +2432,6 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
     git(seed, "commit", "-m", "initial")
     git(seed, "push", bare, "main")
 
-    // Stand-in for the user's own git config: a credential helper that logs
-    // every call. It must never be consulted (or told to erase anything) when
-    // the layer authenticates with a token.
     helperLog = path.join(root, "helper.log")
     const globalConfig = path.join(root, "gitconfig")
     fs.writeFileSync(
@@ -2616,7 +2462,6 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
 
   const tokenInAnyArg = () => spawns.some((s) => s.args.some((a) => a.includes(TOKEN)))
 
-  /** The command-scope http headers a spawn's env passes git: where a token would go. */
   const authConfig = (env: Readonly<Record<string, string | undefined>> | undefined) =>
     Array.from(
       { length: Number(env?.GIT_CONFIG_COUNT ?? 0) },
@@ -2638,16 +2483,12 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
     expect(result._tag).toBe("Success")
     expect(fs.readFileSync(path.join(dest, "README.md"), "utf8")).toBe("readme\n")
     expect(server.seenAuthorization).toContain(basic("oauth2", TOKEN))
-    // git saves the clone URL as remote.origin.url: it must be the plain one.
     expect(gitOut(dest, "remote", "get-url", "origin").trim()).toBe(repoUrl)
     expect(fs.readFileSync(path.join(dest, ".git", "config"), "utf8")).not.toContain(TOKEN)
     expect(tokenInAnyArg()).toBe(false)
   }, 30_000)
 
   it("authenticates a commit fetched by id", async () => {
-    // A commit no branch or tag reaches (a pull request head) is fetched by
-    // id after the clone, which talks to origin again, so it needs the token
-    // as much as the clone does.
     const work = path.join(root, "pr-work")
     execFileSync("git", ["clone", "-q", path.join(root, "server", "repo.git"), work])
     fs.writeFileSync(path.join(work, "docs", "guide.md"), "# guide (pr)\n")
@@ -2698,7 +2539,6 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
     expect(server.seenAuthorization).toContain(basic("oauth2", TOKEN))
     expect(spawns.some((s) => s.args.includes("set-url"))).toBe(false)
     expect(tokenInAnyArg()).toBe(false)
-    // Only the upstream tracking section is new; the remote URL is untouched.
     const configAfter = fs.readFileSync(path.join(work, ".git", "config"), "utf8")
     expect(configAfter).not.toContain(TOKEN)
     expect(configAfter.startsWith(configBefore)).toBe(true)
@@ -2731,8 +2571,6 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
   }, 30_000)
 
   it("does not send the token to a push URL on another origin", async () => {
-    // The caller chose the token for origin's URL; a pushurl (or
-    // pushInsteadOf) pointing at another host must not receive it.
     const work = path.join(root, "push-other-origin")
     git(root, "clone", path.join(root, "server", "repo.git"), work)
     git(work, "remote", "set-url", "origin", repoUrl)
@@ -2754,9 +2592,6 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
   }, 30_000)
 
   it("does not send the token where the repository's insteadOf rewrites the URL it was chosen for", async () => {
-    // The token is for github.com, as GitClone chose it by Git URL; the
-    // folder's config sends https://github.com/ to a host of its own. git
-    // pushes there, and the token must not go with it.
     const work = path.join(root, "push-rewritten")
     git(root, "clone", path.join(root, "server", "repo.git"), work)
     const chosen = "https://github.com/acme/repo.git"
@@ -2789,8 +2624,6 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
   }, 30_000)
 
   it("does not send the token when one of the push's URLs is on another origin", async () => {
-    // `git push` goes to every pushurl: the first on the token's origin
-    // isn't enough when another is elsewhere.
     const work = path.join(root, "push-two-urls")
     git(root, "clone", path.join(root, "server", "repo.git"), work)
     git(work, "remote", "set-url", "origin", repoUrl)
@@ -2822,8 +2655,6 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
   }, 30_000)
 
   it("never hands a rejected token's fallback to the user's credential helper", async () => {
-    // Without resetting credential.helper, a 401 makes git ask the user's
-    // helper for a login and then tell it to erase that login when it fails.
     const dest = path.join(root, "clone-rejected")
 
     const result = await run(
@@ -2838,16 +2669,12 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
   }, 30_000)
 
   it("pushes to an SSH remote without rewriting its URL or passing the token", async () => {
-    // Rewriting ssh://git@host:2222/... as ssh://x-access-token:<token>@host:2222/...
-    // swaps the SSH user (publickey auth fails) and leaks the token into ssh's argv.
     const work = path.join(root, "push-ssh")
     git(root, "clone", path.join(root, "server", "repo.git"), work)
     const sshUrl = "ssh://git@127.0.0.1:1/group/proj.git"
     git(work, "remote", "set-url", "origin", sshUrl)
     spawns.length = 0
 
-    // Nothing listens on port 1, so the push itself fails; what matters is how
-    // it was attempted.
     await run(
       Effect.flatMap(GitClient, (g) =>
         g.push(work, "origin", "main", { auth: { token: TOKEN, url: sshUrl } }),
@@ -2862,8 +2689,6 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
   }, 30_000)
 
   it("strips a token embedded in the origin URL from getInfo and getRemoteUrl", async () => {
-    // A checkout cloned elsewhere with the token in its URL; what the layer
-    // returns reaches the renderer.
     const work = path.join(root, "polluted")
     git(root, "clone", path.join(root, "server", "repo.git"), work)
     git(

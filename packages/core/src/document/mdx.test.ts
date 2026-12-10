@@ -1,13 +1,9 @@
 import { describe, expect, it } from "bun:test"
 import type { MdxNode } from "./mdx.ts"
 
-/**
- * mdx.ts loaded anew: no other import names this query, so its next parse
- * is its processor's first.
- */
+/** mdx.ts loaded anew: no other import names this query, so its next parse is its processor's first. */
 const freshMdx = async () => (await import("./mdx.ts?first-parse")) as typeof import("./mdx.ts")
 
-/** The type of every node in `tree`. */
 const typesIn = (tree: MdxNode): ReadonlyArray<string> => [
   tree.type,
   ...(tree.children ?? []).flatMap((child) => typesIn(child as MdxNode)),
@@ -16,8 +12,6 @@ const typesIn = (tree: MdxNode): ReadonlyArray<string> => [
 describe("parseMdx", () => {
   it("reads MDX and GFM, and refuses nesting too deep, after its first parse ran out of stack", async () => {
     const { parseMdx, MAX_NESTING } = await freshMdx()
-    // The first parse starts with the stack nearly spent, and each frame
-    // above tries again with a little more, until one reads it.
     const firstRead = (): void => {
       try {
         firstRead()
@@ -35,7 +29,6 @@ describe("parseMdx", () => {
 
   it("writes each hidden character in the text of an error that isn't the parser's own as its code point", async () => {
     const { parseMdx } = await freshMdx()
-    // A source whose text can't be read fails the parse with an error no parser message describes.
     const unreadable = {
       toString: () => {
         throw new Error("source \u202Eheld")

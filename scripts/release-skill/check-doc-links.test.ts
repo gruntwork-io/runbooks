@@ -3,7 +3,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
-/** The release skill's .claude/skills/release/check-doc-links.sh, run with bash on a docs build written here. */
 const SKILL = path.join(import.meta.dir, "../../.claude/skills/release")
 
 describe("check-doc-links.sh", () => {
@@ -15,7 +14,6 @@ describe("check-doc-links.sh", () => {
     rmSync(scratch, { recursive: true, force: true })
   })
 
-  /** A docs build in the scratch folder: a home page, and one page with an id on it. */
   const docs = () => {
     const dist = path.join(scratch, "dist")
     mkdirSync(path.join(dist, "made-here/page"), { recursive: true })
@@ -24,7 +22,6 @@ describe("check-doc-links.sh", () => {
     return dist
   }
 
-  /** Runs the script on release notes that link `links`, against `dist`. */
   const check = (links: ReadonlyArray<string>, dist: string) => {
     const notes = path.join(scratch, "notes.md")
     writeFileSync(notes, links.map((link) => `- A change. [Docs](${link}) (#1)`).join("\n"))

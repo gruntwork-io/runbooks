@@ -1,12 +1,7 @@
-/**
- * Reach the pages the Iframe block embeds. Each runs in a `<webview>` guest,
- * a web contents of its own that Playwright doesn't list as a page or frame,
- * so these go through the main process.
- */
+/** A <webview> guest is a web contents Playwright doesn't list as a page or frame, so these go through main. */
 import { expect, type ElectronApplication } from "@playwright/test"
 import { readFromMain } from "./main-process.ts"
 
-/** The URLs of the <webview> guests. */
 export function guestUrls(app: ElectronApplication): Promise<string[]> {
   return readFromMain(
     app,

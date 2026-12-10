@@ -21,8 +21,6 @@ import { copyFired } from "./test-utils/copy.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 
-// A task's next run in its frame, above its Run, as the engine sends it
-// (`ShownView.nextRun`), in a jsdom page (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
 const { FollowingContext } = await import("./following.ts")
@@ -73,7 +71,6 @@ const view = (
     ...fields,
   })
 
-/** An inline script of `lines` lines, as the engine lists it. */
 const inline = (lines: number, invisible: unknown[] = [], cut?: number) => ({
   source: { _tag: "Prop", prop: "command" },
   language: "bash",
@@ -96,7 +93,6 @@ const reference = (source: Record<string, unknown>, state: Record<string, unknow
 const input = (...path: string[]) => ({ _tag: "Input", path })
 const output = (block: string, key: string) => ({ _tag: "Output", block, key })
 
-/** The window following a session with `views` and what each place shows. */
 const following = (
   views: ReadonlyArray<BlockView>,
   shown: ReadonlyArray<ShownView>,
@@ -157,7 +153,6 @@ const frameOf = (id: string): HTMLElement => {
   return frame
 }
 
-/** Each variable the frame of `id` draws, by name, as the person reads it. */
 const variablesIn = (id: string) => {
   const list = frameOf(id).querySelector(".next-run-vars")
   return Array.from(list?.querySelectorAll("dt") ?? [], (name) => [
@@ -211,7 +206,6 @@ describe("a task's next run, in its frame", () => {
       ["BLANK", "(empty)"],
       ["ZONE", "b"],
     ])
-    // Each value it reads is a chip, named by what it reads.
     const chips = Array.from(frameOf("greet").querySelectorAll(".next-run-ref"), (chip) => [
       chip.getAttribute("data-state"),
       chip.getAttribute("title"),
@@ -219,16 +213,13 @@ describe("a task's next run, in its frame", () => {
     expect(chips).toEqual([
       ["Shown", "Name"],
       ["Shown", "Note"],
-      // A field inside an object: its path, as the template names it.
       ["Shown", "Config.zone"],
     ])
-    // An output's is the form's chip, which takes a value in its place: a field's is typed in its form.
     const region = screen.getByRole("button", { name: "setup.region: us-east-1" })
     expect([region.getAttribute("data-state"), region.getAttribute("title")]).toEqual([
       "linked",
       "setup.region: The output of setup. Click to enter a value.",
     ])
-    // Above Run: the person reads it before the button.
     const run = screen.getByRole("button", { name: "Run" })
     const env = screen.getByRole("region", { name: "Environment variables" })
     expect(env.compareDocumentPosition(run) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -292,7 +283,6 @@ describe("a task's next run, in its frame", () => {
     expect(variablesIn("deploy")).toEqual([
       ["IMAGE", "build.image waits for build"],
       ["REGION", "Region waits for a value in config"],
-      // A field the status names no form for: no link.
       ["ZONE", "Zone waits for a value"],
     ])
     const env = linksIn(frameOf("deploy").querySelector(".next-run-vars"))
@@ -373,7 +363,6 @@ describe("a task's next run, in its frame", () => {
         " not shown: too much to show before a run, but a run gets it; typed in place of the output of fetch",
       ],
     ])
-    // Each stays the box it was typed in, as a form's chip does: a sensitive one's a password box, empty.
     const boxes = Array.from(
       frameOf("greet").querySelectorAll("input"),
       (box): ReadonlyArray<string | null> => [
@@ -425,8 +414,6 @@ describe("a task's next run, in its frame", () => {
       },
     )
     drawn(with_, GREET, placed({ id: "fetch" }))
-    // A waiting chip opens the box: the words after it link to the block. The box
-    // is a password box, as the output it waits for may be a secret.
     await user.click(screen.getByRole("button", { name: "fetch.title: Waiting for fetch to run." }))
     const box = screen.getByLabelText("Value for fetch.title")
     expect(document.activeElement).toBe(box)
@@ -436,7 +423,6 @@ describe("a task's next run, in its frame", () => {
     await user.click(screen.getByRole("button", { name: "fetch.title: Waiting for fetch to run." }))
     await user.type(screen.getByLabelText("Value for fetch.title"), "no{Escape}")
     expect(asked).toHaveLength(1)
-    // The engine took it, and fetch has run since: the chip stays the box, and Reset reads the output again.
     inReact(() =>
       with_.live.set({
         ...with_.live.get(),
@@ -513,7 +499,6 @@ describe("a task's next run, in its frame", () => {
 
   it("notes each character a reader doesn't see under a box that holds one, as a form's field does, but a password box", async () => {
     const user = userEvent.setup()
-    // U+202E reverses the text after it; U+200B draws as nothing.
     const [reverse, zeroWidth] = [String.fromCodePoint(0x202e), String.fromCodePoint(0x200b)]
     const notes = () =>
       Array.from(frameOf("greet").querySelectorAll("[data-value-note]"), (note) => note.textContent)
@@ -550,16 +535,13 @@ describe("a task's next run, in its frame", () => {
       GREET,
       placed({ id: "fetch" }),
     )
-    // The entered value's box, which draws no mark.
     expect(notes()).toEqual(["This value holds characters no one can see: acct[U+202E]-1"])
-    // A chip shows its value with the mark; its box, once clicked, is noted.
     await user.click(screen.getByRole("button", { name: "fetch.name: a[U+200B]b" }))
     expect(notes()).toEqual([
       "This value holds characters no one can see: acct[U+202E]-1",
       "This value holds characters no one can see: a[U+200B]b",
     ])
     await user.keyboard("{Escape}")
-    // A password box's value is the person's secret: nothing says it again.
     await user.click(
       screen.getByRole("button", { name: "fetch.token: The output of fetch. It is sensitive." }),
     )
@@ -623,7 +605,6 @@ describe("a task's next run, in its frame", () => {
     const script = screen.getByLabelText("Script")
     expect(script.textContent).toBe('echo "{{ .inputs.Name }}"\nexit 0')
     expect(script.querySelector("code")?.className).toBe("language-bash")
-    // No "Language: bash  Lines: 2" over it: the box says it all.
     expect(frameOf("greet").querySelector(".next-run-facts")).toBeNull()
     expect(screen.queryByRole("region", { name: "Environment variables" })).toBeNull()
   })
@@ -666,7 +647,6 @@ describe("a task's next run, in its frame", () => {
     const sources = Array.from(frameOf("consume").querySelectorAll(".source-view"), (one) =>
       one.getAttribute("aria-label"),
     )
-    // Each file it names at its foot, the one its next run runs too.
     expect(sources).toEqual(["Source of scripts/consume.sh", "Source of scripts/lib.sh"])
     const source = screen.getByRole("region", { name: "Source of scripts/consume.sh" })
     const run = screen.getByRole("button", { name: "Run" })
@@ -697,7 +677,6 @@ const linksIn = (element: Element | null): ReadonlyArray<Element> =>
   Array.from(element?.querySelectorAll("a") ?? [])
 
 describe("the invisible characters in a next run's script", () => {
-  // U+202E reorders what follows it; U+200B draws as nothing; U+E0100 takes two UTF-16 units.
   const TEXT = `echo "safe"\nrm -rf /tmp/x # \u202Eevil\u200B\ncat a\u{E0100}b`
   const LISTED = [
     { line: 2, column: 17, codePoint: 0x202e },
@@ -705,14 +684,12 @@ describe("the invisible characters in a next run's script", () => {
     { line: 3, column: 6, codePoint: 0xe0100 },
   ]
   const COUNT = new Intl.NumberFormat("en-US")
-  /** What the engine lists of `fillers` U+200B on line 1: the first 100. */
   const listedIn = (fillers: number) =>
     Array.from({ length: Math.min(fillers, 100) }, (_, at) => ({
       line: 1,
       column: at + 1,
       codePoint: 0x200b,
     }))
-  /** Each invisible character drawn raw in `element`, its text or its markup: none, when it marks each. */
   const rawIn = (element: Element) =>
     Array.from(element.outerHTML.matchAll(new RegExp(INVISIBLE_CHARACTER.source, "gu")), (found) =>
       found[0].codePointAt(0),
@@ -787,7 +764,6 @@ describe("the invisible characters in a next run's script", () => {
     },
   )
 
-  /** `text` as `ScriptText` draws it, part by part: a text as it is, a mark by its words and its title. */
   const partsOf = (text: string) => {
     const box = globalThis.document.createElement("div")
     box.innerHTML = renderToStaticMarkup(<ScriptText text={text} />)
@@ -828,14 +804,12 @@ describe("the invisible characters in a next run's script", () => {
     )
     const env = frameOf("greet")
     expect(rawIn(env)).toEqual([])
-    // Each is a mark that names its code point: a text, a value, and what a value that isn't shown reads.
     expect(Array.from(env.querySelectorAll("mark"), (mark) => mark.textContent)).toEqual([
       "U+200B",
       "U+2066",
       "U+202E",
       "U+202E",
     ])
-    // A chip's title, where no mark can be drawn, says it by its code points.
     expect(
       Array.from(env.querySelectorAll(".next-run-ref, button[data-state]"), (chip) =>
         chip.getAttribute("title"),
@@ -911,7 +885,6 @@ describe("the invisible characters in a next run's script", () => {
       "The script holds 1,006 invisible characters, which draw as nothing or change how the text around them reads. The first 1,000 marks are drawn below by code point, such as U+200B. 6 more invisible characters aren't drawn.",
     )
     cleanup()
-    // A script of as many characters in few runs is marked whole.
     drawn(
       following(
         [view("greet", READY)],
@@ -938,7 +911,6 @@ describe("the invisible characters in a next run's script", () => {
       language: "bash",
       text: "echo \u202Ehi\n",
     })
-    // One answer, as a store gives React the same object until it changes.
     const answer: ScriptFilesShown = { _tag: "Read", files: [read] }
     const files: ScriptFilesStore = {
       get: () => answer,
@@ -970,7 +942,6 @@ describe("the invisible characters in a next run's script", () => {
     await user.click(screen.getByRole("button", { name: "View Source Code" }))
     const code = screen.getByLabelText("Source code")
     expect(code.textContent).toBe("echo U+202Ehi\n")
-    // The head says the language and the lines; the open view doesn't again.
     expect(frameOf("x").querySelectorAll(".source-view-facts")).toHaveLength(1)
   })
 })
@@ -987,10 +958,6 @@ describe("a Run of the next run its frame drew", () => {
         env: [{ name: "NAME", parts: [reference(input("Name"), { _tag: "Shown", value })] }],
       },
     })
-  /**
-   * The version the frame of `id` holds for the e2e tests (`data-next-run`,
-   * which fixtures.ts's `renewing` waits on): the one its Run sends.
-   */
   const signalled = (id: string) =>
     frameOf(id).querySelector(".next-run")?.getAttribute("data-next-run")
 
@@ -1116,9 +1083,7 @@ describe("a Run of the next run its frame drew", () => {
     })
     drawn(with_, GREET)
     await user.click(screen.getByRole("button", { name: "Run" }))
-    // A status, so a screen reader reads it as it shows.
     expect(within(frameOf("greet")).getByRole("status").textContent).toBe(refused)
-    // The engine renewed it as it refused: the window gets the new next run.
     inReact(() =>
       with_.live.set({ ...with_.live.get(), shown: new Map([[0, named("Bob", OTHER)]]) }),
     )

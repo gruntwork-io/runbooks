@@ -22,7 +22,6 @@ describe("the divider's widths", () => {
     expect(shownWidth(500, undefined)).toBe(500)
     expect(shownWidth(null, { _tag: "Dragged", width: 757 })).toBe(757)
     expect(shownWidth(600, { _tag: "Asked", width: 757 })).toBe(757)
-    // A reset asked for over a saved width.
     expect(shownWidth(757, { _tag: "Asked", width: null })).toBeNull()
   })
 })

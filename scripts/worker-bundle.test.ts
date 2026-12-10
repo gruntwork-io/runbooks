@@ -1,19 +1,4 @@
-/**
- * Can the syntax worker start where it runs? A Files card's colours come
- * from a worker thread (packages/app-renderer/src/files/syntaxWorker.ts),
- * which has no `document`. A package it loads that reaches for `document`
- * as it loads stops the worker, and every card stays plain: decode-named-
- * character-reference's browser build does (electron.vite.app.config.ts
- * swaps in its other build for the worker). No unit test starts the built
- * worker, so this builds the renderer with its own config, as
- * `just build` does, and runs the worker's bundle in a scope that has
- * no `document`.
- *
- * Under Vite's dev server the worker's packages are not that bundle: the
- * server pre-bundles them once, as it starts, and serves those files. So
- * the same two things are checked of the pre-bundles: that they hold the
- * worker's packages, and that the decoder in them makes no element.
- */
+/** decode-named-character-reference's browser build reaches for `document` as it loads, which stops the worker. */
 import { afterAll, beforeAll, describe, expect, it } from "bun:test"
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -22,7 +7,6 @@ import vm from "node:vm"
 import { build, optimizeDeps, type Rollup, resolveConfig } from "vite"
 import config from "../electron.vite.app.config.ts"
 
-/** The worker's bundle: Vite emits a worker as an asset of the page's build. */
 let worker: string
 
 beforeAll(async () => {
@@ -58,7 +42,6 @@ describe("the syntax worker in the renderer's build", () => {
         listeners.set(type, listener)
       },
     })
-    // A `document` read as the worker loads throws here.
     vm.runInContext(worker, scope)
     expect(posted).toEqual([{ _tag: "Started" }])
     const text = 'name = "main"\n'
@@ -78,8 +61,6 @@ describe("the syntax worker's packages under Vite's dev server", () => {
     const renderer = config.renderer
     if (renderer === undefined) throw new Error("electron.vite.app.config.ts has no renderer")
     cacheDir = mkdtempSync(path.join(tmpdir(), "runbooks-worker-deps-"))
-    // As the server starts: it pre-bundles what the page's modules and the
-    // config's `optimizeDeps.entries` import, into this folder.
     const resolved = await resolveConfig(
       { ...renderer, configFile: false, cacheDir, logLevel: "silent" },
       "serve",
@@ -89,9 +70,7 @@ describe("the syntax worker's packages under Vite's dev server", () => {
   afterAll(() => rmSync(cacheDir, { recursive: true, force: true }))
 
   it("are pre-bundled as the server starts, not when the worker first loads them", () => {
-    // A package found only as the worker loads it is pre-bundled then, and
-    // the files the worker has already asked for are refused as outdated:
-    // it fails to start, and its cards stay plain until the page reloads.
+    // A package found only as the worker loads it is pre-bundled then, and files the worker asked for go outdated.
     expect(optimized.filter((name) => name.startsWith("refractor/"))).not.toEqual([])
   })
 

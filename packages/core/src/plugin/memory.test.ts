@@ -43,7 +43,6 @@ const PROTOCOL: PluginProtocol<"timedOut", typeof Configure.Type, typeof Configu
   methods: [echo, count],
 }
 
-/** A plugin that answers `answer`, configured with `version`; `seen` notes each request. */
 const plugin =
   (answer: PluginHandler["answer"], seen: Array<string> = [], version = PROTOCOL_VERSION) =>
   () =>
@@ -154,8 +153,6 @@ describe("a plugin in memory", () => {
       Effect.scoped(
         Effect.gen(function* () {
           const session = yield* open({
-            // It sends the notification and answers nothing more, as a plugin
-            // that goes on with the call would.
             "credential/stub": plugin((_method, _params, notify) =>
               Effect.andThen(notify("plugin-text-4242", { i: 1 }), Effect.never),
             ),

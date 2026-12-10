@@ -47,8 +47,6 @@ describe("tryNormalizeGitLabBaseUrl", () => {
     expect(tryNormalizeGitLabBaseUrl("https://ho%st")).toBeUndefined()
   })
 
-  // The URL parser keeps these in a host, so unrefused
-  // they would reach glab's argv and the login command a person copies.
   it.each([
     ["a command substitution", "https://a$(id).example"],
     ["a backtick", "https://a`id`.example"],
@@ -81,23 +79,15 @@ describe("tryNormalizeGitLabBaseUrl", () => {
   })
 })
 
-/**
- * Text the URL parser reads as a host other than the one written. A token
- * sent to the parsed host would go somewhere the person never named.
- */
 const REWRITTEN = [
-  // A backslash is a slash to the parser: the host is evil.example.
   ["a backslash before a user", "https://evil.example\\@gitlab.example.com"],
-  // The parser drops a tab or newline, joining the two names.
   ["a newline between two hosts", "evil.example\ngitlab.example.com"],
   ["a tab in a host", "gitlab.example.com\t.example"],
-  // A number is an IPv4 address: 127.0.0.1.
   ["a host that is a number", "2130706433"],
   ["a host in hex", "0x7f.1"],
   ["a percent-escape", "gitlab.example.com%2eexample"],
 ] as const
 
-/** Hosts over DNS's limits: a label of 64 characters, and a name of 257. */
 const OVER_DNS_LIMITS = [
   ["a label of 64 characters", `${"a".repeat(64)}.example.com`],
   ["a name of 257 characters", `${"a.".repeat(125)}example`],
@@ -150,7 +140,6 @@ describe("gitHostFromRemoteUrl", () => {
     expect(gitHostFromRemoteUrl("git@gitlab.example.com:group/project.git")).toBe(
       "gitlab.example.com",
     )
-    // Any SSH user, not just `git` (self-managed GitLab)
     expect(gitHostFromRemoteUrl("gitlab@gitlab.corp.net:group/project.git")).toBe("gitlab.corp.net")
   })
 
@@ -162,13 +151,10 @@ describe("gitHostFromRemoteUrl", () => {
     ["git@[::1]:group/project.git", "[::1]"],
     ["[::1]:group/project.git", "[::1]"],
     ["gitlab.example.com:group/project.git", "gitlab.example.com"],
-    // An SSH port is not the web/API port, so it is dropped
     ["git@[gitlab.corp:2222]:group/project.git", "gitlab.corp"],
     ["ssh://git@gitlab.example.com:2222/group/project.git", "gitlab.example.com"],
     ["ssh://git@gitlab.example.com/group/project.git", "gitlab.example.com"],
-    // scp-like: after a plain host the colon starts the path, never a port
     ["git@gitlab.example.com:2222/group/project.git", "gitlab.example.com"],
-    // An http(s) host is the one a token would be sent to, whatever the path
     ["https://gitlab.corp/group\\project.git", "gitlab.corp"],
     ["http://127.0.0.1:8080/group/project\u00a0.git", "127.0.0.1:8080"],
   ])("reads the host of %s as %s", (url, host) => {
@@ -205,18 +191,15 @@ describe("gitlabBaseUrlFromRemoteUrl", () => {
     expect(gitlabBaseUrlFromRemoteUrl("https://gitlab.corp/group\\project.git")).toBe(
       "https://gitlab.corp",
     )
-    // git's bracketed spelling, user inside the brackets: `ssh -p 2222 git@gitlab.corp`
     expect(gitlabBaseUrlFromRemoteUrl("[git@gitlab.corp:2222]:platform/infra.git")).toBe(
       "https://gitlab.corp",
     )
-    // The SSH port is never the API's: the API stays on the https default.
     expect(gitlabBaseUrlFromRemoteUrl("ssh://git@gitlab.example.com:2222/group/project.git")).toBe(
       "https://gitlab.example.com",
     )
     expect(gitlabBaseUrlFromRemoteUrl("ssh://gitlab.example.com/group/project.git")).toBe(
       "https://gitlab.example.com",
     )
-    // Any SSH user, not just `git`
     expect(gitlabBaseUrlFromRemoteUrl("gitlab@gitlab.corp.net:group/project.git")).toBe(
       "https://gitlab.corp.net",
     )
@@ -233,8 +216,6 @@ describe("gitlabBaseUrlFromRemoteUrl", () => {
     ).toBe("https://gitlab.example.com")
   })
 
-  // A token must never go to gitlab.com just because the remote didn't say
-  // where else to send it.
   it.each([
     ["no remote", ""],
     ["a local path", "/srv/git/group/project.git"],

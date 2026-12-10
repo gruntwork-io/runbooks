@@ -1,9 +1,3 @@
-/**
- * The app's window, as its page and its user can find it: it shows
- * the renderer, runs no string as code, has no Node, runs in the OS sandbox,
- * stays on its page, which it may reload, opens no other window, denies
- * every permission, and keeps nothing in storage across a restart.
- */
 import fs from "node:fs"
 import http from "node:http"
 import type { AddressInfo } from "node:net"
@@ -13,13 +7,7 @@ import type { ElectronApplication, Page } from "@playwright/test"
 import { readFromMain } from "./main-process.ts"
 import { expect, expectFirstDraw, PAGE, recordBrowserOpens, runAsPage, test } from "./fixtures.ts"
 
-/**
- * How the OS confines the window's renderer process. macOS and Windows say
- * whether they sandbox it. Linux doesn't, so on Linux this reads the
- * process's type and its seccomp mode: Chromium's sandbox runs a renderer
- * under a seccomp-bpf filter (mode 2), and an unsandboxed one under none (0).
- * `seen` holds what was read, for a failure's message.
- */
+/** On Linux the sandbox shows only as seccomp mode: 2 under Chromium's sandbox, 0 without. */
 async function rendererConfinement(
   app: ElectronApplication,
 ): Promise<{ readonly confinement: object; readonly seen: string }> {
@@ -50,19 +38,12 @@ async function rendererConfinement(
   return { confinement: { type, seccomp }, seen }
 }
 
-/** What a test's http server answers a request with. */
 interface Answer {
   readonly status?: number
   readonly type: string
   readonly body: string | Buffer
 }
 
-/**
- * Serves http on 127.0.0.1 while `use` runs, answering each request's path
- * with `respond`. `use` gets the server's origin, as electron-vite names its
- * dev server in ELECTRON_RENDERER_URL (no path), and each path asked for so
- * far, in order.
- */
 async function serving(
   respond: (asked: string) => Answer,
   use: (origin: string, asked: readonly string[]) => Promise<void>,
@@ -91,7 +72,6 @@ const TYPES: Readonly<Record<string, string>> = {
   ".css": "text/css",
 }
 
-/** The renderer's build as a dev server serves the page: `/` is its page, and each other path its file. */
 function fromTheBuild(asked: string): Answer {
   const { pathname } = new URL(asked, "http://127.0.0.1")
   const file = path.join(RENDERER, pathname === "/" ? "index.html" : decodeURIComponent(pathname))
@@ -106,11 +86,7 @@ function fromTheBuild(asked: string): Answer {
   }
 }
 
-/**
- * Has `page` reload itself with `location.reload()`, as Vite's client does
- * for a full reload, and says whether it loaded again within 15 s. Main
- * refuses a navigation it doesn't allow, and the page never loads again.
- */
+/** Main refuses a navigation it doesn't allow, and the page never loads again. */
 async function reloadsItself(page: Page): Promise<boolean> {
   await page.evaluate(() => Reflect.set(window, "beforeReload", true))
   const loaded = page.waitForEvent("load", { timeout: 15_000 }).then(
@@ -122,7 +98,6 @@ async function reloadsItself(page: Page): Promise<boolean> {
   return loaded
 }
 
-/** The page's URL, and whether it is a new document: undefined once `reloadsItself`'s mark is gone. */
 const shownAfterReload = (page: Page) =>
   page.evaluate(() => [location.href, Reflect.get(window, "beforeReload")])
 
@@ -134,13 +109,7 @@ test.describe("the app's window", { tag: "@packaged" }, () => {
   })
 
   test.describe("logging the inline script it refuses", () => {
-    // Chromium logs the inline script it refuses ("Executing inline script
-    // violates the following Content Security Policy directive ..."). Run
-    // through `runAsPage`, eval and Function log no refusal: each throws an
-    // EvalError, which the test catches, so the inline script's refusal is
-    // the only one logged. Run from a page's own script, a caught eval does
-    // log one ("Evaluating a string as JavaScript violates ..."), as seen in
-    // headless Chromium 143.
+    // Through `runAsPage` a caught eval logs no refusal; from a page's own script it does (headless Chromium 143).
     test.use({ consoleErrors: { named: [/^Executing inline script violates /] } })
 
     test("refuses to run a string as code: eval, Function and an inline script, under the one policy main sends, which has no 'unsafe-eval'", async ({
@@ -178,7 +147,6 @@ test.describe("the app's window", { tag: "@packaged" }, () => {
         inlineScript: "refused",
         policiesInMarkup: 0,
       })
-      // The page is told of each refusal in a task of its own, after it.
       await expect.poll(() => runAsPage(app, "window.violations.length")).toBe(3)
       const violations = (await runAsPage(app, "window.violations")) as ReadonlyArray<{
         readonly blocked: string
@@ -195,24 +163,17 @@ test.describe("the app's window", { tag: "@packaged" }, () => {
         { blocked: "eval", directive: "script-src", disposition: "enforce" },
         { blocked: "inline", directive: "script-src-elem", disposition: "enforce" },
       ])
-      // The policy the window got, main's header and the page's only one, has no 'unsafe-eval'.
       const [policy, ...others] = new Set(violations.map((violation) => violation.policy))
       expect({ others }).toEqual({ others: [] })
       expect(policy).toMatch(/(^|; )script-src 'self'(;|$)/)
       expect(policy).not.toContain("'unsafe-eval'")
-      // A worker's script is a file of the page's own (the Files cards'
-      // colours, files/syntaxWorker.ts): script-src 'self' allows it, and
-      // no worker-src or blob: widens that.
       expect(policy).not.toContain("worker-src")
       expect(policy).not.toContain("blob:")
     })
   })
 
   test.describe("logging the inline styles it refuses", () => {
-    // Chromium logs each inline style it refuses ("Applying inline style
-    // violates ..."), with the hash of what it refused: the <style>'s text,
-    // "body { margin: 77px }", and the attribute's, "margin: 77px", whose
-    // refusal adds that a hash allows no style attribute.
+    // Chromium logs each inline style it refuses, with the hash of what it refused.
     test.use({
       consoleErrors: {
         named: [
@@ -226,7 +187,6 @@ test.describe("the app's window", { tag: "@packaged" }, () => {
       launch,
     }) => {
       const { app, page } = await launch()
-      // Tailwind's preflight, in the app's stylesheet, takes the body's margin away.
       await expect
         .poll(() => page.evaluate(() => getComputedStyle(document.body).margin))
         .toBe("0px")
@@ -247,7 +207,6 @@ test.describe("the app's window", { tag: "@packaged" }, () => {
   })
 
   test.describe("logging the files it refuses", () => {
-    // Chromium logs each file it refuses, with its URL.
     test.use({
       consoleErrors: { named: [/file:\/\/\S*\/planted\.js/, /file:\/\/\S*\/planted\.css/] },
     })
@@ -295,9 +254,6 @@ test.describe("the app's window", { tag: "@packaged" }, () => {
     async ({ launch }) => {
       const notTheApp = (): Answer => ({ type: "text/html", body: "<title>Not the app</title>" })
       await serving(notTheApp, async (devServer, asked) => {
-        // An app that loads the dev server's page fails in launch(), whose
-        // wait for the app's first draw times out, before the assertions
-        // below: they name what a packaged app loads when launch() returns.
         const { page } = await launch({ env: { ELECTRON_RENDERER_URL: devServer } })
         await expect(page).toHaveTitle("Gruntwork Runbooks")
         expect({ url: page.url(), asked }).toEqual({ url: PAGE, asked: [] })
@@ -336,7 +292,6 @@ test.describe("the app's window", { tag: "@packaged" }, () => {
     expect(shown).toEqual([PAGE, "Gruntwork Runbooks"])
   })
 
-  // The dev server's page reloads this way too: the test after this describe.
   test("loads its page again when the page reloads itself", async ({ launch }) => {
     const { page } = await launch()
     expect(await reloadsItself(page)).toBe(true)
@@ -345,8 +300,6 @@ test.describe("the app's window", { tag: "@packaged" }, () => {
   })
 
   test.describe("logging the local file it may not open", () => {
-    // Chromium logs the file:// URL the test opens, which the window's origin
-    // may not show, whole: no other file, and no other refusal, passes.
     test.use({
       consoleErrors: { named: [/^Not allowed to load local resource: file:\/\/\/etc\/hosts$/] },
     })
@@ -388,8 +341,7 @@ test.describe("the app's window", { tag: "@packaged" }, () => {
       check: (await navigator.permissions.query({ name: "geolocation" })).state,
     }))
     expect(answers).toEqual({ request: "denied", check: "denied" })
-    // The microphone's and the camera's checks reach the session's handler
-    // as "media", which Electron's default handler grants.
+    // Microphone and camera checks reach the session's handler as "media", which Electron's default grants.
     const devices = await page.evaluate(async () => ({
       microphone: (await navigator.permissions.query({ name: "microphone" })).state,
       camera: (await navigator.permissions.query({ name: "camera" })).state,
@@ -411,9 +363,7 @@ test.describe("the app's window", { tag: "@packaged" }, () => {
     launch,
     userDataDir,
   }) => {
-    // Electron's app data folder is $XDG_CONFIG_HOME on Linux. On macOS and
-    // Windows nothing in the environment moves it, so the app would write in
-    // the real one: the test runs where CI runs it, on Linux.
+    // Electron's app data folder is $XDG_CONFIG_HOME on Linux; on macOS and Windows nothing in the environment does.
     test.skip(process.platform !== "linux", "only Linux's environment can move the app data folder")
     const { app } = await launch({ defaultUserData: { env: { XDG_CONFIG_HOME: userDataDir } } })
     const folders = await readFromMain(
@@ -444,10 +394,6 @@ test.describe("the app's window", { tag: "@packaged" }, () => {
   })
 })
 
-// Unpackaged on a dev server, as `just dev` runs it: here a server of the
-// renderer's build, at the origin electron-vite would name. Vite's client
-// reloads the page with `location.reload()`, for a change it can't swap in
-// and once the server is back after its socket closed.
 test("loads the dev server's page again when the page reloads itself, and opens nothing in the browser", async ({
   launch,
 }) => {
@@ -456,7 +402,6 @@ test("loads the dev server's page again when the page reloads itself, and opens 
     expect(page.url()).toBe(`${devServer}/`)
     const opened = await recordBrowserOpens(app)
     const reloaded = await reloadsItself(page)
-    // A reload main refuses goes to the browser instead.
     expect(await opened()).toEqual([])
     expect(reloaded).toBe(true)
     await expectFirstDraw(page)

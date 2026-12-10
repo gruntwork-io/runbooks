@@ -3,11 +3,7 @@ import { Schema } from "effect"
 import { installClipboard, installDom } from "@runbooks/ui/test-dom"
 import { RenderedFile } from "./block.ts"
 
-// TemplateInline's two copy buttons, in a
-// jsdom page (@runbooks/ui/test-dom): what a click puts on the clipboard,
-// and what the button says of it. The clipboard is the test's own
-// (`installClipboard`), which writes what the buttons copy to a list; the
-// timers are fake, so the check mark's two seconds hold under any load.
+// The timers are fake, so the check mark's two seconds hold under any load.
 const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
@@ -26,7 +22,6 @@ const drawReading = () => render(<TemplateInlineView viewData={{ _tag: "Reading"
 const button = (name: string) => screen.getByRole("button", { name })
 const checked = (name: string) => button(name).querySelector(".lucide-check") !== null
 
-/** Clicks `name`, and lets the copy it makes end. */
 const click = (name: string) => act(async () => void fireEvent.click(button(name)))
 
 const wait = (ms: number) => act(() => void jest.advanceTimersByTime(ms))

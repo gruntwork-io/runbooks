@@ -1,11 +1,3 @@
-/**
- * What an untrusted session may touch. A runbook someone sends you opens
- * before you trust it, so opening it, and every command a client may send
- * before trust, must read the runbook and the files it names and do nothing
- * else: it detects no login and opens no credential provider. The services
- * are doubles that note every call, so each test asserts on all the I/O the
- * engine did.
- */
 import { describe, expect, it } from "bun:test"
 import { Effect, Fiber, Layer, Option, Redacted, Schema, Stream } from "effect"
 import YAML from "yaml"
@@ -44,7 +36,6 @@ const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
 const decodeFields = Schema.decodeUnknownEffect(Schema.Array(ToyField))
 
-/** A form whose fields are the YAML file its `path` names, as a template's `boilerplate.yml`. */
 const fileForm = defineForm({
   name: "FileForm",
   since: "0.1.0",
@@ -72,7 +63,6 @@ const fileForm = defineForm({
 const failed = (what: string) => (cause: { readonly message: string }) =>
   new TaskFailed({ message: `${what}: ${cause.message}` })
 
-/** A task that runs the script its `path` names, writing its values to a log in the working folder first. */
 const script = defineTask({
   name: "Script",
   since: "0.1.0",
@@ -108,7 +98,6 @@ const script = defineTask({
   instruction: (p) => [{ kind: "code", language: "bash", code: `bash ${p.path}` }],
 })
 
-/** A block of each class: Note, Form and FileForm, Script, GitLogin and CloudLogin. */
 const registry = { ...TOY_REGISTRY, FileForm: fileForm, Script: script }
 
 const FILES = {
@@ -130,9 +119,7 @@ const FileSystemCall = (method: string, ...args: ReadonlyArray<unknown>): Servic
   args,
 })
 
-/** Reading the runbook, then each file it names: is it there, is it inside the folder, its bytes to hash. */
 const READING_THE_RUNBOOK: ServiceCall[] = [
-  // At most 256 KiB of it, and one byte more to know whether it holds more.
   FileSystemCall("readFileUpTo", RUNBOOK, 256 * 1024),
   ...["/rb/vars.yml", "/rb/deploy.sh"].flatMap((file) => [
     FileSystemCall("stat", file),
@@ -142,7 +129,6 @@ const READING_THE_RUNBOOK: ServiceCall[] = [
   ]),
 ]
 
-/** Trusted, each credential block's state folder is made owner-only before its provider opens. */
 const STATE_FOLDERS = (session: string): ServiceCall[] =>
   ["git", "cloud"].flatMap((block) => {
     const folder = stateDirOf(`/state/${session}`, blockId(block))
@@ -152,7 +138,6 @@ const STATE_FOLDERS = (session: string): ServiceCall[] =>
     ]
   })
 
-/** A provider with one sign-in method that finds no login. */
 const INFO: ProviderInfo = {
   methods: [{ name: "token", label: "Token", fields: [] }],
   levels: [],
@@ -161,10 +146,6 @@ const INFO: ProviderInfo = {
   names: [],
 }
 
-/**
- * Runs `program` against an engine whose services note each call in
- * `calls`, and whose credential providers note theirs in `providerCalls`.
- */
 const withEngine = <A, E>(
   calls: ServiceCall[],
   providerCalls: ProviderCall[],
@@ -232,7 +213,6 @@ describe("an untrusted session", () => {
         const target = (block: string) => ({ session, block: blockId(block) })
         const events = yield* Effect.forkChild(Stream.runCollect(engine.events({ session })))
 
-        // Every command a client may send before trust.
         yield* engine.listSessions
         yield* engine.getSession({ session })
         for (const block of BLOCKS) yield* engine.getBlock(target(block))
@@ -263,7 +243,6 @@ describe("an untrusted session", () => {
         expect(refused).toEqual([untrusted, untrusted, untrusted])
 
         yield* engine.trustSession({ session, hash: trust.hash })
-        // Trusted, each credential block opens its provider, and one that detects looks.
         for (const block of ["git", "cloud"])
           yield* engine.waitForBlock({ ...target(block), timeoutMillis: 5000 })
         expect(calls).toEqual([...READING_THE_RUNBOOK, ...STATE_FOLDERS(session)])
@@ -282,7 +261,6 @@ describe("an untrusted session", () => {
         expect(statusOf(ran.block)).toEqual({ _tag: "Done", outcome: "success" })
 
         const working = `/work/${session}`
-        // The folder the engine makes for the files and the folder the script writes to.
         const runFolder = expect.stringMatching(/^runbooks-run-\w+$/)
         const runFile = (name: string) =>
           expect.stringMatching(new RegExp(`^runbooks-run-\\w+/${name}$`))
@@ -290,8 +268,6 @@ describe("an untrusted session", () => {
           ...READING_THE_RUNBOOK,
           ...STATE_FOLDERS(session),
           FileSystemCall("mkdir", working, { recursive: true }),
-          // Each path the task names: inside its folder, then not led into a `.git` by a link:
-          // the path and the folder with their links followed, as the kernel follows them.
           FileSystemCall("isContainedInReal", "/rb/deploy.sh", "/rb"),
           FileSystemCall("canonicalPath", "/rb/deploy.sh"),
           FileSystemCall("canonicalPath", "/rb"),
@@ -313,7 +289,6 @@ describe("an untrusted session", () => {
             method: "spawn",
             args: ["bash", ["/rb/deploy.sh"], { cwd: working }],
           },
-          // What the script left in $RUNBOOK_PLAN_DIR, once it has exited: nothing here.
           FileSystemCall("walk", runFile("plans")),
           FileSystemCall("readFileUpTo", runFile("output"), RUN_FILE_LIMITS.bytes),
           FileSystemCall("readFileUpTo", runFile("env"), RUN_FILE_LIMITS.bytes),

@@ -13,15 +13,9 @@ import { makeTrustingStore } from "./trust.ts"
 import { installDom } from "./testDom.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 
-// The window's modules load in a page, as in the app: some of what they
-// import decides as it loads whether there is one (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
 const { Runbook } = await import("./runbook.tsx")
-
-// What the runbook page says of the runbook on disk: a reload the session
-// holds back, and a watch that failed, as the engine sends them, rendered
-// to the markup the page would hold.
 
 const RUNBOOK = "/work/demo/runbook.mdx"
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 3, column: 20 } }
@@ -69,7 +63,6 @@ const page = (
     readonly unwatched?: unknown
     readonly notSaved?: unknown
     readonly ended?: string
-    /** Whether the engine hides `deploy` (`ShownView.hidden`). */
     readonly deployHidden?: boolean
   } = {},
 ) => {
@@ -131,7 +124,6 @@ describe("what the page says of the runbook on disk", () => {
       "<p>This runbook changed on disk. It reloads once these blocks stop running:</p>",
     )
     expect(shown).toContain('<a href="#runbook-block-deploy" class="block-link">deploy</a>')
-    // A block the page draws no frame for is its id, as a block's waits show one.
     expect(shown).toContain('<code class="block-link">gone</code>')
   })
 

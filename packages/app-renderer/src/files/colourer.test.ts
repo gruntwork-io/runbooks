@@ -2,10 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:te
 import { CARD_TIME_MS, makeColourer, type SyntaxWorker } from "./colourer.ts"
 import type { Token } from "./syntaxTokens.ts"
 
-// The colourer over the syntax worker itself, each worker started and
-// ended counted; and over stand-ins for a worker that fails as a real one
-// can.
-
 const linesOf = (line: string, size: number) =>
   `${line}\n`.repeat(Math.ceil(size / (line.length + 1))).slice(0, size)
 
@@ -38,7 +34,6 @@ interface Answered {
   readonly after: number
 }
 
-/** Asks `colourer` for `text`'s tokens, for `page`: what it answers, and when. */
 const ask = (
   colourer: ReturnType<typeof makeColourer>,
   page: object,
@@ -99,8 +94,6 @@ describe("the colourer", () => {
     ])
     expect((await after.answer).tokens).toBeUndefined()
     expect(runs((await other.answer).tokens)).toBe(HCL)
-    // The page's time in all is the virtual clock's to say (colourerInvariants.test.ts):
-    // here, only that the card of the page that still had time was the other page's.
     expect(workers.asked.filter((text) => text === HCL)).toHaveLength(1)
   }, 10_000)
 
@@ -121,21 +114,14 @@ describe("the colourer", () => {
     slow.withdraw()
     const answered = await next.answer
     expect(runs(answered.tokens)).toBe(HCL)
-    // At once, not past the slow card's time.
     expect(answered.after).toBeLessThan(CARD_TIME_MS)
     expect(heard).toBe(false)
     expect(workers).toEqual({ started: 2, ended: 1, asked: [SLOW, HCL] })
   })
 })
 
-/** What a stand-in's `reply` gives to fail as a worker that threw. */
 const THROWS = Symbol("throws")
 
-/**
- * A stand-in worker: it says it started, or fails as one whose script
- * didn't load if it `starts` not, and then says what `reply` gives for
- * each request, or fails if that is `THROWS`.
- */
 class StandIn implements SyntaxWorker {
   readonly #target = new EventTarget()
   readonly #reply: (request: { readonly id: number; readonly text: string }) => unknown
@@ -172,7 +158,6 @@ class StandIn implements SyntaxWorker {
 }
 
 describe("the colourer, with a worker that fails", () => {
-  // Each failure reaches the console (colourerInvariants.test.ts): not this output.
   beforeEach(() => {
     spyOn(console, "error").mockImplementation(() => {})
   })
@@ -192,7 +177,6 @@ describe("the colourer, with a worker that fails", () => {
     expect(answers.map(({ tokens }) => tokens)).toEqual([undefined, undefined])
     expect((await ask(colourer, {}, HCL).answer).tokens).toBeUndefined()
     expect(workers).toHaveLength(1)
-    // The card says it, plain: the window doesn't take it as an error of its own.
     expect(workers[0]?.failures.map(({ defaultPrevented }) => defaultPrevented)).toEqual([true])
   })
 
@@ -228,7 +212,6 @@ describe("the colourer, with a worker that fails", () => {
       throw new Error("refused")
     })
     expect((await ask(colourer, {}, HCL).answer).tokens).toBeUndefined()
-    // Never before the ask returns, though the answer is known then.
     let returned = false
     const answered = new Promise<boolean>((resolve) => {
       colourer.colour({}, HCL, "hcl", () => resolve(returned))
@@ -280,7 +263,6 @@ describe("the colourer, with a worker that fails", () => {
       undefined,
       [["token comment", "# four\n"]],
     ])
-    // The first two ended; runs that miss the text are only not drawn.
     expect(workers.map(({ ended }) => ended)).toEqual([true, true, false])
   })
 

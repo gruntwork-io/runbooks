@@ -34,14 +34,8 @@ import { appTrash } from "./sessions/trash.ts"
 import { cliActions } from "./system/cliInstallDialogs.ts"
 import { dialogPathPicker } from "./system/pathPicker.ts"
 
-// The app's engine over a real user data folder, the real Node layers and
-// bash, driven as a client drives it.
-
-/** A runbook whose `setup` block writes a file in the folder it runs in. */
 const FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/command/testdata/end-to-end")
-/** A runbook whose block's script, stopped, cleans up with the block's files. */
 const TRAP_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/command/testdata/trap")
-/** A runbook of three blocks whose scripts, stopped, take two seconds to clean up. */
 const CLOSE_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/command/testdata/close")
 const STUCK = ["one", "two", "three"].map((id) => Schema.decodeSync(BlockId)(id))
 
@@ -53,7 +47,6 @@ afterEach(() => rmSync(folder, { recursive: true, force: true }))
 
 const userData = () => path.join(folder, "user data")
 
-/** Opens the close fixture in `client`, trusts it, and runs `blocks`, each until its script has started. */
 const runStuck = (client: EngineClient, blocks: ReadonlyArray<BlockId>) =>
   Effect.gen(function* () {
     const result = yield* client.OpenSession({ path: path.join(CLOSE_FIXTURE, "runbook.mdx") })
@@ -70,43 +63,28 @@ const runStuck = (client: EngineClient, blocks: ReadonlyArray<BlockId>) =>
     return session
   })
 
-/** The files the close fixture's traps wrote in `session`'s folder, one for each stopped script. */
 const stoppedIn = (session: string) =>
   readdirSync(path.join(userData(), "v1", "sessions", "dirs", session)).filter((file) =>
     file.startsWith("stopped-"),
   )
 
 interface ClientOptions {
-  /** Added to the engine's process environment. */
   readonly env?: Readonly<Record<string, string>>
-  /** Whether the app is packaged (`AppEngineOptions.packaged`): true unless given. */
   readonly packaged?: boolean
-  /** The test cipher's key: 1 unless given. */
   readonly cipherKey?: number
-  /** When the engine starts, on a test clock, in milliseconds since the epoch. The real clock unless given. */
   readonly startsAt?: number
-  /** The folder that stands in for the trash. None unless given: the engine deletes a folder. */
   readonly trash?: string
-  /** What opens a runbook from a URL. None unless given. */
   readonly remoteRunbooks?: Layer.Layer<RemoteRunbooks>
-  /** What installs the `runbooks` command for the window. None unless given. */
   readonly cliInstaller?: CliInstaller["Service"]
-  /** What shows the OS's dialog to pick a path. None unless given. */
   readonly pathPicker?: PathPicker["Service"]
-  /** The boilerplate WASM the repository vendors (`just fetch-boilerplate`), in place of none. */
   readonly vendoredWasm?: boolean
 }
 
-/** The boilerplate CLI each engine here is given: a path in the test's folder, with nothing there. */
 const missingBoilerplate = () => path.join(folder, "no-boilerplate", "boilerplate")
-/** The boilerplate WASM each engine here is given: a folder in the test's folder, not there. */
 const missingWasm = () => path.join(folder, "no-boilerplate", "wasm")
-/** The plugin binaries each engine here is given: an empty folder of the test's, unless a test puts one there. */
 const pluginBin = () => path.join(folder, "plugin-bin")
-/** What the engine is told the person does about a plugin binary that is missing or not the pinned one. */
 const PLUGINS_MISSING = "Reinstall the test app's plugins."
 
-/** Runs `use` with a client of an app engine on the user data folder, which closes once it is done. */
 const withClient = <A>(
   use: (client: EngineClient) => Effect.Effect<A, unknown>,
   options: ClientOptions = {},
@@ -141,7 +119,6 @@ const withClient = <A>(
         appVersion: "0.31.0",
         processEnvironment: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", ...env },
         packaged,
-        // The checked-in lock: the pins a packaged app ships with.
         plugins: { binDir: pluginBin(), lockFile: LOCK, whenMissing: PLUGINS_MISSING },
         sessionCipher: testSessionCipher({ key: cipherKey }),
         ...(trash !== undefined && {
@@ -162,34 +139,20 @@ const withClient = <A>(
   )
 }
 
-/** The boilerplate WASM the repository vendors: `just fetch-boilerplate` puts it there. */
 const VENDORED_WASM = path.resolve(import.meta.dirname, "../../../resources/wasm")
 
-/**
- * Inputs' testdata: `greet` has a Name, "world" by default, a Greeting,
- * which `say` gives as its output `said` and `hello` previews, and a
- * Shout, whose default calls a function, which `say` gives as `shouted`.
- */
 const TYPED_FIXTURE = path.resolve(
   import.meta.dirname,
   "../../../blocks/inputs/testdata/typed-values",
 )
 
-/**
- * Inputs' testdata: `derived`'s fields read its sensitive Token directly,
- * through a function, as one part of several, or `mint`'s sensitive
- * output, and `use` gets each in its env.
- */
 const DERIVED_FIXTURE = path.resolve(
   import.meta.dirname,
   "../../../blocks/inputs/testdata/derived-secrets",
 )
 
-/** AwsAuth's testdata: `aws` looks in the environment for the fake's secret key. */
 const AWS_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/aws-auth/testdata/detect")
-/** The plugins' lock, as a packaged app ships it beside its bin folder. */
 const LOCK = path.resolve(import.meta.dirname, "../../../resources/plugins.lock")
-/** This host's platform, as the lock names it. */
 const PLATFORM = Schema.decodeUnknownSync(Platform)(
   `${process.platform === "win32" ? "windows" : process.platform}-${process.arch === "x64" ? "amd64" : process.arch}`,
 )
@@ -217,17 +180,14 @@ const refusingProxy = async () => {
   return { url: `http://127.0.0.1:${port}`, requests, close: () => server.close() }
 }
 
-/** GitAuth's testdata: `github` looks only in the APP_ variables, so no CLI runs. */
 const GIT_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/git-auth/testdata/prefixed")
 
-/** Inputs' testdata: `config` is a form whose required Name starts empty. */
 const INPUTS_FIXTURE = path.resolve(
   import.meta.dirname,
   "../../../blocks/inputs/testdata/end-to-end",
 )
 const CONFIG = Schema.decodeSync(BlockId)("config")
 
-/** Template's testdata: `vpc` renders a template folder with the boilerplate CLI. */
 const TEMPLATE_FIXTURE = path.resolve(
   import.meta.dirname,
   "../../../blocks/template/testdata/generate",
@@ -242,7 +202,6 @@ const openTrusted = (client: EngineClient, fixture: string) =>
     return session
   })
 
-/** Opens Inputs' runbook: the session it gets, whether it is trusted, what its resume did not restore, and config's Name. */
 const reopen = (client: EngineClient) =>
   Effect.gen(function* () {
     const result = yield* client.OpenSession({ path: path.join(INPUTS_FIXTURE, "runbook.mdx") })
@@ -257,18 +216,12 @@ const reopen = (client: EngineClient) =>
     }
   })
 
-/**
- * Types `value` in greet's Greeting and submits the form, then runs `say`,
- * and gives the Greeting's view, what `say` said, and the text `hello`
- * previews. The form and `say` are reset after.
- */
 const echoGreeting = (client: EngineClient, session: SessionId, value: string) =>
   Effect.gen(function* () {
     const greet = { session, block: Schema.decodeSync(BlockId)("greet") }
     const say = { session, block: Schema.decodeSync(BlockId)("say") }
     yield* client.SetValues({ ...greet, values: { Greeting: value } })
     yield* client.RunBlock(greet)
-    // A run waits for the value's render, which SetValues waited for already.
     yield* client.RunBlock(say)
     const { outputs } = asTask(
       (yield* client.WaitForBlock({ ...say, timeoutMillis: 10_000 })).block,
@@ -329,7 +282,6 @@ describe("the app's engine", () => {
         resolvedValue: shown("Hello WORLD"),
         error: undefined,
       },
-      // The renderer reads no environment.
       {
         said: shown("unset"),
         shouted: shown("WORLD!"),
@@ -338,7 +290,6 @@ describe("the app's engine", () => {
         resolvedValue: shown("unset"),
         error: undefined,
       },
-      // With `shell` off, boilerplate puts its placeholder in place of what a shell would give.
       {
         said: shown("replace-me"),
         shouted: shown("WORLD!"),
@@ -374,7 +325,6 @@ describe("the app's engine", () => {
             values: {},
             parts: { Over: [{ key: "inputs.Token", value: SECRETS[1] }] },
           })
-          // Submitted, so a run reads it.
           yield* client.RunBlock(block("derived"))
           const form = asForm(yield* client.GetBlock(block("derived")))
           const { shown } = yield* client.GetSession({ session })
@@ -444,7 +394,6 @@ describe("the app's engine", () => {
   it("installs the runbooks command with the CliInstaller it is given, and none without", async () => {
     const shown: Array<string> = []
     const { installer } = cliActions({
-      // An unpackaged build, as the e2e tests run the app: cliInstall.ts refuses before it writes.
       host: { platform: "darwin", execPath: "/repo/Electron", isPackaged: false, env: {} },
       dialog: {
         showErrorBox: (title) => void shown.push(title),
@@ -495,7 +444,6 @@ describe("the app's engine", () => {
   })
 
   it("finds the fake's login for a credential block in dev mode, and a packaged app asked for the fakes signs it in through its plugin", async () => {
-    // Each engine is asked for the fakes; only an unpackaged one gives them.
     const stateOf = ({ packaged }: { readonly packaged: boolean }) =>
       withClient(
         (client) =>
@@ -524,8 +472,6 @@ describe("the app's engine", () => {
         },
       )
     expect(await stateOf({ packaged: false })).toMatchObject({ _tag: "Found", source: "env" })
-    // Packaged, the transport owner runs the aws plugin from the bin folder, pinned by
-    // the lock: with no binary there, the block says which file and what to do.
     const binary = path.join(pluginBin(), binaryName("credential", "aws", PLATFORM))
     mkdirSync(pluginBin())
     expect(await stateOf({ packaged: true })).toMatchObject({
@@ -535,7 +481,6 @@ describe("the app's engine", () => {
         message: `The aws credential plugin is not installed for ${PLATFORM} at "${binary}". ${PLUGINS_MISSING}`,
       },
     })
-    // One there that is not the pinned binary does not start.
     writeFileSync(binary, "#!/bin/sh\nexit 0\n", { mode: 0o755 })
     expect(await stateOf({ packaged: true })).toMatchObject({
       _tag: "Unavailable",
@@ -566,16 +511,12 @@ describe("the app's engine", () => {
       AWS_SECRET_ACCESS_KEY: "fake-aws-secret-0001",
       RUNBOOKS_FAKE_CREDENTIALS: "1",
     }
-    // In dev mode the fake signs it in, in the state folder the engine makes for the block.
     const { session, credential } = await signIn({ env, packaged: false })
     expect(credential).toMatchObject({ _tag: "Found" })
-    // One folder for each of its two credential blocks, each named for its id.
     expect(readdirSync(path.join(userData(), "v1", "sessions", "state", session)).sort()).toEqual([
       expect.stringMatching(/^aws-[0-9a-f]{12}$/),
       expect.stringMatching(/^prod-[0-9a-f]{12}$/),
     ])
-    // Packaged, the transport owner copies the plugin into a folder of the start's own
-    // before it runs it, here to find no binary to copy.
     mkdirSync(pluginBin())
     expect((await signIn({ env, packaged: true })).credential).toMatchObject({
       _tag: "Unavailable",
@@ -585,11 +526,9 @@ describe("the app's engine", () => {
   })
 
   it("opens GitAuth's provider in process: at face value in dev mode, and otherwise the one that checks with the host", async () => {
-    // Every request goes to a proxy here that notes it and refuses it.
     const proxy = await refusingProxy()
     const before = { https: process.env["HTTPS_PROXY"], http: process.env["HTTP_PROXY"] }
     process.env["HTTPS_PROXY"] = process.env["HTTP_PROXY"] = proxy.url
-    // A copy of the fixture for each engine, so none resumes another's session.
     let copies = 0
     const stateOf = (devMode: boolean, env: Readonly<Record<string, string>>) => {
       const runbook = path.join(folder, `git-${copies++}`)
@@ -618,13 +557,11 @@ describe("the app's engine", () => {
         identity: { principal: "the token in APP_GITHUB_TOKEN" },
       })
       expect(proxy.requests).toEqual([])
-      // Out of dev mode the token is checked with github.com: here, the proxy refuses it.
       expect(await stateOf(false, token)).toMatchObject({
         _tag: "SignedOut",
         lastError: { kind: "network" },
       })
       expect(proxy.requests).toEqual(["CONNECT api.github.com:443 HTTP/1.1"])
-      // With nothing found, it offers a token.
       const signedOut = await stateOf(false, {})
       expect(signedOut).toMatchObject({ _tag: "SignedOut" })
       expect(
@@ -657,9 +594,7 @@ describe("the app's engine", () => {
     })
   })
 
-  // `]` x 65,536, under the most a preview takes, took 15 s to read on the
-  // engine's own thread under Node 24, and 19 s under Bun, and the engine
-  // answered nothing else meanwhile.
+  // `]` x 65,536 took 15 s to read on the engine's thread under Node 24 and 19 s under Bun, stalling it.
   it("reads a person's preview off its own thread: it answers another command meanwhile, and refuses a text that takes seconds to read within a few", async () => {
     const text = "]".repeat(LIMITS.maxPreviewMarkdownChars)
     const { outcome, answeredAfter, previewedAfter } = await withClient((client) =>
@@ -721,7 +656,6 @@ describe("the app's engine", () => {
       }),
     )
     expect(existsSync(path.join(userData(), "v1", "sessions", "db", "sessions.db"))).toBe(true)
-    // 0.35 keeps its sessions in v0, which the engine leaves alone: it makes nothing there.
     expect(existsSync(path.join(userData(), "v0"))).toBe(false)
     expect(await withClient(reopen)).toEqual({
       session: before,
@@ -729,7 +663,6 @@ describe("the app's engine", () => {
       problems: [],
       name: { _tag: "Shown", value: "web" },
     })
-    // The cipher it is given encrypted them: one with another key reads neither form's.
     expect(await withClient(reopen, { cipherKey: 2 })).toEqual({
       session: before,
       trusted: true,
@@ -739,8 +672,6 @@ describe("the app's engine", () => {
   })
 
   it("keeps and resumes its sessions in a user data folder that holds today's app's sessions.db, and leaves that file as it was", async () => {
-    // 0.35's database as its first start leaves it: its schema at
-    // version 1, in WAL mode (src/domain/session/store.ts at v0.34.0).
     const todays = path.join(userData(), "v0", "sessions", "db", "sessions.db")
     mkdirSync(path.dirname(todays), { recursive: true })
     const db = new DatabaseSync(todays)
@@ -848,7 +779,6 @@ describe("the app's engine", () => {
         if (result._tag !== "Opened") throw new Error(result.errors.map((e) => e.message).join())
         const { session: id, trust } = result.session
         yield* client.TrustSession({ session: id, hash: trust.hash })
-        // It writes generated/made-by-setup.txt in the folder it starts in.
         const target = { session: id, block: Schema.decodeSync(BlockId)("setup") }
         yield* client.RunBlock(target)
         const ended = yield* client.WaitForBlock({ ...target, timeoutMillis: 10_000 })
@@ -890,7 +820,6 @@ describe("the app's engine", () => {
     for (let waited = 0; !existsSync(stopped.trapRan) && waited < 10_000; waited += 50)
       await Bun.sleep(50)
     expect(readFileSync(stopped.trapRan, "utf8")).toBe("kept kept\n")
-    // CancelBlock answered once the trap had ended.
     expect(stopped.ended).toBe(true)
     const folders = readFileSync(path.join(path.dirname(stopped.trapRan), "folders"), "utf8")
     expect(folders.trim().split("\n")).toHaveLength(2)

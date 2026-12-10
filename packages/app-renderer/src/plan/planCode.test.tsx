@@ -7,9 +7,7 @@ import { installDom } from "../testDom.ts"
 import { Breakable, PlanCode } from "./planCode.tsx"
 import { wrapParts } from "./planView.ts"
 
-// jsdom has no layout, so these check what the browser is given to wrap with:
-// a <wbr> where a long word may break, a nowrap span around a short
-// hyphenated word, and a code column that scrolls rather than cut a word.
+// jsdom has no layout, so these check what the browser is given to wrap with, not the wrapping.
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -17,8 +15,6 @@ const { cleanup, render, screen } = await import("@testing-library/react")
 const { classesOf } = await import("../test-utils/domText.ts")
 afterEach(cleanup)
 
-// The real plans of testdata/test-fixtures/terragrunt-plans, summarized by
-// the real summarizer, as recorded (test-utils/recordedPlans.ts).
 const summarizePlanDir = recordedSummaries(
   JSON.parse(
     readFileSync(
@@ -28,7 +24,6 @@ const summarizePlanDir = recordedSummaries(
   ),
 )
 
-/** A plan's unit, as the summarizer gives it: a plan file at the top of a folder is the unit of its name. */
 function summarizePlan(name: string, plan: unknown): PlanUnit {
   const unit = summarizePlanDir([{ relativePath: `${name}.json`, content: { json: plan } }])
     ?.units[0]
@@ -105,10 +100,7 @@ describe("Breakable", () => {
     const root = container.firstElementChild!
     expect(root.textContent).toBe(text)
     expect(wbrParts(root)).toEqual(['"85c5a497-', "4771-", "a35f-", "76ea-", 'ce902cf1350d"'])
-    // A nowrap span on each part with a hyphen in it, four of the five: the last has none.
     expect(root.querySelectorAll("span.whitespace-nowrap")).toHaveLength(4)
-    // No hyphen is left bare outside a nowrap span, where the browser could
-    // break after it on its own as well.
     for (const node of root.childNodes) {
       if (node.nodeType === Node.TEXT_NODE) expect(node.textContent).not.toContain("-")
     }
@@ -161,7 +153,6 @@ describe("PlanCode", () => {
           attributes: [
             {
               path: "a_very_long_attribute_name_with_underscores",
-              // 24 characters with a . and a -, as String() writes it back.
               before: "-1.2345678901234567e-308",
               after: '"x"',
             },

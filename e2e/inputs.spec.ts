@@ -1,11 +1,3 @@
-/**
- * Inputs in the window, end to end: each of Inputs' test runbooks
- * (blocks/inputs/testdata) opened in place and trusted through the trust
- * prompt, then run in the window as its runbook_test.yml runs it: the
- * values typed into the forms' fields, each form submitted, and the blocks
- * that read them run, with each block's status and outputs as the window
- * shows them.
- */
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
 import { expect, expectCleanRunbook, renewing, test, trust } from "./fixtures.ts"
@@ -13,17 +5,14 @@ import { secretsIn } from "./secrets.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "inputs", "testdata", name)
-/** A runbook of the e2e suite's own (e2e/runbooks). */
 const runbook = (name: string) => path.join(import.meta.dirname, "runbooks", name)
 
-/** Runs a task block and waits for it to be done. */
 async function run(block: Locator) {
   await block.getByRole("button", { name: "Run" }).click()
   await expect(block).toHaveAttribute("data-status", "Done")
   await expect(block).toHaveAttribute("data-outcome", "success")
 }
 
-/** The outputs a task block shows, by name, in the order shown. */
 async function expectOutputs(block: Locator, outputs: Readonly<Record<string, string>>) {
   await expect(block.getByLabel("Outputs", { exact: true }).locator("dt")).toHaveText(
     Object.keys(outputs),
@@ -33,10 +22,6 @@ async function expectOutputs(block: Locator, outputs: Readonly<Record<string, st
   )
 }
 
-/**
- * Records what the page's Content-Security-Policy refuses from now on, as
- * the directive and what it blocked, and returns a reader of it.
- */
 async function watchPolicy(page: Page): Promise<() => Promise<string[]>> {
   await page.evaluate(() => {
     const refused: string[] = []
@@ -48,7 +33,6 @@ async function watchPolicy(page: Page): Promise<() => Promise<string[]>> {
   return () => page.evaluate(() => [...(Reflect.get(globalThis, "refusedByPolicy") as string[])])
 }
 
-/** The blocks a blocked block waits for, each with what it waits for that block to do. */
 async function expectWaitingFor(block: Locator, waiting: ReadonlyArray<string>) {
   await expect(block.locator(".block-blockers").getByRole("listitem")).toHaveText([...waiting])
 }
@@ -64,11 +48,9 @@ test.describe("Inputs in the window", () => {
     const greet = page.locator("#runbook-block-greet")
     await trust(page)
 
-    // Name's `order` is lowest, so it comes first.
     await expect(config.locator(".form-label")).toHaveText(["Name*", "Region", "Count"])
     await expect(config.getByRole("combobox", { name: "Region" })).toHaveValue("us-east-1")
     await expect(config.getByRole("spinbutton", { name: "Count" })).toHaveValue("2")
-    // Name's required error shows once the person leaves the field.
     await expect(config).toHaveAttribute("data-status", "NeedsInput")
     await expect(config.getByTestId("field-Name").locator(".form-error")).toHaveCount(0)
     await config.getByRole("textbox", { name: "Name" }).focus()
@@ -76,8 +58,6 @@ test.describe("Inputs in the window", () => {
     await expect(config.getByTestId("field-Name").locator(".form-error")).toHaveText(
       "Name is required",
     )
-    // Submit stays on while only Name holds it: a press submits nothing, and
-    // says how many errors there are.
     await config.getByRole("button", { name: "Submit" }).click()
     await expect(config.getByRole("alert")).toHaveText(
       "There is 1 validation error above. Please fix it before generating.",
@@ -118,15 +98,12 @@ test.describe("Inputs in the window", () => {
     await trust(page)
     const account = page.locator("#runbook-block-account")
     const submit = account.getByRole("button", { name: "Submit" })
-    // Typed into a text box, and the box still focused: the press is what leaves it. Its error
-    // shows from then, which must not move Submit between the mouse's down and up.
     await account.getByRole("textbox", { name: "Storage Account" }).fill("ab")
     await submit.click()
     await expect(account.getByRole("alert")).toHaveText(
       "There is 1 validation error above. Please fix it before generating.",
     )
     await expect(account).toHaveAttribute("data-status", "NeedsInput")
-    // The same from a list, whose entries the last Add left focus on: four, where three is most.
     await account.getByRole("textbox", { name: "Storage Account" }).fill("myaccount01")
     const tags = account.getByTestId("field-Tags")
     for (const tag of ["a", "b", "c", "d"]) {
@@ -148,7 +125,6 @@ test.describe("Inputs in the window", () => {
     const account = page.locator("#runbook-block-account")
     await account.getByRole("textbox", { name: "Storage Account" }).fill("ab")
     await expect(account.locator(".form-error")).toHaveCount(0)
-    // Focus, not a press: only a press by the pointer holds the error back.
     await account.getByRole("button", { name: "Submit" }).focus()
     await expect(account.getByTestId("field-StorageAccount").locator(".form-error")).toHaveText(
       "Must be 3 to 24 characters long",
@@ -169,7 +145,6 @@ test.describe("Inputs in the window", () => {
     await name.pressSequentially(typed.slice(0, 1))
     const submit = config.getByRole("button", { name: "Submit" })
     await expect(submit).toBeVisible()
-    // The rest with no delay between keys, then Submit at once, while the engine may still be answering them.
     await name.pressSequentially(typed.slice(1))
     await submit.click()
     await expect(name).toHaveValue(typed)
@@ -235,7 +210,6 @@ test.describe("Inputs in the window", () => {
     const region = settings.getByRole("textbox", { name: "Region" })
     await trust(page)
 
-    // The typed value renews show's next run, though it still reads eu-west-1.
     await renewing(show, () => region.fill("ap-south-1"))
     await run(show)
     await expectOutputs(show, { where: "production@eu-west-1" })
@@ -287,13 +261,11 @@ test.describe("Inputs in the window", () => {
     await expect(field("list_field").getByRole("listitem")).toHaveCount(0)
     const choices = form.getByRole("group", { name: "Choices Field" })
     await expect(choices.getByRole("combobox", { name: "Choices Field" })).toHaveText("1 selected")
-    // Each chip is its option and an X that removes it, the X named for what it removes.
     await expect(choices.getByRole("listitem")).toHaveText(["us-east-1"])
     await expect(choices.getByRole("listitem").getByRole("button")).toHaveAccessibleName(
       "Remove us-east-1",
     )
     await expect(field("map_field").getByRole("listitem")).toHaveCount(0)
-    // An empty map says it has no entries yet; an empty list says nothing.
     await expect(
       field("map_field").getByText("No entries added yet.", { exact: false }),
     ).toHaveText("No entries added yet. Add key-value pairs above to get started.")
@@ -301,7 +273,6 @@ test.describe("Inputs in the window", () => {
       field("list_field").getByText("No entries added yet.", { exact: false }),
     ).toHaveCount(0)
 
-    // The sensitive field holds its default, which the window never shows, and has no Show toggle.
     const secret = form.getByRole("textbox", { name: "Secret Field" })
     await expect(secret).toHaveAttribute("type", "password")
     await expect(secret).toHaveValue("")
@@ -327,7 +298,6 @@ test.describe("Inputs in the window", () => {
     const before = { box: await box.boundingBox(), below: await below.boundingBox() }
     await box.fill("goodbye")
     await expect(reset).toBeVisible()
-    // In the label's row, above the box, and neither the box nor the field below it moved.
     const [label, shown] = [await plain.locator("label").boundingBox(), await reset.boundingBox()]
     if (label === null || shown === null || before.box === null) throw new Error("no box")
     expect(shown.x).toBeGreaterThan(label.x + label.width - 1)
@@ -352,7 +322,6 @@ test.describe("Inputs in the window", () => {
     await form.getByRole("textbox", { name: "Required String" }).fill("given")
     const email = form.getByRole("textbox", { name: "Email Field" })
     await email.fill("not an address")
-    // Its rule's error shows once the person leaves the field.
     await expect(field("email_field").locator(".form-error")).toHaveCount(0)
     await email.blur()
     await expect(field("email_field").locator(".form-error")).toBeVisible()
@@ -370,7 +339,6 @@ test.describe("Inputs in the window", () => {
     await list.getByRole("button", { name: "Add" }).click()
     await expect(list.getByRole("listitem").locator("span")).toHaveText(["a", "b"])
     await expect(list.getByText(/^\d+ entr/)).toHaveText("2 entries")
-    // What is chosen keeps the options' order, not the order chosen in the popover.
     const choices = form.getByRole("group", { name: "Choices Field" })
     await choices.getByRole("combobox", { name: "Choices Field" }).click()
     const options = page.getByRole("dialog", { name: "Choices Field" })
@@ -385,7 +353,6 @@ test.describe("Inputs in the window", () => {
     await map.getByRole("button", { name: "Add" }).click()
     await expect(map.getByText(/^\d+ entr/)).toHaveText("1 entry")
     await expect(map.getByText("No entries added yet.", { exact: false })).toHaveCount(0)
-    // The entry sits right under the count, as wide: no list indent or paragraph gap from the runbook's text.
     const [count, entry] = [
       await map.getByText("1 entry").boundingBox(),
       await map.getByRole("listitem").boundingBox(),
@@ -425,12 +392,10 @@ test.describe("Inputs in the window", () => {
     await trust(page)
 
     await pin.pressSequentially("-")
-    // The engine reads changes in order: once it has read the note's, it has read the pin's.
     await note.getByRole("textbox", { name: "Note" }).fill("second")
     await expect(note.getByRole("button", { name: "Reset Note to its default" })).toBeVisible()
     await expect(form.getByTestId("field-pin").locator(".form-error")).toHaveCount(0)
 
-    // Focused again, the box has its caret at the start: "5" goes after the "-".
     await pin.focus()
     await pin.evaluate((box: HTMLInputElement) => {
       box.setSelectionRange(box.value.length, box.value.length)
@@ -464,14 +429,12 @@ test.describe("Inputs in the window", () => {
     await expect(options.getByRole("option")).toHaveText(["✓us-east-1", "eu-west-1", "ap-south-1"])
     // Opening it added nothing the CSP refuses: a modal popover's scroll lock adds a <style>.
     expect(await refused()).toEqual([])
-    // Drawn with the page's stylesheet, whole in the window, and beside the picker, not over it.
-    // Its white is the theme's popover colour (packages/ui/src/theme.css), which the browser gives as oklch.
+    // The popover's white is the theme's colour, which the browser gives as oklch.
     await expect(options).toHaveCSS("background-color", "oklch(1 0 0)")
     const drawn = await options.boundingBox()
     const height = await page.evaluate(() => innerHeight)
     if (at === null || drawn === null) throw new Error("no box")
-    // At the picker's start. Radix puts it on whole device pixels: on a 1x
-    // screen a picker at x 265.5 puts it at 266.
+    // Radix puts it on whole device pixels: on a 1x screen a picker at x 265.5 puts it at 266.
     const pixel = await page.evaluate(() => 1 / devicePixelRatio)
     expect(Math.abs(drawn.x - at.x)).toBeLessThanOrEqual(pixel / 2)
     expect(drawn.y >= at.y + at.height || drawn.y + drawn.height <= at.y).toBe(true)
@@ -558,7 +521,6 @@ test.describe("Inputs in the window", () => {
     const { page } = await launch({ args: [testdata("derived-secrets")] })
     await expectCleanRunbook(page)
     const derived = page.locator("#runbook-block-derived")
-    // Token's default, what functions make of it, mint's output, and a value typed over a part.
     const secrets = [
       "tok-SECRET-1",
       "TOK-SECRET-1",
@@ -578,11 +540,9 @@ test.describe("Inputs in the window", () => {
       )
     await trust(page)
     await run(page.locator("#runbook-block-mint"))
-    // Out and OutFn read mint's key: once mint has run, no part waits.
     await expect(derived.locator('[data-state="waiting"]')).toHaveCount(0)
     expect(await shown()).toEqual([])
 
-    // Over's Token typed over, in a password box that starts empty.
     const over = derived.getByRole("group", { name: "Over", exact: true })
     await over.getByRole("button", { name: "Token: The value of Token." }).click()
     const typing = over.locator("input")

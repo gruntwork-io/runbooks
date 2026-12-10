@@ -5,15 +5,9 @@ import { LIMITS, ViewDataView } from "@runbooks/core/protocol"
 import { MAX_PREVIEW_CHARS, RenderedFile } from "./block.ts"
 import { TemplateInlineView } from "./View.tsx"
 
-// What TemplateInline's view draws of each state of its view data the
-// engine sends. The frame's part, the blockers' links and drawing the view
-// in instruction mode, is frame.test.tsx's; the engine's, what it renders
-// when, is block.test.ts's.
-
 const decodeView = Schema.decodeUnknownSync(ViewDataView)
 const decodeFile = Schema.decodeUnknownSync(RenderedFile)
 
-/** The view of `viewData`, as the engine sends it, with the frame's blockers when `blockers` is. */
 const drawnWith = (viewData: unknown, blockers?: (by: ReadonlyArray<unknown>) => string) => {
   const sent = viewData === undefined ? undefined : decodeView(viewData)
   return renderToStaticMarkup(
@@ -51,7 +45,6 @@ describe("TemplateInline's view", () => {
     expect(bar).not.toContain("bg-muted")
   })
 
-  // Instruction mode asks for no trust: no prompt on the page offers it.
   it("in instruction mode, before any view data, says the file renders only in a session trusted before, and draws its template as written", () => {
     const html = renderToStaticMarkup(
       <TemplateInlineView
@@ -105,7 +98,6 @@ describe("TemplateInline's view", () => {
       text: 'name: edge\nnote: <script>alert("x")</script>\n',
     })
     expect(html).toContain('<div class="min-w-0 truncate">config/edge.yaml</div>')
-    // The empty line after the file's last line break is numbered too.
     expect(linesOf(html)).toEqual([
       [1, "name: edge"],
       [2, "note: &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;"],
@@ -179,8 +171,6 @@ describe("TemplateInline's view", () => {
     )
   })
 
-  // The bounds of its render: the engine's time for one (`LIMITS`), and its
-  // own length in characters, not bytes.
   it("says the engine's time limit for a render, and its limit for a template in characters", () => {
     expect(LIMITS.previewTimeLimitMillis % 1000).toBe(0)
     expect(drawn({ _tag: "TookTooLong", file: "a.txt" })).toContain(

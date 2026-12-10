@@ -1,20 +1,8 @@
-/**
- * What reading run reports holds. A run report is a list of an entry for
- * each unit of a stack, `{"Name":"abcde","Result":"failed"}` at the least:
- * 35 bytes, so 1.8 million in the 63 MB a file may be. Each is measured in
- * a process of its own, whose peak memory is the one number that holds
- * however it is kept.
- */
 import { describe, expect, it } from "bun:test"
 import { PEAK_MIB_SOURCE } from "../../test-utils/peakMemory.ts"
 
 const DOMAIN = import.meta.dirname
 
-/**
- * Reads `files` run reports of 1.8 million entries, each name its own, from
- * an in-memory file system (each file the one text), and prints what it
- * gave and the peak memory of the process in MiB.
- */
 const CHILD = `
 import { Effect, Layer, Stream } from "effect"
 ${PEAK_MIB_SOURCE}
@@ -84,7 +72,6 @@ describe("readPlanDir's memory for a run report", () => {
     expect(read.madeMiB).toBeGreaterThan(60)
     expect(read.peakMiB).toBeGreaterThanOrEqual(read.madeMiB)
     expect(read.peakMiB).toBeLessThan(700)
-    // Held at 4 MiB of JSON, the rest left out and counted: every name is one unit.
     expect(read.units).toBeLessThan(30_000)
     expect(read.units + read.omittedUnits).toBe(1_800_000)
     expect(read.totalAdd).toBe(0)

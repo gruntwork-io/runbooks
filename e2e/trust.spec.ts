@@ -1,11 +1,3 @@
-/**
- * The trust prompt as the window shows it over the engine: what trusting
- * the runbook lets each block do, and trust taking effect through the
- * session's events, each block's frame then offering what it takes.
- *
- * The engine's hash is always the one the window shows, so the changed
- * runbook case is the fake main's (packages/app-renderer/src/trust.test.ts).
- */
 import fs from "node:fs"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -15,7 +7,6 @@ import { runInMain } from "./main-process.ts"
 
 const runbook = (name: string) => path.join(import.meta.dirname, "runbooks", name)
 
-/** File > Reset Session, the application menu's item: a new session, which no saved trust covers. */
 async function resetFromMenu(launched: Launched) {
   await runInMain(
     launched.app,
@@ -28,13 +19,6 @@ async function resetFromMenu(launched: Launched) {
   )
 }
 
-/**
- * The runbook's prompt once the person has chosen to trust it until it
- * changes and it has: the runbook opened and closed, a stored trust of
- * `paths` as the files it held (none of which the runbook names now, so
- * each shows as removed, beside the runbook's own file and its script,
- * which the stored trust did not hold), then opened again.
- */
 async function reopenedOnStoredTrust(
   launch: (options?: LaunchOptions) => Promise<Launched>,
   userDataDir: string,
@@ -77,7 +61,6 @@ test.describe("the trust prompt", () => {
     await expectCleanRunbook(page)
     const prompt = page.getByRole("region", { name: "Trust this runbook" })
     const block = page.getByRole("region", { name: "<Command> block" })
-    // A row for the block's tag, with no id or title.
     await expect(prompt.getByRole("listitem")).toHaveText([
       "<Command> may run commands and scripts on this computer.",
     ])
@@ -89,15 +72,12 @@ test.describe("the trust prompt", () => {
     await expect(block.getByRole("button", { name: "Run" })).toBeVisible()
     await expect(block.getByText("Waiting for you to trust this runbook.")).toHaveCount(0)
 
-    // Trusting runs no block: the script would leave this file in the session's working folder.
     const ran = fs
       .readdirSync(userDataDir, { recursive: true, encoding: "utf8" })
       .filter((file) => path.basename(file) === "ran-on-open")
     expect(ran).toEqual([])
   })
 
-  // The engine renders a template's file only once trusted: a runbook whose
-  // only block previews one still asks, or its file would never show.
   test("is shown for a runbook whose only block previews a file, and once trusted the file renders, written nowhere", async ({
     launch,
     userDataDir,
@@ -143,7 +123,6 @@ test.describe("the trust prompt", () => {
     await prompt.getByRole("button", { name: "I trust this runbook" }).click()
     await expect(prompt).toHaveCount(0)
 
-    // A new session of the runbook as it is: trusted at once, with no prompt.
     await resetFromMenu(first)
     const block = first.page.getByRole("region", { name: "<Command> block" })
     await expect(block.getByRole("button", { name: "Run" })).toBeVisible()
@@ -190,7 +169,6 @@ test.describe("the trust prompt", () => {
     await expect(palette.getByRole("combobox")).toBeFocused()
     await forget.click()
     await expect(palette).toHaveCount(0)
-    // The open session stays trusted, its trust no longer remembered: the palette no longer offers to forget it.
     const block = first.page.getByRole("region", { name: "<Command> block" })
     await expect(block.getByRole("button", { name: "Run" })).toBeVisible()
     await first.page.keyboard.press("ControlOrMeta+k")
@@ -220,13 +198,11 @@ test.describe("the trust prompt", () => {
     await expect(changed.getByRole("listitem")).toHaveCount(21)
     await expect(changed.getByRole("listitem").last()).toHaveText("and 7 more files")
     await expect(prompt.getByRole("button", { name: "I trust this runbook" })).toBeInViewport()
-    // The list scrolls within its box, wide paths wrapped, not past it.
     const box = await changed.evaluate((list) => ({
       scrolls: list.scrollHeight > list.clientHeight,
       wide: list.scrollWidth > list.clientWidth,
     }))
     expect(box).toEqual({ scrolls: true, wide: false })
-    // A list that scrolls is a tab stop, and takes the keyboard to scroll.
     await changed.focus()
     await expect(changed).toBeFocused()
     expect(await changed.evaluate((list) => list.tabIndex)).toBe(0)
@@ -241,20 +217,17 @@ test.describe("the trust prompt", () => {
       const prompt = page.getByRole("region", { name: "Trust this runbook" })
       const changed = prompt.getByRole("list", { name: "What changed since you trusted it" })
       await expect(changed.getByRole("listitem")).toHaveCount(paths.length + 2)
-      // Nothing to scroll to: not a fraction of a pixel, and no scrollbar taking the list's width.
       const box = await changed.evaluate((list: HTMLElement) => {
         list.scrollTop = list.scrollHeight
         return { scrolled: list.scrollTop, scrollbar: list.offsetWidth - list.clientWidth }
       })
       expect(box).toEqual({ scrolled: 0, scrollbar: 0 })
-      // And no tab stop: a keyboard has nothing to scroll there.
       expect(await changed.evaluate((list) => list.tabIndex)).toBe(-1)
     })
   }
 
   test("is not shown in instruction mode, where nothing runs", async ({ launch }) => {
     const { page } = await launch({ args: [runbook("walk")], settings: { instructionMode: true } })
-    // The instruction comes with the block's first read, and the session's trust with it.
     await expect(page.getByText("Run this command:")).toBeVisible()
     await expect(page.getByRole("region", { name: "Trust this runbook" })).toHaveCount(0)
   })

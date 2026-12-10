@@ -134,7 +134,6 @@ describe("the Azure fake's refusal of a sign-in's fields", () => {
       bad('"bad tenant"'),
     )
     expect(await refused(session.signIn("device_code", { tenantId: "bad" }))).toEqual(bad('"bad"'))
-    // It leads the other problems of a service principal, which are named together.
     expect(await sp({ clientId: "x", tenantId: " x y ", clientSecret: "s" })).toEqual(bad('"x y"'))
   })
 
@@ -227,7 +226,6 @@ describe("the Azure fake's words for reach, signInTo and a block that is not sig
   })
 
   it("refuses more ids than a reach takes, and an id past the schema's length, in the plugin's words", async () => {
-    // 100 ids pass the count, and the call goes on to need a sign-in.
     expect(await callOf("reach", { level: "tenant", ids: Array(100).fill(TENANT) })).toEqual({
       kind: "notSignedIn",
       message: "This block isn't signed in to Azure. Sign in first.",

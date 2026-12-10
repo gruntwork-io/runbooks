@@ -1,9 +1,3 @@
-/**
- * readPlanDir: what a script left in `$RUNBOOK_PLAN_DIR`, read through the
- * FileSystem service into a summary, on the in-memory file system, with the
- * sizes a walk reports stood in where a real file that big would be, and the
- * bounds of a whole folder.
- */
 import { describe, expect, it } from "bun:test"
 import { Effect, Layer, Option, Stream } from "effect"
 import { readFileSync } from "node:fs"
@@ -43,7 +37,6 @@ const unitIn = (summary: PlanSummary, name: string): PlanUnit => {
   return unit
 }
 
-/** A walk of the files given, each at the size given, in order. */
 const walkOf = (files: ReadonlyArray<readonly [string, number]>) =>
   Stream.fromIterable(
     files.map(([relativePath, size]): WalkEntry => ({
@@ -55,7 +48,6 @@ const walkOf = (files: ReadonlyArray<readonly [string, number]>) =>
     })),
   )
 
-/** A file system that walks `files` at the sizes given, and reads a small plan from each, counting the reads. */
 function sized(files: ReadonlyArray<readonly [string, number]>) {
   const reads: Array<{ path: string; maxBytes: number }> = []
   const fs: FileSystemShape = {
@@ -143,11 +135,8 @@ describe("readPlanDir", () => {
     const entry = '{"Name":"a","Result":"failed"}'
     const summary = await readSome(
       testFileSystem({
-        // Numbers for 200 KB, and then two with no comma between.
         [`${DIR}/numbers.json`]: `[${"0,".repeat(100_000)}1 2]`,
-        // Not an entry first, then an entry cut short past the first chunk.
         [`${DIR}/entries.json`]: `[1,${`${entry},`.repeat(5_000)}{"Name":"x" "Result":"failed"}]`,
-        // The same lists, whole.
         [`${DIR}/whole.json`]: `[${"0,".repeat(100_000)}0]`,
       }),
     )
@@ -267,7 +256,6 @@ describe("readPlanDir's bounds on a folder", () => {
       ...plans(1_000),
     ])
     const summary = await readSome(fs)
-    // Five too big to read, and 995 read; the last five of the folder's files are left unread.
     expect(summary.units).toHaveLength(1_000)
     expect(summary.units.filter((u) => u.error !== undefined)).toHaveLength(5)
     expect(reads).toHaveLength(995)
@@ -308,7 +296,6 @@ describe("readPlanDir's bounds on a folder", () => {
       readFileUpTo: () => Effect.succeed({ text: PLAN, truncated: false }),
     }
     const summary = await readSome(fs)
-    // A stream pulls its source a chunk at a time: well short of the end.
     expect(pulled).toBeLessThan(20_000)
     expect(summary.units).toEqual([])
     expect(summary.unread).toBe(true)
@@ -349,7 +336,6 @@ describe("readPlanDir's bounds on a folder", () => {
     expect(summary.unread).toBe(true)
   })
 
-  /** A walk of `count` entries, the last a plan, the rest files that aren't JSON. */
   const walkOfEntries = (count: number) =>
     Stream.fromIterable(
       Array.from({ length: count }, (_, i): WalkEntry => ({
@@ -409,14 +395,12 @@ describe("readPlanDir's memory", () => {
     expect(heaps).toHaveLength(8)
     const [first = 0] = heaps
     const last = heaps.at(-1) ?? 0
-    // What the eighth read still holds of the seven files before it. The collector scans the stack
-    // conservatively, so it may keep the last of them, or two, but not three.
+    // The collector scans the stack conservatively, so it may keep the last of them, or two, but not three.
     expect(Math.round((last - first) / MiB)).toBeLessThan(100)
   })
 })
 
 describe("readPlanDir's bounds on what the files hold together", () => {
-  /** A plan of 500 resources of 100 short attributes each: 0.6 MB, and 1.6 MB of JSON as a unit. */
   const dense = JSON.stringify({
     format_version: "1.2",
     resource_changes: Array.from({ length: 500 }, (_, i) => ({
@@ -442,13 +426,11 @@ describe("readPlanDir's bounds on what the files hold together", () => {
       readFileUpTo: () => Effect.succeed({ text: dense, truncated: false }),
     }
     const summary = await readSome(fs)
-    // Kept whole, they are 20 million attributes and 630 MB of JSON.
     const attributes = summary.units
       .flatMap((u) => u.resources)
       .reduce((sum, r) => sum + r.attributes.length, 0)
     expect(attributes).toBeLessThan(100_000)
     expect(JSON.stringify(summary).length).toBeLessThanOrEqual(4_194_304)
-    // Counted whole: what is left out is counted, and its changes are in the totals.
     expect(summary.units.length + (summary.omittedUnits ?? 0)).toBe(400)
     expect(summary.totals.add).toBe(200_000)
     expect(summary.units.every((u) => u.counts.add === 500)).toBe(true)
@@ -456,16 +438,11 @@ describe("readPlanDir's bounds on what the files hold together", () => {
 })
 
 describe("readPlanDir's bounds on what a file holds", () => {
-  /**
-   * A plan whose JSON is `depth` levels deep: the file's object, its
-   * resource_changes, a resource, its change, then `after` and what it nests.
-   */
   const nestedTo = (depth: number): string => {
     const levels = depth - 4
     return `{"format_version":"1.2","resource_changes":[{"address":"x.y","change":{"actions":["create"],"before":null,"after":${'{"a":'.repeat(levels)}1${"}".repeat(levels)}}}]}`
   }
 
-  /** A JSON file of exactly `count` objects and lists: its list and `count - 1` empty objects. */
   const holding = (count: number): string => `[${"{},".repeat(count - 1)}0]`
 
   const readFiles = (files: Record<string, string>) =>

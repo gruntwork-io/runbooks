@@ -5,10 +5,6 @@ import { makeEngineClient } from "./engine.ts"
 import { dies, fails, fakeMain } from "./fakeMain.ts"
 import { type PathBrowse, pickPath } from "./pickPath.ts"
 
-// A form's Browse…: the window asks main for the OS's dialog (`PickPath`),
-// against a main that answers as a test says, and gives the text the field
-// gets of what was picked. Each answer is the JSON main sends.
-
 const SESSION = Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed")
 const WORKING = "/work/sessions/1b9d6bcd"
 

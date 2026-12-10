@@ -261,8 +261,6 @@ describe("credential wire schema", () => {
     expect(Schema.decodeUnknownSync(Schema.toCodecJson(CredentialAction))(choose)).toEqual(choose)
   })
 
-  // The engine's copies of
-  // these could take a name the wire does not define.
   it("rejects an identity kind, a level timing and a requirement kind it does not define, on the wire and in the engine", () => {
     for (const schema of [Wire.Identity, Identity])
       expect(() => decode(schema)({ ...identity, kind: "robot" })).toThrow()
@@ -410,17 +408,14 @@ describe("a provider's words", () => {
     expect(cut).toBe(`${"x".repeat(MAX_PROVIDER_WORDS - note.length)}${note}`)
     expect(cut).toHaveLength(MAX_PROVIDER_WORDS)
     expect(providerWords(cut)).toBe(cut)
-    // A character past U+FFFF is one character, though two code units.
     expect(providerWords(SMILE.repeat(1_048_000)).endsWith(note)).toBe(true)
   })
 
   it("never ends in the first half of a character past U+FFFF, where the cut falls inside it", () => {
     const note = "… cut here: the provider's text is 3,000 characters long."
     const kept = MAX_PROVIDER_WORDS - note.length
-    // The pair's first unit is the last the cut keeps.
     const straddling = `${"x".repeat(kept - 1)}${SMILE}${"x".repeat(3_000 - kept)}`
     expect(providerWords(straddling)).toBe(`${"x".repeat(kept - 1)}${note}`)
-    // The pair's second unit is the last it keeps: the character is whole.
     const whole = `${"x".repeat(kept - 2)}${SMILE}${"x".repeat(3_001 - kept)}`
     expect(providerWords(whole)).toBe(`${"x".repeat(kept - 2)}${SMILE}${note}`)
   })

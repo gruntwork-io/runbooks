@@ -57,7 +57,6 @@ describe("Admonition's view", () => {
     expect(drawn(both)).toContain(
       '<div class="mb-2 font-bold">**Careful**</div><div>_It costs._</div>',
     )
-    // An empty title is the type's name, even with a tree for it.
     expect(drawn({ type: "warning", title: "" }, undefined, NOTHING_HIDDEN, formatted)).toContain(
       '<div class="mb-2 font-bold">Warning</div>',
     )
@@ -68,7 +67,6 @@ describe("Admonition's view", () => {
     expect(drawn({ type: "info" })).toContain("border-info/40 bg-info-muted")
     expect(drawn({ type: "warning" })).toContain("border-warning/30 bg-warning-muted")
     expect(drawn({ type: "danger" })).toContain("border-destructive/30 bg-destructive-muted")
-    // The icons name nothing: the box's label names its type.
     const icon = (type: AdmonitionProps["type"]) =>
       /<svg [^>]*class="lucide (lucide-[a-z-]+)[^"]*"[^>]*aria-hidden="true"/.exec(
         drawn({ type }),
@@ -85,7 +83,6 @@ describe("Admonition's view", () => {
     const both = drawn({ type: "info", description: "It costs money." }, "Read the pricing page.")
     expect(both).toContain("<div>It costs money.</div>")
     expect(both).not.toContain("pricing")
-    // The markdown sits in a box of its own, which spaces its parts.
     const markdown =
       /<div class="mb-2 font-bold">Info<\/div><div class="[^"]*"><p>Read the pricing page.<\/p><\/div>/
     expect(drawn({ type: "info" }, "Read the pricing page.")).toMatch(markdown)
@@ -107,7 +104,6 @@ describe("Admonition's view", () => {
     expect(button("info")).toContain("bg-info ")
     expect(button("warning")).toContain("bg-destructive ")
     expect(button("danger")).toContain("bg-destructive ")
-    // Confirmed, it is disabled, and looks it.
     expect(button("note")).toContain("disabled:cursor-not-allowed disabled:opacity-50")
   })
 

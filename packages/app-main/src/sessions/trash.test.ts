@@ -12,7 +12,6 @@ beforeEach(() => {
 })
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }))
 
-/** A session's folder with a file in it, as the engine leaves one. */
 const sessionFolder = () => {
   const folder = path.join(root, "dirs", "0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70")
   fs.mkdirSync(path.join(folder, "repo"), { recursive: true })
@@ -58,7 +57,6 @@ describe("the app's trash", () => {
     )
     expect(moved._tag).toBe("Success")
     expect(given).toEqual([folder])
-    // Into the test folder, the link goes, still a link to nothing.
     const testFolder = path.join(root, "trash")
     fs.mkdirSync(testFolder)
     expect(

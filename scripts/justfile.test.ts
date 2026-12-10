@@ -3,17 +3,10 @@ import path from "node:path"
 
 const ROOT = path.resolve(import.meta.dir, "..")
 
-/**
- * The recipes that start or package Runbooks from this repo, where it runs
- * what resources/bin and resources/wasm hold: the boilerplate CLI and its
- * WASM build, and the credential plugins resources/plugins.lock pins.
- */
 const RUN_FROM_RESOURCES = ["dev", "package-local", "package", "gate-fixtures"]
 
-/** What each of those fetches first, so a fresh checkout runs as a release does. */
 const FETCHES = ["fetch-boilerplate", "fetch-plugins"]
 
-/** The recipe that installs the dependencies bun.lock pins, and what it runs. */
 const INSTALL = "_bun-install"
 const INSTALL_BODY = "@mise x bun -- bun scripts/bun-install.ts"
 
@@ -23,16 +16,11 @@ const INSTALL_BODY = "@mise x bun -- bun scripts/bun-install.ts"
  * dependencies, so a checkout just cloned or pulled needs no `bun install`.
  */
 const NEEDS_NO_INSTALL = [
-  // Lists the recipes.
   "default",
-  // Removes what the build and the fetches wrote.
   "clean",
   INSTALL,
-  // Reads folders with Node's own modules, and runs before an install.
   "_no-nested-node-modules",
-  // Runs the CLI a package holds, which needs no node_modules.
   "check-packaged-cli",
-  // Installs docs/'s own dependencies, from docs/bun.lock.
   "test-docs",
 ]
 

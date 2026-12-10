@@ -15,10 +15,6 @@ import { makeSettingsStore } from "./settings.ts"
 import { installDom } from "./testDom.ts"
 import { makeTrustingStore } from "./trust.ts"
 
-// What the title bar's step count tells a screen reader after a jump in the
-// runbook: Jump to section, a move to another part, a link to a block, and
-// a click on the count itself. A runbook as the window draws it (runbook.tsx,
-// pages.tsx), under its title bar (titleBar.tsx), in a jsdom page.
 const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, render, screen, within } = await import("@testing-library/react")
@@ -80,7 +76,6 @@ const part = (index: number, title: string) => ({
   title,
   page: { noun: "part" },
 })
-/** A task the engine counts as a progress step. */
 const step = (index: number, id: string) => ({
   ...configured(index, "Step"),
   class: "task",
@@ -88,10 +83,6 @@ const step = (index: number, id: string) => ({
   step: true,
 })
 
-/**
- * Start, then the step `check`; part One, with Configure and the step
- * `configure`; part Two, with the steps `deploy` and `verify`; then End.
- */
 const DOCUMENT = Schema.decodeUnknownSync(DocumentView)({
   hash: `sha256:${"0".repeat(64)}`,
   tree: {
@@ -119,7 +110,6 @@ const Drawn: View<Schema.Json, Schema.Json, Schema.Json> = ({ children }) => (
   <section>{children}</section>
 )
 
-/** The window over `DOCUMENT`, with the blocks the engine hides (`ShownView.hidden`) in `shown`. */
 async function page(shown: ReadonlyMap<number, ShownView> = new Map()) {
   const live = makeLiveStore()
   live.set({ blocks: new Map(), document: DOCUMENT, shown })
@@ -186,10 +176,8 @@ async function page(shown: ReadonlyMap<number, ShownView> = new Map()) {
 const regions = () =>
   screen.queryAllByRole("status").filter((status) => status.closest(".title-bar-center") !== null)
 
-/** What the title bar's status region says now: one string for each region it has. */
 const said = () => regions().map((status) => status.textContent)
 
-/** Jumps to the section `text` names, as the palette's Jump to section does. */
 function jumpTo(commands: Awaited<ReturnType<typeof page>>["commands"], text: string) {
   const navigation = commands.published.get().navigation
   const section = navigation?.sections().find((each) => each.text === text)
@@ -197,7 +185,6 @@ function jumpTo(commands: Awaited<ReturnType<typeof page>>["commands"], text: st
   act(() => navigation.jump(section))
 }
 
-/** Waits until the title bar's status says `words`, as it does a moment after a jump. */
 const heard = async (words: string) => {
   await screen.findByText(words, { selector: ".title-bar-center [role='status']" })
   expect(said()).toEqual([words])
@@ -245,7 +232,6 @@ describe("the step count, after a jump", () => {
   })
 
   it("counts only the steps the engine shows: a step a ShowWhen hides is in neither number", async () => {
-    // The first step, `check`, is hidden: configure, deploy and verify count.
     const { commands } = await page(new Map([[0, { index: 0, hidden: true }]]))
     expect(screen.getByTestId("runbook-progress-count").textContent).toBe("0 of 3 steps done")
     jumpTo(commands, "Start")
@@ -279,7 +265,6 @@ describe("the step count, after a jump", () => {
   })
 
   it("keeps its region, and says nothing after a jump, while no step counts", async () => {
-    // Every step is hidden: none counts, and the title bar draws no count.
     const { commands } = await page(
       new Map([0, 2, 4, 5].map((index) => [index, { index, hidden: true }])),
     )

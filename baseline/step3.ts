@@ -1,29 +1,8 @@
-/**
- * Step 3's Done when: each block passes its
- * fixtures in the app (e2e/step-3-fixtures.spec.ts), the test CLI and MCP
- * (step3Fixtures.test.ts), each as its `runbook_test.yml` says.
- *
- * Their fixtures are every folder of each block's own testdata, found when
- * this module loads, so a block or a fixture added is run with no list to
- * edit, and the baseline's own fixture of only step 3's blocks. Each folder
- * left out is named in `LEFT_OUT`, with why. What MCP and the app leave
- * out is here too (`AGENT_REFUSED`, `NOT_DRIVEN`), so
- * step3Fixtures.test.ts checks each list names every fixture it must. A block is a folder under
- * blocks/ that holds a block.ts; blocks/index.test.ts checks those are the
- * registry's blocks, each with its docs.mdx and testdata.
- *
- * Not here either: `pseudo-tty`, the baseline's other fixture of only
- * these blocks, clones github.com and runs npm, writes to fixed paths in
- * /tmp that two clients running at once would share, and tests `usePty`
- * and `args`, which Command does not have; `demo1` and
- * `markdown-only-full` have no block.
- */
 import fs from "node:fs"
 import path from "node:path"
 
 const ROOT = path.join(import.meta.dirname, "..")
 
-/** Every block, by its folder under blocks/: each folder that holds a block.ts. */
 const BLOCKS = fs
   .readdirSync(path.join(ROOT, "blocks"), { withFileTypes: true })
   .filter(
@@ -32,10 +11,8 @@ const BLOCKS = fs
   )
   .map((entry) => entry.name)
 
-/** The baseline's fixtures of only these blocks that step 3 runs. */
 const DEMOS = ["testdata/feature-demos/admonition"] as const
 
-/** A block's testdata folder that is not a fixture of its own, and why. */
 export const LEFT_OUT: Readonly<Record<string, string>> = {
   "blocks/template/testdata/modes":
     "blocks/template/cli.test.ts's copy of it: its check wants the template's key and read-only file at modes 0600 and 0444, which git doesn't hold, so only a copy that test chmods passes",
@@ -43,32 +20,15 @@ export const LEFT_OUT: Readonly<Record<string, string>> = {
     "packages/cli/src/main.test.ts's harness for stopping `runbooks test`: its script needs the SLEEPS_PIDS_FILE that test sets, and sleeps until a signal stops it",
 }
 
-/**
- * A test case an agent is refused over MCP, by design, by its fixture's
- * folder and its name, with the failure `runbooks mcp` gives: a step of it
- * does what only a person or a block's own view may. step3Fixtures.test.ts
- * runs it over MCP and expects that failure, so the refusal stays pinned;
- * `runbooks test` and the app pass it.
- */
 export const AGENT_REFUSED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  // Its step stands in for the picker page, which sets the Iframe's
-  // outputs; the engine lets only the block's view set them, not an
-  // agent (packages/core/src/engine/form.ts).
   "blocks/iframe/testdata/picker": {
     picked:
       'region_picker: Expected success, got fail: set_outputs.region: "region" is set by the block\'s view in the window, not by an agent.; set_outputs.zone: "zone" is set by the block\'s view in the window, not by an agent.',
   },
-  // Its step deletes the folder a clone meets and clones in its place:
-  // the engine lets only a person give that answer, not an agent
-  // (GitClone's `personOnly` choice; packages/core/src/engine/session.ts,
-  // `personOnlyChoice`).
   "blocks/git-clone/testdata/existing-folder": {
     "delete-and-clone":
       "again: Expected success, got fail: Only a person gives answer: delete: an agent's is refused.",
   },
-  // Its inputs name the checkout the clone adopts: the engine lets only a
-  // person set that path, not an agent (blocks/git-clone/block.ts,
-  // `setBy: "person"`).
   "blocks/git-clone/testdata/adopt": {
     "not-a-full-path":
       'inputs adopt.adoptCheckout: "adoptCheckout" is set by the person, in the window, not by an agent.',
@@ -77,47 +37,27 @@ export const AGENT_REFUSED: Readonly<Record<string, Readonly<Record<string, stri
   },
 }
 
-/** The folders of each block's testdata, in path order. A testdata folder holds only fixtures. */
 export const BLOCK_TESTDATA: ReadonlyArray<string> = BLOCKS.flatMap((block) =>
   fs
     .readdirSync(path.join(ROOT, "blocks", block, "testdata"))
     .map((name) => `blocks/${block}/testdata/${name}`),
 ).sort()
 
-/** Each fixture step 3 runs, as the path of its runbook_test.yml. */
 export const STEP_3_FIXTURES: ReadonlyArray<string> = [
   ...DEMOS,
   ...BLOCK_TESTDATA.filter((folder) => !Object.hasOwn(LEFT_OUT, folder)),
 ].map((folder) => `${folder}/runbook_test.yml`)
 
-/** How the window sees the fixtures of a block e2e/step-3-fixtures.spec.ts does not drive. */
 export interface NotDriven {
-  /** The spec, in e2e/, that opens the fixtures `opens` in the window. */
   readonly spec: string
-  /** The block's fixtures `spec` opens, by their folders under its testdata. */
   readonly opens: ReadonlyArray<string>
-  /** How `spec` drives them. */
   readonly how: string
-  /** The block's fixtures another spec in e2e/ opens, each with that spec. */
   readonly openedBy?: Readonly<Record<string, string>>
-  /** The block's other fixtures, each with why nothing opens it in the window. */
   readonly unopened?: Readonly<Record<string, string>>
 }
 
 const NOT_OPENED_YET = "No spec opens it in the window yet."
 
-/**
- * Blocks e2e/step-3-fixtures.spec.ts does not drive, by their folders
- * under blocks/. The spec leaves their fixtures out; the test CLI and MCP
- * run them. A block not here is driven there by its class, so a new block
- * is driven there or named here; one of a class the spec does not drive
- * (its KINDS) fails its test. A fixture of a block here that is not in its
- * `opens`, `openedBy` or `unopened` fails step3Fixtures.test.ts and the
- * spec. That the spec, or the one `openedBy` names, opens each fixture it
- * is named for is the coverage gate's (`notDrivenOpenProblems`), which reads
- * e2e/ as the ledger does, and the spec can't: it runs where the gate's
- * Bun-only code does not.
- */
 export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   chapter: {
     spec: "chapter.spec.ts",
@@ -199,17 +139,9 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   },
 }
 
-/** The block folder a fixture is in (blocks/<folder>/testdata/...), if any. */
 export const blockFolderOf = (fixture: string): string | undefined =>
   /^blocks\/([^/]+)\//u.exec(fixture)?.[1]
 
-/**
- * What is wrong with `notDriven` (NOT_DRIVEN), read against `fixtures`, one
- * line each, or none: a block with no fixture step 3 runs; a fixture its
- * entry names in none of `opens`, `openedBy` and `unopened`, or in two; a
- * name that is no such fixture; an unopened fixture with no why. The spec
- * and step3Fixtures.test.ts both check this one list of rules.
- */
 export function notDrivenProblems(
   notDriven: Readonly<Record<string, NotDriven>> = NOT_DRIVEN,
   fixtures: ReadonlyArray<string> = STEP_3_FIXTURES,

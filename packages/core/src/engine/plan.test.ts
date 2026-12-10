@@ -1,10 +1,3 @@
-/**
- * A run's plan (`BlockView.plan`): what a process task's script left in
- * `$RUNBOOK_PLAN_DIR`, read once the script has exited, whatever its exit
- * code, or once its block's time limit has stopped it; on the block's view
- * until its next run starts or it is reset. A run the person cancels has
- * none.
- */
 import { describe, expect, it } from "bun:test"
 import { Effect } from "effect"
 import { type UseEnvSession, withEnvSession } from "../test-utils/envSessions.ts"
@@ -28,7 +21,6 @@ const withSession = <A>(runbook: string, use: UseEnvSession<A>): Promise<A> =>
     use,
   )
 
-/** A Script that writes a plan for `app` and `db`, and ends as `ends` says. */
 const planner = (ends: string, more = "") =>
   `<Script id="p" label="p" plans={["live/app", "live/db"]} ends={${ends}}${more} />`
 

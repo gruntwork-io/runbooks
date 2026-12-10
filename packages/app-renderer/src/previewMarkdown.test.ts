@@ -5,10 +5,6 @@ import { makeEngineClient } from "./engine.ts"
 import { dies, fails, fakeMain } from "./fakeMain.ts"
 import { previewMarkdown } from "./previewMarkdown.ts"
 
-// A form's Preview: the window asks the engine (`PreviewMarkdown`) against a
-// main that answers as a test says, and gets the tree to draw, or the words
-// to show for why there is none. Each answer is the JSON main sends.
-
 const TREE = {
   type: "root",
   children: [
@@ -56,7 +52,6 @@ describe("a form's Preview", () => {
   })
 
   it("counts the characters of a text as a string's length does, as the engine's limit does", async () => {
-    // Each emoji is two UTF-16 code units.
     const half = "\u{1F600}".repeat(LIMITS.maxPreviewMarkdownChars / 2)
     expect((await previewing(half, TREE)).outcome._tag).toBe("Previewed")
     expect((await previewing(`${half}\u{1F600}`, TREE)).outcome._tag).toBe("Refused")

@@ -1,15 +1,3 @@
-/**
- * Admonition in the window, end to end: each of Admonition's test runbooks
- * (blocks/admonition/testdata) opened in place, as a person reads it. Each
- * note draws all of itself, in its type's colors, its title and
- * description as markdown, a description in place of the markdown inside
- * it. Closing or confirming takes all of it off the page once it has
- * faded out, until the runbook opens again. Confirmed with "Don't
- * show me this again" ticked, it stays hidden when the runbook opens
- * again, in that runbook only: the settings file keeps the hide. Its
- * text, and a task's title, show the values of the form they read, a
- * sensitive one as <redacted>, and a value's markdown as text.
- */
 import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
@@ -23,7 +11,6 @@ const AFTER_FADE_MS = 250 + 1000 + 500
 
 const noteOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`).getByRole("note")
 
-/** The hides the settings file in `userDataDir` holds, once it holds any. */
 const hiddenIn = (userDataDir: string): unknown => {
   const file = path.join(userDataDir, "settings.json")
   if (!fs.existsSync(file)) return undefined
@@ -53,11 +40,9 @@ test.describe("Admonition in the window", () => {
     await expect(noteOf(page, "a_warning")).toHaveAccessibleName("Warning")
     await expect(noteOf(page, "a_danger")).toHaveAccessibleName("Danger")
     await expect(noteOf(page, "a_warning")).toContainText("A warning")
-    // The frame draws no header around a note: its view draws all of it.
     await expect(page.locator("#runbook-block-a_note .block-header")).toHaveCount(0)
     await expect(page.locator("#runbook-block-a_note .block-corner")).toHaveCount(0)
 
-    // Each type's box has its own background, from the view's Tailwind classes.
     const backgrounds = await Promise.all(
       ["a_note", "an_info", "a_warning", "a_danger"].map((id) =>
         noteOf(page, id).evaluate((element) => getComputedStyle(element).backgroundColor),
@@ -72,7 +57,6 @@ test.describe("Admonition in the window", () => {
     await expect(untitled.locator("strong")).toHaveText("pricing")
     await expect(page.getByText("A note without an id.")).toBeVisible()
 
-    // The lists in its markdown keep their bullets and numbers.
     const bullets = untitled.locator("ul")
     const numbers = untitled.locator("ol")
     await expect(bullets.getByRole("listitem")).toHaveText([
@@ -95,7 +79,6 @@ test.describe("Admonition in the window", () => {
     await expect(described).toContainText("A formatted titleRead the guide first.")
     await expect(page.getByText("This markdown isn't shown.")).toHaveCount(0)
 
-    // A long path wraps inside its note, which stays inside the runbook.
     const long = noteOf(page, "long_path")
     await expect(long).toContainText("/very/long/path/")
     const fits = await long.evaluate((element) => {
@@ -124,14 +107,12 @@ test.describe("Admonition in the window", () => {
     await expect(warning).toHaveClass(/\bopacity-0\b/, { timeout: 200 })
     await expect(page.getByText("This is a warning admonition")).toHaveCount(0)
     await expect(page.getByText("A warning", { exact: true })).toHaveCount(0)
-    // It takes no room: its frame is empty and has no box of its own.
     expect(
       await page
         .locator("#runbook-block-a_warning")
         .evaluate((element) => element.getBoundingClientRect().height),
     ).toBe(0)
 
-    // Confirming disables the button, then fades the note out over a second.
     const danger = noteOf(page, "a_danger")
     const confirm = danger.getByRole("button", { name: "I understand the risks" })
     await expect(danger).toHaveCSS("transition-duration", "1s")
@@ -158,7 +139,6 @@ test.describe("Admonition in the window", () => {
     await expect(welcome).toContainText("This is your first time running this runbook.")
     await welcome.getByRole("checkbox", { name: "Don't show me this again" }).check()
     await welcome.getByRole("button", { name: "I've read the introduction" }).click()
-    // Hidden for good, it fades out all the same.
     await expect(welcome).toHaveClass(/\bopacity-0\b/)
     await expect(first.page.getByText("This is your first time running this runbook.")).toHaveCount(
       0,
@@ -176,7 +156,6 @@ test.describe("Admonition in the window", () => {
     )
     await again.app.close()
 
-    // The same runbook in another folder is another runbook: its note shows.
     const copy = testInfo.outputPath("copy")
     fs.cpSync(runbook, copy, { recursive: true })
     const elsewhere = await launch({ args: [fs.realpathSync(copy)] })
@@ -208,7 +187,6 @@ test.describe("Admonition in the window", () => {
     launch,
     userDataDir,
   }) => {
-    // A newer version of Runbooks wrote the file, so this one changes nothing in it.
     const file = path.join(userDataDir, "settings.json")
     const newer = `${JSON.stringify({ version: 99, settings: {} })}\n`
     fs.writeFileSync(file, newer)
@@ -221,8 +199,7 @@ test.describe("Admonition in the window", () => {
     )
     await expect(welcome).toContainText("This is your first time running this runbook.")
     await expect(welcome).not.toHaveClass(/\bopacity-0\b/)
-    // A confirmed note that is hidden waits a quarter of a second, fades for a
-    // second and is gone. This one is still there once all of that is over.
+    // A confirmed, hidden note waits a quarter of a second and fades for a second; this one is still there after.
     await page.waitForTimeout(AFTER_FADE_MS)
     await expect(welcome).toBeVisible()
     await expect(welcome).not.toHaveClass(/\bopacity-0\b/)
@@ -235,7 +212,6 @@ test.describe("Admonition in the window", () => {
   }) => {
     const { page } = await launch({ args: [testdata("misconfigured")] })
     const noType = page.locator("#runbook-block-no_type")
-    // Its tag names the frame, as the header shows no tag.
     await expect(noType).toHaveAttribute("aria-label", "<Admonition> block")
     await expect(noType.getByLabel("Configuration errors", { exact: true })).toHaveText(
       "Line 6: <Admonition> needs the `type` prop.",
@@ -287,7 +263,6 @@ test.describe("Admonition in the window", () => {
     await expect(note.getByRole("link", { name: "the checklist" })).toBeVisible()
     await expect(ship).toHaveText("Deploy to dev")
 
-    // Typed but not submitted: readers still get the starting value.
     await form.getByRole("textbox", { name: "Environment" }).fill("prod")
     await expect(ship).toHaveText("Deploy to dev")
     await form.getByRole("button", { name: "Submit" }).click()
@@ -296,7 +271,6 @@ test.describe("Admonition in the window", () => {
     await expect(ship).toHaveText("Deploy to prod")
     await expect(page.getByText("tok-FAKE-e2e-41")).toHaveCount(0)
 
-    // Once submitted, the note shows each change as it is made, a value's markdown and HTML as text.
     const evil = "[staging](https://evil.example) <b>loud</b>"
     await form.getByRole("textbox", { name: "Environment" }).fill(evil)
     await expect(note.locator("strong")).toHaveText(evil)

@@ -1,11 +1,3 @@
-/**
- * A task's next run (`ShownView.nextRun`) through the engine: what it shows
- * of the scripts and the `env` a run started now would get, when its
- * version renews and when it stays, that a sensitive value is `Hidden`
- * whatever it reads and leaves the session in no view, event or log, the
- * configuration errors for a next run past what it holds, and the version
- * a Run sends and an agent's approval names.
- */
 import { describe, expect, it } from "bun:test"
 import { Effect, Fiber, Layer, Logger, Redacted, Schema, Stream } from "effect"
 import {
@@ -43,11 +35,6 @@ const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
 const toPath = Schema.decodeSync(RunbookPath)
 
-/**
- * A task that runs its `command`, then each file `paths` names, as bash, as
- * Command does; its `note`, a prop it neither shows nor runs, may read
- * outputs. Its run does nothing.
- */
 const shell = defineTask({
   name: "Shell",
   since: "0.1.0",
@@ -72,13 +59,8 @@ const shell = defineTask({
   instruction: () => [],
 })
 
-/** What each `Mint` last published, by its id: a test's look at what went in. */
 const minted = new Map<string, Readonly<Record<string, string>>>()
 
-/**
- * A task that publishes, as each output in `keys`, the value of the field of
- * that name in the forms it reads; `secret` names those it declares sensitive.
- */
 const mint = defineTask({
   name: "Mint",
   since: "0.1.0",
@@ -114,11 +96,6 @@ const mint = defineTask({
   instruction: () => [],
 })
 
-/**
- * A form whose fields are in the file `path` names, as JSON, as Inputs
- * reads its fields from a file: no `{{ }}` in them makes an edge in the
- * document. Each field is also an output of its name.
- */
 const fileForm = defineForm({
   name: "FileForm",
   since: "0.1.0",
@@ -139,10 +116,8 @@ const fileForm = defineForm({
     ).pipe(Effect.orDie),
 })
 
-/** Runs of each `Stall`, by its label. */
 const stalls = new Map<string, number>()
 
-/** A task whose first run gives `k` "first", and whose every later run runs until it is cancelled. */
 const stall = defineTask({
   name: "Stall",
   since: "0.1.0",
@@ -165,10 +140,8 @@ const stall = defineTask({
   instruction: () => [],
 })
 
-/** What each `Probe` run got in its environment, by its `command`: a test's look at what went in. */
 const probed = new Map<string, Readonly<Record<string, string>>>()
 
-/** A `Shell` whose run notes the environment it got (`probed`). */
 const probe = defineTask({
   ...shell,
   name: "Probe",
@@ -184,12 +157,6 @@ const probe = defineTask({
     }),
 })
 
-/**
- * A task whose run writes `writes` to its `$RUNBOOK_OUTPUT`, a line each,
- * as a script's `echo "key=value" >> "$RUNBOOK_OUTPUT"` does: a line may
- * mark its output `sensitive:`. It declares each of `declares`, none
- * sensitive.
- */
 const writer = defineTask({
   name: "Writer",
   since: "0.1.0",
@@ -229,14 +196,9 @@ const REGISTRY = {
   Writer: writer,
 }
 
-/** A toy form's block, its fields written as YAML lines. */
 const form = (open: string, fields: ReadonlyArray<string>, close = "</Form>") =>
   [open, "```yaml", ...fields, "```", close].join("\n")
 
-/**
- * `program` against an engine for a folder holding `runbook` and `files`,
- * with `settings` as a person set them, and every message the engine logged.
- */
 const withEngine = async <A, E>(
   runbook: string,
   program: Effect.Effect<A, E, Engine | Caller | FileSystem>,
@@ -273,7 +235,6 @@ const withEngine = async <A, E>(
   return { result, logged }
 }
 
-/** The runbook's session, opened and trusted, and the commands a test sends it. */
 const opened = Effect.gen(function* () {
   const engine = yield* Engine
   const result = yield* engine.openSession({ path: RUNBOOK })
@@ -286,7 +247,6 @@ const opened = Effect.gen(function* () {
 const commandsFor = (session: SessionId) =>
   Effect.map(Engine, (engine) => {
     const target = (block: string) => ({ session, block: blockId(block) })
-    /** The next run each block that has one shows now, by its place. */
     const nextRuns = Effect.map(engine.getSession({ session }), (view) =>
       view.shown.flatMap((shown) => (shown.nextRun === undefined ? [] : [shown.nextRun])),
     )
@@ -300,13 +260,11 @@ const commandsFor = (session: SessionId) =>
       }),
       set: (block: string, values: Readonly<Record<string, string>>) =>
         engine.setValues({ ...target(block), values }),
-      /** Runs a task, or submits a form, and waits for it to end. */
       run: (block: string) =>
         Effect.andThen(
           engine.runBlock(target(block)),
           engine.waitForBlock({ ...target(block), timeoutMillis: 5_000 }),
         ),
-      /** Runs a task, or submits a form, sending `nextRunVersion` if given, and gives what RunBlock answered. */
       start: (block: string, nextRunVersion?: NextRunVersion) =>
         engine.runBlock({
           ...target(block),
@@ -332,7 +290,6 @@ const commandsFor = (session: SessionId) =>
         return events
       }),
       reset: (block: string) => engine.resetBlock(target(block)),
-      /** Enters each value in place of the output `from`'s `key` the task `block` reads (`EnterOutputs`); `null` takes it out. */
       enter: (
         block: string,
         outputs: ReadonlyArray<readonly [from: string, key: string, value: string | null]>,
@@ -347,7 +304,6 @@ const commandsFor = (session: SessionId) =>
     }
   })
 
-/** Each part of each variable of `next`: its text, or its reference's state. */
 const statesOf = (next: NextRun) =>
   Object.fromEntries(
     next.env.map(({ name, parts }) => [
@@ -607,7 +563,6 @@ describe("a task's next run", () => {
     })
 
     it("too long for a run, which fails naming it, but no size that counts it", async () => {
-      // PIN is 3 + 1 + 131,074 + 1 bytes as NAME=value with its NUL; TAG 3 + 1 + 131,072 + 1.
       const pin = "p".repeat(RUN_ENV_LIMITS.variableBytes + 2)
       const tag = "t".repeat(RUN_ENV_LIMITS.variableBytes)
       const { result, logged } = await withEngine(
@@ -692,7 +647,6 @@ describe("a task's next run", () => {
       }),
     )
     expect(minted.get("mint")).toEqual({ token: SECRET })
-    // Declared sensitive, an output is Hidden while it waits; a form's, once it holds a sensitive value.
     expect(statesOf(result.waiting)).toEqual({
       TOKEN: [{ _tag: "Hidden" }],
       MINTED: [{ _tag: "Hidden" }],
@@ -740,7 +694,6 @@ describe("a task's next run", () => {
       '<Shell id="deploy" command="echo" inputsId={["cfg", "near"]} note="{{ .outputs.pub.p }} {{ .outputs.mint.k }}" env={{ TOKEN: "{{ .inputs.token }}", REGION: "{{ .inputs.region }}", DERIVED: "{{ .inputs.derived }}" }} />',
     ].join("\n\n")
 
-    /** The version before and after `step`, and whether the next run drafted otherwise. */
     const across = <E>(
       before: (rb: Effect.Success<typeof opened>) => Effect.Effect<unknown, E, Engine | Caller>,
       step: (rb: Effect.Success<typeof opened>) => Effect.Effect<unknown, E, Engine | Caller>,
@@ -974,7 +927,6 @@ describe("a task's next run", () => {
   })
 
   describe("checks the version a Run sends (`RunBlock.nextRunVersion`)", () => {
-    /** A version no next run was given. */
     const NEVER = Schema.decodeSync(NextRunVersion)("0".repeat(32))
     const config = form('<Form id="cfg">', ["- name: region", "  type: string", "  default: eu"])
 
@@ -1004,7 +956,6 @@ describe("a task's next run", () => {
     })
 
     it("refuses NextRunChanged the version shown before a reload, though the reload changes nothing the task's next run shows", async () => {
-      // `other` names a file that is missing, then there and unreadable: it hashes the same, and reads differently.
       const other = '<Shell id="other" paths={["locked.sh"]} />'
       const deploy =
         '<Shell id="deploy" command="echo" inputsId={["cfg"]} env={{ REGION: "{{ .inputs.region }}" }} />'
@@ -1079,7 +1030,6 @@ describe("a task's next run", () => {
         | { readonly requested: Approval }
         | { readonly resolved: ApprovalId; readonly approved: boolean }
 
-      /** The approvals requested and resolved in `events`, in order. */
       const approvalsIn = (events: ReadonlyArray<EngineEvent>): ReadonlyArray<ApprovalSeen> =>
         events.flatMap((event): ReadonlyArray<ApprovalSeen> => {
           if (event._tag === "ApprovalRequested") return [{ requested: event.approval }]
@@ -1100,7 +1050,6 @@ describe("a task's next run", () => {
             const stale = yield* asAgent(rb.start("deploy", NEVER))
             const asked = yield* asAgent(rb.start("deploy", shown))
             const before = yield* rb.events
-            // The same value: the version renews all the same, and so the approval goes.
             yield* rb.set("far", { base: "b0" })
             const renewed = (yield* rb.nextRun).version
             const after = yield* rb.events
@@ -1202,7 +1151,6 @@ describe("a value a person enters in place of an output a task's env reads", () 
         const ready = yield* rb.status("use")
         yield* rb.run("use")
         const ranTyped = probed.get("use")?.["GOT"]
-        // The output's block runs and gives the output: what was entered stays until it is taken out.
         yield* rb.run("give")
         const afterGive = yield* rb.nextRun
         yield* rb.run("use")
@@ -1259,7 +1207,6 @@ describe("a value a person enters in place of an output a task's env reads", () 
         const rb = yield* opened
         yield* rb.enter("named", [["give", "k", "typed"]])
         yield* rb.enter("both", [["give", "k", "typed"]])
-        // One of the two outputs of one block its env reads.
         yield* rb.enter("half", [["pair", "k", "typed"]])
         return {
           named: yield* rb.status("named"),
@@ -1360,7 +1307,6 @@ describe("a value a person enters in place of an output a task's env reads", () 
     expect(statesOf(result.afterUse)).toEqual({
       GOT: [{ _tag: "Entered", value: { _tag: "Shown", value: "typed" } }],
     })
-    // With the output gone, what was entered in its place stays, hidden until the block gives it again.
     expect(statesOf(result.next)).toEqual({
       GOT: [{ _tag: "Entered", value: { _tag: "Hidden" } }],
     })
@@ -1405,7 +1351,6 @@ describe("a value a person enters in place of an output a task's env reads", () 
       '<Mint id="give" label="give" keys={["k"]} />',
       '<Probe id="use" command="use" env={{ GOT: "{{ .outputs.give.k }}" }} />',
     ].join("\n\n")
-    // What the session saves of one value (`SavedEntered`), but the value.
     const around = JSON.stringify({ outputs: { give: { k: { value: "", sensitive: false } } } })
     const most = "m".repeat(LIMITS.maxValuesChars - around.length)
     const { result } = await withEngine(
@@ -1497,7 +1442,6 @@ describe("a value a person enters in place of an output a task's env reads", () 
       '<Stall id="give" label="give" />',
       '<Probe id="use" command="use" env={{ GOT: "{{ .outputs.give.k }}" }} />',
     ].join("\n\n")
-    // Each past `LIMITS.maxNextRunChars`, so the next run shows neither.
     const [first, second] = ["A", "B"].map((letter) => letter.repeat(100_000))
     stalls.clear()
     probed.clear()
@@ -1527,7 +1471,6 @@ describe("a value a person enters in place of an output a task's env reads", () 
         event._tag === "ApprovalResolved" && event.approval === approval ? [event.approved] : [],
       ),
     ).toEqual([false])
-    // The person's own run gets what they typed last.
     expect(probed.get("use")?.["GOT"]).toBe(second)
   })
 })

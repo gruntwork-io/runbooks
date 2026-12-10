@@ -24,7 +24,6 @@ function mockFetch(impl: (url: string, init?: RequestInit) => Response) {
 const urlOf = (input: string | URL | Request): string =>
   typeof input === "string" ? input : input instanceof URL ? input.href : input.url
 
-/** The JSON a mocked request sent, or undefined when it sent no string body. */
 const jsonBody = (init?: RequestInit): unknown =>
   typeof init?.body === "string" && init.body ? JSON.parse(init.body) : undefined
 
@@ -189,7 +188,6 @@ describe("GitHubHttpClient bounds", () => {
   })
 
   it("reads a list whose pages hold FORGE_HTTP.maxListBytes, and no more", async () => {
-    /** A page of `count` labels, `bytes` long. */
     const pageOf = (count: number, bytes: number) => {
       const short = JSON.stringify(Array.from({ length: count }, (_, i) => ({ name: `${i}` })))
       return JSON.stringify(
@@ -214,7 +212,6 @@ describe("GitHubHttpClient bounds", () => {
     expect(asked).toBe(pages)
   })
 
-  // 100 pages of 8 MiB each.
   it("fails a list whose pages hold more than FORGE_HTTP.maxListBytes, having read no more", async () => {
     const page = JSON.stringify(
       Array.from({ length: 100 }, (_, i) => ({ name: `${i}`.padEnd(75_000, "x") })),
@@ -243,7 +240,6 @@ describe("GitHubHttpClient bounds", () => {
     it("fails a list still going after it, saying what it read, and cancels its request in flight", async () => {
       const held = makeHeldFetch()
       globalThis.fetch = held.fetch
-      // Each page is answered 20 seconds after it is asked for: page 6 is in flight at 2 minutes.
       const error = await Effect.runPromise(
         paced(Effect.flip(withClient(listLabels)), held, {
           stepMillis: 20_000,
@@ -269,7 +265,6 @@ describe("GitHubHttpClient bounds", () => {
     it("reads a list that ends within it", async () => {
       const held = makeHeldFetch()
       globalThis.fetch = held.fetch
-      // Six pages of 19 seconds each: the last is read at 1 minute 54 seconds.
       const labels = await Effect.runPromise(
         paced(withClient(listLabels), held, {
           stepMillis: 19_000,
@@ -428,7 +423,6 @@ describe("GitHubHttpClient immutable IDs", () => {
         ),
       )
     }
-    // 1e+300 and 2^53 are past the safe integers, -5 is negative, 1.5 and "42" are not integers.
     for (const bad of [1e300, 2 ** 53, -5, 1.5, "42", null]) {
       for (const repo of [
         { id: bad, owner: { id: 991 } },
@@ -502,7 +496,6 @@ describe("GitHubHttpClient listRepos owner resolution", () => {
     mockFetch((url) => {
       urls.push(url)
       if (url.endsWith("/orgs/bob")) return new Response("not found", { status: 404 })
-      // The token's user collaborates on two of bob's repos, one of them private.
       if (url.includes("/user/repos")) {
         return json([
           repo(2, "acme", "infra"),
@@ -517,7 +510,6 @@ describe("GitHubHttpClient listRepos owner resolution", () => {
 
     const result = await Effect.runPromise(listRepos("bob", "ghes.example.com"))
 
-    // Each repo once, whichever list it came from.
     expect(result.map((r) => r.fullName).sort()).toEqual(["bob/blog", "bob/secret", "bob/site"])
     for (const url of urls) expect(url.startsWith("https://ghes.example.com/api/v3/")).toBe(true)
   })
@@ -552,9 +544,6 @@ describe("GitHubHttpClient listRepos owner resolution", () => {
 })
 
 describe("GitHubHttpClient pull requests", () => {
-  // A rate limit's 403 is not the token's fault. An empty retry-after
-  // still counts, its name being the forge's word, and one point left is
-  // no rate limit.
   it("says a refusal is a rate limit for a 429, and for a 403 with GitHub's rate-limit headers, and not for a plain 403", async () => {
     const answers: ReadonlyArray<readonly [number, Record<string, string>]> = [
       [429, {}],
@@ -598,11 +587,9 @@ describe("GitHubHttpClient pull requests", () => {
     ])
   })
 
-  // The wait is measured with the Clock, a TestClock here, set far from the real time so that
-  // Date.now() would give other waits.
+  // The wait is measured with the Clock, a TestClock set far from real time so Date.now() would give other waits.
   it("says how long a rate limit's headers say to wait, by the Clock, and nothing for a time past or more than a day off", async () => {
     const NOW = Date.UTC(2031, 2, 1, 12, 0, 0)
-    /** `x-ratelimit-reset`, `s` seconds from NOW. */
     const reset = (s: number) => ({
       "x-ratelimit-remaining": "0",
       "x-ratelimit-reset": String(NOW / 1000 + s),
@@ -611,19 +598,15 @@ describe("GitHubHttpClient pull requests", () => {
       [403, { "retry-after": "120" }],
       [429, { "retry-after": new Date(NOW + 30 * 60_000).toUTCString() }],
       [403, reset(600)],
-      // retry-after first, as GitHub says; the reset when it says nothing usable.
       [403, { "retry-after": "60", ...reset(600) }],
       [403, { "retry-after": "", ...reset(300) }],
       [403, { "retry-after": "soon", ...reset(300) }],
-      // A day, and no more.
       [429, { "retry-after": "86400" }],
       [429, { "retry-after": "86401" }],
       [403, reset(2 * 86_400)],
-      // Nothing to wait for, or a time past.
       [429, { "retry-after": "0" }],
       [429, { "retry-after": new Date(NOW - 60_000).toUTCString() }],
       [403, reset(-60)],
-      // A reset with points left is the primary limit's, not this refusal's.
       [429, { "x-ratelimit-remaining": "5", "x-ratelimit-reset": String(NOW / 1000 + 300) }],
       [403, { "retry-after": "soon" }],
     ]
@@ -681,7 +664,6 @@ describe("GitHubHttpClient pull requests", () => {
   }
   const opened = { url: "https://github.com/o/r/pull/42", number: 42, branch: "feat" }
 
-  /** Answers the pull request with #42, and its labels with `labels`; records each request. */
   const recordPr = (labels: () => Response = () => json([{ name: "enhancement" }])) => {
     const calls: Array<{ url: string; method?: string | undefined; body?: unknown }> = []
     mockFetch((url, init) => {
@@ -750,7 +732,6 @@ describe("GitHubHttpClient pull requests", () => {
       labelsRefused: "502 Bad Gateway",
     })
 
-    // A request that failed with no message at all still says something.
     recordPr(() => {
       throw new Error("")
     })
@@ -761,10 +742,8 @@ describe("GitHubHttpClient pull requests", () => {
   })
 })
 
-// A run takes the request already open from its branch.
 describe("GitHubHttpClient.findOpenPullRequest", () => {
   const query = { owner: "acme", repo: "infra", baseBranch: "main", headBranch: "add-vpc" }
-  /** A pull request as GitHub lists one: open, from acme/infra's add-vpc into its main. */
   const pull = (over: Record<string, unknown> = {}) => ({
     html_url: "https://github.com/acme/infra/pull/20",
     number: 20,
@@ -795,8 +774,6 @@ describe("GitHubHttpClient.findOpenPullRequest", () => {
     ])
   })
 
-  // A first page full of other repositories' requests
-  // from a branch of the same name hides the one on the second.
   it("reads the next page after a full one, and finds the pull request there", async () => {
     const pages: Array<string | null> = []
     mockFetch((url) => {
@@ -942,7 +919,6 @@ describe("GitHubHttpClient OAuth device flow", () => {
       ),
     )
 
-  /** The error a call failed with, which must be a GitHubApiError. */
   const failureOf = <A>(exit: Exit.Exit<A, unknown>) => {
     if (Exit.isSuccess(exit)) throw new Error("it succeeded")
     const error = Cause.squash(exit.cause)
@@ -1068,7 +1044,6 @@ describe("GitHubHttpClient OAuth device flow", () => {
 })
 
 describe("GitHubHttpClient host routing", () => {
-  /** Record every fetch (URL, method, auth header) and answer with `respond`. */
   const recordFetch = (respond: (url: string) => Response = () => json({})) => {
     const calls: Array<{ url: string; method: string; authorization?: string | undefined }> = []
     mockFetch((url, init) => {
@@ -1383,27 +1358,21 @@ describe("GitHubHttpClient host routing", () => {
     })
   })
 
-  // An owner and repository put into the request's path as given would let a clone whose origin
-  // is git@github.com:../../user/keys.git send its pull request, token and all, to
-  // /user/keys/pulls.
   describe("owner and repository names", () => {
     const OWNER_RULE = 'an owner\'s name holds only letters, digits, "-" and "_"'
     const REPO_RULE =
       'a repository\'s name holds only letters, digits, ".", "-" and "_", and is neither "." nor ".."'
 
-    /** Names no GitHub repository has, and what the refusal says of them. */
     const NOT_NAMES: ReadonlyArray<{
       readonly owner: string
       readonly repo: string
       readonly says: ReadonlyArray<string>
     }> = [
-      // An origin of git@github.com:../../user/keys.git.
       {
         owner: "../../user",
         repo: "keys",
         says: ['"../../user" is not a GitHub owner', OWNER_RULE],
       },
-      // An origin of git@github.com:o/r?x=1#.git.
       { owner: "o", repo: "r?x=1#", says: ['"r?x=1#" is not a GitHub repository', REPO_RULE] },
       { owner: "o", repo: "..", says: ['".." is not a GitHub repository', REPO_RULE] },
       { owner: "o", repo: ".", says: ['"." is not a GitHub repository', REPO_RULE] },
@@ -1417,16 +1386,13 @@ describe("GitHubHttpClient host routing", () => {
           REPO_RULE,
         ],
       },
-      // A GitLab subgroup's path.
       { owner: "group/sub", repo: "r", says: ['"group/sub" is not a GitHub owner', OWNER_RULE] },
       { owner: "o", repo: "r%2F..", says: ['"r%2F.." is not a GitHub repository', REPO_RULE] },
       { owner: "", repo: "r", says: ['"" is not a GitHub owner', OWNER_RULE] },
     ]
 
-    /** Names GitHub gives, which need no escaping. */
     const NAMES: ReadonlyArray<{ readonly owner: string; readonly repo: string }> = [
       { owner: "octocat", repo: "hello-world" },
-      // A managed user's name ends in "_" and the enterprise's shortcode.
       { owner: "octocat_acme", repo: ".github" },
       { owner: "Org-2", repo: "my.repo_v2" },
     ]
@@ -1440,7 +1406,6 @@ describe("GitHubHttpClient host routing", () => {
       owner: { id: 2 },
     }
 
-    /** Each call that names a repository, and the URLs it requests for the path `repos/{owner}/{repo}`. */
     const REPO_CALLS: ReadonlyArray<{
       readonly name: string
       readonly call: (
@@ -1560,8 +1525,6 @@ describe("GitHubHttpClient host routing", () => {
 })
 
 describe("GitHubHttpClient over a replaced endpoint resolver", () => {
-  // A stand-in serves the web origin and the API on origins of its own; the
-  // host the caller names stays the host (what a credential is held under).
   const standIn = makeGitHubHttpClient((host) => ({
     host,
     web: "http://127.0.0.1:9/web",
@@ -1612,8 +1575,7 @@ describe("GitHubHttpClient over a replaced endpoint resolver", () => {
   })
 })
 
-// fetch follows a redirect anywhere by default. GitHub's client sends only Authorization, which
-// Bun and Node drop at another origin, but the request would still go there, and over http.
+// fetch follows a redirect anywhere; Bun and Node drop Authorization at another origin, but the request goes.
 describe("GitHubHttpClient over a redirect, at a TLS stand-in", () => {
   const TOKEN = "fake-github-token-0001"
   const USER = { login: "octocat", id: 1 }
@@ -1629,13 +1591,11 @@ describe("GitHubHttpClient over a redirect, at a TLS stand-in", () => {
   const redirect = (status: number, location: string) =>
     new Response(null, { status, headers: { location } })
 
-  // otherHost is another port on the forge's own host: a check of scheme and host alone would
-  // pass it.
+  // otherHost is another port on the forge's own host: a check of scheme and host alone would pass it.
   it("sends nothing where a host redirects its API: not over http, nor to another host or port", async () => {
     globalThis.fetch = trustingTestCa(originalFetch)
     const overHttp = started(() => json(USER), { tls: false })
     const otherHost = started(() => json(USER))
-    // https at 127.0.0.1, the forge's own host, but another port: another origin.
     const elsewhere = [
       overHttp.origin,
       `https://localhost:${new URL(otherHost.origin).port}`,
@@ -1663,8 +1623,6 @@ describe("GitHubHttpClient over a redirect, at a TLS stand-in", () => {
     expect([overHttp.got, otherHost.got]).toEqual([[], []])
   })
 
-  // The same host and port over http is
-  // another origin, though not another host.
   it("follows no redirect to http:// at its own host and port", async () => {
     globalThis.fetch = trustingTestCa(originalFetch)
     const forge = started((_request, origin) =>

@@ -12,24 +12,11 @@ import {
   themeOf,
 } from "../test-utils/themeColors.ts"
 
-// Each action's fill draws a bar segment, a tab's underline and a swatch on
-// the panel's surfaces. Its edge (the ring around it, or its fill where it has
-// no ring) needs 3:1 against them (WCAG 1.4.11, non-text contrast), in light
-// and dark mode and on every panel tone. And update must be told from destroy,
-// forget from replace, by lightness alone, for readers who can't tell a red
-// from an amber: at least 2:1 of luminance, under Machado et al.'s 2009
-// simulations of protanopia and deuteranopia (severity 1) as well as normal
-// vision. The colors are the theme's, read from the kit's theme.css and
-// converted from OKLCH the way the browser does.
-
 const { MODES, TONES, varsOf } = themeOf(
   readFileSync(join(import.meta.dirname, "../../../ui/src/theme.css"), "utf8"),
 )
 
-/**
- * Machado, Oliveira and Fernandes (2009), severity 1, row-major, applied to
- * linear RGB.
- */
+/** Machado, Oliveira and Fernandes (2009), severity 1, row-major, applied to linear RGB. */
 const VISIONS: Record<string, readonly number[] | null> = {
   "normal vision": null,
   deuteranopia: [
@@ -52,21 +39,12 @@ function seen(color: string, vision: string): number {
   return luminanceOf([row(0), row(3), row(6)])
 }
 
-/**
- * The color that draws a fill's shape, as a var() expression: the ring around
- * it where it has one, else its background. Inside a ring a fill may be paler
- * than the panel, so long as the ring isn't. A hatch's pale stripe (a -muted
- * color) fills between the lines it's drawn with. A utility (bg-destructive)
- * reads its --color-* theme alias; an arbitrary value reads the theme's own
- * variable (var(--destructive)).
- */
 function edgeOf(classes: string): string {
   const ring = classes.match(/shadow-\[inset_0_0_0_[\d.]+px_var\((--[\w-]+)\)\]/)
   if (ring) return `var(${ring[1]})`
   return bodyOf(classes)
 }
 
-/** The color that fills a shape: its background, or a hatch's strong stripe. */
 function bodyOf(classes: string): string {
   const stripe = classes.match(/repeating-linear-gradient\(\d+deg,var\((--[\w-]+)\)/)
   if (stripe) return `var(${stripe[1]})`
@@ -82,7 +60,6 @@ describe("the conversion", () => {
   })
 
   it("gives Tailwind's red-600 (#e7000b) its luminance", () => {
-    // #e7000b: 0.2126 × lin(231) + 0.0722 × lin(11)
     expect(luminance("oklch(0.577 0.245 27.325)")).toBeCloseTo(0.1701, 3)
   })
 
@@ -96,22 +73,15 @@ describe("the conversion", () => {
     const destroy = "oklch(0.577 0.245 27.325)"
     const update = "oklch(0.62 0.15 65)"
     expect(ratio(seen(update, "deuteranopia"), seen(destroy, "deuteranopia"))).toBeCloseTo(1.13, 1)
-    // Told apart by hue alone: near-equal luminance in both.
     expect(ratio(seen(update, "protanopia"), seen(destroy, "protanopia"))).toBeLessThan(2)
   })
 })
 
 describe("the theme's colors in View Plan's classes", () => {
-  // @theme inline sets each --color-* once, at :root, as an alias of the
-  // theme's variable. In the app .dark is on <html>, where :root's aliases
-  // resolve, so a var(--color-*) in an arbitrary value is no bug there, but a
-  // wrapper carrying .dark leaves it light. A class reads the theme's own
-  // variable, or a utility, so it is right wherever .dark is.
   it("reads no --color-* alias in an arbitrary value", () => {
     for (const [action, classes] of Object.entries(ACTION_FILL)) {
       expect(classes, action).not.toContain("var(--color-")
     }
-    // The view's own files: its tests sit beside them, and this one names the alias.
     const dir = import.meta.dirname
     const sources = readdirSync(dir).filter((file) => /^[^.]+\.tsx?$/.test(file))
     expect(sources).toContain("actionMarks.tsx")
@@ -141,7 +111,6 @@ describe("each action's fill on the panel", () => {
     expect(luminance(resolveVar("var(--panel-destructive-fill)", dark))).toBeLessThan(
       luminance(resolveVar("var(--destructive)", dark)),
     )
-    // In light mode they are one color.
     const light = varsOf(MODES.light)
     expect(resolveVar("var(--panel-destructive-fill)", light)).toBe(
       resolveVar("var(--destructive)", light),
@@ -185,11 +154,7 @@ describe("Update against Destroy for a deuteranope", () => {
 })
 
 describe("the fills that sit nearest in hue, told apart by lightness", () => {
-  // Update's amber and destroy's red are one hue to a deuteranope or a
-  // protanope, as forget's hatch and replace's are, so their luminances must
-  // be 2:1 apart. 2:1 is below WCAG's 3:1 for graphics, which compares a mark
-  // with its ground: these are two marks side by side, which also differ in
-  // fill (solid or ringed, striped or not), so lightness is the second cue.
+  // 2:1 is below WCAG's 3:1 for a mark against its ground: these two marks also differ in fill.
   const NEAR = 2
   const PAIRS = [
     ["update", "delete"],

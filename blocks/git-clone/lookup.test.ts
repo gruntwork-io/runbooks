@@ -27,22 +27,13 @@ import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { asTask } from "@runbooks/core/test-utils/views"
 import { gitClone } from "./block.ts"
 
-// GitClone's lookup, the repositories its browsers list, through the real
-// engine as the window's client asks it: over a fake GitHub and a fake
-// GitLab client that note the token and the host each call was sent. A
-// token is found by the provider the git credential names, whatever host it
-// is for, and never reaches the reply. The browsers in the window are
-// browsers.test.tsx's.
-
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
 
-/** Each account a test signs in as: the provider, the host and the token its sign-in gives. */
 const ACCOUNTS = {
   gh: { provider: "github", host: "github.com", token: "ghp-fake-token-for-github-1" },
   ghe: { provider: "github", host: "git.acme.dev", token: "ghp-fake-token-for-ghes-22" },
   gl: { provider: "gitlab", host: "gitlab.com", token: "glpat-fake-token-for-gitlab-3" },
-  // A GitLab instance whose host is named like a GitHub one: the provider decides, never the host.
   tricky: { provider: "gitlab", host: "github.example.com", token: "glpat-fake-token-tricky-44" },
   corp: { provider: "gitlab", host: "gitlab.corp.example", token: "glpat-fake-token-for-corp-66" },
   other: { provider: "bitbucket", host: "bitbucket.org", token: "bb-fake-token-for-other-5" },
@@ -66,7 +57,6 @@ const FORGE_INFO: ProviderInfo = {
   names: ["FORGE_PROVIDER", "FORGE_HOST", "FORGE_TOKEN"],
 }
 
-/** A credential block that gives a git credential for the account its id names. */
 const forgeLogin = defineCredential({
   name: "ForgeLogin",
   since: "0.1.0",
@@ -145,14 +135,11 @@ interface Lookups {
   readonly agent: EngineClient
   readonly session: SessionId
   readonly calls: Array<Call>
-  /** Signs the account in, as the credential block `id`, and waits for the task that names it. */
   readonly signIn: (id: Account) => Effect.Effect<void, unknown>
   readonly ask: (block: string, request: unknown) => Effect.Effect<unknown, unknown>
-  /** The reply, as the one JSON string every client is sent. */
   readonly wire: (reply: unknown) => string
 }
 
-/** A session of `GitClone` blocks that name each account's login, over the fake forges. */
 const withLookups = <A>(
   forges: Forges,
   use: (lookups: Lookups) => Effect.Effect<A, unknown>,
@@ -173,7 +160,6 @@ const withLookups = <A>(
     ),
     '<GitClone id="clone-bare" title="Clone" prefilledUrl="https://github.com/acme/infra" />',
   ].join("\n\n")
-  /** `client`'s calls, each noting the token and host it was sent as it answers. */
   const noting = (client: Readonly<Record<string, unknown>> | undefined) =>
     Object.fromEntries(
       Object.entries(client ?? {}).map(([name, call]) => [
@@ -428,7 +414,6 @@ describe("GitClone's lookup, for the GitHub browser", () => {
         const found = yield* ask("clone-gh", { _tag: "Repositories", owner, search: "repo-59" })
         expect(found).toMatchObject({ _tag: "Repositories", truncated: false })
         expect((found as { repositories: Array<unknown> }).repositories).toHaveLength(10)
-        // The second call asked the forge to narrow the list.
         expect(calls.map(({ args }) => args[1])).toEqual([undefined, "repo-59"])
       }),
     )
@@ -679,12 +664,6 @@ describe("GitClone's lookup, for the GitLab browser", () => {
 describe("GitClone's lookup, for a self-hosted GitLab", () => {
   const { host: HOST, token: TOKEN } = ACCOUNTS.corp
 
-  /**
-   * A GitLab instance at HOST, which answers a request that is addressed to it
-   * and signed with its token as `answer` does, and refuses any other with a
-   * 401, as the real client's request to gitlab.com (the host it is sent to when
-   * given none) would be. The client sends the token as `Authorization: Bearer`.
-   */
   const instance = (): Partial<GitLabClientShape> => {
     const refused = Effect.fail(new GitLabApiError({ status: 401, message: "401 Unauthorized" }))
     const answers = <A>(token: string, host: string | undefined, answer: A) =>
@@ -760,7 +739,6 @@ describe("GitClone's lookup, for a self-hosted GitLab", () => {
         })
         expect(projects).toMatchObject({ _tag: "Repositories" })
         yield* ask("clone-corp", { _tag: "Refs", path: "acme/vpc", search: "v1" })
-        // The instance refuses a call that lacks its host or its token, and a refusal fails the lookup.
         expect(
           calls.map((sent) => [sent.call, sent.token, sent.host, ...sent.args.slice(0, -1)]),
         ).toEqual([
@@ -864,15 +842,9 @@ describe("GitClone's lookup, when the forge says no", () => {
 })
 
 describe("GitClone's lookup, when a forge's rate limit quotes the token it was sent", () => {
-  /** The words a forge answers with, which quote the Authorization value of the call. */
   const quotesAuthorization = (token: string): string =>
     `Rate limit exceeded for Bearer ${token}. Slow down.`
 
-  /**
-   * Each way a forge says it takes no more requests, as its client reports it,
-   * and the wait the person is told: a 429; a 403 with `retry-after: 60`; a 403
-   * with `x-ratelimit-remaining: 0` and a reset two hours away.
-   */
   const REFUSALS = [
     ["a 429", { status: 429 }, "Wait, then try again."],
     [

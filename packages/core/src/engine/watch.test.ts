@@ -1,11 +1,3 @@
-/**
- * The session's watcher (`watcher.ts`), through the engine, on the test
- * clock: what each watch mode watches, the notice a named file's save
- * gives, the reload a runbook's save gives, and the debounce between.
- * The last tests drive `watchSession` itself, with events they send, for
- * what a session can't be made to show on cue: a jump in `sequence` past
- * events it dropped.
- */
 import path from "node:path"
 import { describe, expect, it } from "bun:test"
 import { DateTime, Deferred, Duration, Effect, Fiber, Layer, Queue, Schema, Stream } from "effect"
@@ -37,13 +29,11 @@ const blockId = Schema.decodeSync(BlockId)
 
 type Script = (input: TaskInput) => Stream.Stream<TaskEvent<string>, TaskError>
 
-/** Outputs the text of `file` as the session gave it to the run. */
 const printsFile =
   (file: string): Script =>
   (input) =>
     Stream.make({ _tag: "Output", key: "out", value: input.files.get(file) ?? "(none)" })
 
-/** Holds a run open: `taken` completes once the run has started; the run ends when `open` does. */
 const gate = () => {
   const taken = Deferred.makeUnsafe<void>()
   const open = Deferred.makeUnsafe<void>()
@@ -65,7 +55,6 @@ const registryWith = (more: Readonly<Record<string, Script>>) => {
 
 const runbookOf = (...blocks: ReadonlyArray<string>) => blocks.join("\n\n")
 
-/** A file in the runbook's folder, one in a folder below it, and a folder. */
 const RUNBOOK_TEXT = runbookOf(
   '<Run id="deploy" command="deploy" path="deploy.sh" outputs={["out"]} />',
   '<Run id="nested" path="scripts/nested.sh" outputs={["out"]} />',
@@ -78,39 +67,27 @@ const FILES = {
 }
 const FOLDERS = ["/rb", "/rb/scripts", "/rb/templates", "/rb/lib"]
 
-/** What the session's watcher asked the file system to watch, and how many of its watches are open. */
 interface Watching {
   readonly calls: Array<{ readonly paths: ReadonlyArray<string>; readonly depth?: number }>
   open: number
-  /** How many times the runbook was read: once to open it, and once for each reload. */
   runbookReads: number
-  /** Each file read whole, as a block's named file is, by absolute path, in order. */
   readonly reads: Array<string>
-  /** Once set, each read of `path` waits for `until`, as a slow disk's would. */
   slowRead?: { readonly path: string; readonly until: Deferred.Deferred<void> }
-  /**
-   * Once set, runs as each watch starts, before it watches, given its paths:
-   * a save it makes goes unreported, as one made while a watch scans may,
-   * and the watch says it is ready only once it ends.
-   */
+  /** Runs as each watch starts: a save it makes goes unreported, as one made while a watch scans may. */
   startingWatch?: (paths: ReadonlyArray<string>) => Effect.Effect<void, unknown>
 }
 
 interface Options {
   readonly watch?: WatchMode
   readonly origin?: Origin
-  /** Each watch fails with this as it starts, as one past the OS's limit on watches does. */
   readonly watchFailsWith?: FileWatchError | FileWatchLimitError
   /** Each event names its file as a file system that ignores case spells it on disk. */
   readonly onDiskCase?: boolean
-  /** The runbook, and the files in its folder, in place of `RUNBOOK_TEXT` and `FILES`. */
   readonly runbook?: string
   readonly files?: Readonly<Record<string, string>>
-  /** More scripts a `<Run>` names in its `command`. */
   readonly scripts?: Readonly<Record<string, Script>>
 }
 
-/** Runs `program` against an engine on the test clock, and gives what it returned, watched and logged. */
 const withWatch = async <A, E>(
   program:
     | Effect.Effect<A, E, Engine | Caller | FileSystem>
@@ -193,16 +170,13 @@ const withWatch = async <A, E>(
   return { result, watching }
 }
 
-/** Lets every fiber the last step woke run until it waits. */
 const settle = Effect.gen(function* () {
   for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow
 })
 
-/** Moves the test clock on by `millis`, letting what it wakes run. */
 const tick = (millis: number) =>
   Effect.andThen(settle, Effect.andThen(TestClock.adjust(millis), settle))
 
-/** Opens the runbook in `watch` mode, and gives the commands a test sends its session. */
 const opened = (watch: WatchMode | undefined) =>
   Effect.gen(function* () {
     const engine = yield* Engine
@@ -230,18 +204,15 @@ const opened = (watch: WatchMode | undefined) =>
       block: (block: string) => engine.getBlock(target(block)),
       session: engine.getSession({ session }),
       document: engine.getDocument({ session }),
-      /** Saves `text` at `file`, as an editor would. */
       write: (file: string, text: string) => files.writeFile(file, text),
       remove: (file: string) => files.rm(file),
       close: engine.closeSession({ session }),
-      /** The tags of every event logged, once `close` has run. */
       logged: Effect.map(Fiber.join(recording), (events: ReadonlyArray<EventEnvelope>) =>
         events.map(({ event }) => ("block" in event ? `${event._tag} ${event.block}` : event._tag)),
       ),
     }
   })
 
-/** What the block's latest run was given of the file it names. */
 const ranWith = (view: { readonly outputs: Readonly<Record<string, unknown>> }) =>
   view.outputs["out"]
 
@@ -252,20 +223,12 @@ const PAST_LIMIT = new FileWatchLimitError({
   cause: new Error("System limit for number of file watchers reached"),
 })
 
-/** What a test of `watchSession` itself does to its session, and sees of its watches. */
 interface SessionByHand {
-  /** The session names `file` now, alone, missing: a reload that names it, whose event a test may drop. */
   readonly name: (file: string) => void
-  /** The session logs an event, a rename, numbered `sequence`, and the watcher takes it. */
   readonly send: (sequence: number) => Effect.Effect<void>
-  /** The folders of each watch the watcher started, in turn. */
   readonly watched: ReadonlyArray<ReadonlyArray<string>>
 }
 
-/**
- * Runs `watchSession` in `notice` itself, its session naming a/x.sh and
- * having logged `after` last as the watch starts, and then `test`.
- */
 const watchingByHand = (
   after: number | undefined,
   test: (session: SessionByHand) => Effect.Effect<void>,
@@ -368,7 +331,6 @@ describe("a session's watcher", () => {
         return { open: watched.open }
       }),
     )
-    // Two watches for each of the three sessions; only the last one's are still open.
     expect(watching.calls).toHaveLength(6)
     expect(watching.calls.slice(4)).toEqual(watching.calls.slice(0, 2))
     expect(result.open).toBe(2)
@@ -381,7 +343,6 @@ describe("a session's watcher", () => {
         yield* rb.write("/rb/deploy.sh", "echo deploy v2\n")
         yield* tick(DEBOUNCE - 1)
         const early = (yield* rb.block("deploy")).filesOnDisk
-        // Saved again within the window: it starts again.
         yield* rb.write("/rb/deploy.sh", "echo deploy v3\n")
         yield* rb.write("/rb/scripts/nested.sh", "echo nested v2\n")
         yield* rb.write("/rb/templates/b.txt", "b\n")
@@ -438,7 +399,6 @@ describe("a session's watcher", () => {
       Effect.gen(function* () {
         const rb = yield* opened("notice")
         yield* rb.write("/rb/deploy.sh", "echo deploy v2\n")
-        // The runbook saved every 200 ms from then on.
         yield* tick(200)
         yield* rb.write(RUNBOOK, `${RUNBOOK_TEXT}\n\nSaved at 200.`)
         yield* tick(DEBOUNCE - 200 - 1)
@@ -482,7 +442,6 @@ describe("a session's watcher", () => {
         const reloaded = (yield* rb.document).hash !== rb.view.trust.hash
         const ran = ranWith(asTask((yield* rb.run("deploy")).block))
         const deploy = (yield* rb.block("deploy")).filesOnDisk
-        // A named file's save alone gives the notice, never a reload.
         yield* rb.write("/rb/scripts/nested.sh", "echo nested v2\n")
         yield* tick(DEBOUNCE)
         const nested = (yield* rb.block("nested")).filesOnDisk
@@ -495,18 +454,10 @@ describe("a session's watcher", () => {
     expect(result.deploy?.files).toMatchObject([{ path: "deploy.sh", change: "modified" }])
     expect(result.nested?.files).toMatchObject([{ path: "scripts/nested.sh" }])
     expect(result.logged.filter((tag) => tag === "DocumentChanged")).toHaveLength(1)
-    // Opened, read once its watch was ready, and reloaded once; and watched once, as the reload names what it did.
     expect(watching.runbookReads).toBe(3)
     expect(watching.calls).toHaveLength(2)
   })
 
-  /**
-   * Opens the runbook in `watch` mode and at once, before the watcher's
-   * fiber has run, saves `text` at `file` (or, with no `text`, removes it),
-   * as an editor or an agent may right after opening; then gives the
-   * document, the deploy block's notice, the reload held and the events,
-   * once a debounce has passed.
-   */
   const savedAsOpened = (watch: WatchMode, file: string, text?: string) =>
     withWatch(
       Effect.gen(function* () {
@@ -542,7 +493,6 @@ describe("a session's watcher", () => {
     expect(result.reloaded).toBe(true)
     expect(result.document).toContain("Saved at once.")
     expect(result.logged.filter((tag) => tag === "DocumentChanged")).toHaveLength(1)
-    // Opened, read once its watch was ready, which found the save, and reloaded.
     expect(watching.runbookReads).toBe(3)
   })
 
@@ -604,7 +554,6 @@ describe("a session's watcher", () => {
     expect(result.deploy).toBeUndefined()
     expect(result.nested?.files).toMatchObject([{ path: "scripts/nested.sh" }])
     expect(result.logged.filter((tag) => tag === "DocumentChanged")).toHaveLength(1)
-    // Opened, read once its watch was ready, and reloaded once.
     expect(watching.runbookReads).toBe(3)
   })
 
@@ -652,7 +601,6 @@ describe("a session's watcher", () => {
     const { result } = await withWatch((watched) =>
       Effect.gen(function* () {
         const rb = yield* opened("runbookAndFiles")
-        // Saved after the reload read it, as its folder's watch starts: no watch reports it.
         watched.startingWatch = (paths) =>
           paths.includes("/rb/lib") ? rb.write("/rb/lib/added.sh", "echo added v2\n") : Effect.void
         yield* rb.write("/rb/lib/added.sh", "echo added\n")
@@ -708,7 +656,6 @@ describe("a session's watcher", () => {
           yield* rb.write(RUNBOOK, runbookOf(text, '<Run id="added" path="lib/added.sh" />'))
           yield* tick(DEBOUNCE)
           const reloadHeld = (yield* rb.session).reloadHeld?._tag
-          // Seen, and not yet taken, when the run ends and the session takes the reload.
           yield* rb.write("/rb/deploy.sh", "echo deploy v2\n")
           yield* tick(DEBOUNCE - 100)
           yield* Deferred.succeed(held.open, undefined)
@@ -753,7 +700,6 @@ describe("a session's watcher", () => {
           yield* Deferred.await(held.taken)
           yield* rb.write(RUNBOOK, runbookOf(text, '<Run id="added" path="lib/added.sh" />'))
           yield* tick(DEBOUNCE)
-          // The watcher reads deploy.sh, slowly; the run ends, and the session takes the reload, meanwhile.
           watched.slowRead = { path: "/rb/deploy.sh", until }
           yield* rb.write("/rb/deploy.sh", "echo deploy v2\n")
           yield* tick(DEBOUNCE)
@@ -784,7 +730,6 @@ describe("a session's watcher", () => {
     const { result } = await withWatch(
       Effect.gen(function* () {
         const rb = yield* opened("runbookAndFiles")
-        // Reported as /rb/DEPLOY.SH, and the runbook as /rb/RUNBOOK.MDX.
         yield* rb.write("/rb/Deploy.sh", "echo deploy v2\n")
         yield* tick(DEBOUNCE)
         const deploy = (yield* rb.block("deploy")).filesOnDisk
@@ -817,7 +762,6 @@ describe("a session's watcher", () => {
         yield* rb.write("/rb/deploy.sh", "echo deploy v2\n")
         yield* tick(DEBOUNCE)
         const saved = (yield* rb.block("deploy")).filesOnDisk
-        // A reload sets every block's files again.
         yield* rb.write(RUNBOOK, `${runbook}\n\nSaved.`)
         yield* tick(DEBOUNCE)
         const reloaded = (yield* rb.block("deploy")).filesOnDisk
@@ -870,11 +814,9 @@ describe("a session's watcher", () => {
       }),
     )
     expect(watching.reads).toEqual([
-      // To open the runbook.
       "/rb/deploy.sh",
       "/rb/scripts/nested.sh",
       "/rb/templates/a.txt",
-      // Once its watch was ready, for a save made before.
       "/rb/deploy.sh",
       "/rb/scripts/nested.sh",
       "/rb/templates/a.txt",
@@ -969,11 +911,9 @@ describe("a session's watcher", () => {
     watchingByHand(4, ({ name, send, watched }) =>
       Effect.gen(function* () {
         expect(watched).toEqual([["/rb", "/rb/a"]])
-        // The session names b/y.sh now. 5 follows 4 and is no reload's event: the watch stays.
         name("b/y.sh")
         yield* send(5)
         expect(watched).toHaveLength(1)
-        // 8 jumps past 6 and 7, which the session dropped: a reload's `DocumentChanged` may be one.
         yield* send(8)
         expect(watched).toEqual([
           ["/rb", "/rb/a"],
@@ -994,7 +934,6 @@ describe("a session's watcher", () => {
     watchingByHand(4, ({ name, send, watched }) =>
       Effect.gen(function* () {
         yield* send(8)
-        // 9 follows 8 and is no reload's event: what the session names now waits for one.
         name("b/y.sh")
         yield* send(9)
         expect(watched).toEqual([["/rb", "/rb/a"]])
@@ -1007,7 +946,6 @@ describe("a session's watcher", () => {
         name("b/y.sh")
         yield* send(0)
         expect(watched).toEqual([["/rb", "/rb/a"]])
-        // 2 jumps past 1.
         yield* send(2)
         expect(watched).toEqual([
           ["/rb", "/rb/a"],

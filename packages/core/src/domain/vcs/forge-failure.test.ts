@@ -10,7 +10,6 @@ import {
   withTrustReread,
 } from "./forge-failure.ts"
 
-/** A call that fails with `error` each time, counted. */
 const failing = (error: ForgeApiError) => {
   const calls = { count: 0 }
   const call = Effect.suspend(() => {
@@ -20,7 +19,6 @@ const failing = (error: ForgeApiError) => {
   return { calls, call }
 }
 
-/** A store read that answers `notRead`, counted. */
 const reading = (notRead: Option.Option<{ readonly message: string }>) => {
   const reads = { count: 0 }
   const trust: SystemTrustShape = {
@@ -99,8 +97,6 @@ describe("withTrustReread", () => {
   })
 })
 
-// The words both GitAuth's check and the pull request
-// block's request give a rate limit.
 describe("rateLimitText", () => {
   const TOKEN = "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB"
 

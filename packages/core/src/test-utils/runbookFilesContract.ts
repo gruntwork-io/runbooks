@@ -1,13 +1,3 @@
-/**
- * The contract of the hash a runbook is trusted by, for the files and
- * folders its blocks name: it covers every byte and permission bit a run
- * gets, read once, and a path the loader can't take whole is `badFile` at
- * the prop that names it, as is a script file whose bytes are not text.
- * The suite runs against the in-memory file system
- * (`../document/files.test.ts`) and the real one
- * (`packages/platform-node/src/integration/document/files.test.ts`), so the
- * fake can't drift from the OS.
- */
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
 import { Effect, Layer } from "effect"
@@ -20,56 +10,39 @@ import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { recordFileSystem, type ServiceCall } from "./ServiceCalls.ts"
 import { TOY_REGISTRY } from "./toyRegistry.ts"
 
-/** A file, with its mode; a symbolic link to a path; or a folder, with its mode. */
 export type TreeEntry =
   | { readonly kind: "file"; readonly content: string | Uint8Array; readonly mode?: number }
   | { readonly kind: "link"; readonly to: string }
   | { readonly kind: "folder"; readonly mode?: number }
 
-/**
- * What to lay out, by path relative to the runbook's folder: a string is a
- * file of that text. A path may lead out of the folder with `..`, and so may
- * a link's `to`. A file's mode is 0o644 and a folder's 0o755 unless given.
- */
 export type Tree = Readonly<Record<string, string | TreeEntry>>
 
 export interface RunbookFilesSubject {
-  /**
-   * A file system holding `tree`, in a world of its own, and the absolute
-   * path of the runbook's folder in it. A mode given is set exactly, not
-   * through the umask.
-   */
+  /** A mode given is set exactly, not through the umask. */
   readonly lay: (
     tree: Tree,
   ) => Promise<{ readonly folder: string; readonly fileSystem: FileSystemShape }>
 }
 
-/** Each entry of `tree` with its kind, a string read as a file. */
 export const treeEntries = (tree: Tree): ReadonlyArray<readonly [string, TreeEntry]> =>
   Object.entries(tree).map(([at, entry]) => [
     at,
     typeof entry === "string" ? { kind: "file", content: entry } : entry,
   ])
 
-/** What loading the runbook gave its one block. */
 interface Loaded {
-  /** The hash of the path the block names, when it was found. */
   readonly hash: string | undefined
-  /** The texts a run of the block gets. */
   readonly texts: ReadonlyMap<string, string>
-  /** The same files as bytes, with their permission bits (`TaskReads.fileBytes`). */
   readonly fileBytes: ReadonlyMap<string, { readonly bytes: Uint8Array; readonly mode: number }>
   readonly errors: ReadonlyArray<{
     readonly code: string
     readonly prop: string | undefined
     readonly message: string
   }>
-  /** Every call the loader made to the file system. */
   readonly calls: ReadonlyArray<ServiceCall>
   readonly folder: string
 }
 
-/** `count` files named `f0`, `f1`, ... under `folder`, each holding its own name. */
 const manyFiles = (folder: string, count: number): Tree =>
   Object.fromEntries(Array.from({ length: count }, (_, i) => [`${folder}/f${i}`, `f${i}`]))
 
@@ -78,11 +51,6 @@ const nested = (folder: string, depth: number): string =>
 
 const bytes = (...values: ReadonlyArray<number>) => Uint8Array.from(values)
 
-/**
- * The toy blocks, and `Sh`: the toy Run, whose `path` names its script and
- * nothing else, as Command's does, so the file is one of its files only as
- * its script.
- */
 const REGISTRY = {
   ...TOY_REGISTRY,
   Sh: defineTask({
@@ -94,10 +62,6 @@ const REGISTRY = {
 }
 
 export function runbookFilesContract(name: string, subject: RunbookFilesSubject): void {
-  /**
-   * Loads a runbook whose one block, a `tag`, names `named`, from `tree`.
-   * `change` may wrap the file system the loader gets.
-   */
   const load = async (
     tree: Tree,
     named = "templates",
@@ -130,14 +94,12 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
     }
   }
 
-  /** A hash, texts and bytes, for a loaded block that has to be found. */
   const found = (loaded: Loaded) => {
     expect(loaded.errors).toEqual([])
     expect(loaded.hash).toMatch(/^sha256:[0-9a-f]{64}$/)
     return { hash: loaded.hash, texts: loaded.texts, fileBytes: loaded.fileBytes }
   }
 
-  /** The block stopped with `badFile` at its `path`, its message holding each of `parts`, and nothing of it kept. */
   const refused = (loaded: Loaded, ...parts: ReadonlyArray<string>) => {
     expect(loaded.errors.map((e) => [e.code, e.prop])).toEqual([["badFile", "path"]])
     for (const part of parts) expect(loaded.errors[0]?.message).toContain(part)
@@ -146,7 +108,6 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
     expect(loaded.fileBytes).toEqual(new Map())
   }
 
-  /** The calls that read the file at `relative`, in the runbook's folder. */
   const readsOf = (loaded: Loaded, relative: string) =>
     loaded.calls.filter(
       (call) =>
@@ -192,7 +153,6 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
         const tree = { "templates/main.tf": "v1\n", "templates/vars.tf": "x\n" }
         const v1 = found(await load(tree))
         const v2 = found(await load({ ...tree, "templates/main.tf": "v2, after the first read\n" }))
-        // The first read of main.tf gets v1; it holds v2 after, as if written between two reads.
         const changing = (fs: FileSystemShape, folder: string): FileSystemShape => {
           const file = path.join(folder, "templates/main.tf")
           let reads = 0
@@ -236,7 +196,6 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
             { "templates/a": "bc" },
             { "templates/ab": "c" },
             { "templates/a": "", "templates/b": "" },
-            // The two files above, run together without their lengths.
             { "templates/a-0:b": "" },
           ].map(async (tree) => found(await load(tree)).hash),
         )
@@ -246,8 +205,6 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
 
       it("hashes a file apart from a folder whose whole hash input is that file's bytes", async () => {
         const folder = found(await load({ "templates/a": "bc" }))
-        // The folder's whole hash input: its tag, then the path's length and
-        // the path, the executable bit, the bytes' length and the bytes.
         const file = found(await load({ "scripts/framing": "folder\n1:a-2:bc" }, "scripts/framing"))
 
         expect(file.hash).not.toBe(folder.hash)
@@ -336,7 +293,6 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
       })
 
       it("2000 files and folders are hashed, the last edited too", async () => {
-        // The files, and one folder holding one more.
         const tree = {
           ...manyFiles("templates", RUNBOOK_FILE_LIMITS.entries - 2),
           "templates/sub/z": "1",
@@ -387,7 +343,6 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
       })
 
       it("a file that grows after it is measured is refused, not kept: past 1 MiB, or past 8 MiB in its folder", async () => {
-        // The file at `relative` holds `content` from the first time it is measured on.
         const growing =
           (relative: string, content: string) =>
           (fs: FileSystemShape, folder: string): FileSystemShape => {
@@ -473,7 +428,6 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
           )
           expect(readsOf(loaded, ".git/hooks/pre-commit")).toEqual([])
         }
-        // A `.git` that is a link to another folder is still git's, as written.
         refused(
           await load({ "store/hooks/x": "x", ".git": { kind: "link", to: "store" } }, ".git/hooks"),
           "names .git/hooks, which is in a folder git reads as a repository's own (.git)",
@@ -497,8 +451,6 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
         )
       })
 
-      // A link to itself can't be followed (ELOOP): something is there, so it
-      // is not missing.
       it("a path that can't be followed is refused as unreadable, never as missing", async () => {
         refused(
           await load(
@@ -544,7 +496,6 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
           "names scripts/a.sh, which is not UTF-8 text",
           "must be UTF-8 text",
         )
-        // A sequence cut short at the end is no UTF-8 either.
         refused(await script(bytes(0x65, 0x63, 0x68, 0x6f, 0x20, 0xc3)), "is not UTF-8 text")
       })
 

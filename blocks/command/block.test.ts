@@ -30,11 +30,6 @@ import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { command } from "./block.ts"
 
-// Command through the engine, as a client drives it: the real parser,
-// engine, exec domain and run files, over an in-memory file system and a
-// spawner that stands in for bash (`testBash`). Its real-bash run is in
-// cli.test.ts.
-
 const RUNBOOK = "/rb/runbook.mdx"
 const REGISTRY = { ...TOY_REGISTRY, Command: command }
 const blockId = Schema.decodeSync(BlockId)
@@ -44,18 +39,15 @@ interface Session {
   readonly session: SessionId
   readonly files: Record<string, string>
   readonly spawns: ReadonlyArray<BashSpawn>
-  /** Each call the engine and the block made to the file system and the spawner. */
   readonly calls: ReadonlyArray<ServiceCall>
   readonly providerCalls: ReadonlyArray<ProviderCall>
   readonly run: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
   readonly start: (block: string) => Effect.Effect<unknown, unknown>
   readonly status: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
   readonly view: (block: string) => Effect.Effect<BlockView, unknown>
-  /** Saves `runbook` and waits until the session reloads it: in a session opened with `watch`. */
   readonly save: (runbook: string) => Effect.Effect<void, unknown>
 }
 
-/** A session of `runbook` and the files beside it, trusted unless `trusted` is false. */
 const withSession = <A>(
   runbook: string,
   use: (s: Session) => Effect.Effect<A, unknown>,
@@ -63,7 +55,6 @@ const withSession = <A>(
     readonly files?: Record<string, string>
     readonly does?: (spawn: BashSpawn) => BashDoes
     readonly trusted?: boolean
-    /** The watch mode it opens with: none, so it never reloads, by default. */
     readonly watch?: WatchMode
   } = {},
 ): Promise<A> => {
@@ -85,7 +76,6 @@ const withSession = <A>(
         if (options.trusted !== false) yield* client.TrustSession({ session, hash: trust.hash })
         const target = (block: string) => ({ session, block: blockId(block) })
         const status = (block: string) => Effect.map(client.GetBlock(target(block)), statusOf)
-        // A form is submitted, not started: it is done at once.
         const start = (block: string) =>
           Effect.flatMap(client.RunBlock(target(block)), (result) =>
             result._tag === "Refused" ? Effect.fail(result) : Effect.void,
@@ -138,7 +128,6 @@ const withSession = <A>(
 
 const success: BlockStatus = { _tag: "Done", outcome: "success" }
 
-/** The folders the runs made for their scripts that are still there. */
 const scriptFolders = (files: Record<string, string>) =>
   Object.keys(files).filter((file) => file.startsWith("runbooks-command-"))
 
@@ -444,7 +433,6 @@ describe("its script", () => {
       ),
     )
     expect(configErrors(loaded)).toEqual([])
-    // `f` first: it names no block, so it does not wait for `c`.
     const scripts = await withSession(
       runbook,
       (s) =>
@@ -547,7 +535,6 @@ describe("running alone", () => {
           yield* s.start("build")
           yield* spawned(2)
           const whileBuilding = yield* s.client.RunBlock(target("migrate"))
-          // `exclusive={false}` runs beside another command.
           yield* s.start("lint")
           yield* spawned(3)
           yield* stop("build")
@@ -833,10 +820,7 @@ describe("its script files, read as the session holds them", () => {
 })
 
 describe("its script file", () => {
-  // It names its file in `scripts` alone, so only the parser adding script
-  // files to a block's files puts it under the document's hash. Its change
-  // must move the hash: else a session trusted before the change would run
-  // the new text without asking again.
+  // It names its file in `scripts` alone, so only the parser puts the file under the hash; a change must move it.
   const hashOf = async (script: string) => {
     const loaded = await Effect.runPromise(
       loadRunbook(RUNBOOK, REGISTRY, { appVersion: "0.31.0" }).pipe(

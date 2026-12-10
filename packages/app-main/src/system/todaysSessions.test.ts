@@ -19,12 +19,6 @@ import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { removeTodaysSessions } from "./todaysSessions.ts"
 
-// What the app does with the folder the earlier version kept its saved
-// sessions in, `v0` in the user data folder, on a packaged app's launch. Each
-// test works in a scratch folder of its own, which holds the user data
-// folder and a stand-in for the person's home folder, and sets HOME there
-// for its length: nothing it removes, or must not, is a real folder's.
-
 let scratch = ""
 let userData = ""
 let home = ""
@@ -55,10 +49,8 @@ afterEach(() => {
 
 const v0 = () => path.join(userData, "v0")
 
-/** The start of a path below v0. The scratch folder's own name, which holds `s-1`, never has it. */
 const inside = () => `${v0()}${path.sep}`
 
-/** What 0.35 keeps: a database, a folder of files for each session, and its sign-ins' folders. */
 function writeTodaysSessions(): void {
   const sessions = path.join(v0(), "sessions")
   mkdirSync(path.join(sessions, "db"), { recursive: true })
@@ -69,14 +61,12 @@ function writeTodaysSessions(): void {
   writeFileSync(path.join(sessions, "credentials", "s-1", "azure", "msal_token_cache.json"), "{}")
 }
 
-/** The files and folders under `folder`, relative, links not followed. */
 function listing(folder: string): string[] {
   return readdirSync(folder, { recursive: true, encoding: "utf8" }).sort()
 }
 
 const record = (line: string) => void log.push(line)
 
-/** Where a packaged app's code is: the `app.asar` electron-builder makes, which `app.getAppPath()` names. */
 const PACKAGED_APP_PATH = path.join(
   "/Applications",
   "Runbooks.app",
@@ -155,9 +145,7 @@ describe("removing the earlier version's saved sessions", () => {
     expect(log).toEqual([])
   })
 
-  // Electron answers isPackaged true for an app started from a file when
-  // ELECTRON_FORCE_IS_PACKAGED is set. That app runs from a folder, or from an
-  // archive that isn't the one electron-builder makes.
+  // Electron answers isPackaged true for an app started from a file when ELECTRON_FORCE_IS_PACKAGED is set.
   it("keeps v0 as it is when Electron says the app is packaged but it doesn't run from an app.asar", async () => {
     writeTodaysSessions()
     const before = listing(v0())
@@ -187,8 +175,6 @@ describe("removing the earlier version's saved sessions", () => {
     expect(log).toEqual([])
   })
 
-  // The removal holds up the other async file reads of main, so it starts once
-  // the window's first page has loaded, not as the engine starts.
   it("leaves v0 until the window's first load has finished, then removes it", async () => {
     writeTodaysSessions()
 
@@ -232,7 +218,6 @@ describe("removing the earlier version's saved sessions", () => {
             log: record,
           }),
         )
-        // The fork returned, so what starts the launch's next step goes on while it waits.
         yield* Effect.sleep("100 millis")
         const poll = yield* Fiber.await(removing).pipe(Effect.timeoutOption("1 millis"))
         yield* Fiber.interrupt(removing)
@@ -263,7 +248,6 @@ describe("removing the earlier version's saved sessions", () => {
       ),
     )
 
-    // electron-builder packs the app's code into app.asar unless `asar` is false.
     expect(build.asar).not.toBe(false)
   })
 
@@ -358,7 +342,6 @@ describe("removing the earlier version's saved sessions", () => {
 
   it("logs the path and the error's code, no file name, and goes on when the removal fails", async () => {
     writeTodaysSessions()
-    // A removal the OS refuses, as a read-only folder does, with the file in its message.
     const refusing = Layer.effect(
       FileSystem,
       Effect.gen(function* () {
@@ -397,7 +380,6 @@ describe("removing the earlier version's saved sessions", () => {
     expect(log[0]).toContain("EACCES")
     expect(log[0]).not.toContain(inside())
     expect(log[0]).not.toMatch(/terraform/u)
-    // What it could not remove is still there, for the next launch.
     expect(existsSync(path.join(v0(), "sessions", "dirs", "s-1", "terraform.tfvars"))).toBe(true)
   })
 })

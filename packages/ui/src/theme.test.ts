@@ -1,13 +1,8 @@
 import { describe, expect, it } from "bun:test"
 import { readFileSync } from "node:fs"
 
-// The contrast of the text and surface pairs the window draws in its own
-// colours, computed from theme.css's tokens, light (`:root`) and dark
-// (`.dark`). WCAG AA asks 4.5:1 of text.
-
 const css = readFileSync(new URL("./theme.css", import.meta.url), "utf8")
 
-/** The custom properties a rule of theme.css sets, by name without its `--`. */
 function tokensOf(selector: string): ReadonlyMap<string, string> {
   const start = css.indexOf(`\n${selector} {`)
   if (start === -1) throw new Error(`theme.css has no ${selector} rule.`)
@@ -18,7 +13,6 @@ function tokensOf(selector: string): ReadonlyMap<string, string> {
 const LIGHT = tokensOf(":root")
 const DARK = new Map([...LIGHT, ...tokensOf(".dark")])
 
-/** The relative luminance of an `oklch(L C H)` colour, by way of linear sRGB. */
 function luminance(colour: string): number {
   const match = /^oklch\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\)$/.exec(colour.trim())
   if (match === null) throw new Error(`Not an opaque oklch colour: ${colour}`)
@@ -36,7 +30,6 @@ function luminance(colour: string): number {
   return 0.2126 * red + 0.7152 * green + 0.0722 * blue
 }
 
-/** WCAG's contrast ratio of two tokens in `theme`. */
 function contrast(theme: ReadonlyMap<string, string>, text: string, surface: string): number {
   const [x, y] = [text, surface].map((token) => {
     const value = theme.get(token)
@@ -46,12 +39,7 @@ function contrast(theme: ReadonlyMap<string, string>, text: string, surface: str
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
 }
 
-/**
- * The tinted surfaces the window draws words on: a block's muted, and each
- * status's. A sign-in block waits on warning-muted at half strength over
- * the page, or whole while it runs: whole is the darker in light and the
- * lighter in dark, so it bounds the half.
- */
+/** Whole warning-muted is the darker in light and the lighter in dark, so it bounds the half-strength use. */
 const TINTED = [
   "muted",
   "warning-muted",
@@ -60,11 +48,6 @@ const TINTED = [
   "info-muted",
 ] as const
 
-/**
- * The surfaces of a task's panels: tinted by how its run ended
- * (`data-panel-tone`), with a darker step for what is selected, and
- * muted where no tone is set.
- */
 const PANEL_SURFACES = [
   "muted",
   "surface-neutral-selected",
@@ -74,7 +57,6 @@ const PANEL_SURFACES = [
   ]),
 ] as const
 
-/** The words on a task's panel: its gray, and its state colours. */
 const PANEL_TEXT = ["panel-muted-foreground", "panel-success", "panel-destructive", "panel-info"]
 
 /** Each text token on the surface the window draws it on, and where. */
@@ -82,14 +64,11 @@ const PAIRS = [
   ["info-foreground", "info", "every sign-in block's sign-in and found-login buttons"],
   ["success-muted-foreground", "success-muted", "GitClone's Clone complete, a step marked done"],
   ["warning-foreground", "warning-muted", "the chosen sign-in tab, on a sign-in block"],
-  // A help answer, a sign-in's lead and an unselected tab, a field's description, "(optional)".
   ...TINTED.map((surface) => ["muted-foreground", surface, "muted words"] as const),
-  // Check again, an info note's words; a field's error, a failed block's words.
   ...[...TINTED, "background", "card"].flatMap((surface) => [
     ["info", surface, "info words"] as const,
     ["destructive", surface, "error words"] as const,
   ]),
-  // A task's panels (View Plan, outputs, source), tinted by how its run ended, and their selected rows.
   ...PANEL_SURFACES.flatMap((surface) =>
     PANEL_TEXT.map((text) => [text, surface, "a task's panel words"] as const),
   ),
@@ -109,7 +88,6 @@ describe("the theme's text colours", () => {
     it(`draws ${where} at 4.5:1 or more, light and dark: --${text} on --${surface}`, () => {
       expect(contrast(LIGHT, text, surface)).toBeGreaterThanOrEqual(4.5)
       expect(contrast(DARK, text, surface)).toBeGreaterThanOrEqual(4.5)
-      // Tailwind's `text-<token>` class exists for it.
       expect(css).toContain(`--color-${text}: var(--${text});`)
     })
 })

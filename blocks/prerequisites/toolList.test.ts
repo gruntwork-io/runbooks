@@ -12,20 +12,14 @@ import {
   versionCommand,
 } from "./toolList.ts"
 
-// The tool list's YAML as the parser hands it over: data, after YAML has
-// read it. Where each problem shows in the runbook (its YAML line) is
-// block.test.ts's, through the parser.
-
 const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1()
 
-/** The list `data` decodes to, failing the test if it does not. */
 function read(data: unknown): ToolList {
   const decoded = Schema.decodeUnknownResult(ToolListYaml)(data, { errors: "all" })
   if (Result.isFailure(decoded)) throw new Error(String(decoded.failure))
   return decoded.success
 }
 
-/** Each problem in `data`, as its path joined with dots, then its message. */
 function problems(data: unknown): ReadonlyArray<readonly [string, string]> {
   const decoded = Schema.decodeUnknownResult(ToolListYaml)(data, { errors: "all" })
   if (Result.isSuccess(decoded)) throw new Error("expected the tool list to be refused")
@@ -342,11 +336,6 @@ describe("what a tool list declares and runs", () => {
   })
 })
 
-// A tool's name, and each key a list or a tool names that it doesn't take, is
-// the runbook's own text, quoted back to the author in a message that
-// `runbooks validate` prints: each is quoted through `said`, so no character
-// a terminal acts on or a reader doesn't see reaches it, and a name of
-// 200,000 characters doesn't fill it.
 describe("a name or key a tool list quotes", () => {
   const RLO = "\u202E"
   const messages = (data: unknown) => problems(data).map(([, message]) => message)

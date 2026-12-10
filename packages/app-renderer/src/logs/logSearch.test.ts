@@ -12,9 +12,6 @@ import {
   startMatch,
 } from "./logSearch.ts"
 
-// Search in a run's log; logView.test.tsx searches from the view.
-
-/** When the lines were taken: no test reads it. */
 const AT = DateTime.makeUnsafe(0)
 
 const lines = (...texts: string[]): ReadonlyArray<LogLine> =>
@@ -22,7 +19,6 @@ const lines = (...texts: string[]): ReadonlyArray<LogLine> =>
 
 const PLAIN = { matchCase: false, regex: false }
 
-/** Matches as [line, start, end] triples, to read at a glance. */
 const triples = (matches: ReadonlyArray<LogMatch>) => matches.map((m) => [m.line, m.start, m.end])
 
 describe("queryPattern", () => {
@@ -38,7 +34,6 @@ describe("queryPattern", () => {
       true,
     )
     expect(() => queryPattern("main(", { matchCase: false, regex: true })).toThrow(SyntaxError)
-    // Stray escapes outside Unicode mode are taken; a bad Unicode escape is not.
     expect(queryPattern("a\\-b", { matchCase: false, regex: true })?.test("a-b")).toBe(true)
     expect(() => queryPattern("\\p{Letterz}", { matchCase: false, regex: true })).toThrow(
       SyntaxError,
@@ -56,7 +51,6 @@ describe("findLogMatches", () => {
   })
 
   it("matches the text a coloured line draws, after its backspaces", () => {
-    // Drawn as "Draf! Draft".
     const log = lines("\u001b[32mDraft\b!\u001b[0m Draft")
     expect(triples(findLogMatches(log, 0, queryPattern("Draft", PLAIN)).matches)).toEqual([
       [0, 6, 11],
@@ -64,8 +58,6 @@ describe("findLogMatches", () => {
   })
 
   it("matches the line at a place, whichever line is there now", () => {
-    // A new run's line at the place an earlier run's was: nothing is kept from
-    // the earlier one.
     const first = lines("10% done", "nothing")
     expect(findLogMatches(first, 0, queryPattern("done", PLAIN)).matches).toHaveLength(1)
     const replaced = [first[0]!, ...lines("20% done, done")]
@@ -139,7 +131,6 @@ describe("matchAtOrAfter", () => {
 })
 
 describe("startMatch", () => {
-  // Matches on lines 5, 40, 41 and 90.
   const matches: LogMatch[] = [5, 40, 41, 90].map((line) => ({ line, start: 0, end: 1 }))
 
   it("starts on the first match on screen", () => {

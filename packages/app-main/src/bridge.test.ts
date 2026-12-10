@@ -2,9 +2,6 @@ import { describe, expect, it } from "bun:test"
 import { EventEmitter } from "node:events"
 import { FROM_PAGE, makeBridge, MAX_PAGE_MESSAGE, TO_PAGE } from "./bridge.ts"
 
-// The bridge over a stand-in for ipcRenderer: an emitter for what main
-// sends, and a list of what the page sent.
-
 const fakeIpc = () => {
   const ipc = Object.assign(new EventEmitter(), {
     sent: [] as Array<[string, string]>,

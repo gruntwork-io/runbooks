@@ -4,12 +4,6 @@ import * as nodeFs from "node:fs"
 import * as os from "node:os"
 import * as nodePath from "node:path"
 
-// GitPullRequest and GitLabMergeRequest through the `runbooks test` entry
-// point, as an author runs it, with a real git and no network: a test checks that the block would
-// run, and never runs it, as it pushes. Each run has only PATH from this process's environment, and a
-// home and a temporary folder of its own, so no git reads the person's own
-// config, and the test sees whether anything wrote to the home.
-
 const MAIN = nodePath.resolve(import.meta.dirname, "../../packages/cli/src/main.ts")
 const testdata = (name: string) => nodePath.join(import.meta.dirname, "testdata", name)
 const folder = nodeFs.realpathSync(
@@ -36,7 +30,6 @@ const runbooksTest = (runbook: string) => {
   return { code: ran.status, out: ran.stdout + ran.stderr, home }
 }
 
-/** A copy of the end-to-end runbook whose test file is `test`. */
 const endToEndWith = (name: string, test: string) => {
   const runbook = nodePath.join(folder, name)
   nodeFs.mkdirSync(runbook)

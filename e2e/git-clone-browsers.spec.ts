@@ -1,18 +1,3 @@
-/**
- * GitClone's repository browsers and the note under its Git URL, in the
- * window, end to end: the block's test runbook
- * (blocks/git-clone/testdata/browsers) opened in place and trusted, a
- * GitHub instance signed in to with a token typed under Other instance…,
- * and that instance's API an HTTPS server in this process, on 127.0.0.1
- * only, with the committed test CA's certificate, which the app trusts
- * through NODE_EXTRA_CA_CERTS (e2e/forge-stand-in.ts). It records each
- * request, so the test sees which token each got.
- *
- * The button under Git URL, only once the sign-in is done; what the three
- * lists show; what picking fills in the form; the note under an SSH URL on
- * the instance's host, and the button that rewrites it; and that the token
- * is in no page, output or file the app left.
- */
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
 import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
@@ -22,15 +7,10 @@ import { filesHolding, secretsIn } from "./secrets.ts"
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "git-clone", "testdata", name)
 
-/** The token typed in, which nothing else holds. */
 const TYPED = "fake-typed-token-browsers-9f31"
 
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 
-/**
- * Opens `combobox` with its box in the middle of the window: a list opens
- * below its box, and one opened near the window's foot runs past it.
- */
 const open = async (combobox: Locator) => {
   await combobox.evaluate((box) => box.scrollIntoView({ block: "center" }))
   await combobox.click()
@@ -40,7 +20,6 @@ const API = "/api/v3"
 const ORGS = `${API}/user/orgs?per_page=100&page=1`
 const page1 = (resource: string) => `${API}${resource}?per_page=100&page=1`
 
-/** The instance's API: a user, two organizations, one with a public and a private repository. */
 const instance = () =>
   forgeStandIn(({ method, url }) => {
     if (method !== "GET") return [404, { message: "Not Found" }]
@@ -72,7 +51,6 @@ const instance = () =>
     }
   })
 
-/** A repository as GitHub lists one. */
 const repo = (id: number, name: string, hidden: boolean, defaultBranch: string) => ({
   id,
   name,
@@ -99,7 +77,6 @@ test.describe("GitClone's repository browsers in the window", () => {
       const url = clone.getByRole("textbox", { name: /^Git URL/ })
       const browse = clone.getByRole("button", { name: "Browse GitHub repositories" })
 
-      // Waiting for the sign-in, the block has no account to browse.
       await expect(url).toBeVisible()
       await expect(browse).toHaveCount(0)
 
@@ -155,7 +132,6 @@ test.describe("GitClone's repository browsers in the window", () => {
         page1("/repos/acme/secrets/tags"),
       ])
 
-      // An SSH URL on the instance's host uses SSH keys: the note says so, and rewrites the URL.
       const note = /not your GitHub sign-in/
       await url.fill("git@127.0.0.1:acme/infra.git")
       await expect(clone.getByText(note)).toBeVisible()

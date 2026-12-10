@@ -1,8 +1,3 @@
-/**
- * An in-memory `SettingsFile` for tests, and the settings store over one.
- * A test reads back what was written and kept aside, and can make any of
- * the file's calls fail as the disk would.
- */
 import { Effect, Layer, Option } from "effect"
 import type { SettingsChange } from "../engine/protocol.ts"
 import { SETTINGS_VERSION, SettingsStore } from "../engine/settings.ts"
@@ -15,13 +10,9 @@ const IMPORTED_PATH = "/data/settings.imported"
 
 export interface MemorySettingsFile {
   readonly layer: Layer.Layer<SettingsFile>
-  /** The file's text now, or undefined when there is none. */
   readonly text: () => string | undefined
-  /** The copy kept aside, if one was. */
   readonly aside: () => string | undefined
-  /** Each text `replace` was given, in order, including one that failed. */
   readonly replaced: ReadonlyArray<string>
-  /** Deletes the file, as a person can. The mark that 0.35's settings were imported stays. */
   readonly remove: () => void
 }
 
@@ -33,13 +24,6 @@ export interface Failures {
   readonly markImported?: boolean
 }
 
-/**
- * A settings file holding `initial`, or none. Each call named in `fail`
- * fails, as a disk error would. With `writesPause`, another fiber runs
- * between a `replace` being called and its text landing, as it does on a
- * disk, so a test of two callers at once sees what a lock keeps apart.
- * Without it a write is done before anything else runs.
- */
 export function memorySettingsFile(
   initial?: string,
   fail: Failures = {},
@@ -106,7 +90,6 @@ export function memorySettingsFile(
   }
 }
 
-/** The settings store, its file holding `settings` as a person set them: none, by default. */
 export const testSettingsStore = (settings: SettingsChange = {}): Layer.Layer<SettingsStore> =>
   SettingsStore.layer.pipe(
     Layer.provide(

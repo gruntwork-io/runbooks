@@ -1,14 +1,8 @@
-/**
- * A command that never ends, for tests that stop a run and check that
- * nothing it started is left running.
- */
 import * as fs from "node:fs"
 import * as path from "node:path"
 
 export interface StuckCommand {
-  /** Its path: `dir/name`. */
   readonly command: string
-  /** Waits until it has started, then gives its process id and its parent's. */
   readonly started: () => Promise<{ readonly pid: number; readonly parent: number }>
 }
 
@@ -24,10 +18,6 @@ const pause = (ms: number) =>
     setTimeout(resolve, ms)
   })
 
-/**
- * Writes `dir/name`: a shell script that records its process id and its
- * parent's, then sleeps for a minute.
- */
 export function writeStuckCommand(dir: string, name: string): StuckCommand {
   const command = path.join(dir, name)
   const pids = path.join(dir, `${name}.pids`)
@@ -56,10 +46,7 @@ const isRunning = (pid: number): boolean => {
   }
 }
 
-/**
- * Whether every one of `pids` has stopped within `ms`. Any still running is
- * then sent SIGKILL, so a failing test leaves nothing behind.
- */
+/** Any process still running is sent SIGKILL, so a failing test leaves nothing behind. */
 export async function stopsWithin(pids: ReadonlyArray<number>, ms: number): Promise<boolean> {
   const deadline = Date.now() + ms
   while (pids.some(isRunning) && Date.now() < deadline) await pause(POLL_MS)

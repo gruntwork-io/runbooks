@@ -1,17 +1,3 @@
-/**
- * A Command, a Check or a Finish declares the outputs its script writes
- * (`outputs`), and a template that reads an output its block does not declare
- * is a configuration error, so the block that reads it never runs. The engine
- * keeps only the outputs a block declares. No testdata runbook reads an
- * undeclared output, and each key a testdata Command's, Check's or Finish's
- * script writes, as written in it, is one the block declares.
- *
- * Both checks load each runbook with the registry, which has every block,
- * so the reads of each block whose props decode are checked: a Template's
- * files, a TemplateInline's content and a ShowWhen's `output` among them.
- * A block whose props don't decode is a configuration error, and none of
- * its reads is checked.
- */
 import { describe, expect, it } from "bun:test"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -29,13 +15,6 @@ const RUNBOOKS = [...new Bun.Glob("testdata/**/runbook.mdx").scanSync(ROOT)].sor
   a.localeCompare(b),
 )
 
-/**
- * The reads of an output in `runbook` (a path from the root, or absolute)
- * that the engine checks against what the block read declares: those of a
- * block whose props decoded (a block that is none has nothing to check
- * against), whether it declares the output or not. And each the block does
- * not declare, at its line.
- */
 const outputReads = (runbook: string) =>
   loadRunbook(path.resolve(ROOT, runbook), registry, { appVersion: appVersion() }).pipe(
     Effect.map((result) => {
@@ -46,7 +25,6 @@ const outputReads = (runbook: string) =>
           line: location.span.start.line,
           message,
         }))
-      // A read of an output the block declares is an edge; one it doesn't is the error.
       const declared =
         result._tag !== "Parsed"
           ? 0
@@ -60,28 +38,19 @@ const outputReads = (runbook: string) =>
   )
 
 const KEY = String.raw`(?:sensitive:)?([A-Za-z_][A-Za-z0-9_]*)=`
-/** `echo "KEY=..."` or `printf 'KEY=...'`: the key as written, not computed. */
 const ECHOED = new RegExp(String.raw`\b(?:echo|printf)\s+(?:-\w+\s+)*["']?${KEY}`)
-/** Appends or writes to the outputs file: `>> "$RUNBOOK_OUTPUT"`, `>>"${RUNBOOK_OUTPUT:?...}"`. */
 const TO_OUTPUT = String.raw`(?<!<)>>?\s*"?\$\{?RUNBOOK_OUTPUT\b`
 const REDIRECTED = new RegExp(TO_OUTPUT)
 const HEREDOC = new RegExp(String.raw`\bcat\s*${TO_OUTPUT}[^<]*<<-?\s*["']?(\w+)`)
 const GROUP_END = new RegExp(String.raw`^\s*\}\s*${TO_OUTPUT}`)
 const LINE_KEY = new RegExp(String.raw`^\s*${KEY}`)
 
-/** The key each command on `line` echoes, split at `;`, `&&`, `||` and `|`. */
 const echoed = (line: string, redirected: boolean) =>
   line
     .split(/;|&&|\|\|?/)
     .filter((command) => !redirected || REDIRECTED.test(command))
     .flatMap((command) => ECHOED.exec(command)?.[1] ?? [])
 
-/**
- * The keys `script` writes to `$RUNBOOK_OUTPUT` as written in it: a
- * `KEY=...` that an `echo` or `printf` writes to the file, a `KEY=` line of
- * a heredoc `cat` writes to it, and the keys the `echo`s of a `{ ... }`
- * group written to it write. A key the script computes is not one of them.
- */
 function writtenKeys(script: string): string[] {
   const lines = script.split("\n")
   const keys = new Set<string>()
@@ -104,18 +73,12 @@ function writtenKeys(script: string): string[] {
   return [...keys]
 }
 
-/** What a script task's props say: its script, as written or by file, and the outputs it declares. */
 interface ScriptWrites {
   readonly command?: string
   readonly path?: string
   readonly declared: ReadonlyArray<string>
 }
 
-/**
- * A script task's reading of props written for it, typed by its own props,
- * or undefined when they do not decode: such a block is a configuration
- * error, and never runs.
- */
 const scriptWrites =
   <P extends { readonly command?: string; readonly path?: string }>(task: {
     readonly props: Schema.Codec<P, unknown>
@@ -130,19 +93,12 @@ const scriptWrites =
         }
       : undefined
 
-/** The blocks that run a script whose outputs it writes to `$RUNBOOK_OUTPUT`, by name. */
 const SCRIPT_TASKS = new Map([
   [registry.Command.name, scriptWrites(registry.Command)],
   [registry.Check.name, scriptWrites(registry.Check)],
   [registry.Finish.name, scriptWrites(registry.Finish)],
 ])
 
-/**
- * Each key a Command, Check or Finish in `runbook` writes to `$RUNBOOK_OUTPUT`
- * and does not declare. The runbook is loaded with the files its blocks name,
- * as the app loads it: without them a script `path` is a `badFile` error, and
- * a block with any error has no props to read.
- */
 const undeclaredWrites = (runbook: string) =>
   loadRunbook(path.join(ROOT, runbook), registry, { appVersion: appVersion() }).pipe(
     Effect.map((parsed) => {
@@ -152,7 +108,6 @@ const undeclaredWrites = (runbook: string) =>
         const props =
           node._tag === "Configured" ? SCRIPT_TASKS.get(node.block.name)?.(node.props) : undefined
         if (props === undefined) return []
-        // A Finish with no final check has neither, and writes nothing.
         const script =
           props.command ??
           (props.path === undefined
@@ -181,8 +136,6 @@ describe("declared outputs, against the testdata runbooks", () => {
         ),
       ),
     ).toEqual([])
-    // The testdata reads 27 outputs between its runbooks, in block-outputs alone 12. With no
-    // registry, or one whose blocks didn't decode, there are none to check, and this passes.
     expect(reads.reduce((total, { checked }) => total + checked, 0)).toBeGreaterThanOrEqual(25)
     const blockOutputs = RUNBOOKS.indexOf("testdata/feature-demos/block-outputs/runbook.mdx")
     expect(reads[blockOutputs]?.checked).toBeGreaterThanOrEqual(12)

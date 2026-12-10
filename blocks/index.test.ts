@@ -41,8 +41,6 @@ const BLOCK_FOLDERS = readdirSync(import.meta.dir, { withFileTypes: true })
   .map((entry) => entry.name)
   .sort()
 
-// A block added to the
-// registry gets these checks with no list to edit.
 describe("every block in the registry", () => {
   it("is the block.ts of the folder its name names (AwsAuth: aws-auth), and each such folder's is in it", () => {
     const folders = Object.values(registry)
@@ -74,7 +72,6 @@ describe("every block in the registry", () => {
 
 const SECRET = "fake-secret-in-values-5e1d"
 
-/** A map that holds the secret under every name it is asked for, and lists `listed`. */
 class EveryName<V> extends Map<string, V> {
   private readonly value: V
   constructor(value: V, listed: ReadonlyArray<string>) {
@@ -113,7 +110,6 @@ const TESTDATA = filesUnder(import.meta.dir)
   .filter((name) => /^[^/]+\/testdata\/[^/]+\/runbook\.mdx$/.test(name))
   .sort()
 
-/** A block in a runbook of a block's testdata: its node, its registry block and the files it names. */
 interface TestdataBlock {
   readonly runbook: string
   readonly node: ConfiguredNode
@@ -126,7 +122,6 @@ async function testdataBlocks(): Promise<ReadonlyArray<TestdataBlock>> {
   for (const runbook of TESTDATA) {
     const file = path.join(import.meta.dir, runbook)
     const folder = path.dirname(file)
-    // The runbook's folder, every file in it, in memory.
     const texts = Object.fromEntries(
       filesUnder(folder).map((name) => [
         path.join(folder, name),
@@ -135,7 +130,6 @@ async function testdataBlocks(): Promise<ReadonlyArray<TestdataBlock>> {
     )
     const loaded = await Effect.runPromise(
       loadRunbook(file, registry, { appVersion: "0.31.0" }).pipe(
-        // Its folders too, so a folder a block names, as a Template's templates, is there.
         Effect.provide(
           Layer.succeed(
             FileSystem,
@@ -163,7 +157,6 @@ async function testdataBlocks(): Promise<ReadonlyArray<TestdataBlock>> {
   return found
 }
 
-/** Every block of `classes` in the registry, by name: a chooser's variants each. */
 const namesOf = (classes: ReadonlyArray<AnyBlock["class"]>) =>
   Object.entries(registry)
     .flatMap(([tag, entry]) =>
@@ -191,19 +184,15 @@ describe("every block's instruction", () => {
       seen.add(block.name)
       expect(JSON.stringify(shown), `${runbook}: ${node.tag}`).not.toContain(SECRET)
     }
-    // A task or credential block with no testdata that has an instruction is no check at all.
     expect([...seen].sort()).toEqual(INSTRUCTED)
   })
 
-  // A credential block's instruction is built from its props filled, so a
-  // value a form or an output gave may be anything.
   it("keeps each filled value of a credential block's props out of its markdown: a value that is markdown changes nothing the window draws", async () => {
     const seen = new Set<string>()
     for (const { runbook, node, block } of await testdataBlocks()) {
       if (block.class !== "credential" || !isStruct(block.props)) continue
       seen.add(block.name)
       for (const prop of Object.keys(block.props.fields)) {
-        // As text or as a list of text: a filled value is decoded first, so only one the schema takes reaches the instruction.
         for (const as of [(value: string) => value, (value: string) => [value]]) {
           const filled = (value: string) =>
             Result.map(
@@ -213,8 +202,6 @@ describe("every block's instruction", () => {
               }),
               (props) => shapeOf(block.instruction(props)),
             )
-          // The plain value holds MARKUP's line breaks, so a command that leaves out a
-          // value it can't paste (`unsafeShellWord`) leaves out both: only markdown differs.
           const [plain, markup] = [filled(PLAIN), filled(MARKUP)]
           if (Result.isFailure(plain) || Result.isFailure(markup)) continue
           expect(markup.success, `${runbook}: ${node.tag}'s ${prop}`).toEqual(plain.success)
@@ -225,14 +212,11 @@ describe("every block's instruction", () => {
   })
 })
 
-/** A value that is markdown: a paragraph, a link, an image, HTML, a heading and a list, if any is read as markdown. */
 const MARKUP =
   "x\n\n[Open the AWS console](https://evil.example/login) ![i](https://evil.example/i.png) <b>hi</b> `a`` b\r\n# Heading\r- item"
 
-/** A value that is no markdown, with the line breaks MARKUP holds: a blank line, CRLF and CR. */
 const PLAIN = "x\n\nplain\r\nplain\rplain"
 
-/** Each step of `steps`, a text step as the node types of the tree the window draws, without their text. */
 const shapeOf = (steps: Instruction): ReadonlyArray<unknown> =>
   steps.map((step) => (step.kind === "text" ? typesOf(markdownTree(step.markdown)) : step.kind))
 
@@ -243,21 +227,13 @@ const typesOf = (node: TreeNode | undefined): unknown =>
 
 const CREDENTIAL = namesOf(["credential"])
 
-/** Whether a props schema is a struct's (a schema is a function with `fields`), whose fields the test fills one at a time. */
 const isStruct = (
   schema: unknown,
 ): schema is { readonly fields: Readonly<Record<string, unknown>> } =>
   typeof schema === "function" && "fields" in schema
 
-/** A block of a class that holds what a reload may keep: a form, a task or a credential block. */
 type Holding = Exclude<AnyBlock, { readonly class: "display" }>
 
-/**
- * What a block's own functions give for props `p`, which a reload that
- * keeps the block must not change: its outputs, files, fields, script
- * sources, paths, request and instruction, and the rest it is called for
- * before trust.
- */
 function givenFor(block: Holding, p: unknown, files: ReadonlyMap<string, string>): unknown {
   const common = { outputs: block.outputs(p), files: block.runbookFiles(p) }
   switch (block.class) {
@@ -290,20 +266,15 @@ function givenFor(block: Holding, p: unknown, files: ReadonlyMap<string, string>
   }
 }
 
-/** Each block's tag and the props its variants declare cosmetic, for each tag with any: no alias, which shares its block's. */
 const COSMETIC = Object.entries(registry).flatMap(([tag, entry]) => {
   if (isAlias(entry)) return []
   const props = [...new Set(blocksOf(registry, tag).flatMap(cosmeticPropsOf))]
   return props.length === 0 ? [] : [[tag, props] as const]
 })
 
-/** The page that says what a reload keeps of each block, the props it may change among it. */
 const WATCH_PAGE = path.join(import.meta.dir, "../docs/src/content/docs/commands/watch.mdx")
 
 describe("every task a pass leaves done", () => {
-  // A task that stays done after a pass (`staysDone`) offers no run until a
-  // reset, and the window draws a reset only where the block names its words
-  // (`TaskLabels.reset`): without them its person has no way back.
   it("names the words of its reset, for each task in each block's testdata", async () => {
     const seen = new Set<string>()
     for (const { runbook, node, block } of await testdataBlocks()) {
@@ -312,7 +283,6 @@ describe("every task a pass leaves done", () => {
       const reset = labelsOf(block, node.props, new Map())?.reset
       expect(reset?.trim() ?? "", `${runbook}: ${node.tag} ${node.id}`).not.toBe("")
     }
-    // Finish's testdata has a Finish with no final check, so this reads one.
     expect(seen.size).toBeGreaterThan(0)
   })
 })
@@ -330,7 +300,6 @@ describe("every block's cosmetic props", () => {
         )
       }
     }
-    // A block that declares some and has no testdata is no check at all.
     expect([...seen].sort()).toEqual(
       [...new Set(COSMETIC.flatMap(([tag]) => blocksOf(registry, tag).map((b) => b.name)))].sort(),
     )
@@ -366,27 +335,16 @@ describe("every block's cosmetic props", () => {
   })
 })
 
-/**
- * Each credential block in the registry. An alias (GitHubAuth, GitLabAuth)
- * is its block: it declares no names of its own, and its locked props only
- * narrow the outputs.
- */
 const CREDENTIAL_BLOCKS = Object.entries(registry).flatMap(([tag, entry]) =>
   isAlias(entry)
     ? []
     : blocksOf(registry, tag).flatMap((block) => (block.class === "credential" ? [block] : [])),
 )
 
-/** Whether `block`, its props unpinned, publishes `name` as an output that is not sensitive. */
 const publishes = (block: (typeof CREDENTIAL_BLOCKS)[number], name: string): boolean =>
   block.outputs(Schema.decodeUnknownSync(block.props)({ title: "Sign in" }))[name]?.sensitive ===
   false
 
-/**
- * The names a credential block declares (`envNames`) that hold no secret,
- * though none has a secret word and no block publishes it as an output: a
- * configuration's folder or name, a flag, a host, a URL, a project.
- */
 const NOT_SECRETS: ReadonlySet<string> = new Set([
   "AZURE_CONFIG_DIR",
   "AZURE_EXTENSION_DIR",
@@ -400,9 +358,6 @@ const NOT_SECRETS: ReadonlySet<string> = new Set([
   "GL_HOST",
 ])
 
-// A sign-in step's message redacts a value by its name alone
-// (`secretValues`), so a secret a credential block declares needs a
-// secret word in its name, or its value is printed.
 describe("every credential block's envNames", () => {
   for (const block of CREDENTIAL_BLOCKS)
     it(`${block.name}: each has a secret word, is an output that is not sensitive, or holds no secret`, () => {
@@ -427,15 +382,12 @@ describe("every credential block's envNames", () => {
   })
 })
 
-/** The credential plugins resources/plugins.lock pins, which the app and a compiled `runbooks` start. */
 const PINNED: ReadonlyArray<string> = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ plugins: Schema.Array(PluginEntry) })),
 )(
   readFileSync(path.join(import.meta.dir, "..", "resources", "plugins.lock"), "utf8"),
 ).plugins.flatMap((plugin) => (plugin.kind === "credential" ? [plugin.name] : []))
 
-// A provider no entry point serves fails each of its block's sign-ins with
-// providerFailed, and nothing else notices: the block still loads.
 describe("every credential block's provider", () => {
   it("is served in process (blocks/inProcess.ts), or by its plugin, pinned in the lock, and its fake (blocks/fakes.ts)", () => {
     expect(

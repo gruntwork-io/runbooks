@@ -1,12 +1,3 @@
-/**
- * Can the renderer carry Effect Schema? The window talks to the engine
- * through its client (packages/app-renderer/src/engine.ts), which makes an
- * `RpcClient` of the whole engine protocol, and decodes every event with
- * the protocol's schemas. This bundles exactly that for the browser with
- * Vite and checks that the result needs nothing from Node, never evaluates
- * code (so the app's CSP can drop 'unsafe-eval'), runs, and stays within a
- * size budget.
- */
 import { afterAll, beforeAll, describe, expect, it } from "bun:test"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -16,9 +7,7 @@ import { build, type Rollup } from "vite"
 
 const ROOT = path.resolve(import.meta.dir, "..")
 const PROTOCOL = path.join(ROOT, "packages/core/src/engine/protocol.ts")
-/** The window's client of the engine, which reaches every command, answer and error of the protocol. */
 const CLIENT = path.join(ROOT, "packages/app-renderer/src/engine.ts")
-/** What the window imports: its client of the engine, the protocol's events, and Schema to decode them with. */
 const ENTRY_ID = "renderer-bundle-entry"
 
 /**
@@ -88,8 +77,7 @@ describe("the renderer bundle of the window's client of the engine and its event
   it("imports nothing, from Node or anywhere else", () => {
     expect(chunk.imports).toEqual([])
     expect(chunk.dynamicImports).toEqual([])
-    // Vite stands an empty module in for each of Node's that a browser
-    // bundle imports, so a Node import shows here, not in `imports`.
+    // Vite stands an empty module in for each Node module a browser bundle imports, so one shows here.
     expect(chunk.moduleIds.filter((id) => id.includes("__vite-browser-external"))).toEqual([])
   })
 
@@ -99,9 +87,7 @@ describe("the renderer bundle of the window's client of the engine and its event
   })
 
   it("runs, and decodes an event as the window will, with eval and Function trapped", async () => {
-    // What a CSP without 'unsafe-eval' does: any attempt to evaluate a string
-    // throws. `eval` is swapped through Reflect because the test replaces it,
-    // never calls it, and no-eval flags any reference to the name.
+    // `eval` is swapped through Reflect: the test never calls it, and no-eval flags any reference by name.
     const realEval: unknown = Reflect.get(globalThis, "eval")
     const realFunction = globalThis.Function
     const refuse = () => {
@@ -141,9 +127,7 @@ describe("the renderer bundle of the window's client of the engine and its event
     ).toBeLessThan(MAX_GZIP_BYTES)
   })
 
-  // The protocol reads a few things from these two, from the small modules
-  // beside them. Each loads far more than the window reads (every parse
-  // schema, buildRunEnv), and the budget alone would absorb either.
+  // Each loads far more than the window reads, and the size budget alone would absorb either.
   it("loads neither document/document.ts nor engine/env.ts", () => {
     const loaded = chunk.moduleIds.filter((id) =>
       /document\/document\.ts$|engine\/env\.ts$/.test(id),

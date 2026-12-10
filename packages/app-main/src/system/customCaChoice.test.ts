@@ -29,7 +29,6 @@ const KEY_FILE = path.join(FIXTURES, "ca-key.pem")
 const LEAF_FILE = path.join(FIXTURES, "localhost-cert.pem")
 const CA = new X509Certificate(readFileSync(CA_FILE)).toString()
 const LEAF = new X509Certificate(readFileSync(LEAF_FILE)).toString()
-/** What main trusts of `file`, read as main reads it. */
 const trustedOf = (file: string) => trustedFrom(file, parseCustomCa(readFileSync(file)))
 
 let folder: string
@@ -75,14 +74,6 @@ describe("Choose File…", () => {
     expect(chooseDialogOptions("/certs/corp/ca.pem").defaultPath).toBe("/certs/corp")
   })
 
-  /**
-   * Chooses `picked` (undefined: cancels) over the app's engine; gives what
-   * it asked, said, trusted and saved, and what main's TLS was given last.
-   * Given `before`, the setting names it first; given `trusting`, main
-   * trusts that file first. `settingsText` is the settings file at start;
-   * `lockSettings` makes the settings file's folder read-only, and
-   * `bundleGone` takes the bundle's folder away, as the choice starts.
-   */
   const choosing = (
     picked: string | undefined,
     options: {
@@ -110,7 +101,6 @@ describe("Choose File…", () => {
       tls,
       env: {},
       log: () => {},
-      // The Custom CA Certificate dialog never reads the OS store again.
       coldRead: () => Effect.die(new Error("The dialog read the OS trust store.")),
     })
     if (options.trusting !== undefined) trust.trustCustom(trustedOf(options.trusting))

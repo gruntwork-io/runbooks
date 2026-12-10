@@ -4,10 +4,7 @@ import { makeEngineClient } from "../engine.ts"
 import { type FakeMain, fakeMain } from "../fakeMain.ts"
 import { installDom } from "../testDom.ts"
 
-// The files package's palette command (commands.ts) in the window
-// (app.tsx): Show or Hide generated files, over a main with a runbook open
-// whose session has generated nothing yet. jsdom has no media queries: a
-// test gives the window its width (`layout`).
+// jsdom has no media queries: a test gives the window its width (`layout`).
 const uninstall = installDom()
 afterAll(uninstall)
 const { App } = await import("../app.tsx")
@@ -43,7 +40,6 @@ const VIEW = {
   problems: [],
 }
 
-/** A main with a runbook open, whose session has generated no files and registered no repository. */
 const runbookMain = () =>
   fakeMain((tag) => {
     if (tag === "ListSessions")
@@ -121,7 +117,6 @@ async function windowOver(main: FakeMain, heading: string) {
   return { user, container }
 }
 
-/** The rows of the palette's group `heading`, as their text says them. */
 const groupRows = (heading: string) => {
   const palette = screen.getByRole("dialog", { name: "Command Palette" })
   const group = [...palette.querySelectorAll("[cmdk-group]")].find(
@@ -168,7 +163,6 @@ describe("Show generated files", () => {
     await user.keyboard("artifacts{Enter}")
     await closed()
     expect(split().dataset.files).toBe("hidden")
-    // The panel's own button says the same.
     await user.click(screen.getByRole("button", { name: "Show generated files" }))
     await user.keyboard("{Control>}k{/Control}")
     expect(groupRows("Navigate").at(-1)).toBe("Hide generated files")
@@ -201,8 +195,6 @@ describe("Show generated files", () => {
     const split = () => container.querySelector<HTMLElement>(".files-split")!
     await user.click(screen.getByRole("button", { name: "Code" }))
     expect(split().dataset.narrow).toBe("files")
-    // What the window shows as each heading scrolls into view: the
-    // palette's rows scroll too.
     const prototype = globalThis.window.Element.prototype
     const own = prototype.scrollIntoView
     const scrolled: string[] = []
@@ -245,7 +237,6 @@ describe("Show generated files", () => {
     await user.keyboard("{Control>}k{/Control}")
     await user.keyboard("artifacts{Enter}")
     await closed()
-    // Shown beside the runbook; narrower, the runbook shows in its place.
     window.resize(false)
     await user.keyboard("{Control>}k{/Control}")
     expect(groupRows("Navigate").at(-1)).toBe("Show generated files")

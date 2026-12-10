@@ -4,11 +4,6 @@ import { INVISIBLE_CHARACTER, MAX_MARKS, ScriptFiles } from "@runbooks/core/prot
 import { copyFired } from "./test-utils/copy.ts"
 import { installDom } from "./testDom.ts"
 
-// A script in a box to copy (`ScriptCode`), in a jsdom page (testDom.ts): a
-// copy of any part of it puts the script's own characters on the clipboard,
-// in the page's own words, and leaves what it can't read to the browser.
-// The scripts and the ranges are drawn from a seeded generator, and each
-// copy is checked against the script itself.
 const uninstall = installDom()
 afterAll(uninstall)
 const { ScriptCode, ScriptText } = await import("./scriptText.tsx")
@@ -22,7 +17,6 @@ afterEach(() => {
 const INVISIBLE = new RegExp(INVISIBLE_CHARACTER.source, "u")
 const INVISIBLE_EACH = new RegExp(INVISIBLE_CHARACTER.source, "gu")
 
-/** A random number in [0, 1), the same sequence for the same seed. */
 function generator(seed: number): () => number {
   let state = seed
   return () => {
@@ -33,14 +27,11 @@ function generator(seed: number): () => number {
   }
 }
 
-/** Characters a script holds that a reader doesn't see: one of each kind, astral ones too, each its own run. */
 const HIDDEN = [
   0x202e, 0x200b, 0x2066, 0xfeff, 0xad, 0x08, 0xe0041, 0xe0042, 0x3164, 0x200d, 0x1d173,
 ]
-/** What a script holds besides: letters, lines, a pair of surrogates, markup. */
 const PLAIN = ["a", "b c", " ", "\n", "\t", "\r\n", "\u{1F600}", "é", "<b>&amp;", "'\"", "x"]
 
-/** A script of `parts` pieces, hidden characters among them, in runs of up to three. */
 function scriptOf(random: () => number, parts: number): string {
   const pick = <T,>(of: ReadonlyArray<T>): T => of[Math.floor(random() * of.length)] as T
   let script = ""
@@ -69,10 +60,6 @@ function select(from: readonly [Node, number], to: readonly [Node, number]): Ran
   return range
 }
 
-/**
- * A copy fired at `from`, as the browser fires it: what the page put on
- * the clipboard, and whether the browser was left to copy the selection.
- */
 function copying(from: Element) {
   const held = new Map<string, string>()
   const clipboardData = {
@@ -98,7 +85,6 @@ describe("a copy of a script's box", () => {
           script,
           copy: { text: script, types: ["text/plain"], leftToBrowser: false },
         })
-        // The page draws the marks, never the characters.
         expect(pre.innerHTML).not.toMatch(INVISIBLE)
       } else
         expect({ script, copy }).toEqual({
@@ -107,7 +93,6 @@ describe("a copy of a script's box", () => {
         })
       unmount()
     }
-    // Most of the scripts held one: the loop copied something.
     expect(marked).toBeGreaterThan(200)
   })
 
@@ -126,7 +111,6 @@ describe("a copy of a script's box", () => {
       if (!INVISIBLE.test(script)) continue
       const { pre, code, unmount } = drawn(script)
       const parts = Array.from(code.childNodes)
-      // What each part stands for: [start, end) in the script, and whether it is a mark.
       const spans: { start: number; end: number; mark: boolean }[] = []
       let at = 0
       for (const part of parts) {
@@ -139,7 +123,6 @@ describe("a copy of a script's box", () => {
         at += length
       }
       expect(at).toBe(script.length)
-      // Each place a range can start or end in, with the place it is in the script for each side.
       const places: {
         node: Node
         offset: number
@@ -172,7 +155,6 @@ describe("a copy of a script's box", () => {
       for (let r = 0; r < 6; r++) {
         let first = places[Math.floor(random() * places.length)]!
         let last = places[Math.floor(random() * places.length)]!
-        // In document order, as a range's start is before its end.
         const before = globalThis.document.createRange()
         before.setStart(first.node, first.offset)
         before.collapse(true)
@@ -188,7 +170,6 @@ describe("a copy of a script's box", () => {
           range: [first.offset, last.offset],
           text: expected,
         })
-        // What it left to the browser is what it did not copy itself.
         expect(copy.leftToBrowser).toBe(expected === undefined)
         void range
         copied++
@@ -218,18 +199,14 @@ describe("a copy of a script's box", () => {
     outside.textContent = "beyond the box"
     container.append(outside)
     const [first] = Array.from(code.childNodes)
-    // A caret in the text, with nothing selected.
     select([first!, 1], [first!, 1])
     expect(copying(code)).toEqual({ text: undefined, types: [], leftToBrowser: true })
-    // A range that starts or ends outside the box.
     select([first!, 0], [outside.firstChild!, 4])
     expect(copying(code)).toEqual({ text: undefined, types: [], leftToBrowser: true })
     select([outside.firstChild!, 1], [first!, 2])
     expect(copying(code)).toEqual({ text: undefined, types: [], leftToBrowser: true })
-    // A selection of two ranges, as Firefox makes one.
     const whole = globalThis.document.createRange()
     whole.selectNodeContents(pre)
-    // The page's own method is replaced for the copy, and its prototype's is back once the replacement is deleted.
     Object.defineProperty(globalThis.document, "getSelection", {
       configurable: true,
       value: () => ({ rangeCount: 2, getRangeAt: () => whole }),
@@ -245,7 +222,6 @@ describe("a copy of a script's box", () => {
 
   it("is left to the browser for a drawing that does not add up to the script", () => {
     const { pre, code } = drawn("ab\u202Ecd\u200B")
-    // Another script's drawing in the box: one of its marks is gone.
     code.querySelector("mark")?.remove()
     globalThis.document.getSelection()?.selectAllChildren(pre)
     expect(copying(pre)).toEqual({ text: undefined, types: [], leftToBrowser: true })
@@ -270,7 +246,6 @@ describe("a text drawn in colours", () => {
   const coloured = (text: string, classed: ReadonlyArray<readonly [string, string]> | undefined) =>
     render(<ScriptText text={text} classed={classed} />).container
 
-  /** What a reader is told of each mark, in order: what it says, and where it is. */
   const marksOf = (box: Element) =>
     Array.from(box.querySelectorAll("mark"), (mark) => [mark.textContent, mark.title])
 
@@ -290,7 +265,6 @@ describe("a text drawn in colours", () => {
       ["x", "ab"],
       ["y", "cd\n"],
     ])
-    // The text outside the parts is no element, and no element is in another.
     expect(box.lastChild?.textContent).toBe("ef")
     expect(box.querySelectorAll("span span, span mark, mark span")).toHaveLength(0)
     expect(box.innerHTML.match(INVISIBLE_EACH)).toBeNull()
@@ -320,7 +294,6 @@ describe("a text drawn in colours", () => {
     for (let seed = 1; seed <= 60; seed++) {
       const random = generator(seed)
       const text = scriptOf(random, 40)
-      // Cut at random places, into parts of random classes.
       const classed: Array<readonly [string, string]> = []
       for (let at = 0; at < text.length;) {
         const end = Math.min(text.length, at + 1 + Math.floor(random() * 6))
@@ -351,9 +324,6 @@ describe("a text drawn in colours", () => {
     expect(box.textContent).toBe(coloured(text, undefined).textContent)
   })
 
-  // Parts of the text's own length, whose characters are not the text's, are
-  // not the text: drawn from them, a hidden character of the parts, where the
-  // text has none, would reach the page raw.
   describe("draws the text, as it is drawn plain, for parts that are as long as it, and are not it", () => {
     const expectPlain = (text: string, classed: ReadonlyArray<readonly [string, string]>) => {
       const box = coloured(text, classed)
@@ -386,8 +356,6 @@ describe("a text drawn in colours", () => {
       ])
     })
 
-    // A run of hidden characters, one of which the parts lose at its end, for a character
-    // of another part: the drawing must end, as the plain text's does.
     it("with a part that loses the last character of a run, and another that gains one", () => {
       expectPlain("ab\u200B\u200B\u200B", [
         ["x", "ab\u200B\u200B"],
@@ -406,9 +374,6 @@ describe("a text drawn in colours", () => {
   })
 })
 
-// A joiner or a tag character is no mark where it is in a recommended emoji sequence (Unicode's RGI list), drawn as
-// one emoji, and is one anywhere else: the window reads the same rule as the engine does. Built with fromCodePoint,
-// so no file holds one as the character itself.
 describe("a text with emoji", () => {
   const ZWJ = String.fromCodePoint(0x200d)
   const SMILE = String.fromCodePoint(0x1f600)

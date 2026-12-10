@@ -55,11 +55,9 @@ const blockId = Schema.decodeSync(BlockId)
 const contentHash = Schema.decodeSync(ContentHash)
 const hashOf = (digit: string) => contentHash(`sha256:${digit.repeat(64)}`)
 
-/** A session id as the engine makes one, numbered. */
 const idOf = (n: number) => sessionId(`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`)
 const ID = idOf(1)
 
-/** Runs `program` against a store over `database` on the test clock, and gives every warning it logged. */
 const withStore = async <A, E>(
   program: Effect.Effect<A, E, SessionStore>,
   options: { readonly database?: MemorySessionDatabase; readonly cipher?: TestCipherOptions } = {},
@@ -79,7 +77,6 @@ const withStore = async <A, E>(
   return { result, warnings }
 }
 
-/** The session `latest` gives to resume, if it gives one. */
 const resumable = (latest: LatestSession): Option.Option<SavedSession> =>
   latest._tag === "Resumable" ? Option.some(latest.session) : Option.none()
 
@@ -100,7 +97,6 @@ const values = (named: Record<string, string | null>): Saved => ({
   payload: { values: named },
 })
 
-/** When the saved runs' lines were taken. */
 const LOGGED_AT = DateTime.makeUnsafe(86_400_000)
 
 const DONE: Saved = {
@@ -148,7 +144,6 @@ const LOGIN: Saved = {
   },
 }
 
-/** Whether `text` shows in any saved payload as it lies in the database. */
 const inClear = (database: MemorySessionDatabase, text: string) =>
   database.events().some((row) => new TextDecoder("latin1").decode(row.payload).includes(text))
 
@@ -365,7 +360,6 @@ describe("saving a session", () => {
       database.failing.add(call)
     const { result, warnings } = await withStore(
       Effect.gen(function* () {
-        // The session opens all the same, its row not saved, and says nothing of it yet.
         const saver = yield* keep()
         const failed = yield* Effect.all([
           Effect.flip(saver.saveRow),
@@ -402,7 +396,6 @@ describe("saving a session", () => {
       Effect.gen(function* () {
         const saver = yield* keep()
         database.failing.delete("putSession")
-        // A state needs its session's row.
         const before = yield* Effect.flip(saver.put(blockId("form"), values({ a: "1" }), {}))
         yield* saver.saveRow
         yield* saver.put(blockId("form"), values({ a: "1" }), {})
@@ -608,7 +601,6 @@ describe("a session's name", () => {
     const { result, warnings } = await withStore(
       Effect.gen(function* () {
         const store = yield* SessionStore
-        // Another Runbooks took the name after the engine checked it.
         yield* store.keep({
           id: idOf(2),
           name: "prod-deploy",
@@ -641,7 +633,6 @@ describe("a session's name", () => {
         const trusting = yield* Effect.forkChild(saver.trust(hashOf("d")))
         yield* Deferred.await(saving.reached)
         database.holding.delete("putSession")
-        // Started at once, the rename goes as far as it can before the trust's save ends.
         const renaming = yield* Effect.forkChild(saver.rename("prod-deploy"), {
           startImmediately: true,
         })
@@ -703,7 +694,6 @@ describe("the saved sessions", () => {
         yield* TestClock.setTime(3_000)
         yield* keepAs(3, RUNBOOK, "/work/app")
         yield* TestClock.setTime(4_000)
-        // Launched from no folder: the most recent of all.
         yield* keepAs(4)
         const found = {
           empty,
@@ -713,7 +703,6 @@ describe("the saved sessions", () => {
           latest: yield* ask(),
           read: Option.map(yield* store.saved(idOf(2)), ({ launchedFrom }) => launchedFrom),
         }
-        // A row the engine did not make is none to resume.
         yield* store.keep({
           id: sessionId("../elsewhere"),
           name: "elsewhere",
@@ -753,7 +742,6 @@ describe("the saved sessions", () => {
         yield* TestClock.setTime(3_000)
         yield* keepAs(3)
         const page = yield* store.list(2)
-        // A row whose id the engine did not make is no session to list.
         yield* store.keep({
           id: sessionId("../elsewhere"),
           name: "elsewhere",
@@ -811,7 +799,6 @@ describe("the saved sessions", () => {
         yield* saver.finish(1_500)
         const found = yield* store.find(idOf(1))
         const saved = yield* store.saved(idOf(1))
-        // Resumed by the person, it is kept again with its finish.
         yield* store.keep({
           id: idOf(1),
           name: "session-1",
@@ -932,7 +919,6 @@ describe("a finished session", () => {
     )
     expect(Option.map(result.before, ({ id }) => id)).toEqual(Option.some(idOf(1)))
     expect(result.afterFinish).toEqual({ _tag: "Finished", at: 2_500, name: "session-2" })
-    // The unfinished one, used since, is the most recently used again.
     expect(Option.map(result.afterUse, ({ id }) => id)).toEqual(Option.some(idOf(1)))
   })
 
@@ -972,7 +958,7 @@ describe("a run's saved log", () => {
   })
 
   it("counts characters as JavaScript counts a string's length, in UTF-16 code units: an emoji is two", () => {
-    // Five lines of 16,384 code units each, 8,193 characters to a person: four come to the bound, and the fifth is over it.
+    // Five lines of 16,384 code units each, 8,193 characters to a person: four fit the bound, the fifth is over it.
     const emoji = String.fromCodePoint(0x1f600)
     const wide = ["a", "b", "c", "d", "e"].map((c) => out(`${emoji.repeat(8_191)}${c}${c}`))
     expect(wide.map(({ text }) => text.length)).toEqual(wide.map(() => 16_384))
@@ -992,7 +978,6 @@ describe("the files a run touched, saved", () => {
   })
 
   it(`keep the first that come to at most ${MAX_SAVED_FILES_CHARS} characters of JSON, and say there were more`, () => {
-    // Four files of a quarter of the bound each, as saved: their JSON and a comma.
     const saved = JSON.stringify(file("/")).length + 1
     const quarter = (c: string) => file(`/${c.repeat(MAX_SAVED_FILES_CHARS / 4 - saved)}`)
     const four = ["a", "b", "c", "d"].map(quarter)
@@ -1007,7 +992,7 @@ describe("the files a run touched, saved", () => {
   })
 
   it("count characters as JavaScript counts a string's length, in UTF-16 code units: an emoji is two", () => {
-    // Four files of a quarter of the bound each, made mostly of emoji: counted as people count, they would take half of it, and a fifth would fit.
+    // Four files of a quarter of the bound each, mostly emoji: counted as people count, a fifth would fit.
     const emoji = String.fromCodePoint(0x1f600)
     const saved = JSON.stringify(file("/")).length + 1
     const left = MAX_SAVED_FILES_CHARS / 4 - saved
@@ -1101,14 +1086,12 @@ describe("the generated files a person reviewed, saved", () => {
   })
 
   it(`keep the first files whose paths and hashes come to at most ${MAX_SAVED_REVIEWED_CHARS} characters of JSON`, () => {
-    // Four files of a quarter of the bound each, as saved: their JSON and a comma.
     const quarter = (c: string) => c.repeat(MAX_SAVED_REVIEWED_CHARS / 4 - '{"path":""}'.length - 1)
     const four = new Map(["a", "b", "c", "d"].map((c) => [quarter(c), {}] as const))
     const paths = (reviewed: ReadonlyMap<string, object>) =>
       savedReviewOf(reviewed).files.map(({ path }) => path)
     expect(paths(four)).toEqual(Array.from(four.keys()))
     expect(paths(new Map([...four, ["e", {}]]))).toEqual(Array.from(four.keys()))
-    // The commas count: four whose JSON alone is a quarter each don't fit.
     const tight = ["a", "b", "c", "d"].map((c) =>
       c.repeat(MAX_SAVED_REVIEWED_CHARS / 4 - '{"path":""}'.length),
     )
@@ -1116,7 +1099,6 @@ describe("the generated files a person reviewed, saved", () => {
   })
 
   it(`keep their texts while those come to at most ${MAX_SAVED_REVIEWED_TEXT_CHARS} characters of JSON, a file past that without its text`, () => {
-    // Two texts of half the bound each, as saved: their JSON and its key.
     const half = "x".repeat(MAX_SAVED_REVIEWED_TEXT_CHARS / 2 - 2 - ',"text":'.length)
     const texts = (reviewed: ReadonlyMap<string, { text?: string }>) =>
       savedReviewOf(reviewed).files.map(({ path, text }) => [path, text?.length])
@@ -1275,7 +1257,6 @@ describe("retention", () => {
   const DAY = 24 * 60 * 60 * 1000
   const NOW = 1_000 * DAY
 
-  /** The sessions retention drops, with `used` sessions saved, each used at the time given. */
   const expiredAmong = async (used: ReadonlyArray<readonly [string, number]>) => {
     const database = memorySessionDatabase()
     const { result } = await withStore(
@@ -1339,7 +1320,6 @@ const RESUMED_RUNBOOK = [
 const documentOf = async (runbook: string, script = "echo deploy") => {
   const parsed = await Effect.runPromise(
     Effect.gen(function* () {
-      // A script is read only from inside the runbook's folder.
       yield* (yield* FileSystem).mkdir("/rb")
       return yield* loadRunbook(RUNBOOK, TOY_REGISTRY, { appVersion: "0.31.0" })
     }).pipe(Effect.provide(makeTestFileSystem({ [RUNBOOK]: runbook, "/rb/deploy.sh": script }))),
@@ -1348,7 +1328,6 @@ const documentOf = async (runbook: string, script = "echo deploy") => {
   return parsed.document
 }
 
-/** A state read back as saved by `version` for `document` as it is, `deploy`'s with its script's hash. */
 const readEvent = (
   document: RunbookDocument,
   block: string,
@@ -1462,7 +1441,6 @@ describe("resuming a saved session", () => {
     )
     expect(untouched.resumed.problems).toEqual([{ _tag: "RunbookChanged", blocks: [] }])
 
-    // Trust saved for a hash that differs from the document's only in its last character is lost too.
     const held = textChanged.hash.combined
     const nearly = Option.some(contentHash(`${held.slice(0, -1)}${held.endsWith("0") ? "1" : "0"}`))
     const formOnly = [readEvent(textChanged, "form", values({}))]
@@ -1479,7 +1457,6 @@ describe("resuming a saved session", () => {
     if (run === undefined || !("class" in run) || run.class !== "task")
       throw new Error("no toy Run")
     const toPath = Schema.decodeSync(RunbookPath)
-    // As a template's config names its dependencies.
     const registry = {
       ...TOY_REGISTRY,
       Bundle: { ...run, runbookFilesFrom: () => [toPath("shared")] },
@@ -1506,7 +1483,6 @@ describe("resuming a saved session", () => {
   })
 
   it("takes back the run of the first of two blocks with one id, by its own files", async () => {
-    // The second is misconfigured (duplicateId) and names no file; the id is the first's.
     const document = await documentOf(
       `${RESUMED_RUNBOOK}\n\n<Run id="deploy" command="echo again" />`,
     )

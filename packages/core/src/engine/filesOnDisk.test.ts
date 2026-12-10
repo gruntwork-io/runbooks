@@ -12,7 +12,6 @@ const at = Schema.decodeSync(RunbookPath)
 const toHash = Schema.decodeSync(ContentHash)
 const hashOf = (text: string) => toHash(`sha256:${createHash("sha256").update(text).digest("hex")}`)
 
-/** A file's text as a FileFact holds it: with its bytes, and 0644 bits. */
 function textAt(path: string, text: string): FileText {
   return { path, text, bytes: new TextEncoder().encode(text), mode: 0o644 }
 }
@@ -23,7 +22,6 @@ const file = (path: string, text: string): FileFact => ({
   texts: [textAt(path, text)],
 })
 
-/** A folder a block names, holding `files`, by path. */
 const folder = (name: string, files: Readonly<Record<string, string>>): FileFact => ({
   _tag: "Found",
   hash: hashOf(`${name}:${JSON.stringify(files)}`),
@@ -32,7 +30,6 @@ const folder = (name: string, files: Readonly<Record<string, string>>): FileFact
 
 const lines = (...all: ReadonlyArray<string>) => all.map((line) => `${line}\n`).join("")
 
-/** What a block naming `named` shows, the session holding `held` and the disk `disk`. */
 const shown = (
   named: ReadonlyArray<string>,
   held: Readonly<Record<string, FileFact>>,
@@ -221,8 +218,6 @@ describe("a block's files on disk", () => {
     const alone = shown(["0.sh"], held, { "0.sh": outside })?.files[0]
     const reason = alone?._tag === "Unreadable" ? alone.reason : ""
     const left = LIMITS.maxDiffChars - "0.sh".length - reason.length - "a.sh".length
-    // A line costs one character more than half of what is left, with its
-    // ending: one fits, and a second would, were any cost left uncounted.
     const line = "x".repeat(Math.floor(left / 2))
     const disk = {
       "0.sh": outside,
@@ -234,7 +229,6 @@ describe("a block's files on disk", () => {
     expect(onDisk?.files.map(({ path }) => path)).toEqual([at("0.sh"), at("a.sh")])
     const [, kept] = onDisk?.files ?? []
     expect(kept?._tag === "Changed" ? kept.hunks.map((hunk) => hunk.lines.length) : []).toEqual([1])
-    // What the bound keeps is what the protocol's own check allows.
     expect(Schema.is(FilesOnDisk)(onDisk)).toBe(true)
   })
 

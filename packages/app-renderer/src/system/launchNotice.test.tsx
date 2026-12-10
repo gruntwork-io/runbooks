@@ -5,10 +5,6 @@ import { makeEngineClient } from "../engine.ts"
 import { fakeMain } from "../fakeMain.ts"
 import { installDom } from "../testDom.ts"
 
-// What the window says of the runbook the app's own launch named when it
-// did not open (`TakeLaunchNotice`), in a jsdom page (testDom.ts), over the
-// real engine client and a main at the bridge that answers it. Each value
-// is the JSON main sends.
 const uninstall = installDom()
 afterAll(uninstall)
 const { cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
@@ -19,7 +15,6 @@ const { pageSources } = await import("../pageSources.ts")
 const { makeWindowCommands } = await import("../palette/windowCommands.ts")
 const { makeDialogOpener } = await import("./customCaDialog.tsx")
 
-/** As main keeps it for a path with nothing there (packages/app-main/src/launch.ts `noticeOf`). */
 const MISSING = {
   type: "error",
   message: "Runbooks could not open /work/missing",
@@ -33,7 +28,6 @@ afterEach(async () => {
   scope = undefined
 })
 
-/** The window, drawn as main.tsx draws it, over a main with no session open that answers `TakeLaunchNotice` with `notice`. */
 async function launched(notice: unknown) {
   const main = fakeMain(
     (tag) => (tag === "ListSessions" ? [] : tag === "TakeLaunchNotice" ? notice : undefined),

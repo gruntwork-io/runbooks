@@ -4,12 +4,6 @@ import * as nodeFs from "node:fs"
 import * as os from "node:os"
 import * as nodePath from "node:path"
 
-// Check with a real bash, the real file system and the real engine, through
-// the `runbooks test` entry point, as an author runs it: no window. The
-// check runs with only PATH from this process's environment, a home and a
-// temporary folder of its own, and no bun cache, so the test sees whether it
-// wrote there.
-
 const MAIN = nodePath.resolve(import.meta.dirname, "../../packages/cli/src/main.ts")
 const testdata = (name: string) => nodePath.join(import.meta.dirname, "testdata", name)
 const folder = nodeFs.realpathSync(

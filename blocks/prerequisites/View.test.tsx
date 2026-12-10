@@ -6,9 +6,6 @@ import { type CheckFindings, CheckFindings as Findings } from "./results.ts"
 import { ToolListYaml } from "./toolList.ts"
 import { MESSAGES, messageFor, PrerequisitesView } from "./View.tsx"
 
-// What Prerequisites' view draws from its props and status. The view in the
-// window, with the frame's task view below it, is e2e/prerequisites.spec.ts's.
-
 type Props = Parameters<typeof PrerequisitesView>[0]["props"]
 type Markdown = Parameters<typeof PrerequisitesView>[0]["markdown"]
 
@@ -54,7 +51,6 @@ const drawn = (
     />,
   )
 
-/** What a failed check found, as the engine sends it: tofu too old, bash broken, gh missing and glab found. */
 const FOUND = Schema.decodeUnknownSync(Findings)({
   tools: {
     git: { status: "found", path: "/usr/bin/git" },
@@ -76,7 +72,6 @@ const item = (html: string, id: string) => {
   return html.slice(start, end)
 }
 
-/** An item's own mark, drawn before what it says, not an anyOf tool's: lucide's icon name, and its colour. */
 const markOf = (html: string, id: string) => {
   const own = item(html, id).split('class="min-w-0')[0] ?? ""
   const found = /class="lucide lucide-([a-z]+) [^"]* (text-[a-z-]+)"/.exec(own)
@@ -191,9 +186,7 @@ describe("Prerequisites' view", () => {
     ).toEqual([
       "check text-success",
       "x text-destructive",
-      // bash is optional: a warning.
       "x text-warning",
-      // glab is found, so the list is met, and gh isn't needed.
       "check text-success",
       "minus text-muted-foreground",
       "check text-success",
@@ -226,7 +219,6 @@ describe("Prerequisites' view", () => {
       tools: { ...FOUND.tools, glab: { status: "missing" } },
     })
     const html = drawn(FAILED, {}, {}, { findings: none })
-    // The list is optional: a warning, and so is each tool in it.
     expect(markOf(html, "any-of-gh-glab")).toBe("x text-warning")
     expect(/data-status="([a-z]+)"/.exec(item(html, "any-of-gh-glab"))?.[1]).toBe("unmet")
     expect(markOf(html, "tool-gh")).toBe("x text-warning")
@@ -258,7 +250,6 @@ describe("Prerequisites' view", () => {
     expect(item(html, "tool-gh")).toContain(
       '<div class="text-sm text-foreground invisible" aria-hidden="true" data-testid="install-gh">',
     )
-    // Its line still says what the check found.
     expect(text(item(html, "tool-gh"))).toContain("Found at /opt/bin/gh , but it doesn't run:")
   })
 
@@ -284,7 +275,6 @@ describe("Prerequisites' view", () => {
     const failed = drawn(FAILED, {}, {}, { findings: FOUND })
     expect(install(failed, "tofu")).toBe(hint)
     expect(item(failed, "tool-tofu")).not.toContain('aria-hidden="true" data-testid="install-tofu"')
-    // Before a check and once it found the tool: room kept, hidden.
     expect(install(drawn({ _tag: "Idle" }), "tofu")).toBe(kept)
     const found = Schema.decodeUnknownSync(Findings)({
       tools: { ...FOUND.tools, tofu: { status: "found", path: "/opt/bin/tofu", version: "1.8.0" } },
@@ -292,8 +282,6 @@ describe("Prerequisites' view", () => {
     const passed = drawn({ _tag: "Done", outcome: "warning" }, {}, {}, { findings: found })
     expect(install(passed, "tofu")).toBe(kept)
     expect(item(passed, "tool-tofu")).toContain('aria-hidden="true" data-testid="install-tofu"')
-    // Instruction mode checks nothing: every hint, each tool's mark unchecked, and no result line,
-    // though a check has found something.
     for (const findings of [undefined, FOUND]) {
       const instructed = drawn(
         FAILED,

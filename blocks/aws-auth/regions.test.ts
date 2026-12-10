@@ -2,7 +2,6 @@ import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { awsAuth, request } from "./block.ts"
 
-/** 0.35's AwsAuth regions, each code with its name, in the order its picker lists them. */
 const TODAYS_REGIONS: ReadonlyArray<readonly [code: string, name: string]> = [
   ["us-east-1", "US East (N. Virginia)"],
   ["us-east-2", "US East (Ohio)"],

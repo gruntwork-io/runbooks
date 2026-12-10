@@ -5,9 +5,6 @@ import { useEffect } from "react"
 import { FieldView } from "@runbooks/core/protocol"
 import { installDom } from "./testDom.ts"
 
-// What a block's view draws in its own form: under a field of it, and in that
-// field's empty box, through the slot the frame gives the view. The form is
-// drawn in a jsdom page (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
 const { cleanup, fireEvent, render, screen } = await import("@testing-library/react")
@@ -129,7 +126,6 @@ describe("a view's slot in its block's form", () => {
   })
 })
 
-/** Shows the options a view's slot set for `field`: "none" for no entry, else the list as JSON. */
 const OptionsProbe = ({ field }: { readonly field: string }) => {
   const options = useOptions(field)
   return (
@@ -173,7 +169,6 @@ describe("a view's slot options for a field", () => {
   })
 
   it("keeps the names as given: a name given twice stays twice, a name holding a control character stays, and the order is the view's", () => {
-    // Out of alphabetical order, with two of its names given twice, and one holding a bell (U+0007).
     const given = [
       "zeta",
       "bug",
@@ -212,7 +207,6 @@ const textField = (name: string, rest: Record<string, unknown> = {}) =>
     ...rest,
   })
 
-/** A form with a folded section, as a pull request's: a field in none, then two in "Commit". */
 const sectioned = (fields: ReadonlyArray<FieldView>) => (
   <FormView
     shownErrors={{ _tag: "All" }}
@@ -236,7 +230,6 @@ const COMMIT_FIELDS = [
 const toggle = () => screen.getByRole("button", { name: "Commit" })
 
 describe("a view's slot after a section of its block's form", () => {
-  /** The section's own block, which holds its heading and, while it is open, its fields. */
   const sectionBlock = () => document.querySelector(".form-section")
 
   it("draws what the view gives after the section, outside its fold, while the section is folded and while it is open", () => {
@@ -251,7 +244,6 @@ describe("a view's slot after a section of its block's form", () => {
       expect(node().closest(".form-section")).toBeNull()
       expect(node().closest("[data-section-slot]")?.previousElementSibling).toBe(sectionBlock())
     }
-    // Folded: the section draws none of its fields, and the view's node shows.
     expect(screen.queryByRole("textbox", { name: /Branch/ })).toBeNull()
     placedAfterSection()
     fireEvent.click(toggle())
@@ -311,7 +303,6 @@ describe("a view's slot after a section of its block's form", () => {
     )
     expect(screen.queryByText("lost")).toBeNull()
     cleanup()
-    // A block with no form has no mounts at all.
     render(
       <FieldSlots>
         <SectionSlot section="Commit" node={<p>lost</p>} />
@@ -361,7 +352,6 @@ describe("a view's slot options for a list field in its block's form", () => {
         fields={[textField("Title"), listField("labels", chosen)]}
         sections={[]}
         sequence={undefined}
-        // The engine never answers, so what the person did stays drawn.
         enter={(values) =>
           Effect.suspend(() => {
             sent.push(values)
@@ -386,7 +376,6 @@ describe("a view's slot options for a list field in its block's form", () => {
     expect(screen.getByPlaceholderText("Type an entry and press Enter...")).not.toBeNull()
     rerender(drawnWith({ placeholder: "Loading labels..." }))
     expect(screen.getByPlaceholderText("Loading labels...")).not.toBeNull()
-    // Still a box to type in: the person need not wait for the list.
     fireEvent.change(screen.getByPlaceholderText("Loading labels..."), { target: { value: "ops" } })
     fireEvent.click(screen.getByRole("button", { name: "Add" }))
     expect(entries()).toEqual(["ops"])
@@ -430,7 +419,6 @@ describe("a view's slot options for a list field in its block's form", () => {
     expect(screen.queryByRole("combobox")).toBeNull()
     expect(screen.queryByPlaceholderText("Type an entry and press Enter...")).toBeNull()
     expect(screen.getByText("No labels yet").closest("[data-field-slot]")).not.toBeNull()
-    // The title is drawn: only the empty list is left out.
     expect(screen.getByRole("textbox", { name: /Title/ })).not.toBeNull()
   })
 
@@ -458,7 +446,7 @@ describe("a view's slot options for a list field in its block's form", () => {
     const hostile = "a\u202Eb\u200Bc"
     render(drawnWith({ options: [hostile, "plain"] }))
     await user.click(screen.getByRole("combobox", { name: "Labels" }))
-    // The item's attribute is the marked text (cmdk hands it back on select): the form stores the name it was given.
+    // cmdk hands the item's attribute back on select: it is the marked text, and the form stores the given name.
     expect(document.querySelector("[cmdk-item]")?.getAttribute("data-value")).toBe(
       "a[U+202E]b[U+200B]c",
     )

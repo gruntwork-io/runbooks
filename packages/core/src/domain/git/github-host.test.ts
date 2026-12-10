@@ -50,7 +50,6 @@ describe("tryNormalizeGitHubHost (STRICT — never falls back to github.com)", (
   it("accepts an http:// URL but keeps only its host (GitHub is always reached over https)", () => {
     expect(tryNormalizeGitHubHost("http://ghes.internal")).toBe("ghes.internal")
     expect(tryNormalizeGitHubHost("http://ghes.internal:8080/org/repo")).toBe("ghes.internal:8080")
-    // The result is a bare host, so every derived URL is https.
     expect(githubWebBase(tryNormalizeGitHubHost("http://ghes.internal")!)).toBe(
       "https://ghes.internal",
     )
@@ -66,7 +65,6 @@ describe("tryNormalizeGitHubHost (STRICT — never falls back to github.com)", (
     expect(tryNormalizeGitHubHost("https://user:pass@ghes.example.com")).toBeUndefined()
     expect(tryNormalizeGitHubHost("https://token@github.com/o/r")).toBeUndefined()
     expect(tryNormalizeGitHubHost("user@ghes.example.com")).toBeUndefined()
-    // A userinfo "host" that spoofs another origin is refused, not rebound.
     expect(tryNormalizeGitHubHost("https://github.com@evil.example")).toBeUndefined()
   })
 
@@ -104,23 +102,15 @@ describe("tryNormalizeGitHubHost (STRICT — never falls back to github.com)", (
   })
 })
 
-/**
- * Text the URL parser reads as a host other than the one written. A token
- * sent to the parsed host would go somewhere the person never named.
- */
 const REWRITTEN = [
-  // A backslash is a slash to the parser: the host is evil.example.
   ["a backslash before a user", "https://evil.example\\@ghes.example.com"],
-  // The parser drops a tab or newline, joining the two names.
   ["a newline between two hosts", "evil.example\nghes.example.com"],
   ["a tab in a host", "ghes.example.com\t.example"],
-  // A number is an IPv4 address: 127.0.0.1.
   ["a host that is a number", "2130706433"],
   ["a host in hex", "0x7f.1"],
   ["a percent-escape", "ghes.example.com%2eexample"],
 ] as const
 
-/** Hosts over DNS's limits: a label of 64 characters, and a name of 257. */
 const OVER_DNS_LIMITS = [
   ["a label of 64 characters", `${"a".repeat(64)}.example.com`],
   ["a name of 257 characters", `${"a.".repeat(125)}example`],
@@ -154,7 +144,6 @@ describe("host kinds", () => {
   })
 
   it("does not treat look-alike names as ghe.com tenants", () => {
-    // bare apex, nested sub, suffix trick, leading/trailing hyphen
     expect(githubHostKind("ghe.com")).toBe("ghes")
     expect(githubHostKind("a.b.ghe.com")).toBe("ghes")
     expect(githubHostKind("acme.ghe.com.evil.example")).toBe("ghes")
@@ -222,9 +211,7 @@ describe("isGitHubHost (provider detection)", () => {
     expect(isGitHubHost("ghes.example.com", [])).toBe(false)
     expect(isGitHubHost("ghes.example.com", ["other.example.com"])).toBe(false)
     expect(isGitHubHost("ghes.example.com", ["ghes.example.com"])).toBe(true)
-    // known hosts are normalized too (case, URL form)
     expect(isGitHubHost("GHES.example.com", ["https://ghes.example.com/"])).toBe(true)
-    // the port is part of the identity
     expect(isGitHubHost("ghes.example.com:8443", ["ghes.example.com"])).toBe(false)
     expect(isGitHubHost("ghes.example.com:8443", ["ghes.example.com:8443"])).toBe(true)
   })

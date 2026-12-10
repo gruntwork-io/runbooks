@@ -7,7 +7,6 @@ import { SESSIONS_MENU } from "./menu.ts"
 
 const noActions = { openRunbook: () => {}, closeRunbook: () => {}, openInBrowser: () => {} }
 
-/** The File menu's items, from the system package's entries and these. */
 function fileMenu(send: (command: WindowCommand) => void): MenuItemConstructorOptions[] {
   const template = applicationMenu(
     [...systemMenu("linux", noActions), ...SESSIONS_MENU],

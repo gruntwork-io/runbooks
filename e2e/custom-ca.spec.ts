@@ -1,18 +1,3 @@
-/**
- * The custom CA certificate setting, end to end: the Custom CA Certificate
- * menu item opens the window's dialog, Choose File… asks main, which shows
- * the OS's file dialog (stubbed in main to pick the fixture CA), trusts it
- * in main's node:tls and hands it on to scripts through the CA bundle
- * variables, and saves the setting. A relaunch trusts it from start, and
- * Remove stops trusting it (packages/app-main/src/system/trust.ts,
- * customCaChoice.ts; packages/app-renderer/src/system/customCaDialog.tsx).
- * The dialog lists what main trusts, though the file is removed after
- * it was chosen.
- *
- * The first launch opens the dialog from the Header's Menu, and the second
- * from the native menu's item. The dialog shows the path in full, and in
- * full on hover too, which is what both check.
- */
 import { X509Certificate } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
@@ -30,7 +15,6 @@ const CA_NAME = "Runbooks TLS Test Fixture CA"
 // Start without the CA bundle variables, whatever the machine's environment has.
 const ENV = { SSL_CERT_FILE: "", GIT_SSL_CAINFO: "" }
 
-/** What main trusts and hands on: whether its default CA list has the fixture CA, and GIT_SSL_CAINFO. */
 const mainTrust = (app: ElectronApplication) =>
   readFromMain(
     app,
@@ -87,7 +71,6 @@ test("trusts a custom CA chosen from the menu, keeps it across a relaunch, and r
   await first.app.close()
 
   const second = await launch({ env: ENV })
-  // Trusted from start: main serves the window's launch once it is.
   expect(await mainTrust(second.app)).toEqual({ trusted: true, gitCaInfo: bundle })
 
   await openFromMenu(second.app)
@@ -99,7 +82,6 @@ test("trusts a custom CA chosen from the menu, keeps it across a relaunch, and r
 
   // Back to the environment it started with, where an empty value counts as unset.
   await expect.poll(() => mainTrust(second.app)).toEqual({ trusted: false, gitCaInfo: null })
-  // Kept for scripts that are still running, without the custom CA.
   expect(fs.readFileSync(bundle, "utf8")).not.toContain(CA_PEM)
 })
 

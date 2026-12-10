@@ -23,9 +23,7 @@ import { codePointName, INVISIBLE_CHARACTER } from "../document/invisible.ts"
  */
 const RUN_LENGTH = 8
 
-/** A token of letters and digits: the one a split or a URL hides. */
 const PLAIN_TOKEN = "Kx7aq2ZpkW9mR3tY2vLb8NcD4hQ"
-/** A token with `/`, `+` and `=`, which each encoding changes. */
 const SYMBOL_TOKEN = "Kx7/q+Zp=W9mR3tY2vLb8NcD4hQ"
 
 const SPLIT_AFTER = 13
@@ -33,17 +31,11 @@ const SPLIT_AFTER = 13
 const splitBy = (token: string, separator: string): string =>
   token.slice(0, SPLIT_AFTER) + separator + token.slice(SPLIT_AFTER)
 
-/** A text a scrubber is given and the token hidden in it. */
 export interface Hidden {
-  /** What the exemptions and the case titles call this form. */
   readonly name: string
-  /** What a failure says the token is: "when the token is <how>". */
   readonly how: string
-  /** The secret the scrubber is told of, or that was sent to the host. */
   readonly token: string
-  /** What the scrubber is given. */
   readonly text: string
-  /** The texts no run of which may survive: the token, and an encoded form of it too. */
   readonly secrets: ReadonlyArray<string>
 }
 
@@ -63,7 +55,6 @@ const inSentence = (
   secrets: encoded ? [token, shown] : [token],
 })
 
-/** A text exactly as a scrubber that takes no sentence is given it. */
 const asGiven = (name: string, how: string, token: string, text: string): Hidden => ({
   name,
   how,
@@ -76,7 +67,6 @@ const bytesOf = (text: string): ReadonlyArray<number> => Array.from(new TextEnco
 
 const base64 = btoa(SYMBOL_TOKEN)
 
-/** The forms of one token that a scrubber told of the token must not let through. */
 const HIDDEN: ReadonlyArray<Hidden> = [
   inSentence("whole", "written whole", PLAIN_TOKEN, PLAIN_TOKEN),
   inSentence(
@@ -141,7 +131,6 @@ const HIDDEN: ReadonlyArray<Hidden> = [
 /** The zero-width space, built here: oxfmt writes one inside a string literal as itself. */
 const ZERO_WIDTH_SPACE = String.fromCodePoint(0x200b)
 
-/** The shapes in which a scrubber that is told of no value must find a credential from its pattern alone. */
 const PATTERN_SHAPES: ReadonlyArray<Hidden> = [
   inSentence(
     "userinfo",
@@ -205,10 +194,8 @@ const PATTERN_SHAPES: ReadonlyArray<Hidden> = [
   ),
 ]
 
-/** A token with an `@` inside it: a password may hold one. */
 const AT_TOKEN = splitBy(PLAIN_TOKEN, "@")
 
-/** The forms in which a source reaches a scrubber that takes a repository's address, as typed. */
 const SOURCE_SHAPES: ReadonlyArray<Hidden> = [
   asGiven(
     "userAndPassword",
@@ -271,30 +258,14 @@ const CONTROL_CHARACTER = "control character"
 const FORMAT_CHARACTER = "format character"
 const OTHER_INVISIBLE_CHARACTER = "other invisible character"
 
-/** A set of characters that split a token, and what an exemption calls each. */
 interface SplitKind {
-  /** What the exemptions call one of its characters: `<name> U+XXXX`. */
   readonly name: string
-  /** What a case's title calls one of its characters, after "split by". */
   readonly title: string
-  /** What a failure calls its characters, in the plural. */
   readonly plural: string
-  /** Its characters, as code points. */
   readonly codePoints: ReadonlyArray<number>
 }
 
-/**
- * The characters that split a token, in four kinds that share none, each
- * found by trying every code point at run time: the set changes with the
- * Unicode version, so it is not written here. Each kind has a test of its
- * own, so a fix that closes one kind turns that test green and no other.
- *
- * - whitespace: each character `\s` matches, one a reader sees as a gap;
- * - control: each other control character (`\p{Cc}`) `INVISIBLE_CHARACTER` matches;
- * - format: each other format character (`\p{Cf}`) it matches;
- * - the other characters it matches: the combining grapheme joiner, the
- *   fillers, the variation selectors and the blank Braille pattern.
- */
+/** Found by trying every code point at run time: the set changes with the Unicode version. */
 export const SPLIT_KINDS: ReadonlyArray<SplitKind> = (() => {
   const invisible = new RegExp(INVISIBLE_CHARACTER.source, "u")
   const found = {
@@ -353,17 +324,11 @@ const splitByCharacter = (kind: SplitKind, codePoint: number): Hidden =>
 
 const everyOf = (kind: string): string => `every ${kind}`
 
-/** A scrubber under test, where it is, and what it is given. */
 interface Scrubber {
-  /** What a failure calls it. */
   readonly label: string
-  /** Where it is, relative to the repository's root. */
   readonly file: string
-  /** The forms of the token it is given. */
   readonly cases: ReadonlyArray<Hidden>
-  /** Whether it is also given the token split by each character of each kind in `SPLIT_KINDS`. */
   readonly splits: boolean
-  /** What to change when it lets the token through, when it is `how`, in an output `writtenBy` wrote. */
   readonly fix: (how: string, writtenBy: string | undefined) => string
 }
 
@@ -415,10 +380,8 @@ export const SCRUBBERS = {
 
 export type ScrubberName = keyof typeof SCRUBBERS
 
-/** A form of a scrubber's input, as an exemption names it with its scrubber. */
 export interface Exemption {
   readonly scrubber: ScrubberName
-  /** A `Hidden`'s name, `<kind> U+XXXX` for a split by that character of a kind (`SPLIT_KINDS`), or `every <kind>`. */
   readonly transform: string
   readonly reason: string
 }
@@ -428,13 +391,6 @@ const ENCODED_NOT_COVERED =
 const WHITESPACE_NOT_COVERED =
   "not covered yet: redact.ts finds a value split by a character a reader doesn't see, not one split by whitespace"
 
-/**
- * The whitespace characters that split a value past `redactSecrets`: those
- * `INVISIBLE_CHARACTER` doesn't match (a space, U+00A0, U+1680, U+2000 to
- * U+200A, U+202F, U+205F and U+3000), and the tab, line feed and carriage
- * return, which it keeps so that a pattern's value ends with its line. It
- * takes out U+000B, U+000C, U+2028, U+2029 and U+FEFF.
- */
 const REDACT_SECRETS_WHITESPACE: ReadonlyArray<number> = [
   0x0009, 0x000a, 0x000d, 0x0020, 0x00a0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005,
   0x2006, 0x2007, 0x2008, 0x2009, 0x200a, 0x202f, 0x205f, 0x3000,
@@ -501,14 +457,10 @@ export const SCRUBBER_EXEMPTIONS: ReadonlyArray<Exemption> = [
   { scrubber: "gitCredentialProvider", transform: "hex", reason: ENCODED_NOT_COVERED },
 ]
 
-/** A run of `RUN_LENGTH` characters of a secret that a scrubber's output holds, and how it shows. */
 export interface Leak {
   readonly run: string
-  /** How the output has to be read to see it, empty when as it is. */
   readonly seenWhen: string
-  /** Which output of the scrubber, when it gave more than one. */
   readonly at?: string | undefined
-  /** The function that wrote that output, with its file, when the scrubber's outputs come from more than one. */
   readonly writtenBy?: string | undefined
 }
 
@@ -525,7 +477,6 @@ const decodedOf = (text: string): string => {
   }
 }
 
-/** The first run of `RUN_LENGTH` characters of any of `secrets` that `output` holds, as it is, without blanks, or decoded. */
 export function firstLeak(output: string, secrets: ReadonlyArray<string>): Leak | undefined {
   const withoutBlanks = output
     .replace(new RegExp(INVISIBLE_CHARACTER.source, "gu"), "")
@@ -559,13 +510,6 @@ const leakMessage = (scrubber: ScrubberName, leak: Leak, how: string): string =>
   return `${label} (${file}) let '${leak.run}' through${at}${leak.seenWhen} when the token is ${how}: ${fix(how, leak.writtenBy)}.`
 }
 
-/**
- * What a scrubber's output fails with for one form of its input, or
- * undefined when it passes: `leak`, what `firstLeak` found, is a failure
- * unless the form is exempt, and an exempt form that leaks nothing is a
- * failure too. `exemptions` is `SCRUBBER_EXEMPTIONS` unless a test gives
- * its own.
- */
 export function problemWith(
   scrubber: ScrubberName,
   hidden: Hidden,
@@ -578,7 +522,6 @@ export function problemWith(
   return exempt ? undefined : leakMessage(scrubber, leak, hidden.how)
 }
 
-/** `codePoints` as U+XXXX, the first few and how many more. */
 const named = (codePoints: ReadonlyArray<number>): string => {
   const SHOWN = 6
   const first = codePoints.slice(0, SHOWN).map(codePointName).join(", ")
@@ -586,13 +529,6 @@ const named = (codePoints: ReadonlyArray<number>): string => {
   return more > 0 ? `${first} and ${more.toLocaleString("en-US")} more` : first
 }
 
-/**
- * What a scrubber fails with for the token split by each character of
- * `kind`, or undefined: `leakOf` gives the leak in the scrubber's output for
- * one split. A character that leaks fails unless the scrubber has an
- * exemption for it, or for every character of the kind, and an exemption for
- * a character that leaks nothing fails.
- */
 export async function splitsProblemWith(
   scrubber: ScrubberName,
   kind: SplitKind,
@@ -630,11 +566,6 @@ export async function splitsProblemWith(
   return problems.length === 0 ? undefined : problems.join("\n")
 }
 
-/**
- * The problems of the exemptions themselves: an entry for a scrubber that
- * isn't checked, or for a form of its input that isn't, never fails
- * anything, so it can't be seen to go stale.
- */
 export function unknownExemptions(
   exemptions: ReadonlyArray<Exemption> = SCRUBBER_EXEMPTIONS,
 ): ReadonlyArray<string> {

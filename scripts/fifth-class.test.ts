@@ -1,17 +1,3 @@
-/**
- * Classes are a closed set: each place that picks what a block does by its
- * class names every class, so adding a fifth fails the typecheck there
- * until it says what the fifth does. This adds one to a copy of the
- * packages that read classes (blocks/core's `BlockClass`, and a block of
- * that class with only the members every block has in `AnyBlock`), and
- * typechecks the copy as `bun check` does the repository.
- *
- * It names the choices where an implicit else would let a new class take one
- * side unseen, and the others in the files its edits touch, where an error
- * outside a named choice is a wrong edit. A compare that only narrows a block
- * to reach a member of its class needs no case for a fifth: a block of it has
- * no such member, and the typecheck says so where one is read.
- */
 import { describe, expect, it } from "bun:test"
 import {
   cpSync,
@@ -40,7 +26,6 @@ const PROJECTS = [
   "packages/app-renderer",
 ]
 
-/** Each client, by the folder its code is in: the parser, the engine, the test CLI and the window. */
 const CLIENTS = [
   "packages/core/src/document/",
   "packages/core/src/engine/",
@@ -54,18 +39,13 @@ const CLIENTS = [
  * missing case would read as a wrong edit.
  */
 const CHOICES = [
-  // Which shared props a block takes, and whether it needs an id.
   ["packages/core/src/document/parse.ts", "classTakes"],
-  // What a test step may ask of a block: its fields' inputs, an answer to its question.
   ["packages/cli/src/testFile.ts", "asksOf"],
-  // Which props a block only shows, and which of its props hold markdown.
   ["blocks/core/registry.ts", "shownPropsOf"],
   ["blocks/core/registry.ts", "markdownPropsOf"],
-  // What a block gives the blocks that name it: what it lists, and what its members add.
   ["blocks/core/registry.ts", "providesOf"],
 ] as const
 
-/** The edits that add the class `fifth` to the block contract, each to the file it is in. */
 const FIFTH_CLASS_CONTRACT: ReadonlyArray<readonly [string, string, string]> = [
   [
     "blocks/core/contract.ts",
@@ -85,11 +65,6 @@ const FIFTH_CLASS_CONTRACT: ReadonlyArray<readonly [string, string, string]> = [
   ],
 ]
 
-/**
- * The edits that give the class `fifth` its summary, view and place in the
- * document in the protocol, which fails the typecheck without them
- * (`everyClass`): a client can only meet the class through them.
- */
 const FIFTH_CLASS_SHOWN: ReadonlyArray<readonly [string, string, string]> = [
   [
     "packages/core/src/engine/protocol.ts",
@@ -115,29 +90,10 @@ const FIFTH_CLASS_SHOWN: ReadonlyArray<readonly [string, string, string]> = [
 
 const FIFTH_CLASS = [...FIFTH_CLASS_CONTRACT, ...FIFTH_CLASS_SHOWN]
 
-/**
- * The one error code the edits in `FIFTH_CLASS`, made right, leave in the
- * files they edit outside a choice (`CHOICES`): registry.ts's
- * `cosmeticPropsOf`, which takes every class but display alike, reads
- * `cosmetic`, which the new class's block lacks (TS2339). Any other error
- * there is a wrong edit: a syntax error, an unexported or misspelt name, a
- * wrong type argument. Errors cascade, so a wrong edit fails each choice
- * too, and only this check catches it.
- */
 const CHOICE_ERROR = "TS2339"
 
-/**
- * The error a listed choice in a file the edits touch gives a fifth class:
- * its switch names every class, so it has no return for the new one
- * (TS2366). Any other error inside a choice is a wrong edit there.
- */
 const MISSING_CASE_ERROR = "TS2366"
 
-/**
- * Edits that, added to `FIFTH_CLASS`, break a listed choice in a file it
- * edits: each must fail as a wrong edit, not pass as the choice's own
- * error. Each is a name for the test, its file, the text, and what replaces it.
- */
 const BROKEN_IN_A_CHOICE: ReadonlyArray<readonly [string, string, string, string]> = [
   [
     "an unknown name",
@@ -171,14 +127,6 @@ interface CheckError {
   readonly code: string
 }
 
-/**
- * Copies the projects' files in the repository at `root` into `into` as
- * `bun check` reads them, with the repository's packages linked in: tracked
- * files as they are now, and files not yet tracked that git doesn't ignore,
- * as the baseline gate's toy blocks are while it runs. A tracked file
- * deleted from the work tree is left out. `env` is git's, if not this
- * process's.
- */
 function copyProjects(root: string, into: string, env?: Record<string, string>): void {
   const listed = Bun.spawnSync(
     [
@@ -200,7 +148,6 @@ function copyProjects(root: string, into: string, env?: Record<string, string>):
     mkdirSync(path.dirname(path.join(into, file)), { recursive: true })
     cpSync(path.join(root, file), path.join(into, file))
   }
-  // Each package but `.tmp`, where a build keeps what it emits, so the copy's stays in the copy.
   mkdirSync(path.join(into, "node_modules"))
   for (const entry of readdirSync(path.join(root, "node_modules")))
     if (entry !== ".tmp")
@@ -227,10 +174,6 @@ function typeErrors(dir: string): ReadonlyArray<CheckError> {
     })
 }
 
-/**
- * The lines of the top-level declaration `name` in `text`, from its first
- * to the line that ends it: the next that starts at the margin.
- */
 function linesOf(text: string, name: string): { readonly from: number; readonly to: number } {
   const lines = text.split("\n")
   const declares = new RegExp(`^(?:export )?(?:function\\*? |const )${name}\\b`)
@@ -286,21 +229,13 @@ describe("copyProjects", () => {
   })
 })
 
-/** What adding a fifth class to a copy of the packages, by `edits`, leaves: each list is empty when nothing failed. */
 interface FifthClassOutcome {
-  /** The errors in the copy before the edits. */
   readonly before: ReadonlyArray<CheckError>
-  /** Each edit whose text isn't in its file exactly once. */
   readonly unapplied: ReadonlyArray<string>
-  /** Each choice whose declaration the copy doesn't have. */
   readonly unfound: ReadonlyArray<string>
-  /** The errors in the files the edits touch that a fifth class, added right, doesn't give. */
   readonly wrongEdits: ReadonlyArray<CheckError>
-  /** Each client with no error. */
   readonly quiet: ReadonlyArray<string>
-  /** Each choice with no error. */
   readonly unseen: ReadonlyArray<string>
-  /** Every error after the edits. */
   readonly errors: ReadonlyArray<CheckError>
 }
 
@@ -352,7 +287,6 @@ function addFifthClass(edits: ReadonlyArray<readonly [string, string, string]>):
 describe("a fifth class", () => {
   it("fails the typecheck in each client, at each choice that names every class", () => {
     const { before, unapplied, unfound, wrongEdits, quiet, unseen } = addFifthClass(FIFTH_CLASS)
-    // The copy as it is typechecks, so each error after the edits is the fifth class's.
     expect(before, "the copy fails the typecheck before a fifth class is added").toEqual([])
     expect(unapplied).toEqual([])
     expect(

@@ -8,9 +8,6 @@ import { asTask } from "@runbooks/core/test-utils/views"
 import { ChildProcessSpawnerLive } from "../../layers/ChildProcessSpawner.ts"
 import { NodeFileSystemLive } from "../../layers/NodeFileSystem.ts"
 
-// A run's environment reaching a real bash, for what only a real shell
-// shows. The app's environment is given to the engine, as the entry point
-// will; the test's own (its HOME, its USER) never reaches the shell.
 let root = ""
 
 beforeEach(() => {
@@ -26,11 +23,9 @@ afterEach(() => {
 const printing = (names: ReadonlyArray<string>) =>
   names.map((name) => `printf '%s' "\${${name}-<unset>}" | base64 | tr -d '\\n'; echo`).join("; ")
 
-/** A `Shell` block, its id and label `id`, running `script`. */
 const shell = (id: string, script: string, more = "") =>
   `<Shell id="${id}" label="${id}" script={${JSON.stringify(script)}} ${more}/>`
 
-/** A trusted session of `blocks`, on the real filesystem with a real bash. */
 const withShells = <A>(
   blocks: ReadonlyArray<string>,
   processEnvironment: Readonly<Record<string, string>>,
@@ -52,7 +47,6 @@ const withShells = <A>(
 
 const done = { _tag: "Done", outcome: "success" } as const
 
-/** What one `Shell` block running `script` printed. */
 const withShell = <A>(
   script: string,
   processEnvironment: Readonly<Record<string, string>>,
@@ -68,8 +62,6 @@ const withShell = <A>(
 const base64 = (value: string) => Buffer.from(value, "utf8").toString("base64")
 
 describe("a run's environment, in a real shell", () => {
-  // The baseline gate looks for this test's name. What the name guards holds:
-  // the shell gets each value exactly and runs nothing.
   it("quotes each value so a shell sets it exactly, running nothing", async () => {
     const ran = (name: string) => nodePath.join(root, name)
     const values = {
@@ -107,7 +99,6 @@ describe("a run's environment, in a real shell", () => {
         base64("kept"),
         ...Array.from({ length: 4 }, () => base64("<unset>")),
       ])
-      // The app's RUNBOOK_OUTPUT and GENERATED_FILES are not the run's: the engine's are.
       for (const own of printed.slice(-2))
         expect(own).toStartWith(nodePath.join(os.tmpdir(), "runbooks-run-"))
     })
@@ -209,7 +200,6 @@ describe("the generated files, on a real filesystem", () => {
     expect(nodeFs.readFileSync(nodePath.join(generated, "main.tf"), "utf8")).toBe("main\n")
     expect(nodeFs.readFileSync(nodePath.join(generated, "vpc", "vpc.tf"), "utf8")).toBe("vpc\n")
     expect(nodeFs.existsSync(nodePath.join(generated, "hosts"))).toBe(false)
-    // An empty folder the script left is made too, though only files are listed.
     expect(nodeFs.statSync(nodePath.join(generated, "empty")).isDirectory()).toBe(true)
     expect([...(view.files ?? [])].sort((a, b) => a.path.localeCompare(b.path))).toEqual([
       { path: nodePath.join(generated, "main.tf"), change: "created" },
@@ -221,13 +211,10 @@ describe("the generated files, on a real filesystem", () => {
         text === "Runbooks did not copy hosts from $GENERATED_FILES: it is a symbolic link.",
     )
     expect(link?.stream).toBe("stderr")
-    // A window starts the line with its time: when the run found the link.
     const at = link === undefined ? Number.NaN : DateTime.toEpochMillis(link.at)
     expect(at >= started && at <= ended).toBe(true)
   })
 
-  // A script gives a file its name, of any characters: the log line that says a link was left
-  // quotes it as a path is quoted, each invisible character as its code point.
   it("names a link it did not copy as a path is quoted, its invisible characters as code points", async () => {
     const script =
       "ln -s /etc/hosts \"$GENERATED_FILES/a$(printf '\\342\\200\\256\\342\\200\\213')b\""

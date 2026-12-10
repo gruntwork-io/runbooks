@@ -46,8 +46,6 @@ describe("assetUrl", () => {
     expect(decodeURIComponent(new URL(url).pathname)).toBe("/a\u200bb.html")
   })
 
-  // A name that holds a family or England's flag is drawn as it is, so it is written as it is; two faces and a joiner
-  // are no sequence, and the joiner is encoded.
   it("writes a joiner or a tag character in a recommended emoji sequence as it is, and any other encoded", () => {
     const family = String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467)
     const england = String.fromCodePoint(

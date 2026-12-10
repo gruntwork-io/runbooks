@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { type GitFailure, gitFailureOf } from "./failure.ts"
 
-/** git's lines after a failure over ssh. */
 const ACCESS_RIGHTS = [
   "fatal: Could not read from remote repository.",
   "",
@@ -9,7 +8,6 @@ const ACCESS_RIGHTS = [
   "and the repository exists.",
 ]
 
-/** git 2.54's lines for a `clone --no-local` of a checkout that lacks a blob. */
 const LACKING_BLOB = [
   "remote: fatal: unable to read 61780798228d17af2d34fce4cfbdf35556832472",
   "error: git upload-pack: git-pack-objects died with error.",
@@ -19,14 +17,7 @@ const LACKING_BLOB = [
   "fatal: fetch-pack: invalid index-pack output",
 ]
 
-/**
- * What git said, with where it came from, and the failure it reads as. "git
- * 2.54" rows are git 2.54.0 (Apple Git-157) with OpenSSH on macOS, run by
- * hand with GIT_TERMINAL_PROMPT=0, LC_ALL=C and no config, the http ones
- * against a local server answering every request with the status named
- * (or, where it says so, only the pack request). Other rows name the
- * program that printed them, through git.
- */
+/** "git 2.54" rows are git 2.54.0 (Apple Git-157), OpenSSH on macOS, run by hand with LC_ALL=C and no config. */
 const SAID: ReadonlyArray<readonly [source: string, stderr: string, kind: GitFailure["kind"]]> = [
   [
     "git 2.54, ls-remote git@github.com:o/r.git with an empty known_hosts",
@@ -206,11 +197,6 @@ const SAID: ReadonlyArray<readonly [source: string, stderr: string, kind: GitFai
   ],
 ]
 
-/**
- * Failures whose lines quote text an author or a remote chooses (`echoed`):
- * a folder, a URL, a ref name. What it holds on one line never changes the
- * kind (KNOWN_LIMIT has text with a line break).
- */
 const ECHOED: ReadonlyArray<
   readonly [where: string, said: (echoed: string) => string, kind: GitFailure["kind"]]
 > = [
@@ -250,13 +236,6 @@ const ECHOED: ReadonlyArray<
   ],
 ]
 
-/**
- * A known limit: git echoes a line break in a path as is, so a path that
- * holds one splits git's line, or makes a line of its own that reads as
- * another kind. Each row is git 2.54's ls-remote of a local path with no
- * repository there, which git meant as repositoryNotFound, and the kind it
- * reads as today; a fix flips them.
- */
 const KNOWN_LIMIT: ReadonlyArray<
   readonly [path: string, stderr: string, today: GitFailure["kind"]]
 > = [

@@ -1,6 +1,3 @@
-/**
- * Reading `$RUNBOOK_OUTPUT` and `$RUNBOOK_ENV`.
- */
 import { describe, expect, it } from "bun:test"
 import { inspect } from "node:util"
 import { Effect, Layer, Redacted, Result, Stream } from "effect"
@@ -18,7 +15,6 @@ import {
   runFilesFailed,
 } from "./runFiles.ts"
 
-/** Each name's value, revealed, and whether a line marked it. */
 const parse = (text: string, file: RunFile = "RUNBOOK_OUTPUT") => {
   const { written, problems } = parseRunFile(file, text)
   return {
@@ -32,7 +28,6 @@ const parse = (text: string, file: RunFile = "RUNBOOK_OUTPUT") => {
   }
 }
 
-/** The values alone, for a file with no problem. */
 const values = (text: string, file: RunFile = "RUNBOOK_OUTPUT") => {
   const { written, problems } = parse(text, file)
   expect(problems).toEqual([])
@@ -49,7 +44,6 @@ const FILES: RunFiles = {
   RUNBOOK_PLAN_DIR: "/run/plans",
 }
 
-/** What `readRunFiles` makes of `files`, its outputs revealed. */
 const readFrom = (files: Record<string, string>) =>
   Effect.runPromise(
     Effect.result(
@@ -233,7 +227,6 @@ describe("$RUNBOOK_ENV", () => {
       [1, { _tag: "Reserved", name: "RUNBOOK_OUTPUT" }],
       [3, { _tag: "Reserved", name: "REPO_FILES" }],
     ])
-    // An output may have any name a shell can export.
     expect(values("RUNBOOK_OUTPUT=x\n")).toEqual({ RUNBOOK_OUTPUT: "x" })
   })
 
@@ -265,8 +258,7 @@ describe("the bounds", () => {
     expect(parse(lines(RUN_FILE_LIMITS.lines + 1)).written).toEqual({})
   })
 
-  // Linux's execve refuses an environment string past MAX_ARG_STRLEN, 32
-  // pages of 4 KiB: 131072 bytes of `NAME=value` and its NUL together.
+  // Linux's execve refuses an environment string past MAX_ARG_STRLEN: 131072 bytes of `NAME=value` and its NUL.
   const MAX_ARG_STRLEN = 128 * 1024
 
   it("refuses a variable a process cannot take, counting the bytes of NAME=value and its NUL", () => {
@@ -279,7 +271,6 @@ describe("the bounds", () => {
     const faces = "😀".repeat((MAX_ARG_STRLEN - 3 - 1) / 4) + "x"
     expect(problemsIn(at("A", faces), "RUNBOOK_ENV")).toEqual([])
     expect(problemsIn(at("A", `${faces}x`), "RUNBOOK_ENV")).toEqual([[1, "VariableTooLong"]])
-    // The name counts too.
     const name = "A_LONGER_NAME"
     const ascii = "v".repeat(MAX_ARG_STRLEN - name.length - 2)
     expect(problemsIn(at(name, ascii), "RUNBOOK_ENV")).toEqual([])
@@ -336,7 +327,6 @@ describe("the run's error", () => {
 })
 
 describe("the generated files", () => {
-  /** Copies `/run/files` into `/gen` on a filesystem of `files`, and what each then holds. */
   const copyFrom = (files: Record<string, string>) =>
     Effect.runPromise(
       Effect.gen(function* () {
@@ -387,9 +377,7 @@ describe("the generated files", () => {
     expect(Object.keys(gen)).toHaveLength(LIMITS.maxRunFiles + 1)
   })
 
-  // A repository cloned into the generated folder is no one's review, and a
-  // link it holds could lead a copied file into its `.git`, as config or as a
-  // hook git runs.
+  // A link in a cloned repository could lead a copied file into its `.git`, as config or as a hook git runs.
   it("refuses a file that a link in the generated folder leads into a repository's .git, and one named into a .git, copying neither", async () => {
     for (const [written, links] of [
       ["repo/x/config", { "/gen/repo/x": "/gen/repo/.git" }],
@@ -416,10 +404,7 @@ describe("the generated files", () => {
     }
   })
 
-  // A script gives a file its name, of any characters and, here, any length: a message that names
-  // one quotes it as a path is quoted, its invisible characters marked and cut at 1,024.
   it("names a file it did not copy as a path is quoted: marked, and cut at 1,024 characters", async () => {
-    // Each folder, and what a message quotes of it and the rest of the path.
     const folders: ReadonlyArray<readonly [string, (rest: string) => string]> = [
       ["new\u202E", (rest) => `new<U+202E>${rest}`],
       ["d".repeat(2_000), () => `${"d".repeat(1_024)}…`],
@@ -465,7 +450,6 @@ describe("the generated files", () => {
     const made: string[] = []
     const fs = Layer.succeed(FileSystem, {
       ...base,
-      // This file system's own walk lists no folders.
       walk: () =>
         Stream.make({
           path: "/run/files/new/.git/hooks",

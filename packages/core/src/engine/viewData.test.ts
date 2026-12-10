@@ -25,16 +25,11 @@ import {
   type ViewDataView,
 } from "./protocol.ts"
 
-/** Renders `template` with `variables` within `bounds`, as the renderer's preview does. */
 type RenderPreview = BoilerplateRendererShape["renderPreview"]
 
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
 
-/**
- * Each render the engine asked for: its template and variables, the bounds
- * it gave, and whether the render was interrupted.
- */
 interface Call {
   readonly template: string
   readonly variables: Readonly<Record<string, unknown>>
@@ -42,10 +37,6 @@ interface Call {
   interrupted: boolean
 }
 
-/**
- * Just enough of a template for these tests: `{{ .inputs.<name> }}` and
- * `{{ .outputs.<block>.<key> }}` give their variable, as boilerplate does.
- */
 const fakeRender = (template: string, variables: Readonly<Record<string, unknown>>): string =>
   template.replaceAll(
     /\{\{ *\.(inputs|outputs)\.([\w.-]+) *\}\}/g,
@@ -57,14 +48,6 @@ const fakeRender = (template: string, variables: Readonly<Record<string, unknown
       ),
   )
 
-/**
- * Runs `program` against an engine over `runbook` whose toys' view data renders with
- * `render` (`fakeRender` by default), each call noted in `calls`. Within
- * the bounds the engine gives, as the WASM runtime does (NodeWasmRuntime),
- * a render past the time limit is stopped, and a text is cut to the most
- * characters given back, with its whole length. With `testClock`, time
- * moves only when the test moves it.
- */
 const withViewData = <A, E>(
   runbook: string,
   program: (calls: Call[]) => Effect.Effect<A, E, Engine | Caller | FileSystem>,
@@ -127,7 +110,6 @@ const withViewData = <A, E>(
   )
 }
 
-/** Renders as `fakeRender` does, once `gate` is open. */
 const heldBy =
   (gate: Latch.Latch) => (template: string, variables: Readonly<Record<string, unknown>>) =>
     Effect.andThen(
@@ -135,7 +117,6 @@ const heldBy =
       Effect.sync(() => fakeRender(template, variables)),
     )
 
-/** Lets every fiber the step before forked or woke run until it waits, as the test clock stands. */
 const settle = Effect.gen(function* () {
   for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow
 })
@@ -157,7 +138,6 @@ const commandsFor = (view: SessionView) =>
     const files = yield* FileSystem
     const { session } = view
     const target = (block: string) => ({ session, block: blockId(block) })
-    /** The view data of the block at `index`, as the session sends it. */
     const viewData = (index: number) =>
       Effect.map(
         engine.getSession({ session }),
@@ -172,13 +152,11 @@ const commandsFor = (view: SessionView) =>
       run: (block: string) => engine.runBlock(target(block)),
       status: (block: string) => Effect.map(engine.getBlock(target(block)), statusOf),
       viewData,
-      /** The view data once it is one `done` holds of. */
       viewDataOnce: (index: number, done: (got: ViewDataView | undefined) => boolean) =>
         eventually(viewData(index), done),
       reset: (block: string) => engine.resetBlock(target(block)),
       record: Effect.forkChild(Stream.runCollect(engine.events({ session }))),
       close: engine.closeSession({ session }),
-      /** Saves `text` as the runbook, then reloads the session as its watcher would. */
       reload: (text: string) =>
         Effect.andThen(files.writeFile(RUNBOOK, text), engine.reloadRunbook(session, "read")),
     }
@@ -191,12 +169,10 @@ const open = Effect.gen(function* () {
   return yield* commandsFor(result.session)
 })
 
-/** The file a toy renders, as its view data. */
 const rendered = (file: string, text: string): ViewDataView => ({
   _tag: "Read",
   data: { _tag: "Rendered", file, text },
 })
-/** The file a toy's view data names, when it holds one. */
 const fileOf = (got: ViewDataView | undefined): unknown =>
   got?._tag === "Read" && typeof got.data === "object" && got.data !== null && "file" in got.data
     ? got.data["file"]
@@ -208,11 +184,9 @@ const isRendered = (text: string) => (got: ViewDataView | undefined) =>
   "text" in got.data &&
   got.data["text"] === text
 
-/** A toy form of `fields` (YAML lines), with the id `id`. */
 const form = (id: string, fields: ReadonlyArray<string>) =>
   [`<Form id="${id}">`, "```yaml", ...fields, "```", "</Form>"].join("\n")
 
-/** Region with a default, a sensitive token with one, and a name with none. */
 const CONFIG = form("config", [
   "- name: region",
   "  type: string",
@@ -225,13 +199,10 @@ const CONFIG = form("config", [
   "  type: string",
 ])
 
-/** `<Snippet>` with `attributes`, whose fence is `template`. */
 const snippet = (attributes: string, template: string) =>
   [`<Snippet ${attributes}>`, "```hcl", template, "```", "</Snippet>"].join("\n")
 
 describe("a block's view data", () => {
-  // A template the block's read renders, filled, would be neither the
-  // template nor its render: the fill reads references and leaves pipes.
   it("sends its view the props it keeps as written unfilled, and its others filled, before trust and after", async () => {
     const props = await withViewData(
       [
@@ -273,7 +244,6 @@ describe("a block's view data", () => {
           const rb = yield* open
           expect(yield* rb.viewData(1)).toBeUndefined()
           expect(calls).toEqual([])
-          // The trust prompt lists what a read may do, in the block's words.
           const { blocks } = yield* (yield* Engine).getDocument({ session: rb.session })
           expect(blocks.map((block) => "viewDataDoes" in block && block.viewDataDoes)).toEqual([
             false,
@@ -284,7 +254,6 @@ describe("a block's view data", () => {
           expect(
             yield* rb.viewDataOnce(1, isRendered("region = us-east-1 token = <redacted>")),
           ).toEqual(rendered("us-east-1.tf", "region = us-east-1 token = <redacted>"))
-          // Template's shape: each value at the top level and under inputs; no secret anywhere.
           const values = { region: "us-east-1", token: "<redacted>", name: "" }
           expect(calls.at(-1)?.variables).toEqual({ ...values, inputs: values, outputs: {} })
           expect(JSON.stringify(calls)).not.toContain("s3cret")
@@ -311,10 +280,8 @@ describe("a block's view data", () => {
               { _tag: "WaitingFor", block: blockId("other"), capability: "run" },
             ],
           })
-          // A block after it, which reads nothing, is not held up by it.
           expect((yield* rb.status("after"))._tag).toBe("Idle")
 
-          // A reader gets a form's changes once it is submitted, as any block does.
           yield* rb.set("config", { name: "vpc" })
           yield* rb.submit("config")
           expect(
@@ -378,8 +345,6 @@ describe("a block's view data", () => {
             yield* Effect.sleep("20 millis")
           }
           expect(yield* rb.viewDataOnce(1, isRendered("h"))).toEqual(rendered("snippet.txt", "h"))
-          // Each render waited its turn, and the ones a newer value replaced in
-          // that wait never rendered: far fewer than the eight values.
           for (let i = 1; i < started.length; i++)
             expect(started[i]! - started[i - 1]!).toBeGreaterThanOrEqual(
               LIMITS.viewDataEveryMillis - 1,
@@ -410,7 +375,6 @@ describe("a block's view data", () => {
           )
           expect(calls.map((call) => call.interrupted)).toEqual([true, false])
         }),
-      // The first render never ends; the next renders.
       (template, variables) =>
         variables["region"] === "us-east-1"
           ? Effect.never
@@ -461,11 +425,9 @@ describe("a block's view data", () => {
           expect(yield* rb.viewDataOnce(1, (got) => got?._tag !== "Reading")).toEqual({
             _tag: "TooLarge",
           })
-          // NaN is no JSON, though the schema's type says it encodes JSON.
           expect(yield* rb.viewDataOnce(2, (got) => got?._tag !== "Reading")).toEqual({
             _tag: "Unencodable",
           })
-          // A read that dies, or throws as it is asked, is the block's fault, not its schema's.
           for (const index of [3, 4])
             expect(yield* rb.viewDataOnce(index, (got) => got?._tag !== "Reading")).toEqual({
               _tag: "ReadFailed",
@@ -480,7 +442,6 @@ describe("a block's view data", () => {
       if (logLevel === "Warn")
         warnings.push(Array.isArray(message) ? message.join(" ") : String(message))
     })
-    // Each read fails with the next of these: a repeat, then more than four kinds.
     const says = ["one", "two", "one", "three", "four", "five", "six"]
     let reads = 0
     const runbook = (text: string) =>
@@ -540,14 +501,12 @@ describe("a block's view data", () => {
             Effect.sync(() => warnings.length),
             (logged) => logged === 1,
           )
-          // Read again, with other props, failing alike: nothing more is logged.
           yield* rb.reload(runbook("BBB"))
           yield* eventually(
             Effect.sync(() => calls.length),
             (asked) => asked === 2,
           )
           yield* Effect.sleep("20 millis")
-          // A read that fails otherwise is logged.
           says = "The render broke again."
           yield* rb.reload(runbook("CCC"))
           yield* eventually(
@@ -559,7 +518,6 @@ describe("a block's view data", () => {
             'Render "gen" failed to read its view data: The render broke at https://[REDACTED]@example.com[U+000A]see above',
             'Render "gen" failed to read its view data: The render broke again.',
           ])
-          // No client is sent it: not in the block's view, the session's, nor any event.
           const block = yield* engine.getBlock({ session: rb.session, block: blockId("gen") })
           const session = yield* engine.getSession({ session: rb.session })
           yield* rb.close
@@ -587,7 +545,6 @@ describe("a block's view data", () => {
             Effect.sync(() => calls.length),
             (asked) => asked === 2,
           )
-          // Reset again while that read waits: it is dropped, and a third read shows.
           yield* rb.reset("gen")
           expect(yield* rb.viewData(0)).toEqual({ _tag: "Reading" })
           yield* gate.open
@@ -598,10 +555,7 @@ describe("a block's view data", () => {
     )
   })
 
-  // The reset's read takes the first's place, which interrupts it: it runs on, as its render
-  // can't be interrupted, past the newer read's start, and stops as the render ends, before the
-  // session would take what it gave. So the token's check behind that never decides here: a read
-  // that ends while a reset saves, before the interruption, does (viewDataToken.test.ts).
+  // The reset's read stops before the session would take what it gave, so the token's check never decides here.
   it("never shows what a read it asked for before a reset gives, though the read could not be stopped and its block asks for the same read again", async () => {
     const first = Latch.makeUnsafe(false)
     const second = Latch.makeUnsafe(false)
@@ -616,7 +570,6 @@ describe("a block's view data", () => {
             Effect.sync(() => calls.length),
             (asked) => asked === 1,
           )
-          // The same read again, from nothing, while the first can't be stopped.
           yield* rb.reset("gen")
           yield* eventually(
             Effect.sync(() => calls.length),
@@ -635,7 +588,6 @@ describe("a block's view data", () => {
             rendered("a.txt", "second"),
           )
         }),
-      // The first render can't be interrupted, and gives what the second doesn't.
       () =>
         Effect.suspend(() => {
           renders += 1
@@ -646,7 +598,6 @@ describe("a block's view data", () => {
     )
   })
 
-  // 16 blocks at `maxViewDataChars` fill `maxSessionViewDataChars`.
   it("keeps the session's view data to `maxSessionViewDataChars` characters as JSON: a read past it isn't kept, and no other block's is dropped", async () => {
     const size = LIMITS.maxViewDataChars - 21
     expect(LIMITS.maxSessionViewDataChars / LIMITS.maxViewDataChars).toBe(16)
@@ -668,11 +619,9 @@ describe("a block's view data", () => {
           )
           expect(states.filter((tag) => tag === "Read").length).toBe(16)
           expect(states.filter((tag) => tag === "SessionFull").length).toBe(1)
-          // What the window gets is 16 blocks' data, not 17.
           expect(JSON.stringify((yield* shown).shown).length).toBeLessThan(
             LIMITS.maxSessionViewDataChars + 10_000,
           )
-          // Each block that showed its data still does: the read left out is the last to end.
           yield* rb.close
           const log: Iterable<EventEnvelope> = yield* Fiber.join(record)
           const changes = Array.from(log).flatMap(({ event }) =>
@@ -693,14 +642,12 @@ describe("a block's view data", () => {
   /** A Gauge whose view data, `{"value":0,"text":"..."}`, is `chars` characters as JSON: 21 and its text. */
   const gaugeOf = (id: string, value: number, chars: number) =>
     `<Gauge id="${id}" value="${value}" size={${chars - 21}} />`
-  /** Each block's view data's state, as the session sends it. */
   const statesOf = (session: SessionView["session"]) =>
     Effect.gen(function* () {
       const engine = yield* Engine
       const got = yield* engine.getSession({ session })
       return got.shown.map(({ viewData }) => viewData?._tag)
     })
-  /** A Gauge's view data as its value and its text's length, or its state when it holds no data. */
   const gaugeRead = (got: ViewDataView | undefined): unknown =>
     got?._tag === "Read" &&
     typeof got.data === "object" &&
@@ -709,11 +656,10 @@ describe("a block's view data", () => {
     typeof got.data["text"] === "string"
       ? { value: got.data["value"], length: got.data["text"].length }
       : got?._tag
-  /** Whether a Gauge's view data is no longer `before` (`gaugeRead`): its read again ended. */
   const isNot = (before: unknown) => (got: ViewDataView | undefined) =>
     JSON.stringify(gaugeRead(got)) !== JSON.stringify(before)
 
-  // 15 blocks at `maxViewDataChars`, one 21 characters short of it, and one of 21 come to `maxSessionViewDataChars`.
+  // 15 blocks at `maxViewDataChars`, one 21 short of it, and one of 21 come to `maxSessionViewDataChars`.
   it("holds view data of exactly `maxSessionViewDataChars` characters as JSON, and gives SessionFull to a read one character past it, in place of that block's own earlier data", async () => {
     const full = LIMITS.maxViewDataChars
     expect(15 * full + (full - 21) + 21).toBe(LIMITS.maxSessionViewDataChars)
@@ -731,7 +677,6 @@ describe("a block's view data", () => {
           tags.every((tag) => tag !== undefined && tag !== "Reading"),
         )
         expect(states).toEqual(Array.from({ length: 17 }, () => "Read"))
-        // One character more for the last block: its new read is not kept, and its old data goes.
         yield* rb.reload(runbook(full - 20))
         const last = yield* rb.viewDataOnce(16, isNot({ value: 0, length: full - 42 }))
         expect(gaugeRead(last)).toBe("SessionFull")
@@ -743,7 +688,6 @@ describe("a block's view data", () => {
     )
   })
 
-  // A block that reads again still shows its earlier data until the read ends: that data is not the session's beside the new.
   it("counts no block's own earlier data against its new read: a session at `maxSessionViewDataChars` keeps a block's read of the same size", async () => {
     const full = LIMITS.maxViewDataChars
     const runbook = (lastValue: number) =>
@@ -766,7 +710,6 @@ describe("a block's view data", () => {
     )
   })
 
-  // A block with a configuration error has no props to read with: its view data is never read.
   it("is never read for a block whose configuration is wrong, beside one that reads", async () => {
     await withViewData(
       ['<Snippet file="bad.txt" />', snippet('file="good.txt"', "good")].join("\n\n"),
@@ -801,8 +744,6 @@ describe("a block's view data", () => {
     )
   })
 
-  // The window reads the block again on its BlockStatusChanged, which
-  // trust sends, and so gets the instruction for a view it now draws.
   it("tells a task's instruction its view is drawn once the session is trusted, the block read again on the BlockStatusChanged trust sends, and get_block holds it", async () => {
     await withViewData('<Render id="gen" file="b.txt">\n```\nb\n```\n</Render>', () =>
       Effect.gen(function* () {
@@ -866,7 +807,6 @@ describe("a block's view data", () => {
           const rb = yield* open
           yield* rb.trust
           yield* rb.viewDataOnce(0, isRendered("ONE"))
-          // A new block first, whose render never ends, so `one` moves to place 1.
           yield* (yield* FileSystem).writeFile(
             RUNBOOK,
             [
@@ -878,7 +818,6 @@ describe("a block's view data", () => {
             _tag: "Reloaded",
           })
           expect(yield* rb.viewData(0)).toEqual({ _tag: "Reading" })
-          // `one` keeps what it showed, at its new place.
           expect(yield* rb.viewData(1)).toEqual(rendered("one.txt", "ONE"))
         }),
       (template, variables) =>
@@ -895,7 +834,6 @@ describe("a block's view data", () => {
           yield* rb.trust
           yield* rb.viewDataOnce(0, isRendered("SAME"))
           yield* rb.viewDataOnce(1, isRendered("B"))
-          // `a` goes, and `b`, now first, asks for what `a` asked for there.
           yield* (yield* FileSystem).writeFile(RUNBOOK, snippet('id="b" file="x.txt"', "SAME"))
           expect(yield* (yield* Engine).reloadRunbook(rb.session, "read")).toEqual({
             _tag: "Reloaded",
@@ -917,7 +855,6 @@ describe("a block's view data", () => {
             Effect.sync(() => calls.length),
             (asked) => asked === 2,
           )
-          // `n` takes `a`'s place and `b` goes, while both renders wait.
           expect(
             yield* rb.reload(
               [snippet('id="n" file="n.txt"', "NNN"), snippet('id="a" file="a.txt"', "AAA")].join(
@@ -945,7 +882,6 @@ describe("a block's view data", () => {
             Effect.sync(() => calls.length),
             (asked) => asked === 2,
           )
-          // `a` moves to the first place, and a second block of its id takes the place it had.
           expect(
             yield* rb.reload(
               [snippet('id="a" file="a.txt"', "AAA"), snippet('id="a" file="d.txt"', "DUP")].join(
@@ -971,7 +907,6 @@ describe("a block's view data", () => {
           const rb = yield* open
           yield* rb.trust
           yield* rb.viewDataOnce(1, isRendered("CCC"))
-          // `c`, its render ended, takes the place of `a`, whose render runs on there.
           expect(yield* rb.reload([c, a].join("\n\n"))).toEqual({ _tag: "Reloaded" })
           yield* gate.open
           const seen: Array<ViewDataView | undefined> = []
@@ -1028,7 +963,6 @@ describe("a block's view data", () => {
           yield* settle
           expect(yield* rb.viewData(0)).toEqual(rendered("a.txt", "AAA"))
           yield* TestClock.adjust(100)
-          // A new block first, so `a` moves; its template changed, so it renders again.
           expect(
             yield* rb.reload(
               [
@@ -1111,7 +1045,6 @@ describe("a block's view data", () => {
           yield* rb.trust
           yield* rb.viewDataOnce(0, isRendered("XXX"))
           yield* gate.close
-          // It may be another block: what it shows is never the one before's.
           expect(yield* rb.reload(snippet('file="x.txt"', "ZZZ"))).toEqual({ _tag: "Reloaded" })
           expect(yield* rb.viewData(0)).toEqual({ _tag: "Reading" })
           yield* gate.open
@@ -1132,7 +1065,6 @@ describe("a block's view data", () => {
           yield* rb.trust
           yield* settle
           const asked = calls.length
-          // Text after the blocks, then the blocks swapped.
           for (const text of [`${a}\n\n${b}\n\nSome text after.`, `${b}\n\n${a}`]) {
             expect(yield* rb.reload(text)).toEqual({ _tag: "Reloaded" })
             yield* TestClock.adjust(4 * LIMITS.viewDataEveryMillis)

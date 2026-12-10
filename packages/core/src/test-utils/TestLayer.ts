@@ -314,7 +314,6 @@ export interface TestLayerOptions {
 export const makeTestLayer = (options: TestLayerOptions = {}) =>
   Layer.mergeAll(
     makeTestFileSystem(options.files),
-    // A test's own commands first, so one can answer git's config read itself.
     makeTestSpawner([...(options.commands ?? []), NO_GIT_CONFIG, NO_GITLINKS]),
     makeTestEnvironment(options.env),
     makeTestGitHubClient(options.github),
@@ -323,11 +322,6 @@ export const makeTestLayer = (options: TestLayerOptions = {}) =>
     makeTestBoilerplate(options.boilerplate),
   )
 
-/**
- * The real GitClient (`gitCliClient`) over `spawner`, a test's own git, with
- * `environment` as what git inherits (none when not given) and an empty
- * in-memory file system unless `files` is given.
- */
 export const gitClientOver = (
   spawner: Layer.Layer<ProcessSpawner>,
   options: {

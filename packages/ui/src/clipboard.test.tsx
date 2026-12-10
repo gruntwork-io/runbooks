@@ -1,9 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from "bun:test"
 import { installClipboard, installDom } from "./test-dom.ts"
 
-// A copy button's feedback, in a jsdom page (test-dom.ts), as a button the
-// window draws uses it. Time is the test's: the timers are fake, and a test
-// moves them by the milliseconds the button says, so it holds under any load.
 const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
@@ -13,7 +10,6 @@ afterEach(() => jest.useRealTimers())
 afterEach(cleanup)
 afterEach(() => Reflect.deleteProperty(navigator, "clipboard"))
 
-/** A button that copies `text`, and says what its last copy came to. */
 function Button({
   text,
   copiedForMs,
@@ -48,7 +44,6 @@ function Button({
 
 const said = () => screen.getByTestId("said").textContent
 const click = (name: string) => act(async () => void fireEvent.click(screen.getByText(name)))
-/** Lets `ms` milliseconds pass: each timer due by then runs. */
 const wait = (ms: number) => act(() => void jest.advanceTimersByTime(ms))
 
 describe("a copy button's feedback", () => {
@@ -81,7 +76,6 @@ describe("a copy button's feedback", () => {
     await click("Copy")
     wait(80)
     await click("Copy")
-    // 199 ms after the first copy, 119 after the second: the second's time isn't up.
     wait(119)
     expect(said()).toBe("Copied")
     wait(1)

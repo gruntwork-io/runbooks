@@ -19,8 +19,6 @@ import { installDom } from "./testDom.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 
-// A runbook's pages (pages.tsx), as the person moves between them, in a
-// jsdom page (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, render, screen, within } = await import("@testing-library/react")
@@ -51,7 +49,6 @@ const at = (index: number, ...children: TreeNode[]): TreeNode => ({
   children,
 })
 
-/** A page block, `Part`, whose noun is "part": titled, or misconfigured with `title` blank or none. */
 const part = (index: number, title: string | undefined, configured = true) => ({
   ...(configured
     ? { _tag: "Configured", step: false, effects: [], props: { title } }
@@ -88,12 +85,6 @@ const task = (index: number, id: string, more: Record<string, unknown> = {}) => 
   ...more,
 })
 
-/**
- * Intro text with a link to the block `third`, then three parts: "One",
- * holding `first`; an untitled one, misconfigured, holding text and
- * `second`; and "Three", holding `third` and `fourth`. Then text and the
- * block `outside` after them all.
- */
 const BLOCKS = [
   part(0, "One"),
   task(1, "first"),
@@ -139,12 +130,10 @@ const IDLE: Live["blocks"] = new Map(
   ["first", "second", "third", "fourth", "outside"].map((id) => [id, viewOf(id)]),
 )
 
-/** A part draws its content as a region named by its title, as Chapter's view does. */
 const PartView: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, children }) => (
   <section aria-label={String((props as { title?: unknown }).title)}>{children}</section>
 )
 
-/** What view data that waits for `block` to run waits for, as the engine sends it. */
 const waitingFor = (block: string) => {
   const viewData = Schema.decodeUnknownSync(ViewDataView)({
     _tag: "Waiting",
@@ -153,13 +142,11 @@ const waitingFor = (block: string) => {
   return viewData._tag === "Waiting" ? viewData.by : []
 }
 
-/** The runbook page over `document`, the engine holding `blocks` and `shown`. */
 function page(
   document: DocumentView = THREE,
   blocks: Live["blocks"] = IDLE,
   shown: ReadonlyMap<number, ShownView> = new Map(),
   views: Readonly<Record<string, View<Schema.Json, Schema.Json, Schema.Json>>> = {},
-  /** The element it is drawn in, as the window's `.app-main`: the body's own by default. */
   into?: HTMLElement,
 ) {
   const live = makeLiveStore()
@@ -206,7 +193,6 @@ const hidden = () => pages().map((each) => each.hasAttribute("hidden"))
 const bar = () => screen.getByRole("navigation", { name: "Part bar" })
 const position = () => bar().querySelector(".page-position")?.textContent
 
-/** Each scroll asked of an element, as its id and options, while `during` runs. */
 async function scrolls(during: () => Promise<void> | void) {
   const asked: Array<readonly [string, unknown]> = []
   const prototype = globalThis.window.Element.prototype
@@ -230,11 +216,9 @@ describe("a runbook's pages", () => {
     expect(screen.getByText("After.").closest("[data-runbook-page]")).toBeNull()
     const outside = globalThis.document.getElementById("runbook-block-outside")
     expect(outside?.closest("[data-runbook-page]")).toBeNull()
-    // A hidden page's blocks are drawn, so they keep what they hold.
     expect(globalThis.document.getElementById("runbook-block-fourth")).not.toBeNull()
     expect(position()).toBe("Part 1 of 3 · One")
     expect(screen.getByRole("region", { name: "One" })).toBeDefined()
-    // The bar and the links are the page shown's: its first, then the frame, then the links.
     const [first] = pages()
     expect(first?.firstElementChild?.getAttribute("aria-label")).toBe("Part bar")
     expect(first?.lastElementChild?.getAttribute("aria-label")).toBe("Part pages")
@@ -268,7 +252,6 @@ describe("a runbook's pages", () => {
     expect(position()).toBe("Part 2 of 3 · Part 2")
     expect(hidden()).toEqual([true, false, true])
     expect(globalThis.document.activeElement).toBe(pages()[1] ?? null)
-    // The misconfigured page's content shows under its errors.
     expect(screen.getByText("Untitled text.")).toBeDefined()
 
     await user.click(screen.getByRole("button", { name: "Next part: Three" }))
@@ -310,11 +293,9 @@ describe("a runbook's pages", () => {
     expect(items.map((item) => within(item).queryByRole("img", { name: "Done" }) !== null)).toEqual(
       [true, false, false],
     )
-    // The stylesheet colors a done page's count as done, and no other.
     expect(items.map((item) => item.hasAttribute("data-done"))).toEqual([true, false, false])
     cleanup()
 
-    // A page with no steps has no count, and no mark.
     page(documentOf([at(0), at(4, at(5))]), new Map([["third", viewOf("third", done)]]))
     await user.click(screen.getByRole("button", { name: "Contents" }))
     const listed = within(screen.getByRole("menu", { name: "Contents" })).getAllByRole("menuitem")
@@ -449,7 +430,6 @@ describe("a runbook's pages", () => {
 
   it("brings the next page's start to the top of the pane it scrolls in, when the move starts below that start, and moves nothing otherwise", async () => {
     const user = userEvent.setup()
-    // The pane that scrolls, as the window's `.app-main`, its top at 100.
     const pane = globalThis.document.createElement("main")
     pane.style.overflowY = "auto"
     globalThis.document.body.append(pane)
@@ -458,7 +438,6 @@ describe("a runbook's pages", () => {
     const prototype = globalThis.window.Element.prototype
     const ownRect = prototype.getBoundingClientRect
     const ownScroll = prototype.scrollIntoView
-    // Each element scrolled, as its page number or its tag: a failure prints them.
     const scrolled: Array<readonly [string, unknown]> = []
     prototype.getBoundingClientRect = function (this: Element) {
       const top = this === pane ? 100 : this.hasAttribute("data-runbook-page") ? pageTop : 0
@@ -468,12 +447,10 @@ describe("a runbook's pages", () => {
       scrolled.push([this.getAttribute("data-runbook-page") ?? this.tagName, options])
     }
     try {
-      // The page shown starts above the pane's top: it is brought to it.
       await user.click(screen.getByRole("button", { name: "Next part: Part 2" }))
       expect(position()).toBe("Part 2 of 3 · Part 2")
       expect(hidden()).toEqual([true, false, true])
       expect(scrolled).toEqual([["1", { block: "start" }]])
-      // It starts in the pane: nothing scrolls.
       pageTop = 150
       scrolled.length = 0
       await user.click(screen.getByRole("button", { name: "Next part: Three" }))
@@ -508,7 +485,6 @@ describe("a runbook's pages", () => {
     expect(position()).toBe("Part 3 of 3 · Three")
     expect(asked).toEqual([["runbook-block-fourth", { behavior: "smooth", block: "center" }]])
     expect(globalThis.document.activeElement?.id).toBe("runbook-block-fourth")
-    // Nothing is left for the browser to take it from: the link's page stays hidden.
     expect(hidden()).toEqual([true, true, false])
     await new Promise<void>((resolve) => {
       setTimeout(resolve, 50)
@@ -518,7 +494,6 @@ describe("a runbook's pages", () => {
 
   it("scrolls to the frame of a block on the page shown and leaves focus on the link", async () => {
     const user = userEvent.setup()
-    // `outside` is outside every page, so it is on the page shown.
     const waiting = {
       status: {
         _tag: "Blocked",
@@ -535,7 +510,6 @@ describe("a runbook's pages", () => {
 
   it("shows the page a link that focuses its block goes to, as a waiting chip's does, then scrolls the frame to the middle and focuses it", async () => {
     const user = userEvent.setup()
-    // A task's own view that draws a link that focuses the block it names.
     const Chip: View<Schema.Json, Schema.Json, Schema.Json> = ({ props }) =>
       (props as { readonly chip?: boolean }).chip === true ? (
         <BlockLink block="fourth" onPage={new Set(["fourth"])} focus label="Waits for fourth" />
@@ -554,7 +528,6 @@ describe("a runbook's pages", () => {
 
   it("shows the page of a block a view's blockers link to, then scrolls its frame to the middle", async () => {
     const user = userEvent.setup()
-    // A task's own view that says what something of its own waits for.
     const Waits: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, blockers }) => {
       const { waitsFor } = props as { readonly waitsFor?: string }
       return waitsFor === undefined ? null : blockers?.(waitingFor(waitsFor))
@@ -571,7 +544,6 @@ describe("a runbook's pages", () => {
   it("shows the page of a block an agent asks to approve, once a request, and keeps focus where it is", async () => {
     const live = page()
     const focused = globalThis.document.activeElement
-    // One for a block on the page shown moves nothing.
     const onShown = new Map([
       ...IDLE,
       ["first", viewOf("first", { approval: { block: "first", approval: "a-0", action: "run" } })],
@@ -589,7 +561,6 @@ describe("a runbook's pages", () => {
     expect(position()).toBe("Part 2 of 3 · Part 2")
     expect(asked).toEqual([["runbook-block-second", { behavior: "smooth", block: "center" }]])
     expect(globalThis.document.activeElement).toBe(focused)
-    // The same request again, as the window reads the block again, moves nothing.
     await userEvent.setup().click(screen.getByRole("button", { name: "Previous part: One" }))
     act(() => live.set({ ...live.get(), blocks: new Map(asking) }))
     expect(position()).toBe("Part 1 of 3 · One")
@@ -625,7 +596,6 @@ describe("a runbook's pages", () => {
     )
     expect(position()).toBe("Part 2 of 3 · Part 2")
     expect(asked).toEqual([["runbook-block-second", { behavior: "smooth", block: "center" }]])
-    // The same question again moves nothing; once it went, the agent's asked again does.
     await back()
     act(() => live.set({ ...live.get(), blocks: question("agent") }))
     expect(position()).toBe("Part 1 of 3 · One")

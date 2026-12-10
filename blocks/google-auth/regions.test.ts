@@ -2,7 +2,6 @@ import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { googleAuth, request } from "./block.ts"
 
-/** 0.35's GoogleAuth regions, each code with its name, in the order its picker lists them. */
 const TODAYS_REGIONS: ReadonlyArray<readonly [code: string, name: string]> = [
   ["us-central1", "Iowa"],
   ["us-east1", "South Carolina"],

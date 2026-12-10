@@ -1,10 +1,3 @@
-/**
- * Check in the window, end to end: Check's test runbooks
- * (blocks/check/testdata) opened in place and trusted through the trust
- * prompt, then run in the window as their runbook_test.yml runs them,
- * block by block, with the Check button: each block's status, log and
- * outputs as the window shows them, and "Checking" while one runs.
- */
 import fs from "node:fs"
 import path from "node:path"
 import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
@@ -25,7 +18,6 @@ test.describe("Check in the window", () => {
     await trust(page)
 
     await expect(tools).toHaveAttribute("data-status", "Idle")
-    // disk reads tools' output and variables.
     await expect(disk.getByText("Waiting for:")).toBeVisible()
     await expect(page.getByRole("button", { name: "Run", exact: true })).toHaveCount(0)
 
@@ -40,9 +32,7 @@ test.describe("Check in the window", () => {
 
     await disk.getByRole("button", { name: "Check", exact: true }).click()
     await expect(disk).toHaveAttribute("data-outcome", "warning")
-    // Its warnMessage, in place of "Done, with warnings".
     await expect(disk.locator(".block-status")).toHaveText("Low on disk space")
-    // The log_warn line alone: the log holds only what the script printed.
     await expect(disk.getByLabel("Log output", { exact: true })).toHaveText(
       /^\[[\dTZ:-]+\] \[WARN\] +less than 5GB free\n$/,
     )
@@ -62,7 +52,6 @@ test.describe("Check in the window", () => {
   test("says Checking... while a check runs, and offers Stop, with Check off", async ({
     launch,
   }, testInfo) => {
-    // The check waits for this file (blocks/check/testdata/waits).
     const go = testInfo.outputPath("go")
     fs.mkdirSync(path.dirname(go), { recursive: true })
     const { page } = await launch({ args: [testdata("waits")], env: { CHECK_GO_FILE: go } })

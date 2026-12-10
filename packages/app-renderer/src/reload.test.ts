@@ -6,17 +6,11 @@ import { dies, type FakeMain, fails, fakeMain } from "./fakeMain.ts"
 import { followingOf } from "./following.ts"
 import type { Reloading } from "./reload.ts"
 
-// The window asking the engine to reload a block's files, as the "Script
-// changed" notice's button does, against a main that answers `GetSession`
-// with a trusted session and `ReloadFiles` as a test says. Each value is
-// the JSON main sends.
-
 const SESSION = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
 const DRAWN = `sha256:${"1".repeat(64)}`
 const blockId = Schema.decodeSync(BlockId)
 const GREET = blockId("greet")
 
-/** The hash of the files `greet` shows on disk, as the engine sends it. */
 const ON_DISK = Schema.decodeUnknownSync(FilesOnDisk)({
   hash: `sha256:${"5".repeat(64)}`,
   files: [{ _tag: "Unreadable", path: "greet.sh", reason: "greet.sh can't be read." }],
@@ -59,12 +53,6 @@ const reloadingWith = (answer: unknown) =>
     }
   })
 
-/**
- * Follows the session `main` serves, asks once it has read it to reload
- * the files of `greet`, then of each of `others`, at ON_DISK, and gives
- * what the window kept of `greet` after each change, what it keeps of each
- * block at the end, the page it drew, and each `ReloadFiles` it sent.
- */
 const reloading = (main: FakeMain, others: ReadonlyArray<typeof GREET> = []) =>
   Effect.runPromise(
     Effect.scoped(

@@ -2,12 +2,6 @@ import { describe, expect, it } from "bun:test"
 import { readFileSync } from "node:fs"
 import path from "node:path"
 
-/**
- * What an installed app updates by, and what CI starts on, as 0.35.0
- * shipped them: package.json's electron-builder settings, the justfile's
- * packaging recipes and test.yml's triggers. No other check fails when one
- * changes.
- */
 const ROOT = path.join(import.meta.dir, "..")
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
@@ -22,9 +16,7 @@ const testWorkflow: unknown = Bun.YAML.parse(
 )
 
 describe("package.json: what an installed app updates by", () => {
-  // The app's id, its name and its artifacts' names are what an installed
-  // copy and the release's update feed (latest*.yml) find each other by.
-  // Changing one leaves every installed app on the version it has.
+  // The app's id, name and artifact names are what an installed copy and the update feed find each other by.
   it.each([
     ["build.appId", ["build", "appId"], "io.gruntwork.runbooks"],
     ["build.productName", ["build", "productName"], "Runbooks"],
@@ -50,12 +42,7 @@ describe("package.json: what an installed app updates by", () => {
     },
   )
 
-  // electron-builder's GitHub publisher writes the update files of the
-  // channel `latest` whatever the app's version, unless the config names
-  // another. So a beta (0.36.0-beta.1) writes latest*.yml, as a release
-  // does: the only files electron-updater reads for a release, the ones it
-  // falls back to for a beta whose own (beta*.yml) is missing, and the ones
-  // the release workflow's macOS merge step reads.
+  // electron-builder's GitHub publisher writes the `latest` channel's update files whatever the app's version.
   it("names no update channel, so a beta's update files are latest*.yml like a release's", () => {
     expect(at(packageJson, "build", "publish", "channel")).toBeUndefined()
     for (const section of ["mac", "dmg", "linux", "deb", "win", "nsis"])
@@ -68,15 +55,12 @@ describe("package.json: what a release build holds", () => {
     expect(at(packageJson, "build", "files")).toEqual(["app-out/**/*"])
   })
 
-  // macOS's auto-update downloads the zip, and release.yml's "Verify macOS
-  // artifacts" step tests each out/*.zip, so a build with no zip fails the
-  // release only once it runs.
+  // macOS's auto-update downloads the zip, and release.yml's Verify step tests each out/*.zip.
   it("builds a dmg and a zip for macOS", () => {
     expect(at(packageJson, "build", "mac", "target")).toEqual(["dmg", "zip"])
   })
 
-  // An app that isn't notarized is refused by Gatekeeper on the machines
-  // that download it, and nothing in the build fails without it.
+  // An app that isn't notarized is refused by Gatekeeper, and nothing in the build fails without it.
   it("notarizes the macOS app", () => {
     expect(at(packageJson, "build", "mac", "notarize")).toBe(true)
   })
@@ -89,7 +73,6 @@ describe("test.yml", () => {
   })
 })
 
-/** The text of each line of a justfile recipe's body, an interpolation left out. */
 function bodyOf(recipe: string): ReadonlyArray<string> {
   const dumped = Bun.spawnSync(
     ["just", "--justfile", path.join(ROOT, "justfile"), "--dump", "--dump-format", "json"],
@@ -104,7 +87,6 @@ function bodyOf(recipe: string): ReadonlyArray<string> {
 }
 
 describe("the justfile's packaging recipes", () => {
-  // The release workflow is the only uploader.
   it.each(["package", "package-local"])("%s never lets electron-builder publish", (recipe) => {
     const runs = bodyOf(recipe).filter(
       (line) => /\belectron-builder\b/u.test(line) && !line.trimStart().startsWith("#"),

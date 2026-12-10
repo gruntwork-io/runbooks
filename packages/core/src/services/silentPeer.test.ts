@@ -1,27 +1,3 @@
-/**
- * A process Runbooks starts through ProcessSpawner and waits on gives up on
- * one that never answers.
- *
- * Each git method and each other caller of ProcessSpawner in the core runs
- * here on the test's clock, once from each place in the order of the
- * processes it starts: from that place on, each process never prints,
- * exits or closes a stream, and each before it answers at once with
- * nothing. A call still waiting after days of that clock would wait for
- * ever on a git or a gh that hangs (on a credential prompt, a network that
- * drops packets, a lock), and the person waiting sees a spinner that never
- * ends. A call gives up when it ends, failing or not, with its silent
- * processes stopped. A call that never ends though each process it started
- * answered waits on something that isn't a process, and fails too.
- *
- * Every file under packages/ and blocks/ that spawns through ProcessSpawner
- * is run by a case here (RUN_HERE, from the cases), or named in
- * SPAWN_SITES: covered by a test it names, or exempt with its reason. A new
- * spawn site fails until it is named, and a new GitClient method fails the
- * typecheck until it has a case.
- *
- * Not covered: a process a call starts only after another printed
- * something, since each process that answers prints nothing.
- */
 import { describe, expect, it } from "bun:test"
 import { readdirSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
@@ -42,48 +18,24 @@ import type { ProcessSpawner } from "./ProcessSpawner.ts"
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../../..")
 
-/** A day of the test's clock: far past any deadline a person would wait out. */
 const DAY_MS = 24 * 60 * 60 * 1000
 
-/**
- * How many days of the test's clock a call gets to give up: more than one,
- * so a call that gives up on one silent process and starts another, silent
- * too (a fallback, a retry), is followed to its end.
- */
 const DAYS = 8
 
-/** Turns of the scheduler a call gets to settle after the clock moves. */
 const SETTLE_TURNS = 200
 
 type Needs = GitClient | ProcessSpawner | FileSystem | Environment
 
-/**
- * The most processes one call is followed through. A call that reaches one
- * more fails the test, so none is left unchecked past it.
- */
 const MAX_PROCESSES = 12
 
-/** What a call did when its processes went silent from one place in its order on. */
 interface Silence {
-  /** Each process it started: its command and first argument. */
   readonly started: ReadonlyArray<string>
-  /** Whether it started a process at the place silence begins. */
   readonly reached: boolean
-  /** Whether it ended within DAYS days of the test's clock. */
   readonly ended: boolean
-  /** Whether a silent process was still running when it ended. */
   readonly leftRunning: boolean
 }
 
-/**
- * Runs `call`. Each process it starts from the `silentAt`-th on (from 0)
- * never prints, exits or closes a stream; each before it ends at once,
- * with nothing said and exit code 0. Moving the place silence begins
- * through the call's order reaches each process it starts, not only its
- * first: a call whose first process is a config read with a deadline still
- * has its command reached, and a fallback started after a silent process
- * is silent too, as a peer that stopped answering stays stopped.
- */
+/** A fallback started after a silent process is silent too, as a peer that stopped answering stays stopped. */
 const silence = (
   call: Effect.Effect<unknown, unknown, Needs>,
   silentAt: number,
@@ -135,7 +87,6 @@ const silence = (
   )
 }
 
-/** A call through the GitClient. */
 const git = <A, E>(
   use: (client: GitClientShape) => Effect.Effect<A, E, Needs>,
 ): Effect.Effect<A, E, Needs> =>
@@ -145,15 +96,12 @@ const git = <A, E>(
 
 const GIT_CLIENT = "packages/core/src/domain/git/gitCliClient.ts"
 
-/** A call that must give up on a silent process, and the fix to make where it doesn't. */
 interface GivesUp {
   readonly kind: "gives up"
   readonly call: Effect.Effect<unknown, unknown, Needs>
-  /** The file whose spawn needs the deadline. */
   readonly file: string
 }
 
-/** A call that starts no process at all. */
 interface StartsNone {
   readonly kind: "starts no process"
   readonly call: Effect.Effect<unknown, unknown, Needs>
@@ -167,10 +115,6 @@ const givesUp = (
 const REPO = "/work/repo"
 const URL = "https://example.com/owner/repo.git"
 
-/**
- * Each GitClient method's call. Keyed by the shape's methods, so a new
- * method fails the typecheck here until it has one.
- */
 const GIT_METHODS: { readonly [M in keyof GitClientShape]: GivesUp | StartsNone } = {
   cloneSimple: givesUp(git((c) => c.cloneSimple(URL, "/work/clone"))),
   configValue: givesUp(git((c) => c.configValue("user.name"))),
@@ -206,7 +150,6 @@ const GIT_METHODS: { readonly [M in keyof GitClientShape]: GivesUp | StartsNone 
   commit: givesUp(git((c) => c.commit(REPO, "message"))),
 }
 
-/** The other callers of ProcessSpawner in the core, each by the call that reaches its spawn. */
 const OTHER_CALLS: Readonly<Record<string, GivesUp>> = {
   "detectCliCredentials (gh auth token)": givesUp(
     detectCliCredentials(),
@@ -244,7 +187,6 @@ const SILENT_PEER_EXEMPTIONS: Readonly<Record<string, string>> = {
     "it hands its caller the running git, which waits on it as it needs: its one caller, GitClone's run (blocks/git-clone/run.ts), is stopped by the engine at the block's timeLimit, CLONE_DEADLINE_MS",
 }
 
-/** The files whose spawn a case here runs: the GitClient's, and each other call's. */
 const RUN_HERE: ReadonlySet<string> = new Set([
   GIT_CLIENT,
   ...Object.values(OTHER_CALLS).map((call) => call.file),
@@ -291,19 +233,11 @@ const stillWaiting = (name: string, call: GivesUp, outcome: Silence, silentAt: n
 const waitsOnNoProcess = (name: string, outcome: Silence) =>
   `${name} never ended though each process it started (${outcome.started.map((s) => `\`${s}\``).join(", ") || "none"}) answered at once: it waits on something that isn't a process. Give that wait a deadline.`
 
-/** What a call did with silence from each place in its order on, and whether it started more processes than MAX_PROCESSES. */
 interface Silences {
-  /** By the place silence began: the call's outcome. */
   readonly outcomes: ReadonlyArray<Silence>
   readonly pastMax: boolean
 }
 
-/**
- * Runs `call` with silence from each place in its order on, until it ends
- * without reaching that place. A run that reaches no silent process and
- * still never ends is kept: the call waits on something that isn't a
- * process, and fails.
- */
 const eachSilence = async (call: Effect.Effect<unknown, unknown, Needs>): Promise<Silences> => {
   const outcomes: Array<Silence> = []
   for (let silentAt = 0; silentAt <= MAX_PROCESSES; silentAt++) {
@@ -318,7 +252,6 @@ const eachSilence = async (call: Effect.Effect<unknown, unknown, Needs>): Promis
   return { outcomes, pastMax: true }
 }
 
-/** Checks `name`'s call, or that its exemption is still needed. */
 const check = async (name: string, call: GivesUp | StartsNone) => {
   const { outcomes, pastMax } = await eachSilence(call.call)
   expect(
@@ -382,7 +315,6 @@ describe("a call that gives up on a process that never answers", () => {
   })
 })
 
-/** The files under packages/ and blocks/ that are code a program runs, not a test or its support. */
 const programFiles = (): ReadonlyArray<string> =>
   ["packages", "blocks"].flatMap((top) =>
     readdirSync(resolve(REPO_ROOT, top), { recursive: true, encoding: "utf8" })

@@ -21,7 +21,6 @@ import { applicationMenu, type MenuEntry } from "./menu.ts"
 import { menuEntries } from "./menuEntries.ts"
 import { askToOpenRunbook, closeRunbook, closeShownSession, systemMenu } from "./systemMenu.ts"
 
-/** A menu's items, each as its label, its role, or "-" for a separator. */
 const shown = (menu: MenuItemConstructorOptions | undefined): string[] =>
   (menu?.submenu as MenuItemConstructorOptions[] | undefined)?.map((item) =>
     item.type === "separator" ? "-" : (item.label ?? `role:${item.role}`),
@@ -166,7 +165,6 @@ describe("the system package's menu entries", () => {
     expect(itemOf(template, "File", "Close Runbook")?.accelerator).toBe("CmdOrCtrl+Shift+W")
   })
 
-  // `registered` is false where the window binds the key itself.
   const WINDOW_ITEMS = [
     {
       platform: "darwin",
@@ -281,7 +279,6 @@ describe("the system package's menu entries", () => {
 })
 
 describe("the menu bar, from every package's entries", () => {
-  /** Each menu's items as `shown` gives them, with the accelerator after a label that has one. */
   const bar = (platform: NodeJS.Platform) =>
     Object.fromEntries(
       applicationMenu(
@@ -516,16 +513,8 @@ describe("the runbook the window shows", () => {
     expect(reloads).toEqual({ none: 0, closed: 1, logged: [], open: 0 })
   })
 
-  /** The window Open Runbook…'s dialog is over: only passed to the dialog. */
   const window = {} as BrowserWindow
 
-  /**
-   * Opens the runbooks in `opened`, each by who opened it, then runs Open
-   * Runbook… with a stand-in for the OS's dialog that answers `chosen`,
-   * cancels when it is undefined, or fails with it when it is an Error.
-   * Gives what the dialog was asked, the launches put in line, and the
-   * lines logged.
-   */
   const askToOpen = (
     opened: ReadonlyArray<{ readonly name: string; readonly by: "person" | "agent" }>,
     chosen: string | Error | undefined,

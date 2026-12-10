@@ -4,12 +4,6 @@ import * as nodeFs from "node:fs"
 import * as os from "node:os"
 import * as nodePath from "node:path"
 
-// Prerequisites with a real bash, the real file system and the real engine,
-// through the `runbooks test` entry point, as an author runs it: no window.
-// The check runs with only PATH from this process's environment, a home and a
-// temporary folder of its own, and no bun cache, so the test sees whether it
-// wrote there.
-
 const MAIN = nodePath.resolve(import.meta.dirname, "../../packages/cli/src/main.ts")
 const testdata = (name: string) => nodePath.join(import.meta.dirname, "testdata", name)
 const folder = nodeFs.realpathSync(
@@ -17,10 +11,6 @@ const folder = nodeFs.realpathSync(
 )
 afterAll(() => nodeFs.rmSync(folder, { recursive: true, force: true }))
 
-/**
- * `runbooks test` on the runbook folder `runbook`, with `first` before this
- * process's PATH and each of `env` in its environment too.
- */
 const runbooksTest = (
   runbook: string,
   first: ReadonlyArray<string> = [],
@@ -93,9 +83,7 @@ describe("runbooks test, on a runbook of Prerequisites", () => {
   })
 
   it("gives a tool its versionArgs as written, through no shell, and finds only an executable file on PATH", () => {
-    // Shell syntax a shell between would run or change, each reaching the tool as written.
-    // The marker is absolute, in this test's folder: a shell that ran the first
-    // argument would make it there, whatever its working folder.
+    // The marker is absolute: a shell that ran the first argument would make it there, whatever its working folder.
     const marker = nodePath.join(folder, "probe-ran")
     const args = [`$(touch ${shQuoted(marker)}); x`, `a'b"c`, "*"]
     const first = nodeFs.mkdtempSync(nodePath.join(folder, "first-"))
@@ -106,11 +94,9 @@ describe("runbooks test, on a runbook of Prerequisites", () => {
       `#!/bin/sh\nif [ "$#" = ${args.length} ] && ${check}; then echo 1.2.3; else echo 0.0.1; fi\n`,
       true,
     )
-    // Earlier on PATH, a file that isn't executable; the one that is comes after.
     toolFile(nodePath.join(first, "runbooks-exec-tool"), "#!/bin/sh\necho 9.9.9\n", false)
     toolFile(nodePath.join(tools, "runbooks-exec-tool"), "#!/bin/sh\necho 1.2.3\n", true)
     toolFile(nodePath.join(first, "runbooks-noexec-tool"), "#!/bin/sh\necho 1.2.3\n", false)
-    // The person's BASH_ENV, which the check's bash reads: a function is no tool.
     const read = nodePath.join(folder, "bash-env-read")
     const bashEnv = nodePath.join(folder, "bash-env.sh")
     nodeFs.writeFileSync(
@@ -131,7 +117,6 @@ describe("runbooks test, on a runbook of Prerequisites", () => {
         "    optional: true",
         "  - name: runbooks-function-tool",
         "    optional: true",
-        // A builtin's name: the tool is the file on PATH, not the builtin.
         '  - name: "true"',
         "```",
         "</Prerequisites>",

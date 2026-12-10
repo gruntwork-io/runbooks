@@ -3,11 +3,6 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os"
 import path from "node:path"
 
-/**
- * test.yml's CI Summary job: the one check a pull request's merge waits
- * on. Its Check results script is read from test.yml and run with bash
- * under each case, with only the environment the job gives it.
- */
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
@@ -27,21 +22,18 @@ const check = (Array.isArray(stepsOf) ? stepsOf : []).find(
 )
 const runOf = at(check, "run")
 const script = typeof runOf === "string" ? runOf : ""
-/** The step's env, each value as test.yml writes it. */
 const env = new Map<string, string>()
 const envOf = at(check, "env")
 if (isRecord(envOf))
   for (const [name, value] of Object.entries(envOf))
     if (typeof value === "string") env.set(name, value)
 
-/** The env names of the test jobs' results: every one but the Stack tip's. */
 const RESULTS = [...env.keys()].filter(
   (name) => name.endsWith("_RESULT") && name !== "STACK_TIP_RESULT",
 )
 
 const allResults = (result: string) => Object.fromEntries(RESULTS.map((name) => [name, result]))
 
-/** The script's exit code and output, run with `vars` and a PATH only. */
 const run = (vars: Readonly<Record<string, string>>) => {
   const result = Bun.spawnSync(["bash", "-e", "-c", script], {
     env: { PATH: process.env.PATH ?? "/usr/bin:/bin", ...vars },
@@ -73,7 +65,6 @@ describe("CI Summary in test.yml", () => {
       const of = at(job, "needs")
       return of === "stack-tip" || (Array.isArray(of) && of.includes("stack-tip"))
     }
-    // Cancel below tests nothing: it cancels the runs of the pull requests below the tip.
     const testing = Object.entries(isRecord(jobs) ? jobs : {})
       .filter(([name, job]) => !["ci-summary", "cancel-below"].includes(name) && needsStackTip(job))
       .map(([name]) => name)
@@ -157,7 +148,6 @@ describe("CI Summary in test.yml", () => {
   it("fails a tested run when any one job failed, was cancelled or was skipped", () => {
     expect(RESULTS.length).toBe(12)
     for (const name of RESULTS)
-      // Skipped too: each test job's only condition is run=true, so a tested run skips none.
       for (const result of ["failure", "cancelled", "skipped"])
         expect({
           name,
@@ -174,7 +164,6 @@ describe("Baseline Gate in test.yml", () => {
 
   const GATES = ["gate-e2e-specs", "gate-fakes", "gate-toy-block-count", "gate-toy-block"]
 
-  /** The steps whose command runs `just <recipe>`, by its whole name, each with the flags after it. */
   const running = (recipe: string) =>
     steps.flatMap((step) => {
       const command = at(step, "run")
@@ -259,7 +248,6 @@ describe("The boilerplate pins in test.yml", () => {
     JSON.parse(readFileSync(path.join(root, "resources/boilerplate.lock"), "utf8")),
     "cli",
   )
-  /** Each platform resources/boilerplate.lock pins a CLI for. */
   const pinned = Object.keys(isRecord(cli) ? cli : {}).sort()
 
   it("are each fetched by a job, so a bad pin fails the pull request that makes it, not the release", () => {
@@ -278,7 +266,6 @@ describe("The boilerplate pins in test.yml", () => {
           const command = at(step, "run")
           if (typeof command !== "string" || !/\bjust fetch-boilerplate\b/u.test(command)) continue
           rmSync(log, { force: true })
-          // As the runner runs it: `just` records what it was asked, and jq is the runner's.
           const result = Bun.spawnSync(["bash", "-e", "-c", command], {
             cwd: root,
             env: { PATH: `${scratch}:${process.env.PATH ?? "/usr/bin:/bin"}`, JUST_LOG: log },
@@ -290,7 +277,6 @@ describe("The boilerplate pins in test.yml", () => {
           for (const line of asked.split("\n")) {
             const [recipe, os, arch] = line.split(" ")
             if (recipe !== "fetch-boilerplate") continue
-            // With no os and arch it fetches the runner's: Linux on amd64.
             const host = at(job, "runs-on") === "ubuntu-latest" ? "linux-amd64" : "unknown"
             fetched.push(os === undefined ? host : `${os}-${arch}`)
           }

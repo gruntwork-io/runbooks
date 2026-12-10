@@ -13,9 +13,7 @@ import {
   type PlanUnit,
 } from "./summary.ts"
 
-// Real plans, from the two steps of testdata/feature-demos/terragrunt-plan:
-// its stack applied, then `terragrunt run --all --json-out-dir <dir>
-// --report-file <dir>/report.json -- plan` with PLAN_DEMO_CHANGE=true.
+// Real plans from the two steps of testdata/feature-demos/terragrunt-plan, run with PLAN_DEMO_CHANGE=true.
 const FIXTURES = join(import.meta.dirname, "../../../../../testdata/test-fixtures/terragrunt-plans")
 const fixture = (relativePath: string): PlanDirFile => ({
   relativePath,
@@ -28,7 +26,6 @@ const fixtureFiles = [
   fixture("subscriptions/staging/tfplan.json"),
 ]
 
-/** A plan with the given resource changes, as `show -json` prints one. */
 const plan = (resourceChanges: unknown[], extra: Record<string, unknown> = {}) => ({
   format_version: "1.2",
   resource_changes: resourceChanges,
@@ -103,8 +100,7 @@ describe("summarizePlanDir on a Terragrunt run --all plan", () => {
   })
 
   it("never carries a sensitive value, even one OpenTofu copied without its mark", () => {
-    // federated_credential's `output` holds the sensitive secret, but the
-    // plan only marks `input.secret`.
+    // federated_credential's `output` holds the sensitive secret, but the plan only marks `input.secret`.
     expect(JSON.stringify(summary)).not.toContain("s3cr3t")
     const credential = unitNamed(summary.units, "subscriptions/staging").resources.find(
       (r) => r.address === "terraform_data.federated_credential",
@@ -159,8 +155,6 @@ describe("summarizePlanDir on a Terragrunt run --all plan", () => {
   it("counts the top-level attributes that don't change, as tofu's \"unchanged attributes hidden\" does", () => {
     const unchanged = (name: string) =>
       unitNamed(summary.units, name).resources.map((r) => [r.address, r.unchangedAttributes])
-    // Only `id` keeps its value; `triggers_replace` is null on both sides, and
-    // a replace's `id` is only known after apply.
     expect(unchanged("subscriptions/dev")).toEqual([
       ["terraform_data.legacy_role_assignment[0]", undefined],
       ["terraform_data.role_definition", 1],
@@ -248,13 +242,11 @@ describe("summarizePlan", () => {
   })
 
   describe("a value the plan marks sensitive", () => {
-    /** The attributes of one update, `before` to `after`, with the masks given. */
     const attributesOf = (change_: Record<string, unknown>) =>
       summarizePlan("u", plan([change("a.b", { actions: ["update"], ...change_ })])).resources[0]!
         .attributes
 
     it("is hidden whichever side's mark it has, though too short to look for in other values", () => {
-      // Three characters: the shortest value looked for elsewhere is four.
       expect(
         attributesOf({
           before: { pin: "123" },
@@ -301,9 +293,7 @@ describe("summarizePlan", () => {
           before_sensitive: { token: true },
           after_sensitive: { token: true },
         })
-      // Four characters are looked for, and the copy is hidden with them.
       expect(copied("abcd")).toEqual([{ path: "copy", sensitive: true }])
-      // Three are not: they'd match by chance.
       expect(copied("abc")).toEqual([{ path: "copy", before: '"none"', after: '"x-abc-y"' }])
     })
   })
@@ -379,12 +369,10 @@ describe("summarizePlan", () => {
     for (const address of ["a.destroy_first", "a.created", "a.updated", "a.destroyed"]) {
       expect(byAddress.get(address)).not.toHaveProperty("createBeforeDestroy")
     }
-    // Both orders are one replace each in the counts.
     expect(unit.counts).toMatchObject({ replace: 2, add: 1, change: 1, destroy: 1 })
   })
 
   describe("a value longer than the cut", () => {
-    /** An IAM policy as a JSON string, as aws_iam_policy holds it: 12 statements, ~1.5 KB. */
     const policy = (effect: string, statement = 10) =>
       JSON.stringify({
         Version: "2012-10-17",
@@ -418,7 +406,6 @@ describe("summarizePlan", () => {
       expect(changed.before).not.toBe(changed.after)
     })
 
-    /** Where each JSON escape (`\"`, `\n`, `\uXXXX`) in a text starts and ends. */
     function escapes(text: string): [number, number][] {
       const found: [number, number][] = []
       for (let i = 0; i < text.length; i++) {
@@ -429,7 +416,6 @@ describe("summarizePlan", () => {
       }
       return found
     }
-    /** Where a shown value sits in the whole JSON: its first and last character's places. */
     function placeIn(json: string, shown: string): { from: number; to: number } {
       const body = shown.replace(/^…/, "").replace(/…$/, "")
       const from = json.indexOf(body)
@@ -456,7 +442,6 @@ describe("summarizePlan", () => {
         expect(shown.startsWith("…")).toBe(true)
         expect(shown.endsWith("…")).toBe(true)
         const { from, to } = placeIn(json, shown)
-        // At most an escape's length back from 60 ahead of the change.
         expect(from).toBeLessThanOrEqual(differsAt - 60)
         expect(from).toBeGreaterThan(differsAt - 60 - 6)
         expect(to - from).toBeLessThanOrEqual(300)
@@ -466,7 +451,6 @@ describe("summarizePlan", () => {
           expect(to > start && to < end).toBe(false)
         }
       }
-      // One place for both, so they line up.
       expect(placeIn(beforeJson, changed.before!).from).toBe(
         placeIn(afterJson, changed.after!).from,
       )
@@ -475,10 +459,6 @@ describe("summarizePlan", () => {
     })
 
     it("moves a cut edge back to the start of an escape it would split", () => {
-      // The JSON is `"x…x\"y…yAz…z\nw…"`. The window's start, 60 ahead of the
-      // change at 262, falls on the \" escape's quote (202) and moves back to its
-      // backslash (201). Its end, 300 on (501), falls on the \n's n and moves
-      // back to its backslash (500).
       const value = (letter: string) =>
         `${"x".repeat(200)}"${"y".repeat(59)}${letter}${"z".repeat(237)}\n${"w".repeat(300)}`
       const changed = attribute(value("A"), value("B"))!
@@ -489,8 +469,6 @@ describe("summarizePlan", () => {
     })
 
     it("keeps a \\u escape whole at a cut edge", () => {
-      // \u0001 is six characters in JSON (499–504). The window runs from 60
-      // ahead of the change at 264 (204) for 300, to 504: inside it.
       const value = (letter: string) =>
         `${"x".repeat(263)}${letter}${"z".repeat(234)}\u0001${"w".repeat(300)}`
       const changed = attribute(value("A"), value("B"))!
@@ -529,7 +507,6 @@ describe("summarizePlan", () => {
       const head = "x".repeat(500)
       const tail = "y".repeat(500)
       const changed = attribute(`${head}${tail}`, `${head}INSERTED-TEXT${tail}`)!
-      // Both from the same place: the same 60 characters ahead of the change.
       expect(changed.before!.slice(0, 61)).toBe(`…${"x".repeat(60)}`)
       expect(changed.after!.slice(0, 61)).toBe(`…${"x".repeat(60)}`)
       expect(changed.after).toContain("INSERTED-TEXT")
@@ -551,7 +528,6 @@ describe("summarizePlan", () => {
       expect(head.after!.startsWith("…")).toBe(false)
       expect(head.after!.endsWith("…")).toBe(true)
 
-      // From 60 ahead of a change at 270: the short side starts there too.
       const shortJson = JSON.stringify(`${"x".repeat(270)}a`)
       const around = attribute(`${"x".repeat(270)}a`, `${"x".repeat(270)}b${"y".repeat(500)}`)!
       expect(shortJson.length).toBeLessThanOrEqual(300)
@@ -597,14 +573,11 @@ describe("summarizePlan", () => {
     })
 
     it("never cuts a character in two, at the start or around a change", () => {
-      /** A lone half of a surrogate pair: what slicing inside an emoji leaves. */
       const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
       const emoji = "😀".repeat(400)
-      // Cut from the start: the JSON's opening quote puts each pair across 300.
       const head = attribute(`${emoji}a`, `${emoji}b`.slice(0, 10))!
       expect(head.before).toBeDefined()
       expect(head.before).not.toMatch(LONE)
-      // Cut around a change far in, at either end of the window.
       for (const shift of ["", "x"]) {
         const around = attribute(`${shift}${emoji}a${emoji}`, `${shift}${emoji}b${emoji}`)!
         expect(around.before).not.toMatch(LONE)
@@ -783,7 +756,6 @@ describe("summarizePlan", () => {
     })
 
     it("doesn't count an object that is equal on both sides but has a member only known after apply", () => {
-      // `config` shows as `config.extra` (known after apply), so it isn't unchanged.
       const r = only(
         change("a.b", {
           actions: ["update"],
@@ -794,7 +766,6 @@ describe("summarizePlan", () => {
       )
       expect(r.attributes.map((a) => a.path)).toEqual(["config.extra", "name"])
       expect(r.attributes[0]).toEqual({ path: "config.extra", unknownAfter: true })
-      // Only `id` is: `config` has something in it that will change.
       expect(r.unchangedAttributes).toBe(1)
     })
 
@@ -820,7 +791,6 @@ describe("summarizePlan", () => {
           after_unknown: { config: { extra: true } },
         }),
       )
-      // `id` and `tags`, not `config`.
       expect(r.unchangedAttributes).toBe(2)
     })
 
@@ -887,7 +857,6 @@ describe("summarizePlan", () => {
   })
 
   describe("past the limit on the changed attributes listed", () => {
-    /** `n` attributes k000, k001, ... with this offset added to each value. */
     const leaves = (n: number, offset = 0) =>
       Object.fromEntries(
         Array.from({ length: n }, (_, i) => [`k${String(i).padStart(3, "0")}`, i + offset]),
@@ -910,7 +879,6 @@ describe("summarizePlan", () => {
         ]),
       ).resources[0]!
 
-    /** A marker whose parts were all cut, which the notation would print as nothing. */
     const orphans = (r: ReturnType<typeof attributesOf>) =>
       r.attributes.filter(
         (a) => a.nullSide && !r.attributes.some((o) => o.path.startsWith(`${a.path}.`)),
@@ -923,13 +891,11 @@ describe("summarizePlan", () => {
     })
 
     it("leaves out the marker of an object that becomes null when all its parts are cut, and counts it", () => {
-      // k000..k098 and the marker are the first 100; the marker's three parts are cut.
       const r = attributesOf({ ...leaves(99), zconfig: parts }, { ...leaves(99, 1), zconfig: null })
 
       expect(r.attributes).toHaveLength(99)
       expect(r.attributes.map((a) => a.path)).not.toContain("zconfig")
       expect(r.attributes.at(-1)).toEqual({ path: "k098", before: "98", after: "99" })
-      // 99 listed, and the marker and its three parts left out.
       expect(r.omittedAttributes).toBe(4)
       expect(orphans(r)).toEqual([])
     })
@@ -944,7 +910,6 @@ describe("summarizePlan", () => {
     })
 
     it("keeps a marker with one of its parts inside the limit", () => {
-      // k000..k097, the marker and its first part are the 100; two parts are cut.
       const r = attributesOf({ ...leaves(98), zconfig: parts }, { ...leaves(98, 1), zconfig: null })
 
       expect(r.attributes).toHaveLength(100)
@@ -957,8 +922,6 @@ describe("summarizePlan", () => {
     })
 
     it("keeps a marker whose part the replace sort moved ahead of it, as that part is inside the limit", () => {
-      // zconfig.a forces the replacement, so it is listed first, far from its marker. The
-      // marker is the 100th, and its other two parts are cut.
       const r = attributesOf(
         { ...leaves(98), zconfig: parts },
         { ...leaves(98, 1), zconfig: null },
@@ -986,14 +949,12 @@ describe("summarizePlan", () => {
         "zconfig.c",
       ])
       expect(r.attributes).toHaveLength(100)
-      // The two leaves that went past the limit are k096 and k097, not a part of zconfig.
       expect(r.omittedAttributes).toBe(2)
       expect(r.attributes.at(-1)).toMatchObject({ path: "k095" })
       expect(orphans(r)).toEqual([])
     })
 
     it("keeps a marker that has no parts to cut, and counts only what the limit did cut", () => {
-      // An object from null whose only member is null has no parts: nothing of it was cut.
       const r = attributesOf(
         { ...leaves(99), zconfig: null, zzz: 0 },
         { ...leaves(99, 1), zconfig: { a: null }, zzz: 1 },
@@ -1001,7 +962,6 @@ describe("summarizePlan", () => {
 
       expect(r.attributes).toHaveLength(100)
       expect(r.attributes.at(-1)).toEqual({ path: "zconfig", nullSide: "before" })
-      // Only zzz went past the limit.
       expect(r.omittedAttributes).toBe(1)
     })
 
@@ -1014,7 +974,6 @@ describe("summarizePlan", () => {
     })
 
     it("keeps a marker and all its parts at exactly the limit", () => {
-      // 96 leaves and a marker with three parts: 100.
       const r = attributesOf({ ...leaves(96), zconfig: parts }, { ...leaves(96, 1), zconfig: null })
 
       expect(r.attributes).toHaveLength(100)
@@ -1091,7 +1050,6 @@ describe("summarizePlanDir", () => {
 })
 
 describe("a plan nested too deeply for Runbooks to read", () => {
-  /** A plan whose JSON is `depth` levels deep: its object, resource_changes, a resource, its change, `after`, and what `after` nests. */
   const nestedTo = (depth: number): { readonly [key: string]: unknown } => {
     const levels = depth - 4
     return JSON.parse(
@@ -1134,7 +1092,6 @@ describe("a plan nested too deeply for Runbooks to read", () => {
           after_sensitive: JSON.parse(`${'{"a":'.repeat(levels)}true${"}".repeat(levels)}`),
         }),
       ])
-    // The mask is at depth 5 (the file, resource_changes, a resource, its change, the mask) and nests on from there.
     expect(summarizePlan("ok", masked(96))).toMatchObject({ planned: true })
     expect(summarizePlan("deep", masked(97))).toMatchObject({ planned: false })
   })

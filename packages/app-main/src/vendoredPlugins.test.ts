@@ -4,7 +4,6 @@ import path from "node:path"
 import { Schema } from "effect"
 import { appPlugins } from "./vendoredPlugins.ts"
 
-/** electron-builder's config, in package.json: what it copies beside app.asar. */
 const Config = Schema.Struct({
   build: Schema.Struct({
     extraResources: Schema.Array(Schema.Struct({ from: Schema.String, to: Schema.String })),
@@ -16,7 +15,6 @@ const { build } = Schema.decodeUnknownSync(Config)(
   JSON.parse(readFileSync(path.join(REPOSITORY, "package.json"), "utf8")),
 )
 
-/** Where electron-builder puts `file` under a packaged app's resources: none if it ships none. */
 const packagedAt = (file: string) => {
   const relative = path.relative(REPOSITORY, file)
   const shipped = build.extraResources.find(

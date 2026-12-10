@@ -5,7 +5,6 @@ import { Schema } from "effect"
 import { Platform, PluginKind } from "@runbooks/core/plugin/transport"
 import { binaryName } from "@runbooks/platform-node/layers/NodePluginProcess"
 
-/** The parts of electron-builder's config, in package.json, that bundle the plugins. */
 const Config = Schema.Struct({
   build: Schema.Struct({
     extraResources: Schema.Array(Schema.Struct({ from: Schema.String, to: Schema.String })),

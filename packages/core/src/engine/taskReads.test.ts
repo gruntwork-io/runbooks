@@ -8,16 +8,10 @@ import { FileSystem } from "../services/FileSystem.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { makeRecordingSpawner } from "../test-utils/TestSpawner.ts"
 
-// What a task reads from the session beside what its run makes: the values
-// of the forms it reads, the files it names and the outputs its templates
-// name. All are already in the engine, so a run gets them with no I/O, and
-// so can instruction mode.
-
 const RUNBOOK = "/rb/runbook.mdx"
 const SCRIPT = "/rb/scripts/a.sh"
 const done: BlockStatus = { _tag: "Done", outcome: "success" }
 
-/** A trusted session of `files`' runbook, `files` kept by reference so a test can change one. */
 const withSession = <A>(files: Record<string, string>, use: UseEnvSession<A>): Promise<A> =>
   withEnvSession(
     {
@@ -40,7 +34,6 @@ const revealedOutputs = (outputs: BlockOutputs | undefined) =>
 
 const SECRET = "fake-secret-7f3a"
 
-/** A form with a sensitive field, a plain one and a list, and a task that reads it. */
 const READS_A_FORM = {
   [RUNBOOK]: [
     [
@@ -63,7 +56,6 @@ const READS_A_FORM = {
   ].join("\n\n"),
 }
 
-/** What `r`'s run and its `paths` were given, once it ran. */
 const givenToR = () =>
   withSession(READS_A_FORM, (rb) =>
     Effect.gen(function* () {
@@ -72,13 +64,11 @@ const givenToR = () =>
     }),
   )
 
-/** What a block that prints what it was given shows: as JSON, and as `console.log` does. */
 const printed = (given: unknown): ReadonlyArray<string> => [
   JSON.stringify(given),
   inspect(given, { depth: null }),
 ]
 
-/** Each value, unwrapped as a block that needs it does. */
 const unwrapped = (values: TaskValues | undefined) =>
   Object.fromEntries(Array.from(values ?? [], ([name, value]) => [name, Redacted.value(value)]))
 

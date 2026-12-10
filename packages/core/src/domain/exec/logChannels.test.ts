@@ -72,7 +72,6 @@ describe("tagLogLine", () => {
   })
 
   it("tags a line that only looks like a log line, so the file's level wins", () => {
-    // Unprefixed, "[INFO] ..." would parse as an INFO line in the log view.
     expect(tagLogLine("[INFO] tool says hi", "ERROR", at)).toBe(
       "[2026-09-30T12:00:00Z] [ERROR] [INFO] tool says hi",
     )
@@ -140,7 +139,6 @@ describe("orderLogChannelLines", () => {
           level: "INFO",
           text: "[2026-09-30T12:00:00Z] [INFO]  start\n[2026-09-30T12:00:09Z] [INFO]  done\n",
         },
-        // No helper lines at all, and a last line with no newline.
         {
           level: "ERROR",
           text: "raw one\nraw two",

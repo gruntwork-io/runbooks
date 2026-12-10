@@ -17,7 +17,6 @@ import { makeTestFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { Layer } from "effect"
 import { COLLECTED_OUTPUT_BOUNDS, type OutputLine } from "../../services/ProcessSpawner.ts"
 
-/** More warnings on standard error than a reader holds of its data: one more line than its bound. */
 const stderrFlood: OutputLine[] = Array.from(
   { length: COLLECTED_OUTPUT_BOUNDS.lines + 1 },
   (_, i) => ({
@@ -57,8 +56,7 @@ describe("detectTokenType", () => {
 })
 
 describe("detectEnvCredentials", () => {
-  // Precedence is GITHUB_TOKEN > GH_TOKEN; gh itself prefers GH_TOKEN, so the
-  // divergence is made visible via shadowedVar.
+  // Precedence is GITHUB_TOKEN > GH_TOKEN, but gh prefers GH_TOKEN, so the divergence shows via shadowedVar.
   it("returns GITHUB_TOKEN when set", async () => {
     const layer = makeTestEnvironment({ GITHUB_TOKEN: "ghp_test123" })
     const result = await Effect.runPromise(detectEnvCredentials().pipe(Effect.provide(layer)))
@@ -79,7 +77,6 @@ describe("detectEnvCredentials", () => {
     const result = await Effect.runPromise(detectEnvCredentials().pipe(Effect.provide(layer)))
     expect(result?.token).toBe("ghp_primary")
     expect(result?.envVar).toBe("GITHUB_TOKEN")
-    // both-set-and-differ: otherwise-silent shadowing becomes visible.
     expect(result?.shadowedVar).toBe("GH_TOKEN")
   })
 
@@ -141,10 +138,10 @@ describe("detectEnvCredentials — {env:{prefix}} variant", () => {
   it("ENV_PREFIX_PATTERN allows uppercase snake prefixes ending in underscore only", () => {
     expect(ENV_PREFIX_PATTERN.test("MYAPP_")).toBe(true)
     expect(ENV_PREFIX_PATTERN.test("CI_BUILD2_")).toBe(true)
-    expect(ENV_PREFIX_PATTERN.test("MYAPP")).toBe(false) // no trailing underscore
-    expect(ENV_PREFIX_PATTERN.test("myapp_")).toBe(false) // lowercase
-    expect(ENV_PREFIX_PATTERN.test("1APP_")).toBe(false) // leading digit
-    expect(ENV_PREFIX_PATTERN.test("A B_")).toBe(false) // whitespace
+    expect(ENV_PREFIX_PATTERN.test("MYAPP")).toBe(false)
+    expect(ENV_PREFIX_PATTERN.test("myapp_")).toBe(false)
+    expect(ENV_PREFIX_PATTERN.test("1APP_")).toBe(false)
+    expect(ENV_PREFIX_PATTERN.test("A B_")).toBe(false)
     expect(ENV_PREFIX_PATTERN.test("")).toBe(false)
   })
 })
@@ -167,11 +164,7 @@ describe("detectCliCredentials", () => {
 
     expect(result).toBe("ghp_cli_token")
     expect(calls).toHaveLength(1)
-    // the --hostname pin is deterministic for multi-host gh configs and
-    // neutralizes GH_HOST.
     expect(calls[0]!.args).toEqual(["auth", "token", "--hostname", "github.com"])
-    // Child-env hygiene: ambient tokens stripped (the CLI is a distinct
-    // source, not an echo of env sources); kill switches set; PATH inherited.
     expect(calls[0]!.env).toBeDefined()
     expect(calls[0]!.env!.GITHUB_TOKEN).toBeUndefined()
     expect(calls[0]!.env!.GH_TOKEN).toBeUndefined()
@@ -295,9 +288,7 @@ describe("parseGhCliScopes (golang parity matrix)", () => {
 
 describe("gh hosts.yml fallback", () => {
   it("resolves EXACTLY ONE path in gh's order: GH_CONFIG_DIR > XDG_CONFIG_HOME/gh > ~/.config/gh", () => {
-    // gh uses a single config directory — no fall-through: a set
-    // GH_CONFIG_DIR with no hosts.yml means "no gh config", never a peek at
-    // ~/.config/gh (which would leak another profile's credentials).
+    // gh uses one config directory with no fall-through: a set GH_CONFIG_DIR with no hosts.yml means no gh config.
     expect(
       resolveGhHostsPath({
         env: { GH_CONFIG_DIR: "/custom/gh", XDG_CONFIG_HOME: "/xdg", HOME: "/home/u" },

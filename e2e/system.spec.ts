@@ -1,41 +1,3 @@
-/**
- * How the app fits into the person's system, end to end. The application
- * menu is packages/app-main/src/system/.
- *
- * - File > Open Runbook…, View > Reload and File > Close Runbook: one
- *   runbook in the window, and the welcome screen after. The welcome
- *   screen's Open Runbook runs the same action.
- * - Installing the `runbooks` command, from the welcome screen's button and
- *   the menu's item: a development build can't, and nothing is written.
- *   The welcome screen's button says why under it, as an alert, and main
- *   shows no dialog for it (`InstallCli`). The menu's item says it in
- *   main's error box, and the command palette's command, from View >
- *   Command Palette…, there too.
- * - File > Open from URL…, Switch Session… and Rename Session…: each opens
- *   what it names. Open from URL's dialog says under its field why main
- *   can't open a link it can't parse, which needs no network.
- * - Help > Report Issue.
- * - The updater: an unpackaged build never asks the release feed: it never
- *   reads electron-updater's autoUpdater, which main imports
- *   (system/updater.ts).
- * - A terminal launch's value reaches a script over the profile's, and a
- *   desktop launch's scripts get the login shell profile's variables and
- *   PATH (system/shellEnvironment.ts).
- * - A folder the profile puts on PATH after launch reaches the scripts that
- *   start after the window comes to the front again.
- * - A Prerequisites check reads PATH again from the login shell before
- *   every check, and a read that fails leaves PATH as it was and says so in
- *   the block.
- * - A read of PATH that fails says so in the window too, in a notice, once
- *   for each failure, through a reload, until a read ends well.
- * - A runbook file or folder dropped onto the window opens in place of the
- *   one shown, as the welcome screen's Drag & drop card says: dropped as
- *   the OS drops a file, through Chromium's own drag events, and waits for
- *   the person's trust as any runbook opened does. A drop that doesn't
- *   open, or isn't a runbook by its name, keeps the runbook shown and says
- *   why in a box on the window, and of several files dropped the first
- *   opens, and a box says so.
- */
 import fs from "node:fs"
 import * as net from "node:net"
 import path from "node:path"
@@ -49,7 +11,6 @@ const INSTALL_CLI = "Install 'runbooks' command in PATH"
 
 const ISSUES_URL = "https://github.com/gruntwork-io/runbooks/issues"
 const DOCS_URL = "https://runbooks.gruntwork.io/"
-/** What electron-updater's GitHub provider fetches first. */
 const RELEASE_FEED_URL = "https://github.com/gruntwork-io/runbooks/releases.atom"
 /**
  * How long to watch for an update check: a packaged build makes its
@@ -59,7 +20,6 @@ const UPDATE_CHECK_WINDOW_MS = 15_000
 
 const PROFILE_GREETING = "E2E_PROFILE_GREETING"
 
-/** Writes a runbook with `content` as its runbook.mdx, plus `files`, in the test's folder, and gives its folder. */
 function writeRunbook(
   testInfo: TestInfo,
   name: string,
@@ -79,11 +39,7 @@ async function expectRunbook(page: Page, heading: string): Promise<void> {
 
 const welcome = (page: Page) => page.getByRole("heading", { name: "Open a runbook" })
 
-/**
- * Drops `files` onto the middle of the window as the OS does: Chromium's
- * drag events with the files in them (`Input.dispatchDragEvent`), not
- * events the page makes, whose files are on no disk.
- */
+/** Uses Chromium's `Input.dispatchDragEvent`, not page-made events, whose files are on no disk. */
 async function dropFile(page: Page, ...files: ReadonlyArray<string>): Promise<void> {
   const cdp = await page.context().newCDPSession(page)
   const { width, height } = await page.evaluate(() => ({
@@ -97,7 +53,6 @@ async function dropFile(page: Page, ...files: ReadonlyArray<string>): Promise<vo
   await cdp.detach()
 }
 
-/** Has main record each URL it opens outside the app, and returns a reader of them. */
 async function recordOpened(app: ElectronApplication): Promise<() => Promise<string[]>> {
   await runInMain(
     app,
@@ -112,19 +67,16 @@ async function recordOpened(app: ElectronApplication): Promise<() => Promise<str
     readFromMain(app, () => [...(Reflect.get(globalThis, "opened") as string[])], undefined)
 }
 
-/** The menu the docs put the command's items in: the app menu on macOS, Help elsewhere. */
 async function cliMenu(app: ElectronApplication): Promise<string> {
   if (process.platform !== "darwin") return "Help"
   return readFromMain(app, ({ app: electronApp }) => electronApp.name, undefined)
 }
 
 interface ShownDialog {
-  /** "error" for an error box, otherwise the message box's type. */
   readonly kind: string
   readonly text: string
 }
 
-/** Replaces main's native dialogs, which a test can't click, with a record of what they showed. */
 async function recordDialogs(app: ElectronApplication): Promise<void> {
   await runInMain(
     app,
@@ -156,7 +108,6 @@ function shownDialogs(app: ElectronApplication): Promise<ShownDialog[]> {
   )
 }
 
-/** What is at the launcher path, read without following a link. Null when nothing is. */
 function launcherSnapshot(): { ino: number; size: number; mtimeMs: number } | null {
   try {
     const { ino, size, mtimeMs } = fs.lstatSync(UNIX_LAUNCHER_PATH)
@@ -174,7 +125,6 @@ test.describe("the runbooks command", () => {
     const { app, page } = await launch()
     await recordDialogs(app)
 
-    // The welcome screen's button says why under it, as an alert, and keeps offering the install.
     await expect(welcome(page)).toBeVisible({ timeout: 60_000 })
     const welcomeScreen = page.getByRole("region", { name: "Open a runbook" })
     const install = welcomeScreen.getByRole("button", { name: /Install command line tool/ })
@@ -182,10 +132,8 @@ test.describe("the runbooks command", () => {
     await install.click()
     await expect(welcomeScreen.getByRole("alert")).toContainText("development build")
     await expect(install).toBeEnabled()
-    // Main answered once it was done, and showed no dialog of its own for it.
     expect(await shownDialogs(app)).toEqual([])
 
-    // The menu's item and the command palette's command say it in main's error box.
     await clickMenuItem(app, [await cliMenu(app), INSTALL_CLI])
     await expect
       .poll(() => shownDialogs(app))
@@ -340,8 +288,6 @@ test.describe("the application menu", () => {
     await clickMenuItem(app, ["File", "Open from URL…"])
     const openUrl = page.getByRole("dialog", { name: "Open from URL" })
     await expect(openUrl.getByRole("textbox")).toBeVisible()
-    // Main parses the link as a launch's source, before any clone: one it
-    // can't parse is answered with no network, under the field.
     await openUrl.getByRole("textbox").fill("not a url")
     await page.keyboard.press("Enter")
     await expect(openUrl.getByRole("alert")).toContainText("unsupported URL format")
@@ -351,7 +297,6 @@ test.describe("the application menu", () => {
 
     await clickMenuItem(app, ["File", "Switch Session…"])
     const sessions = page.getByRole("dialog", { name: "Sessions" })
-    // The open runbook's session, grouped under the runbook's path.
     await expect(
       sessions.getByRole("region", { name: path.join(dir, "runbook.mdx") }),
     ).toBeVisible()
@@ -383,9 +328,7 @@ test.describe("the application menu", () => {
 
 test.describe("the updater", () => {
   test("an unpackaged build never asks the release feed for an update", async ({ launch }) => {
-    // Every session's connections to GitHub, including the session an
-    // updater makes its requests in, go to this server, which counts and
-    // closes them. --proxy-server would only cover the default session.
+    // --proxy-server would only cover the default session, and the updater's session makes its requests too.
     let connections = 0
     const github = net.createServer((socket) => {
       connections++
@@ -403,7 +346,6 @@ test.describe("the updater", () => {
         .join(", ")
       const { app, page } = await launch({ args: [`--host-resolver-rules=${rules}`] })
 
-      // A request from a session of its own reaches the server.
       await runInMain(
         app,
         async ({ session }, url) => {
@@ -440,7 +382,6 @@ set -euo pipefail
 } > '${observed}'
 `
 
-  /** A home whose bash login profile exports the greeting and puts a tool on PATH. */
   function profileHome(testInfo: TestInfo): string {
     const home = testInfo.outputPath("home")
     const bin = path.join(home, "profile-bin")
@@ -468,8 +409,7 @@ set -euo pipefail
 `,
       { "observe.sh": OBSERVE_SCRIPT(observed) },
     )
-    // No terminal's variables, as Finder, the Dock or a desktop entry starts it
-    // (empty counts as unset), and none of the profile's own.
+    // No terminal's variables, as Finder, the Dock or a desktop entry starts it; empty counts as unset.
     const { page } = await launch({
       args: [runbookDir],
       env: {
@@ -485,7 +425,6 @@ set -euo pipefail
     await trust(page)
     const block = page.locator("#runbook-block-observe")
     await block.getByRole("button", { name: "Run", exact: true }).click()
-    // By its status: its successMessage says "Observed" in the status line.
     await expect(block).toHaveAttribute("data-status", "Done", { timeout: 30_000 })
     await expect(block).toHaveAttribute("data-outcome", "success")
     expect(fs.readFileSync(observed, "utf8").trimEnd().split("\n")).toEqual([
@@ -513,7 +452,6 @@ set -euo pipefail
 `,
       { "before.sh": OBSERVE_SCRIPT(before), "after.sh": OBSERVE_SCRIPT(after) },
     )
-    // A terminal launch: its PATH is read again all the same.
     const { app, page, output } = await launch({
       args: [runbookDir],
       env: { HOME: home, SHELL: "/bin/bash", TERM: "xterm-256color", TERM_PROGRAM: "runbooks-e2e" },
@@ -523,14 +461,12 @@ set -euo pipefail
     const run = async (id: string) => {
       const block = page.locator(`#runbook-block-${id}`)
       await block.getByRole("button", { name: "Run", exact: true }).click()
-      // By its status: its successMessage says "Looked" in the status line.
       await expect(block).toHaveAttribute("data-status", "Done", { timeout: 30_000 })
       await expect(block).toHaveAttribute("data-outcome", "success")
     }
     await run("before")
     expect(fs.readFileSync(before, "utf8")).toContain("tool=not found")
 
-    // A tool installed since, whose installer put its folder on PATH in the profile.
     const bin = path.join(home, "profile-bin")
     fs.mkdirSync(bin)
     fs.writeFileSync(path.join(bin, "runbooks-e2e-profile-tool"), "#!/bin/sh\necho tool=ran\n", {
@@ -546,7 +482,6 @@ set -euo pipefail
       },
       undefined,
     )
-    // The folders a read adds, after the shell's name: the system profile's may come first.
     const added = () =>
       output()
         .split("\n")
@@ -578,7 +513,6 @@ tools:
 </Prerequisites>
 `,
     )
-    // A terminal launch: its PATH is read again all the same.
     const { page } = await launch({
       args: [runbookDir],
       env: { HOME: home, SHELL: "/bin/bash", TERM: "xterm-256color", TERM_PROGRAM: "runbooks-e2e" },
@@ -591,8 +525,6 @@ tools:
     await expect(block).toHaveAttribute("data-status", "Failed", { timeout: 30_000 })
     await expect(tool).toHaveAttribute("data-status", "missing")
 
-    // A tool installed since, whose installer put its folder on PATH in the
-    // profile. The test brings the window to the front nowhere: the check reads.
     const bin = path.join(home, "profile-bin")
     fs.mkdirSync(bin)
     fs.writeFileSync(path.join(bin, "runbooks-e2e-profile-tool"), "#!/bin/sh\necho tool=ran\n", {
@@ -606,9 +538,6 @@ tools:
     await expect(tool).toHaveAttribute("data-status", "found")
     await expect(tool).toContainText(`Found at ${path.join(bin, "runbooks-e2e-profile-tool")}`)
 
-    // A profile that ends the shell before it prints PATH: the check looks on
-    // the PATH from before, which still has the tool, and the block says so
-    // under its description and in its log.
     fs.writeFileSync(path.join(home, ".bash_profile"), "exit 3\n")
     const why =
       "Runbooks couldn't read PATH again from your login shell: /bin/bash printed no PATH."
@@ -630,7 +559,6 @@ tools:
     const home = testInfo.outputPath("home")
     fs.mkdirSync(home, { recursive: true })
     const profile = path.join(home, ".bash_profile")
-    // A profile that ends the shell before it prints PATH.
     const broken = "exit 3\n"
     // One that prints more than a read takes, 1 MiB: it fails another way.
     const loud = "head -c 2000000 /dev/zero | tr '\\0' x\n"
@@ -650,7 +578,6 @@ tools:
 </Prerequisites>
 `,
     )
-    // A terminal launch: no capture at start, and each check reads PATH.
     const { app, page } = await launch({
       args: [runbookDir],
       env: { HOME: home, SHELL: "/bin/bash", TERM: "xterm-256color", TERM_PROGRAM: "runbooks-e2e" },
@@ -686,9 +613,6 @@ tools:
     await expect(block).toHaveAttribute("data-status", "Done")
     await expect(notice).toHaveCount(0)
 
-    // A new failure shows it again. Dismissed, it stays hidden while the
-    // reads fail, another way too: main says so before the block's run
-    // starts, so once the run has ended, the window has heard it.
     fs.writeFileSync(profile, broken)
     await again.click()
     await expect(said(noPath)).toBeVisible({ timeout: 30_000 })
@@ -701,7 +625,6 @@ tools:
     await expect(block).toHaveAttribute("data-status", "Done")
     await expect(notice).toHaveCount(0)
 
-    // Nor does a reload of the page bring it back while the failure lasts.
     const reloaded = page.waitForEvent("domcontentloaded")
     await clickMenuItem(app, ["View", "Reload"])
     await reloaded
@@ -727,7 +650,6 @@ tools:
 `,
       { "observe.sh": OBSERVE_SCRIPT(observed) },
     )
-    // The login shell's profile exports a variable and puts a tool on PATH.
     const bin = path.join(home, "profile-bin")
     fs.mkdirSync(bin, { recursive: true })
     fs.writeFileSync(path.join(bin, "runbooks-e2e-profile-tool"), "#!/bin/sh\necho tool=ran\n", {
@@ -738,8 +660,7 @@ tools:
       `export ${PROFILE_GREETING}=from-profile\nexport PATH="$HOME/profile-bin:$PATH"\n`,
     )
 
-    // SHELL names the shell whose profile sets the variable too: if the app
-    // reads the login shell on a terminal launch, the launch's value must still win.
+    // SHELL names the shell whose profile sets the variable too, so the launch's value must still win.
     const { page } = await launch({
       args: [runbookDir],
       env: {
@@ -754,8 +675,6 @@ tools:
     await trust(page)
     const block = page.locator("#runbook-block-observe")
     await block.getByRole("button", { name: "Run", exact: true }).click()
-    // By its status, not its words: its successMessage says "Observed" in the
-    // status line (`DocumentBlock.messages`).
     await expect(block).toHaveAttribute("data-status", "Done", { timeout: 30_000 })
     await expect(block).toHaveAttribute("data-outcome", "success")
     expect(fs.readFileSync(observed, "utf8").trimEnd().split("\n")[0]).toBe("greeting=from-launch")

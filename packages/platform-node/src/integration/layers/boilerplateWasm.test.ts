@@ -1,9 +1,3 @@
-/**
- * The in-process render against the vendored boilerplate WASM itself
- * (`just fetch-boilerplate`, resources/wasm), loaded from the folder it is
- * given: what a template may do there is the WASM build's behaviour, so only
- * the real build can show it.
- */
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs"
 import os from "node:os"
@@ -19,10 +13,8 @@ import { wasmBoilerplate } from "../../layers/WasmBoilerplate.ts"
 const VENDORED = path.resolve(import.meta.dir, "../../../../../resources/wasm")
 const FILES = ["wasm_exec.js", "boilerplate-full.wasm.br"]
 const FETCH = "Run `just fetch-boilerplate` before these tests."
-/** The worker's script, which Bun runs as written. */
 const WORKER = path.resolve(import.meta.dir, "../../layers/wasmWorker.ts")
 
-/** The renderer over the WASM in `folder`, and that runtime; the CLI is never run here. */
 const rendererIn = (folder: string) =>
   wasmBoilerplate({ path: path.join(folder, "no-cli"), whenMissing: FETCH }).pipe(
     Layer.provideMerge(
@@ -34,7 +26,6 @@ const rendererIn = (folder: string) =>
     ),
   )
 
-/** The strict render of `template` with `variables`, as its result. */
 const renderWith = (template: string, variables: Record<string, unknown>) =>
   Effect.result(
     Effect.gen(function* () {
@@ -43,11 +34,9 @@ const renderWith = (template: string, variables: Record<string, unknown>) =>
     }),
   )
 
-/** One runtime over the vendored folder, so the WASM loads once for this file. */
 const vendored = ManagedRuntime.make(rendererIn(VENDORED))
 afterAll(() => vendored.dispose())
 
-/** `template` rendered with the vendored WASM. */
 const render = (template: string, variables: Record<string, unknown> = {}) => {
   if (!FILES.every((file) => existsSync(path.join(VENDORED, file))))
     throw new Error(`${VENDORED} is missing the WASM: ${FETCH}`)
@@ -78,7 +67,6 @@ describe("the boilerplate WASM in the folder it is given", () => {
     ).toBe("vpc hello_world 012")
   })
 
-  // A value is data, never a template.
   it("gives a template every value as data, never as a template", async () => {
     const VALUES = [
       '{{ env "HOME" "none" }}',
@@ -102,8 +90,6 @@ describe("the boilerplate WASM in the folder it is given", () => {
     )
   })
 
-  // The fill decides the `if` in a block's text with isTemplateTrue, so a
-  // title takes the branch a <Template> takes on the same value.
   it("decides an `if` on each value as isTemplateTrue does", async () => {
     const values: ReadonlyArray<FieldValue> = [
       false,

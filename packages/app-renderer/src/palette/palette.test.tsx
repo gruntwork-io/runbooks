@@ -30,12 +30,7 @@ import type {
 import type { WindowCommands } from "./windowCommands.ts"
 import { makeNotKeptStore } from "../hidden.ts"
 
-// The command palette (palette.tsx), the Header menu (headerMenu.tsx) and
-// the window's commands (commands.ts, windowCommands.ts), in a jsdom page
-// (testDom.ts), over a main that answers as each test says (fakeMain.ts).
-// jsdom's platform is not macOS, so the shortcut is Ctrl+K. The commands
-// load after the DOM, too: find's command event (find/commands.ts) extends
-// the page's Event.
+// jsdom's platform is not macOS, so the shortcut is Ctrl+K.
 const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
@@ -63,10 +58,8 @@ const SETTINGS = {
 }
 const VIEW = { settings: SETTINGS, file: "/home/settings.json", problems: [] }
 
-/** What main streams: the events, the settings, and the window commands its menu sends. */
 const STREAMS = new Set(["Events", "WatchSettings", "WatchWindowCommands"])
 
-/** A main with no runbook open, which takes every settings change. */
 const welcomeMain = () =>
   fakeMain((tag) => {
     if (tag === "ListSessions") return []
@@ -90,7 +83,6 @@ async function windowOver(main: FakeMain, sources?: ReadonlyArray<CommandSource>
   return commands
 }
 
-/** Main sends `sent`, in order, as clicks on its menu items do (`SendWindowCommand`). */
 async function send(main: FakeMain, ...sent: ReadonlyArray<WindowCommand>) {
   await waitFor(() =>
     expect(main.asked.some(({ tag }) => tag === "WatchWindowCommands")).toBe(true),
@@ -122,13 +114,11 @@ const keys = () => globalThis.document.querySelector(".palette-keys")?.textConte
 const focused = () =>
   waitFor(() => expect(globalThis.document.activeElement).toBe(screen.getByRole("combobox")))
 
-/** Opens the palette by the window's commands, as the menu does, and waits for the focus. */
 async function openBy(commands: WindowCommands) {
   act(() => commands.setPalette(true))
   await focused()
 }
 
-/** Runs `id` by the window's commands, as the menu does, and says whether it ran. */
 function runBy(commands: WindowCommands, id: string) {
   let ran = false
   act(() => {
@@ -142,7 +132,6 @@ const options = () =>
     .map((option) => option.textContent)
 const groups = () =>
   [...globalThis.document.querySelectorAll("[cmdk-group-heading]")].map((each) => each.textContent)
-/** The rows of the palette's group `heading`, as their text says them. */
 const rowsOf = (heading: string) => {
   const group = [...globalThis.document.querySelectorAll("[cmdk-group]")].find(
     (each) => each.querySelector("[cmdk-group-heading]")?.textContent === heading,
@@ -166,8 +155,6 @@ describe("opening the command palette", () => {
     await user.keyboard("{Control>}k{/Control}")
     await user.keyboard("{Escape}")
     await waitFor(() => expect(palette()).toBeNull())
-    // Elsewhere than macOS, ⌘K is not the shortcut, nor is Ctrl+Shift+K, nor
-    // Ctrl+Alt+K, which AltGr+K is on Windows.
     await user.keyboard("{Meta>}k{/Meta}")
     await user.keyboard("{Control>}{Shift>}k{/Shift}{/Control}")
     await user.keyboard("{Control>}{Alt>}k{/Alt}{/Control}")
@@ -176,7 +163,6 @@ describe("opening the command palette", () => {
 
   it("opens on Ctrl+K by the key's place on a layout whose letters aren't Latin, and by the letter on a Latin one", async () => {
     await windowOver(welcomeMain())
-    /** A key press on the window, as a layout types it, and whether the page took it. */
     const press = (key: string, code: string) => {
       const event = new globalThis.window.KeyboardEvent("keydown", {
         key,
@@ -190,14 +176,11 @@ describe("opening the command palette", () => {
       })
       return event.defaultPrevented
     }
-    // A Cyrillic layout: KeyK types "л".
     expect(press("л", "KeyK")).toBe(true)
     await focused()
     expect(press("л", "KeyK")).toBe(true)
     await waitFor(() => expect(palette()).toBeNull())
-    // Another Cyrillic letter is no shortcut.
     expect(press("в", "KeyD")).toBe(false)
-    // Dvorak: KeyK types "t", and "k" is on KeyV.
     expect(press("t", "KeyK")).toBe(false)
     expect(palette()).toBeNull()
     expect(press("k", "KeyV")).toBe(true)
@@ -226,8 +209,6 @@ describe("opening the command palette", () => {
 
     expect(runBy(commands, "preferences")).toBe(true)
     expect(screen.getByRole("menu")).toBeDefined()
-    // An id the window has no action for runs nothing, nor does one disabled:
-    // instruction mode, until the settings are read.
     expect(runBy(commands, "nothing")).toBe(false)
     expect(runBy(commands, "instructionMode")).toBe(false)
     await streamSettings(main)
@@ -243,7 +224,6 @@ describe("the palette's dialog", () => {
     const styles = globalThis.document.querySelectorAll("style").length
     await user.keyboard("{Control>}k{/Control}")
     await focused()
-    // Still a modal dialog to assistive technology, as its backdrop makes it.
     expect(palette()?.getAttribute("aria-modal")).toBe("true")
     await new Promise((resolve) => {
       setTimeout(resolve, 10)
@@ -265,7 +245,6 @@ describe("the palette's dialog", () => {
     await user.keyboard("{Escape}")
     await waitFor(() => expect(palette()).toBeNull())
     await waitFor(() => expect(globalThis.document.activeElement).toBe(menu))
-    // Without scrolling to it: a jump's scroll stands.
     expect(focusing).toHaveBeenLastCalledWith({ preventScroll: true })
 
     await user.keyboard("{Control>}k{/Control}")
@@ -380,7 +359,6 @@ describe("the palette's commands with no runbook open", () => {
       await user.keyboard("report{Enter}")
       await waitFor(() =>
         expect(opened).toEqual([
-          // The documentation site (docs/astro.config.mjs), as URL.parse writes it.
           "https://runbooks.gruntwork.io/",
           "https://github.com/gruntwork-io/runbooks/issues",
         ]),
@@ -486,13 +464,11 @@ describe("the window's commands", () => {
       },
       showHidden: () => false,
     }
-    // The Files split's, as filesPanel.tsx publishes it.
     const files: GeneratedFilesShown = {
       shown: true,
       toggle: () => calls.push("toggle"),
       revealRunbook: () => calls.push("reveal"),
     }
-    /** Runs the first choice of the list `id`, and the second page's. */
     const runChoices = (published: Partial<Pick<CommandWindow, "files">>) => {
       const listed = commands.commands({ ...commands.now(), navigation, ...published })
       const choices = (id: string) => {
@@ -505,7 +481,6 @@ describe("the window's commands", () => {
     }
     runChoices({ files })
     expect(calls).toEqual(["reveal", "go to 1", "reveal", "jump to Intro"])
-    // With no Files split drawn, they move all the same.
     calls.length = 0
     runChoices({})
     expect(calls).toEqual(["go to 1", "jump to Intro"])
@@ -548,9 +523,6 @@ describe("the window commands main sends", () => {
     await windowOver(main)
     await send(main, "find")
     await waitFor(() => expect(globalThis.document.activeElement).toBe(findBox()))
-    // The welcome screen's heading, its Open Runbook, Open from URL and
-    // Install command line tool buttons, its Drag & drop card, and its
-    // version.
     await user.keyboard("runbook")
     await waitFor(() => expect(findStatus()).toBe("1 of 8"))
     await send(main, "findNext")
@@ -592,7 +564,6 @@ describe("the Header menu", () => {
       ["System", "false"],
       ["Instruction mode", "false"],
     ])
-    // Which way it would turn is unknown until the settings are read.
     const mode = () => screen.getByRole("menuitemcheckbox", { name: "Instruction mode" })
     expect(mode().getAttribute("aria-disabled")).toBe("true")
     await user.keyboard("{Escape}")
@@ -636,16 +607,12 @@ describe("a package's commands in the Header menu", () => {
       run: () =>
         ran.push(`${id} with the menu ${screen.queryByRole("menu") === null ? "closed" : "open"}`),
     })
-    // The palette's groups put Runbook first; the Header menu puts the logs
-    // first, as its Logs section does.
     const fake: CommandSource = () => [
       action("switchSession", "Runbook", "Session"),
       action("customCa", "Runbook", "Connections"),
       action("downloadLogsRaw", "Help", "Logs"),
       action("openFromUrl", "Runbook", undefined),
     ]
-    // Its source alone: the packages' own Header menu items are their tests'
-    // (sessions/windowRequests.test.tsx).
     await windowOver(welcomeMain(), [fake])
     await user.click(screen.getByRole("button", { name: "Menu" }))
     const menu = screen.getByRole("menu")
@@ -669,8 +636,6 @@ describe("a package's commands in the Header menu", () => {
   })
 })
 
-// A runbook with two parts, each a page: "Intro" outside them, "Deploy"
-// twice on the first, "Verify" on the second, and "End" after them.
 type TreeNode = DocumentView["tree"]
 const SPAN = { start: { line: 1, column: 1 }, end: { line: 1, column: 2 } }
 const text = (value: string): TreeNode => ({ type: "text", value })
@@ -757,7 +722,6 @@ function runbookIn(commands: WindowCommands, document: DocumentView = DOCUMENT) 
   )
 }
 
-/** The ids of the elements scrolled into view while `during` runs. */
 async function scrolled(during: () => Promise<void>) {
   const prototype = globalThis.window.Element.prototype
   const own = prototype.scrollIntoView
@@ -776,15 +740,7 @@ async function scrolled(during: () => Promise<void>) {
   return ids
 }
 
-/**
- * What Chromium says is drawn, for jsdom, which has no `checkVisibility`
- * and lays nothing out: while `during` runs, an element in a closed
- * `<details>`, past its `<summary>`, or `hidden`, isn't drawn, nor, asked
- * with `visibilityProperty`, one whose visibility is hidden. As Chromium,
- * the first still has a box (`getClientRects`): a closed `<details>` hides
- * its content with content-visibility, which keeps its layout. Only a
- * `hidden` element has none.
- */
+/** jsdom has no checkVisibility and no layout: this answers as Chromium does for <details> and hidden. */
 async function drawnAsChromium(during: () => Promise<void>) {
   const prototype = globalThis.window.Element.prototype
   const ownRects = prototype.getClientRects
@@ -806,7 +762,6 @@ async function drawnAsChromium(during: () => Promise<void>) {
   }
 }
 
-// A runbook with a heading in a closed <details>, between two outside it.
 const jsxElement = (name: string, ...children: TreeNode[]): TreeNode => ({
   type: "mdxJsxFlowElement",
   name,
@@ -832,10 +787,8 @@ const shownPages = () =>
     (each) => !each.hasAttribute("hidden"),
   )
 
-/** The palette's dialog element, open or fading out. */
 const dialogContent = () => globalThis.document.querySelector('[data-slot="dialog-content"]')
 
-/** Ends the closing palette's fade, as Chromium does (`closingAnimated`), and waits for it to go. */
 async function fadeOut() {
   const content = dialogContent()
   if (content === null) throw new Error("no dialog is fading out")
@@ -848,14 +801,7 @@ async function fadeOut() {
   await waitFor(() => expect(dialogContent()).toBeNull())
 }
 
-/**
- * The palette's dialog as Chromium closes it: the kit's dialog fades out
- * (`data-[state=closed]:animate-out`), and Radix keeps it in the page until
- * the animation ends (Presence), which jsdom, laying nothing out, never
- * starts. While `during` runs, a dialog's computed style names an opening
- * animation while it is open and a closing one once it is closed, live, as
- * Chromium's is.
- */
+/** jsdom never starts the close animation Radix's Presence waits on: this fakes the computed animation. */
 async function closingAnimated(during: () => Promise<void>) {
   // Radix calls the global, which the DOM's install copied from jsdom's window.
   const own = globalThis.getComputedStyle
@@ -878,12 +824,10 @@ async function closingAnimated(during: () => Promise<void>) {
   }
 }
 
-/** A page block at `index`, whose noun is "chapter", as the chapter block's is: a `Part` here. */
 const chapter = (index: number, title: string) => ({
   ...part(index, title),
   page: { noun: "chapter" },
 })
-// A runbook in three chapters, as the chapter block's chapters test runbook is.
 const CHAPTERS = {
   hash: `sha256:${"2".repeat(64)}`,
   tree: {
@@ -899,7 +843,6 @@ const CHAPTERS = {
   warnings: [],
 }
 
-/** The window over a main that has the runbook in chapters open, its first chapter shown. */
 async function chaptersWindow() {
   const session = {
     session: "s-1",
@@ -941,7 +884,6 @@ describe("the palette in the window, over a runbook in chapters", () => {
       expect(options()).toEqual(["Chapters", "Name the app"])
 
       await user.keyboard("{Escape}")
-      // Closed, and still in the page as it fades out.
       expect(dialogContent()?.getAttribute("data-state")).toBe("closed")
       await user.keyboard("{Control>}k{/Control}")
       await focused()
@@ -956,9 +898,6 @@ describe("the palette in the window, over a runbook in chapters", () => {
   it("opens find in page's bar with the focus on Find in page…, and finds the typed text on the last row", async () => {
     const user = userEvent.setup()
     await chaptersWindow()
-    // The focus would go back to the Menu button as the palette goes, but
-    // the bar has taken it by then: it opens as the palette starts fading
-    // out, and the palette goes when the fade ends.
     screen.getByRole("button", { name: "Menu" }).focus()
     await closingAnimated(async () => {
       await user.keyboard("{Control>}k{/Control}")
@@ -968,7 +907,6 @@ describe("the palette in the window, over a runbook in chapters", () => {
       await waitFor(() => expect(globalThis.document.activeElement).toBe(findBox()))
       await fadeOut()
       expect(globalThis.document.activeElement).toBe(findBox())
-      // Keys typed right away land in the bar.
       await user.keyboard("name the app")
       expect(findBox().value).toBe("name the app")
       await waitFor(() => expect(findStatus()).toBe("1 of 1"))
@@ -994,7 +932,6 @@ describe("the palette in the window, over a runbook in chapters", () => {
     expect(options()).toContain("Jump to section…2 sections")
     expect(findTextRanges(globalThis.document.body, "Jump to section")).toEqual([])
     expect(findTextRanges(globalThis.document.body, "Find in page")).toEqual([])
-    // Its name and description, which only assistive technology reads.
     expect(palette()?.getAttribute("aria-describedby")).not.toBeNull()
     expect(findTextRanges(globalThis.document.body, "Command Palette").length).toBe(0)
     expect(findTextRanges(globalThis.document.body, "Search for a command").length).toBe(0)
@@ -1016,7 +953,6 @@ describe("the palette's places in a runbook", () => {
     await user.keyboard("jump{Enter}")
     expect(screen.getByRole("combobox").getAttribute("placeholder")).toBe("Jump to section…")
     expect(groups()).toEqual(["Sections"])
-    // "Verify" is on the part not shown.
     expect(options()).toEqual(["Intro", "Deploy", "Deploy (2)", "End"])
     expect(
       screen.getAllByRole("option").map((option) => (option as HTMLElement).style.paddingLeft),
@@ -1041,7 +977,6 @@ describe("the palette's places in a runbook", () => {
     await user.keyboard("end")
     expect(options()[0]).toBe("Jump to section › End")
     expect(groups()[0]).toBe("Sections")
-    // "section" matches every section, and "part" every part.
     await user.clear(screen.getByRole("combobox"))
     await user.keyboard("section")
     expect(options().filter((each) => each?.startsWith("Jump to section › "))).toHaveLength(4)
@@ -1109,7 +1044,6 @@ describe("the palette's places in a runbook", () => {
       await user.keyboard("{Escape}")
       await waitFor(() => expect(palette()).toBeNull())
 
-      // Nor is a heading whose visibility is hidden drawn, as find says.
       screen.getByRole("heading", { name: "Shown step" }).style.visibility = "hidden"
       await openBy(commands)
       await user.keyboard("jump{Enter}")

@@ -13,7 +13,6 @@ import type { SessionRequests } from "./requests.ts"
 import { installDom } from "../testDom.ts"
 import { makeNotKeptStore } from "../hidden.ts"
 
-// The window's modules load in a page, as in the app (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
 const { OpenedNotice } = await import("./notices.tsx")
@@ -22,12 +21,8 @@ const { act, cleanup, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 afterEach(cleanup)
 
-// The notice of how the session opened, above its runbook, as the window
-// follows the session (`live`).
-
 const SESSION = "0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70"
 
-/** The notice, the window following a session it shows as `live`, with its own requests. */
 const noticeOf = async (live: Partial<Live> = {}) => {
   const store = makeLiveStore()
   store.set({ blocks: new Map(), ...live })

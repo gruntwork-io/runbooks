@@ -17,17 +17,13 @@ import { readRepositoryFile, readRepositoryFolder, readRepositoryInfo } from "./
 const FOLDER = "/work/s1/infra"
 
 interface Repository {
-  /** The files on disk, by their path in the repository. */
   readonly files?: Record<string, string | Uint8Array>
-  /** Folders with nothing in them, by their path in the repository. */
   readonly folders?: ReadonlyArray<string>
-  /** Symbolic links, by their path in the repository, each to its target's path in it. */
   readonly links?: Readonly<Record<string, string>>
   readonly git?: Partial<GitClientShape>
   readonly change?: (fs: FileSystemShape) => Partial<FileSystemShape>
 }
 
-/** `effect`, against a repository at FOLDER holding `files`. */
 const against = <A, E>(
   effect: Effect.Effect<A, E, FileSystem | GitClient>,
   { files = {}, folders = [], links = {}, git = {}, change = () => ({}) }: Repository = {},
@@ -250,8 +246,6 @@ describe("git's own folder, by another name", () => {
     git: { checkIgnored: () => Effect.succeed(new Set<string>()) },
   }
 
-  // A link in the middle of a path (`gitlink/config`) is the real-git test's:
-  // this file system follows a link only where a path ends.
   it("is no file to read: any case of .git, a link to it, a link into it", async () => {
     for (const at of [".GIT/config", "modules/.Git/x", "gitlink", "modules/configlink"]) {
       const file = await against(readRepositoryFile(FOLDER, at), given)
@@ -275,8 +269,7 @@ describe("git's own folder, by another name", () => {
     expect(top.entries.map(({ name }) => name)).toEqual(["gitlink", "main.tf", "modules"])
   })
 
-  // Bun's realpath on macOS takes a `\` in a name for a separator: it
-  // fails on such a name, or gives another file that has that path.
+  // Bun's realpath on macOS takes a `\` in a name for a separator: it fails, or gives another file.
   it("is read at the real path it was judged at, and not at all when it has none", async () => {
     const linked = {
       ...given,
@@ -298,7 +291,6 @@ describe("git's own folder, by another name", () => {
     expect((await failed(readRepositoryFolder(FOLDER, "e\\f"), noRealPath)).message).toBe(
       "e\\f is no longer there.",
     )
-    // Another file's real path: that file is what is read, not the link.
     const another = {
       ...linked,
       change: (fs: FileSystemShape) => ({
@@ -310,7 +302,6 @@ describe("git's own folder, by another name", () => {
     expect(JSON.stringify(read)).not.toContain("SECRET")
     const listed = await against(readRepositoryFolder(FOLDER, "e\\f"), another)
     expect(listed.entries).toEqual([{ name: "inside.txt", kind: "file" }])
-    // A real path outside the repository, whatever the containment check said.
     const away = {
       ...linked,
       change: (fs: FileSystemShape) => ({
@@ -362,7 +353,6 @@ describe("a repository's file", () => {
       against(readRepositoryFile(FOLDER, at), given).then((file) => [file.size, file.content._tag])
     expect(await content("logo.png")).toEqual([4, "Binary"])
     expect(await content("big.log")).toEqual([LIMITS.maxRepositoryFileBytes + 1, "TooLarge"])
-    // Too large by its size, it isn't read at all.
     expect(
       await content("big.log", {
         files,
@@ -370,7 +360,6 @@ describe("a repository's file", () => {
       }),
     ).toEqual([LIMITS.maxRepositoryFileBytes + 1, "TooLarge"])
     expect(await content("edge.txt")).toEqual([LIMITS.maxRepositoryFileBytes, "Text"])
-    // Grown since it was stat'ed: the read stops at the limit.
     expect(
       await content("edge.txt", {
         files,

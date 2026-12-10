@@ -1,25 +1,3 @@
-/**
- * Every client loads each block's block.ts, the renderer included, so
- * nothing it loads, through its own imports or the core's, may be a Node or
- * Bun built-in, React or a view. no-node-in-block-ts and no-react-in-block-ts
- * read block.ts's own imports; this follows the rest.
- *
- * A block shares code with another only through blocks/core: no file in a
- * block's folder loads one in another's, nor the registry, or imports a
- * type from one, so a block is added or removed as one folder.
- *
- * A window or kit test file installs its page (test-dom.ts) before it
- * loads what decides, as it loads, whether there is one: what loaded
- * without a page has none for the rest of the file.
- *
- * The core and the blocks reach the OS only through the services the
- * platform gives them, so each of their files loads only modules from
- * outside the tree named here as doing no I/O. A module not named fails,
- * however it is loaded: what importGraph does not read, the lint keeps out
- * (no-computed-import, no-import-meta-in-core-or-blocks, and `require` and
- * `module` in no-restricted-globals). The lint's no-restricted-imports
- * names only what it denies.
- */
 import { describe, expect, it } from "bun:test"
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { isBuiltin } from "node:module"
@@ -30,7 +8,6 @@ import { type ImportGraph, type Loaded, importGraph } from "./import-graph.ts"
 const REPO = path.resolve(import.meta.dirname, "..")
 const REACT = /^react(-dom)?(\/|$)/
 
-/** `files`, with the aliases `paths`, in a temporary folder, and the import graph of `entry` there. */
 function graphOf(
   files: Record<string, string>,
   paths: Record<string, ReadonlyArray<string>>,
@@ -51,10 +28,8 @@ function graphOf(
   }
 }
 
-/** An import path, as `entry -> ... -> module`. */
 const chain = ({ name, via }: Loaded) => [...via, name].join(" -> ")
 
-/** Each import path to a built-in, React or a view. */
 function forbidden({ files, modules }: ImportGraph): string[] {
   return [
     ...modules.filter(({ name }) => isBuiltin(name) || REACT.test(name)).map(chain),
@@ -62,11 +37,6 @@ function forbidden({ files, modules }: ImportGraph): string[] {
   ]
 }
 
-/**
- * Each import path from `file`, in a block's folder, to a file under
- * blocks/ outside that folder and blocks/core: another block's, or the
- * registry, which loads them all.
- */
 function otherBlocks(file: string, { files }: ImportGraph): string[] {
   const own = `${file.split("/").slice(0, 2).join("/")}/`
   return files
@@ -213,11 +183,6 @@ const CORE_MAY_LOAD: Readonly<Record<string, string>> = {
   "acorn-jsx": "lets acorn read JSX in an expression, as MDX's own acorn does",
 }
 
-/**
- * What a block's view may load as well: the page's own drawing. A view is
- * a `.tsx` file of a block's, what one loads, or a file that loads one. No
- * block.ts loads a view ("each block's block.ts", below).
- */
 const VIEWS_MAY_LOAD: Readonly<Record<string, string>> = {
   react: "draws the view in the page",
   "react/jsx-dev-runtime": "the JSX runtime the transpiler names in a .tsx file",
@@ -235,7 +200,6 @@ const VIEWS_MAY_LOAD: Readonly<Record<string, string>> = {
   "canvas-confetti": "Finish's confetti, drawn on a canvas in the page",
 }
 
-/** Each import path to a module from outside the tree that the graph's file may not load: one not named, or a view's in a file that is not one. */
 function unnamed({ modules }: ImportGraph, view: boolean): string[] {
   const named = view ? { ...CORE_MAY_LOAD, ...VIEWS_MAY_LOAD } : CORE_MAY_LOAD
   return modules.filter(({ name }) => !Object.hasOwn(named, name)).map(chain)
@@ -297,16 +261,10 @@ describe("each file of the core and the blocks", () => {
   })
 })
 
-/**
- * What decides, as it loads, whether there is a page: React DOM's client,
- * which Testing Library loads, and Radix's layout effect, which Radix's
- * popover loads, and cmdk with it. Loaded with none, Radix's popover never
- * opens.
- */
+/** Loaded with no page, Radix's popover never opens: React DOM's client and Radix decide as they load. */
 const DECIDES_AS_IT_LOADS = /^(react-dom\/client|@testing-library\/react|@radix-ui\/|cmdk$)/
 
 describe("each window, kit or block test file", () => {
-  // A block's view loads the kit's popover and list, so its tests, and the ones that load every view, are the window's.
   const tests = ["packages/{app-renderer,ui}/src/**/*.test.{ts,tsx}", "blocks/**/*.test.{ts,tsx}"]
     .flatMap((pattern) => [...new Bun.Glob(pattern).scanSync({ cwd: REPO })])
     .sort()

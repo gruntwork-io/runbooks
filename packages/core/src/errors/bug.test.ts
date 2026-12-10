@@ -46,7 +46,6 @@ describe("neverRejects", () => {
     expect(seen).toBe(false)
   })
 
-  // Effect.promise ends the Effect with what the promise was rejected with: the OS's own words, which a person reads as the runbook's.
   it("ends the Effect with a bug in Runbooks, naming the promise and what it was rejected with, when the promise rejects", async () => {
     for (const rejection of [new Error("EACCES: permission denied"), "a string"]) {
       const exit = await Effect.runPromiseExit(
@@ -63,7 +62,6 @@ describe("neverRejects", () => {
     }
   })
 
-  /** What `neverRejects` dies with, when `rejection` is what its promise was rejected with. */
   const defectOf = async (rejection: unknown): Promise<Error> => {
     const exit = await Effect.runPromiseExit(
       neverRejects("reading the file", () => Promise.reject(rejection)),
@@ -74,7 +72,7 @@ describe("neverRejects", () => {
     return defect
   }
 
-  // A rejected readFile has the OS's code and syscall, and the stack of the call that failed: the cause is how a reader gets to them.
+  // A rejected readFile has the OS's code and syscall, and the stack of the call that failed.
   it("keeps what the promise was rejected with as the defect's cause, so its code and syscall stay reachable", async () => {
     const rejection = Object.assign(new Error("ENOENT: no such file or directory, open 'x'"), {
       code: "ENOENT",

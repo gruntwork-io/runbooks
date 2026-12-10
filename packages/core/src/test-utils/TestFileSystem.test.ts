@@ -4,7 +4,6 @@ import type { WatchEvent } from "../services/FileSystem.ts"
 import { fileSystemContract } from "./fileSystemContract.ts"
 import { testFileSystem } from "./TestFileSystem.ts"
 
-/** The first `count` events `watch` reports while `change` runs. */
 const seen = (
   watch: Stream.Stream<WatchEvent, unknown>,
   count: number,

@@ -4,23 +4,17 @@ import type { ViewDataDecoded } from "@runbooks/core/protocol"
 import type { DirPickerFolders } from "./block.ts"
 import { DirPickerView, type Listing, pickedPath, pickOf, shownOf, waiting } from "./View.tsx"
 
-// What DirPicker's view draws from the levels the engine listed, and what
-// a pick asks for. Picking in a page, and the engine listing again for it,
-// are e2e/dir-picker.spec.ts's.
-
 type Props = Parameters<typeof DirPickerView>[0]["props"]
 type Markdown = Parameters<typeof DirPickerView>[0]["markdown"]
 
 const listed = (...folders: string[]) => ({ _tag: "Listed", folders }) as const
 
-/** `listing` as the engine sends it, read: the view data of a block that listed it. */
 function read(listing: Listing): ViewDataDecoded<DirPickerFolders> {
   const [first, ...rest] = listing.levels
   if (first === undefined) throw new Error("A listing has a level, the root's.")
   return { _tag: "Read", data: { _tag: "Folders", path: listing.path, levels: [first, ...rest] } }
 }
 
-/** The view, as the window draws it, with `viewData`, or none, as before trust. */
 const drawnWith = (
   props: Props,
   viewData: ViewDataDecoded<DirPickerFolders> | undefined,
@@ -71,11 +65,9 @@ describe("DirPicker's view", () => {
     expect(markup).toContain(
       '<option value="dev">dev</option><option value="prod" selected="">prod</option>',
     )
-    // A name is picked as it is on disk, and drawn with each character a reader doesn't see marked.
     expect(drawn({}, { path: "", levels: [listed("pro\u202Ed")] })).toContain(
       '<option value="pro\u202Ed">pro[U+202E]d</option>',
     )
-    // No labels: each level is Level N.
     expect(dropdowns(drawn({}, PROD)).map(([label]) => label)).toEqual([
       "Level 1",
       "Level 2",
@@ -154,10 +146,8 @@ describe("DirPicker's view", () => {
     expect(drawn(both, PROD, { pathLabelDescription: <strong>prod</strong> })).toContain(
       '<p class="mt-0 mb-1.5 text-xs text-muted-foreground"><strong>prod</strong></p>',
     )
-    // Under the dropdowns, the caption's label, then its description, or the label alone.
     expect(paragraphs(drawn(both, PROD))).toEqual(["Target Path", "Deploys **prod**"])
     expect(paragraphs(drawn({ pathLabel: "Target Path" }, PROD))).toEqual(["Target Path"])
-    // No caption, or an empty one: nothing over the box, no words and no rule.
     expect(drawn(both, PROD)).toContain("border-t")
     for (const props of [{}, { pathLabel: "", pathLabelDescription: "" }]) {
       expect(paragraphs(drawn(props, PROD))).toEqual([])
@@ -172,7 +162,6 @@ describe("DirPicker's view", () => {
       "Lists folders to pick from once you trust this runbook.",
       "Target Path",
     ])
-    // Instruction mode asks for no trust: folders come only from a session trusted before.
     expect(paragraphs(drawnWith({}, undefined, true))).toEqual([
       "Instruction mode lists folders only in a session you trusted before: type the path.",
     ])
@@ -227,16 +216,13 @@ describe("a pick", () => {
     const pick = pickOf("dev", PROD, undefined)
     expect(waiting(pick, PROD)).toBe(true)
     expect(waiting(pick, { path: "dev", levels: [listed("dev", "prod")] })).toBe(false)
-    // The person typed another path, and the engine listed it.
     expect(waiting(pick, { path: "staging", levels: [listed("dev", "prod")] })).toBe(false)
-    // Picked before any listing came, and one came.
     expect(waiting(pickOf("dev", undefined, undefined), PROD)).toBe(false)
   })
 
   it("made while another waits, waits through the listing the other asked for, for its own", () => {
     const root: Listing = { path: "", levels: [listed("prod", "staging")] }
     const first = pickOf("prod", root, undefined)
-    // Staging is picked before prod's listing comes, and then prod's comes.
     const second = pickOf("staging", root, first)
     expect(waiting(second, root)).toBe(true)
     const prod: Listing = { path: "prod", levels: [listed("prod", "staging"), listed("vpc")] }
@@ -246,9 +232,7 @@ describe("a pick", () => {
       levels: [listed("prod", "staging")],
     })
     expect(waiting(second, { path: "staging", levels: [listed("prod", "staging")] })).toBe(false)
-    // A path typed meanwhile still takes its place.
     expect(waiting(second, { path: "dev", levels: [listed("prod", "staging")] })).toBe(false)
-    // Back to prod: its listing is the pick's own.
     expect(waiting(pickOf("prod", root, second), prod)).toBe(false)
   })
 
@@ -262,7 +246,6 @@ describe("a pick", () => {
       names: ["prod", "us-west-2"],
       levels: [listed("dev", "prod"), listed("us-east-1", "us-west-2")],
     })
-    // Picking deeper keeps every level: the listing's path is all in the pick's.
     expect(shownOf(PROD, { path: "prod/us-east-1/vpc", over: [PROD.path] }).levels).toEqual(
       PROD.levels,
     )

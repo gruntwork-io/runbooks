@@ -1,30 +1,15 @@
-/**
- * The contract FileSystemShape's doc states, that a method reads or writes
- * when its Effect or Stream runs, never when it is made. A caller may make
- * one once and run it at each event (engine/watcher.ts does). The suite runs
- * against the in-memory file system (`./TestFileSystem.test.ts`) and the
- * real one (`packages/platform-node/src/layers/NodeFileSystem.test.ts`), so
- * the fake can't drift from the OS.
- */
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
 import { Effect, Option, Stream } from "effect"
 import type { FileSystemShape, FolderUse } from "../services/FileSystem.ts"
 
-/** A file system with an empty folder, `root`, by its real path. */
 export interface FileSystemSubject {
   readonly fs: FileSystemShape
   readonly root: string
 }
 
-/**
- * Symbolic links for a subject to hold in `root` as it is made, as the
- * FileSystemShape makes none: each at its path from `root`, to the path
- * from `root` it maps to, written as an absolute path.
- */
 type SubjectLinks = Readonly<Record<string, string>>
 
-/** Bounds folderUse never passes. */
 const NO_BOUND = { bytes: Infinity, entries: Infinity }
 
 export function fileSystemContract(
@@ -145,7 +130,6 @@ export function fileSystemContract(
         ]),
       )
       const use = (bounds: FolderUse) => Effect.runPromise(fs.folderUse(at("repo"), bounds))
-      // .git, .git/objects, .git/HEAD (21 bytes), main.tf (12 bytes) and empty.
       const whole = { bytes: 33, entries: 5, tooLong: Option.none() }
       expect(await use(NO_BOUND)).toEqual(whole)
       expect(await use({ bytes: 33, entries: 5 })).toEqual(whole)
@@ -168,7 +152,6 @@ export function fileSystemContract(
         ]),
       )
       const use = (dir: string) => Effect.runPromise(fs.folderUse(dir, NO_BOUND))
-      // main.tf (12 bytes), empty, and the link, whose bytes are those of the path it holds.
       const whole = {
         bytes: 12 + Buffer.byteLength(at("repo/main.tf")),
         entries: 3,
@@ -196,7 +179,6 @@ export function fileSystemContract(
       const one = await identity("one.txt")
       expect(Option.isSome(one)).toBe(true)
       expect(await identity("one.txt")).toEqual(one)
-      // A link is followed, as stat follows it.
       expect(await identity("link")).toEqual(one)
       expect(await identity("two.txt")).not.toEqual(one)
       expect(await identity("folder")).not.toEqual(one)

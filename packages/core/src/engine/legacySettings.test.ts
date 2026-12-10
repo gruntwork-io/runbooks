@@ -1,8 +1,3 @@
-/**
- * The first start: the settings store keeping what 0.35 held in its
- * own files. 0.35's files are in an in-memory FileSystem, the settings
- * file in an in-memory SettingsFile.
- */
 import { describe, expect, it } from "bun:test"
 import { Effect, Layer } from "effect"
 import { FileSystem } from "../services/FileSystem.ts"
@@ -16,12 +11,10 @@ import { DEFAULT_SETTINGS, SettingsStore } from "./settings.ts"
 const LEGACY = "/legacy"
 const at = (name: string) => `${LEGACY}/${name}`
 
-/** 0.35's files, as 0.35 writes them. */
 const TODAY = {
   [at(LEGACY_FILES.customCa)]: JSON.stringify({ path: "/Users/me/corp-ca.pem" }),
   [at(LEGACY_FILES.theme)]: JSON.stringify({ theme: "dark" }),
   [at(LEGACY_FILES.agentAccess)]: JSON.stringify({ enabled: true, confirmRuns: true }),
-  // The hosts used before. This version keeps none, so it never reads the file.
   [at("vcs-auth.json")]: JSON.stringify(
     {
       recentGitLabHosts: ["gitlab.corp.example", "gitlab.com"],
@@ -33,14 +26,12 @@ const TODAY = {
   ),
 }
 
-/** What the store keeps of `TODAY`: each setting not at its default. */
 const KEPT: SettingsChange = {
   caBundleFile: "/Users/me/corp-ca.pem",
   theme: "dark",
   agentAccess: true,
 }
 
-/** Starts the store over `file`, with 0.35's files `legacy`, and gives the settings it starts with. */
 const start = (
   file: MemorySettingsFile,
   legacy: Readonly<Record<string, string>>,
@@ -68,7 +59,6 @@ describe("the first start", () => {
     expect(first.problems).toEqual([])
     expect(savedIn(file)).toEqual({ version: 1, settings: KEPT })
 
-    // 0.35, run again, changes its files: this version does not read them again.
     const calls: ServiceCall[] = []
     const again = await start(file, { [at(LEGACY_FILES.theme)]: '{"theme":"light"}' }, calls)
     expect(again.settings).toEqual({ ...DEFAULT_SETTINGS, ...KEPT })
@@ -142,7 +132,6 @@ describe("the first start", () => {
   it("gives nothing for a file that is too large, not JSON, or not an object, and keeps the rest", async () => {
     const { settings } = await start(memorySettingsFile(), {
       ...TODAY,
-      // Valid within the bound, so only the bound keeps it out.
       [at(LEGACY_FILES.theme)]: `{"theme":"light"}${" ".repeat(MAX_LEGACY_FILE_BYTES)}`,
       [at(LEGACY_FILES.agentAccess)]: '{"enabled":true',
     })
@@ -150,7 +139,6 @@ describe("the first start", () => {
 
     const notAnObject = await start(memorySettingsFile(), {
       ...TODAY,
-      // JSON, but read as an object its `path` would throw.
       [at(LEGACY_FILES.customCa)]: "null",
     })
     expect(notAnObject.settings).toEqual({ ...DEFAULT_SETTINGS, theme: "dark", agentAccess: true })

@@ -4,8 +4,6 @@ import { makeEngineClient } from "../engine.ts"
 import { fakeMain } from "../fakeMain.ts"
 import { installDom } from "../testDom.ts"
 
-// The Header menu (headerMenu.tsx) in the window (app.tsx), with the
-// page's sources (pageSources.ts), over a main with no runbook open.
 const uninstall = installDom()
 afterAll(uninstall)
 const { App } = await import("../app.tsx")
@@ -50,7 +48,6 @@ describe("the Header menu", () => {
           ? "separator"
           : `${each.textContent}${each.getAttribute("aria-disabled") === "true" ? " (disabled)" : ""}`,
       )
-    // Instruction mode waits for the settings, which this main never streams.
     expect(items).toEqual([
       "Command Palette…Ctrl+K",
       "separator",

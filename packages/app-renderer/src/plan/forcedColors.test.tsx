@@ -9,14 +9,7 @@ const { userEvent } = await import("@testing-library/user-event")
 const { ViewPlan } = await import("./viewPlan.tsx")
 afterEach(cleanup)
 
-// A forced-colors theme, such as Windows high contrast, sets aside a page's
-// colors, gradients and box shadows: every action's fill becomes the page's
-// color, and a bar of them disappears. The marks opt out with
-// forced-color-adjust: none, which jsdom can't emulate, so these read the class
-// every mark carries. Chromium with forcedColors set to active, screenshotting
-// the bars, the header's marks and the open tab's underline in light and dark,
-// found every one of them gone before the class (0 of 74 marks visible in each
-// theme) and every one visible after it, with the marks in their own colors.
+// jsdom can't emulate forced-color-adjust: these read the class every mark carries.
 
 const KEEP_COLORS = "[forced-color-adjust:none]"
 
@@ -35,7 +28,6 @@ const resource = (action: PlanResourceChange["action"], n: number): PlanResource
   attributes: [],
 })
 
-/** One unit that changes, replaces and destroys, so the header has no creates to draw a line for. */
 async function renderWithoutCreates() {
   const counts: PlanCounts = { ...ZERO, change: 1, replace: 1, destroy: 1 }
   const unit: PlanUnit = {
@@ -47,7 +39,6 @@ async function renderWithoutCreates() {
   }
   const plan: PlanSummary = { totals: counts, units: [unit] }
   render(<ViewPlan plan={{ summary: plan }} logHas={() => false} onShowInLogs={() => {}} />)
-  // A plan of one unit opens it, which gives it tabs and so an open tab.
   return { user: userEvent.setup() }
 }
 
@@ -61,7 +52,6 @@ describe("the action marks in a forced-colors theme", () => {
     const marks = marksOf(header)
     const lines = marks.filter((el) => el.classList.contains("h-0.5"))
     const fills = marks.filter((el) => !el.classList.contains("h-0.5"))
-    // Three fills, and the one line that stands for the creates.
     expect(fills).toHaveLength(3)
     expect(lines).toHaveLength(1)
     for (const mark of marks) expect(keepsColors(mark), mark.className).toBe(true)
@@ -122,7 +112,6 @@ describe("the action marks in a forced-colors theme", () => {
       const underline = tab.querySelector("span.absolute")
       expect(underline, tab.textContent ?? "").not.toBeNull()
       expect(keepsColors(underline!), underline!.className).toBe(true)
-      // The other tabs have no underline to keep.
       for (const other of tabs.filter((t) => t !== tab)) {
         expect(other.querySelector("span.absolute")).toBeNull()
       }

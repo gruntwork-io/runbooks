@@ -1,25 +1,10 @@
-/**
- * Calls into the Electron main process that survive a lost result.
- *
- * Playwright evaluates with CDP's `awaitPromise`, and V8 holds the promise it
- * waits on only weakly until the promise's callbacks run. Right after launch
- * the main process is busy (the boilerplate WASM compiles in the background),
- * so a garbage collection can free that promise first. The call then fails
- * with "Resulting promise was garbage collected." even though the callback
- * already ran: Playwright calls it synchronously, before the wait. See
- * https://github.com/microsoft/playwright/issues/33737.
- */
+/** Playwright's call can lose its result to garbage collection after launch: https://github.com/microsoft/playwright/issues/33737 */
 import type { ElectronApplication } from "@playwright/test"
 
-// Bounds readFromMain: each lost result needs a garbage collection to land in
-// a sub-millisecond window, so a second failure in a row is already rare.
+// Each lost result needs a garbage collection in a sub-millisecond window, so a second in a row is already rare.
 const MAX_READ_ATTEMPTS = 5
 
-/**
- * Run a side effect in the main process, such as clicking a menu item or
- * resizing a window. A lost result is ignored, because the callback has
- * already run by then and returns nothing.
- */
+/** A lost result is ignored: the callback has already run by then and returns nothing. */
 export async function runInMain<Arg>(
   app: ElectronApplication,
   fn: Parameters<typeof app.evaluate<void, Arg>>[0],
@@ -32,14 +17,7 @@ export async function runInMain<Arg>(
   }
 }
 
-/**
- * Resize the app's only window. setSize sets Electron's logical window size,
- * which is the size the page's viewport (window.innerWidth/innerHeight) gets.
- * window.outerWidth/outerHeight can read larger, because they also count any
- * frame border drawn outside that size. Since Electron 43 a frameless window on
- * Linux has one: under Xvfb, with no shadow to draw, it is 4px on the left,
- * right and bottom, so a 1024px-wide window reports an outerWidth of 1032.
- */
+/** Since Electron 43 a frameless Linux window under Xvfb has a 4px border, so outerWidth reads larger. */
 export async function resizeMainWindow(
   app: ElectronApplication,
   width: number,

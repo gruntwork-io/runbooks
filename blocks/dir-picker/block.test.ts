@@ -38,12 +38,6 @@ import {
   MAX_LISTED_CHARS,
 } from "./block.ts"
 
-// DirPicker through the engine, as a client drives it: the real parser and
-// the real session, over an in-memory file system. A toy task, `Show`,
-// stands in for a block that reads `PATH`: its instruction shows the
-// output's value. The toy registry's `Clone` makes a repository, as
-// GitClone does.
-
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
 const decodeFolders = Schema.decodeUnknownSync(DirPickerFolders)
@@ -80,30 +74,21 @@ interface Session {
   readonly status: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
   readonly fields: (block: string) => Effect.Effect<ReadonlyArray<FieldView>, unknown>
   readonly outputs: (block: string) => Effect.Effect<Record<string, unknown>, unknown>
-  /** What the reader `block` shows of the outputs it reads. */
   readonly shown: (block: string) => Effect.Effect<string | undefined, unknown>
-  /** What the block at `index` shows filled, when it shows any (`SessionView.shown`). */
   readonly filled: (index: number) => Effect.Effect<ShownView | undefined, unknown>
-  /** The form's folders once they are listed for `path` (its view data's `Folders`). */
   readonly listed: (
     block: string,
     path: string,
   ) => Effect.Effect<Extract<DirPickerFolders, { readonly _tag: "Folders" }>, unknown>
-  /** The form's view data, as the engine has it now, its `Read` decoded. */
   readonly viewData: (block: string) => Effect.Effect<unknown, unknown>
-  /** Writes a file in the session's file system, as a run would. */
   readonly write: (file: string) => Effect.Effect<void, unknown>
 }
 
-/** What else a session's file system holds, and how a test changes it. */
 interface Disk {
-  /** Each symbolic link, to the path it leads to. */
   readonly links?: Readonly<Record<string, string>>
-  /** The file system the session reads, from the in-memory one: it as it is unless given. */
   readonly through?: (fs: FileSystemShape) => FileSystemShape
 }
 
-/** A trusted session of `runbook`, in `/rb`, beside `files` and what `disk` adds. */
 const withSession = <A>(
   runbook: string,
   use: (s: Session) => Effect.Effect<A, unknown>,
@@ -220,7 +205,6 @@ const textOf = (node: unknown): string => {
 }
 
 const PICKER = '<DirPicker title="Pick the environment folder" id="target" rootDir="." />'
-/** What the field says of a path that holds a mark. */
 const MARKED =
   "Must not hold a mark such as [U+202E]. An agent is given one in place of a character no one sees in a folder's name, and can't type that name: pick that folder in the window. A folder whose own name holds such text can't be used: rename it."
 const READER = '<Show id="reader" text="{{ .outputs.target.PATH }}" />'
@@ -258,7 +242,6 @@ describe("DirPicker", () => {
         "The folder, relative to envs/live, in the runbook's folder, such as production/us-east-1.",
       ],
     ])
-    // A root holding a backtick stays one code span.
     expect(
       await fields('<DirPicker title="Pick the environment folder" id="target" rootDir="env`s" />'),
     ).toEqual([
@@ -298,8 +281,6 @@ describe("DirPicker", () => {
           by: [{ _tag: "WaitingFor", block: blockId("target"), capability: "run" }],
         })
         yield* s.set("target", "production/us-east-1")
-        // A form's outputs exist only while it is submitted, so the path
-        // set here reaches no reader yet.
         expect(yield* s.outputs("target")).toEqual({})
         expect(yield* s.submit("target")).toEqual({ _tag: "Submitted" })
         expect(yield* s.status("target")).toEqual({ _tag: "Done", outcome: "success" })
@@ -336,7 +317,6 @@ describe("DirPicker", () => {
     const refused = ["/x", "\\x", "C:\\x", "C:x", "../x", "..\\x", "a/../../x", "a\\..\\..\\x"]
     // Parts Windows reads as `..`: it drops a part's trailing dots and spaces.
     const upOnWindows = [".. /x", "a\\.. \\b", "a/.. ", "...", "a/.../b"]
-    // A name with two dots in it is no `..` part.
     const taken = ["a/b", "a\\b", ".", "v1..2/x", "a../b"]
     const message =
       "Must be a path inside the folder: not absolute (no leading / or \\, and no drive letter such as C:), and with no .. part"
@@ -355,14 +335,12 @@ describe("DirPicker", () => {
           ...[...refused, ...upOnWindows].map((path) => [path, message, "NeedsInput"] as const),
           ...taken.map((path) => [path, null, "Idle"] as const),
         ])
-        // The window is shown the pattern as written, `/` and all.
         expect((yield* s.fields("target")).map((field) => field.validations)).toEqual([
           [
             { kind: "regex", pattern: RELATIVE_NO_UP_PATTERN, message },
             { kind: "regex", pattern: `^(?![\\s\\S]*${MARK_PATTERN})`, message: MARKED },
           ],
         ])
-        // A refused path is never PATH, even on a Submit; one taken is, as written.
         yield* s.set("target", "../x")
         expect(yield* s.submit("target")).toEqual({
           _tag: "Refused",
@@ -377,7 +355,6 @@ describe("DirPicker", () => {
   })
 
   it("refuses a path that holds a mark an agent is given for a character no one sees, which no folder's name holds, and takes the name itself", async () => {
-    // As get_block gives an agent `prod\u202efdp.txt`, and other runs.
     const names = ["prod\u202efdp.txt", "a\u200b\u200b\u200bb", "tab\there", "e\u{e0041}f"]
     const marked = names.map(markedOneLine)
     expect(marked).toEqual([
@@ -386,7 +363,6 @@ describe("DirPicker", () => {
       "tab[U+0009]here",
       "e[U+E0041]f",
     ])
-    // Text like a mark that no mark writes.
     const taken = ["[U+202e]", "[U+20]", "U+202E", "a[b]/c", ...names.map((name) => `envs/${name}`)]
     await withSession([PICKER, READER].join("\n\n"), (s) =>
       Effect.gen(function* () {
@@ -534,7 +510,6 @@ describe("DirPicker", () => {
       "/rb/envs/.terraform/main.tf": "",
       "/rb/notes/readme.md": "",
     }
-    // Each level the view gets for `prod/us-east-1`, sorted, with no dot-folder.
     const envs = { _tag: "Listed", folders: ["dev", "prod"] } as const
     const regions = { _tag: "Listed", folders: ["us-east-1"] } as const
     const vpcs = { _tag: "Listed", folders: ["vpc"] } as const
@@ -557,7 +532,6 @@ describe("DirPicker", () => {
     ])
     expect(await levelsOf("")).toEqual([envs, regions, vpcs])
     expect(await levelsOf("dirLabels={[]}")).toEqual([envs, regions, vpcs])
-    // The runbook's folder, as `rootDir="."` names it.
     expect(
       await withSession(
         PICKER,
@@ -575,7 +549,6 @@ describe("DirPicker", () => {
     await withSession(runbook, (s) =>
       Effect.gen(function* () {
         yield* s.write(`/work/${s.session}/live/modules/vpc/main.tf`)
-        // No repository yet: the read says so, and lists nothing.
         for (let tries = 0; tries < 5000; tries++) {
           if ((yield* s.viewData("target")) !== undefined) break
           yield* Effect.sleep("1 millis")
@@ -611,14 +584,11 @@ describe("DirPicker", () => {
       "/outside/Documents/notes.txt": "",
     }
     const links = {
-      // A link to a folder in the runbook's: not listed.
       "/rb/envs/inside": "/rb/envs/prod",
       "/rb/envs/prod/away": "/outside/Documents",
-      // A link out of the runbook's folder.
       "/rb/linked": "/outside",
     }
-    // The in-memory file system's containment check follows no link: this
-    // one follows each, as the real one does, by each path's real path.
+    // The in-memory file system's containment check follows no link; this one follows each, as the real one does.
     const following = (fs: FileSystemShape): FileSystemShape => ({
       ...fs,
       isContainedInReal: (at, container) =>
@@ -639,11 +609,9 @@ describe("DirPicker", () => {
         { links, through: following },
       )
     expect(await levels('rootDir="envs"')).toEqual([{ _tag: "Listed", folders: ["prod"] }])
-    // A path through a link is no path through a listed folder: the walk stops there.
     expect(await levels('rootDir="envs"', "prod/away")).toEqual([
       { _tag: "Listed", folders: ["prod"] },
     ])
-    // Nothing in the folder the link leads to is read.
     expect(await levels('rootDir="linked"')).toEqual([
       { _tag: "Outside", message: "linked leads outside /rb." },
     ])
@@ -671,7 +639,6 @@ describe("DirPicker", () => {
       files,
       { through: locked },
     )
-    // The name as it is on disk, which a path names; the message, which only a reader reads, marked.
     expect(levels).toEqual([
       { _tag: "Listed", folders: ["lo\u202Ecked", "prod"] },
       { _tag: "Unreadable", message: "envs/lo[U+202E]cked could not be read." },
@@ -680,7 +647,6 @@ describe("DirPicker", () => {
 
   it("marks each invisible character in the message for a folder that leads outside, as only a reader reads it", async () => {
     const files = { "/rb/envs/prod/main.tf": "", "/rb/envs/aw\u202Eay/main.tf": "" }
-    // A folder listed as a folder whose real path leaves the root by the time it is walked.
     const away = (fs: FileSystemShape): FileSystemShape => ({
       ...fs,
       isContainedInReal: (at, container) =>
@@ -730,7 +696,6 @@ describe("DirPicker", () => {
       ),
       truncated: true,
     })
-    // A path that names a folder past the cut still lists the level inside it.
     const past = `env-${MAX_FOLDERS_PER_LEVEL}`
     const [, inPast] = await levelsOf({ ...many, [`/rb/envs/${past}/inner/main.tf`]: "" }, past)
     expect(inPast).toEqual({ _tag: "Listed", folders: ["inner"] })
@@ -743,7 +708,6 @@ describe("DirPicker", () => {
       folders: Array.from({ length: kept }, (_, index) => long(index)),
       truncated: true,
     })
-    // A path deeper than 32 levels lists 32.
     expect(MAX_LEVELS).toBe(32)
     const deep = Array.from({ length: 34 }, (_, index) => `d${index}`)
     const deepLevels = await levelsOf(
@@ -754,7 +718,6 @@ describe("DirPicker", () => {
   })
 
   it("spends one budget of names on every level: a level below the root lists what the levels above left", async () => {
-    // 100 names of 2,000 characters, 2,002 as JSON, in `a` and in `a/<its first>`.
     const long = (index: number) => `${String(index).padStart(3, "0")}${"x".repeat(1_997)}`
     const files = Object.fromEntries(
       Array.from({ length: 100 }, (_, index) => [
@@ -772,7 +735,6 @@ describe("DirPicker", () => {
         }),
       files,
     )
-    // `"a"` takes 3, the level below 200,200: what is left lists 30 names of the third level.
     const left = MAX_LISTED_CHARS - 3 - 100 * 2_002
     expect(left).toBe(61_941)
     expect(levels).toEqual([
@@ -787,7 +749,6 @@ describe("DirPicker", () => {
   })
 
   it("lists below a root near the budget only what the root left, so the names of every level together stay within it", async () => {
-    // 128 names of 2,002 characters as JSON in the root, and 100 in its first folder.
     const long = (index: number) => `${String(index).padStart(3, "0")}${"x".repeat(1_997)}`
     const files = Object.fromEntries([
       ...Array.from({ length: 128 }, (_, index) => [`/rb/envs/${long(index)}/main.tf`, ""]),
@@ -805,7 +766,6 @@ describe("DirPicker", () => {
         }),
       files,
     )
-    // The root takes 256,256, which leaves 5,888: two names of the level below.
     expect(MAX_LISTED_CHARS - 128 * 2_002).toBe(5_888)
     expect(levels).toEqual([
       { _tag: "Listed", folders: Array.from({ length: 128 }, (_, index) => long(index)) },
@@ -817,7 +777,6 @@ describe("DirPicker", () => {
   })
 
   it("counts a name as JSON writes it, so a level of names full of control characters lists its first, not a listing past the engine's bound", async () => {
-    // 1,200 names of 212 characters, 1,254 as JSON: 1,000 of them were 1.25 million characters, which the engine kept none of.
     const name = (index: number) => `${String(index).padStart(4, "0")}${"\u0001".repeat(208)}`
     expect(JSON.stringify(name(0)).length).toBe(1_254)
     const files = Object.fromEntries(
@@ -827,7 +786,6 @@ describe("DirPicker", () => {
       '<DirPicker title="Pick the environment folder" id="target" rootDir="envs" />',
       (s) =>
         Effect.gen(function* () {
-          // Until its read ends: read, or kept as too large.
           for (;;) {
             const read = yield* s.viewData("target")
             if (
@@ -862,7 +820,6 @@ describe("DirPicker", () => {
   })
 
   it("counts a name as an agent's tools mark it, when marks make it longer than its JSON", async () => {
-    // U+202E is one character as JSON, and eight marked: `[U+202E]`.
     const name = (index: number) => `${String(index).padStart(4, "0")}${"a\u202E".repeat(100)}`
     expect(JSON.stringify(name(0)).length).toBe(206)
     const files = Object.fromEntries(
@@ -873,7 +830,6 @@ describe("DirPicker", () => {
       (s) => Effect.map(s.listed("target", ""), ({ levels }) => levels),
       files,
     )
-    // 4 + 100 × 9 characters marked, 906 with its quotes.
     expect(level).toEqual({
       _tag: "Listed",
       folders: Array.from({ length: Math.floor(MAX_LISTED_CHARS / 906) }, (_, index) =>
@@ -899,9 +855,7 @@ describe("DirPicker", () => {
   it("says a folder the OS refuses to open could not be read, not that it leads outside, and reads nothing in it", async () => {
     const files = { "/rb/envs/prod/main.tf": "", "/outside/locked/main.tf": "" }
     const read: string[] = []
-    // As Bun's realpath on macOS refuses a folder of mode 000 (EACCES), which
-    // fails the containment check closed, though `lstat` answers: the folder
-    // is no link. (The in-memory one knows only the folders it was given.)
+    // Bun's realpath on macOS refuses a mode 000 folder (EACCES) while `lstat` answers, so containment fails closed.
     const refusing = (fs: FileSystemShape): FileSystemShape => ({
       ...fs,
       isSymbolicLink: (at) =>
@@ -932,7 +886,6 @@ describe("DirPicker", () => {
     expect(await levelsIn("envs/locked")).toEqual([
       { _tag: "Unreadable", message: "envs/locked could not be read." },
     ])
-    // A link out to a folder the OS refuses, or a folder in one, still leads outside.
     expect(await levelsIn("away-locked")).toEqual([
       { _tag: "Outside", message: "away-locked leads outside /rb." },
     ])

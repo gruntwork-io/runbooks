@@ -25,7 +25,6 @@ const parse = (runbook: string) =>
   parseRunbook(runbook, REGISTRY, { file: "/rb/runbook.mdx", appVersion: "0.31.0" })
 const errorsOf = (runbook: string) => configErrors(parse(runbook)).map((e) => e.message)
 
-/** The block a tag resolves to, and its props as the parser decoded them. */
 const blockOf = (tag: string) => {
   const parsed = parse(`${CLONE}<${tag} id="pr" title="Open" repository="infra" />`)
   if (parsed._tag !== "Parsed") throw new Error(`${tag} did not parse`)

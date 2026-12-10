@@ -14,8 +14,6 @@ import { makeTrustingStore } from "../trust.ts"
 import { sectionsOf } from "./sections.ts"
 import { makeNotKeptStore } from "../hidden.ts"
 
-// The runbook's sections (sections.ts), and the ids the walk gives their
-// headings in a jsdom page (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
 const { cleanup, render } = await import("@testing-library/react")
@@ -45,7 +43,6 @@ const at = (index: number, ...children: TreeNode[]): TreeNode => ({
   children,
 })
 
-/** A display block, `Part` when it is a page, else `Note`. */
 const display = (index: number, page: boolean) => ({
   _tag: "Configured",
   index,
@@ -71,11 +68,6 @@ const task = (index: number) => ({
   effects: [],
 })
 
-/**
- * "Intro" with code in it, then a part holding "Deploy" and a note holding
- * "Aside", an empty heading, a task holding "Its own", a second part
- * holding an `<h3>` "Verify", and "End" outside every part.
- */
 const DOCUMENT = Schema.decodeUnknownSync(DocumentView)({
   hash: `sha256:${"0".repeat(64)}`,
   tree: {

@@ -13,7 +13,6 @@ import {
   Validation,
 } from "./form.ts"
 
-/** `leaf` inside `depth` lists, or maps when `inMaps`. */
 function nested(depth: number, leaf: FieldValue = "x", inMaps = false): FieldValue {
   let value = leaf
   for (let level = 0; level < depth; level++) value = inMaps ? { k: value } : [value]
@@ -22,7 +21,6 @@ function nested(depth: number, leaf: FieldValue = "x", inMaps = false): FieldVal
 
 const decode = Schema.decodeUnknownExit(FieldValue)
 
-/** The decode's error message, or why there is none: it decoded, or it died. */
 function refusal(exit: Exit.Exit<unknown, Schema.SchemaError>): string {
   if (Exit.isSuccess(exit)) return "decoded"
   if (Cause.hasDies(exit.cause)) return `died: ${String(Cause.squash(exit.cause))}`
@@ -63,7 +61,6 @@ describe("FieldValue", () => {
   })
 })
 
-/** What every field has, as a block's code writes it. */
 const COMMON = {
   name: "PRDescription",
   description: "The pull request's description.",
@@ -74,7 +71,6 @@ const COMMON = {
   hidden: false,
 } as const
 
-/** A strict decode, refusing a key the field's type does not have, as a client's decode of a view may. */
 const strict = (schema: Schema.Codec<unknown, unknown>, value: unknown) =>
   refusal(Schema.decodeUnknownExit(schema)(value, { onExcessProperty: "error" }))
 
@@ -157,7 +153,6 @@ describe("Field", () => {
         markdown: true,
       }),
     ).not.toBe("decoded")
-    // A sensitive field may still be several lines, and not markdown.
     expect(strict(Field, { ...COMMON, type: "string", sensitive: true, multiline: true })).toBe(
       "decoded",
     )
@@ -205,7 +200,6 @@ describe("Field", () => {
     expect(strict(Field, { ...COMMON, type: "list", items: choices })).toBe("decoded")
     expect(strict(Field, { ...COMMON, type: "list", items: tuple })).toBe("decoded")
     expect(strict(Field, { ...COMMON, type: "list" })).toBe("decoded")
-    // Each tag refuses the other's key: options with a schema, and a tuple with options.
     const both = [
       { ...choices, schema: tuple.schema },
       { ...tuple, options: choices.options },
@@ -229,7 +223,6 @@ describe("Validation", () => {
     )
     expect(Option.isNone(LengthRule.makeOption({ kind: "length", min: 10, max: 5 }))).toBe(true)
     expectTypeOf<{ readonly kind: "length"; readonly min: number }>().not.toExtend<Validation>()
-    // Only its schema makes one, so its bounds have been checked.
     expectTypeOf<{
       readonly kind: "length"
       readonly min: number
@@ -262,13 +255,10 @@ describe("Validation", () => {
     expect(strict(Validation, { kind: "regex", pattern: "^[a-z]+$", regexp: /^[a-z]+$/ })).not.toBe(
       "decoded",
     )
-    // The text shown is the pattern matched.
     expect(strict(Validation, { ...written, regexp: /^[0-9]+$/ })).not.toBe("decoded")
     expect(strict(Validation, { ...written, regexp: /^[a-z]+$/i })).not.toBe("decoded")
-    // A JavaScript rule's is a RegExp, not any matcher.
     expect(strict(Validation, { ...written, regexp: { test: () => true } })).not.toBe("decoded")
     expect(strict(Validation, { kind: "regex" })).not.toBe("decoded")
-    // Only its schema makes one, so its RegExp is its pattern's.
     expectTypeOf<{
       readonly kind: "regex"
       readonly syntax: "javascript"
@@ -283,13 +273,11 @@ describe("Validation", () => {
 
   it("gives a Go regex rule the pattern its author wrote and a matcher for it, made by the core", () => {
     const written = { kind: "regex", syntax: "go", pattern: "(?i)^[[:alpha:]]+$" }
-    // This package takes any matcher: it can't load RE2, which makes the real one.
     const matcher = { test: () => true, programSize: () => 3 }
     expect(strict(Validation, { ...written, regexp: matcher })).toBe("decoded")
     expect(strict(Validation, written)).not.toBe("decoded")
     expect(strict(Validation, { ...written, regexp: "^[a-z]+$" })).not.toBe("decoded")
     expect(strict(Validation, { ...written, regexp: {} })).not.toBe("decoded")
-    // A size is what the check of a long value reads, so a RegExp, which has none, is no matcher.
     expect(strict(Validation, { ...written, regexp: { test: () => true } })).not.toBe("decoded")
     expect(strict(Validation, { ...written, regexp: /^[a-z]+$/ })).not.toBe("decoded")
     expect(strict(Validation, { ...written, syntax: "re2", regexp: matcher })).not.toBe("decoded")
@@ -307,8 +295,6 @@ describe("Validation", () => {
 })
 
 describe("PatternText", () => {
-  // A block may build a pattern from its props: the refusal keeps the
-  // start of a long one, and shows a control character escaped.
   it("refuses a pattern that doesn't compile, quoting the start of it as written, escaped", () => {
     const long = "(" + "a".repeat(10_000)
     const refused = (text: string) => refusal(Schema.decodeUnknownExit(PatternText)(text))
@@ -320,8 +306,7 @@ describe("PatternText", () => {
 })
 
 describe("isTemplateTrue", () => {
-  // Go's text/template, which renders a <Template>: false, 0, and an empty
-  // string, list or map are false; every other value is true.
+  // Go's text/template, which renders a <Template>: false, 0 and an empty string, list or map are false.
   const CASES: ReadonlyArray<readonly [FieldValue, boolean]> = [
     [false, false],
     [0, false],

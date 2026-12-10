@@ -21,18 +21,9 @@ import {
   scratchFolder,
 } from "../../.claude/skills/release/capture-checks.ts"
 
-/**
- * The release skill's capture script, .claude/skills/release/capture.ts,
- * and the parts of it that run without the app, capture-checks.ts, which
- * run here. capture.ts launches Electron, which a unit test can't, so its
- * launch is pinned in its source: what keeps the app off the person's
- * screen, keychain, user data and home folder; and so are the calls it
- * makes to the checks here.
- */
 const SKILL = path.join(import.meta.dir, "../../.claude/skills/release")
 const SOURCE = readFileSync(path.join(SKILL, "capture.ts"), "utf8")
 
-/** The body of the function capture.ts declares as `name`, as written: up to its closing brace. */
 function bodyOf(name: string): string {
   const start = SOURCE.search(new RegExp(`^(export )?(async )?function ${name}\\(`, "mu"))
   if (start === -1) throw new Error(`capture.ts declares no function ${name}`)
@@ -41,7 +32,6 @@ function bodyOf(name: string): string {
 
 describe("capture.ts's launch", () => {
   const source = readFileSync(path.join(SKILL, "capture.ts"), "utf8")
-  /** The options capture.ts passes to electron.launch, as written. */
   const launch = /electron\.launch\(\{([\s\S]*?)\n\s*\}\)/u.exec(source)?.[1] ?? ""
 
   it("launches Electron once, with options this test can read", () => {
@@ -97,9 +87,7 @@ describe("capture.ts's launch", () => {
 })
 
 describe("the private text a picture is refused for", () => {
-  // A made-up machine's, not this one's.
   const refused = privateTextOf({ home: "/Users/grace", user: "grace", host: "grace-mbp.local" })
-  /** The refusal of `lines`, or "" when they may be shown. */
   const refusalOf = (lines: ReadonlyArray<string>): string => {
     try {
       refuseLines(lines, refused)
@@ -196,11 +184,7 @@ describe("a recording's watch for private text", () => {
 })
 
 describe("the wait for a block's run button", () => {
-  /**
-   * A clock whose waits end at once, and how long it has waited. Its waits
-   * yield only to promises, so a wait that never gives up would never let
-   * bun's timeout run: past a minute of its time, it fails the wait.
-   */
+  /** Its waits yield only to promises and so starve bun's timeout: past a minute of its time, it fails the wait. */
   const fakeClock = () => {
     let now = 0
     const clock: Clock = {
@@ -265,7 +249,6 @@ describe("a capture's scratch folders", () => {
 
 describe("a capture stopped by a signal", () => {
   let parent = ""
-  /** A file beside the scratch folders, which no stop may remove. */
   let sentinel = ""
   beforeEach(() => {
     parent = realpathSync(mkdtempSync(path.join(tmpdir(), "stop-")))
@@ -279,26 +262,13 @@ describe("a capture stopped by a signal", () => {
   const CHECKS = JSON.stringify(path.join(SKILL, "capture-checks.ts"))
 
   interface Stop {
-    /** The scratch folders the script makes, each ended on a stop (`endOnStop`). */
     readonly captures: number
-    /** Whether the script removes its first folder with removeScratch, and keeps its stop. */
     readonly dropFirst?: boolean
-    /** Whether each folder it holds has an app: a stand-in process that names it. */
     readonly apps?: boolean
-    /** The environment the script runs with. */
     readonly env?: Record<string, string | undefined>
-    /** Whether to wait for the apps to end before reading what the stop left. */
     readonly appsEnd?: boolean
   }
 
-  /**
-   * A script that, as openHidden does, makes scratch folders in `parent`
-   * and ends on a stop for each, then starts a stand-in for a process of
-   * each folder's app, which names the folder on its command line as
-   * Electron does with --user-data-dir, and one that names another folder.
-   * Each stand-in ignores SIGTERM. It says the folders it holds and the
-   * process ids, and waits.
-   */
   const stopScript = ({ captures, dropFirst = false, apps = true }: Stop) =>
     [
       `import { endOnStop, removeScratch, scratchFolder } from ${CHECKS}`,
@@ -326,7 +296,6 @@ describe("a capture stopped by a signal", () => {
     return done()
   }
 
-  /** Runs `stopScript(stop)`, stops it with `signal`, and gives what it left. */
   const stopped = async (signal: NodeJS.Signals, stop: Stop) => {
     const run = Bun.spawn([process.execPath, "-e", stopScript(stop)], {
       stdout: "pipe",
@@ -354,13 +323,11 @@ describe("a capture stopped by a signal", () => {
         sentinelLeft: existsSync(sentinel),
       }
     } finally {
-      // A script whose stop didn't exit, and its stand-ins, which ignore SIGTERM, are ended here.
       run.kill("SIGKILL")
       for (const pid of [...apps, bystander]) if (alive(pid)) process.kill(pid, "SIGKILL")
     }
   }
 
-  /** What a stop that did its work leaves, with `exit`. */
   const clean = (exit: number) => ({
     exit,
     appsAlive: 0,

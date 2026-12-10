@@ -1,10 +1,3 @@
-/**
- * A form's templates the fill does not render, through the engine: the
- * session asks the boilerplate renderer (`renderValue`), keeps what it
- * made, and answers a SetValues once its renders have ended. The renderer
- * here is a stand-in that gives each template's length, opened and shut
- * by the test; the app's engine tests render with the real one.
- */
 import { describe, expect, it } from "bun:test"
 import { Deferred, Effect, Fiber, Latch, Layer, Option, Schema, Stream } from "effect"
 import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
@@ -33,17 +26,11 @@ import {
 const RUNBOOK = "/rb/runbook.mdx"
 const CONFIG = Schema.decodeSync(BlockId)("config")
 
-/** The fields of `view`, which the test made a form's or a task's with a form of its own. */
 const fieldsOf = (view: BlockView) => {
   if (view.class === "form" || view.class === "task") return view.fields
   throw new Error(`Expected ${view.block} to have fields, not to be a ${view.class} block.`)
 }
 
-/**
- * A form of a Name, "web" by default, a Count, a whole number, a Label
- * whose default calls a function, and Items, a list; `say` reads the
- * Label.
- */
 const FORM = [
   '<Form id="config">',
   "```yaml",
@@ -64,26 +51,19 @@ const FORM = [
 ].join("\n")
 const SAY = Schema.decodeSync(BlockId)("say")
 
-/** Each render the session asked for: its template, variables and bounds. */
 interface Call {
   readonly template: string
   readonly variables: Readonly<Record<string, unknown>>
   readonly bounds: RenderBounds
 }
 
-/** What the stand-in renderer gives for a template, once the test lets it answer. */
 type Answer = (call: Call) => Effect.Effect<RenderedText, RenderError>
 
-/** The Name it reads, upper case, as `{{ .Name | upper }}` does. */
 const UPPER_NAME: Answer = ({ variables }) => {
   const text = String(variables["Name"]).toUpperCase()
   return Effect.succeed({ text, length: text.length })
 }
 
-/**
- * A task that reads a form (`inputsId`) and whose question offers `delete`
- * to the person only, as GitClone's Delete & Clone. It runs nothing.
- */
 const Wipe = defineTask({
   name: "Wipe",
   since: "0.1.0",
@@ -103,12 +83,6 @@ const Wipe = defineTask({
   instruction: () => [],
 })
 
-/**
- * Runs `program` against an engine over `runbook`, `FORM` unless given,
- * whose renderer waits for `open` before it answers (`answer`, the Name
- * upper case unless given), each call noted in `calls`, with `settings`.
- * Its blocks are the toy ones and `Wipe`.
- */
 const withRenderer = <A, E>(
   program: (tools: {
     readonly calls: ReadonlyArray<Call>
@@ -156,7 +130,6 @@ const withRenderer = <A, E>(
     }),
   )
 
-/** Opens `FORM`, untrusted. */
 const open = Effect.gen(function* () {
   const engine = yield* Engine
   const result = yield* engine.openSession({ path: RUNBOOK })
@@ -164,10 +137,6 @@ const open = Effect.gen(function* () {
   return result.session.session
 })
 
-/**
- * Waits until no field of `CONFIG` waits for the renderer, a second at
- * most: a SetValues waits only for the renders of the fields it enters.
- */
 const configRendered = (session: SessionId) =>
   Effect.gen(function* () {
     const engine = yield* Engine
@@ -199,7 +168,6 @@ describe("a value typed with a template only the renderer renders", () => {
       }),
     )
     expect(asked).toEqual([
-      // One render serves the Label's default and the Count typed with the same template.
       {
         template: "{{ .Name | upper }}",
         variables: { Name: "web", inputs: { Name: "web" }, outputs: {} },
@@ -290,7 +258,6 @@ describe("a function in a default", () => {
   })
 })
 
-/** `R(<template's code>)`, at once, as a render that took `millis`; past its bounds' time, stopped there. */
 const timed =
   (millis: number): Answer =>
   ({ template, bounds }) => {
@@ -306,7 +273,6 @@ const timed =
     return Effect.succeed({ text, length: text.length, millis })
   }
 
-/** The templates of Items' renders the session asked for, in order. */
 const itemCalls = (calls: ReadonlyArray<Call>) =>
   calls.filter(({ template }) => template.startsWith("{{ add"))
 
@@ -359,7 +325,6 @@ describe("a form's renders", () => {
               ),
             }
           })
-          // Label's render, at open, ends first.
           yield* configRendered(session)
           yield* engine.setValues({ session, block: CONFIG, values: { Items: items("a") } })
           const first = yield* resolved
@@ -370,7 +335,6 @@ describe("a form's renders", () => {
               .map(({ bounds }) => bounds.timeLimitMillis)
           yield* engine.setValues({ session, block: CONFIG, values: { Items: items("b") } })
           const again = limits(firstLimits.length)
-          // The first list again: what rendered is kept, and what the time ran out for renders now.
           yield* engine.setValues({ session, block: CONFIG, values: { Items: items("a") } })
           const third = itemCalls(calls)
             .slice(firstLimits.length + again.length)
@@ -382,7 +346,6 @@ describe("a form's renders", () => {
     const limit = LIMITS.previewTimeLimitMillis
     // 700 ms each: two render, the third is stopped at what is left, and the rest fail at once.
     expect(seen.firstLimits).toEqual([limit, limit - 700, limit - 1_400])
-    // What the time ran out for is the field's error, not kept as typed as a part that can't render is.
     expect(seen.first).toEqual({
       resolved: undefined,
       error: `This field's templates took over ${limit} ms to render together. They render again when a value or an output changes, or the runbook reloads.`,
@@ -472,7 +435,6 @@ describe("a form's renders", () => {
       "```",
       "</Form>",
     ].join("\n")
-    // `{{ .X | upper }}` and `{{ .X | lower }}`, as boilerplate's functions do.
     const cases: Answer = ({ template, variables }) => {
       const [, name, how] = /^\{\{ \.(\w+) \| (upper|lower) \}\}$/.exec(template) ?? []
       const value = String(variables[name ?? ""])
@@ -502,7 +464,6 @@ describe("a form's renders", () => {
         Effect.gen(function* () {
           const engine = yield* Engine
           const session = yield* open
-          // Label's render, at open, ends first.
           yield* let_
           yield* configRendered(session)
           const { sequence } = yield* engine.setValues({ session, block: CONFIG, values: {} })
@@ -531,13 +492,11 @@ describe("a form's renders", () => {
           ).length
         }),
       )
-    // The SetValues, then the step once the Items' renders end: not one for each of the twenty.
     expect(await changesOf(false)).toBe(2)
     expect(await changesOf(true)).toBe(2)
   })
 })
 
-/** A form of a Name, "web", a list an agent writes, and a value a person types after it. */
 const SHARED = [
   '<Form id="config">',
   "```yaml",
@@ -552,21 +511,14 @@ const SHARED = [
   "</Form>",
 ].join("\n")
 
-/** Sends `command` as an agent, whoever the test runs as. */
 const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
   Effect.provideService(command, Caller, { origin: "agent" })
 
-/** Waits until `done` holds, a second at most. */
 const until = (done: () => boolean) =>
   Effect.gen(function* () {
     for (let tries = 0; tries < 200 && !done(); tries++) yield* Effect.sleep("5 millis")
   })
 
-/**
- * `{{ slow ... }}` takes all its time once `release` opens, and is stopped
- * there; `{{ late ... }}` takes 4 ms once `release` opens; `{{ took
- * <millis> ... }}` takes that long, at once; anything else takes 4 ms.
- */
 const slowUntil =
   (release: Latch.Latch): Answer =>
   (call) => {
@@ -577,7 +529,6 @@ const slowUntil =
     return timed(took === undefined ? 4 : Number(took))(call)
   }
 
-/** What `name` of `block` came to in each `FieldsChanged` the window got, in order. */
 const resolvedSeen = (events: ReadonlyArray<EventEnvelope>, block: BlockId, name: string) =>
   events.flatMap(({ event }) =>
     event._tag === "FieldsChanged" && event.block === block
@@ -585,7 +536,6 @@ const resolvedSeen = (events: ReadonlyArray<EventEnvelope>, block: BlockId, name
       : [],
   )
 
-/** Where the person types, in rounds 1, 2 and 3, and what it shows once rendered. */
 interface Typing {
   readonly block: BlockId
   readonly field: string
@@ -593,12 +543,6 @@ interface Typing {
   readonly shown: (round: number) => string
 }
 
-/**
- * In each of three rounds, an agent sets `CONFIG`'s Agent to two slow
- * templates; while the first renders, the person types `typing`'s value.
- * Gives what the window showed of it then, before the slow templates
- * end, and what it came to once both SetValues answered.
- */
 const whileAgentRenders = (typing: Typing, runbook: string) => {
   const release = Latch.makeUnsafe(false)
   return withRenderer(
@@ -653,7 +597,6 @@ const whileAgentRenders = (typing: Typing, runbook: string) => {
   )
 }
 
-/** Each round's value, shown before and after the agent's slow templates end. */
 const shownEachRound = (shown: (round: number) => string) =>
   [1, 2, 3].map((round) => {
     const value = { _tag: "Shown" as const, value: shown(round) }
@@ -672,7 +615,6 @@ describe("a field's renders", () => {
   })
 
   it("wait for no other form's, nor spend their time, a field of the same name too", async () => {
-    // Another form, whose field has the name of the one the agent writes.
     const runbook = [
       SHARED,
       '<Form id="other">',
@@ -749,7 +691,6 @@ describe("a field's renders", () => {
             )
           const first = yield* set(slow)
           yield* until(() => calls.some(({ template }) => template === slow[0]))
-          // Set again while the first slow item renders and seven wait their turn.
           const typed = "{{ .Name | repeat 2 }}-k"
           const again = yield* set([typed])
           yield* until(() =>
@@ -802,7 +743,6 @@ describe("a field's renders", () => {
             ),
           )
           yield* until(() => calls.some(({ template }) => template === "{{ slow 0 }}"))
-          // The person's value moves the form while the second item waits its turn.
           const person = yield* Effect.forkChild(
             engine.setValues({ session, block: CONFIG, values: { Person: "x" } }),
           )
@@ -817,7 +757,6 @@ describe("a field's renders", () => {
                 ),
             ),
           )
-          // Each FieldsChanged of the form, from here on.
           const before = resolvedSeen(events, CONFIG, "Agent").length
           yield* release.open
           yield* Fiber.join(agent)
@@ -853,7 +792,6 @@ describe("a field's renders", () => {
             Effect.forkChild(
               asAgent(engine.setValues({ session, block: CONFIG, values: { Agent } })),
             )
-          // 1,800 ms of the field's 2,000, then a render still running as the value moves.
           const first = yield* set(["{{ took 900 0 }}", "{{ took 900 1 }}", "{{ slow 2 }}"])
           yield* until(() => calls.some(({ template }) => template === "{{ slow 2 }}"))
           const again = yield* set(moved)
@@ -896,7 +834,6 @@ describe("a field's renders", () => {
             )
           const held = yield* set(["{{ slow 0 }}"])
           yield* until(() => calls.some(({ template }) => template === "{{ slow 0 }}"))
-          // Only the note changes: the reload keeps the form, and the render it holds.
           yield* (yield* FileSystem).writeFile(RUNBOOK, `${SHARED}\n\n${note("After")}`)
           const reloaded = yield* engine.reloadRunbook(session, "read")
           const next = yield* set(["{{ took 4 1 }}"])
@@ -923,7 +860,6 @@ describe("a field's renders", () => {
   })
 
   it("of a form a reload keeps have the field's time again: a field whose time ran out renders in full once the runbook reloads, and not while a reload is refused", async () => {
-    // What each render takes, as the renderer reports it: 700 ms, until the test fixes what was slow.
     let millis = 700
     const parts = Array.from({ length: 5 }, (_, n) => `{{ add ${n} 1 }}`)
     const seen = await withRenderer(
@@ -932,23 +868,19 @@ describe("a field's renders", () => {
           const engine = yield* Engine
           const session = yield* open
           yield* let_
-          // Label's render, at open, ends first.
           yield* configRendered(session)
           const items = Effect.map(engine.getBlock({ session, block: CONFIG }), (view) => {
             const field = fieldsOf(view)?.find(({ name }) => name === "Items")
             return { error: field?.error, resolved: field?.resolvedValue }
           })
           yield* engine.setValues({ session, block: CONFIG, values: { Items: parts } })
-          // 700 ms, 700 ms, and the 600 ms of the field's 2,000 that are left: its time has run out.
           const before = yield* items
           millis = 1
           const files = yield* FileSystem
-          // A runbook too slow to read is refused, and the session keeps what it held: the field's time too.
           yield* files.writeFile(RUNBOOK, `${FORM}\n\n${"- a\n".repeat(MAX_LIST_ITEMS + 1)}`)
           const refused = yield* engine.reloadRunbook(session, "read")
           yield* configRendered(session)
           const whileRefused = yield* items
-          // Only the note changes: the reload keeps the form.
           yield* files.writeFile(RUNBOOK, `${FORM}\n\n<Note id="note">After</Note>`)
           const reloaded = yield* engine.reloadRunbook(session, "read")
           yield* configRendered(session)
@@ -980,7 +912,6 @@ describe("a field's renders", () => {
           const session = yield* open
           yield* let_
           yield* configRendered(session)
-          // 1,800 ms of the field's 2,000, then a render that takes the 200 left, running at the reload, and two waiting their turn behind it.
           const set = yield* Effect.forkChild(
             asAgent(
               engine.setValues({
@@ -999,7 +930,6 @@ describe("a field's renders", () => {
             ),
           )
           yield* until(() => calls.some(({ template }) => template === "{{ slow 2 }}"))
-          // Only the note changes: the reload keeps the form, and the renders it runs or holds.
           yield* (yield* FileSystem).writeFile(RUNBOOK, `${SHARED}\n\n${note("After")}`)
           const reloaded = yield* engine.reloadRunbook(session, "read")
           const asked = calls.length
@@ -1019,7 +949,6 @@ describe("a field's renders", () => {
         }),
       { answer: slowUntil(release), runbook: `${SHARED}\n\n${note("Before")}` },
     )
-    // From the reload on: the 200 ms the running render took, 900, then the 900 left of 1,000.
     expect(seen.reloaded).toEqual({ _tag: "Reloaded" })
     expect(seen.askedAfter).toEqual(["{{ took 900 3 }}", "{{ took 1000 4 }}"])
     expect(seen.resolved).toBeUndefined()
@@ -1078,7 +1007,6 @@ describe("a field's renders", () => {
           const engine = yield* Engine
           const session = yield* open
           yield* let_
-          /** Slow's error and value once its default's render ended. */
           const slow = (block: string) =>
             Effect.gen(function* () {
               for (let tries = 0; tries < 1_000; tries++) {
@@ -1113,7 +1041,6 @@ describe("a field's renders", () => {
   })
 })
 
-/** Another form, with a Name and a value a person types, and a run that reads each form. */
 const OTHER_FORM = [
   '<Form id="other">',
   "```yaml",
@@ -1131,7 +1058,6 @@ const OTHER_FORM = [
 ].join("\n")
 const OTHER = Schema.decodeSync(BlockId)("other")
 
-/** Waits until `fiber` ends, twice `LIMITS.maxRenderWaitMillis` at most, and gives how long it took, or undefined if it did not end. */
 const endsWithin = <A, E>(fiber: Fiber.Fiber<A, E>) =>
   Effect.gen(function* () {
     const started = Date.now()
@@ -1189,7 +1115,6 @@ describe("a call's wait for renders", () => {
     const typed = { _tag: "Shown" as const, value: "R(took 4 p)" }
     expect(seen).toEqual({
       answers: [
-        // Its own field rendered; the agent's still renders, and has no error yet.
         { errors: {}, rendering: ["Agent"], typed },
         { errors: {}, rendering: undefined, typed },
       ],
@@ -1250,7 +1175,6 @@ describe("a call's wait for renders", () => {
           yield* engine.trustSession({ session, hash: opened.trust.hash })
           yield* let_
           yield* configRendered(session)
-          // Submitted, so a run reads the form as it is now, the agent's value too.
           for (const block of [CONFIG, OTHER]) yield* engine.runBlock({ session, block })
           const agent = yield* Effect.forkChild(
             asAgent(
@@ -1278,7 +1202,6 @@ describe("a call's wait for renders", () => {
       atTheBound: true,
       ran: [
         { _tag: "Started" },
-        // The agent's value still renders: the form can't be read yet.
         {
           _tag: "Refused",
           reason: {
@@ -1333,7 +1256,6 @@ describe("a call's wait for renders", () => {
     expect(seen).toEqual({ person: true, runWaits: true })
   }, 20_000)
 
-  /** An agent's run of say_config, waiting for config to render an agent's late value while the person makes `change`. */
   const agentRunAcross = (change: SettingsChange) => {
     const release = Latch.makeUnsafe(false)
     return withRenderer(
@@ -1349,7 +1271,6 @@ describe("a call's wait for renders", () => {
           yield* engine.runBlock({ session, block: CONFIG })
           const agent = yield* Effect.forkChild(
             asAgent(
-              // Every value of the form it reads entered, so reviewed: its run asks no review first.
               engine.setValues({
                 session,
                 block: CONFIG,
@@ -1430,11 +1351,6 @@ describe("a call's wait for renders", () => {
   }, 20_000)
 
   it("of a run comes after what refuses an agent whatever the session holds: agent access off, and a choice only the person gives", async () => {
-    /**
-     * An agent's run of `block`, which reads the form that renders the
-     * agent's slow value, with `answer` sent ahead: its answer, and whether
-     * it came while that rendered.
-     */
     const refusedWhileRendering = (
       settings: SettingsChange,
       block = "say_config",

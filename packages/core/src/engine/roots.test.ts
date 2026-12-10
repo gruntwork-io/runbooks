@@ -1,8 +1,3 @@
-/**
- * The folders a run uses: the engine sets each, no command names one, and a
- * path a task names stays inside its root. The tests that need a real
- * symbolic link run against the real filesystem in platform-node.
- */
 import { describe, expect, it } from "bun:test"
 import { Deferred, Effect, Layer, Option, Schema, Stream } from "effect"
 import {
@@ -28,7 +23,6 @@ import { Engine } from "./engine.ts"
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
 
-/** One trusted session of `runbook` at /rb/runbook.mdx, its working folders in /work. */
 const withSession = <A, E>(runbook: string, use: UseRootsSession<A, E>) =>
   withRootsSession(
     {
@@ -41,10 +35,6 @@ const withSession = <A, E>(runbook: string, use: UseRootsSession<A, E>) =>
 
 const done: BlockStatus = { _tag: "Done", outcome: "success" }
 
-/**
- * A task that names the path it makes its repository in but no paths, so
- * a done run of it makes no repository.
- */
 const Hollow = defineTask({
   name: "Hollow",
   since: "0.1.0",
@@ -61,7 +51,6 @@ const Hollow = defineTask({
   instruction: () => [],
 })
 
-/** A run that failed because `path`, which it named in `root`, left it. */
 const failedOn = (root: Root, path: string, message: string): BlockStatus => ({
   _tag: "Failed",
   error: new PathOutsideRoot({ root, path, message }),
@@ -102,7 +91,6 @@ describe("the roots", () => {
     })
     expect(one.input.cwd).toBe(one.working)
     expect(one.input.paths).toEqual({ target: `${one.working}/out.txt` })
-    // Two sessions of one runbook never share a working folder.
     expect(two.working).not.toBe(one.working)
     expect(two.input.cwd).toBe(two.working)
   })
@@ -157,7 +145,6 @@ describe("a path a task names", () => {
         expect(rb.seen.get("plan")?.paths).toEqual({
           target: `${rb.working}/generated/infra/main.tf`,
         })
-        // `/work` holds every session's working folder, not just this one's.
         expect(yield* rb.run("here")).toEqual(outside("working", rb.working, "/work"))
       }),
     )
@@ -207,7 +194,6 @@ describe("a path a task names", () => {
 })
 
 describe("a clone's target", () => {
-  /** Runs a clone whose `localPath` field a client set, `<working>` standing for the working folder. */
   const cloneTo = (localPath: string) =>
     withSession('<Clone id="clone" label="clone" />', (rb) =>
       Effect.gen(function* () {
@@ -273,7 +259,6 @@ describe("a clone's target", () => {
     )
   })
 
-  // A GitPullRequest's empty Base Branch is the branch its clone checked out.
   it("gives a task that names it the branch its latest run said it checked out, and none when it said none", async () => {
     const runbook = [
       '<Clone id="clone" label="clone" localPath="infra" branch="release/1.2" />',
@@ -299,7 +284,6 @@ describe("a clone's target", () => {
   })
 
   it("fails a task whose optional prop names a done block that made no repository, saying which, before anything of the task runs", async () => {
-    // Optional, the prop may name no block; one it names must give a repository.
     const runbook = [
       '<Hollow id="hollow" />',
       '<Touch id="read" label="read" root="repository" path="README.md" repository="hollow" />',
@@ -328,7 +312,6 @@ describe("a clone's target", () => {
 
   it("fails a task whose required prop names a done block that made no repository, as an optional one does", async () => {
     const seen: string[] = []
-    // Its run's input has the repository whatever it names, so the engine fails the run before it.
     const Pull = defineTask({
       name: "Pull",
       since: "0.1.0",
@@ -430,7 +413,6 @@ describe("a clone's target", () => {
             total: 1,
           })
           expect(asked).toEqual([folder])
-          // A block that registered none has none.
           expect(
             yield* Effect.flip(engine.getRepositoryChanges({ session, block: blockId("touch") })),
           ).toMatchObject({ _tag: "NoRepository", block: "touch" })
@@ -460,7 +442,6 @@ describe("a clone's target", () => {
         expect(yield* engine.getRepositories({ session })).toEqual([
           { block: blockId("shown"), folder: `${rb.working}/infra` },
         ])
-        // The block that names the kept-out repository still starts in it.
         expect(yield* rb.run("read")).toEqual(done)
         expect(rb.seen.get("read")?.cwd).toBe(`${rb.working}/helper`)
         expect(rb.seen.get("read")?.repository).toEqual({
@@ -495,7 +476,6 @@ describe("a clone's target", () => {
           const { session } = opened
           const clone = { session, block: blockId("clone") }
           yield* engine.runBlock(clone)
-          // The run has resolved its repository's folder, and holds.
           yield* Deferred.await(started)
           expect(statusOf(yield* engine.getBlock(clone))._tag).toBe("Running")
           expect(yield* engine.getRepositories({ session })).toEqual([])

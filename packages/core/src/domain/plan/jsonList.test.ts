@@ -1,12 +1,6 @@
-/**
- * jsonListOf: a JSON list cut into chunks of its own text and parsed as each
- * is asked for, which must give what JSON.parse gives of the whole, or fail
- * where it fails.
- */
 import { describe, expect, it } from "bun:test"
 import { jsonListOf } from "./jsonList.ts"
 
-/** What `jsonListOf` gives of `text`: its items, or why not. */
 const listed = (text: string, chunkChars?: number): unknown => {
   const list = jsonListOf(text, chunkChars)
   if (list === undefined) return "not a list"
@@ -18,7 +12,6 @@ const listed = (text: string, chunkChars?: number): unknown => {
   }
 }
 
-/** What JSON.parse gives of `text`, as `listed` gives it. */
 const parsed = (text: string): unknown => {
   try {
     const value: unknown = JSON.parse(text)
@@ -48,7 +41,6 @@ describe("jsonListOf", () => {
     expect(list?._tag).toBe("Items")
     if (list?._tag !== "Items") return
     expect([...list.items()]).toHaveLength(100)
-    // Parsed a chunk at a time: a chunk that isn't JSON throws as it is reached, not before.
     const broken = jsonListOf(`[${"1,".repeat(50)}{"a":}, ${"2,".repeat(50)}3]`, 20)
     expect(broken?._tag).toBe("Items")
     if (broken?._tag !== "Items") return
@@ -134,7 +126,6 @@ describe("jsonListOf", () => {
     let lists = 0
     let valid = 0
     for (let n = 0; n < 40_000; n++) {
-      // Half made of tokens, half a valid list with a character taken or put in.
       let text = ""
       if (n % 2 === 0) {
         for (let k = 1 + Math.floor(next() * 14); k > 0; k--)
@@ -161,7 +152,6 @@ describe("jsonListOf", () => {
       if (reference !== "not a list") lists++
       if (Array.isArray(reference)) valid++
     }
-    // The texts include lists of each kind, valid and not.
     expect(lists).toBeGreaterThan(30_000)
     expect(valid).toBeGreaterThan(2_000)
   })

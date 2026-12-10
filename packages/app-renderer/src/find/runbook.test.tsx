@@ -15,9 +15,6 @@ import { installDom } from "../testDom.ts"
 import { makeTrustingStore } from "../trust.ts"
 import { makeNotKeptStore } from "../hidden.ts"
 
-// Find in page over a runbook as the window draws it (runbook.tsx,
-// pages.tsx), under its title bar (titleBar.tsx), in a jsdom page: what it
-// searches, and what it leaves out.
 const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, fireEvent, render, screen, within } = await import("@testing-library/react")
@@ -39,10 +36,7 @@ afterEach(async () => {
   for (const scope of scopes.splice(0)) await Effect.runPromise(Scope.close(scope, Exit.void))
 })
 
-// jsdom draws nothing, so it has no checkVisibility: this stands in for
-// Chromium's answers. An element under a `hidden` one is not drawn, and one
-// under Tailwind's `invisible` (visibility: hidden) is not either, but only
-// when the call asks about the visibility property.
+// jsdom has no checkVisibility: this answers as Chromium does for `hidden` and, when asked, `invisible`.
 const ownCheckVisibility = Object.getOwnPropertyDescriptor(Element.prototype, "checkVisibility")
 beforeEach(() => {
   Element.prototype.checkVisibility = function (this: Element, options?: CheckVisibilityOptions) {
@@ -59,7 +53,6 @@ type TreeNode = DocumentView["tree"]
 
 const RUNBOOK = "/work/needle/runbook.mdx"
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } }
-// Its name is the runbook's, and the title bar shows both.
 const session = Schema.decodeUnknownSync(SessionSummary)({
   session: "s-1",
   name: "needle",
@@ -92,10 +85,6 @@ const part = (index: number, title: string) => ({
   page: { noun: "part" },
 })
 
-/**
- * Intro text, two parts, each with a needle, and text after them. The
- * parts' titles hold one too, which the page bar and the links show.
- */
 const DOCUMENT = Schema.decodeUnknownSync(DocumentView)({
   hash: `sha256:${"0".repeat(64)}`,
   tree: {
@@ -111,7 +100,6 @@ const DOCUMENT = Schema.decodeUnknownSync(DocumentView)({
   warnings: [],
 })
 
-/** A display block with no props, such as `hint(index)`. */
 const hint = (index: number) => ({
   _tag: "Configured",
   props: {},
@@ -124,7 +112,6 @@ const hint = (index: number) => ({
   effects: [],
 })
 
-/** Intro text, then a block that draws a hint it keeps room for but hides. */
 const HINTED = Schema.decodeUnknownSync(DocumentView)({
   hash: `sha256:${"1".repeat(64)}`,
   tree: { type: "root", children: [p("Intro needle."), at(0)] },
@@ -135,7 +122,6 @@ const HINTED = Schema.decodeUnknownSync(DocumentView)({
 const PartView: View<Schema.Json, Schema.Json, Schema.Json> = ({ children }) => (
   <section>{children}</section>
 )
-/** As Prerequisites (blocks/prerequisites/View.tsx) draws a tool's install hint once its check passes. */
 const HintView: View<Schema.Json, Schema.Json, Schema.Json> = () => (
   <div className="invisible" aria-hidden>
     Install: needle
@@ -214,13 +200,11 @@ describe("find in page over a runbook", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Find in page" }), {
       target: { value: "needle" },
     })
-    // Intro, the first part's, and After: not the hidden second part's.
     expect(status()).toBe("1 of 3")
 
     fireEvent.click(
       within(screen.getByRole("navigation", { name: "Part pages" })).getByRole("button"),
     )
-    // The second part shown, its text is searched in place of the first's.
     await screen.findByText("Part 2 of 2")
     fireEvent.change(screen.getByRole("textbox", { name: "Find in page" }), {
       target: { value: "second part" },
@@ -241,7 +225,6 @@ describe("find in page over a runbook", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Find in page" }), {
       target: { value: "needle" },
     })
-    // The intro's only, not the hint's.
     expect(status()).toBe("1 of 1")
   })
 })

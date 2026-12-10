@@ -4,10 +4,6 @@ import { makeEngineClient } from "../engine.ts"
 import { dies, type FakeMain, fakeMain } from "../fakeMain.ts"
 import { installDom } from "../testDom.ts"
 
-// The window's notice that main can't read PATH again, in a jsdom page
-// (testDom.ts), over the real engine client and a main at the bridge that
-// streams `WatchLoginPath` when a test sends. Each value is the JSON main
-// sends.
 const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
@@ -23,7 +19,6 @@ const NO_PATH = "Runbooks couldn't read PATH again from your login shell: /bin/z
 const SLOW =
   "Runbooks couldn't read PATH again from your login shell: /bin/zsh didn't finish within 10 seconds."
 const READ = { _tag: "Read" }
-/** Each reason main gives for a read that failed (app-main's shellEnvironment.ts), after its prefix. */
 const REASONS = [
   "SHELL isn't set, so there's no login shell to read PATH from.",
   "Couldn't run /bin/zsh: spawn /bin/zsh ENOENT",
@@ -31,7 +26,6 @@ const REASONS = [
   "/bin/zsh didn't finish within 10 seconds.",
   "/bin/zsh printed more than 1048576 bytes, the most a read of PATH takes.",
 ].map((why) => `Runbooks couldn't read PATH again from your login shell: ${why}`)
-/** What the notice says a read needs, true whichever reason it failed for. */
 const NEEDS =
   "To read PATH again, SHELL must name a login shell that is installed, and in a terminal $SHELL -ilc env must finish soon and print your environment, PATH among it, without much else: the reason above says which of these failed."
 
@@ -45,7 +39,6 @@ afterEach(async () => {
   scope = undefined
 })
 
-/** An engine client over a main that streams `streams`, and answers `ListSessions` with none. */
 const engineOf = (streams: ReadonlyArray<string>) => {
   const main = fakeMain((tag) => (tag === "ListSessions" ? [] : undefined), new Set(streams))
   const opened = Effect.runSync(Scope.make())
@@ -53,7 +46,6 @@ const engineOf = (streams: ReadonlyArray<string>) => {
   return { main, engine: Effect.runSync(Scope.provide(makeEngineClient(main.bridge), opened)) }
 }
 
-/** The notice over a main that streams `WatchLoginPath`, once the page watches it. */
 async function shown(dismissals = sessionDismissals()) {
   const { main, engine } = engineOf(["WatchLoginPath"])
   const control = pathNoticeOf(engine, dismissals)
@@ -62,7 +54,6 @@ async function shown(dismissals = sessionDismissals()) {
   return { main, control }
 }
 
-/** Streams `values`, then waits for the page to take them in. */
 const streamed = (main: FakeMain, ...values: ReadonlyArray<unknown>) =>
   act(async () => {
     main.stream("WatchLoginPath", values)
@@ -97,8 +88,6 @@ describe("the notice that main can't read PATH again", () => {
     for (const reason of REASONS) {
       await streamed(main, failure(1, reason))
       const paragraphs = [...(notice()?.querySelectorAll("p") ?? [])].map((p) => p.textContent)
-      // Only the title, main's reason and the one footer: a fix for one reason would be
-      // wrong for another (SHELL unset or missing has no file to edit).
       expect(paragraphs).toEqual([
         "PATH wasn't read again",
         reason,
@@ -122,7 +111,6 @@ describe("the notice that main can't read PATH again", () => {
     await streamed(main, failure(1))
     await dismiss()
     await waitFor(() => expect(notice()).toBeNull())
-    // Each switch back to the app while the shell still fails.
     await streamed(main, failure(1, SLOW))
     await streamed(main, failure(1))
     expect(notice()).toBeNull()
@@ -138,7 +126,6 @@ describe("the notice that main can't read PATH again", () => {
     expect(window.sessionStorage.getItem("runbooks.pathNotice.dismissed")).toBe("3")
     cleanup()
 
-    // The page again, as a reload makes it: main still says failure 3.
     const again = await shown()
     await streamed(again.main, failure(3))
     expect(notice()).toBeNull()

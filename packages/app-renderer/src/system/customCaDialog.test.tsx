@@ -5,8 +5,6 @@ import { makeEngineClient } from "../engine.ts"
 import { fails, fakeMain } from "../fakeMain.ts"
 import { installDom } from "../testDom.ts"
 
-// The Custom CA Certificate dialog over a main that answers as the test
-// says, in a jsdom page (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, render, screen } = await import("@testing-library/react")
@@ -19,14 +17,12 @@ const { findTextRanges } = await import("../find/matches.ts")
 
 const scopes: Scope.Closeable[] = []
 afterEach(async () => {
-  // React's updates still queued (an answer's alert) run while the page is
-  // there: after the last test, afterAll takes `window` away.
+  // React's queued updates (an answer's alert) run while the page is there, not after afterAll takes `window`.
   await act(() => Bun.sleep(0))
   cleanup()
   for (const scope of scopes.splice(0)) Effect.runSync(Scope.close(scope, Exit.void))
 })
 
-/** The settings view main streams, with `caBundleFile`, as the engine encodes it. */
 const settings = (caBundleFile: string | null) => ({
   settings: {
     theme: "system",
@@ -60,11 +56,6 @@ const LEAF = {
   isCa: false,
 }
 
-/**
- * The dialog, opened, over a main that gives `views` to GetCustomCa in
- * turn (the last for the rest), a promise's once it settles, and `answer`
- * to the other commands.
- */
 const opened = (
   views: ReadonlyArray<CustomCaView | Promise<CustomCaView>>,
   answer: (tag: string) => unknown = () => null,
@@ -82,7 +73,6 @@ const opened = (
   return { main, opener, container }
 }
 
-/** Waits a turn at a time until `holds`, as main's answers arrive on later turns. */
 const until = async (holds: () => boolean) => {
   for (let i = 0; i < 200 && !holds(); i++) await act(() => Bun.sleep(5))
   if (!holds()) throw new Error("It did not happen within a second.")
@@ -99,7 +89,6 @@ describe("the Custom CA Certificate dialog", () => {
     expect(screen.getByText("Loading…")).toBeDefined()
     main.stream("WatchSettings", [settings(null)])
     await until(() => screen.queryByText("No custom CA certificate is set.") !== null)
-    // Find in page leaves the dialog out, as the window's other dialogs.
     expect(findTextRanges(document.body, "No custom CA")).toEqual([])
     expect(screen.queryByRole("button", { name: "Remove" })).toBeNull()
     await user.click(screen.getByRole("button", { name: "Choose File…" }))
@@ -143,8 +132,6 @@ describe("the Custom CA Certificate dialog", () => {
 
   it("says why main refused what was asked, and that nothing changed", async () => {
     const user = userEvent.setup()
-    // Main reads the custom CA slowly, as from a slow disk: Choose File…
-    // stays disabled until it has, and a click before then does nothing.
     const slowRead = Bun.sleep(50).then((): CustomCaView => ({ certificates: [] }))
     const { main } = opened([slowRead], (tag) =>
       tag === "SendAppCommand"
@@ -190,16 +177,12 @@ describe("the Custom CA Certificate dialog", () => {
       const { opener, container } = opened([{ certificates: [] }])
       const dialog = () => screen.getByRole("dialog", { name: "Custom CA Certificate" })
       await until(() => dialog().contains(document.activeElement))
-      // The backdrop is in the portal with the dialog, out of whatever
-      // holds the component, so no block frame's clip-path clips it.
       const backdrop = screen.getByTestId("custom-ca-backdrop")
       expect(container.contains(backdrop)).toBe(false)
       expect(container.contains(dialog())).toBe(false)
       expect(document.body.contains(backdrop)).toBe(true)
-      // Modal to the person and to assistive technology, though not to Radix.
       expect(dialog().getAttribute("aria-modal")).toBe("true")
       expect(document.querySelectorAll("style").length).toBe(styles)
-      // Enter reaches the dialog, not Run behind it.
       expect(document.activeElement).not.toBe(run)
       await user.keyboard("{Escape}")
       await until(() => screen.queryByRole("dialog") === null)
@@ -266,7 +249,6 @@ describe("the Custom CA Certificate dialog", () => {
 })
 
 describe("the window's Custom CA Certificate… items", () => {
-  /** The window over a main with no runbook open, with the page's sources, as main.tsx makes it. */
   const windowWithDialog = async () => {
     const main = fakeMain(
       (tag) => {

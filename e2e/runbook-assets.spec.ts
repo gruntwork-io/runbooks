@@ -1,15 +1,3 @@
-/**
- * A runbook's assets, as the window shows them: an image, audio or video in
- * the runbook's assets/ folder loads from main's `runbook-asset:` scheme,
- * and audio and video can seek; nothing outside the folder, or for another
- * session, is served; and the page loads no image or media from anywhere
- * else.
- *
- * Each test copies e2e/runbooks/media/ into its own output folder and
- * writes the generated assets beside its checked-in WebM: a 1x1 PNG, the
- * same PNG in a nested folder with a space in its name, a PNG outside
- * assets/ with a symlink to it inside, and a 2-minute WAV, about 1.9 MB.
- */
 import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
@@ -25,7 +13,6 @@ import {
 
 const FIXTURE = path.join(import.meta.dirname, "runbooks", "media")
 
-// A 1x1 PNG.
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
   "base64",
@@ -33,7 +20,6 @@ const PNG = Buffer.from(
 
 const WAV_SECONDS = 120
 
-/** A mono 16-bit PCM WAV holding `seconds` of a 440 Hz tone. */
 function wav(seconds: number, sampleRate = 8_000): Buffer {
   const data = Buffer.alloc(Math.round(seconds * sampleRate) * 2)
   for (let i = 0; i < data.length / 2; i++) {
@@ -44,19 +30,18 @@ function wav(seconds: number, sampleRate = 8_000): Buffer {
   header.writeUInt32LE(36 + data.length, 4)
   header.write("WAVE", 8)
   header.write("fmt ", 12)
-  header.writeUInt32LE(16, 16) // fmt chunk size
-  header.writeUInt16LE(1, 20) // PCM
-  header.writeUInt16LE(1, 22) // mono
+  header.writeUInt32LE(16, 16)
+  header.writeUInt16LE(1, 20)
+  header.writeUInt16LE(1, 22)
   header.writeUInt32LE(sampleRate, 24)
-  header.writeUInt32LE(sampleRate * 2, 28) // byte rate
-  header.writeUInt16LE(2, 32) // block align
-  header.writeUInt16LE(16, 34) // bits per sample
+  header.writeUInt32LE(sampleRate * 2, 28)
+  header.writeUInt16LE(2, 32)
+  header.writeUInt16LE(16, 34)
   header.write("data", 36)
   header.writeUInt32LE(data.length, 40)
   return Buffer.concat([header, data])
 }
 
-/** The fixture runbook, with its generated assets, in the test's output folder. */
 function mediaRunbook(testInfo: TestInfo): string {
   const runbook = testInfo.outputPath("media")
   fs.cpSync(FIXTURE, runbook, { recursive: true })
@@ -70,7 +55,6 @@ function mediaRunbook(testInfo: TestInfo): string {
   return runbook
 }
 
-/** Launches the app on the fixture runbook and waits for its heading. */
 async function openMedia(
   launch: (options?: LaunchOptions) => Promise<Launched>,
   testInfo: TestInfo,
@@ -80,7 +64,6 @@ async function openMedia(
   return { app, page }
 }
 
-/** A session id: the host of a runbook's asset URLs. */
 const SESSION = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 
 interface MediaState {
@@ -89,15 +72,9 @@ interface MediaState {
   duration: number
   currentTime: number
   seekable: [number, number][]
-  /** What was buffered once the metadata was in, before any seek. */
   bufferedBeforeSeek: [number, number][]
 }
 
-/**
- * Wait until the media element matching `selector` has metadata (readyState
- * >= HAVE_METADATA) or has failed, then report its state. With `seekTo`, seek
- * there first and wait for the seek to finish or fail.
- */
 function mediaState(page: Page, selector: string, seekTo?: number): Promise<MediaState> {
   return page.evaluate(
     async ({ selector: mediaSelector, seekTo: seekTarget }) => {
@@ -140,7 +117,6 @@ test.describe("a runbook's assets", () => {
     launch,
   }, testInfo) => {
     const { page } = await openMedia(launch, testInfo)
-    // A subfolder and a space take the URL's path back to a file path.
     for (const [alt, src] of [
       ["pixel", new RegExp(`^runbook-asset://${SESSION}/pixel\\.png$`)],
       ["nested", new RegExp(`^runbook-asset://${SESSION}/icons/tiny pixel\\.png$`)],
@@ -160,22 +136,13 @@ test.describe("a runbook's assets", () => {
     expect(video.error).toBeNull()
     expect(video.readyState).toBeGreaterThanOrEqual(1)
 
-    // An image beside the runbook, outside assets/, stays text.
     await expect(page.locator(".runbook-body")).toContainText(
       "Image: beside the runbook (./outside.png)",
     )
     await expect(page.locator("img")).toHaveCount(2)
   })
 
-  // Without 206 answers Chromium treats the WAV as a live stream, with no
-  // duration and nothing seekable. An answer cut short of the range asked
-  // for makes it end early (byteRange.ts).
-  //
-  // The audio loads only its metadata, so the seek reads past what Chromium
-  // had: by a second range request, which fails unless the asset scheme is
-  // `standard` (PIPELINE_ERROR_READ). Before the seek its end isn't buffered:
-  // unless the scheme is `stream`, Chromium reads the whole file at once,
-  // so nothing else bounds what one asset reads.
+  // Without 206 answers Chromium treats the WAV as a live stream, with no duration and nothing seekable.
   test("seeks within audio and video, the audio reading its end only for the seek", async ({
     launch,
   }, testInfo) => {
@@ -199,7 +166,6 @@ test.describe("a runbook's assets", () => {
   })
 
   test.describe("logging each 404", () => {
-    // Chromium logs each image main answers with a 404: the four refused.
     test.use({
       consoleErrors: {
         named: [/^Failed to load resource: the server responded with a status of 404\b/],
@@ -211,7 +177,6 @@ test.describe("a runbook's assets", () => {
     }, testInfo) => {
       const { app, page } = await openMedia(launch, testInfo)
       const own = new URL((await page.locator('img[alt="pixel"]').getAttribute("src")) ?? "").host
-      // A session id no session has: ids are random.
       const other = "6ec0bd7f-11c0-43da-975e-2a8ad9ebae0b"
       const urls = [
         `runbook-asset://${own}/pixel.png`,
@@ -221,7 +186,6 @@ test.describe("a runbook's assets", () => {
         `runbook-asset://${own}/link.png`,
       ]
 
-      // As the page loads them: only the first, the control, loads.
       const loads = await runAsPage(
         app,
         `Promise.all(${JSON.stringify(urls)}.map((src) => new Promise((resolve) => {
@@ -233,7 +197,6 @@ test.describe("a runbook's assets", () => {
       )
       expect(loads).toEqual(["loaded", "refused", "refused", "refused", "refused"])
 
-      // As main answers them: a 404 with no body.
       const answers = await readFromMain(
         app,
         async ({ BrowserWindow }, asked) => {
@@ -259,7 +222,6 @@ test.describe("a runbook's assets", () => {
   })
 
   test.describe("logging each load the policy refuses", () => {
-    // Chromium logs each load the policy refuses, with its URL.
     test.use({
       consoleErrors: {
         named: [

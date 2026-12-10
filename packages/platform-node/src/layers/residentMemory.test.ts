@@ -13,7 +13,6 @@ describe("what each platform's tool says of a process's memory", () => {
       "RssAnon:\t  100000 kB",
     ].join("\n")
     expect(procStatusBytes(status)).toBe(123_456 * 1024)
-    // The first line to start with VmRSS, not RssAnon or VmPeak.
     expect(procStatusBytes("Name:\tx\nVmPeak:\t 9 kB\n")).toBeUndefined()
     expect(procStatusBytes("")).toBeUndefined()
   })
@@ -29,8 +28,7 @@ describe("what each platform's tool says of a process's memory", () => {
 describe("residentBytes, on this platform", () => {
   it("reads the memory of another running process, about what it holds", async () => {
     const MIB = 1024 * 1024
-    // Filled, so each page is held. Its own process: a process that held and
-    // freed memory before gives it back its resident pages without growing.
+    // Its own process: a process that held and freed memory before gives its resident pages back without growing.
     const child = Bun.spawn(
       [
         process.execPath,
@@ -49,8 +47,6 @@ describe("residentBytes, on this platform", () => {
     }
   })
 
-  // A `ps` first on PATH is the program of whoever put it there, and it
-  // runs as the person does, every 20 ms.
   it("reads a process's memory with /bin/ps, never a ps first on PATH", async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "resident-ps-"))
     const ran = path.join(dir, "ran")
@@ -58,7 +54,6 @@ describe("residentBytes, on this platform", () => {
     const before = process.env["PATH"]
     process.env["PATH"] = `${dir}${path.delimiter}${before ?? ""}`
     try {
-      // The platform is named, so the Linux runner reads with ps too.
       const read = await residentBytes(process.pid, "darwin")
       expect(existsSync(ran)).toBe(false)
       if (existsSync("/bin/ps")) expect(read).toBeGreaterThan(1024 * 1024)

@@ -78,7 +78,6 @@ describe("fileResponse", () => {
     fs.rmSync(dir, { recursive: true, force: true })
   })
 
-  /** A moment for the body's reads to run, after a read or a cancel. */
   const settle = () =>
     new Promise<void>((resolve) => {
       setTimeout(resolve, 50)

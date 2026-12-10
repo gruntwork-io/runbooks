@@ -4,12 +4,6 @@ import * as nodeFs from "node:fs"
 import * as os from "node:os"
 import * as nodePath from "node:path"
 
-// Template with the vendored boilerplate CLI (`just fetch-boilerplate`), the
-// real file system and the real engine, through the `runbooks test` entry
-// point, as an author runs it: no window. Each run has only PATH from this
-// process's environment, and a home and a temporary folder of its own, so
-// the test sees whether a template wrote there.
-
 const MAIN = nodePath.resolve(import.meta.dirname, "../../packages/cli/src/main.ts")
 const GENERATE = nodePath.resolve(import.meta.dirname, "testdata/generate")
 const LINKED_DEFAULTS = nodePath.resolve(import.meta.dirname, "testdata/linked-defaults")
@@ -20,7 +14,6 @@ const folder = nodeFs.realpathSync(
 )
 afterAll(() => nodeFs.rmSync(folder, { recursive: true, force: true }))
 
-/** `runbooks test` on `runbook`, a folder, or one made of `files` under the test's folder. */
 const runbooksTest = (runbook: string | Record<string, string>, name = "runbook") => {
   const at = typeof runbook === "string" ? runbook : nodePath.join(folder, name)
   if (typeof runbook !== "string")
@@ -46,7 +39,6 @@ const runbooksTest = (runbook: string | Record<string, string>, name = "runbook"
   return { code: ran.status, out: ran.stdout + ran.stderr, home, tmp }
 }
 
-/** A runbook_test.yml of one test, `steps` its steps' YAML, `inputs` its inputs'. */
 const testFile = (steps: string, inputs = "") =>
   `version: 1\ntests:\n  - name: one\n${inputs}    steps:\n${steps}`
 
@@ -95,9 +87,6 @@ describe("runbooks test, on a runbook with a template", () => {
     expect(nodeFs.readdirSync(home)).toEqual([])
   })
 
-  // Generate keeps a file's executable bit and copies binary files byte for byte:
-  // the testdata's check script compares what Generate wrote, in the session's
-  // generated folder.
   it("generates the testdata's script with its executable bit, and its binary files byte for byte", () => {
     const { code, out } = runbooksTest(BITS)
     expect(out).toContain("✓ bits")
@@ -105,10 +94,7 @@ describe("runbooks test, on a runbook with a template", () => {
     expect(code).toBe(0)
   })
 
-  // Generate keeps each file's permission bits, as the boilerplate CLI does: a key stays
-  // readable by its owner only, and a file its owner may only read stays so. The testdata's
-  // check script compares what Generate wrote, in the session's generated folder. Git holds
-  // only a file's executable bit, so the test sets the others on a copy of the testdata.
+  // Git holds only a file's executable bit, so the test sets the other permission bits on a copy of the testdata.
   it("generates each file with the permission bits its template file has", () => {
     const at = nodePath.join(folder, "modes")
     nodeFs.cpSync(MODES, at, { recursive: true })
@@ -120,7 +106,6 @@ describe("runbooks test, on a runbook with a template", () => {
     expect(code).toBe(0)
   })
 
-  // A variable a form `inputsId` names has too is that form's, and read-only here.
   it("fails a test's input for a Template variable a form its inputsId names has too, saying it is read-only", () => {
     const { code, out } = runbooksTest(
       {
@@ -170,7 +155,6 @@ describe("runbooks test, on a runbook with a template", () => {
     expect(code).toBe(1)
   })
 
-  // A dependency's `output-folder: ../x` escapes the output folder.
   it("fails a template whose dependency would write outside the generated folder, writing nothing", () => {
     const { code, out } = runbooksTest(
       {
@@ -205,8 +189,6 @@ describe("runbooks test, on a runbook with a template", () => {
     expect(code).toBe(1)
   })
 
-  // A value the test gives the form reaches the CLI as a published output does (blocks may not
-  // name another block here, so the output's own path is block.test.ts's and the renderer's).
   it("renders a value holding `{{ }}` as written, never as a template", () => {
     const value = '{{ env "HOME" "none" }} {{- x'
     const { code, out, home } = runbooksTest(
@@ -240,9 +222,7 @@ describe("runbooks test, on a runbook with a template", () => {
     expect(code).toBe(0)
   })
 
-  // Probed: the CLI's error quotes a value in 9 of 15 shapes, as given or as
-  // Go quotes it. These three a text field's value reaches; the form refuses
-  // a value the others need, one not an enum's option or not a number.
+  // Probed: the CLI's error quotes a value in 9 of 15 shapes, as given or as Go quotes it.
   it("fails with the CLI's reason, with the value it quotes redacted", () => {
     const value = 'pa"ss\\w0rd-s3cr3t'
     const shapes = {
@@ -286,7 +266,6 @@ describe("runbooks test, on a runbook with a template", () => {
     )
     expect(out).toContain("Results: 0 passed, 3 failed")
     expect(code).toBe(1)
-    // Neither as given, nor as Go quotes it, nor any part of it.
     for (const part of ["w0rd", "s3cr3t", 'pa"ss', 'pa\\"ss']) expect(out).not.toContain(part)
   })
 })

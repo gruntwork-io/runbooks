@@ -18,7 +18,6 @@ import {
   withPrefilled,
 } from "./formSpec.ts"
 
-/** The data `yaml` holds. */
 const data = (yaml: string): unknown => {
   const { doc } = parseYaml(yaml)
   return Result.getOrThrow(yamlData(doc))
@@ -26,7 +25,6 @@ const data = (yaml: string): unknown => {
 
 const read = (yaml: string) => readBoilerplateForm(data(yaml))
 
-/** What every field has, as the reader gives a field with nothing but a name set. */
 const common = (name: string) => ({
   name,
   description: "",
@@ -37,16 +35,12 @@ const common = (name: string) => ({
   hidden: false,
 })
 
-/** A field as the reader gives one with nothing but a name and a type that needs nothing else set. */
 const plain = (name: string, type: Exclude<Field["type"], "enum"> = "string"): Field =>
-  // Apart, so the compiler takes each type's own member of `Field` for its field.
   type === "string" ? { ...common(name), type } : { ...common(name), type }
 
-/** The regex rule for `pattern`, in Go's syntax. */
 const goRule = (pattern: string, message?: string) =>
   Result.getOrThrow(goRegexRule(pattern, message))
 
-/** A length rule from `min` to `max`. */
 const length = (min: number, max: number, message?: string) =>
   LengthRule.make({ kind: "length", min, max, ...(message === undefined ? {} : { message }) })
 
@@ -120,7 +114,6 @@ describe("a boilerplate config's form", () => {
       {
         ...common("Accounts"),
         type: "map",
-        // A type it doesn't know is text, as a field's is.
         schema: { email: "string", id: "int", weird: "string" },
         schemaInstanceLabel: "Account name",
       },
@@ -162,16 +155,13 @@ describe("a boilerplate config's form", () => {
         validations: [
           { kind: "email" },
           { kind: "digit" },
-          // Boilerplate writes a length with arguments, and the form checks it.
           length(1, 5),
-          // A name with other arguments is no validation it knows, so it is never checked, as the docs say.
           { kind: "custom" },
           { kind: "custom", message: "none" },
         ],
       },
       plain("Plain", "list"),
     ])
-    // A config with no variables, as a template's may be, is a form with no fields.
     for (const config of ["", "dependencies: []", "variables:", "variables: []"])
       expect(read(config)).toEqual({
         spec: { fields: [], sections: [] },
@@ -180,7 +170,6 @@ describe("a boilerplate config's form", () => {
       })
   })
 
-  // No options are none to choose from, so the list is a tuple.
   it("reads a list's `x-schema` beside an empty `x-options` as a tuple, with no problem or warning", () => {
     const { spec, problems, warnings } = read(
       [
@@ -293,7 +282,6 @@ describe("a boilerplate config's form", () => {
       ].join("\n"),
     )
     expect(problems).toEqual([])
-    // A section listed twice takes its last settings.
     expect(spec.sections).toEqual([
       { name: "Advanced", collapsed: true },
       { name: "Where", collapsed: true },
@@ -452,7 +440,6 @@ describe("a boilerplate config's form", () => {
     expect(problems).toEqual([
       {
         path: ["variables", 0, "validations", 0],
-        // The reason after it is the engine's own words.
         message: expect.stringMatching(
           /^the regex validation of the field "name" has the pattern `\[`, which can't be checked: ./,
         ),
@@ -505,7 +492,6 @@ describe("a boilerplate config's form", () => {
     ])
   })
 
-  // The one switch: set to "problems", what does nothing is an error, and no form is made.
   it("reports a setting that does nothing as an error, worded as one, when such settings are problems", () => {
     const yaml = "variables:\n  - name: Name\n    x-schema: { first: string }\n"
     const removeIt =
@@ -523,7 +509,6 @@ describe("a boilerplate config's form", () => {
         },
       ]),
     )
-    // As a warning, which is what it is, the form is made without it.
     expect(Result.getOrThrow(readBoilerplateFile("t/boilerplate.yml", yaml)).warnings).toEqual([
       {
         line: 3,
@@ -847,7 +832,6 @@ describe("prefilled values", () => {
     expect(prefilledProblems(spec, undefined)).toEqual([])
   })
 
-  // Short enough that `nearest` compares it: a name past 60 characters is near none.
   it("quote the field nearest with each control or invisible character named", () => {
     const { spec: odd } = read('variables:\n  - { name: "Re\\egion" }')
     expect(prefilledProblems(odd, { Region: "x" })).toEqual([
@@ -955,16 +939,13 @@ describe("a boilerplate file", () => {
 })
 
 describe("a message that quotes what a config wrote", () => {
-  // Long, with a terminal's escape and a right-to-left override in its first 60 characters.
   const odd = (fill: string) => `a\u001b[2Jb\u202Ec${fill.repeat(250_000)}`
   const ODD = odd("x")
-  /** `ODD` as each message quotes it: each such character named, in at most 60 characters, then an ellipsis. */
   const QUOTED = `a<U+001B>[2Jb<U+202E>c${"x".repeat(38)}…`
   const messages = (config: unknown) => {
     const { problems, warnings } = readBoilerplateForm(config)
     return [...problems, ...warnings].map(({ message }) => message)
   }
-  /** Each place a message quotes a config's text, and a config that puts `ODD` there. */
   const SITES: ReadonlyArray<readonly [string, () => ReadonlyArray<string>]> = [
     ["a variable's name", () => messages({ variables: [{ name: ODD, order: "first" }] })],
     [

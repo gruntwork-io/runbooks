@@ -3,14 +3,9 @@ import { Effect } from "effect"
 import { type EngineBridge, makeEngineClient } from "./engine.ts"
 import { installDom } from "./testDom.ts"
 
-// The window's modules load in a page, as in the app: some of what they
-// import decides as it loads whether there is one (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
 const { ask } = await import("./app.tsx")
-
-// What the window shows, from what main answers over the bridge: each
-// answer below is the JSON main sends.
 
 interface Sent {
   readonly _tag: string
@@ -27,10 +22,6 @@ const SESSION = {
   openedBy: "person",
 }
 
-/**
- * A bridge to a main that answers each command by its tag, on a later turn.
- * `asked` gets the payload of each `GetDocument` the client sends.
- */
 const answering = (
   answers: Readonly<Record<string, (id: string) => unknown>>,
   asked: unknown[] = [],
@@ -61,7 +52,6 @@ const shownWith = (bridge: EngineBridge) =>
 
 describe("what the window shows", () => {
   it("says the engine failed when it fails getting the runbook's document, instead of asking forever", async () => {
-    // As main answered a runbook 500 blockquotes deep.
     const shown = await shownWith(
       answering({
         ListSessions: (requestId) => ({
@@ -92,7 +82,6 @@ describe("what the window shows", () => {
   })
 
   it("is the runbook the engine opened last, when it has several open, with the settings", async () => {
-    // As a second launch of the app leaves it: main opens its runbook, then reloads the page.
     const later = {
       ...SESSION,
       session: "9b2c1d3e-4f5a-4b6c-8d7e-0f1a2b3c4d5e",
@@ -230,7 +219,6 @@ describe("what the window shows", () => {
             requestId,
             exit: { _tag: "Success", value: [SESSION, later] },
           }),
-          // Which session's document the window asks for is the one it shows.
           GetDocument: (requestId) => ({
             _tag: "Exit",
             requestId,

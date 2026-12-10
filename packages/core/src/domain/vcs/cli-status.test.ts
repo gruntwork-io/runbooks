@@ -4,7 +4,6 @@ import { gitClientOver } from "../../test-utils/TestLayer.ts"
 import { makeRecordingSpawner, type SpawnResponse } from "../../test-utils/TestSpawner.ts"
 import { GIT_SSL_BACKEND_DEFAULT, probeGitSslBackend } from "./cli-status.ts"
 
-/** probeGitSslBackend's answer when its git answers with `response`. */
 const probedWith = (response: SpawnResponse | "ENOENT") => {
   const spawner = makeRecordingSpawner(() => response)
   return Effect.runPromise(

@@ -1,8 +1,3 @@
-/**
- * Closing the app and opening the same runbook again: each test starts the
- * engine more than once on one machine, whose files and sessions database
- * outlive each start, as the app's do.
- */
 import { describe, expect, it } from "bun:test"
 import {
   DateTime,
@@ -114,27 +109,22 @@ const SCRIPTS: Readonly<Record<string, Stream.Stream<TaskEvent<string>, TaskErro
     { _tag: "Output", key: "url", value: "https://app" },
     { _tag: "Output", key: "secretToken", value: "tok-SECRET" },
   ),
-  // Declares secretToken, but gives only url.
   half: Stream.make({ _tag: "Output", key: "url", value: "https://half" }),
   noisy: Stream.fromIterable(Array.from({ length: 600 }, (_, n) => line(`line ${n}`))),
   // Five lines as long as a log line may be: 81,920 characters.
   wide: Stream.fromIterable(["a", "b", "c", "d", "e"].map((c) => line(c.repeat(16_384)))),
   hang: Stream.never,
-  // Deploys, and counts the run (`counted`).
   counted: Stream.suspend(() => {
     counted.runs++
     return SCRIPTS.deploy!
   }),
-  // Gives a url and a list of names, as a block whose output a field's options may come from.
   urlAndNames: Stream.make(
     { _tag: "Output", key: "url", value: "https://app" },
     { _tag: "Output", key: "names", value: '["us-east-1", "eu-west-1"]' },
   ),
-  // Deploys the first time it runs, as the test counts (`laterRuns`), then runs until it is stopped.
   deployThenHang: Stream.suspend(() =>
     laterRuns.deployThenHang++ === 0 ? SCRIPTS.deploy! : Stream.never,
   ),
-  // Deploys the first time it runs, then fails.
   deployThenFail: Stream.suspend(() =>
     laterRuns.deployThenFail++ === 0
       ? SCRIPTS.deploy!
@@ -169,7 +159,6 @@ const run = defineTask({
   run: (p) => SCRIPTS[p.command ?? ""] ?? Stream.empty,
 })
 
-/** A `<Run>` whose run gives the account its `envFrom` sign-in gave it, as its `account` output. */
 const echoes = defineTask({
   ...TOY_REGISTRY.Run,
   name: "Echo",
@@ -182,13 +171,11 @@ const echoes = defineTask({
     } as const),
 })
 
-/** What a toy `<Finds>` run finds: a count, which its schema encodes as text, and a note. */
 const Found = Schema.Struct({
   count: Schema.FiniteFromString,
   note: Schema.optionalKey(Schema.String),
 })
 
-/** What each `<Finds command>` run gives. */
 const FINDERS: Readonly<
   Record<string, Stream.Stream<TaskEvent<never, typeof Found.Type>, TaskError>>
 > = {
@@ -199,7 +186,6 @@ const FINDERS: Readonly<
   ),
 }
 
-/** A check that broke, which says nothing of what a run left. */
 class CheckBroke extends Error {}
 
 /**
@@ -215,14 +201,6 @@ const slowCheck = {
 /** The `url` of each `<Checked>` whose check started, in order. Each test that counts them empties it. */
 const checksAsked: string[] = []
 
-/**
- * A `<Clone>` whose run makes its repository's folder and gives it as
- * `path`, and which checks a resumed run (`TaskBlock.checkResumed`): the
- * folder gone from the machine's files is gone. The check of one whose
- * `url` ends in `broken.git` dies, and of one in `thrown.git` throws as it
- * is asked, before it makes an effect. Each other check says it started
- * (`checksAsked`).
- */
 const checked = defineTask({
   ...TOY_REGISTRY.Clone,
   name: "Checked",
@@ -267,13 +245,8 @@ const checked = defineTask({
   },
 })
 
-/** The repository each `<Branched>` check was given, in order. */
 const branchesChecked: Array<Option.Option<string>> = []
 
-/**
- * A `<Checked>` whose run says it checked out `release/1.2`, and whose
- * check of a resumed run notes the branch it was given (`branchesChecked`).
- */
 const branched = defineTask({
   ...checked,
   name: "Branched",
@@ -289,21 +262,10 @@ const branched = defineTask({
     }),
 })
 
-/**
- * The toy registry, `<Run>` running `SCRIPTS`, `<Wrap>`, a `<Run>` whose
- * run finishes the session (`TaskBlock.finishesSession`), `<Finds>`, a
- * `<Run>` whose runs find a count (`FINDERS`), and `<Checked>`, a
- * `<Clone>` that checks a resumed run (`checked`), and `<Plans>`, a `<Run>`
- * that leaves a plan in `$RUNBOOK_PLAN_DIR` for each unit in `args`, each
- * creating 500 resources when its command is `big`, else one, and then
- * fails when its command is `fails`. An output whose key starts with
- * `secret` is sensitive.
- */
 const REGISTRY = {
   ...TOY_REGISTRY,
   Checked: checked,
   Branched: branched,
-  /** A `<Clone>` whose repository the Files panel doesn't list (`TaskBlock.listsRepository`). */
   Unlisted: defineTask({ ...TOY_REGISTRY.Clone, name: "Unlisted", listsRepository: () => false }),
   Echo: echoes,
   Run: run,
@@ -315,7 +277,6 @@ const REGISTRY = {
       ),
     run: (p) => SCRIPTS[p.command ?? ""] ?? Stream.empty,
   }),
-  /** A sign-in that stands for something outside the session, as GitAuth and AzureAuth's do (`outsideState`). */
   Outside: defineCredential({ ...TOY_REGISTRY.CloudLogin, name: "Outside", outsideState: true }),
   Wrap: defineTask({ ...run, name: "Wrap", finishesSession: true }),
   Finds: defineTask({
@@ -345,7 +306,6 @@ const REGISTRY = {
   }),
 }
 
-/** The registry of a later Runbooks, whose `<Finds>` no longer finds anything. */
 const FINDS_NOTHING = {
   ...REGISTRY,
   Finds: defineTask({ ...TOY_REGISTRY.Run, name: "Finds" }),
@@ -365,7 +325,6 @@ const FORM = [
 const DEPLOY = '<Run id="deploy" command="deploy" outputs={["url", "secretToken"]} />'
 const FORM_AND_DEPLOY = `${FORM}\n\n${DEPLOY}`
 
-/** A machine's files and sessions database, which outlive each start of the app. */
 interface Machine {
   readonly files: Record<string, string>
   readonly database: MemorySessionDatabase
@@ -381,11 +340,6 @@ const machine = (runbook: string, more: Readonly<Record<string, string>> = {}): 
   }
 }
 
-/**
- * One start of the app on `on`: an engine for `program`, closed, with every
- * session, when it ends. With `testClock`, time moves only when the test
- * moves it.
- */
 const start = <A, E>(
   on: Machine,
   program: Effect.Effect<A, E, Engine | Caller>,
@@ -399,13 +353,9 @@ const start = <A, E>(
   }: {
     cipher?: TestCipherOptions
     testClock?: boolean
-    /** Each credential provider's script, by name. */
     providers?: Readonly<Record<string, () => ScriptedProvider>>
-    /** Where every provider call is noted. */
     calls?: ProviderCall[]
-    /** The blocks this start of the app has: `REGISTRY` unless a test gives a later one. */
     registry?: typeof REGISTRY
-    /** The system's trash, as the app has one; none deletes a folder, as in the CLI. */
     trash?: Layer.Layer<Trash>
   } = {},
 ): Promise<A> =>
@@ -432,7 +382,6 @@ const start = <A, E>(
     ),
   )
 
-/** Opens the runbook, and gives the view it opened with and the commands a test sends it. */
 const open = Effect.gen(function* () {
   const engine = yield* Engine
   const result = yield* engine.openSession({ path: RUNBOOK })
@@ -453,14 +402,11 @@ const open = Effect.gen(function* () {
     set: (block: string, values: Readonly<Record<string, FieldValue>>) =>
       engine.setValues({ ...target(block), values }),
     reset: (block: string) => engine.resetBlock(target(block)),
-    /** Marks the block done, or takes the mark off, as a person does in instruction mode (`MarkDone`). */
     mark: (block: string, done: boolean) => engine.markDone({ ...target(block), done }),
-    /** Enters a value in place of a part of a field's template, as a person does by replacing a chip (`SetValues.parts`). */
     enterPart: (block: string, field: string, key: string, value: string) =>
       engine.setValues({ ...target(block), values: {}, parts: { [field]: [{ key, value }] } }),
     act: (block: string, action: CredentialAction) =>
       engine.actOnCredential({ ...target(block), action }),
-    /** The block's credential state once it moves to `tag`. */
     until: (block: string, tag: CredentialStateTag) =>
       engine.events({ session }).pipe(
         Stream.filter(
@@ -477,16 +423,11 @@ const open = Effect.gen(function* () {
           event._tag === "CredentialChanged" ? Effect.succeed(event.state) : Effect.die(event),
         ),
       ),
-    /** The view of a block the test made a task, with up to 1,000 lines of its log. */
     task: (block: string) =>
       Effect.map(engine.getBlock({ ...target(block), logLimit: 1_000 }), asTask),
-    /** The view of a block the test made a form. */
     form: (block: string) => Effect.map(engine.getBlock(target(block)), asForm),
-    /** The view of a block the test made a credential block. */
     credential: (block: string) => Effect.map(engine.getBlock(target(block)), asCredential),
-    /** The status of a block the test made a form, task or credential block. */
     status: (block: string) => Effect.map(engine.getBlock(target(block)), statusOf),
-    /** Closes the session, and gives every event it logged. */
     close: Effect.andThen(
       engine.closeSession({ session }),
       Effect.map(Fiber.join(recording), (events): ReadonlyArray<EventEnvelope> => events),
@@ -494,7 +435,6 @@ const open = Effect.gen(function* () {
   }
 })
 
-/** Trusts the session, fills in and submits the form, and runs `deploy`. */
 const fillAndDeploy = Effect.gen(function* () {
   const rb = yield* open
   yield* rb.trust
@@ -504,18 +444,15 @@ const fillAndDeploy = Effect.gen(function* () {
   return rb.view.session
 })
 
-/** Each field's value as a client sees it. */
 const valuesOf = (
   fields: ReadonlyArray<{ readonly name: string; readonly value?: unknown }> = [],
 ) => Object.fromEntries(fields.map((field) => [field.name, field.value]))
 
 const UNTRUSTED = { _tag: "Blocked", by: [{ _tag: "Untrusted" }] } as const
 
-/** Whether `text` shows in any saved payload as it lies in the database. */
 const inClear = (database: MemorySessionDatabase, text: string) =>
   database.events().some((row) => new TextDecoder("latin1").decode(row.payload).includes(text))
 
-/** What `program` gives, and each warning it logged. */
 const warned = <A, E, R>(program: Effect.Effect<A, E, R>) =>
   Effect.suspend(() => {
     const warnings: string[] = []
@@ -563,7 +500,6 @@ describe("resuming a session", () => {
       total: 1,
       lines: [{ stream: "stdout", text: "deploying" }],
     })
-    // The log alone tells a client what the resumed session holds.
     const deployEvents = resumed.events.flatMap(({ event }) =>
       "block" in event && event.block === "deploy" ? [event._tag] : [],
     )
@@ -586,7 +522,6 @@ describe("resuming a session", () => {
         yield* rb.trust
         yield* rb.set("form", { region: "eu-west-1" })
         yield* rb.run("form")
-        // A second block of the form's id: misconfigured, and not the block the id names.
         on.files[RUNBOOK] = [formOf("region"), formOf("zone"), DEPLOY].join("\n\n")
         expect(yield* engine.reloadRunbook(rb.view.session, "read")).toEqual({ _tag: "Reloaded" })
         expect(yield* rb.status("form")).toEqual({ _tag: "Done", outcome: "success" })
@@ -647,7 +582,6 @@ describe("resuming a session", () => {
       Effect.gen(function* () {
         const rb = yield* open
         const engine = yield* Engine
-        // Run, so what its url comes to is known, and no secret.
         yield* rb.trust
         yield* rb.run("deploy")
         const set = yield* engine.setValues({
@@ -706,7 +640,6 @@ describe("resuming a session", () => {
     )
     const TYPED = "TYPED-SECRET-5678"
     const OVER_WAITING = "OVER-WAITING-1234"
-    // A `<Run>` whose command is its script, so its view shows what a run started now gets.
     const registry = {
       ...REGISTRY,
       Run: defineTask({
@@ -729,11 +662,9 @@ describe("resuming a session", () => {
           values: {},
           parts: {
             Url: [{ key: "inputs.Token", value: TYPED }],
-            // deploy has not run: what its url comes to, a secret or not, is not known yet.
             Out: [{ key: "outputs.deploy.url", value: OVER_WAITING }],
           },
         })
-        // Submitted, so a run reads what the person entered.
         yield* rb.run("form")
         const form = yield* rb.form("form")
         const { shown } = yield* engine.getSession({ session: rb.view.session })
@@ -751,7 +682,6 @@ describe("resuming a session", () => {
         expect.objectContaining({ sensitive: true, state: { _tag: "Entered", value: hidden } }),
       )
     }
-    // A run of `use` gets both as secrets.
     expect(first.use?.nextRun?.env).toEqual([
       {
         name: "URL",
@@ -766,7 +696,6 @@ describe("resuming a session", () => {
     expect(told).not.toContain(TYPED)
     expect(told).not.toContain(OVER_WAITING)
     expect(first.events.some(({ event }) => event._tag === "FieldsChanged")).toBe(true)
-    // The saved session keeps them, as it keeps a sensitive field's value: encrypted.
     expect(inClear(on.database, TYPED)).toBe(false)
     const saved = on.database
       .events()
@@ -778,7 +707,6 @@ describe("resuming a session", () => {
       Effect.gen(function* () {
         const rb = yield* open
         const before = yield* rb.form("form")
-        // Once deploy runs and its url is no secret, neither is what was typed in its place.
         yield* rb.run("deploy")
         return { before, after: yield* rb.form("form") }
       }),
@@ -827,7 +755,6 @@ describe("resuming a session", () => {
         const rb = yield* open
         const engine = yield* Engine
         yield* rb.trust
-        // It runs, and gives no secretToken: Key's default, and what reads it, fail.
         yield* rb.run("half")
         const set = yield* engine.setValues({
           session: rb.view.session,
@@ -913,7 +840,6 @@ describe("resuming a session", () => {
         yield* rb.close
       }),
     )
-    // The author takes `where`'s answers away: a display block now.
     on.files[RUNBOOK] =
       `<Ask id="where" question="Region?" />\n\n<Ask id="zone" question="Zone?" answers={["zone"]} />`
     const resumed = await start(
@@ -983,7 +909,6 @@ describe("resuming a session", () => {
     expect(valuesOf(resumed.form.fields).region).toEqual({ _tag: "Shown", value: "eu-west-1" })
     expect(resumed.form.status).toEqual({ _tag: "Idle" })
     expect(resumed.deploy.status).toEqual({ _tag: "Idle" })
-    // Saved again as this version holds it: no run is offered a second time.
     expect(on.database.events().map(({ block, kind, version }) => [block, kind, version])).toEqual([
       ["form", "values", SAVED_SESSION_VERSION],
     ])
@@ -992,7 +917,6 @@ describe("resuming a session", () => {
   it("says an older version saved the runs of a session saved before log lines had a time, not that they could not be decrypted", async () => {
     const on = machine(FORM_AND_DEPLOY)
     await start(on, fillAndDeploy)
-    // As Runbooks saved a run before each log line took `at`: version 1.
     let untimed = 0
     for (const row of on.database.events()) {
       if (row.kind !== "run") continue
@@ -1001,7 +925,6 @@ describe("resuming a session", () => {
       if (without !== json) untimed++
       on.database.put({ ...row, version: 1, payload: testCiphertext(without) })
     }
-    // The deploy's, which logged a line; the form's submit logged none.
     expect(untimed).toBe(1)
 
     const resumed = await start(
@@ -1105,7 +1028,6 @@ describe("resuming a session", () => {
         (_, n) => `line ${n + 600 - MAX_SAVED_LOG_LINES}`,
       ),
     )
-    // A resumed run is a run of its own: its log names it.
     expect(resumed.wide).toEqual({
       run: expect.any(String),
       offset: 1,
@@ -1166,7 +1088,6 @@ describe("resuming a session", () => {
     })
     expect(bad.findings).toEqual({ count: "3" })
 
-    // As a block whose schema changed since would find it: a count its schema does not decode.
     const saved = on.database.events().find((row) => row.block === "ok" && row.kind === "run")
     if (saved === undefined) throw new Error("The run was not saved.")
     const payload = Option.getOrThrow(testPlaintext(saved.payload))
@@ -1195,7 +1116,6 @@ describe("resuming a session", () => {
         yield* rb.run("large")
       }),
     )
-    // As a Runbooks with a lower limit, or another encoding of the count, saved them.
     const rewrite = (block: string, findings: string) => {
       const saved = on.database.events().find((row) => row.block === block && row.kind === "run")
       if (saved === undefined) throw new Error(`${block}'s run was not saved.`)
@@ -1213,7 +1133,6 @@ describe("resuming a session", () => {
     expect(large.status).toEqual({ _tag: "Done", outcome: "success" })
     expect(large.findings).toBeUndefined()
 
-    // A later Runbooks whose block finds nothing brings back the run, without what it found.
     const [later] = await start(on, both, { registry: FINDS_NOTHING })
     expect(later.status).toEqual({ _tag: "Done", outcome: "success" })
     expect(later.findings).toBeUndefined()
@@ -1240,7 +1159,6 @@ describe("resuming a session", () => {
     )
     const views = Effect.flatMap(open, (rb) => Effect.all(ids.map((id) => rb.task(id))))
     const [writes, fails, many, none] = await start(on, views)
-    // Each path once, with its latest change, in the order the run first touched it.
     expect(writes?.files).toEqual([
       { path: "/work/out/main.tf", change: "modified" },
       { path: "/work/out/old.tf", change: "deleted" },
@@ -1253,12 +1171,9 @@ describe("resuming a session", () => {
     expect([writes, fails, none].map((view) => [view?.files, view?.filesTruncated])).toEqual(
       [before[0], before[1], before[3]].map((view) => [view?.files, view?.filesTruncated]),
     )
-    // The run listed its first LIMITS.maxRunFiles; the session keeps the first
-    // of those whose paths fit, which a resumed session lists.
     const listed = before[2]?.files ?? []
     expect(listed).toHaveLength(LIMITS.maxRunFiles)
     const kept = many?.files ?? []
-    // Each as saved: its JSON and a comma.
     const saved = (file: unknown) => JSON.stringify(file).length + 1
     const chars = kept.reduce((total, file) => total + saved(file), 0)
     expect(chars).toBeLessThanOrEqual(MAX_SAVED_FILES_CHARS)
@@ -1280,7 +1195,6 @@ describe("resuming a session", () => {
         Effect.map(engine.getGeneratedFiles({ session }), (read) => read.folder),
       ),
     )
-    /** Writes `text` at `path` in the generated folder, as a run would between two starts. */
     const write = (path: string, text: string) =>
       Effect.runPromise(
         Effect.gen(function* () {
@@ -1351,7 +1265,6 @@ describe("resuming a session", () => {
           files: [{ path: "main.tf", hash: hashOf("a\n") }],
         })
         yield* Effect.promise(() => onDisk((fs) => fs.rm(`${folder}/main.tf`)))
-        // The read that finds it gone forgets it.
         yield* engine.getGeneratedFiles({ session })
       }),
     )
@@ -1386,8 +1299,7 @@ describe("resuming a session", () => {
         for (const path of paths) yield* fs.writeFile(`${folder}/${path}`, path)
       }).pipe(Effect.provide(on.fileSystem)),
     )
-    // The fewer files a saved review names, the longer encrypting it takes:
-    // saves that overlapped would end with an earlier, smaller one.
+    // The fewer files a review names, the longer encrypting it takes: overlapped saves end with an earlier one.
     const slow = (plaintext: string) => 4 * (25 - (plaintext.match(/"path"/g)?.length ?? 0))
     await start(
       on,
@@ -1437,8 +1349,7 @@ describe("resuming a session", () => {
         ),
       ),
     )
-    // The more files a saved review names, the longer encrypting it takes:
-    // a review saving as the read forgets would end last, naming the file gone.
+    // The more files a review names, the longer encrypting it takes: one saving as the read forgets would end last.
     const slow = (plaintext: string) => 20 * (plaintext.match(/"path"/g)?.length ?? 0)
     await start(
       on,
@@ -1541,8 +1452,6 @@ describe("resuming a session", () => {
     expect(resumed).toEqual(before)
   })
 
-  // A GitPullRequest's empty Base Branch is the branch its clone checked out,
-  // resumed too.
   it("brings back the branch a done run said its repository is on", async () => {
     const on = machine('<Branched id="repo" url="https://example.com/acme/infra.git" />')
     await start(
@@ -1554,7 +1463,6 @@ describe("resuming a session", () => {
       }),
     )
     branchesChecked.length = 0
-    // The check runs in a fiber of its own once the session opens: polled each millisecond, for five seconds.
     const checkedOut = await start(
       on,
       Effect.gen(function* () {
@@ -1612,7 +1520,6 @@ describe("resuming a session", () => {
       return [yield* rb.status("form"), yield* rb.status("read")]
     })
 
-    // Typed, never submitted: the reader gets the field as it starts, empty, which it waits on.
     const typed = machine(runbook)
     await start(
       typed,
@@ -1624,7 +1531,6 @@ describe("resuming a session", () => {
     )
     expect(await start(typed, statuses)).toEqual([{ _tag: "Idle" }, heldByForm])
 
-    // Submitted: the form comes back done, and the reader gets the value as it is.
     const submitted = machine(runbook)
     await start(
       submitted,
@@ -1640,7 +1546,6 @@ describe("resuming a session", () => {
       { _tag: "Idle" },
     ])
 
-    // Submitted, then reset: the reader gets the value as it is.
     const reset = machine(runbook)
     await start(
       reset,
@@ -1689,7 +1594,6 @@ describe("resuming a session", () => {
       on,
       Effect.gen(function* () {
         const engine = yield* Engine
-        // Each open has chosen what to resume when it saves the session's row: both wait there.
         on.database.holding.set("putSession", first)
         const a = yield* Effect.forkChild(open, { startImmediately: true })
         yield* Deferred.await(first.reached)
@@ -1764,7 +1668,6 @@ describe("resuming a session", () => {
         on,
         Effect.gen(function* () {
           const rb = yield* open
-          // As if the app stopped before it saved the close.
           on.database.failing.add("putSession")
           return yield* rb.close
         }),
@@ -1809,7 +1712,6 @@ describe("resuming a session", () => {
         on.database.failing.add("putEvent")
         yield* rb.set("form", { region: "eu-west-1" })
         const refused = yield* notSaved
-        // Refused again, for the same reason: nothing more to say.
         yield* rb.set("form", { region: "eu-west-2" })
         on.database.failing.delete("putEvent")
         yield* rb.set("form", { region: "eu-west-3" })
@@ -1841,7 +1743,6 @@ describe("resuming a session", () => {
         const rb = yield* open
         yield* rb.trust
         yield* rb.start("hang")
-        // The close stops the run, and saving it as cancelled fails.
         on.database.failing.add("putEvent")
         return yield* rb.close
       }),
@@ -1889,7 +1790,6 @@ const CLOUD_ENV: CredentialEnv = {
   expiresAt: Option.none(),
 }
 
-/** A cloud provider that finds `identity` in what `finds` accepts, and gives `CLOUD_ENV`. */
 const cloud =
   (finds: (source: ResolvedSource) => boolean, identity: Identity = WHO) =>
   (): ScriptedProvider => ({
@@ -1903,9 +1803,7 @@ const cloud =
       ),
   })
 
-/** Finds the login in the environment, as on the first start. */
 const inEnvironment = cloud((source) => source.kind === "env")
-/** Finds the login only in the values the block's own `env` gave before, each as secret as `env` said. */
 const inSavedValues = cloud(
   (source) =>
     source.kind === "values" &&
@@ -1917,7 +1815,6 @@ const inSavedValues = cloud(
 )
 const findsNothing = cloud(() => false)
 
-/** A login at account 111 that has no role, as an IAM user has none, which its provider refuses to list one for. */
 const NO_ROLE: Identity = { ...WHO, targets: { account: WHO.targets.account!, role: null } }
 const withoutRole = (finds: (source: ResolvedSource) => boolean) => (): ScriptedProvider => ({
   ...cloud(finds, NO_ROLE)(),
@@ -1932,14 +1829,12 @@ const withoutRole = (finds: (source: ResolvedSource) => boolean) => (): Scripted
 
 const PINNED = '<CloudLogin id="cloud" account="111" role="Admin" />'
 
-/** Opens the runbook, trusts it, and waits for `cloud` to be Ready. */
 const signedIn = Effect.gen(function* () {
   const rb = yield* open
   yield* rb.trust
   return yield* rb.until("cloud", "Ready")
 })
 
-/** Each detection source `cloud`'s provider was asked to look in, by kind. */
 const detectedIn = (calls: ReadonlyArray<ProviderCall>) =>
   calls.flatMap(({ block, method, args }) =>
     block === "cloud" && method === "detect"
@@ -1950,7 +1845,6 @@ const detectedIn = (calls: ReadonlyArray<ProviderCall>) =>
 const decodeId = Schema.decodeSync(SessionId)
 const V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
-/** A random source that always gives 0: every name candidate is `agile-acorn`, then numbered. */
 const alwaysFirst = Effect.provideService(Random.Random, {
   nextIntUnsafe: () => 0,
   nextDoubleUnsafe: () => 0,
@@ -2013,7 +1907,6 @@ describe("a resumed run's plan", () => {
     expect(task.plan?.fromEarlierRun).toBe(true)
   })
 
-  // So the plan, the log, the files and the findings leave a saved run room for its outputs.
   it("is saved cut to 256 KiB of JSON, from its last unit back, its totals whole", async () => {
     const on = machine('<Plans id="p" command="big" args={["a", "b"]} />')
     const live = await start(
@@ -2125,7 +2018,6 @@ describe("a session's name", () => {
       on,
       Effect.gen(function* () {
         const a = yield* open
-        // The runbook's session is open, so it opens a second.
         const b = yield* open
         const { session } = b.view
         return {
@@ -2186,7 +2078,6 @@ describe("a session's name", () => {
       on,
       Effect.gen(function* () {
         const first = (yield* open).view.name
-        // Two opening at once: the first waits in its first save, its name chosen.
         const held = makeHold()
         on.database.holding.set("putSession", held)
         const second = yield* Effect.forkChild(Effect.map(open, (rb) => rb.view.name))
@@ -2199,7 +2090,6 @@ describe("a session's name", () => {
         yield* Deferred.succeed(held.release, undefined)
         yield* Deferred.succeed(alsoHeld.release, undefined)
         const opening = [yield* Fiber.join(second), yield* Fiber.join(third)]
-        // Every numbered name saved: the last candidate holds the id.
         for (let n = 5; n <= 20; n++)
           yield* Effect.flatMap(SessionDatabase, (db) =>
             db.putSession(
@@ -2219,7 +2109,6 @@ describe("a session's name", () => {
   })
 })
 
-/** A saved session that is not open. */
 const savedSession = Effect.gen(function* () {
   const { session } = (yield* open).view
   yield* Effect.flatMap(Engine, (engine) => engine.closeSession({ session }))
@@ -2235,8 +2124,6 @@ describe("the saved sessions", () => {
 
   it("lists every runbook's, the most recently used first, saying which is open, finished, or has no runbook", async () => {
     const on = machine(FINISHING)
-    // Saved before any session claims a name, as a person's earlier session is: the engine then
-    // draws no name it has, where one saved after could match the first session's draw.
     await putSession(on, {
       ...savedRow("0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70", "calm-cedar"),
       usedAt: Date.now() - 86_400_000,
@@ -2254,7 +2141,6 @@ describe("the saved sessions", () => {
       on,
       Effect.gen(function* () {
         const second = (yield* open).view
-        // A rename the database refuses: the list names the open session as it is named now.
         on.database.failing.add("putSession")
         yield* engineDo((engine) =>
           engine.renameSession({ session: second.session, name: "steady-heron" }),
@@ -2348,7 +2234,6 @@ describe("the saved sessions", () => {
         { id: found.second.session, finished: false },
       ]),
     )
-    // Opening the runbook again resumes the session started after the finish, not the finished one.
     const third = await start(
       on,
       Effect.map(open, (rb) => rb.view.session),
@@ -2466,7 +2351,6 @@ describe("the saved sessions", () => {
       on,
       Effect.gen(function* () {
         const old = (yield* open).view.session
-        // The reset waits in its new session's first save.
         const held = makeHold()
         on.database.holding.set("putSession", held)
         const resetting = yield* Effect.forkChild(
@@ -2474,10 +2358,8 @@ describe("the saved sessions", () => {
         )
         yield* Deferred.await(held.reached)
         on.database.holding.delete("putSession")
-        // Meanwhile the old one closes, and the window opens it again.
         yield* engineDo((engine) => engine.closeSession({ session: old }))
         const again = yield* engineDo((engine) => engine.resumeSession({ session: old }))
-        // The reset will not close the one that opened, so another window may open it too.
         const andAgain = yield* engineDo((engine) => engine.resumeSession({ session: old }))
         yield* Deferred.succeed(held.release, undefined)
         const reset = yield* Fiber.join(resetting)
@@ -2487,7 +2369,6 @@ describe("the saved sessions", () => {
           andAgain: andAgain._tag,
           reset: reset._tag === "Opened" ? reset.session.session : reset._tag,
           open: (yield* opens).map(({ session }): string => session),
-          // The reset closed the old Session, and left its id to the one open now.
           still: yield* engineDo((engine) => engine.getSession({ session: old })).pipe(
             Effect.map(({ session }) => session),
             Effect.catchTag("UnknownSession", () => Effect.succeed("gone")),
@@ -2517,7 +2398,6 @@ describe("the saved sessions", () => {
               result._tag === "Opened" ? result.session.session : result._tag,
           }),
         )
-        /** Starts a reset of `old` that waits in its new session's first save. */
         const held = Effect.gen(function* () {
           const hold = makeHold()
           on.database.holding.set("putSession", hold)
@@ -2529,11 +2409,9 @@ describe("the saved sessions", () => {
           }
         })
         const first = yield* held
-        // Meanwhile the old one closes, the window opens it again, and resets that.
         yield* engineDo((engine) => engine.closeSession({ session: old }))
         yield* engineDo((engine) => engine.resumeSession({ session: old }))
         const second = yield* held
-        // The first reset ends while the second replaces the session: the second still has it.
         const firstOpened = yield* first.ends
         const third = yield* reset
         const secondOpened = yield* second.ends
@@ -2549,7 +2427,6 @@ describe("the saved sessions", () => {
     expect([...found.open].sort()).toEqual([found.first, found.second].sort())
   })
 
-  /** What replaces the open session `shown`: a reset of it, or a switch to the saved session `target`. */
   const replacements: Record<
     "reset" | "switch",
     (
@@ -2577,14 +2454,11 @@ describe("the saved sessions", () => {
       const found = await start(
         on,
         Effect.gen(function* () {
-          // Two saved sessions to switch to, and the one the window shows.
           const a = (yield* open).view.session
           const b = (yield* open).view.session
           const shown = (yield* open).view.session
           yield* engineDo((engine) => engine.closeSession({ session: a }))
           yield* engineDo((engine) => engine.closeSession({ session: b }))
-          // The first waits in its new session's first save, and the second comes meanwhile,
-          // as a double click's does.
           const held = makeHold()
           on.database.holding.set("putSession", held)
           const firstFiber = yield* Effect.forkChild(replacements[first](shown, a))
@@ -2649,7 +2523,6 @@ describe("the saved sessions", () => {
         if (launched._tag !== "Opened") throw new Error("not opened")
         const closed = launched.session.session
         const shown = (yield* open).view.session
-        // The close waits in its last save.
         const held = makeHold()
         on.database.holding.set("putSession", held)
         const closing = yield* Effect.forkChild(
@@ -2697,7 +2570,6 @@ describe("the saved sessions", () => {
           const saved = (yield* open).view.session
           const shown = (yield* open).view.session
           yield* engineDo((engine) => engine.closeSession({ session: saved }))
-          // Interrupted while it waits in its new session's first save.
           const held = makeHold()
           on.database.holding.set("putSession", held)
           const fiber = yield* Effect.forkChild(replacements[kind](shown, saved))
@@ -2717,7 +2589,6 @@ describe("the saved sessions", () => {
   for (const kind of ["reset", "switch"] as const)
     it(`lets a session be replaced once a ${kind} of it died reading the runbook`, async () => {
       const on = machine(FORM)
-      // The runbook's read throws while `broken`, as a file system with a bug would.
       let broken = false
       const breaking: Machine = {
         ...on,
@@ -2758,7 +2629,6 @@ describe("the saved sessions", () => {
       expect(found.open).toEqual([found.again])
     })
 
-  /** `on`, its database's `call` dying while `dies()` says so, as a database with a bug would. */
   const dyingAt = (on: Machine, call: "session" | "putSession", dies: () => boolean): Machine => ({
     ...on,
     database: {
@@ -2822,7 +2692,6 @@ describe("the saved sessions", () => {
     const found = await start(
       on,
       Effect.gen(function* () {
-        // Open, so the open sent next starts a new session, offered `agile-acorn` first.
         const { session } = (yield* open).view
         yield* engineDo((engine) => engine.renameSession({ session, name: "first-one" }))
         broken = true
@@ -2870,7 +2739,6 @@ describe("the saved sessions", () => {
             ),
           ),
         )
-        // The app quits while the reset waits in its new session's first save.
         const held = makeHold()
         on.database.holding.set("putSession", held)
         yield* Effect.forkChild(engineDo((engine) => engine.resetSession({ session: shown })))
@@ -2881,12 +2749,7 @@ describe("the saved sessions", () => {
     expect(logged.at(-1)).toBe("SessionClosed")
   })
 
-  // The first reset runs to its end before the second checks, so the second
-  // finds the session closed. This pins only that `withReplaced` takes the
-  // entry in the step that checks it: with a yield between, both resets get through. The
-  // held-save tests above ("refuses a reset of a session a reset is
-  // replacing", and the rest of that loop) reproduce the race the
-  // `Replacing` entry closes.
+  // Pins only that `withReplaced` takes the entry in the step that checks it: with a yield between, both pass.
   it("opens one session for two resets of a session sent at once, before either has yielded", async () => {
     const on = machine(FORM)
     const found = await start(
@@ -2904,7 +2767,6 @@ describe("the saved sessions", () => {
     expect(found.open).toBe(1)
   })
 
-  /** What starts a new session of the runbook while `shown` is open: a reset of it, or another open of the runbook. */
   const starts: Record<
     "reset" | "open",
     (
@@ -2919,13 +2781,6 @@ describe("the saved sessions", () => {
     open: () => engineDo((engine) => engine.openSession({ path: RUNBOOK })),
   }
 
-  /**
-   * Opens the runbook as `shown`, then has a `first` start a new session,
-   * which waits in its first saved event: its row is saved, so it is the
-   * runbook's latest session, and it is not open yet. Meanwhile sends
-   * `second` for that new session. Gives what each answered, and the
-   * sessions open once both are done.
-   */
   const whileStarting = <A>(
     on: Machine,
     first: "reset" | "open",
@@ -2999,7 +2854,6 @@ describe("the saved sessions", () => {
       const found = await start(
         on,
         Effect.gen(function* () {
-          // A saved session to switch to, another window's session, and the one being replaced.
           const saved = (yield* open).view.session
           const other = (yield* open).view.session
           const shown = (yield* open).view.session
@@ -3115,7 +2969,6 @@ describe("the saved sessions", () => {
     })
     expect(on.database.sessions().map(({ id }) => id)).toEqual([row.id])
     expect(on.files[`/work/${row.id}/repo/main.tf`]).toBe("terraform {}")
-    // The state goes only after the working folder: the session is kept whole.
     expect(on.files[`/state/${row.id}/cloud/token`]).toBe("tok-SECRET")
   })
 
@@ -3123,7 +2976,6 @@ describe("the saved sessions", () => {
     const on = machine(FORM)
     const row = await leftAlone(on)
     const id = decodeId(row.id)
-    /** What the command's caller is told: its error, or its answer. */
     const told = <A, E>(command: Effect.Effect<A, E, Engine | Caller>) =>
       Effect.match(command, { onFailure: (error) => error, onSuccess: (answer) => ({ answer }) })
     const found = await start(
@@ -3139,8 +2991,6 @@ describe("the saved sessions", () => {
       }),
       { trash: trashOn(on).layer },
     )
-    // Each is the protocol's typed error, never none or a defect: the store's
-    // sentence in it is sessionStore.test.ts's.
     const tagOf = (answer: object) => ("_tag" in answer ? answer._tag : answer)
     expect({
       listed: tagOf(found.listed),
@@ -3183,16 +3033,11 @@ describe("the saved sessions", () => {
   })
 })
 
-/**
- * A scheduler that interrupts the first fiber it runs at that fiber's
- * `step`th step, wherever the step falls: the fiber yields there, and the
- * interrupt, in a microtask, finds it waiting, before the step runs.
- */
+/** Interrupts the first fiber at its stepth step: it yields there and the interrupt finds it waiting. */
 class InterruptAt extends Scheduler.MixedScheduler {
   private readonly step: number
   private fiber: Fiber.Fiber<unknown, unknown> | undefined
   private steps = 0
-  /** Whether the fiber got to its `step`th step, and so was interrupted there. */
   reached = false
   constructor(step: number) {
     super()
@@ -3215,11 +3060,6 @@ describe("a command interrupted at any step", () => {
   ) =>
     Effect.match(effect, { onFailure: ({ _tag }): string => _tag, onSuccess: ({ _tag }) => _tag })
 
-  /**
-   * On a new start of the app each time, prepares with `setUp`, then sends
-   * `command` interrupted at its first step, then its second, and so on
-   * until one ends before its step: gives what `after` finds each time.
-   */
   const atEachStep = async <P>(
     setUp: Effect.Effect<P, unknown, Engine | Caller>,
     command: (prepared: P) => Effect.Effect<unknown, unknown, Engine | Caller>,
@@ -3245,7 +3085,6 @@ describe("a command interrupted at any step", () => {
     }
   }
 
-  /** That every answer `found` is one of `answers`, and each of `answers` is found. */
   const expectOnly = (
     found: ReadonlyArray<{ readonly step: number; readonly answer: string }>,
     answers: ReadonlyArray<string>,
@@ -3287,10 +3126,8 @@ describe("a command interrupted at any step", () => {
   })
 
   it("leaves the name a new session would have had free however its open is interrupted", async () => {
-    // With `alwaysFirst` each new session is offered `agile-acorn` first.
     const found = await atEachStep(
       Effect.gen(function* () {
-        // Open, so the open sent next starts a new session rather than resume it.
         const { session } = (yield* open).view
         yield* engineDo((engine) => engine.renameSession({ session, name: "first-one" }))
         return session
@@ -3348,10 +3185,8 @@ describe("a launch", () => {
   const OTHER_RUNBOOK = "/rb/other/runbook.mdx"
   const launch = (payload: Parameters<Engine["Service"]["launchRunbook"]>[0]) =>
     Effect.flatMap(Engine, (engine) => engine.launchRunbook(payload))
-  /** The session a launch opened, or what it answered instead. */
   const sessionOf = (result: LaunchResult) =>
     result._tag === "Opened" ? result.session.session : result._tag
-  /** The view of the session a launch opened: any other answer fails the test. */
   const launched = (payload: Parameters<Engine["Service"]["launchRunbook"]>[0]) =>
     Effect.flatMap(launch(payload), (result) =>
       result._tag === "Opened"
@@ -3362,10 +3197,6 @@ describe("a launch", () => {
     Object.fromEntries(
       on.database.sessions().map(({ id, launchedFrom }) => [id, Option.getOrNull(launchedFrom)]),
     )
-  /**
-   * `on`, whose next look for the runbook (`exists`) waits for `hold`'s
-   * release, once it says it reached it.
-   */
   const holdingExists = (on: Machine, hold: Hold): Machine => ({
     ...on,
     fileSystem: Layer.effect(
@@ -3418,9 +3249,7 @@ describe("a launch", () => {
           first,
           region: valuesOf(asForm(form).fields).region,
           app: sessionOf(yield* launch({ launchedFrom: "/work/app" })),
-          // Open already: its view, no other session.
           again: sessionOf(yield* launch({ launchedFrom: "/work/infra" })),
-          // The dock, a shortcut, the home folder: the last used of all.
           anywhere: sessionOf(yield* launch({})),
           nowhere: sessionOf(yield* launch({ launchedFrom: "/work/nowhere" })),
           open: (yield* Effect.flatMap(Engine, (engine) => engine.listSessions)).length,
@@ -3445,7 +3274,6 @@ describe("a launch", () => {
       on,
       Effect.map(launched({ path: RUNBOOK, launchedFrom: "/work/infra" }), (view) => view.session),
     )
-    // File > Open, or an agent: no folder, so the session keeps its own.
     await start(on, open)
     expect(foldersOf(on)).toEqual({ [first]: "/work/infra" })
     const found = await start(
@@ -3463,13 +3291,11 @@ describe("a launch", () => {
     expect(found.moved).toBe(first)
     expect(found.fromInfra).toBe("NothingToResume")
     expect(foldersOf(on)).toEqual({ [first]: "/work/app", [found.reset]: "/work/app" })
-    // The reset's session is the one used last, so a launch there resumes it.
     expect(await start(on, Effect.map(launch({ launchedFrom: "/work/app" }), sessionOf))).toBe(
       found.reset,
     )
   })
 
-  /** The sessions open, in the order listed, as `[session, runbook]`. */
   const listed = Effect.map(
     Effect.flatMap(Engine, (engine) => engine.listSessions),
     (sessions) => sessions.map(({ session, path }) => [session, path] as const),
@@ -3615,7 +3441,6 @@ describe("a launch", () => {
         const engine = yield* Engine
         const first = yield* launched({ path: RUNBOOK })
         yield* engine.trustSession({ session: first.session, hash: first.trust.hash })
-        // A block added while the session is open.
         on.files[RUNBOOK] = FORM_AND_DEPLOY
         const again = yield* launched({ path: RUNBOOK })
         return {
@@ -3650,7 +3475,6 @@ describe("a launch", () => {
         on.files[RUNBOOK] = FORM_AND_DEPLOY
         const second = (yield* launched({ path: RUNBOOK })).session
         const changed = (yield* launched({ path: RUNBOOK })).session
-        // Written back as it was: the session that read it then is the one.
         on.files[RUNBOOK] = FORM
         const restored = (yield* launched({ path: RUNBOOK })).session
         return { first, unchanged, second, changed, restored, open: yield* listed }
@@ -3713,7 +3537,6 @@ describe("a launch", () => {
     const CLONE_B = "/rb/clone-b/runbook.mdx"
     const CLONE_C = "/rb/clone-c/runbook.mdx"
     const SOURCE = "https://github.com/acme/runbooks/tree/main/rb"
-    // The repository moved on between the clones: the second holds a block more.
     const on = machine(FORM, { [CLONE_A]: FORM, [CLONE_B]: FORM_AND_DEPLOY, [CLONE_C]: FORM })
     const found = await start(
       on,
@@ -3764,7 +3587,6 @@ describe("a launch", () => {
       Effect.gen(function* () {
         const engine = yield* Engine
         const closed = (yield* launched({ path: RUNBOOK })).session
-        // The close waits in its last save.
         const held = makeHold()
         on.database.holding.set("putSession", held)
         const closing = yield* Effect.forkChild(engine.closeSession({ session: closed }))
@@ -3824,7 +3646,6 @@ describe("a launch", () => {
         const after = yield* launched({ launchedFrom: "/work/infra" })
         const started = after.session
         yield* engine.closeSession({ session: started })
-        // An agent opens the runbook, resuming that one.
         const agents = yield* engine
           .openSession({ path: RUNBOOK })
           .pipe(Effect.provideService(Caller, { origin: "agent" }))
@@ -3885,7 +3706,6 @@ describe("a launch", () => {
       Effect.gen(function* () {
         const engine = yield* Engine
         const shown = (yield* launched({ path: RUNBOOK, launchedFrom: "/work/infra" })).session
-        // The reset waits to save its new session's row: the folder's last session is the one it replaces.
         const savingRow = makeHold()
         const savingEvent = makeHold()
         on.database.holding.set("putSession", savingRow)
@@ -3893,7 +3713,6 @@ describe("a launch", () => {
         yield* Deferred.await(savingRow.reached)
         on.database.holding.delete("putSession")
         const whileReplaced = sessionOf(yield* launch({ launchedFrom: "/work/infra" }))
-        // Then in its first saved event: its row is saved, so it is the folder's last session.
         on.database.holding.set("putEvent", savingEvent)
         yield* Deferred.succeed(savingRow.release, undefined)
         yield* Deferred.await(savingEvent.reached)
@@ -3934,7 +3753,6 @@ describe("a launch", () => {
         )
         const fromNone = yield* warned(Effect.map(launch({}), sessionOf))
         on.database.failing.clear()
-        // Found, and then its saved state can't be read.
         on.database.failing.add("session")
         const unread = yield* warned(Effect.map(launch({ launchedFrom: "/work/infra" }), sessionOf))
         on.database.failing.clear()
@@ -3956,7 +3774,6 @@ describe("a launch", () => {
         warnings: ["The session store could not session: disk error"],
       },
     })
-    // Nothing opened or changed: a launch once the database answers resumes it.
     expect(await start(on, Effect.map(launch({ launchedFrom: "/work/infra" }), sessionOf))).toBe(
       first,
     )
@@ -3997,7 +3814,6 @@ describe("a finished session", () => {
     expect(second.view.name).not.toBe(first.name)
     expect(second.view.resumed).toBeUndefined()
     expect(second.view.finished).toBeUndefined()
-    // Nothing of the finished session comes back: not its trust, values or runs.
     expect(second.view.trust.trusted).toBe(false)
     expect(valuesOf(second.form.fields).region).toBeUndefined()
     expect(second.done).toEqual(UNTRUSTED)
@@ -4058,7 +3874,6 @@ describe("a finished session", () => {
   })
 })
 
-/** A git login at `github.com`, whose form asks its host, as a sign-in of GitAuth's does. */
 const GIT_WHO: Identity = {
   principal: "octocat",
   kind: "user",
@@ -4069,10 +3884,6 @@ const GIT_HOSTS = [
   { id: "github.com", name: "GitHub" },
   { id: "gitlab.com", name: "GitLab" },
 ]
-/**
- * A git provider that lists `GIT_HOSTS` at its host level, signs a token in at the host chosen,
- * and finds that login again in the values its `env` gave, as a resumed session asks.
- */
 const gitForm = (): ScriptedProvider => ({
   info: {
     methods: [
@@ -4143,7 +3954,6 @@ describe("resuming a credential", () => {
       }),
       { providers: { git: gitForm }, calls },
     )
-    // It was resumed: found again in its saved values, not signed in again.
     expect(calls.filter(({ block, method }) => block === "git" && method === "signIn")).toEqual([])
     expect(signedOut).toMatchObject({ _tag: "SignedOut", choices: [{ options: GIT_HOSTS }] })
   })
@@ -4170,7 +3980,6 @@ describe("resuming a credential", () => {
         .map(({ at: _at, ...event }) => event)
     const saved = savedLogin()
     expect(saved).toHaveLength(1)
-    // Closed with the form open: the sign-in it had is neither saved over nor dropped.
     await start(
       on,
       Effect.gen(function* () {
@@ -4196,7 +4005,6 @@ describe("resuming a credential", () => {
 
   it("leaves the saved login as it was through a switch whose sign-in names no host, is not taken, or fails: nothing is dropped, and the session resumes Ready", async () => {
     const on = machine('<GitLogin id="git" form />')
-    /** The form's provider, whose sign-in at the host chosen ends as its token says. */
     const gitSwitching = (): ScriptedProvider => ({
       ...gitForm(),
       signIn: (_method, fields) => {
@@ -4207,7 +4015,6 @@ describe("resuming a credential", () => {
           )
         return Stream.make({
           _tag: "SignedIn",
-          // A login that expires within the five minutes the block won't use one for.
           identity:
             token === "expiring"
               ? { ...GIT_WHO, expiresAt: DateTime.makeUnsafe(Date.now() + 60_000) }
@@ -4227,7 +4034,6 @@ describe("resuming a credential", () => {
         .events()
         .filter(({ kind }) => kind === "credential")
         .map(({ at: _at, ...event }) => event)
-    /** The form once it says the last sign-in did not switch, for `kind`. */
     const refusedWith = (rb: Effect.Success<typeof open>, kind: CredentialErrorKind) =>
       Effect.gen(function* () {
         for (let i = 0; i < 300; i++) {
@@ -4259,9 +4065,7 @@ describe("resuming a credential", () => {
         yield* rb.until("git", "Ready")
         yield* rb.act("git", { _tag: "Switch", level: "host" })
         yield* rb.until("git", "Switching")
-        // No host: refused, the form as it was.
         expect(yield* rb.act("git", at("glpat-ONE"))).toMatchObject({ _tag: "NotOffered" })
-        // A login the provider takes and the block won't use, and a provider that fails.
         yield* rb.act("git", at("expiring", "gitlab.com"))
         const refused = yield* refusedWith(rb, "expired")
         yield* rb.act("git", at("down", "gitlab.com"))
@@ -4301,7 +4105,6 @@ describe("resuming a credential", () => {
     expect(detectedIn(calls)).toEqual([["values"]])
   })
 
-  /** The kinds of failure that leave a login's check unmade: the network, or a provider that cannot serve the block. */
   const UNCHECKED = [
     "network",
     "timedOut",
@@ -4311,12 +4114,10 @@ describe("resuming a credential", () => {
     "providerFailed",
     "unsupportedProtocolVersion",
   ] as const satisfies ReadonlyArray<CredentialErrorKind>
-  /** Every other kind: the provider refuses the login, or fails in a way that says nothing of it. */
   const REFUSED = CredentialErrorKind.literals.filter(
     (kind) => !(UNCHECKED as ReadonlyArray<CredentialErrorKind>).includes(kind),
   )
 
-  /** Finds the login in the environment, as on the first start, and fails the check of its saved values with `kind`. */
   const failsToCheck =
     (kind: CredentialErrorKind, script: Partial<ScriptedProvider> = {}) =>
     (): ScriptedProvider => ({
@@ -4342,7 +4143,6 @@ describe("resuming a credential", () => {
       )
       expect({ kind, state: state._tag }).toEqual({ kind, state: "Ready" })
       expect(state).toMatchObject({ identity: WHO, source: "env" })
-      // It looked in no source, so what it signed in with is not asked for again.
       expect({ kind, detected: detectedIn(calls) }).toEqual({ kind, detected: [["values"]] })
       expect(on.database.events().filter(({ kind: saved }) => saved === "credential")).toHaveLength(
         1,
@@ -4374,7 +4174,6 @@ describe("resuming a credential", () => {
   it("gives the first run after such a resume the login it had, and the block stays Ready", async () => {
     const on = machine(`${PINNED}\n\n<Echo id="echo" envFrom={["cloud"]} />`)
     await start(on, signedIn, { providers: { cloud: inEnvironment } })
-    // A plugin that started again holds no login, and is offline: its env says so, and so does its check.
     const offline = failsToCheck("network", {
       env: Effect.fail(new CredentialError({ kind: "notSignedIn", message: "Sign in first." })),
     })
@@ -4394,11 +4193,6 @@ describe("resuming a credential", () => {
   })
 
   describe("a saved login's values", () => {
-    /**
-     * Values that go to a run's environment, to the block's outputs, or to
-     * both, one of which is the path of a file the provider wrote. The block
-     * declares no `CLOUD_ACCOUNT` output, so that value shows only in a run.
-     */
     const ROUTED: CredentialEnv = {
       values: [
         {
@@ -4432,9 +4226,7 @@ describe("resuming a credential", () => {
       ],
       expiresAt: Option.none(),
     }
-    /** Finds the login in the environment, as on the first start, and gives `ROUTED`. */
     const routed = (): ScriptedProvider => ({ ...inEnvironment(), env: Effect.succeed(ROUTED) })
-    /** The same provider offline: it cannot check the saved login, and finds none in the environment. */
     const offline = (): ScriptedProvider => ({
       ...routed(),
       detect: (sources) =>
@@ -4443,7 +4235,6 @@ describe("resuming a credential", () => {
           : Effect.succeed(Option.none()),
     })
 
-    /** Where each value of the block's saved login goes, as a set (sorted), and whether it is a file, as the session store holds it. */
     const savedRouting = (on: Machine) => {
       const row = on.database.events().find(({ kind }) => kind === "credential")
       if (row === undefined) throw new Error("The login was not saved.")
@@ -4648,7 +4439,6 @@ describe("resuming a credential", () => {
     )
     const saved = on.database.events().filter(({ kind }) => kind === "credential")
     expect(saved).toHaveLength(1)
-    // Its provider no longer finds the saved login, finds one in the environment, and never checks it.
     const checking = (): ScriptedProvider => ({ ...inEnvironment(), env: Effect.never })
     await start(
       on,
@@ -4736,7 +4526,6 @@ describe("resuming a credential", () => {
       }),
       { providers: { cloud: inSavedValues }, calls },
     )
-    // A trusted session starts the block's lifecycle in the step that trusts it.
     expect(view.credential).toBeUndefined()
     expect(view.status).toEqual(UNTRUSTED)
     expect(calls).toEqual([])
@@ -4745,20 +4534,16 @@ describe("resuming a credential", () => {
 
 describe("saving a session", () => {
   const NOTE = ['<Form id="note">', "```yaml", "- name: text", "  type: string", "```", "</Form>"]
-  /** A runbook with a block of each kind a session saves, and `note`, a form no part reads. */
   const EVERY_PART = [FORM, NOTE.join("\n"), DEPLOY, '<Wrap id="done" />', PINNED].join("\n\n")
 
   type Opened = Effect.Success<typeof open>
-  /** The JSON an event saved, as the test cipher lets a test read it. */
   const plain = (row: EventRow) => Option.getOrThrow(testPlaintext(row.payload))
-  /** The JSON the database holds of the block's state of `kind`, the session's own for "": none for nothing. */
   const savedText = (database: MemorySessionDatabase, block: string, kind: string) => {
     const row = database.events().find((event) => event.block === block && event.kind === kind)
     return row === undefined ? "" : plain(row)
   }
   const onlyRow = (database: MemorySessionDatabase) => database.sessions()[0]!
 
-  /** Makes generated files, and reviews `main.tf`. */
   const review = (on: Machine, rb: Opened) =>
     Effect.gen(function* () {
       const engine = yield* Engine
@@ -4776,10 +4561,6 @@ describe("saving a session", () => {
       })
     })
 
-  /**
-   * Each part a session saves: how to refuse its save once, the change
-   * that saves it, and whether the database holds it as changed.
-   */
   const PARTS: ReadonlyArray<{
     readonly part: string
     readonly refuse: (database: MemorySessionDatabase) => Deferred.Deferred<void>
@@ -4855,9 +4636,7 @@ describe("saving a session", () => {
           const refused = refuse(on.database)
           yield* change(rb, on)
           yield* Deferred.await(refused)
-          // An update that changes no part but the note's values.
           yield* rb.set("note", { text: "nudge" })
-          // Before the close, which saves again whatever came before.
           return saved(on.database)
         }),
         { providers: { cloud: inEnvironment } },
@@ -4877,7 +4656,6 @@ describe("saving a session", () => {
           putEvent: on.database.calls("putEvent"),
         })
         const before = calls()
-        // Three updates, each with each form's values still to save.
         for (const text of ["a", "b", "c"]) yield* rb.set("note", { text })
         const after = calls()
         return {
@@ -4914,7 +4692,6 @@ describe("saving a session", () => {
         const engine = yield* Engine
         on.database.failing.add("putSession")
         yield* rb.trust
-        // One save: the trust, refused again, then the form's values, which go in.
         yield* rb.set("form", { region: "eu-west-1" })
         return {
           notSaved: (yield* engine.getSession({ session: rb.view.session })).notSaved,
@@ -4937,7 +4714,6 @@ describe("saving a session", () => {
         const values = (row: EventRow) => row.block === "form" && row.kind === "values"
         on.database.refuseEvent(values, "database is locked")
         yield* rb.set("form", { region: "eu-west-1" })
-        // The form's values, saved again, are refused for another reason, then go in.
         on.database.refuseEvent(values, "disk full")
         yield* rb.set("note", { text: "a" })
         yield* rb.set("note", { text: "b" })
@@ -4969,16 +4745,10 @@ describe("saving a session", () => {
     expect(warnings).toEqual(["The session store could not putSession: disk error"])
   })
 
-  /** The session another Runbooks keeps, as `takeName` says. */
   const ELSEWHERE = decodeId("0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70")
-  /** What another Runbooks does to the same database as `on`'s. */
   const elsewhere = <A, E>(on: Machine, effect: Effect.Effect<A, E, SessionStore>) =>
     Effect.provide(effect, testSessionStore({ database: on.database }))
 
-  /**
-   * Renames the session `name`, which another Runbooks's session takes
-   * after this one checked that no session has it, before its save.
-   */
   const renameTaken = (on: Machine, rb: Opened, name: string) =>
     Effect.gen(function* () {
       const engine = yield* Engine
@@ -5016,7 +4786,6 @@ describe("saving a session", () => {
           yield* renameTaken(on, rb, "prod-deploy")
           for (const text of ["a", "b", "c"]) yield* rb.set("note", { text })
           const held = on.database.sessions().find(({ id }) => id === rb.view.session)?.name
-          // The other Runbooks gives the name up.
           yield* elsewhere(
             on,
             Effect.flatMap(SessionStore, (store) => store.forget(ELSEWHERE)),
@@ -5057,7 +4826,6 @@ describe("saving a session", () => {
   })
 })
 
-/** Saves `row` in the machine's database as it would be after time passed. */
 const putSession = (on: Machine, row: SessionRow) =>
   Effect.runPromise(
     Effect.flatMap(SessionDatabase, (db) => db.putSession(row)).pipe(
@@ -5065,7 +4833,6 @@ const putSession = (on: Machine, row: SessionRow) =>
     ),
   )
 
-/** Opens the runbook in one start, gives it a value and files in both its folders, and gives its row. */
 const leftAlone = async (on: Machine) => {
   const id = await start(
     on,
@@ -5084,11 +4851,6 @@ const leftAlone = async (on: Machine) => {
 
 const STALE = Date.now() - MAX_SESSION_AGE_MILLIS - 60_000
 
-/**
- * A trash on `on`, as the app's: each folder it takes goes to /trash, named
- * as it was, files and all; a folder with no files is none to take.
- * `refusing`, it takes none.
- */
 const trashOn = (on: Machine, refusing = false) => {
   const moved: string[] = []
   const layer = Layer.succeed(Trash, {
@@ -5193,7 +4955,6 @@ describe("retention", () => {
 })
 
 describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
-  /** A machine whose files the test changes between starts, as a person may while the app is closed. */
   const machineWithDisk = (runbook: string, more: Readonly<Record<string, string>> = {}) => {
     const files = { [RUNBOOK]: runbook, ...more }
     const disk = testFileSystem(files, ["/rb"])
@@ -5205,9 +4966,7 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     return { on, disk }
   }
 
-  // The broken check first, then the one that finds its folder, then the
-  // one that doesn't: each check runs in turn, so once the last has
-  // started its block over, the others have answered.
+  // Each check runs in turn, so once the last has started its block over, the others have answered.
   const RUNBOOK_CHECKED = [
     '<Checked id="broken" url="https://example.com/acme/broken.git" />',
     '<Checked id="kept" url="https://example.com/acme/kept.git" />',
@@ -5215,7 +4974,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     '<Run id="after" command="deploy" dependsOn="lost" />',
   ].join("\n\n")
 
-  /** Runs each of `blocks`, each a `<Checked>`, and gives the folder each made, by block. */
   const runAll = (blocks: ReadonlyArray<string> = ["broken", "kept", "lost"]) =>
     Effect.gen(function* () {
       const rb = yield* open
@@ -5263,7 +5021,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
       Effect.gen(function* () {
         const rb = yield* open
         yield* withdrawn(rb.view.session, "lost")
-        // Clients hear that it says something.
         yield* eventAbout(rb.view.session, "NoticesChanged", "lost")
         const views = {
           broken: yield* rb.task("broken"),
@@ -5286,7 +5043,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         message: `Nothing is at ${made.lost}.`,
       },
     ])
-    // The block that waits for it waits again, and its repository is no longer the session's.
     expect(views.after.status).toMatchObject({ _tag: "Blocked" })
     expect(resumed.repositories.map(({ block }) => block)).toEqual([
       blockId("broken"),
@@ -5325,7 +5081,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     expect(moved.notices).toEqual([
       { heading: "This repository is on fix, not main", message: `At ${made.moved}.` },
     ])
-    // The block that waits for it still has what it waits for, and the repository is still the session's.
     expect(after.status).not.toMatchObject({ _tag: "Blocked" })
     expect(resumed.repositories.map(({ block }) => block)).toEqual([blockId("moved")])
     expect(resumed.ran.notices).toBeUndefined()
@@ -5416,7 +5171,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         for (const block of ["kept", "changed", "replaced", "dropped"])
           yield* withdrawn(session, block)
         const said = yield* rb.task("kept")
-        // Another block first, so `kept` moves; `changed` names another repository; `replaced` is a Run.
         yield* disk.writeFile(
           RUNBOOK,
           [
@@ -5449,22 +5203,16 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     expect(seen.dropped.notices).toBeUndefined()
   })
 
-  /**
-   * Lets every fiber the step before forked or woke run until it waits:
-   * each check runs in a fiber of its own (`checkResumed`), and applies its
-   * answer in the same fiber, with nothing to wait on in between.
-   */
+  /** Each check runs in a fiber of its own and applies its answer there, so yielding lets every one finish. */
   const settle = Effect.gen(function* () {
     for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow
   })
 
-  /** The `<Checked>` urls in `checksAsked`, in order, once every check the step before forked has started. */
   const askedSoFar = Effect.andThen(
     settle,
     Effect.sync(() => [...checksAsked]),
   )
 
-  /** The `<Checked>` urls in `checksAsked`, in order, once it holds `count`, polling each millisecond. Dies after five seconds. */
   const askedAtLeast = (count: number) =>
     Effect.gen(function* () {
       for (let tries = 0; tries < 5000; tries++) {
@@ -5497,7 +5245,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
       }),
     )
     await Effect.runPromise(disk.rm(made, { recursive: true }))
-    // A script one block names changed: the session comes back untrusted, and the checked blocks keep their runs.
     on.files["/rb/deploy.sh"] = "echo 2"
     checksAsked.length = 0
     const resumed = await start(
@@ -5582,7 +5329,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
       }),
     )
     await Effect.runPromise(disk.rm(made, { recursive: true }))
-    // A script one block names changed: the session comes back untrusted, and checks nothing yet.
     on.files["/rb/deploy.sh"] = "echo 2"
     checksAsked.length = 0
     const seen = await start(
@@ -5591,7 +5337,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         const engine = yield* Engine
         const rb = yield* open
         const { session } = rb.view
-        // Another block first, so the reload keeps `lost` at another place.
         yield* disk.writeFile(
           RUNBOOK,
           ['<Run id="first" command="deploy" />', lost, deploy].join("\n\n"),
@@ -5641,7 +5386,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
       }),
     )
     await Effect.runPromise(Effect.forEach(made, (path) => disk.rm(path, { recursive: true })))
-    // A script one block names changed: the session comes back untrusted, and checks nothing yet.
     on.files["/rb/deploy.sh"] = "echo 2"
     checksAsked.length = 0
     const seen = await start(
@@ -5650,7 +5394,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         const engine = yield* Engine
         const rb = yield* open
         const { session } = rb.view
-        // `changed` names another repository, so it starts over; `dropped` goes.
         yield* disk.writeFile(RUNBOOK, [checkedOf("changed", "elsewhere"), deploy].join("\n\n"))
         const reloaded = yield* engine.reloadRunbook(session, "read")
         const { trust } = yield* engine.getSession({ session })
@@ -5678,7 +5421,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         yield* rb.run("kept")
       }),
     )
-    // A script one block names changed: the session comes back untrusted, and checks nothing yet.
     on.files["/rb/deploy.sh"] = "echo 2"
     checksAsked.length = 0
     const asked = await start(
@@ -5687,7 +5429,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         const engine = yield* Engine
         const rb = yield* open
         const { session } = rb.view
-        // `kept` stays as it was; a second block of its id follows it.
         yield* disk.writeFile(RUNBOOK, [kept, kept, deploy].join("\n\n"))
         expect(yield* engine.reloadRunbook(session, "read")).toEqual({ _tag: "Reloaded" })
         const { trust } = yield* engine.getSession({ session })
@@ -5715,7 +5456,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         yield* rb.run("second")
       }),
     )
-    // A script one block names changed: the session comes back untrusted, and checks nothing yet.
     on.files["/rb/deploy.sh"] = "echo 2"
     checksAsked.length = 0
     const asked = await start(
@@ -5724,7 +5464,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         const engine = yield* Engine
         const rb = yield* open
         const { session } = rb.view
-        // Both stay as they were, in each other's places.
         yield* disk.writeFile(RUNBOOK, [second, first, deploy].join("\n\n"))
         expect(yield* engine.reloadRunbook(session, "read")).toEqual({ _tag: "Reloaded" })
         const { trust } = yield* engine.getSession({ session })
@@ -5762,7 +5501,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
       }),
     )
     await Effect.runPromise(Effect.forEach(made, (path) => disk.rm(path, { recursive: true })))
-    // A script one block names changed: the session comes back untrusted, and checks nothing yet.
     on.files["/rb/deploy.sh"] = "echo 2"
     checksAsked.length = 0
     const seen = await start(
@@ -5774,7 +5512,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         yield* rb.reset("reset")
         const { trust } = yield* engine.getSession({ session })
         yield* engine.trustSession({ session, hash: trust.hash })
-        // `kept` is checked: by then, any check of `reset` has started too.
         yield* askedAtLeast(1)
         return { asked: yield* askedSoFar, reset: yield* rb.task("reset") }
       }),
@@ -5810,8 +5547,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         yield* rb.reset("reset")
         yield* Deferred.succeed(slowCheck.release, undefined)
         yield* Deferred.await(slowCheck.answered)
-        // Each answer is applied in its check's fiber after `answered`, and
-        // the answer the test expects changes nothing it could wait for.
         yield* settle
         return { ran: yield* rb.task("ran"), reset: yield* rb.task("reset") }
       }),
@@ -5824,7 +5559,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
 })
 
 describe("a resumed script's outputs from an earlier run (BlockView.fromEarlierRun)", () => {
-  /** A sign-in that stands for something outside the session, and a plain one, as AwsAuth's is. */
   const LOGINS = [
     '<Outside id="login" account="111" role="Admin" />',
     '<CloudLogin id="plain" account="111" role="Admin" />',
@@ -5832,7 +5566,6 @@ describe("a resumed script's outputs from an earlier run (BlockView.fromEarlierR
   const READS_LOGIN =
     '<Script id="inspect" envFrom="login" command="deploy" outputs={["url", "secretToken"]} />'
 
-  /** Opens the session, trusts it, and waits for each of `logins` to be ready. */
   const signedInTo = (...logins: ReadonlyArray<string>) =>
     Effect.gen(function* () {
       const rb = yield* open
@@ -5841,7 +5574,6 @@ describe("a resumed script's outputs from an earlier run (BlockView.fromEarlierR
       return rb
     })
 
-  /** What `fromEarlierRun` is for each of `blocks`, by block: true, or absent. */
   const marksOf = (rb: Effect.Success<typeof open>, blocks: ReadonlyArray<string>) =>
     Effect.gen(function* () {
       const marks: Record<string, true | undefined> = {}
@@ -5869,7 +5601,6 @@ describe("a resumed script's outputs from an earlier run (BlockView.fromEarlierR
       Effect.gen(function* () {
         const rb = yield* signedInTo("login")
         const taken = yield* rb.task("inspect")
-        // The outputs are still published, and the block still runs: nothing waits for the mark.
         const status = yield* rb.status("inspect")
         yield* rb.run("inspect")
         return { taken, status, again: yield* rb.task("inspect") }
@@ -5919,7 +5650,6 @@ describe("a resumed script's outputs from an earlier run (BlockView.fromEarlierR
       "plain-reader": undefined,
       nothing: undefined,
       waits: undefined,
-      // It read the login, and has no outputs to describe it.
       "no-outputs": undefined,
     })
   })
@@ -5975,7 +5705,6 @@ describe("a resumed script's outputs from an earlier run (BlockView.fromEarlierR
         const rb = yield* signedInTo("login")
         const resumed = yield* marksOf(rb, ["inspect", "downstream"])
         yield* rb.run("inspect")
-        // What the downstream script took back was made from the earlier outputs.
         const upstreamRan = yield* marksOf(rb, ["inspect", "downstream"])
         yield* rb.run("downstream")
         return { resumed, upstreamRan, downstreamRan: yield* marksOf(rb, ["downstream"]) }
@@ -6123,7 +5852,6 @@ describe("a resumed script's outputs from an earlier run (BlockView.fromEarlierR
       FORM_READING_INSPECT,
     ].join("\n\n")
 
-    /** The blocks each of the form's fields says its outputs are from an earlier run of, by field. */
     const fieldMarks = (rb: Effect.Success<typeof open>) =>
       Effect.map(rb.form("pick"), ({ fields = [] }) =>
         Object.fromEntries(fields.map((field) => [field.name, field.fromEarlierRun])),
@@ -6143,7 +5871,6 @@ describe("a resumed script's outputs from an earlier run (BlockView.fromEarlierR
         on,
         Effect.gen(function* () {
           const rb = yield* signedInTo("login")
-          // A field typed with a reference reads the outputs as a linked default does.
           yield* rb.set("pick", { typed: "{{ .outputs.inspect.url }}/x" })
           const resumed = yield* fieldMarks(rb)
           yield* rb.run("inspect")
@@ -6164,7 +5891,6 @@ describe("a resumed script's outputs from an earlier run (BlockView.fromEarlierR
         typed: undefined,
         plain: undefined,
       })
-      // The window reads a form's fields again when it is told they changed.
       expect(
         seen.events.filter(({ event }) => event._tag === "FieldsChanged" && event.block === "pick"),
       ).not.toEqual([])
@@ -6214,7 +5940,6 @@ describe("a resumed script's outputs from an earlier run (BlockView.fromEarlierR
       )
       const inspect = blockId("inspect")
       expect(seen.before).toEqual({ url: [inspect], mirror: [inspect], typed: [inspect] })
-      // The replaced chip reads nothing now; the other fields' still read the block's outputs.
       expect(seen.urlReplaced).toEqual({ url: undefined, mirror: [inspect], typed: [inspect] })
       expect(seen.typedReplaced).toEqual({ url: undefined, mirror: [inspect], typed: undefined })
     })
@@ -6281,7 +6006,6 @@ describe("a resumed script's outputs from an earlier run (BlockView.fromEarlierR
 })
 
 describe("resuming a session's form fields", () => {
-  /** A form whose defaults are `region`, `count`, `tags` and `note`, as a runbook of one release or the next gives them. */
   const form = (defaults: {
     readonly region: string
     readonly count: number
@@ -6336,10 +6060,8 @@ describe("resuming a session's form fields", () => {
     on.files[RUNBOOK] = form(NEW)
 
     const values = await resumedValues(on)
-    // `region` and `note` were never edited: they take what the runbook gives now.
     expect(values["region"]).toEqual(shown("us-east-1"))
     expect(values["note"]).toEqual(shown("hello"))
-    // The rest the person changed, so they keep it: each one differs from its default of that time.
     expect(values["count"]).toEqual(shown(5))
     expect(values["debug"]).toEqual(shown(true))
     expect(values["tags"]).toEqual(shown(["web", "db"]))
@@ -6404,7 +6126,6 @@ describe("values entered in place of outputs a task's env reads", () => {
   const runbook = (secret: boolean) =>
     [DEPLOY, secret ? '<Picker id="pick" secret />' : '<Picker id="pick" />', USE].join("\n\n")
 
-  /** The states of the parts of `use`'s next run, by variable, and its status. */
   const useNow = (session: SessionId) =>
     Effect.gen(function* () {
       const engine = yield* Engine
@@ -6437,7 +6158,6 @@ describe("values entered in place of outputs a task's env reads", () => {
         const engine = yield* Engine
         const rb = yield* open
         yield* rb.trust
-        // Each block gives its output, so only what was entered for a sensitive one stays hidden.
         yield* rb.run("deploy")
         yield* rb.set("pick", { path: "secret-folder" })
         yield* rb.run("pick")
@@ -6453,7 +6173,6 @@ describe("values entered in place of outputs a task's env reads", () => {
         const entered = yield* useNow(session)
         on.files[RUNBOOK] = runbook(false)
         yield* engine.reloadRunbook(session, "read")
-        // The picker gives its output again, no longer sensitive.
         yield* rb.set("pick", { path: "folder" })
         yield* rb.run("pick")
         const reloaded = yield* useNow(session)
@@ -6514,7 +6233,6 @@ describe("trusting a runbook until it changes while a reload lands", () => {
   const BLOCK = '<Checked id="kept" url="https://example.com/acme/kept.git" />'
   it("remembers no trust when a reload lands between the person's trust and the remembering", async () => {
     const on = machine(BLOCK)
-    // Start 1: trust and run the block, so the saved session holds a done run its block checks on resume.
     await start(
       on,
       Effect.gen(function* () {
@@ -6523,7 +6241,6 @@ describe("trusting a runbook until it changes while a reload lands", () => {
         yield* rb.run("kept")
       }),
     )
-    // Its trust is forgotten while the app is closed (the palette's forget): it resumes untrusted, its run kept to be checked.
     await Effect.runPromise(
       Effect.flatMap(SessionDatabase, (db) => db.forgetTrust(RUNBOOK)).pipe(
         Effect.provide(on.database.layer),
@@ -6540,7 +6257,6 @@ describe("trusting a runbook until it changes while a reload lands", () => {
         const trusting = yield* Effect.forkChild(
           engine.trustSession({ session, hash: trust.hash, remember: true }),
         )
-        // The check waits on the environment: the trust is given, and not yet remembered.
         yield* Deferred.await(waiting).pipe(Effect.timeout(Duration.seconds(5)))
         on.files[RUNBOOK] = `${BLOCK}\n\nA line no one has read.\n`
         yield* engine.reloadRunbook(session, "read")
@@ -6583,7 +6299,6 @@ describe("trusting a runbook until it changes while a reload lands", () => {
 })
 
 describe("a person's mark that a block is done (MarkDone)", () => {
-  /** A block of each class, in an untrusted session: instruction mode, where marks are made, runs nothing. */
   const EACH_CLASS = [
     '<Note id="note" title="Read me" />',
     FORM,
@@ -6597,7 +6312,6 @@ describe("a person's mark that a block is done (MarkDone)", () => {
   }): ReadonlyArray<string> =>
     view.blocks.flatMap((block) => (block.markedDone === true ? [block.block] : []))
 
-  /** Each `MarkedDoneChanged` and `SessionFinished` among `events`, in order. */
   const marksIn = (events: ReadonlyArray<EventEnvelope>): ReadonlyArray<Record<string, unknown>> =>
     events.flatMap(({ event }) =>
       event._tag === "MarkedDoneChanged" || event._tag === "SessionFinished" ? [event] : [],
@@ -6633,7 +6347,6 @@ describe("a person's mark that a block is done (MarkDone)", () => {
     expect(markedIn(result.marked)).toEqual(EACH)
     expect(result.views.map(({ markedDone }) => markedDone)).toEqual([true, true, true, true])
     expect(markedIn(result.after)).toEqual(["note", "deploy", "cloud"])
-    // A display block has no status.
     const statuses = (view: { readonly blocks: ReadonlyArray<BlockSummary> }) =>
       view.blocks.map((block) => ("status" in block ? block.status : undefined))
     expect(statuses(result.after)).toEqual(statuses(result.before))
@@ -6737,7 +6450,6 @@ describe("a person's mark that a block is done (MarkDone)", () => {
       { _tag: "MarkedDoneChanged", block: "done" },
       { _tag: "MarkedDoneChanged", block: "done", markedDone: true },
     ])
-    // The mark and the finish are logged in one step, at one time.
     const [marked, finished] = first.events.filter(
       ({ event }) =>
         (event._tag === "MarkedDoneChanged" && event.block === "done") ||
@@ -6780,7 +6492,6 @@ describe("a person's mark that a block is done (MarkDone)", () => {
         const rb = yield* open
         yield* rb.mark("deploy", true)
         yield* rb.mark("gone", true)
-        // Another command: the block starts over.
         on.files[RUNBOOK] = '<Run id="deploy" command="half" outputs={["url", "secretToken"]} />'
         expect(yield* engine.reloadRunbook(rb.view.session, "read")).toEqual({ _tag: "Reloaded" })
         const view = yield* engine.getSession({ session: rb.view.session })
@@ -6821,7 +6532,6 @@ describe("a person's mark that a block is done (MarkDone)", () => {
         const before = { first: yield* rb.status("first"), second: yield* rb.status("second") }
         yield* rb.mark("first", true)
         yield* rb.mark("cloud", true)
-        // A run the mark started would be over once this returns.
         yield* engine.waitForBlock({ session, block: blockId("first"), timeoutMillis: 5_000 })
         const marked = {
           first: yield* rb.status("first"),
@@ -6833,7 +6543,6 @@ describe("a person's mark that a block is done (MarkDone)", () => {
         yield* rb.until("cloud", "SignedOut")
         const signedOut = yield* engine.getSession({ session })
         const signedOutMarks = savedMarks(on)
-        // The script counts a run, and a run of the marked block is what its waiter waits for.
         yield* rb.run("first")
         const ran = { runs: counted.runs, second: yield* rb.status("second") }
         return { before, marked, signedOut, signedOutMarks, ran, events: yield* rb.close }

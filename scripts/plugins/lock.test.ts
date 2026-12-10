@@ -20,7 +20,6 @@ import { Effect } from "effect"
 import { readPluginsLock } from "@runbooks/platform-node/layers/PluginsLock"
 import { type Context, EXIT, LIMITS, get, main, writeAll } from "./lock.ts"
 
-/** No test waits between tries, except the one about the wait. */
 const TEST_LIMITS = { ...LIMITS, retryMillis: 0 }
 
 const sha256 = (bytes: string | Uint8Array) => createHash("sha256").update(bytes).digest("hex")
@@ -28,11 +27,9 @@ const sha256 = (bytes: string | Uint8Array) => createHash("sha256").update(bytes
 const RELEASES = "/gruntwork-io/runbooks-plugins/releases"
 const CHECKED_IN = path.resolve(import.meta.dirname, "../../resources/plugins.lock")
 
-/** A binary's bytes, different for each plugin, platform and version. */
 const binary = (plugin: string, platform: string, version = "0.1.0") =>
   `#!/bin/sh\necho ${plugin} ${platform} ${version}\n`
 
-/** What a release names a binary, written out as the release does. */
 const asset = (plugin: string, platform: string, version = "0.1.0") => {
   const [os, arch] = platform.split("-")
   return `runbooks-credential-${plugin}_${version}_${os}_${arch}${os === "windows" ? ".exe" : ""}`
@@ -66,7 +63,6 @@ const writeLock = (plugins: ReadonlyArray<string> = PLUGINS, version = "0.1.0") 
     }),
   )
 
-/** Serves every binary of `version` for `platforms`, as its release does. */
 const serveBinaries = (version = "0.1.0", platforms: ReadonlyArray<string> = PLATFORMS) => {
   for (const plugin of PLUGINS) {
     for (const platform of platforms) {
@@ -113,7 +109,6 @@ afterEach(async () => {
   rmSync(root, { recursive: true, force: true })
 })
 
-/** One answer from a release host: the whole of it, or a dropped connection. */
 type Answer = (response: ServerResponse) => void
 const status =
   (code: number): Answer =>
@@ -128,7 +123,6 @@ const served =
 const dropped: Answer = (response) => {
   response.destroy()
 }
-/** Sends the headers of an answer `bytes` long and the first `sent` bytes of it, then drops the connection. */
 const cutOff =
   (bytes: string, sent: number): Answer =>
   (response) => {
@@ -138,17 +132,12 @@ const cutOff =
     // Long enough for what was sent to arrive first.
     setTimeout(() => response.destroy(), 100)
   }
-/** Sends the headers of an answer, then nothing more until the connection closes. */
 const stalled: Answer = (response) => {
   response.writeHead(200, { "content-length": "100" })
   response.flushHeaders()
 }
 
-/**
- * A release host that gives each request the next of `answers`, and records when each came.
- * It is node:http, not Bun.serve: GitHub's release CDN answers 618 at times, and Bun's
- * `Response` takes only 200 to 599.
- */
+/** node:http, not Bun.serve: GitHub's release CDN answers 618 at times, and Bun's `Response` takes only 200 to 599. */
 const releaseHost = async (answers: Array<Answer>) => {
   const arrivals: Array<number> = []
   const host = createServer((_, response) => {
@@ -257,7 +246,6 @@ describe("fetch", () => {
         ],
       }),
     )
-    // Streamed, so no Content-Length says how big it is.
     serve(
       `${RELEASES}/download/v0.1.0/${asset("aws", "darwin-arm64")}`,
       () =>
@@ -366,15 +354,8 @@ describe("fetch", () => {
 })
 
 describe("writing a download", () => {
-  /** How many writes `shortWrites`'s handle takes before it fails: more than any test needs. */
   const MOST_WRITES = 20
 
-  /**
-   * A file handle that takes at most `most` bytes a write, as a short write
-   * does. It checks its offset and length as a FileHandle does, and fails
-   * the write after MOST_WRITES, so a loop that never ends fails at once
-   * rather than hangs.
-   */
   const shortWrites = (most: number) => {
     const taken: Array<number> = []
     let writes = 0
@@ -392,10 +373,6 @@ describe("writing a download", () => {
     return { handle: handle as unknown as Parameters<typeof writeAll>[0], taken }
   }
 
-  /**
-   * Makes every file handle's write take at most `most` bytes, as a short
-   * write does, until the function it gives is called.
-   */
   const clipFileWrites = async (most: number) => {
     const probe = await open(path.join(root, "probe"), "w")
     const prototype = Object.getPrototypeOf(probe) as {
@@ -497,7 +474,6 @@ describe("asking the release host again", () => {
     for (const [i, gap] of gaps.entries()) {
       expect(gap).toBeGreaterThanOrEqual(retryMillis * 2 ** i - 1)
     }
-    // And not twice that: together under half again the 700 ms of waits.
     expect(gaps.reduce((sum, gap) => sum + gap, 0)).toBeLessThan(1.5 * 7 * retryMillis)
   })
 
@@ -510,15 +486,10 @@ describe("asking the release host again", () => {
     const took = performance.now() - started
     expect(stderr()).toContain(`${ASSET}: download from ${assetUrl(host.origin)} failed: `)
     expect(stderr()).toContain(", after 4 tries")
-    // The reason's own full stop ("The operation timed out.") goes before the count.
     expect(stderr()).not.toContain("., after")
     expect(host.arrivals).toHaveLength(4)
-    // Timed from here, not by the host: a try's arrival comes some time after it starts,
-    // and a late one would shorten the gap the host sees. TEST_LIMITS waits nothing
-    // between tries, so this is the four timeouts, each of which can fire up to a
-    // millisecond early.
+    // Timed from here, not by the host: a late arrival would shorten the gap the host sees.
     expect(took).toBeGreaterThanOrEqual(4 * requestMillis - 4)
-    // About 800 ms; a timeout far longer than requestMillis fails here, not by hanging.
   }, 3000)
 
   it("does not ask again once a chunk went to `take`, even when `take` fails on it", async () => {
@@ -647,7 +618,6 @@ describe("check", () => {
 })
 
 describe("bump", () => {
-  /** A release of `version`: its binaries, `SHA256SUMS` and the API's answer, each changeable. */
   const release = (
     version: string,
     change: {
@@ -801,14 +771,12 @@ describe("schemas", () => {
     "credential.schema.json": '{"title":"credential"}\n',
   }
 
-  /** Writes `plugin/<file>` in the repo root for each schema given. */
   const writeSchemas = (schemas: Readonly<Record<string, string>>) => {
     mkdirSync(path.join(root, "plugin"), { recursive: true })
     for (const [file, text] of Object.entries(schemas))
       writeFileSync(path.join(root, "plugin", file), text)
   }
 
-  /** Serves a release's SHA256SUMS: its binaries' lines, then one per schema, as plugins releases list them. */
   const serveSums = (schemas: Readonly<Record<string, string>>, version = "0.1.0") => {
     const lines = [
       ...PLUGINS.flatMap((plugin) =>
@@ -895,7 +863,6 @@ describe("schemas", () => {
 
 describe("pins", () => {
   const RELEASE = "gruntwork-io/runbooks-plugins v0.1.0"
-  /** Each pinned binary's line, as the release's SHA256SUMS lists it. */
   const pinnedLines = () =>
     PLUGINS.flatMap((plugin) =>
       PLATFORMS.map(

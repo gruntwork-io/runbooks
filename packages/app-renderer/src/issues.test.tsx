@@ -3,10 +3,6 @@ import { Schema } from "effect"
 import { DocumentView } from "@runbooks/core/protocol"
 import { installDom } from "./testDom.ts"
 
-// The bar that says a runbook has issues, over a document as the engine
-// sends it, in a jsdom page (testDom.ts) that holds the places the
-// runbook's page shows them: a misconfigured frame's errors and the
-// warnings' list.
 const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, render, screen } = await import("@testing-library/react")
@@ -59,13 +55,8 @@ const documentWith = (fields: Record<string, unknown>) =>
     ...fields,
   })
 
-/** Each element the bar's details link scrolled to, in turn. */
 let scrolled: Array<string> = []
 
-/**
- * The bar over `fields`' document, beside the places the page shows its
- * issues: the warnings' list, then each misconfigured frame's errors.
- */
 const bar = (fields: Record<string, unknown>) => {
   scrolled = []
   const shown = documentWith(fields)

@@ -1,11 +1,3 @@
-/**
- * A checkout someone else prepared can name commands in its own config and
- * keep hooks in its `.git` directory. None of them runs in a git Runbooks
- * spawns there, while the user's own config (global, system) still applies.
- *
- * Each test plants one command that leaves a mark when it runs, and first
- * shows that plain git, without Runbooks' environment, does run it.
- */
 import { describe, it, expect, beforeEach, afterEach, setDefaultTimeout } from "bun:test"
 import { execFile, execFileSync } from "node:child_process"
 import * as fs from "node:fs"
@@ -26,7 +18,6 @@ setDefaultTimeout(30_000)
 
 const client = GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive))
 
-/** Variables a test sets or clears, put back after it. */
 const ENV_KEYS = [
   "HOME",
   "GIT_CONFIG_GLOBAL",
@@ -44,7 +35,6 @@ const ENV_KEYS = [
   "GIT_CEILING_DIRECTORIES",
 ]
 
-/** `text` as one pkt-line of git's protocol: its length, with these four bytes, in hex. */
 const pktLine = (text: string) =>
   `${(Buffer.byteLength(text) + 4).toString(16).padStart(4, "0")}${text}`
 
@@ -61,7 +51,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-repoconfig-"))
     marks = path.join(tmp, "marks")
     fs.mkdirSync(marks)
-    // A sandboxed HOME and the test's own global config; no system config.
     process.env.HOME = path.join(tmp, "home")
     fs.mkdirSync(process.env.HOME)
     globalConfig = path.join(tmp, "gitconfig")
@@ -100,19 +89,12 @@ describe("a checkout's own git config and hooks (real git)", () => {
     }).toString()
   }
 
-  /** Plain git that may fail, as the control for a command that ends in an error. */
   function plainMayFail(cwd: string, args: string[]): void {
     try {
       plain(cwd, args)
-    } catch {
-      // The mark is what the control checks.
-    }
+    } catch {}
   }
 
-  /**
-   * `plainMayFail` without blocking: for a git that talks to a server in
-   * this process, which a blocked event loop could never answer.
-   */
   function plainMayFailAsync(cwd: string, args: string[]): Promise<void> {
     return new Promise((resolve) => {
       execFile("git", args, { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, () =>
@@ -121,7 +103,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
     })
   }
 
-  /** Git with the environment Runbooks spawns git with in `cwd`. */
   async function asRunbooks(cwd: string, args: string[]): Promise<void> {
     const env = await Effect.runPromise(
       gitSpawnEnvIn(cwd, process.env).pipe(
@@ -130,12 +111,9 @@ describe("a checkout's own git config and hooks (real git)", () => {
     )
     try {
       execFileSync("git", args, { cwd, env, stdio: "pipe" })
-    } catch {
-      // The mark is what the test checks.
-    }
+    } catch {}
   }
 
-  /** Runs a GitClient operation through the live layer, and gives its result. */
   function run<A>(op: (git: GitClientShape) => Effect.Effect<A, unknown>) {
     return Effect.runPromise(
       Effect.gen(function* () {
@@ -144,7 +122,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
     )
   }
 
-  /** An executable that leaves the mark `name`, then runs `then` (a shell line). */
   function marker(name: string, then = "exit 0"): string {
     const file = path.join(tmp, `${name}.sh`)
     fs.writeFileSync(file, `#!/bin/sh\ntouch '${path.join(marks, name)}'\n${then}\n`, {
@@ -158,7 +135,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
     for (const mark of fs.readdirSync(marks)) fs.rmSync(path.join(marks, mark))
   }
 
-  /** A bare repository the checkout's `origin` points at, with its first commit. */
   function bareOrigin(): string {
     const bare = path.join(tmp, "origin.git")
     plain(tmp, ["init", "-q", "--bare", bare])
@@ -187,7 +163,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
     expect(ran("kept-hook")).toBe(false)
     expect(ran("named-hook")).toBe(false)
 
-    // The user's own hooksPath, in their global config, still runs.
     const userHooks = path.join(tmp, "user-hooks")
     fs.mkdirSync(userHooks)
     fs.copyFileSync(marker("user-hook"), path.join(userHooks, "pre-commit"))
@@ -210,11 +185,9 @@ describe("a checkout's own git config and hooks (real git)", () => {
     await run((git) => git.status(repo))
     const staged = await run((git) => git.stageAll(repo))
     expect(ran("planted-filter")).toBe(false)
-    // Without its filter, the file can't be staged as the checkout means it to be.
     expect(staged._tag).toBe("Failure")
     expect(plain(repo, ["diff", "--cached", "--name-only"])).toBe("")
 
-    // A filter the user's own config names still runs.
     fs.writeFileSync(path.join(repo, ".gitattributes"), "*.u filter=mine\n")
     fs.appendFileSync(globalConfig, `[filter "mine"]\n\tclean = ${marker("user-filter", "cat")}\n`)
     fs.writeFileSync(path.join(repo, "b.u"), "mine\n")
@@ -224,10 +197,7 @@ describe("a checkout's own git config and hooks (real git)", () => {
     expect(ran("user-filter")).toBe(true)
   })
 
-  // git runs status, diff and add again inside each
-  // initialized submodule, and that git reads the submodule's own config.
   it("runs no filter an initialized submodule's own config names, a nested one's too", async () => {
-    /** A bare repository whose one commit holds f.txt, its filter `name` named for every file. */
     const origin = (name: string, more: (work: string) => void = () => {}) => {
       const work = path.join(tmp, `${name}-src`)
       plain(tmp, ["init", "-q", work])
@@ -257,12 +227,10 @@ describe("a checkout's own git config and hooks (real git)", () => {
     ])
     const inSub = path.join(repo, "sub")
     const inNest = path.join(inSub, "nest")
-    // Submodules that name no command leave Runbooks' git working.
     expect(await run((git) => git.status(repo))).toMatchObject({ _tag: "Success" })
     fs.writeFileSync(path.join(inSub, "f.txt"), "two\n")
     fs.writeFileSync(path.join(inNest, "f.txt"), "two\n")
 
-    // One submodule's filter at a time: git stops at the first that refuses.
     for (const [inside, name] of [
       [inNest, "nested"],
       [inSub, "sub"],
@@ -278,7 +246,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
         await run((git) => git.stageAll(repo)),
       ]
       expect(fs.readdirSync(marks)).toEqual([])
-      // Each refuses, as for the checkout's own filter, and says why.
       for (const result of results) {
         expect(result).toMatchObject({
           _tag: "Failure",
@@ -289,7 +256,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
     }
   })
 
-  /** A repository at `at` whose one commit holds f.txt, its filter `name` named for it, committed in `repo` as a gitlink .gitmodules does not name. */
   function strayGitlink(at: string, name: string): void {
     plain(tmp, ["init", "-q", at])
     fs.writeFileSync(path.join(at, ".gitattributes"), `f.txt filter=${name}\n`)
@@ -300,10 +266,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
     plain(repo, ["commit", "-q", "-m", name])
   }
 
-  // git enters a populated gitlink whether or not
-  // .gitmodules names it, so its own config is read as a submodule's is.
-  // Its path is the repository's to choose, line breaks and all, and so is
-  // how its config has git print one.
   it.each([
     ["a plain name", "stray", {}],
     ["a line feed", "stray\nlf", {}],
@@ -342,8 +304,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
     },
   )
 
-  // A path that isn't UTF-8 has no exact name in a string, so Runbooks
-  // can't look in the folder git would enter for it.
   it("runs no git where the index lists a gitlink whose path isn't UTF-8, and names it as git prints it", async () => {
     const commit = plain(repo, ["rev-parse", "HEAD"]).trim()
     execFileSync("git", ["update-index", "--index-info"], {
@@ -355,7 +315,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
         Buffer.from("name\n"),
       ]),
     })
-    // The failure alone: an environment, on success, holds the test process's.
     const failureOf = (result: Result.Result<unknown, unknown>) =>
       Result.isFailure(result) ? result.failure : "succeeded"
     const unreadable = { _tag: "GitError", stderr: expect.stringContaining("stray\\377name") }
@@ -369,9 +328,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
     expect(failureOf(await run((git) => git.status(repo)))).toMatchObject(unreadable)
   })
 
-  // A fresh clone of a repository that
-  // committed a nested one holds an empty folder at its gitlink, which git
-  // never enters.
   it("runs status, diff and add in a clone whose gitlink .gitmodules does not name is empty, or gone", async () => {
     strayGitlink(path.join(repo, "vendored"), "vendored")
     const clone = path.join(tmp, "clone")
@@ -388,20 +344,16 @@ describe("a checkout's own git config and hooks (real git)", () => {
     expect(results.map((result) => result._tag)).toEqual(["Success", "Success", "Success"])
     expect(plain(clone, ["diff", "--cached", "--name-only"])).toBe("a.txt\n")
 
-    // Its folder removed, git still has the gitlink, and enters nothing.
     fs.rmdirSync(path.join(clone, "vendored"))
     const gone = [await run((git) => git.status(clone)), await run((git) => git.diff(clone))]
     expect(gone.map((result) => result._tag)).toEqual(["Success", "Success"])
   })
 
-  // A git for each gitlink, populated or not, before
-  // every git Runbooks runs.
   it("runs no git for a gitlink with no .git, and git's own test for a .git that names no repository", async () => {
     strayGitlink(path.join(repo, "vendored"), "vendored")
     const clone = path.join(tmp, "clone")
     plain(tmp, ["clone", "-q", repo, clone])
     const vendored = path.join(clone, "vendored")
-    /** Whether gitSpawnEnvIn in the clone succeeds, and the git subcommands it ran. */
     const gitSpawnEnvInClone = async () => {
       const gits: string[] = []
       const recording = Layer.effect(
@@ -424,13 +376,10 @@ describe("a checkout's own git config and hooks (real git)", () => {
     const listOnly = { result: "Success" as const, gits: ["config", "ls-files"] }
     const revParse = { result: "Success" as const, gits: ["config", "ls-files", "rev-parse"] }
 
-    // The empty folder the clone leaves, and no folder.
     expect(await gitSpawnEnvInClone()).toEqual(listOnly)
     fs.rmdirSync(vendored)
     expect(await gitSpawnEnvInClone()).toEqual(listOnly)
 
-    // A .git folder or file that names no repository: git enters neither,
-    // and refuses to run instead.
     fs.mkdirSync(path.join(vendored, ".git"), { recursive: true })
     expect(await gitSpawnEnvInClone()).toEqual(revParse)
     expect(() => plain(clone, ["status", "--porcelain"])).toThrow(
@@ -453,8 +402,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
     fs.writeFileSync(path.join(repo, "a.txt"), "two\n")
     fs.writeFileSync(path.join(repo, "b.md"), "two\n")
 
-    // A patch runs the driver's command for a.txt and the external diff for b.md;
-    // without those, the driver's textconv, as does a read of a.txt's contents that converts.
     plain(repo, ["diff"])
     expect([ran("driver-command"), ran("external-diff")]).toEqual([true, true])
     clearMarks()
@@ -465,7 +412,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
     expect(ran("textconv")).toBe(true)
     clearMarks()
 
-    // Each diff GitClient reads: every path, one path, and a.txt's contents at HEAD.
     const every = await run((git) => git.diff(repo))
     const one = await run((git) => git.diff(repo, ["a.txt"]))
     expect(fs.readdirSync(marks)).toEqual([])
@@ -480,7 +426,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
   })
 
   it("asks an ssh remote for git's own receive-pack, not the one the checkout's config names", async () => {
-    // Over ssh, the remote runs the receive-pack it is asked for, as the user.
     const sshLog = path.join(tmp, "ssh-args.log")
     const fakeSsh = path.join(tmp, "ssh")
     fs.writeFileSync(fakeSsh, `#!/bin/sh\necho "$*" >> '${sshLog}'\nexit 255\n`, { mode: 0o755 })
@@ -500,8 +445,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
     ])
   })
 
-  // git runs a local remote's receive-pack, and its hooks,
-  // on this machine, and clears command-scope config for it.
   it("pushes to no repository on this machine, whose hooks would run: a path, a file:// URL, or one pushInsteadOf names", async () => {
     const dest = path.join(repo, ".git", "dest.git")
     plain(tmp, ["init", "-q", "--bare", dest])
@@ -543,11 +486,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
     expect(ran("key-command")).toBe(false)
   })
 
-  /**
-   * `op`, run with the process's own folder set to `folder`: where a git
-   * Runbooks starts with no folder of its own runs, as when it is started
-   * from a shell in a checkout.
-   */
   async function startedIn<A>(folder: string, op: () => Promise<A>): Promise<A> {
     const before = process.cwd()
     process.chdir(folder)
@@ -558,11 +496,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
     }
   }
 
-  /**
-   * `op`, run with GIT_DIR and GIT_WORK_TREE naming `checkout` as the
-   * repository, as a program git starts has them (a hook of a repository
-   * whose git directory is elsewhere, or git run with --git-dir).
-   */
   async function startedByHookOf<A>(checkout: string, op: () => Promise<A>): Promise<A> {
     process.env.GIT_DIR = path.join(checkout, ".git")
     process.env.GIT_WORK_TREE = checkout
@@ -574,11 +507,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
     }
   }
 
-  /**
-   * `op`, run with the temporary folder set to `folder` (TMPDIR), as a user
-   * can set it: where the empty folder of a git that runs in no repository
-   * is made.
-   */
   async function withTemporaryFolder<A>(folder: string, op: () => Promise<A>): Promise<A> {
     const before = process.env.TMPDIR
     process.env.TMPDIR = folder
@@ -590,11 +518,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
     }
   }
 
-  /**
-   * Where the temporary folder can be, from a checkout, each made by a
-   * function that gives its path: the empty folder is made in it, so git
-   * finds the checkout looking up from there.
-   */
   const TEMPORARY_FOLDERS: ReadonlyArray<readonly [string, (checkout: string) => string]> = [
     [
       "a folder in the checkout",
@@ -620,7 +543,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
   describe("over http, to a server that asks for a login", () => {
     let server: http.Server
     let url: string
-    /** The paths the server was asked for. */
     let asked: string[]
 
     beforeEach(async () => {
@@ -628,8 +550,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
       server = http.createServer((req, res) => {
         asked.push(req.url ?? "")
         if (req.url === "/o/super.git/info/refs?service=git-receive-pack") {
-          // An empty repository's receive-pack advertisement: git lists a
-          // remote's refs before it pushes any submodule.
           res.setHeader("Content-Type", "application/x-git-receive-pack-advertisement")
           res.end(
             `${pktLine("# service=git-receive-pack\n")}0000${pktLine(`${"0".repeat(40)} capabilities^{}\0report-status delete-refs ofs-delta\n`)}0000`,
@@ -653,8 +573,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
       })
     })
 
-    // push.recurseSubmodules=on-demand pushes a submodule's
-    // new commits first, to the remote the submodule's own config names.
     it("pushes no submodule, whatever the checkout's push.recurseSubmodules says", async () => {
       const subOrigin = path.join(tmp, "sub.git")
       plain(tmp, ["init", "-q", "--bare", subOrigin])
@@ -825,9 +743,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
     })
   }
 
-  // Only the empty folder's gits stop above their folder's parent: a git that
-  // runs in a folder inside a checkout finds the checkout, whatever the
-  // temporary folder is.
   it("finds the checkout a folder is in, though the temporary folder is the checkout's own folder", async () => {
     const inside = path.join(repo, "src", "deep")
     fs.mkdirSync(inside, { recursive: true })
@@ -836,8 +751,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
     ).toEqual(Result.succeed("main"))
   })
 
-  // Runbooks names the repository a git works in by the folder it runs it in.
-  // A variable that names one makes every git work in that repository instead.
   describe("in the folder it is given, not in the repository the environment names", () => {
     it("reads the branch of the folder, not of the repository GIT_DIR names", async () => {
       const other = path.join(tmp, "other")
@@ -885,8 +798,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
     expect(ran("user-ssh")).toBe(true)
   })
 
-  // git ranks core.sshCommand above GIT_SSH, so a GIT_SSH
-  // that is not ssh or plink fell back to the checkout's own.
   it("reaches an ssh remote with GIT_SSH, a wrapper, not the checkout's core.sshCommand", async () => {
     plain(repo, ["remote", "add", "origin", "ssh://git@example.invalid/o/r.git"])
     plain(repo, ["config", "core.sshCommand", marker("repo-ssh", "exit 255")])
@@ -903,9 +814,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
   })
 
   it("clones over ssh into a folder inside a checkout with the user's core.sshCommand, not the checkout's", async () => {
-    // A folder a clone lands in can sit inside another checkout, such as one
-    // an earlier clone made by landing in `<folder>/.git`. git clone itself
-    // reads no config there, but a lookup of the ssh command run there does.
     const repoSsh = marker("repo-ssh", "exit 255")
     plain(repo, ["config", "core.sshCommand", repoSsh])
     const working = path.join(repo, "working")

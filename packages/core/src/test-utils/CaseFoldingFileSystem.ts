@@ -2,7 +2,6 @@ import { Effect, Stream } from "effect"
 import type { FileSystemShape } from "../services/FileSystem.ts"
 import { testFileSystem } from "./TestFileSystem.ts"
 
-/** What a name is compared as: case and Unicode normalization ignored, as APFS and NTFS ignore them. */
 const folded = (path: string): string => path.normalize("NFD").toLowerCase()
 
 /**
@@ -19,7 +18,6 @@ export const caseFoldingFileSystem = (
   folders: ReadonlyArray<string> = [],
 ): FileSystemShape => {
   const inner = testFileSystem(files, folders)
-  /** The path a file or folder exists at that `path` folds to, else `path`. */
   const named = (path: string): string => {
     const key = folded(path)
     return (

@@ -1,31 +1,11 @@
-/**
- * Saved sessions, end to end: the app keeps each session in the sessions
- * database in its user data folder (v1/sessions/db/sessions.db,
- * packages/app-main/src/engine.ts), encrypted with Electron's safeStorage
- * (packages/app-main/src/sessionCipher.ts), and resumes it when it opens
- * the runbook again.
- *
- * Every launch passes --use-mock-keychain (fixtures.ts), so on macOS each
- * launch has the mock Keychain's key, the same one. Linux CI has no secret
- * service, so safeStorage has only the key Chromium hardcodes, which the
- * app takes only when RUNBOOKS_TEST_INSECURE_SESSION_KEY=1 asks.
- *
- * 0.35 keeps its saved sessions in `v0` in the same folder, which this
- * app never reads: a packaged app removes it when it starts, and an app that
- * isn't packaged leaves it (packages/app-main/src/system/todaysSessions.ts).
- *
- * What the window says of a resumed session, and the Sessions dialog that
- * switches between saved sessions, are sessions.spec.ts's.
- */
 import fs from "node:fs"
 import path from "node:path"
 import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 import { readFromMain } from "./main-process.ts"
 
-/** Inputs' test runbook: `config` is a form whose required Name starts empty. */
 const RUNBOOK = path.join(import.meta.dirname, "..", "blocks", "inputs", "testdata", "end-to-end")
 
-/** Lets Linux's hardcoded key encrypt, where there is no secret service. Other platforms ignore it. */
+/** Lets Linux's hardcoded key encrypt, where there is no secret service. */
 const INSECURE_KEY = { RUNBOOKS_TEST_INSECURE_SESSION_KEY: "1" }
 
 test.describe("Saved sessions", () => {
@@ -37,7 +17,6 @@ test.describe("Saved sessions", () => {
     await trust(first.page)
     const typed = first.page.locator("#runbook-block-config")
     await typed.getByRole("textbox", { name: "Name" }).fill("web")
-    // Ready once the engine has the required Name, which it saves as it takes it.
     await expect(typed).toHaveAttribute("data-status", "Idle")
     await first.app.close()
 
@@ -75,7 +54,6 @@ test.describe("Saved sessions", () => {
     expect(fs.readFileSync(file, "utf8")).toBe(garbage)
   })
 
-  /** What 0.35 and earlier keep in `v0` in the user data folder, and a folder beside it that only starts with its name. */
   function writeTodaysSessions(userDataDir: string): {
     readonly v0: string
     readonly beside: string
@@ -98,8 +76,6 @@ test.describe("Saved sessions", () => {
     )
   }
 
-  // Not packaged, as every other launch of these specs, as a developer runs it
-  // on a machine whose v0 belongs to the release they still use.
   test("leaves the folder today's app keeps its sessions in, v0, as it was when the app isn't packaged", async ({
     launch,
     userDataDir,
@@ -114,10 +90,7 @@ test.describe("Saved sessions", () => {
     expectTodaysSessionsKept(v0)
   })
 
-  // Electron answers `app.isPackaged` true for an app started from a file when
-  // ELECTRON_FORCE_IS_PACKAGED is set, whatever the app is. A developer or an
-  // agent with it set, on a machine whose v0 belongs to the release they still
-  // use, runs an app that isn't packaged.
+  // Electron answers `app.isPackaged` true for an app started from a file when ELECTRON_FORCE_IS_PACKAGED is set.
   test("leaves v0 as it was when the app isn't packaged but its environment says it is", async ({
     launch,
     userDataDir,
@@ -129,7 +102,6 @@ test.describe("Saved sessions", () => {
       env: { ELECTRON_FORCE_IS_PACKAGED: "true" },
     })
     await expectCleanRunbook(page)
-    // The premise: the environment alone makes Electron say it is packaged.
     expect(
       await readFromMain(app, ({ app: electronApp }) => electronApp.isPackaged, undefined),
     ).toBe(true)

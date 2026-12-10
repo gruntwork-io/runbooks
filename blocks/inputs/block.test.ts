@@ -25,15 +25,9 @@ import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { asForm, asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { inputs } from "./block.ts"
 
-// Inputs through the engine, as a client drives it: the real parser, the
-// real boilerplate reader and the real session, over an in-memory file
-// system. A toy task, `Echo`, stands in for the blocks that read a form:
-// its instruction shows the values it reads, and each run records them.
-
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
 
-/** A reader of the forms its `inputsId` names, or of the form inside it. */
 const reader = () => {
   const runs: Array<Record<string, FieldValue>> = []
   const echo = defineTask({
@@ -69,7 +63,6 @@ const reader = () => {
   return { echo, runs }
 }
 
-/** A task that outputs `regions`, a list of options as JSON, as a script that lists them would. */
 const listRegions = defineTask({
   name: "ListRegions",
   since: "0.1.0",
@@ -99,19 +92,15 @@ interface Session {
   readonly blocks: ReadonlyArray<DocumentBlock>
   readonly warnings: ReadonlyArray<ConfigWarning>
   readonly runs: ReadonlyArray<Record<string, FieldValue>>
-  /** What the reader `block` shows of the values it reads. */
   readonly shown: (block: string) => Effect.Effect<string | undefined, unknown>
   readonly set: (block: string, values: Record<string, FieldValue>) => Effect.Effect<void, unknown>
   readonly submit: (block: string) => Effect.Effect<unknown, unknown>
   readonly run: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
   readonly status: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
-  /** Each field's name and value, as the form shows them. */
   readonly fields: (block: string) => Effect.Effect<ReadonlyArray<unknown>, unknown>
-  /** The error of each field that has one, by the field's name. */
   readonly errors: (block: string) => Effect.Effect<Record<string, string>, unknown>
 }
 
-/** A trusted session of `runbook` and the files beside it, in `/rb`. */
 const withSession = <A>(
   runbook: string,
   use: (s: Session) => Effect.Effect<A, unknown>,
@@ -211,7 +200,6 @@ const errorsOf = (blocks: ReadonlyArray<DocumentBlock>): ReadonlyArray<unknown> 
       : [],
   )
 
-/** The errors refusing `runbook`, or its blocks', as `errorsOf` gives them. */
 const openErrors = (runbook: string, files: Record<string, string> = {}) =>
   withSession(runbook, (s) => Effect.succeed(errorsOf(s.blocks)), files)
 
@@ -426,7 +414,6 @@ describe("Inputs", () => {
         ),
       { "vpc/boilerplate.yml": yaml },
     )
-    // Each variable's `x-schema` is on its second line: 3, 5, 7 and on.
     expect(warnings.slice(0, MAX_WARNINGS).map(([, , line]) => line)).toEqual(
       Array.from({ length: MAX_WARNINGS }, (_, index) => 3 + 2 * index),
     )
@@ -477,8 +464,7 @@ describe("Inputs", () => {
     ).toEqual([["config", [["badProp", 1, said]]]])
   })
 
-  // A suggestion compares the two names letter by letter: two this long
-  // would take minutes.
+  // A suggestion compares the two names letter by letter: two this long would take minutes.
   it("opens at once with a long `prefilledVariables` name beside a long field's, suggesting none", async () => {
     const started = performance.now()
     const errors = await openErrors(
@@ -586,11 +572,9 @@ describe("Inputs", () => {
     expect(await openErrors('<Inputs id="config" />')).toEqual([
       ["config", [["badChildren", 1, neither]]],
     ])
-    // Unfenced, the YAML is markdown.
     expect(await openErrors('<Inputs id="config">\nvariables:\n  - name: a\n</Inputs>')).toEqual([
       ["config", [["badChildren", 1, neither]]],
     ])
-    // YAML that doesn't parse is the one error: the block has YAML, at fault.
     expect(
       await openErrors(
         fenced('<Inputs id="config">', ["variables:", "  - name: a", "  b", "    - c"]),
@@ -695,7 +679,6 @@ describe("Inputs", () => {
         expect(own).toMatchObject({ class: "form", step: false, nestedIn: 0 })
         yield* s.set("own", { Region: "eu-west-1" })
         expect(yield* s.shown("deploy")).toBe("Region=eu-west-1")
-        // Another block that reads it gets its values live too.
         expect(yield* s.shown("later")).toBe("Region=eu-west-1")
       }),
     )
@@ -742,7 +725,6 @@ describe("Inputs", () => {
     ].join("\n\n")
     const runs = await withSession(runbook, (s) =>
       Effect.gen(function* () {
-        // The form is submitted while its default waits, and its reader waits for it.
         expect(yield* s.status("config")).toEqual({ _tag: "Idle" })
         expect(yield* s.submit("config")).toEqual({ _tag: "Submitted" })
         expect(yield* s.status("deploy")).toEqual({
@@ -901,10 +883,8 @@ describe("Inputs length and regex rules", () => {
   })
 
   it("counts a length in UTF-8 bytes, as Boilerplate does, a list's items and a map's entries; and checks a regex only against text", async () => {
-    // "é" is two bytes, "😀" four.
     expect(await errorOf("Code", "abé")).toBe("Must be exactly 3 characters long")
     expect(await errorOf("Code", "abc")).toBeUndefined()
-    // Three bytes in two characters.
     expect(await errorOf("Code", "éa")).toBeUndefined()
     expect(await errorOf("Tags", ["a", "b", "c"])).toBe("Must have 1 to 2 items")
     expect(await errorOf("Tags", ["A", "B"])).toBeUndefined()
@@ -1000,26 +980,17 @@ describe("Inputs length and regex rules", () => {
 })
 
 describe("Inputs regex rules on a value built to backtrack", () => {
-  // A backtracking engine takes time that grows with every character of
-  // these values (doubling, or by a power of the length); Go's RE2, which
-  // Boilerplate uses, takes time in proportion to the value. The engine
-  // counts no steps of a match, so time stands for work: 200 ms is about
-  // five times what opening a form takes, and each of these takes a
-  // backtracking engine seconds. A test's own timeout is long, so a slow
-  // engine fails on this bound and not on the runner's.
+  // RE2 counts no steps, so 200 ms stands for work: a backtracking engine takes seconds on these values.
   const LIMIT_MILLIS = 200
   const HOSTILE: ReadonlyArray<{
     readonly pattern: string
     readonly value: string
-    /** Whether the pattern matches the value, somewhere in it. */
     readonly matches: boolean
   }> = [
     { pattern: "^(a+)+$", value: `${"a".repeat(30)}!`, matches: false },
-    // The empty end of the value matches.
     { pattern: "(a|a)*$", value: `${"a".repeat(30)}!`, matches: true },
     { pattern: "(a|aa)+$", value: `${"a".repeat(5_000)}!`, matches: false },
     { pattern: String.raw`^(\w+\s?)*$`, value: `${"a".repeat(10_000)}!`, matches: false },
-    // Nineteen a's, where it needs twenty.
     { pattern: "(.*a){20}", value: `${"a".repeat(19)}${"b".repeat(400)}`, matches: false },
   ]
 
@@ -1059,7 +1030,6 @@ describe("Inputs regex rules on a value built to backtrack", () => {
 })
 
 describe("Inputs regex rules compile within the document's budget", () => {
-  /** The RE2 compiles `run` makes, counted. */
   const compiling = async <A>(run: (compiles: () => number) => Promise<A>): Promise<A> => {
     const compile = spyOn(RE2JS, "compile")
     try {
@@ -1091,7 +1061,6 @@ describe("Inputs regex rules compile within the document's budget", () => {
         runbook,
         (s) =>
           Effect.gen(function* () {
-            // ^[a-z]+$, ^[0-9]+$ and ^[A-Z]+$
             expect(compiles()).toBe(3)
             for (const value of ["a", "1", "b"]) {
               yield* s.set("inline", { A: value })
@@ -1105,7 +1074,6 @@ describe("Inputs regex rules compile within the document's budget", () => {
   })
 
   it("charges a form written in the runbook before one in a file, whichever comes first in the document", async () => {
-    // Nine of about 8,000 instructions between them, one over the budget.
     const patterns = Array.from({ length: 9 }, (_, i) =>
       `${String.fromCharCode(97 + i)}{1000}`.repeat(8),
     )
@@ -1127,7 +1095,6 @@ describe("Inputs regex rules compile within the document's budget", () => {
   })
 
   it("refuses a pattern that would take a document over its budget, naming the field and the budget, and compiles none after it", async () => {
-    // Each of these is about 8,000 instructions: eight fit in 65,536, the ninth doesn't.
     const patterns = Array.from({ length: 11 }, (_, i) =>
       `${String.fromCharCode(97 + i)}{1000}`.repeat(8),
     )
@@ -1143,7 +1110,6 @@ describe("Inputs regex rules compile within the document's budget", () => {
         }),
       ),
     )
-    // The ninth is compiled to learn its size; the tenth and eleventh are not.
     expect(compiled).toBe(9)
     expect(found.map(({ code }) => code)).toEqual(["badChildren", "badChildren", "badChildren"])
     found.forEach(({ message }, i) => {
@@ -1154,7 +1120,6 @@ describe("Inputs regex rules compile within the document's budget", () => {
 })
 
 describe("Inputs regex rules match each value once, and within a budget of work", () => {
-  /** The values RE2 is asked to match while `run` goes on, counted. */
   const matching = async <A>(run: (matched: () => number) => Promise<A>): Promise<A> => {
     const test = spyOn(RE2JS.prototype, "test")
     try {
@@ -1183,7 +1148,6 @@ describe("Inputs regex rules match each value once, and within a budget of work"
           yield* s.errors("config")
           yield* s.status("config")
           expect(matched()).toBe(2)
-          // A value the rule has seen again is the same answer.
           yield* s.set("config", { X: "abc" })
           yield* s.set("config", { X: "abcd" })
           expect(matched()).toBe(4)
@@ -1193,8 +1157,7 @@ describe("Inputs regex rules match each value once, and within a budget of work"
   })
 
   it("refuses to match a value that is too long for the size of its pattern, saying so, where a match would take seconds", async () => {
-    // 7,999 instructions: the most a pattern may be, near enough, and a value of one letter takes
-    // RE2 time in proportion to the product, about 6 s for the 100,000 characters below.
+    // 7,999 instructions is the most a pattern may be, and RE2 takes about 6 s on the 100,000 characters below.
     const pattern = "[ab]{1,1000}".repeat(4) + "[bc]"
     const runbook = fenced('<Inputs id="config">', [
       "variables:",
@@ -1211,7 +1174,6 @@ describe("Inputs regex rules match each value once, and within a budget of work"
             const error = (yield* s.errors("config"))["Account"]
             return { error, millis: performance.now() - start }
           })
-        // 400 characters: under MAX_MATCH_WORK for this pattern, so it is matched.
         const short = yield* errorOf(`${"a".repeat(399)}b`)
         expect(short.error).toBeUndefined()
         const long = yield* errorOf("a".repeat(100_000))

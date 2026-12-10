@@ -19,16 +19,6 @@ import {
   windowAssetType,
 } from "./runbookAssets.ts"
 
-// Layout, under a realpath'd temp root (macOS' /var is a symlink):
-//   outside/secret.txt
-//   work/runbook.mdx            <- the open runbook, session HOST
-//   work/link -> ../outside     <- e.g. shipped in a cloned runbook repo
-//   work/assets/ok.png
-//   work/assets/my image.png
-//   work/assets/leak.png   -> ../../outside/secret.txt
-//   work/assets/leak x.png -> ../../outside/secret.txt
-//   elsewhere/runbook.mdx       <- another open runbook, session OTHER
-//   elsewhere/assets/
 let root = ""
 let outside = ""
 let work = ""
@@ -58,7 +48,6 @@ const HOST = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
 const OTHER = "6ec0bd7f-11c0-43da-975e-2a8ad9ebae0b"
 
 describe("runbookAsset", () => {
-  /** HOST's session has the runbook in `runbookDir` open, and OTHER's the one in elsewhere/. */
   const sessions =
     (runbookDir: string): SessionRunbook =>
     (host) =>
@@ -71,7 +60,6 @@ describe("runbookAsset", () => {
       )
   const find = (url: string, runbookOf: SessionRunbook) =>
     Effect.runPromise(runbookAsset(url, runbookOf).pipe(Effect.provide(NodeFileSystemLive)))
-  /** Resolve `assetPath`, a path in assets/, as the open runbook's runbook-asset://<HOST>/<assetPath>. */
   const resolve = (assetPath: string, runbookDir = work) =>
     find(`runbook-asset://${HOST}/${assetPath}`, sessions(runbookDir))
 
@@ -101,8 +89,7 @@ describe("runbookAsset", () => {
   })
 
   it("refuses an outside symlink named with percent-encoding", async () => {
-    // Checking the still-encoded "leak%20x.png" (which does not exist) would
-    // pass, while the file it serves is the decoded name, a symlink out.
+    // Checking the still-encoded "leak%20x.png", which does not exist, would pass; the decoded one is a symlink out.
     expect(await resolve("leak%20x.png")).toBeUndefined()
   })
 

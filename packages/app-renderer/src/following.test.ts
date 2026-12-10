@@ -5,11 +5,6 @@ import { makeEngineClient } from "./engine.ts"
 import { dies, type FakeMain, fakeMain, fails } from "./fakeMain.ts"
 import { followingOf } from "./following.ts"
 
-// The window following a session: what it reads of the session's folder as it
-// starts, and what its Browse… and a form's Preview ask of the engine, against
-// a main that answers `GetSessionFolder`, `PickPath` and `PreviewMarkdown` as
-// a test says. Each answer is the JSON main sends.
-
 const SESSION = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
 const DRAWN = `sha256:${"1".repeat(64)}`
 const WORKING = "/work/sessions/3fa85f64"
@@ -61,7 +56,6 @@ const mainPicking = (picked: unknown, answers: Readonly<Record<string, unknown>>
     }
   })
 
-/** Follows the session `main` serves, once it has read its folder, and runs `use` on what it follows. */
 const following = <A>(
   main: FakeMain,
   use: (following: ReturnType<typeof followingOf>) => Effect.Effect<A>,
@@ -238,7 +232,6 @@ describe("entering a form's values", () => {
       Effect.all([
         followed.enter(block, { name: long }),
         followed.enter(block, {}, { name: [{ key: "k", value: long }] }),
-        // A view's values, as a page in an <Iframe> posts its outputs.
         Effect.map(followed.act(block, { _tag: "SetValues", values: { name: long } }), (line) => ({
           said: line,
         })),

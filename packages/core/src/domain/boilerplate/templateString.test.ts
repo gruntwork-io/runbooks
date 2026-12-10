@@ -2,10 +2,8 @@ import { describe, expect, it } from "bun:test"
 import { allStrings } from "../../test-utils/allStrings.ts"
 import { isTemplateString, templateExpressionAt } from "./templateString.ts"
 
-/** What a template string is: a `{{`, and a `}}` after it, across lines too. */
 const READING = /\{\{.*?\}\}/s
 
-/** The two alphabets the tests below read every short text of. */
 const BRACES_AND_QUOTES = ["{", "}", '"', "`", " ", "\n", "-"]
 const BRACES = ["{", "}", "\n"]
 
@@ -69,7 +67,6 @@ describe("isTemplateString", () => {
     const template = isTemplateString(text)
     const millis = performance.now() - began
     expect(template).toBe(false)
-    // Far above what it takes.
     expect(millis).toBeLessThan(2_000)
   })
 })

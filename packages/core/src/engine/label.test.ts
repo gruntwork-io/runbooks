@@ -40,7 +40,6 @@ it.each([
   ["AddAdditionalCommonVariables", "Add Additional Common Variables"],
   ["dbUrl", "DB URL"],
   ["DbPassword", "DB Password"],
-  // A capital, a lower-case letter and a number, split by an underscore, make one acronym.
   ["E_c2", "EC2"],
 ])("labels %s as %s", (name, label) => {
   expect(fieldLabel(name)).toBe(label)

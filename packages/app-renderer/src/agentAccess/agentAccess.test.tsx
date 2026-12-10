@@ -6,10 +6,6 @@ import { fails, type FakeMain, fakeMain } from "../fakeMain.ts"
 import { installDom } from "../testDom.ts"
 import { agentAccessOf } from "./control.ts"
 
-// The window's agent access, in a jsdom page (testDom.ts), over the real
-// engine client and a main at the bridge that answers `ChangeSettings` as a
-// test says and streams `WatchSettings` and `WatchAgentListener` when a test
-// sends. Each value is the JSON main sends.
 const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
@@ -41,17 +37,14 @@ const settingsView = (access: Access) => ({
   problems: [],
 })
 
-/** Main's answer to a `ChangeSettings` it saved: the settings, as `before`, with the change made. */
 const saved = (payload: unknown, before: Access = {}) => ({
   _tag: "Changed",
   settings: settingsView({ ...before, ...(payload as { readonly changes: Access }).changes }),
 })
 
-/** Agent access as main sends it: the listener at `listener`, and no agent acting. */
 const quiet = (listener: unknown) => ({ listener, agent: null })
 
 const URL = "http://127.0.0.1:47821/mcp"
-/** A headers file in a folder whose name has a quote, which the shell command must keep. */
 const HEADERS_FILE = "/data/it's here/agent-mcp-headers.json"
 
 let scope: Scope.Closeable | undefined
@@ -61,10 +54,6 @@ afterEach(async () => {
   scope = undefined
 })
 
-/**
- * The window's agent access over a main whose `ChangeSettings` answer is
- * `answer`'s, once main is following its settings and its listener.
- */
 async function shown(answer: (payload: unknown) => unknown = saved) {
   const main = fakeMain(
     (tag, payload) => (tag === "ChangeSettings" ? answer(payload) : undefined),
@@ -81,7 +70,6 @@ async function shown(answer: (payload: unknown) => unknown = saved) {
   return { main, control }
 }
 
-/** Streams `values`, then waits for the page to take them in. */
 const streamed = (main: FakeMain, tag: string, ...values: ReadonlyArray<unknown>) =>
   act(async () => {
     main.stream(tag, values)
@@ -115,7 +103,6 @@ describe("the AI Agent Access dialog", () => {
     expect(changesAsked(main)).toEqual([{ changes: { agentAccess: true } }])
     await waitFor(() => expect(enabled().disabled).toBe(true))
     expect(confirming().disabled).toBe(true)
-    // Not on until the engine says so.
     expect(enabled().checked).toBe(false)
 
     await act(async () => {
@@ -141,7 +128,6 @@ describe("the AI Agent Access dialog", () => {
     const { main, control } = await shown()
     const description = () => dialog().querySelector("p")?.textContent ?? ""
     act(() => control.open())
-    // Neither, before the settings are read.
     expect(description()).not.toContain("approve")
     expect(description()).not.toContain("without asking")
     await streamed(main, "WatchSettings", settingsView({ agentAccess: true }))
@@ -196,7 +182,6 @@ describe("the AI Agent Access dialog", () => {
   })
 
   describe("its copy icons", () => {
-    /** The dialog while agents can reach the app, and a clipboard that keeps what it is given, or refuses it. */
     async function listening() {
       const clipboard = { written: [] as string[], refuse: false }
       Object.defineProperty(navigator, "clipboard", {
@@ -223,7 +208,6 @@ describe("the AI Agent Access dialog", () => {
     })
 
     const icon = (name: string) => within(dialog()).getByRole("button", { name })
-    /** The box an icon copies from: the one the icon sits in, as the dialog draws it. */
     const boxOf = (name: string) => icon(name).parentElement?.firstElementChild
 
     it("copies the command and the configuration, each as its box shows it, from an icon that says which", async () => {
@@ -250,7 +234,6 @@ describe("the AI Agent Access dialog", () => {
           },
         },
       })
-      // Neither copy holds the token.
       expect(clipboard.written.join("\n")).not.toContain("Bearer")
     })
 
@@ -334,7 +317,6 @@ describe("the AI Agent Access dialog", () => {
       "The setting could not be saved, so it is as it was: ENOSPC: no space left",
       "The engine doesn't take ChangeSettings from this window, so the setting is as it was.",
     ])
-    // The next change, asked and not yet answered, takes the reason away.
     await user.click(enabled())
     await waitFor(() => expect(enabled().disabled).toBe(true))
     expect(within(dialog()).queryByText(/as it was|doesn't change it/)).toBeNull()
@@ -351,7 +333,6 @@ describe("the AI Agent Access dialog", () => {
     await streamed(main, "WatchSettings", settingsView({}))
     const styles = document.querySelectorAll("style").length
     act(() => control.open())
-    // Modal to the person and to assistive technology, though not to Radix.
     expect(dialog().getAttribute("aria-modal")).toBe("true")
     await Bun.sleep(10)
     expect(document.querySelectorAll("style").length).toBe(styles)
@@ -359,7 +340,6 @@ describe("the AI Agent Access dialog", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
     expect(screen.queryByTestId("agent-access-backdrop")).toBeNull()
 
-    // Focus leaving it closes it too, so nothing behind it is reached with it open.
     const behind = document.body.appendChild(document.createElement("button"))
     try {
       act(() => control.open())
@@ -406,7 +386,6 @@ describe("the agent access indicator", () => {
       agent: { lastAction: { command: "SetValues", block: "config" } },
     })
     expect(line()).toBe("AI agent connected · Filled in config")
-    // Two minutes on, the engine says no agent is acting.
     await streamed(main, "WatchAgentListener", quiet(listening))
     expect(line()).toBe("AI agent access is on")
   })

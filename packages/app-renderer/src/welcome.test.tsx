@@ -4,8 +4,6 @@ import { makeEngineClient } from "./engine.ts"
 import { fakeMain } from "./fakeMain.ts"
 import { installDom } from "./testDom.ts"
 
-// What the welcome screen shows, in a jsdom page (testDom.ts). What its
-// buttons ask of main is welcomeWays.test.tsx's.
 const uninstall = installDom()
 afterAll(uninstall)
 const { cleanup, render, screen, within } = await import("@testing-library/react")

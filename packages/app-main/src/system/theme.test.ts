@@ -66,7 +66,6 @@ describe("the window's frame", () => {
   })
 })
 
-/** A window and a native theme that record what is asked of them, as Electron's would do it. */
 function standIns() {
   const asked: Array<readonly [string, unknown]> = []
   const updated = new Set<() => void>()

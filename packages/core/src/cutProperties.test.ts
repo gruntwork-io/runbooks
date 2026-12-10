@@ -8,32 +8,9 @@ import {
 } from "./document/invisible.ts"
 import { namedWord } from "./domain/exec/blockEnv.ts"
 
-// A runbook's text, cut to a limit for a message, a label or a tooltip, is
-// cut by UTF-16 code units, and the cut must not leave half a character, a
-// mark that names nothing or a character a reader doesn't see written as it
-// is. Hand-picked texts miss the places where those meet, such as a keycap
-// (a digit, U+FE0F, U+20E3) cut after its U+FE0F, so this test holds
-// `cutText`, `markedOneLineWithin` and `namedWord` to their contracts over
-// every text of one, two or three of the characters that break them, at
-// every limit from 0 to 14, a limit shorter than most marks.
-//
-// `cutText` returns the exact start of the text. `markedOneLineWithin` and
-// `namedWord` return the whole text, marked or named, when it fits, and
-// otherwise its longest start that fits, then `…`: each property says which
-// start, so a function that keeps the right length of the wrong text fails.
-
 const atom = (...codePoints: ReadonlyArray<number>): string => String.fromCodePoint(...codePoints)
 
-/**
- * The pieces a text is made of: a letter, a letter with a mark, an emoji
- * (two code units), a family joined by ZWJ (eight), England's flag, a black
- * flag and its tag characters (fourteen), a bare ZWJ, a keycap, a `#` with
- * its emoji selector, a bidi override, a zero-width space, a line break, a
- * tab, each half of a surrogate pair alone, and a backtick. The family and
- * the flag are recommended emoji sequences, whose ZWJ and tag characters are
- * written as they are; any other ZWJ or tag is named, so a bare ZWJ beside an
- * emoji, or a cut of a sequence, makes one.
- */
+/** The family and the flag are recommended emoji sequences, whose ZWJ and tag characters stay as written. */
 const ATOMS: ReadonlyArray<string> = [
   "a",
   atom(0xe9),
@@ -59,16 +36,13 @@ const TEXTS: ReadonlyArray<string> = ATOMS.flatMap((first) => [
 
 const MAXES: ReadonlyArray<number> = Array.from({ length: 15 }, (_, max) => max)
 
-/** A surrogate with no partner: no UTF-8 holds one. With the `u` flag a whole character past U+FFFF is not a match. */
+/** A lone surrogate, which no UTF-8 holds: with the `u` flag a whole character past U+FFFF is not a match. */
 const LONE_SURROGATE = /[\uD800-\uDFFF]/u
 
-/** A line break or a tab, which a one-line text holds none of. */
 const LINE_OR_TAB = /[\n\r\t]/
 
-/** A digit, `#` or `*` and its U+FE0F, last: a keycap cut before its U+20E3. */
 const KEYCAP_CUT_AFTER_SELECTOR = new RegExp(`[0-9#*]${atom(0xfe0f)}$`, "u")
 
-/** What a function gave that breaks a property, and, for a property that says exactly what it should be, what it should have been. */
 interface Mismatch {
   readonly result: string
   readonly expected?: string
@@ -83,7 +57,6 @@ type Failure = Mismatch & {
 const differs = (result: string, expected: string): Mismatch | undefined =>
   result === expected ? undefined : { result, expected }
 
-/** What `cutText` is: the first `max` code units of the text, one fewer when that parts a surrogate pair. */
 const startOf = (text: string, max: number): string => {
   const length = Math.min(text.length, max)
   const parts =
@@ -94,11 +67,7 @@ const startOf = (text: string, max: number): string => {
   return text.slice(0, parts ? length - 1 : length)
 }
 
-/**
- * The longest start of `text`, in whole code points, that `fits`, and that
- * doesn't end between a keycap's U+FE0F and its U+20E3: a start that does
- * marks and names the U+FE0F alone, longer than the keycap it cuts.
- */
+/** A start ending between a keycap's U+FE0F and U+20E3 names the U+FE0F alone, longer than the keycap it cuts. */
 const longestStart = (text: string, fits: (start: string) => boolean): string => {
   const characters = Array.from(text)
   for (let length = characters.length; length >= 0; length--) {
@@ -110,7 +79,6 @@ const longestStart = (text: string, fits: (start: string) => boolean): string =>
   return ""
 }
 
-/** What `markedOneLineWithin` is: the whole text marked when it fits in `max`, else its longest start whose marks fit in one less, then `…`. */
 const markedWithin = (text: string, max: number): string => {
   const whole = markedOneLine(text)
   if (whole.length <= max) return whole
@@ -118,18 +86,11 @@ const markedWithin = (text: string, max: number): string => {
   return `${markedOneLine(start)}…`
 }
 
-/**
- * A recommended emoji sequence that holds a ZWJ or a tag character, which a
- * text keeps as it is, or else a character `namedWord` writes as its name: an
- * invisible one, a lone surrogate, a tab or a line break. The sequences are
- * the properties alone, which `invisible.ts` reads behind a lookahead.
- */
 const NAMED_CHARACTER = new RegExp(
   String.raw`\p{RGI_Emoji_ZWJ_Sequence}|\p{RGI_Emoji_Tag_Sequence}|(${INVISIBLE_CHARACTER.source}|[\uD800-\uDFFF]|[\t\n\r])`,
   "gv",
 )
 
-/** `text` with each character `namedWord` names written as `<U+XXXX>`, and each emoji sequence as it is. */
 const displayed = (text: string): string =>
   text.replace(NAMED_CHARACTER, (matched: string, character: string | undefined) =>
     character === undefined
@@ -137,13 +98,11 @@ const displayed = (text: string): string =>
       : `<U+${(character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}>`,
   )
 
-/** `text` with each `<U+XXXX>` read back as the character it names. */
 const readBack = (text: string): string =>
   text.replace(/<U\+([0-9A-F]{4,6})>/g, (_name, hex: string) =>
     String.fromCodePoint(Number.parseInt(hex, 16)),
   )
 
-/** What `namedWord` is: the whole text named when it fits in `max`, else its longest start whose names fit in `max`, then `…`. */
 const namedWithin = (text: string, max: number): string => {
   const whole = displayed(text)
   if (whole.length <= max) return whole
@@ -151,12 +110,9 @@ const namedWithin = (text: string, max: number): string => {
   return `${displayed(start)}…`
 }
 
-/** A property of one of the three functions: its name, the fix when it fails, and what it finds wrong with a result. */
 interface Property {
   readonly name: string
-  /** What to change, in a failure's words. */
   readonly fix: string
-  /** The mismatch when `text` at `max` breaks the property, and nothing when it holds. */
   readonly broken: (text: string, max: number) => Mismatch | undefined
 }
 
@@ -242,7 +198,6 @@ const PROPERTIES: ReadonlyArray<Property> = [
   },
 ]
 
-/** A case that fails today, matched by what fails: the property, the text, the limit and the result. */
 interface Exemption {
   readonly name: string
   readonly exempts: (failure: Failure) => boolean
@@ -275,7 +230,6 @@ const failuresOf = ({ name, broken }: Property): ReadonlyArray<Failure> =>
 
 const CASES = TEXTS.length * MAXES.length
 
-/** The first of the failures a property has, as a reader reads them. */
 const SHOWN = 4
 
 describe("cutText, markedOneLineWithin and namedWord", () => {

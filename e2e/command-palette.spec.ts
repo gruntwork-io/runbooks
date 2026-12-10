@@ -1,24 +1,9 @@
-/**
- * The command palette in the window, end to end, on a runbook with a few
- * sections far enough apart that the last starts off screen. The Header menu's
- * item opens it; Jump to section scrolls the runbook, and so does typing
- * a heading's name; the last row and Find in page hand the focus to the
- * find bar. View > Command Palette… opens and closes it, and Escape
- * closes it; a theme command applies.
- *
- * These open it by the key, check the menu item, and check that the key
- * toggles it, and that
- * Go to chapter… and Jump to section follow the chapter shown. The page's
- * Content-Security-Policy refuses nothing meanwhile: a
- * modal dialog's or menu's `<style>` would be refused.
- */
 import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication, Page } from "@playwright/test"
 import { runInMain } from "./main-process.ts"
 import { expect, expectCleanRunbook, runbookHeading, test, trust } from "./fixtures.ts"
 
-/** Sections far enough apart that the last one starts off screen. */
 const RUNBOOK = [
   "# Command palette",
   "## Prepare",
@@ -29,18 +14,12 @@ const RUNBOOK = [
   "Verify that the deployment worked.",
 ].join("\n\n")
 
-/** The runbook, `RUNBOOK` unless given, written to a folder of the test's own. */
 function written(folder: string, runbook = RUNBOOK): string {
   fs.mkdirSync(folder, { recursive: true })
   fs.writeFileSync(path.join(folder, "runbook.mdx"), runbook)
   return fs.realpathSync(folder)
 }
 
-/**
- * Records what the page's Content-Security-Policy refuses from now on, as
- * the directive and what it blocked, and returns a reader of it (as
- * inputs.spec.ts's).
- */
 async function watchPolicy(page: Page): Promise<() => Promise<string[]>> {
   await page.evaluate(() => {
     const refused: string[] = []
@@ -54,14 +33,12 @@ async function watchPolicy(page: Page): Promise<() => Promise<string[]>> {
 
 const palette = (page: Page) => page.getByRole("dialog", { name: "Command Palette" })
 
-/** Cmd+K on macOS, Ctrl+K elsewhere, and waits for the palette's search to take the focus. */
 async function openPalette(page: Page) {
   await page.keyboard.press("ControlOrMeta+k")
   await expect(palette(page)).toBeVisible()
   await expect(palette(page).getByRole("combobox")).toBeFocused()
 }
 
-/** Types `query` and runs the first matching command. */
 async function run(page: Page, query: string) {
   await page.keyboard.type(query)
   await page.keyboard.press("Enter")
@@ -84,7 +61,6 @@ test.describe("Command palette", () => {
     expect(await refused()).toEqual([])
   })
 
-  /** View > Command Palette…, the system package's menu item, by its id. */
   const clickPaletteMenuItem = () =>
     runInMain(
       app,
@@ -125,7 +101,6 @@ test.describe("Command palette", () => {
       width: window.innerWidth,
       height: window.innerHeight,
     }))
-    // Over the backdrop, in the window's corner, away from the palette.
     await page.mouse.move(width - 20, height - 20)
     await openPalette(page)
     await page.mouse.wheel(0, 600)
@@ -146,7 +121,6 @@ test.describe("Command palette", () => {
     await expect(palette(page)).toBeVisible()
     await expect(palette(page).getByRole("combobox")).toBeFocused()
 
-    // Escape gives the focus back to the menu's button, once the palette has gone.
     await page.keyboard.press("Escape")
     await expect(palette(page)).toBeHidden()
     await expect(menu).toBeFocused()
@@ -206,7 +180,6 @@ test.describe("Command palette", () => {
     await expect(palette(page)).toBeHidden()
     await expect(page.getByRole("textbox", { name: "Find in page" })).toBeFocused()
 
-    // Keys typed right away land in the find bar, not on the page.
     await page.keyboard.type("Verify")
     await expect(page.getByRole("search").getByRole("status")).toHaveText("1 of 2")
   })
@@ -268,7 +241,6 @@ test.describe("Command palette in a runbook with chapters", () => {
 })
 
 test.describe("Command palette in a runbook with a closed <details>", () => {
-  /** A heading inside an author's closed <details>, between two outside it. */
   const FOLDED = [
     "# Folded",
     "<details>\n<summary>\nMore\n</summary>\n\n## Hidden step\n\nInside the details.\n\n</details>",

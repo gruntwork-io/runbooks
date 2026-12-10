@@ -3,10 +3,6 @@ import { Effect, Stream } from "effect"
 import type { EngineClient } from "@runbooks/core/protocol"
 import { type EngineBridge, makeEngineClient } from "./engine.ts"
 
-// The window's client over a stand-in bridge, behind which the test plays
-// main: it reads each message the client sends and answers in the JSON main
-// sends.
-
 interface Sent {
   readonly _tag: string
   readonly id?: string | number
@@ -36,11 +32,6 @@ const success = (requestId: string | number | undefined, value: unknown) => ({
   exit: { _tag: "Success", value },
 })
 
-/**
- * A bridge to a stand-in main, which `answer` plays: it gets each message
- * the client sends, and a way to reply, which delivers on a later turn as
- * IPC does.
- */
 const fakeBridge = (answer: (sent: Sent, reply: (message: unknown) => void) => void = () => {}) => {
   const listeners = new Set<(message: string) => void>()
   const sent: Sent[] = []

@@ -6,11 +6,6 @@ import { type FakeMain, fails, fakeMain } from "../fakeMain.ts"
 import type { CommandSource } from "../palette/commands.ts"
 import { installDom } from "../testDom.ts"
 
-// The system package's palette commands (commands.ts) in the window
-// (app.tsx), over a main with no runbook open that records each app command
-// the window sends (`SendAppCommand`), and Close Runbook
-// (sessions/windowCommands.ts), over a main with one open that the
-// Sessions dialog switches from.
 const uninstall = installDom()
 afterAll(uninstall)
 const { App } = await import("../app.tsx")
@@ -59,7 +54,6 @@ const VIEW = {
   problems: [],
 }
 
-/** The window over `main`, with `sources` of its engine, once it shows `heading`. */
 async function windowOver(
   main: FakeMain,
   heading: string,
@@ -78,7 +72,6 @@ async function windowOver(
 
 const WELCOME = "Open a runbook to get started."
 
-/** The window over `main`, with no runbook open, and the palette open over `sources`. */
 async function paletteOver(
   main: FakeMain,
   sources: (engine: EngineClient) => ReadonlyArray<CommandSource> = () => COMMAND_SOURCES,
@@ -88,7 +81,6 @@ async function paletteOver(
   return user
 }
 
-/** The Header menu's items and separators, opened, as their text says them. */
 const menuItems = () =>
   [...screen.getByRole("menu").querySelectorAll("[role=menuitem], [role=separator]")].map((each) =>
     each.getAttribute("role") === "separator"
@@ -96,7 +88,6 @@ const menuItems = () =>
       : `${each.textContent}${each.getAttribute("aria-disabled") === "true" ? " (disabled)" : ""}`,
   )
 
-/** The rows of the palette's group `heading`, as their text says them. */
 const groupRows = (heading: string) => {
   const palette = screen.getByRole("dialog", { name: "Command Palette" })
   const group = [...palette.querySelectorAll("[cmdk-group]")].find(
@@ -177,7 +168,6 @@ describe("the palette's version row", () => {
 })
 
 describe("Close Runbook", () => {
-  /** The CloseSession payloads the window sent: none, as main closes the runbook. */
   const closes = (main: FakeMain) =>
     main.asked.filter(({ tag }) => tag === "CloseSession").map(({ payload }) => payload)
 
@@ -189,11 +179,6 @@ describe("Close Runbook", () => {
     openedBy: "person",
   }
 
-  /**
-   * A main with `s-1` open, Deploy, and `s-2` saved, Verify, which the
-   * Sessions dialog's switch opens in its place (`ResumeSession`). The
-   * engine then lists `s-2` alone. SendAppCommand answers `sending`.
-   */
   const switchingMain = (sending: unknown = null) => {
     let open: ReadonlyArray<typeof OPEN> = [OPEN]
     const heading = (session: unknown) => (session === "s-2" ? "Verify" : "Deploy")

@@ -5,23 +5,14 @@ import { PORTED_AS, SECURITY_TESTS } from "./security-tests.ts"
 
 const ROOT = path.resolve(import.meta.dir, "..")
 
-/** The new tree's test files, by their path from the root, with their source. */
 const NEW_TESTS: ReadonlyArray<readonly [string, string]> = [
   ...new Bun.Glob("{packages,blocks}/**/*.test.{ts,tsx}").scanSync(ROOT),
 ].map((file) => [file, readFileSync(path.join(ROOT, file), "utf8")] as const)
 
-/**
- * A call that runs a test or suite, starting its line and opened right before
- * the name: `it(`, `test(`, `describe(`, or a table's `it.each(rows)(`. Not
- * `.skip`, `.todo` or `.if`, which may not run it, nor a comment or a string
- * that only holds the name.
- */
 const RUNS = /\n[ \t]*(?:it|test|describe)(?:\.each\([^\n]*\))?\s*\(\s*$/
 
-/** How far before a name its call may open: past any line break between them. */
 const LOOK_BACK = 200
 
-/** Whether `source` runs a test or suite with exactly this name, in any quote style. */
 const declares = (source: string, name: string) =>
   [`"${name}"`, `'${name}'`, `\`${name}\``].some((quoted) => {
     for (let at = source.indexOf(quoted); at !== -1; at = source.indexOf(quoted, at + 1)) {
@@ -31,7 +22,6 @@ const declares = (source: string, name: string) =>
     return false
   })
 
-/** Whether the new tree declares the listed test `name`: under it, or under the name PORTED_AS gives, in its file. */
 const ported = (name: string): boolean => {
   const port = PORTED_AS[name]
   return port === undefined

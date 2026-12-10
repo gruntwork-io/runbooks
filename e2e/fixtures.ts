@@ -39,61 +39,21 @@ export { expect }
 const OUT = path.join(import.meta.dirname, "..", "app-out")
 const MAIN = path.join(OUT, "main", "index.js")
 
-/**
- * Chromium's switch for an in-memory safeStorage key. macOS asks for the
- * login Keychain once the Electron binary changes, and that prompt blocks
- * main until someone answers it. Other platforms ignore it.
- */
+/** Chromium's in-memory safeStorage key: macOS otherwise prompts for the login Keychain and blocks main. */
 const MOCK_KEYCHAIN = "--use-mock-keychain"
 
-/** Loaded into main ahead of the app: `app.whenReady()` waits for `runbooksE2eStart()`. */
 const START_GATE = path.join(import.meta.dirname, "start-gate.mjs")
 
-/** The renderer's page, as the window shows it: from the app's own scheme (packages/app-main/src/pageScheme.ts). */
 export const PAGE = `${APP_PAGES}index.html`
 
 export interface Launched {
   readonly app: ElectronApplication
   readonly page: Page
-  /**
-   * What the main process has written to its standard output and error so
-   * far, from when its app starts: all of it but what main writes as it
-   * loads, before `app.whenReady()`. A packaged launch's throws: with no
-   * start gate the fixture listens only once the app runs, so it can miss
-   * any of main's output, and an assertion that output holds no secret
-   * would pass on nothing. It holds what Chromium's processes write to the
-   * same streams too, which on Linux CI can land between two lines of one
-   * message of main's: read a message of several lines with `mainOutput`.
-   */
   readonly output: () => string
-  /**
-   * What main's own code has written to its standard output and error so
-   * far, in order, from where main starts (start-gate.mjs), and none of
-   * what other processes wrote to the same streams. It reads through main,
-   * so it settles later, as `expect.poll` takes it. A packaged launch has
-   * no start gate: it rejects.
-   */
   readonly mainOutput: () => Promise<string>
-  /**
-   * The errors this app's page has logged so far, as the teardown's check
-   * counts them (`consoleErrors`), in the order Playwright heard them.
-   */
   readonly errors: () => ReadonlyArray<LoggedError>
 }
 
-/**
- * How a test launches the app. By default it passes `--user-data-dir`
- * naming the test's folder. `defaultUserData` launches without it, with the
- * environment added, to see where the app keeps its user data by itself.
- * `env` adds to the app's environment, `args` to its command line, as a
- * runbook to open, and `cwd` is the folder it starts in. `settings` are
- * written to the settings file in `userDataDir` before the launch, as the
- * app saves them: the settings a person changed, the rest their defaults.
- * `beforeStart` runs once the app's top level has run and before its start is
- * released (start-gate.mjs), so a test can do what the OS does to an app
- * that is not ready yet, as macOS's `open-file` for a double-click that
- * starts it. A packaged app has no start gate, so it takes none.
- */
 export interface LaunchOptions {
   readonly defaultUserData?: { readonly env: Readonly<Record<string, string>> }
   readonly env?: Readonly<Record<string, string>>
@@ -106,11 +66,8 @@ export interface LaunchOptions {
 /** The settings file's version (SETTINGS_VERSION in packages/core/src/engine/settings.ts). */
 const SETTINGS_VERSION = 1
 
-/** How a launch that opens no window ended. */
 export interface Ended {
-  /** The exit code, or null when a signal ended it. */
   readonly code: number | null
-  /** What it wrote to its standard output and error. */
   readonly output: string
 }
 
@@ -128,42 +85,14 @@ const ENDED_WITHIN = 30_000
  */
 export const FIRST_DRAW = { timeout: 30_000 }
 
-/** What the teardown's check of the window's errors says when it fails. */
 const CONSOLE_CHECK =
   "The window logged errors the test doesn't expect (unexpected), or didn't log ones it does (unmatched). Fix the window, or name each error the test logs on purpose with test.use({ consoleErrors: { named: [...] } })"
 
 export const test = base.extend<{
-  /**
-   * The packaged app's executable to launch in place of the build in
-   * app-out/, from a config's `use`; none unless set. A packaged app loads
-   * no `-r` module, so its launches have no start gate: `output` throws,
-   * and the window's first page may log before the fixture hears it.
-   */
   packagedApp: string | undefined
-  /**
-   * The errors the window logs on purpose in this test, each a pattern its
-   * text matches, set with `test.use({ consoleErrors: { named: [...] } })`
-   * in a describe of the test's own; none unless set. After the test, each
-   * error the app's page logged in an app it launched (a console message
-   * of type "error", or an exception nothing caught) must match one, and
-   * each must match one. The patterns sit in an object: Playwright would
-   * misread a list of them (`NamedErrors`).
-   */
   consoleErrors: NamedErrors
-  /**
-   * A user data folder of the test's own, in its output folder, removed
-   * after it. A worker killed mid-test (a teardown past its timeout) leaves
-   * it to the next run, which empties the output folder.
-   */
   userDataDir: string
-  /** Launches the app, on `userDataDir` unless told otherwise, and waits for its page. Each app still open is closed after the test. */
   launch: (options?: LaunchOptions) => Promise<Launched>
-  /**
-   * Launches the app again on `userDataDir` with `args`, from `cwd` (this
-   * process's folder unless told otherwise), as a person would while it
-   * runs, and waits for that launch to end. It opens no window, so
-   * Playwright does not drive it.
-   */
   launchAgain: (args: ReadonlyArray<string>, options?: { readonly cwd?: string }) => Promise<Ended>
 }>({
   packagedApp: [undefined, { option: true }],
@@ -207,7 +136,6 @@ export const test = base.extend<{
       })
       open.add(app)
       app.on("close", () => open.delete(app))
-      // Heard from before the start, so the window's first page load is too.
       const heard: LoggedError[] = []
       const hear = (error: LoggedError) => {
         heard.push(error)
@@ -239,7 +167,6 @@ export const test = base.extend<{
       app.process().stderr?.on("data", keep)
       if (packagedApp === undefined) {
         if (beforeStart !== undefined) {
-          // Settles once the app's top level has run, and so registered what it listens for.
           await readFromMain(
             app,
             async () => {
@@ -297,17 +224,11 @@ export const test = base.extend<{
         errors: () => ofTheApp(heard),
       }
     })
-    // A page's console messages reach Playwright over that page's own
-    // session, and what a test reads through main (runAsPage) over another,
-    // so a test can end before the last message its page logged is heard.
-    // A round trip on each app page's session hands over every message the
-    // page logged before it. A page that can't answer (closed, crashed, or
-    // between documents) has nothing more to hand over on it.
+    // Console messages arrive over each page's own session, so a round trip on it hands over any still unheard.
     for (const app of open)
       for (const shown of app.windows())
         if (shown.url().startsWith(APP_PAGES))
           await shown.evaluate(() => undefined).catch(() => undefined)
-    // Read before the apps close: what a window logs as the teardown closes it is no test's.
     const verdict = verdictOf(logged, named)
     for (const app of open) await app.close()
     expect(verdict, CONSOLE_CHECK).toEqual({ unexpected: [], unmatched: [] })
@@ -317,7 +238,6 @@ export const test = base.extend<{
       (args, options = {}) =>
         new Promise((resolve, reject) => {
           const switches = [MOCK_KEYCHAIN, `--user-data-dir=${userDataDir}`, ...args]
-          // Chromium's sandbox stays on: nothing here passes --no-sandbox.
           const child = spawn(
             packagedApp === undefined ? electronBinary() : packaged(packagedApp),
             packagedApp === undefined ? [MAIN, ...switches] : switches,
@@ -344,21 +264,18 @@ export const test = base.extend<{
   },
 })
 
-/** `executable`, a packaged app's, once it is there. */
 function packaged(executable: string): string {
   if (!fs.existsSync(executable))
     throw new Error(`No packaged app at ${executable}: \`just package-local\` makes it.`)
   return executable
 }
 
-/** The Electron binary, as Playwright finds it: the electron package's main export. */
 function electronBinary(): string {
   const binary: unknown = createRequire(import.meta.url)("electron")
   if (typeof binary !== "string") throw new Error("The electron package did not name its binary.")
   return binary
 }
 
-/** This process's environment, less the names it holds no value for. */
 function definedEnvironment(): Record<string, string> {
   return Object.fromEntries(
     Object.entries(process.env).filter(
@@ -367,12 +284,7 @@ function definedEnvironment(): Record<string, string> {
   )
 }
 
-/**
- * What `script` gives when it runs as the page's own script. Code that
- * page.evaluate runs is DevTools code, which Chromium lets evaluate strings
- * whatever the page's CSP says, so this runs it through the window's
- * executeJavaScript.
- */
+/** Code page.evaluate runs is DevTools code, which Chromium lets evaluate strings whatever the CSP says. */
 export function runAsPage(app: ElectronApplication, script: string): Promise<unknown> {
   return readFromMain(
     app,
@@ -385,11 +297,6 @@ export function runAsPage(app: ElectronApplication, script: string): Promise<unk
   )
 }
 
-/**
- * Clicks the native menu item at `labels`, a top-level menu and then an
- * item in it, as a click in the menu bar does: with the app's window
- * focused.
- */
 export function clickMenuItem(app: ElectronApplication, labels: readonly string[]): Promise<void> {
   return runInMain(
     app,
@@ -409,15 +316,10 @@ export function clickMenuItem(app: ElectronApplication, labels: readonly string[
   )
 }
 
-/**
- * A heading in the runbook's own text, by its name. `getByRole`'s `name`
- * matches any heading whose name holds it, case aside, and a note or prompt
- * outside the runbook's body may have one. So this looks in the body alone.
- */
+/** getByRole's `name` matches any heading whose name holds it, so a note or prompt outside the body could match. */
 export const runbookHeading = (page: Page, name: string): Locator =>
   page.locator(".runbook-body").getByRole("heading", { name })
 
-/** Waits for `page`'s first draw after it loads: the window launched or reloaded, or another opened. */
 export async function expectFirstDraw(page: Page): Promise<void> {
   await expect(
     page.getByRole("banner").getByRole("img", { name: "Gruntwork Runbooks" }),
@@ -425,21 +327,12 @@ export async function expectFirstDraw(page: Page): Promise<void> {
   ).toBeVisible(FIRST_DRAW)
 }
 
-/** Trusts the runbook through the trust prompt. */
 export async function trust(page: Page) {
   const prompt = page.getByRole("region", { name: "Trust this runbook" })
   await prompt.getByRole("button", { name: "I trust this runbook" }).click()
   await expect(prompt).toHaveCount(0)
 }
 
-/**
- * Asserts the window draws the runbook it has open with nothing wrong in
- * it, once it has drawn the runbook or failed to: not the Failed view
- * (app.tsx), in its Warnings list exactly `warnings`, in order, none unless
- * given, no note on parts it can't show (runbook.tsx), and no block's
- * Configuration errors (frame.tsx). It waits `timeout` for the draw,
- * expect's own unless given.
- */
 export async function expectCleanRunbook(
   page: Page,
   {
@@ -456,7 +349,6 @@ export async function expectCleanRunbook(
     "Warnings",
   ).toHaveText(warnings)
   await expect(page.locator(".unknown-parts"), "the parts the window can't show").toHaveText([])
-  // A chapter not shown hides its blocks, and their errors count too.
   await expect(
     page
       .getByRole("list", { name: "Configuration errors", includeHidden: true })
@@ -465,7 +357,6 @@ export async function expectCleanRunbook(
   ).toHaveText([])
 }
 
-/** Has main record every message it sends the app's window, and returns a reader of them. */
 export async function recordSentToPage(app: ElectronApplication): Promise<() => Promise<string[]>> {
   await runInMain(
     app,
@@ -486,34 +377,19 @@ export async function recordSentToPage(app: ElectronApplication): Promise<() => 
     readFromMain(app, () => [...(Reflect.get(globalThis, "sentToPage") as string[])], undefined)
 }
 
-/** A message the page's preload got from main, as `recordReceivedByPage` records it. */
 export interface Received {
-  /** How it came: to a listener on a channel, or as the reply to an `invoke` or a `sendSync`. */
   readonly via: "message" | "invoke" | "sendSync"
   readonly channel: string
-  /** The MessagePorts it carried: a port would bring further messages past the recorder. */
   readonly ports: number
-  /** Each of its arguments, or the reply: a string, or what kind of value it was instead. */
   readonly args: ReadonlyArray<string | { readonly notAString: string }>
 }
 
-/** What the page's preload got from main, and each listener on `ipcRenderer` the recorder did not wrap. */
 export interface ReceivedByPage {
   readonly received: ReadonlyArray<Received>
-  /** The channel of each such listener: a message to it would reach the preload unrecorded. */
   readonly unwrapped: ReadonlyArray<string>
 }
 
-/**
- * The recorder, as a preload of the window's session: it runs in the
- * preload's world before the app's preload, on the same `ipcRenderer`.
- * Electron hands a message on a public channel, whatever sent it
- * (`webContents.send`, `sendToFrame`, a frame's `send`, `postMessage`), to
- * the listeners on `ipcRenderer` for that channel, so the recorder wraps
- * every way to add one, and the two ways a preload gets a reply, `invoke`
- * and `sendSync`. It does not wrap `ipcRenderer.emit`: Electron's
- * dispatch does not call it.
- */
+/** Electron's dispatch never calls `ipcRenderer.emit`, so the recorder wraps each way to add a listener. */
 const RECORDER = `"use strict"
 const { contextBridge, ipcRenderer } = require("electron")
 const received = []
@@ -574,14 +450,7 @@ contextBridge.exposeInMainWorld("receivedByPage", {
 })
 `
 
-/**
- * Has the window's page record every message it gets from main, where its
- * preload gets it, and returns a reader of them. The page has no
- * `ipcRenderer` (sandbox and context isolation), so what main sends reaches
- * it only through its preload. This registers the recorder as a preload of
- * the window's session, in `folder`, and reloads the page; main keeps its
- * sessions across the reload.
- */
+/** The page has no `ipcRenderer` (sandbox, context isolation), so only its preload gets what main sends. */
 export async function recordReceivedByPage(
   launched: Launched,
   folder: string,
@@ -605,27 +474,12 @@ export async function recordReceivedByPage(
     )
 }
 
-/**
- * How far a press moves before the divider drags: the window's
- * `DRAG_THRESHOLD` (packages/app-renderer/src/files/width.ts), which
- * e2e/dragThreshold.test.ts holds this to.
- */
 const DRAG_THRESHOLD = 4
 
 /** How far inside the handle's edge `dragBy` presses: past any rounding of the point to a whole pixel. */
 const PRESS_INSET = 2
 
-/**
- * Drags `handle` `dx` pixels to the right, or to the left when negative.
- * Each move lands on the handle even once it has lost the pointer capture:
- * on the Linux CI runner the X server sends a move with no button held, at
- * its own pointer, mid-drag, which releases it. The handle stays put until
- * a press moves past `DRAG_THRESHOLD`, so the press starts `PRESS_INSET`
- * inside the edge the drag leaves from (at a device scale of 1, a point
- * half a pixel inside rounds onto the Files panel) and its first move goes
- * just past the threshold, still on the handle. From there the handle
- * follows the pointer, in steps of a quarter of its width.
- */
+/** Linux CI's X server sends a button-less move mid-drag that releases the handle, so each move lands on it. */
 export async function dragBy(page: Page, handle: Locator, dx: number): Promise<void> {
   const box = await handle.boundingBox()
   if (!box) throw new Error("The handle isn't on screen")
@@ -646,17 +500,6 @@ export async function dragBy(page: Page, handle: Locator, dx: number): Promise<v
   await page.mouse.up()
 }
 
-/**
- * A copy of `runbook`, a folder under testdata/, in `folder`, with each of
- * `patches` (baseline/behaviour-changes/) applied: the runbook as this app
- * needs it, with the behaviour changes since 0.35 and earlier
- * (baseline/behaviour-changes.ts).
- * Returns the copy's folder, its symlinks resolved, as Electron reports
- * it. Each patch must change files of `runbook` alone. git applies them
- * outside any repository, reading no config of the person's: inside one,
- * as a test's output folder is, it skips each path outside its working
- * folder.
- */
 export function patchedTestdata(
   folder: string,
   runbook: string,
@@ -692,7 +535,6 @@ export function patchedTestdata(
   return copy
 }
 
-/** Has main record each URL it would open in the browser, and returns a reader of that list. */
 export async function recordBrowserOpens(
   app: ElectronApplication,
 ): Promise<() => Promise<unknown>> {
@@ -708,13 +550,6 @@ export async function recordBrowserOpens(
   return () => readFromMain(app, () => Reflect.get(globalThis, "opened"), undefined)
 }
 
-/**
- * Does `action`, then waits until `block`'s frame draws a new next run, its
- * version (`data-next-run`) another: a Run then sends the new one. For an
- * action that renews the version and changes nothing else the frame draws,
- * as a value typed in a form before its first Submit, whose readers get
- * its starting values until then. A Run clicked before would be refused.
- */
 export async function renewing(block: Locator, action: () => Promise<unknown>): Promise<void> {
   const nextRun = block.locator(".next-run")
   const before = await nextRun.getAttribute("data-next-run")

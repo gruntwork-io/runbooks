@@ -24,15 +24,6 @@ import { listen } from "@runbooks/platform-node/mcp/listener"
 import { EXIT } from "./contract.ts"
 import { runCliForTest, tempFolder } from "./test-utils/runCliForTest.ts"
 
-// `runbooks mcp` as an agent's host starts it: the binary, over the
-// registry it ships with and the Node layers, speaking MCP on its stdin and
-// stdout. It gets PATH from this process's environment, a home and a
-// temporary folder of its own, and RUNBOOKS_FAKE_CREDENTIALS=1, so AwsAuth
-// signs in against the fake credential provider, which knows its key.
-//
-// The runbook is a copy of AwsAuth's `mcp` testdata: a form with a
-// sensitive field, an AwsAuth, and two Commands, one reading its keys.
-
 const MAIN = path.join(import.meta.dirname, "main.ts")
 const FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/aws-auth/testdata/mcp")
 /**
@@ -58,31 +49,25 @@ const refusingProxy = async () => {
   return { url: `http://127.0.0.1:${port}`, requests, close: () => server.close() }
 }
 
-/** Inputs' testdata whose default runs the boilerplate WASM out of memory as it renders. */
 const OUT_OF_MEMORY_FIXTURE = path.resolve(
   import.meta.dirname,
   "../../../blocks/inputs/testdata/out-of-memory",
 )
 
-/** DirPicker's testdata: `target` picks a folder in the runbook's folder, which holds `production` and `staging`. */
 const PICKER_FIXTURE = path.resolve(
   import.meta.dirname,
   "../../../blocks/dir-picker/testdata/root-dir",
 )
 
-/** DirPicker's testdata whose blocks pick in the links its runbook says this file's test makes. */
 const LINKS_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/dir-picker/testdata/links")
 
-/** GitAuth's testdata whose `github` looks only in the APP_ variables, so no CLI runs. */
 const GIT_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/git-auth/testdata/prefixed")
 
-/** AzureAuth's testdata whose service principal can't reach its billing tenant, and whose `billing_step` needs it. */
 const PRINCIPAL_FIXTURE = path.resolve(
   import.meta.dirname,
   "../../../blocks/azure-auth/testdata/service-principal-tenants",
 )
 
-/** The fixture's sensitive default, the value an agent types into it, and the fake AWS provider's secret key. */
 const SECRET_DEFAULT = "s3cr3t-default-never-shown"
 const SECRET_FIELD = "s3cr3t-typed-never-shown"
 const SECRET_KEY = "fake-aws-secret-0001"
@@ -112,7 +97,6 @@ const ENV = () => ({
   RUNBOOKS_FAKE_CREDENTIALS: "1",
 })
 
-/** `runbooks mcp <argv>`, its stdin `input`, then closed. */
 const mcpWith = (argv: ReadonlyArray<string>, input: string) =>
   spawnSync(process.execPath, [MAIN, "mcp", ...argv], {
     env: ENV(),
@@ -155,7 +139,6 @@ describe("runbooks mcp, headless", () => {
     expect(ran.status).toBe(EXIT.success)
   })
 
-  // Every test above that ends with 0 sent nothing first.
   it("answers initialize, then ends with 0 when the agent closes stdin, headless and with --app", () => {
     const initialize = {
       jsonrpc: "2.0",
@@ -177,7 +160,6 @@ describe("runbooks mcp, headless", () => {
     }
   })
 
-  // Headless, no person is there to confirm, so it asks none, and says so.
   it("tells the agent no window is open: nothing awaits approval, and it answers a folder's question itself", async () => {
     const transport = new StdioClientTransport({
       command: process.execPath,
@@ -225,11 +207,9 @@ describe("runbooks mcp, headless", () => {
       const session: string = listed.session
       expect(listed.path).toBe(path.join(runbook, "runbook.mdx"))
 
-      // The agent types a secret into the form, and another into AwsAuth.
       await call("set_inputs", { session, block: "config", values: { password: SECRET_FIELD } })
       await call("confirm_inputs", { session, block: "config" })
       expect((await call("run_block", { session, block: "config" }))._tag).toBe("Submitted")
-      // Looking in no source, the signed-out block takes SignIn alone, and refuses CheckAgain.
       let keys = await call("get_block", { session, block: "keys" })
       for (let tries = 0; keys.credential?._tag !== "SignedOut" && tries < 200; tries++) {
         await Bun.sleep(25)
@@ -239,7 +219,6 @@ describe("runbooks mcp, headless", () => {
       expect(
         await call("act_on_block", { session, block: "keys", action: { _tag: "CheckAgain" } }),
       ).toEqual({ _tag: "NotAllowed", state: "SignedOut" })
-      // Nor one that looks at a target: the tool takes `targets`, and the block, looking nowhere, refuses it.
       expect(
         await call("act_on_block", {
           session,
@@ -256,7 +235,6 @@ describe("runbooks mcp, headless", () => {
           fields: { accessKeyId: "AKIAFAKE", secretAccessKey: SECRET_KEY },
         },
       })
-      // No approval is asked headless: each run starts, and a key of the secret's length reaches deploy's script.
       for (const block of ["greet", "deploy"]) {
         expect((await call("run_block", { session, block }))._tag).toBe("Started")
         const waited = await call("wait_for_block", { session, block, timeoutMillis: 30_000 })
@@ -273,7 +251,6 @@ describe("runbooks mcp, headless", () => {
         await call("get_script_files", { session, block })
       }
 
-      // Every call is the agent's: the session the command line opened is the person's to close.
       const close = await mcp.callTool({ name: "close_session", arguments: { session } })
       expect(close.structuredContent).toMatchObject({
         error: { _tag: "Forbidden", command: "CloseSession", reason: "openedByPerson" },
@@ -281,7 +258,6 @@ describe("runbooks mcp, headless", () => {
     } finally {
       await mcp.close()
     }
-    // Closing stdin ended it, and took the credential state with it; the working folders stay.
     expect(stderr.join("")).not.toContain("Stopped at once")
     const [made] = readdirSync(home).filter((name) => name.startsWith("runbooks-mcp-"))
     expect(readdirSync(path.join(home, made ?? ""))).toEqual(["working"])
@@ -291,7 +267,6 @@ describe("runbooks mcp, headless", () => {
       expect(all).not.toContain(secret)
   }, 60_000)
 
-  // An agent that opens a runbook the engine refuses gets its errors in the result.
   it("gives an agent a refused runbook's first 100 errors, and one that counts the rest", async () => {
     const many = path.join(folder.path, "many")
     mkdirSync(many)
@@ -368,7 +343,6 @@ describe("runbooks mcp, headless", () => {
     })
     say({ method: "notifications/initialized" })
     const [{ session }] = await call(2, "list_sessions", {})
-    // A run waits for the renders its form's values wait on: by its answer, Go has stopped.
     expect((await call(3, "run_block", { session, block: "config" }))._tag).toBe("Refused")
     const { fields } = await call(4, "get_block", { session, block: "config" })
     child.stdin.end()
@@ -381,7 +355,6 @@ describe("runbooks mcp, headless", () => {
     const lines = stdout.split("\n").filter((line) => line !== "")
     expect(lines.filter((line) => parsed(line).jsonrpc !== "2.0")).toEqual([])
     expect(lines.length).toBe(4)
-    // Nor does stderr get Go's last words, or wasm_exec.js's "exit code: 2".
     expect(stderr).toContain("Serving the Runbooks MCP tools on stdio.")
     expect(stderr).not.toContain("exit code")
     expect(stderr).not.toContain("runtime:")
@@ -411,11 +384,6 @@ describe("runbooks mcp, headless", () => {
 })
 
 describe("runbooks mcp, GitAuth", () => {
-  /**
-   * The fixture's `github` block once it has detected its token, over
-   * `runbooks mcp` with `env`, and the requests it sent: each goes to a
-   * proxy here that notes it and refuses it.
-   */
   const detected = async (env: Record<string, string>) => {
     const proxy = await refusingProxy()
     cpSync(GIT_FIXTURE, path.join(folder.path, "git"), { recursive: true })
@@ -490,7 +458,6 @@ describe("runbooks mcp, AzureAuth", () => {
         await Bun.sleep(20)
         credential = (await call("get_block", { session, block: "azure" })).credential
       }
-      // The billing tenant is one the sign-in has no access to, and says so.
       expect(credential?._tag).toBe("Ready")
       expect(credential.reach.map((row: any) => [row.role, row.status])).toEqual([
         ["landing zone", "reachable"],
@@ -513,16 +480,9 @@ describe("runbooks mcp, a block's view data", () => {
   type Call = (
     name: string,
     args: Record<string, unknown>,
-    /** Whether the tool refuses the call as an error: its text says why, and there is no result. */
     refused?: boolean,
   ) => Promise<{ readonly result: any; readonly text: string }>
 
-  /**
-   * `check` with `call`, which answers a tool's call with its text, over
-   * `runbooks mcp` on a copy of `fixture` at `picker`, once `make` made what
-   * it adds to the copy, and once each of `blocks` read its view data. The
-   * command opens it as `open`, relative to its working folder.
-   */
   const withFixture = async (
     fixture: string,
     make: (at: string) => void,
@@ -566,10 +526,6 @@ describe("runbooks mcp, a block's view data", () => {
     }
   }
 
-  /**
-   * `check` over DirPicker's root-dir testdata, its folder holding a
-   * folder of each of `names` too, once `target`'s view data is read.
-   */
   const withPicker = (
     names: ReadonlyArray<string>,
     check: (call: Call, session: string) => Promise<void>,
@@ -658,7 +614,6 @@ describe("runbooks mcp, a block's view data", () => {
     const real = realpathSync(folder.path)
     const outside = path.join(real, "outside")
     mkdirSync(path.join(outside, "Documents"), { recursive: true })
-    // The runbook's folder is opened through a link too.
     symlinkSync(real, path.join(real, "alias"))
     const locked = path.join(real, "picker", "envs", "locked")
     const asRoot = process.getuid?.() === 0
@@ -699,12 +654,10 @@ describe("runbooks mcp, a block's view data", () => {
           expect(await levelsOf("dangling")).toEqual([
             { _tag: "Unreadable", message: "envs/dangling could not be read." },
           ])
-          // Root reads a folder of mode 000.
           if (!asRoot)
             expect(await levelsOf("locked")).toEqual([
               { _tag: "Unreadable", message: "envs/locked could not be read." },
             ])
-          // A typed path through a link is no path through a listed folder: the walk stops there.
           await call("set_inputs", { session, block: "envs", values: { path: "away/Documents" } })
           let walked: unknown
           for (let tries = 0; tries < 500 && walked === undefined; tries++) {
@@ -723,7 +676,6 @@ describe("runbooks mcp, a block's view data", () => {
 })
 
 describe("runbooks mcp --app", () => {
-  /** An MCP client of `runbooks mcp` started with `args` and `env`, and what it writes to stderr. */
   const agentOf = async (args: ReadonlyArray<string>, env: Record<string, string> = {}) => {
     const transport = new StdioClientTransport({
       command: process.execPath,
@@ -746,7 +698,6 @@ describe("runbooks mcp --app", () => {
     try {
       const { tools } = await agent.mcp.listTools()
       expect(tools.map((tool) => tool.name)).toContain("run_block")
-      // The app's tools: the person answers in its window.
       const runBlock = tools.find((tool) => tool.name === "run_block")?.description
       expect(runBlock).toMatch(/in the window/)
       expect(runBlock).not.toMatch(/no window is open/i)
@@ -821,7 +772,6 @@ describe("runbooks mcp, refused", () => {
     expect(invalid.stderr).toContain("headless/runbook.mdx:1:1: error")
     expect(invalid.stderr).not.toContain("Serving")
     expect(invalid.status).toBe(1)
-    // Nothing ran, so nothing is kept.
     expect(readdirSync(home)).toEqual([])
   })
 })

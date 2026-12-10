@@ -1,9 +1,3 @@
-/**
- * The engine over IPC, as the window's page and main see it: the page's
- * client gets answers and streams, a page that is not the app's reaches
- * nothing, a reload gives the new page a client of its own, and the page
- * holds the bridge and nothing more of Electron's.
- */
 import path from "node:path"
 import type { Page } from "@playwright/test"
 import { runInMain } from "./main-process.ts"
@@ -18,17 +12,10 @@ import {
   test,
 } from "./fixtures.ts"
 
-/** The window's preload in the build. */
 const PRELOAD = path.join(import.meta.dirname, "..", "app-out", "preload", "index.cjs")
 
-/** The line main logs when it drops a message from anywhere but the app's page (ipcServer.ts). */
 const REFUSED = "The engine dropped a message that did not come from the app's page."
 
-/**
- * Sends `messages` through `page`'s bridge, raw, and returns what main sends
- * back for their ids within `waitMillis`, or as soon as `until` ids have an
- * answer.
- */
 function exchange(
   page: Page,
   messages: ReadonlyArray<object>,
@@ -128,7 +115,6 @@ test.describe("the engine over IPC", () => {
     launch,
   }) => {
     const { app, page, output } = await launch()
-    // Main loads it, as no navigation the page starts would be let through.
     await runInMain(
       app,
       ({ BrowserWindow }) => {
@@ -163,7 +149,6 @@ test.describe("the engine over IPC", () => {
   test("hears nothing from another window showing the app's page", async ({ launch }) => {
     const { app, page, output } = await launch()
     const opened = app.waitForEvent("window")
-    // With the app window's preload and session, so it holds the same bridge.
     await runInMain(
       app,
       ({ BrowserWindow }, { url, preload }) => {
@@ -273,9 +258,7 @@ test.describe("the engine over IPC", () => {
     const launched = await launch()
     const read = await recordReceivedByPage(launched, testInfo.outputPath())
     await expect(launched.page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
-    // The engine's answers to the page, as it asked for its settings once it loaded again.
     await expect.poll(async () => (await read()).received.length).toBeGreaterThan(0)
-    // To the bridge's channel in each other way main can send: to a frame by id, by the frame, with a port.
     await runInMain(
       launched.app,
       ({ BrowserWindow, MessageChannelMain }, channel) => {

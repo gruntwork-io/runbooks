@@ -26,10 +26,6 @@ import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { installDom } from "./testDom.ts"
 
-// What a task that renders its output shows of its next run, above its
-// buttons, and the store that reads it, against a main that answers
-// `GetNextFiles` as a test says.
-
 const uninstall = installDom()
 afterAll(uninstall)
 const { Markdown } = await import("./markdown.tsx")
@@ -45,7 +41,6 @@ const V2 = Schema.decodeSync(NextFilesVersion)("2".repeat(32))
 const VPC = Schema.decodeSync(BlockId)("vpc")
 const FOLDER = "/work/s1/generated"
 
-/** The next files the engine keeps, at `version`, of `files`, of `total` in all. */
 const nextOf = (
   version: NextFilesVersion,
   files: ReadonlyArray<unknown>,
@@ -88,7 +83,6 @@ const BIG = {
   diff: { _tag: "TooLarge" },
 }
 
-/** A store that shows `shown` for every open view, and records each view opened. */
 const storeShowing = (
   shown: NextFilesShown | undefined,
   opened: string[] = [],
@@ -123,7 +117,6 @@ const BLOCK = Schema.decodeUnknownSync(DocumentBlock)({
   effects: ["files"],
 })
 
-/** The block as a reset leaves it: not run, though what it wrote is still there. */
 const RESET_VIEW = Schema.decodeUnknownSync(BlockView)({
   block: "vpc",
   tag: "Example",
@@ -134,7 +127,6 @@ const RESET_VIEW = Schema.decodeUnknownSync(BlockView)({
   labels: { run: "Generate", running: "Generating", again: "Update" },
 })
 
-/** The window following a session whose task vpc, which renders its output, shows `nextFiles`, its store `store`. */
 const following = (
   nextFiles: ShownView["nextFiles"],
   store: NextFilesStore,
@@ -196,7 +188,6 @@ const frame = () => {
   return found
 }
 
-/** The rows of a file's card: each line's prefix and text. */
 const rowsOf = (path: string) =>
   Array.from(
     frame().querySelectorAll(`[data-testid="next-file-${path}"] tbody tr`),
@@ -242,7 +233,6 @@ describe("what Update would write, above a task's buttons", () => {
     expect(rowsOf("dev.tfvars")).toEqual(["-env"])
     expect(buttonNames()).toEqual([["Update", false]])
     await user.click(screen.getByRole("button", { name: "Update" }))
-    // The version the person read, the engine's newer one, not the state's.
     expect(asked).toEqual([{ _tag: "RunBlock", nextFilesVersion: V2 }])
   })
 
@@ -369,7 +359,6 @@ describe("what Update would write, above a task's buttons", () => {
     await user.click(screen.getByRole("button", { name: "Update" }))
     expect(asked).toEqual([{ _tag: "RunBlock", nextFilesVersion: V2 }])
     cleanup()
-    // Nothing to change, and the block is not done: its run, not none, which would leave it undone.
     const again: ViewRequest[] = []
     draw(
       following(
@@ -435,7 +424,6 @@ describe("what Update offers", () => {
       _tag: "Waiting",
     })
     expect(updateOffer({ _tag: "Rendered", version: V1 }, read([]))).toEqual({ _tag: "Nothing" })
-    // A block that is not done has a run to make, though nothing would change.
     expect(updateOffer({ _tag: "Rendered", version: V1 }, read([]), false)).toEqual({ _tag: "Run" })
     expect(updateOffer({ _tag: "Rendered", version: V1 }, read([MAIN_TF]))).toEqual({
       _tag: "Update",

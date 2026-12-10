@@ -1,14 +1,3 @@
-/**
- * How a process task's run ends: the exit-code table, a
- * timeout and a stop, and what each does to the outputs and environment its
- * script wrote.
- *
- * | Exit              | Status  | Outputs and env | Satisfies `dependsOn` and `envFrom` |
- * | 0                 | success | published       | yes |
- * | 2                 | warning | published       | yes |
- * | other, or timeout | failure | withdrawn       | no  |
- * | stopped           | cancelled | withdrawn; after a done run, its outputs kept | no  |
- */
 import { describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
@@ -37,11 +26,9 @@ const withSession = <A>(
     use,
   )
 
-/** A script block that writes an output and a variable, then ends as `ends` says, run by run. */
 const writer = (ends: string, more = "") =>
   `<Script id="w" label="w" writesOutput={["region=us-east-1"]} writesEnv={["X=1"]} declares={["region"]} ends={${ends}}${more} />`
 
-/** Blocks after the writer: one that depends on it, one that takes its environment. */
 const AFTER = [
   '<Run id="next" command="next" dependsOn={["w"]} />',
   '<Run id="reader" command="reader" envFrom={["w"]} />',
@@ -56,7 +43,6 @@ const waitingFor = (capability: "run" | "env"): BlockStatus => ({
 
 const PUBLISHED = { w: { region: { _tag: "Shown", value: "us-east-1" } } } as const
 
-/** What a run that ended well leaves: its outputs published, the blocks after it free to run with its env. */
 const expectKept = (rb: EnvSession) =>
   Effect.gen(function* () {
     expect(yield* rb.outputs).toEqual(PUBLISHED)
@@ -65,7 +51,6 @@ const expectKept = (rb: EnvSession) =>
     expect(rb.envOf("reader")).toEqual({ X: "1" })
   })
 
-/** What a run that did not end well leaves: nothing published, and the blocks after it waiting. */
 const expectWithdrawn = (rb: EnvSession) =>
   Effect.gen(function* () {
     expect(yield* rb.outputs).toEqual({})
@@ -87,7 +72,6 @@ describe("the exit-code table, in a session", () => {
     await withSession(runbookOf("[2]"), (rb) =>
       Effect.gen(function* () {
         expect(yield* rb.run("w")).toEqual({ _tag: "Done", outcome: "warning", exitCode: 2 })
-        // The window's status line says what exit code 2 means; the log holds no line about it.
         expect(asTask(yield* rb.view("w")).log?.lines ?? []).toEqual([])
         yield* expectKept(rb)
       }),
@@ -134,8 +118,6 @@ describe("a run that does not end", () => {
     )
   })
 
-  // A cancelled rerun of a done block is no longer done, but a block that
-  // reads its outputs still can.
   it("publishes none of what it wrote when it is stopped, and after a done run keeps only that run's outputs", async () => {
     await withSession(runbookOf('["never", 0, "never"]'), (rb) =>
       Effect.gen(function* () {

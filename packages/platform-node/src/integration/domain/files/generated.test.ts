@@ -7,13 +7,6 @@ import { Effect } from "effect"
 import { readGeneratedFiles } from "@runbooks/core/domain/files/generated"
 import { NodeFileSystemLive } from "../../../layers/NodeFileSystem.ts"
 
-// The generated folder read against the real filesystem, for what only a
-// real symbolic link shows. Layout, under a realpath'd temp root:
-//   outside/secret.txt, outside/deep/key.pem
-//   generated/main.tf, generated/vpc/vpc.tf
-//   generated/leak.txt -> outside/secret.txt
-//   generated/linked -> outside
-//   generated/repo/.git/config
 let root = ""
 const at = (...parts: string[]) => nodePath.join(root, ...parts)
 
@@ -35,7 +28,6 @@ afterEach(() => {
   nodeFs.rmSync(root, { recursive: true, force: true })
 })
 
-/** SHA-256 in hex of `text`, as UTF-8: the hash a file read as `text` has. */
 const sha256 = (text: string) => createHash("sha256").update(text, "utf8").digest("hex")
 
 const read = (folder: string) =>
@@ -53,7 +45,6 @@ describe("reading the generated folder on disk", () => {
           content: { _tag: "Text", text: "resource {}\n" },
           hash: sha256("resource {}\n"),
         },
-        // A binary file's hash is of what was read of it, as text.
         { path: "vpc/vpc.tf", size: 3, content: { _tag: "Binary" }, hash: sha256("v\0p") },
       ],
     })

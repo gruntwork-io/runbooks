@@ -15,9 +15,6 @@ import { makeSettingsStore } from "./settings.ts"
 import { installDom } from "./testDom.ts"
 import { makeTrustingStore } from "./trust.ts"
 
-// What the frame gives a block's own view to ask its block's lookup, and to
-// draw in its block's form (`ViewProps.lookup`, `ViewProps.slot`), in a jsdom
-// page (testDom.ts) over an engine that answers a lookup when the test says.
 const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, render, screen } = await import("@testing-library/react")
@@ -62,7 +59,6 @@ const view = Schema.decodeUnknownSync(BlockView)({
   ],
 })
 
-/** What the engine was asked, and whether each lookup it started was stopped. */
 interface Asked {
   readonly block: string
   readonly request: Schema.Json
@@ -70,11 +66,9 @@ interface Asked {
   readonly answer: (outcome: LookedUp) => void
 }
 
-/** The same block, written with no id. */
 const { id: _id, ...ANONYMOUS_BLOCK } = Schema.encodeSync(DocumentBlock)(block)
 const anonymous = Schema.decodeUnknownSync(DocumentBlock)(ANONYMOUS_BLOCK)
 
-/** The frame drawing `Own` for a task block, over an engine that answers each lookup when `answer` is called. */
 function drawn(
   Own: View<Schema.Json, Schema.Json, Schema.Json>,
   written: DocumentBlock = block,
@@ -155,10 +149,8 @@ function drawn(
   return asked
 }
 
-/** A view that asks its lookup once it is drawn, and says what came of it. */
 const Asking: View<Schema.Json, Schema.Json, Schema.Json> = ({ lookup }) => {
   const [outcome, setOutcome] = useState<LookedUp | undefined>(undefined)
-  // The frame gives a new `lookup` each time it draws: the ask is made once, by the latest.
   const ask = useEffectEvent(() => lookup({ _tag: "Owners" }, setOutcome))
   useEffect(() => ask(), [])
   return (

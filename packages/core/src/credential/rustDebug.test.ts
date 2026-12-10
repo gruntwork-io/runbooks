@@ -11,7 +11,6 @@ const written = (code: number) => `"\\u{${code.toString(16)}}"`
 
 describe("debugQuoted", () => {
   it("escapes the vowel signs that are Grapheme_Extend marks, which a general category does not name", () => {
-    // Bengali, Tamil, Malayalam, Kannada and Sinhala: letters of real text.
     const codes = [0x09be, 0x0bbe, 0x0d3e, 0x0cc2, 0x0dcf]
     expect(codes.map((code) => quoted(code))).toEqual(codes.map(written))
   })

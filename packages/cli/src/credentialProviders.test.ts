@@ -21,26 +21,18 @@ import {
 } from "./credentialProviders.ts"
 import { isCompiled, type Runbooks } from "./runbooksBinary.ts"
 
-// What `runbooks test` and `runbooks mcp` sign an AwsAuth in with, over
-// the checked-in lock and a bin folder of the test's own, through the
-// real transport owner.
-
 const REPOSITORY = path.resolve(import.meta.dirname, "../../..")
 const LOCK = path.join(REPOSITORY, "resources", "plugins.lock")
-/** This host's platform, as the lock names it. */
 const PLATFORM = Schema.decodeUnknownSync(Platform)(
   `${process.platform === "win32" ? "windows" : process.platform}-${process.arch === "x64" ? "amd64" : process.arch}`,
 )
 const WHEN_MISSING = "Fetch the test's plugins."
 const ON = { RUNBOOKS_FAKE_CREDENTIALS: "1" }
-/** A compiled `runbooks`, as `bun build --compile` makes one: its modules are in Bun's embedded file system. */
 const COMPILED: Runbooks = { execPath: "/opt/runbooks/bin/runbooks", main: "/$bunfs/root/runbooks" }
-/** The same, with its executable named `bun`. */
 const COMPILED_AS_BUN: Runbooks = {
   execPath: "/opt/runbooks/bin/bun",
   main: "/$bunfs/root/runbooks",
 }
-/** `runbooks` from source: Bun runs main.ts. */
 const FROM_SOURCE: Runbooks = {
   execPath: "/usr/local/bin/bun",
   main: "/src/runbooks/packages/cli/src/main.ts",
@@ -53,7 +45,6 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(root, { recursive: true, force: true }))
 
-/** Each command's providers for `runbooks`, with RUNBOOKS_FAKE_CREDENTIALS=1 in its environment. */
 const providersOf = (runbooks: Runbooks) => {
   const { test, mcp } = cliCredentialProviders({
     runbooks,
@@ -78,7 +69,6 @@ const providersOf = (runbooks: Runbooks) => {
   }
 }
 
-/** The aws provider's description, as the engine asks for it first, or why it failed. */
 const describeAws = (providers: Layer.Layer<CredentialProviders, never, FileSystem>) =>
   Effect.runPromise(
     Effect.scoped(

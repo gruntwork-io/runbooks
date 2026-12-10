@@ -1,56 +1,15 @@
-/**
- * Long paths and URLs in a 1024px window, end to end: each wraps inside its
- * block instead of pushing it past its border. A path or URL is one
- * long word, and a block that lets that word set its width overflows the
- * runbook's box, and the pane scrolls sideways.
- *
- * A runbook made at test time holds the long words in an Admonition, in
- * Command's and Check's descriptions, in AwsAuth's, GoogleAuth's, GitAuth's,
- * GitHubAuth's and GitLabAuth's, signed out, in a GitClone's local checkout
- * of a repository in a long folder, its log and its outputs, and in the
- * failure of a GitClone whose checkout isn't there. Each block's boxes and
- * text stay inside it, every block's frame measured; identifiers in a table
- * stay whole on one line, the table scrolling; and the pane never scrolls
- * sideways.
- *
- * - A local checkout is a folder in the session's working folder
- *   (baseline/behaviour-changes.ts, localCheckout), so a Command in the
- *   runbook makes the repository there, as
- *   blocks/git-clone/testdata/end-to-end does.
- * - A checkout that isn't there shows as the block's Failed status after
- *   Use This Repo, which names the folder and the session's working folder.
- * - The auth blocks look for no login (`detectCredentials={false}`), so they
- *   wait signed out wherever the test runs. The app runs in dev mode
- *   (RUNBOOKS_FAKE_CREDENTIALS=1, packages/app-main/src/engine.ts), as
- *   aws-auth.spec.ts does: AwsAuth and GoogleAuth sign in through the fake
- *   providers, not plugins the run may not have. Nothing contacts AWS,
- *   Google, GitHub or GitLab.
- * - The command box is clear of the block id label: the label is in the
- *   frame's header, so each script box, above its block's Run, is checked
- *   to sit wholly under it.
- *
- * git, in make_checkout's script and in GitClone, reads no config of the
- * person's: a global `url.<base>.insteadOf` would change
- * what `git remote get-url origin` gives, and so the log.
- */
 import fs from "node:fs"
 import path from "node:path"
 import { resizeMainWindow } from "./main-process.ts"
 import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
-/**
- * Letters only, and wider than a block at 1024px: hyphens, dots, spaces and,
- * in some line breakers, slashes are break opportunities, and a segment the
- * browser can't break on its own overflows its block unless the block wraps
- * inside a word.
- */
+/** Letters only, wider than a block: hyphens, dots, spaces and some breakers' slashes would let it wrap. */
 const SEGMENT = "averyveryverylongdirectorynamewithnobreakopportunities".repeat(3)
 const REPO = `${SEGMENT}/${SEGMENT}/${SEGMENT}`
 const LONG_PATH = `${REPO}/plan.tfplan`
 const LONG_URL = `https://example.com/${SEGMENT}/${SEGMENT}/${SEGMENT}`
 const OWNER = "averyveryverylongorganizationname"
 const REMOTE_URL = `https://github.com/${OWNER}/${SEGMENT}.git`
-/** Identifiers that stay whole inside a table cell. */
 const TABLE_IDENTIFIERS = [
   "first_really_long_terraform_variable_name_here",
   "second_really_long_terraform_variable_name_here",
@@ -105,7 +64,6 @@ git -C "${REPO}" remote add origin "${REMOTE_URL}"\`}
 <GitClone id="missing_long" title="Use a missing checkout" prefilledRepoDir="${REPO}/${SEGMENT}" />
 `
 
-/** The runbook's blocks: each tag that opens a line. */
 const BLOCKS = RUNBOOK.match(/^<[A-Z]/gm)?.length ?? 0
 
 interface Overflow {
@@ -114,13 +72,6 @@ interface Overflow {
   readonly overBy: number
 }
 
-/**
- * Every in-flow element and text run inside a block's frame whose right
- * edge passes the frame's own, and how many frames it measured. What sits
- * in a box that scrolls or clips inside the frame (a table, a log) is held
- * by that box, which is measured itself; a box positioned absolutely is out
- * of the flow.
- */
 function findOverflows(): { frames: number; overflows: Overflow[] } {
   const describe = (element: Element): string => {
     const text = (element.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 60)
@@ -145,7 +96,6 @@ function findOverflows(): { frames: number; overflows: Overflow[] } {
       if (box.right > limit && inFlow(element, frame))
         found.push({ block, node: describe(element), overBy: Math.round(box.right - limit) })
     }
-    // Text can run past the box it sits in without that box growing.
     const walker = document.createTreeWalker(frame, NodeFilter.SHOW_TEXT)
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const parent = node.parentElement
@@ -178,21 +128,20 @@ test.describe("long paths", () => {
       args: [runbookDir],
       env: {
         HOME: home,
+        // A global `url.<base>.insteadOf` would change `git remote get-url origin`.
         GIT_CONFIG_GLOBAL: "/dev/null",
         GIT_CONFIG_NOSYSTEM: "1",
-        // Skips the login shell's environment, which would set these again (shellEnvironment.ts).
+        // Skips the login shell's environment, which would set these again.
         TERM_PROGRAM: "runbooks-e2e",
         RUNBOOKS_FAKE_CREDENTIALS: "1",
       },
     })
     await expectCleanRunbook(page)
     await resizeMainWindow(app, WINDOW_WIDTH, 900)
-    // The viewport, which the layout uses (resizeMainWindow).
     await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(WINDOW_WIDTH)
     await trust(page)
     const blockOf = (id: string) => page.locator(`#runbook-block-${id}`)
 
-    // Each script box keeps clear of its block's id badge: below it, or beside it.
     for (const id of ["make_checkout", "cmd_described", "check_described"]) {
       const [label, script] = await Promise.all([
         blockOf(id).getByRole("button", { name: "Copy block ID" }).boundingBox(),
@@ -209,7 +158,6 @@ test.describe("long paths", () => {
     await expect(make).toHaveAttribute("data-status", "Done")
     await expect(make).toHaveAttribute("data-outcome", "success")
 
-    // The local checkout: its log names the remote, its outputs the long folder.
     const local = blockOf("local_long")
     await local.getByRole("button", { name: "Use This Repo", exact: true }).click()
     await expect(local).toHaveAttribute("data-status", "Done")
@@ -223,7 +171,6 @@ test.describe("long paths", () => {
       SEGMENT,
     ])
 
-    // A checkout that isn't there: the failure names it and the working folder.
     const missing = blockOf("missing_long")
     await missing.getByRole("button", { name: "Use This Repo", exact: true }).click()
     await expect(missing).toHaveAttribute("data-status", "Failed")
@@ -242,7 +189,6 @@ test.describe("long paths", () => {
       "gitlab_long",
     ])
       await expect(blockOf(id).locator(".block-description")).toContainText(LONG_URL)
-    // Each auth block waits signed out, its sign-in tabs drawn.
     const tabs = {
       aws_long: "Static Credentials",
       gcp_long: "Service Account Key",
@@ -254,12 +200,9 @@ test.describe("long paths", () => {
       await expect(blockOf(id).getByRole("tab", { name: tab, exact: true })).toBeVisible()
 
     const { frames, overflows } = await page.evaluate(findOverflows)
-    // Every block's frame was measured: a selector that matched none would find nothing over.
     expect(frames).toBeGreaterThanOrEqual(BLOCKS)
     expect(overflows).toEqual([])
 
-    // The table is wider than its block, so it scrolls, and keeps each
-    // identifier whole on one line rather than splitting it.
     const table = page.locator(".runbook-body table")
     expect(await table.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true)
     for (const id of TABLE_IDENTIFIERS) {

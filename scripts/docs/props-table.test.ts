@@ -23,7 +23,6 @@ import {
   writtenType,
 } from "./props-table.ts"
 
-/** A task that runs a process, as Command is: it takes `env` and `envFrom`, and the *AuthId names. */
 const deploy = defineTask({
   name: "Deploy",
   since: "0.1.0",
@@ -51,7 +50,6 @@ const deploy = defineTask({
   shown: { props: ["doneMessage"] },
 })
 
-/** A sign-in block, as AwsAuth is: a title of its own it must have, and a note. */
 const signIn = defineCredential({
   name: "SignIn",
   since: "0.1.0",
@@ -90,7 +88,6 @@ const signIn = defineCredential({
 const SRC = "The page it shows."
 const OUTPUTS = "The outputs the page sets."
 
-/** A page without outputs: a display block. */
 const pageShown = defineDisplay({
   name: "Page",
   since: "0.1.0",
@@ -110,7 +107,6 @@ const pageShown = defineDisplay({
   effects: [],
 })
 
-/** A page whose page sets its outputs: a form. */
 const pageAsked = defineForm({
   name: "Page",
   since: "0.1.0",
@@ -128,7 +124,6 @@ const pageAsked = defineForm({
   fields: () => Effect.succeed(toyFormSpec([])),
 })
 
-/** A chooser, as Iframe is: a page without outputs, a form whose page sets them. */
 const page = defineChooser({
   name: "Page",
   since: "0.1.0",
@@ -143,7 +138,6 @@ const REGISTRY = {
   Ship: { name: "Ship", since: "0.1.0", of: "Deploy", locked: { script: "ship.sh" } },
 }
 
-/** The rows `tag`'s table has, or the test fails with its problems. */
 const rowsOf = (from: Parameters<typeof propRows>[0], tag: string): ReadonlyArray<PropRow> => {
   const rows = propRows(from, tag)
   if (Result.isFailure(rows)) throw new Error(JSON.stringify(rows.failure))
@@ -408,7 +402,6 @@ describe("propsTable", () => {
 })
 
 describe("parsedTable", () => {
-  /** A table of one row whose Type cell is `type`, as a schema or a constant might give it. */
   const withType = (type: string) =>
     [
       TABLE_START,

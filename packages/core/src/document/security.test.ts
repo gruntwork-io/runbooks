@@ -1,7 +1,3 @@
-/**
- * The "MDX is literal only" security tests (baseline/security-tests.ts). The
- * parser refuses the runbook, so no client gets a document to show or run.
- */
 import { describe, expect, it } from "bun:test"
 import { readdirSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
@@ -12,7 +8,6 @@ import { parseRunbook } from "./parse.ts"
 const parse = (source: string) =>
   parseRunbook(source, TOY_REGISTRY, { file: "runbook.mdx", appVersion: "0.31.0" })
 
-/** The codes of the errors `source` gets, each once. */
 const codes = (source: string) => {
   const result = parse(source)
   return result._tag === "Parsed" ? [] : [...new Set(result.errors.map((error) => error.code))]
@@ -56,7 +51,6 @@ describe("remarkLiteralOnly", () => {
         "object keys that only resemble __proto__",
         `<X a={{ proto: 1, '__proto': 2, constructor: 3 }} />`,
       ],
-      // A capitalized name is a block, even when its lowercase is a blocked element.
       ["a block whose name matches a blocked element", '<Script src="https://example.com" />'],
       [
         "links and text that only mention javascript:",
@@ -67,7 +61,6 @@ describe("remarkLiteralOnly", () => {
         "[Docs](https://example.com/javascript:) and [javascript: links](./javascript.md)\n\n![Logo](./javascript.png)\n\n[More][more]\n\n[more]: ./javascript:more.md",
       ],
     ])("%s", (_name, source) => {
-      // Unknown toy tags and missing ids are other errors; none is a refusal.
       expect(codes(source)).not.toContain("notAllowed")
       expect(codes(source)).not.toContain("syntax")
     })
@@ -132,8 +125,7 @@ describe("remarkLiteralOnly", () => {
       ["a __proto__ prop", '<Note __proto__={["a=1"]} />'],
       ["a __proto__ object key", '<X a={{ __proto__: ["a=1"] }} />'],
       ["a quoted __proto__ object key", `<X a={[{ '__proto__': { b: 1 } }]} />`],
-      // React only sanitizes `javascript:` URLs in `href`, `src`, `action`,
-      // `formAction` and `xlinkHref` spelled exactly so.
+      // React only sanitizes `javascript:` URLs in `href`, `src`, `action`, `formAction`, `xlinkHref` spelled so.
       ["a javascript: URL in an uppercase HREF", '<a HREF="javascript:alert(1)">Next step</a>'],
       [
         "a javascript: URL in a lowercase formaction",
@@ -198,7 +190,6 @@ describe("remarkLiteralOnly", () => {
     })
   })
 
-  // Its CSS applies to the whole window, so it could hide the trust banner.
   describe("rejects a style element", () => {
     it.each([
       ["a style element", "<style>{'.mb-4 { display: none }'}</style>"],
@@ -224,7 +215,6 @@ describe("remarkLiteralOnly", () => {
       '`import` and `export` statements are not allowed in runbooks. Remove "export const x = 1".',
     )
 
-    // An excerpt is cut short, never inside a character past U+FFFF.
     const long = firstRefusal(`<Run id="a" command={"${"x".repeat(55)}\u{1f600}" + more} />`)
     expect(long.message).toStartWith(
       `the \`command\` prop of <Run> must be a literal value, not {"${"x".repeat(55)}...}.`,
@@ -255,7 +245,6 @@ describe("remarkLiteralOnly", () => {
       3,
       "`javascript:` URLs like this image's are not allowed in runbooks.",
     ])
-    // A reference link has no URL of its own: its definition, where the author fixes it, has.
     expect(at("# Title\n\n[Next step][go]\n\n[go]: javascript:alert(1)")).toEqual([
       5,
       "`javascript:` URLs like this link definition's are not allowed in runbooks.",
@@ -283,8 +272,6 @@ const ATTACKS: Array<[string, string]> = [
 ]
 
 describe("MDXContainer — runbook code cannot run on open", () => {
-  // A refused runbook has no document, so no client has anything to render,
-  // and the engine has no block to run.
   it.each(ATTACKS)("rejects %s and never calls the API", (_name, content) => {
     const result = parse(content)
     expect(result._tag).toBe("Invalid")
@@ -306,7 +293,6 @@ describe("MDXContainer — runbook code cannot run on open", () => {
       title: "Literal title",
       description: "No substitutions here",
     })
-    // The comment renders nothing: the heading, then the block.
     expect(result.document.tree.children?.map((node) => node.type)).toEqual(["heading", "block"])
   })
 
@@ -329,7 +315,6 @@ describe("MDXContainer — runbook code cannot run on open", () => {
   })
 })
 
-// Every runbook shipped as test data stays within the literal-only rules.
 const REPO_ROOT = resolve(import.meta.dirname, "../../../..")
 const RUNBOOK_DIRS = ["testdata"]
 const runbooksIn = (dir: string) =>

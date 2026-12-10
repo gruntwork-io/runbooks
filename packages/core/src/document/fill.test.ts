@@ -17,10 +17,6 @@ import {
 import { MAX_BLOCK_MARKDOWN_CHARS } from "./markdown.ts"
 import { MAX_NESTING } from "./mdx.ts"
 
-/**
- * Sources whose inputs are `inputs` and whose outputs are `outputs`, by
- * `block.key`. A `Redacted` value is a sensitive one.
- */
 const sources = (
   inputs: Readonly<Record<string, FieldValue | Redacted.Redacted<FieldValue>>> = {},
   outputs: Readonly<Record<string, OutputValue>> = {},
@@ -87,7 +83,6 @@ describe("a fill", () => {
     expect(cases.map(([name, value]) => [name, branch(value)])).toEqual(
       cases.map(([name, , taken]) => [name, taken]),
     )
-    // A value prints, and `eq` and `ne` compare it, as its text.
     const from = sources({ on: false, n: 0, list: ["a"], tags: { k: "v" } })
     expect(
       filled(
@@ -112,7 +107,6 @@ describe("a fill", () => {
     expect(filled(nested, sources({ env: "dev" }))).toBe("dev")
     expect(filled(nested, sources())).toBe("none")
     expect(filled('{{ if "x" }}a{{ end }}{{ if "" }}b{{ end }}')).toBe("a")
-    // An `else` inside a branch not taken shows nothing either.
     const inner = "[{{ if .inputs.a }}{{ if .inputs.b }}b{{ else }}not b{{ end }}{{ end }}]"
     expect(filled(inner, sources())).toBe("[]")
     expect(filled(inner, sources({ a: "1" }))).toBe("[not b]")
@@ -174,7 +168,6 @@ describe("a fill", () => {
         templated: [],
       }),
     )
-    // Written, the title is not empty; filled, it is.
     expect(fillProps(Props, { ...props, title: "{{ .inputs.empty }}" }, from)).toEqual(
       Result.fail({
         prop: "title",
@@ -183,8 +176,6 @@ describe("a fill", () => {
     )
   })
 
-  // A value that holds `{{ }}` filled in,
-  // as a credential block's prop, read as a value still to come.
   it("names each prop whose text, every reference filled, still holds {{ }}: an action left as written, a constant's, a value's", () => {
     const Props = Schema.Struct({
       a: Schema.String,
@@ -200,7 +191,6 @@ describe("a fill", () => {
         a: "{{ upper .inputs.plain }}",
         b: '{{ "{{" }}x}}',
         c: ["ok", "at {{ .inputs.answer }}"],
-        // A reference with no value is `missing`, not templated.
         d: "{{ .inputs.gone }}",
         e: "{{ .inputs.plain }}",
       },
@@ -228,7 +218,6 @@ describe("a fill", () => {
   })
 })
 
-/** A paragraph of `children`, in a root. */
 const paragraph = (...children: ReadonlyArray<TreeNode>): TreeNode => ({
   type: "root",
   children: [{ type: "paragraph", children }],
@@ -242,7 +231,6 @@ describe("a fill of a boilerplate default, which names a value as boilerplate do
     const from = sources({ Name: "web", "Tags.env": "prod" })
     expect(named("{{ .Name }}-{{ .inputs.Name }}-{{ .Tags.env }}", from)).toBe("web-web-prod")
     expect(named('{{ if eq .Tags.env "prod" }}large{{ else }}small{{ end }}', from)).toBe("large")
-    // Elsewhere a name is no reference: the text a block shows reads only .inputs.
     expect(fill("{{ .Name }}", from).value).toBe("{{ .Name }}")
   })
 
@@ -290,12 +278,10 @@ describe("a markdown fill", () => {
     const hello = "**Hi** {{ .inputs.name }}"
     const ada = fillMarkdown(hello, sources({ name: "Ada" }), kept).value
     expect(ada).toEqual(hi("Ada"))
-    // The same text and values: the same tree, not a copy of it.
     expect(fillMarkdown(hello, sources({ name: "Ada" }), kept).value).toBe(ada)
     expect(fillMarkdown(hello, sources({ name: "Grace" }), kept).value).toEqual(hi("Grace"))
     expect(ada).toEqual(hi("Ada"))
     expect(kept.size).toBe(1)
-    // A text a value fills to, which another branch of the author's text writes as markdown, stays text.
     const either = '{{ if eq .inputs.mode "a" }}*x*{{ else }}{{ .inputs.v }}{{ end }}'
     const emphasis = fillMarkdown(either, sources({ mode: "a", v: "*x*" }), kept).value
     const value = fillMarkdown(either, sources({ mode: "b", v: "*x*" }), kept).value
@@ -361,7 +347,6 @@ describe("a markdown fill", () => {
   })
 
   it("takes no hole the author's text holds, and gives no tree when it runs out of holes, or nests too deep", () => {
-    // The first hole is U+E000, which the author wrote: the value goes in the next.
     expect(fillMarkdown("\ue000 {{ .inputs.a }}", sources({ a: "A" })).value).toEqual(
       paragraph(text("\ue000 A")),
     )

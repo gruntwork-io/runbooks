@@ -1,17 +1,10 @@
-/**
- * The words a block's view shows that the engine or the block wrote
- * (`blockWords.ts`): read up to a bound, redacted, then marked, once, and
- * cut to the limit. The engine posts a notice one at a time, and clears a
- * block's as its next run starts, so no run of today's blocks reaches the
- * limit: these post past it directly.
- */
+/** No run of today's blocks reaches the limit, so these tests post past it directly. */
 import { afterEach, describe, expect, it } from "bun:test"
 import type { Notice } from "@runbooks/blocks-core/contract"
 import { clearRegisteredSecrets, registerSecret } from "../domain/vcs/redact.ts"
 import { noticesWith, shownQuestion, shownReadFailure } from "./blockWords.ts"
 import { LIMITS } from "./protocol.ts"
 
-/** U+202E, which reverses what follows it; U+200B, which draws as nothing; a tab; a line break. */
 const TRICKS = "a\u202eb\u200bc\td\ne"
 const AS_LINE = "a[U+202E]b[U+200B]c[U+0009]d[U+000A]e"
 const AS_TEXT = "a[U+202E]b[U+200B]c\td\ne"
@@ -94,7 +87,6 @@ describe("a block's question and notices past the limit", () => {
       heading: "…",
       message: "…",
     })
-    // A subject is never cut: one longer than the limit as written is refused by its length, unread.
     expect(shownQuestion({ subject: long, heading: "h", message: "m" }).subject).toBe(long)
   }, 1_000)
 

@@ -1,7 +1,3 @@
-/**
- * The fuzz generator. Each draw is seeded, so a range test covers many draws
- * and still gives the same result on every run.
- */
 import { describe, expect, it } from "bun:test"
 import { spawnSync } from "node:child_process"
 import path from "node:path"
@@ -11,7 +7,6 @@ import { type FuzzConfig, FUZZ_LIMITS } from "./testFile.ts"
 
 const SAMPLES = 40
 const SEEDS = Array.from({ length: SAMPLES }, (_, i) => i)
-/** Seeds for a test that every value in a range comes up. */
 const MANY = Array.from({ length: 400 }, (_, i) => i)
 const whole = (lo: number, hi: number) =>
   new Set(Array.from({ length: hi - lo + 1 }, (_, i) => lo + i))
@@ -19,7 +14,6 @@ const whole = (lo: number, hi: number) =>
 const drawn = (config: FuzzConfig, seed: number | string = 0) =>
   Effect.runSync(Effect.result(fuzzValue(config).pipe(Random.withSeed(seed))))
 
-/** The value drawn with `seed`; the test fails if the settings draw nothing. */
 function draw(config: FuzzConfig, seed: number | string = 0): unknown {
   const result = drawn(config, seed)
   if (Result.isFailure(result)) throw new Error(`no value: ${result.failure.message}`)
@@ -29,7 +23,6 @@ function draw(config: FuzzConfig, seed: number | string = 0): unknown {
 const text = (config: FuzzConfig, seed?: number) => draw(config, seed) as string
 const number = (config: FuzzConfig, seed?: number) => draw(config, seed) as number
 
-/** Why the settings draw nothing: a `FuzzError`'s message. */
 function refusal(config: FuzzConfig): string {
   const result = drawn(config)
   if (Result.isSuccess(result)) throw new Error(`drew ${JSON.stringify(result.success)}`)
@@ -135,7 +128,6 @@ describe("int and float", () => {
       expect(zero).toBeLessThanOrEqual(0)
       zeroes.add(zero)
     }
-    // A lone max of 0 still varies.
     expect(zeroes.size).toBeGreaterThan(1)
   })
 
@@ -255,7 +247,6 @@ describe("date and timestamp", () => {
       expect(Date.parse(stamp)).toBeGreaterThanOrEqual(yearAgo)
       expect(Date.parse(stamp)).toBeLessThanOrEqual(now + 1000)
     }
-    // The whole year, not only its end.
     expect(oldest).toBeLessThan(now - 360 * 24 * 60 * 60 * 1000)
   })
 
@@ -273,8 +264,7 @@ describe("date and timestamp", () => {
   })
 
   it("formats in UTC, whatever the machine's zone", () => {
-    // The zone is fixed when the process starts, so draw in one west of UTC,
-    // where the local day of a UTC midnight is the day before.
+    // The zone is fixed when the process starts, so draw in one west of UTC, where a UTC midnight is the day before.
     const script = `
       import { Effect } from "effect"
       import { fuzzValue } from ${JSON.stringify(path.join(import.meta.dirname, "fuzz.ts"))}
@@ -386,7 +376,6 @@ describe("list and map", () => {
         }
     expect(lengths).toEqual(whole(5, 15))
     expect(draw({ type: "map", count: 0, schema: ["a"] })).toEqual({})
-    // A schema name is an entry's own key, never its prototype.
     const own = draw({ type: "map", count: 1, schema: ["__proto__"] }) as Record<string, object>
     const [entry] = Object.values(own)
     expect(Object.keys(entry ?? {})).toEqual(["__proto__"])
@@ -396,7 +385,6 @@ describe("list and map", () => {
     // What execve takes in one `NAME=value` and its NUL on Linux (MAX_ARG_STRLEN), as the
     // engine holds a run's env to it (`RUN_ENV_LIMITS.variableBytes`).
     const variableBytes = 128 * 1024
-    // A lone minLength at its cap draws items up to 7 characters longer.
     const largest = { count: FUZZ_LIMITS.count, minLength: FUZZ_LIMITS.length } as const
     for (const seed of SEEDS.slice(0, 4))
       for (const type of ["list", "map"] as const) {

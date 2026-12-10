@@ -1,31 +1,12 @@
-/**
- * A block's `env` in the window, end to end, on the feature
- * demo (testdata/feature-demos/script-env). print-title's env reads
- * fetch-title's title: print-title waits for fetch-title, then gets the
- * title as data, shell syntax and all, and nothing in it runs. The next
- * block doesn't see it.
- *
- * The chip for the output print-title waits for takes a value typed in
- * its place: print-title then runs with it, without
- * fetch-title, and Reset goes back to the output. The engine keeps the
- * value (`EnterOutputs`), so the frame draws what the engine holds.
- *
- * The frame also says in words which block a value waits for, a link to
- * it, and what a value typed in place of an output stands in for. A value
- * typed in place of an output its block hasn't given goes in a password
- * box and stays hidden, as a form's does, since the output may be a secret.
- */
 import fs from "node:fs"
 import path from "node:path"
 import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 const DEMO = path.join(import.meta.dirname, "..", "testdata", "feature-demos", "script-env")
 
-/** The title fetch-title publishes: a run of it as code would make a file named pwned. */
 const TITLE =
   'Fix typo $(touch "$GENERATED_FILES/pwned") `touch "$GENERATED_FILES/pwned"` "; touch "$GENERATED_FILES/pwned"; echo "'
 
-/** Each file named `name` below `folder`, by its path from there. */
 const filesNamed = (folder: string, name: string) =>
   fs
     .readdirSync(folder, { recursive: true, encoding: "utf8" })
@@ -48,8 +29,6 @@ test.describe("A block's env in the window", () => {
     await expect(waiting).toHaveText("fetch_title.title")
     await expect(check).toBeDisabled()
 
-    // Clicking it puts a box in its place; Enter keeps what is typed, and the block runs with it.
-    // Until fetch-title gives its title, which may be a secret, the box hides what was typed.
     await waiting.click()
     await expect(field).toBeFocused()
     await expect(field).toHaveAttribute("type", "password")
@@ -58,7 +37,6 @@ test.describe("A block's env in the window", () => {
     await expect(field).toHaveAttribute("data-state", "entered")
     await expect(field).toHaveValue("")
     await expect(env.locator("dd")).toHaveText([
-      // The box is in the chip's place, so the words follow it.
       "hidden: it may be sensitive; typed in place of the output of fetch_title",
     ])
     await expect(print.locator(".block-blockers")).toHaveCount(0)
@@ -113,7 +91,6 @@ test.describe("A block's env in the window", () => {
     await fetch.getByRole("button", { name: "Run", exact: true }).click()
     await expect(fetch.locator(".block-status")).toHaveText("Done")
     await expect(print.locator(".block-blockers")).toHaveCount(0)
-    // Its env shows the title as data before the run.
     await expect(env.locator("dd")).toHaveText([TITLE])
 
     await check.click()
@@ -128,7 +105,6 @@ test.describe("A block's env in the window", () => {
       throw new Error("the outputs or the block has no box")
     expect(outputsBox.x + outputsBox.width).toBeLessThanOrEqual(printBox.x + printBox.width)
 
-    // The next block doesn't see TITLE, and nothing in the title ran.
     await gone.getByRole("button", { name: "Check", exact: true }).click()
     await expect(gone.locator(".block-status")).toHaveText("Done")
     expect(filesNamed(userDataDir, "pwned")).toEqual([])

@@ -1,15 +1,8 @@
-/**
- * `fitPlan`: a summary cut to a size, as a run's view and its saved run
- * hold it. It leaves out detail from the last unit back, least first:
- * attributes, then resources and outputs, then whole units, and says how
- * much of each it left out. The counts and totals stay whole.
- */
 import { describe, expect, it } from "bun:test"
 import { fitPlan, summarizePlanDir, type PlanSummary, type PlanUnit } from "./summary.ts"
 
 const sizeOf = (summary: PlanSummary): number => JSON.stringify(summary).length
 
-/** A plan that creates `resources` resources of `attributes` attributes each, and two outputs. */
 const planOf = (resources: number, attributes: number) => ({
   format_version: "1.2",
   resource_changes: Array.from({ length: resources }, (_, i) => ({
@@ -25,7 +18,6 @@ const planOf = (resources: number, attributes: number) => ({
   output_changes: { first: { actions: ["create"] }, second: { actions: ["update"] } },
 })
 
-/** Three units; the last has a resource past the 100 attributes, so it starts with some left out. */
 const full = summarizePlanDir([
   { relativePath: "a/tfplan.json", content: { json: planOf(4, 5) } },
   { relativePath: "b/tfplan.json", content: { json: planOf(4, 5) } },
@@ -42,7 +34,6 @@ const unitIn = (summary: PlanSummary, name: string): PlanUnit => {
 const listedAttributes = (unit: PlanUnit): number =>
   unit.resources.reduce((sum, r) => sum + r.attributes.length, 0)
 
-/** Whether the cut left out any of `unit`'s attributes, with their resources or alone. */
 const attributesCut = (unit: PlanUnit, original: PlanUnit): boolean =>
   listedAttributes(unit) < listedAttributes(original)
 
@@ -73,7 +64,6 @@ describe("fitPlan", () => {
       expect([where, sizeOf(fit) <= max || fit.units.length === 0]).toEqual([where, true])
       expect(fit.totals).toEqual(full.totals)
 
-      // Whole units go from the end, and are counted.
       expect(fit.units.map((u) => u.name)).toEqual(
         full.units.slice(0, fit.units.length).map((u) => u.name),
       )
@@ -97,7 +87,6 @@ describe("fitPlan", () => {
         })
       }
 
-      // Attributes go from the last unit back, before any resource or output.
       const cut = pairs.map(({ unit, original }) => attributesCut(unit, original))
       cut.forEach((isCut, i) => {
         if (isCut) expect(cut.slice(i)).toEqual(cut.slice(i).map(() => true))
@@ -108,7 +97,6 @@ describe("fitPlan", () => {
       const resourcesCut = pairs.some(({ unit, original }) => resourcesOrOutputsCut(unit, original))
       if (resourcesCut) expect([where, listsAttributes]).toEqual([where, false])
 
-      // A whole unit goes only once no unit lists a resource or an output.
       if (fit.units.length < full.units.length) {
         expect(fit.units.every((u) => u.resources.length === 0 && u.outputs.length === 0)).toBe(
           true,
@@ -145,7 +133,6 @@ describe("fitPlan", () => {
       },
     ])
     expect(fit.totals).toEqual(full.totals)
-    // The units it was given, and those left out before it.
     expect(fit.omittedUnits).toBe(3 + 4)
     expect(fit.unread).toBe(true)
   })
@@ -173,7 +160,6 @@ describe("fitPlan", () => {
   })
 
   it("keeps the same units whether the ones it is not given are counted in the summary or were in it", () => {
-    // Thirty units of no changes, and the same summary with all but the first ten left out already and counted.
     const names = Array.from({ length: 30 }, (_, i) => `n${String(i).padStart(2, "0")}`)
     const entries = names.map((name) => ({ name, result: "failed" as const }))
     const whole = summarizePlanDir([
@@ -188,7 +174,6 @@ describe("fitPlan", () => {
       units: whole.units.slice(0, 10),
       omittedUnits: 20,
     }
-    // Every size at which the first ten are all that could be kept.
     let kept = 0
     for (let max = 200; max <= sizeOf(counted); max++) {
       const fromWhole = fitPlan(whole, max)

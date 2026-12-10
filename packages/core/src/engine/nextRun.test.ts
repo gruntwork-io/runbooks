@@ -1,11 +1,3 @@
-/**
- * A task's next run as the session drafts it (`./nextRun.ts`), without a
- * session: its scripts' invisible characters, its `env` read reference by
- * reference, what the view leaves out (`Skipped`, `Hidden`), the problems
- * that make a block misconfigured when it opens, and its version. Each
- * draft is checked against the protocol's `NextRun`, so what the session
- * sends is what the contract allows.
- */
 import { describe, expect, it } from "bun:test"
 import { Redacted, Schema } from "effect"
 import { BlockId, RunbookPath } from "@runbooks/blocks-core/contract"
@@ -32,7 +24,6 @@ const asVersion = Schema.decodeUnknownSync(NextRunVersion)
 
 const SCRIPT: NextRunScripts = [nextRunScript({ _tag: "Prop", prop: "command" }, "echo", "bash")]
 
-/** A read of every reference from `values`, by `.inputs.<name>` or `block.key`; any other is Missing. */
 const readFrom =
   (values: Readonly<Record<string, ReferenceRead>>) =>
   (source: ReferenceSource): ReferenceRead =>
@@ -47,7 +38,6 @@ const value = (text: string, sensitive = false): ReferenceRead => ({
   sensitive,
 })
 
-/** `env` drafted with `values`, which must draft. */
 const drafted = (
   env: Readonly<Record<string, string>>,
   values: Readonly<Record<string, ReferenceRead>> = {},
@@ -58,11 +48,9 @@ const drafted = (
   return draft
 }
 
-/** The draft as the session sends it, with a version, decoded as the protocol decodes it. */
 const sent = (draft: NextRunDraft): NextRun =>
   asNextRun({ version: "0123456789abcdef0123456789abcdef", ...draft.view })
 
-/** Each part's state, or its text, of each variable: what a window draws. */
 const statesOf = (draft: NextRunDraft) =>
   Object.fromEntries(
     draft.view.env.map(({ name, parts }) => [
@@ -73,7 +61,6 @@ const statesOf = (draft: NextRunDraft) =>
 
 const input = (name: string) => `{{ .inputs.${name} }}`
 
-/** A value a person entered in place of an output (`EnterOutputs`). */
 const entered = (text: string, sensitive = false): ReferenceRead => ({
   _tag: "Entered",
   value: text,
@@ -191,7 +178,6 @@ describe("a next run's env", () => {
       })
       expect(draft.view.env[0]?.tooLarge).toBeUndefined()
       expect(JSON.stringify(draft.view)).not.toContain(long.slice(0, 64))
-      // Too large without it, as its plain values alone are: still no tooLarge.
       const beside = drafted(
         { SECRET: `${input("secret")}${input("plain")}` },
         { secret: value("s", true), plain: value(long) },
@@ -231,7 +217,6 @@ describe("a next run's env", () => {
     })
     expect(sent(draft).env).toEqual(draft.view.env)
     expect(JSON.stringify(draft.view)).not.toContain("s3cr3t")
-    // A sensitive value entered is told apart from the output's own of the same text.
     const output = drafted(
       { B: "{{ .outputs.fetch.token }}" },
       { "fetch.token": value("s3cr3t", true) },
@@ -245,7 +230,6 @@ describe("a next run's env", () => {
     expect(drafted({ A: input("a") }, { a: value(fits) }).view.env[0]?.tooLarge).toBeUndefined()
     const over = drafted({ A: `${input("a")}y` }, { a: value(fits) })
     expect(over.view.env[0]?.tooLarge).toBe(RUN_ENV_LIMITS.variableBytes + 1)
-    // A value it waits for or misses counts as empty.
     const waiting = drafted(
       { A: `${input("big")}${input("a")}${input("b")}` },
       {
@@ -259,10 +243,8 @@ describe("a next run's env", () => {
 
   describe("within LIMITS.maxNextRunChars as JSON", () => {
     const skippedState = JSON.stringify({ _tag: "Skipped" }).length
-    /** The next run of `env`, each reference Missing, which takes as many characters as Skipped, as JSON. */
     const skippedChars = (env: Readonly<Record<string, string>>) =>
       JSON.stringify(sent(drafted(env))).length
-    /** What a value adds once Shown, but its text. */
     const shownMore = JSON.stringify({ _tag: "Shown", value: "" }).length - skippedState
 
     it("shows a value that takes it to the limit, and skips one past it", () => {
@@ -343,7 +325,6 @@ describe("why a next run cannot be shown", () => {
   })
 
   it("is scripts and an env past the limit with every value left out and every variable at its largest", () => {
-    // What a next run of `A` takes at its largest, but its text.
     const around = JSON.stringify({
       version: "0".repeat(32),
       document,
@@ -360,7 +341,6 @@ describe("why a next run cannot be shown", () => {
         prop: "env",
       },
     ])
-    // A value the open measures as Skipped never takes a next run past it.
     const reference = {
       _tag: "Reference",
       source: { _tag: "Input", path: ["a"] },
@@ -387,7 +367,6 @@ describe("why a next run cannot be shown", () => {
       { _tag: "Missing", sensitive: true } as const,
     ])
       expect(() => sent(drafted(reads, { a: read }))).not.toThrow()
-    // An output is measured as a value a person may enter in its place, Skipped: entering one never takes it past.
     const output = {
       _tag: "Reference",
       source: { _tag: "Output", block: "fetch", key: "id" },
@@ -419,7 +398,6 @@ describe("why a next run cannot be shown", () => {
   })
 
   it("is each count once, and not the size too, when a count is past", () => {
-    // 257 long variables also pass the size limit: only the count is told.
     expect(
       nextRunProblems(SCRIPT, variables(LIMITS.maxNextRunEnv + 1, "w".repeat(300))).map(
         ({ message }) => message,
@@ -437,7 +415,6 @@ describe("a next run's version", () => {
     const drawn = Array.from({ length: 2000 }, () => newNextRunVersion())
     for (const version of drawn) expect(asVersion(version)).toBe(version)
     expect(new Set(drawn).size).toBe(drawn.length)
-    // Every digit at every place: no place is fixed, and none is cut.
     for (let place = 0; place < 32; place++)
       expect(new Set(drawn.map((version) => version[place])).size).toBe(16)
   })

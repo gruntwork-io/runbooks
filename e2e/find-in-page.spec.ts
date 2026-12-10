@@ -1,19 +1,3 @@
-/**
- * Find in page, end to end (packages/app-renderer/src/find).
- *
- * - Find…, Find Next and Find Previous are the Edit menu's items, clicked
- *   in main by id (`command`). Each sends the page
- *   its window command, which runs the same `find` as its shortcut,
- *   Cmd+F, Cmd+G and Shift+Cmd+G on macOS, Ctrl elsewhere
- *   (find/findBar.test.tsx). The first test presses Find's and Find Next's
- *   keys too, which off macOS only the page binds.
- * - A search covers the chapter on screen and what is outside the
- *   chapters, not the window's own words.
- *
- * A search starts where the reader is, and every match, even one far
- * along a code line or under the find bar, which floats over the top of
- * the runbook, scrolls into view: jsdom lays nothing out, so this checks it.
- */
 import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
@@ -31,7 +15,6 @@ Run \`needle --version\` to check the install.
 The last needle is here.
 `
 
-/** Needles above, in and below the view once scrolled to paragraph 40, then one at the end of a long code line. */
 const LONG_RUNBOOK = [
   "# Long runbook",
   ...Array.from(
@@ -41,7 +24,6 @@ const LONG_RUNBOOK = [
   "```\n" + "x".repeat(400) + " needle\n```",
 ].join("\n\n")
 
-/** Rows of needles as wide as the runbook, far enough down to scroll either way. */
 const NEEDLE_ROWS = 60
 const ROWS_RUNBOOK = [
   "# Long rows",
@@ -50,7 +32,6 @@ const ROWS_RUNBOOK = [
   ...Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 41}.`),
 ].join("\n\n")
 
-/** Two chapters, each with a needle in its title and its text, and one in the text outside them. */
 const CHAPTERS_RUNBOOK = `# Chapters
 
 The introduction has a needle.
@@ -68,21 +49,18 @@ The second chapter's needle.
 </Chapter>
 `
 
-/** print_lines writes 200 lines, every tenth with a needle in it. */
 const LOG_RUNBOOK = `# Log search
 
 <Command id="print_lines" title="Print lines" command="seq -f 'line %g' 1 200 | sed 's/0$/0 needle/'" />
 `
 const LOG_NEEDLES = 20
 
-/** The Edit menu's Find…, Find Next and Find Previous, by their ids (system/systemMenu.ts). */
 type FindItem = "find" | "find-next" | "find-previous"
 
 test.describe("Find in page", () => {
   let page: Page
   let app: ElectronApplication
 
-  /** Launches the app on `markdown`, saved as runbook.mdx in a folder named `folder`. */
   async function launchOn(
     launch: (options?: LaunchOptions) => Promise<Launched>,
     testInfo: TestInfo,
@@ -102,7 +80,6 @@ test.describe("Find in page", () => {
     return launched
   }
 
-  /** Clicks the Edit menu's item `id`, as its keyboard shortcut would. */
   const command = (id: FindItem) =>
     runInMain(
       app,
@@ -114,11 +91,7 @@ test.describe("Find in page", () => {
       id,
     )
 
-  /**
-   * Edit > Find…, then waits for the find bar's input to take focus. The
-   * menu item only sends the page a window command, so keys typed before
-   * the page has run it would land on the page instead of in the input.
-   */
+  /** The menu item only sends the page a window command, so keys typed before the page has run it miss the input. */
   async function openFind() {
     await command("find")
     await expect(page.getByRole("textbox", { name: "Find in page" })).toBeFocused()
@@ -130,10 +103,6 @@ test.describe("Find in page", () => {
       name,
     )
 
-  /**
-   * Whether the current match is on screen: inside the window and every box
-   * that clips it, and not under the find bar, which floats over the page.
-   */
   const currentMatchInView = () =>
     page.evaluate(() => {
       const active = CSS.highlights.get("runbooks-find-active") as Set<Range> | undefined
@@ -176,7 +145,6 @@ test.describe("Find in page", () => {
     const input = page.getByRole("textbox", { name: "Find in page" })
     const status = page.getByRole("search").getByRole("status")
 
-    // Typed a key at a time: every keystroke searches, and none may be lost.
     await page.keyboard.type("needle")
     await expect(input).toHaveValue("needle")
     await expect(status).toHaveText("1 of 3")
@@ -197,7 +165,6 @@ test.describe("Find in page", () => {
     await page.keyboard.press("Shift+Enter")
     await expect(status).toHaveText("2 of 3")
 
-    // A button click steps too, and leaves focus in the input for typing.
     await page.getByRole("button", { name: "Next match" }).click()
     await expect(status).toHaveText("3 of 3")
     await expect(input).toBeFocused()
@@ -207,9 +174,7 @@ test.describe("Find in page", () => {
     expect(await highlightSize("runbooks-find-match")).toBe(0)
     expect(await highlightSize("runbooks-find-active")).toBe(0)
 
-    // The keys themselves: off macOS the menu leaves them to the page
-    // (`registerAccelerator: false`), whose own handler is what a person's
-    // Ctrl+F and Ctrl+G reach; on macOS the page has Cmd's first.
+    // Off macOS the menu leaves these keys to the page (`registerAccelerator: false`); on macOS Cmd's go first.
     await page.keyboard.press("ControlOrMeta+f")
     await expect(input).toBeFocused()
     await expect(status).toHaveText("1 of 3")
@@ -231,13 +196,10 @@ test.describe("Find in page", () => {
     await expect(input, "the last query, on reopening").toHaveValue("needle")
     await expect(page.getByRole("search").getByRole("status")).toHaveText("1 of 3")
 
-    // The query is selected, so typing replaces it.
     await page.keyboard.type("haystack")
     await expect(input).toHaveValue("haystack")
     await expect(page.getByRole("search").getByRole("status")).toHaveText("No results")
 
-    // The hidden files panel stays mounted at zero width; its placeholder
-    // text isn't on screen, so it isn't a match.
     await input.fill("cloned repositories")
     await expect(page.getByRole("search").getByRole("status")).toHaveText("No results")
   })
@@ -246,7 +208,6 @@ test.describe("Find in page", () => {
     launch,
   }, testInfo) => {
     await launchOn(launch, testInfo, LONG_RUNBOOK, "Long runbook", "long")
-    // Read from paragraph 40 on: paragraph 5's needle is above the view.
     await page
       .getByText("Paragraph 40.", { exact: true })
       .evaluate((p) => p.scrollIntoView({ block: "start" }))
@@ -257,8 +218,6 @@ test.describe("Find in page", () => {
     await expect(status).toHaveText("2 of 4")
     await expect.poll(currentMatchInView).toBe(true)
 
-    // Down to paragraph 85, across to the end of the code line, then around
-    // to paragraph 5 at the top.
     for (const current of [3, 4, 1]) {
       await page.keyboard.press("Enter")
       await expect(status).toHaveText(`${current} of 4`)
@@ -266,7 +225,6 @@ test.describe("Find in page", () => {
     }
   })
 
-  // The bar sits lower in the narrow layout, under its Markdown/Code toggle.
   for (const [layout, width] of [
     ["wide", 1280],
     ["narrow", 1024],
@@ -276,8 +234,6 @@ test.describe("Find in page", () => {
     }, testInfo) => {
       await launchOn(launch, testInfo, ROWS_RUNBOOK, "Long rows", "rows")
       await resizeMainWindow(app, width, 800)
-      // The first row of needles at the top of the runbook's box, where the
-      // bar floats over the row's right-hand end.
       await page.getByText(/^needle needle/).evaluate((p) => p.scrollIntoView({ block: "start" }))
 
       await openFind()
@@ -286,7 +242,6 @@ test.describe("Find in page", () => {
       await expect(status).toHaveText(`1 of ${NEEDLE_ROWS}`)
       await expect.poll(currentMatchInView).toBe(true)
 
-      // Along the first row, under the bar, and on into the next rows.
       for (let current = 2; current <= 30; current++) {
         await page.keyboard.press("Enter")
         await expect(status).toHaveText(`${current} of ${NEEDLE_ROWS}`)
@@ -316,12 +271,10 @@ test.describe("Find in page", () => {
     await page.keyboard.type("needle")
     const status = dialog.getByRole("search").getByRole("status")
     await expect(status).toHaveText(new RegExp(`^\\d+ of ${LOG_NEEDLES}$`))
-    // The logs open at their end, so the search starts on a needle there, on screen.
     const start = Number((await status.textContent())!.split(" ")[0])
     expect(start).toBeGreaterThan(LOG_NEEDLES / 2)
     await expect.poll(currentLogMatchInView).toBe(true)
 
-    // Find Next and Find Previous step through the logs' matches.
     await command("find-previous")
     await expect(status).toHaveText(`${start - 1} of ${LOG_NEEDLES}`)
     for (let i = 0; i < start - 2; i++) await page.keyboard.press("Shift+Enter")
@@ -338,7 +291,6 @@ test.describe("Find in page", () => {
     await expect(dialog).toBeHidden()
   })
 
-  /** Whether the current log match is inside the maximized log's scrolling body. */
   const currentLogMatchInView = () =>
     page.evaluate(() => {
       const active = CSS.highlights.get("runbooks-log-active") as Set<Range> | undefined
@@ -360,8 +312,6 @@ test.describe("Find in page", () => {
     const input = page.getByRole("textbox", { name: "Find in page" })
     const status = page.getByRole("search").getByRole("status")
 
-    // The introduction and the first chapter: not the second, which is
-    // hidden, nor the chapter bar or the links at the chapter's end.
     await page.keyboard.type("needle")
     await expect(status).toHaveText("1 of 2")
     await input.fill("runbooks")
@@ -378,17 +328,14 @@ test.describe("Find in page", () => {
 
   test("stays clear of the narrow layout's Markdown/Code toggle", async ({ launch }, testInfo) => {
     await launchOn(launch, testInfo, RUNBOOK, "Find in page")
-    // Below 1250px, a Markdown/Code toggle shows above the runbook.
     await resizeMainWindow(app, 1024, 800)
     const codeTab = page.getByRole("button", { name: "Code", exact: true })
     await expect(codeTab).toBeVisible()
 
     await openFind()
-    // The toggle is app chrome, like the header, so its labels aren't matches.
     await page.keyboard.type("markdown")
     await expect(page.getByRole("search").getByRole("status")).toHaveText("No results")
 
-    // The open bar doesn't cover the toggle.
     await codeTab.click({ timeout: 5_000 })
     await expect(page.getByRole("search")).toBeVisible()
   })

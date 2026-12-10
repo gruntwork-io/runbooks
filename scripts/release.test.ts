@@ -12,17 +12,12 @@ import {
 import { tmpdir } from "node:os"
 import path from "node:path"
 
-/**
- * release.yml, the workflow that builds a release: what its steps run, and
- * with which environment, read from the workflow and run with bash.
- */
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
 const at = (value: unknown, key: string): unknown => (isRecord(value) ? value[key] : undefined)
 
-// A test runs a script with bash once or more, each starting gh and jq: on a
-// loaded machine each run takes about a second, past bun's 5 second default.
+// Each run starts bash, gh and jq: about a second on a loaded machine, past bun's 5 second default.
 setDefaultTimeout(30_000)
 
 const ROOT = path.join(import.meta.dir, "..")
@@ -50,24 +45,14 @@ const writeTool = (dir: string, name: string, body: string) => {
   chmodSync(path.join(dir, name), 0o755)
 }
 
-/**
- * What the fake `gh` answers a call with: its output, a JSON document it
- * filters with the call's `--jq`, a listing's pages, or the error it fails
- * with.
- */
 type Answer =
   | { readonly out: string }
   | { readonly json: string }
   | { readonly pages: readonly [string, ...ReadonlyArray<string>] }
   | { readonly fail: string }
 
-/** The file the fake `gh` reads a call's answer from, named for the endpoint or command. */
 const answerFile = (key: string) => key.replace(/[^A-Za-z0-9._-]/gu, "_")
 
-/**
- * Each call's arguments, from the fake `gh`'s record: for each call, the
- * count of its arguments, then each of them, every one ended by a NUL.
- */
 const argvOf = (file: string): ReadonlyArray<ReadonlyArray<string>> => {
   const fields = readFileSync(file, "utf8").split("\0")
   const argv: Array<ReadonlyArray<string>> = []
@@ -76,29 +61,7 @@ const argvOf = (file: string): ReadonlyArray<ReadonlyArray<string>> => {
   return argv
 }
 
-/**
- * A release script, run with bash as its step runs it, given `args` and
- * `env` in repository o/r, with a fake `gh` on PATH. The fake answers
- * `gh api <endpoint>` and `gh <command> <subcommand>` from `answers`, with
- * only the fields a `--json` call asks for, as gh does (an answer jq can't
- * read, as given), and with a listing's first page alone unless the call
- * asks for every page with `--paginate`, when it prints each page in turn.
- * An answer `{ json }` is filtered with the call's `--jq` as gh does, with
- * raw strings, so a call that drops or changes its filter reads another
- * part of the document. It fails as GitHub does for an endpoint `answers`
- * doesn't hold, and
- * succeeds silently at any other command but `release create`. That one
- * refuses a body of more than 125000 bytes, as GitHub refuses one of more
- * than 125000 characters with HTTP 422: bytes, since GitHub doesn't say
- * whether it counts characters or bytes, and a script that stays under the
- * limit in bytes stays under it in either. Its body is `--notes-file`'s,
- * from a file or from standard input (`-`), or, for `--generate-notes`, the
- * answer for the generate-notes endpoint, read as given, line breaks at its
- * end included, as gh posts it. It records each call's arguments,
- * a line a call and as the list gh was given, the body a draft was created
- * with, and the script's step outputs. `bash` runs the script, and `tools`
- * are more fake commands on PATH, each a name and its bash body.
- */
+/** Its `release create` refuses a body over 125000 bytes: GitHub's 422 limit doesn't say bytes or characters. */
 const runScript = (
   script: string,
   args: ReadonlyArray<string>,
@@ -209,7 +172,6 @@ const runScript = (
   }
 }
 
-/** Whether a gate's refusal is an error annotation that says each of `parts`. */
 const refusal = (
   result: { readonly code: number; readonly out: string },
   parts: ReadonlyArray<string>,
@@ -299,9 +261,7 @@ describe("Validate Release in release.yml: the version is vX.Y.Z or vX.Y.Z-beta.
 
 const SHA = "0123456789abcdef0123456789abcdef01234567"
 const OTHER = "89abcdef0123456789abcdef0123456789abcdef"
-/** Another commit whose SHA starts with SHA's first 7 characters, as `git log --oneline` shows it. */
 const SAME_SHORT = `${SHA.slice(0, 7)}${OTHER.slice(7)}`
-/** Targets a draft made or retargeted by hand can hold that no run can be given as its commit. */
 const NOT_A_SHA = [
   "main",
   OTHER.slice(0, 7),
@@ -469,7 +429,6 @@ describe("Validate Release in release.yml: the commit is a full SHA of a commit 
 })
 
 describe("Validate Release in release.yml: each script that reads GitHub at the commit, run alone", () => {
-  /** Each script's arguments, given the commit. Each checks the commit's form with its own copy of the pattern. */
   const SCRIPTS: Readonly<Record<string, (commit: string) => ReadonlyArray<string>>> = {
     "enforce-commit-sha.sh": (commit) => [commit],
     "enforce-commit-on-main.sh": (commit) => [commit],
@@ -477,7 +436,6 @@ describe("Validate Release in release.yml: each script that reads GitHub at the 
     "enforce-app-user-data.sh": (commit) => [commit],
     "enforce-package-version.sh": (commit) => ["v0.35.1", commit],
   }
-  /** Commits that aren't a full lowercase SHA, each with how the refusal prints it (%q). */
   const MALFORMED: ReadonlyArray<readonly [string, string]> = [
     ["abc/../../releases", "abc/../../releases"],
     [SHA.toUpperCase(), SHA.toUpperCase()],
@@ -625,7 +583,6 @@ describe("Validate Release in release.yml: package.json's version at the commit 
 
 describe("Validate Release in release.yml: the version is an uptick from the published releases", () => {
   const SCRIPT = ".github/scripts/release/enforce-uptick.sh"
-  /** The tags the script lists for a version: those that start with the vX.Y.Z it is, or is a beta of. */
   const tags = (version: string) =>
     `repos/o/r/git/matching-refs/tags/${version.replace(/-beta\.\d+$/u, "")}`
   /** The releases as GitHub lists them, newest first: v0.9.0 is the newest, v0.35.0 the highest. */
@@ -837,7 +794,6 @@ describe("Validate Release in release.yml: the version is an uptick from the pub
     })
 
     it("starts a beta's notes from the highest published release by semver, whichever was published last", () => {
-      // v1.0.0-beta.1 is the highest by semver, and v0.9.0 and v0.36.0-rc1 are neither a release nor a beta.
       const listed = [...PUBLISHED, ...betas("v1.0.0", 1), ...betas("v0.36.0", 1)]
       const { code, outputs } = uptick("v0.36.0-beta.2", listed)
       expect({ code, outputs }).toEqual({ code: 0, outputs: { previous: "v1.0.0-beta.1" } })
@@ -1028,7 +984,6 @@ describe("Validate Release in release.yml: the version is an uptick from the pub
 describe("Validate Release in release.yml: CI passed at the commit", () => {
   const SCRIPT = ".github/scripts/release/enforce-ci-passed.sh"
   const RUNS = `repos/o/r/actions/workflows/test.yml/runs?head_sha=${SHA}&event=push&branch=main&per_page=100`
-  /** A run of CI on a push to main at the commit, as the Actions API lists it. */
   const ciRun = (id: number, status: string, conclusion: string | null) => ({
     id,
     head_sha: SHA,
@@ -1085,11 +1040,9 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
     .stdout.toString()
     .split("\n")
     .find((name) => /^(C|en_US)\.utf-?8$/iu.test(name))
-  /** The most a release body holds, which GitHub gives as characters. */
   const LIMIT = 125_000
   const GENERATED =
     "## What's Changed\n* Add a block (#1)\n* Fix a crash (#2)\n\n**Full Changelog**: https://github.com/o/r/compare/v0.35.0...v0.35.1"
-  /** What GitHub answers the generate-notes call with: a name, which isn't the body, and the body. */
   const notesAs = (body: string): Answer => ({ json: JSON.stringify({ name: "A name", body }) })
   const createIn = (
     env: Readonly<Record<string, string>>,
@@ -1110,11 +1063,9 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
     calls.filter((call) => call.startsWith("release create"))
   const generating = (argv: ReadonlyArray<ReadonlyArray<string>>) =>
     argv.filter((args) => args.includes(GENERATE))
-  /** The `-f` fields a call was given, in name order: the order gh is given them in doesn't matter. */
   const fieldsOf = (args: ReadonlyArray<string>) =>
     args.filter((_, index) => args[index - 1] === "-f").sort()
   const warnings = (out: string) => out.split("\n").filter((line) => line.startsWith("::warning"))
-  /** Notes of a PR list's shape, of more than a release body holds. */
   const TOO_LONG = Array.from({ length: 9000 }, (_, index) => `* Add a thing (#${index})`).join(
     "\n",
   )
@@ -1204,9 +1155,6 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
   })
 
   it("counts bytes, so notes of fewer characters than the limit but more bytes fall back", () => {
-    // "é" is one character and two bytes: GitHub says characters, and
-    // doesn't say it never counts bytes. Under the UTF-8 locale a script
-    // that counted characters, with bash or wc, would keep the second.
     const results = [62_500, 62_501].map((characters) => {
       const text = "é".repeat(characters)
       const { code, notes } = createIn({ LC_ALL: UTF8_LOCALE ?? "" }, notesAs(text))
@@ -1364,7 +1312,6 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
       )
     const createBeta = (...releases: ReadonlyArray<ReturnType<typeof release>>) =>
       createBetaWith(notesAs(GENERATED), ...releases)
-    /** A draft of the beta, as GitHub lists it, marked as a pre-release or not. */
     const draftOf = (version: string, marked: boolean, target = SHA) => ({
       ...release(version, "draft", target),
       prerelease: marked,
@@ -1529,7 +1476,6 @@ describe("Validate Release in release.yml: the released app's data folder", () =
   const SCRIPT = ".github/scripts/release/enforce-app-user-data.sh"
   const CONTRACT = "packages/platform-node/src/mcp/contract.ts"
   const contract = readFileSync(path.join(ROOT, CONTRACT), "utf8")
-  /** contract.ts as it is, with APP_USER_DATA's line set to `value`'s. */
   const withFolder = (value: string) =>
     contract.replace(
       /^export const APP_USER_DATA = .*$/mu,
@@ -1538,11 +1484,6 @@ describe("Validate Release in release.yml: the released app's data folder", () =
   const lineOf = (text: string) =>
     text.split("\n").findIndex((line) => line.startsWith("export const APP_USER_DATA = ")) + 1
 
-  /**
-   * The guard's script, run as the step runs it, with a `gh` that answers
-   * the API with `answer` (or fails when it is undefined) and records what
-   * it was asked.
-   */
   const guard = (answer: string | undefined) => {
     const bin = path.join(scratch, "bin")
     writeTool(bin, "gh", 'printf \'%s\\n\' "$@" > "$GH_ASKED"\ncat "$GH_ANSWER"')
@@ -1562,9 +1503,7 @@ describe("Validate Release in release.yml: the released app's data folder", () =
     let asked: ReadonlyArray<string> = []
     try {
       asked = readFileSync(path.join(scratch, "asked"), "utf8").trimEnd().split("\n")
-    } catch {
-      // gh was never run.
-    }
+    } catch {}
     return { code: result.exitCode, out: result.stdout.toString(), asked }
   }
 
@@ -1655,7 +1594,6 @@ describe("Validate Release in release.yml: the released app's data folder", () =
     const released = withFolder("runbooks")
     const line = lineOf(released)
     const refused = {
-      // A copy of the released line in a comment, the definition another folder.
       "two lines, one in a comment": `/*\nexport const APP_USER_DATA = "runbooks"\n*/\n${withFolder("runbooks-rebuild")}`,
       "trailing text": withFolder('runbooks" + "-rebuild'),
       "a trailing comment": released.replace(
@@ -1702,11 +1640,6 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
   }): Answer => ({
     out: JSON.stringify({ ...draft, assets: draft.assets.map((name) => ({ name })) }),
   })
-  /**
-   * upload-assets.sh on this run's installers, with `gh release view`
-   * answering `shown`, run by `bash` with more fake `tools`, and with a
-   * folder of its own as its TMPDIR, with what it `left` there.
-   */
   const upload = (
     shown: Answer,
     {
@@ -1765,8 +1698,7 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
       ),
     }).toEqual({
       code: 0,
-      // gh reads each argument after -- as an argument, never a flag: it
-      // deletes an asset named --help rather than printing its help.
+      // gh reads each argument after -- as an argument, never a flag: it deletes an asset named --help.
       deletes: names.map((name) => ["release", "delete-asset", "--yes", "--", "v0.35.1", name]),
     })
   })
@@ -1803,8 +1735,7 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
   })
 
   it("uploads to an empty draft with /bin/bash, which is bash 3.2 on macOS", () => {
-    // bash before 4.4 calls an empty array unbound under set -u. Only
-    // macOS's /bin/bash is that old: on Linux this runs bash 5.
+    // bash before 4.4 calls an empty array unbound under set -u; only macOS's /bin/bash is that old.
     const empty = view({ isDraft: true, targetCommitish: SHA, assets: [] })
     const { code, calls } = upload(empty, { bash: "/bin/bash" })
     expect({ code, writes: writes(calls) }).toEqual({
@@ -1877,7 +1808,6 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
   })
 
   it("makes its file for the asset names in its TMPDIR, so that test can see what it leaves", () => {
-    // With an rm that removes nothing, the file stays where it was made.
     const { code, left } = upload(view({ isDraft: true, targetCommitish: SHA, assets: [] }), {
       tools: { rm: "exit 0" },
     })
@@ -1915,7 +1845,6 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
     const { isDraft: _isDraft, ...withoutIsDraft } = draft
     const { targetCommitish: _target, ...withoutTarget } = draft
     const { assets: _assets, ...withoutAssets } = draft
-    /** What gh prints, and the field the refusal names. */
     const shown: ReadonlyArray<readonly [string, string]> = [
       [JSON.stringify(withoutAssets), "assets"],
       [JSON.stringify(withoutIsDraft), "isDraft"],
@@ -1954,13 +1883,11 @@ describe("Build macOS in release.yml: the signing and notarizing secrets", () =>
   const runOf = at(step, "run")
   const script = typeof runOf === "string" ? runOf : ""
   const envOf = at(step, "env")
-  /** The step's env names whose value is a secret. */
   const SECRETS = Object.entries(isRecord(envOf) ? envOf : {})
     .filter(([, value]) => typeof value === "string" && value.includes("secrets."))
     .map(([name]) => name)
   const fake = (name: string) => `fake-${name}-5f3a`
 
-  /** What electron-builder reads: each signing variable it was given. */
   const SIGNING = [
     "CSC_LINK",
     "CSC_KEY_PASSWORD",
@@ -1970,13 +1897,6 @@ describe("Build macOS in release.yml: the signing and notarizing secrets", () =>
     "APPLE_TEAM_ID",
   ]
 
-  /**
-   * The step's script, run with bash in a folder of its own, its secrets set to
-   * fakes (MACOS_CERTIFICATE to `certificate`), and `just`, `mise` and `env`
-   * standing in to record each call: its arguments and its environment.
-   * `env` then runs the real one on its arguments, so a command it starts
-   * reaches the stand-ins too.
-   */
   const packageFor = (certificate: string) => {
     const run = mkdtempSync(path.join(scratch, "run-"))
     const calls = path.join(run, "calls")
@@ -2021,7 +1941,6 @@ describe("Build macOS in release.yml: the signing and notarizing secrets", () =>
     })
   }
 
-  /** The step's secrets whose fake value a call's environment holds. */
   const heldBy = (env: ReadonlyMap<string, string>) =>
     SECRETS.filter((name) => [...env.values()].some((value) => value.includes(fake(name))))
   const signingIn = (env: ReadonlyMap<string, string>) =>

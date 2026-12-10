@@ -15,16 +15,12 @@ import { makeTrustingStore } from "./trust.ts"
 import { installDom } from "./testDom.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 
-// The window's modules load in a page, as in the app: some of what they
-// import decides as it loads whether there is one (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
 const { Runbook } = await import("./runbook.tsx")
 const { cleanup, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 afterEach(cleanup)
-
-// The runbook page over a document and session as the engine sends them.
 
 const RUNBOOK = "/work/demo/runbook.mdx"
 
@@ -108,7 +104,6 @@ const followingWith = (live: Live): Following => {
 }
 
 describe("the runbook page", () => {
-  // Its name is in the title bar (titleBar.tsx), which shows no front matter.
   it("holds the walked body, with no heading of its own, nor the front matter's title", () => {
     const shown = page({ title: "Deploy the VPC" })
     expect(shown).toContain(
@@ -253,8 +248,6 @@ describe("the runbook page", () => {
     expect(shown).toContain("<p>Before</p>")
   })
 
-  // The e2e specs wait for a frame's `data-status` to know the window has
-  // read the session, and only then look for the trust prompt.
   it("draws each block of the runbook it opened with no status and no trust prompt until the window has read the session, then each block's status and the prompt in one render", async () => {
     const opened = document({
       tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
@@ -294,7 +287,6 @@ describe("the runbook page", () => {
                 <Runbook session={session} document={opened} />
               </FollowingContext>,
             )
-          // The page as drawn at each change of what the window shows.
           const pages = yield* Queue.unbounded<string>()
           following.live.subscribe(() => Queue.offerUnsafe(pages, draw()))
           yield* Effect.acquireRelease(Effect.sync(following.start), (stop) => Effect.sync(stop))
@@ -320,7 +312,6 @@ describe("the runbook page", () => {
       expect(drawn).not.toContain("data-status")
       expect(drawn).not.toContain('aria-label="Trust this runbook"')
     }
-    // The first page with a status: the session's trust came with it.
     expect(read).toContain('data-status="Blocked"')
     expect(read).toContain('aria-label="Trust this runbook"')
   })

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { MEMORY_POLL_MS, type WatchedProcess, watchMemory } from "./watchMemory.ts"
 
-/** A timer a test fires by hand: each `tick` runs the watches not ended. */
 function manualTimer() {
   const watches: Array<{ tick: () => void; ended: boolean; millis: number }> = []
   return {
@@ -21,7 +20,6 @@ function manualTimer() {
   }
 }
 
-/** A reader whose answers a test gives, one for each reading, when it likes. */
 function manualReader() {
   const pids: number[] = []
   const answers: Array<(bytes: number | undefined) => void> = []
@@ -33,7 +31,6 @@ function manualReader() {
       }),
     readings: () => pids.length,
     pids: () => pids,
-    /** Gives the answer to the reading that has waited longest for one, and lets it settle. */
     answer: async (bytes: number | undefined) => {
       answers.shift()?.(bytes)
       await Promise.resolve()
@@ -44,7 +41,6 @@ function manualReader() {
 
 const LIMIT = 1000
 
-/** A running process: a test ends it by setting `exitCode` or `signalCode`. */
 const running = (): { -readonly [K in keyof WatchedProcess]: WatchedProcess[K] } => ({
   pid: 4242,
   exitCode: null,
@@ -96,8 +92,6 @@ describe("watchMemory", () => {
     expect(exceeded()).toBe(0)
   })
 
-  // A pid is another process's once the process is reaped, and a reading
-  // that began before it ended may answer after.
   it("does not stop a process that ended while it was read, by a code or a signal", async () => {
     for (const ending of [{ exitCode: 0 }, { signalCode: "SIGKILL" as const }]) {
       const proc = running()

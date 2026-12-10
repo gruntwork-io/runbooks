@@ -13,9 +13,7 @@ import path from "node:path"
 import { bunInstall, inputsHash, type Install, LOCK, STAMP } from "./bun-install.ts"
 
 let root: string
-/** What the run printed on stderr, one call each. */
 let said: string[]
-/** Processes a test started that must not outlive it. */
 let started: number[]
 
 beforeEach(() => {
@@ -48,10 +46,8 @@ function runs(pid: number): boolean {
   }
 }
 
-/** A process id that no process has: one that has just ended. */
 const gonePid = () => Bun.spawnSync(["true"]).pid
 
-/** An install that takes `ms`, counting its runs and the most that ran at once. */
 function slowInstall(ms: number, code = 0, during?: () => void) {
   const seen = { runs: 0, running: 0, most: 0 }
   const install: Install = async () => {
@@ -66,16 +62,11 @@ function slowInstall(ms: number, code = 0, during?: () => void) {
   return { install, seen }
 }
 
-/** Puts a lock in node_modules, as another run would. */
 function lockWith(text: string) {
   mkdirSync(path.join(root, "node_modules"), { recursive: true })
   writeFileSync(at(LOCK), text)
 }
 
-/**
- * Starts this script in another process, on `root`, with `sleep 30` as its
- * install, and gives its process and the install's once the lock names both.
- */
 async function startSleepingInstall() {
   const fixture = path.join(root, "fixture.ts")
   const script = path.join(import.meta.dir, "bun-install.ts")
@@ -110,7 +101,6 @@ describe("bunInstall", () => {
     expect(seen.runs).toBe(1)
     expect(readFileSync(at(STAMP), "utf8")).toBe(inputsHash(root))
 
-    // Saved again unchanged, as a checkout of another branch and back does.
     const manifest = readFileSync(path.join(root, "package.json"), "utf8")
     writeFileSync(path.join(root, "package.json"), manifest)
     expect(await bunInstall(root, { install })).toBe(0)
@@ -147,10 +137,8 @@ describe("bunInstall", () => {
     const before = readFileSync(manifest, "utf8")
     const { install, seen } = slowInstall(0)
     expect(await bunInstall(root, { install })).toBe(0)
-    // A checkout of another branch, whose install is stopped half done...
     writeFileSync(manifest, `${before}\n`)
     expect(await bunInstall(root, { install: slowInstall(0, 130).install })).toBe(130)
-    // ...and a checkout back: node_modules is half the other branch's.
     writeFileSync(manifest, before)
     expect(await bunInstall(root, { install })).toBe(0)
     expect(seen.runs).toBe(2)
@@ -181,7 +169,6 @@ describe("bunInstall", () => {
   })
 
   it("waits for a lock while any process it names runs, saying so, and gives up after the wait", async () => {
-    // The runner gone (killed), its install still running.
     const lock = `${gonePid()} ${process.ppid}`
     lockWith(lock)
     const { install, seen } = slowInstall(0)
@@ -195,8 +182,7 @@ describe("bunInstall", () => {
   })
 
   it("counts a process it may not signal as running", async () => {
-    // Process 1 always runs, and is root's: kill(1, 0) fails with EPERM
-    // unless the tests run as root.
+    // Process 1 always runs, and is root's: kill(1, 0) fails with EPERM unless the tests run as root.
     lockWith("1")
     const { install, seen } = slowInstall(0)
     expect(await bunInstall(root, { install, waitMs: 300 })).toBe(1)
@@ -249,8 +235,7 @@ describe("bunInstall", () => {
     expect(seen.runs).toBe(1)
   })
 
-  // No network: bun finds a dependency bun.lock records and package.json no
-  // longer names before it resolves anything.
+  // No network: bun finds a dependency bun.lock records and package.json no longer names, before resolving.
   it("installs frozen: a package.json change bun.lock doesn't record fails it, and bun.lock stays", async () => {
     const lock = `{
   "lockfileVersion": 2,

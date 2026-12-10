@@ -62,7 +62,6 @@ describe("gitCloneArgs for a checkout on disk", () => {
   })
 })
 
-// Real git: an option-like URL or ref must never run the command it smuggles.
 describe("gitCloneArgs (real git)", () => {
   let tmp: string
   let source: string
@@ -91,8 +90,6 @@ describe("gitCloneArgs (real git)", () => {
     ["--upload-pack", (m: string) => `--upload-pack=touch ${m}; git-upload-pack`],
     ["-u", (m: string) => `-utouch ${m}; git-upload-pack`],
   ])("takes a %s URL as the repository, not an option", (_label, makeUrl) => {
-    // Without `--` the URL is an option and `source` becomes the repository,
-    // cloned by running the smuggled upload-pack command.
     expect(() => git(tmp, ...gitCloneArgs(makeUrl(marker), source))).toThrow(/does not exist/)
     expect(fs.existsSync(marker)).toBe(false)
   })

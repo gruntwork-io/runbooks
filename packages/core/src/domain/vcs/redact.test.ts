@@ -53,8 +53,6 @@ describe("redactSecrets — shape regexes", () => {
   })
 })
 
-// A host may echo the request's headers, and a
-// Basic header holds the token base64-encoded, where no value matches it.
 describe("redactSecrets: an Authorization header's credentials", () => {
   it.each([
     ["Authorization: Bearer fakeopaque0042", "Authorization: Bearer [REDACTED]"],
@@ -79,7 +77,6 @@ describe("redactSecrets: an Authorization header's credentials", () => {
   })
 })
 
-// A format character draws as nothing, so a secret split by one reads whole; marked, its halves show.
 describe("redactSecrets: a secret split by a format character", () => {
   const RLO = "\u202E"
   const ZWSP = "\u200B"
@@ -120,13 +117,10 @@ describe("redactSecrets: a secret split by a format character", () => {
   it("redacts a token split at every character, after a long text", () => {
     const before = "word ".repeat(20_000)
     const text = `${before}${RLO}ghp_${`a${ZWSP}`.repeat(40)} end`
-    // The last U+200B comes after the token, so it stays.
     expect(redactSecrets(text)).toBe(`${before}${RLO}[REDACTED]${ZWSP} end`)
   })
 })
 
-// A person reads a secret whole when what splits it draws as nothing, so
-// redaction looks past every character the window marks, and U+FE0F.
 describe("redactSecrets: a token split by one invisible character", () => {
   const FIRST = "a".repeat(18)
   const SECOND = "b".repeat(18)
@@ -151,8 +145,6 @@ describe("redactSecrets: a token split by one invisible character", () => {
   })
 })
 
-// The window draws a joiner in a recommended emoji sequence as part of it and marks none there, but a secret that
-// holds emoji is still one a joiner splits: marking's exception is not redaction's.
 describe("redactSecrets: a joiner in an emoji sequence", () => {
   it("is looked past, as the one that joins nothing is", () => {
     const joiner = String.fromCodePoint(0x200d)
@@ -173,9 +165,6 @@ describe("redactSecrets: a joiner in an emoji sequence", () => {
 })
 
 describe("what redaction looks past and what the window marks", () => {
-  // Redaction looks past ESC only where it would split ANSI colour, so ESC is
-  // the one character marking has and redaction hasn't. Marking passes U+FE0F
-  // after an emoji, which one character alone can't tell, so each lone one is both.
   it("are one set of characters, but ESC", () => {
     const marked = INVISIBLE_CHARACTER
     const looked = new RegExp(SPLITTING_RUN.source, "u")
@@ -200,7 +189,6 @@ describe("redactSecrets: a token parameter and a URL's password", () => {
     expect(redactSecrets(text)).toBe(redacted)
   })
 
-  // A name's last word decides: `private_token` and `impersonated_token` are tokens, `tokens` and `token_count` are not.
   it.each([
     ["x-token=fakeopaque0042", "x-token=[REDACTED]"],
     ["impersonated_token=fakeopaque0042", "impersonated_token=[REDACTED]"],
@@ -209,7 +197,6 @@ describe("redactSecrets: a token parameter and a URL's password", () => {
     expect(redactSecrets(text)).toBe(redacted)
   })
 
-  // Without URL_PASSWORD_PATTERN's scheme lookbehind, `a:b@c` and `user:name@example.com` are a password's.
   it.each([
     "https://registry.npmjs.org:443/@scope/pkg",
     "git@github.com:org/repo.git",
@@ -224,7 +211,6 @@ describe("redactSecrets: a token parameter and a URL's password", () => {
   })
 })
 
-// A log line's colour is a sequence that starts with ESC, which redaction keeps in the text it reads (SPLITTING_RUN).
 describe("redactSecrets: ANSI colour around a value", () => {
   it.each([
     ["\x1b[1mtoken=fakeopaque0042", "\x1b[1mtoken=[REDACTED]"],
@@ -240,7 +226,6 @@ describe("redactSecrets: ANSI colour around a value", () => {
   })
 })
 
-// A run of invisible characters stops before ESC, a tab or a line break wherever they fall in it, not only at its start.
 describe("redactSecrets: an invisible character just before ESC, a tab or a line break", () => {
   it.each([
     ["token=fakeopaque0042\u200b\x1b[0m done", "\x1b[0m done"],
@@ -256,8 +241,7 @@ describe("redactSecrets: an invisible character just before ESC, a tab or a line
 
 describe("redactSecrets — exact-match registry", () => {
   it("redacts GitLab's unprefixed 64-hex OAuth tokens once registered — the only safe way", () => {
-    const oauthToken = "9".repeat(32) + "a".repeat(32) // 64 hex chars, no prefix
-    // Unregistered: the shape regexes cannot catch it.
+    const oauthToken = "9".repeat(32) + "a".repeat(32)
     expect(redactSecrets(`using ${oauthToken}`)).toContain(oauthToken)
     registerSecret(oauthToken)
     expect(redactSecrets(`using ${oauthToken}`)).toBe("using [REDACTED]")
@@ -311,7 +295,6 @@ describe("redactSecrets: the values a caller passes", () => {
 
 describe("secretValues: which of an environment's values are secrets", () => {
   const VALUE = "fake-value-0042"
-  /** "refused VALUE", less the values of `{ [name]: VALUE }` that are secrets. */
   const quoted = (name: string) =>
     redactSecrets(`refused ${VALUE}`, secretValues({ [name]: VALUE }))
 
@@ -328,7 +311,6 @@ describe("secretValues: which of an environment's values are secrets", () => {
     "GPG_PASSPHRASE",
     "MYSQL_PWD",
     "GOOGLE_APPLICATION_CREDENTIALS",
-    // What the cloud providers give a run beside their keys: a key id, a session token, a bearer token.
     "AWS_ACCESS_KEY_ID",
     "PROD_AWS_SESSION_TOKEN",
     "GOOGLE_OAUTH_ACCESS_TOKEN",
@@ -374,8 +356,6 @@ describe("secretValues: which of an environment's values are secrets", () => {
     expect(quoted(name)).toBe("refused [REDACTED]")
   })
 
-  // A word counts only whole: PATH starts with PAT, KEYCHAIN with KEY,
-  // AUTHOR with AUTH, and OLDPWD is one word.
   it.each([
     "PATH",
     "HOME",
@@ -424,13 +404,11 @@ describe("secretValues: which of an environment's values are secrets", () => {
   })
 })
 
-/** The page that tells a runbook's author which variables a sign-in step's message redacts. */
 const TESTING_PAGE = path.resolve(
   import.meta.dirname,
   "../../../../../docs/src/content/docs/authoring/testing.mdx",
 )
 
-/** The words in backticks in the testing page, between `after` and the first `before` past it. */
 function listed(after: string, before: string): ReadonlyArray<string> {
   const page = readFileSync(TESTING_PAGE, "utf8")
   const start = page.indexOf(after)

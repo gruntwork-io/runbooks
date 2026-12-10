@@ -16,13 +16,11 @@ import {
 } from "./protocol.ts"
 import { DEFAULT_SETTINGS, SettingsStore, type SettingsStoreShape } from "./settings.ts"
 
-/** A settings file's text, as a release with settings version `version` writes it. */
 const fileOf = (settings: Record<string, unknown>, version = 1) =>
   JSON.stringify({ version, settings })
 
 const savedIn = (file: MemorySettingsFile): unknown => JSON.parse(file.text() ?? "null")
 
-/** Starts the store over `file`, as the engine does when it starts, and runs `use` with it. */
 const withStore = <A, E>(
   file: MemorySettingsFile,
   use: (store: SettingsStoreShape) => Effect.Effect<A, E, Caller>,
@@ -262,11 +260,9 @@ describe("the settings store", () => {
           const seen: SettingsView[] = [...(yield* pull)]
           yield* store.change({ theme: "dark" })
           seen.push(...(yield* pull))
-          // Two changes before the watcher reads again: it gets the latest once.
           yield* store.change({ theme: "light" })
           yield* store.change({ instructionMode: true })
           seen.push(...(yield* pull))
-          // And no more until the next change: it holds one wake, not one for each.
           expect(Option.isNone(yield* Effect.timeoutOption(pull, "50 millis"))).toBe(true)
           return seen.map(({ settings }) => [settings.theme, settings.instructionMode])
         }),
@@ -361,8 +357,6 @@ describe("the settings store hiding a key in a runbook", () => {
     expect(kept.length).toBeLessThan(16)
   })
 
-  // The setting keeps 16 runbooks, and 16 keys in each. The counts are written
-  // out here, so a change to either is a change to a test too.
   it("keeps the 16 runbooks hidden in last, and forgets the one hidden in longest ago", async () => {
     const runbook = (n: number) => `/runbooks/r${n}/runbook.mdx`
     const after = await withStore(memorySettingsFile(), (store) =>

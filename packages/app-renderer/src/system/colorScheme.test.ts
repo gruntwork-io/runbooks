@@ -8,9 +8,7 @@ const restore = installDom()
 afterAll(restore)
 const { applyTheme, followTheme } = await import("./colorScheme.ts")
 
-/** A media query whose match the test sets, as the OS's color scheme changes it. */
 function query(matches: boolean) {
-  // The window's own EventTarget, whose events are the window's Event.
   const target = document.createElement("div")
   const media = {
     matches,
@@ -71,7 +69,6 @@ const view = (theme: string) => ({
   problems: [],
 })
 
-/** Waits a turn at a time until `done`, as main's chunks arrive on later turns. */
 const until = (done: () => boolean) =>
   Effect.gen(function* () {
     while (!done()) yield* Effect.sleep(1)
@@ -87,10 +84,8 @@ describe("following the theme setting", () => {
         Effect.gen(function* () {
           const client = yield* makeEngineClient(main.bridge)
           const drawn: string[] = []
-          // As main.tsx starts it: run at once, with nothing awaited first.
           const fiber = Effect.runFork(followTheme(client, root, os, () => drawn.push("drawn")))
           expect(isDark(root)).toBe(true)
-          // It follows the OS until the settings name a theme, and has said nothing yet.
           os.set(false)
           expect(isDark(root)).toBe(false)
           os.set(true)
@@ -115,11 +110,9 @@ describe("following the theme setting", () => {
             followTheme(client, root, os, () => drawn.push(`drawn ${isDark(root)}`)),
           )
           yield* until(() => main.asked.some(({ tag }) => tag === "WatchSettings"))
-          // The OS is dark, and the system theme is drawn before the settings name one.
           drawn.push(isDark(root))
           main.stream("WatchSettings", [view("light")])
           yield* until(() => drawn.length === 2)
-          // Light stays light while the OS goes light and dark again.
           os.set(false)
           os.set(true)
           drawn.push(isDark(root))
@@ -131,7 +124,6 @@ describe("following the theme setting", () => {
           os.set(true)
           drawn.push(isDark(root))
           yield* Fiber.interrupt(fiber)
-          // Stopped: the OS's changes no longer reach it.
           os.set(false)
           drawn.push(isDark(root))
           return drawn

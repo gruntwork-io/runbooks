@@ -2,10 +2,6 @@ import { describe, expect, it } from "bun:test"
 import { readdirSync, readFileSync } from "node:fs"
 import path from "node:path"
 
-/**
- * The rules every workflow in .github/workflows keeps, read from the files:
- * what a job may hold, and what a step leaves behind.
- */
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
@@ -44,7 +40,6 @@ describe("the workflows' jobs", () => {
 })
 
 describe("the workflows' checkouts", () => {
-  /** Each checkout step, as `<file> <job>`, with whether it keeps the token in .git/config. */
   const checkouts = FILES.flatMap((file) =>
     jobsOf(file).flatMap(([job, body]) =>
       stepsOf(body)

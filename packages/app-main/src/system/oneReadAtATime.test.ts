@@ -12,7 +12,6 @@ afterEach(() => {
   process.off("unhandledRejection", hear)
 })
 
-/** The defect an ask ended with, or its answer. */
 const endOf = async <A>(ask: () => Effect.Effect<A>) => {
   const exit = await Effect.runPromiseExit(ask())
   return Exit.isSuccess(exit) ? { answer: exit.value } : { defect: Cause.squash(exit.cause) }
@@ -28,7 +27,6 @@ describe("oneReadAtATime", () => {
     })
     expect(await endOf(ask)).toEqual({ defect: broken })
     expect(await endOf(ask)).toEqual({ answer: 2 })
-    // Let a rejection no one handled surface before looking.
     await new Promise((resolve) => {
       setTimeout(resolve, 0)
     })

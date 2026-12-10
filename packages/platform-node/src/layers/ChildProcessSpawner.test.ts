@@ -52,7 +52,7 @@ describe("openFileTail", () => {
     fs.writeFileSync(file, "")
     const t = tail()
     const bytes = Buffer.from("café ✓\n")
-    fs.appendFileSync(file, bytes.subarray(0, 4)) // "caf" + the first byte of "é"
+    fs.appendFileSync(file, bytes.subarray(0, 4))
     t.read()
     fs.appendFileSync(file, bytes.subarray(4))
     t.finish()
@@ -71,7 +71,6 @@ describe("openFileTail", () => {
 
   it("reads a chunk at a time while its reader keeps up, on finish too, and goes on from there", () => {
     fs.writeFileSync(file, "")
-    // The reader falls behind at each line, so each read takes one chunk.
     let keepingUp = true
     const t = openFileTail(
       file,

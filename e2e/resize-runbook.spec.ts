@@ -1,13 +1,3 @@
-/**
- * The divider between the runbook and the Files panel, end to end, in the
- * app's window. Runs in the real window, as the widths come from
- * its layout: the runbook follows the dragged divider, the width persists
- * across a reload (the engine's `runbookWidth` setting), and a double-click
- * puts back the width the layout gives the runbook itself.
- *
- * The window is 1280 wide (the panel's layout from 1250); the runbook's pane
- * is `.app-main`, the window's scroller.
- */
 import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
@@ -22,11 +12,6 @@ const RUNBOOK = path.join(
   "my-first-runbook",
 )
 
-/**
- * The runbook width the settings file in `userDataDir` holds: undefined
- * before the engine writes it, null for the layout's own. The window draws a
- * dragged width at once and saves it after, so a reload waits for this.
- */
 const savedWidth = (userDataDir: string): unknown => {
   const file = path.join(userDataDir, "settings.json")
   return fs.existsSync(file)
@@ -40,12 +25,10 @@ test.describe("runbook resize handle", () => {
     await expectCleanRunbook(page)
     await resizeMainWindow(app, 1280, 900)
     await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1280)
-    // The pane, which scrolls: the width the handle drags, scrollbar included.
     const runbook = page.locator(".app-main")
     const handle = page.getByRole("separator", { name: "Resize the runbook" })
     const width = async () => (await runbook.boundingBox())?.width
-    // How far the width is from `expected` as a drag or a key lands it: on
-    // a whole pixel, where the layout's own width may not be one.
+    // A drag or a key lands on a whole pixel, where the layout's own width may not.
     const off = (expected: number) => async () =>
       Math.abs(((await width()) ?? Number.NaN) - Math.round(expected))
 
@@ -63,13 +46,11 @@ test.describe("runbook resize handle", () => {
     await handle.click()
     await expect.poll(off(defaultWidth + 104)).toBeLessThanOrEqual(1)
 
-    // The runbook can't be dragged narrower than 400px.
     await dragBy(page, handle, -1000)
     await expect.poll(width).toBe(400)
 
     await dragBy(page, handle, 50)
     await expect.poll(width).toBeCloseTo(450, 0)
-    // The saved width comes from the engine's settings after the page draws.
     await expect.poll(() => savedWidth(userDataDir)).toBe(450)
     await page.reload()
     await showFiles(page)
@@ -85,7 +66,6 @@ test.describe("runbook resize handle", () => {
   })
 })
 
-/** Shows the files workspace beside the runbook, once it has finished sliding in. */
 async function showFiles(page: Page) {
   await expect(page.locator(".runbook")).toBeVisible({ timeout: 15_000 })
   await page.getByTitle("Show generated files").click()

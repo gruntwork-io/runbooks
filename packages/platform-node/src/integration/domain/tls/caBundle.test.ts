@@ -1,12 +1,3 @@
-/**
- * The CA bundle the app writes while a custom CA is trusted, as the
- * programs a script runs read it: node through NODE_EXTRA_CA_CERTS, curl
- * through CURL_CA_BUNDLE and git through GIT_SSL_CAINFO. Each meets a
- * stand-in on 127.0.0.1 whose leaf only the committed test CA issued: it
- * refuses the stand-in with the variables unset, and reaches it with them
- * set as the app sets them (`caBundleEnv`) to a bundle of the CA as the
- * setting reads it (`parseCustomCa`, `caBundleText`).
- */
 import { afterAll, beforeAll, describe, expect, it } from "bun:test"
 import fs from "node:fs"
 import os from "node:os"
@@ -35,11 +26,6 @@ afterAll(() => {
   fs.rmSync(folder, { recursive: true, force: true })
 })
 
-/**
- * A program's environment: PATH, a home of the test's own, no git config
- * or prompt of the machine's, and the bundle's variables as the app sets
- * them, or unset.
- */
 const envFor = (withBundle: boolean): Record<string, string> => {
   const env: Record<string, string> = {
     PATH: process.env["PATH"] ?? "",
@@ -53,7 +39,6 @@ const envFor = (withBundle: boolean): Record<string, string> => {
   return env
 }
 
-/** Runs `command` to its end: its exit code and all it printed. */
 const run = async (command: ReadonlyArray<string>, withBundle: boolean) => {
   const found = Bun.which(command[0]!)
   if (found === null) throw new Error(`${command[0]} is not on PATH, which the test needs.`)
@@ -103,15 +88,12 @@ describe("a program a script runs, given the app's CA bundle", () => {
 
   it("git over HTTPS, through GIT_SSL_CAINFO", async () => {
     const args = ["git", "ls-remote", `${standIn.origin}/repo.git`]
-    // OpenSSL's words, then GnuTLS's (Debian and Ubuntu build git with it):
-    // "server certificate verification failed" from older git, "SSL
-    // certificate verification failed: certificate signer not trusted" from newer.
+    // OpenSSL's words, then GnuTLS's (Debian and Ubuntu build git with it), and older and newer git differ.
     const certificateProblem =
       /SSL certificate problem|certificate verify failed|unable to get local issuer|certificate verification failed/i
     const refused = await run(args, false)
     expect(refused.code).not.toBe(0)
     expect(refused.output).toMatch(certificateProblem)
-    // Past TLS: the stand-in has no repository, so git says that instead.
     const trusted = await run(args, true)
     expect(trusted.output).not.toMatch(certificateProblem)
     expect(trusted.output).toMatch(/not found|404/)

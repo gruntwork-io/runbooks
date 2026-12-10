@@ -1,14 +1,3 @@
-/**
- * ShowWhen and showWhenBlock in the window, end to end: each of
- * ShowWhen's test runbooks (blocks/show-when/testdata) opened in place, as
- * a person reads it. Content shows while its condition holds and follows
- * it as it changes: a command's output for a ShowWhen, nested ones too,
- * and another block's latest result for a block's `showWhenBlock`. Hidden
- * content stays drawn, hidden, and keeps what it holds. In instruction
- * mode nothing hides, and each condition is a line over what it shows. A
- * misconfigured ShowWhen shows its error, with its line, and its content
- * under it, which still runs.
- */
 import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
@@ -19,17 +8,12 @@ const testdata = (name: string) =>
 
 const frameOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 
-/** Runs the task with id `id` by its button, "Run" unless the task names its own, and waits until it says `ends`. */
 const run = async (page: Page, id: string, button = "Run", ends = "Done") => {
   const block = frameOf(page, id)
   await block.getByRole("button", { name: button, exact: true }).click()
   await expect(block.locator(".block-status")).toHaveText(ends)
 }
 
-/**
- * Picks `provider` in the form and runs the command that outputs it, once
- * it draws the next run they renewed: the first Submit's, then the pick's.
- */
 const pick = async (page: Page, provider: string) => {
   const form = frameOf(page, "provider")
   await form.getByRole("combobox", { name: "Provider" }).selectOption(provider)
@@ -53,12 +37,10 @@ test.describe("ShowWhen in the window", () => {
     const other = page.getByText("You picked a provider other than GitHub.")
     const picked = page.getByText("You picked a provider. This shows only")
 
-    // Before the output exists, whenUnknown decides: both providers' steps show, the rest hide.
     await expect(github).toBeVisible()
     await expect(gitlab).toBeVisible()
     await expect(other).toBeHidden()
     await expect(picked).toBeHidden()
-    // Inside a ShowWhen that hides, a block hides too, whatever its own would say.
     await expect(frameOf(page, "gitlab_extra")).toBeHidden()
     await run(page, "gitlab_step")
 
@@ -77,7 +59,6 @@ test.describe("ShowWhen in the window", () => {
     await expect(frameOf(page, "github_step")).toBeHidden()
     await expect(other).toBeVisible()
     await expect(frameOf(page, "gitlab_extra")).toBeVisible()
-    // What it held while hidden is still there: gitlab_step ran before GitHub was picked.
     await expect(frameOf(page, "gitlab_step")).toHaveAttribute("data-status", "Done")
     await expect(frameOf(page, "gitlab_step")).toHaveAttribute("data-outcome", "success")
     await run(page, "gitlab_extra")
@@ -93,7 +74,6 @@ test.describe("ShowWhen in the window", () => {
     await expect(frameOf(page, "fix_plan")).toBeHidden()
     await expect(frameOf(page, "apply")).toBeHidden()
 
-    // The check's failMessage and successMessage, in place of the window's words.
     await run(page, "check_plan", "Check", "The plan failed. Fix it below.")
     await expect(frameOf(page, "fix_plan")).toBeVisible()
     await expect(frameOf(page, "apply")).toBeHidden()
@@ -130,7 +110,6 @@ test.describe("ShowWhen in the window", () => {
       args: [testdata("after-a-failure")],
       settings: { instructionMode: true },
     })
-    // A task's line is under its header.
     await expect(frameOf(page, "fix_plan").locator(":scope > .block-condition")).toHaveText(
       "Only when check_plan fails:",
     )
@@ -158,9 +137,7 @@ test.describe("ShowWhen in the window", () => {
     await expect(
       frameOf(page, "names_itself").getByLabel("Configuration errors", { exact: true }),
     ).toContainText("A block can't show by its own result.")
-    // A misconfigured ShowWhen hides nothing: the block inside runs.
     await run(page, "inside_broken")
-    // The configured one hides its block until the output exists, then shows it.
     await expect(frameOf(page, "inside_fine")).toBeHidden()
     await run(page, "pick")
     await expect(frameOf(page, "inside_fine")).toBeVisible()

@@ -7,18 +7,6 @@ import { gitFolderPartReal } from "@runbooks/core/domain/git/git-folder"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NodeFileSystemLive } from "../../../layers/NodeFileSystem.ts"
 
-// A cloned repository is no one's review, and a link it holds can lead a
-// write into its `.git`, where git reads a file as config or runs it as a
-// hook. gitFolderPartReal finds that; only a real file system shows a link
-// in the middle of a path. Layout, under a realpath'd temp root:
-//   work/repo/.git/hooks/
-//   work/repo/sub/
-//   work/repo/x   -> work/repo/.git        (the clone's own link)
-//   work/repo/h   -> work/repo/.git/hooks
-//   work/repo/ok  -> work/repo/sub
-//   work/repo/hk  -> work/repo/.git/hooks/pre-commit   (not there yet)
-//   work/repo/nd  -> work/repo/.git/newdir             (not there yet)
-//   work/repo/c1  -> work/repo/c2 -> work/repo/c1      (a cycle)
 let root = ""
 let work = ""
 let repo = ""
@@ -43,7 +31,6 @@ afterEach(() => {
   nodeFs.rmSync(root, { recursive: true, force: true })
 })
 
-/** `gitFolderPartReal` of `written` under `folder`, on the real file system. */
 const partOf = (written: string, folder = repo) =>
   Effect.runPromise(
     Effect.gen(function* () {
@@ -51,7 +38,6 @@ const partOf = (written: string, folder = repo) =>
     }).pipe(Effect.provide(NodeFileSystemLive)),
   )
 
-/** What `gitFolderPartReal` of `written` under the repository fails with. */
 const failureOf = (written: string) =>
   Effect.runPromise(
     Effect.gen(function* () {
@@ -64,10 +50,8 @@ describe("gitFolderPartReal, on the real file system", () => {
     for (const written of ["x/config", "x/hooks/post-commit", "h/post-commit", "x"]) {
       expect(await partOf(written)).toBe(".git")
     }
-    // A link whose target isn't there yet leads to it, as a write makes it there.
     expect(await partOf("hk")).toBe(".git")
     expect(await partOf("nd/f")).toBe(".git")
-    // Past what exists, the parts keep their written order: the first git reads as `.git`.
     expect(await partOf("ok/new/GIT~1/.Git/f")).toBe("GIT~1")
   })
 
@@ -75,7 +59,6 @@ describe("gitFolderPartReal, on the real file system", () => {
     for (const written of ["sub/f.txt", "ok/f.txt", "ok/new/f.txt", "a/b"]) {
       expect(await partOf(written)).toBe(undefined)
     }
-    // A root inside a folder git would read as `.git` is the root's own business.
     expect(await partOf("f", `${repo}/.git`)).toBe(undefined)
   })
 

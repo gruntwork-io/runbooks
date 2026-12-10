@@ -3,9 +3,6 @@ import { Schema } from "effect"
 import type { Listing, LookedUp, Lookup } from "./lookup.ts"
 import { installDom } from "./test-dom.ts"
 
-// What a view holds of the answers to its block's lookup, in a jsdom page
-// (test-dom.ts): a lookup the test answers when it chooses, and a component
-// that says what the hook gave.
 const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, render, screen } = await import("@testing-library/react")
@@ -14,7 +11,6 @@ afterEach(cleanup)
 
 const Names = Schema.Struct({ names: Schema.Array(Schema.String) })
 
-/** A lookup that records each ask and holds its answer until the test gives it. */
 const makeLookup = () => {
   const asked: Array<{ readonly request: unknown; readonly done: (outcome: LookedUp) => void }> = []
   const stopped: Array<unknown> = []
@@ -25,7 +21,6 @@ const makeLookup = () => {
   return { asked, stopped, lookup }
 }
 
-/** What the hook gave, as a reader of the page reads it. */
 const said = (listing: Listing<{ readonly names: ReadonlyArray<string> }>): string => {
   switch (listing._tag) {
     case "Idle":

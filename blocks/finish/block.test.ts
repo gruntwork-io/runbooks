@@ -25,13 +25,6 @@ import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { finish } from "./block.ts"
 
-// Finish through the engine, as a client drives it: the real parser, engine,
-// exec domain and run files, over an in-memory file system and a spawner
-// that stands in for bash (`testBash`). How a script task runs its script
-// is Command's tests' (blocks/command/block.test.ts), on the same code
-// (`scriptTask.ts`); these test what a Finish declares. Its real-bash run
-// is in cli.test.ts.
-
 const RUNBOOK = "/rb/runbook.mdx"
 const REGISTRY = { ...TOY_REGISTRY, Finish: finish }
 const blockId = Schema.decodeSync(BlockId)
@@ -46,13 +39,8 @@ interface Session {
   readonly status: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
 }
 
-/** The credential providers a session opens, by name: a toy CloudLogin opens `cloud`. */
 type Providers = Parameters<typeof testCredentialProviders>[0]
 
-/**
- * A trusted session of `runbook`, its scripts doing what `does` says, its
- * credential blocks signing in through `providers`.
- */
 const withSession = <A>(
   runbook: string,
   use: (s: Session) => Effect.Effect<A, unknown>,
@@ -110,7 +98,6 @@ const withSession = <A>(
   )
 }
 
-/** The script a spawn ran, without the log helpers it starts with. */
 const written = (spawn: BashSpawn | undefined) => spawn?.script.split("; ").at(-1)
 
 const unblocked = (s: Session, block: string) =>
@@ -398,14 +385,12 @@ describe("what it shows", () => {
         }),
       ({ script }) => (script.endsWith("first") ? { outputs: ["url=https://web.test"] } : {}),
     )
-    // A task with no form of its own is sent its props whole (`DocumentBlock.props`).
     expect(sent[1]).toEqual({
       title: "Finish",
       command: "done",
       successMessage: "Live at **{{ .outputs.first.url }}**",
     })
     expect(before).toEqual({ _tag: "Idle" })
-    // The view gets its shown props alone, as the window decodes them (`viewsFromJson`).
     const forView = viewPropsSchema(finish)
     expect(forView && Schema.decodeUnknownSync(forView)(filled?.props)).toEqual({
       successMessage: "Live at **https://web.test**",
@@ -435,7 +420,6 @@ describe("what it shows", () => {
         }),
       ({ script }) => (script.endsWith("first") ? { outputs: ["url=https://web.test"] } : {}),
     )
-    // Not its successMessage: its view draws that, with its next steps.
     expect(block).toMatchObject({
       messages: { warning: "warnMessage", failure: "failMessage", running: "runningMessage" },
     })
@@ -556,10 +540,7 @@ describe("in instruction mode", () => {
 })
 
 describe("its script file", () => {
-  // It names its file in `scripts` alone, so only the parser adding script
-  // files to a block's files puts it under the document's hash. Its change
-  // must move the hash: else a session trusted before the change would run
-  // the new text without asking again.
+  // It names its file in `scripts` alone, so only the parser puts the file under the hash; a change must move it.
   const hashOf = async (script: string) => {
     const loaded = await Effect.runPromise(
       loadRunbook(RUNBOOK, REGISTRY, { appVersion: "0.31.0" }).pipe(

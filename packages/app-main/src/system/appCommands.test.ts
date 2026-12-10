@@ -66,7 +66,6 @@ describe("the app commands the window sends", () => {
           (line) => logged.push(line),
         )
         const page = yield* makeInProcessClient("person")
-        // The watch subscribes as it starts: send until it hears the first.
         while (ran.length === 0) {
           yield* page.SendAppCommand({ command: "chooseCustomCa" })
           yield* Effect.sleep(5)
@@ -95,12 +94,6 @@ describe("Close Runbook after a switch", () => {
     return path.join(folder, name, "runbook.mdx")
   }
 
-  /**
-   * With "beside" open, the window switches from "shown" to the saved
-   * "switched" (the Sessions dialog's `ResumeSession`), then `close`
-   * closes the runbook the window shows. Gives the runbooks still open,
-   * how many times the page reloaded, and the lines logged.
-   */
   const switchThenClose = (
     close: (
       page: EngineClient,
@@ -128,7 +121,6 @@ describe("Close Runbook after a switch", () => {
           session: saved.session.session,
           replacing: shown.session.session,
         })
-        // Main's action, as File > Close Runbook and the app command run it.
         const main = yield* makeInProcessClient("person")
         yield* close(
           page,
@@ -171,8 +163,6 @@ describe("Close Runbook after a switch", () => {
             },
             () => {},
           )
-          // The watch subscribes as it starts: send a command that does
-          // nothing here until it hears one, then Close Runbook once.
           while (!watching) {
             yield* page.SendAppCommand({ command: "chooseCustomCa" })
             yield* Effect.sleep(5)

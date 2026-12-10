@@ -7,7 +7,6 @@ import { validateVariableValue } from "./validators.ts"
 const length = (min: number, max: number, message?: string): LengthRule =>
   LengthRule.make({ kind: "length", min, max, ...(message === undefined ? {} : { message }) })
 
-/** The rule that a value match `pattern`, which compiles. */
 const regexOf = (pattern: string) => Option.getOrThrow(regexRule(pattern))
 
 describe("validateVariableValue", () => {
@@ -31,9 +30,6 @@ describe("validateVariableValue", () => {
     expect(validateVariableValue(required, { a: "" })).toBeUndefined()
   })
 
-  // A tuple's bool element starts as false (what its select shows), so a tuple
-  // whose other elements are blank has not been filled in. A tuple of only
-  // bools holds a complete value from the start, so all-false is filled.
   it("treats a list whose only non-blank elements are false as empty", () => {
     expect(validateVariableValue(required, ["", false])).toBe("project_name is required")
     expect(validateVariableValue(required, ["", true])).toBeUndefined()
@@ -101,8 +97,6 @@ describe("validateVariableValue", () => {
 })
 
 describe("a regex rule", () => {
-  // `RegExp.source` writes a `/` as `\/` and a line break as `\n`; a
-  // space at either end is part of the pattern.
   it("says its pattern as boilerplate.yml writes it", () => {
     const written = [
       "^[a-z]+/[a-z]+$",

@@ -1,9 +1,3 @@
-/**
- * The specs CI's Packaged E2E Tests runs (e2e/playwright.packaged.config.ts),
- * as Playwright lists them, and E2E Tests' share of them
- * (e2e/playwright.config.ts). A tag's typo, or a describe's tag dropped,
- * leaves every run green and the packaged one smaller.
- */
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
 import packaged from "./playwright.packaged.config.ts"
@@ -16,7 +10,6 @@ interface Listed {
   readonly tags: ReadonlyArray<string>
 }
 
-/** Each test `config` selects, as "file: title" with its tags: `playwright test --list`. */
 function listed(config: string): ReadonlyArray<Listed> {
   const run = Bun.spawnSync(
     [process.execPath, "x", "playwright", "test", "--config", config, "--list", "--reporter=json"],
@@ -48,7 +41,6 @@ const PACKAGED_ONLY = [
   "window.spec.ts: loads its own page, never the dev server ELECTRON_RENDERER_URL names, once packaged",
 ]
 
-/** The specs a packaged app runs as an unpackaged one does. */
 const PACKAGED = [
   "launch.spec.ts: with no runbook, shows a welcome screen that says how to open one, with today's Open Runbook, Open from URL and Install buttons",
   "launch.spec.ts: with a runbook file's path, opens that runbook",
@@ -79,7 +71,6 @@ describe("the packaged e2e run", () => {
   it("runs at least the 25 specs tagged @packaged and @packaged-only, each tagged so", () => {
     const run = listed("e2e/playwright.packaged.config.ts")
     const names = run.map(({ test }) => test)
-    // The titles it doesn't run, by name, so a failure says which.
     expect([...PACKAGED, ...PACKAGED_ONLY].filter((test) => !names.includes(test))).toEqual([])
     expect(
       run.filter(({ tags }) => !tags.includes("packaged") && !tags.includes("packaged-only")),
@@ -94,7 +85,6 @@ describe("the packaged e2e run", () => {
   })
 
   it("selects by the tags, whole: Playwright reads an @ word in a title as a tag too, but not one that only starts with one", () => {
-    // What Playwright matches grep against: the title path, then the tags.
     const matches = (pattern: unknown, title: string) =>
       pattern instanceof RegExp && new RegExp(pattern.source, pattern.flags).test(title)
     const titles = {

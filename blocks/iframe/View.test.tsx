@@ -5,14 +5,8 @@ import { assetUrl } from "@runbooks/core/document/assetUrl"
 import { iframeForm, iframePage } from "./block.ts"
 import { IframeView } from "./View.tsx"
 
-// What Iframe's view draws from its props before the person loads the page.
-// Loading and reloading it, which need a click, and what it says to its
-// page, are e2e/iframe.spec.ts's; the rules of what it says are
-// messages.test.ts's.
-
 const decodeProps = Schema.decodeUnknownSync(iframePage.props)
 
-/** The window's asset URLs for the session `s1` (the frame binds the core's `assetUrl`). */
 const ASSET = (url: string) => assetUrl(url, "s1")
 
 const drawnWith = (props: unknown, asset: (url: string) => string | undefined) =>

@@ -9,9 +9,6 @@ import {
   submitStep,
 } from "./messages.ts"
 
-// What a local page and an Iframe's view say to each other. The view's wiring, in a guest with
-// its relay, is e2e/iframe.spec.ts's.
-
 const DECLARED = ["region", "zone"]
 
 describe("pageMessageOf", () => {

@@ -1,7 +1,3 @@
-/**
- * Core's own git runs, interrupted, against a git that never ends: none is
- * left running.
- */
 import { describe, it, expect, beforeEach, afterEach } from "bun:test"
 import { execFileSync } from "node:child_process"
 import * as fs from "node:fs"
@@ -62,30 +58,22 @@ describe("core's git runs, interrupted (real processes)", () => {
     op: Effect.Effect<unknown, unknown, GitClient | ProcessSpawner | Environment>,
   ) => {
     const fiber = Effect.runFork(op.pipe(Effect.provide(layer)))
-    // Its parent is this test, so only its own pid is checked.
     const { pid } = await git.started()
     await Effect.runPromise(Fiber.interrupt(fiber))
     return stopsWithin([pid], STOP_WAIT_MS)
   }
 
   it("stops the git of a ref lookup", async () => {
-    // Its first git reads the user's ssh command, then ls-remote runs.
     expect(await interruptOnceStarted(resolveRef("https://example.invalid/o/r", "main"))).toBe(true)
   }, 30_000)
 })
 
-/** How far the test's clock moves at a time while a git starts. */
 const STEP_MS = 50
 const pause = (ms: number) =>
   new Promise<void>((resolve) => {
     setTimeout(resolve, ms)
   })
 
-/**
- * The pid of `ssh` once a git started it, and how far the test's clock moved
- * meanwhile. A git that runs first (a config read) is read on the clock, so
- * the clock moves in small steps until the ssh starts, and counts them.
- */
 const startedOnTheClock = (ssh: StuckCommand) =>
   Effect.gen(function* () {
     let started: { readonly pid: number } | undefined
@@ -118,7 +106,6 @@ describe("a ref lookup against a remote that never answers (real git)", () => {
   })
 
   it(`gives up after ${REF_LIST_DEADLINE_MS / 1000} seconds, and not before, stopping its git`, async () => {
-    // Real git, whose ssh connects and then sends nothing.
     const ssh = writeStuckCommand(tmp, "ssh")
     const env = {
       PATH: process.env.PATH ?? "",
@@ -136,9 +123,7 @@ describe("a ref lookup against a remote that never answers (real git)", () => {
         const lookup = yield* Effect.forkChild(
           resolveRef("ssh://runbooks.test/o/r.git", "main/runbook"),
         )
-        // The lookup reads the user's ssh command before it lists.
         const { pid, moved } = yield* startedOnTheClock(ssh)
-        /** Whether the lookup ends within `ms`, in real time: stopping git takes some. */
         const endsWithin = (ms: number) =>
           Effect.promise(async () => {
             const deadline = Date.now() + ms
@@ -167,10 +152,8 @@ describe("a ref lookup against a remote that never answers (real git)", () => {
   }, 30_000)
 })
 
-// git's http stall settings alone don't bound a push; PUSH_DEADLINE_MS bounds it as a whole.
 describe("a push to a remote that never answers (real git)", () => {
   let tmp: string
-  // GitCliClient runs git with this process's environment.
   const SANDBOX_VARS = ["HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_SSH_COMMAND"]
   const originalEnv: Record<string, string | undefined> = {}
 
@@ -187,7 +170,6 @@ describe("a push to a remote that never answers (real git)", () => {
   })
 
   it(`gives up after ${PUSH_DEADLINE_MS / 60_000} minutes, and not before, stopping its git`, async () => {
-    // Real git, whose ssh connects and then sends nothing.
     const ssh = writeStuckCommand(tmp, "ssh")
     process.env.HOME = tmp
     process.env.GIT_CONFIG_GLOBAL = "/dev/null"
@@ -215,9 +197,7 @@ describe("a push to a remote that never answers (real git)", () => {
       Effect.gen(function* () {
         const gitClient = yield* GitClient
         const push = yield* Effect.forkChild(gitClient.push(work, "origin", "main"))
-        // The push reads git's config before it pushes.
         const { pid, moved } = yield* startedOnTheClock(ssh)
-        /** Whether the push ends within `ms`, in real time: stopping git takes some. */
         const endsWithin = (ms: number) =>
           Effect.promise(async () => {
             const deadline = Date.now() + ms
