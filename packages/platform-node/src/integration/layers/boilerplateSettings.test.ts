@@ -323,7 +323,7 @@ const DEPENDENCIES: ReadonlyArray<ConfigCase> = [
     label: "a dependency with no output-folder",
     config: withDependency({ "output-folder": undefined }),
     valid: false,
-    at: [3, 'the dependency "dep" needs a `output-folder`, its text'],
+    at: [3, 'the dependency "dep" needs an `output-folder`, its text'],
   },
   {
     label: "a dependency's name: 7",

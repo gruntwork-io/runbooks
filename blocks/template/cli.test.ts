@@ -192,7 +192,7 @@ describe("runbooks test, on a runbook with a template", () => {
     expect(code).toBe(0)
   })
 
-  it("fails a template whose two dependencies share a name, before it writes anything, at the second's line", () => {
+  it("refuses a template whose two dependencies share a name when the runbook opens, at the second's line", () => {
     const { code, out } = runbooksTest(
       {
         "runbook.mdx": '<Template id="t" path="templates/t" />',
@@ -210,26 +210,14 @@ describe("runbooks test, on a runbook with a template", () => {
         "templates/t/a.txt": "a\n",
         "templates/t/dep/boilerplate.yml": "variables: []\n",
         "templates/t/dep/d.txt": "d\n",
-        "runbook_test.yml": testFile(
-          [
-            "      - block: t",
-            "        expect: success",
-            "        assertions:",
-            "          - type: file_not_exists",
-            "            path: a.txt",
-            "          - type: file_not_exists",
-            "            path: one/d.txt",
-            "",
-          ].join("\n"),
-        ),
+        "runbook_test.yml": testFile("      - block: t\n        expect: config_error\n"),
       },
       "same-name",
     )
-    expect(out).toContain("✗ t: fail (expected success")
     expect(out).toContain(
-      'isn\'t valid at line 6: two dependencies are named "dep": each dependency needs a name of its own',
+      'templates/t/boilerplate.yml:6:5: error badProp: The YAML in templates/t/boilerplate.yml isn\'t valid: two dependencies are named "dep": each dependency needs a name of its own',
     )
-    expect(code).toBe(1)
+    expect(code).toBe(0)
   })
 
   // A dependency's `output-folder: ../x` escapes the output folder.
