@@ -11,6 +11,8 @@ import {
 } from "node:fs"
 import path from "node:path"
 import { Schema } from "effect"
+import * as blocks from "@runbooks/blocks"
+import { blocksOf, isAlias, type Registry } from "@runbooks/blocks-core/registry"
 import { EXIT, TestReport, ValidateReport } from "./contract.ts"
 import { tempFolder } from "./test-utils/runCliForTest.ts"
 
@@ -168,6 +170,77 @@ describe("the test binary has no open", () => {
       expect(ran.stderr).not.toMatch(/not built/iu)
     }
   })
+})
+
+// A second signal while `runbooks validate` opens a runbook ends the
+// process before the command closes its temporary folder. The runbook is
+// slow to open: thousands of blocks, each reading a form file of its own.
+describe("stopping runbooks validate at once", () => {
+  /** A block whose form is the boilerplate.yml in the folder its `path` names: one a test here may not name. */
+  const FORM_TAG = ((registry: Registry) =>
+    Object.keys(registry).find((name) => {
+      const entry = registry[name]!
+      return (
+        !isAlias(entry) &&
+        blocksOf(registry, name).some((block) => block.ignoredSettings !== undefined)
+      )
+    }))(blocks)
+
+  for (const [signal, code] of [
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+  ] as const)
+    it(`ends on a second ${signal} while it opens a runbook, saying so, with ${code}, no report, and no folder left`, async () => {
+      const rb = path.join(folder.path, "rb")
+      const tmp = path.join(folder.path, "tmp")
+      mkdirSync(tmp)
+      const forms = Array.from({ length: 3000 }, (_, i) => `f${i}`)
+      for (const form of forms) {
+        mkdirSync(path.join(rb, form), { recursive: true })
+        writeFileSync(
+          path.join(rb, form, "boilerplate.yml"),
+          "variables:\n  - name: Region\n    default: us-east-1\n",
+        )
+      }
+      writeFileSync(
+        path.join(rb, "runbook.mdx"),
+        `# Slow\n\n${forms.map((form) => `<${FORM_TAG} id="${form}" path="${form}" />`).join("\n\n")}\n`,
+      )
+      const cli = spawn(process.execPath, [MAIN, "validate", "rb", "--output", "json"], {
+        cwd: folder.path,
+        env: {
+          PATH: process.env["PATH"],
+          HOME: folder.path,
+          TMPDIR: tmp,
+          BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+        },
+      })
+      let stdout = ""
+      let stderr = ""
+      cli.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()))
+      cli.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()))
+      const exited = new Promise<number | null>((resolve) => {
+        cli.on("exit", (status) => resolve(status))
+      })
+      const opened = () => readdirSync(tmp).filter((name) => name.startsWith("runbooks-open-"))
+      const until = async (holds: () => boolean, what: string) => {
+        const by = Date.now() + 30_000
+        while (!holds()) {
+          if (Date.now() > by) throw new Error(`No ${what} in 30 s. stderr: ${stderr}`)
+          await Bun.sleep(5)
+        }
+      }
+      await until(() => opened().length === 1, "open folder")
+      cli.kill(signal)
+      await until(() => stderr.includes("Stopping:"), "first stop")
+      cli.kill(signal)
+      expect(await exited).toBe(code)
+      expect(stderr).toBe(
+        "Stopping: checking no more runbooks. Press Ctrl-C again to stop at once.\nStopped at once.\n",
+      )
+      expect(stdout).toBe("")
+      expect(opened()).toEqual([])
+    }, 60_000)
 })
 
 // Stopping `runbooks test` with signals, as a person at a terminal and a CI

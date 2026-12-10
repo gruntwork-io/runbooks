@@ -514,6 +514,7 @@ describe("stopping runbooks validate", () => {
     expect(describeFailure({ _tag: "Cancelled" }, "test")).toBe(
       "Stopped by Ctrl-C or SIGTERM: the running block was cancelled, and nothing after it ran.",
     )
+    expect(describeFailure({ _tag: "Cancelled" }, "mcp")).toBe("Stopped by Ctrl-C or SIGTERM.")
   })
 })
 

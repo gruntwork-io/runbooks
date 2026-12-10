@@ -7,6 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -25,6 +26,7 @@ import { blocksOf, isAlias, type Registry } from "@runbooks/blocks-core/registry
 import { MAX_ERRORS } from "@runbooks/core/document/configError"
 import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import {
   FAKE_SCRIPT,
   type FakeScript,
@@ -1364,6 +1366,99 @@ tests:
       name: "nope",
       runbooks: 1,
     })
+  })
+
+  /**
+   * The Node file system, which keeps each file it reads, by its path in the
+   * test's folder, and each temporary folder it makes, and completes `done`
+   * as it reads `file`. Opening a runbook reads it again after loading it.
+   */
+  const watched = (read?: { readonly file: string; readonly done: Deferred.Deferred<void> }) => {
+    const reads: string[] = []
+    const folders: string[] = []
+    const layer = Layer.effect(
+      FileSystem,
+      Effect.gen(function* () {
+        const fs = yield* FileSystem
+        return FileSystem.of({
+          ...fs,
+          mkdtemp: (prefix) =>
+            fs.mkdtemp(prefix).pipe(Effect.tap((made) => Effect.sync(() => folders.push(made)))),
+          readFileUpTo: (at, maxBytes) =>
+            Effect.sync(() => reads.push(path.relative(folder.path, at))).pipe(
+              Effect.andThen(
+                read !== undefined && at === read.file
+                  ? Deferred.succeed(read.done, undefined)
+                  : Effect.void,
+              ),
+              Effect.andThen(fs.readFileUpTo(at, maxBytes)),
+            ),
+        })
+      }),
+    ).pipe(Layer.provide(NodeFileSystemLive))
+    return { reads, folders, layer }
+  }
+
+  it("opens only the runbooks with a test case --test names, and reads each other one only for its test cases", async () => {
+    runbook(BUILD, BUILD_TEST, "chosen")
+    runbook(DEPLOY, DEPLOY_TEST, "other")
+    const runWith = async (args: ReadonlyArray<string>) => {
+      const watch = watched()
+      const { code, stdout } = await runCliForTest(
+        ["test", "chosen", "other", ...args, "--output", "json"],
+        { registry: REGISTRY, cwd: folder.path, fileSystem: watch.layer },
+      )
+      const report = decodeReport(JSON.parse(stdout))
+      return {
+        code,
+        tested: report.runbooks.map((r) => path.relative(folder.path, r.path)),
+        failure: report.failure,
+        otherReads: watch.reads.filter((at) => at === path.join("other", "runbook.mdx")).length,
+      }
+    }
+    // With every runbook chosen, the other is read to load it, to open it, and to run it.
+    expect(await runWith([])).toMatchObject({
+      tested: ["chosen/runbook.mdx", "other/runbook.mdx"],
+      otherReads: 3,
+    })
+    expect(await runWith(["--test", "happy"])).toEqual({
+      code: 0,
+      tested: ["chosen/runbook.mdx"],
+      failure: undefined,
+      otherReads: 1,
+    })
+    expect(await runWith(["--test", "nope"])).toEqual({
+      code: 1,
+      tested: [],
+      failure: { _tag: "TestCaseNotFound", name: "nope", runbooks: 2 },
+      otherReads: 1,
+    })
+  })
+
+  it("opens no more runbooks after Ctrl-C while it opens them, runs nothing, removes the folder it opens them in, and reports Cancelled with no runbook", async () => {
+    for (const name of ["a", "b", "c"]) runbook(BUILD, BUILD_TEST, name)
+    const done = Deferred.makeUnsafe<void>()
+    const watch = watched({ file: path.join(folder.path, "a", "runbook.mdx"), done })
+    const { code, stdout, stderr } = await runCliForTest(
+      ["test", "a", "b", "c", "--output", "json"],
+      {
+        registry: REGISTRY,
+        cwd: folder.path,
+        fileSystem: watch.layer,
+        interrupted: Deferred.await(done),
+      },
+    )
+    expect(code).toBe(1)
+    const report = decodeReport(JSON.parse(stdout))
+    expect(report.failure).toEqual({ _tag: "Cancelled" })
+    expect(report.runbooks).toEqual([])
+    expect(stderr).toContain("Press Ctrl-C again to stop at once.")
+    expect(stderr).toContain("Stopped by Ctrl-C or SIGTERM")
+    expect(watch.reads.filter((at) => !at.startsWith(`a${path.sep}`))).toEqual([])
+    expect(seen.runs).toBe(0)
+    const opened = watch.folders.filter((made) => path.basename(made).startsWith("runbooks-open-"))
+    expect(opened).toHaveLength(1)
+    expect(opened.filter((made) => existsSync(made))).toEqual([])
   })
 
   it("ignores a block's own time limit, as today's runner does: the timeout setting limits every step", async () => {
