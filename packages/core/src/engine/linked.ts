@@ -91,12 +91,14 @@ export interface LinkLookup {
    * What the boilerplate renderer made of `template` with `variables`, or
    * undefined while it renders: asking for one it has not rendered starts it.
    * `field` names the field whose value or default holds it, whose renders
-   * share a preview's time between them.
+   * share a preview's time between them. `secret`: `variables` hold a
+   * sensitive value.
    */
   readonly render: (
     template: string,
     variables: Readonly<Record<string, unknown>>,
     field: string,
+    secret?: boolean,
   ) => ValueRender | undefined
 }
 
@@ -814,6 +816,7 @@ function partComesTo(
       ),
     },
     field,
+    sensitive,
   )
   if (rendered === undefined) return { _tag: "Rendering" }
   if (rendered._tag === "OutOfTime")

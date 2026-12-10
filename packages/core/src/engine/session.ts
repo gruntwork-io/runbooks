@@ -3279,6 +3279,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const valueRendered = yield* PubSub.sliding<void>(1)
   /** How many times a step has moved a value or an output (`movePlace`). */
   let moves = 0
+  /** How many SetValues the session has taken: a render that reads a secret is kept for one count (`renderOfValue`). */
+  let valuesSent = 0
   /**
    * The keys of the renders `valueRendering` runs or holds, each with
    * `moves` when a read last asked for it: one asked for again meanwhile
@@ -3306,12 +3308,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * time left (`BlockRecord.fieldRenders`), and fails at once when none is left. Its
    * text is kept once it ends; when the last render the field holds ends,
    * one step moves each form that reads them, so a value of many parts is
-   * read again once, not once for each.
+   * read again once, not once for each. One that reads a secret renders
+   * again after each SetValues, so how fast one answers never tells
+   * whether a value set was one rendered before.
    */
   const renderOfValue =
     (index: number): LinkLookup["render"] =>
-    (template, variables, field) => {
-      const key = JSON.stringify([template, variables])
+    (template, variables, field, secret) => {
+      const key = JSON.stringify(secret ? [template, variables, valuesSent] : [template, variables])
       const known = valueRenders.get(key)
       if (known !== undefined) {
         valueRenders.delete(key)
@@ -4727,6 +4731,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     for (const { fieldRenders } of records.values()) giveTimeAgain(fieldRenders)
   }
 
+  /** The forms a SetValues was sent to in the step, until `derivedOutputChanges` takes them. */
+  const valuesSentTo = new Set<number>()
+
   /** Notes the place of the block whose outputs `event` publishes or withdraws, if it does. */
   const movedBy = (event: EngineEvent) => {
     if (event._tag !== "OutputsPublished" && event._tag !== "OutputsWithdrawn") return
@@ -4734,15 +4741,21 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     if (at !== undefined) movePlace(at)
   }
 
+  /** Whether the block at `index` reads one of `places` (`readPlacesOf`). */
+  const readsAny = (index: number, places: Iterable<number>): boolean => {
+    const read = readPlacesOf(index)
+    return Array.from(places).some((place) => read.has(place))
+  }
+
   /**
-   * The places whose values or outputs the task at `index` reads, its own
-   * among them: the forms it reads (`valueSourcesOf`) and the blocks whose
-   * outputs its props read (`Slot.readsOutputs`), then, for each form block
-   * among them, what that form reads in turn: the forms its `inputsId`
-   * names, and the outputs its fields' defaults and options read, which the
-   * document's edges hold, a form's fields from a file too. A task or
-   * credential block it reads is not followed: only its own run or sign-in
-   * moves its outputs.
+   * The places whose values or outputs the task or form at `index` reads,
+   * its own among them: the forms it reads (`valueSourcesOf`) and the
+   * blocks whose outputs its props read (`Slot.readsOutputs`), then, for
+   * each form block among them, what that form reads in turn: the forms its
+   * `inputsId` names, and the outputs its fields' defaults and options
+   * read, which the document's edges hold, a form's fields from a file too.
+   * A task or credential block it reads is not followed: only its own run
+   * or sign-in moves its outputs.
    */
   const readPlacesOf = (index: number): ReadonlySet<number> => {
     const known = records.get(index)?.readPlaces
@@ -4889,12 +4902,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       blockRecord.nextRun = undefined
       return undefined
     }
-    const read = readPlacesOf(node.index)
-    const next = versioned(
-      blockRecord.nextRun,
-      draft,
-      Array.from(movedPlaces).some((place) => read.has(place)),
-    )
+    const next = versioned(blockRecord.nextRun, draft, readsAny(node.index, movedPlaces))
     blockRecord.nextRun = next
     return { version: next.version, ...draft.view }
   }
@@ -5217,10 +5225,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /**
    * Publishes a form's or credential block's outputs as it becomes done or
-   * they change, and withdraws them as it stops being done.
+   * they change, and a form's again, equal or not, once a SetValues was
+   * sent to it or a form it reads (`valuesSentTo`); withdraws them as it
+   * stops being done.
    */
-  const derivedOutputChanges = (): ReadonlyArray<EngineEvent> =>
-    slots.flatMap((slot): ReadonlyArray<EngineEvent> => {
+  const derivedOutputChanges = (): ReadonlyArray<EngineEvent> => {
+    const sentTo = Array.from(valuesSentTo)
+    valuesSentTo.clear()
+    return slots.flatMap((slot): ReadonlyArray<EngineEvent> => {
       const blockRecord = recordAt(slot.index)
       const before = blockRecord.published
       const outputs = statusOf(slot)?._tag === "Done" ? derivedOutputs(slot) : undefined
@@ -5230,11 +5242,17 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         movePlace(slot.index)
         return [{ _tag: "OutputsWithdrawn", block: slot.id }]
       }
-      if (before !== undefined && sameOutputs(before, outputs)) return []
+      if (
+        before !== undefined &&
+        sameOutputs(before, outputs) &&
+        !(slot.node.class === "form" && readsAny(slot.index, sentTo))
+      )
+        return []
       blockRecord.published = outputs
       movePlace(slot.index)
       return [{ _tag: "OutputsPublished", block: slot.id, outputs: outputsView(outputs) }]
     })
+  }
 
   /**
    * A `BlockStatusChanged` for each block whose status moved, and a
@@ -5664,9 +5682,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /**
    * The tasks whose next files render again, in the caller's step, as
    * `viewDataToRead` has it: each whose request (`nextFilesRequestOf`)
-   * changed since it last asked, which shows `Rendering` until its render
-   * ends, and each with a render running that it asks for no more. One
-   * that asks for none shows none, and keeps none.
+   * changed since it last asked, or that reads a place the step moved
+   * (`movedPlaces`), equal values or not, as its next run's version
+   * renews, which shows `Rendering` until its render ends, and each with
+   * a render running that it asks for no more. One that asks for none
+   * shows none, and keeps none.
    */
   const nextFilesToRender = (): ReadonlyArray<number> =>
     inOnePass(() => {
@@ -5678,7 +5698,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           blockRecord.nextFiles = undefined
           return []
         }
-        if (now.key === blockRecord.nextFiles?.asked.key) return []
+        if (now.key === blockRecord.nextFiles?.asked.key && !readsAny(node.index, movedPlaces))
+          return []
         unkeep(node.index)
         blockRecord.nextFiles = { asked: now, shown: { _tag: "Rendering" }, kept: undefined }
         return [node.index]
@@ -5729,7 +5750,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           )
           yield* update(() => {
             const now = records.get(index)?.nextFiles
-            if (now?.asked.key !== asked.key) return
+            if (now?.asked !== asked) return
             if (Result.isFailure(read)) {
               now.shown = { _tag: "Failed", message: renderFailure(read.failure) }
               return
@@ -8018,6 +8039,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               const entered = enter(held.now, values, origin, sources, parts)
               // Equal values or not: a next run that reads the form renews its version.
               movePlace(slot.index)
+              valuesSentTo.add(slot.index)
+              valuesSent += 1
               changeForm(slot, held, entered.form, emit)
               return {
                 errors: Object.fromEntries(fieldErrors(entered.form, sources)),

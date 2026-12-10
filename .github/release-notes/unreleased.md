@@ -86,3 +86,7 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 - An `<Inputs>` or `<Template>` form, and `runbooks test`, check a variable's `length(min, max)` and `regex("pattern")` validations as Boilerplate writes them, in a string or as the object form's `type`. The field shows the rule a value breaks, such as "Must be 1 to 64 characters long", and Submit or Generate waits until it passes. A rule or pattern that can't be read is a configuration error at its line. [Docs](https://runbooks.gruntwork.io/authoring/boilerplate/#parameterized-validations)
 - A resumed session's form starts a field you never edited from the runbook's default as it is now, not the one it had when you left, so a version an upgrade runbook defaults to moves with the runbook. A field you changed keeps your value. [Docs](https://runbooks.gruntwork.io/commands/sessions/#resuming-a-session)
 - A `<Command>` or `<Check>` shows **Reset** once it has run, and so does a `<Finish>` with no final check, which has no **Finish** left to press. **Reset** starts the block over: its result and outputs go, and the blocks that read them wait for it again. [Docs](https://runbooks.gruntwork.io/authoring/blocks/command/#before-a-run)
+
+## 🐛 Fixes
+
+- An AI agent that set a value in a sensitive field could tell whether it matched the value already there, from the events, outputs and next files it saw afterwards. It now sees the same either way.
