@@ -108,14 +108,14 @@ Each variable supports these properties:
 
 | Property | Required | Description |
 |----------|----------|-------------|
-| `name` | Yes | Variable name, referenced as `{{ .inputs.Name }}`, or as `{{ .Name }}` in the files a `<Template>` renders |
+| `name` | Yes | Variable name, as text, referenced as `{{ .inputs.Name }}`, or as `{{ .Name }}` in the files a `<Template>` renders. Boilerplate refuses a number or `true`/`false` as a name, so `name: 7` is a configuration error at the `name`'s line: write `name: "7"` |
 | `type` | No | Data type: `string`, `int`, `float`, `bool`, `enum`, `list`, `map`, in lowercase, as Boilerplate reads them. Without a `type`, a variable is a `string`. Any other value, such as `Enum` or `nonsense`, is a configuration error at the `type`'s line, in an `<Inputs>` or a `<Template>` form, and when a `<Template>` renders. The error says what to write: `Enum` says to write `enum` |
-| `description` | No | Help text shown under the field. It can use markdown. See [Field descriptions](#field-descriptions) |
+| `description` | No | Help text shown under the field. It can use markdown. It must be text: a number, `true`/`false` or a `description:` with no value is a configuration error, as Boilerplate refuses each. See [Field descriptions](#field-descriptions) |
 | `default` | No | Default value. Once a field's value differs from it, a **Reset** button next to the field's name puts it back |
 | `options` | For `enum` | The dropdown's options: a list, or a block output that holds one. See [Options](#options) |
 | `validations` | No | [Validation rules](#validations) |
 | `sensitive` | No | Hides the field's value. A `string`, `int`, `float` or `enum` field is a password box, which says "Hidden: it is sensitive." once the field has a value: the window never gets the value back. The window can't enter a sensitive `bool`, `list` or `map` yet. Text a block shows that reads the field shows `<redacted>`, as for a [sensitive output](/authoring/inputs-and-outputs/#sensitive-outputs). A script's log shows what the script prints, as printed, so a script that prints the value shows it: give the script the value through [`env`](/authoring/blocks/command/#setting-variables-with-env), and don't print it |
-| `order` | No | An integer that places the field in the form, lowest first. See [Field order](#field-order) |
+| `order` | No | An integer that places the field in the form, lowest first. Anything else, such as `1.5`, text or an `order:` with no value, is a configuration error, as Boilerplate refuses it. See [Field order](#field-order) |
 
 ### Field descriptions
 

@@ -4,9 +4,9 @@
  * fields through it, from a file its `path` names or from the YAML inside
  * it, and a Template's variables will be read through it too.
  *
- * Each setting is read here, once, except a variable's `type`, which every
- * reader of a config reads alike (`config.ts`): one of the seven in
- * lowercase, or none, which is `string`. Each way a setting can be malformed
+ * Each setting is read here, once, except the ones Boilerplate reads, which
+ * every reader of a config reads alike (`config.ts`): a variable's `name`,
+ * `type`, `order` and `description`. Each way a setting can be malformed
  * is a problem at the path of what is wrong in the data, so that whoever
  * holds the YAML can give the line, and each problem names the field it is
  * on. A problem is a configuration error, and the form is not made: today's
@@ -37,9 +37,11 @@ import {
   type ConfigProblem,
   type FileProblem,
   nameOf,
+  nameProblem,
   NOT_A_MAP,
   parseConfigText,
   readVariable,
+  typeOf,
   VARIABLE_NEEDS_A_NAME,
   VARIABLES_NOT_A_LIST,
 } from "./config.ts"
@@ -134,7 +136,12 @@ export function readBoilerplateForm(
   variables.forEach((raw, index) => {
     const name = isMap(raw) ? nameOf(raw["name"]) : undefined
     if (!isMap(raw) || name === undefined) {
-      report(["variables", index], VARIABLE_NEEDS_A_NAME)
+      // A name that is no text is a problem at the name; none, or an empty one, at the variable.
+      const problem = isMap(raw) ? nameProblem(raw["name"]) : undefined
+      report(
+        ["variables", index, ...(problem?.path ?? [])],
+        problem?.message ?? VARIABLE_NEEDS_A_NAME,
+      )
       return
     }
     if (indexOf.has(name))
@@ -186,12 +193,13 @@ function fieldOf(
     textOf(raw[key], of(key), `the \`${key}\` of the field "${shown}"`, report)
   const flag = (key: string) =>
     flagOf(raw[key], of(key), `\`${key}\` on the field "${shown}"`, report)
+  // The settings Boilerplate reads (`config.ts`): a problem in one leaves the rest of the variable to be read.
   const typed = readVariable(raw)
   if (Result.isFailure(typed))
     for (const { path, message } of typed.failure) report([...at, ...path], message)
-  const type = Result.isSuccess(typed) ? typed.success.type : undefined
-  const order = orderOf(raw["order"], of("order"), shown, report)
-  const description = text("description")
+  const type = typeOf(raw)
+  const order = Result.isSuccess(typed) ? (typed.success.order ?? 0) : 0
+  const description = Result.isSuccess(typed) ? typed.success.description : undefined
   const value = defaultOf(raw["default"], of("default"), shown, report)
   // An enum's `options`; a list's `x-options`, which makes it a multi-select.
   const options =
@@ -286,7 +294,7 @@ function optionsPlaced(
         of("options"),
         `the enum field "${shown}" needs \`options\`: a list of at least one, or a block's output that holds one`,
       )
-  } else if (!isAbsent(raw["options"]))
+  } else if (raw["options"] !== undefined)
     report(
       of("options"),
       `\`options\` is only for an enum field, and "${shown}" has the type ${type}${type === "list" ? ": a list's choices are its `x-options`" : ""}`,
@@ -336,14 +344,6 @@ function schemaPlaced(
       of("x-schema-instance-label"),
       `\`x-schema-instance-label\` is only for a map field, and "${shown}" has the type ${type}: remove it`,
     )
-}
-
-/** Boilerplate's key for the order it asks for variables in. Without one, a field's order is 0. */
-function orderOf(raw: unknown, at: Path, shown: string, report: Report): number {
-  if (isAbsent(raw)) return 0
-  if (typeof raw === "number" && Number.isInteger(raw)) return raw
-  report(at, `the \`order\` of the field "${shown}" must be a whole number, such as 2`)
-  return 0
 }
 
 function defaultOf(

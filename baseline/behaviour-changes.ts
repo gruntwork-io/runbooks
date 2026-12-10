@@ -77,7 +77,7 @@ export type BehaviourChange =
   | "unnamedGitCredential"
   | "cliInstallHint"
   | "hostPickConfirms"
-  | "strictBoilerplateType"
+  | "strictBoilerplateConfig"
 
 interface Change {
   readonly before: string
@@ -767,21 +767,25 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "No baseline fixture can pick a host, and the old e2e spec that picks one (electron/e2e/vcs-auth.spec.ts:391's restart) checks only its recent badge, which recentHosts drops. packages/core/src/engine/credentials.test.ts, packages/app-renderer/src/authView.test.tsx and e2e/git-auth.spec.ts test the new behaviour.",
   },
   /**
-   * A boilerplate.yml variable's `type` (`readBoilerplateConfig`,
-   * packages/core/src/domain/boilerplate/config.ts; boilerplate.mdx, the
-   * `type` row). Today's form read the type in any case and any other as
-   * `string`, where the vendored Boilerplate CLI refuses all but the seven
-   * in lowercase, so a form could stand for a config that a Template then
-   * failed to render. The error-scenarios fixture's `unsupported-type`
-   * Inputs, whose `type` is custom_unsupported_type, is an error now: its
-   * patch expects it with a config_error step, and drops the input for its
-   * field, since a block with an error holds no values.
+   * A boilerplate.yml's settings, read as the vendored Boilerplate CLI reads
+   * them (`readBoilerplateConfig`, packages/core/src/domain/boilerplate/
+   * config.ts; boilerplate.mdx's variable properties, and blocks/template/
+   * docs.mdx). Today's form read a `type` in any case and any other as
+   * `string`, a number or true/false `name` or `description` as its text,
+   * and an `order:` with no value as 0, and the render check read a
+   * dependency's and a `skip_files` entry's settings leniently, where
+   * Boilerplate refuses each, so a form could stand for a config that a
+   * Template then failed to render. The error-scenarios fixture's
+   * `unsupported-type` Inputs, whose `type` is custom_unsupported_type, is an
+   * error now: its patch expects it with a config_error step, and drops the
+   * input for its field, since a block with an error holds no values. No
+   * other fixture holds a setting Boilerplate refuses.
    */
-  strictBoilerplateType: {
+  strictBoilerplateConfig: {
     before:
-      "A variable's `type` the form doesn't know reads as `string`, and one of the seven in another case, such as `Enum`, as that type",
+      "A variable's `type` the form doesn't know reads as `string`, one of the seven in another case, such as `Enum`, as that type, a number or true/false `name` or `description` as its text, and an `order:` with no value as 0; the render check takes a dependency's or a `skip_files` entry's settings of another kind, and Boilerplate refuses them as it renders",
     after:
-      "Any `type` but `string`, `int`, `float`, `bool`, `list`, `map` or `enum` in lowercase, or none, which is `string`, is a configuration error at the `type`'s line, in an `<Inputs>` form, a `<Template>` form and the render check, and says what to write; `Enum` says to write `enum`",
+      "A setting Boilerplate refuses is a configuration error at its line, saying what to write: any `type` but `string`, `int`, `float`, `bool`, `list`, `map` or `enum` in lowercase, or none, which is `string`; a `name` or `description` that isn't text; an `order` that isn't a whole number; `options:` on a variable that isn't an `enum`. Each is an error in an `<Inputs>` form, a `<Template>` form and the render check, which also reads each dependency's and `skip_files` entry's settings so. `Enum` says to write `enum`, and `name: 7` to write `\"7\"`",
   },
 }
 
@@ -799,7 +803,7 @@ export const PATCHES: Record<string, ReadonlyArray<BehaviourChange>> = {
   "github-pull-request.patch": ["repository"],
   "next-app.patch": ["repository"],
   "kitchen-sink.patch": ["runbookEnv", "cd", "repository"],
-  "error-scenarios.patch": ["testsFailOnConfigErrors", "strictBoilerplateType"],
+  "error-scenarios.patch": ["testsFailOnConfigErrors", "strictBoilerplateConfig"],
 }
 
 /** The patch files on disk. */

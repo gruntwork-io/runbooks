@@ -123,6 +123,13 @@ On macOS and Linux, a render whose `boilerplate` CLI holds more than 1 GiB of me
 
 A render whose `boilerplate` CLI prints more than 65,536 characters or 1,000 lines on standard output is stopped as well, and the block fails with the reason "Runbooks stopped boilerplate: it printed more than 65,536 characters." or "Runbooks stopped boilerplate: it printed more than 1,000 lines." It names the limit, not how much the CLI printed.
 
+Before it renders, the block reads the config's `dependencies` and `skip_files` as Boilerplate does. A setting Boilerplate refuses fails the block before it writes anything, at the setting's line, saying what to write:
+
+- A dependency needs a `name`, a `template-url` and an `output-folder`, each text. A number or `true`/`false` is refused, so write `"7"` in quotes. Two dependencies can't share a `name`.
+- A dependency's `skip` is text, so `skip: true` is refused: write `skip: "true"`. Its `for_each` and `var_files` are none or lists of text, its `for_each_reference` is text, and its `dont-inherit-variables` is `true` or `false` without quotes.
+- A dependency's `variables` are read as the template's are: a `name` that isn't text, an `order` that isn't a whole number, a `description` that isn't text, or a `type` Boilerplate refuses is an error.
+- A `skip_files` entry is a map with one `path` or one `not_path`, an empty one counting as none. Its `path`, `not_path` and `if` are text.
+
 <Aside type="caution">
 A template may not run anything, or write outside its folder:
 

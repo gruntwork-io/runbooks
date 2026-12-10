@@ -1,16 +1,26 @@
 /**
  * What every reader of a `boilerplate.yml` takes from it, decoded once, as the
- * vendored Boilerplate CLI reads it (v0.17.1, probed): the config is a map, or
- * empty; `variables` and `dependencies` are lists, or none; each variable and
- * each dependency is a map, and a dependency's own `variables` are variables;
- * a variable's `type` is one of the seven in lowercase, or none, which is
- * `string`. Any other `type`, in another case too, is a problem at the `type`:
- * the CLI refuses it when it renders.
+ * vendored Boilerplate CLI reads it (v0.17.1, probed). The config is a map, or
+ * empty. `variables`, `dependencies` and `skip_files` are lists, or none.
+ * Each variable, dependency and `skip_files` entry is a map, and a dependency's
+ * own `variables` are variables.
+ *
+ * Boilerplate takes each setting it reads as one kind of value, and refuses
+ * another, a number or true/false for text and null for any, at load. Each
+ * is a problem at the setting, saying what to write:
+ * - a variable's `name` and `description`: text; its `order`: a whole number;
+ *   its `type`: one of the seven in lowercase, or none, which is `string`.
+ * - a dependency's `name`, `template-url`, `output-folder`, `skip` and
+ *   `for_each_reference`: text; its `for_each` and `var_files`: a list of text,
+ *   or none; its `dont-inherit-variables`: true or false; no two share a `name`.
+ * - a `skip_files` entry's `path`, `not_path` and `if`: text, with one of
+ *   `path` and `not_path` set.
  *
  * Each reader takes from a decoded map what only it reads: the form its `x-`
- * settings, the render check its `for_each`, `var_files` and `skip_files`.
- * Those stay as written, and so does a variable's `name`, which the form takes
- * as the text of a number and the render check needs as text.
+ * settings, the render check its `skip_files` entries' own keys. Those stay
+ * as written. A variable's `name` is text, empty or not: Boilerplate takes an
+ * empty one, and a form's field needs one with a character in it, which only
+ * the form checks (`nameOf`).
  *
  * `readDependencies` reads a config's `dependencies` alone, each entry as
  * written, for the reader that only names where they render from: a variable
@@ -20,7 +30,7 @@
  * Pure: it takes the data, or a file's text, and gives the config or each
  * problem at its place, a path in the data or a line and column in the text.
  */
-import { Array as Arr, Effect, Option, Result, Schema, SchemaIssue } from "effect"
+import { Array as Arr, Effect, Option, Predicate, Result, Schema, SchemaIssue } from "effect"
 import { FieldType } from "@runbooks/blocks-core/form"
 import { nodeAt, parseYaml, yamlData } from "../../document/yamlData.ts"
 import { bugInRunbooksError } from "../../errors/bug.ts"
@@ -45,16 +55,20 @@ export const NOT_A_MAP = "a boilerplate config must be a map of its settings, su
 export const VARIABLES_NOT_A_LIST = "`variables` must be a list of variables, each with a `name`"
 export const VARIABLE_NEEDS_A_NAME = "each variable in `variables` needs a `name`, its text"
 const DEPENDENCIES_NOT_A_LIST =
-  "`dependencies` must be a list of dependencies, each with a `template-url` and an `output-folder`"
+  "`dependencies` must be a list of dependencies, each with a `name`, a `template-url` and an `output-folder`"
 const DEPENDENCY_NEEDS_A_URL =
-  "each dependency in `dependencies` needs a `template-url` and an `output-folder`"
+  "each dependency in `dependencies` needs a `name`, a `template-url` and an `output-folder`"
+const SKIP_FILES_NOT_A_LIST =
+  "`skip_files` must be a list of entries, each with a `path` or a `not_path`"
+const SKIP_FILE_NEEDS_A_PATH = "each entry in `skip_files` needs a `path` or a `not_path`, its text"
+const SKIP_FILE_TAKES_ONE_PATH =
+  "each entry in `skip_files` takes a `path` or a `not_path`, not both: use two entries"
 
 type Raw = { readonly [key: string]: unknown }
 
-/** A variable's name: text, a number or true/false taken as its text. None for an empty one, or a list or map. */
+/** A variable's name when it has a character in it: what a form's field needs. Boilerplate takes an empty one. */
 export function nameOf(raw: unknown): string | undefined {
-  if (typeof raw === "string") return raw === "" ? undefined : raw
-  return typeof raw === "number" || typeof raw === "boolean" ? String(raw) : undefined
+  return Predicate.isString(raw) && raw !== "" ? raw : undefined
 }
 
 const isFieldType = Schema.is(FieldType)
@@ -64,7 +78,7 @@ const TYPES = ((types) => `${types.slice(0, -1).join(", ")} or ${types.at(-1)}`)
   FieldType.literals.map((type) => `\`${type}\``),
 )
 
-/** A `type` as a message names what is wrong with it. */
+/** A value where a setting needs another kind, as a message names it. */
 function writtenType(value: unknown): string {
   if (value === null || value === undefined || value === "") return "empty"
   if (typeof value === "string") return `\`${saidInCode(value)}\``
@@ -75,13 +89,55 @@ function writtenType(value: unknown): string {
 }
 
 /**
+ * What a message adds when a number or true/false is written where text is
+ * needed: YAML reads `7` and `true` as those, and Boilerplate refuses them
+ * as text. Nothing for another value.
+ */
+function quoteHint(value: unknown): string {
+  return typeof value === "number" || typeof value === "boolean" || typeof value === "bigint"
+    ? `: write it in quotes, as "${String(value)}"`
+    : ""
+}
+
+/** A setting that must be text, written as `value` instead: why not, as a clause. */
+function notText(what: string, value: unknown): string {
+  return `${what} must be text, not ${writtenType(value)}${quoteHint(value)}`
+}
+
+/** The problems a check finds in one entry, each at a path in it. */
+type Found = Array<{ readonly path: ReadonlyArray<PropertyKey>; readonly issue: string }>
+
+/** A variable's `name` that is not text, and where in the variable. None for text, empty or not. */
+export function nameProblem(raw: unknown): ConfigProblem | undefined {
+  if (Predicate.isString(raw)) return undefined
+  // A number or true/false is a setting of the name, which says what to write. Any other is no name.
+  return typeof raw === "number" || typeof raw === "boolean" || typeof raw === "bigint"
+    ? { path: ["name"], message: notText("the `name` of a variable", raw) }
+    : { path: [], message: VARIABLE_NEEDS_A_NAME }
+}
+
+/**
+ * A variable's `type`: one of the seven, in lowercase, or none, which is
+ * `string`. None when the config's `type` is none of them.
+ */
+export function typeOf(variable: Raw): FieldType | undefined {
+  const written = Object.hasOwn(variable, "type") ? variable["type"] : "string"
+  return isFieldType(written) ? written : undefined
+}
+
+/** How a message names `variable`: `the field "X"`, or `a variable` with no name text. */
+function variableOf(variable: Raw): string {
+  const name = nameOf(variable["name"])
+  return name === undefined ? "a variable" : `the field "${said(name)}"`
+}
+
+/**
  * Why the `type` of `variable` is none Boilerplate reads, as a clause. The
  * variable's own name is in it, so it is here, with the variable's other
  * settings in reach, and not on the `type`'s schema.
  */
 function typeProblem(variable: Raw): string {
-  const name = nameOf(variable["name"])
-  const of = name === undefined ? "a variable" : `the field "${said(name)}"`
+  const of = variableOf(variable)
   const written = variable["type"]
   const lower = typeof written === "string" ? written.toLowerCase() : undefined
   // Boilerplate reads no other case; lowercase only names the type to write.
@@ -90,12 +146,39 @@ function typeProblem(variable: Raw): string {
   return `the \`type\` of ${of} must be ${TYPES}, in lowercase, or left out for \`string\`, not ${writtenType(written)}`
 }
 
+/**
+ * Each setting of `variable` Boilerplate refuses, in the order they are
+ * read: a `name`, a `type`, an `order` that is no whole number, a
+ * `description` that is no text. A key with no value (`order:`) is null,
+ * which Boilerplate refuses too.
+ */
+function variableProblems(variable: Raw): Found {
+  const found: Found = []
+  const name = nameProblem(variable["name"])
+  if (name !== undefined) found.push({ path: name.path, issue: name.message })
+  if (typeOf(variable) === undefined) found.push({ path: ["type"], issue: typeProblem(variable) })
+  const of = variableOf(variable)
+  const order = variable["order"]
+  if (order !== undefined && !(typeof order === "number" && Number.isInteger(order)))
+    found.push({
+      path: ["order"],
+      issue: `the \`order\` of ${of} must be a whole number, such as 2`,
+    })
+  const description = variable["description"]
+  if (description !== undefined && !Predicate.isString(description))
+    found.push({
+      path: ["description"],
+      issue: `the \`description\` of ${of} must be text${quoteHint(description)}`,
+    })
+  return found
+}
+
 /** A variable's other settings, as written. */
 const rest = Schema.Record(Schema.String, Schema.Unknown)
 
 const Variable = Schema.StructWithRest(
   Schema.Struct({
-    // Whatever is written, checked next: the problem needs the variable's name.
+    // Whatever is written, checked next: a problem needs the variable's name.
     type: Schema.optionalKey(Schema.Unknown).pipe(
       Schema.withDecodingDefaultKey(Effect.succeed("string")),
     ),
@@ -103,17 +186,17 @@ const Variable = Schema.StructWithRest(
   [rest],
 )
   .annotate({ message: VARIABLE_NEEDS_A_NAME })
-  .check(
-    Schema.makeFilter(
-      (variable) =>
-        isFieldType(variable.type) ? undefined : { path: ["type"], issue: typeProblem(variable) },
-      undefined,
-      true,
-    ),
-  )
+  .check(Schema.makeFilter((variable) => variableProblems(variable), undefined, true))
   .pipe(
-    Schema.refine((variable): variable is Raw & { readonly type: FieldType } =>
-      isFieldType(variable.type),
+    Schema.refine(
+      (
+        variable,
+      ): variable is Raw & {
+        readonly name: string
+        readonly type: FieldType
+        readonly order?: number
+        readonly description?: string
+      } => variableProblems(variable).length === 0,
     ),
   )
 
@@ -121,10 +204,139 @@ const Variables = Schema.NullOr(Schema.Array(Variable)).annotate({
   message: VARIABLES_NOT_A_LIST,
 })
 
+/** How a message names a dependency: `the dependency "X"`, or `a dependency` with no name text. */
+function dependencyOf(dependency: Raw): string {
+  const name = dependency["name"]
+  return Predicate.isString(name) ? `the dependency "${said(name)}"` : "a dependency"
+}
+
+/** `value` of the setting `key` of `of`, if it is written and is no text. */
+function textProblem(of: string, entry: Raw, key: string): Found {
+  const value = entry[key]
+  return value === undefined || Predicate.isString(value)
+    ? []
+    : [{ path: [key], issue: notText(`the \`${key}\` of ${of}`, value) }]
+}
+
+/** A setting that is none, or a list of text, such as `example`: each item that is no text is a problem. */
+function textListProblems(of: string, entry: Raw, key: string, example: string): Found {
+  const list = entry[key]
+  if (list === undefined || list === null) return []
+  if (!Array.isArray(list))
+    return [
+      {
+        path: [key],
+        issue: `the \`${key}\` of ${of} must be a list of text, such as ${example}, not ${writtenType(list)}`,
+      },
+    ]
+  return list.flatMap((item: unknown, index): Found =>
+    Predicate.isString(item)
+      ? []
+      : [{ path: [key, index], issue: notText(`each item of the \`${key}\` of ${of}`, item) }],
+  )
+}
+
+/**
+ * Each setting of the dependency `dependency` Boilerplate refuses: a `name`,
+ * a `template-url` and an `output-folder` that are no text, or none; a `skip`
+ * and a `for_each_reference` that are no text; a `for_each` and `var_files`
+ * that are no list of text; a `dont-inherit-variables` that is neither true
+ * nor false. The `variables` are read as every variable is.
+ */
+function dependencyProblems(dependency: Raw): Found {
+  const of = dependencyOf(dependency)
+  const found: Found = []
+  for (const key of ["name", "template-url", "output-folder"])
+    if (dependency[key] === undefined)
+      found.push({ path: [], issue: `${of} needs a \`${key}\`, its text` })
+    else found.push(...textProblem(of, dependency, key))
+  found.push(...textProblem(of, dependency, "skip"))
+  found.push(...textProblem(of, dependency, "for_each_reference"))
+  found.push(...textListProblems(of, dependency, "for_each", "[prod, dev]"))
+  found.push(...textListProblems(of, dependency, "var_files", "[vars.yml]"))
+  const inherits = dependency["dont-inherit-variables"]
+  if (inherits !== undefined && typeof inherits !== "boolean")
+    found.push({
+      path: ["dont-inherit-variables"],
+      issue: `the \`dont-inherit-variables\` of ${of} must be true or false, without quotes, not ${writtenType(inherits)}`,
+    })
+  return found
+}
+
 const Dependency = Schema.StructWithRest(
   Schema.Struct({ variables: Schema.optionalKey(Variables) }),
   [rest],
-).annotate({ message: DEPENDENCY_NEEDS_A_URL })
+)
+  .annotate({ message: DEPENDENCY_NEEDS_A_URL })
+  .check(Schema.makeFilter((dependency) => dependencyProblems(dependency), undefined, true))
+  .pipe(
+    Schema.refine(
+      (
+        dependency,
+      ): dependency is typeof dependency & {
+        readonly name: string
+        readonly "template-url": string
+        readonly "output-folder": string
+        readonly skip?: string
+        readonly for_each?: ReadonlyArray<string> | null
+        readonly for_each_reference?: string
+        readonly "dont-inherit-variables"?: boolean
+        readonly var_files?: ReadonlyArray<string> | null
+      } => dependencyProblems(dependency).length === 0,
+    ),
+  )
+
+/** The problem with each dependency named like an earlier one: Boilerplate refuses two of a name. */
+function duplicateNames(
+  dependencies: ReadonlyArray<{ readonly name: string }> | null | undefined,
+): Found {
+  const seen = new Set<string>()
+  return (dependencies ?? []).flatMap(({ name }, index): Found => {
+    const again = seen.has(name)
+    seen.add(name)
+    return again
+      ? [
+          {
+            path: ["dependencies", index, "name"],
+            issue: `two dependencies are named "${said(name)}": each dependency needs a name of its own`,
+          },
+        ]
+      : []
+  })
+}
+
+/**
+ * Each problem in a `skip_files` entry: its `path`, `not_path` and `if` are
+ * text, and exactly one of `path` and `not_path` is set. Boilerplate counts
+ * an empty one as not set.
+ */
+function skipFileProblems(entry: Raw): Found {
+  const found: Found = []
+  for (const key of ["path", "not_path", "if"]) {
+    const value = entry[key]
+    if (value !== undefined && !Predicate.isString(value))
+      found.push({ path: [key], issue: notText(`the \`${key}\` of a \`skip_files\` entry`, value) })
+  }
+  if (found.length > 0) return found
+  const set = ["path", "not_path"].filter((key) => entry[key] !== undefined && entry[key] !== "")
+  if (set.length === 1) return []
+  return [{ path: [], issue: set.length === 0 ? SKIP_FILE_NEEDS_A_PATH : SKIP_FILE_TAKES_ONE_PATH }]
+}
+
+const SkipFile = rest
+  .annotate({ message: SKIP_FILE_NEEDS_A_PATH })
+  .check(Schema.makeFilter((entry) => skipFileProblems(entry), undefined, true))
+  .pipe(
+    Schema.refine(
+      (
+        entry,
+      ): entry is Raw & {
+        readonly path?: string
+        readonly not_path?: string
+        readonly if?: string
+      } => skipFileProblems(entry).length === 0,
+    ),
+  )
 
 /** A config's `dependencies`, each entry read as `entry` reads it. */
 const dependenciesOf = <S extends Schema.Top>(entry: S) => ({
@@ -134,9 +346,17 @@ const dependenciesOf = <S extends Schema.Top>(entry: S) => ({
 })
 
 const BoilerplateConfig = Schema.StructWithRest(
-  Schema.Struct({ variables: Schema.optionalKey(Variables), ...dependenciesOf(Dependency) }),
+  Schema.Struct({
+    variables: Schema.optionalKey(Variables),
+    ...dependenciesOf(Dependency),
+    skip_files: Schema.optionalKey(
+      Schema.NullOr(Schema.Array(SkipFile)).annotate({ message: SKIP_FILES_NOT_A_LIST }),
+    ),
+  }),
   [rest],
-).annotate({ message: NOT_A_MAP })
+)
+  .annotate({ message: NOT_A_MAP })
+  .check(Schema.makeFilter((config) => duplicateNames(config.dependencies), undefined, true))
 
 /** A dependency's settings as written, `{}` for an entry that is no map. Its `variables` stay unread. */
 const DependencyAsWritten = rest.pipe(Schema.catchDecoding(() => Effect.succeed(Option.some({}))))
@@ -151,8 +371,14 @@ const ConfigDependencies = Schema.StructWithRest(
   [rest],
 ).annotate({ message: NOT_A_MAP })
 
-/** A variable, its `type` read. */
+/** A variable, its settings Boilerplate reads decoded. */
 export type BoilerplateVariable = typeof Variable.Type
+
+/** A dependency, its settings Boilerplate reads decoded. */
+export type BoilerplateDependency = typeof Dependency.Type
+
+/** A config, as every reader of it reads it. */
+export type BoilerplateConfig = typeof BoilerplateConfig.Type
 
 const problemsOf = SchemaIssue.makeFormatterStandardSchemaV1()
 
@@ -228,7 +454,7 @@ export function parseConfigText(
 /** What `readBoilerplateConfig` gives for a file's text, or each problem in it, as a sentence at its line and column. */
 export function readConfigFile(
   text: string,
-): Result.Result<typeof BoilerplateConfig.Type, Arr.NonEmptyReadonlyArray<FileProblem>> {
+): Result.Result<BoilerplateConfig, Arr.NonEmptyReadonlyArray<FileProblem>> {
   const parsed = parseConfigText(text)
   if (Result.isFailure(parsed)) return Result.fail(parsed.failure)
   const { data, at } = parsed.success

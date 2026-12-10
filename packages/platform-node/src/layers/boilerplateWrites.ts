@@ -31,7 +31,12 @@
 import path from "node:path"
 import { Effect, Predicate, Result, Stream } from "effect"
 import type { FieldType } from "@runbooks/blocks-core/form"
-import { type BoilerplateVariable, readConfigFile } from "@runbooks/core/domain/boilerplate/config"
+import {
+  type BoilerplateConfig,
+  type BoilerplateDependency,
+  type BoilerplateVariable,
+  readConfigFile,
+} from "@runbooks/core/domain/boilerplate/config"
 import { OutputFolderNotEmptyError, RenderError } from "@runbooks/core/errors"
 import type { FileSystemShape } from "@runbooks/core/services/FileSystem"
 
@@ -216,40 +221,37 @@ function redactedUrl(url: string): string {
   return `${lead}${at < 0 ? "" : "<redacted>@"}${after.slice(0, queryAt)}${redactedQuery(after.slice(queryAt))}`
 }
 
-/** The variables `list`, a config's or a dependency entry's `variables`, declares, or why it cannot be read. */
+/** The variables `list`, a config's or a dependency entry's `variables`, declares. */
 function variablesOf(
   list: ReadonlyArray<BoilerplateVariable> | null | undefined,
-): ReadonlyArray<Variable> | string {
-  const variables: Variable[] = []
-  for (const item of list ?? []) {
-    if (typeof item["name"] !== "string") return "a variable in `variables` has no name"
-    variables.push({ name: item["name"], type: item.type, default: item["default"] ?? undefined })
-  }
-  return variables
+): ReadonlyArray<Variable> {
+  return (list ?? []).map(({ name, type, ...item }) => ({
+    name,
+    type,
+    default: item["default"] ?? undefined,
+  }))
 }
 
 /** The folders a template's `skip_files` skips, as far as the check reads them. */
-function skippedFolders(list: unknown): ReadonlyArray<string> {
-  if (!Array.isArray(list)) return []
-  return (list as ReadonlyArray<unknown>).flatMap((entry) => {
-    if (!Predicate.isObject(entry) || Object.keys(entry).some((key) => key !== "path")) return []
-    const folder =
-      typeof entry["path"] === "string" ? SKIPPED_FOLDER.exec(entry["path"])?.[1] : undefined
+function skippedFolders(list: BoilerplateConfig["skip_files"]): ReadonlyArray<string> {
+  return (list ?? []).flatMap((entry) => {
+    if (Object.keys(entry).some((key) => key !== "path")) return []
+    const folder = entry.path === undefined ? undefined : SKIPPED_FOLDER.exec(entry.path)?.[1]
     return folder === undefined ? [] : [folder]
   })
 }
 
 /** The items a dependency's `for_each` or `for_each_reference` gives, or none for one without. */
 function itemsOf(
-  dependency: Readonly<Record<string, unknown>>,
+  dependency: BoilerplateDependency,
   values: Values,
 ): ReadonlyArray<string | undefined> | string {
-  const list = dependency["for_each"]
-  const reference = dependency["for_each_reference"]
+  const list = dependency.for_each
+  const reference = dependency.for_each_reference
   const items =
-    list !== undefined
+    list !== undefined && list !== null
       ? list
-      : typeof reference === "string" && values !== undefined && Object.hasOwn(values, reference)
+      : reference !== undefined && values !== undefined && Object.hasOwn(values, reference)
         ? values[reference]
         : reference === undefined
           ? [undefined]
@@ -383,27 +385,22 @@ export const checkWrites = (
       }
       const fields = read.success
       const own = variablesOf(fields.variables)
-      if (typeof own === "string") return yield* refused(`${config}: ${own}.`)
       const values =
         scope.given === undefined ? undefined : valuesOf(scope.given, [...scope.declared, ...own])
-      yield* checkNames(scope, values, skippedFolders(fields["skip_files"]))
+      yield* checkNames(scope, values, skippedFolders(fields.skip_files))
 
       for (const dependency of fields.dependencies ?? []) {
-        const name = typeof dependency["name"] === "string" ? dependency["name"] : undefined
-        const of = `The dependency "${name ?? "(unnamed)"}" in ${config}`
+        const of = `The dependency "${dependency.name}" in ${config}`
         const url = dependency["template-url"]
         const folder = dependency["output-folder"]
-        if (typeof url !== "string" || typeof folder !== "string")
-          return yield* refused(`${of} needs a template-url and an output-folder.`)
         const declared = variablesOf(dependency.variables)
-        if (typeof declared === "string") return yield* refused(`${of}: ${declared}.`)
         const items = itemsOf(dependency, values)
         if (typeof items === "string") return yield* refused(`${of}: ${items}.`)
-        const varFiles = dependency["var_files"]
+        const varFiles = dependency.var_files
         const readsVarFiles = !(
           varFiles === undefined ||
           varFiles === null ||
-          (Array.isArray(varFiles) && varFiles.length === 0)
+          varFiles.length === 0
         )
 
         for (const each of items) {
@@ -460,7 +457,7 @@ export const checkWrites = (
                   ? {}
                   : values === undefined
                     ? undefined
-                    : inherited(values, name, each),
+                    : inherited(values, dependency.name, each),
               declared,
             },
             depth + 1,
