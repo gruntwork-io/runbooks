@@ -543,3 +543,58 @@ describe("githubSessionEnv", () => {
     expect("GITHUB_USER" in githubSessionEnv("github.com", "t")).toBe(false)
   })
 })
+
+// A hosts.yml gh didn't write, or one a person edited by hand, reads as no gh
+// config for the part that is wrong: no defect, and no host it doesn't define
+// as a mapping. A null entry is gh's own keyring entry, which stays a host.
+describe("a gh hosts.yml of the wrong shape", () => {
+  const withHostsYml = (content: string) =>
+    Layer.mergeAll(
+      makeTestEnvironment({ GH_CONFIG_DIR: "/cfg/gh" }),
+      makeTestFileSystem({ "/cfg/gh/hosts.yml": content }),
+    )
+
+  const WRONG_ENTRIES: ReadonlyArray<readonly [string, string]> = [
+    ["a number", "5"],
+    ["a string", "gho_astoken"],
+    ["a list", "[gho_a]"],
+  ]
+
+  for (const [label, entry] of WRONG_ENTRIES) {
+    it(`a host whose entry is ${label} is no host, and the others stay`, async () => {
+      const content = `github.com: ${entry}\n${GHES}:\n  oauth_token: ghp_ghes\n`
+      expect(parseGhHosts(content)).toEqual([GHES])
+      expect(parseGhHostsToken(content, "github.com")).toEqual({ entryExists: false })
+      expect(parseGhHostsToken(content, GHES)).toEqual({ entryExists: true, token: "ghp_ghes" })
+      const layer = withHostsYml(content)
+      expect(await Effect.runPromise(detectGhConfigHosts().pipe(Effect.provide(layer)))).toEqual([
+        GHES,
+      ])
+      expect(
+        await Effect.runPromise(
+          detectHostsYmlCredentials("github.com").pipe(Effect.provide(layer)),
+        ),
+      ).toEqual({ entryExists: false })
+    })
+  }
+
+  it("a host whose entry is null is a host with no token on disk", () => {
+    expect(parseGhHosts("github.com:\n")).toEqual(["github.com"])
+    expect(parseGhHostsToken("github.com:\n")).toEqual({ entryExists: true })
+  })
+
+  it("a field of the wrong type reads as absent, and the entry stays", () => {
+    expect(parseGhHostsToken("github.com:\n  oauth_token: 5\n")).toEqual({ entryExists: true })
+    expect(parseGhHostsToken("github.com:\n  user: a\n  users: [a]\n")).toEqual({
+      entryExists: true,
+    })
+    expect(parseGhHostsToken("github.com:\n  user: a\n  users:\n    a: 5\n")).toEqual({
+      entryExists: true,
+    })
+    expect(
+      parseGhHostsToken("github.com:\n  user: [a]\n  users:\n    a:\n      oauth_token: t\n"),
+    ).toEqual({
+      entryExists: true,
+    })
+  })
+})
