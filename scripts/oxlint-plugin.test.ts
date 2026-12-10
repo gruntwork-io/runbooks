@@ -1039,6 +1039,7 @@ describe(".oxlintrc.json", () => {
       ).output,
     ) as { diagnostics: ReadonlyArray<Diagnostic & { readonly severity: string }> }
     const EVAL = ["eslint(no-eval)", "eslint(no-new-func)", "typescript(no-implied-eval)"]
+    // `oxlint .` exits 0 on a warning, so each must be an error.
     const errors = diagnostics
       .filter((d) => EVAL.includes(d.code) && d.severity === "error")
       .map((d) => `${d.code} ${d.filename}:${d.labels[0]?.span.line ?? 0}`)

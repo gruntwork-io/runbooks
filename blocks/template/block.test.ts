@@ -374,7 +374,7 @@ describe("Template's contract", () => {
     )
     const millis = performance.now() - began
     expect(fields).toEqual([["note", { _tag: "Shown", value: text }]])
-    // Far above what it takes.
+    // Far above one pass's time, and far below a rescan at each "{{".
     expect(millis).toBeLessThan(2_000)
   }, 300_000)
 
