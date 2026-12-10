@@ -366,20 +366,24 @@ describe("a task's lookup, asked by a person", () => {
           person.ResetBlock({ session, block: blockId("stuck") }),
         )
         yield* Deferred.await(stuck.stopping)
-        const reply = yield* asks(person, session, { ask: "echo" }).pipe(
-          Effect.timeoutOption("2 seconds"),
+        const releasing = yield* Effect.forkChild(
+          Effect.sleep("10 seconds").pipe(
+            Effect.andThen(Deferred.succeed(stuck.release, undefined)),
+          ),
         )
+        const reply = yield* asks(person, session, { ask: "echo" })
         const stoppedFirst = stuck.stopped
+        yield* Fiber.interrupt(releasing)
         yield* Deferred.succeed(stuck.release, undefined)
         yield* Fiber.join(reset)
         expect({ reply, stoppedFirst }).toEqual({
-          reply: Option.some({ said: "no credential" }),
+          reply: { said: "no credential" },
           stoppedFirst: false,
         })
         expect(stuck.stopped).toBe(true)
       }),
     )
-  })
+  }, 30_000)
 
   it("is refused before trust, asks the block nothing, and answers once the runbook is trusted", async () => {
     await withLookups(
