@@ -800,6 +800,21 @@ describe("AzureAuth's tenant rows, against the fake", () => {
       (view) => (view.credential?._tag === "Ready" ? view.credential.reach : undefined),
     )
 
+  /** The block's rows once `until` holds of them, whatever their statuses. */
+  const rowsNowWhen = (s: Opened, until: (rows: ReadonlyArray<ReachRow>) => boolean) =>
+    Effect.map(
+      viewWhen(
+        s,
+        "azure",
+        asCredential,
+        (view) =>
+          view.credential?._tag === "Ready" &&
+          view.credential.reach !== undefined &&
+          until(view.credential.reach),
+      ),
+      (view) => (view.credential?._tag === "Ready" ? view.credential.reach : undefined),
+    )
+
   const reaches = (s: Opened) => s.calls().filter((call) => call.method === "reach")
 
   it("shows a row for each role once it is Ready, checks the tenants it knows, and checks a role's tenant once its id is known", async () => {
@@ -860,12 +875,21 @@ describe("AzureAuth's tenant rows, against the fake", () => {
           // The mode takes a form's values, which give the role a new id as they are typed.
           const where = { session: s.session, block: blockId("where") }
           yield* s.client.SetValues({ ...where, values: { Billing: FABRIKAM } })
+          const changed = yield* rowsNowWhen(s, (rows) => rows[0]?.id === FABRIKAM)
           yield* Effect.sleep("300 millis")
           const whileOn = reaches(s).map((call) => call.params)
           const stillReady = (yield* stateOf(s))?._tag
+          const rowWhileOn = (yield* rowsNowWhen(s, () => true))?.[0]
           yield* s.client.ChangeSettings({ changes: { instructionMode: false } })
-          const after = yield* rowsWhen(s, (rows) => rows[0]?.id === FABRIKAM)
-          return { whileOn, stillReady, after, checks: reaches(s).map((call) => call.params) }
+          const after = yield* rowsWhen(s, (rows) => rows[0]?.status === "needsMfa")
+          return {
+            changed: changed?.[0],
+            rowWhileOn,
+            whileOn,
+            stillReady,
+            after,
+            checks: reaches(s).map((call) => call.params),
+          }
         }),
       {},
       undefined,
@@ -875,6 +899,8 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     )
     expect(seen.whileOn).toEqual([{ level: "tenant", ids: [CONTOSO] }])
     expect(seen.stillReady).toBe("Ready")
+    for (const row of [seen.changed, seen.rowWhileOn])
+      expect(row).toEqual({ role: "billing", id: FABRIKAM, status: "unchecked" })
     expect(seen.after?.[0]).toMatchObject({ role: "billing", id: FABRIKAM, status: "needsMfa" })
     expect(seen.checks).toEqual([
       { level: "tenant", ids: [CONTOSO] },
