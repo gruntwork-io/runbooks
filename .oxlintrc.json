@@ -160,6 +160,26 @@
       }
     },
     {
+      "files": [
+        "packages/app-main/src/bridge.ts",
+        "packages/app-main/src/dropped.ts",
+        "packages/app-main/src/devServerNonce.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["*"],
+                "message": "This file imports nothing: preload.ts bundles bridge.ts and dropped.ts, and a sandboxed preload requires only electron; the build's config, electron.vite.app.config.ts, imports devServerNonce.ts and resolves no package name."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "files": ["packages/app-renderer/**"],
       "rules": {
         "no-restricted-imports": [

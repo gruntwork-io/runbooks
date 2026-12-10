@@ -1,5 +1,3 @@
-/** It imports nothing: the preload bundles it, and a sandboxed preload requires only electron. */
-
 export const FROM_PAGE = "engine:from-page"
 
 export const TO_PAGE = "engine:to-page"

@@ -1,5 +1,3 @@
-/** It imports nothing: the preload bundles it, and a sandboxed preload requires only electron. */
-
 export const DROPPED = "window:dropped"
 
 export interface Dropped {
