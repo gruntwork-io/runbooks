@@ -8,16 +8,17 @@
  * CLI reads are PER HOST: `glab config get token --host <H>` —
  * glab has no `auth token` subcommand.
  */
-import { Effect, Semaphore } from "effect"
-import YAML from "yaml"
+import { Effect, Option, Result, Schema, Semaphore } from "effect"
 import { join } from "node:path"
 import type { GitLabTokenType } from "../../services/GitLabClient.ts"
 import { Environment } from "../../services/Environment.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { ProcessSpawner, collectOutput } from "../../services/ProcessSpawner.ts"
+import { readYamlData } from "../../document/yamlData.ts"
 import { buildCliEnv } from "../git/cli-token.ts"
 import type { CliEnvOverrides } from "../git/cli-token.ts"
 import { DEFAULT_GITLAB_HOST, envTokenHost, tryNormalizeGitLabBaseUrl } from "../git/gitlab-host.ts"
+import { field, orAbsent } from "../git/tolerantFields.ts"
 import { ENV_PREFIX_PATTERN } from "../env-prefix.ts"
 import { errorMessage } from "../../errors/message.ts"
 
@@ -368,28 +369,43 @@ export function resolveGlabConfigPaths(opts: {
   return paths.filter((p, i) => paths.indexOf(p) === i)
 }
 
-interface GlabConfig {
-  /** glab's top-level default host (the `host:` key in config.yml). */
-  host?: unknown
-  hosts?: Record<string, { token?: unknown } | undefined>
-  use_keyring?: unknown
-}
+/** A flag glab stores as a YAML boolean or as a string (`"true"`). */
+const GlabFlag = Schema.Union([Schema.Boolean, Schema.String])
+
+const GlabHost = Schema.Struct({
+  token: field(Schema.String),
+  is_oauth2: field(GlabFlag),
+  oauth2_expiry_date: field(Schema.Union([Schema.String, Schema.Date])),
+  use_keyring: field(GlabFlag),
+  api_protocol: field(Schema.String),
+})
 
 /**
- * Parse glab `config.yml` contents tolerantly; null on any parse error. glab
+ * What the readers use of glab's `config.yml`. An entry under `hosts:` that is
+ * neither a mapping nor empty (null) is no host.
+ */
+const GlabConfig = Schema.Struct({
+  /** glab's top-level default host (the `host:` key in config.yml). */
+  host: field(Schema.String),
+  hosts: field(Schema.Record(Schema.String, orAbsent(Schema.NullOr(GlabHost)))),
+  use_keyring: field(GlabFlag),
+})
+type GlabConfig = typeof GlabConfig.Type
+
+const decodeGlabConfig = Schema.decodeUnknownOption(GlabConfig)
+
+/**
+ * Parse glab `config.yml` contents tolerantly: a file that isn't YAML or isn't
+ * a mapping is no config, and a part of another shape is absent. glab
  * obfuscates stored secrets by tagging them `!!null` (e.g. `token: !!null
  * glpat-...`), which makes a naive YAML load return null — strip the tag
  * first so the value survives.
  */
-const parseGlabConfig = (yamlContent: string): GlabConfig | null => {
-  try {
-    return YAML.parse(yamlContent.replace(/!!null\s+/g, ""), {
-      logLevel: "silent",
-    }) as GlabConfig | null
-  } catch {
-    return null
-  }
-}
+const parseGlabConfig = (yamlContent: string): GlabConfig =>
+  Result.getSuccess(readYamlData(yamlContent.replace(/!!null\s+/g, ""))).pipe(
+    Option.flatMap(decodeGlabConfig),
+    Option.getOrElse((): GlabConfig => ({})),
+  )
 
 /**
  * Extract a host's access token from glab `config.yml` contents. `host`
@@ -402,11 +418,8 @@ export function parseGlabToken(
   yamlContent: string,
   host: string = DEFAULT_GITLAB_HOST,
 ): string | undefined {
-  const token = parseGlabConfig(yamlContent)?.hosts?.[host]?.token
-  if (typeof token === "string" && token.trim().length > 0) {
-    return token.trim()
-  }
-  return undefined
+  const token = parseGlabConfig(yamlContent).hosts?.[host]?.token?.trim()
+  return token || undefined
 }
 
 // ---------------------------------------------------------------------------
@@ -424,7 +437,7 @@ export interface GlabHostMeta {
   readonly apiProtocol?: string | undefined
 }
 
-const asBool = (value: unknown): boolean =>
+const asBool = (value: boolean | string | undefined): boolean =>
   value === true || (typeof value === "string" && value.trim().toLowerCase() === "true")
 
 /**
@@ -459,16 +472,13 @@ export function readGlabHostMeta(yamlContent: string, host: string): GlabHostMet
   return hostMetaFromConfig(parseGlabConfig(yamlContent), host)
 }
 
-const hostMetaFromConfig = (parsed: GlabConfig | null, host: string): GlabHostMeta => {
-  const entry = (parsed?.hosts?.[host] ?? {}) as Record<string, unknown>
+const hostMetaFromConfig = (parsed: GlabConfig, host: string): GlabHostMeta => {
+  const entry = parsed.hosts?.[host]
   return {
-    isOAuth2: asBool(entry.is_oauth2),
-    oauth2ExpiryDate: parseGlabExpiry(entry.oauth2_expiry_date),
-    useKeyring: asBool(entry.use_keyring) || asBool(parsed?.use_keyring),
-    apiProtocol:
-      typeof entry.api_protocol === "string" && entry.api_protocol.trim().length > 0
-        ? entry.api_protocol.trim().toLowerCase()
-        : undefined,
+    isOAuth2: asBool(entry?.is_oauth2),
+    oauth2ExpiryDate: parseGlabExpiry(entry?.oauth2_expiry_date),
+    useKeyring: asBool(entry?.use_keyring) || asBool(parsed.use_keyring),
+    apiProtocol: entry?.api_protocol?.trim().toLowerCase() || undefined,
   }
 }
 
@@ -491,8 +501,8 @@ export interface GlabHostsInfo {
  */
 export function enumerateGlabHosts(yamlContent: string): GlabHostsInfo {
   const parsed = parseGlabConfig(yamlContent)
-  const hosts = Object.keys(parsed?.hosts ?? {})
-  const declared = typeof parsed?.host === "string" ? parsed.host : undefined
+  const hosts = Object.keys(parsed.hosts ?? {})
+  const declared = parsed.host
   const defaultHost =
     declared && hosts.includes(declared) ? declared : (hosts[0] ?? DEFAULT_GITLAB_HOST)
   return { hosts, defaultHost }
@@ -558,7 +568,7 @@ export const detectConfigHosts = () =>
 export const detectHostMeta = (host: string) =>
   scanGlabConfigs((content) => {
     const parsed = parseGlabConfig(content)
-    if (!parsed?.hosts || !(host in parsed.hosts)) return undefined
+    if (!parsed.hosts || !Object.hasOwn(parsed.hosts, host)) return undefined
     return hostMetaFromConfig(parsed, host)
   })
 

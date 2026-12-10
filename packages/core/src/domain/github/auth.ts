@@ -1,13 +1,13 @@
 /**
  * GitHub authentication logic.
  */
-import { Effect } from "effect"
-import YAML from "yaml"
+import { Effect, Option, Result, Schema } from "effect"
 import { join } from "node:path"
 import type { GitHubTokenType } from "../../services/GitHubClient.ts"
 import { Environment } from "../../services/Environment.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { ProcessSpawner, collectOutput } from "../../services/ProcessSpawner.ts"
+import { readYamlData } from "../../document/yamlData.ts"
 import { detectCliToken, buildCliEnv } from "../git/cli-token.ts"
 import type { CliEnvOverrides } from "../git/cli-token.ts"
 import {
@@ -18,6 +18,7 @@ import {
   githubHostKind,
   tryNormalizeGitHubHost,
 } from "../git/github-host.ts"
+import { field, orAbsent } from "../git/tolerantFields.ts"
 import { ENV_PREFIX_PATTERN } from "../env-prefix.ts"
 import { shellWord, unsafeShellWord } from "../exec/blockEnv.ts"
 
@@ -318,27 +319,35 @@ export interface GhHostsYmlResult {
   readonly entryExists: boolean
 }
 
-interface GhHostEntry {
-  oauth_token?: unknown
-  user?: unknown
-  users?: Record<string, { oauth_token?: unknown } | null | undefined> | null
-}
+const GhHost = Schema.Struct({
+  oauth_token: field(Schema.String),
+  user: field(Schema.String),
+  users: field(
+    Schema.Record(Schema.String, orAbsent(Schema.Struct({ oauth_token: field(Schema.String) }))),
+  ),
+})
 
-const nonBlank = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined
+/**
+ * What the readers use of gh's hosts.yml: one entry per top-level key. An entry
+ * that is neither a mapping nor empty (null) is no host.
+ */
+const GhHosts = Schema.Record(Schema.String, orAbsent(Schema.NullOr(GhHost)))
+type GhHosts = typeof GhHosts.Type
 
-const parseGhHostsYaml = (
-  yamlContent: string,
-): Record<string, GhHostEntry | null | undefined> | undefined => {
-  try {
-    const parsed = YAML.parse(yamlContent, { logLevel: "silent" }) as unknown
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, GhHostEntry | null | undefined>)
-      : undefined
-  } catch {
-    return undefined
-  }
-}
+const decodeGhHosts = Schema.decodeUnknownOption(GhHosts)
+
+const nonBlank = (value: string | undefined): string | undefined =>
+  value !== undefined && value.trim().length > 0 ? value.trim() : undefined
+
+/**
+ * Parse hosts.yml tolerantly: a file that isn't YAML or isn't a mapping holds no
+ * hosts, and a part of another shape is absent.
+ */
+const parseGhHostsYaml = (yamlContent: string): GhHosts =>
+  Result.getSuccess(readYamlData(yamlContent)).pipe(
+    Option.flatMap(decodeGhHosts),
+    Option.getOrElse((): GhHosts => ({})),
+  )
 
 /**
  * Parse every host gh is logged into from hosts.yml content — one top-level
@@ -348,7 +357,6 @@ const parseGhHostsYaml = (
  */
 export function parseGhHosts(yamlContent: string): string[] {
   const parsed = parseGhHostsYaml(yamlContent)
-  if (!parsed) return []
   const hosts = new Set<string>()
   for (const key of Object.keys(parsed)) {
     const host = tryNormalizeGitHubHost(key)
@@ -369,17 +377,14 @@ export function parseGhHostsToken(
 ): GhHostsYmlResult {
   const parsed = parseGhHostsYaml(yamlContent)
   const target = tryNormalizeGitHubHost(host)
-  if (!parsed || !target) return { entryExists: false }
+  if (!target) return { entryExists: false }
   const key = Object.keys(parsed).find((k) => tryNormalizeGitHubHost(k) === target)
   if (key === undefined) return { entryExists: false }
   const entry = parsed[key]
-  if (!entry || typeof entry !== "object") return { entryExists: true }
+  if (!entry) return { entryExists: true }
   const user = nonBlank(entry.user)
   const token =
-    nonBlank(entry.oauth_token) ??
-    (user && entry.users && typeof entry.users === "object"
-      ? nonBlank(entry.users[user]?.oauth_token)
-      : undefined)
+    nonBlank(entry.oauth_token) ?? (user ? nonBlank(entry.users?.[user]?.oauth_token) : undefined)
   return { entryExists: true, ...(token ? { token } : {}) }
 }
 
