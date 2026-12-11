@@ -214,7 +214,7 @@ A `cd` lasts until its own script ends. The next block starts in the same place 
 
 `verify-workdir` succeeds. To work in another folder, `cd` to it in each script that needs it, or name a repository in the block's `repository`. Earlier versions of Runbooks moved every later script with a `cd`. See [Migrating](/authoring/migrating/).
 
-No environment variable names the runbook's folder, so a script can't call another script that ships with the runbook. Give each script file its own block with `path`. See [Execution context](/authoring/blocks/command/#execution-context) for what else a script runs with.
+`$RUNBOOK_SOURCE_FILES` holds the absolute path of the runbook's folder, so a script can call another script that ships with the runbook: `source "$RUNBOOK_SOURCE_FILES/scripts/lib.sh"`. Runbooks reads only the files blocks name when the runbook opens, so a file a script reaches this way isn't part of what you trust. See [Execution context](/authoring/blocks/command/#execution-context) for what else a script runs with.
 
 ### Paths Runbooks refuses
 

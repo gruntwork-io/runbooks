@@ -448,7 +448,7 @@ Each run starts fresh. A script runs with these variables, a later layer winning
 1. The environment Runbooks started with, less the variables any auth block sets, such as `AWS_ACCESS_KEY_ID`, and less the names Runbooks keeps for itself.
 2. The variables of each [`envFrom`](#variables-from-other-blocks) source, in order.
 3. The [`env`](#setting-variables-with-env) prop.
-4. The variables Runbooks sets for the run: `$RUNBOOK_OUTPUT`, `$RUNBOOK_ENV`, [`$GENERATED_FILES`](#writing-to-generated-files), [`$RUNBOOK_PLAN_DIR`](#showing-a-plan), the [log files](#log-files), and [`$REPO_FILES`](#writing-to-repository-files) for a block that names a repository.
+4. The variables Runbooks sets for the run: `$RUNBOOK_OUTPUT`, `$RUNBOOK_ENV`, [`$GENERATED_FILES`](#writing-to-generated-files), [`$RUNBOOK_PLAN_DIR`](#showing-a-plan), `$RUNBOOK_SOURCE_FILES`, the [log files](#log-files), and [`$REPO_FILES`](#writing-to-repository-files) for a block that names a repository.
 
 The first three layers together can be at most 960 KiB (983,040 bytes), so that every system Runbooks runs on can start the script with them. Each variable counts as `NAME=value` in UTF-8 and 9 bytes more: the NUL that ends it and its pointer. One variable from `envFrom` or `env`, `NAME=value` and its NUL, can be at most 128 KiB (131,072 bytes). A run past either limit fails before its script starts, and the error names the variable, or the blocks that gave the most.
 
@@ -456,7 +456,7 @@ Nothing else carries from one block to the next. An `export`, `unset` or `cd` in
 
 Scripts run in a non-interactive shell, so shell aliases such as `ll` and shell functions such as `nvm` or `rvm` are not available.
 
-Scripts start in the [session's directory](/commands/sessions/), not in the runbook's folder. A block that names a repository with `repository` starts in that repository instead. No environment variable names the runbook's folder, so a script can't call another script or read a file that ships with the runbook. Give each script file its own block with `path`.
+Scripts start in the [session's directory](/commands/sessions/), not in the runbook's folder. A block that names a repository with `repository` starts in that repository instead. To call another script or read a file that ships with the runbook, use `$RUNBOOK_SOURCE_FILES`, the absolute path of the runbook's folder: `source "$RUNBOOK_SOURCE_FILES/scripts/lib.sh"`. Runbooks doesn't read such a file when the runbook opens. The script reads it from disk each time it runs, so it isn't part of what you trust, and a change to it shows no "Script changed" notice. See [What runs is what you trusted](/security/execution-model/#what-runs-is-what-you-trusted).
 
 Scripts run without a terminal, and their standard input is empty. A command that asks for input, such as `read`, a confirmation prompt, or a `sudo` password prompt, gets none and usually fails. Use non-interactive flags, such as `tofu apply -auto-approve` or `apt-get install -y`. Tools that check for a terminal may also turn off colors and progress bars.
 

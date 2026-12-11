@@ -46,6 +46,8 @@ An element that holds a block keeps no style and no `title`, so no tooltip shows
 
 When a runbook opens, Runbooks reads `runbook.mdx` and every file its blocks name, such as the script a `<Command>`, `<Check>` or `<Finish>` names with `path` and a `<Template>`'s folder, and holds that text. The hash you trust is of that text. A block runs the text Runbooks holds: Runbooks doesn't read a script file again until a reload takes it, as [below](#when-runbooks-reads-files-again).
 
+Runbooks holds only the files blocks name. A file a script reads when it runs, such as a helper it sources from [`$RUNBOOK_SOURCE_FILES`](/security/shell-execution-context/#built-in-environment-variables), is read from disk at that moment. It isn't in the hash you trust, and a change to it shows no "Script changed" notice.
+
 Runbooks reads the file once, in its engine. A block in a code block, in inline code or in a `{/* comment */}` is no block, and a runbook that isn't valid MDX, or that contains anything listed in [the section above](#opening-a-runbook-never-runs-its-code), doesn't open.
 
 When you click Run, the window sends the engine the session and the block's ID. It never sends a script, a template value or an environment variable. The engine runs the block only if the session is trusted and the block has nothing left to wait for, and builds the run's environment itself, from what the block names.

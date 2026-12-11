@@ -4875,7 +4875,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           reads,
           files === undefined
             ? built
-            : { ...built, env: withReserved(built.env, { ...files, ...repoFiles(at) }) },
+            : {
+                ...built,
+                env: withReserved(built.env, {
+                  ...files,
+                  ...repoFiles(at),
+                  RUNBOOK_SOURCE_FILES: at.roots.runbook,
+                }),
+              },
           paths,
           gitCredential,
           answer,
