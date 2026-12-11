@@ -65,12 +65,12 @@ export const revealed = (env: RunEnv): Record<string, string> =>
 
 const RUN_FILES = ["RUNBOOK_OUTPUT", "RUNBOOK_ENV"] as const
 
-/** The variables the engine sets for a process task's run: its files, and the folders it writes to. */
 const RUN_VARIABLES: ReadonlyArray<string> = [
   ...RUN_FILES,
   "GENERATED_FILES",
   "RUNBOOK_PLAN_DIR",
   "REPO_FILES",
+  "RUNBOOK_SOURCE_FILES",
 ]
 
 const write = (

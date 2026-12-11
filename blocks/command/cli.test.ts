@@ -58,6 +58,19 @@ tests:
         expect: fail
 `
 
+const folderOutputTestFile = (expectedFolder: string) => `version: 1
+tests:
+  - name: where
+    steps:
+      - block: where
+        expect: success
+        assertions:
+          - type: output_equals
+            block: where
+            output: folder
+            value: ${JSON.stringify(expectedFolder)}
+`
+
 describe("runbooks test, on a runbook of commands", () => {
   it("runs each with bash, as written: outputs, envFrom, env and exit codes", () => {
     const { code, out, home } = runbooksTest("commands", {
@@ -87,6 +100,16 @@ describe("runbooks test, on a runbook of commands", () => {
     expect(out).toContain("Results: 1 passed, 0 failed")
     expect(code).toBe(0)
     expect(nodeFs.readdirSync(home)).toEqual([])
+  })
+
+  it("gives a script the folder of the runbook under test in $RUNBOOK_SOURCE_FILES", () => {
+    const name = "source-files"
+    const { code, out } = runbooksTest(name, {
+      "runbook.mdx": `<Command id="where" command='echo "folder=$RUNBOOK_SOURCE_FILES" >> "$RUNBOOK_OUTPUT"' outputs={["folder"]} />`,
+      "runbook_test.yml": folderOutputTestFile(nodePath.join(folder, name)),
+    })
+    expect(out).toContain("Results: 1 passed, 0 failed")
+    expect(code).toBe(0)
   })
 
   it("shows a 100 MB line with no newline as its start, and says how much of it was cut", () => {

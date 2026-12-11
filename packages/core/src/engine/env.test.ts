@@ -529,7 +529,17 @@ describe("a run's environment", () => {
           RUNBOOK_ENV: expect.stringMatching(/^runbooks-run-\w+\/env$/),
           GENERATED_FILES: expect.stringMatching(/^runbooks-run-\w+\/files$/),
           RUNBOOK_PLAN_DIR: expect.stringMatching(/^runbooks-run-\w+\/plans$/),
+          RUNBOOK_SOURCE_FILES: "/rb",
         })
+      }),
+    )
+  })
+
+  it("gives a run the folder its runbook is in as $RUNBOOK_SOURCE_FILES", async () => {
+    await withSession('<Run id="a" command="a" />', AMBIENT, (session) =>
+      Effect.gen(function* () {
+        expect(yield* session.run("a")).toEqual(done)
+        expect(session.runFilesOf("a")["RUNBOOK_SOURCE_FILES"]).toBe("/rb")
       }),
     )
   })
@@ -625,6 +635,7 @@ describe("a run's environment", () => {
               RUNBOOK_ENV: expect.stringMatching(/\/env$/),
               GENERATED_FILES: expect.stringMatching(/\/files$/),
               RUNBOOK_PLAN_DIR: expect.stringMatching(/\/plans$/),
+              RUNBOOK_SOURCE_FILES: "/rb",
             },
           ])
         }),

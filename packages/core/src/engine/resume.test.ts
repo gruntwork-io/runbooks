@@ -60,7 +60,7 @@ import {
   type MemorySessionDatabase,
   memorySessionDatabase,
 } from "../test-utils/TestSessionDatabase.ts"
-import { planOf } from "../test-utils/envSessions.ts"
+import { planOf, revealed } from "../test-utils/envSessions.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
@@ -448,6 +448,31 @@ const fillAndDeploy = Effect.gen(function* () {
   return rb.view.session
 })
 
+const sourceFilesGivenIn = async (on: Machine) => {
+  const environments: Array<Record<string, string>> = []
+  const session = await start(on, runWhere, { registry: recordingEnvironments(environments) })
+  return {
+    session,
+    given: environments.map((environment) => environment["RUNBOOK_SOURCE_FILES"]),
+  }
+}
+
+const runWhere = Effect.gen(function* () {
+  const opened = yield* open
+  yield* opened.trust
+  yield* opened.run("where")
+  return opened.view.session
+})
+
+const recordingEnvironments = (environments: Array<Record<string, string>>): typeof REGISTRY => ({
+  ...REGISTRY,
+  Run: defineTask({
+    ...run,
+    run: (_props, input) =>
+      Stream.fromEffectDrain(Effect.sync(() => environments.push(revealed(input.env)))),
+  }),
+})
+
 const valuesOf = (
   fields: ReadonlyArray<{ readonly name: string; readonly value?: unknown }> = [],
 ) => Object.fromEntries(fields.map((field) => [field.name, field.value]))
@@ -562,6 +587,13 @@ describe("resuming a session", () => {
     expect(saved.some((payload) => payload.includes("tok-SECRET"))).toBe(true)
     expect(saved.some((payload) => payload.includes("Bearer"))).toBe(false)
     expect(saved.some((payload) => payload.includes("https://app/x"))).toBe(false)
+  })
+
+  it("gives a resumed session's run the folder its runbook is in as $RUNBOOK_SOURCE_FILES", async () => {
+    const on = machine('<Run id="where" command="where" />')
+    const first = await sourceFilesGivenIn(on)
+    const resumed = await sourceFilesGivenIn(on)
+    expect(resumed).toEqual({ session: first.session, given: ["/rb"] })
   })
 
   it("brings back a value entered in place of a part of a field's template, and what the field comes to with it", async () => {

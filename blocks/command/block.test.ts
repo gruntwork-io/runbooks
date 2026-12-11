@@ -160,8 +160,19 @@ describe("a command", () => {
       "RUNBOOK_LOG",
       "RUNBOOK_OUTPUT",
       "RUNBOOK_PLAN_DIR",
+      "RUNBOOK_SOURCE_FILES",
       "RUNBOOK_WARN_LOG",
     ])
+  })
+
+  it("gets the runbook's folder in $RUNBOOK_SOURCE_FILES", async () => {
+    const spawn = await withSession('<Command id="c" command="echo hi" />', (session) =>
+      Effect.gen(function* () {
+        expect(yield* session.run("c")).toEqual(success)
+        return session.spawns[0]!
+      }),
+    )
+    expect(spawn.env["RUNBOOK_SOURCE_FILES"]).toBe("/rb")
   })
 
   it("starts in the repository it names, which $REPO_FILES names too", async () => {
