@@ -78,6 +78,14 @@ export function detectInterpreter(script: string, providedLang: string): [string
   return ["bash", []]
 }
 
+export function scriptExtension(interpreter: string): string {
+  const name = interpreter
+    .slice(Math.max(interpreter.lastIndexOf("/"), interpreter.lastIndexOf("\\")) + 1)
+    .replace(/\.exe$/i, "")
+    .toLowerCase()
+  return name === "pwsh" || name === "powershell" ? ".ps1" : ""
+}
+
 export function isBashInterpreter(interpreter: string): boolean {
   switch (interpreter) {
     case "bash":
