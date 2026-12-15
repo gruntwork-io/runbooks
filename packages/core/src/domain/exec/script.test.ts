@@ -7,6 +7,8 @@ describe("scriptExtension", () => {
     expect(scriptExtension("powershell")).toBe(".ps1")
     expect(scriptExtension("pwsh.exe")).toBe(".ps1")
     expect(scriptExtension("C:/Program Files/PowerShell/7/pwsh.exe")).toBe(".ps1")
+    expect(scriptExtension("C:\\Program Files\\PowerShell\\7\\pwsh.exe")).toBe(".ps1")
+    expect(scriptExtension("PWSH.EXE")).toBe(".ps1")
   })
 
   it("leaves other interpreters' script files without an extension", () => {

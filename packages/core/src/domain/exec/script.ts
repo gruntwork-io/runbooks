@@ -79,7 +79,10 @@ export function detectInterpreter(script: string, providedLang: string): [string
 }
 
 export function scriptExtension(interpreter: string): string {
-  const name = interpreter.slice(interpreter.lastIndexOf("/") + 1).replace(/\.exe$/i, "")
+  const name = interpreter
+    .slice(Math.max(interpreter.lastIndexOf("/"), interpreter.lastIndexOf("\\")) + 1)
+    .replace(/\.exe$/i, "")
+    .toLowerCase()
   return name === "pwsh" || name === "powershell" ? ".ps1" : ""
 }
 
