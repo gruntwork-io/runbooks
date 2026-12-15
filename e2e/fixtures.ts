@@ -589,3 +589,16 @@ export const writtenNamed = (userData: string, name: string): string[] =>
 
 export const cardOf = (page: Page, id: string): Locator =>
   page.locator(`#runbook-block-${id}`).getByLabel("Signed in as").locator("dt, dd")
+
+export const pageHolds = (page: Page, value: string, besides?: string): Promise<boolean> =>
+  page.evaluate(
+    ([held, left]) => {
+      const copy = document.documentElement.cloneNode(true) as Element
+      if (left !== undefined) for (const node of copy.querySelectorAll(left)) node.remove()
+      const typed = [...document.querySelectorAll("input, textarea, select")]
+        .filter((field) => left === undefined || field.closest(left) === null)
+        .map((field) => (field as HTMLInputElement).value)
+      return [document.title, copy.outerHTML, ...typed].some((text) => text.includes(held))
+    },
+    [value, besides] as const,
+  )

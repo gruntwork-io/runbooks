@@ -123,7 +123,7 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   },
   template: {
     spec: "template.spec.ts",
-    opens: ["generate"],
+    opens: ["generate", "sensitive-names", "sensitive-output-names"],
     how: "its form filled in and Generate clicked",
     unopened: {
       bits: "It checks the bytes and the executable bit of what Generate wrote, which the window doesn't show: its check script compares them, run through `runbooks test` by blocks/template/cli.test.ts, and over MCP by baseline/step3Fixtures.test.ts. Generate's click is template.spec.ts's.",
@@ -133,7 +133,7 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   },
   "template-inline": {
     spec: "template-inline.spec.ts",
-    opens: ["preview"],
+    opens: ["preview", "sensitive-path"],
     how: "each file rendered once trusted and written only on Generate",
     unopened: { misconfigured: NOT_OPENED_YET, values: NOT_OPENED_YET },
   },
