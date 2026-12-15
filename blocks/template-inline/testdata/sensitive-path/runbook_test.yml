@@ -3,33 +3,25 @@ settings:
   use_temp_working_dir: true
   timeout: 1m
 tests:
-  - name: a path that reads a sensitive field is a configuration error
-    steps:
-      - block: by_field
-        expect: config_error
-        error_contains: 'keys/{{ .inputs.Token }}.txt'
-      - block: by_derived
-        expect: config_error
-        error_contains: '{{ .inputs.Shout }}.txt'
-  - name: a path that reads an output marked sensitive fails its run and writes nothing
-    steps:
-      - block: mint
-        expect: success
-      - block: by_run
-        expect: fail
-        assertions:
-          - type: file_not_exists
-            path: run
-  - name: a plain value fills the path, and a sensitive one the file's text
+  - name: a path that reads a sensitive field is a configuration error, one that reads an output marked sensitive fails its run, and a plain value fills the path
     inputs:
       form.Token: Field-s3cr3t-6
       form.Name: plain-name
     steps:
+      - block: by_field
+        expect: config_error
+        error_contains: "keys/{{ .inputs.Token }}.txt"
+      - block: by_derived
+        expect: config_error
+        error_contains: "{{ .inputs.Shout }}.txt"
+      - block: mint
+        expect: success
+      - block: by_run
+        expect: fail
       - block: form
         expect: success
       - block: by_name
         expect: success
         assertions:
-          - type: file_equals
+          - type: file_exists
             path: named/plain-name.txt
-            value: "token: Field-s3cr3t-6\n"

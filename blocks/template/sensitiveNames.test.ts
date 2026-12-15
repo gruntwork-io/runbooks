@@ -5,21 +5,22 @@ import * as os from "node:os"
 import * as nodePath from "node:path"
 
 const MAIN = nodePath.resolve(import.meta.dirname, "../../packages/cli/src/main.ts")
-const FIXTURE = nodePath.resolve(import.meta.dirname, "testdata/sensitive-names")
+const LOAD = nodePath.resolve(import.meta.dirname, "testdata/sensitive-names")
+const RUN = nodePath.resolve(import.meta.dirname, "testdata/sensitive-output-names")
 const RUN_VALUE = "Run-s3cr3t-4"
 const folder = nodeFs.realpathSync(
   nodeFs.mkdtempSync(nodeFs.realpathSync(os.tmpdir()) + "/runbooks-sensitive-names-"),
 )
 afterAll(() => nodeFs.rmSync(folder, { recursive: true, force: true }))
 
-const fixtureFiles = (): Record<string, string> =>
+const fixtureFiles = (fixture: string): Record<string, string> =>
   Object.fromEntries(
     nodeFs
-      .readdirSync(FIXTURE, { recursive: true, withFileTypes: true })
+      .readdirSync(fixture, { recursive: true, withFileTypes: true })
       .filter((entry) => entry.isFile())
       .map((entry) => {
         const file = nodePath.join(entry.parentPath, entry.name)
-        return [nodePath.relative(FIXTURE, file), nodeFs.readFileSync(file, "utf8")]
+        return [nodePath.relative(fixture, file), nodeFs.readFileSync(file, "utf8")]
       }),
   )
 
@@ -69,24 +70,69 @@ const AT_RUN: Readonly<Record<string, string>> = {
 const missingFrom = (message: string, parts: ReadonlyArray<string>) =>
   parts.filter((part) => !message.includes(part))
 
+const errorsByBlock = (out: string, runbook: string) => {
+  const lines = runbook.split("\n")
+  const idAt = (line: number) =>
+    /<Template id="([a-z_]+)"/.exec(lines[line - 1] ?? "")?.[1] ?? `line ${line}`
+  const found = new Map<string, Array<{ readonly code: string; readonly message: string }>>()
+  for (const [, line, code, message] of out.matchAll(
+    /runbook\.mdx:(\d+):\d+: error (\w+): (.*)/g,
+  )) {
+    const id = idAt(Number(line))
+    found.set(id, [...(found.get(id) ?? []), { code: code ?? "", message: message ?? "" }])
+  }
+  return found
+}
+
 describe("a template whose written name reads a sensitive value, through runbooks test and validate", () => {
-  it("passes its fixture: a configuration error for a sensitive field, a failed run that writes nothing for an output marked sensitive, and each plain value rendered", () => {
-    const { code, out } = runbooks("test", fixtureFiles(), "fixture")
-    expect(out).toContain("Results: 3 passed, 0 failed")
+  it("passes its fixtures: a configuration error for each name a sensitive field fills, a failed run for each an output marked sensitive fills, and each plain value rendered", () => {
+    const ran = [LOAD, RUN].map((fixture) => {
+      const { code, out } = runbooks("test", fixtureFiles(fixture), nodePath.basename(fixture))
+      return {
+        fixture: nodePath.basename(fixture),
+        passed: out.includes("Results: 1 passed, 0 failed"),
+        code,
+      }
+    })
+    expect(ran).toEqual([
+      { fixture: "sensitive-names", passed: true, code: 0 },
+      { fixture: "sensitive-output-names", passed: true, code: 0 },
+    ])
+  }, 120_000)
+
+  it("writes nothing for a run it refuses, not even the template's files whose names read no value", () => {
+    const files = fixtureFiles(RUN)
+    files["runbook_test.yml"] = [
+      "version: 1",
+      "tests:",
+      "  - name: refused",
+      "    steps:",
+      "      - block: mint",
+      "        expect: success",
+      ...Object.keys(AT_RUN).flatMap((id) => [
+        `      - block: ${id}`,
+        "        expect: fail",
+        "        assertions:",
+        "          - type: file_not_exists",
+        `            path: a-${id}.txt`,
+        "          - type: file_not_exists",
+        "            path: keys",
+      ]),
+      "",
+    ].join("\n")
+    const { code, out } = runbooks("test", files, "nothing-written")
+    expect(out).toContain("Results: 1 passed, 0 failed")
     expect(code).toBe(0)
   }, 120_000)
 
   it("says, for each, the name as written, its template folder, the value it reads and that it is sensitive, never the value", () => {
-    const files = fixtureFiles()
+    const load = fixtureFiles(LOAD)
+    const validated = runbooks("validate", load, "messages-load")
+    const atLoad = errorsByBlock(validated.out, load["runbook.mdx"] ?? "")
+    const files = fixtureFiles(RUN)
     files["runbook_test.yml"] = [
       "version: 1",
       "tests:",
-      ...Object.keys(AT_LOAD).flatMap((id) => [
-        `  - name: ${id}`,
-        "    steps:",
-        `      - block: ${id}`,
-        "        expect: success",
-      ]),
       ...Object.keys(AT_RUN).flatMap((id) => [
         `  - name: ${id}`,
         "    steps:",
@@ -97,16 +143,16 @@ describe("a template whose written name reads a sensitive value, through runbook
       ]),
       "",
     ].join("\n")
-    const { out } = runbooks("test", files, "messages")
-    const said = (id: string, got: string) =>
+    const { out } = runbooks("test", files, "messages-run")
+    const failed = (id: string) =>
       out
         .split("\n")
         .map((line) => line.trim())
-        .find((line) => line.startsWith(`Error: ${id}: Expected success, got ${got}: `)) ?? ""
+        .find((line) => line.startsWith(`Error: ${id}: Expected success, got fail: `)) ?? ""
     const seen = [
       ...Object.entries(AT_LOAD).map(([id, { written, lookup }]) => ({
         id,
-        missing: missingFrom(said(id, "config_error"), [
+        missing: missingFrom((atLoad.get(id) ?? []).map(({ message }) => message).join("\n"), [
           written,
           `templates/${id}`,
           lookup,
@@ -115,7 +161,7 @@ describe("a template whose written name reads a sensitive value, through runbook
       })),
       ...Object.entries(AT_RUN).map(([id, written]) => ({
         id,
-        missing: missingFrom(said(id, "fail"), [
+        missing: missingFrom(failed(id), [
           written,
           `templates/${id}`,
           ".outputs.mint.key",
@@ -129,13 +175,21 @@ describe("a template whose written name reads a sensitive value, through runbook
     expect(out).not.toContain(RUN_VALUE)
   }, 120_000)
 
-  it("validates the fixture with one configuration error for each name a sensitive field fills, and none for the rest", () => {
-    const { code, out } = runbooks("validate", fixtureFiles(), "validate")
-    const named = (id: string) => out.includes(`templates/${id}`)
+  it("validates with one configuration error, a bad prop, for each name a sensitive field fills, and none for the rest or for a name an output fills", () => {
+    const load = fixtureFiles(LOAD)
+    const loaded = runbooks("validate", load, "validate-load")
+    const run = runbooks("validate", fixtureFiles(RUN), "validate-run")
+    const atLoad = errorsByBlock(loaded.out, load["runbook.mdx"] ?? "")
     expect({
-      errors: Object.keys(AT_LOAD).filter((id) => !named(id)),
-      clean: [...Object.keys(AT_RUN), "plain_file", "plain_derived", "plain_output"].filter(named),
-      code,
-    }).toEqual({ errors: [], clean: [], code: 1 })
+      errors: Object.fromEntries(
+        [...atLoad].map(([id, listed]) => [id, listed.map(({ code }) => code)]),
+      ),
+      code: loaded.code,
+      run: { code: run.code, errors: errorsByBlock(run.out, "").size },
+    }).toEqual({
+      errors: Object.fromEntries(Object.keys(AT_LOAD).map((id) => [id, ["badProp"]])),
+      code: 1,
+      run: { code: 0, errors: 0 },
+    })
   }, 120_000)
 })

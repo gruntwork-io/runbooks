@@ -1,10 +1,6 @@
-# Names that read a sensitive value
+# Names that read a sensitive field
 
-A Template never writes a file or a folder whose name holds a sensitive value. A name that reads a field marked sensitive, or a field whose default reads one, is a configuration error when the runbook opens. A name that reads an output a script marks sensitive as it runs fails that run, before anything is written.
-
-`mint` gives `key`, which its script marks sensitive, and `open`, which it doesn't.
-
-<Command id="mint" outputs={["key", "open"]} command={`echo "sensitive:key=Run-s3cr3t-4" >> "$RUNBOOK_OUTPUT"; echo "open=open-value" >> "$RUNBOOK_OUTPUT"`} />
+A Template never writes a file or a folder whose name holds a sensitive value. A name that reads a field marked sensitive, or a field whose default reads one, is a configuration error when the runbook opens.
 
 `cfg` has a sensitive `Token`, a `Shout` whose default reads it, and a plain `Plain` and `Loud`.
 
@@ -39,18 +35,6 @@ variables:
 
 <Template id="own_each" path="templates/own_each" />
 
-## Runs that fail
-
-<Template id="run_file" path="templates/run_file" />
-
-<Template id="run_part" path="templates/run_part" />
-
-<Template id="run_folder" path="templates/run_folder" />
-
-<Template id="run_nested" path="templates/run_nested" />
-
-<Template id="run_output_folder" path="templates/run_output_folder" />
-
 ## Plain values
 
 <Template id="plain_file" path="templates/plain_file" inputsId="cfg" />
@@ -66,5 +50,3 @@ variables:
 <Template id="plain_derived" path="templates/plain_derived" inputsId="cfg" />
 
 <Template id="plain_own" path="templates/plain_own" />
-
-<Template id="plain_output" path="templates/plain_output" />

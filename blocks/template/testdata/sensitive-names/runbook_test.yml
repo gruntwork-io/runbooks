@@ -3,63 +3,30 @@ settings:
   use_temp_working_dir: true
   timeout: 2m
 tests:
-  - name: a name that reads a sensitive field is a configuration error
-    steps:
-      - block: own_file
-        expect: config_error
-        error_contains: '{{ .Token }}.txt'
-      - block: field_folder
-        expect: config_error
-        error_contains: '{{ .Token }}'
-      - block: derived_part
-        expect: config_error
-        error_contains: 'app-{{ .Shout }}.txt'
-      - block: field_nested
-        expect: config_error
-        error_contains: '{{ .Token }}'
-      - block: own_output_folder
-        expect: config_error
-        error_contains: '{{ .Token }}'
-      - block: own_each
-        expect: config_error
-        error_contains: '{{ .__each__ }}'
-  - name: a name that reads an output marked sensitive fails its run and writes nothing
-    steps:
-      - block: mint
-        expect: success
-      - block: run_file
-        expect: fail
-        assertions:
-          - type: file_not_exists
-            path: a-run_file.txt
-      - block: run_part
-        expect: fail
-        assertions:
-          - type: file_not_exists
-            path: a-run_part.txt
-      - block: run_folder
-        expect: fail
-        assertions:
-          - type: file_not_exists
-            path: a-run_folder.txt
-      - block: run_nested
-        expect: fail
-        assertions:
-          - type: file_not_exists
-            path: a-run_nested.txt
-      - block: run_output_folder
-        expect: fail
-        assertions:
-          - type: file_not_exists
-            path: a-run_output_folder.txt
-  - name: a plain value renders in each name
+  - name: a name that reads a sensitive field is a configuration error, and a plain value renders in each name
     inputs:
       cfg.Token: Field-s3cr3t-2
       cfg.Plain: plain-value
       plain_own.Name: own-plain
     steps:
-      - block: mint
-        expect: success
+      - block: own_file
+        expect: config_error
+        error_contains: "{{ .Token }}.txt"
+      - block: field_folder
+        expect: config_error
+        error_contains: "{{ .Token }}"
+      - block: derived_part
+        expect: config_error
+        error_contains: "app-{{ .Shout }}.txt"
+      - block: field_nested
+        expect: config_error
+        error_contains: "{{ .Token }}"
+      - block: own_output_folder
+        expect: config_error
+        error_contains: "{{ .Token }}"
+      - block: own_each
+        expect: config_error
+        error_contains: "{{ .__each__ }}"
       - block: cfg
         expect: success
       - block: plain_file
@@ -111,10 +78,3 @@ tests:
             path: own-own-plain.txt
           - type: file_exists
             path: a-plain_own.txt
-      - block: plain_output
-        expect: success
-        assertions:
-          - type: file_exists
-            path: open-value.txt
-          - type: file_exists
-            path: a-plain_output.txt

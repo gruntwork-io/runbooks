@@ -1,0 +1,23 @@
+# Names that read an output marked sensitive
+
+A name that reads an output a script marks sensitive as it runs fails the Template's run, before anything is written. An output the script leaves plain fills a name.
+
+`mint` gives `key`, which its script marks sensitive, and `open`, which it doesn't.
+
+<Command id="mint" outputs={["key", "open"]} command={`echo "sensitive:key=Run-s3cr3t-4" >> "$RUNBOOK_OUTPUT"; echo "open=open-value" >> "$RUNBOOK_OUTPUT"`} />
+
+## Runs that fail
+
+<Template id="run_file" path="templates/run_file" />
+
+<Template id="run_part" path="templates/run_part" />
+
+<Template id="run_folder" path="templates/run_folder" />
+
+<Template id="run_nested" path="templates/run_nested" />
+
+<Template id="run_output_folder" path="templates/run_output_folder" />
+
+## A plain output
+
+<Template id="plain_output" path="templates/plain_output" />
