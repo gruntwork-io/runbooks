@@ -144,7 +144,7 @@ A block you marked done in [instruction mode](/intro/instruction-mode/#tracking-
 
 A form field's `error` shows each invisible character, tab and line break in it, the label, option, pattern or author's message it quotes among them, as its code point, such as `[U+202E]` or `[U+0009]`; any text a tool marks this way has at most 1,000 marks, then a note in place of the rest.
 
-No tool shows a sensitive value: a form field marked `sensitive`, a sensitive output, or a secret typed into a sign-in block shows as `Hidden`. A task's log is the script's output as the script printed it, so it holds any secret the script printed.
+A tool shows a form field marked `sensitive`, a sensitive output, and a secret typed into a sign-in block as `Hidden`. Hiding a value is about what a tool shows, not a barrier against an agent with access to the runbook: a template the agent types into a field can read a sensitive value, and a script gets secrets in its environment, so an agent can still learn about a secret. A task's log is the script's output as the script printed it, so it holds any secret the script printed.
 
 Each line of a task's log, in `get_block`, `wait_for_block` and `read_events`'s `LogLines` events, has `stream`, `stdout` or `stderr`, its `text`, and `at`, when Runbooks took the line from the run or wrote it of the run, as an ISO 8601 date and time in UTC, such as `2026-12-04T15:30:00.123Z`. Every line has `at`.
 

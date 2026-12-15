@@ -3449,7 +3449,7 @@ describe("Engine values", () => {
     )
   })
 
-  it("takes back a field's review when a person changes its value, and only then", async () => {
+  it("takes back the review of each field a person sets, equal or not, and of no other", async () => {
     await withEngine(
       `${CONFIG}\n\n<Run id="deploy" command="ok" inputsId={["config"]} />`,
       { ok },
@@ -3461,8 +3461,11 @@ describe("Engine values", () => {
           fields?.map((f) => [f.name, f.reviewed]),
         )
         yield* asAgent(rb.confirm("config"))
-        expect((yield* rb.set("config", { region: "us-east-1", count: 3 })).unreviewed).toEqual([])
-
+        expect((yield* rb.set("config", { region: "us-east-1", count: 3 })).unreviewed).toEqual([
+          "region",
+          "count",
+        ])
+        yield* asAgent(rb.confirm("config"))
         expect((yield* rb.set("config", { region: "eu-west-1" })).unreviewed).toEqual(["region"])
         expect(yield* reviewed).toEqual([
           ["region", false],
