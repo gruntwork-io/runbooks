@@ -1183,7 +1183,7 @@ describe("Template's Generate", () => {
     expect(text).toBe('name = "main"\ncidr = "10.0.0.0/16"\n')
   })
 
-  it("gives the render the outputs only a file's name reads, a sensitive one too", async () => {
+  it("gives the render the outputs only a file's name reads", async () => {
     const variables = await withSession(
       [
         '<Publish id="account" secret="s3cret" />',
@@ -1198,11 +1198,11 @@ describe("Template's Generate", () => {
       {
         files: {
           "templates/vpc/boilerplate.yml": "variables: []\n",
-          "templates/vpc/{{ .outputs.account.token }}.txt": "plain\n",
+          "templates/vpc/{{ .outputs.account.account }}.txt": "plain\n",
         },
       },
     )
-    expect(variables).toMatchObject({ outputs: { account: { token: "s3cret" } } })
+    expect(variables).toMatchObject({ outputs: { account: { account: "1234" } } })
   })
 
   it("reads the forms its inputsId names, then its own, a name both have the read form's, and the outputs its files read, a sensitive one too", async () => {
@@ -1691,24 +1691,22 @@ describe("Template's Generate", () => {
     expect(said.join("\n")).not.toContain(SECRET)
   })
 
-  it("shows a refused file's path a sensitive output fills redacted", async () => {
-    const SECRET = "FAKESECRET1234"
+  it("shows a refused file's path an output fills redacted", async () => {
+    const SECRET = "Mint-s3cr3t"
     const runbook = [
-      `<Publish id="account" secret="out-${SECRET}" />`,
+      '<Mint id="mint" label="refused" marksFrom={99} />',
       '<Template id="vpc" path="templates/dir" />',
     ].join("\n\n")
     const base = fileSystemOf(runbook, {
       "templates/dir/boilerplate.yml": "variables: []\n",
-      "templates/dir/{{ .outputs.account.token }}/config": "plain\n",
+      "templates/dir/{{ .outputs.mint.key }}/config": "plain\n",
     })
     const fs: FileSystemShape = {
       ...base,
       isContainedInReal: (file, container) =>
-        file.includes(`out-${SECRET}`)
-          ? Effect.succeed(false)
-          : base.isContainedInReal(file, container),
+        file.includes(SECRET) ? Effect.succeed(false) : base.isContainedInReal(file, container),
     }
-    const ran = await withSession(runbook, (s) => Effect.andThen(s.run("account"), s.run("vpc")), {
+    const ran = await withSession(runbook, (s) => Effect.andThen(s.run("mint"), s.run("vpc")), {
       fs,
     })
     expect(ran).toEqual({

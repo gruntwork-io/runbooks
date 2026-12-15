@@ -128,7 +128,7 @@ const mint = defineTask({
   name: "Mint",
   since: "0.1.0",
   class: "task",
-  props: Schema.Struct({ marked: Schema.Boolean }),
+  props: Schema.Struct({ marked: Schema.Boolean, value: Schema.optionalKey(Schema.String) }),
   children: { kind: "none" },
   references: {},
   runbookFiles: () => [],
@@ -143,7 +143,10 @@ const mint = defineTask({
           return yield* new TaskFailed({ message: "The run has no outputs file." })
         const fs = yield* FileSystem
         yield* fs
-          .appendFile(Redacted.value(at), `${p.marked ? "sensitive:" : ""}key=Mint-s3cr3t\n`)
+          .appendFile(
+            Redacted.value(at),
+            `${p.marked ? "sensitive:" : ""}key=${p.value ?? "Mint-s3cr3t"}\n`,
+          )
           .pipe(
             Effect.mapError(
               () => new TaskFailed({ message: "The outputs file could not be written." }),
@@ -1034,11 +1037,11 @@ describe("TemplateInline's Generate", () => {
     expect(written).toBe(false)
   })
 
-  it("shows a refused path with each value in it redacted, a sensitive one among them, whichever check refuses it or the write fails", async () => {
+  it("shows a refused path with each value in it redacted, whichever check refuses it or the write fails", async () => {
     const SECRET = "FAKESECRET1234"
     const runbook = [
       '<Clone id="infra" url="https://example.com/infra.git" />',
-      '<Form id="where">\n```yaml\n- name: Dir\n  type: string\n  sensitive: true\n  default: x\n```\n</Form>',
+      '<Form id="where">\n```yaml\n- name: Dir\n  type: string\n  default: x\n```\n</Form>',
       inline(
         'id="gen" inputsId="where" outputPath="{{ .inputs.Dir }}/config" generateFile target="worktree" repository="infra"',
         "a",
@@ -1108,11 +1111,11 @@ describe("TemplateInline's Generate", () => {
     expect(said.join("\n")).not.toContain(SECRET)
   })
 
-  it("shows a refused path a sensitive output fills redacted", async () => {
+  it("shows a refused path an output fills redacted", async () => {
     const SECRET = "FAKESECRET1234"
     const runbook = [
-      `<Publish id="account" secret="../${SECRET}" />`,
-      inline('id="gen" outputPath="{{ .outputs.account.token }}/config" generateFile', "a"),
+      `<Mint id="account" marked={false} value="../${SECRET}" />`,
+      inline('id="gen" outputPath="{{ .outputs.account.key }}/config" generateFile', "a"),
     ].join("\n\n")
     const ran = await withSession(runbook, (s) => Effect.andThen(s.run("account"), s.run("gen")))
     expect(ran).toEqual({
