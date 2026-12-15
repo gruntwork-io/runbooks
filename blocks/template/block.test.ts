@@ -2,7 +2,7 @@ import { describe, expect, it, spyOn } from "bun:test"
 import path from "node:path"
 import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { RE2JS } from "re2js"
-import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
+import { BlockId, defineTask, TaskFailed } from "@runbooks/blocks-core/contract"
 import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { ConfigError, ConfigWarning } from "@runbooks/core/document/configError"
@@ -79,6 +79,44 @@ const publisher = defineTask({
     Stream.make(
       { _tag: "Output", key: "account", value: "1234" },
       { _tag: "Output", key: "token", value: p.secret ?? "t0ken" },
+    ),
+  instruction: () => [],
+})
+
+const mintRuns = new Map<string, number>()
+
+const mint = defineTask({
+  name: "Mint",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({
+    label: Schema.String,
+    marksFrom: Schema.Int,
+  }),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: ["process"],
+  outputs: () => ({ key: { sensitive: false }, open: { sensitive: false } }),
+  run: (p, input) =>
+    Stream.fromEffectDrain(
+      Effect.gen(function* () {
+        const runs = (mintRuns.get(p.label) ?? 0) + 1
+        mintRuns.set(p.label, runs)
+        const at = input.env["RUNBOOK_OUTPUT"]
+        if (at === undefined)
+          return yield* new TaskFailed({ message: "The run has no outputs file." })
+        const fs = yield* FileSystem
+        const marked = runs >= p.marksFrom ? "sensitive:" : ""
+        yield* fs
+          .appendFile(Redacted.value(at), `${marked}key=Mint-s3cr3t-${runs}\nopen=open-${runs}\n`)
+          .pipe(
+            Effect.mapError(
+              () => new TaskFailed({ message: "The outputs file could not be written." }),
+            ),
+          )
+      }),
     ),
   instruction: () => [],
 })
@@ -263,7 +301,13 @@ const withSession = <A>(
       }).pipe(
         Effect.provide(
           serveEngine({
-            registry: { ...TOY_REGISTRY, Template: template, Echo: echo, Publish: publisher },
+            registry: {
+              ...TOY_REGISTRY,
+              Template: template,
+              Echo: echo,
+              Publish: publisher,
+              Mint: mint,
+            },
             appVersion: "0.31.0",
             workingFolders: "/work",
             stateFolders: "/state",
@@ -1956,5 +2000,278 @@ describe("Template's patterns compile once for the document", () => {
     } finally {
       compile.mockRestore()
     }
+  })
+})
+
+describe("a name Template writes that reads a sensitive value", () => {
+  const TOKEN = ["  - name: Token", "    type: string", "    sensitive: true"]
+  const configOf = (
+    variables: ReadonlyArray<string>,
+    depends?: {
+      readonly folder: string
+      readonly url?: string
+      readonly each?: string
+      readonly inherit?: false
+    },
+  ) =>
+    [
+      ...(variables.length === 0 ? ["variables: []"] : ["variables:", ...variables]),
+      ...(depends === undefined
+        ? []
+        : [
+            "dependencies:",
+            "  - name: dep",
+            `    template-url: "{{ templateFolder }}/../${depends.url ?? "dep"}"`,
+            `    output-folder: "${depends.folder}"`,
+            ...(depends.each === undefined ? [] : [`    for_each_reference: ${depends.each}`]),
+            ...(depends.inherit === false ? ["    dont-inherit-variables: true"] : []),
+          ]),
+      "",
+    ].join("\n")
+
+  interface Case {
+    readonly reads?: string
+    readonly variables?: ReadonlyArray<string>
+    readonly named?: string
+    readonly depends?: Parameters<typeof configOf>[1]
+    readonly says?: { readonly written: string; readonly lookup: string }
+  }
+
+  const CASES: Readonly<Record<string, Case>> = {
+    own_file: {
+      variables: TOKEN,
+      named: "{{ .Token }}.txt",
+      says: { written: "{{ .Token }}.txt", lookup: ".Token" },
+    },
+    own_derived: {
+      variables: [...TOKEN, "  - name: Shout", "    default: '{{ .Token | upper }}'"],
+      named: "{{ .Shout }}.txt",
+      says: { written: "{{ .Shout }}.txt", lookup: ".Shout" },
+    },
+    field_part: {
+      reads: "cfg",
+      named: "app-{{ .Token }}.txt",
+      says: { written: "app-{{ .Token }}.txt", lookup: ".Token" },
+    },
+    derived_folder: {
+      reads: "cfg",
+      named: "{{ .Shout }}/inner.txt",
+      says: { written: "{{ .Shout }}/inner.txt", lookup: ".Shout" },
+    },
+    inputs_nested: {
+      reads: "cfg",
+      named: "keys/deep/{{ .inputs.Token }}/a.txt",
+      says: { written: "keys/deep/{{ .inputs.Token }}/a.txt", lookup: ".inputs.Token" },
+    },
+    output_file: {
+      named: "{{ .outputs.account.token }}.txt",
+      says: { written: "{{ .outputs.account.token }}.txt", lookup: ".outputs.account.token" },
+    },
+    own_output_folder: {
+      variables: TOKEN,
+      depends: { folder: "{{ .Token }}" },
+      says: { written: "{{ .Token }}", lookup: ".Token" },
+    },
+    own_each: {
+      variables: ["  - name: Keys", "    type: list", "    sensitive: true"],
+      depends: { folder: "{{ .__each__ }}", each: "Keys" },
+      says: { written: "{{ .__each__ }}", lookup: "Keys" },
+    },
+    inherited: {
+      variables: TOKEN,
+      depends: { folder: "inherited", url: "dep_named" },
+      says: { written: "{{ .Token }}.txt", lookup: ".Token" },
+    },
+    content_only: { variables: TOKEN },
+    plain_name: { reads: "cfg", named: "{{ .Plain }}.txt" },
+    open_output: { named: "{{ .outputs.account.account }}.txt" },
+    dont_inherit: {
+      variables: TOKEN,
+      depends: { folder: "own", url: "dep_own", inherit: false },
+    },
+  }
+
+  const loadFiles = (): Record<string, string> => {
+    const files: Record<string, string> = {
+      "templates/dep/boilerplate.yml": "variables: []\n",
+      "templates/dep/d.txt": "d\n",
+      "templates/dep_named/boilerplate.yml": "variables: []\n",
+      "templates/dep_named/{{ .Token }}.txt": "named\n",
+      "templates/dep_own/boilerplate.yml":
+        "variables:\n  - name: Token\n    type: string\n    default: own\n",
+      "templates/dep_own/{{ .Token }}.txt": "named\n",
+    }
+    for (const [id, { variables, named, depends }] of Object.entries(CASES)) {
+      files[`templates/${id}/boilerplate.yml`] = configOf(variables ?? [], depends)
+      files[`templates/${id}/a.txt`] = "token={{ .Token }}\n"
+      if (named !== undefined) files[`templates/${id}/${named}`] = "named\n"
+    }
+    return files
+  }
+
+  const LOAD_RUNBOOK = [
+    [
+      '<Form id="cfg">',
+      "```yaml",
+      "- name: Token",
+      "  type: string",
+      "  sensitive: true",
+      "- name: Shout",
+      "  type: string",
+      "  default: '{{ .Token | upper }}'",
+      "- name: Plain",
+      "  type: string",
+      "```",
+      "</Form>",
+    ].join("\n"),
+    '<Publish id="account" />',
+    ...Object.entries(CASES).map(
+      ([id, { reads }]) =>
+        `<Template id="${id}" path="templates/${id}"${reads === undefined ? "" : ` inputsId="${reads}"`} />`,
+    ),
+  ].join("\n\n")
+
+  it("is a configuration error at load that names the name as written, its template, the value it reads and that it is sensitive, for each source and place, and no error where no name reads one", async () => {
+    const errors = await withSession(LOAD_RUNBOOK, (s) => Effect.succeed(errorsOf(s.blocks)), {
+      files: loadFiles(),
+    })
+    const found = new Map(errors as ReadonlyArray<[string, ReadonlyArray<[string, string]>]>)
+    expect(
+      Object.entries(CASES).map(([id, { says }]) => {
+        const listed = found.get(id) ?? []
+        return {
+          id,
+          codes: listed.map(([code]) => code),
+          missing:
+            says === undefined
+              ? []
+              : [says.written, `templates/${id}`, says.lookup, "sensitive"].filter(
+                  (part) => !listed.some(([, message]) => message.includes(part)),
+                ),
+        }
+      }),
+    ).toEqual(
+      Object.entries(CASES).map(([id, { says }]) => ({
+        id,
+        codes: says === undefined ? [] : ["badProp"],
+        missing: [],
+      })),
+    )
+    expect(found.size).toBe(Object.values(CASES).filter(({ says }) => says !== undefined).length)
+  })
+
+  const RUN_FILES = (named: string | undefined, depends?: Parameters<typeof configOf>[1]) => ({
+    "templates/dep/boilerplate.yml": "variables: []\n",
+    "templates/dep/d.txt": "d\n",
+    "templates/t/boilerplate.yml": configOf([], depends),
+    "templates/t/a.txt": "plain\n",
+    ...(named === undefined ? {} : { [`templates/t/${named}`]: "named\n" }),
+  })
+
+  const runMarked = (label: string, marksFrom: number) =>
+    [
+      `<Mint id="mint" label="${label}" marksFrom={${marksFrom}} />`,
+      '<Template id="t" path="templates/t" />',
+    ].join("\n\n")
+
+  it("fails its run before anything renders when an output a script marks sensitive fills a file's name or a dependency's folder, naming the lookup and never the value", async () => {
+    const shapes = {
+      file: { named: "{{ .outputs.mint.key }}.txt", written: "{{ .outputs.mint.key }}.txt" },
+      outputFolder: {
+        depends: { folder: "{{ .outputs.mint.key }}" },
+        written: "{{ .outputs.mint.key }}",
+      },
+    } as const
+    for (const [shape, { written, ...made }] of Object.entries(shapes)) {
+      const seen = await withSession(
+        runMarked(`run-${shape}`, 1),
+        (s) =>
+          Effect.gen(function* () {
+            expect(yield* s.run("mint")).toEqual({ _tag: "Done", outcome: "success" })
+            const ended = yield* s.run("t")
+            const out = `/work/${s.session}/generated`
+            return {
+              ended,
+              renders: s.renders.length,
+              wrote: yield* s.fs.exists(`${out}/a.txt`),
+              agent: JSON.stringify(
+                yield* s.agent.GetBlock({ session: s.session, block: blockId("t") }),
+              ),
+            }
+          }),
+        {
+          files: RUN_FILES(
+            "named" in made ? made.named : undefined,
+            "depends" in made ? made.depends : undefined,
+          ),
+          settings: { agentAccess: true, confirmAgentRuns: false },
+        },
+      )
+      const message = seen.ended?._tag === "Failed" ? seen.ended.error.message : ""
+      expect({
+        shape,
+        status: seen.ended?._tag,
+        renders: seen.renders,
+        wrote: seen.wrote,
+        missing: [written, "templates/t", ".outputs.mint.key", "sensitive"].filter(
+          (part) => !message.includes(part),
+        ),
+        leaks: [message, seen.agent].some((text) => text.includes("Mint-s3cr3t")),
+      }).toEqual({ shape, status: "Failed", renders: 0, wrote: false, missing: [], leaks: false })
+    }
+  })
+
+  it("fails the next files' preview, never showing the value, once an output it read before is marked sensitive", async () => {
+    const seen = await withSession(
+      runMarked("preview", 2),
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("mint")
+          const generated = yield* s.run("t")
+          const before = s.renders.length
+          yield* s.run("mint")
+          const at = s.blocks.findIndex(({ id }) => id === "t")
+          let shown: unknown
+          for (let tries = 0; tries < 2000; tries++) {
+            const view = yield* s.client.GetSession({ session: s.session })
+            shown = view.shown.find((one) => one.index === at)?.nextFiles
+            if (shown !== undefined && (shown as { _tag: string })._tag === "Failed") break
+            yield* Effect.sleep("1 millis")
+          }
+          return { generated, shown, renders: s.renders.length - before }
+        }),
+      { files: RUN_FILES("{{ .outputs.mint.key }}.txt") },
+    )
+    const message =
+      typeof seen.shown === "object" && seen.shown !== null && "message" in seen.shown
+        ? String(seen.shown.message)
+        : ""
+    expect({
+      generated: seen.generated,
+      tag: (seen.shown as { _tag?: string } | undefined)?._tag,
+      renders: seen.renders,
+      missing: [".outputs.mint.key", "sensitive"].filter((part) => !message.includes(part)),
+      leaks: message.includes("Mint-s3cr3t"),
+    }).toEqual({
+      generated: { _tag: "Done", outcome: "success" },
+      tag: "Failed",
+      renders: 0,
+      missing: [],
+      leaks: false,
+    })
+  }, 30_000)
+
+  it("renders a name an output fills that no script marks sensitive", async () => {
+    const seen = await withSession(
+      runMarked("open", 99),
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("mint")
+          const ended = yield* s.run("t")
+          return { ended, wrote: yield* s.fs.exists(`/work/${s.session}/generated/open-1.txt`) }
+        }),
+      { files: RUN_FILES("{{ .outputs.mint.open }}.txt") },
+    )
+    expect(seen).toEqual({ ended: { _tag: "Done", outcome: "success" }, wrote: true })
   })
 })
