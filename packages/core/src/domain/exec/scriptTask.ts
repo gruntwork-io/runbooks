@@ -19,7 +19,7 @@ import { FileSystem } from "../../services/FileSystem.ts"
 import { type CutLine, linesCut, ProcessSpawner } from "../../services/ProcessSpawner.ts"
 import { shellQuote } from "./blockEnv.ts"
 import { LOG_CHANNELS, logChannelFiles, tagLogLine } from "./logChannels.ts"
-import { LOGGING_FUNCTIONS, resolveScriptRunner } from "./script.ts"
+import { LOGGING_FUNCTIONS, resolveScriptRunner, scriptExtension } from "./script.ts"
 
 const DEFAULT_TIMEOUT_MS = 60 * 60 * 1000
 
@@ -184,7 +184,7 @@ export const runScript = (
       const folder = yield* Effect.acquireRelease(fs.mkdtemp("runbooks-command-"), (made) =>
         Effect.ignore(fs.rm(made, { recursive: true, force: true })),
       ).pipe(Effect.mapError(couldNot("make a folder for the script")))
-      const scriptFile = `${folder}/script`
+      const scriptFile = `${folder}/script${scriptExtension(runner.interpreter)}`
       const logs = logChannelFiles(folder, LOG_CHANNELS)
       const helpers = `${folder}/helpers.sh`
       // Sourced on the script's first line, so its line numbers stay its own.
