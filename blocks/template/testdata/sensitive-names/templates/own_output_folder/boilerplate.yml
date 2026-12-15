@@ -1,0 +1,8 @@
+variables:
+  - name: Token
+    type: string
+    sensitive: true
+dependencies:
+  - name: dep
+    template-url: "{{ templateFolder }}/../dep"
+    output-folder: "{{ .Token }}"

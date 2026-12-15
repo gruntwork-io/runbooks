@@ -1,0 +1,70 @@
+# Names that read a sensitive value
+
+A Template never writes a file or a folder whose name holds a sensitive value. A name that reads a field marked sensitive, or a field whose default reads one, is a configuration error when the runbook opens. A name that reads an output a script marks sensitive as it runs fails that run, before anything is written.
+
+`mint` gives `key`, which its script marks sensitive, and `open`, which it doesn't.
+
+<Command id="mint" outputs={["key", "open"]} command={`echo "sensitive:key=Run-s3cr3t-4" >> "$RUNBOOK_OUTPUT"; echo "open=open-value" >> "$RUNBOOK_OUTPUT"`} />
+
+`cfg` has a sensitive `Token`, a `Shout` whose default reads it, and a plain `Plain` and `Loud`.
+
+<Inputs id="cfg">
+```yaml
+variables:
+  - name: Token
+    type: string
+    sensitive: true
+  - name: Shout
+    type: string
+    default: '{{ .Token | upper }}'
+  - name: Plain
+    type: string
+  - name: Loud
+    type: string
+    default: '{{ .Plain | upper }}'
+```
+</Inputs>
+
+## Configuration errors
+
+<Template id="own_file" path="templates/own_file" />
+
+<Template id="field_folder" path="templates/field_folder" inputsId="cfg" />
+
+<Template id="derived_part" path="templates/derived_part" inputsId="cfg" />
+
+<Template id="field_nested" path="templates/field_nested" inputsId="cfg" />
+
+<Template id="own_output_folder" path="templates/own_output_folder" />
+
+<Template id="own_each" path="templates/own_each" />
+
+## Runs that fail
+
+<Template id="run_file" path="templates/run_file" />
+
+<Template id="run_part" path="templates/run_part" />
+
+<Template id="run_folder" path="templates/run_folder" />
+
+<Template id="run_nested" path="templates/run_nested" />
+
+<Template id="run_output_folder" path="templates/run_output_folder" />
+
+## Plain values
+
+<Template id="plain_file" path="templates/plain_file" inputsId="cfg" />
+
+<Template id="plain_part" path="templates/plain_part" inputsId="cfg" />
+
+<Template id="plain_folder" path="templates/plain_folder" inputsId="cfg" />
+
+<Template id="plain_nested" path="templates/plain_nested" inputsId="cfg" />
+
+<Template id="plain_output_folder" path="templates/plain_output_folder" inputsId="cfg" />
+
+<Template id="plain_derived" path="templates/plain_derived" inputsId="cfg" />
+
+<Template id="plain_own" path="templates/plain_own" />
+
+<Template id="plain_output" path="templates/plain_output" />
