@@ -219,6 +219,7 @@ import {
   isReadable,
   optionsWaitFor,
   fieldsReading,
+  namesSecret,
   readsOthers,
   renderingFieldsOf,
   viewValuesOf,
@@ -2248,6 +2249,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const startValueRender = yield* FiberMap.runtime(valueRendering)()
   const valueRendered = yield* PubSub.sliding<void>(1)
   let moves = 0
+  let valuesSent = 0
   const valueRendersRunning = new Map<string, number>()
   const fieldRendersOf = (index: number, field: string): FieldRenders => {
     const { fieldRenders } = recordAt(index)
@@ -2263,8 +2265,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   }
   const renderOfValue =
     (index: number): LinkLookup["render"] =>
-    (template, variables, field) => {
-      const key = JSON.stringify([template, variables])
+    (template, variables, field, secret) => {
+      const key = JSON.stringify(secret ? [template, variables, valuesSent] : [template, variables])
       const known = valueRenders.get(key)
       if (known !== undefined) {
         valueRenders.delete(key)
@@ -3335,10 +3337,17 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     for (const { fieldRenders } of records.values()) giveTimeAgain(fieldRenders)
   }
 
+  const valuesSentTo = new Set<number>()
+
   const movedBy = (event: EngineEvent) => {
     if (event._tag !== "OutputsPublished" && event._tag !== "OutputsWithdrawn") return
     const at = blockIndices.get(event.block)
     if (at !== undefined) movePlace(at)
+  }
+
+  const readsAny = (index: number, places: Iterable<number>): boolean => {
+    const read = readPlacesOf(index)
+    return Array.from(places).some((place) => read.has(place))
   }
 
   const readPlacesOf = (index: number): ReadonlySet<number> => {
@@ -3453,12 +3462,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       blockRecord.nextRun = undefined
       return undefined
     }
-    const read = readPlacesOf(node.index)
-    const next = versioned(
-      blockRecord.nextRun,
-      draft,
-      Array.from(movedPlaces).some((place) => read.has(place)),
-    )
+    const next = versioned(blockRecord.nextRun, draft, readsAny(node.index, movedPlaces))
     blockRecord.nextRun = next
     return { version: next.version, ...draft.view }
   }
@@ -3697,8 +3701,20 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     }
   }
 
-  const derivedOutputChanges = (): ReadonlyArray<EngineEvent> =>
-    slots.flatMap((slot): ReadonlyArray<EngineEvent> => {
+  const derivedOutputChanges = (): ReadonlyArray<EngineEvent> => {
+    const sentTo = Array.from(valuesSentTo)
+    valuesSentTo.clear()
+    const resent = (slot: Slot): boolean => {
+      switch (slot.node.class) {
+        case "form":
+          return readsAny(slot.index, sentTo)
+        case "display":
+        case "credential":
+        case "task":
+          return false
+      }
+    }
+    return slots.flatMap((slot): ReadonlyArray<EngineEvent> => {
       const blockRecord = recordAt(slot.index)
       const before = blockRecord.published
       const outputs = statusOf(slot)?._tag === "Done" ? derivedOutputs(slot) : undefined
@@ -3708,11 +3724,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         movePlace(slot.index)
         return [{ _tag: "OutputsWithdrawn", block: slot.id }]
       }
-      if (before !== undefined && sameOutputs(before, outputs)) return []
+      if (before !== undefined && sameOutputs(before, outputs) && !resent(slot)) return []
       blockRecord.published = outputs
       movePlace(slot.index)
       return [{ _tag: "OutputsPublished", block: slot.id, outputs: outputsView(outputs) }]
     })
+  }
 
   const statusChanges = (): ReadonlyArray<EngineEvent> =>
     slots.flatMap((slot): ReadonlyArray<EngineEvent> => {
@@ -4039,7 +4056,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           blockRecord.nextFiles = undefined
           return []
         }
-        if (now.key === blockRecord.nextFiles?.asked.key) return []
+        if (now.key === blockRecord.nextFiles?.asked.key && !readsAny(node.index, movedPlaces))
+          return []
         unkeep(node.index)
         if (instructionMode) {
           blockRecord.nextFiles = undefined
@@ -4086,7 +4104,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           )
           yield* update(() => {
             const now = records.get(index)?.nextFiles
-            if (now?.asked.key !== asked.key) return
+            if (now?.asked !== asked) return
             if (Result.isFailure(read)) {
               now.shown = { _tag: "Failed", message: renderFailure(read.failure) }
               return
@@ -6004,8 +6022,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
                 return { errors: {}, rejected, unreviewed: [] }
               }
               const sources = formSourcesOf(slot.index)
+              const named = new Set([...Object.keys(values), ...Object.keys(parts)])
+              if (namesSecret(held.now, sources, named)) valuesSent += 1
               const entered = enter(held.now, values, origin, sources, parts)
               movePlace(slot.index)
+              valuesSentTo.add(slot.index)
               changeForm(slot, held, entered.form, emit)
               return {
                 errors: Object.fromEntries(fieldErrors(entered.form, sources)),

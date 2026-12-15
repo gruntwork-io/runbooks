@@ -708,9 +708,9 @@ describe("a form's problems", () => {
     const asked: string[] = []
     const sources: FormSources = {
       ...NONE,
-      render: (template, variables, holder) => {
+      render: (template, variables, holder, secret) => {
         asked.push(template)
-        return toyRender(template, variables, holder)
+        return toyRender(template, variables, holder, secret)
       },
     }
     const typed = enter(form, { Tags: many }, "agent", sources)
@@ -1577,17 +1577,23 @@ describe("a field's template in parts", () => {
 
   it("refuses an entry that takes the form's values, parts and all, past the most a saved session holds, whole, naming the limit", () => {
     const form = formOf(spec)
-    const savedChars = (held: Form) => JSON.stringify(savedValuesOf(held)).length
+    const countedChars = (held: Form) => {
+      const saved = savedValuesOf(held)
+      return JSON.stringify({ ...saved, unedited: Object.keys(saved.values) }).length
+    }
     const third = "x".repeat(Math.floor(LIMITS.maxValuesChars / 3) - 100)
     const one = enterParts(form, { bucket: [{ key: "inputs.Project", value: third }] })
     const two = enterParts(one.form, { bucket: [{ key: "inputs.Region", value: third }] })
     const three = enter(two.form, { Project: third, Region: "ab" }, "agent", NONE)
     expect([one.rejected, two.rejected, three.rejected]).toEqual([{}, {}, {}])
-    expect(savedChars(three.form)).toBeLessThanOrEqual(LIMITS.maxValuesChars)
-    const room = LIMITS.maxValuesChars - savedChars(three.form)
+    expect(countedChars(three.form)).toBeLessThanOrEqual(LIMITS.maxValuesChars)
+    const room = LIMITS.maxValuesChars - countedChars(three.form)
     const full = enter(three.form, { Region: "y".repeat(room + 2) }, "person", NONE)
     expect(full.rejected).toEqual({})
-    expect(savedChars(full.form)).toBe(LIMITS.maxValuesChars)
+    expect(countedChars(full.form)).toBe(LIMITS.maxValuesChars)
+    expect(JSON.stringify(savedValuesOf(full.form)).length).toBeLessThanOrEqual(
+      LIMITS.maxValuesChars,
+    )
     const past = enter(full.form, { Region: "y".repeat(room + 3) }, "person", NONE, {
       bucket: [{ key: "inputs.Region", value: `${third}z` }],
     })
@@ -1604,7 +1610,7 @@ describe("a field's template in parts", () => {
     expect(own.rejected).toEqual({ Nope: 'The form has no field "Nope".', Region: tooMuch(1) })
     const less = enterParts(full.form, { bucket: [{ key: "inputs.Region", value: null }] })
     expect(less.rejected).toEqual({})
-    expect(savedChars(less.form)).toBeLessThan(LIMITS.maxValuesChars)
+    expect(countedChars(less.form)).toBeLessThan(LIMITS.maxValuesChars)
   })
 
   it("shares a value entered for a part with each part that reads the same", () => {
@@ -1679,10 +1685,10 @@ describe("a field's template in parts", () => {
     ])
     const fixed: FormSources = {
       ...NONE,
-      render: (template, variables, holder) =>
+      render: (template, variables, holder, secret) =>
         template === '{{ "x" | upper }}'
           ? { _tag: "Rendered", text: "X" }
-          : toyRender(template, variables, holder),
+          : toyRender(template, variables, holder, secret),
     }
     expect(viewOf(form, "Fixed", fixed)?.parts?.[0]?.value[0]).toMatchObject({
       label: "Set automatically",
@@ -1803,9 +1809,9 @@ describe("a field's template in parts", () => {
     const asked: string[] = []
     const sources: FormSources = {
       ...NONE,
-      render: (template, variables, holder) => {
+      render: (template, variables, holder, secret) => {
         asked.push(template)
-        return toyRender(template, variables, holder)
+        return toyRender(template, variables, holder, secret)
       },
     }
     const form = formOf(
@@ -1981,14 +1987,14 @@ describe("a field's template in parts", () => {
     expect(given(after)).toMatchObject({ bucket: "acme-us-state", tucked: "acme" })
   })
 
-  it("counts an agent's part as reviewed, and a person's change to one, or Reset of the field, as not", () => {
+  it("counts an agent's part as reviewed, and a person's set of one, equal or not, or Reset of the field, as not", () => {
     const set = (value: string) => ({ bucket: [{ key: "inputs.Project", value }] })
     const agent = enterParts(formOf(spec), set("x"), "agent").form
     expect(unreviewedOf(agent, NONE)).not.toContain("bucket")
     const person = enterParts(agent, set("y")).form
     expect(unreviewedOf(person, NONE)).toContain("bucket")
     const same = enterParts(agent, set("x")).form
-    expect(unreviewedOf(same, NONE)).not.toContain("bucket")
+    expect(unreviewedOf(same, NONE)).toContain("bucket")
     const reset = enter(agent, { bucket: spec.fields[2]!.default! }, "person", NONE).form
     expect(unreviewedOf(reset, NONE)).toContain("bucket")
   })
