@@ -5,6 +5,7 @@ import { BlockId, defineTask, TaskFailed, type ViewInput } from "@runbooks/block
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { ConfigError } from "@runbooks/core/document/configError"
+import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
 import { FileWriteError, RenderError } from "@runbooks/core/errors"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
@@ -1337,6 +1338,33 @@ describe("TemplateInline's outputPath that reads a sensitive value", () => {
         missing: [],
       })),
     )
+  })
+
+  it("quotes a path that reads a sensitive value marked and cut, however it is written", async () => {
+    const hidden = `${String.fromCodePoint(0x202e)}a${String.fromCodePoint(0x200b)}b`
+    const messages = await withSession(
+      [
+        KEYS,
+        inline(
+          `id="gen" inputsId="keys" outputPath="${hidden}${"x".repeat(3_000)}/{{ .inputs.Token }}.yaml" generateFile`,
+          "plain",
+        ),
+      ].join("\n\n"),
+      (s) =>
+        Effect.succeed(
+          s.blocks.flatMap((block) =>
+            block._tag === "Misconfigured" ? block.errors.map((error) => error.message) : [],
+          ),
+        ),
+    )
+    expect(messages.some((message) => message.includes(".inputs.Token"))).toBe(true)
+    expect(
+      messages.map((message) => ({
+        long: message.length > 2_000,
+        invisible: INVISIBLE_CHARACTER.test(message),
+        breaks: /[\n\r\t]/.test(message),
+      })),
+    ).toEqual(messages.map(() => ({ long: false, invisible: false, breaks: false })))
   })
 
   it("shows a file's path that reads a sensitive value, in a block that writes none, without the value", async () => {

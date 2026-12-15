@@ -6,6 +6,7 @@ import { BlockId, defineTask, TaskFailed } from "@runbooks/blocks-core/contract"
 import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { ConfigError, ConfigWarning } from "@runbooks/core/document/configError"
+import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
@@ -2156,6 +2157,39 @@ describe("a name Template writes that reads a sensitive value", () => {
       })),
     )
     expect(found.size).toBe(Object.values(CASES).filter(({ says }) => says !== undefined).length)
+  })
+
+  it("quotes a name that reads a sensitive value, and the folder it is in, marked and cut, however they are written", async () => {
+    const hidden = `${String.fromCodePoint(0x202e)}a${String.fromCodePoint(0x200b)}b\nc\td`
+    const folder = `templates/t${hidden}${"y".repeat(1_500)}`
+    const names = [
+      `{{ .Token }}${hidden}${"x".repeat(3_000)}.txt`,
+      `${hidden}${"z".repeat(3_000)}/{{ .Token }}`,
+    ]
+    const messages = await withSession(
+      `<Template id="t" path="${folder}" />`,
+      (s) =>
+        Effect.succeed(
+          s.blocks.flatMap((block) =>
+            block._tag === "Misconfigured" ? block.errors.map((error) => error.message) : [],
+          ),
+        ),
+      {
+        files: {
+          [`${folder}/boilerplate.yml`]: configOf(TOKEN),
+          ...Object.fromEntries(names.map((name) => [`${folder}/${name}`, "named\n"])),
+        },
+      },
+    )
+    expect(messages.length).toBeGreaterThan(0)
+    expect(
+      messages.map((message) => ({
+        long: message.length > 2_000,
+        invisible: INVISIBLE_CHARACTER.test(message),
+        breaks: /[\n\r\t]/.test(message),
+        reads: message.includes(".Token") && message.includes("sensitive"),
+      })),
+    ).toEqual(messages.map(() => ({ long: false, invisible: false, breaks: false, reads: true })))
   })
 
   const RUN_FILES = (named: string | undefined, depends?: Parameters<typeof configOf>[1]) => ({
