@@ -2034,7 +2034,7 @@ describe("a name Template writes that reads a sensitive value", () => {
     readonly variables?: ReadonlyArray<string>
     readonly named?: string
     readonly depends?: Parameters<typeof configOf>[1]
-    readonly says?: { readonly written: string; readonly lookup: string }
+    readonly says?: { readonly written: string; readonly lookup: string; readonly folder?: string }
   }
 
   const CASES: Readonly<Record<string, Case>> = {
@@ -2080,7 +2080,7 @@ describe("a name Template writes that reads a sensitive value", () => {
     inherited: {
       variables: TOKEN,
       depends: { folder: "inherited", url: "dep_named" },
-      says: { written: "{{ .Token }}.txt", lookup: ".Token" },
+      says: { written: "{{ .Token }}.txt", lookup: ".Token", folder: "templates/dep_named" },
     },
     content_only: { variables: TOKEN },
     plain_name: { reads: "cfg", named: "{{ .Plain }}.txt" },
@@ -2145,7 +2145,7 @@ describe("a name Template writes that reads a sensitive value", () => {
           missing:
             says === undefined
               ? []
-              : [says.written, `templates/${id}`, says.lookup, "sensitive"].filter(
+              : [says.written, says.folder ?? `templates/${id}`, says.lookup, "sensitive"].filter(
                   (part) => !listed.some(([, message]) => message.includes(part)),
                 ),
         }

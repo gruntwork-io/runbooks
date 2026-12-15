@@ -54,7 +54,7 @@ const AT_LOAD: Readonly<Record<string, { readonly written: string; readonly look
   derived_part: { written: "app-{{ .Shout }}.txt", lookup: ".Shout" },
   field_nested: { written: "keys/deep/{{ .Token }}/a.txt", lookup: ".Token" },
   own_output_folder: { written: "{{ .Token }}", lookup: ".Token" },
-  own_each: { written: "{{ .__each__ }}", lookup: ".__each__" },
+  own_each: { written: "{{ .__each__ }}", lookup: "Keys" },
 }
 
 const READ = "{{ .outputs.mint.key }}"
