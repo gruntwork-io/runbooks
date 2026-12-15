@@ -15,6 +15,7 @@ import { markedOneLine } from "../document/invisible.ts"
 import { drawsAsMarkdown, markdownTree, textTree } from "../document/markdown.ts"
 import { MAX_NESTING } from "../document/mdx.ts"
 import { nearest } from "../document/nearest.ts"
+import { namesRead, outputsReadBy } from "../document/valueReads.ts"
 import { valueAt } from "../document/valueTemplate.ts"
 import type { ShownOptions } from "../domain/boilerplate/options.ts"
 import { said } from "../domain/boilerplate/said.ts"
@@ -28,8 +29,6 @@ import {
   type LinkLookup,
   linkedOptions,
   linkProblems,
-  namesRead,
-  outputsReadBy,
   toBlockId,
   linesOf,
   NONE_ENTERED,

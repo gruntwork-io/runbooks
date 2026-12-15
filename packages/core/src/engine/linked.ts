@@ -8,8 +8,8 @@ import {
   templateText,
 } from "@runbooks/blocks-core/form"
 import { fillWithin, type Reference, referencesIn, unfilledPart } from "../document/fill.ts"
-import { templateReferences } from "../document/templateReferences.ts"
 import { actionSpans, blankConstants, templateActions, valueAt } from "../document/valueTemplate.ts"
+import { namesBeyondFill, namesRead, outputsIn, stringsIn } from "../document/valueReads.ts"
 import {
   describeOptionsSource,
   parseOutputOptions,
@@ -54,37 +54,7 @@ export type ReadSource =
   | { readonly _tag: "Field"; readonly name: string }
   | { readonly _tag: "Output"; readonly block: BlockId; readonly key: string }
 
-function stringsIn(value: FieldValue): ReadonlyArray<string> {
-  if (typeof value === "string") return [value]
-  if (typeof value !== "object") return []
-  return Array.isArray(value)
-    ? value.flatMap(stringsIn)
-    : Object.entries(value).flatMap(([key, inner]) => [key, ...stringsIn(inner)])
-}
-
 export const isLinked = (value: FieldValue): boolean => stringsIn(value).some(isTemplateString)
-
-export function outputsReadBy(value: FieldValue): ReadonlyMap<BlockId, ReadonlySet<string>> {
-  const read = new Map<BlockId, Set<string>>()
-  for (const text of stringsIn(value).filter(isTemplateString))
-    for (const { block, key } of outputsIn(text))
-      read.set(block, (read.get(block) ?? new Set()).add(key))
-  return read
-}
-
-export const namesRead = (value: FieldValue): ReadonlyArray<string> =>
-  Array.from(
-    new Set(
-      stringsIn(value)
-        .filter(isTemplateString)
-        .flatMap((text) => [
-          ...referencesIn(text, "boilerplate").flatMap((reference) =>
-            reference._tag === "Input" ? [reference.path[0]!] : [],
-          ),
-          ...namesBeyondFill(text),
-        ]),
-    ),
-  )
 
 export function tooManyParts(value: FieldValue): string | undefined {
   const count = partsIn(shapeOf(value)).length
@@ -292,38 +262,6 @@ export function partLabel(source: PartSource): string {
         ? "Set automatically"
         : `Based on ${source.names.map(fieldLabel).join(", ")}`
   }
-}
-
-const ROOT_CHAIN = /(?<![\w$)\]])\.([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)/g
-
-function namesBeyondFill(text: string): ReadonlyArray<string> {
-  const names: string[] = []
-  for (const span of actionSpans(text)) {
-    if (span._tag !== "Action") continue
-    const code = text.slice(span.codeStart, span.codeEnd)
-    for (const [, chain] of blankConstants(code).matchAll(ROOT_CHAIN)) {
-      const [first, second] = chain!.split(".")
-      if (first === "outputs") continue
-      const name = first === "inputs" ? second : first
-      if (name !== undefined && name !== "inputs" && !name.startsWith("__")) names.push(name)
-    }
-  }
-  return names
-}
-
-function outputsIn(
-  text: string,
-): ReadonlyArray<{ readonly block: BlockId; readonly key: string; readonly guarded: boolean }> {
-  return [
-    ...referencesIn(text, "boilerplate").flatMap((reference) =>
-      reference._tag === "Output" ? [{ ...reference, guarded: false }] : [],
-    ),
-    ...templateReferences(text).flatMap((reference) =>
-      reference._tag === "Output"
-        ? [{ block: reference.block, key: reference.key, guarded: reference.guarded }]
-        : [],
-    ),
-  ]
 }
 
 export type Shape =
