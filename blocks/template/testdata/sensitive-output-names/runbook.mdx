@@ -4,7 +4,7 @@ A name that reads an output a script marks sensitive as it runs fails the Templa
 
 `mint` gives `key`, which its script marks sensitive, and `open`, which it doesn't.
 
-<Command id="mint" outputs={["key", "open"]} command={`echo "sensitive:key=Run-s3cr3t-4" >> "$RUNBOOK_OUTPUT"; echo "open=open-value" >> "$RUNBOOK_OUTPUT"`} />
+<Command id="mint" outputs={["key", "open"]} command={`echo "sensitive:key=Run-s3cr3t-$((2 + 2))" >> "$RUNBOOK_OUTPUT"; echo "open=open-value" >> "$RUNBOOK_OUTPUT"`} />
 
 ## Runs that fail
 

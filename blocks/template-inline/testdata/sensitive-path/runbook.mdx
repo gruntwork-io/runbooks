@@ -4,7 +4,7 @@ A path that reads a field marked sensitive, or a field whose default reads one, 
 
 `mint` gives `key`, which its script marks sensitive.
 
-<Command id="mint" outputs={["key"]} command={`echo "sensitive:key=Run-s3cr3t-5" >> "$RUNBOOK_OUTPUT"`} />
+<Command id="mint" outputs={["key"]} command={`echo "sensitive:key=Run-s3cr3t-$((2 + 3))" >> "$RUNBOOK_OUTPUT"`} />
 
 `form` has a sensitive `Token`, a `Shout` whose default reads it, and a plain `Name`.
 
@@ -42,6 +42,6 @@ plain
 
 <TemplateInline id="by_name" inputsId="form" outputPath="named/{{ .inputs.Name }}.txt" generateFile>
 ```text
-token: {{ .inputs.Token }}
+name: {{ .inputs.Name }}
 ```
 </TemplateInline>
