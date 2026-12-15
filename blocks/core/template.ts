@@ -27,7 +27,7 @@ export function viewTemplateVariables(
   return { ...inputs, inputs, outputs: read }
 }
 
-export const textsOf = (value: unknown): ReadonlyArray<string> =>
+const textsOf = (value: unknown): ReadonlyArray<string> =>
   typeof value === "string"
     ? [value]
     : typeof value === "number" || typeof value === "boolean"
@@ -62,9 +62,13 @@ const goQuoted = (text: string): string =>
     return `\\${mark}${code.toString(16).padStart(width, "0")}`
   }).join("")
 
-export function withoutTexts(message: string, texts: Iterable<string>): string {
+export function withoutValues(message: string, values: TaskValues, outputs: BlockOutputs): string {
+  const given = [
+    ...Array.from(values.values(), (value) => textsOf(Redacted.value(value))),
+    ...Array.from(outputs.values(), (keys) => Array.from(keys.values(), Redacted.value)),
+  ].flat()
   const covered = Array.from({ length: message.length }, () => false)
-  for (const text of new Set(texts))
+  for (const text of new Set(given.flatMap((value) => [value, goQuoted(value)])))
     if (text.length > 0)
       for (let at = message.indexOf(text); at >= 0; at = message.indexOf(text, at + 1))
         covered.fill(true, at, at + text.length)
@@ -73,15 +77,4 @@ export function withoutTexts(message: string, texts: Iterable<string>): string {
     if (covered[at] !== true) redacted += message[at]
     else if (covered[at - 1] !== true) redacted += "<redacted>"
   return redacted
-}
-
-export function withoutValues(message: string, values: TaskValues, outputs: BlockOutputs): string {
-  const given = [
-    ...Array.from(values.values(), (value) => textsOf(Redacted.value(value))),
-    ...Array.from(outputs.values(), (keys) => Array.from(keys.values(), Redacted.value)),
-  ].flat()
-  return withoutTexts(
-    message,
-    given.flatMap((value) => [value, goQuoted(value)]),
-  )
 }

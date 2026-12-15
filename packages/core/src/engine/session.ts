@@ -81,7 +81,6 @@ import {
   viewPropsSchema,
 } from "@runbooks/blocks-core/registry"
 import { type Blocker, BlockStatus, type Outcome } from "@runbooks/blocks-core/status"
-import { textsOf, withoutTexts } from "@runbooks/blocks-core/template"
 import {
   CredentialAction,
   holdsRun,
@@ -158,7 +157,6 @@ import {
   type FilesOnDisk,
   Forbidden,
   type Instruction,
-  ABSOLUTE_ROOT,
   type FileChange,
   type Finished,
   type LogLine,
@@ -497,9 +495,6 @@ interface Run {
   flushed: number
   state: RunState
   readonly files: Map<string, FileChange["change"]>
-  readonly shown: Map<string, string>
-  readonly priorShown: ReadonlyMap<string, string>
-  readonly secrets: ReadonlyArray<string>
   filesTruncated: boolean
   findings: Schema.Json | undefined
   plan: PlanView | undefined
@@ -511,7 +506,6 @@ interface Run {
 interface Wrote {
   readonly run: string
   readonly files: ReadonlyMap<string, FileChange["change"]>
-  readonly shown: ReadonlyMap<string, string>
   readonly filesTruncated: boolean
   readonly written: Written | undefined
 }
@@ -519,7 +513,6 @@ interface Wrote {
 const wroteOf = (run: Run): Wrote => ({
   run: run.id,
   files: run.files,
-  shown: run.shown,
   filesTruncated: run.filesTruncated,
   written: run.written,
 })
@@ -1280,10 +1273,10 @@ function nestedMarkdownOf(
   const nested = block.shown?.nestedMarkdown
   if (nested === undefined || decoded === null || typeof decoded !== "object") return []
   const values = new Map(Object.entries(decoded))
-  return Object.entries(nested).flatMap(([prop, nestedTexts]) => {
+  return Object.entries(nested).flatMap(([prop, textsOf]) => {
     const value = values.get(prop)
-    if (nestedTexts === undefined || value === undefined || value === null) return []
-    return Object.entries(nestedTexts(value)).flatMap(([key, text]) => {
+    if (textsOf === undefined || value === undefined || value === null) return []
+    return Object.entries(textsOf(value)).flatMap(([key, text]) => {
       const made = tree(text)
       return made === undefined
         ? []
@@ -1676,33 +1669,10 @@ const restoredPlan = (saved: Schema.Json | undefined): PlanView | undefined =>
         })),
       )
 
-const shownPath = (file: string, secrets: ReadonlyArray<string>): string => {
-  const root = ABSOLUTE_ROOT.exec(file)?.[0] ?? ""
-  return root + withoutTexts(file.slice(root.length), secrets)
-}
-
-const savedFilesOfRun = ({
-  files,
-  shown,
-  filesTruncated,
-}: Pick<Wrote, "files" | "shown" | "filesTruncated">) =>
+const savedFilesOfRun = (run: Run) =>
   savedFilesOf(
-    Array.from(files, ([file, change]) => {
-      const hidden = shown.get(file)
-      return hidden === undefined ? { path: file, change } : { path: file, change, shown: hidden }
-    }),
-    filesTruncated,
-  )
-
-const restoredShown = (
-  saved: SavedFiles,
-  secrets: ReadonlyArray<string> = [],
-): Map<string, string> =>
-  new Map(
-    (saved.files ?? []).flatMap(({ path: file, shown }): ReadonlyArray<[string, string]> => {
-      const hidden = shown ?? shownPath(file, secrets)
-      return hidden === file ? [] : [[file, hidden]]
-    }),
+    Array.from(run.files, ([file, change]) => ({ path: file, change })),
+    run.filesTruncated,
   )
 
 const savedOutputsOf = (outputs: ReadonlyMap<string, Held<string>>): SavedOutputs =>
@@ -1762,7 +1732,10 @@ function savedRunOf(run: Run): SavedRun {
 
 const savedResetOf = (wrote: Wrote): SavedRun => ({
   _tag: "Reset",
-  ...savedFilesOfRun(wrote),
+  ...savedFilesOf(
+    Array.from(wrote.files, ([file, change]) => ({ path: file, change })),
+    wrote.filesTruncated,
+  ),
   ...(wrote.written === undefined ? {} : { written: wrote.written }),
 })
 
@@ -1771,13 +1744,12 @@ const restoredWrote = (saved: SavedRun): Wrote | undefined =>
     ? {
         run: crypto.randomUUID(),
         files: new Map((saved.files ?? []).map(({ path: file, change }) => [file, change])),
-        shown: restoredShown(saved),
         filesTruncated: saved.filesTruncated === true,
         written: saved.written,
       }
     : undefined
 
-function restoredRun(slot: Slot, saved: SavedRun, secrets: ReadonlyArray<string>): Run | undefined {
+function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
   if (Option.isNone(slot.runnable)) return undefined
   const restore = (
     state: RunState,
@@ -1798,9 +1770,6 @@ function restoredRun(slot: Slot, saved: SavedRun, secrets: ReadonlyArray<string>
       flushed: log.start(),
       state,
       files: new Map((touched.files ?? []).map(({ path: file, change }) => [file, change])),
-      shown: restoredShown(touched, secrets),
-      priorShown: new Map(),
-      secrets,
       filesTruncated: touched.filesTruncated === true,
       findings: restoredFindings(slot, kept.findings),
       plan: restoredPlan(kept.plan),
@@ -2474,7 +2443,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         case "Failed":
           break
       }
-    if (slot.node.class === "task") record.wrote = restoredWrote(saved)
+    if (slot.node.class === "task") {
+      record.run = restoredRun(slot, saved)
+      record.wrote = restoredWrote(saved)
+    }
   }
 
   let saved: {
@@ -3040,32 +3012,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         return form === undefined ? [] : Array.from(valuesOf(form, formSourcesOf(index)))
       }),
     )
-
-  const secretsReadBy = (slot: Slot): ReadonlyArray<string> => [
-    ...valueSourcesOf(slot.node).flatMap((index) => {
-      const form = readFormAt(index)
-      return form === undefined
-        ? []
-        : Array.from(heldValuesOf(form, formSourcesOf(index)).values()).flatMap((held) =>
-            held.sensitive ? textsOf(reveal(held)) : [],
-          )
-    }),
-    ...slot.readsOutputs.flatMap(({ index, id: block, keys }) => {
-      const target = slotAt.get(index)
-      const given = target === undefined ? undefined : outputsPublished(target)
-      return Array.from(keys, (key) => enteredOf(slot, block, key) ?? given?.get(key)).flatMap(
-        (held) => (held?.sensitive === true ? [reveal(held)] : []),
-      )
-    }),
-  ]
-
-  const shownFiles = (run: Run, changes: ReadonlyArray<FileChange>): ReadonlyArray<FileChange> => {
-    const secrets = secretsReadBy(run.slot)
-    return changes.map(({ path: file, change }) => ({
-      path: shownPath(run.shown.get(file) ?? file, secrets),
-      change,
-    }))
-  }
 
   const inheritsAt = (index: number): boolean => {
     const node = document.blocks[index]
@@ -4734,18 +4680,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     changes: ReadonlyArray<FileChange>,
     emit: (event: EngineEvent) => void,
   ) => {
-    if (changes.length === 0) return
-    const secrets = [...run.secrets, ...secretsReadBy(run.slot)]
-    const listed = changes.flatMap(({ path: file, change }): ReadonlyArray<FileChange> => {
+    const listed = changes.filter(({ path: file, change }) => {
       if (!run.files.has(file) && run.files.size >= LIMITS.maxRunFiles) {
         run.filesTruncated = true
-        return []
+        return false
       }
       run.files.set(file, change)
-      const hidden = shownPath(run.shown.get(file) ?? run.priorShown.get(file) ?? file, secrets)
-      if (hidden === file) run.shown.delete(file)
-      else run.shown.set(file, hidden)
-      return [{ path: hidden, change }]
+      return true
     })
     if (listed.length > 0 && isCurrent(run))
       emit({ _tag: "FilesChanged", block: run.slot.id, files: listed })
@@ -5064,7 +5005,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       const wrote = wroteAt(slot.index)
       const at: RunRoots = { roots, repository: repositoryFor(slot) }
       const reads = readsFor(slot)
-      const secrets = secretsReadBy(slot)
       const sensitive = sensitiveNames(slot.node.shared.env ?? {}, referenceReaderOf(slot))
       const sources = yield* envSourcesFor(slot)
       return yield* Effect.uninterruptible(
@@ -5078,9 +5018,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             log: makeWindow(RUN_LOG),
             flushed: 0,
             files: new Map(),
-            shown: new Map(),
-            priorShown: wrote?.shown ?? new Map(),
-            secrets,
             filesTruncated: false,
             findings: undefined,
             plan: undefined,
@@ -5371,12 +5308,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           ...fields,
           ...(run === undefined || run.files.size === 0
             ? {}
-            : {
-                files: shownFiles(
-                  run,
-                  Array.from(run.files, ([file, change]) => ({ path: file, change })),
-                ),
-              }),
+            : { files: Array.from(run.files, ([file, change]) => ({ path: file, change })) }),
           ...(run?.filesTruncated === true ? { filesTruncated: true as const } : {}),
           ...(run === undefined || run.state._tag === "Running" || run.findings === undefined
             ? {}
@@ -6328,12 +6260,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         }),
       ),
     ),
-  }
-
-  for (const slot of slots) {
-    const savedRun = resume?.runs.get(slot.id)
-    if (savedRun !== undefined && slot.node.class === "task")
-      recordAt(slot.index).run = restoredRun(slot, savedRun, secretsReadBy(slot))
   }
 
   yield* update((emit) => {
