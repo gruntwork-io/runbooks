@@ -1,24 +1,21 @@
 import path from "node:path"
 import { Effect, Predicate, Result, Stream } from "effect"
+import {
+  ACTION,
+  codeOf,
+  LOOKUP,
+  MAX_DEPTH,
+  MAX_TEMPLATES,
+  skippedFolders,
+} from "@runbooks/core/domain/boilerplate/nameLookups"
 import { readYamlData } from "@runbooks/core/document/yamlData"
 import { OutputFolderNotEmptyError, RenderError } from "@runbooks/core/errors"
 import type { FileSystemShape } from "@runbooks/core/services/FileSystem"
 
-const MAX_DEPTH = 16
-
-const MAX_TEMPLATES = 1_000
-
 const MAX_ENTRIES = 10_000
-
-const ACTION = /\{\{([^{}]*?)\}\}/g
-
-const LOOKUP = /^(?:\.[A-Za-z_]\w*)+$/
 
 /** go-getter v1.8.10 (boilerplate v0.17.1) may read a folder name with a . or : as remote. */
 const LOCAL_PART = /^(?:\.\.?|[^.:]*)$/
-
-/** boilerplate v0.17.1 skips a folder only for skip_files' name/**, not name, name/* or name/. */
-const SKIPPED_FOLDER = /^(?:\.\/)?((?:[\w-]+\/)*[\w-]+)\/\*\*$/
 
 const TEXT_TYPES: ReadonlySet<string> = new Set(["string", "enum"])
 
@@ -41,10 +38,7 @@ interface Scope {
 
 /** A trim marker drops the white space beside its action: `.. {{- .Name }}` can render as `..`. */
 function fill(text: string, fills: (code: string) => string | undefined): string | undefined {
-  const filled = text.replace(
-    ACTION,
-    (written, code: string) => fills(code.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "")) ?? written,
-  )
+  const filled = text.replace(ACTION, (written, code: string) => fills(codeOf(code)) ?? written)
   return filled.includes("{{") ? undefined : filled
 }
 
@@ -135,16 +129,6 @@ function variablesOf(list: unknown): ReadonlyArray<Variable> | string {
     })
   }
   return variables
-}
-
-function skippedFolders(list: unknown): ReadonlyArray<string> {
-  if (!Array.isArray(list)) return []
-  return (list as ReadonlyArray<unknown>).flatMap((entry) => {
-    if (!Predicate.isObject(entry) || Object.keys(entry).some((key) => key !== "path")) return []
-    const folder =
-      typeof entry["path"] === "string" ? SKIPPED_FOLDER.exec(entry["path"])?.[1] : undefined
-    return folder === undefined ? [] : [folder]
-  })
 }
 
 function itemsOf(

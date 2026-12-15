@@ -15,6 +15,7 @@ import {
   roleKey,
   type ShowCondition,
 } from "@runbooks/blocks-core/contract"
+import type { Field } from "@runbooks/blocks-core/form"
 import {
   type AnyBlock,
   blocksOf,
@@ -83,6 +84,7 @@ import { MAX_INLINE_MARKS, MAX_LIST_ITEMS } from "./markdownWork.ts"
 import { saidBlock, saidPath } from "../domain/boilerplate/said.ts"
 import { nearest } from "./nearest.ts"
 import { REQUIREMENT_KEY, versionProblem } from "./runbooksVersion.ts"
+import { type FormAt, fieldSensitive, sensitiveName, sensitiveNameMessage } from "./writtenNames.ts"
 import {
   distinctOutputs,
   referencesIn,
@@ -296,6 +298,7 @@ class Parse {
   private readonly scriptFiles = new Map<number, ReadonlySet<string>>()
   private readonly rolesAt = new Map<number, Span>()
   private readonly envAt = new Map<number, Span>()
+  private readonly writtenAt = new Map<number, ReadonlyMap<string, Written>>()
   private readonly yamlRead = new Map<
     number,
     { readonly doc: Document.Parsed; readonly lines: LineCounter; readonly start: Span["start"] }
@@ -461,6 +464,7 @@ class Parse {
     this.unnamedGitCredentials(blocks, edges)
     this.roleSources(blocks, edges)
     this.unknownFields(blocks, texts)
+    this.sensitiveNames(blocks, texts)
     const order = byPlace(this.options.file)
     const { errors, more } = this.found.list()
     return {
@@ -682,18 +686,98 @@ class Parse {
     }
   }
 
+  private sensitiveNames(
+    blocks: ReadonlyArray<Walked>,
+    texts: ReadonlyMap<number, RunbookTexts>,
+  ): void {
+    const byId = new Map<BlockId, Walked>()
+    for (const walked of blocks)
+      if (walked.id !== undefined && !byId.has(walked.id)) byId.set(walked.id, walked)
+    const forms = new Map<number, FormAt>()
+    const formOf = (walked: Walked): FormAt => {
+      const known = forms.get(walked.index)
+      if (known !== undefined) return known
+      const form: FormAt = {
+        index: walked.index,
+        fields: this.formFields(walked, texts) ?? [],
+        inherits: walked.block.class === "task" && walked.block.inheritsFields === true,
+        reads: () =>
+          (walked.shared.inputsId ?? []).flatMap((id) => {
+            const named = byId.get(id)
+            return named === undefined ? [] : [formOf(named)]
+          }),
+      }
+      forms.set(walked.index, form)
+      return form
+    }
+    const outputSensitive = (block: BlockId, key: string): boolean => {
+      const target = byId.get(block)
+      if (target?.props === undefined || target.block.class === "display") return false
+      const decl = Object.entries(target.block.outputs(target.props)).find(
+        ([name]) => name === key,
+      )?.[1]
+      if (decl === undefined) return false
+      return "sensitive" in decl
+        ? decl.sensitive
+        : fieldSensitive(formOf(target), decl.field, outputSensitive)
+    }
+    const found = blocks.flatMap((reader) => {
+      const { block, props } = reader
+      if (
+        block.class !== "task" ||
+        block.writtenNames === undefined ||
+        props === undefined ||
+        this.found.hasErrorIn(reader.index)
+      )
+        return []
+      const form = formOf(reader)
+      const hit = sensitiveName(
+        block.writtenNames(props, texts.get(reader.index) ?? new Map()),
+        (source) =>
+          source._tag === "Input"
+            ? fieldSensitive(form, source.name, outputSensitive)
+            : outputSensitive(source.block, source.key),
+      )
+      return hit === undefined ? [] : [{ reader, hit }]
+    })
+    for (const { reader, hit } of found) {
+      const { prop } = hit.name
+      this.error(
+        "badProp",
+        sensitiveNameMessage(hit),
+        this.writtenAt.get(reader.index)?.get(prop)?.span ?? reader.span,
+        {
+          index: reader.index,
+          block: {
+            tag: reader.tag,
+            ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
+          },
+          prop,
+        },
+      )
+    }
+  }
+
   private fieldNames(
     walked: Walked,
     texts: ReadonlyMap<number, RunbookTexts>,
   ): ReadonlySet<string> | undefined {
+    const fields = this.formFields(walked, texts)
+    return fields === undefined ? undefined : new Set(fields.map(({ name }) => name))
+  }
+
+  private formFields(
+    walked: Walked,
+    texts: ReadonlyMap<number, RunbookTexts>,
+  ): ReadonlyArray<Field> | undefined {
     const { block, props, index } = walked
     if (props === undefined || this.found.hasErrorIn(index)) return undefined
     const fields = block.class === "form" || block.class === "task" ? block.fields : undefined
-    if (fields === undefined) return new Set()
+    if (fields === undefined) return []
     const read = Effect.runSyncExit(
       Effect.suspend(() => fields(props, texts.get(index) ?? new Map())),
     )
-    if (Exit.isSuccess(read)) return new Set(read.value.fields.map(({ name }) => name))
+    if (Exit.isSuccess(read)) return read.value.fields
     // runSyncExit leaves a fiber that waits running, and nothing reads it later: interrupt it.
     const defect = Cause.findDefect(read.cause)
     if (Result.isSuccess(defect) && Cause.isAsyncFiberError(defect.success))
@@ -1205,6 +1289,8 @@ class Parse {
     )
     const envAt = written.get("env")?.span
     if (envAt !== undefined) this.envAt.set(index, envAt)
+    if (block.class === "task" && block.writtenNames !== undefined)
+      this.writtenAt.set(index, written)
     const ownRead =
       block.class === "task" && block.scripts !== undefined && Result.isFailure(props) ? {} : input
     const inputs = new Map<string, WrittenInput>()

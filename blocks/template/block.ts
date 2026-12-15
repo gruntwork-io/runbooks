@@ -20,6 +20,7 @@ import type { FormSpec } from "@runbooks/blocks-core/form"
 import { templateVariables, withoutValues } from "@runbooks/blocks-core/template"
 import { boilerplateOptionsConfig } from "@runbooks/core/domain/boilerplate/boilerplateOptions"
 import { dependencyFolders } from "@runbooks/core/domain/boilerplate/dependencies"
+import { nameLookups } from "@runbooks/core/domain/boilerplate/nameLookups"
 import {
   boilerplateFileIn,
   ignoredInFile,
@@ -238,6 +239,8 @@ export const template = defineTask({
         ? { root: "repository" as const, path: "." }
         : { root: "generated" as const, path: "." },
   }),
+  writtenNames: (p, texts) =>
+    nameLookups(p.path, texts).map((name) => ({ ...name, prop: "path" as const })),
   renderOutput: renderTemplate,
   run: write,
   instruction: (p, reads) => instruction(p, reads.values),

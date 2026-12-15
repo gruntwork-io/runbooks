@@ -1,4 +1,4 @@
-import { Effect, Redacted, Schema, Stream } from "effect"
+import { Effect, Redacted, Result, Schema, Stream } from "effect"
 import {
   BlockId,
   defineChooser,
@@ -7,12 +7,14 @@ import {
   inlineCode,
   type Instruction,
   type InstructionView,
+  type NameRead,
   PathOutsideRoot,
   type TaskError,
   TaskFailed,
   type TaskInput,
   type TaskReads,
   type ViewInput,
+  type WrittenName,
   writtenTrue,
 } from "@runbooks/blocks-core/contract"
 import {
@@ -35,7 +37,7 @@ import {
 import { writeRendered } from "@runbooks/core/domain/files/writeRendered"
 import { gitFolderPart } from "@runbooks/core/domain/git/git-folder"
 import { fill, type FillSources, viewFillSources } from "@runbooks/core/document/fill"
-import { valueAt } from "@runbooks/core/document/valueTemplate"
+import { parseValueTemplate, valueAt } from "@runbooks/core/document/valueTemplate"
 import { LIMITS } from "@runbooks/core/protocol"
 import { hasUpPart, isAbsoluteAnywhere } from "@runbooks/core/relative-path"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
@@ -241,6 +243,20 @@ const runSources = (reads: TaskReads): FillSources => ({
   },
 })
 
+const writtenNames = (p: TaskProps): ReadonlyArray<WrittenName<TaskProps>> => {
+  const text = p.outputPath ?? DEFAULT_FILE
+  const parsed = parseValueTemplate(text)
+  const reads = (Result.isFailure(parsed) ? [] : parsed.success).flatMap((part): NameRead[] => {
+    if (part._tag !== "Reference") return []
+    const written = part.written.replace(/^\{\{-?|-?\}\}$/g, "").trim()
+    const { source } = part
+    if (source._tag === "Output") return [{ written, source }]
+    const [name] = source.path
+    return name === undefined ? [] : [{ written, source: { _tag: "Input", name } }]
+  })
+  return reads.length === 0 ? [] : [{ text, prop: "outputPath", reads }]
+}
+
 const parentOf = (file: string): string => file.slice(0, file.lastIndexOf("/")) || "/"
 
 const rootOf = (p: TaskProps) =>
@@ -324,6 +340,7 @@ export const templateInlineFile = defineTask({
         ? { root: "repository" as const, path: "." }
         : { root: "generated" as const, path: "." },
   }),
+  writtenNames,
   renderOutput: renderGenerated,
   run: write,
   instruction,

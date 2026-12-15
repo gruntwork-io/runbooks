@@ -22,6 +22,13 @@ function templateUrls(config: string): ReadonlyArray<string> {
   })
 }
 
+export function dependencyFolder(url: string, from: string): string | undefined {
+  const relative = url.replace(TEMPLATE_FOLDER, ".")
+  if (relative.includes("{{") || relative.startsWith("/")) return undefined
+  if (!relative.split("/").every((part) => LOCAL_PART.test(part))) return undefined
+  return joinedPath(from, relative)
+}
+
 const isIn = (inner: string, folder: string) =>
   folder === "." || inner === folder || inner.startsWith(`${folder}/`)
 
@@ -36,11 +43,8 @@ export function dependencyFolders(
     const config = boilerplateFileIn(texts, folder)
     if (config === undefined) continue
     for (const url of templateUrls(config.text)) {
-      const relative = url.replace(TEMPLATE_FOLDER, ".")
-      if (relative.includes("{{") || relative.startsWith("/")) continue
-      if (!relative.split("/").every((part) => LOCAL_PART.test(part))) continue
-      const dependency = joinedPath(folder, relative)
-      if (visited.includes(dependency)) continue
+      const dependency = dependencyFolder(url, folder)
+      if (dependency === undefined || visited.includes(dependency)) continue
       visited.push(dependency)
       if (!isIn(dependency, template) && !named.some((outer) => isIn(dependency, outer)))
         named.push(dependency)
