@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
-import { Effect, Layer, Option, Schema, Stream } from "effect"
-import { BlockId, defineTask, type ViewInput } from "@runbooks/blocks-core/contract"
+import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { BlockId, defineTask, TaskFailed, type ViewInput } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { ConfigError } from "@runbooks/core/document/configError"
@@ -124,6 +124,36 @@ const renderer = () => {
   return { shape, calls }
 }
 
+const mint = defineTask({
+  name: "Mint",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({ marked: Schema.Boolean }),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: ["process"],
+  outputs: () => ({ key: { sensitive: false } }),
+  run: (p, input) =>
+    Stream.fromEffectDrain(
+      Effect.gen(function* () {
+        const at = input.env["RUNBOOK_OUTPUT"]
+        if (at === undefined)
+          return yield* new TaskFailed({ message: "The run has no outputs file." })
+        const fs = yield* FileSystem
+        yield* fs
+          .appendFile(Redacted.value(at), `${p.marked ? "sensitive:" : ""}key=Mint-s3cr3t\n`)
+          .pipe(
+            Effect.mapError(
+              () => new TaskFailed({ message: "The outputs file could not be written." }),
+            ),
+          )
+      }),
+    ),
+  instruction: () => [],
+})
+
 interface Session {
   readonly client: EngineClient
   readonly session: SessionId
@@ -215,7 +245,12 @@ const withSession = <A>(
       }).pipe(
         Effect.provide(
           serveEngine({
-            registry: { ...TOY_REGISTRY, TemplateInline: templateInline, Publish: publisher },
+            registry: {
+              ...TOY_REGISTRY,
+              TemplateInline: templateInline,
+              Publish: publisher,
+              Mint: mint,
+            },
             appVersion: "0.31.0",
             workingFolders: "/work",
             stateFolders: "/state",
@@ -1231,5 +1266,114 @@ describe("TemplateInline's instruction", () => {
         code: "name: {{ .inputs.Name }}\npassword: {{ .inputs.Password }}",
       },
     ])
+  })
+})
+
+describe("TemplateInline's outputPath that reads a sensitive value", () => {
+  const KEYS = [
+    '<Form id="keys">',
+    "```yaml",
+    "- name: Token",
+    "  type: string",
+    "  sensitive: true",
+    "  default: Tok-s3cr3t",
+    "- name: Shout",
+    "  type: string",
+    "  default: '{{ .Token | upper }}'",
+    "- name: Plain",
+    "  type: string",
+    "  default: plain",
+    "```",
+    "</Form>",
+  ].join("\n")
+
+  const AT_LOAD: Readonly<
+    Record<string, { readonly path: string; readonly reads?: string; readonly generate?: false }>
+  > = {
+    gen_field: { path: "{{ .inputs.Token }}.yaml", reads: ".inputs.Token" },
+    gen_part: { path: "app-{{ .inputs.Token }}.yaml", reads: ".inputs.Token" },
+    gen_derived_folder: { path: "{{ .inputs.Shout }}/app.yaml", reads: ".inputs.Shout" },
+    gen_output: { path: "{{ .outputs.account.token }}.yaml", reads: ".outputs.account.token" },
+    gen_plain: { path: "{{ .inputs.Plain }}.yaml" },
+    gen_content: { path: "app.yaml" },
+    shown_only: { path: "{{ .inputs.Token }}.yaml", generate: false },
+  }
+
+  const LOAD_RUNBOOK = [
+    KEYS,
+    '<Publish id="account" />',
+    ...Object.entries(AT_LOAD).map(([id, { path: written, generate }]) =>
+      inline(
+        `id="${id}" inputsId="keys" outputPath="${written}"${generate === false ? "" : " generateFile"}`,
+        "token: {{ .inputs.Token }}",
+      ),
+    ),
+  ].join("\n\n")
+
+  it("is a configuration error at load for a generated file's path that reads a sensitive field, a field one derives, or a declared sensitive output, naming the path as written and the value it reads", async () => {
+    const errors = await withSession(LOAD_RUNBOOK, (s) => Effect.succeed(errorsOf(s.blocks)))
+    const found = new Map(errors as ReadonlyArray<[string, ReadonlyArray<[string, string]>]>)
+    expect(
+      Object.entries(AT_LOAD).map(([id, { path: written, reads }]) => {
+        const listed = found.get(id) ?? []
+        return {
+          id,
+          codes: listed.map(([code]) => code),
+          missing:
+            reads === undefined
+              ? []
+              : [written, reads, "sensitive"].filter(
+                  (part) => !listed.some(([, message]) => message.includes(part)),
+                ),
+        }
+      }),
+    ).toEqual(
+      Object.entries(AT_LOAD).map(([id, { reads }]) => ({
+        id,
+        codes: reads === undefined ? [] : ["badProp"],
+        missing: [],
+      })),
+    )
+  })
+
+  it("shows a file's path that reads a sensitive value, in a block that writes none, without the value", async () => {
+    const at = LOAD_RUNBOOK.split("\n\n").findIndex((part) => part.includes('id="shown_only"'))
+    const shown = await withSession(LOAD_RUNBOOK, (s) => s.settled(at))
+    expect(shown).toMatchObject({
+      _tag: "Read",
+      data: { _tag: "Rendered", file: "<redacted>.yaml" },
+    })
+    expect(JSON.stringify(shown)).not.toContain("Tok-s3cr3t")
+  })
+
+  it("fails Generate before writing when a script marks the output its path reads sensitive, naming the path and the value it reads, never the value", async () => {
+    const seen = await withSession(
+      [
+        '<Mint id="mint" marked={true} />',
+        inline(
+          'id="gen" outputPath="out/{{ .outputs.mint.key }}.yaml" generateFile',
+          "plain: text",
+        ),
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("mint")
+          const ended = yield* s.run("gen")
+          return {
+            ended,
+            wrote: yield* s.fs.exists(`${generatedOf(s)}/out`),
+            view: JSON.stringify(yield* s.view("gen")),
+          }
+        }),
+    )
+    const message = seen.ended?._tag === "Failed" ? seen.ended.error.message : ""
+    expect({
+      status: seen.ended?._tag,
+      wrote: seen.wrote,
+      missing: ["out/{{ .outputs.mint.key }}.yaml", ".outputs.mint.key", "sensitive"].filter(
+        (part) => !message.includes(part),
+      ),
+      leaks: [message, seen.view].some((text) => text.includes("Mint-s3cr3t")),
+    }).toEqual({ status: "Failed", wrote: false, missing: [], leaks: false })
   })
 })
