@@ -116,6 +116,8 @@ With `generateFile`, the block is a step of the runbook with a **Generate** butt
 
 Nothing writes the file until someone clicks **Generate**, or an agent runs the block. Opening the runbook, trusting it, coming back to a session that generated, or changing a value writes nothing. The block can't run while a field its template or its `outputPath` reads is empty, or a block whose outputs they read hasn't run.
 
+An `outputPath` that reads a sensitive value is a configuration error at `outputPath`, naming the path and the value it reads: a file's name is shown wherever its files are listed, so it can't hold a secret. A value is sensitive when its field is marked so, when its field's default reads one that is, or when the block that gives an output declares it sensitive. An output a script marks sensitive as it runs, with `sensitive:KEY=value` in `$RUNBOOK_OUTPUT`, is known only then: a path that reads one fails Generate before it renders anything. Without `generateFile`, the block only shows the path, with `<redacted>` in place of a sensitive value.
+
 Once it has generated, its button reads **Update**, and above it the block shows what Update would change, as [`<Template>`](/authoring/blocks/template/#generate-and-update) does: the file's lines it adds and removes, **Nothing to update** with no Update when the file is already as it would write it, and, when a value moves the file to another `outputPath`, the old file as removed. **Update** writes exactly what the block shows. If the file changed since the block showed it, such as by your edit, Update writes nothing, and the block shows the change again with your edit in it.
 
 An agent's Update writes the file only as `<Template>`'s does: what you approve, or, with `confirmAgentRuns` off, only over the file as the block last wrote it. See [`<Template>`](/authoring/blocks/template/#generate-and-update).
@@ -163,6 +165,7 @@ A runbook's tests run Generate as a step, `- block: <id>`, and check the file wi
 - **`{{ .Name }}` works** as `{{ .inputs.Name }}` does. Earlier versions showed a template error for it.
 - **`target="worktree"` names its repository** with `repository`, rather than writing into the repository the page was showing.
 - **A path a value fills is checked when Generate runs**, and one that leaves its folder or goes into `.git` fails the block. `outputPath` as written is checked when the runbook opens.
+- **A path can't read a sensitive value** when the block writes the file. Earlier versions wrote a file named from a sensitive field or output. Now it is a configuration error, or, for an output a script marks sensitive, a failed Generate.
 - **Update lists the file it removes.** Earlier versions removed, or put back, the file they wrote at an old `outputPath` once a value moved it, without saying so. Now the block lists the old file as removed before Update removes it, and removes only a file its last run wrote.
 - **Values are text.** A value or an output holding `{{ }}` was rendered as a template.
 - **The template reads only the outputs it names**, and waits for them, rather than every output on the page.

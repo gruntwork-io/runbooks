@@ -246,6 +246,7 @@ Everywhere Runbooks only shows a value, a sensitive one is hidden. That goes for
 - The block's list of outputs, under its log, shows `••••••••` in place of the value, and **Copy JSON** gives `<redacted>` (see [Seeing a block's outputs](#seeing-a-blocks-outputs)).
 - Text a block shows, such as its `title`, `description` or messages, shows `<redacted>` in its place. So does a `<TemplateInline>` preview, in the file and in its name.
 - A [runbook test](/authoring/testing/) can't read it: an `output_equals` or `output_matches` assertion on it fails, saying the output is sensitive.
+- The name of a file or folder a `<Template>`, or a `<TemplateInline>` with `generateFile`, writes can't read it, as a name is shown wherever files are listed: a name that does is a configuration error, and one that reads an output a script marks sensitive fails the run before it writes anything.
 
 An empty sensitive value reveals nothing, so wherever `<redacted>` would stand in for it, it stays empty.
 
