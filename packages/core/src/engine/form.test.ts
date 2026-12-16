@@ -2395,6 +2395,29 @@ describe("what a run started now reads of a field (`inputReader`)", () => {
     ])
   })
 
+  it("reads an empty field as empty, not as waiting, when the value decides a branch, and waits for a required or unready one as it does for a text", () => {
+    const form = formOf(
+      toyFormSpec([
+        field("region", { default: "EU", validations: [{ kind: "regex", pattern: "^[a-z]+$" }] }),
+        field("alias", { default: "{{ .outputs.mint.k }}" }),
+        field("note"),
+        field("key", { sensitive: true, required: true }),
+        field("pin", { sensitive: true }),
+        field("tags", { type: "map", default: { env: "prod" } }),
+      ]),
+    )
+    const read = inputReader(form, NONE)
+    expect(read(["note"], true)).toEqual({ _tag: "Value", value: "", sensitive: false })
+    expect(read(["pin"], true)).toEqual({ _tag: "Value", value: "", sensitive: true })
+    expect(read(["key"], true)).toEqual({ _tag: "Waiting", sensitive: true })
+    expect(read(["tags", "team"], true)).toEqual({ _tag: "Value", value: "", sensitive: false })
+    expect(read(["note"], false)).toEqual({ _tag: "Waiting", sensitive: false })
+    expect(read(["region"], true)).toEqual({ _tag: "Waiting", sensitive: false })
+    expect(read(["alias"], true)).toEqual({ _tag: "Waiting", sensitive: false })
+    expect(read(["tags", "env"], true)).toEqual({ _tag: "Value", value: "prod", sensitive: false })
+    expect(read(["nothing"], true)).toBeUndefined()
+  })
+
   it("reads a field its showWhen hides as its default, and misses a key that holds none", () => {
     const form = formOf(
       toyFormSpec([
