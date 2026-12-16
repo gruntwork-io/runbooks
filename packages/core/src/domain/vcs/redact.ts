@@ -123,11 +123,14 @@ function compile(values: ReadonlyArray<string>, valuesOnly: boolean): Compiled {
   const wanted = [...(valuesOnly ? [] : knownSecrets), ...values].map((value) =>
     value.replace(SPLITTING_RUN, ""),
   )
+  const long = wanted.filter((value) => value.length >= MIN_SECRET_LENGTH)
   const secrets = Array.from(
     new Set(
-      wanted
-        .filter((value) => value.length >= MIN_SECRET_LENGTH)
-        .flatMap((value) => [value, value.trim()])
+      long
+        .flatMap((value) => {
+          const trimmed = value.trim()
+          return trimmed.length >= MIN_SECRET_LENGTH ? [value, trimmed] : [value]
+        })
         .filter((value) => value !== ""),
     ),
   )
@@ -135,7 +138,7 @@ function compile(values: ReadonlyArray<string>, valuesOnly: boolean): Compiled {
     .map((text) => ({ text, pattern: literal(text) }))
   const whole = new Set(
     wanted
-      .filter((value) => value.length < MIN_SECRET_LENGTH)
+      .filter((value) => value.trim().length < MIN_SECRET_LENGTH)
       .map((value) => value.trim().toLowerCase())
       .filter((value) => value !== ""),
   )
@@ -167,7 +170,7 @@ function compiledFor(values: ReadonlyArray<string>, valuesOnly: boolean): Compil
 }
 
 /**
- * Replaces each secret in a text with `mark`, whatever its case, split or not by a character a reader doesn't see. A value of `MIN_SECRET_LENGTH` characters or more, counted with the space around it, is replaced inside a text, a shorter one only where it is the whole text, less the space around it. Both match with and without that space, and a half of a surrogate pair at either end matches inside a whole pair. A secret registered after it is made applies to the texts it is given from then on. With `valuesOnly`, only `values` are replaced: no registered secret and no token, URL credential or header.
+ * Replaces each secret in a text with `mark`, whatever its case, split or not by a character a reader doesn't see. A value of `MIN_SECRET_LENGTH` characters or more, counted with the space around it, is replaced inside a text as given, and without that space too when that leaves `MIN_SECRET_LENGTH` or more. What is shorter without the space is replaced only where it is the whole text, less the space around it, as is a value that was shorter to begin with. A half of a surrogate pair at either end matches inside a whole pair. A secret registered after it is made applies to the texts it is given from then on. With `valuesOnly`, only `values` are replaced: no registered secret and no token, URL credential or header.
  */
 export function redactor(
   values: Iterable<string> = [],
