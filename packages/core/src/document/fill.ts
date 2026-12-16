@@ -8,6 +8,7 @@ import { drawsAsMarkdown, markdownTree } from "./markdown.ts"
 import {
   DEFAULT_POLICY,
   evaluate,
+  type EvaluateMode,
   holdsReference,
   type Lookup,
   SHOWN_POLICY,
@@ -47,21 +48,48 @@ const lookupIn =
       : { value, sensitive: false }
   }
 
-const shownOf = (text: string, sources: FillSources, names: ValueNames, limit: number) =>
+const shownOf = (
+  text: string,
+  sources: FillSources,
+  names: ValueNames,
+  limit: number,
+  mode: EvaluateMode = "show",
+) =>
   evaluate(
     templateOf(text, names === "boilerplate" ? DEFAULT_POLICY : SHOWN_POLICY),
     lookupIn(sources),
-    "show",
+    mode,
     limit,
   )
+
+interface ReadsSensitive {
+  /** It read a sensitive value: "show" masks it in `value`, "use" keeps it. */
+  readonly sensitive: boolean
+}
+
+export interface FilledText extends Filled<string>, ReadsSensitive {}
+
+export function fillText(
+  text: string,
+  sources: FillSources,
+  names: ValueNames = "inputs",
+  mode: EvaluateMode = "show",
+): FilledText {
+  const {
+    text: value,
+    missing,
+    sensitive,
+  } = shownOf(text, sources, names, Number.POSITIVE_INFINITY, mode)
+  return { value, missing: missing.map(({ written }) => written), sensitive }
+}
 
 export function fill(
   text: string,
   sources: FillSources,
   names: ValueNames = "inputs",
 ): Filled<string> {
-  const { text: value, missing } = shownOf(text, sources, names, Number.POSITIVE_INFINITY)
-  return { value, missing: missing.map(({ written }) => written) }
+  const { value, missing } = fillText(text, sources, names)
+  return { value, missing }
 }
 
 export function fillWithin(
@@ -138,12 +166,18 @@ const HOLE_FIRST = 0xe000
 const HOLE_LAST = 0xf8ff
 const HOLES = /[\ue000-\uf8ff]/g
 
-export function fillJson(value: Schema.Json, sources: FillSources): Filled<Schema.Json> {
+export function fillJson(
+  value: Schema.Json,
+  sources: FillSources,
+  mode: EvaluateMode = "show",
+): Filled<Schema.Json> & ReadsSensitive {
   const missing: string[] = []
+  let sensitive = false
   const walk = (at: Schema.Json): Schema.Json => {
     if (typeof at === "string") {
-      const filled = fill(at, sources)
+      const filled = fillText(at, sources, "inputs", mode)
       missing.push(...filled.missing)
+      sensitive ||= filled.sensitive
       return filled.value
     }
     if (Array.isArray(at)) return at.map(walk)
@@ -151,7 +185,8 @@ export function fillJson(value: Schema.Json, sources: FillSources): Filled<Schem
       return Object.fromEntries(Object.entries(at).map(([key, entry]) => [key, walk(entry)]))
     return at
   }
-  return { value: walk(value), missing }
+  const filled = walk(value)
+  return { value: filled, missing, sensitive }
 }
 
 export interface MissingIn {
@@ -168,6 +203,8 @@ export interface FilledProps<P> {
   readonly value: P
   readonly missing: ReadonlyArray<MissingIn>
   readonly templated: ReadonlyArray<TemplatedIn>
+  /** The props that read a sensitive value; left out when none did. */
+  readonly sensitive?: ReadonlyArray<string>
 }
 
 export interface RefusedProp {
@@ -175,25 +212,37 @@ export interface RefusedProp {
   readonly message: string
 }
 
+export interface EncodedFill {
+  /** Each prop as the schema encodes it, filled, not yet decoded. */
+  readonly entries: Schema.Json
+  readonly missing: ReadonlyArray<MissingIn>
+  readonly templated: ReadonlyArray<TemplatedIn>
+  readonly sensitive: ReadonlyArray<string>
+}
+
 const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1()
 
-export function fillProps<P>(
+export function fillEncodedProps<P>(
   props: Schema.Codec<P, unknown>,
   value: P,
   sources: FillSources,
   asWritten: ReadonlyArray<string> = [],
-): Result.Result<FilledProps<P>, RefusedProp> {
+  mode: EvaluateMode = "show",
+): Result.Result<EncodedFill, RefusedProp> {
   const encoded = Result.flatMap(Schema.encodeUnknownResult(props)(value), (written) =>
     Schema.decodeUnknownResult(Schema.Json)(written),
   )
   if (Result.isFailure(encoded)) return Result.fail({ prop: "", message: encoded.failure.message })
   const missing: MissingIn[] = []
   const templated: TemplatedIn[] = []
+  const sensitive: string[] = []
   const filled = (at: Schema.Json, prop: string) => {
     if (asWritten.includes(prop)) return at
-    const done = fillJson(at, sources)
+    const done = fillJson(at, sources, mode)
     missing.push(...done.missing.map((written) => ({ prop, written })))
-    const text = done.missing.length === 0 ? templateIn(done.value) : undefined
+    if (done.sensitive) sensitive.push(prop)
+    const checked = mode === "use" && done.sensitive ? fillJson(at, sources, "show") : done
+    const text = done.missing.length === 0 ? templateIn(checked.value) : undefined
     if (text !== undefined) templated.push({ prop, text })
     return done.value
   }
@@ -202,18 +251,66 @@ export function fillProps<P>(
     written !== null && typeof written === "object" && !Array.isArray(written)
       ? Object.fromEntries(Object.entries(written).map(([prop, at]) => [prop, filled(at, prop)]))
       : filled(written, "")
-  return Result.match(Schema.decodeUnknownResult(props)(entries), {
-    onSuccess: (decoded) => Result.succeed({ value: decoded, missing, templated }),
-    onFailure: (error) => {
-      const [first] = formatIssue(error.issue).issues
-      const [head] = first?.path ?? []
-      const prop = typeof head === "object" ? head.key : head
-      return Result.fail({
-        prop: prop === undefined ? "" : String(prop),
-        message: first?.message ?? error.message,
-      })
-    },
-  })
+  return Result.succeed({ entries, missing, templated, sensitive })
+}
+
+const refusedBy = (error: Schema.SchemaError): RefusedProp => {
+  const [first] = formatIssue(error.issue).issues
+  const [head] = first?.path ?? []
+  const prop = typeof head === "object" ? head.key : head
+  return { prop: prop === undefined ? "" : String(prop), message: first?.message ?? error.message }
+}
+
+const SENSITIVE_REFUSED = "the value it reads is not one it takes"
+
+export function fillProps<P>(
+  props: Schema.Codec<P, unknown>,
+  value: P,
+  sources: FillSources,
+  asWritten: ReadonlyArray<string> = [],
+  mode: EvaluateMode = "show",
+): Result.Result<FilledProps<P>, RefusedProp> {
+  return Result.flatMap(
+    fillEncodedProps(props, value, sources, asWritten, mode),
+    ({ entries, missing, templated, sensitive }) =>
+      Result.match(Schema.decodeUnknownResult(props)(entries), {
+        onSuccess: (decoded) =>
+          Result.succeed({
+            value: decoded,
+            missing,
+            templated,
+            ...(sensitive.length === 0 ? {} : { sensitive }),
+          }),
+        onFailure: (error) => {
+          const refused = refusedBy(error)
+          const reads =
+            refused.prop === "" ? sensitive.length > 0 : sensitive.includes(refused.prop)
+          return Result.fail(
+            mode === "use" && reads
+              ? {
+                  prop: refused.prop,
+                  message: refusalWithoutValue(props, value, sources, asWritten, refused.prop),
+                }
+              : refused,
+          )
+        },
+      }),
+  )
+}
+
+function refusalWithoutValue<P>(
+  props: Schema.Codec<P, unknown>,
+  value: P,
+  sources: FillSources,
+  asWritten: ReadonlyArray<string>,
+  prop: string,
+): string {
+  const shown = fillEncodedProps(props, value, sources, asWritten, "show")
+  if (Result.isFailure(shown)) return SENSITIVE_REFUSED
+  const again = Schema.decodeUnknownResult(props)(shown.success.entries)
+  if (Result.isSuccess(again)) return SENSITIVE_REFUSED
+  const refused = refusedBy(again.failure)
+  return refused.prop === prop ? refused.message : SENSITIVE_REFUSED
 }
 
 function templateIn(value: Schema.Json): string | undefined {

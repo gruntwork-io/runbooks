@@ -1,11 +1,12 @@
 import { type BlockId, type ReachRole, reachIdIssue } from "@runbooks/blocks-core/contract"
 import { cutText } from "../cut-text.ts"
-import { fill, type FillSources } from "../document/fill.ts"
+import { fillText, type FillSources } from "../document/fill.ts"
+import { type OutputValue, sensitiveOutput } from "../domain/exec/outputValues.ts"
 import { references, SHOWN_POLICY, templateOf } from "../document/valueTemplate.ts"
 
 export type RoleId =
   | { readonly _tag: "Own" }
-  | { readonly _tag: "Known"; readonly id: string }
+  | { readonly _tag: "Known"; readonly id: OutputValue }
   | { readonly _tag: "NotNeeded" }
   | { readonly _tag: "Invalid"; readonly problem: string; readonly quoted?: string }
   | {
@@ -30,7 +31,7 @@ export function roleIdOf(
   idProblem?: (id: string) => string | undefined,
 ): RoleId {
   if (role.id === undefined) return { _tag: "Own" }
-  const filled = fill(role.id, sources)
+  const filled = fillText(role.id, sources, "inputs", "use")
   if (filled.missing.length > 0) {
     const blocks = new Set<BlockId>()
     const inputs = new Set<string>()
@@ -46,8 +47,10 @@ export function roleIdOf(
   const id = filled.value.trim()
   if (id !== "") {
     const problem = reachIdIssue(id) ?? idProblem?.(id)
-    return problem === undefined
-      ? { _tag: "Known", id }
+    if (problem === undefined)
+      return { _tag: "Known", id: filled.sensitive ? sensitiveOutput(id) : id }
+    return filled.sensitive
+      ? { _tag: "Invalid", problem }
       : { _tag: "Invalid", problem, quoted: quoted(id) }
   }
   return role.optional === true

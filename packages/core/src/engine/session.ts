@@ -13,6 +13,7 @@ import {
   FiberMap,
   Function,
   Option,
+  Predicate,
   PubSub,
   Redacted,
   Result,
@@ -88,6 +89,12 @@ import {
   statusOf as credentialStatus,
   targetText,
 } from "../credential/lifecycle.ts"
+import {
+  holdContaining,
+  holdDifferences,
+  type HeldRequest,
+  revealRequest,
+} from "../credential/heldRequest.ts"
 import type { CredentialState } from "../credential/lifecycle.ts"
 import type { CredentialEnv } from "../credential/provider.ts"
 import { type ConfigError, ConfigWarning, MAX_ERRORS, type Span } from "../document/configError.ts"
@@ -109,11 +116,13 @@ import type { FileFact } from "../document/files.ts"
 import {
   type FillSources,
   fill,
+  fillEncodedProps,
   fillJson,
   fillMarkdown,
   fillProps,
   jsonHoldsReference,
   type FilledMarkdown,
+  type FilledProps,
 } from "../document/fill.ts"
 import { cutText } from "../cut-text.ts"
 import { noticesWith, type QuestionWords, shownQuestion, shownReadFailure } from "./blockWords.ts"
@@ -747,6 +756,40 @@ const withEnvPrefix = (request: CredentialRequest, prefix: string | undefined): 
           ),
         ],
       }
+
+const notedReads = (sources: FillSources, found: Set<string>): FillSources => ({
+  input: (path) => {
+    const value = sources.input(path)
+    if (Redacted.isRedacted(value)) found.add(templateText(Redacted.value(value)))
+    return value
+  },
+  output: (block, key) => {
+    const value = sources.output(block, key)
+    if (Redacted.isRedacted(value)) found.add(Redacted.value(value))
+    return value
+  },
+})
+
+/** What a credential block's props are with each one that read a sensitive value shown masked, or undefined where a prop is no plain string. */
+const maskedPropsOf = (
+  node: ConfiguredNode,
+  props: unknown,
+  sensitive: ReadonlyArray<string>,
+  sources: FillSources,
+): unknown => {
+  const shown = fillEncodedProps(node.block.props, node.props, sources, [], "show")
+  if (Result.isFailure(shown)) return undefined
+  const { entries } = shown.success
+  if (!Predicate.isObject(props) || !Predicate.isObject(entries)) return undefined
+  const masked: { [prop: string]: unknown } = { ...props }
+  for (const prop of sensitive) {
+    const used = props[prop]
+    const text = entries[prop]
+    if (typeof used !== "string" || typeof text !== "string") return undefined
+    masked[prop] = text
+  }
+  return masked
+}
 
 const repoFiles = (at: RunRoots): { readonly REPO_FILES?: string } =>
   Option.match(at.repository, { onNone: () => ({}), onSome: (ref) => ({ REPO_FILES: ref.path }) })
@@ -3017,10 +3060,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     ]
   }
 
-  const rolesOfCredential = (credential: ConfiguredCredential): ReadonlyArray<RoleRead> => {
+  const rolesOfCredential = (
+    credential: ConfiguredCredential,
+    sources: FillSources = fillSourcesOf(credential.node, signInFormAt),
+  ): ReadonlyArray<RoleRead> => {
     const { reach } = credential.block
     if (reach === undefined) return []
-    const sources = fillSourcesOf(credential.node, signInFormAt)
     return reach.roles(credential.node.props).map((role) => ({
       role,
       id: roleIdOf(role, sources, reach.idProblem),
@@ -3756,8 +3801,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     return changes
   }
 
-  const credentialPropsOf = ({ node }: ConfiguredCredential): Result.Result<unknown, PropError> => {
-    const filled = fillProps(node.block.props, node.props, fillSourcesOf(node, signInFormAt))
+  const credentialPropsOf = (
+    { node }: ConfiguredCredential,
+    sources: FillSources,
+  ): Result.Result<FilledProps<unknown>, PropError> => {
+    const filled = fillProps(node.block.props, node.props, sources, [], "use")
     if (Result.isFailure(filled)) {
       const { prop, message } = filled.failure
       return Result.fail(new PropError({ prop, message: `is refused once filled: ${message}` }))
@@ -3773,7 +3821,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       )
     const [templated] = filled.success.templated.filter(read)
     return templated === undefined
-      ? Result.succeed(filled.success.value)
+      ? Result.succeed(filled.success)
       : Result.fail(
           new PropError({
             prop: templated.prop,
@@ -3782,12 +3830,36 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         )
   }
 
-  const credentialRequestOf = (slot: Slot): Result.Result<CredentialRequest, PropError> => {
+  const credentialRequestOf = (slot: Slot): Result.Result<HeldRequest, PropError> => {
     const credential = credentialSlotAt.get(slot.index)
     if (credential === undefined) throw bugInRunbooksError(`${slot.id} is not a credential block`)
-    return Result.map(credentialPropsOf(credential), (props) =>
-      withEnvPrefix(credential.block.request(props), options.envPrefixes.get(slot.id)),
-    )
+    const { node } = credential
+    const read = new Set<string>()
+    const sources = notedReads(fillSourcesOf(node, signInFormAt), read)
+    return Result.map(credentialPropsOf(credential, sources), (filled) => {
+      const requestFrom = (props: unknown) =>
+        withEnvPrefix(node.block.request(props), options.envPrefixes.get(slot.id))
+      const use = requestFrom(filled.value)
+      if (filled.sensitive === undefined) return use
+      const shown = maskedPropsOf(node, filled.value, filled.sensitive, sources)
+      return (
+        (shown === undefined ? undefined : holdDifferences(use, requestFrom(shown))) ??
+        holdContaining(use, Array.from(read))
+      )
+    })
+  }
+
+  const credentialSecretsOf = (block: BlockId): ReadonlyArray<string> => {
+    const target = slots.find((candidate) => candidate.id === block)
+    const credential = target === undefined ? undefined : credentialSlotAt.get(target.index)
+    if (credential === undefined) return []
+    const { node } = credential
+    const read = new Set<string>()
+    const sources = notedReads(fillSourcesOf(node, signInFormAt), read)
+    fillProps(node.block.props, node.props, sources, [], "use")
+    for (const { id: role } of rolesOfCredential(credential, sources))
+      if (role._tag === "Known" && Redacted.isRedacted(role.id)) read.add(Redacted.value(role.id))
+    return Array.from(read)
   }
 
   const credentialInstructionOf = (slot: Slot): Instruction | undefined => {
@@ -3985,7 +4057,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   const startingOver = new Set<BlockId>()
 
-  const startWith = (index: number): CredentialRequest | undefined => {
+  const startWith = (index: number): HeldRequest | undefined => {
     const slot = slotAt.get(index)
     if (
       instructionMode ||
@@ -4008,7 +4080,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       const started = credentials.requestOf(slot.index)
       if (started === undefined) return []
       const now = blockersOf(slot).length > 0 ? undefined : credentialRequestOf(slot)
-      if (now !== undefined && Result.isSuccess(now) && Equal.equals(now.success, started))
+      if (
+        now !== undefined &&
+        Result.isSuccess(now) &&
+        Equal.equals(revealRequest(now.success), revealRequest(started))
+      )
         return []
       startingOver.add(slot.id)
       emit({ _tag: "CredentialStartedOver", block: slot.id })
@@ -4476,6 +4552,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     network: options.network,
     rereadTrust: options.rereadTrust,
     resuming: resume?.credentials ?? new Map(),
+    secretsRead: credentialSecretsOf,
     roles: (block) => {
       const target = slots.find((candidate) => candidate.id === block)
       const credential = target === undefined ? undefined : credentialSlotAt.get(target.index)
