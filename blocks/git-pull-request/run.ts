@@ -188,10 +188,13 @@ const credentialFor = (
 
 const isRequestOf = (url: string, at: Located): boolean => {
   const page = URL.parse(url)
+  const host = URL.parse(`https://${at.host}`)
   return (
     page !== null &&
-    page.host.toLowerCase() === at.host.toLowerCase() &&
-    page.pathname.toLowerCase().startsWith(`/${at.owner}/${at.repo}/`.toLowerCase())
+    host !== null &&
+    page.hostname.toLowerCase() === host.hostname.toLowerCase() &&
+    (page.port === "" || host.port === "" || page.port === host.port) &&
+    page.pathname.toLowerCase().includes(`/${at.owner}/${at.repo}/`.toLowerCase())
   )
 }
 
