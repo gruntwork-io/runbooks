@@ -1,0 +1,1170 @@
+import { describe, expect, it } from "bun:test"
+import { Deferred, Effect, Exit, Layer, Option, Redacted, Schema, Scope, Stream } from "effect"
+import {
+  BlockId,
+  CredentialError,
+  defineCredential,
+  ReachRole,
+} from "@runbooks/blocks-core/contract"
+import type { CredentialAction } from "../credential/lifecycle.ts"
+import {
+  type CredentialEnv,
+  CredentialProviders,
+  type Identity,
+  type ProviderConfig,
+  type ProviderInfo,
+  type Reached,
+  type SignInEvent,
+  type Target,
+} from "../credential/provider.ts"
+import type { HeldRequest } from "../credential/heldRequest.ts"
+import { MASK, sensitiveOutput } from "../domain/exec/outputValues.ts"
+import type { CredentialProvider } from "../credential/provider.ts"
+import { type EnvSession, type UseEnvSession, withEnvSession } from "../test-utils/envSessions.ts"
+import { firstLeak } from "../test-utils/secretLeaks.ts"
+import {
+  type ProviderCall,
+  type ScriptedProvider,
+  testCredentialProviders,
+} from "../test-utils/TestCredentialProviders.ts"
+import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
+import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
+import { makeRecordingSpawner } from "../test-utils/TestSpawner.ts"
+import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { asCredential } from "../test-utils/views.ts"
+import { makeCredentialStore } from "./credentialStore.ts"
+import { makeCredentials } from "./credentials.ts"
+import { Engine } from "./engine.ts"
+import {
+  BlockView,
+  Caller,
+  EventEnvelope,
+  type EventEnvelope as Envelope,
+  SessionView,
+} from "./protocol.ts"
+
+const RUNBOOK = "/rb/runbook.mdx"
+const blockId = Schema.decodeSync(BlockId)
+
+const HELD = "acct-REAL-0123456789"
+
+const INFO: ProviderInfo = {
+  methods: [
+    {
+      name: "sso",
+      label: "SSO",
+      fields: [{ name: "startUrl", label: "Start URL", required: true, secret: false }],
+    },
+  ],
+  levels: [
+    { name: "account", label: "Account", chosen: "afterSignIn" },
+    { name: "role", label: "Role", chosen: "afterSignIn" },
+  ],
+  sources: [],
+  requirements: ["scopes"],
+  names: ["CLOUD_TOKEN", "CLOUD_ACCOUNT", "account", "token"],
+}
+
+const who = (account: string, role: string | null = "Admin"): Identity => ({
+  principal: `arn:cloud::${account}:role/${role ?? "none"}`,
+  kind: "role",
+  method: "sso",
+  targets: {
+    account: { id: account, name: `acct-${account}` },
+    role: role === null ? null : { id: role, name: role },
+  },
+})
+
+const cloudEnv = (token: string, account = "111"): CredentialEnv => ({
+  values: [
+    { name: "CLOUD_TOKEN", value: Redacted.make(token), sensitive: true, to: ["env"], file: false },
+    {
+      name: "CLOUD_ACCOUNT",
+      value: Redacted.make(account),
+      sensitive: false,
+      to: ["env"],
+      file: false,
+    },
+    {
+      name: "account",
+      value: Redacted.make(account),
+      sensitive: false,
+      to: ["output"],
+      file: false,
+    },
+    { name: "token", value: Redacted.make(token), sensitive: true, to: ["output"], file: false },
+  ],
+  expiresAt: Option.none(),
+})
+
+const found = (identity: Identity, source = "env") =>
+  Effect.succeed(Option.some({ identity, source }))
+
+const credentialError = (kind: CredentialError["kind"], message: string, more = {}) =>
+  new CredentialError({ kind, message, ...more })
+
+const cloud =
+  (script: Partial<ScriptedProvider> = {}) =>
+  (_config: ProviderConfig): ScriptedProvider => ({
+    info: INFO,
+    env: Effect.succeed(cloudEnv("tok-SECRET")),
+    ...script,
+  })
+
+const signedIn = (identity: Identity): SignInEvent => ({ _tag: "SignedIn", identity })
+
+const TENANT_INFO: ProviderInfo = {
+  ...INFO,
+  levels: [
+    { name: "account", label: "Account", chosen: "afterSignIn" },
+    { name: "tenant", label: "Tenant", chosen: "afterSignIn", optional: true, reach: true },
+  ],
+}
+
+const ROLE_DECL = ReachRole
+
+const tenantLogin = defineCredential({
+  name: "HeldLogin",
+  since: "0.1.0",
+  class: "credential",
+  props: Schema.Struct({
+    account: Schema.optionalKey(Schema.String),
+    mode: Schema.optionalKey(
+      Schema.String.check(
+        Schema.makeFilter((text) =>
+          /^(fast|slow|\{\{.*\}\})$/.test(text) ? undefined : `${text} is not a mode`,
+        ),
+      ),
+    ),
+    tenants: Schema.optionalKey(Schema.Array(ROLE_DECL)),
+    note: Schema.optionalKey(Schema.String),
+    form: Schema.optionalKey(Schema.Boolean),
+    detect: Schema.optionalKey(Schema.Boolean),
+  }),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["env"],
+  effects: ["network"],
+  scope: "azure",
+  provider: "cloud",
+  envNames: ["CLOUD_TOKEN", "CLOUD_ACCOUNT"],
+  outputs: () => ({ account: { sensitive: false }, token: { sensitive: true } }),
+  request: (p) => ({
+    detect: p.detect === false ? [] : [{ kind: "env", prefix: Option.none() }],
+    pins: p.account === undefined ? {} : { account: p.account },
+    requirements: [],
+    settings: {},
+    methods: Option.none(),
+    defaultMethod: Option.none(),
+    methodDefaults: {},
+    ...(p.form === true ? { levelLooks: { host: { label: "Host" } } } : {}),
+  }),
+  instruction: () => [],
+  reach: { prop: "tenants", level: "tenant", env: "TENANT_", roles: (p) => p.tenants ?? [] },
+})
+
+let calls: ProviderCall[] = []
+let log: ReadonlyArray<Envelope> = []
+
+const argsOf = (block: string, method: ProviderCall["method"]) =>
+  calls.filter((call) => call.block === block && call.method === method).map((call) => call.args)
+
+const extended = (
+  extra: Partial<CredentialProvider>,
+  scripts: Readonly<Record<string, (config: ProviderConfig) => ScriptedProvider>>,
+): Layer.Layer<CredentialProviders> =>
+  Layer.effect(
+    CredentialProviders,
+    Effect.gen(function* () {
+      const inner = yield* CredentialProviders
+      return {
+        open: (name: string, config: ProviderConfig) =>
+          Effect.map(inner.open(name, config), (provider) => ({ ...provider, ...extra })),
+      }
+    }),
+  ).pipe(Layer.provide(testCredentialProviders(scripts, calls)))
+
+const withCloud = <A>(
+  runbook: string,
+  scripts: Readonly<Record<string, (config: ProviderConfig) => ScriptedProvider>>,
+  use: UseEnvSession<A>,
+  options: {
+    readonly extra?: Partial<CredentialProvider>
+    readonly agents?: boolean
+  } = {},
+): Promise<A> => {
+  calls = []
+  log = []
+  const spawner = makeRecordingSpawner(() => ({ lines: [], exitCode: 0 }))
+  return withEnvSession(
+    {
+      file: RUNBOOK,
+      workingFolders: "/work",
+      processEnvironment: {},
+      fileSystem: makeTestFileSystem({ [RUNBOOK]: runbook }),
+      spawner: spawner.layer,
+      providers:
+        options.extra === undefined
+          ? testCredentialProviders(scripts, calls)
+          : extended(options.extra, scripts),
+      blocks: { HeldLogin: tenantLogin },
+      ...(options.agents === true ? { settings: testSettingsStore({ agentAccess: true }) } : {}),
+    },
+    (rb) =>
+      Effect.gen(function* () {
+        const result = yield* use(rb)
+        log = yield* rb.close
+        return result
+      }),
+  )
+}
+
+const encodeLog = Schema.encodeSync(Schema.toCodecJson(Schema.Array(EventEnvelope)))
+const encodeView = Schema.encodeSync(Schema.toCodecJson(BlockView))
+const encodeSession = Schema.encodeSync(Schema.toCodecJson(SessionView))
+
+const eventsText = (): string => JSON.stringify(encodeLog(log))
+
+const sessionViewOf = Effect.gen(function* () {
+  const engine = yield* Engine
+  const [summary] = yield* engine.listSessions
+  if (summary === undefined) return yield* Effect.die(new Error("no session is open"))
+  return yield* engine.getSession({ session: summary.session })
+})
+
+/** What every client reads of a block now: its view, the session's, and what its outputs are. */
+const clientsRead = (rb: EnvSession, block: string) =>
+  Effect.gen(function* () {
+    const view = yield* rb.view(block)
+    const session = yield* sessionViewOf
+    return JSON.stringify([
+      encodeView(view),
+      encodeSession(session),
+      Object.keys(yield* rb.outputs),
+    ])
+  })
+
+const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
+  Effect.provideService(command, Caller, { origin: "agent" })
+
+const confirm = (approval: string) =>
+  Effect.gen(function* () {
+    const engine = yield* Engine
+    const [open] = yield* engine.listSessions
+    if (open === undefined) throw new Error("No session is open.")
+    return yield* engine.resolveApproval({
+      session: open.session,
+      approval: approval as never,
+      approve: true,
+    })
+  })
+
+const formOf = (name = "acct", value = HELD) =>
+  `<Form id="config">\n\`\`\`yaml\n- name: ${name}\n  type: string\n  sensitive: true\n  default: ${value}\n\`\`\`\n</Form>`
+
+const READS = "{{ .inputs.acct }}"
+
+const noHeldValueIn = (text: string, values: ReadonlyArray<string> = [HELD]) =>
+  expect(firstLeak(text, values)).toBeUndefined()
+
+describe("a credential block whose pin reads a sensitive input (AwsAuth's ssoAccountId, AzureAuth's tenantId)", () => {
+  const runbook = `${formOf()}\n\n<CloudLogin id="cloud" account="${READS}" role="Admin" inputsId="config" />`
+  const following = (config: ProviderConfig): ScriptedProvider => {
+    let pinned = ""
+    return cloud({
+      detect: (_sources, { pins }) => {
+        pinned = pins["account"] ?? ""
+        return found(who(pinned, "Admin"))
+      },
+      select: (targets) => Effect.succeed(who(pinned, targets["role"])),
+    })(config)
+  }
+  const script = { cloud: following }
+
+  it("gives the provider the real value, and shows the identity, the events, the block and the session with it masked", async () => {
+    let read = ""
+    await withCloud(runbook, script, (rb) =>
+      Effect.gen(function* () {
+        const state = yield* rb.until("cloud", "Ready")
+        expect(state).toMatchObject({
+          identity: {
+            principal: `arn:cloud::${MASK}:role/Admin`,
+            targets: { account: { id: MASK, name: `acct-${MASK}` }, role: { id: "Admin" } },
+          },
+        })
+        read = yield* clientsRead(rb, "cloud")
+      }),
+    )
+    expect(argsOf("cloud", "detect")[0]?.[1]).toMatchObject({ pins: { account: HELD } })
+    noHeldValueIn(read)
+    noHeldValueIn(eventsText())
+    expect(eventsText()).toContain(`arn:cloud::${MASK}:role/Admin`)
+  })
+
+  it("shows the same state through get_block as through the event that moved it", async () => {
+    let view: unknown
+    await withCloud(runbook, script, (rb) =>
+      Effect.gen(function* () {
+        const state = yield* rb.until("cloud", "Ready")
+        view = asCredential(yield* rb.view("cloud")).credential
+        expect(view).toEqual(state)
+      }),
+    )
+  })
+
+  it("starts over, with the new real value, when the input it reads changes", async () => {
+    await withCloud(runbook, script, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "Ready")
+        yield* rb.set("config", { acct: "acct-NEXT-9876543210" })
+        expect(yield* rb.submit("config")).toEqual({ _tag: "Submitted" })
+        yield* rb.until("cloud", "Detecting")
+        yield* rb.until("cloud", "Ready")
+      }),
+    )
+    expect(argsOf("cloud", "detect").map(([, constraints]) => constraints)).toMatchObject([
+      { pins: { account: HELD } },
+      { pins: { account: "acct-NEXT-9876543210" } },
+    ])
+    expect(log.filter(({ event }) => event._tag === "CredentialStartedOver")).toHaveLength(1)
+    noHeldValueIn(eventsText(), [HELD, "acct-NEXT-9876543210"])
+  })
+})
+
+describe("a sign-in method's default that reads a sensitive input (AzureAuth's tenantId)", () => {
+  const runbook = `${formOf()}\n\n<CloudLogin id="cloud" detect={false} defaults={{ sso: { startUrl: "${READS}" } }} inputsId="config" />`
+  const SSO = (fields: Record<string, string>): CredentialAction => ({
+    _tag: "SignIn",
+    method: "sso",
+    fields: Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, Redacted.make(v)])),
+  })
+  const script = {
+    cloud: cloud({
+      signIn: () => Stream.make(signedIn(who("111"))),
+      targets: () => Effect.succeed([{ id: "Admin", name: "Admin" }]),
+      select: (targets) => Effect.succeed(who("111", targets["role"])),
+    }),
+  }
+  const startUrlGiven = () => {
+    const [, fields] = argsOf("cloud", "signIn")[0] ?? []
+    const given = (fields as Record<string, Redacted.Redacted<string>> | undefined)?.["startUrl"]
+    return given === undefined ? undefined : Redacted.value(given)
+  }
+
+  it("shows the default as <redacted>", async () => {
+    let read = ""
+    await withCloud(runbook, script, (rb) =>
+      Effect.gen(function* () {
+        const state = yield* rb.until("cloud", "SignedOut")
+        expect(state._tag === "SignedOut" && state.methods[0]?.defaults).toEqual({ startUrl: MASK })
+        read = yield* clientsRead(rb, "cloud")
+      }),
+    )
+    noHeldValueIn(read)
+    noHeldValueIn(eventsText())
+  })
+
+  it("signs in with the real value when the form sends the default back untouched", async () => {
+    await withCloud(runbook, script, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "SignedOut")
+        yield* rb.act("cloud", SSO({ startUrl: MASK }))
+        yield* rb.until("cloud", "Ready")
+      }),
+    )
+    expect(startUrlGiven()).toBe(HELD)
+    noHeldValueIn(eventsText())
+  })
+
+  it("signs in with the real value when the form sends no field", async () => {
+    await withCloud(runbook, script, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "SignedOut")
+        yield* rb.act("cloud", SSO({}))
+        yield* rb.until("cloud", "Ready")
+      }),
+    )
+    expect(startUrlGiven()).toBe(HELD)
+  })
+
+  it("signs in with what a person typed over the default", async () => {
+    await withCloud(runbook, script, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "SignedOut")
+        yield* rb.act("cloud", SSO({ startUrl: "https://typed.example/start" }))
+        yield* rb.until("cloud", "Ready")
+      }),
+    )
+    expect(startUrlGiven()).toBe("https://typed.example/start")
+  })
+})
+
+describe("a credential block that reads a sensitive input, whose provider lists a target with its value", () => {
+  const ACCOUNTS: ReadonlyArray<Target> = [
+    { id: HELD, name: `Held ${HELD}` },
+    { id: "222", name: "Other" },
+  ]
+  const runbook = `${formOf()}\n\n<CloudLogin id="cloud" detect={false} region="${READS}" inputsId="config" />`
+  const SSO: CredentialAction = { _tag: "SignIn", method: "sso", fields: {} }
+  const listing = (accounts = ACCOUNTS) =>
+    cloud({
+      signIn: () => Stream.make(signedIn({ ...who("111"), targets: {} })),
+      targets: (level) =>
+        Effect.succeed(level === "account" ? accounts : [{ id: "Admin", name: "Admin" }]),
+      select: (targets) => Effect.succeed(who(targets["account"] ?? "", targets["role"])),
+    })
+  const choosing = (rb: EnvSession) =>
+    Effect.gen(function* () {
+      yield* rb.until("cloud", "SignedOut")
+      yield* rb.act("cloud", SSO)
+      return yield* rb.until("cloud", "ChoosingTarget")
+    })
+
+  it("opens the provider with the real value in its settings, and shows each option with the value masked", async () => {
+    let read = ""
+    await withCloud(runbook, { cloud: listing() }, (rb) =>
+      Effect.gen(function* () {
+        const state = yield* choosing(rb)
+        expect(state._tag === "ChoosingTarget" && state.options).toEqual([
+          { id: MASK, name: `Held ${MASK}` },
+          { id: "222", name: "Other" },
+        ])
+        read = yield* clientsRead(rb, "cloud")
+      }),
+    )
+    expect(argsOf("cloud", "open")[0]?.[1]).toMatchObject({ settings: { defaultRegion: HELD } })
+    noHeldValueIn(read)
+    noHeldValueIn(eventsText())
+  })
+
+  it("maps a ChooseTarget with the masked id to the real target, and chooses it", async () => {
+    await withCloud(runbook, { cloud: listing() }, (rb) =>
+      Effect.gen(function* () {
+        yield* choosing(rb)
+        expect(
+          yield* rb.act("cloud", { _tag: "ChooseTarget", level: "account", id: MASK }),
+        ).toEqual({ _tag: "Accepted" })
+        yield* rb.until("cloud", "ChoosingTarget")
+        yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "Admin" })
+        yield* rb.until("cloud", "Ready")
+      }),
+    )
+    expect(argsOf("cloud", "select")).toEqual([[{ account: HELD, role: "Admin" }]])
+    noHeldValueIn(eventsText())
+  })
+
+  it("refuses a masked id that two targets share, listing the offered ids masked, and chooses nothing", async () => {
+    const twins = [
+      { id: HELD, name: "one" },
+      { id: HELD.toUpperCase(), name: "two" },
+    ]
+    await withCloud(runbook, { cloud: listing(twins) }, (rb) =>
+      Effect.gen(function* () {
+        yield* choosing(rb)
+        const refused = yield* rb.act("cloud", { _tag: "ChooseTarget", level: "account", id: MASK })
+        expect(refused).toEqual({
+          _tag: "NotOffered",
+          field: "id",
+          value: MASK,
+          offered: [MASK, MASK],
+        })
+        expect(asCredential(yield* rb.view("cloud")).credential?._tag).toBe("ChoosingTarget")
+      }),
+    )
+    expect(argsOf("cloud", "select")).toEqual([])
+    noHeldValueIn(eventsText())
+  })
+
+  it("lists the masked ids of the targets on a refusal of an id that is none of them, not the real ones", async () => {
+    await withCloud(runbook, { cloud: listing() }, (rb) =>
+      Effect.gen(function* () {
+        yield* choosing(rb)
+        const refused = yield* rb.act("cloud", {
+          _tag: "ChooseTarget",
+          level: "account",
+          id: "nope",
+        })
+        expect(refused).toEqual({
+          _tag: "NotOffered",
+          field: "id",
+          value: "nope",
+          offered: [MASK, "222"],
+        })
+      }),
+    )
+  })
+
+  it("holds an agent's ChooseTarget for approval naming the masked id and name, and chooses the real target once approved", async () => {
+    await withCloud(
+      runbook,
+      { cloud: listing() },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* choosing(rb)
+          const asked = yield* asAgent(
+            rb.act("cloud", { _tag: "ChooseTarget", level: "account", id: MASK }),
+          )
+          if (asked._tag !== "AwaitingApproval") throw new Error(`Not awaiting: ${asked._tag}`)
+          const view = asCredential(yield* rb.view("cloud"))
+          expect(view.approval).toMatchObject({
+            action: "ChooseTarget",
+            target: { level: "account", id: MASK, name: `Held ${MASK}` },
+          })
+          noHeldValueIn(JSON.stringify(encodeView(view)))
+          expect(argsOf("cloud", "select")).toEqual([])
+          yield* confirm(asked.approval)
+          yield* rb.until("cloud", "ChoosingTarget")
+          yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "Admin" })
+          yield* rb.until("cloud", "Ready")
+        }),
+      { agents: true },
+    )
+    expect(argsOf("cloud", "select")).toEqual([[{ account: HELD, role: "Admin" }]])
+    noHeldValueIn(eventsText())
+  })
+})
+
+describe("a credential block that reads a sensitive input, whose sign-in form lists a target with its value", () => {
+  const HOSTS: ReadonlyArray<Target> = [
+    { id: HELD, name: `Held ${HELD}` },
+    { id: "gitlab.com", name: "GitLab" },
+  ]
+  const FORM_INFO: ProviderInfo = {
+    ...INFO,
+    levels: [{ name: "host", label: "Host", chosen: "beforeSignIn" }],
+  }
+  const atHost = (host: string): Identity => ({
+    principal: "octocat",
+    kind: "user",
+    method: "sso",
+    targets: { host: { id: host, name: host } },
+  })
+  const runbook = `${formOf()}\n\n<HeldLogin id="cloud" form note="${READS}" inputsId="config" />`
+  const provider = cloud({
+    info: FORM_INFO,
+    detect: () => Effect.succeed(Option.none()),
+    targets: () => Effect.succeed(HOSTS),
+    signIn: (_method, _fields, { pins }) => Stream.make(signedIn(atHost(pins["host"] ?? ""))),
+  })
+  const SIGN_IN = (targets: Record<string, string>): CredentialAction => ({
+    _tag: "SignIn",
+    method: "sso",
+    fields: { startUrl: Redacted.make("https://x.example") },
+    targets,
+  })
+
+  it("lists each option masked in the form", async () => {
+    let read = ""
+    await withCloud(runbook, { cloud: () => provider({} as ProviderConfig) }, (rb) =>
+      Effect.gen(function* () {
+        const state = yield* rb.until("cloud", "SignedOut")
+        expect(state._tag === "SignedOut" && state.choices?.[0]?.options).toEqual([
+          { id: MASK, name: `Held ${MASK}` },
+          { id: "gitlab.com", name: "GitLab" },
+        ])
+        read = yield* clientsRead(rb, "cloud")
+      }),
+    )
+    noHeldValueIn(read)
+    noHeldValueIn(eventsText())
+  })
+
+  it("signs in at the real target when SignIn names the masked id in targets", async () => {
+    await withCloud(runbook, { cloud: () => provider({} as ProviderConfig) }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "SignedOut")
+        expect(yield* rb.act("cloud", SIGN_IN({ host: MASK }))).toEqual({ _tag: "Accepted" })
+        yield* rb.until("cloud", "Ready")
+      }),
+    )
+    expect(argsOf("cloud", "signIn")[0]?.[2]).toMatchObject({ pins: { host: HELD } })
+    noHeldValueIn(eventsText())
+  })
+
+  it("looks again at the real target when CheckAgain names the masked id in targets", async () => {
+    await withCloud(runbook, { cloud: () => provider({} as ProviderConfig) }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "SignedOut")
+        expect(yield* rb.act("cloud", { _tag: "CheckAgain", targets: { host: MASK } })).toEqual({
+          _tag: "Accepted",
+        })
+        yield* rb.until("cloud", "Detecting")
+        yield* rb.until("cloud", "SignedOut")
+      }),
+    )
+    const detects = argsOf("cloud", "detect").map(([, constraints]) => constraints)
+    expect(detects.at(-1)).toMatchObject({ pins: { host: HELD } })
+  })
+
+  it("refuses a masked id that two targets share in SignIn's targets, and signs in nowhere", async () => {
+    const twins = [
+      { id: HELD, name: "one" },
+      { id: HELD.toUpperCase(), name: "two" },
+    ]
+    const twinned = cloud({
+      info: FORM_INFO,
+      detect: () => Effect.succeed(Option.none()),
+      targets: () => Effect.succeed(twins),
+    })
+    await withCloud(runbook, { cloud: twinned }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "SignedOut")
+        const refused = yield* rb.act("cloud", SIGN_IN({ host: MASK }))
+        expect(refused._tag).toBe("NotOffered")
+        expect(refused._tag === "NotOffered" && refused.offered).toEqual([MASK, MASK])
+      }),
+    )
+    expect(argsOf("cloud", "signIn")).toEqual([])
+    noHeldValueIn(eventsText())
+  })
+})
+
+describe("a credential block that reads a sensitive input, whose provider asks for a sign-in to a target with its value", () => {
+  const TENANT = HELD
+  const TENANTS: ProviderInfo = {
+    ...INFO,
+    levels: [
+      { name: "account", label: "Account", chosen: "afterSignIn" },
+      { name: "tenant", label: "Tenant", chosen: "afterSignIn", reach: true },
+    ],
+  }
+  const runbook = `${formOf()}\n\n<HeldLogin id="cloud" note="${READS}" inputsId="config" />`
+  const needing = (config: ProviderConfig): ScriptedProvider => {
+    let listed = 0
+    return cloud({
+      info: TENANTS,
+      detect: () => found({ ...who("111"), targets: { account: { id: "111", name: "111" } } }),
+      targets: (level) =>
+        level !== "tenant"
+          ? Effect.succeed([])
+          : ++listed === 1
+            ? Effect.fail(
+                credentialError("interactionRequired", `Sign in to ${TENANT} first.`, {
+                  interaction: { level: "tenant", id: TENANT, name: `Tenant ${TENANT}` },
+                }),
+              )
+            : Effect.succeed([{ id: "other", name: "Other" }]),
+      select: () => Effect.succeed(who("111")),
+    })(config)
+  }
+
+  it("shows the target to sign in to masked, and signs in to the real one when SignInTo names the masked id", async () => {
+    const signedInTo: Array<readonly [string, string]> = []
+    let read = ""
+    await withCloud(
+      runbook,
+      { cloud: needing },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Found")
+          yield* rb.act("cloud", { _tag: "Confirm" })
+          const state = yield* rb.until("cloud", "ChoosingTarget")
+          expect(state._tag === "ChoosingTarget" && state.needsSignIn).toMatchObject({
+            id: MASK,
+            name: `Tenant ${MASK}`,
+          })
+          read = yield* clientsRead(rb, "cloud")
+          expect(yield* rb.act("cloud", { _tag: "SignInTo", level: "tenant", id: MASK })).toEqual({
+            _tag: "Accepted",
+          })
+          yield* rb.until("cloud", "SigningInTo")
+        }),
+      {
+        extra: {
+          signInTo: (level, id) => {
+            signedInTo.push([level, id])
+            return Stream.make({ _tag: "Waiting" as const })
+          },
+        },
+      },
+    )
+    expect(signedInTo).toEqual([["tenant", TENANT]])
+    noHeldValueIn(read)
+    noHeldValueIn(eventsText())
+  })
+})
+
+describe("a tenant role whose id reads a sensitive input (AzureAuth's tenants)", () => {
+  const runbook = `${formOf()}\n\n<HeldLogin id="tenants" tenants={[{ role: "prod", id: "${READS}" }, { role: "dev", id: "plain-tenant-id" }]} inputsId="config" />\n\n<Run id="deploy" command="deploy" envFrom={["tenants"]} />`
+  const provider = (_config: ProviderConfig) =>
+    cloud({
+      info: TENANT_INFO,
+      detect: () =>
+        found({
+          ...who("111"),
+          targets: { account: { id: "111", name: "111" }, tenant: { id: "home", name: "Home" } },
+        }),
+    })(_config)
+  const asked: Array<readonly [string, ReadonlyArray<string>]> = []
+  const extra = {
+    reach: (level: string, ids: ReadonlyArray<string>) => {
+      asked.push([level, ids])
+      return Effect.succeed(
+        ids.map((id): Reached => ({ id, status: "reachable", name: `Tenant ${id}` })),
+      )
+    },
+  }
+  const settled = (rb: EnvSession) =>
+    Effect.gen(function* () {
+      yield* rb.until("tenants", "Found")
+      yield* rb.act("tenants", { _tag: "Confirm" })
+      for (let tries = 0; tries < 6; tries++) {
+        const state = yield* rb.until("tenants", "Ready")
+        if (state._tag === "Ready" && state.reach?.every((row) => row.status === "reachable"))
+          return state
+      }
+      return yield* Effect.die(new Error("the rows were never checked"))
+    })
+
+  it("checks the tenant with the real id, shows its row masked, and gives a run the real id in its variable", async () => {
+    asked.length = 0
+    let read = ""
+    await withCloud(
+      runbook,
+      { cloud: provider },
+      (rb) =>
+        Effect.gen(function* () {
+          const state = yield* settled(rb)
+          expect(state._tag === "Ready" && state.reach?.map(({ role, id }) => [role, id])).toEqual([
+            ["prod", MASK],
+            ["dev", "plain-tenant-id"],
+          ])
+          read = yield* clientsRead(rb, "tenants")
+          expect(yield* rb.run("deploy")).toEqual({ _tag: "Done", outcome: "success" })
+          expect(rb.envOf("deploy")).toMatchObject({
+            TENANT_PROD: HELD,
+            TENANT_DEV: "plain-tenant-id",
+          })
+        }),
+      { extra },
+    )
+    expect(asked.flatMap(([level, ids]) => ids.map((id) => [level, id]))).toEqual(
+      expect.arrayContaining([
+        ["tenant", HELD],
+        ["tenant", "plain-tenant-id"],
+      ]),
+    )
+    noHeldValueIn(read)
+    noHeldValueIn(eventsText())
+  })
+
+  it("keeps the name the provider gave a tenant free of the real id", async () => {
+    let rows: unknown
+    await withCloud(
+      runbook,
+      { cloud: provider },
+      (rb) =>
+        Effect.gen(function* () {
+          const state = yield* settled(rb)
+          rows = state._tag === "Ready" ? state.reach : undefined
+        }),
+      { extra },
+    )
+    noHeldValueIn(JSON.stringify(rows))
+  })
+})
+
+describe("what a credential block's outputs hold when its provider gives a sensitive value it read", () => {
+  const runbook = `${formOf()}\n\n<CloudLogin id="cloud" account="${READS}" role="Admin" inputsId="config" />`
+  const giving = (account: string) => ({
+    cloud: cloud({
+      detect: (_sources, { pins }) => found(who(pins["account"] ?? "", "Admin")),
+      select: (targets) => Effect.succeed(who(targets["account"] ?? "", targets["role"])),
+      env: Effect.succeed(cloudEnv("tok-SECRET", account)),
+    }),
+  })
+
+  const outputOf = (view: BlockView | undefined, key: string) =>
+    view !== undefined && "outputs" in view ? view.outputs[key] : undefined
+
+  const publishedAccount = () =>
+    log.flatMap(({ event }) =>
+      event._tag === "OutputsPublished" && event.block === blockId("cloud")
+        ? [event.outputs["account"]]
+        : [],
+    )
+
+  it("hides an output equal to the value, in the block's view, in the event and in the outputs", async () => {
+    let view: BlockView | undefined
+    let outputs: unknown
+    await withCloud(runbook, giving(HELD), (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "Ready")
+        view = yield* rb.view("cloud")
+        outputs = yield* rb.outputs
+      }),
+    )
+    expect(outputOf(view, "account")).toEqual({ _tag: "Hidden" })
+    expect(publishedAccount()).toEqual([{ _tag: "Hidden" }])
+    noHeldValueIn(JSON.stringify(outputs))
+    noHeldValueIn(eventsText())
+  })
+
+  it("hides it when the provider gives the value in another case", async () => {
+    let view: BlockView | undefined
+    await withCloud(runbook, giving(HELD.toUpperCase()), (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "Ready")
+        view = yield* rb.view("cloud")
+      }),
+    )
+    expect(outputOf(view, "account")).toEqual({ _tag: "Hidden" })
+    expect(publishedAccount()).toEqual([{ _tag: "Hidden" }])
+  })
+
+  it("leaves an output that holds none of the values plain", async () => {
+    let view: BlockView | undefined
+    await withCloud(runbook, giving("333"), (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "Ready")
+        view = yield* rb.view("cloud")
+      }),
+    )
+    expect(outputOf(view, "account")).toEqual({ _tag: "Shown", value: "333" })
+    expect(publishedAccount()).toEqual([{ _tag: "Shown", value: "333" }])
+  })
+
+  it("gives a task that reads the output the real value", async () => {
+    await withCloud(
+      `${runbook}\n\n<Run id="deploy" command="deploy" envFrom={["cloud"]} />`,
+      giving(HELD),
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          expect(yield* rb.run("deploy")).toEqual({ _tag: "Done", outcome: "success" })
+          expect(rb.envOf("deploy")).toMatchObject({ CLOUD_ACCOUNT: HELD })
+        }),
+    )
+  })
+})
+
+describe("what a provider's words and a task's failure show of a value the block read", () => {
+  const SSO: CredentialAction = { _tag: "SignIn", method: "sso", fields: {} }
+  const textOf = (rb: EnvSession) => clientsRead(rb, "cloud")
+
+  it("scrubs a provider's sign-in error that quotes the value, in the value's own case or another", async () => {
+    for (const quoted of [HELD, HELD.toUpperCase()]) {
+      let read = ""
+      let message = ""
+      await withCloud(
+        `${formOf()}\n\n<CloudLogin id="cloud" detect={false} region="${READS}" inputsId="config" />`,
+        {
+          cloud: cloud({
+            signIn: () =>
+              Stream.fail(credentialError("providerFailed", `The login of ${quoted} was refused.`)),
+          }),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("cloud", "SignedOut")
+            yield* rb.act("cloud", SSO)
+            const state = yield* rb.until("cloud", "Unavailable")
+            message = state._tag === "Unavailable" ? state.error.message : ""
+            read = yield* textOf(rb)
+          }),
+      )
+      expect(message).toStartWith("The login of ")
+      noHeldValueIn(message)
+      noHeldValueIn(read)
+      noHeldValueIn(eventsText())
+    }
+  })
+
+  describe("a task whose run asks the credential block for its values", () => {
+    const failingEnv = (message: string) => {
+      let given = 0
+      return Effect.suspend(() =>
+        ++given === 1
+          ? Effect.succeed(cloudEnv("tok-SECRET"))
+          : Effect.fail(credentialError("providerFailed", message)),
+      )
+    }
+    const runWith = (value: string, message: string) =>
+      withCloud(
+        `${formOf("acct", value)}\n\n<CloudLogin id="cloud" account="${READS}" role="Admin" inputsId="config" />\n\n<Run id="deploy" command="deploy" envFrom={["cloud"]} />`,
+        {
+          cloud: cloud({
+            detect: (_sources, { pins }) => found(who(pins["account"] ?? "", "Admin")),
+            select: (targets) => Effect.succeed(who(targets["account"] ?? "", targets["role"])),
+            env: failingEnv(message),
+          }),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("cloud", "Ready")
+            yield* rb.start("deploy")
+            const status = yield* rb.wait("deploy")
+            return { status, read: yield* clientsRead(rb, "deploy") }
+          }),
+      )
+    const failureOf = (status: { readonly _tag: string } | undefined) => {
+      if (status?._tag !== "Failed") throw new Error(`The run was ${status?._tag}.`)
+      return JSON.stringify(status)
+    }
+
+    it("fails the run without the value the provider's words quote", async () => {
+      const { status, read } = await runWith(HELD, `denied for ${HELD}`)
+      const failure = failureOf(status)
+      expect(failure).toContain("cloud could not give the run its credentials")
+      noHeldValueIn(failure)
+      noHeldValueIn(read)
+      noHeldValueIn(eventsText())
+    })
+
+    it("fails the run without the value in another case", async () => {
+      const { status } = await runWith(HELD, `denied for ${HELD.toUpperCase()}`)
+      noHeldValueIn(failureOf(status))
+    })
+
+    it("fails the run without a value of under 8 characters that is the whole message", async () => {
+      const { status } = await runWith("ab12", "ab12")
+      expect(failureOf(status)).not.toContain("ab12")
+    })
+
+    it("keeps a value of under 8 characters that is only a word in the message", async () => {
+      const { status } = await runWith("ab12", "denied for ab12 today")
+      expect(failureOf(status)).toContain("denied for ab12 today")
+    })
+  })
+
+  it("fails a task that asks for the git credential without the value the provider's words quote", async () => {
+    const URL = "https://github.com/acme/infra.git"
+    const HOST_INFO: ProviderInfo = {
+      ...INFO,
+      levels: [{ name: "host", label: "Host", chosen: "beforeSignIn" }],
+      names: ["GITHUB_TOKEN", "GITLAB_TOKEN", "user"],
+    }
+    let envCalls = 0
+    let failure = ""
+    await withCloud(
+      `${formOf()}\n\n<GitLogin id="git" host="${READS}" inputsId="config" />\n\n<Clone id="clone" url="${URL}" gitAuthId="git" />`,
+      {
+        git: cloud({
+          info: HOST_INFO,
+          signIn: (_method, _fields, { pins }) =>
+            Stream.make(
+              signedIn({
+                principal: "octocat",
+                kind: "user",
+                method: "sso",
+                targets: { host: { id: pins["host"] ?? "", name: pins["host"] ?? "" } },
+              }),
+            ),
+          env: Effect.suspend(() =>
+            ++envCalls === 1
+              ? Effect.succeed({
+                  values: [
+                    {
+                      name: "GITHUB_TOKEN",
+                      value: Redacted.make("ghp-SECRET"),
+                      sensitive: true,
+                      to: ["env" as const],
+                      file: false,
+                    },
+                  ],
+                  expiresAt: Option.none(),
+                })
+              : Effect.fail(credentialError("providerFailed", `refused host ${HELD} today`)),
+          ),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("git", "SignedOut")
+          yield* rb.act("git", SSO)
+          yield* rb.until("git", "Ready")
+          yield* rb.start("clone")
+          failure = JSON.stringify(yield* rb.wait("clone"))
+        }),
+    )
+    expect(failure).toContain("could not give the run its git credential")
+    noHeldValueIn(failure)
+    noHeldValueIn(eventsText())
+  })
+})
+
+describe("a credential prop that the block's schema or a template refuses once filled", () => {
+  const statusError = (rb: EnvSession, block: string) =>
+    Effect.map(rb.status(block), (status) =>
+      status?._tag === "Failed" && status.error._tag === "PropError" ? status.error : undefined,
+    )
+
+  it("refuses a sensitive value the prop's schema does not take, naming no part of it", async () => {
+    let sensitive: { prop: string; message: string } | undefined
+    let plain: { prop: string; message: string } | undefined
+    await withCloud(
+      `${formOf()}\n\n<Form id="open">\n\`\`\`yaml\n- name: kind\n  type: string\n  default: kind-PLAIN-QWERTY\n\`\`\`\n</Form>\n\n<HeldLogin id="secret" mode="${READS}" inputsId="config" />\n\n<HeldLogin id="open-mode" mode="{{ .inputs.kind }}" inputsId="open" />`,
+      { cloud: cloud() },
+      (rb) =>
+        Effect.gen(function* () {
+          sensitive = yield* statusError(rb, "secret")
+          plain = yield* statusError(rb, "open-mode")
+        }),
+    )
+    expect(sensitive?.prop).toBe("mode")
+    expect(sensitive?.message).toStartWith("is refused once filled")
+    expect(sensitive?.message).toContain("is not a mode")
+    noHeldValueIn(sensitive?.message ?? "")
+    noHeldValueIn(eventsText())
+    expect(plain?.prop).toBe("mode")
+    expect(plain?.message).toContain("kind-PLAIN-QWERTY")
+  })
+
+  it("refuses a sensitive value that holds {{ }} with no position, and a plain one with its position", async () => {
+    const written = "{{ tok-FAKESECRET }}"
+    const form = (id: string, sensitive: boolean) =>
+      `<Form id="${id}">\n\`\`\`yaml\n- name: value\n  type: string\n  sensitive: ${sensitive}\n\`\`\`\n</Form>`
+    let messages: Array<string | undefined> = []
+    await withCloud(
+      [
+        form("secrets", true),
+        form("plain", false),
+        '<CloudLogin id="held" account="{{ .inputs.value }}" inputsId="secrets" />',
+        '<CloudLogin id="open" account="{{ .inputs.value }}" inputsId="plain" />',
+      ].join("\n\n"),
+      { cloud: cloud({ detect: () => found(who("111")) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.set("secrets", { value: written })
+          yield* rb.submit("secrets")
+          yield* rb.set("plain", { value: "{{x}}" })
+          yield* rb.submit("plain")
+          messages = [
+            (yield* statusError(rb, "held"))?.message,
+            (yield* statusError(rb, "open"))?.message,
+          ]
+        }),
+    )
+    expect(messages).toEqual([
+      "is refused once filled: it still holds {{ }}, which nothing fills in.",
+      "is refused once filled: it still holds {{ }} at character 1, which nothing fills in.",
+    ])
+    noHeldValueIn(eventsText(), [written])
+  })
+})
+
+describe("a credential block started with a request, then given the same request with other values sensitive", () => {
+  const id = blockId("cloud")
+  const block = TOY_REGISTRY.CloudLogin
+  const plain: HeldRequest = block.request({ account: HELD, role: "Admin" })
+  const held: HeldRequest = {
+    ...plain,
+    pins: { account: sensitiveOutput(HELD), role: "Admin" },
+  }
+
+  const started = <A>(
+    scripts: Readonly<Record<string, (config: ProviderConfig) => ScriptedProvider>>,
+    use: (
+      credentials: ReturnType<typeof makeCredentials>,
+      emitted: Array<unknown>,
+      open: CredentialProviders["Service"]["open"],
+    ) => Effect.Effect<A>,
+  ): Promise<A> => {
+    calls = []
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        const scope = yield* Scope.make()
+        const providers = yield* CredentialProviders
+        const ready = yield* Deferred.make<void>()
+        const emitted: Array<unknown> = []
+        const credentials = makeCredentials([{ index: 0, id, block, outputs: block.outputs({}) }], {
+          update: (change) =>
+            Effect.suspend(() => {
+              const result = change((event) => emitted.push(event))
+              return credentials.stateOf(0)?._tag === "Ready"
+                ? Effect.as(Deferred.succeed(ready, undefined), result)
+                : Effect.succeed(result)
+            }),
+          sourceRun: () => ({ _tag: "Pending" }),
+          sourceEnded: () => Effect.never,
+          scope,
+          stateFolder: "/state/s1",
+          environment: () => new Map(),
+          environmentNow: () => Effect.succeed(new Map()),
+          secrets: [],
+          store: makeCredentialStore([id]),
+          network: Effect.succeed({ caBundleFile: Option.none(), proxy: Option.none() }),
+          rereadTrust: Effect.void,
+          resuming: new Map(),
+          roles: () => [],
+          unlocked: (work) => work,
+          usersOf: () => [],
+          secretsRead: () => [],
+          closing: () => false,
+        })
+        const startedBlocks = credentials.enter(
+          () => plain,
+          () => {},
+        )
+        yield* credentials.begin(startedBlocks, providers.open)
+        yield* Deferred.await(ready)
+        const result = yield* use(credentials, emitted, providers.open)
+        yield* Scope.close(scope, Exit.void)
+        return result
+      }).pipe(Effect.provide(testCredentialProviders(scripts, calls))),
+    )
+  }
+
+  const detecting = {
+    cloud: cloud({
+      detect: (_sources, { pins }) => found(who(pins["account"] ?? "", "Admin")),
+      select: (targets) => Effect.succeed(who(targets["account"] ?? "", targets["role"])),
+    }),
+  }
+
+  it("announces the state with the value masked, keeps the sign-in and its provider as they are, and holds the new request", async () => {
+    await started(detecting, (credentials, emitted) =>
+      Effect.sync(() => {
+        const before = calls.map((call) => call.method)
+        const readyBefore = credentials.stateOf(0)
+        emitted.length = 0
+        credentials.retake(0, held, (event) => emitted.push(event))
+        expect(credentials.stateOf(0)).toBe(readyBefore)
+        expect(credentials.requestOf(0)).toBe(held)
+        expect(calls.map((call) => call.method)).toEqual(before)
+        expect(emitted).toHaveLength(1)
+        expect(emitted[0]).toMatchObject({
+          _tag: "CredentialChanged",
+          block: id,
+          state: { _tag: "Ready", identity: { principal: `arn:cloud::${MASK}:role/Admin` } },
+        })
+        noHeldValueIn(JSON.stringify(emitted))
+        expect(JSON.stringify(readyBefore)).toContain(HELD)
+      }),
+    )
+  })
+
+  it("shows a state it holds a value in masked once the request holds it as sensitive, and resumes the saved sign-in with its real identity", async () => {
+    await started(detecting, (credentials, _emitted, open) =>
+      Effect.gen(function* () {
+        credentials.retake(0, held, () => {})
+        const state = credentials.shown(0, credentials.stateOf(0))
+        expect(state?._tag === "Ready" && state.identity.principal).toBe(
+          `arn:cloud::${MASK}:role/Admin`,
+        )
+        yield* credentials.restart(0)
+        expect(credentials.storeSizes().resuming).toBe(1)
+        yield* credentials.begin(
+          credentials.enter(
+            () => held,
+            () => {},
+          ),
+          open,
+        )
+        for (let tries = 0; tries < 50 && credentials.stateOf(0)?._tag !== "Ready"; tries++)
+          yield* Effect.sleep(10)
+        const resumed = argsOf("cloud", "detect").at(-1)?.[0]
+        expect(resumed).toMatchObject([{ kind: "values", from: id }])
+        const ready = credentials.stateOf(0)
+        expect(ready?._tag === "Ready" && ready.identity.principal).toBe(
+          `arn:cloud::${HELD}:role/Admin`,
+        )
+        const shown = credentials.shown(0, ready)
+        expect(shown?._tag === "Ready" && shown.identity.principal).toBe(
+          `arn:cloud::${MASK}:role/Admin`,
+        )
+      }),
+    )
+  })
+})
