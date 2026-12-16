@@ -97,7 +97,11 @@ export function GitPullRequestView({
   const [attempt, setAttempt] = useState(0)
   const [open, setOpen] = useState(false)
   const [pushOpen, setPushOpen] = useState(false)
-  const opened = instructionMode ? undefined : foldedFindings(status, findings)
+  const opened = instructionMode
+    ? undefined
+    : status?._tag === "Failed"
+      ? findings
+      : foldedFindings(status, findings)
   const [said, setSaid] = useState<{ readonly url: string; readonly headline: Headline }>()
   const fresh = opened === undefined ? undefined : headlineOf(opened)
   if (

@@ -338,9 +338,9 @@ interface CloneAuth {
 const AGAIN = "run this block again"
 
 const refusalOf =
-  (auth: CloneAuth | undefined) =>
+  (auth: CloneAuth | undefined, operation: "clone" | "push") =>
   (failure: GitFailure): AccessRefusal | undefined =>
-    auth === undefined ? undefined : accessRefusal(failure, auth, AGAIN)
+    auth === undefined ? undefined : accessRefusal(failure, auth, AGAIN, operation)
 
 const tokenFor = (
   url: string,
@@ -732,7 +732,7 @@ const clone = (
                     ? (failure) =>
                         hostKeyHint(url)(failure) + signInHint(url, input.gitCredential)(failure)
                     : lackingHint,
-                  refusalOf(auth),
+                  refusalOf(auth, "clone"),
                 ),
           { concurrency: 1 },
         ),
@@ -1420,7 +1420,7 @@ const seeded = (
               `push ${named} to ${shown}`,
               (failure) =>
                 hostKeyHint(url)(failure) + signInHint(url, input.gitCredential)(failure),
-              refusalOf(auth),
+              refusalOf(auth, "push"),
             ),
           ),
           Effect.onError(() => undo),

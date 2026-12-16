@@ -20,6 +20,7 @@ export const accessRefusal = (
   failure: GitFailure,
   { provider, host, source, variable }: GitAccess,
   again: string,
+  operation: "clone" | "push",
 ): AccessRefusal | undefined => {
   const name = PROVIDER_NAMES[provider]
   const at = `${name} at ${host}`
@@ -30,7 +31,7 @@ export const accessRefusal = (
     case "authenticationRefused":
       return {
         text: failure.forbidden
-          ? `${at} answered 403: it accepted this block's token, but doesn't let it use the repository. Check that the token's account has access to the repository, and that the token has the permission or scope it needs, such as write access for a push. Then ${again}.`
+          ? `${at} answered 403: it accepted ${source === undefined ? `the token in ${token}` : "this block's token"}, but doesn't let it use the repository. Check that the token's account has access to the repository, and that the token has the permission or scope it needs${operation === "push" ? ", such as write access for a push" : ""}. Then ${again}.`
           : `${at} refused access with this block's token. ${source === undefined ? `Give this block a new ${token}` : "Sign in again"}, then ${again}.`,
         ...credential,
       }

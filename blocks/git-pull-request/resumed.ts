@@ -6,12 +6,10 @@ import { GitClient } from "@runbooks/core/services/GitClient"
 import type { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import type { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import type { PullRequestState } from "@runbooks/core/services/ForgeClient"
-import { NOUN } from "./fields.ts"
+import { MAX_BRANCH_CHARS, NOUN } from "./fields.ts"
 import { PullRequestFindings } from "./findings.ts"
 import { locateIn, requestState } from "./lookup.ts"
 import { variableTokenFor } from "./origin.ts"
-
-const MAX_BRANCH_CHARS = 80
 
 const stateOf = (resumed: ResumedRun, opened: PullRequestFindings, folder: string) =>
   Effect.gen(function* () {

@@ -7,6 +7,7 @@ import {
   TaskFailed,
   type TaskInput,
 } from "@runbooks/blocks-core/contract"
+import { namedWord } from "@runbooks/core/domain/exec/blockEnv"
 import { accessRefusal } from "@runbooks/core/domain/git/accessRefusal"
 import { type GitFailure, gitFailureOf } from "@runbooks/core/domain/git/failure"
 import { gitFolderPart, gitFolderPartReal } from "@runbooks/core/domain/git/git-folder"
@@ -60,6 +61,7 @@ import {
   formNoun,
   isSet,
   listOf,
+  MAX_BRANCH_CHARS,
   NOUN,
   type Provider,
   textOf,
@@ -184,23 +186,34 @@ const credentialFor = (
     )
   })
 
+const isRequestOf = (url: string, at: Located): boolean => {
+  const page = URL.parse(url)
+  return (
+    page !== null &&
+    page.host.toLowerCase() === at.host.toLowerCase() &&
+    page.pathname.toLowerCase().startsWith(`/${at.owner}/${at.repo}/`.toLowerCase())
+  )
+}
+
 const refuseEndedRequest = (
   input: PullRequestInput,
   at: Located,
   branch: string,
+  emit: (event: Event) => void,
 ): Effect.Effect<void, TaskFailed, GitHubClient | GitLabClient> =>
   Effect.gen(function* () {
     const earlier = Option.fromUndefinedOr(input.findings).pipe(
       Option.flatMap((saved) => Schema.decodeUnknownOption(PullRequestFindings)(saved)),
     )
     if (Option.isNone(earlier)) return
-    const { number, branch: openedFrom, provider } = earlier.value
-    if (openedFrom !== branch || provider !== at.provider) return
+    const { number, branch: openedFrom, provider, url } = earlier.value
+    if (openedFrom !== branch || provider !== at.provider || !isRequestOf(url, at)) return
     const state = yield* Effect.option(requestState(at, number))
     if (Option.isNone(state) || state.value === "open") return
+    emit({ _tag: "Findings", findings: earlier.value })
     const noun = NOUN[provider]
     return yield* failed(
-      `${noun.abbrev} ${provider === "gitlab" ? "!" : "#"}${number}, from ${branch}, was ${state.value === "merged" ? "merged" : "closed without being merged"}, so Git Push can't add to it. Nothing was pushed. Create another ${noun.abbrev} to open a new ${noun.lower}.`,
+      `${noun.abbrev} ${provider === "gitlab" ? "!" : "#"}${number}, from ${namedWord(branch, MAX_BRANCH_CHARS)}, was ${state.value === "merged" ? "merged" : "closed without being merged"}, so Git Push can't add to it. Nothing was pushed. Empty Branch Name, or enter another, and run again.`,
     )
   })
 
@@ -325,9 +338,10 @@ const notAdopted = (
 const pullRequest = (
   p: GitPullRequestProps,
   input: PullRequestInput,
-  say: (line: string) => void,
+  emit: (event: Event) => void,
 ) =>
   Effect.gen(function* () {
+    const say = (line: string) => emit(log(line))
     const { repository } = input
     const repo = repository.path
     const tokens = variablesTokens(input.env, input.envSources)
@@ -374,6 +388,7 @@ const pullRequest = (
         repo: ownerRepo.repo,
       },
       branch,
+      emit,
     )
 
     const base = textOf(values, names.baseBranch) || Option.getOrUndefined(repository.branch)
@@ -504,6 +519,7 @@ const pullRequest = (
                   variable: credential.from,
                 },
                 `run this block again with Branch Name ${branch}`,
+                "push",
               )
             : undefined
           if (refusal !== undefined) {
@@ -526,8 +542,8 @@ export const runPullRequest = (
   input: PullRequestInput,
 ): Stream.Stream<Event, TaskError, RunServices> =>
   Stream.callback<Event, TaskError, RunServices>((queue) =>
-    pullRequest(p, input, (line) => {
-      Queue.offerUnsafe(queue, log(line))
+    pullRequest(p, input, (event) => {
+      Queue.offerUnsafe(queue, event)
     }).pipe(
       Effect.matchCauseEffect({
         onFailure: (cause) => Queue.failCause(queue, cause),
