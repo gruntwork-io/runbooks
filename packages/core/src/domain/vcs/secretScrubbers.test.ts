@@ -43,10 +43,11 @@ const expectNone = (problem: string | undefined): void => {
   if (problem !== undefined) throw new Error(problem)
 }
 
-for (const name of CHECKED) {
-  const scrub = SCRUBS[name]
+const MARK = "<redacted>"
+
+const checkLeaks = (title: string, name: ScrubberName, scrub: (hidden: Hidden) => string) => {
   const { cases, splits } = SCRUBBERS[name]
-  describe(name, () => {
+  describe(title, () => {
     for (const hidden of cases)
       it(`leaves no run of a token that is ${hidden.how}`, () => {
         expectNone(problemWith(name, hidden, firstLeak(scrub(hidden), hidden.secrets)))
@@ -62,6 +63,75 @@ for (const name of CHECKED) {
         })
   })
 }
+
+for (const name of CHECKED) checkLeaks(name, name, SCRUBS[name])
+
+checkLeaks("redactSecrets with the <redacted> mark", "redactSecrets", ({ text, token }) =>
+  redactSecrets(text, [token], { mark: MARK }),
+)
+
+describe("redactSecrets with a mark", () => {
+  const TOKEN = "Kx7aq2ZpkW9mR3tY"
+  const marked = (text: string, values: ReadonlyArray<string>) =>
+    redactSecrets(text, values, { mark: MARK })
+
+  it("writes the mark it is given where it writes [REDACTED] with none", () => {
+    expect(redactSecrets(`said ${TOKEN} end`, [TOKEN])).toBe("said [REDACTED] end")
+    expect(marked(`said ${TOKEN} end`, [TOKEN])).toBe(`said ${MARK} end`)
+    expect(marked(`${TOKEN} and ${TOKEN}`, [TOKEN])).toBe(`${MARK} and ${MARK}`)
+  })
+
+  it("writes a mark that holds replacement patterns as it is", () => {
+    expect(redactSecrets(`said ${TOKEN} end`, [TOKEN], { mark: "$& $1 $$" })).toBe(
+      "said $& $1 $$ end",
+    )
+  })
+
+  it("finds a value in another case, inside a text", () => {
+    expect(marked(`said ${TOKEN.toUpperCase()} end`, [TOKEN])).toBe(`said ${MARK} end`)
+    expect(marked(`said ${TOKEN.toLowerCase()} end`, [TOKEN])).toBe(`said ${MARK} end`)
+    expect(marked(`said ${TOKEN} end`, [TOKEN.toUpperCase()])).toBe(`said ${MARK} end`)
+  })
+
+  it("finds a value split by U+200B, in another case too, and takes the character out with it", () => {
+    const split = `${TOKEN.slice(0, 7).toUpperCase()}\u200b${TOKEN.slice(7).toUpperCase()}`
+    expect(marked(`said ${split} end`, [TOKEN])).toBe(`said ${MARK} end`)
+    expect(marked(`said ${TOKEN.slice(0, 7)}\u200b${TOKEN.slice(7)} end`, [TOKEN])).toBe(
+      `said ${MARK} end`,
+    )
+  })
+
+  it("finds a value that holds regular expression characters only as it is written", () => {
+    const value = "a.b*c+d?e(f)[g]h|i^j$k{l}m\\n"
+    expect(marked(`said ${value} end`, [value])).toBe(`said ${MARK} end`)
+    expect(marked("said aXb*c+d?e(f)[g]h|i^j$k{l}m\\n end", [value])).toBe(
+      "said aXb*c+d?e(f)[g]h|i^j$k{l}m\\n end",
+    )
+    expect(marked("said aaaaaaaa end", ["a+a+a+a+"])).toBe("said aaaaaaaa end")
+  })
+
+  it("replaces the longer of two values that overlap, whichever is given first", () => {
+    const short = "abcdefgh"
+    const long = "abcdefghijkl"
+    for (const values of [
+      [short, long],
+      [long, short],
+    ])
+      expect(marked(`x ${long} y ${short} z`, values)).toBe(`x ${MARK} y ${MARK} z`)
+    expect(marked(`x zzabcdefghijkl y`, [short, "defghijkl"])).toBe(`x zz${MARK} y`)
+  })
+
+  it("replaces a value of fewer than 8 characters where it is the whole text, with the space around it kept", () => {
+    expect(marked("us", ["us"])).toBe(MARK)
+    expect(marked(" US ", ["us"])).toBe(` ${MARK} `)
+    expect(marked("\tUs\n", ["US"])).toBe(`\t${MARK}\n`)
+  })
+
+  it("takes no value that is empty or only space, and a short one after its trim", () => {
+    expect(marked(" us ", [" us "])).toBe(` ${MARK} `)
+    expect(marked("say us", ["", " ", "\n"])).toBe("say us")
+  })
+})
 
 describe("the leak check", () => {
   const token = "Kx7aq2ZpkW9mR3tY2vLb8NcD4hQ"
