@@ -71,6 +71,7 @@ export const scriptRunning = (
 ): Effect.Effect<ScriptCheck> =>
   engine.GetSession({ session }).pipe(
     Effect.map(({ blocks }): ScriptCheck => (scriptRunningIn(blocks) ? "running" : "none")),
+    Effect.catchTag("UnknownSession", () => Effect.succeed<ScriptCheck>("none")),
     catchUnlessInterrupted(() => Effect.succeed<ScriptCheck>("unknown")),
   )
 

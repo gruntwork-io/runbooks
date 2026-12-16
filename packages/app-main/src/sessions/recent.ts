@@ -76,7 +76,10 @@ export const openRecentSession = (
       if (shown === undefined) return "none" as const
       const { blocks } = yield* client.GetSession({ session: shown.session })
       return scriptRunningIn(blocks) ? ("running" as const) : ("none" as const)
-    }).pipe(Effect.orElseSucceed(() => "unknown" as const))
+    }).pipe(
+      Effect.catchTag("UnknownSession", () => Effect.succeed("none" as const)),
+      Effect.orElseSucceed(() => "unknown" as const),
+    )
     if (check !== "none") {
       const ask = stopAsk(target.name, check)
       const { response } = yield* Effect.tryPromise({
