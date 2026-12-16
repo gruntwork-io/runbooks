@@ -3,7 +3,7 @@ export type GitFailure =
   | { readonly kind: "hostKeyNotTrusted" }
   | { readonly kind: "stalled"; readonly seconds: number | undefined }
   | { readonly kind: "unreachable" }
-  | { readonly kind: "authenticationRefused" }
+  | { readonly kind: "authenticationRefused"; readonly forbidden?: true }
   | { readonly kind: "repositoryNotFound" }
   | { readonly kind: "dubiousOwnership" }
   | { readonly kind: "branchExists" }
@@ -65,7 +65,10 @@ const READERS: ReadonlyArray<Reader> = [
     /^fatal: could not read (?:username|password) for '/,
     /^\S+: permission denied \([^\s)]+\)\.?$/,
   ),
-  curl({ kind: "authenticationRefused" }, /^the requested url returned error: 403$/),
+  curl(
+    { kind: "authenticationRefused", forbidden: true },
+    /^the requested url returned error: 403$/,
+  ),
   shaped(
     { kind: "repositoryNotFound" },
     /^fatal: repository '.*' (?:not found|does not exist)$/,

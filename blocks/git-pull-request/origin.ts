@@ -15,8 +15,8 @@ import type { GitPullRequestProps } from "./block.ts"
 import { NOUN, type Provider } from "./fields.ts"
 
 export const TOKEN_VARIABLES = {
-  github: { token: "GITHUB_TOKEN", host: "GITHUB_HOST", name: "GitHub" },
-  gitlab: { token: "GITLAB_TOKEN", host: "GITLAB_HOST", name: "GitLab" },
+  github: { host: "GITHUB_HOST", name: "GitHub" },
+  gitlab: { host: "GITLAB_HOST", name: "GitLab" },
 } as const
 
 export class OriginRefused extends Schema.TaggedError<OriginRefused>()("OriginRefused", {
@@ -131,6 +131,7 @@ export interface Bound {
   readonly token: string
   readonly host: string
   readonly source: BlockId | undefined
+  readonly from: string
 }
 
 export const boundCredential = (
@@ -170,7 +171,12 @@ export const boundCredential = (
       ),
     )
   }
-  return Effect.succeed({ token: credential.token, host: origin, source: credential.source })
+  return Effect.succeed({
+    token: credential.token,
+    host: origin,
+    source: credential.source,
+    from: credential.from,
+  })
 }
 
 export const ownerRepoOf = (

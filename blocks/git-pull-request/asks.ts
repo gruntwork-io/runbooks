@@ -71,7 +71,7 @@ export type ChangesReply = typeof ChangesReply.Type
 export const PullRequestStates = ["open", "merged", "closed"] as const
 
 export const StateReply = Schema.TaggedStruct("State", {
-  state: Schema.Literals(PullRequestStates),
+  state: Schema.optionalKey(Schema.Literals(PullRequestStates)),
   branchLocal: Schema.Boolean,
 })
 export type StateReply = typeof StateReply.Type

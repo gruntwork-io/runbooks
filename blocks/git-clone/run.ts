@@ -332,6 +332,7 @@ interface CloneAuth {
   readonly host: string
   readonly provider: "github" | "gitlab"
   readonly source: BlockId | undefined
+  readonly variable: string | undefined
 }
 
 const AGAIN = "run this block again"
@@ -368,6 +369,7 @@ const tokenFor = (
           host,
           provider,
           source: named.block,
+          variable: undefined,
         },
       })
     return Effect.succeed({
@@ -391,6 +393,7 @@ const tokenFor = (
         host,
         provider: one.provider,
         source: one.source,
+        variable: one.variable,
       },
     })
   return Effect.succeed(

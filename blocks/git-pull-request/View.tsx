@@ -37,6 +37,9 @@ const REPLACE_BRANCH = fieldsFor("PR").replaceExistingBranch
 
 const BASE_SETTLE_MILLIS = 300
 
+const endedOf = ({ state }: StateReply): "merged" | "closed" | undefined =>
+  state === "merged" || state === "closed" ? state : undefined
+
 const baseOf = (fields: ReadonlyArray<FieldView> | undefined): string | undefined => {
   const field = fields?.find(({ name }) => name === fieldsFor("PR").baseBranch)
   return field?.type === "string" &&
@@ -123,7 +126,7 @@ export function GitPullRequestView({
       : listedState._tag === "Listed"
         ? listedState.value
         : undefined
-  const pushOffered = known === undefined || (known.state === "open" && known.branchLocal)
+  const pushOffered = known === undefined || (endedOf(known) === undefined && known.branchLocal)
   const labels = useReply(lookup, asks && opened === undefined ? LABELS : undefined, LabelsReply, {
     attempt,
   })
@@ -159,7 +162,10 @@ export function GitPullRequestView({
               outcome._tag === "Replied"
                 ? Schema.decodeUnknownOption(StateReply)(outcome.reply)
                 : Option.none()
-            if (Option.isSome(reply) && (reply.value.state !== "open" || !reply.value.branchLocal))
+            if (
+              Option.isSome(reply) &&
+              (endedOf(reply.value) !== undefined || !reply.value.branchLocal)
+            )
               return setChecked({ url: opened.url, reply: reply.value })
             pushNow()
           })
@@ -467,15 +473,15 @@ function Opened({
       {oneLine(opened.branch)}
     </code>
   )
-  const ended = known !== undefined && known.state !== "open" ? known.state : undefined
-  const branchGone = known !== undefined && known.state === "open" && !known.branchLocal
+  const ended = known === undefined ? undefined : endedOf(known)
+  const branchGone = ended === undefined && known !== undefined && !known.branchLocal
   const pushOffered = ended === undefined && !branchGone
-  const tone = ended === undefined ? "text-success-muted-foreground" : "text-muted-foreground"
+  const tone = ended === undefined ? "text-success-muted-foreground" : "text-warning-foreground"
   return (
     <div className="mb-3 flex flex-col gap-3">
       <div
         role="status"
-        className={`flex flex-col gap-2 rounded-md border p-4 ${ended === undefined ? "border-success/30 bg-success-muted" : "border-border bg-muted"}`}
+        className={`flex flex-col gap-2 rounded-md border p-4 ${ended === undefined ? "border-success/30 bg-success-muted" : "border-warning/30 bg-warning-muted"}`}
       >
         <p className={`m-0 flex items-center gap-2 font-medium ${tone}`}>
           {ended === "merged" ? (

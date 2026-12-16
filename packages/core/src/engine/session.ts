@@ -764,6 +764,7 @@ const taskInput = (
   gitCredential: Option.Option<GitCredentialRef>,
   answer: string | undefined,
   rendered: RenderedOutput | undefined,
+  earlierFindings: Schema.Json | undefined,
 ): TaskInput<string, string, Referenced> => ({
   ...reads,
   env,
@@ -778,6 +779,7 @@ const taskInput = (
   envSources,
   answer: Option.fromUndefinedOr(answer),
   ...(rendered === undefined ? {} : { rendered }),
+  ...(earlierFindings === undefined ? {} : { findings: earlierFindings }),
 })
 
 const outputOf = (paths: Readonly<Record<string, string>>): Effect.Effect<string> => {
@@ -5099,6 +5101,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       readonly previous: ReadonlyMap<string, FileChange["change"]>
       readonly kept: KeptRender | undefined
     },
+    earlierFindings: Schema.Json | undefined,
   ) => {
     const flushEvery = Effect.forever(
       Effect.andThen(
@@ -5141,6 +5144,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           gitCredential,
           answer,
           rendered,
+          earlierFindings,
         )
         const ran = yield* Effect.exit(
           Stream.runForEachArray(runner.start(block, props, input, held), (batch) =>
@@ -5307,10 +5311,23 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             clearNotices(slot, emit)
           })
           yield* Effect.forkIn(
-            task(run, runnable, runScope, at, reads, sensitive, sources, runner, answer, refused, {
-              previous: wrote?.files ?? new Map(),
-              kept,
-            }),
+            task(
+              run,
+              runnable,
+              runScope,
+              at,
+              reads,
+              sensitive,
+              sources,
+              runner,
+              answer,
+              refused,
+              {
+                previous: wrote?.files ?? new Map(),
+                kept,
+              },
+              previous?.findings,
+            ),
             runScope,
             {
               startImmediately: true,

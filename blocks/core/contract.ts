@@ -446,6 +446,7 @@ interface TaskInputOwn<N extends string, C extends string> extends TaskReads {
   readonly envSources: ReadonlyMap<string, BlockId>
   readonly answer: Option.Option<C>
   readonly rendered?: RenderedOutput
+  readonly findings?: Schema.Json
 }
 
 export type ResumedCheck =

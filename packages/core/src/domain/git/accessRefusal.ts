@@ -8,6 +8,7 @@ export interface GitAccess {
   readonly provider: TokenProvider
   readonly host: string
   readonly source: BlockId | undefined
+  readonly variable: string | undefined
 }
 
 export interface AccessRefusal {
@@ -17,23 +18,25 @@ export interface AccessRefusal {
 
 export const accessRefusal = (
   failure: GitFailure,
-  { provider, host, source }: GitAccess,
+  { provider, host, source, variable }: GitAccess,
   again: string,
 ): AccessRefusal | undefined => {
   const name = PROVIDER_NAMES[provider]
   const at = `${name} at ${host}`
-  const token = TOKEN_NAMES[provider][0]
+  const token = variable ?? TOKEN_NAMES[provider][0]
   const credential: Pick<AccessRefusal, "credential"> =
     source === undefined ? {} : { credential: { block: source, kind: "accessDenied" } }
   switch (failure.kind) {
     case "authenticationRefused":
       return {
-        text: `${at} refused access with this block's token. ${source === undefined ? `Give this block a new ${token}` : "Sign in again"}, then ${again}.`,
+        text: failure.forbidden
+          ? `${at} answered 403: it accepted this block's token, but doesn't let it use the repository. Check that the token's account has access to the repository, and that the token has the permission or scope it needs, such as write access for a push. Then ${again}.`
+          : `${at} refused access with this block's token. ${source === undefined ? `Give this block a new ${token}` : "Sign in again"}, then ${again}.`,
         ...credential,
       }
     case "repositoryNotFound":
       return {
-        text: `${name} answers "not found" (404) when a token can't see a repository, so check that this block's token can see the repository on ${host}. ${source === undefined ? `Give this block a ${token} that has` : "Sign in with an account that has"} access, then ${again}.`,
+        text: `${at} answered that the repository wasn't found. Check the repository's URL, and that this block's token has access to it. If it hasn't, ${source === undefined ? `give this block a ${token} that has` : "sign in with an account that has"} access. Then ${again}.`,
         ...credential,
       }
     case "stoppedByRunbooks":

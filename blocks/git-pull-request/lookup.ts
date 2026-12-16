@@ -5,7 +5,7 @@ import { repositoryChangeSummary } from "@runbooks/core/domain/files/changes"
 import type { GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
 import { lookupFailureText, quoted } from "@runbooks/core/domain/vcs/forge-failure"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
-import type { ForgeLabels } from "@runbooks/core/services/ForgeClient"
+import type { ForgeLabels, PullRequestState } from "@runbooks/core/services/ForgeClient"
 import { GitClient } from "@runbooks/core/services/GitClient"
 import { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"
@@ -196,7 +196,7 @@ const unreadable = ({ why, said }: NoLabels): string => {
 export const requestState = (
   found: Located,
   number: number,
-): Effect.Effect<StateReply["state"], LookupFailed, GitHubClient | GitLabClient> => {
+): Effect.Effect<PullRequestState, LookupFailed, GitHubClient | GitLabClient> => {
   const failed = forgeFailed(
     found,
     " A merge request is read from GitLab's API, so the token needs the read_api scope.",
@@ -225,7 +225,7 @@ const stateOf = (
     const git = yield* GitClient
     const [state, branchLocal] = yield* Effect.all(
       [
-        requestState(found, number),
+        Effect.option(requestState(found, number)),
         git
           .hasLocalBranch(found.folder, branch)
           .pipe(
@@ -237,7 +237,7 @@ const stateOf = (
       ],
       { concurrency: 2 },
     )
-    return { _tag: "State", state, branchLocal }
+    return { _tag: "State", ...(Option.isSome(state) ? { state: state.value } : {}), branchLocal }
   })
 
 export const pullRequestLookup = defineLookup({

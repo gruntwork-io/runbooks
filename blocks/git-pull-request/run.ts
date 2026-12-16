@@ -1,4 +1,4 @@
-import { Clock, Effect, Option, Queue, Redacted, Stream } from "effect"
+import { Clock, Effect, Option, Queue, Redacted, Schema, Stream } from "effect"
 import {
   type BlockId,
   type CredentialErrorKind,
@@ -39,7 +39,8 @@ import { GitClient, type StatusEntry } from "@runbooks/core/services/GitClient"
 import type { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import type { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import type { GitPullRequestProps, GitPullRequestReferenced } from "./block.ts"
-import type { PullRequestFindings } from "./findings.ts"
+import { PullRequestFindings } from "./findings.ts"
+import { type Located, requestState } from "./lookup.ts"
 import { branchProblem } from "./branch.ts"
 import {
   type Credential,
@@ -183,6 +184,26 @@ const credentialFor = (
     )
   })
 
+const refuseEndedRequest = (
+  input: PullRequestInput,
+  at: Located,
+  branch: string,
+): Effect.Effect<void, TaskFailed, GitHubClient | GitLabClient> =>
+  Effect.gen(function* () {
+    const earlier = Option.fromUndefinedOr(input.findings).pipe(
+      Option.flatMap((saved) => Schema.decodeUnknownOption(PullRequestFindings)(saved)),
+    )
+    if (Option.isNone(earlier)) return
+    const { number, branch: openedFrom, provider } = earlier.value
+    if (openedFrom !== branch || provider !== at.provider) return
+    const state = yield* Effect.option(requestState(at, number))
+    if (Option.isNone(state) || state.value === "open") return
+    const noun = NOUN[provider]
+    return yield* failed(
+      `${noun.abbrev} ${provider === "gitlab" ? "!" : "#"}${number}, from ${branch}, was ${state.value === "merged" ? "merged" : "closed without being merged"}, so Git Push can't add to it. Nothing was pushed. Create another ${noun.abbrev} to open a new ${noun.lower}.`,
+    )
+  })
+
 const queryFailed = (repo: string) => () =>
   failed(`Runbooks could not ask git about the repository at ${repo}.`)
 
@@ -236,6 +257,7 @@ interface ApiCall {
     readonly token: string
     readonly host: string
     readonly source: BlockId | undefined
+    readonly from: string
   }
   readonly branch: string
   readonly trust: Option.Option<SystemTrustShape>
@@ -245,7 +267,8 @@ interface ApiCall {
 
 const apiFailure = (error: ForgeApiError, call: ApiCall): TaskFailed | undefined => {
   const { credential, branch } = call
-  const { name, token } = TOKEN_VARIABLES[call.provider]
+  const { name } = TOKEN_VARIABLES[call.provider]
+  const token = credential.from
   const at = `${name} at ${credential.host}`
   const again = `run this block again with Branch Name ${branch}`
   const certificate = certificateFailureText(error, at, again, call.trust, credential.token)
@@ -338,6 +361,19 @@ const pullRequest = (
     const credential = yield* credentialFor(provider, input, tokens, remoteUrl)
     const ownerRepo = yield* ownerRepoOf(provider, remoteUrl, credential.host).pipe(
       Effect.mapError(refusalFailed),
+    )
+
+    yield* refuseEndedRequest(
+      input,
+      {
+        folder: repo,
+        provider,
+        token: credential.token,
+        host: credential.host,
+        owner: ownerRepo.owner,
+        repo: ownerRepo.repo,
+      },
+      branch,
     )
 
     const base = textOf(values, names.baseBranch) || Option.getOrUndefined(repository.branch)
@@ -461,7 +497,12 @@ const pullRequest = (
           const refusal = isHttpRemoteUrl(remoteUrl)
             ? accessRefusal(
                 failure,
-                { provider, host: credential.host, source: credential.source },
+                {
+                  provider,
+                  host: credential.host,
+                  source: credential.source,
+                  variable: credential.from,
+                },
                 `run this block again with Branch Name ${branch}`,
               )
             : undefined
