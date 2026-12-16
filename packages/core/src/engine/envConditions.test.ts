@@ -79,7 +79,22 @@ const mint = defineTask({
   instruction: () => [],
 })
 
-const REGISTRY = { ...TOY_REGISTRY, Probe: probe, Shell: shell, Mint: mint }
+const sparse = defineTask({
+  name: "Sparse",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({}),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run", "env"],
+  effects: [],
+  outputs: () => ({ k: { sensitive: false }, secret: { sensitive: true } }),
+  run: () => Stream.empty,
+  instruction: () => [],
+})
+
+const REGISTRY = { ...TOY_REGISTRY, Probe: probe, Shell: shell, Mint: mint, Sparse: sparse }
 
 const form = (open: string, fields: ReadonlyArray<string>) =>
   [open, "```yaml", ...fields, "```", "</Form>"].join("\n")
@@ -449,6 +464,147 @@ describe("one env condition, in the holds, the fill, the preview and the run", (
         yield* rb.run("p")
         expect(ranWith("all", "ALL")["ALL"]).toBe(expected)
         expect(yield* rb.title("p")).toBe(expected)
+      }),
+    )
+  })
+})
+
+const previewOf = (
+  next: {
+    readonly env: ReadonlyArray<{ readonly name: string; readonly parts: ReadonlyArray<any> }>
+  },
+  name: string,
+) =>
+  next.env
+    .find((variable) => variable.name === name)
+    ?.parts.map((part) => (part._tag === "Text" ? part.text : `<${part.state._tag}>`))
+    .join("")
+
+describe("an env condition on a value that exists but has no value", () => {
+  const TAGGED = [
+    form('<Form id="cfg">', ["- name: tags", "  type: map", "  default: {}"]),
+    `<Shell id="b" command="tags" inputsId="cfg" title=${JSON.stringify("{{ if .inputs.tags.env }}t{{ else }}no-t{{ end }}")} env={{ B: ${JSON.stringify("{{ if .inputs.tags.env }}t{{ else }}no-t{{ end }}")} }} />`,
+  ].join("\n\n")
+
+  it("takes else for a map key that is not set, in the holds, the fill, the preview and the run", async () => {
+    probed.clear()
+    await withEngine(
+      TAGGED,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        expect((yield* rb.status("b"))?._tag).toBe("Idle")
+        expect(yield* rb.title("b")).toBe("no-t")
+        expect(previewOf(yield* rb.nextRun, "B")).toBe("no-t")
+        yield* rb.run("b")
+        expect(ranWith("tags", "B")).toEqual({ B: "no-t" })
+        expect((yield* rb.status("b"))?._tag).toBe("Done")
+      }),
+    )
+  })
+
+  it("takes the then arm once the key is set and the form is submitted", async () => {
+    probed.clear()
+    await withEngine(
+      TAGGED,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.set("cfg", { tags: { env: "prod" } })
+        yield* rb.run("cfg")
+        expect((yield* rb.status("b"))?._tag).toBe("Idle")
+        expect(yield* rb.title("b")).toBe("t")
+        expect(previewOf(yield* rb.nextRun, "B")).toBe("t")
+        yield* rb.run("b")
+        expect(ranWith("tags", "B")).toEqual({ B: "t" })
+      }),
+    )
+  })
+
+  const COND = [
+    `<Sparse id="s" />`,
+    `<Shell id="p" command="declared" env={{ A: ${JSON.stringify("{{ if .outputs.s.k }}t{{ else }}no-t{{ end }}")}, B: ${JSON.stringify('{{ if eq .outputs.s.k "x" }}x{{ else }}not-x{{ end }}')} }} />`,
+  ].join("\n\n")
+
+  it("takes else for a declared output a finished block didn't write, holds while the block is not done", async () => {
+    probed.clear()
+    await withEngine(
+      COND,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        expect(yield* rb.status("p")).toEqual(waitingFor("s"))
+        yield* rb.run("s")
+        expect((yield* rb.status("p"))?._tag).toBe("Idle")
+        const next = yield* rb.nextRun
+        expect([previewOf(next, "A"), previewOf(next, "B")]).toEqual(["no-t", "not-x"])
+        yield* rb.run("p")
+        expect(ranWith("declared", "A", "B")).toEqual({ A: "no-t", B: "not-x" })
+      }),
+    )
+  })
+
+  it("shows a condition on a block that is not done as waiting, not as taking else", async () => {
+    await withEngine(
+      COND,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        expect(previewOf(yield* rb.nextRun, "A")).toBe("<Waiting>")
+      }),
+    )
+  })
+
+  it("keeps a sensitive declared output nobody wrote hidden in the preview, where a condition reads it", async () => {
+    await withEngine(
+      [
+        `<Sparse id="s" />`,
+        `<Shell id="p" command="secret" env={{ A: ${JSON.stringify("{{ if .outputs.s.secret }}t{{ else }}no-t{{ end }}")} }} />`,
+      ].join("\n\n"),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.run("s")
+        expect(previewOf(yield* rb.nextRun, "A")).toBe("<Hidden>")
+      }),
+    )
+  })
+
+  it("keeps a field no form has an error: the preview shows it missing and the run fails", async () => {
+    probed.clear()
+    await withEngine(
+      [
+        form('<Form id="cfg">', ["- name: name", "  type: string", "  default: x"]),
+        `<Shell id="g" command="gone" inputsId="cfg" env={{ A: ${JSON.stringify("{{ if .inputs.gone }}t{{ else }}no-t{{ end }}")} }} />`,
+      ].join("\n\n"),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        expect(previewOf(yield* rb.nextRun, "A")).toBe("<Missing>")
+        yield* rb.run("g")
+        expect(probed.has("gone")).toBe(false)
+        const status = yield* rb.status("g")
+        expect(status._tag).toBe("Failed")
+        expect(status._tag === "Failed" ? status.error.message : "").toBe(
+          "A in env: `.inputs.gone` names no field of the forms this block reads (its `inputsId` forms and its own).",
+        )
+      }),
+    )
+  })
+
+  it("keeps a plain read of the same value an error: an absent map key waits on EmptyInput, an unwritten output fails the run", async () => {
+    probed.clear()
+    await withEngine(
+      [
+        form('<Form id="cfg">', ["- name: tags", "  type: map", "  default: {}"]),
+        `<Sparse id="s" />`,
+        `<Probe id="key" command="key" inputsId="cfg" env={{ A: "{{ .inputs.tags.env }}" }} />`,
+        `<Probe id="out" command="out" env={{ A: "{{ .outputs.s.k }}" }} />`,
+      ].join("\n\n"),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        expect(yield* rb.status("key")).toEqual(emptyInput("cfg", "tags.env"))
+        yield* rb.run("s")
+        yield* rb.run("out")
+        expect(probed.has("out")).toBe(false)
+        const failed = yield* rb.status("out")
+        expect(failed._tag === "Failed" ? failed.error.message : failed._tag).toBe(
+          "A in env: `{{ .outputs.s.k }}` names an output block s has not given.",
+        )
       }),
     )
   })
