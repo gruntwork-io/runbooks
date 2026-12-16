@@ -3390,19 +3390,22 @@ export function makeCredentials(
       ),
 
     outputs: (index) => {
-      const { slot } = at(index)
+      const credential = at(index)
+      const { slot } = credential
       const env = host.store.get(slot.id)
       if (env === undefined) return undefined
+      const masked = maskerOf(credential)
       return new Map(
         env.values.flatMap((value) => {
           const decl = Object.hasOwn(slot.outputs, value.name)
             ? slot.outputs[value.name]
             : undefined
           if (decl === undefined || !value.to.includes("output")) return []
+          const real = Redacted.value(value.value)
           return [
             [
               value.name,
-              hold(decl.sensitive || value.sensitive, Redacted.value(value.value)),
+              hold(decl.sensitive || value.sensitive || masked(real) !== real, real),
             ] as const,
           ]
         }),
