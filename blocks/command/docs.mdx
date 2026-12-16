@@ -440,7 +440,7 @@ Runbooks gives the script the values as data. The shell never runs anything in t
 A value's `{{ }}` can hold:
 
 - an input, as `{{ .inputs.<name> }}`, or an output, as `{{ .outputs.<block-id>.<name> }}`;
-- `{{ if }}`, `{{ else if }}`, `{{ else }}` and `{{ end }}`, to choose text. The condition is a bare value, as in `{{ if .inputs.proxy }}`, or `eq` or `ne` with two values, as in `{{ if eq .inputs.mode "fast" }}`. A value is a field, an output or a string such as `"fast"`;
+- `{{ if }}`, `{{ else if }}`, `{{ else }}` and `{{ end }}`, to choose text. The condition is a bare value, as in `{{ if .inputs.proxy }}`, or `eq` or `ne` with two values, as in `{{ if eq .inputs.mode "fast" }}`. A value is a field, an output or a string such as `"fast"`. An output is always text, so `{{ if .outputs.b.ok }}` is true for `"false"` and `"0"`, as in Go: compare with `eq` instead, such as `{{ if eq .outputs.b.ok "true" }}`;
 - a template comment, or a string constant such as `{{ "{{" }}`.
 
 `{{-` and `-}}` trim the white space beside them. Nothing else is allowed: no pipe, `and`, `not`, `hasKey`, `range` or other function, and `eq` and `ne` only in an `if`. Each is a configuration error that names the character it starts at.
