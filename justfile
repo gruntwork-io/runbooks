@@ -62,8 +62,8 @@ clean:
     done
     exit 1
 
-# Run all tests
-test: test-unit test-e2e test-runbooks test-docs
+# Run all tests; test-runbooks comes last because it stops outside CI without RUNBOOKS_REAL_CREDENTIALS=1
+test: test-unit test-e2e test-docs test-runbooks
 
 [doc("Run the unit tests: every bun test file but docs/'s and Playwright's specs")]
 test-unit: _no-nested-node-modules _bun-install fetch-boilerplate
@@ -73,10 +73,10 @@ test-unit: _no-nested-node-modules _bun-install fetch-boilerplate
 gate-e2e-specs: _bun-install
     mise x bun -- bun baseline/gate/e2eSpecs.ts
 
-[doc("Run the runbook tests under testdata/ through `runbooks test`, as gate-fixtures runs them")]
+[doc("Run the runbook tests under testdata/ through `runbooks test`, as gate-fixtures runs them; only in CI or with RUNBOOKS_REAL_CREDENTIALS=1")]
 test-runbooks: gate-fixtures
 
-# Run the baseline's fixtures through `runbooks test`, signing in for real; with folders, only those
+# Run the baseline's fixtures through `runbooks test`, signing in for real, only in CI or with RUNBOOKS_REAL_CREDENTIALS=1; with folders, only those
 gate-fixtures *folders: _bun-install fetch-boilerplate fetch-plugins
     mise x bun -- bun baseline/gate/fixtures.ts {{folders}}
 

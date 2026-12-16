@@ -20,12 +20,27 @@ const RUN_TIMEOUT_MILLIS = 45 * 60_000
 
 const LOG_TAIL_LINES = 40
 
+const REAL_CREDENTIALS = "RUNBOOKS_REAL_CREDENTIALS"
+
 export const FIXTURE_FOLDERS: ReadonlyArray<string> = FIXTURES.map((file) => path.dirname(file))
 
 export function realEnvironment(
   env: Readonly<Record<string, string | undefined>>,
 ): Record<string, string | undefined> {
   return Object.fromEntries(Object.entries(env).filter(([name]) => name !== FAKE_CREDENTIALS))
+}
+
+export function refusalOutsideCi(
+  env: Readonly<Record<string, string | undefined>>,
+): string | undefined {
+  const ci = env.CI?.toLowerCase()
+  const inCi = ci !== undefined && ci !== "" && ci !== "false" && ci !== "0"
+  if (inCi || env[REAL_CREDENTIALS] === "1") return undefined
+  return [
+    "The baseline's fixtures don't run outside CI. They sign in with the real logins on this machine: the sign-in plugins run without the fakes, with your HOME, so they read your own AWS, gh and glab logins.",
+    "`bun test baseline/step3Fixtures.test.ts` runs each block's fixtures with fake sign-ins.",
+    `\`${REAL_CREDENTIALS}=1 just test-runbooks\` runs them with the real logins on purpose.`,
+  ].join("\n")
 }
 
 export function fixturePatches(
@@ -290,8 +305,15 @@ export function main(wanted: ReadonlyArray<string>, options: GateOptions): GateR
   }
 }
 
-if (import.meta.main)
-  process.exitCode = main(process.argv.slice(2), {
-    env: process.env,
-    runCli: runCliFromSource,
-  }).code
+if (import.meta.main) {
+  const refusal = refusalOutsideCi(process.env)
+  if (refusal === undefined)
+    process.exitCode = main(process.argv.slice(2), {
+      env: process.env,
+      runCli: runCliFromSource,
+    }).code
+  else {
+    console.error(refusal)
+    process.exitCode = 1
+  }
+}

@@ -98,7 +98,7 @@ Maximize real code paths and mock only at true boundaries. Service fakes and con
 - Unit tests run under bun: `bun test --isolate` for more than one window test file; `just fetch-boilerplate` once before a boilerplate test.
 - An e2e spec runs against the build, not the source: `just build`, then `bunx playwright test --config e2e/playwright.config.ts <spec>`.
 - A spec tagged `@packaged` also runs against the package (`just package-local`, `just test-e2e-packaged`), `@packaged-only` only there; `e2e/packagedSelection.test.ts` lists them, and a spec needing a fake provider stays untagged.
-- Credential blocks sign in against fakes (`RUNBOOKS_FAKE_CREDENTIALS=1`); never test with a real cloud or git login.
+- Credential blocks sign in against fakes (`RUNBOOKS_FAKE_CREDENTIALS=1`); never test with a real cloud or git login. `just test-runbooks` and `just gate-fixtures` sign in with the real logins, so outside CI they stop unless `RUNBOOKS_REAL_CREDENTIALS=1` is set; `bun test baseline/step3Fixtures.test.ts` runs each block's fixtures with the fakes.
 
 ## The baseline
 

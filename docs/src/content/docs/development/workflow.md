@@ -60,13 +60,17 @@ just test-e2e
 # The same specs against the build already in app-out/, without building first
 just test-e2e-run
 
-# Runbook tests: runs the baseline's runbooks under testdata/ through `runbooks test`.
-# Fetches the boilerplate CLI and the plugin binaries first. `just gate-fixtures <folder>` runs only that one.
-just test-runbooks
-
 # Docs: spellcheck, build, and link check
 just test-docs
+
+# Runbook tests: runs the baseline's runbooks under testdata/ through `runbooks test`, last in `just test`.
+# Fetches the boilerplate CLI and the plugin binaries first. `just gate-fixtures <folder>` runs only that one.
+# CI runs it. Elsewhere it stops without running anything, because it signs in with the logins on your machine.
+# `RUNBOOKS_REAL_CREDENTIALS=1 just test-runbooks` runs it anyway.
+just test-runbooks
 ```
+
+The runbook tests sign in with the real logins: the sign-in plugins run without the fakes, with your HOME, so they read your own AWS, gh and glab logins. `bun test baseline/step3Fixtures.test.ts` runs each block's fixtures with fake sign-ins.
 
 To test one runbook, run `runbooks test` from source: `bun packages/cli/src/main.ts test <path>`. `<path>/...` tests every runbook under a folder.
 
