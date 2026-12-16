@@ -134,6 +134,7 @@ import {
 import { outputsRead, templateReferences } from "../document/templateReferences.ts"
 import {
   evaluate,
+  type EvaluateMode,
   holdsReference,
   type Hold,
   references,
@@ -440,7 +441,7 @@ interface Wait {
   readonly target: number
   readonly blocker: Extract<Blocker, { _tag: "WaitingFor" }>
   readonly outputsOnly: boolean
-  /** Every edge to the target is an output a template of the block reads, so the arms it takes decide whether the wait holds. */
+  /** Every edge to the target is an output read only in texts Runbooks fills in, so the arms it takes decide whether the wait holds. */
   readonly templated: boolean
 }
 
@@ -464,7 +465,7 @@ interface Slot {
   readonly node: BlockNode
   readonly id: BlockId
   readonly waits: ReadonlyArray<Wait>
-  readonly templates: ReadonlyArray<Template>
+  readonly templates: ReadonlyArray<{ readonly template: Template; readonly mode: EvaluateMode }>
   readonly reads: ReadonlyArray<{ readonly index: number; readonly id: BlockId }>
   readonly readsOutputs: ReadonlyArray<OutputsRead>
   readonly envOutputs: ReadonlyMap<BlockId, ReadonlySet<string>>
@@ -1478,8 +1479,10 @@ function slotsOf(document: RunbookDocument): ReadonlyArray<Slot> {
   return document.blocks.flatMap((node) => {
     if (node.id === undefined) return []
     const walked = walkedBy(node)
-    const templates = node.templates.map((text) => templateOf(text, SHOWN_POLICY))
-    const templated = outputsOfTemplates(templates)
+    const templates = node.templates.map(({ text, mode }) => ({
+      template: templateOf(text, SHOWN_POLICY),
+      mode,
+    }))
     const waits: Wait[] = []
     for (const edge of document.edges) {
       const target = ids.get(edge.to)
@@ -1487,10 +1490,7 @@ function slotsOf(document: RunbookDocument): ReadonlyArray<Slot> {
       if (walked.has(target) && edge.source._tag !== "Output") continue
       const capability = edge.source._tag === "Prop" ? edge.source.capability : "run"
       const outputsOnly = edge.source._tag === "Output"
-      const fromTemplate =
-        edge.source._tag === "Output" &&
-        edge.file === document.file &&
-        templated.get(target)?.has(edge.source.key) === true
+      const fromTemplate = edge.source._tag === "Output" && edge.filledIn === true
       const seen = waits.findIndex(
         (wait) => wait.target === edge.to && wait.blocker.capability === capability,
       )
@@ -1536,17 +1536,6 @@ function slotsOf(document: RunbookDocument): ReadonlyArray<Slot> {
       },
     ]
   })
-}
-
-function outputsOfTemplates(
-  templates: ReadonlyArray<Template>,
-): ReadonlyMap<BlockId, ReadonlySet<string>> {
-  const outputs = new Map<BlockId, Set<string>>()
-  for (const template of templates)
-    for (const { reference } of references(template))
-      if (reference._tag === "Output")
-        outputs.set(reference.block, (outputs.get(reference.block) ?? new Set()).add(reference.key))
-  return outputs
 }
 
 function walkedBy(node: BlockNode): ReadonlySet<BlockId> {
@@ -2829,7 +2818,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       if (known !== undefined) return known
       const read = referenceReaderOf(slot, formReaderOf(slot.node.class))
       const lookup = lookupFrom(read)
-      const found = slot.templates.flatMap((template) => evaluate(template, lookup, "use").holds)
+      const found = slot.templates.flatMap(
+        ({ template, mode }) => evaluate(template, lookup, mode).holds,
+      )
       holds.set(slot.index, found)
       return found
     })
@@ -3537,8 +3528,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       }
       for (const reader of readersOf()) {
         const got = reader(reference.path, decides)
-        if (got !== undefined)
-          return got._tag === "Value" ? { ...got, value: templateText(got.value) } : got
+        if (got !== undefined) return got
       }
       return { _tag: "Missing", sensitive: false }
     }

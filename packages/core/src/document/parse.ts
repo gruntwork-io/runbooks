@@ -42,6 +42,7 @@ import {
   type BoundBlock,
   type DocumentHash,
   type Edge,
+  type FilledTemplate,
   type FrontMatter,
   type NodeFields,
   type WrittenInput,
@@ -1308,7 +1309,7 @@ class Parse {
     const unfilled: ReadonlyArray<string> = block.class === "display" ? (block.asWritten ?? []) : []
     const filled: ReadonlyArray<string> = block.class === "task" ? (block.filled ?? []) : []
     const inputs = new Map<string, WrittenInput>()
-    const templates: string[] = []
+    const templates: FilledTemplate[] = []
     const read = new Set<string>()
     for (const [prop, value] of [...Object.entries(ownRead), ...Object.entries(shared)]) {
       if (read.has(prop)) continue
@@ -1347,7 +1348,13 @@ class Parse {
               ...(evaluated ? { filledIn: true } : {}),
             })
         }
-        if (evaluated) templates.push(...strings(value))
+        if (evaluated)
+          templates.push(
+            ...strings(value).map((text) => ({
+              text,
+              mode: prop === "env" ? ("use" as const) : ("show" as const),
+            })),
+          )
       }
     }
 
@@ -1643,6 +1650,7 @@ class Parse {
         source: { _tag: "Output", key: reference.key, guarded: reference.guarded },
         span,
         ...(shown ? { shown } : {}),
+        ...(evaluated && !shown ? { filledIn: true as const } : {}),
       })
     }
     return found.flatMap((reference) => (reference._tag === "Input" ? [reference.path] : []))

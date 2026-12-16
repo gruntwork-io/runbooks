@@ -1,5 +1,6 @@
 import { Redacted, Result, Schema } from "effect"
 import type { BlockId, RunbookPath } from "@runbooks/blocks-core/contract"
+import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
 import { ContentHash } from "../document/contentHash.ts"
 import { invisibleCharactersIn } from "../document/invisible.ts"
 import {
@@ -29,7 +30,7 @@ import {
 } from "./protocol.ts"
 
 export type ReferenceRead =
-  | { readonly _tag: "Value" | "Entered"; readonly value: string; readonly sensitive: boolean }
+  | { readonly _tag: "Value" | "Entered"; readonly value: FieldValue; readonly sensitive: boolean }
   | { readonly _tag: "Waiting" | "Missing"; readonly sensitive: boolean }
 
 export type HeldSource =
@@ -88,9 +89,9 @@ const sourceOf = (reference: Reference): ReferenceSource =>
 const fingerprint = (got: ReferenceRead): Redacted.Redacted<string> =>
   Redacted.make(
     got._tag === "Value"
-      ? `=${got.value}`
+      ? `=${templateText(got.value)}`
       : got._tag === "Entered"
-        ? `Entered=${got.value}`
+        ? `Entered=${templateText(got.value)}`
         : got._tag,
   )
 
@@ -105,7 +106,7 @@ const measure = (piece: Piece, reads: ReadonlyMap<Reference, ReferenceRead>): st
   if (piece._tag === "Text") return piece.text
   const got = reads.get(piece.ref.source)
   return got !== undefined && !got.sensitive && (got._tag === "Value" || got._tag === "Entered")
-    ? got.value
+    ? templateText(got.value)
     : ""
 }
 
@@ -173,9 +174,10 @@ function drafted(env: Readonly<Record<string, string>>, read: ReadReference): Dr
         readsHidden = true
         parts.push({ _tag: "Reference", source, state: stateOf(entered, { _tag: "Hidden" }) })
       } else if (got._tag === "Value" || got._tag === "Entered") {
-        toShow.push({ value: got.value, parts, at: parts.length, entered })
+        const value = templateText(got.value)
+        toShow.push({ value, parts, at: parts.length, entered })
         parts.push({ _tag: "Reference", source, state: stateOf(entered, SKIPPED) })
-        text += got.value
+        text += value
       } else parts.push({ _tag: "Reference", source, state: { _tag: got._tag } })
     }
     const bytes = variableBytes(name, text)

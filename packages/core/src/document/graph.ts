@@ -18,6 +18,8 @@ export interface WrittenReference {
   readonly source: EdgeSource
   readonly span: Span
   readonly shown?: true
+  /** Read in a text Runbooks fills in, which its `if`s pick arms of. */
+  readonly filledIn?: true
   readonly condition?: true
   readonly scope?: string
   readonly inFile?: {
@@ -62,7 +64,7 @@ export function referenceGraph(
 
   const edges: Edge[] = []
   const madeBy: WrittenReference[] = []
-  const seen = new Set<string>()
+  const seen = new Map<string, number>()
   const unread = new Map<number, Unread>()
   for (const reference of references) {
     const from = blocks[reference.from]
@@ -96,14 +98,20 @@ export function referenceGraph(
     if (!fits(reference, from, target, registry, report, unread)) continue
     if (reference.shown) continue
     const key = `${reference.from} ${target.index} ${JSON.stringify(reference.source)}`
-    if (seen.has(key)) continue
-    seen.add(key)
+    const known = seen.get(key)
+    if (known !== undefined) {
+      const { filledIn: _, ...rest } = edges[known]!
+      if (!reference.filledIn) edges[known] = rest
+      continue
+    }
+    seen.set(key, edges.length)
     edges.push({
       from: reference.from,
       to: target.index,
       source: reference.source,
       file: reference.inFile?.location ?? file,
       span: reference.span,
+      ...(reference.filledIn ? { filledIn: true } : {}),
     })
     madeBy.push(reference)
   }

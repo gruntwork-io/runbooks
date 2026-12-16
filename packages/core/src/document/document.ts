@@ -17,7 +17,7 @@ import { ContentHash } from "./contentHash.ts"
 import { envNameProblem } from "./envName.ts"
 import type { FileFact } from "./files.ts"
 import { TreeNode } from "./tree.ts"
-import { ENV_POLICY, parseTemplate } from "./valueTemplate.ts"
+import { ENV_POLICY, type EvaluateMode, parseTemplate } from "./valueTemplate.ts"
 
 export const DocumentHash = Schema.Struct({
   runbook: ContentHash,
@@ -172,6 +172,7 @@ export const Edge = Schema.Struct({
   source: EdgeSource,
   file: Schema.String,
   span: Span,
+  filledIn: Schema.optionalKey(Schema.Literal(true)),
 })
 export type Edge = typeof Edge.Type
 
@@ -188,6 +189,12 @@ export interface WrittenInput {
   readonly inFile?: string
 }
 
+export interface FilledTemplate {
+  readonly text: string
+  /** How its fill reads a sensitive value: "show" masks it in a comparison, "use" keeps it. */
+  readonly mode: EvaluateMode
+}
+
 export interface NodeFields {
   readonly index: number
   readonly tag: string
@@ -197,7 +204,7 @@ export interface NodeFields {
   readonly shared: SharedProps
   readonly inputs: ReadonlyArray<WrittenInput>
   /** The texts of the props and `env` that hold the block, each filled in by Runbooks. */
-  readonly templates: ReadonlyArray<string>
+  readonly templates: ReadonlyArray<FilledTemplate>
   readonly nestedIn?: number
   readonly showWhen?: ShowCondition
   readonly span: Span

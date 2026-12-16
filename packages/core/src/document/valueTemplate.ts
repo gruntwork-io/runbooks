@@ -505,7 +505,7 @@ export interface Missing {
 }
 
 /**
- * What a block waits for in a template, given the values `evaluate` read: each reference a condition read, with `decides`, and each the arm it picked reads.
+ * What a block waits for in a template, given the values `evaluate` read: each reference a condition read, with `decides`, and each the arm it picked reads. A condition that waits ends the reads of its `if`: no arm is picked.
  */
 export interface Hold {
   readonly reference: Reference
@@ -554,6 +554,7 @@ export function evaluate(
   const reads = new Map<Ref, Looked>()
   let sensitive = false
   let waiting = false
+  let undecided = false
   let over = false
   let size = 0
 
@@ -582,6 +583,7 @@ export function evaluate(
   }
   const decide = (reference: Reference): Looked => {
     const got = read(reference, true)
+    if (got === "waiting") undecided = true
     if (got === "missing" && mode === "use")
       missing.push({ source: reference, written: writtenOf(reference) })
     return got
@@ -635,7 +637,17 @@ export function evaluate(
           add({ _tag: "Text", text: node.text })
           break
         case "If": {
-          const taken = node.arms.find((arm) => isTrue(arm.condition))
+          undecided = false
+          let taken: (typeof node.arms)[number] | undefined
+          for (const arm of node.arms) {
+            const picked = isTrue(arm.condition)
+            if (undecided) break
+            if (picked) {
+              taken = arm
+              break
+            }
+          }
+          if (undecided) break
           run(taken === undefined ? (node.otherwise ?? []) : taken.body)
           break
         }
