@@ -59,7 +59,7 @@ export interface ActionSpan {
   readonly trimAfter: boolean
 }
 
-/** Every reader of a template's `{{ }}` actions reads them here. */
+/** Every reader of the `{{ }}` actions in a runbook's own text reads them here. */
 export function* actionSpans(text: string): Generator<ActionSpan | UnclosedAction> {
   let taken: Uint8Array | undefined
   let at = 0
