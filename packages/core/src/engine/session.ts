@@ -120,7 +120,7 @@ import { cutText } from "../cut-text.ts"
 import { noticesWith, type QuestionWords, shownQuestion, shownReadFailure } from "./blockWords.ts"
 import { type PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
 import { said, saidBlock, saidPath } from "../domain/boilerplate/said.ts"
-import { sensitiveName, sensitiveNameMessage } from "../document/writtenNames.ts"
+import { refusedName } from "../document/writtenNames.ts"
 import { templateExpressionAt } from "../domain/boilerplate/templateString.ts"
 import { blockMarkdownTree } from "../document/markdown.ts"
 import { nearest } from "../document/nearest.ts"
@@ -3385,11 +3385,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     return blockRecord.nextRunScripts.scripts
   }
 
-  const declaresSensitive = (target: Slot, key: string): boolean => {
-    const credential = credentialSlotAt.get(target.index)
-    const decls = Option.isSome(target.runnable)
+  const declaredOutputsOf = (target: Slot) =>
+    Option.isSome(target.runnable)
       ? target.runnable.value.outputs
-      : (credential?.outputs ?? {})
+      : (credentialSlotAt.get(target.index)?.outputs ?? {})
+
+  const declaresSensitive = (target: Slot, key: string): boolean => {
+    const decls = declaredOutputsOf(target)
     if (Object.hasOwn(decls, key)) return decls[key]?.sensitive === true
     const field = Object.hasOwn(target.formOutputs, key)
       ? target.formOutputs[key]?.field
@@ -3445,6 +3447,23 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     }
   }
 
+  const anySensitive = (slot: Slot, read: ReturnType<typeof referenceReaderOf>): boolean =>
+    [...slot.reads, slot].some(({ index }) =>
+      (readFormAt(index) ?? []).some(
+        ({ field }) => read({ _tag: "Input", path: [field.name] }).sensitive,
+      ),
+    ) ||
+    slots.some((target) =>
+      [
+        ...Object.keys(declaredOutputsOf(target)),
+        ...Object.keys(target.formOutputs),
+        ...(outputsPublished(target)?.keys() ?? []),
+      ].some((key) => read({ _tag: "Output", block: target.id, key }).sensitive),
+    ) ||
+    [...slot.envOutputs].some(([block, keys]) =>
+      [...keys].some((key) => read({ _tag: "Output", block, key }).sensitive),
+    )
+
   const sensitiveNameRefusal = (
     slot: Slot,
     block: TaskOf<AnyBlock>,
@@ -3452,16 +3471,15 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     reads: TaskReads,
   ): TaskFailed | undefined => {
     const read = referenceReaderOf(slot)
-    const hit = sensitiveName(
-      block.writtenNames?.(props, reads.files) ?? [],
+    const refused = refusedName(
+      block.writtenNames?.(props, reads.files) ?? Result.succeed([]),
       (named) =>
         read(named._tag === "Input" ? { _tag: "Input", path: [named.name] } : named).sensitive,
+      () => anySensitive(slot, read),
     )
-    return hit === undefined
+    return refused === undefined
       ? undefined
-      : new TaskFailed({
-          message: withoutValues(sensitiveNameMessage(hit), reads.values, reads.outputs),
-        })
+      : new TaskFailed({ message: withoutValues(refused.message, reads.values, reads.outputs) })
   }
 
   const nextRunDraftOf = (node: BlockNode): NextRunDraft | undefined => {

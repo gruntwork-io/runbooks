@@ -18,6 +18,8 @@ export const MAX_DEPTH = 16
 
 export const MAX_TEMPLATES = 1_000
 
+const OVER_LIMIT = `Runbooks can't check every name this template could write: it would look in more than ${MAX_TEMPLATES.toLocaleString("en-US")} template folders, and a name could read a sensitive value. Name fewer folders a dependency's \`template-url\` could render, or write each \`template-url\` without a value.`
+
 export const ACTION = /\{\{([^{}]*?)\}\}/g
 
 export const LOOKUP = /^(?:\.[A-Za-z_]\w*)+$/
@@ -91,7 +93,10 @@ function configIn(texts: RunbookTexts, { folder, depth }: Visit) {
   return Result.isFailure(read) ? undefined : { file: found.file, config: read.success }
 }
 
-export function nameLookups(template: string, texts: RunbookTexts): ReadonlyArray<NameText> {
+export function nameLookups(
+  template: string,
+  texts: RunbookTexts,
+): Result.Result<ReadonlyArray<NameText>, string> {
   const names: NameText[] = []
   const top = joinedPath(template, ".")
   const visits: Visit[] = []
@@ -109,10 +114,11 @@ export function nameLookups(template: string, texts: RunbookTexts): ReadonlyArra
   for (let at = 0; at < visits.length; at++) {
     const here = visits[at]!
     const { folder, depth, each, through } = here
+    // boilerplateWrites.ts refuses a template this deep when it renders, so no name goes unjudged.
     if (depth > MAX_DEPTH) break
     const read = configIn(texts, here)
     if (read === undefined) continue
-    if (++walked > MAX_TEMPLATES) break
+    if (++walked > MAX_TEMPLATES) return Result.fail(OVER_LIMIT)
     const { file, config } = read
     const along = through === undefined ? {} : { through }
     const skipped = skippedFolders(config.skip_files)
@@ -138,5 +144,5 @@ export function nameLookups(template: string, texts: RunbookTexts): ReadonlyArra
           visit({ folder: candidate, depth: depth + 1, each: own, through: url })
     }
   }
-  return names
+  return Result.succeed(names)
 }

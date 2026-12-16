@@ -243,7 +243,9 @@ const runSources = (reads: TaskReads): FillSources => ({
   },
 })
 
-const writtenNames = (p: TaskProps): ReadonlyArray<WrittenName<TaskProps>> => {
+const writtenNames = (
+  p: TaskProps,
+): Result.Result<ReadonlyArray<WrittenName<TaskProps>>, never> => {
   const text = p.outputPath ?? DEFAULT_FILE
   const parsed = parseValueTemplate(text)
   const reads = (Result.isFailure(parsed) ? [] : parsed.success).flatMap((part): NameRead[] => {
@@ -254,7 +256,7 @@ const writtenNames = (p: TaskProps): ReadonlyArray<WrittenName<TaskProps>> => {
     const [name] = source.path
     return name === undefined ? [] : [{ written, source: { _tag: "Input", name } }]
   })
-  return reads.length === 0 ? [] : [{ text, prop: "outputPath", reads }]
+  return Result.succeed(reads.length === 0 ? [] : [{ text, prop: "outputPath", reads }])
 }
 
 const parentOf = (file: string): string => file.slice(0, file.lastIndexOf("/")) || "/"

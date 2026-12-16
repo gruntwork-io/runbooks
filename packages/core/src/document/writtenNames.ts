@@ -1,14 +1,21 @@
-import type { BlockId, NameRead, NameSource, NameText } from "@runbooks/blocks-core/contract"
+import { Result } from "effect"
+import type {
+  BlockId,
+  NameRead,
+  NameSource,
+  NameText,
+  PropError,
+} from "@runbooks/blocks-core/contract"
 import type { Field } from "@runbooks/blocks-core/form"
 import { saidInCode, saidPath } from "../domain/boilerplate/said.ts"
 import { namesRead, outputsReadBy } from "./valueReads.ts"
 
-export interface SensitiveName<N extends NameText = NameText> {
+interface SensitiveName<N extends NameText = NameText> {
   readonly name: N
   readonly read: NameRead
 }
 
-export function sensitiveName<N extends NameText>(
+function sensitiveName<N extends NameText>(
   names: ReadonlyArray<N>,
   sensitive: (source: NameSource) => boolean,
 ): SensitiveName<N> | undefined {
@@ -17,7 +24,20 @@ export function sensitiveName<N extends NameText>(
   return undefined
 }
 
-export function sensitiveNameMessage({ name, read }: SensitiveName): string {
+export function refusedName<N extends NameText & { readonly prop: string }>(
+  listed: Result.Result<ReadonlyArray<N>, PropError>,
+  sensitive: (source: NameSource) => boolean,
+  anySensitive: () => boolean,
+): { readonly prop: string; readonly message: string } | undefined {
+  if (Result.isFailure(listed)) {
+    const { prop, message } = listed.failure
+    return anySensitive() ? { prop, message } : undefined
+  }
+  const hit = sensitiveName(listed.success, sensitive)
+  return hit === undefined ? undefined : { prop: hit.name.prop, message: sensitiveNameMessage(hit) }
+}
+
+function sensitiveNameMessage({ name, read }: SensitiveName): string {
   const where = name.where === undefined ? "" : ` in \`${saidPath(name.where)}\``
   const from = read.from === undefined ? "" : `, each item of \`${saidInCode(read.from)}\``
   const through =
@@ -56,6 +76,19 @@ export function fieldSensitive(
         Array.from(keys).some((output) => outputSensitive(block, output)),
       )
     )
+  }
+  return false
+}
+
+export function anyFieldSensitive(
+  form: FormAt,
+  outputSensitive: (block: BlockId, key: string) => boolean,
+): boolean {
+  const forms = [form]
+  for (let at = 0; at < forms.length; at++) {
+    const here = forms[at]!
+    if (here.fields.some(({ name }) => fieldSensitive(here, name, outputSensitive))) return true
+    for (const next of here.reads()) if (!forms.includes(next)) forms.push(next)
   }
   return false
 }

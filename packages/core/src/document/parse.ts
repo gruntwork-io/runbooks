@@ -84,7 +84,7 @@ import { MAX_INLINE_MARKS, MAX_LIST_ITEMS } from "./markdownWork.ts"
 import { saidBlock, saidPath } from "../domain/boilerplate/said.ts"
 import { nearest } from "./nearest.ts"
 import { REQUIREMENT_KEY, versionProblem } from "./runbooksVersion.ts"
-import { type FormAt, fieldSensitive, sensitiveName, sensitiveNameMessage } from "./writtenNames.ts"
+import { type FormAt, anyFieldSensitive, fieldSensitive, refusedName } from "./writtenNames.ts"
 import {
   distinctOutputs,
   referencesIn,
@@ -721,6 +721,13 @@ class Parse {
         ? decl.sensitive
         : fieldSensitive(formOf(target), decl.field, outputSensitive)
     }
+    const anyOutputSensitive = (): boolean =>
+      [...byId].some(
+        ([id, { block, props }]) =>
+          props !== undefined &&
+          block.class !== "display" &&
+          Object.keys(block.outputs(props)).some((key) => outputSensitive(id, key)),
+      )
     const found = blocks.flatMap((reader) => {
       const { block, props } = reader
       if (
@@ -731,20 +738,20 @@ class Parse {
       )
         return []
       const form = formOf(reader)
-      const hit = sensitiveName(
+      const refused = refusedName(
         block.writtenNames(props, texts.get(reader.index) ?? new Map()),
         (source) =>
           source._tag === "Input"
             ? fieldSensitive(form, source.name, outputSensitive)
             : outputSensitive(source.block, source.key),
+        () => anyFieldSensitive(form, outputSensitive) || anyOutputSensitive(),
       )
-      return hit === undefined ? [] : [{ reader, hit }]
+      return refused === undefined ? [] : [{ reader, ...refused }]
     })
-    for (const { reader, hit } of found) {
-      const { prop } = hit.name
+    for (const { reader, prop, message } of found) {
       this.error(
         "badProp",
-        sensitiveNameMessage(hit),
+        message,
         this.writtenAt.get(reader.index)?.get(prop)?.span ?? reader.span,
         {
           index: reader.index,
