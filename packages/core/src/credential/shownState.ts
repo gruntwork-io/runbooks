@@ -31,6 +31,7 @@ const optionalTargetOf = (hide: Hide, target: Target | null) =>
 const identityOf = (hide: Hide, identity: Identity): Identity => ({
   ...identity,
   principal: hide(identity.principal),
+  method: hide(identity.method),
   targets: Object.fromEntries(
     Object.entries(identity.targets).map(([level, target]) => [
       level,
