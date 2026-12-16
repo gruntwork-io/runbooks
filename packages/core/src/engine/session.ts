@@ -1343,6 +1343,11 @@ function nestedMarkdownOf(
 const tickedItemsOf = (trees: ReadonlyArray<TreeNode | undefined>): ReadonlyMap<TickKey, boolean> =>
   new Map(trees.flatMap((tree) => (tree === undefined ? [] : [...tickedItemsIn(tree)])))
 
+const shownTickedItems = (shown: ShownView | undefined): ReadonlyMap<TickKey, boolean> =>
+  shown === undefined
+    ? new Map()
+    : tickedItemsOf([shown.descriptionTree, ...Object.values(shown.markdown ?? {})])
+
 const authoredTicksOf = ({
   tree,
   blocks,
@@ -3732,7 +3737,18 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       const before = blockRecord.shownLogged
       if (shown === undefined || (before !== undefined && sameShown(before, shown))) return []
       blockRecord.shownLogged = shown
-      return [{ _tag: "ShownChanged", shown }]
+      const drawnBefore = shownTickedItems(before)
+      const drawnNow = Array.from(shownTickedItems(shown).keys()).filter(
+        (tick) => !drawnBefore.has(tick) && ticks.has(tick),
+      )
+      return [
+        { _tag: "ShownChanged", shown },
+        ...drawnNow.map((tick): EngineEvent => ({
+          _tag: "TickChanged",
+          tick,
+          ticked: ticks.get(tick) === true,
+        })),
+      ]
     })
     movedPlaces.clear()
     return changes
@@ -4290,17 +4306,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       })
     })
 
+  const loggedShown = (): ReadonlyArray<ShownView> =>
+    Array.from(records.values())
+      .flatMap(({ shownLogged }) => (shownLogged === undefined ? [] : [shownLogged]))
+      .sort((a, b) => a.index - b.index)
+
   const drawnTicks = (): ReadonlyMap<TickKey, boolean> =>
-    new Map([
-      ...tickedItemsOf(
-        Array.from(records.values()).flatMap(({ shownLogged }) =>
-          shownLogged === undefined
-            ? []
-            : [shownLogged.descriptionTree, ...Object.values(shownLogged.markdown ?? {})],
-        ),
-      ),
-      ...authoredTicks,
-    ])
+    new Map([...loggedShown().flatMap((shown) => [...shownTickedItems(shown)]), ...authoredTicks])
 
   const authoredTickOf = (tick: TickKey): boolean | undefined => drawnTicks().get(tick)
 
@@ -5798,9 +5810,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ...lastLogged(),
       trust: trustState(),
       blocks: inOnePass(() => slots.map(summaryOf)),
-      shown: Array.from(records.values())
-        .flatMap(({ shownLogged }) => (shownLogged === undefined ? [] : [shownLogged]))
-        .sort((a, b) => a.index - b.index),
+      shown: loggedShown(),
       warnings: document.warnings,
       ...(resume === undefined ? {} : { resumed: resume.resumed }),
       ...(previousFinished === undefined ? {} : { previousFinished }),
@@ -6311,7 +6321,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           yield* notClosing
           yield* update((emit) => {
             const authored = authoredTickOf(tick)
-            if (authored === undefined || (ticks.get(tick) ?? authored) === ticked) return
+            if (authored === undefined) return
+            if ((ticks.get(tick) ?? authored) === ticked)
+              return emit({ _tag: "TickChanged", tick, ticked })
             const next = new Map(ticks)
             if (ticked === authored) next.delete(tick)
             else next.set(tick, ticked)
