@@ -269,6 +269,73 @@ describe("shownState", () => {
     expect(result.choices[0]?.options[0]?.id).toBe(MASK)
   })
 
+  describe("a sign-in form's defaults", () => {
+    const filled = (): MethodView => ({
+      ...method(),
+      defaults: { tenantId: SECRET, region: "us-east-1", note: `for ${SECRET}` },
+    })
+
+    it("shows a held tenant id in a SignedOut state's defaults as <redacted>, and leaves the rest of them as they are", () => {
+      const result = as(shown({ _tag: "SignedOut", methods: [filled(), method()] }), "SignedOut")
+      expect(result.methods[0]?.defaults).toEqual({
+        tenantId: MASK,
+        region: "us-east-1",
+        note: `for ${MASK}`,
+      })
+      expect(result.methods[1]?.defaults).toEqual({})
+    })
+
+    it("shows it in a Switching state's defaults the same way", () => {
+      const result = as(
+        shown({
+          _tag: "Switching",
+          identity: identity(),
+          source: "env",
+          methods: [filled()],
+          choices: [],
+        }),
+        "Switching",
+      )
+      expect(result.methods[0]?.defaults).toEqual({
+        tenantId: MASK,
+        region: "us-east-1",
+        note: `for ${MASK}`,
+      })
+    })
+
+    it("leaves a default as it is when it holds none of the values, and when nothing is held", () => {
+      const plain: MethodView = { ...method(), defaults: { tenantId: "contoso.example" } }
+      const state: CredentialState = { _tag: "SignedOut", methods: [plain] }
+      expect(as(shown(state), "SignedOut").methods[0]?.defaults).toEqual({
+        tenantId: "contoso.example",
+      })
+      expect(as(shown(state, []), "SignedOut").methods[0]?.defaults).toEqual({
+        tenantId: "contoso.example",
+      })
+    })
+
+    it("keeps each method's other words, and the held default in another case or under 8 characters", () => {
+      const result = as(
+        shown(
+          {
+            _tag: "SignedOut",
+            methods: [
+              {
+                ...method(failure(`no tool for ${SECRET}`)),
+                defaults: { upper: SECRET.toUpperCase(), short: " US " },
+              },
+            ],
+          },
+          [SECRET, "us"],
+        ),
+        "SignedOut",
+      )
+      expect(result.methods[0]?.defaults).toEqual({ upper: MASK, short: ` ${MASK} ` })
+      expect(result.methods[0]?.unavailable?.message).toBe(`no tool for ${MASK}`)
+      expect(result.methods[0]?.name).toBe("sso")
+    })
+  })
+
   it("masks a SigningInTo state's chosen target, and leaves a role purpose, its url and its code as they are", () => {
     const base = {
       _tag: "SigningInTo" as const,
