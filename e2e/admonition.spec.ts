@@ -230,7 +230,7 @@ test.describe("Admonition in the window", () => {
     await expect(noteOf(page, "fine")).toContainText("The runbook's other blocks still work.")
   })
 
-  test("misconfigured: a bar at the top says the runbook has issues, and goes from one to the next", async ({
+  test("misconfigured: a bar in the page says the runbook has issues, and each line goes to its block", async ({
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("misconfigured")] })
@@ -239,11 +239,24 @@ test.describe("Admonition in the window", () => {
     const count = await errors.count()
     const issues = page.getByRole("status").filter({ hasText: "This runbook has issues:" })
     await expect(issues).toContainText(`${count} errors`)
-    await issues.getByRole("button", { name: "Show details" }).click()
-    await expect(page.locator("#runbook-block-no_type")).toBeInViewport()
-    await issues.getByRole("button", { name: "Next issue" }).click()
-    await expect(issues).toContainText(`2 of ${count}`)
+    const lines = page.getByRole("list", { name: "Errors" })
+    await lines.getByRole("button", { name: "line 8" }).click()
     await expect(page.locator("#runbook-block-unknown_type")).toBeInViewport()
+    await lines.getByRole("button", { name: "line 6" }).click()
+    await expect(page.locator("#runbook-block-no_type")).toBeInViewport()
+  })
+
+  test("misconfigured: the bar's toggle hides its lists, and the counts stay", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("misconfigured")] })
+    const lines = page.getByRole("list", { name: "Errors" })
+    await expect(lines).toBeVisible()
+    await page.getByRole("button", { name: "Hide errors and warnings" }).click()
+    await expect(lines).toBeHidden()
+    await expect(page.locator(".issues-errors")).toHaveText("4 errors")
+    await page.getByRole("button", { name: "Show errors and warnings" }).click()
+    await expect(lines).toBeVisible()
   })
 
   test("values: a note's text and a task's title show the form's values, its starting ones until Submit, a sensitive one as <redacted>", async ({
