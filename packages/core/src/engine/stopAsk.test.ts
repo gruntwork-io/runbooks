@@ -45,8 +45,8 @@ describe("scriptRunningIn", () => {
 })
 
 describe("stopAsk", () => {
-  it("asks about switching to a session by its name, and offers to keep the script running or stop it and switch", () => {
-    expect(stopAsk("brave-badger")).toEqual({
+  it("asks about switching to a session by its name when a script is running, and offers to keep it running or stop it and switch", () => {
+    expect(stopAsk("brave-badger", "running")).toEqual({
       title: "Stop the running script?",
       detail: "A script is still running. Switching to brave-badger stops it.",
       keep: "Keep running",
@@ -54,10 +54,30 @@ describe("stopAsk", () => {
     })
   })
 
-  it("asks about starting the runbook over when there is no session to switch to", () => {
-    expect(stopAsk(undefined)).toEqual({
+  it("asks about starting the runbook over when a script is running and there is no session to switch to", () => {
+    expect(stopAsk(undefined, "running")).toEqual({
       title: "Stop the running script?",
       detail: "A script is still running. Starting the runbook over stops it.",
+      keep: "Keep running",
+      stop: "Stop and start over",
+    })
+  })
+
+  it("says Runbooks couldn't check, and names the session switched to, when it can't tell whether a script is running", () => {
+    expect(stopAsk("brave-badger", "unknown")).toEqual({
+      title: "Stop a script that may be running?",
+      detail:
+        "Runbooks couldn't check whether a script is running. Switching to brave-badger stops one that is.",
+      keep: "Keep running",
+      stop: "Stop and switch",
+    })
+  })
+
+  it("says Runbooks couldn't check, for starting over, when it can't tell whether a script is running", () => {
+    expect(stopAsk(undefined, "unknown")).toEqual({
+      title: "Stop a script that may be running?",
+      detail:
+        "Runbooks couldn't check whether a script is running. Starting the runbook over stops one that is.",
       keep: "Keep running",
       stop: "Stop and start over",
     })

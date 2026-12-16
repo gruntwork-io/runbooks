@@ -7,7 +7,12 @@ import { Effect, Layer, Queue, Schema, type Scope } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import { RemoteRunbooks } from "@runbooks/core/domain/system/remoteRunbooks"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import { type EngineClient, type EngineServed, SessionId } from "@runbooks/core/protocol"
+import {
+  type EngineClient,
+  type EngineServed,
+  SessionId,
+  UnknownSession,
+} from "@runbooks/core/protocol"
 import { type Launch, makeLaterLaunches } from "../launch.ts"
 import { testEngine } from "../test-utils/testEngine.ts"
 import { makeRecentChanges, openRecentSession } from "./recent.ts"
@@ -219,20 +224,24 @@ describe("Open Recent", () => {
   const openRecent = (
     runbookFolder: string,
     response: number | Error,
-    asking: "person" | "agent" = "person",
+    asking: "person" | "agent" | "unreadable" = "person",
   ) =>
     Effect.runPromise(
       Effect.flatMap(makeInProcessClient("person"), (person) =>
         Effect.gen(function* () {
-          const opened = yield* person.OpenSession({
-            path:
-              runbookFolder === "running"
-                ? path.join(STOP_FIXTURE, "runbook.mdx")
-                : path.join(folder, runbookFolder, "runbook.mdx"),
-          })
-          if (opened._tag !== "Opened") throw new Error("The runbook did not open.")
-          const { session, trust } = opened.session
-          if (runbookFolder === "running") {
+          const opened =
+            runbookFolder === "nothing"
+              ? undefined
+              : yield* person.OpenSession({
+                  path:
+                    runbookFolder === "running"
+                      ? path.join(STOP_FIXTURE, "runbook.mdx")
+                      : path.join(folder, runbookFolder, "runbook.mdx"),
+                })
+          if (opened !== undefined && opened._tag !== "Opened")
+            throw new Error("The runbook did not open.")
+          if (opened !== undefined && runbookFolder === "running") {
+            const { session, trust } = opened.session
             yield* person.TrustSession({ session, hash: trust.hash })
             yield* person.RunBlock({ session, block: Schema.decodeSync(BlockId)("sleeps") })
             while (true) {
@@ -245,20 +254,25 @@ describe("Open Recent", () => {
           const dialog = reply(response)
           const later = yield* makeLaterLaunches()
           const logged: string[] = []
-          yield* openRecentSession(
-            asking === "person" ? person : yield* makeInProcessClient("agent"),
-            TARGET,
-            {
-              window: {} as BrowserWindow,
-              dialog: dialog.dialog,
-              later,
-              log: (line) => logged.push(line),
-            },
-          )
+          const client =
+            asking === "person"
+              ? person
+              : asking === "agent"
+                ? yield* makeInProcessClient("agent")
+                : { ...person, GetSession: cannotRead }
+          yield* openRecentSession(client, TARGET, {
+            window: {} as BrowserWindow,
+            dialog: dialog.dialog,
+            later,
+            log: (line) => logged.push(line),
+          })
           return { asked: dialog.asked, launches: yield* Queue.clear(later), logged }
         }),
       ).pipe(Effect.scoped, Effect.provide(testEngine(folder))),
     )
+
+  const cannotRead = ((request: { readonly session: SessionId }) =>
+    Effect.fail(new UnknownSession({ session: request.session }))) as EngineClient["GetSession"]
 
   const SWITCH: Launch = {
     session: { id: TARGET.session, name: TARGET.name },
@@ -300,9 +314,43 @@ describe("Open Recent", () => {
     expect(logged[0]).toContain("Runbooks could not open brave-badger")
   })
 
-  it("opens the session without asking when the engine refuses to say whether a script runs", async () => {
-    const { asked, launches } = await openRecent("running", 0, "agent")
+  it("opens the session without asking when no session is shown, as there is no script to stop", async () => {
+    const { asked, launches } = await openRecent("nothing", 0)
     expect(asked).toEqual([])
     expect(launches).toEqual([SWITCH])
+  })
+
+  it("asks, with the couldn't-check words, when the engine refuses to list the sessions", async () => {
+    const { asked, launches } = await openRecent("running", 1, "agent")
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toMatchObject({
+      type: "warning",
+      message: "Stop a script that may be running?",
+      detail:
+        "Runbooks couldn't check whether a script is running. Switching to brave-badger stops one that is.",
+      buttons: ["Keep running", "Stop and switch"],
+      defaultId: 0,
+      cancelId: 0,
+    })
+    expect(launches).toEqual([SWITCH])
+  })
+
+  it("asks, with the couldn't-check words, when the shown session can't be read", async () => {
+    const { asked, launches } = await openRecent("idle", 1, "unreadable")
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toMatchObject({
+      message: "Stop a script that may be running?",
+      detail:
+        "Runbooks couldn't check whether a script is running. Switching to brave-badger stops one that is.",
+      buttons: ["Keep running", "Stop and switch"],
+    })
+    expect(launches).toEqual([SWITCH])
+  })
+
+  it("opens nothing when the person keeps the script that may be running", async () => {
+    for (const asking of ["agent", "unreadable"] as const) {
+      const { asked, launches } = await openRecent("idle", 0, asking)
+      expect([asking, asked.length, launches]).toEqual([asking, 1, []])
+    }
   })
 })
