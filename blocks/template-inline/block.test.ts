@@ -1552,6 +1552,30 @@ describe("TemplateInline's file path, filled at a run", () => {
       values: new Map([["Name", Redacted.make("edge")]]),
       pending: new Set(["Name"]),
     }
+    const pendingNoValue = { pending: new Set(["Name"]) }
+    const produced = (outputPath: string, reads: Partial<TaskReads>, at: string) => {
+      const fs = fileSystemOf("")
+      return Effect.runPromise(
+        Effect.gen(function* () {
+          const props = { template: "t", outputPath, generateFile: true as const }
+          yield* templateInlineFile.renderOutput!(
+            props,
+            {
+              values: new Map(),
+              outputs: new Map(),
+              files: new Map(),
+              fileBytes: new Map(),
+              ...reads,
+            },
+            "/work/generated",
+          )
+          return yield* fs.readFile(`/work/generated/${at}`)
+        }).pipe(
+          Effect.provide(Layer.succeed(FileSystem, fs)),
+          Effect.provide(Layer.succeed(BoilerplateRenderer, renderer().shape)),
+        ),
+      )
+    }
     const owner = {
       values: new Map([["M", Redacted.make({ name: "ana" })]]),
     }
@@ -1570,6 +1594,37 @@ describe("TemplateInline's file path, filled at a run", () => {
         message: "The file's path reads `.inputs.Name`, which is not done.",
         wrote: false,
       })
+    })
+
+    it("fails a path that reads a pending field plainly with no value yet, as not done, and writes nothing", async () => {
+      const seen = await attempt("{{ .inputs.Name }}/f.txt", pendingNoValue)
+      expect(seen).toEqual({
+        message: "The file's path reads `.inputs.Name`, which is not done.",
+        wrote: false,
+      })
+    })
+
+    it("fails a path whose if reads a pending field with no value yet, as not done, and writes nothing", async () => {
+      const seen = await attempt("{{ if .inputs.Name }}a{{ else }}b{{ end }}/f.txt", pendingNoValue)
+      expect(seen).toEqual({
+        message: "The file's path reads `.inputs.Name`, which is not done.",
+        wrote: false,
+      })
+    })
+
+    it("writes to the path a plain read of a pending field fills when it holds a value", async () => {
+      const text = await produced("{{ .inputs.Name }}/f.txt", pendingName, "edge/f.txt")
+      expect(text).toBe("t\n")
+    })
+
+    it("fails a path that reads a field neither pending nor held, plainly or in an if, as having no value, and writes nothing", async () => {
+      const plain = await attempt("{{ .inputs.Name }}/f.txt", {})
+      const decided = await attempt("{{ if .inputs.Name }}a{{ else }}b{{ end }}/f.txt", {})
+      const message = "The file's path reads `.inputs.Name`, which has no value."
+      expect([plain, decided]).toEqual([
+        { message, wrote: false },
+        { message, wrote: false },
+      ])
     })
 
     it("fails a path whose if reads an output its block hasn't given, as not done", async () => {
