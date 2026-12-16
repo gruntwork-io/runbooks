@@ -2297,7 +2297,7 @@ describe("GitPullRequest's run", () => {
     )
     expect(result.failure).toBeUndefined()
     expect(result.steps).not.toContain("delete add-vpc")
-    expect(result.logs).toContain("Resuming on existing branch add-vpc…")
+    expect(result.logs).toContain("add-vpc is already checked out, so this run adds to it…")
   })
 })
 
