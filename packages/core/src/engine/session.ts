@@ -3489,13 +3489,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     )
   }
 
-  const outputRead = (block: BlockId, key: string): ReferenceRead => {
+  const outputRead = (block: BlockId, key: string, decides = false): ReferenceRead => {
     const target = slotAt.get(blockIndices.get(block) ?? -1)
     if (target === undefined) return { _tag: "Missing", sensitive: false }
     const given = outputsPublished(target)
     const held = given?.get(key)
     const sensitive = held?.sensitive === true || declaresSensitive(target, key)
     if (held !== undefined) return { _tag: "Value", value: reveal(held), sensitive }
+    if (given !== undefined && decides) return { _tag: "Value", value: "", sensitive }
     return { _tag: given === undefined ? "Waiting" : "Missing", sensitive }
   }
 
@@ -3516,7 +3517,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       }))
     return (reference, decides) => {
       if (reference._tag === "Output") {
-        const output = outputRead(reference.block, reference.key)
+        const output = outputRead(reference.block, reference.key, decides)
         const entered = enteredOf(slot, reference.block, reference.key)
         return entered === undefined
           ? output

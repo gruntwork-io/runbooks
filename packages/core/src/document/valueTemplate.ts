@@ -707,15 +707,18 @@ export function largestArm(
 
 export const sourcesLookup =
   (sources: ValueSources): Lookup =>
-  (reference) => {
+  (reference, decides) => {
     if (reference._tag === "Output") {
-      const value = sources.outputs.get(reference.block)?.get(reference.key)
-      return value === undefined ? "missing" : { value: Redacted.value(value), sensitive: false }
+      const outputs = sources.outputs.get(reference.block)
+      const value = outputs?.get(reference.key)
+      if (value !== undefined) return { value: Redacted.value(value), sensitive: false }
+      return decides && outputs !== undefined ? { value: "", sensitive: false } : "missing"
     }
     const [name, ...keys] = reference.path
     const field = sources.values.get(name!)
     const value = valueAt(field === undefined ? undefined : Redacted.value(field), keys)
-    return value === undefined ? "missing" : { value, sensitive: false }
+    if (value !== undefined) return { value, sensitive: false }
+    return decides && field !== undefined ? { value: "", sensitive: false } : "missing"
   }
 
 export const REFERENCE_PATTERN =

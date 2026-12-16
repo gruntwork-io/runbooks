@@ -823,9 +823,9 @@ export function inputReader(
     const value = valueAt(reveal(given), keys)
     if (asked && isEmptyInput(field, keys, value))
       return decides ? { _tag: "Value", value: "", sensitive } : { _tag: "Waiting", sensitive }
-    return value === undefined
-      ? { _tag: "Missing", sensitive }
-      : { _tag: "Value", value, sensitive }
+    if (value === undefined)
+      return decides ? { _tag: "Value", value: "", sensitive } : { _tag: "Missing", sensitive }
+    return { _tag: "Value", value, sensitive }
   }
 }
 

@@ -102,7 +102,7 @@ variables:
 
 Values reach a block only through `inputsId` or a nested `<Inputs>`. A Command or Check whose `env` reads a field that no form it reads has fails its run before the script starts, and the error names the variable.
 
-A block waits until every input it references has a value, and an empty field counts as no value. In an `env` value that chooses text with `{{ if }}`, that is each input in the text the conditions pick: a condition reads an empty input as empty, takes the `{{ else }}` text, and doesn't wait for it, and an input or output only in text the conditions don't pick doesn't hold the block. To let a field stay empty, give its variable a `default`, such as `default: ""`, and leave it out of `required`. The block then runs with an empty string.
+A block waits until every input it references has a value, and an empty field counts as no value. In an `env` value that chooses text with `{{ if }}`, that is each input in the text the conditions pick: a condition reads an empty input, a key its map field doesn't have, or an output its block was done without as empty, takes the `{{ else }}` text, and doesn't wait for it, and an input or output only in text the conditions don't pick doesn't hold the block. To let a field stay empty, give its variable a `default`, such as `default: ""`, and leave it out of `required`. The block then runs with an empty string.
 
 ### Multiple sources
 
@@ -355,7 +355,7 @@ The branch is skipped when the output is missing. A guard covers only the branch
 - The `{{ else }}` branch of `{{ if not (hasKey .outputs.<block_id> "<output>") }}`
 
 <Aside type="caution">
-Guards work only where Boilerplate renders: `<Template>` files and `<TemplateInline>` content. An `env` value can use `{{ if }}`, `{{ else if }}`, `{{ else }}` and `{{ end }}`, but its condition is a value, or `eq` or `ne` of two values, never `hasKey`, so a branch doesn't guard a read of an output its block may not write: the run fails when a condition or the branch it takes reads one. A script's own text isn't filled, so a script block can't read an output its block may not write. Have the upstream script write the output every time, empty when it has nothing to report. Text a block shows doesn't evaluate `hasKey`: an `{{ if }}` that uses it is shown as written.
+Guards work only where Boilerplate renders: `<Template>` files and `<TemplateInline>` content. An `env` value can use `{{ if }}`, `{{ else if }}`, `{{ else }}` and `{{ end }}`, but its condition is a value, or `eq` or `ne` of two values, never `hasKey`, so a branch doesn't guard a read of an output its block may not write: a condition that reads one is false, and the run fails when the text of the branch it takes reads one. A script's own text isn't filled, so a script block can't read an output its block may not write. Have the upstream script write the output every time, empty when it has nothing to report. Text a block shows doesn't evaluate `hasKey`: an `{{ if }}` that uses it is shown as written.
 </Aside>
 
 ### Combining inputs and outputs
