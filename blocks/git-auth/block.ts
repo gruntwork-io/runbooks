@@ -23,8 +23,13 @@ import {
   requestMethods,
 } from "@runbooks/core/credential/methodTab"
 import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
-import { evaluate, ONE_VALUE_POLICY, parseTemplate } from "@runbooks/core/document/valueTemplate"
-import { isTemplateString } from "@runbooks/core/domain/boilerplate/templateString"
+import {
+  evaluate,
+  maskActions,
+  ONE_VALUE_POLICY,
+  parseTemplate,
+} from "@runbooks/core/document/valueTemplate"
+import { holdsBraces, isTemplateString } from "@runbooks/core/domain/boilerplate/templateString"
 import { namedWord, shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { ENV_PREFIX_PATTERN } from "@runbooks/core/domain/env-prefix"
 import {
@@ -276,11 +281,15 @@ const pinnedHost = (p: Written): string | undefined => {
 const PLAIN_HTTP = /^http:\/\//i
 
 const schemeAndHost = (written: string): string | undefined => {
-  const match = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)/i.exec(written)
+  const masked = maskActions(written, "a")
+  const match = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)/i.exec(masked)
   if (match === null) return undefined
   const [, scheme = "", authority = ""] = match
-  const host = authority.slice(authority.lastIndexOf("@") + 1)
-  return /^(?:[a-z0-9.-]|\{\{[^{}]*\}\})+(?::\d+)?$/i.test(host) ? `${scheme}${host}` : undefined
+  if (!written.startsWith(scheme)) return undefined
+  const from = scheme.length + authority.lastIndexOf("@") + 1
+  return /^[a-z0-9.-]+(?::\d+)?$/i.test(masked.slice(from, scheme.length + authority.length))
+    ? written.slice(0, scheme.length) + written.slice(from, scheme.length + authority.length)
+    : undefined
 }
 
 const namedInstance = (instance: string | undefined): string | undefined =>
@@ -372,7 +381,7 @@ const Provider = Schema.String.check(
   Schema.makeFilter((provider: string) => {
     if (isGitProvider(provider) || isOneValue(provider)) return undefined
     const named = `it names ${shownValue(provider)}, which is no provider: "github" or "gitlab"`
-    return provider.includes("{{")
+    return holdsBraces(provider)
       ? `${named}, nor one value alone, such as {{ .inputs.GitProvider }}`
       : named
   }),

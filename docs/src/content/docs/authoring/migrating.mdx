@@ -99,7 +99,7 @@ To update, give each of these blocks a `title`. To keep the heading earlier vers
 
 ## Scripts declare their outputs
 
-Earlier versions kept every `name=value` line a Command, Check or Finish script wrote to `$RUNBOOK_OUTPUT`. Now a Command, Check or Finish lists its outputs in the `outputs` prop, and Runbooks keeps only those. A block that reads an output its block doesn't declare, as `{{ .outputs.build.tag }}`, is a configuration error that lists what the block declares and gives the `outputs` to write, such as `outputs={["tag"]}`. It is the same for a read in a `<Template>`'s `boilerplate.yml`. A declared output the script never writes fails the block that reads it, when it runs.
+Earlier versions kept every `name=value` line a Command, Check or Finish script wrote to `$RUNBOOK_OUTPUT`. Now a Command, Check or Finish lists its outputs in the `outputs` prop, and Runbooks keeps only those. A block that reads an output its block doesn't declare, as `{{ .outputs.build.tag }}`, is a configuration error that names the block, every output read from it, and what the block declares, and gives the `outputs` to write, such as `outputs={["tag"]}`. The error is the same at each read, in the runbook and in a `<Template>`'s `boilerplate.yml`. A declared output the script never writes fails the block that reads it, when it runs.
 
 To update, add `outputs` to each Command, Check or Finish whose outputs another block reads:
 

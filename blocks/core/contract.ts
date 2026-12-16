@@ -501,6 +501,8 @@ export interface ViewData<P, V, R> {
   readonly schema: Schema.Codec<V, Schema.Json>
   readonly does: string
   readonly templates?: (p: P) => ReadonlyArray<string>
+  /** The texts Runbooks fills in itself, which `templates` leaves to Boilerplate. */
+  readonly filledTemplates?: (p: P) => ReadonlyArray<string>
   readonly read: (p: P, input: ViewInput) => Effect.Effect<V, never, R>
 }
 
@@ -641,6 +643,8 @@ export interface TaskBlock<
   readonly timeLimit?: (p: P) => number | undefined
   readonly exclusive?: (p: P) => boolean
   readonly freshPath?: true
+  /** The props Runbooks fills in itself, at a run or for the view. */
+  readonly filled?: ReadonlyArray<StringPropOf<P>>
   readonly run: (p: P, input: TaskInput<N, C, G>) => Stream.Stream<TaskEvent<K, F>, TaskError, R>
   readonly renderOutput?: "output" extends N
     ? (p: P, reads: TaskReads, into: string) => Effect.Effect<void, TaskError, R>
@@ -969,6 +973,7 @@ export const BEFORE_TRUST = {
   checkResumed: false,
   ask: false,
   templates: true,
+  filledTemplates: true,
   read: false,
   answer: false,
   viewValues: true,

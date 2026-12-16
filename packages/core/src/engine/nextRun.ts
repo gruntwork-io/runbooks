@@ -7,6 +7,7 @@ import {
   evaluate,
   largestArm,
   type Looked,
+  type Lookup,
   parseTemplate,
   type Piece,
   type Reference,
@@ -108,10 +109,14 @@ const measure = (piece: Piece, reads: ReadonlyMap<Reference, ReferenceRead>): st
     : ""
 }
 
-function drafted(
-  env: Readonly<Record<string, string>>,
-  read: (source: ReferenceSource) => ReferenceRead,
-): Drafted | undefined {
+export type ReadReference = (source: ReferenceSource, decides: boolean) => ReferenceRead
+
+export const lookupFrom =
+  (read: ReadReference): Lookup =>
+  (reference, decides) =>
+    looked(read(sourceOf(reference), decides))
+
+function drafted(env: Readonly<Record<string, string>>, read: ReadReference): Drafted | undefined {
   const variables: EnvVariable[] = []
   const toShow: ToShow[] = []
   const hidden: Array<Redacted.Redacted<string>> = []
@@ -124,7 +129,7 @@ function drafted(
       parsed.success,
       (reference, decides) => {
         const source = sourceOf(reference)
-        const got = read(source)
+        const got = read(source, decides)
         reads.set(reference, got)
         if (got.sensitive) hidden.push(fingerprint(got))
         if (decides && (got.sensitive || got._tag === "Waiting" || got._tag === "Missing"))
@@ -201,7 +206,7 @@ export function envOutputs(
 
 export function sensitiveNames(
   env: Readonly<Record<string, string>>,
-  read: (source: ReferenceSource) => ReferenceRead,
+  read: ReadReference,
 ): ReadonlySet<string> {
   const names = new Set<string>()
   for (const { name, parts } of drafted(env, read)?.env ?? [])
@@ -215,7 +220,7 @@ export function draftNextRun(
   document: ContentHash,
   scripts: NextRunScripts,
   env: Readonly<Record<string, string>>,
-  read: (source: ReferenceSource) => ReferenceRead,
+  read: ReadReference,
 ): NextRunDraft | undefined {
   const draft = drafted(env, read)
   if (draft === undefined) return undefined

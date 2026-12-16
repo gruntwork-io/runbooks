@@ -454,7 +454,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     before:
       "A block declared no outputs: a read such as {{ .outputs.build.tag }}, in a block's text or in a Template's boilerplate.yml, got whatever name=value line the script wrote, and rendered empty when it wrote none",
     after:
-      'A configuration error at the read, in the runbook or in the file, that names the `outputs={[...]}` to write on the block that gives it, such as `outputs={["tag"]}`; a block whose outputs are fixed lists what it gives',
+      'A configuration error at each read, in the runbook or in the file, the same for every read of one block: it names the block, every output read from it and the `outputs={[...]}` to write on it, such as `outputs={["tag"]}`; a block whose outputs are fixed lists what it gives',
     unpinned:
       "baseline/declared-outputs.test.ts loads every runbook under testdata/ and fails on an undeclared read, and the frozen fixtures declare their outputs in place, so no patch carries it; the document tests state the message.",
   },

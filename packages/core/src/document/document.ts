@@ -148,7 +148,7 @@ export const SharedProps = Schema.Struct({
   env: Schema.optionalKey(
     EnvProp.annotate({
       description:
-        'Variables a run gets, by name, such as `env={{ REGION: "{{ .inputs.Region }}", DEBUG: true }}`. A value is a string, a number or a boolean. A string can hold `{{ .inputs.<name> }}`, `{{ .outputs.<block>.<key> }}`, and `{{ if }}`, `{{ else if }}`, `{{ else }}` and `{{ end }}` whose condition is a value, or `eq` or `ne` of two values: no pipe or other function. Variables `envFrom` gives are overridden.',
+        'Variables a run gets, by name, such as `env={{ REGION: "{{ .inputs.Region }}", DEBUG: true }}`. A value is a string, a number or a boolean. A string can hold `{{ .inputs.<name> }}`, `{{ .outputs.<block>.<key> }}`, and `{{ if }}`, `{{ else if }}`, `{{ else }}` and `{{ end }}` whose condition is a value, or `eq` or `ne` of two values: no pipe or other function. The block waits for each value a condition reads and each value in the text a condition picks, and for none in the text left out. Variables `envFrom` gives are overridden.',
     }),
   ),
   showWhenBlock: Schema.optionalKey(
@@ -181,8 +181,8 @@ export type BoundBlock<C extends BlockClass = BlockClass> = C extends BlockClass
 
 export interface WrittenInput {
   readonly path: string
-  /** Read only inside an `if`, so a value it has not been given doesn't hold the block. */
-  readonly optional?: true
+  /** Read in a text Runbooks fills in, so which arm it is in decides whether it holds the block. */
+  readonly filledIn?: true
   readonly prop?: string
   readonly span: Span
   readonly inFile?: string
@@ -196,6 +196,8 @@ export interface NodeFields {
   readonly idAsWritten?: string
   readonly shared: SharedProps
   readonly inputs: ReadonlyArray<WrittenInput>
+  /** The texts of the props and `env` that hold the block, each filled in by Runbooks. */
+  readonly templates: ReadonlyArray<string>
   readonly nestedIn?: number
   readonly showWhen?: ShowCondition
   readonly span: Span

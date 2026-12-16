@@ -63,6 +63,7 @@ export function referenceGraph(
   const edges: Edge[] = []
   const madeBy: WrittenReference[] = []
   const seen = new Set<string>()
+  const unread = new Map<number, Unread>()
   for (const reference of references) {
     const from = blocks[reference.from]
     if (from === undefined) continue
@@ -92,7 +93,7 @@ export function referenceGraph(
       )
       continue
     }
-    if (!fits(reference, from, target, registry, report)) continue
+    if (!fits(reference, from, target, registry, report, unread)) continue
     if (reference.shown) continue
     const key = `${reference.from} ${target.index} ${JSON.stringify(reference.source)}`
     if (seen.has(key)) continue
@@ -106,6 +107,7 @@ export function referenceGraph(
     })
     madeBy.push(reference)
   }
+  reportUndeclared(unread, report)
   reportCycles(blocks, edges, madeBy, report)
   return edges
 }
@@ -140,12 +142,20 @@ function at(reference: WrittenReference, from: GraphBlock) {
   }
 }
 
+interface Unread {
+  readonly target: GraphBlock
+  readonly declared: ReadonlyArray<string>
+  readonly keys: string[]
+  readonly readers: Array<{ readonly reference: WrittenReference; readonly from: GraphBlock }>
+}
+
 function fits(
   reference: WrittenReference,
   from: GraphBlock,
   target: GraphBlock,
   registry: Registry,
   report: Report,
+  unread: Map<number, Unread>,
 ): boolean {
   const { source } = reference
   const { block } = target
@@ -194,33 +204,69 @@ function fits(
     )
     return false
   }
-  report(
-    "undeclaredOutput",
-    () =>
-      `${what(reference, from)}, and ${blockName(target)} doesn't declare \`${saidInCode(source.key)}\`. ${
-        declared.length > 0
-          ? `It declares: ${declared.map((key) => `\`${saidInCode(key)}\``).join(", ")}.`
-          : "It declares no outputs."
-      }${declareIt(target, declared, source.key)}`,
-    reference.span,
-    { ...at(reference, from), suggestion: () => nearest(source.key, declared) },
-  )
+  const entry = unread.get(target.index) ?? { target, declared, keys: [], readers: [] }
+  if (!entry.keys.includes(source.key)) entry.keys.push(source.key)
+  entry.readers.push({ reference, from })
+  unread.set(target.index, entry)
   return false
 }
 
-const MAX_LISTED_OUTPUTS = 10
-const OUTPUT_NAME = /^\w{1,60}$/
+function reportUndeclared(unread: ReadonlyMap<number, Unread>, report: Report): void {
+  for (const { target, declared, keys, readers } of unread.values()) {
+    const message = undeclaredMessage(target, declared, keys)
+    const [only, ...more] = keys
+    for (const { reference, from } of readers) {
+      report("undeclaredOutput", () => message, reference.span, {
+        ...at(reference, from),
+        suggestion: () =>
+          only !== undefined && more.length === 0 ? nearest(only, declared) : undefined,
+      })
+    }
+  }
+}
 
-function declareIt(target: GraphBlock, declared: ReadonlyArray<string>, key: string): string {
+const MAX_LISTED_OUTPUTS = 10
+const LISTED_CHARS = 450
+const OUTPUT_NAME = /^[A-Za-z_]\w{0,59}$/
+
+function undeclaredMessage(
+  target: GraphBlock,
+  declared: ReadonlyArray<string>,
+  keys: ReadonlyArray<string>,
+): string {
+  return `${blockName(target)} doesn't declare ${listed(keys)}, which other blocks read. ${
+    declared.length > 0 ? `It declares: ${listed(declared)}.` : "It declares no outputs."
+  }${declareIt(target, declared, keys)}`
+}
+
+function listed(keys: ReadonlyArray<string>): string {
+  const shown: string[] = []
+  let chars = 0
+  for (const key of keys) {
+    const item = `\`${saidInCode(key)}\``
+    if (shown.length > 0 && chars + item.length > LISTED_CHARS) break
+    shown.push(item)
+    chars += item.length + 2
+  }
+  const rest = keys.length - shown.length
+  return rest > 0 ? `${shown.join(", ")} and ${rest} more` : shown.join(", ")
+}
+
+function declareIt(
+  target: GraphBlock,
+  declared: ReadonlyArray<string>,
+  keys: ReadonlyArray<string>,
+): string {
   const prop = target.block.outputsProp?.(target.props)
   if (prop === undefined) return ""
-  const keys = [...declared, key]
-  if (keys.length > MAX_LISTED_OUTPUTS || !keys.every((each) => OUTPUT_NAME.test(each)))
-    return ` To declare it, add the name to \`${prop}\` on ${blockName(target)}.`
-  const list = `${prop}={[${keys.map((each) => `"${each}"`).join(", ")}]}`
+  const all = [...declared, ...keys]
+  const them = keys.length === 1 ? "it" : "them"
+  if (all.length > MAX_LISTED_OUTPUTS || !all.every((each) => OUTPUT_NAME.test(each)))
+    return ` To declare ${them}, add the names to \`${prop}\` on ${blockName(target)}.`
+  const list = `${prop}={[${all.map((each) => `"${each}"`).join(", ")}]}`
   return declared.length > 0
-    ? ` To declare it, write \`${list}\` on ${blockName(target)}.`
-    : ` To declare it, add \`${list}\` to ${blockName(target)}.`
+    ? ` To declare ${them}, write \`${list}\` on ${blockName(target)}.`
+    : ` To declare ${them}, add \`${list}\` to ${blockName(target)}.`
 }
 
 function tagsWhere(registry: Registry, test: (block: AnyBlock) => boolean): ReadonlyArray<string> {

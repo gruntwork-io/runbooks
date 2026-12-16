@@ -102,7 +102,7 @@ variables:
 
 Values reach a block only through `inputsId` or a nested `<Inputs>`. A Command or Check whose `env` reads a field that no form it reads has fails its run before the script starts, and the error names the variable.
 
-A block waits until every input it references has a value, and an empty field counts as no value. To let a field stay empty, give its variable a `default`, such as `default: ""`, and leave it out of `required`. The block then runs with an empty string.
+A block waits until every input it references has a value, and an empty field counts as no value. In an `env` value that chooses text with `{{ if }}`, that is each input in the text the conditions pick: a condition reads an empty input as empty, takes the `{{ else }}` text, and doesn't wait for it, and an input or output only in text the conditions don't pick doesn't hold the block. To let a field stay empty, give its variable a `default`, such as `default: ""`, and leave it out of `required`. The block then runs with an empty string.
 
 ### Multiple sources
 

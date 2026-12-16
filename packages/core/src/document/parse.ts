@@ -1305,7 +1305,10 @@ class Parse {
       this.writtenAt.set(index, written)
     const ownRead =
       block.class === "task" && block.scripts !== undefined && Result.isFailure(props) ? {} : input
+    const unfilled: ReadonlyArray<string> = block.class === "display" ? (block.asWritten ?? []) : []
+    const filled: ReadonlyArray<string> = block.class === "task" ? (block.filled ?? []) : []
     const inputs = new Map<string, WrittenInput>()
+    const templates: string[] = []
     const read = new Set<string>()
     for (const [prop, value] of [...Object.entries(ownRead), ...Object.entries(shared)]) {
       if (read.has(prop)) continue
@@ -1327,21 +1330,25 @@ class Parse {
         continue
       }
       const shown = onlyShows(block, prop)
-      const unfilled: ReadonlyArray<string> =
-        block.class === "display" ? (block.asWritten ?? []) : []
-      const evaluated = prop === "env" || (shown && !unfilled.includes(prop))
+      const evaluated =
+        prop === "env" ||
+        block.class === "credential" ||
+        filled.includes(prop) ||
+        (shown && !unfilled.includes(prop))
       const reads = this.templateReads(index, prop, value, at ?? span, shown, evaluated)
-      if (!shown)
-        for (const { path, optional } of reads) {
+      if (!shown) {
+        for (const path of reads) {
           const held = inputs.get(path)
-          if (held === undefined || (held.optional === true && !optional))
+          if (held === undefined || (held.filledIn === true && !evaluated))
             inputs.set(path, {
               path,
               prop,
               span: at ?? span,
-              ...(optional ? { optional } : {}),
+              ...(evaluated ? { filledIn: true } : {}),
             })
         }
+        if (evaluated) templates.push(...strings(value))
+      }
     }
 
     if (block.class === "task" && block.reaches !== undefined && Result.isSuccess(props))
@@ -1354,6 +1361,7 @@ class Parse {
       props: Result.isSuccess(props) ? props.success : undefined,
       shared: decodedShared,
       inputs: [...inputs.values()],
+      templates,
       ...(showWhen !== undefined ? { showWhen } : {}),
       span,
     }
@@ -1608,13 +1616,13 @@ class Parse {
     span: Span,
     shown: boolean,
     evaluated: boolean,
-  ): ReadonlyArray<{ readonly path: string; readonly optional: boolean }> {
+  ): ReadonlyArray<string> {
     const texts = strings(value)
-    const found: ReadonlyArray<TemplateReference & { readonly optional: boolean }> = evaluated
+    const found: ReadonlyArray<TemplateReference> = evaluated
       ? texts.flatMap((text) =>
-          mentionsIn(templateOf(text, SHOWN_POLICY)).map(({ reference, inIf }) =>
+          mentionsIn(templateOf(text, SHOWN_POLICY)).map(({ reference }) =>
             reference._tag === "Input"
-              ? { _tag: "Input", path: reference.path.join("."), span, optional: inIf }
+              ? { _tag: "Input", path: reference.path.join("."), span }
               : {
                   _tag: "Output",
                   block: reference.block,
@@ -1622,13 +1630,10 @@ class Parse {
                   key: reference.key,
                   guarded: false,
                   span,
-                  optional: inIf,
                 },
           ),
         )
-      : texts.flatMap((text) =>
-          templateReferences(text).map((reference) => ({ ...reference, optional: false })),
-        )
+      : texts.flatMap((text) => templateReferences(text))
     for (const reference of distinctOutputs(found)) {
       this.references.push({
         from,
@@ -1640,9 +1645,7 @@ class Parse {
         ...(shown ? { shown } : {}),
       })
     }
-    return found.flatMap((reference) =>
-      reference._tag === "Input" ? [{ path: reference.path, optional: reference.optional }] : [],
-    )
+    return found.flatMap((reference) => (reference._tag === "Input" ? [reference.path] : []))
   }
 
   private withNestedForm(
@@ -1800,7 +1803,7 @@ class Parse {
           "badProp",
           `<${where.tag}> sets \`${prop}\` itself, to a value <${of}> refuses: ${messages.join("; ")}. The fault is in how Runbooks defines <${where.tag}>, not in this runbook: use <${of}> and set \`${prop}\` yourself.`,
           fallback,
-          { block: where, index, prop, received: kindOf(resolved.locked[prop]) },
+          { block: where, index, prop, ...receivedOf(resolved.locked[prop]) },
         )
         continue
       }
@@ -1828,7 +1831,7 @@ class Parse {
         block: where,
         index,
         ...(prop !== "" ? { prop } : {}),
-        ...(value !== undefined ? { received: kindOf(value.value) } : {}),
+        ...(value !== undefined ? receivedOf(value.value) : {}),
         ...(capability === undefined
           ? {}
           : { suggestion: () => this.onlyProvider(capability, index, prop) }),
@@ -2154,6 +2157,11 @@ function propKeys(schema: Schema.Top): ReadonlySet<string> | undefined {
   }
   return collect(SchemaAST.toEncoded(schema.ast)) ? keys : undefined
 }
+
+const receivedOf = (value: unknown): { readonly received?: string } =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? {}
+    : { received: kindOf(value) }
 
 function kindOf(value: unknown): string {
   if (typeof value === "string") return "text"

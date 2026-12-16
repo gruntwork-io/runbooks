@@ -89,6 +89,18 @@ export function* actionSpans(text: string): Generator<ActionSpan | UnclosedActio
   }
 }
 
+/** The text with each `{{ }}` action written over with `mask`, so what is around it can be read as it is. */
+export function maskActions(text: string, mask: string): string {
+  let masked = ""
+  let at = 0
+  for (const span of actionSpans(text)) {
+    if (span._tag !== "Action") continue
+    masked += text.slice(at, span.start) + mask.repeat(span.end - span.start)
+    at = span.end
+  }
+  return masked + text.slice(at)
+}
+
 export function* templateActions(
   text: string,
   names: ValueNames = "inputs",
@@ -390,39 +402,36 @@ function writtenReferences(written: string): ReadonlyArray<Reference> {
 
 export interface Mention {
   readonly reference: Reference
-  /** Inside an `if`, or in the condition of one. */
-  readonly inIf: boolean
   /** In an action shown as written, which nothing fills in. */
   readonly asWritten: boolean
 }
 
+/** Every reference the template names, in every arm of each `if`. */
 export function references(template: Template): ReadonlyArray<Mention> {
   const found: Mention[] = []
-  const walk = (body: TemplateBody, inIf: boolean): void => {
+  const walk = (body: TemplateBody): void => {
     for (const node of body) {
       switch (node._tag) {
         case "Text":
           break
         case "Ref":
-          found.push({ reference: node.source, inIf, asWritten: false })
+          found.push({ reference: node.source, asWritten: false })
           break
         case "Written":
-          for (const reference of node.refs)
-            found.push({ reference, inIf, asWritten: node.scanned })
+          for (const reference of node.refs) found.push({ reference, asWritten: node.scanned })
           break
         case "If":
           for (const arm of node.arms) {
             for (const operand of operandsOf(arm.condition))
-              if (isReference(operand))
-                found.push({ reference: operand, inIf: true, asWritten: false })
-            walk(arm.body, true)
+              if (isReference(operand)) found.push({ reference: operand, asWritten: false })
+            walk(arm.body)
           }
-          if (node.otherwise !== undefined) walk(node.otherwise, true)
+          if (node.otherwise !== undefined) walk(node.otherwise)
           break
       }
     }
   }
-  walk(template.nodes, false)
+  walk(template.nodes)
   return found
 }
 
@@ -495,10 +504,19 @@ export interface Missing {
   readonly written: string
 }
 
+/**
+ * What a block waits for in a template, given the values `evaluate` read: each reference a condition read, with `decides`, and each the arm it picked reads.
+ */
+export interface Hold {
+  readonly reference: Reference
+  readonly decides: boolean
+}
+
 export interface Evaluated {
   readonly text: string
   readonly pieces: ReadonlyArray<Piece>
   readonly missing: ReadonlyArray<Missing>
+  readonly holds: ReadonlyArray<Hold>
   readonly sensitive: boolean
   readonly waiting: boolean
   /** The text came to more than the limit, and stops there. */
@@ -532,13 +550,19 @@ export function evaluate(
 ): Evaluated {
   const pieces: Piece[] = []
   const missing: Missing[] = []
+  const holds = new Map<string, Hold>()
   const reads = new Map<Ref, Looked>()
   let sensitive = false
   let waiting = false
   let over = false
   let size = 0
 
+  const record = (reference: Reference, decides: boolean): void => {
+    const key = `${decides ? "?" : "="}${writtenOf(reference)}`
+    if (!holds.has(key)) holds.set(key, { reference, decides })
+  }
   const read = (reference: Reference, decides: boolean): Looked => {
+    record(reference, decides)
     const got = lookup(reference, decides)
     if (got === "waiting") waiting = true
     else if (got !== "missing" && got.sensitive) sensitive = true
@@ -607,6 +631,7 @@ export function evaluate(
           break
         }
         case "Written":
+          for (const reference of node.refs) record(reference, false)
           add({ _tag: "Text", text: node.text })
           break
         case "If": {
@@ -622,6 +647,7 @@ export function evaluate(
     text: pieces.map((piece) => piece.text).join(""),
     pieces,
     missing,
+    holds: [...holds.values()],
     sensitive,
     waiting,
     over,

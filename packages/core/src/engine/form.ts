@@ -810,9 +810,9 @@ export type InputRead =
 export function inputReader(
   form: Form,
   sources: FormSources,
-): (path: readonly [string, ...Array<string>]) => InputRead | undefined {
+): (path: readonly [string, ...Array<string>], decides?: boolean) => InputRead | undefined {
   const checked = checkedByName(form, sources)
-  return ([name, ...keys]) => {
+  return ([name, ...keys], decides = false) => {
     const found = checked.get(name)
     if (found === undefined) return undefined
     const given = givenOf(found)
@@ -821,7 +821,8 @@ export function inputReader(
     if (gives._tag === "Waiting" || gives._tag === "Rendering" || (asked && error !== undefined))
       return { _tag: "Waiting", sensitive }
     const value = valueAt(reveal(given), keys)
-    if (asked && isEmptyInput(field, keys, value)) return { _tag: "Waiting", sensitive }
+    if (asked && isEmptyInput(field, keys, value))
+      return decides ? { _tag: "Value", value: "", sensitive } : { _tag: "Waiting", sensitive }
     return value === undefined
       ? { _tag: "Missing", sensitive }
       : { _tag: "Value", value, sensitive }
