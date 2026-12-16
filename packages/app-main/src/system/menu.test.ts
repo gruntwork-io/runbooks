@@ -300,6 +300,7 @@ describe("the menu bar, from every package's entries", () => {
   const FILE = [
     "Open Runbook… CmdOrCtrl+O",
     "Open from URL… CmdOrCtrl+Shift+O",
+    "Open Recent",
     "-",
     "Switch Session…",
     "Rename Session…",
