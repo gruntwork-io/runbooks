@@ -450,9 +450,11 @@ const isReference = (operand: Operand): operand is Reference => operand._tag !==
 const operandsOf = (condition: Condition): ReadonlyArray<Operand> =>
   condition._tag === "Set" ? [condition.operand] : [condition.left, condition.right]
 
+/** A block missing from `outputs` is not done, and a name in `pending` is a field not done. */
 export interface ValueSources {
   readonly values: TaskValues
   readonly outputs: BlockOutputs
+  readonly pending?: ReadonlySet<string>
 }
 
 export function valueAt(
@@ -695,20 +697,58 @@ export function largestArm(
   return collect(template.nodes)
 }
 
+export type Presence = "done" | "notDone" | "none"
+
+export type Decided<A> =
+  | { readonly _tag: "Value"; readonly value: A }
+  | { readonly _tag: "Empty" | "Waiting" | "Missing" }
+
+/**
+ * The one rule for a read that has no value. A read that picks a branch of what is done but holds no value is empty, so the condition takes `else`, and of what is not done it waits. What no form or block has is missing. A read that doesn't pick a branch gives its value, or is missing.
+ */
+export function decidedRead<A>(value: A | undefined, at: Presence, decides: boolean): Decided<A> {
+  if (decides && at === "notDone") return { _tag: "Waiting" }
+  if (value !== undefined) return { _tag: "Value", value }
+  return { _tag: decides && at === "done" ? "Empty" : "Missing" }
+}
+
+const lookedFrom = (read: Decided<FieldValue>): Looked => {
+  switch (read._tag) {
+    case "Value":
+      return { value: read.value, sensitive: false }
+    case "Empty":
+      return { value: "", sensitive: false }
+    case "Waiting":
+      return "waiting"
+    case "Missing":
+      return "missing"
+  }
+}
+
 export const sourcesLookup =
   (sources: ValueSources): Lookup =>
   (reference, decides) => {
     if (reference._tag === "Output") {
       const outputs = sources.outputs.get(reference.block)
       const value = outputs?.get(reference.key)
-      if (value !== undefined) return { value: Redacted.value(value), sensitive: false }
-      return decides && outputs !== undefined ? { value: "", sensitive: false } : "missing"
+      return lookedFrom(
+        decidedRead(
+          value === undefined ? undefined : Redacted.value(value),
+          outputs === undefined ? "notDone" : "done",
+          decides,
+        ),
+      )
     }
     const [name, ...keys] = reference.path
     const field = sources.values.get(name!)
     const value = valueAt(field === undefined ? undefined : Redacted.value(field), keys)
-    if (value !== undefined) return { value, sensitive: false }
-    return decides && field !== undefined ? { value: "", sensitive: false } : "missing"
+    return lookedFrom(
+      decidedRead(
+        value,
+        field === undefined ? "none" : sources.pending?.has(name!) ? "notDone" : "done",
+        decides,
+      ),
+    )
   }
 
 export const REFERENCE_PATTERN =

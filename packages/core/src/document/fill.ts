@@ -6,36 +6,62 @@ import type { OutputValue } from "../domain/exec/outputValues.ts"
 import type { TreeNode } from "./tree.ts"
 import { drawsAsMarkdown, markdownTree } from "./markdown.ts"
 import {
+  type Decided,
+  decidedRead,
   DEFAULT_POLICY,
   evaluate,
   type EvaluateMode,
   holdsReference,
   type Lookup,
+  type Missing,
   SHOWN_POLICY,
   templateOf,
   valueAt,
   type ValueNames,
+  writtenOf,
 } from "./valueTemplate.ts"
 
+export const NOT_DONE: unique symbol = Symbol("NOT_DONE")
+
 /**
- * `undefined` is a value that doesn't exist yet or at all. A read with `decides` true, one that picks a branch, gives `""` for a value that exists and has nothing: a field with nothing at the path, a block that published without the key.
+ * `undefined` is a value that doesn't exist at all, and `NOT_DONE` one that isn't there yet: a field still rendering or with an error, an output a block hasn't published. Only a fill in "use" waits for it, and one in "show" reads it as missing. A read with `decides` true, one that picks a branch, gives `""` for a value that exists and has nothing: a field with nothing at the path, a block that published without the key.
  */
 export interface FillSources {
   readonly input: (
     path: ReadonlyArray<string>,
     decides: boolean,
-  ) => FieldValue | Redacted.Redacted<FieldValue> | undefined
-  readonly output: (block: BlockId, key: string, decides: boolean) => OutputValue | undefined
+  ) => FieldValue | Redacted.Redacted<FieldValue> | typeof NOT_DONE | undefined
+  readonly output: (
+    block: BlockId,
+    key: string,
+    decides: boolean,
+  ) => OutputValue | typeof NOT_DONE | undefined
+}
+
+export const filledRead = <A>(read: Decided<A>, empty: A): A | typeof NOT_DONE | undefined => {
+  switch (read._tag) {
+    case "Value":
+      return read.value
+    case "Empty":
+      return empty
+    case "Waiting":
+      return NOT_DONE
+    case "Missing":
+      return undefined
+  }
 }
 
 export const viewFillSources = (input: Pick<ViewInput, "values" | "outputs">): FillSources => ({
   input: ([name, ...keys], decides) => {
     if (name === undefined || !input.values.has(name)) return undefined
-    return valueAt(input.values.get(name), keys) ?? (decides ? "" : undefined)
+    return filledRead(decidedRead(valueAt(input.values.get(name), keys), "done", decides), "")
   },
   output: (block, key, decides) => {
     const published = input.outputs.get(block)
-    return published?.get(key) ?? (decides && published !== undefined ? "" : undefined)
+    return filledRead(
+      decidedRead(published?.get(key), published === undefined ? "none" : "done", decides),
+      "",
+    )
   },
 })
 
@@ -45,31 +71,41 @@ export interface Filled<A> {
 }
 
 const lookupIn =
-  (sources: FillSources): Lookup =>
+  (sources: FillSources, waited: Map<string, Missing>, mode: EvaluateMode): Lookup =>
   (reference, decides) => {
     const value =
       reference._tag === "Input"
         ? sources.input(reference.path, decides)
         : sources.output(reference.block, reference.key, decides)
+    if (value === NOT_DONE) {
+      if (mode === "show") return "missing"
+      const written = writtenOf(reference)
+      waited.set(written, { source: reference, written })
+      return "waiting"
+    }
     if (value === undefined) return "missing"
     return Redacted.isRedacted(value)
       ? { value: Redacted.value(value), sensitive: true }
       : { value, sensitive: false }
   }
 
+/** Shown text never waits: a condition on what is not done reads as missing and takes `else`. In "use", what a fill waits for is listed in `missing` beside what doesn't exist, and its text leaves out the `if` that waits. */
 const shownOf = (
   text: string,
   sources: FillSources,
   names: ValueNames,
   limit: number,
   mode: EvaluateMode = "show",
-) =>
-  evaluate(
+) => {
+  const waited = new Map<string, Missing>()
+  const evaluated = evaluate(
     templateOf(text, names === "boilerplate" ? DEFAULT_POLICY : SHOWN_POLICY),
-    lookupIn(sources),
+    lookupIn(sources, waited, mode),
     mode,
     limit,
   )
+  return { ...evaluated, missing: [...evaluated.missing, ...waited.values()] }
+}
 
 interface ReadsSensitive {
   /** It read a sensitive value: "show" masks it in `value`, "use" keeps it. */

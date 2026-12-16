@@ -118,11 +118,13 @@ import type { FileFact } from "../document/files.ts"
 import {
   type FillSources,
   fill,
+  filledRead,
   fillEncodedProps,
   fillJson,
   fillMarkdown,
   fillProps,
   jsonHoldsReference,
+  NOT_DONE,
   type FilledMarkdown,
   type FilledProps,
 } from "../document/fill.ts"
@@ -146,6 +148,7 @@ import {
 import { outputsRead, templateReferences } from "../document/templateReferences.ts"
 import {
   evaluate,
+  decidedRead,
   type EvaluateMode,
   holdsReference,
   type Hold,
@@ -237,6 +240,7 @@ import {
   type FormSources,
   type PartValues,
   heldValuesOf,
+  readValuesOf,
   fieldOutputsOf,
   linkedFieldsOf,
   isReadable,
@@ -3299,29 +3303,56 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     }
   }
 
+  const formValuesOf = (
+    node: BlockNode,
+    formAt: (index: number) => Form | undefined = readFormAt,
+  ) => {
+    const values = new Map<string, Held<FieldValue>>()
+    const pending = new Set<string>()
+    for (const index of valueSourcesOf(node)) {
+      const form = formAt(index)
+      if (form === undefined) continue
+      const read = readValuesOf(form, formSourcesOf(index, formAt))
+      for (const [name, held] of read.held) {
+        values.set(name, held)
+        if (read.pending.has(name)) pending.add(name)
+        else pending.delete(name)
+      }
+    }
+    return { values, pending }
+  }
+
   const fillSourcesOf = (
     node: BlockNode,
     formAt: (index: number) => Form | undefined = readFormAt,
   ): FillSources => {
-    const values = new Map<string, Held<FieldValue>>()
-    for (const index of valueSourcesOf(node)) {
-      const form = formAt(index)
-      if (form !== undefined)
-        for (const [name, held] of heldValuesOf(form, formSourcesOf(index, formAt)))
-          values.set(name, held)
-    }
+    const { values, pending } = formValuesOf(node, formAt)
     return {
       input: ([name, ...keys], decides) => {
         const held = name === undefined ? undefined : values.get(name)
         if (held === undefined) return undefined
-        const value = valueAt(reveal(held), keys) ?? (decides ? "" : undefined)
-        if (value === undefined) return undefined
+        const value = filledRead(
+          decidedRead(
+            valueAt(reveal(held), keys),
+            pending.has(name!) ? "notDone" : "done",
+            decides,
+          ),
+          "",
+        )
+        if (value === undefined || value === NOT_DONE) return value
         return held.sensitive ? Redacted.make(value) : value
       },
       output: (block, key, decides) => {
         const slot = slots.find((candidate) => candidate.id === block)
         const published = slot === undefined ? undefined : outputsAsRead(slot, formAt)
-        return published?.get(key)?.value ?? (decides && published !== undefined ? "" : undefined)
+        return filledRead(
+          decidedRead(
+            published?.get(key)?.value,
+            slot === undefined ? "none" : published === undefined ? "notDone" : "done",
+            decides,
+          ),
+          "",
+        )
       },
     }
   }
@@ -3593,9 +3624,18 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const given = outputsPublished(target)
     const held = given?.get(key)
     const sensitive = held?.sensitive === true || declaresSensitive(target, key)
-    if (held !== undefined) return { _tag: "Value", value: reveal(held), sensitive }
-    if (given !== undefined && decides) return { _tag: "Value", value: "", sensitive }
-    return { _tag: given === undefined ? "Waiting" : "Missing", sensitive }
+    if (given === undefined) return { _tag: "Waiting", sensitive }
+    const read = decidedRead(held === undefined ? undefined : reveal(held), "done", decides)
+    switch (read._tag) {
+      case "Value":
+        return { _tag: "Value", value: read.value, sensitive }
+      case "Empty":
+        return { _tag: "Value", value: "", sensitive }
+      case "Waiting":
+        return { _tag: "Waiting", sensitive }
+      case "Missing":
+        return { _tag: "Missing", sensitive }
+    }
   }
 
   const enteredOf = (slot: Slot, block: BlockId, key: string): Held<string> | undefined =>
@@ -3878,7 +3918,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   const readsFor = (slot: Slot): TaskReads => {
     const outputs: BlockOutputs = new Map(
-      slot.readsOutputs.map((read) => {
+      slot.readsOutputs.flatMap((read) => {
         const target = slotAt.get(read.index)
         const given = target === undefined ? undefined : outputsPublished(target)
         const named = new Map(
@@ -3890,7 +3930,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           const entered = enteredOf(slot, read.id, key)
           if (entered !== undefined) named.set(key, redacted(entered))
         }
-        return [read.id, named] as const
+        return given === undefined && named.size === 0 ? [] : [[read.id, named] as const]
       }),
     )
     return {
@@ -4162,8 +4202,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         continue
       }
       const held = given.get(read.key)
-      if (held !== undefined)
-        outputs.set(read.block, new Map([...(outputs.get(read.block) ?? []), [read.key, held]]))
+      outputs.set(
+        read.block,
+        new Map([
+          ...(outputs.get(read.block) ?? []),
+          ...(held === undefined ? [] : [[read.key, held] as const]),
+        ]),
+      )
     }
     const by: ReadonlyArray<Blocker> = [
       ...emptyInputsIn(reads, Array.from(inputs), formFor),
@@ -5162,7 +5207,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             ? freshPath
             : Effect.succeedNone
           if (Option.isSome(notRead)) yield* sayPathNotRead(run, notRead.value)
-          const own = yield* ownEnv(run.slot.node.shared.env ?? {}, reads)
+          const own = yield* ownEnv(run.slot.node.shared.env ?? {}, {
+            ...reads,
+            pending: formValuesOf(run.slot.node).pending,
+          })
           const base = yield* baseEnvironment
           const { env, givenBy, conflicts } = yield* buildRunEnv({ base, sources, own, sensitive })
           if (conflicts.length > 0)
