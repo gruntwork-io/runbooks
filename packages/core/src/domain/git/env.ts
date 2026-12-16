@@ -79,6 +79,8 @@ export const gitSpawnEnv = (
     GIT_PROXY_COMMAND: "",
   }
   for (const name of REPOSITORY_VARIABLES) delete env[name]
+  // git runs its own programs from GIT_EXEC_PATH: a value the parent set may not match the git whose version was checked.
+  delete env.GIT_EXEC_PATH
   env.GIT_HTTP_LOW_SPEED_LIMIT ||= "1"
   env.GIT_HTTP_LOW_SPEED_TIME ||= String(STALL_SECONDS)
   const { GIT_SSH_COMMAND, GIT_SSH } = env

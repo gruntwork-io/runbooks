@@ -83,7 +83,7 @@ import { gitOnPath } from "./gitOnPath.ts"
 interface GitSpawnerShape {
   readonly spawn: (
     args: ReadonlyArray<string>,
-    options: SpawnOptions,
+    options: SpawnOptions & { readonly env: Record<string, string | undefined> },
   ) => Effect.Effect<SpawnedProcess, GitError | SpawnError, Scope.Scope>
 }
 
@@ -262,26 +262,6 @@ const envIn = (
         repoCommandOverrides([...entries, ...submodules], inherited.GIT_SSH),
       ),
   )
-
-const overProcessSpawner = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.gen(function* () {
-    const spawner = yield* ProcessSpawner
-    return yield* Effect.provideService(effect, GitSpawner, spawnsGit(spawner, "git"))
-  })
-
-export const resolveSshCommand = (
-  inherited: Readonly<Record<string, string | undefined>>,
-  cwd: string,
-) => overProcessSpawner(sshCommandIn(inherited, cwd))
-
-export const gitSpawnEnvIn = (
-  cwd: string,
-  inherited: Readonly<Record<string, string | undefined>>,
-): Effect.Effect<
-  Record<string, string | undefined>,
-  GitError | SpawnError,
-  ProcessSpawner | FileSystem
-> => overProcessSpawner(envIn(cwd, inherited))
 
 /** `env` as a GitEnvironment: only the owner builds one. */
 const built = (env: Record<string, string | undefined>) => env as GitEnvironment
@@ -1060,10 +1040,17 @@ const checkedGit = (spawner: ProcessSpawnerShape, environment: EnvironmentShape)
   Effect.gen(function* () {
     const files = yield* FileSystem
     const gitsThatPassed = yield* Ref.make<ReadonlyMap<string | undefined, string>>(new Map())
-    const one = yield* Semaphore.make(1)
+    const gates = new Map<string | undefined, Semaphore.Semaphore>()
+    const gateOf = (at: string | undefined) => {
+      const known = gates.get(at)
+      if (known !== undefined) return known
+      const made = Semaphore.makeUnsafe(1)
+      gates.set(at, made)
+      return made
+    }
     const checkedGitOnPathOf = (env: Record<string, string | undefined>) => {
       const at = pathOf(env)
-      return one.withPermits(1)(
+      return gateOf(at).withPermits(1)(
         Effect.gen(function* () {
           const known = (yield* Ref.get(gitsThatPassed)).get(at)
           if (known !== undefined) return known
@@ -1086,8 +1073,8 @@ const checkedGit = (spawner: ProcessSpawnerShape, environment: EnvironmentShape)
     return {
       spawn: (args, options) =>
         Effect.gen(function* () {
-          const env = options.env ?? gitSpawnEnv(yield* environment.getAll())
-          return yield* spawnsGit(spawner, yield* checkedGitOnPathOf(env)).spawn(args, options)
+          const git = yield* checkedGitOnPathOf(options.env)
+          return yield* spawnsGit(spawner, git).spawn(args, options)
         }),
     } satisfies GitSpawnerShape
   })
