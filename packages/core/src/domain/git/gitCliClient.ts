@@ -1065,7 +1065,10 @@ const checkGitVersion = (
 const pathOf = (
   env: Readonly<Record<string, string | undefined>>,
   platform: NodeJS.Platform,
-): string | undefined => Object.entries(env).find(([name]) => isPathName(name, platform))?.[1]
+): string | undefined =>
+  Object.entries(env)
+    .filter(([name]) => isPathName(name, platform))
+    .at(-1)?.[1]
 
 const checkedGit = (spawner: ProcessSpawnerShape, environment: EnvironmentShape) =>
   Effect.gen(function* () {

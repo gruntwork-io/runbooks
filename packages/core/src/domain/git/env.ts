@@ -74,8 +74,9 @@ export const isPathName = (name: string, platform: NodeJS.Platform) =>
   platform === "win32" ? name.toUpperCase() === "PATH" : name === "PATH"
 
 const withAbsolutePath = (env: Record<string, string | undefined>, platform: NodeJS.Platform) => {
-  const [name, ...others] = Object.keys(env).filter((key) => isPathName(key, platform))
-  for (const other of others) delete env[other]
+  const names = Object.keys(env).filter((key) => isPathName(key, platform))
+  const name = names.at(-1)
+  for (const other of names.slice(0, -1)) delete env[other]
   if (name === undefined) return
   const { delimiter } = platform === "win32" ? path.win32 : path.posix
   const absolute = (env[name] ?? "")
