@@ -33,9 +33,7 @@ export function realEnvironment(
 export function refusalOutsideCi(
   env: Readonly<Record<string, string | undefined>>,
 ): string | undefined {
-  const ci = env.CI?.toLowerCase()
-  const inCi = ci !== undefined && ci !== "" && ci !== "false" && ci !== "0"
-  if (inCi || env[REAL_CREDENTIALS] === "1") return undefined
+  if (env.GITHUB_ACTIONS === "true" || env[REAL_CREDENTIALS] === "1") return undefined
   return [
     "The baseline's fixtures don't run outside CI. They sign in with the real logins on this machine: the sign-in plugins run without the fakes, with your HOME, so they read your own AWS, gh and glab logins.",
     "`bun test baseline/step3Fixtures.test.ts` runs each block's fixtures with fake sign-ins.",
