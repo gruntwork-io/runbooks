@@ -124,53 +124,59 @@ describe("the justfile", () => {
   })
 })
 
+const ranRecipe = (recipe: string, env: Readonly<Record<string, string>>) => {
+  const just = Bun.which("just")
+  if (just === null) throw new Error("just is not on PATH")
+  const stubs = mkdtempSync(path.join(tmpdir(), "just-test-stubs-"))
+  const home = mkdtempSync(path.join(tmpdir(), "just-test-home-"))
+  const called = path.join(stubs, "called")
+  writeFileSync(path.join(stubs, "just"), `#!/bin/sh\necho "just $*" >> "${called}"\n`, {
+    mode: 0o755,
+  })
+  writeFileSync(
+    path.join(stubs, "mise"),
+    '#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n',
+    { mode: 0o755 },
+  )
+  try {
+    const ran = Bun.spawnSync(
+      [
+        just,
+        "--justfile",
+        path.join(ROOT, "justfile"),
+        "--working-directory",
+        ROOT,
+        "--no-deps",
+        recipe,
+      ],
+      {
+        env: {
+          PATH: [stubs, path.dirname(process.execPath), "/usr/bin", "/bin"].join(":"),
+          HOME: home,
+          TMPDIR: home,
+          ...env,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: 60_000,
+      },
+    )
+    return {
+      exitCode: ran.exitCode,
+      stdout: ran.stdout.toString(),
+      stderr: ran.stderr.toString(),
+      calls: existsSync(called) ? readFileSync(called, "utf8") : "",
+    }
+  } finally {
+    rmSync(stubs, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true })
+  }
+}
+
 describe("just test", () => {
   const ranTest = (env: Readonly<Record<string, string>>) => {
-    const just = Bun.which("just")
-    if (just === null) throw new Error("just is not on PATH")
-    const stubs = mkdtempSync(path.join(tmpdir(), "just-test-stubs-"))
-    const home = mkdtempSync(path.join(tmpdir(), "just-test-home-"))
-    const called = path.join(stubs, "called")
-    writeFileSync(path.join(stubs, "just"), `#!/bin/sh\necho "just $*" >> "${called}"\n`, {
-      mode: 0o755,
-    })
-    writeFileSync(
-      path.join(stubs, "mise"),
-      '#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n',
-      { mode: 0o755 },
-    )
-    try {
-      const ran = Bun.spawnSync(
-        [
-          just,
-          "--justfile",
-          path.join(ROOT, "justfile"),
-          "--working-directory",
-          ROOT,
-          "--no-deps",
-          "test",
-        ],
-        {
-          env: {
-            PATH: [stubs, path.dirname(process.execPath), "/usr/bin", "/bin"].join(":"),
-            HOME: home,
-            TMPDIR: home,
-            ...env,
-          },
-          stdout: "pipe",
-          stderr: "pipe",
-          timeout: 60_000,
-        },
-      )
-      return {
-        exitCode: ran.exitCode,
-        stdout: ran.stdout.toString(),
-        calls: existsSync(called) ? readFileSync(called, "utf8") : "",
-      }
-    } finally {
-      rmSync(stubs, { recursive: true, force: true })
-      rmSync(home, { recursive: true, force: true })
-    }
+    const { exitCode, stdout, calls } = ranRecipe("test", env)
+    return { exitCode, stdout, calls }
   }
 
   it("runs the unit, e2e and docs tests first, and the baseline's fixtures only from its own body", () => {
@@ -181,16 +187,45 @@ describe("just test", () => {
     expect(dependencies).not.toContain("test-runbooks")
   })
 
-  it("outside CI says it skipped the baseline's fixtures and how to run them, and runs no test-runbooks", () => {
-    const ran = ranTest({})
-    expect({ exitCode: ran.exitCode, calls: ran.calls }).toEqual({ exitCode: 0, calls: "" })
-    expect(ran.stdout).toContain("RUNBOOKS_REAL_CREDENTIALS=1 just test-runbooks")
+  it("outside GitHub Actions, a CI set by hand too, says it skipped the baseline's fixtures and how to run them, and runs no test-runbooks", () => {
+    for (const ran of [{}, { CI: "true" }].map(ranTest)) {
+      expect({ exitCode: ran.exitCode, calls: ran.calls }).toEqual({ exitCode: 0, calls: "" })
+      expect(ran.stdout).toContain("RUNBOOKS_REAL_CREDENTIALS=1 just test-runbooks")
+    }
   })
 
-  it("runs test-runbooks in CI, or with RUNBOOKS_REAL_CREDENTIALS=1, and says nothing was skipped", () => {
-    expect([{ CI: "true" }, { RUNBOOKS_REAL_CREDENTIALS: "1" }].map(ranTest)).toEqual([
+  it("runs test-runbooks on GitHub Actions, or with RUNBOOKS_REAL_CREDENTIALS=1, and says nothing was skipped", () => {
+    expect([{ GITHUB_ACTIONS: "true" }, { RUNBOOKS_REAL_CREDENTIALS: "1" }].map(ranTest)).toEqual([
       { exitCode: 0, stdout: "", calls: "just test-runbooks\n" },
       { exitCode: 0, stdout: "", calls: "just test-runbooks\n" },
     ])
+  })
+})
+
+describe("just gate-fixtures", () => {
+  const REFUSE = "_refuse-fixtures-outside-ci"
+
+  it("refuses outside CI after it installs, before it fetches the boilerplate or the plugins", () => {
+    const dependencies = dependenciesOf(ROOT).get("gate-fixtures") ?? []
+    const at = (recipe: string) => dependencies.indexOf(recipe)
+    expect([INSTALL, REFUSE, ...FETCHES].map((recipe) => [recipe, at(recipe) >= 0])).toEqual(
+      [INSTALL, REFUSE, ...FETCHES].map((recipe) => [recipe, true]),
+    )
+    expect(at(INSTALL)).toBeLessThan(at(REFUSE))
+    expect(FETCHES.filter((fetch) => at(fetch) < at(REFUSE))).toEqual([])
+  })
+
+  it("runs only the gate's --refuse-only, which stops with the gate's refusal outside GitHub Actions, a CI set by hand too", () => {
+    expect(dump(ROOT).recipes[REFUSE]?.body).toEqual([
+      ["mise x bun -- bun baseline/gate/fixtures.ts --refuse-only"],
+    ])
+    for (const ran of [{}, { CI: "true" }].map((env) => ranRecipe(REFUSE, env))) {
+      expect({ exitCode: ran.exitCode, stdout: ran.stdout, calls: ran.calls }).toEqual({
+        exitCode: 1,
+        stdout: "",
+        calls: "",
+      })
+      expect(ran.stderr).toContain("RUNBOOKS_REAL_CREDENTIALS=1 just test-runbooks")
+    }
   })
 })

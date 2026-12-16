@@ -294,21 +294,22 @@ describe("the fixture gate outside CI", () => {
   const REAL = "RUNBOOKS_REAL_CREDENTIALS"
   const cases: ReadonlyArray<Readonly<Record<string, string | undefined>>> = [
     {},
-    { CI: undefined },
-    { CI: "" },
-    { CI: "false" },
-    { CI: "FALSE" },
-    { CI: "0" },
-    { [REAL]: "0" },
-    { [REAL]: "true" },
+    { GITHUB_ACTIONS: undefined },
+    { GITHUB_ACTIONS: "" },
+    { GITHUB_ACTIONS: "false" },
+    { GITHUB_ACTIONS: "1" },
+    { GITHUB_ACTIONS: "TRUE" },
     { CI: "true" },
     { CI: "1" },
+    { [REAL]: "0" },
+    { [REAL]: "true" },
+    { GITHUB_ACTIONS: "true" },
     { [REAL]: "1" },
-    { CI: "false", [REAL]: "1" },
-    { CI: "true", [REAL]: "0" },
+    { GITHUB_ACTIONS: "false", [REAL]: "1" },
+    { GITHUB_ACTIONS: "true", [REAL]: "0" },
   ]
 
-  it("goes on only when CI is set to anything but false or 0, in any case, or RUNBOOKS_REAL_CREDENTIALS is 1", () => {
+  it("goes on only when GITHUB_ACTIONS is true, as GitHub Actions sets it, or RUNBOOKS_REAL_CREDENTIALS is 1, and not for a CI set by hand", () => {
     expect(
       cases.map((env) => [
         JSON.stringify(env),
@@ -317,22 +318,24 @@ describe("the fixture gate outside CI", () => {
     ).toEqual([
       ["{}", "refuses"],
       ["{}", "refuses"],
-      ['{"CI":""}', "refuses"],
-      ['{"CI":"false"}', "refuses"],
-      ['{"CI":"FALSE"}', "refuses"],
-      ['{"CI":"0"}', "refuses"],
+      ['{"GITHUB_ACTIONS":""}', "refuses"],
+      ['{"GITHUB_ACTIONS":"false"}', "refuses"],
+      ['{"GITHUB_ACTIONS":"1"}', "refuses"],
+      ['{"GITHUB_ACTIONS":"TRUE"}', "refuses"],
+      ['{"CI":"true"}', "refuses"],
+      ['{"CI":"1"}', "refuses"],
       [`{"${REAL}":"0"}`, "refuses"],
       [`{"${REAL}":"true"}`, "refuses"],
-      ['{"CI":"true"}', "goes on"],
-      ['{"CI":"1"}', "goes on"],
+      ['{"GITHUB_ACTIONS":"true"}', "goes on"],
       [`{"${REAL}":"1"}`, "goes on"],
-      [`{"CI":"false","${REAL}":"1"}`, "goes on"],
-      [`{"CI":"true","${REAL}":"0"}`, "goes on"],
+      [`{"GITHUB_ACTIONS":"false","${REAL}":"1"}`, "goes on"],
+      [`{"GITHUB_ACTIONS":"true","${REAL}":"0"}`, "goes on"],
     ])
   })
 
-  it("says how to run the fixtures with fake sign-ins, and how to run them with the real logins on purpose", () => {
+  it("names GITHUB_ACTIONS, and says how to run the fixtures with fake sign-ins, and how to run them with the real logins on purpose", () => {
     const message = refusalOutsideCi({}) ?? ""
+    expect(message).toContain("GITHUB_ACTIONS")
     expect(message).toContain("bun test baseline/step3Fixtures.test.ts")
     expect(message).toContain(`${REAL}=1`)
   })
@@ -342,37 +345,65 @@ describe("the fixture gate outside CI", () => {
     expect(skips).toEqual(cases.filter((env) => refusalOutsideCi(env) !== undefined))
     expect(skips.length).toBeGreaterThan(0)
     const line = skippedLineOutsideCi({}) ?? ""
+    expect(line).toContain("GITHUB_ACTIONS")
     expect(line).toContain(`${REAL}=1 just test-runbooks`)
     expect(line).not.toContain("\n")
   })
 
-  it("stops its entry with exit 1 and that message, before it reads the fixtures it is asked for or runs `runbooks test`", () => {
+  const entry = (args: ReadonlyArray<string>, env: Readonly<Record<string, string>> = {}) => {
     const home = mkdtempSync(path.join(tmpdir(), "gate-home-"))
     const temp = mkdtempSync(path.join(tmpdir(), "gate-tmp-"))
     try {
       const ran = Bun.spawnSync(
-        [process.execPath, path.join(import.meta.dir, "fixtures.ts"), "testdata/not-a-fixture"],
+        [process.execPath, path.join(import.meta.dir, "fixtures.ts"), ...args],
         {
           cwd: path.resolve(import.meta.dir, "../.."),
-          env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: home, TMPDIR: temp },
+          env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: home, TMPDIR: temp, ...env },
           stdout: "pipe",
           stderr: "pipe",
           timeout: 60_000,
         },
       )
-      const stderr = ran.stderr.toString()
-      expect({
+      return {
         exitCode: ran.exitCode,
         stdout: ran.stdout.toString(),
+        stderr: ran.stderr.toString(),
         temp: readdirSync(temp),
-        selected: stderr.includes("Not fixtures the baseline names"),
-      }).toEqual({ exitCode: 1, stdout: "", temp: [], selected: false })
-      expect(stderr).toContain("bun test baseline/step3Fixtures.test.ts")
-      expect(stderr).toContain(`${REAL}=1`)
+      }
     } finally {
       rmSync(home, { recursive: true, force: true })
       rmSync(temp, { recursive: true, force: true })
     }
+  }
+
+  it("stops its entry with exit 1 and that message, before it reads the fixtures it is asked for or runs `runbooks test`", () => {
+    const ran = entry(["testdata/not-a-fixture"])
+    expect({
+      exitCode: ran.exitCode,
+      stdout: ran.stdout,
+      temp: ran.temp,
+      selected: ran.stderr.includes("Not fixtures the baseline names"),
+    }).toEqual({ exitCode: 1, stdout: "", temp: [], selected: false })
+    expect(ran.stderr).toContain("bun test baseline/step3Fixtures.test.ts")
+    expect(ran.stderr).toContain(`${REAL}=1`)
+  })
+
+  it("with --refuse-only, stops with exit 1 and that message where it refuses, and runs nothing and says nothing where it goes on", () => {
+    const [refused, ...wentOn] = [
+      entry(["--refuse-only"]),
+      entry(["--refuse-only"], { GITHUB_ACTIONS: "true" }),
+      entry(["--refuse-only"], { [REAL]: "1" }),
+    ]
+    expect({ exitCode: refused?.exitCode, stdout: refused?.stdout, temp: refused?.temp }).toEqual({
+      exitCode: 1,
+      stdout: "",
+      temp: [],
+    })
+    expect(refused?.stderr).toContain(`${REAL}=1 just test-runbooks`)
+    expect(wentOn).toEqual([
+      { exitCode: 0, stdout: "", stderr: "", temp: [] },
+      { exitCode: 0, stdout: "", stderr: "", temp: [] },
+    ])
   })
 })
 
