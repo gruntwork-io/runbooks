@@ -2358,6 +2358,8 @@ describe("GitPullRequest's run after the request it opened ended", () => {
     expect(closed.failure).toContain(
       "PR #7, from add-vpc, was closed without being merged, so Git Push can't add to it.",
     )
+    expect(merged.findings).toEqual([{ ...EARLIER, ended: "merged" }])
+    expect(closed.findings).toEqual([{ ...EARLIER, ended: "closed" }])
     for (const result of [merged, closed]) {
       expect(result.failure).toContain("Nothing was pushed.")
       expect({ steps: result.steps, pushes: result.pushes, opened: result.opened }).toEqual(
@@ -2371,10 +2373,10 @@ describe("GitPullRequest's run after the request it opened ended", () => {
 
   it("keeps the earlier findings on the run it refuses, and refuses the next run from them too", async () => {
     const first = await again(ended("merged"))
-    expect(first.findings).toEqual([EARLIER])
+    expect(first.findings).toEqual([{ ...EARLIER, ended: "merged" }])
     const second = await again(ended("merged"), { findings: first.findings[0] as Schema.Json })
     expect(second.failure).toBe(first.failure)
-    expect(second.findings).toEqual([EARLIER])
+    expect(second.findings).toEqual([{ ...EARLIER, ended: "merged" }])
     expect(second.pushes).toEqual([])
   })
 
@@ -2447,6 +2449,9 @@ describe("GitPullRequest's run after the request it opened ended", () => {
       "MR !3, from add-vpc, was closed without being merged, so Git Push can't add to it.",
     )
     expect(result.pushes).toEqual([])
+    expect(result.findings).toEqual([
+      expect.objectContaining({ provider: "gitlab", ended: "closed" }),
+    ])
     expect(result.stateCalls).toEqual([
       expect.objectContaining({ request: { owner: "platform", repo: "infra", number: 3 } }),
     ])
@@ -3036,7 +3041,7 @@ describe("GitPullRequest in a session whose request ended", () => {
         _tag: "Failed",
         error: { _tag: "TaskFailed", message: expect.stringContaining("was merged") },
       })
-      expect(refused.findings).toEqual(seen.opened.findings)
+      expect(refused.findings).toEqual({ ...(seen.opened.findings as object), ended: "merged" })
     }
     expect(seen.pushed).toEqual(["runbook/vpc"])
   })

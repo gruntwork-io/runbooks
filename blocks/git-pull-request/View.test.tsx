@@ -769,6 +769,59 @@ describe("GitPullRequest's view draws the request a run opened in the form's pla
     expect(card()?.textContent).toContain("PR #42 was merged")
   })
 
+  const REFUSED = status({ _tag: "Failed", error: { _tag: "TaskFailed", message: "was merged" } })
+  const GITLAB_OPENED: PullRequestFindings = {
+    ...OPENED,
+    provider: "gitlab",
+    number: 7,
+    url: "https://gitlab.com/acme/infra/-/merge_requests/7",
+  }
+
+  it("draws a request the push guard found merged or closed as that, with no Git Push, whether the state can't be read or says none, on GitHub and GitLab", () => {
+    for (const [found, label] of [
+      [OPENED, "PR #42"],
+      [GITLAB_OPENED, "MR !7"],
+    ] as const)
+      for (const ended of ["merged", "closed"] as const)
+        for (const answer of [
+          undefined,
+          { _tag: "Failed", said: "GitHub said no" } as const,
+          stateReply(undefined),
+        ]) {
+          cleanup()
+          const look = makeLookup()
+          draw(look, REFUSED, false, found.provider, { ...found, ended })
+          if (answer !== undefined) act(() => look.asked[0]?.done(answer))
+          const where = `${label} ${ended} ${JSON.stringify(answer)}`
+          expect(card()?.textContent, where).toContain(`${label} was ${ended}`)
+          expect(button("Git Push"), where).toBeNull()
+          expect(button(PUSH_NAME), where).toBeNull()
+          expect(
+            button(`Create another ${found.provider === "gitlab" ? "MR" : "PR"}`),
+            where,
+          ).not.toBeNull()
+        }
+  })
+
+  it("draws the request the lookup says is open as open, with Git Push, whatever its findings say of how a run ended", () => {
+    const look = makeLookup()
+    draw(look, REFUSED, false, undefined, { ...OPENED, ended: "merged" })
+    expect(card()?.textContent).toContain("PR #42 was merged")
+    act(() => look.asked[0]?.done(stateReply("open")))
+    expect(card()?.textContent).toContain("PR #42 opened successfully")
+    expect(card()?.textContent).not.toContain("was merged")
+    expect(button("Git Push")).not.toBeNull()
+    expect(button("Create another PR")).toBeNull()
+  })
+
+  it("draws the state the lookup gives over the findings', merged or closed for open findings", () => {
+    const look = makeLookup()
+    draw(look, REFUSED, false, undefined, { ...OPENED, ended: "merged" })
+    act(() => look.asked[0]?.done(stateReply("closed")))
+    expect(card()?.textContent).toContain("PR #42 was closed")
+    expect(button("Git Push")).toBeNull()
+  })
+
   it("keeps what it said of the request through a Git Push that changed nothing, and says nothing changed", () => {
     const view = draw(makeLookup(), DONE, false, undefined, OPENED)
     const unchanged = { ...OPENED, alreadyOpen: true, changed: false }
