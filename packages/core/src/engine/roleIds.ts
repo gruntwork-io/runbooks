@@ -12,6 +12,8 @@ export type RoleId =
       readonly _tag: "Pending"
       readonly blocks: ReadonlyArray<BlockId>
       readonly inputs: ReadonlyArray<string>
+      /** Inputs whose field is not done: rendering, waiting for an output, or with an error. */
+      readonly waited?: ReadonlyArray<string>
     }
 
 export interface RoleRead {
@@ -34,11 +36,21 @@ export function roleIdOf(
   if (filled.missing.length > 0) {
     const blocks = new Set<BlockId>()
     const inputs = new Set<string>()
+    const waited = new Set<string>()
     for (const reference of filled.absent) {
       if (reference._tag === "Output") blocks.add(reference.block)
       else inputs.add(reference.path.join("."))
     }
-    return { _tag: "Pending", blocks: [...blocks], inputs: [...inputs] }
+    for (const reference of filled.waited) {
+      if (reference._tag === "Output") blocks.add(reference.block)
+      else waited.add(reference.path.join("."))
+    }
+    return {
+      _tag: "Pending",
+      blocks: [...blocks],
+      inputs: [...inputs],
+      ...(waited.size === 0 ? {} : { waited: [...waited] }),
+    }
   }
   const id = filled.value.trim()
   if (id !== "") {

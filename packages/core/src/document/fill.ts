@@ -90,7 +90,7 @@ const lookupIn =
       : { value, sensitive: false }
   }
 
-/** Shown text never waits: a condition on what is not done reads as missing and takes `else`. In "use", what a fill waits for is listed in `missing` beside what doesn't exist, and its text leaves out the `if` that waits. */
+/** Shown text never waits: a condition on what is not done reads as missing and takes `else`. In "use", what a fill waits for is listed in `waited`, and in `missing` beside what doesn't exist (`absent`), and its text leaves out the `if` that waits. */
 const shownOf = (
   text: string,
   sources: FillSources,
@@ -105,7 +105,12 @@ const shownOf = (
     mode,
     limit,
   )
-  return { ...evaluated, missing: [...evaluated.missing, ...waited.values()] }
+  return {
+    ...evaluated,
+    absent: evaluated.missing,
+    waited: [...waited.values()],
+    missing: [...evaluated.missing, ...waited.values()],
+  }
 }
 
 interface ReadsSensitive {
@@ -114,8 +119,10 @@ interface ReadsSensitive {
 }
 
 export interface FilledText extends Filled<string>, ReadsSensitive {
-  /** What `missing` names, as the references it reads. */
+  /** What `missing` names that doesn't exist, as the references it reads. */
   readonly absent: ReadonlyArray<Reference>
+  /** What `missing` names that is not done yet, as the references it reads. */
+  readonly waited: ReadonlyArray<Reference>
 }
 
 export function fillText(
@@ -127,12 +134,15 @@ export function fillText(
   const {
     text: value,
     missing,
+    absent,
+    waited,
     sensitive,
   } = shownOf(text, sources, names, Number.POSITIVE_INFINITY, mode)
   return {
     value,
     missing: missing.map(({ written }) => written),
-    absent: missing.map(({ source }) => source),
+    absent: absent.map(({ source }) => source),
+    waited: waited.map(({ source }) => source),
     sensitive,
   }
 }

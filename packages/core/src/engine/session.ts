@@ -2947,12 +2947,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           formReaderOf(slot.node.class),
         )
 
-  const emptyInputsIn = (
+  const formsLastFirst = (
     reads: ReadonlyArray<{ readonly index: number; readonly id: BlockId }>,
-    inputs: ReadonlyArray<string>,
     formAt: (index: number) => Form | undefined,
-  ): ReadonlyArray<Blocker> => {
-    const lastFirst = [...reads].reverse().flatMap((read) => {
+  ) =>
+    [...reads].reverse().flatMap((read) => {
       const form = formAt(read.index)
       if (form === undefined) return []
       const sources = formSourcesOf(read.index, formAt)
@@ -2964,6 +2963,32 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         },
       ]
     })
+
+  const waitingInputsIn = (
+    reads: ReadonlyArray<{ readonly index: number; readonly id: BlockId }>,
+    inputs: ReadonlyArray<string>,
+    formAt: (index: number) => Form | undefined,
+  ): ReadonlyArray<Blocker> => {
+    const lastFirst = formsLastFirst(reads, formAt)
+    const forms = new Set(
+      inputs.flatMap((input) => {
+        const holder = lastFirst.find(({ inputIn }) => inputIn(input) !== "absent")
+        return holder === undefined ? [] : [holder.block]
+      }),
+    )
+    return Array.from(forms, (block): Blocker => ({
+      _tag: "WaitingFor",
+      block,
+      capability: "values",
+    }))
+  }
+
+  const emptyInputsIn = (
+    reads: ReadonlyArray<{ readonly index: number; readonly id: BlockId }>,
+    inputs: ReadonlyArray<string>,
+    formAt: (index: number) => Form | undefined,
+  ): ReadonlyArray<Blocker> => {
+    const lastFirst = formsLastFirst(reads, formAt)
     return inputs.flatMap((input) => {
       for (const { block, inputIn } of lastFirst) {
         switch (inputIn(input)) {
@@ -3130,12 +3155,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               ? []
               : [{ _tag: "WaitingFor", block, capability: "run" }]
           })
-          const empty = emptyInputsIn(
-            slotAt.get(signIn.index)?.reads ?? [],
-            read.id.inputs,
-            signInFormAt,
-          )
-          return waiting.length === 0 && empty.length === 0 ? [unreachable] : [...waiting, ...empty]
+          const forms = slotAt.get(signIn.index)?.reads ?? []
+          const held = waitingInputsIn(forms, read.id.waited ?? [], signInFormAt)
+          const empty = emptyInputsIn(forms, read.id.inputs, signInFormAt)
+          return waiting.length === 0 && held.length === 0 && empty.length === 0
+            ? [unreachable]
+            : [...waiting, ...held, ...empty]
         }
         case "Own":
         case "Known": {
