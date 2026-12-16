@@ -276,8 +276,11 @@ test.describe("GitPullRequest in the window", () => {
         ["GET", "/api/v3/repos/acme/infra/pulls/7", `Bearer ${TOKEN}`],
       ])
       expect(git(origin, "log", "--format=%s", "add-vpc").split("\n")).toHaveLength(3)
+      await expect(pr.locator('[role="status"]', { hasText: "PR #7 was merged" })).toBeVisible()
+      await expect(pr.getByRole("button", { name: "Git Push", exact: true })).toHaveCount(0)
+      await expect(pr.getByRole("button", { name: "What will Git Push commit?" })).toHaveCount(0)
 
-      await pr.getByRole("button", { name: "or create another PR", exact: true }).click()
+      await pr.getByRole("button", { name: "Create another PR", exact: true }).click()
       await expect(
         pr.getByRole("button", { name: "Create Pull Request", exact: true }),
       ).toBeVisible()
