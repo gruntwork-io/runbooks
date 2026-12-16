@@ -19,9 +19,12 @@ export function revealOutput(value: OutputValue | undefined): string | undefined
   return value !== undefined && isSensitiveOutput(value) ? Redacted.value(value) : value
 }
 
+/** What a client reads in place of a sensitive value. */
+export const MASK = "<redacted>"
+
 export function maskOutput(value: OutputValue): string {
   if (!isSensitiveOutput(value)) return value
-  return revealOutput(value) === "" ? "" : "<redacted>"
+  return revealOutput(value) === "" ? "" : MASK
 }
 
 export function revealOutputs(values: OutputValues): Record<string, string> {

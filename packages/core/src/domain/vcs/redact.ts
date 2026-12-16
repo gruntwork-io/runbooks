@@ -46,11 +46,21 @@ export const SPLITTING_RUN = new RegExp(
 
 type Span = readonly [start: number, end: number]
 
-function secretSpans(text: string, secrets: ReadonlyArray<string>): Span[] {
+const literal = (secret: string): RegExp =>
+  new RegExp(secret.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu")
+
+function secretSpans(
+  text: string,
+  secrets: ReadonlyArray<string>,
+  whole: ReadonlySet<string>,
+): Span[] {
   const spans: Span[] = []
   for (const secret of secrets)
-    for (let at = text.indexOf(secret); at >= 0; at = text.indexOf(secret, at + secret.length))
-      spans.push([at, at + secret.length])
+    for (const found of text.matchAll(literal(secret)))
+      spans.push([found.index, found.index + found[0].length])
+  const start = text.length - text.trimStart().length
+  const end = text.trimEnd().length
+  if (start < end && whole.has(text.slice(start, end).toLowerCase())) spans.push([start, end])
   for (const pattern of [URL_CREDENTIAL_PATTERN, URL_PASSWORD_PATTERN])
     for (const found of text.matchAll(pattern))
       spans.push([found.index, found.index + found[0].length - 1])
@@ -98,16 +108,28 @@ function withoutSplitting(text: string): {
   return { visible, inText }
 }
 
-export function redactSecrets(input: string, values: Iterable<string> = []): string {
-  const secrets = [...knownSecrets, ...values]
-    .map((value) => value.replace(SPLITTING_RUN, ""))
+/**
+ * Replaces each secret in `input` with `mark`, whatever its case, split or not by a character a reader doesn't see. A value of `MIN_SECRET_LENGTH` characters or more is replaced inside a text, a shorter one only where it is the whole text, less the space around it. A value is taken after its own trim.
+ */
+export function redactSecrets(
+  input: string,
+  values: Iterable<string> = [],
+  { mark = "[REDACTED]" }: { readonly mark?: string } = {},
+): string {
+  const wanted = [...knownSecrets, ...values]
+    .map((value) => value.replace(SPLITTING_RUN, "").trim())
+    .filter((value) => value !== "")
+  const secrets = wanted
     .filter((value) => value.length >= MIN_SECRET_LENGTH)
     .sort((a, b) => b.length - a.length)
+  const whole = new Set(
+    wanted.filter((value) => value.length < MIN_SECRET_LENGTH).map((value) => value.toLowerCase()),
+  )
   const { visible, inText } = withoutSplitting(input)
   let output = ""
   let kept = 0
-  for (const [start, end] of merged(secretSpans(visible, secrets))) {
-    output += `${input.slice(kept, inText(start))}[REDACTED]`
+  for (const [start, end] of merged(secretSpans(visible, secrets, whole))) {
+    output += `${input.slice(kept, inText(start))}${mark}`
     kept = inText(end - 1) + 1
   }
   return output + input.slice(kept)

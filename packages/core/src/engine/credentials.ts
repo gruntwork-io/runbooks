@@ -66,7 +66,7 @@ import type {
   SourceValue,
   Target,
 } from "../credential/provider.ts"
-import { maskOutput, revealOutput } from "../domain/exec/outputValues.ts"
+import { MASK, maskOutput, revealOutput } from "../domain/exec/outputValues.ts"
 import {
   type HeldRequest,
   maskRequest,
@@ -75,7 +75,6 @@ import {
 } from "../credential/heldRequest.ts"
 import { MAX_CHOICES, MAX_SIGN_IN_FIELD, MAX_TYPED_TARGET } from "../credential/provider.ts"
 import { CREDENTIAL_CALL_BOUNDS } from "../credential/plugin.ts"
-import { heldMasker } from "../credential/maskHeld.ts"
 import { type ShownState, shownState } from "../credential/shownState.ts"
 import { stateDirOf } from "../credential/stateDir.ts"
 import { cutText } from "../cut-text.ts"
@@ -1097,7 +1096,10 @@ export function makeCredentials(
     ...(credential.request === undefined ? [] : sensitiveValuesOf(credential.request)),
   ]
 
-  const maskerOf = (credential: Credential) => heldMasker(heldValuesOf(credential))
+  const maskerOf = (credential: Credential) => {
+    const values = heldValuesOf(credential)
+    return (text: string) => redactSecrets(text, values, { mark: MASK })
+  }
 
   const offeredIds = (credential: Credential): ReadonlyMap<string, ReadonlyArray<string>> => {
     const { state } = credential
