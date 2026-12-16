@@ -105,6 +105,8 @@ const TEXT_NODES = new Set([
   "mdxFlowExpression",
   "mdxJsxAttribute",
   "mdxJsxAttributeValueExpression",
+  "mdxJsxExpressionAttribute",
+  "mdxjsEsm",
 ])
 const FENCE = /^ {0,3}(`{3,}|~{3,})/
 const REASON_SPAN = /\((\d+):(\d+)-(\d+):(\d+)\)/
