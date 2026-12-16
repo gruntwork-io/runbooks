@@ -33,7 +33,7 @@ export type ShellPathForm =
 const WINDOWS_BARE = /^[A-Za-z0-9_+:./\\-]+$/
 const POWERSHELL_EXPANDED = /[$`]/
 const CMD_EXPANDED = /[%!]/
-const POWERSHELL_WILDCARD = /[[\]]/
+const POWERSHELL_WILDCARD = /[*?[\]]/
 const CURLY_DOUBLE_QUOTES = new RegExp(`[${String.fromCodePoint(0x201c, 0x201d, 0x201e)}]`)
 
 function unsafeInWindowsQuotes(word: string): string | undefined {
@@ -42,7 +42,7 @@ function unsafeInWindowsQuotes(word: string): string | undefined {
   if (CMD_EXPANDED.test(word))
     return "it holds a % or !, which Command Prompt expands inside double quotes (%VAR%, and !VAR! under delayed expansion)"
   if (POWERSHELL_WILDCARD.test(word))
-    return "it holds a [ or ], which PowerShell reads as a wildcard in a path, even inside double quotes"
+    return "it holds a *, ?, [ or ], which PowerShell reads as a wildcard in a path, even inside double quotes"
   if (word.includes('"') || CURLY_DOUBLE_QUOTES.test(word))
     return "it holds a double quote or a curly double quote, which ends the quoted word in Command Prompt or PowerShell"
   if (word.endsWith("\\"))
@@ -50,7 +50,7 @@ function unsafeInWindowsQuotes(word: string): string | undefined {
   return undefined
 }
 
-/** On Windows a path of only letters, digits and `_ + : . / \ -` is a bare word; any other is in double quotes unless it holds `$`, a backtick, `%`, `!`, `[`, `]`, `"` or a curly double quote, or ends in `\`. */
+/** On Windows a path of only letters, digits and `_ + : . / \ -` is a bare word; any other is in double quotes unless it holds `$`, a backtick, `%`, `!`, `*`, `?`, `[`, `]`, `"` or a curly double quote, or ends in `\`. */
 export function shellPathFor(platform: ShellPlatform, path: string): ShellPathForm {
   const reason = unsafeShellWord(path)
   if (reason !== undefined) return { _tag: "Unsafe", reason }
