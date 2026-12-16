@@ -1731,6 +1731,31 @@ describe("the common auth view", () => {
       expect(document.activeElement).toBe(document.body)
     })
 
+    describe("when the engine shows a target's value as <redacted>", () => {
+      const MASKED = [
+        { id: "<redacted>", name: "Fake <redacted>" },
+        { id: "00000000-0000-0000-0000-0000000fab01", name: "Fake Fabrikam" },
+      ]
+
+      it("marks the option that holds the masked ID as the current one, and no other", () => {
+        drawn({ ...CHOOSING, options: MASKED, current: "<redacted>" })
+        const buttons = Array.from(
+          screen.getByRole("group", { name: "Choose the Tenant" }).querySelectorAll("button"),
+        )
+        expect(buttons.map((b) => b.textContent)).toEqual([
+          "Fake <redacted> (<redacted>) current",
+          "Fake Fabrikam (00000000-0000-0000-0000-0000000fab01)",
+        ])
+        expect(buttons.map((b) => b.getAttribute("aria-current"))).toEqual(["true", null])
+      })
+
+      it("sends the masked ID of the option the person picks, which the engine maps back", async () => {
+        const sent = drawn({ ...CHOOSING, options: MASKED, current: MASKED[1]!.id })
+        await click("Fake <redacted> (<redacted>)")
+        expect(actions(sent)).toEqual(["ChooseTarget tenant <redacted>"])
+      })
+    })
+
     it("marks the target the block has among the options, by its name and ID, and None when it has none", async () => {
       drawn({ ...CHOOSING, current: TENANTS[0]!.id })
       const picker = screen.getByRole("group", { name: "Choose the Tenant" })
