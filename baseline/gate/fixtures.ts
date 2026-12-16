@@ -318,13 +318,12 @@ if (import.meta.main) {
   if (args[0] === "--skipped-line") {
     const line = skippedLineOutsideCi(process.env)
     if (line !== undefined) console.log(line)
-  } else if (refusal === undefined)
+  } else if (refusal !== undefined) {
+    console.error(refusal)
+    process.exitCode = 1
+  } else if (args[0] !== "--refuse-only")
     process.exitCode = main(args, {
       env: process.env,
       runCli: runCliFromSource,
     }).code
-  else {
-    console.error(refusal)
-    process.exitCode = 1
-  }
 }

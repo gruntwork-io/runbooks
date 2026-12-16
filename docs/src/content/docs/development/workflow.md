@@ -65,12 +65,12 @@ just test-docs
 
 # Runbook tests: runs the baseline's runbooks under testdata/ through `runbooks test`, last in `just test`.
 # Fetches the boilerplate CLI and the plugin binaries first. `just gate-fixtures <folder>` runs only that one.
-# CI runs it. Elsewhere `just test` skips it, and `just test-runbooks` stops without running anything.
+# CI runs it. Elsewhere `just test` skips it, and `just test-runbooks` stops before it fetches anything or runs a runbook.
 # `RUNBOOKS_REAL_CREDENTIALS=1 just test-runbooks` runs it anyway.
 just test-runbooks
 ```
 
-The runbook tests sign in with the real logins: the sign-in plugins run without the fakes, with your HOME, so they read your own AWS, gh and glab logins. Outside CI, `just test` skips them and prints one line, and `just test-runbooks` stops before it runs anything. `bun test baseline/step3Fixtures.test.ts` runs each block's fixtures with fake sign-ins.
+The runbook tests sign in with the real logins: the sign-in plugins run without the fakes, with your HOME, so they read your own AWS, gh and glab logins. Outside CI, `just test` skips them and prints one line, and `just test-runbooks` stops before it fetches anything or runs a runbook. `bun test baseline/step3Fixtures.test.ts` runs each block's fixtures with fake sign-ins.
 
 To test one runbook, run `runbooks test` from source: `bun packages/cli/src/main.ts test <path>`. `<path>/...` tests every runbook under a folder.
 

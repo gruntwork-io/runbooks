@@ -80,8 +80,12 @@ gate-e2e-specs: _bun-install
 [doc("Run the runbook tests under testdata/ through `runbooks test`, as gate-fixtures runs them; only in CI or with RUNBOOKS_REAL_CREDENTIALS=1")]
 test-runbooks: gate-fixtures
 
+# Stop with the gate's refusal outside CI, before gate-fixtures fetches anything
+_refuse-fixtures-outside-ci: _bun-install
+    mise x bun -- bun baseline/gate/fixtures.ts --refuse-only
+
 # Run the baseline's fixtures through `runbooks test`, signing in for real, only in CI or with RUNBOOKS_REAL_CREDENTIALS=1; with folders, only those
-gate-fixtures *folders: _bun-install fetch-boilerplate fetch-plugins
+gate-fixtures *folders: _bun-install _refuse-fixtures-outside-ci fetch-boilerplate fetch-plugins
     mise x bun -- bun baseline/gate/fixtures.ts {{folders}}
 
 # Print the block coverage matrix as markdown; exits 1 on a cell nothing covers
