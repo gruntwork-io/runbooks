@@ -75,6 +75,8 @@ import {
 } from "../credential/heldRequest.ts"
 import { MAX_CHOICES, MAX_SIGN_IN_FIELD, MAX_TYPED_TARGET } from "../credential/provider.ts"
 import { CREDENTIAL_CALL_BOUNDS } from "../credential/plugin.ts"
+import { heldMasker } from "../credential/maskHeld.ts"
+import { type ShownState, shownState } from "../credential/shownState.ts"
 import { stateDirOf } from "../credential/stateDir.ts"
 import { cutText } from "../cut-text.ts"
 import type { CredentialStore } from "./credentialStore.ts"
@@ -566,14 +568,18 @@ const targetAt = (identity: Identity, level: string): Target | null | undefined 
 const unmetPins = (pins: CredentialRequest["pins"], identity: Identity) =>
   Object.entries(pins).filter(([level]) => (targetAt(identity, level) ?? null) === null)
 
-const pinMismatch = (unmet: ReadonlyArray<readonly [string, string]>, identity: Identity) =>
+const pinMismatch = (
+  unmet: ReadonlyArray<readonly [string, string]>,
+  identity: Identity,
+  hide: (text: string) => string,
+) =>
   new CredentialError({
     kind: "pinMismatch",
     message: unmet
       .map(([level, pin]) =>
         identity.noTarget?.includes(level) === true
-          ? `The block pins ${level} ${pin}; these credentials have no ${level} level (${identity.principal}).`
-          : `The block pins ${level} ${pin}; ${identity.principal} is at no ${level}.`,
+          ? `The block pins ${level} ${pin}; these credentials have no ${level} level (${hide(identity.principal)}).`
+          : `The block pins ${level} ${pin}; ${hide(identity.principal)} is at no ${level}.`,
       )
       .join(" "),
   })
@@ -832,12 +838,15 @@ const shownError = (error: CredentialError, secrets: ReadonlyArray<string>): Cre
   withWords(error, {
     message: shownWords(error.message, secrets),
     ...(error.unmet === undefined ? {} : shownUnmet(error.unmet, secrets)),
-    ...(error.interaction?.name === undefined
+    ...(error.interaction === undefined
       ? {}
       : {
           interaction: {
             ...error.interaction,
-            name: shownTargetName(redactSecrets(error.interaction.name, secrets)),
+            id: redactSecrets(error.interaction.id, secrets),
+            ...(error.interaction.name === undefined
+              ? {}
+              : { name: shownTargetName(redactSecrets(error.interaction.name, secrets)) }),
           },
         }),
   })
@@ -988,6 +997,7 @@ const expiringError = (block: BlockId) =>
 
 export interface Credentials {
   readonly stateOf: (index: number) => CredentialState | undefined
+  readonly shown: (index: number, state: CredentialState | undefined) => ShownState | undefined
   readonly waitingFor: (index: number) => BlockId | undefined
   readonly enter: (
     startWith: (index: number) => HeldRequest | undefined,
@@ -1080,6 +1090,102 @@ export function makeCredentials(
     ...(credential.request === undefined ? [] : sensitiveValuesOf(credential.request)),
   ]
 
+  const heldValuesOf = (credential: Credential): ReadonlyArray<string> => [
+    ...host.secretsRead(credential.slot.id),
+    ...(credential.request === undefined ? [] : sensitiveValuesOf(credential.request)),
+  ]
+
+  const maskerOf = (credential: Credential) => heldMasker(heldValuesOf(credential))
+
+  const offeredIds = (credential: Credential): ReadonlyMap<string, ReadonlyArray<string>> => {
+    const { state } = credential
+    const offered = new Map<string, ReadonlyArray<string>>()
+    const choices =
+      state?._tag === "Switching" || state?._tag === "SignedOut" ? (state.choices ?? []) : []
+    for (const { level, options } of credential.choices.concat(choices))
+      offered.set(level.name, (offered.get(level.name) ?? []).concat(options.map(({ id }) => id)))
+    if (state?._tag === "ChoosingTarget") {
+      offered.set(state.level.name, [
+        ...(offered.get(state.level.name) ?? []),
+        ...state.options.map(({ id }) => id),
+        ...(state.needsSignIn === undefined ? [] : [state.needsSignIn.id]),
+      ])
+    }
+    return offered
+  }
+
+  const realId = (
+    offered: ReadonlyMap<string, ReadonlyArray<string>>,
+    hide: (text: string) => string,
+    level: string,
+    id: string,
+  ): string => {
+    const ids = offered.get(level) ?? []
+    if (ids.includes(id)) return id
+    const named = Array.from(
+      new Set(ids.filter((each) => hide(each) !== each && hide(each) === id)),
+    )
+    return named.length === 1 ? (named[0] ?? id) : id
+  }
+
+  const unmaskedAction = (credential: Credential, action: CredentialAction): CredentialAction => {
+    const offered = offeredIds(credential)
+    const hide = maskerOf(credential)
+    const real = (level: string, id: string) => realId(offered, hide, level, id)
+    const targets = (given: Readonly<Record<string, string>>) =>
+      Object.fromEntries(Object.entries(given).map(([level, id]) => [level, real(level, id)]))
+    switch (action._tag) {
+      case "ChooseTarget":
+        return action.id === null ? action : { ...action, id: real(action.level, action.id) }
+      case "SignInTo":
+        return "role" in action ? action : { ...action, id: real(action.level, action.id) }
+      case "SignIn":
+        return action.targets === undefined
+          ? action
+          : { ...action, targets: targets(action.targets) }
+      case "CheckAgain":
+        return action.targets === undefined
+          ? action
+          : { ...action, targets: targets(action.targets) }
+      case "Confirm":
+      case "Decline":
+      case "Cancel":
+      case "ChangeTarget":
+      case "Switch":
+      case "SignOut":
+        return action
+    }
+  }
+
+  const shownResult = (credential: Credential, result: ActResult): ActResult => {
+    const hide = maskerOf(credential)
+    switch (result._tag) {
+      case "NotOffered":
+        return {
+          ...result,
+          value: result.value === null ? null : hide(result.value),
+          offered: result.offered.map(hide),
+          ...(result.message === undefined ? {} : { message: hide(result.message) }),
+        }
+      case "ListingFailed":
+        return { ...result, message: hide(result.message) }
+      case "Accepted":
+      case "AwaitingApproval":
+      case "NotAllowed":
+      case "InUse":
+      case "Refused":
+        return result
+    }
+  }
+
+  const shownFor = (index: number, state: CredentialState | undefined): ShownState | undefined =>
+    state === undefined ? undefined : shownState(state, heldValuesOf(at(index)))
+
+  const announce = (credential: Credential, emit: (event: EngineEvent) => void) => {
+    const state = shownFor(credential.slot.index, credential.state)
+    if (state !== undefined) emit({ _tag: "CredentialChanged", block: credential.slot.id, state })
+  }
+
   const changeFixed = (held: HeldRequest, level: string, identity: Identity): boolean => {
     const fixed = revealRequest(held).changeFixedFor
     return (
@@ -1163,7 +1269,7 @@ export function makeCredentials(
     } else state = next
     credential.state = state
     credential.moved.openUnsafe()
-    emit({ _tag: "CredentialChanged", block: credential.slot.id, state })
+    announce(credential, emit)
   }
 
   const dropAnswers = (credential: Credential) => {
@@ -1250,7 +1356,7 @@ export function makeCredentials(
       if (JSON.stringify(rows) !== JSON.stringify(state.reach)) {
         const next = { ...state, reach: rows }
         credential.state = next
-        emit({ _tag: "CredentialChanged", block: credential.slot.id, state: next })
+        announce(credential, emit)
       }
       if (state._tag !== "Ready" || !ask) return []
       const again = credential.askAll
@@ -1741,7 +1847,8 @@ export function makeCredentials(
       if (Result.isFailure(committed)) return yield* askAgain(committed.failure)
       const selected = settledIdentity(levels, committed.success)
       const unmet = unmetPins(maskRequest(requestOf(credential)).pins, selected)
-      if (unmet.length > 0) return signedOut(credential, opened, pinMismatch(unmet, selected))
+      if (unmet.length > 0)
+        return signedOut(credential, opened, pinMismatch(unmet, selected, maskerOf(credential)))
       const env = yield* bounded(opened.provider.env)
       const expiry = expiryOf(selected, env)
       if (isExpiring(expiry, yield* Clock.currentTimeMillis))
@@ -2945,10 +3052,233 @@ export function makeCredentials(
       }).pipe(Effect.mapError((error) => shownError(error, secretsOf(credential))))
     })
 
+  const actOn = (
+    credential: Credential,
+    asked: CredentialAction,
+    open: OpenProvider,
+    origin: Origin,
+  ): Effect.Effect<ActResult> =>
+    Effect.gen(function* () {
+      const action = unmaskedAction(credential, asked)
+      const refused = refusalOf(credential, action, origin)
+      if (refused !== undefined) return refused
+      if (action._tag !== "SignInTo" || "role" in action) credential.again = undefined
+      if (action._tag === "CheckAgain") {
+        if (credential.state?._tag === "Ready") return yield* checkReady(credential)
+        const picked = pickedIn(action)
+        if (picked === undefined) return yield* checkAgain(credential, open)
+        const looked = lookedAt(credential, picked, origin)
+        if ("refused" in looked) return looked.refused
+        yield* stop(credential)
+        yield* host.update((emit) => move(credential, { _tag: "Detecting" }, emit))
+        yield* lookAt(credential, open, looked.chosen)
+        return accepted
+      }
+      const { state, opened } = credential
+      if (state === undefined || Option.isNone(opened))
+        return yield* bugInRunbooks(
+          `${credential.slot.id} has no provider in ${state?._tag ?? "no state"}`,
+        )
+      const provider = opened.value
+      switch (action._tag) {
+        case "Confirm": {
+          if (state._tag !== "Found") break
+          const { identity, source } = state
+          yield* stop(credential)
+          yield* host.update((emit) =>
+            move(credential, { _tag: "Confirming", identity, source }, emit),
+          )
+          yield* start(credential, () => accept(credential, provider, identity, source))
+          return accepted
+        }
+        case "Decline":
+          yield* stop(credential)
+          yield* host.update((emit) => move(credential, signedOut(credential, provider), emit))
+          return accepted
+        case "SignIn": {
+          const offered = offeredMethod(provider, action.method)
+          if ("refused" in offered) return offered.refused
+          const { method } = offered
+          const picked = yield* formTargets(credential, provider, state, action, origin)
+          if ("refused" in picked) return picked.refused
+          const { returnTo } = credential
+          yield* stop(credential)
+          yield* host.update((emit) => move(credential, signingIn(method.name), emit))
+          if (state._tag === "Switching") {
+            if (returnTo === undefined)
+              return yield* bugInRunbooks(
+                `${credential.slot.id} is switching with no login to go back to`,
+              )
+            yield* switchSignIn(
+              credential,
+              open,
+              returnTo,
+              method.name,
+              signInFields(method, requestOf(credential), action.fields),
+              picked.chosen,
+            )
+            return accepted
+          }
+          yield* signIn(
+            credential,
+            provider,
+            method.name,
+            signInFields(method, requestOf(credential), action.fields),
+            picked.chosen,
+          )
+          return accepted
+        }
+        case "ChooseTarget":
+          if (state._tag === "ChoosingTarget")
+            return yield* chooseOffered(
+              credential,
+              provider,
+              state,
+              action.level,
+              action.id,
+              origin,
+            )
+          if (state._tag === "Ready")
+            return yield* changeTarget(credential, provider, state, action.level, action.id, origin)
+          break
+        case "ChangeTarget":
+          if (state._tag === "Ready")
+            return yield* changeLevel(credential, provider, state, action.level)
+          break
+        case "Switch":
+          if (state._tag === "Ready") return yield* switchLevel(credential, provider, state)
+          break
+        case "Cancel": {
+          if (state._tag === "Confirming") return yield* checkAgain(credential, open)
+          if (state._tag === "SigningIn" && credential.returnTo !== undefined) {
+            const { returnTo } = credential
+            yield* stop(credential)
+            yield* host.update((emit) => {
+              move(
+                credential,
+                switching(credential, provider, returnTo, credential.switchChoices),
+                emit,
+              )
+            })
+            return accepted
+          }
+          if (state._tag === "Switching") {
+            const { returnTo } = credential
+            if (returnTo === undefined)
+              return yield* bugInRunbooks(
+                `${credential.slot.id} is switching with no login to go back to`,
+              )
+            yield* stop(credential)
+            yield* start(credential, () => backTo(credential, provider, returnTo))
+            return accepted
+          }
+          if (state._tag === "SigningInTo") {
+            const { returnTo } = credential
+            yield* stop(credential)
+            if (returnTo === undefined)
+              return yield* signOut(
+                credential,
+                provider,
+                state,
+                new CredentialError({ kind: "cancelled", message: "The sign-in was cancelled." }),
+              )
+            yield* start(credential, () => backTo(credential, provider, returnTo))
+            return accepted
+          }
+          let back = readyBefore(credential)
+          if (back !== undefined && credential.switched) {
+            yield* host.unlocked(credential.settled.await)
+            const now = at(credential.slot.index)
+            back = now === credential && !host.closing() ? readyBefore(credential) : undefined
+            if (back === undefined)
+              return { _tag: "NotAllowed", state: now.state?._tag ?? "Blocked" } as const
+          }
+          if (back !== undefined) {
+            yield* stop(credential)
+            yield* start(credential, () => Effect.succeed(back))
+            return accepted
+          }
+          return yield* signOut(
+            credential,
+            provider,
+            state,
+            new CredentialError({ kind: "cancelled", message: "The sign-in was cancelled." }),
+          )
+        }
+        case "SignInTo": {
+          if (!("role" in action)) {
+            const { choosing } = credential
+            if (state._tag !== "ChoosingTarget") break
+            const { needsSignIn: needs, identity } = state
+            if (
+              needs === undefined ||
+              identity === undefined ||
+              Option.isNone(choosing) ||
+              choosing.value._tag !== "Accept"
+            )
+              return yield* bugInRunbooks(
+                "a choice that needs a sign-in has none to make: SignInTo with a level and id is taken only in one that names a target",
+              )
+            const toward = choosing.value
+            const target = { id: needs.id, name: needs.name }
+            yield* stop(credential)
+            yield* host.update((emit) => {
+              move(
+                credential,
+                {
+                  _tag: "SigningInTo",
+                  identity,
+                  source: toward.source,
+                  purpose: { _tag: "Choice", level: state.level.name, target },
+                  waiting: false,
+                },
+                emit,
+              )
+              credential.returnTo = toward.from
+            })
+            yield* signInToChoice(credential, provider, { ...state, identity }, toward, target)
+            return accepted
+          }
+          if (state._tag !== "Ready") break
+          const fixable = fixableRow(credential, state, action.role)
+          if ("offered" in fixable) return notOffered("role", action.role, fixable.offered)
+          const { row } = fixable
+          const from = readyOf(credential, state)
+          if (from === undefined)
+            return yield* bugInRunbooks(`${credential.slot.id} is Ready and holds no values`)
+          yield* stop(credential)
+          yield* host.update((emit) => {
+            move(
+              credential,
+              {
+                _tag: "SigningInTo",
+                identity: state.identity,
+                source: state.source,
+                purpose: { _tag: "Role", role: row.role },
+                waiting: false,
+              },
+              emit,
+            )
+            credential.returnTo = from
+          })
+          yield* signInTo(credential, provider, from, row)
+          return accepted
+        }
+        case "SignOut":
+          return yield* signOut(credential, provider, state, undefined)
+      }
+      return yield* bugInRunbooks(`${state._tag} took ${action._tag}, which TAKEN_IN does not list`)
+    })
+
   return {
     stateOf: (index) => at(index).state,
+    shown: shownFor,
 
-    refusal: (index, action, origin) => refusalOf(at(index), action, origin),
+    refusal: (index, action, origin) => {
+      const credential = at(index)
+      const refused = refusalOf(credential, unmaskedAction(credential, action), origin)
+      return refused === undefined ? undefined : shownResult(credential, refused)
+    },
 
     waitingFor: (index) => at(index).waiting,
 
@@ -2982,225 +3312,11 @@ export function makeCredentials(
       return ACTIONS.filter((action) => takes(state, action, requestOf(credential)))
     },
 
-    act: (index, action, open, origin) =>
-      Effect.gen(function* () {
+    act: (index, asked, open, origin) =>
+      Effect.suspend(() => {
         const credential = at(index)
-        const refused = refusalOf(credential, action, origin)
-        if (refused !== undefined) return refused
-        if (action._tag !== "SignInTo" || "role" in action) credential.again = undefined
-        if (action._tag === "CheckAgain") {
-          if (credential.state?._tag === "Ready") return yield* checkReady(credential)
-          const picked = pickedIn(action)
-          if (picked === undefined) return yield* checkAgain(credential, open)
-          const looked = lookedAt(credential, picked, origin)
-          if ("refused" in looked) return looked.refused
-          yield* stop(credential)
-          yield* host.update((emit) => move(credential, { _tag: "Detecting" }, emit))
-          yield* lookAt(credential, open, looked.chosen)
-          return accepted
-        }
-        const { state, opened } = credential
-        if (state === undefined || Option.isNone(opened))
-          return yield* bugInRunbooks(
-            `${credential.slot.id} has no provider in ${state?._tag ?? "no state"}`,
-          )
-        const provider = opened.value
-        switch (action._tag) {
-          case "Confirm": {
-            if (state._tag !== "Found") break
-            const { identity, source } = state
-            yield* stop(credential)
-            yield* host.update((emit) =>
-              move(credential, { _tag: "Confirming", identity, source }, emit),
-            )
-            yield* start(credential, () => accept(credential, provider, identity, source))
-            return accepted
-          }
-          case "Decline":
-            yield* stop(credential)
-            yield* host.update((emit) => move(credential, signedOut(credential, provider), emit))
-            return accepted
-          case "SignIn": {
-            const offered = offeredMethod(provider, action.method)
-            if ("refused" in offered) return offered.refused
-            const { method } = offered
-            const picked = yield* formTargets(credential, provider, state, action, origin)
-            if ("refused" in picked) return picked.refused
-            const { returnTo } = credential
-            yield* stop(credential)
-            yield* host.update((emit) => move(credential, signingIn(method.name), emit))
-            if (state._tag === "Switching") {
-              if (returnTo === undefined)
-                return yield* bugInRunbooks(
-                  `${credential.slot.id} is switching with no login to go back to`,
-                )
-              yield* switchSignIn(
-                credential,
-                open,
-                returnTo,
-                method.name,
-                signInFields(method, requestOf(credential), action.fields),
-                picked.chosen,
-              )
-              return accepted
-            }
-            yield* signIn(
-              credential,
-              provider,
-              method.name,
-              signInFields(method, requestOf(credential), action.fields),
-              picked.chosen,
-            )
-            return accepted
-          }
-          case "ChooseTarget":
-            if (state._tag === "ChoosingTarget")
-              return yield* chooseOffered(
-                credential,
-                provider,
-                state,
-                action.level,
-                action.id,
-                origin,
-              )
-            if (state._tag === "Ready")
-              return yield* changeTarget(
-                credential,
-                provider,
-                state,
-                action.level,
-                action.id,
-                origin,
-              )
-            break
-          case "ChangeTarget":
-            if (state._tag === "Ready")
-              return yield* changeLevel(credential, provider, state, action.level)
-            break
-          case "Switch":
-            if (state._tag === "Ready") return yield* switchLevel(credential, provider, state)
-            break
-          case "Cancel": {
-            if (state._tag === "Confirming") return yield* checkAgain(credential, open)
-            if (state._tag === "SigningIn" && credential.returnTo !== undefined) {
-              const { returnTo } = credential
-              yield* stop(credential)
-              yield* host.update((emit) => {
-                move(
-                  credential,
-                  switching(credential, provider, returnTo, credential.switchChoices),
-                  emit,
-                )
-              })
-              return accepted
-            }
-            if (state._tag === "Switching") {
-              const { returnTo } = credential
-              if (returnTo === undefined)
-                return yield* bugInRunbooks(
-                  `${credential.slot.id} is switching with no login to go back to`,
-                )
-              yield* stop(credential)
-              yield* start(credential, () => backTo(credential, provider, returnTo))
-              return accepted
-            }
-            if (state._tag === "SigningInTo") {
-              const { returnTo } = credential
-              yield* stop(credential)
-              if (returnTo === undefined)
-                return yield* signOut(
-                  credential,
-                  provider,
-                  state,
-                  new CredentialError({ kind: "cancelled", message: "The sign-in was cancelled." }),
-                )
-              yield* start(credential, () => backTo(credential, provider, returnTo))
-              return accepted
-            }
-            let back = readyBefore(credential)
-            if (back !== undefined && credential.switched) {
-              yield* host.unlocked(credential.settled.await)
-              const now = at(credential.slot.index)
-              back = now === credential && !host.closing() ? readyBefore(credential) : undefined
-              if (back === undefined)
-                return { _tag: "NotAllowed", state: now.state?._tag ?? "Blocked" } as const
-            }
-            if (back !== undefined) {
-              yield* stop(credential)
-              yield* start(credential, () => Effect.succeed(back))
-              return accepted
-            }
-            return yield* signOut(
-              credential,
-              provider,
-              state,
-              new CredentialError({ kind: "cancelled", message: "The sign-in was cancelled." }),
-            )
-          }
-          case "SignInTo": {
-            if (!("role" in action)) {
-              const { choosing } = credential
-              if (state._tag !== "ChoosingTarget") break
-              const { needsSignIn: needs, identity } = state
-              if (
-                needs === undefined ||
-                identity === undefined ||
-                Option.isNone(choosing) ||
-                choosing.value._tag !== "Accept"
-              )
-                return yield* bugInRunbooks(
-                  "a choice that needs a sign-in has none to make: SignInTo with a level and id is taken only in one that names a target",
-                )
-              const toward = choosing.value
-              const target = { id: needs.id, name: needs.name }
-              yield* stop(credential)
-              yield* host.update((emit) => {
-                move(
-                  credential,
-                  {
-                    _tag: "SigningInTo",
-                    identity,
-                    source: toward.source,
-                    purpose: { _tag: "Choice", level: state.level.name, target },
-                    waiting: false,
-                  },
-                  emit,
-                )
-                credential.returnTo = toward.from
-              })
-              yield* signInToChoice(credential, provider, { ...state, identity }, toward, target)
-              return accepted
-            }
-            if (state._tag !== "Ready") break
-            const fixable = fixableRow(credential, state, action.role)
-            if ("offered" in fixable) return notOffered("role", action.role, fixable.offered)
-            const { row } = fixable
-            const from = readyOf(credential, state)
-            if (from === undefined)
-              return yield* bugInRunbooks(`${credential.slot.id} is Ready and holds no values`)
-            yield* stop(credential)
-            yield* host.update((emit) => {
-              move(
-                credential,
-                {
-                  _tag: "SigningInTo",
-                  identity: state.identity,
-                  source: state.source,
-                  purpose: { _tag: "Role", role: row.role },
-                  waiting: false,
-                },
-                emit,
-              )
-              credential.returnTo = from
-            })
-            yield* signInTo(credential, provider, from, row)
-            return accepted
-          }
-          case "SignOut":
-            return yield* signOut(credential, provider, state, undefined)
-        }
-        return yield* bugInRunbooks(
-          `${state._tag} took ${action._tag}, which TAKEN_IN does not list`,
+        return actOn(credential, asked, open, origin).pipe(
+          Effect.map((result) => shownResult(credential, result)),
         )
       }),
 

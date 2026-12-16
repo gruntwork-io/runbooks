@@ -96,6 +96,7 @@ import {
   revealRequest,
 } from "../credential/heldRequest.ts"
 import type { CredentialState } from "../credential/lifecycle.ts"
+import type { ShownState } from "../credential/shownState.ts"
 import type { CredentialEnv } from "../credential/provider.ts"
 import { type ConfigError, ConfigWarning, MAX_ERRORS, type Span } from "../document/configError.ts"
 import { type FoundError, FoundErrors } from "../document/foundErrors.ts"
@@ -2070,7 +2071,7 @@ const neverWaits = (
 
 function targetOf(
   action: CredentialAction,
-  state: CredentialState | undefined,
+  state: ShownState | undefined,
 ): { readonly target: ApprovalTarget } | Record<string, never> {
   switch (action._tag) {
     case "SignInTo": {
@@ -3939,7 +3940,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         : [{ _tag: "WaitingFor" as const, block: waiting, capability: "run" as const }]),
     ]
     if (Arr.isReadonlyArrayNonEmpty(by)) return { _tag: "Blocked", by }
-    const state = credentials.stateOf(slot.index)
+    const state = credentials.shown(slot.index, credentials.stateOf(slot.index))
     if (state !== undefined) return credentialStatus(state)
     const request = credentialRequestOf(slot)
     return Result.isFailure(request) ? { _tag: "Failed", error: request.failure } : { _tag: "Idle" }
@@ -4888,7 +4889,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           ...(choice?.does === undefined
             ? {}
             : { answer: { choice: choice.key, does: choice.does } }),
-          ...(asked._tag === "act" ? targetOf(asked.action, asked.state) : {}),
+          ...(asked._tag === "act"
+            ? targetOf(asked.action, credentials.shown(slot.index, asked.state))
+            : {}),
           ...(nextFilesVersion === undefined ? {} : { nextFilesVersion }),
         }
         blockRecord.request = {
@@ -5620,7 +5623,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const outputs = outputsPublished(slot)
     const credential =
       credentialSlotAt.has(slot.index) && credentials.waitingFor(slot.index) === undefined
-        ? credentials.stateOf(slot.index)
+        ? credentials.shown(slot.index, credentials.stateOf(slot.index))
         : undefined
     const taken = credentialSlotAt.has(slot.index) ? credentials.taken(slot.index) : []
     const instruction = instructionOf(slot)
