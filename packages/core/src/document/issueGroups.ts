@@ -88,3 +88,19 @@ export function issueSpots({ places }: Pick<IssueGroup, "places">): ReadonlyArra
   }
   return [...spots.values()]
 }
+
+/** Each file once, in order of first appearance, with its lines: `line 610, templates/a.yml lines 18, 77`. `nameOf` gives a file's name, and none for the file named by nothing. */
+export function issueWhere(
+  group: Pick<IssueGroup, "places">,
+  nameOf: (file: string) => string | undefined,
+): string {
+  const files = new Map<string, Set<number>>()
+  for (const { file, span } of group.places)
+    files.set(file, (files.get(file) ?? new Set()).add(span.start.line))
+  return [...files]
+    .map(([file, lines]) => {
+      const name = nameOf(file)
+      return `${name === undefined ? "" : `${name} `}${lines.size === 1 ? "line" : "lines"} ${[...lines].join(", ")}`
+    })
+    .join(", ")
+}

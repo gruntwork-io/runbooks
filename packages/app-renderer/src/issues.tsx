@@ -9,6 +9,7 @@ import {
   groupIssues,
   type IssueGroup,
   issueSpots,
+  issueWhere,
 } from "@runbooks/core/protocol"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import { frameId, goToBlock, PagesContext } from "./blockLink.tsx"
@@ -51,9 +52,7 @@ const counted = (n: number, noun: string): string => `${n} ${n === 1 ? noun : `$
 
 function copiedLine(group: IssueGroup, runbook: string): string {
   const times = group.places.length > 1 ? ` (×${group.count})` : ""
-  const where = spotsOf(group, runbook)
-    .map(({ label }) => label)
-    .join(", ")
+  const where = issueWhere(group, (file) => (file === runbook ? undefined : fileIn(file, runbook)))
   return `${group.message}${didYouMean(group)}${times}: ${where}`
 }
 

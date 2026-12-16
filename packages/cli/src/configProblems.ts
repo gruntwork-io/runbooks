@@ -1,6 +1,6 @@
 import path from "node:path"
 import type { ConfigError, ConfigWarning } from "@runbooks/core/document/configError"
-import { issueSpots, type IssueGroup } from "@runbooks/core/document/issueGroups"
+import { issueWhere, type IssueGroup } from "@runbooks/core/document/issueGroups"
 import { markedInvisible, markedOneLine } from "@runbooks/core/document/invisible"
 
 export const shownPath = (file: string, cwd: string): string => {
@@ -55,12 +55,9 @@ export function problemLines(problem: ConfigError | ConfigWarning, cwd: string):
 
 export function groupLines(group: IssueGroup, cwd: string): string[] {
   const [first] = group.places
-  const spots = issueSpots(group)
-  const here = spots.filter(({ file }) => file === first.file).map(({ line }) => line)
-  const elsewhere = spots
-    .filter(({ file }) => file !== first.file)
-    .map(({ file, line }) => `${shownPath(file, cwd)}:${line}`)
-  const places = [`${here.length === 1 ? "line" : "lines"} ${here.join(", ")}`, ...elsewhere]
-  const times = group.places.length > 1 ? ` (×${group.count}, ${places.join(", ")})` : ""
+  const where = issueWhere(group, (file) =>
+    file === first.file ? undefined : shownPath(file, cwd),
+  )
+  const times = group.places.length > 1 ? ` (×${group.count}, ${where})` : ""
   return shownLines(first.file, first.span.start, group, cwd, times)
 }

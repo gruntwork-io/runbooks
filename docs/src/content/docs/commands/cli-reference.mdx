@@ -58,7 +58,7 @@ The paths are the same as for `runbooks test`.
 
 `RUNBOOKS_OUTPUT` is one variable for both commands, so a CI job can set it once. `validate` writes no JUnit, so it reads `junit` in the variable as `text`, and it refuses `--output junit`.
 
-`text` prints each distinct error or warning once, wherever it appears, whether in the runbook or in a file such as a template's `boilerplate.yml`. The line starts with its first place as `file:line:column`. One that repeats says how many times and where, such as `runbook.mdx:9:44: warning deprecatedProp: ... (×3, lines 9, 11, 13)`. A place in the first place's file is a line number, and one in another file is `file:line`, such as `(×3, lines 9, 11, templates/app/boilerplate.yml:18)`. Its `expected`, `received` and `did you mean` follow, indented. The last line counts every error and warning, not the lines. `json` lists each one.
+`text` prints each distinct error or warning once, wherever it appears, whether in the runbook or in a file such as a template's `boilerplate.yml`. The line starts with its first place as `file:line:column`. One that repeats says how many times and where, such as `runbook.mdx:9:44: warning deprecatedProp: ... (×3, lines 9, 11, 13)`. The list names each file once with its lines. The first place's file is `line 9` or `lines 9, 11`, and each other file follows with its path, such as `(×4, lines 9, 11, templates/app/boilerplate.yml lines 18, 77)`. Its `expected`, `received` and `did you mean` follow, indented. The last line counts every error and warning, not the lines. `json` lists each one.
 
 A runbook with warnings and no errors is valid. The first path that names nothing, or a runbook that can't be read, stops the command, and the report holds the runbooks checked before it.
 
