@@ -887,7 +887,11 @@ describe("detecting a credential", () => {
             _tag: "Failed",
             error: { _tag: "PropError", prop: "account" },
           })
-          const messages = [yield* rb.status("upper"), yield* rb.status("cloud")].map((status) =>
+          const messages = [
+            yield* rb.status("upper"),
+            yield* rb.status("cloud"),
+            yield* rb.status("secret"),
+          ].map((status) =>
             status?._tag === "Failed" && status.error._tag === "PropError"
               ? status.error.message
               : undefined,
@@ -895,8 +899,12 @@ describe("detecting a credential", () => {
           expect(messages).toEqual([
             "is refused once filled: it still holds {{ }} at character 1, which nothing fills in.",
             "is refused once filled: it still holds {{ }} at character 1, which nothing fills in.",
+            "is refused once filled: it still holds {{ }}, which nothing fills in.",
           ])
-          expect((yield* rb.status("secret"))?._tag).not.toBe("Failed")
+          expect(yield* rb.status("secret")).toMatchObject({
+            _tag: "Failed",
+            error: { _tag: "PropError", prop: "role" },
+          })
         }),
     )
     expect(JSON.stringify(log)).not.toContain("FAKESECRET")
@@ -9124,6 +9132,7 @@ describe("the credential store", () => {
           roles: () => [],
           unlocked: (work) => work,
           usersOf: () => [],
+          secretsRead: () => [],
           closing: () => false,
         })
         const started = credentials.enter(
@@ -9184,6 +9193,7 @@ describe("the credential store", () => {
           roles: () => [],
           unlocked: (work) => work,
           usersOf: () => [],
+          secretsRead: () => [],
           closing: () => false,
         })
         const request = block.request({ account: "111", role: "Admin" })
