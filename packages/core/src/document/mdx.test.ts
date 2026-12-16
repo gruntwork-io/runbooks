@@ -263,6 +263,27 @@ ${AT_TEXT}\``,
     expect("problem" in result ? result.problem.at : result).toEqual({ line: 13, column: 5 })
   })
 
+  it("reports the first parse's problem when reading where its text is throws, with no third parse", () => {
+    const real = expressionWork.expressionReader
+    let readers = 0
+    const reader = spyOn(expressionWork, "expressionReader").mockImplementation((nesting) => {
+      readers += 1
+      if (readers > 1) throw new Error("the read of its text failed")
+      return real(nesting)
+    })
+    try {
+      expect(parseWhole(DETAILS)).toEqual({
+        problem: {
+          reason: expect.stringContaining("Expected a closing tag for `<details>` (1:1-1:10)"),
+          at: { line: 1, column: 1 },
+        },
+      })
+      expect(readers).toBe(2)
+    } finally {
+      reader.mockRestore()
+    }
+  })
+
   it("reports a <details> left open as MDX does at its own line, with no summary after it to split", () => {
     const { result, parses } = parsesOf("<details>\n\nx\n")
     expect(result).toEqual({

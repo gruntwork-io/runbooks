@@ -10,6 +10,7 @@ import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
   type EngineClient,
   type EngineServed,
+  Forbidden,
   SessionId,
   UnknownSession,
 } from "@runbooks/core/protocol"
@@ -224,7 +225,7 @@ describe("Open Recent", () => {
   const openRecent = (
     runbookFolder: string,
     response: number | Error,
-    asking: "person" | "agent" | "unreadable" = "person",
+    asking: "person" | "agent" | "unreadable" | "closed" = "person",
   ) =>
     Effect.runPromise(
       Effect.flatMap(makeInProcessClient("person"), (person) =>
@@ -259,7 +260,7 @@ describe("Open Recent", () => {
               ? person
               : asking === "agent"
                 ? yield* makeInProcessClient("agent")
-                : { ...person, GetSession: cannotRead }
+                : { ...person, GetSession: asking === "closed" ? alreadyClosed : cannotRead }
           yield* openRecentSession(client, TARGET, {
             window: {} as BrowserWindow,
             dialog: dialog.dialog,
@@ -271,7 +272,12 @@ describe("Open Recent", () => {
       ).pipe(Effect.scoped, Effect.provide(testEngine(folder))),
     )
 
-  const cannotRead = ((request: { readonly session: SessionId }) =>
+  const cannotRead = (() =>
+    Effect.fail(
+      new Forbidden({ command: "GetSession", origin: "person", reason: "personOnly" }),
+    )) as unknown as EngineClient["GetSession"]
+
+  const alreadyClosed = ((request: { readonly session: SessionId }) =>
     Effect.fail(new UnknownSession({ session: request.session }))) as EngineClient["GetSession"]
 
   const SWITCH: Launch = {
@@ -345,6 +351,13 @@ describe("Open Recent", () => {
       buttons: ["Keep running", "Stop and switch"],
     })
     expect(launches).toEqual([SWITCH])
+  })
+
+  it("opens the session without asking when the shown session has already closed, as no script is left to stop", async () => {
+    const { asked, launches, logged } = await openRecent("idle", 0, "closed")
+    expect(asked).toEqual([])
+    expect(launches).toEqual([SWITCH])
+    expect(logged).toEqual([])
   })
 
   it("opens nothing when the person keeps the script that may be running", async () => {
