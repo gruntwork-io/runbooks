@@ -22,7 +22,9 @@ import type { StatusEntry } from "@runbooks/core/services/GitClient"
 import type {
   OpenPullRequestQuery,
   PullRequestParams,
+  PullRequestRef,
   PullRequestResult,
+  PullRequestState,
 } from "@runbooks/core/services/ForgeClient"
 import { SystemTrust, type SystemTrustShape } from "@runbooks/core/services/SystemTrust"
 import { propsOf } from "@runbooks/core/test-utils/blockNode"
@@ -507,6 +509,9 @@ interface World {
   >
   readonly push?: () => Effect.Effect<void, GitError>
   readonly aheadOfOrigin?: boolean
+  readonly state?: (
+    request: PullRequestRef,
+  ) => Effect.Effect<PullRequestState, GitHubApiError | GitLabApiError>
 }
 
 const REPO = "/work/s/infra"
@@ -531,9 +536,11 @@ const run = async (
     }
     readonly trust?: SystemTrustShape
     readonly envSources?: Record<string, string>
+    readonly findings?: Schema.Json
   } = {},
 ) => {
   const { repo } = world
+  const stateCalls: Array<{ token: string; request: PullRequestRef; host?: string }> = []
   const steps: string[] = []
   const pushes: Array<{ branch: string; token: string | undefined; username: string | undefined }> =
     []
@@ -609,8 +616,19 @@ const run = async (
     hasCommitsNotIn: () => Effect.succeed(world.aheadOfOrigin !== undefined),
     hasCommitsNotOnRemote: () => Effect.succeed(world.aheadOfOrigin === true),
   })
+  const stateOf =
+    <E>(error: (cause: GitHubApiError | GitLabApiError) => E) =>
+    (token: string, request: PullRequestRef, host?: string) =>
+      Effect.suspend(() => {
+        stateCalls.push({ token, request, ...(host === undefined ? {} : { host }) })
+        return Effect.mapError(
+          world.state?.(request) ?? Effect.succeed<PullRequestState>("open"),
+          error,
+        )
+      })
   const user = world.user
   const github = makeTestGitHubClient({
+    pullRequestState: stateOf((e) => (e instanceof GitHubApiError ? e : new GitHubApiError(e))),
     ...(user === undefined
       ? {}
       : { validateToken: () => Effect.map(Effect.suspend(user), (found) => ({ user: found })) }),
@@ -636,6 +654,7 @@ const run = async (
   })
   const gitlabUser = world.gitlabUser
   const gitlab = makeTestGitLabClient({
+    pullRequestState: stateOf((e) => (e instanceof GitLabApiError ? e : new GitLabApiError(e))),
     ...(gitlabUser === undefined
       ? {}
       : {
@@ -700,10 +719,14 @@ const run = async (
       Object.entries(options.envSources ?? {}).map(([name, block]) => [name, blockId(block)]),
     ),
     answer: Option.none(),
+    ...(options.findings === undefined ? {} : { findings: options.findings }),
   }
   const p = decodeProps({ title: "Open", repository: "infra", ...props })
+  const seen: Array<Stream.Success<ReturnType<typeof runPullRequest>>> = []
   const exit = await Effect.runPromiseExit(
-    Stream.runCollect(runPullRequest(p, input)).pipe(
+    Stream.runForEach(runPullRequest(p, input), (event) =>
+      Effect.sync(() => void seen.push(event)),
+    ).pipe(
       Effect.provide(
         Layer.mergeAll(
           git,
@@ -716,7 +739,7 @@ const run = async (
       ),
     ),
   )
-  const events = Exit.isSuccess(exit) ? [...exit.value] : []
+  const events = seen
   const error = Exit.isFailure(exit)
     ? (Option.getOrUndefined(Exit.findErrorOption(exit)) as
         | { message?: string; credential?: unknown }
@@ -731,6 +754,7 @@ const run = async (
     tokenUrls,
     opened,
     lookups,
+    stateCalls,
     authors,
     outputs: Object.fromEntries(
       events.flatMap((e) => (e._tag === "Output" ? [[e.key, e.value]] : [])),
@@ -2301,6 +2325,252 @@ describe("GitPullRequest's run", () => {
   })
 })
 
+describe("GitPullRequest's run after the request it opened ended", () => {
+  const EARLIER = {
+    provider: "github",
+    number: 7,
+    url: "https://github.com/acme/infra/pull/7",
+    branch: "add-vpc",
+    alreadyOpen: false,
+    changed: true,
+  } as const
+  const ended = (state: PullRequestState) => ({ state: () => Effect.succeed(state) })
+  const again = (
+    world: Partial<World> = {},
+    options: Parameters<typeof run>[2] = {},
+    props: Partial<GitPullRequestProps> = {},
+  ) =>
+    run(
+      props,
+      { repo: github(), ...world },
+      { findings: EARLIER, values: { branchName: "add-vpc" }, ...options },
+    )
+  const outcomeOf = (failure: string | undefined) =>
+    failure === undefined ? "ran" : failure.includes("was merged") ? "refused" : failure
+  const NOTHING_DONE = { steps: [], pushes: [], opened: [] }
+
+  it("refuses a request that was merged, or closed without being merged, pushing and opening nothing", async () => {
+    const merged = await again(ended("merged"))
+    const closed = await again(ended("closed"))
+    expect(merged.failure).toContain(
+      "PR #7, from add-vpc, was merged, so Git Push can't add to it.",
+    )
+    expect(closed.failure).toContain(
+      "PR #7, from add-vpc, was closed without being merged, so Git Push can't add to it.",
+    )
+    for (const result of [merged, closed]) {
+      expect(result.failure).toContain("Nothing was pushed.")
+      expect({ steps: result.steps, pushes: result.pushes, opened: result.opened }).toEqual(
+        NOTHING_DONE,
+      )
+      expect(result.stateCalls).toEqual([
+        { token: GITHUB, request: { owner: "acme", repo: "infra", number: 7 }, host: "github.com" },
+      ])
+    }
+  })
+
+  it("keeps the earlier findings on the run it refuses, and refuses the next run from them too", async () => {
+    const first = await again(ended("merged"))
+    expect(first.findings).toEqual([EARLIER])
+    const second = await again(ended("merged"), { findings: first.findings[0] as Schema.Json })
+    expect(second.failure).toBe(first.failure)
+    expect(second.findings).toEqual([EARLIER])
+    expect(second.pushes).toEqual([])
+  })
+
+  it("runs on, reading the state once, when the request is still open", async () => {
+    const result = await again(ended("open"))
+    expect(result.failure).toBeUndefined()
+    expect(result.pushes).toEqual([
+      { branch: "add-vpc", token: GITHUB, username: "x-access-token" },
+    ])
+    expect(result.stateCalls).toHaveLength(1)
+    expect(result.findings).toEqual([expect.objectContaining({ branch: "add-vpc" })])
+  })
+
+  it("runs on when the state can't be read, as the push's own failure then says what is wrong", async () => {
+    for (const status of [401, 403, 404, 500]) {
+      const result = await again({
+        state: () => Effect.fail(new GitHubApiError({ status, message: "no" })),
+      })
+      expect(result.failure, String(status)).toBeUndefined()
+      expect(result.pushes, String(status)).toHaveLength(1)
+      expect(result.stateCalls, String(status)).toHaveLength(1)
+    }
+  })
+
+  it("reads no state for a branch other than the request's, or for earlier findings of another provider or no shape of its own", async () => {
+    const other = await again(ended("merged"), { values: { branchName: "add-dns" } })
+    expect(other.failure).toBeUndefined()
+    expect(other.stateCalls).toEqual([])
+    const gitlab = await again(ended("merged"), { findings: { ...EARLIER, provider: "gitlab" } })
+    expect(gitlab.failure).toBeUndefined()
+    expect(gitlab.stateCalls).toEqual([])
+    for (const junk of [{}, { number: "7" }, "7", null, [EARLIER]]) {
+      const result = await again(ended("merged"), { findings: junk })
+      expect(result.failure, JSON.stringify(junk)).toBeUndefined()
+      expect(result.stateCalls, JSON.stringify(junk)).toEqual([])
+    }
+  })
+
+  it("reads no state on a first run, which has no earlier findings", async () => {
+    const result = await run(
+      {},
+      { repo: github(), ...ended("merged") },
+      { values: { branchName: "add-vpc" } },
+    )
+    expect(result.failure).toBeUndefined()
+    expect(result.stateCalls).toEqual([])
+  })
+
+  it("names a merge request on GitLab in its own words", async () => {
+    const result = await run(
+      { provider: "gitlab" },
+      {
+        repo: { ...github(), remote: "git@gitlab.example.com:platform/infra.git" },
+        ...ended("closed"),
+      },
+      {
+        env: { GITHUB_TOKEN: "", GITLAB_TOKEN: GITLAB, GITLAB_HOST: "gitlab.example.com" },
+        findings: {
+          provider: "gitlab",
+          number: 3,
+          url: "https://gitlab.example.com/platform/infra/-/merge_requests/3",
+          branch: "add-vpc",
+          alreadyOpen: false,
+          changed: true,
+        },
+        values: { MRTitle: "Add the VPC", branchName: "add-vpc" },
+      },
+    )
+    expect(result.failure).toContain(
+      "MR !3, from add-vpc, was closed without being merged, so Git Push can't add to it.",
+    )
+    expect(result.pushes).toEqual([])
+    expect(result.stateCalls).toEqual([
+      expect.objectContaining({ request: { owner: "platform", repo: "infra", number: 3 } }),
+    ])
+  })
+
+  describe("checks the request is this repository's before it asks, by its URL", () => {
+    const GITHUB_ENTERPRISE: Repo = { ...github(), remote: "https://ghe.acme.com/acme/infra.git" }
+    const GITLAB_NESTED: Repo = {
+      ...github(),
+      remote: "https://gitlab.example.com/platform/team/infra.git",
+    }
+    const refused = async (
+      url: string,
+      repo: Repo = github(),
+      env: Record<string, string> = {},
+    ) => {
+      const result = await run(
+        {},
+        { repo, ...ended("merged") },
+        { env, findings: { ...EARLIER, url }, values: { branchName: "add-vpc" } },
+      )
+      return outcomeOf(result.failure)
+    }
+
+    it("takes the request's own host, its owner and repository right before pull and its number, in any case", async () => {
+      for (const url of [
+        "https://github.com/acme/infra/pull/7",
+        "https://GitHub.com/Acme/Infra/pull/7",
+        "https://github.com/acme/infra/pull/7#issuecomment-1",
+        "https://github.com/acme/infra/pull/7/files?w=1",
+        "https://github.com:443/acme/infra/pull/7",
+        "https://github.com/prefix/acme/infra/pull/7",
+      ])
+        expect(await refused(url), url).toBe("refused")
+    })
+
+    it("lets a port on one side only pass, and a port on both sides that differ not", async () => {
+      const ghe = { GITHUB_HOST: "ghe.acme.com" }
+      expect(
+        await refused("https://ghe.acme.com:8443/acme/infra/pull/7", GITHUB_ENTERPRISE, ghe),
+      ).toBe("refused")
+      expect(await refused("https://ghe.acme.com/acme/infra/pull/7", GITHUB_ENTERPRISE, ghe)).toBe(
+        "refused",
+      )
+      const ported = { GITHUB_HOST: "ghe.acme.com:8443" }
+      const onPort: Repo = { ...github(), remote: "https://ghe.acme.com:8443/acme/infra.git" }
+      expect(await refused("https://ghe.acme.com/acme/infra/pull/7", onPort, ported)).toBe(
+        "refused",
+      )
+      expect(await refused("https://ghe.acme.com:8443/acme/infra/pull/7", onPort, ported)).toBe(
+        "refused",
+      )
+      expect(await refused("https://ghe.acme.com:9443/acme/infra/pull/7", onPort, ported)).toBe(
+        "ran",
+      )
+    })
+
+    it("refuses to read a request of another host, owner or repository, or not at a request's address", async () => {
+      for (const url of [
+        "https://github.com.evil.com/acme/infra/pull/7",
+        "https://evil.com/github.com/acme/infra/pull/7",
+        "https://ghe.acme.com/acme/infra/pull/7",
+        "https://github.com/other/infra/pull/7",
+        "https://github.com/acme/infra2/pull/7",
+        "https://github.com/acme/infra-fork/pull/7",
+        "https://github.com/acme/pull/7",
+        "https://github.com/acme/infra/pull/",
+        "https://github.com/acme/infra/pull/seven",
+        "https://github.com/acme/infra/pull/7a",
+        "https://github.com/acme/infra/pull",
+        "https://github.com/acme/infra/issues/7",
+        "https://github.com/acme/infra/-/merge_requests/7",
+        "https://github.com/infra/acme/pull/7",
+        "not a url",
+        "",
+        "/acme/infra/pull/7",
+      ])
+        expect(await refused(url), url).toBe("ran")
+    })
+
+    it("reads a nested group's merge request, and a GitLab behind a path, by owner, repository and /-/merge_requests/", async () => {
+      const gitlab = (url: string, repo: Repo = GITLAB_NESTED, host = "gitlab.example.com") =>
+        run(
+          { provider: "gitlab" },
+          { repo, ...ended("merged") },
+          {
+            env: { GITHUB_TOKEN: "", GITLAB_TOKEN: GITLAB, GITLAB_HOST: host },
+            findings: {
+              provider: "gitlab",
+              number: 3,
+              url,
+              branch: "add-vpc",
+              alreadyOpen: false,
+              changed: true,
+            },
+            values: { MRTitle: "Add the VPC", branchName: "add-vpc" },
+          },
+        ).then((result) => outcomeOf(result.failure))
+      expect(
+        await gitlab(
+          "https://gitlab.example.com/platform/team/infra/-/merge_requests/3",
+          undefined,
+          "https://gitlab.example.com",
+        ),
+      ).toBe("refused")
+      for (const url of [
+        "https://gitlab.example.com/platform/team/infra/-/merge_requests/3",
+        "https://gitlab.example.com/gitlab/platform/team/infra/-/merge_requests/3",
+        "https://GITLAB.example.com/Platform/Team/Infra/-/merge_requests/3?diff=1",
+      ])
+        expect(await gitlab(url), url).toBe("refused")
+      for (const url of [
+        "https://gitlab.example.com.evil.com/platform/team/infra/-/merge_requests/3",
+        "https://gitlab.example.com/team/infra/-/merge_requests/3",
+        "https://gitlab.example.com/platform/team/infra2/-/merge_requests/3",
+        "https://gitlab.example.com/platform/team/infra/merge_requests/3",
+        "https://gitlab.example.com/platform/team/infra/-/issues/3",
+        "https://gitlab.example.com/platform/team/infra/-/merge_requests/new",
+      ])
+        expect(await gitlab(url), url).toBe("ran")
+    })
+  })
+})
+
 describe("Two GitPullRequest blocks on one page", () => {
   const PAGE = {
     "pr-infra": { repository: "infra", branch: "runbook/infra-vpc" },
@@ -2656,5 +2926,118 @@ describe("Two GitPullRequest blocks on one page", () => {
     )
     expect(infraEvents.length).toBeGreaterThan(0)
     expect(JSON.stringify(infraEvents)).not.toContain(FAILURE)
+  })
+})
+
+describe("GitPullRequest in a session whose request ended", () => {
+  const ENGINE_RUNBOOK = [
+    '<Clone id="infra" url="https://github.com/acme/infra" />',
+    `<GitPullRequest id="pr" title="Open" provider="github" repository="infra" env={{ GITHUB_TOKEN: "${GITHUB}" }} prefilledPullRequestTitle="Change infra" prefilledBranchName="runbook/vpc" />`,
+  ].join("\n\n")
+
+  const inSession = <A>(
+    stateOf: () => PullRequestState,
+    use: (page: {
+      readonly client: EngineClient
+      readonly session: SessionId
+      readonly pushed: ReadonlyArray<string>
+    }) => Effect.Effect<A, unknown>,
+  ): Promise<A> => {
+    const pushed: string[] = []
+    let changes: StatusEntry[] = [{ path: "main.tf", status: "??" }]
+    const git = makeTestGitClient({
+      getRemoteUrl: () => Effect.succeed("https://github.com/acme/infra.git"),
+      status: () => Effect.sync(() => [...changes]),
+      getCurrentBranch: () => Effect.succeed("main"),
+      hasLocalBranch: () => Effect.succeed(false),
+      stageAll: () =>
+        Effect.sync(() => {
+          changes = changes.map((c) => ({ ...c, status: "A" }))
+        }),
+      createBranch: () => Effect.void,
+      commit: () => Effect.void,
+      push: (_folder, _remote, branch) => Effect.sync(() => void pushed.push(branch)),
+      hasCommitsNotIn: () => Effect.succeed(false),
+      hasCommitsNotOnRemote: () => Effect.succeed(false),
+    })
+    const forge = makeTestGitHubClient({
+      createPullRequest: (_token, params, host) =>
+        Effect.succeed({
+          url: `https://${host}/${params.owner}/${params.repo}/pull/5`,
+          number: 5,
+          branch: params.headBranch,
+        }),
+      pullRequestState: () => Effect.sync(stateOf),
+    })
+    return Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const client = yield* makeInProcessClient("person")
+          const open = yield* client.OpenSession({ path: RUNBOOK })
+          if (open._tag !== "Opened") throw new Error(open.errors.map((e) => e.message).join())
+          const { session, trust } = open.session
+          yield* client.TrustSession({ session, hash: trust.hash })
+          yield* client.RunBlock({ session, block: blockId("infra") })
+          yield* client.WaitForBlock({ session, block: blockId("infra"), timeoutMillis: 10_000 })
+          yield* client.SetValues({ session, block: blockId("pr"), values: { baseBranch: "main" } })
+          return yield* use({ client, session, pushed })
+        }).pipe(
+          Effect.provide(
+            serveEngine({
+              registry: REGISTRY,
+              appVersion: "0.31.0",
+              workingFolders: "/work",
+              stateFolders: "/state",
+              processEnvironment: { PATH: "/usr/bin:/bin", HOME: "/home/someone" },
+            }),
+          ),
+          Effect.provide(testCredentialProviders({}, [])),
+          Effect.provide(testSettingsStore()),
+          Effect.provide(makeTestBoilerplate()),
+          Effect.provide(testSessionStore()),
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: ENGINE_RUNBOOK }, ["/rb"])),
+              makeRecordingSpawner(() => ({ lines: [], exitCode: 0 })).layer,
+              git,
+              forge,
+              makeTestGitLabClient({}),
+            ),
+          ),
+        ),
+      ),
+    )
+  }
+
+  it("refuses each run that would push to the request once it is merged, with its findings kept on the block, and pushes nothing", async () => {
+    let state: PullRequestState = "open"
+    const seen = await inSession(
+      () => state,
+      ({ client, session, pushed }) =>
+        Effect.gen(function* () {
+          const target = { session, block: blockId("pr") }
+          const ran = () =>
+            Effect.gen(function* () {
+              yield* client.RunBlock(target)
+              return asTask(
+                (yield* client.WaitForBlock({ ...target, timeoutMillis: 10_000 })).block,
+              )
+            })
+          const opened = yield* ran()
+          state = "merged"
+          const second = yield* ran()
+          const third = yield* ran()
+          return { opened, second, third, pushed: [...pushed] }
+        }),
+    )
+    expect(seen.opened.status).toEqual({ _tag: "Done", outcome: "success" })
+    for (const refused of [seen.second, seen.third]) {
+      expect(refused.status).toMatchObject({
+        _tag: "Failed",
+        error: { _tag: "TaskFailed", message: expect.stringContaining("was merged") },
+      })
+      expect(refused.findings).toEqual(seen.opened.findings)
+    }
+    expect(seen.pushed).toEqual(["runbook/vpc"])
   })
 })
