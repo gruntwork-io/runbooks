@@ -9,7 +9,14 @@ import { blocksOf, type Registry } from "@runbooks/blocks-core/registry"
 import type { CredentialEnv } from "../credential/provider.ts"
 import { isReservedEnvName } from "../document/envName.ts"
 import { markedInvisible } from "../document/invisible.ts"
-import { renderValueTemplate, type ValueSources } from "../document/valueTemplate.ts"
+import {
+  ENV_POLICY,
+  evaluate,
+  type Missing,
+  parseTemplate,
+  sourcesLookup,
+  type ValueSources,
+} from "../document/valueTemplate.ts"
 import { RUN_ENV_LIMITS } from "./envLimits.ts"
 
 const POINTER_BYTES = 8
@@ -149,16 +156,28 @@ export interface RunEnvLayers {
   readonly sensitive: ReadonlySet<string>
 }
 
+const missingProblem = ({ source, written }: Missing): string =>
+  source._tag === "Output"
+    ? `\`${written}\` names an output block ${source.block} has not given.`
+    : `\`${written}\` names no field of the forms this block reads (its \`inputsId\` forms and its own).`
+
 export const ownEnv = (
   env: Readonly<Record<string, string>>,
   reads: ValueSources,
 ): Effect.Effect<RunEnv, TaskFailed> => {
   const filled: Record<string, Redacted.Redacted<string>> = {}
   const problems: string[] = []
+  const lookup = sourcesLookup(reads)
   for (const [name, template] of Object.entries(env)) {
-    const value = renderValueTemplate(template, reads)
-    if (Result.isSuccess(value)) filled[name] = value.success
-    else problems.push(`${name} in env: ${value.failure.message}`)
+    const parsed = parseTemplate(template, ENV_POLICY)
+    if (Result.isFailure(parsed)) {
+      problems.push(`${name} in env: ${parsed.failure.message}`)
+      continue
+    }
+    const { text, missing } = evaluate(parsed.success, lookup, "use")
+    const [absent] = missing
+    if (absent === undefined) filled[name] = Redacted.make(text)
+    else problems.push(`${name} in env: ${missingProblem(absent)}`)
   }
   return problems.length === 0
     ? Effect.succeed(filled)

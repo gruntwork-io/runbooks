@@ -93,6 +93,7 @@ import {
   type TemplateReference,
   templateReferences,
 } from "./templateReferences.ts"
+import { references as mentionsIn, SHOWN_POLICY, templateOf } from "./valueTemplate.ts"
 
 export interface ParseOptions {
   readonly file: string
@@ -656,8 +657,8 @@ class Parse {
     for (const reader of blocks) {
       const at = this.envAt.get(reader.index)
       const reads = Object.entries(reader.shared.env ?? {}).flatMap(([variable, value]) =>
-        templateReferences(value).flatMap((reference) =>
-          reference._tag === "Input" ? [{ variable, path: reference.path }] : [],
+        mentionsIn(templateOf(value, SHOWN_POLICY)).flatMap(({ reference }) =>
+          reference._tag === "Input" ? [{ variable, path: reference.path.join(".") }] : [],
         ),
       )
       if (at === undefined || reads.length === 0) continue
@@ -1326,10 +1327,21 @@ class Parse {
         continue
       }
       const shown = onlyShows(block, prop)
-      const reads = this.templateReads(index, prop, value, at ?? span, shown)
+      const unfilled: ReadonlyArray<string> =
+        block.class === "display" ? (block.asWritten ?? []) : []
+      const evaluated = prop === "env" || (shown && !unfilled.includes(prop))
+      const reads = this.templateReads(index, prop, value, at ?? span, shown, evaluated)
       if (!shown)
-        for (const path of reads)
-          if (!inputs.has(path)) inputs.set(path, { path, prop, span: at ?? span })
+        for (const { path, optional } of reads) {
+          const held = inputs.get(path)
+          if (held === undefined || (held.optional === true && !optional))
+            inputs.set(path, {
+              path,
+              prop,
+              span: at ?? span,
+              ...(optional ? { optional } : {}),
+            })
+        }
     }
 
     if (block.class === "task" && block.reaches !== undefined && Result.isSuccess(props))
@@ -1595,9 +1607,29 @@ class Parse {
     value: unknown,
     span: Span,
     shown: boolean,
-  ): ReadonlyArray<string> {
-    const references = strings(value).flatMap((text) => templateReferences(text))
-    for (const reference of distinctOutputs(references)) {
+    evaluated: boolean,
+  ): ReadonlyArray<{ readonly path: string; readonly optional: boolean }> {
+    const texts = strings(value)
+    const found: ReadonlyArray<TemplateReference & { readonly optional: boolean }> = evaluated
+      ? texts.flatMap((text) =>
+          mentionsIn(templateOf(text, SHOWN_POLICY)).map(({ reference, inIf }) =>
+            reference._tag === "Input"
+              ? { _tag: "Input", path: reference.path.join("."), span, optional: inIf }
+              : {
+                  _tag: "Output",
+                  block: reference.block,
+                  blockAsWritten: reference.blockAsWritten,
+                  key: reference.key,
+                  guarded: false,
+                  span,
+                  optional: inIf,
+                },
+          ),
+        )
+      : texts.flatMap((text) =>
+          templateReferences(text).map((reference) => ({ ...reference, optional: false })),
+        )
+    for (const reference of distinctOutputs(found)) {
       this.references.push({
         from,
         prop,
@@ -1608,7 +1640,9 @@ class Parse {
         ...(shown ? { shown } : {}),
       })
     }
-    return references.flatMap((reference) => (reference._tag === "Input" ? [reference.path] : []))
+    return found.flatMap((reference) =>
+      reference._tag === "Input" ? [{ path: reference.path, optional: reference.optional }] : [],
+    )
   }
 
   private withNestedForm(

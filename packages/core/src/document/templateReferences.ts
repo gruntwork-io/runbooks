@@ -2,7 +2,7 @@
 import { Schema } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import type { Position, Span } from "./configError.ts"
-import { actionSpans, blankConstants } from "./valueTemplate.ts"
+import { actionSpans, blankConstants, REFERENCE_PATTERN } from "./valueTemplate.ts"
 
 export interface InputReference {
   readonly _tag: "Input"
@@ -113,8 +113,6 @@ export function outputsRead(...templates: ReadonlyArray<string>): ReadonlyArray<
 
 const toBlockId = Schema.decodeSync(BlockId)
 
-const REFERENCE_PATTERN =
-  /\.inputs\.([a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*)|\.outputs\.([a-zA-Z0-9_-]+)\.(\w+)/g
 const REFERENCE_AT = new RegExp(REFERENCE_PATTERN.source, "y")
 const ROOT_PATTERN = /(?<![\w.)\]])\.(inputs|outputs)\b/g
 const KEYWORD_PATTERN = /^(if|else|end|with|range|block|define)\b\s*([\s\S]*)$/

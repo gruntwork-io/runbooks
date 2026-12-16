@@ -1,9 +1,20 @@
 import type { BlockId } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { isTemplateString } from "../domain/boilerplate/templateString.ts"
-import { referencesIn } from "./fill.ts"
 import { templateReferences } from "./templateReferences.ts"
-import { actionSpans, blankConstants } from "./valueTemplate.ts"
+import {
+  actionSpans,
+  blankConstants,
+  DEFAULT_POLICY,
+  type Reference,
+  references,
+  templateOf,
+} from "./valueTemplate.ts"
+
+export const fillReferences = (text: string): ReadonlyArray<Reference> =>
+  references(templateOf(text, DEFAULT_POLICY)).flatMap(({ reference, asWritten }) =>
+    asWritten ? [] : [reference],
+  )
 
 export function stringsIn(value: FieldValue): ReadonlyArray<string> {
   if (typeof value === "string") return [value]
@@ -27,7 +38,7 @@ export const namesRead = (value: FieldValue): ReadonlyArray<string> =>
       stringsIn(value)
         .filter(isTemplateString)
         .flatMap((text) => [
-          ...referencesIn(text, "boilerplate").flatMap((reference) =>
+          ...fillReferences(text).flatMap((reference) =>
             reference._tag === "Input" ? [reference.path[0]!] : [],
           ),
           ...namesBeyondFill(text),
@@ -56,7 +67,7 @@ export function outputsIn(
   text: string,
 ): ReadonlyArray<{ readonly block: BlockId; readonly key: string; readonly guarded: boolean }> {
   return [
-    ...referencesIn(text, "boilerplate").flatMap((reference) =>
+    ...fillReferences(text).flatMap((reference) =>
       reference._tag === "Output" ? [{ ...reference, guarded: false }] : [],
     ),
     ...templateReferences(text).flatMap((reference) =>

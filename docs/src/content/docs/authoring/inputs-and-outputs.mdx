@@ -355,7 +355,7 @@ The branch is skipped when the output is missing. A guard covers only the branch
 - The `{{ else }}` branch of `{{ if not (hasKey .outputs.<block_id> "<output>") }}`
 
 <Aside type="caution">
-Guards work only where Boilerplate renders: `<Template>` files and `<TemplateInline>` content. An `env` value can't hold `{{ if }}`, and a script's own text isn't filled, so a script block can't read an output its block may not write. Have the upstream script write the output every time, empty when it has nothing to report. Text a block shows doesn't evaluate `hasKey`: an `{{ if }}` that uses it is shown as written.
+Guards work only where Boilerplate renders: `<Template>` files and `<TemplateInline>` content. An `env` value can use `{{ if }}`, `{{ else if }}`, `{{ else }}` and `{{ end }}`, but its condition is a value, or `eq` or `ne` of two values, never `hasKey`, so a branch doesn't guard a read of an output its block may not write: the run fails when a condition or the branch it takes reads one. A script's own text isn't filled, so a script block can't read an output its block may not write. Have the upstream script write the output every time, empty when it has nothing to report. Text a block shows doesn't evaluate `hasKey`: an `{{ if }}` that uses it is shown as written.
 </Aside>
 
 ### Combining inputs and outputs

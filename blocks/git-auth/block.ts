@@ -23,7 +23,7 @@ import {
   requestMethods,
 } from "@runbooks/core/credential/methodTab"
 import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
-import { parseValueTemplate } from "@runbooks/core/document/valueTemplate"
+import { evaluate, ONE_VALUE_POLICY, parseTemplate } from "@runbooks/core/document/valueTemplate"
 import { isTemplateString } from "@runbooks/core/domain/boilerplate/templateString"
 import { namedWord, shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { ENV_PREFIX_PATTERN } from "@runbooks/core/domain/env-prefix"
@@ -362,12 +362,10 @@ const shownValue = (value: string): string =>
   ).join("")
 
 const isOneValue = (text: string): boolean => {
-  const parsed = parseValueTemplate(text)
-  return (
-    Result.isSuccess(parsed) &&
-    parsed.success.length === 1 &&
-    parsed.success[0]?._tag === "Reference"
-  )
+  const parsed = parseTemplate(text, ONE_VALUE_POLICY)
+  if (Result.isFailure(parsed)) return false
+  const { pieces } = evaluate(parsed.success, () => ({ value: "", sensitive: false }), "use")
+  return pieces.length === 1 && pieces[0]?._tag === "Ref"
 }
 
 const Provider = Schema.String.check(

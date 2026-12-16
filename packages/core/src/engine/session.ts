@@ -112,7 +112,6 @@ import {
   fillJson,
   fillMarkdown,
   fillProps,
-  holdsReference,
   jsonHoldsReference,
   type FilledMarkdown,
 } from "../document/fill.ts"
@@ -133,7 +132,7 @@ import {
   startParse,
 } from "../document/parse.ts"
 import { outputsRead, templateReferences } from "../document/templateReferences.ts"
-import { valueAt } from "../document/valueTemplate.ts"
+import { holdsReference, valueAt } from "../document/valueTemplate.ts"
 import { maskOutput } from "../domain/exec/outputValues.ts"
 import { fitPlan, PlanSummary } from "../domain/plan/summary.ts"
 import { redactSecrets } from "../domain/vcs/redact.ts"
@@ -2767,7 +2766,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ? []
       : emptyInputsIn(
           lookupOrder(slot.node, slot, slot.reads),
-          slot.node.inputs.map(({ path }) => path),
+          slot.node.inputs.flatMap(({ path, optional }) => (optional === true ? [] : [path])),
           formReaderOf(slot.node.class),
         )
 

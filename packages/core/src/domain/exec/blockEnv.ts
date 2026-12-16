@@ -7,64 +7,6 @@ import {
   startMarkedWithin,
 } from "../../document/invisible.ts"
 
-export type BlockEnv = Readonly<Record<string, string>>
-
-export type ParsedBlockEnv =
-  | { readonly ok: true; readonly env: BlockEnv }
-  | { readonly ok: false; readonly error: string }
-
-// A POSIX env var name: a copy of the identifier regex in document/envName.ts and elsewhere.
-const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
-
-/** The names Runbooks sets for every run: a copy of isReservedEnvName in document/envName.ts. */
-function isRunbookEnvVar(name: string): boolean {
-  return name.startsWith("RUNBOOK_") || name === "GENERATED_FILES" || name === "REPO_FILES"
-}
-
-export function parseBlockEnv(value: unknown): ParsedBlockEnv {
-  if (value === undefined) return { ok: true, env: {} }
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return {
-      ok: false,
-      error:
-        "The env prop must be an object of variable names and values, such as " +
-        'env={{ BUCKET: "{{ .inputs.BucketName }}" }}.',
-    }
-  }
-
-  const entries: Array<[string, string]> = []
-  for (const [name, item] of Object.entries(value)) {
-    if (!ENV_NAME.test(name)) {
-      return {
-        ok: false,
-        error: `"${name}" in env is not a variable name. Use letters, digits and underscores, and don't start with a digit.`,
-      }
-    }
-    if (isRunbookEnvVar(name)) {
-      return {
-        ok: false,
-        error: `${name} in env is a variable Runbooks sets for every script. Pick another name.`,
-      }
-    }
-    if (typeof item === "string") {
-      entries.push([name, item])
-    } else if (typeof item === "number" || typeof item === "boolean") {
-      entries.push([name, String(item)])
-    } else {
-      return {
-        ok: false,
-        error: `${name} in env must be a string, number or boolean.`,
-      }
-    }
-  }
-  return { ok: true, env: Object.fromEntries(entries) }
-}
-
-export function sameBlockEnv(a: BlockEnv, b: BlockEnv): boolean {
-  const names = Object.keys(a)
-  return names.length === Object.keys(b).length && names.every((name) => b[name] === a[name])
-}
-
 export function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`
 }

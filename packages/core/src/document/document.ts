@@ -17,7 +17,7 @@ import { ContentHash } from "./contentHash.ts"
 import { envNameProblem } from "./envName.ts"
 import type { FileFact } from "./files.ts"
 import { TreeNode } from "./tree.ts"
-import { parseValueTemplate } from "./valueTemplate.ts"
+import { ENV_POLICY, parseTemplate } from "./valueTemplate.ts"
 
 export const DocumentHash = Schema.Struct({
   runbook: ContentHash,
@@ -45,7 +45,7 @@ const EnvProp = Schema.Record(Schema.String, EnvValue).check(
     Object.entries(env).flatMap(([name, value]) => {
       const problem = envNameProblem(name)
       if (problem !== undefined) return [{ path: [name], issue: ENV_NAME_PROBLEMS[problem] }]
-      const template = parseValueTemplate(value)
+      const template = parseTemplate(value, ENV_POLICY)
       return Result.isFailure(template) ? [{ path: [name], issue: template.failure.message }] : []
     }),
   ),
@@ -148,7 +148,7 @@ export const SharedProps = Schema.Struct({
   env: Schema.optionalKey(
     EnvProp.annotate({
       description:
-        'Variables a run gets, by name, such as `env={{ REGION: "{{ .inputs.Region }}", DEBUG: true }}`. A value is a string, a number or a boolean, and can read inputs and outputs. Variables `envFrom` gives are overridden.',
+        'Variables a run gets, by name, such as `env={{ REGION: "{{ .inputs.Region }}", DEBUG: true }}`. A value is a string, a number or a boolean. A string can hold `{{ .inputs.<name> }}`, `{{ .outputs.<block>.<key> }}`, and `{{ if }}`, `{{ else if }}`, `{{ else }}` and `{{ end }}` whose condition is a value, or `eq` or `ne` of two values: no pipe or other function. Variables `envFrom` gives are overridden.',
     }),
   ),
   showWhenBlock: Schema.optionalKey(
@@ -181,6 +181,8 @@ export type BoundBlock<C extends BlockClass = BlockClass> = C extends BlockClass
 
 export interface WrittenInput {
   readonly path: string
+  /** Read only inside an `if`, so a value it has not been given doesn't hold the block. */
+  readonly optional?: true
   readonly prop?: string
   readonly span: Span
   readonly inFile?: string
