@@ -27,6 +27,9 @@ tests:
       - block: own_each
         expect: config_error
         error_contains: "{{ .__each__ }}"
+      - block: dyn_url
+        expect: config_error
+        error_contains: "{{ templateFolder }}/../../{{ .Kind }}"
       - block: cfg
         expect: success
       - block: plain_file
@@ -78,3 +81,12 @@ tests:
             path: own-own-plain.txt
           - type: file_exists
             path: a-plain_own.txt
+      - block: dyn_open
+        expect: success
+        assertions:
+          - type: file_exists
+            path: open-lit/open-name.txt
+          - type: file_exists
+            path: open-dyn/open-name.txt
+          - type: file_exists
+            path: a-dyn_open.txt

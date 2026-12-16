@@ -35,6 +35,10 @@ variables:
 
 <Template id="own_each" path="templates/own_each" />
 
+`dyn_url` reads `shared` twice: through a template-url written out, which doesn't pass on `Token`, and through one that reads `Kind`, which does. `shared` holds a file named from `Token`.
+
+<Template id="dyn_url" path="templates/dyn_url" />
+
 ## Plain values
 
 <Template id="plain_file" path="templates/plain_file" inputsId="cfg" />
@@ -50,3 +54,7 @@ variables:
 <Template id="plain_derived" path="templates/plain_derived" inputsId="cfg" />
 
 <Template id="plain_own" path="templates/plain_own" />
+
+`dyn_open` reads `shared_open` the same two ways, and every name there reads a value that isn't sensitive.
+
+<Template id="dyn_open" path="templates/dyn_open" />
