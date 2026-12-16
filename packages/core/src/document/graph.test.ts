@@ -98,7 +98,7 @@ describe("the reference graph", () => {
       [
         "undeclaredOutput",
         5,
-        '`title` on <Run id="ship"> reads {{ .outputs.build.pth }}, and <Run id="build"> doesn\'t declare `pth`. It declares: `path`.',
+        '<Run id="build"> doesn\'t declare `pth`, which other blocks read. It declares: `path`.',
       ],
     ])
   })
@@ -141,7 +141,7 @@ describe("the reference graph", () => {
       [
         "undeclaredOutput",
         5,
-        '`title` on <CloudLogin id="cloud"> reads {{ .outputs.build.pth }}, and <Run id="build"> doesn\'t declare `pth`. It declares: `path`.',
+        '<Run id="build"> doesn\'t declare `pth`, which other blocks read. It declares: `path`.',
       ],
     ])
   })
@@ -330,12 +330,12 @@ describe("the reference graph", () => {
         [
           "undeclaredOutput",
           5,
-          '`command` on <Run id="ship"> reads {{ .outputs.build.pth }}, and <Run id="build"> doesn\'t declare `pth`. It declares: `path`.',
+          '<Run id="build"> doesn\'t declare `pth`, which other blocks read. It declares: `path`.',
         ],
         [
           "undeclaredOutput",
           5,
-          '`command` on <Run id="ship"> reads {{ .outputs.note.text }}, and <Note id="note"> doesn\'t declare `text`. It declares no outputs.',
+          '<Note id="note"> doesn\'t declare `text`, which other blocks read. It declares no outputs.',
         ],
       ])
       expect(found[0]?.suggestion).toBe("path")
@@ -375,7 +375,9 @@ describe("the reference graph", () => {
         '<Run id="a" command="echo {{ .outputs.b.other }}" />',
       ])
       expect(rest).toEqual([])
-      expect(found?.message).toEndWith("doesn't declare `other`. It declares: `a, fake`, `real`.")
+      expect(found?.message).toEndWith(
+        "doesn't declare `other`, which other blocks read. It declares: `a, fake`, `real`.",
+      )
     })
 
     it("shows a backtick in a declared output's name as its code point, so a name can't end its span and read as two", () => {
@@ -501,7 +503,7 @@ describe("the reference graph", () => {
         [
           "undeclaredOutput",
           12,
-          '`of` on <When> reads pick.REGION, and <Run id="pick"> doesn\'t declare `REGION`. It declares: `PROVIDER`.',
+          '<Run id="pick"> doesn\'t declare `REGION`, which other blocks read. It declares: `PROVIDER`.',
         ],
       ])
     })

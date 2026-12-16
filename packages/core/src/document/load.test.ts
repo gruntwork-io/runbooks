@@ -511,7 +511,7 @@ describe("a block whose files name further files", () => {
     if (result._tag === "Invalid") throw new Error(result.errors.map((e) => e.message).join("\n"))
     const [node] = result.document.blocks
     expect(errorsOf(node).map((e) => e.message)).toEqual([
-      'shared/b.txt, a file <Bundle id="b"> names, reads {{ .outputs.b.x }}, and <Bundle id="b"> doesn\'t declare `x`. It declares no outputs.',
+      '<Bundle id="b"> doesn\'t declare `x`, which other blocks read. It declares no outputs.',
     ])
     expect(node?.files.map(String)).toEqual(["main", "shared", "deep"])
     expect(Object.keys(result.document.hash.files)).toEqual(["deep", "main", "shared"])

@@ -6,18 +6,11 @@ import { BlockId } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { OutputValue } from "../domain/exec/outputValues.ts"
 import type { TreeNode } from "./tree.ts"
-import {
-  type FillSources,
-  fill,
-  fillMarkdown,
-  fillProps,
-  holdsReference,
-  type FilledMarkdown,
-  referencesIn,
-  unfilledPart,
-} from "./fill.ts"
+import { type FillSources, fill, fillMarkdown, fillProps, type FilledMarkdown } from "./fill.ts"
 import { MAX_BLOCK_MARKDOWN_CHARS } from "./markdown.ts"
 import { MAX_NESTING } from "./mdx.ts"
+import { fillReferences } from "./valueReads.ts"
+import { DEFAULT_POLICY, fillable, holdsReference, templateOf } from "./valueTemplate.ts"
 
 const sources = (
   inputs: Readonly<Record<string, FieldValue | Redacted.Redacted<FieldValue>>> = {},
@@ -246,28 +239,31 @@ describe("a fill of a boilerplate default, which names a value as boilerplate do
     expect(fill("{{ .Name }}", from).value).toBe("{{ .Name }}")
   })
 
+  const fills = (written: string) => fillable(templateOf(written, DEFAULT_POLICY))
+
   it("never takes .inputs or .outputs alone as a name", () => {
-    expect(unfilledPart("{{ .inputs }}", "boilerplate")).toEqual({ at: 0, why: "action" })
-    expect(unfilledPart("{{ .outputs.build }}", "boilerplate")).toEqual({ at: 0, why: "action" })
-    expect(referencesIn("{{ .inputs }}{{ .outputs.build }}", "boilerplate")).toEqual([])
+    expect(fills("{{ .inputs }}")).toBe(false)
+    expect(fills("{{ .outputs.build }}")).toBe(false)
+    expect(fillReferences("{{ .inputs }}{{ .outputs.build }}")).toEqual([])
   })
 
-  it("says where it would leave part of a default as written, whatever its values", () => {
-    expect(unfilledPart("{{ .Name }}", "boilerplate")).toBeUndefined()
-    expect(unfilledPart("a-{{ .Name | upper }}", "boilerplate")).toEqual({ at: 2, why: "action" })
-    expect(unfilledPart("{{ .Name }} {{ .Rest", "boilerplate")).toEqual({
-      at: 12,
-      why: "unclosed",
-    })
-    expect(unfilledPart("{{ if .Name }}x", "boilerplate")).toEqual({ at: 0, why: "unpaired" })
+  it("says whether it would leave part of a default as written, whatever its values", () => {
+    expect(fills("{{ .Name }}")).toBe(true)
+    expect(fills('{{ if eq .Name "a" }}x{{ else }}{{ .Rest }}{{ end }}')).toBe(true)
+    expect(fills("a-{{ .Name | upper }}")).toBe(false)
+    expect(fills("{{ .Name }} {{ .Rest")).toBe(false)
+    expect(fills("{{ if .Name }}x")).toBe(false)
   })
 
   it("lists each reference it reads, a condition's operands among them, in order", () => {
-    expect(
-      referencesIn("{{ if eq .Env .outputs.acct.env }}{{ .Tags.team }}{{ end }}", "boilerplate"),
-    ).toEqual([
+    expect(fillReferences("{{ if eq .Env .outputs.acct.env }}{{ .Tags.team }}{{ end }}")).toEqual([
       { _tag: "Input", path: ["Env"] },
-      { _tag: "Output", block: Schema.decodeSync(BlockId)("acct"), key: "env" },
+      {
+        _tag: "Output",
+        block: Schema.decodeSync(BlockId)("acct"),
+        blockAsWritten: "acct",
+        key: "env",
+      },
       { _tag: "Input", path: ["Tags", "team"] },
     ])
   })

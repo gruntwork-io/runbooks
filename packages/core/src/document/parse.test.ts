@@ -677,7 +677,12 @@ describe("parseRunbook", () => {
 
     it("refuses an env value whose {{ }} Runbooks cannot fill in, naming the variable", () => {
       for (const value of [
-        "{{ if .inputs.a }}y{{ end }}",
+        "{{ if .inputs.a }}y",
+        "{{ else }}y",
+        "y{{ end }}",
+        "{{ if .inputs.a }}a{{ else }}b{{ else }}c{{ end }}",
+        '{{ if hasKey .outputs.b "k" }}y{{ end }}',
+        "{{ if .inputs.a | upper }}y{{ end }}",
         "{{ .inputs.a | upper }}",
         '{{ eq .inputs.a "x" }}',
         "{{.Names}}",
@@ -696,6 +701,28 @@ describe("parseRunbook", () => {
           ),
         ),
       ).toEqual([])
+    })
+
+    it("takes an env value that chooses with if, else if, else and eq or ne", () => {
+      const choosing = JSON.stringify(
+        '{{ if .inputs.a }}x{{ else if eq .inputs.b "y" }}y{{ else }}z{{ end }}',
+      )
+      const comparing = JSON.stringify('{{ if ne .inputs.a "" }}x{{ end }}')
+      const doc = parse(`<Run id="a" env={{ A: ${choosing}, B: ${comparing} }} />`)
+      expect(configErrors(doc).filter((error) => error.code === "badProp")).toEqual([])
+    })
+
+    it("refuses an env value with an if inside 100 others, naming the variable", () => {
+      const nested = (depth: number) =>
+        `${"{{ if .inputs.a }}".repeat(depth)}x${"{{ end }}".repeat(depth)}`
+      const refusedAt = (depth: number) =>
+        configErrors(
+          parse(`<Run id="a" env={{ OK: "y", DEEP: ${JSON.stringify(nested(depth))} }} />`),
+        )
+      expect(refusedAt(100)).toEqual([])
+      const found = refusedAt(101)
+      expect(found.map((e) => [e.code, e.location.prop])).toEqual([["badProp", "env"]])
+      expect(found[0]?.message).toEndWith("(at DEEP)")
     })
 
     it("refuses an env value that reads an output of a block the runbook does not have", () => {
@@ -1854,7 +1881,7 @@ describe("parseRunbook", () => {
       const shown = refused(
         `<Run id="a" command="ls" />\n\n<When of="a" key="${key}" is={["x"]}>shown</When>`,
       )
-      expect(shown).toContain(`<When> reads a.${cut("k")}, and`)
+      expect(shown).toContain(`<Run id="a"> doesn't declare \`${cut("k")}\``)
       expect(refused(`<When of="${name}" key="${key}" is={["x"]}>shown</When>`)).toContain(
         `<When> reads ${cut("n")}.${cut("k")}, and no block has the id`,
       )

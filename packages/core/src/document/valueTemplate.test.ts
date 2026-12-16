@@ -9,7 +9,10 @@ import {
   type ActionSpan,
   actionSpans,
   blankConstants,
-  renderValueTemplate,
+  ENV_POLICY,
+  evaluate,
+  parseTemplate,
+  sourcesLookup,
   type UnclosedAction,
   type ValueSources,
 } from "./valueTemplate.ts"
@@ -32,16 +35,22 @@ const sources = (
   outputs: given,
 })
 
-const rendered = (template: string, from: ValueSources = sources()): string => {
-  const result = renderValueTemplate(template, from)
-  if (Result.isFailure(result)) throw new Error(result.failure.message)
-  return Redacted.value(result.success)
+const evaluated = (template: string, from: ValueSources = sources()) => {
+  const parsed = parseTemplate(template, ENV_POLICY)
+  if (Result.isFailure(parsed)) throw new Error(parsed.failure.message)
+  return evaluate(parsed.success, sourcesLookup(from), "use")
 }
 
-const refused = (template: string, from: ValueSources = sources()) => {
-  const result = renderValueTemplate(template, from)
-  if (Result.isSuccess(result)) throw new Error(`rendered: ${Redacted.value(result.success)}`)
-  return result.failure
+const rendered = (template: string, from: ValueSources = sources()): string => {
+  const { text, missing } = evaluated(template, from)
+  if (missing.length > 0) throw new Error(`missing: ${missing.map((m) => m.written).join(", ")}`)
+  return text
+}
+
+const refused = (template: string) => {
+  const parsed = parseTemplate(template, ENV_POLICY)
+  if (Result.isSuccess(parsed)) throw new Error("parsed")
+  return parsed.failure
 }
 
 describe("a value template", () => {
@@ -56,11 +65,6 @@ describe("a value template", () => {
         from,
       ),
     ).toBe(`eu-west-1/3/false/["a","b"]/prod/it's $(x)`)
-  })
-
-  it("is held redacted", () => {
-    const result = renderValueTemplate("{{ .inputs.v }}", sources({ v: "x" }))
-    expect(Result.isSuccess(result) && Redacted.isRedacted(result.success)).toBe(true)
   })
 
   it("keeps a string constant's text, drops a comment, and trims beside `{{-` and `-}}`", () => {
@@ -95,14 +99,25 @@ describe("a value template", () => {
 
 describe("a value template refused, where its problem starts", () => {
   it.each([
-    ["a condition", "x {{ if .inputs.v }}y{{ end }}"],
-    ["a pipe", "x {{ .inputs.v | upper }}"],
-    ["a function", 'x {{ eq .inputs.v "y" }}'],
-    ["text for another tool", "x {{.Names}}"],
-  ])("%s", (_, template) => {
-    const problem = refused(template, sources({ v: "y" }))
+    ["a pipe", "x {{ .inputs.v | upper }}", "a pipe"],
+    ["a function", 'x {{ printf "%s" .inputs.v }}', "a function other than `eq` or `ne`"],
+    ["an eq outside an if", 'x {{ eq .inputs.v "y" }}', "an `eq` or `ne` outside an if"],
+    ["text for another tool", "x {{.Names}}", "a name that is not an input or an output"],
+    [
+      "an if on a function",
+      'x {{ if hasKey .outputs.b "k" }}y{{ end }}',
+      "an if whose condition is not a value, or `eq` or `ne` of two values",
+    ],
+    [
+      "a name that is no input or output",
+      "x {{ .nope.v }}",
+      "a name that is not an input or an output",
+    ],
+  ])("%s", (_, template, kind) => {
+    const problem = refused(template)
     expect(problem.at).toBe(2)
-    expect(problem.message).toContain("is not a value Runbooks can insert")
+    expect(problem.message).toContain(`at character 3 is ${kind}`)
+    expect(problem.message).toContain("can't use here")
   })
 
   it("quotes nothing of the action it refuses, which may hold a secret, and says where it starts", () => {
@@ -110,9 +125,10 @@ describe("a value template refused, where its problem starts", () => {
       "x {{ printf \"%s\" `fake-secret-7f3a` 'k' }}",
       "x {{fake-secret-7f3a}}",
       "x {{ fake-secret-7f3a | upper }}",
+      "x {{ if fake-secret-7f3a | upper }}y{{ end }}",
     ]) {
       const { message } = refused(template)
-      expect(message).toStartWith("The `{{ }}` at character 3 is not a value")
+      expect(message).toStartWith("The `{{ }}` at character 3 is ")
       expect(message).not.toContain("fake-secret-7f3a")
     }
   })
@@ -121,33 +137,58 @@ describe("a value template refused, where its problem starts", () => {
     expect(refused("x {{.Names}}").message).toContain('To write `{{` as text, write `{{ "{{" }}`.')
   })
 
-  it("a name an object has but no form gives, such as `constructor`", () => {
-    expect(refused("{{ .inputs.constructor }}", sources({ v: "y" })).message).toContain(
-      "names no field",
+  it("an if with no end, an end or else outside an if, and a second else", () => {
+    expect(refused("a {{ if .inputs.v }}b")).toEqual({
+      at: 2,
+      message: "The `{{ }}` at character 3 is an if with no end.",
+    })
+    expect(refused("a {{ end }}").message).toContain("an end outside an if")
+    expect(refused("a {{ else }}b").message).toContain("an else outside an if")
+    expect(refused("{{ if .inputs.v }}a{{ else }}b{{ else }}c{{ end }}").message).toContain(
+      "an else after an else",
     )
     expect(
-      refused("{{ .inputs.tags.constructor }}", sources({ tags: { env: "prod" } })).message,
-    ).toContain("names no field")
+      refused("{{ if .inputs.v }}a{{ else }}b{{ else if .inputs.v }}c{{ end }}").message,
+    ).toContain("an else if after an else")
+  })
+
+  it("an if inside 100 others", () => {
+    const nested = (depth: number) =>
+      `${"{{ if .inputs.v }}".repeat(depth)}x${"{{ end }}".repeat(depth)}`
+    expect(Result.isSuccess(parseTemplate(nested(100), ENV_POLICY))).toBe(true)
+    const problem = refused(nested(101))
+    expect(problem.message).toContain("an if inside 100 others")
+    expect(problem.at).toBe(100 * "{{ if .inputs.v }}".length)
+  })
+
+  it("a name an object has but no form gives, such as `constructor`, is missing", () => {
+    expect(evaluated("{{ .inputs.constructor }}", sources({ v: "y" })).missing).toHaveLength(1)
+    expect(
+      evaluated("{{ .inputs.tags.constructor }}", sources({ tags: { env: "prod" } })).missing,
+    ).toHaveLength(1)
   })
 
   it("a `{{` never closed, even by a `}}` inside a string constant", () => {
-    expect(refused('x {{ "}}"')).toEqual({ at: 2, message: "A `{{` is not closed with `}}`." })
+    expect(refused('x {{ "}}"')).toEqual({
+      at: 2,
+      message: "The `{{` at character 3 is not closed with `}}`.",
+    })
     expect(refused("x {{ .inputs.v").at).toBe(2)
   })
 
-  it("a field no form the block reads has, or an output its block has not given", () => {
-    expect(refused("x {{ .inputs.missing }}", sources({ v: "y" }))).toEqual({
-      at: 2,
-      message:
-        "`{{ .inputs.missing }}` names no field of the forms this block reads (its `inputsId` forms and its own).",
-    })
+  it("a field no form the block reads has, or an output its block has not given, is missing as written", () => {
+    expect(evaluated("x {{ .inputs.missing }}", sources({ v: "y" })).missing).toEqual([
+      { source: { _tag: "Input", path: ["missing"] }, written: "{{ .inputs.missing }}" },
+    ])
     expect(
-      refused("{{ .inputs.tags.nope }}", sources({ tags: { env: "prod" } })).message,
-    ).toContain("names no field")
-    expect(refused("{{ .outputs.s.other }}", sources({}, outputs({ s: { k: "y" } })))).toEqual({
-      at: 0,
-      message: "`{{ .outputs.s.other }}` names an output block s has not given.",
-    })
+      evaluated("{{ .inputs.tags.nope }}", sources({ tags: { env: "prod" } })).missing,
+    ).toHaveLength(1)
+    const [absent] = evaluated(
+      "{{ .outputs.s.other }}",
+      sources({}, outputs({ s: { k: "y" } })),
+    ).missing
+    expect(absent?.written).toBe("{{ .outputs.s.other }}")
+    expect(absent?.source).toMatchObject({ _tag: "Output", key: "other" })
   })
 })
 
