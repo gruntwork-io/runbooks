@@ -17,6 +17,7 @@ import {
 } from "@runbooks/core/domain/git/cloneBounds"
 import { buildCloneSteps, normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
 import { labelInside } from "@runbooks/core/relative-path"
+import { GIT_VERSION_CHECK } from "@runbooks/core/domain/git/env"
 import { type GitFailure, gitFailureOf } from "@runbooks/core/domain/git/failure"
 import { tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
 import { tryNormalizeGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
@@ -931,6 +932,7 @@ const checkoutEnv = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
           return failed(
             `Runbooks can't run git in ${namedPath(written)}: git could not start there.`,
           )
+        if (error.command === GIT_VERSION_CHECK) return failed(error.stderr)
         if (isStoppedByRunbooks(gitFailureOf(error)))
           return failed(`Runbooks can't run git in ${namedPath(written)}: ${error.stderr}`)
         const said = quoted(

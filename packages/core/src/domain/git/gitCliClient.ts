@@ -58,6 +58,7 @@ import {
   LIST_INDEX,
   MAX_GITLINK_DEPTH,
   MAX_GITLINKS,
+  GIT_VERSION_CHECK,
   MINIMUM_GIT_VERSION,
   NAMED_PATH_CHARS,
   QUOTED_PATHS,
@@ -1020,7 +1021,7 @@ const checkGitVersion = (
     const { exitCode, stdout, stderr } = yield* withGit(
       env,
       ["--version"],
-      "git --version",
+      GIT_VERSION_CHECK,
       undefined,
       collected,
     )
@@ -1038,7 +1039,7 @@ const checkGitVersion = (
         undefined,
       )
       return yield* stopped(
-        "git --version",
+        GIT_VERSION_CHECK,
         said === ""
           ? `${needs}, and could not read the version of the git it found.`
           : `Runbooks could not read the version of the git it found: ${said}${/[.!?…]$/.test(said) ? "" : "."}`,
@@ -1046,7 +1047,7 @@ const checkGitVersion = (
     }
     if (compareVersions(version, parseVersion(MINIMUM_GIT_VERSION) ?? []) < 0)
       return yield* stopped(
-        "git --version",
+        GIT_VERSION_CHECK,
         `${needs}, and found Git ${found}. Update Git and try again.`,
       )
   })
