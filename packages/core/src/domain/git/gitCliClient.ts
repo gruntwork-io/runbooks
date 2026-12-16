@@ -66,6 +66,7 @@ import {
   type ScopedConfigEntry,
   gitSpawnEnv,
   gitlinksIn,
+  isPathName,
   parseConfigList,
   pastMaxGitlinks,
   repoCommandOverrides,
@@ -127,14 +128,19 @@ const collected = (proc: SpawnedProcess) =>
 
 const readGit = (
   inherited: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
   args: ReadonlyArray<string>,
   command: string,
   cwd: string,
-) => withGit(gitSpawnEnv(inherited), args, command, cwd, collected)
+) => withGit(gitSpawnEnv(inherited, platform), args, command, cwd, collected)
 
-const listGitlinks = (inherited: Readonly<Record<string, string | undefined>>, folder: string) =>
+const listGitlinks = (
+  inherited: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
+  folder: string,
+) =>
   withGit(
-    withGitConfig(gitSpawnEnv(inherited), QUOTED_PATHS),
+    withGitConfig(gitSpawnEnv(inherited, platform), QUOTED_PATHS),
     LIST_INDEX,
     "git ls-files",
     folder,
@@ -150,22 +156,31 @@ const listGitlinks = (inherited: Readonly<Record<string, string | undefined>>, f
 
 const gitStdout = (
   inherited: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
   args: ReadonlyArray<string>,
   command: string,
   cwd: string,
 ) =>
-  Effect.flatMap(readGit(inherited, args, command, cwd), ({ exitCode, stdout, stderr }) =>
+  Effect.flatMap(readGit(inherited, platform, args, command, cwd), ({ exitCode, stdout, stderr }) =>
     exitCode === 0
       ? Effect.succeed(stdout)
       : Effect.fail(new GitError({ command, stderr, exitCode })),
   )
 
-const readConfig = (inherited: Readonly<Record<string, string | undefined>>, cwd: string) =>
-  Effect.map(gitStdout(inherited, LIST_CONFIG, "git config --list", cwd), parseConfigList)
+const readConfig = (
+  inherited: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
+  cwd: string,
+) =>
+  Effect.map(gitStdout(inherited, platform, LIST_CONFIG, "git config --list", cwd), parseConfigList)
 
-const insideWorkTree = (inherited: Readonly<Record<string, string | undefined>>, cwd: string) =>
+const insideWorkTree = (
+  inherited: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
+  cwd: string,
+) =>
   Effect.map(
-    readGit(inherited, ["rev-parse", "--is-inside-work-tree"], "git rev-parse", cwd),
+    readGit(inherited, platform, ["rev-parse", "--is-inside-work-tree"], "git rev-parse", cwd),
     ({ exitCode, stdout }) => exitCode === 0 && stdout.trim() === "true",
   )
 
@@ -174,6 +189,7 @@ const inFolder = (folder: string, gitlink: string) =>
 
 const populated = (
   inherited: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
   cwd: string,
   gitlink: string,
 ) =>
@@ -182,6 +198,7 @@ const populated = (
     if (!(yield* fs.exists(`${inFolder(cwd, gitlink)}/.git`))) return false
     const { exitCode } = yield* readGit(
       inherited,
+      platform,
       ["rev-parse", "--resolve-git-dir", `${gitlink}/.git`],
       "git rev-parse",
       cwd,
@@ -191,29 +208,31 @@ const populated = (
 
 const readGitlink = (
   inherited: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
   parent: string,
   gitlink: string,
   depth: number,
 ) =>
   Effect.gen(function* () {
-    if (!(yield* populated(inherited, parent, gitlink))) return undefined
+    if (!(yield* populated(inherited, platform, parent, gitlink))) return undefined
     const folder = inFolder(parent, gitlink)
     if (depth > MAX_GITLINK_DEPTH)
       return yield* stoppedReading(
         `Runbooks follows gitlinks at most ${MAX_GITLINK_DEPTH} deep, and ${namedWord(folder, NAMED_PATH_CHARS)} is deeper.`,
       )
-    const config = yield* readConfig(inherited, folder)
-    return { folder, config, gitlinks: yield* listGitlinks(inherited, folder) }
+    const config = yield* readConfig(inherited, platform, folder)
+    return { folder, config, gitlinks: yield* listGitlinks(inherited, platform, folder) }
   })
 
 const readSubmoduleConfig = (
   inherited: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
   cwd: string,
 ) =>
   Effect.gen(function* () {
-    const top = yield* listGitlinks(inherited, cwd).pipe(
+    const top = yield* listGitlinks(inherited, platform, cwd).pipe(
       Effect.catchTag("GitError", (error) =>
-        insideWorkTree(inherited, cwd).pipe(
+        insideWorkTree(inherited, platform, cwd).pipe(
           Effect.mapError(() => error),
           Effect.flatMap((inside) => (inside ? Effect.fail(error) : Effect.succeed([]))),
         ),
@@ -227,7 +246,7 @@ const readSubmoduleConfig = (
       if (seen > MAX_GITLINKS) return yield* pastMaxGitlinks(cwd)
       const read = yield* Effect.forEach(
         level,
-        ({ parent, gitlink }) => readGitlink(inherited, parent, gitlink, depth),
+        ({ parent, gitlink }) => readGitlink(inherited, platform, parent, gitlink, depth),
         { concurrency: GITLINK_CONCURRENCY },
       )
       const entered = read.filter((gitlink) => gitlink !== undefined)
@@ -240,8 +259,12 @@ const readSubmoduleConfig = (
     return entries
   })
 
-const sshCommandIn = (inherited: Readonly<Record<string, string | undefined>>, cwd: string) =>
-  readConfig(inherited, cwd).pipe(
+const sshCommandIn = (
+  inherited: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
+  cwd: string,
+) =>
+  readConfig(inherited, platform, cwd).pipe(
     Effect.map((entries) => userValue(entries, "core.sshcommand")),
     Effect.orElseSucceed(() => undefined),
   )
@@ -249,16 +272,20 @@ const sshCommandIn = (inherited: Readonly<Record<string, string | undefined>>, c
 const envIn = (
   cwd: string,
   inherited: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
 ): Effect.Effect<
   Record<string, string | undefined>,
   GitError | SpawnError,
   GitSpawner | FileSystem
 > =>
   Effect.map(
-    Effect.all([readConfig(inherited, cwd), readSubmoduleConfig(inherited, cwd)]),
+    Effect.all([
+      readConfig(inherited, platform, cwd),
+      readSubmoduleConfig(inherited, platform, cwd),
+    ]),
     ([entries, submodules]) =>
       withGitConfig(
-        gitSpawnEnv(inherited, userValue(entries, "core.sshcommand")),
+        gitSpawnEnv(inherited, platform, userValue(entries, "core.sshcommand")),
         repoCommandOverrides([...entries, ...submodules], inherited.GIT_SSH),
       ),
   )
@@ -274,7 +301,7 @@ interface Deps {
 
 function repoEnv(deps: Deps, cwd: string) {
   return Effect.flatMap(deps.environment.getAll(), (inherited) =>
-    envIn(cwd, inherited).pipe(
+    envIn(cwd, inherited, deps.environment.platform).pipe(
       Effect.provideService(GitSpawner, deps.git),
       Effect.provideService(FileSystem, deps.files),
     ),
@@ -561,6 +588,7 @@ const stoppedListing = (why: string) =>
 const COMMIT_SHA = /^[0-9a-f]{7,64}$/i
 
 function makeGitClient(deps: Deps): GitClientShape {
+  const { platform } = deps.environment
   return {
     cloneSimple: (url: string, dest: string, options?: CloneOptions) =>
       Effect.gen(function* () {
@@ -619,10 +647,10 @@ function makeGitClient(deps: Deps): GitClientShape {
         const sshCommand =
           options.sshCommandFrom === undefined
             ? undefined
-            : yield* sshCommandIn(inherited, options.sshCommandFrom).pipe(
+            : yield* sshCommandIn(inherited, platform, options.sshCommandFrom).pipe(
                 Effect.provideService(GitSpawner, deps.git),
               )
-        const env = gitSpawnEnv(inherited, sshCommand)
+        const env = gitSpawnEnv(inherited, platform, sshCommand)
         const { auth } = options
         return built(
           auth === undefined ? env : withGitHttpAuth(env, auth.url, auth.token, auth.username),
@@ -630,7 +658,7 @@ function makeGitClient(deps: Deps): GitClientShape {
       }),
 
     environmentIn: (checkout, inherited) =>
-      envIn(checkout, inherited).pipe(
+      envIn(checkout, inherited, platform).pipe(
         Effect.provideService(GitSpawner, deps.git),
         Effect.provideService(FileSystem, deps.files),
         Effect.map(built),
@@ -643,6 +671,7 @@ function makeGitClient(deps: Deps): GitClientShape {
         const { folder, inherited } = yield* emptyFolder(deps)
         const { exitCode, stdout, stderr } = yield* readGit(
           inherited,
+          platform,
           ["config", "--get", key],
           "git config --get",
           folder,
@@ -656,11 +685,11 @@ function makeGitClient(deps: Deps): GitClientShape {
     listRemoteRefs: (url: string, auth?: RemoteAuth) =>
       Effect.gen(function* () {
         const { folder, inherited } = yield* emptyFolder(deps)
-        const sshCommand = yield* sshCommandIn(inherited, folder).pipe(
+        const sshCommand = yield* sshCommandIn(inherited, platform, folder).pipe(
           Effect.provideService(GitSpawner, deps.git),
         )
         const env = withGitHttpAuth(
-          gitSpawnEnv(inherited, sshCommand),
+          gitSpawnEnv(inherited, platform, sshCommand),
           url,
           auth?.token,
           auth?.username,
@@ -1033,8 +1062,10 @@ const checkGitVersion = (
       )
   })
 
-const pathOf = (env: Readonly<Record<string, string | undefined>>): string | undefined =>
-  Object.entries(env).find(([name]) => name.toUpperCase() === "PATH")?.[1]
+const pathOf = (
+  env: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
+): string | undefined => Object.entries(env).find(([name]) => isPathName(name, platform))?.[1]
 
 const checkedGit = (spawner: ProcessSpawnerShape, environment: EnvironmentShape) =>
   Effect.gen(function* () {
@@ -1048,9 +1079,8 @@ const checkedGit = (spawner: ProcessSpawnerShape, environment: EnvironmentShape)
       gates.set(at, made)
       return made
     }
-    const checkedGitOnPathOf = (env: Record<string, string | undefined>) => {
-      const at = pathOf(env)
-      return gateOf(at).withPermits(1)(
+    const checkedGitOnPathOf = (at: string | undefined, env: Record<string, string | undefined>) =>
+      gateOf(at).withPermits(1)(
         Effect.gen(function* () {
           const known = (yield* Ref.get(gitsThatPassed)).get(at)
           if (known !== undefined) return known
@@ -1069,12 +1099,23 @@ const checkedGit = (spawner: ProcessSpawnerShape, environment: EnvironmentShape)
           return git
         }),
       )
-    }
     return {
       spawn: (args, options) =>
         Effect.gen(function* () {
-          const git = yield* checkedGitOnPathOf(options.env)
-          return yield* spawnsGit(spawner, git).spawn(args, options)
+          const at = pathOf(options.env, environment.platform)
+          const git = yield* checkedGitOnPathOf(at, options.env)
+          return yield* spawnsGit(spawner, git)
+            .spawn(args, options)
+            .pipe(
+              Effect.tapErrorTag("SpawnError", () =>
+                Ref.update(gitsThatPassed, (gits) => {
+                  if (gits.get(at) !== git) return gits
+                  const rest = new Map(gits)
+                  rest.delete(at)
+                  return rest
+                }),
+              ),
+            )
         }),
     } satisfies GitSpawnerShape
   })
