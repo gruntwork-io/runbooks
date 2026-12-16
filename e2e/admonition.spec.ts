@@ -239,7 +239,7 @@ test.describe("Admonition in the window", () => {
     const count = await errors.count()
     const issues = page.getByRole("status").filter({ hasText: "This runbook has issues:" })
     await expect(issues).toContainText(`${count} errors`)
-    const lines = page.getByRole("list", { name: "Errors" })
+    const lines = page.getByRole("list", { name: "Errors", exact: true })
     await lines.getByRole("button", { name: "line 8" }).click()
     await expect(page.locator("#runbook-block-unknown_type")).toBeInViewport()
     await lines.getByRole("button", { name: "line 6" }).click()
@@ -250,7 +250,7 @@ test.describe("Admonition in the window", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("misconfigured")] })
-    const lines = page.getByRole("list", { name: "Errors" })
+    const lines = page.getByRole("list", { name: "Errors", exact: true })
     await expect(lines).toBeVisible()
     await page.getByRole("button", { name: "Hide errors and warnings" }).click()
     await expect(lines).toBeHidden()
