@@ -19,12 +19,17 @@ import {
 import type { FormSpec } from "@runbooks/blocks-core/form"
 import { templateVariables, withoutValues } from "@runbooks/blocks-core/template"
 import { boilerplateOptionsConfig } from "@runbooks/core/domain/boilerplate/boilerplateOptions"
-import { dependencyFolders } from "@runbooks/core/domain/boilerplate/dependencies"
+import type { FileProblem } from "@runbooks/core/domain/boilerplate/config"
+import {
+  dependencyConfigs,
+  dependencyFolders,
+} from "@runbooks/core/domain/boilerplate/dependencies"
 import {
   boilerplateFileIn,
   ignoredInFile,
   joinedPath,
   readBoilerplateFile,
+  readConfigProblems,
 } from "@runbooks/core/domain/boilerplate/formSpec"
 import { shellQuote, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import {
@@ -99,6 +104,31 @@ function templateFiles(
 
 const DEFAULT_MODE = 0o644
 
+interface Located extends FileProblem {
+  readonly file: string
+}
+
+const located =
+  (file: string) =>
+  (problem: FileProblem): Located => ({ file, ...problem })
+
+const propErrors = (problems: Arr.NonEmptyReadonlyArray<Located>): PropErrors =>
+  Arr.map(
+    problems,
+    ({ file, line, column, message }) =>
+      new PropError({ prop: "path", message, at: { file, line, column } }),
+  )
+
+function unlisted(listed: ReadonlyArray<Located>, found: ReadonlyArray<Located>): Array<Located> {
+  const key = ({ file, line, column, message }: Located) => `${file}:${line}:${column}:${message}`
+  const seen = new Set(listed.map(key))
+  return found.filter((problem) => {
+    if (seen.has(key(problem))) return false
+    seen.add(key(problem))
+    return true
+  })
+}
+
 function templateForm(p: TemplateProps, files: RunbookTexts): Effect.Effect<FormSpec, PropErrors> {
   if (files.has(p.path))
     return Effect.fail([
@@ -116,15 +146,24 @@ function templateForm(p: TemplateProps, files: RunbookTexts): Effect.Effect<Form
       }),
     ])
   const read = readBoilerplateFile(found.file, found.text)
-  return Result.isFailure(read)
-    ? Effect.fail(
-        Arr.map(
-          read.failure,
-          ({ line, column, message }) =>
-            new PropError({ prop: "path", message, at: { file: found.file, line, column } }),
-        ),
-      )
-    : Effect.succeed(read.success.spec)
+  const reader = [
+    ...readConfigProblems(found.file, found.text, "template").map(located(found.file)),
+    ...dependencyConfigs(p.path, files).flatMap(({ file, text }) =>
+      readConfigProblems(file, text, "dependency").map(located(file)),
+    ),
+  ]
+  return Result.match(read, {
+    onFailure: (failure) => {
+      const form = Arr.map(failure, located(found.file))
+      return Effect.fail(propErrors(Arr.appendAll(form, unlisted(form, reader))))
+    },
+    onSuccess: ({ spec }) => {
+      const more = unlisted([], reader)
+      return Arr.isReadonlyArrayNonEmpty(more)
+        ? Effect.fail(propErrors(more))
+        : Effect.succeed(spec)
+    },
+  })
 }
 
 const failed = (message: string) => new TaskFailed({ message })

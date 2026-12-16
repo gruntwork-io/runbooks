@@ -3,7 +3,8 @@ import { Schema } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import type { ConfigError } from "./configError.ts"
-import { configErrors, type RunbookDocument } from "./document.ts"
+import { configErrors } from "../test-utils/configErrors.ts"
+import type { RunbookDocument } from "./document.ts"
 import { parseRunbook } from "./parse.ts"
 
 const parse = (blocks: ReadonlyArray<string>) =>

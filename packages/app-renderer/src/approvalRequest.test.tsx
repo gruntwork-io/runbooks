@@ -71,12 +71,10 @@ function page(
   {
     block = placed("task"),
     shown,
-    instructionMode = false,
     answer = () => Effect.succeed(undefined),
   }: {
     readonly block?: DocumentBlock
     readonly shown?: ShownView
-    readonly instructionMode?: boolean
     readonly answer?: () => Effect.Effect<string | undefined>
   } = {},
 ) {
@@ -85,7 +83,6 @@ function page(
   live.set({
     blocks: new Map([[view.block, view]]),
     ...(shown === undefined ? {} : { shown: new Map([[shown.index, shown]]) }),
-    instructionMode,
   })
   const following: Following = {
     live,
@@ -314,15 +311,6 @@ describe("an agent's request in its block's frame", () => {
     expect(request()?.textContent).toContain("An AI agent asks to run this block.")
   })
 
-  it("in instruction mode, which runs nothing, offers Deny alone and says how to approve", async () => {
-    const user = userEvent.setup()
-    const { answered } = page(viewOf(RUN), { instructionMode: true })
-    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull()
-    expect(request()?.textContent).toContain("Turn off instruction mode to approve it.")
-    await user.click(screen.getByRole("button", { name: "Deny" }))
-    expect(answered).toEqual([{ block: "deploy", approval: "a-1", approve: false }])
-  })
-
   it("draws no request for a block whose view holds none", () => {
     page(viewOf(undefined))
     expect(request()).toBeNull()
@@ -407,21 +395,6 @@ describe("an agent's request in its block's frame", () => {
       expect(drawnIn()).toEqual(["body"])
       await user.click(screen.getByRole("button", { name: "Deny" }))
       expect(answered).toEqual([{ block: "deploy", approval: "a-1", approve: false }])
-    })
-
-    it("draws the next run it asks in instruction mode too, with Deny alone, and doesn't say it changed", () => {
-      page(viewOf({ ...RUN, nextRunVersion: ASKED }), {
-        block: SCRIPTED,
-        shown: nextRunAt(ASKED, "Ada"),
-        instructionMode: true,
-      })
-      expect(drawnIn()).toEqual(["request"])
-      expect(request()?.querySelector(".next-run-vars")?.textContent).toBe("NAMEAda")
-      expect(request()?.textContent).not.toContain(
-        "a different run than the one the agent asked about",
-      )
-      expect(screen.queryByRole("button", { name: "Approve" })).toBeNull()
-      expect(screen.getByRole("button", { name: "Deny" })).toHaveProperty("disabled", false)
     })
 
     it("draws an output its env reads as a chip that takes no value: the person approves the run as drawn", () => {

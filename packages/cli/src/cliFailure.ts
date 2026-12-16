@@ -1,11 +1,17 @@
 import { markedInvisible } from "@runbooks/core/document/invisible"
-import type { CliFailure } from "./contract.ts"
+import type { CliFailure, CommandName } from "./contract.ts"
 
-export function describeFailure(failure: CliFailure): string {
-  return markedInvisible(failureWords(failure))
+const STOPPED: Record<CommandName, string> = {
+  test: "Stopped by Ctrl-C or SIGTERM: the running block was cancelled, and nothing after it ran.",
+  validate: "Stopped by Ctrl-C or SIGTERM: no more runbooks were checked.",
+  mcp: "Stopped by Ctrl-C or SIGTERM.",
 }
 
-function failureWords(failure: CliFailure): string {
+export function describeFailure(failure: CliFailure, command: CommandName): string {
+  return markedInvisible(failureWords(failure, command))
+}
+
+function failureWords(failure: CliFailure, command: CommandName): string {
   switch (failure._tag) {
     case "NoRunbooks":
       return `No runbook found in ${failure.patterns.join(", ")}.`
@@ -20,7 +26,9 @@ function failureWords(failure: CliFailure): string {
     case "BadFlag":
       return `${failure.flag}: ${failure.message}`
     case "Cancelled":
-      return "Stopped by Ctrl-C or SIGTERM: the running block was cancelled, and nothing after it ran."
+      return STOPPED[command]
+    case "NoTempFolder":
+      return `A temporary folder to open the runbooks in could not be made: ${failure.message}. Set TMPDIR (TEMP on Windows) to a folder you can write to.`
     default: {
       const unhandled: never = failure
       throw new Error(`Unhandled CLI failure: ${JSON.stringify(unhandled)}`)

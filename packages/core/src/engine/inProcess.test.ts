@@ -2510,6 +2510,97 @@ describe("agent access", () => {
   })
 })
 
+describe("instruction mode, over the transport", () => {
+  const MODE_ON: SettingsChange = { agentAccess: true, instructionMode: true }
+
+  const tagOf = (sent: Effect.Effect<unknown, unknown>) =>
+    Effect.map(Effect.result(sent), (result): string => {
+      if (Result.isSuccess(result)) return "answered"
+      const failure: unknown = result.failure
+      return typeof failure === "object" && failure !== null && "_tag" in failure
+        ? String(failure._tag)
+        : "failed"
+    })
+
+  it("refuses a person, as InstructionModeOn naming the command, a run, a cancel, a reset, a credential action, a lookup and an approval, and takes the rest", async () => {
+    await withClients(
+      { runbook: RUNBOOK_TEXT, scripts: { greet, hang }, settings: MODE_ON },
+      ({ person }) =>
+        Effect.gen(function* () {
+          const view = yield* opened(person)
+          yield* person.TrustSession({ session: view.session, hash: view.trust.hash })
+          const commands = everyCommand(person, view)
+          const taken = {
+            SetValues: commands.SetValues,
+            ConfirmValues: commands.ConfirmValues,
+            EnterOutputs: commands.EnterOutputs,
+            MarkDone: commands.MarkDone,
+            ReloadFiles: commands.ReloadFiles,
+            ResolveApproval: person.ResolveApproval({
+              session: view.session,
+              approval: Schema.decodeSync(ApprovalId)("a1"),
+              approve: false,
+            }),
+          }
+          const answers: Record<string, string> = {}
+          for (const [command, sent] of Object.entries(taken)) answers[command] = yield* tagOf(sent)
+          expect(answers).toEqual({
+            SetValues: "answered",
+            ConfirmValues: "answered",
+            EnterOutputs: "answered",
+            MarkDone: "answered",
+            ReloadFiles: "answered",
+            ResolveApproval: "UnknownApproval",
+          })
+          for (const command of [
+            "RunBlock",
+            "CancelBlock",
+            "ResetBlock",
+            "ActOnCredential",
+            "Lookup",
+            "ResolveApproval",
+          ] as const) {
+            const result = yield* Effect.result(commands[command])
+            const failure: unknown = Result.isFailure(result) ? result.failure : undefined
+            expect([command, failure]).toMatchObject([
+              command,
+              { _tag: "InstructionModeOn", command },
+            ])
+          }
+          expect(
+            yield* Effect.flip(
+              person.RunBlock({ session: view.session, block: blockId("config") }),
+            ),
+          ).toMatchObject({ _tag: "InstructionModeOn", command: "RunBlock" })
+          const greeted = yield* person.GetBlock({ session: view.session, block: blockId("greet") })
+          expect(statusOf(greeted)).toEqual({ _tag: "Idle" })
+        }),
+    )
+  })
+
+  it("refuses an agent, with access on, a run, a cancel, a reset and a credential action as InstructionModeOn, and nothing else", async () => {
+    await withClients(
+      { runbook: RUNBOOK_TEXT, scripts: { greet, hang }, settings: MODE_ON },
+      ({ person, agent }) =>
+        Effect.gen(function* () {
+          const view = yield* opened(person)
+          yield* person.TrustSession({ session: view.session, hash: view.trust.hash })
+          const byMode: Array<string> = []
+          for (const [command, sent] of Object.entries(everyCommand(agent, view))) {
+            const rpc = EngineProtocol.requests.get(command)
+            if (rpc === undefined || RpcSchema.isStreamSchema(rpc.successSchema)) continue
+            if ((yield* tagOf(sent)) === "InstructionModeOn") byMode.push(command)
+          }
+          expect(
+            byMode.filter((command) => !PERSON_ONLY.includes(command as never)).sort(),
+          ).toEqual(["ActOnCredential", "CancelBlock", "ResetBlock", "RunBlock"])
+          const greeted = yield* person.GetBlock({ session: view.session, block: blockId("greet") })
+          expect(statusOf(greeted)).toEqual({ _tag: "Idle" })
+        }),
+    )
+  })
+})
+
 describe("a secret the engine holds", () => {
   const TYPED = "fake-secret-typed-9d4b"
   const SIGNED_IN = "fake-secret-sign-in-1c7e"
