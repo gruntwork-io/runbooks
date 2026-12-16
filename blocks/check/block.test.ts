@@ -382,3 +382,26 @@ describe("the Azure tenants it needs", () => {
     ])
   })
 })
+
+describe("an output another block reads that it doesn't declare", () => {
+  it("says to add its outputs prop with the name, and to write the longer list when it declares some", () => {
+    const messageOf = (producer: string) =>
+      configErrors(
+        parseRunbook(
+          [producer, '<Run id="r" command="use" env={{ A: "{{ .outputs.step.tag }}" }} />'].join(
+            "\n\n",
+          ),
+          REGISTRY,
+          { file: RUNBOOK, appVersion: "0.31.0" },
+        ),
+      )
+        .filter((error) => error.code === "undeclaredOutput")
+        .map((error) => error.message)
+    expect(messageOf('<Check id="step" command="x" />')).toEqual([
+      '<Check id="step"> doesn\'t declare `tag`, which other blocks read. It declares no outputs. To declare it, add `outputs={["tag"]}` to <Check id="step">.',
+    ])
+    expect(messageOf('<Check id="step" command="x" outputs={["path"]} />')).toEqual([
+      '<Check id="step"> doesn\'t declare `tag`, which other blocks read. It declares: `path`. To declare it, write `outputs={["path", "tag"]}` on <Check id="step">.',
+    ])
+  })
+})

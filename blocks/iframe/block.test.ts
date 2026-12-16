@@ -321,6 +321,32 @@ describe("Iframe", () => {
       ])
   })
 
+  describe("an output another block reads that it doesn't declare", () => {
+    const reading = async (iframeTag: string) =>
+      (
+        await errorsIn(`${iframeTag}\n\n<Run id="r" command="echo {{ .outputs.f.zone }}" />`)
+      ).flatMap(([code, , message]) => (code === "undeclaredOutput" ? [message] : []))
+
+    it("says to add outputs to a page in the assets folder that has none, and to write the list for one that has some", async () => {
+      expect(await reading('<Iframe id="f" src="./assets/p.html" />')).toEqual([
+        '<Iframe id="f"> doesn\'t declare `zone`, which other blocks read. It declares no outputs. To declare it, add `outputs={["zone"]}` to <Iframe id="f">.',
+      ])
+      expect(await reading('<Iframe id="f" src="./assets/p.html" outputs={["region"]} />')).toEqual(
+        [
+          '<Iframe id="f"> doesn\'t declare `zone`, which other blocks read. It declares: `region`. To declare it, write `outputs={["region", "zone"]}` on <Iframe id="f">.',
+        ],
+      )
+    })
+
+    it("gives no advice for a site, whose page can set none", async () => {
+      const [message, ...rest] = await reading('<Iframe id="f" src="https://example.com/" />')
+      expect(rest).toEqual([])
+      expect(message).toContain("doesn't declare `zone`")
+      expect(message).not.toContain("To declare")
+      expect(message).not.toContain("outputs={[")
+    })
+  })
+
   it("needs an id with outputs, as every form does, and none without", async () => {
     const errors = await errorsIn('<Iframe src="./assets/p.html" outputs={["region"]} />')
     expect(errors.map(([code]) => code)).toEqual(["missingId"])
