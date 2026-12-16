@@ -3200,6 +3200,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     return fields.length > 0 ? { _tag: "NeedsInput", fields } : undefined
   }
 
+  const renderingOwn = (slot: Slot): Extract<Refusal, { readonly _tag: "Blocked" }> | undefined => {
+    const form = formNowAt(slot.index)
+    const by = (form === undefined ? [] : renderingFieldsOf(form, formSourcesOf(slot.index))).map(
+      (input): Blocker => ({ _tag: "EmptyInput", block: slot.id, input }),
+    )
+    return Arr.isReadonlyArrayNonEmpty(by) ? { _tag: "Blocked", by } : undefined
+  }
+
   const reviewFor = (
     slot: Slot,
     origin: Origin,
@@ -6332,6 +6340,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               return { _tag: "Refused", reason: { _tag: "AlreadyDone" } } as const
             const reason =
               notReady(slot) ??
+              renderingOwn(slot) ??
               unsubmittedFor(slot, origin) ??
               reviewFor(slot, origin) ??
               nextRunChanged(slot, nextRunVersion)
