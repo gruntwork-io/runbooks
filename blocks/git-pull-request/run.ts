@@ -186,15 +186,25 @@ const credentialFor = (
     )
   })
 
+const REQUEST_PATH = { github: ["pull"], gitlab: ["-", "merge_requests"] } as const
+
 const isRequestOf = (url: string, at: Located): boolean => {
   const page = URL.parse(url)
   const host = URL.parse(`https://${at.host}`)
-  return (
-    page !== null &&
-    host !== null &&
-    page.hostname.toLowerCase() === host.hostname.toLowerCase() &&
-    (page.port === "" || host.port === "" || page.port === host.port) &&
-    page.pathname.toLowerCase().includes(`/${at.owner}/${at.repo}/`.toLowerCase())
+  if (page === null || host === null) return false
+  if (page.hostname.toLowerCase() !== host.hostname.toLowerCase()) return false
+  if (page.port !== "" && host.port !== "" && page.port !== host.port) return false
+  const repository = [...at.owner.split("/"), at.repo, ...REQUEST_PATH[at.provider]].map((part) =>
+    part.toLowerCase(),
+  )
+  const path = page.pathname
+    .toLowerCase()
+    .split("/")
+    .filter((part) => part !== "")
+  return path.some(
+    (_, start) =>
+      repository.every((part, offset) => path[start + offset] === part) &&
+      /^\d+$/.test(path[start + repository.length] ?? ""),
   )
 }
 
