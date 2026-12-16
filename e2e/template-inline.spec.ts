@@ -7,8 +7,11 @@ import {
   trust,
   INSECURE_SESSION_KEY,
   filesNamed,
+  pageHolds,
+  WIDE_WINDOW,
   writtenNamed,
 } from "./fixtures.ts"
+import { resizeMainWindow } from "./main-process.ts"
 
 const PREVIEW = path.join(
   import.meta.dirname,
@@ -17,6 +20,15 @@ const PREVIEW = path.join(
   "template-inline",
   "testdata",
   "preview",
+)
+
+const SENSITIVE_PATH = path.join(
+  import.meta.dirname,
+  "..",
+  "blocks",
+  "template-inline",
+  "testdata",
+  "sensitive-path",
 )
 
 test.describe("TemplateInline in the window", () => {
@@ -151,5 +163,57 @@ test.describe("TemplateInline in the window", () => {
     )
     await expect(shown).not.toContainText("Trust this runbook")
     await expect(page.getByRole("region", { name: "Trust this runbook" })).toHaveCount(0)
+  })
+})
+
+test.describe("TemplateInline's path that reads a sensitive value, in the window", () => {
+  test("shows a configuration error on a generated file's path that reads a sensitive field, fails Generate on one that reads an output a script marked sensitive and writes nothing, and writes a plain path, the values nowhere in the window", async ({
+    launch,
+    userDataDir,
+  }) => {
+    const FIELD = "Field-s3cr3t-6"
+    const RUN = "Run-s3cr3t-5"
+    const { app, page } = await launch({ args: [SENSITIVE_PATH] })
+    await resizeMainWindow(app, WIDE_WINDOW.width, WIDE_WINDOW.height)
+    await expect(page.locator("article.runbook")).toBeVisible()
+    const misconfigured = {
+      by_field: ["keys/{{ .inputs.Token }}.txt", ".inputs.Token"],
+      by_derived: ["{{ .inputs.Shout }}.txt", ".inputs.Shout"],
+    }
+    for (const [id, parts] of Object.entries(misconfigured)) {
+      const errors = page
+        .locator(`#runbook-block-${id}`)
+        .getByRole("list", { name: "Configuration errors" })
+        .getByRole("listitem")
+      await expect(errors).toHaveCount(1)
+      for (const part of [...parts, "sensitive"]) await expect(errors).toContainText(part)
+    }
+    await expect(page.locator(".issues-errors")).toHaveText("2 errors")
+
+    await trust(page)
+    const mint = page.locator("#runbook-block-mint")
+    await mint.getByRole("button", { name: "Run" }).click()
+    await expect(mint).toHaveAttribute("data-status", "Done")
+    const byRun = page.locator("#runbook-block-by_run")
+    await byRun.getByRole("button", { name: "Generate" }).click()
+    await expect(byRun).toHaveAttribute("data-status", "Failed")
+    for (const part of ["run/{{ .outputs.mint.key }}.txt", ".outputs.mint.key", "sensitive"])
+      await expect(byRun).toContainText(part)
+    await expect(page.getByRole("treeitem")).toHaveCount(0)
+    expect(await pageHolds(page, RUN)).toBe(false)
+
+    const form = page.locator("#runbook-block-form")
+    await form.getByTestId("field-Token").locator("input").fill(FIELD)
+    await form.getByTestId("field-Name").locator("input").fill("plain-name")
+    await form.getByRole("button", { name: "Submit" }).click()
+    await expect(form).toHaveAttribute("data-status", "Done")
+    const byName = page.locator("#runbook-block-by_name")
+    await byName.getByRole("button", { name: "Generate" }).click()
+    await expect(byName).toHaveAttribute("data-status", "Done")
+    expect(writtenNamed(userDataDir, "plain-name.txt")).toEqual([
+      expect.stringMatching(/^v1\/sessions\/dirs\/[\w-]+\/generated\/named\/plain-name\.txt$/),
+    ])
+    expect(await pageHolds(page, RUN)).toBe(false)
+    expect(await pageHolds(page, FIELD, "#runbook-block-form")).toBe(false)
   })
 })

@@ -1,10 +1,11 @@
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
-import { Effect, Layer, Option, Schema, Stream } from "effect"
-import { BlockId, defineTask, type ViewInput } from "@runbooks/blocks-core/contract"
+import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { BlockId, defineTask, TaskFailed, type ViewInput } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { ConfigError } from "@runbooks/core/document/configError"
+import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
 import { FileWriteError, RenderError } from "@runbooks/core/errors"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
@@ -124,6 +125,39 @@ const renderer = () => {
   return { shape, calls }
 }
 
+const mint = defineTask({
+  name: "Mint",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({ marked: Schema.Boolean, value: Schema.optionalKey(Schema.String) }),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: ["process"],
+  outputs: () => ({ key: { sensitive: false } }),
+  run: (p, input) =>
+    Stream.fromEffectDrain(
+      Effect.gen(function* () {
+        const at = input.env["RUNBOOK_OUTPUT"]
+        if (at === undefined)
+          return yield* new TaskFailed({ message: "The run has no outputs file." })
+        const fs = yield* FileSystem
+        yield* fs
+          .appendFile(
+            Redacted.value(at),
+            `${p.marked ? "sensitive:" : ""}key=${p.value ?? "Mint-s3cr3t"}\n`,
+          )
+          .pipe(
+            Effect.mapError(
+              () => new TaskFailed({ message: "The outputs file could not be written." }),
+            ),
+          )
+      }),
+    ),
+  instruction: () => [],
+})
+
 interface Session {
   readonly client: EngineClient
   readonly session: SessionId
@@ -215,7 +249,12 @@ const withSession = <A>(
       }).pipe(
         Effect.provide(
           serveEngine({
-            registry: { ...TOY_REGISTRY, TemplateInline: templateInline, Publish: publisher },
+            registry: {
+              ...TOY_REGISTRY,
+              TemplateInline: templateInline,
+              Publish: publisher,
+              Mint: mint,
+            },
             appVersion: "0.31.0",
             workingFolders: "/work",
             stateFolders: "/state",
@@ -999,11 +1038,11 @@ describe("TemplateInline's Generate", () => {
     expect(written).toBe(false)
   })
 
-  it("shows a refused path with each value in it redacted, a sensitive one among them, whichever check refuses it or the write fails", async () => {
+  it("shows a refused path with each value in it redacted, whichever check refuses it or the write fails", async () => {
     const SECRET = "FAKESECRET1234"
     const runbook = [
       '<Clone id="infra" url="https://example.com/infra.git" />',
-      '<Form id="where">\n```yaml\n- name: Dir\n  type: string\n  sensitive: true\n  default: x\n```\n</Form>',
+      '<Form id="where">\n```yaml\n- name: Dir\n  type: string\n  default: x\n```\n</Form>',
       inline(
         'id="gen" inputsId="where" outputPath="{{ .inputs.Dir }}/config" generateFile target="worktree" repository="infra"',
         "a",
@@ -1073,11 +1112,11 @@ describe("TemplateInline's Generate", () => {
     expect(said.join("\n")).not.toContain(SECRET)
   })
 
-  it("shows a refused path a sensitive output fills redacted", async () => {
+  it("shows a refused path an output fills redacted", async () => {
     const SECRET = "FAKESECRET1234"
     const runbook = [
-      `<Publish id="account" secret="../${SECRET}" />`,
-      inline('id="gen" outputPath="{{ .outputs.account.token }}/config" generateFile', "a"),
+      `<Mint id="account" marked={false} value="../${SECRET}" />`,
+      inline('id="gen" outputPath="{{ .outputs.account.key }}/config" generateFile', "a"),
     ].join("\n\n")
     const ran = await withSession(runbook, (s) => Effect.andThen(s.run("account"), s.run("gen")))
     expect(ran).toEqual({
@@ -1231,5 +1270,141 @@ describe("TemplateInline's instruction", () => {
         code: "name: {{ .inputs.Name }}\npassword: {{ .inputs.Password }}",
       },
     ])
+  })
+})
+
+describe("TemplateInline's outputPath that reads a sensitive value", () => {
+  const KEYS = [
+    '<Form id="keys">',
+    "```yaml",
+    "- name: Token",
+    "  type: string",
+    "  sensitive: true",
+    "  default: Tok-s3cr3t",
+    "- name: Shout",
+    "  type: string",
+    "  default: '{{ .Token | upper }}'",
+    "- name: Plain",
+    "  type: string",
+    "  default: plain",
+    "```",
+    "</Form>",
+  ].join("\n")
+
+  const AT_LOAD: Readonly<
+    Record<string, { readonly path: string; readonly reads?: string; readonly generate?: false }>
+  > = {
+    gen_field: { path: "{{ .inputs.Token }}.yaml", reads: ".inputs.Token" },
+    gen_part: { path: "app-{{ .inputs.Token }}.yaml", reads: ".inputs.Token" },
+    gen_derived_folder: { path: "{{ .inputs.Shout }}/app.yaml", reads: ".inputs.Shout" },
+    gen_output: { path: "{{ .outputs.account.token }}.yaml", reads: ".outputs.account.token" },
+    gen_plain: { path: "{{ .inputs.Plain }}.yaml" },
+    gen_content: { path: "app.yaml" },
+    shown_only: { path: "{{ .inputs.Token }}.yaml", generate: false },
+  }
+
+  const LOAD_RUNBOOK = [
+    KEYS,
+    '<Publish id="account" />',
+    ...Object.entries(AT_LOAD).map(([id, { path: written, generate }]) =>
+      inline(
+        `id="${id}" inputsId="keys" outputPath="${written}"${generate === false ? "" : " generateFile"}`,
+        "token: {{ .inputs.Token }}",
+      ),
+    ),
+  ].join("\n\n")
+
+  it("is a configuration error at load for a generated file's path that reads a sensitive field, a field one derives, or a declared sensitive output, naming the path as written and the value it reads", async () => {
+    const errors = await withSession(LOAD_RUNBOOK, (s) => Effect.succeed(errorsOf(s.blocks)))
+    const found = new Map(errors as ReadonlyArray<[string, ReadonlyArray<[string, string]>]>)
+    expect(
+      Object.entries(AT_LOAD).map(([id, { path: written, reads }]) => {
+        const listed = found.get(id) ?? []
+        return {
+          id,
+          codes: listed.map(([code]) => code),
+          missing:
+            reads === undefined
+              ? []
+              : [written, reads, "sensitive"].filter(
+                  (part) => !listed.some(([, message]) => message.includes(part)),
+                ),
+        }
+      }),
+    ).toEqual(
+      Object.entries(AT_LOAD).map(([id, { reads }]) => ({
+        id,
+        codes: reads === undefined ? [] : ["badProp"],
+        missing: [],
+      })),
+    )
+  })
+
+  it("quotes a path that reads a sensitive value marked and cut, however it is written", async () => {
+    const hidden = `${String.fromCodePoint(0x202e)}a${String.fromCodePoint(0x200b)}b`
+    const messages = await withSession(
+      [
+        KEYS,
+        inline(
+          `id="gen" inputsId="keys" outputPath="${hidden}${"x".repeat(3_000)}/{{ .inputs.Token }}.yaml" generateFile`,
+          "plain",
+        ),
+      ].join("\n\n"),
+      (s) =>
+        Effect.succeed(
+          s.blocks.flatMap((block) =>
+            block._tag === "Misconfigured" ? block.errors.map((error) => error.message) : [],
+          ),
+        ),
+    )
+    expect(messages.some((message) => message.includes(".inputs.Token"))).toBe(true)
+    expect(
+      messages.map((message) => ({
+        long: message.length > 2_000,
+        invisible: INVISIBLE_CHARACTER.test(message),
+        breaks: /[\n\r\t]/.test(message),
+      })),
+    ).toEqual(messages.map(() => ({ long: false, invisible: false, breaks: false })))
+  })
+
+  it("shows a file's path that reads a sensitive value, in a block that writes none, without the value", async () => {
+    const at = LOAD_RUNBOOK.split("\n\n").findIndex((part) => part.includes('id="shown_only"'))
+    const shown = await withSession(LOAD_RUNBOOK, (s) => s.settled(at))
+    expect(shown).toMatchObject({
+      _tag: "Read",
+      data: { _tag: "Rendered", file: "<redacted>.yaml" },
+    })
+    expect(JSON.stringify(shown)).not.toContain("Tok-s3cr3t")
+  })
+
+  it("fails Generate before writing when a script marks the output its path reads sensitive, naming the path and the value it reads, never the value", async () => {
+    const seen = await withSession(
+      [
+        '<Mint id="mint" marked={true} />',
+        inline(
+          'id="gen" outputPath="out/{{ .outputs.mint.key }}.yaml" generateFile',
+          "plain: text",
+        ),
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("mint")
+          const ended = yield* s.run("gen")
+          return {
+            ended,
+            wrote: yield* s.fs.exists(`${generatedOf(s)}/out`),
+            view: JSON.stringify(yield* s.view("gen")),
+          }
+        }),
+    )
+    const message = seen.ended?._tag === "Failed" ? seen.ended.error.message : ""
+    expect({
+      status: seen.ended?._tag,
+      wrote: seen.wrote,
+      missing: ["out/{{ .outputs.mint.key }}.yaml", ".outputs.mint.key", "sensitive"].filter(
+        (part) => !message.includes(part),
+      ),
+      leaks: [message, seen.view].some((text) => text.includes("Mint-s3cr3t")),
+    }).toEqual({ status: "Failed", wrote: false, missing: [], leaks: false })
   })
 })

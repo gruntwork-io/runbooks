@@ -81,6 +81,7 @@ import {
   viewPropsSchema,
 } from "@runbooks/blocks-core/registry"
 import { type Blocker, BlockStatus, type Outcome } from "@runbooks/blocks-core/status"
+import { withoutValues } from "@runbooks/blocks-core/template"
 import {
   CredentialAction,
   holdsRun,
@@ -119,6 +120,7 @@ import { cutText } from "../cut-text.ts"
 import { noticesWith, type QuestionWords, shownQuestion, shownReadFailure } from "./blockWords.ts"
 import { type PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
 import { said, saidBlock, saidPath } from "../domain/boilerplate/said.ts"
+import { refusedName } from "../document/writtenNames.ts"
 import { templateExpressionAt } from "../domain/boilerplate/templateString.ts"
 import { blockMarkdownTree } from "../document/markdown.ts"
 import { nearest } from "../document/nearest.ts"
@@ -3383,11 +3385,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     return blockRecord.nextRunScripts.scripts
   }
 
-  const declaresSensitive = (target: Slot, key: string): boolean => {
-    const credential = credentialSlotAt.get(target.index)
-    const decls = Option.isSome(target.runnable)
+  const declaredOutputsOf = (target: Slot) =>
+    Option.isSome(target.runnable)
       ? target.runnable.value.outputs
-      : (credential?.outputs ?? {})
+      : (credentialSlotAt.get(target.index)?.outputs ?? {})
+
+  const declaresSensitive = (target: Slot, key: string): boolean => {
+    const decls = declaredOutputsOf(target)
     if (Object.hasOwn(decls, key)) return decls[key]?.sensitive === true
     const field = Object.hasOwn(target.formOutputs, key)
       ? target.formOutputs[key]?.field
@@ -3441,6 +3445,41 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       }
       return { _tag: "Missing", sensitive: false }
     }
+  }
+
+  const anySensitive = (slot: Slot, read: ReturnType<typeof referenceReaderOf>): boolean =>
+    [...slot.reads, slot].some(({ index }) =>
+      (readFormAt(index) ?? []).some(
+        ({ field }) => read({ _tag: "Input", path: [field.name] }).sensitive,
+      ),
+    ) ||
+    slots.some((target) =>
+      [
+        ...Object.keys(declaredOutputsOf(target)),
+        ...Object.keys(target.formOutputs),
+        ...(outputsPublished(target)?.keys() ?? []),
+      ].some((key) => read({ _tag: "Output", block: target.id, key }).sensitive),
+    ) ||
+    [...slot.envOutputs].some(([block, keys]) =>
+      [...keys].some((key) => read({ _tag: "Output", block, key }).sensitive),
+    )
+
+  const sensitiveNameRefusal = (
+    slot: Slot,
+    block: TaskOf<AnyBlock>,
+    props: unknown,
+    reads: TaskReads,
+  ): TaskFailed | undefined => {
+    const read = referenceReaderOf(slot)
+    const refused = refusedName(
+      block.writtenNames?.(props, reads.files) ?? Result.succeed([]),
+      (named) =>
+        read(named._tag === "Input" ? { _tag: "Input", path: [named.name] } : named).sensitive,
+      () => anySensitive(slot, read),
+    )
+    return refused === undefined
+      ? undefined
+      : new TaskFailed({ message: withoutValues(refused.message, reads.values, reads.outputs) })
   }
 
   const nextRunDraftOf = (node: BlockNode): NextRunDraft | undefined => {
@@ -4093,6 +4132,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         yield* Effect.gen(function* () {
           const read = yield* Effect.result(
             Effect.gen(function* () {
+              const slot = slotAt.get(index)
+              const refused =
+                slot === undefined
+                  ? undefined
+                  : sensitiveNameRefusal(slot, asked.block, asked.props, asked.reads)
+              if (refused !== undefined) return yield* refused
               const folder = yield* Scope.provide(runner.makeRenderFolder(rendersFolder), held)
               const paths = yield* runner.resolve(asked.at, asked.named, asked.block.repository)
               const output = yield* outputOf(paths)
@@ -5057,6 +5102,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       const wrote = wroteAt(slot.index)
       const at: RunRoots = { roots, repository: repositoryFor(slot) }
       const reads = readsFor(slot)
+      const refused =
+        fails ?? sensitiveNameRefusal(slot, runnable.node.block, runnable.node.props, reads)
       const sensitive = sensitiveNames(slot.node.shared.env ?? {}, referenceReaderOf(slot))
       const sources = yield* envSourcesFor(slot)
       return yield* Effect.uninterruptible(
@@ -5096,7 +5143,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             clearNotices(slot, emit)
           })
           yield* Effect.forkIn(
-            task(run, runnable, runScope, at, reads, sensitive, sources, runner, answer, fails, {
+            task(run, runnable, runScope, at, reads, sensitive, sources, runner, answer, refused, {
               previous: wrote?.files ?? new Map(),
               kept,
             }),

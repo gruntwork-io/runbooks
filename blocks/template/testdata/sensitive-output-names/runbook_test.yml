@@ -1,0 +1,26 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: a name that reads an output marked sensitive fails its run, and an output left plain renders
+    steps:
+      - block: mint
+        expect: success
+      - block: run_file
+        expect: fail
+      - block: run_part
+        expect: fail
+      - block: run_folder
+        expect: fail
+      - block: run_nested
+        expect: fail
+      - block: run_output_folder
+        expect: fail
+      - block: plain_output
+        expect: success
+        assertions:
+          - type: file_exists
+            path: open-value.txt
+          - type: file_exists
+            path: a-plain_output.txt

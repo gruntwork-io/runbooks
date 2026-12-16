@@ -1,4 +1,4 @@
-import type { Array as Arr, Option, Redacted, SchemaAST } from "effect"
+import type { Array as Arr, Option, Redacted, Result, SchemaAST } from "effect"
 import { Effect, Predicate, Schema, SchemaGetter, Stream } from "effect"
 import type { FieldValue, FormSpec, IconName, PathKind } from "./form.ts"
 
@@ -99,6 +99,30 @@ export interface RunbookFile {
 }
 
 export type RunbookFiles = ReadonlyMap<string, RunbookFile>
+
+export type NameSource =
+  | { readonly _tag: "Input"; readonly name: string }
+  | { readonly _tag: "Output"; readonly block: BlockId; readonly key: string }
+
+export interface NameRead {
+  readonly written: string
+  readonly source: NameSource
+  /** The value, as written, the lookup stands for when it isn't named there, as an item of a list. */
+  readonly from?: string
+}
+
+export interface NameText {
+  readonly text: string
+  /** The runbook file or folder that holds the text; absent when the text is a prop itself. */
+  readonly where?: string
+  /** The text, as written, that picks at run time the folder that holds the name, or the folder that renders it: present when the task writes the name only if that text picks it. */
+  readonly through?: string
+  readonly reads: ReadonlyArray<NameRead>
+}
+
+export interface WrittenName<P> extends NameText {
+  readonly prop: StringPropOf<P>
+}
 
 export type ReferenceValue = BlockId | ReadonlyArray<BlockId>
 
@@ -603,6 +627,11 @@ export interface TaskBlock<
   readonly fields?: (p: P, files: RunbookTexts) => Effect.Effect<FormSpec, PropErrors>
   readonly inheritsFields?: true
   readonly paths?: (p: P, values: TaskValues) => { readonly [Name in N]: RootedPath }
+  /** The names of the files and folders the task writes, each as the author wrote it before any value fills it, and the values each reads. A name that reads a sensitive value is refused: a name is shown wherever files are listed. A task that can't list every name it could write fails, and is refused when a name could read a sensitive value. */
+  readonly writtenNames?: (
+    p: P,
+    files: RunbookTexts,
+  ) => Result.Result<ReadonlyArray<WrittenName<P>>, PropError>
   readonly repository?: N
   readonly listsRepository?: (p: P) => boolean
   readonly question?: TaskQuestion<P, N, C, R>
@@ -928,6 +957,7 @@ export const BEFORE_TRUST = {
   outputs: true,
   fields: true,
   paths: true,
+  writtenNames: true,
   scripts: true,
   scriptLanguage: true,
   timeLimit: true,

@@ -61,6 +61,7 @@ export type BehaviourChange =
   | "unnamedGitCredential"
   | "cliInstallHint"
   | "hostPickConfirms"
+  | "sensitiveFileNames"
   | "strictBoilerplateConfig"
 
 interface Change {
@@ -433,6 +434,14 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "It looks at that host alone and offers what it finds there to confirm with Use this login; nothing found leaves the form on the host picked. Switch host's form looks at none",
     unpinned:
       "No baseline fixture can pick a host, and the old e2e spec that picks one (electron/e2e/vcs-auth.spec.ts:391's restart) checks only its recent badge, which recentHosts drops. packages/core/src/engine/credentials.test.ts, packages/app-renderer/src/authView.test.tsx and e2e/git-auth.spec.ts test the new behaviour.",
+  },
+  sensitiveFileNames: {
+    before:
+      "A Template or a TemplateInline writes a file or folder whose name reads a sensitive field or output, so the secret is in the name, which every list of files shows",
+    after:
+      "A name that reads a field marked sensitive, a field whose default reads one, or an output a block declares sensitive is a configuration error that names the name and the value it reads; one that reads an output a script marks sensitive as it runs fails the run, and the next-files preview, before anything is written. A dependency whose `template-url` holds a value is judged against each folder it could render. A name that reads no sensitive value renders as before",
+    unpinned:
+      "No baseline fixture or old e2e spec writes a name from a sensitive value: the templated names under testdata/ read DefaultRegion, RootTerragruntFileName, AccountName, AwsRegion and ModuleName, none declared sensitive or derived from a sensitive field, no TemplateInline outputPath there holds a {{ }}, and the one fixture with a sensitive field (kitchen-sink) names no file from it. blocks/template/sensitiveNames.test.ts, blocks/template/block.test.ts and blocks/template-inline/block.test.ts, with the fixtures in blocks/template/testdata/sensitive-names, blocks/template/testdata/sensitive-output-names and blocks/template-inline/testdata/sensitive-path, test the new behaviour.",
   },
   strictBoilerplateConfig: {
     before:

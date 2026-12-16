@@ -44,7 +44,7 @@ describe("runbooks test, on a runbook with an inline template", () => {
     expect(out).toContain("✓ generate-the-default")
     expect(out).toContain("✓ misconfigured")
     expect(out).toContain("✓ values")
-    expect(out).toContain("Results: 4 passed, 0 failed")
+    expect(out).toContain("Results: 5 passed, 0 failed")
     expect(code).toBe(0)
     expect(nodeFs.readdirSync(home)).toEqual([])
   }, 60_000)

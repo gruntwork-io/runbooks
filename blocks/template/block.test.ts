@@ -2,10 +2,11 @@ import { describe, expect, it, spyOn } from "bun:test"
 import path from "node:path"
 import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { RE2JS } from "re2js"
-import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
+import { BlockId, defineTask, TaskFailed } from "@runbooks/blocks-core/contract"
 import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { ConfigError, ConfigWarning } from "@runbooks/core/document/configError"
+import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
@@ -23,6 +24,11 @@ import {
   type BoilerplateRendererShape,
 } from "@runbooks/core/services/BoilerplateRenderer"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
+import {
+  DYNAMIC_SECRET,
+  DYNAMIC_TEMPLATE,
+  dynamicTemplateFolders,
+} from "@runbooks/core/test-utils/dynamicTemplateFolders"
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
 import {
   memorySessionDatabase,
@@ -79,6 +85,44 @@ const publisher = defineTask({
     Stream.make(
       { _tag: "Output", key: "account", value: "1234" },
       { _tag: "Output", key: "token", value: p.secret ?? "t0ken" },
+    ),
+  instruction: () => [],
+})
+
+const mintRuns = new Map<string, number>()
+
+const mint = defineTask({
+  name: "Mint",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({
+    label: Schema.String,
+    marksFrom: Schema.Int,
+  }),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: ["process"],
+  outputs: () => ({ key: { sensitive: false }, open: { sensitive: false } }),
+  run: (p, input) =>
+    Stream.fromEffectDrain(
+      Effect.gen(function* () {
+        const runs = (mintRuns.get(p.label) ?? 0) + 1
+        mintRuns.set(p.label, runs)
+        const at = input.env["RUNBOOK_OUTPUT"]
+        if (at === undefined)
+          return yield* new TaskFailed({ message: "The run has no outputs file." })
+        const fs = yield* FileSystem
+        const marked = runs >= p.marksFrom ? "sensitive:" : ""
+        yield* fs
+          .appendFile(Redacted.value(at), `${marked}key=Mint-s3cr3t-${runs}\nopen=open-${runs}\n`)
+          .pipe(
+            Effect.mapError(
+              () => new TaskFailed({ message: "The outputs file could not be written." }),
+            ),
+          )
+      }),
     ),
   instruction: () => [],
 })
@@ -263,7 +307,13 @@ const withSession = <A>(
       }).pipe(
         Effect.provide(
           serveEngine({
-            registry: { ...TOY_REGISTRY, Template: template, Echo: echo, Publish: publisher },
+            registry: {
+              ...TOY_REGISTRY,
+              Template: template,
+              Echo: echo,
+              Publish: publisher,
+              Mint: mint,
+            },
             appVersion: "0.31.0",
             workingFolders: "/work",
             stateFolders: "/state",
@@ -1248,7 +1298,7 @@ describe("Template's Generate", () => {
     expect(text).toBe('name = "main"\ncidr = "10.0.0.0/16"\n')
   })
 
-  it("gives the render the outputs only a file's name reads, a sensitive one too", async () => {
+  it("gives the render the outputs only a file's name reads", async () => {
     const variables = await withSession(
       [
         '<Publish id="account" secret="s3cret" />',
@@ -1263,11 +1313,11 @@ describe("Template's Generate", () => {
       {
         files: {
           "templates/vpc/boilerplate.yml": "variables: []\n",
-          "templates/vpc/{{ .outputs.account.token }}.txt": "plain\n",
+          "templates/vpc/{{ .outputs.account.account }}.txt": "plain\n",
         },
       },
     )
-    expect(variables).toMatchObject({ outputs: { account: { token: "s3cret" } } })
+    expect(variables).toMatchObject({ outputs: { account: { account: "1234" } } })
   })
 
   it("reads the forms its inputsId names, then its own, a name both have the read form's, and the outputs its files read, a sensitive one too", async () => {
@@ -1756,24 +1806,22 @@ describe("Template's Generate", () => {
     expect(said.join("\n")).not.toContain(SECRET)
   })
 
-  it("shows a refused file's path a sensitive output fills redacted", async () => {
-    const SECRET = "FAKESECRET1234"
+  it("shows a refused file's path an output fills redacted", async () => {
+    const SECRET = "Mint-s3cr3t"
     const runbook = [
-      `<Publish id="account" secret="out-${SECRET}" />`,
+      '<Mint id="mint" label="refused" marksFrom={99} />',
       '<Template id="vpc" path="templates/dir" />',
     ].join("\n\n")
     const base = fileSystemOf(runbook, {
       "templates/dir/boilerplate.yml": "variables: []\n",
-      "templates/dir/{{ .outputs.account.token }}/config": "plain\n",
+      "templates/dir/{{ .outputs.mint.key }}/config": "plain\n",
     })
     const fs: FileSystemShape = {
       ...base,
       isContainedInReal: (file, container) =>
-        file.includes(`out-${SECRET}`)
-          ? Effect.succeed(false)
-          : base.isContainedInReal(file, container),
+        file.includes(SECRET) ? Effect.succeed(false) : base.isContainedInReal(file, container),
     }
-    const ran = await withSession(runbook, (s) => Effect.andThen(s.run("account"), s.run("vpc")), {
+    const ran = await withSession(runbook, (s) => Effect.andThen(s.run("mint"), s.run("vpc")), {
       fs,
     })
     expect(ran).toEqual({
@@ -2066,4 +2114,579 @@ describe("Template's patterns compile once for the document", () => {
       compile.mockRestore()
     }
   })
+})
+
+describe("a name Template writes that reads a sensitive value", () => {
+  const TOKEN = ["  - name: Token", "    type: string", "    sensitive: true"]
+  const configOf = (
+    variables: ReadonlyArray<string>,
+    depends?: {
+      readonly folder: string
+      readonly url?: string
+      readonly each?: string
+      readonly eachNull?: true
+      readonly inherit?: false
+    },
+  ) =>
+    [
+      ...(variables.length === 0 ? ["variables: []"] : ["variables:", ...variables]),
+      ...(depends === undefined
+        ? []
+        : [
+            "dependencies:",
+            "  - name: dep",
+            `    template-url: "{{ templateFolder }}/../${depends.url ?? "dep"}"`,
+            `    output-folder: "${depends.folder}"`,
+            ...(depends.each === undefined ? [] : [`    for_each_reference: ${depends.each}`]),
+            ...(depends.eachNull === true ? ["    for_each: null"] : []),
+            ...(depends.inherit === false ? ["    dont-inherit-variables: true"] : []),
+          ]),
+      "",
+    ].join("\n")
+
+  const DYNAMIC_URL = "{{ templateFolder }}/../{{ .Kind }}"
+  const dynamicConfig = (
+    literal: string,
+    kind: string,
+    {
+      url = DYNAMIC_URL,
+      inherit = true,
+    }: { readonly url?: string; readonly inherit?: boolean } = {},
+  ) =>
+    [
+      "variables:",
+      ...TOKEN,
+      "  - name: Kind",
+      "    type: string",
+      `    default: ${kind}`,
+      "dependencies:",
+      "  - name: lit",
+      `    template-url: "{{ templateFolder }}/../${literal}"`,
+      "    output-folder: lit",
+      "    dont-inherit-variables: true",
+      "  - name: dyn",
+      `    template-url: "${url}"`,
+      "    output-folder: dyn",
+      ...(inherit ? [] : ["    dont-inherit-variables: true"]),
+      "",
+    ].join("\n")
+
+  interface Case {
+    readonly reads?: string
+    readonly variables?: ReadonlyArray<string>
+    readonly named?: string
+    readonly depends?: Parameters<typeof configOf>[1]
+    readonly config?: string
+    readonly says?: {
+      readonly written: string
+      readonly lookup: string
+      readonly folder?: string
+      readonly url?: string
+    }
+  }
+
+  const DEP_OWN_SAYS = {
+    written: "{{ .Token }}.txt",
+    lookup: ".Token",
+    folder: "templates/dep_own",
+    url: DYNAMIC_URL,
+  }
+
+  const CASES: Readonly<Record<string, Case>> = {
+    own_file: {
+      variables: TOKEN,
+      named: "{{ .Token }}.txt",
+      says: { written: "{{ .Token }}.txt", lookup: ".Token" },
+    },
+    own_derived: {
+      variables: [...TOKEN, "  - name: Shout", "    default: '{{ .Token | upper }}'"],
+      named: "{{ .Shout }}.txt",
+      says: { written: "{{ .Shout }}.txt", lookup: ".Shout" },
+    },
+    field_part: {
+      reads: "cfg",
+      named: "app-{{ .Token }}.txt",
+      says: { written: "app-{{ .Token }}.txt", lookup: ".Token" },
+    },
+    derived_folder: {
+      reads: "cfg",
+      named: "{{ .Shout }}/inner.txt",
+      says: { written: "{{ .Shout }}/inner.txt", lookup: ".Shout" },
+    },
+    inputs_nested: {
+      reads: "cfg",
+      named: "keys/deep/{{ .inputs.Token }}/a.txt",
+      says: { written: "keys/deep/{{ .inputs.Token }}/a.txt", lookup: ".inputs.Token" },
+    },
+    output_file: {
+      named: "{{ .outputs.account.token }}.txt",
+      says: { written: "{{ .outputs.account.token }}.txt", lookup: ".outputs.account.token" },
+    },
+    own_output_folder: {
+      variables: TOKEN,
+      depends: { folder: "{{ .Token }}" },
+      says: { written: "{{ .Token }}", lookup: ".Token" },
+    },
+    own_each: {
+      variables: ["  - name: Keys", "    type: list", "    sensitive: true"],
+      depends: { folder: "{{ .__each__ }}", each: "Keys" },
+      says: { written: "{{ .__each__ }}", lookup: "Keys" },
+    },
+    own_each_null: {
+      variables: ["  - name: Keys", "    type: list", "    sensitive: true"],
+      depends: { folder: "{{ .__each__ }}", each: "Keys", eachNull: true },
+      says: { written: "{{ .__each__ }}", lookup: "Keys" },
+    },
+    inherited: {
+      variables: TOKEN,
+      depends: { folder: "inherited", url: "dep_named" },
+      says: { written: "{{ .Token }}.txt", lookup: ".Token", folder: "templates/dep_named" },
+    },
+    content_only: { variables: TOKEN },
+    plain_name: { reads: "cfg", named: "{{ .Plain }}.txt" },
+    open_output: { named: "{{ .outputs.account.account }}.txt" },
+    dont_inherit: {
+      variables: TOKEN,
+      depends: { folder: "own", url: "dep_own", inherit: false },
+    },
+    dynamic_url: { config: dynamicConfig("dep_own", "dep_own"), says: DEP_OWN_SAYS },
+    dynamic_elsewhere: { config: dynamicConfig("dep_own", "dep"), says: DEP_OWN_SAYS },
+    dynamic_open: { config: dynamicConfig("dep_plain", "dep_plain") },
+    dynamic_deep: {
+      config: dynamicConfig("dep_deep", "dep_deep"),
+      says: {
+        ...DEP_OWN_SAYS,
+        written: "inner/most/{{ .Token }}.txt",
+        folder: "templates/dep_deep",
+      },
+    },
+    dynamic_dont_inherit: { config: dynamicConfig("dep_own", "dep_own", { inherit: false }) },
+  }
+
+  const loadFiles = (): Record<string, string> => {
+    const files: Record<string, string> = {
+      "templates/dep/boilerplate.yml": "variables: []\n",
+      "templates/dep/d.txt": "d\n",
+      "templates/dep_named/boilerplate.yml": "variables: []\n",
+      "templates/dep_named/{{ .Token }}.txt": "named\n",
+      "templates/dep_own/boilerplate.yml":
+        "variables:\n  - name: Token\n    type: string\n    default: own\n",
+      "templates/dep_own/{{ .Token }}.txt": "named\n",
+      "templates/dep_plain/boilerplate.yml":
+        "variables:\n  - name: Name\n    type: string\n    default: plain\n",
+      "templates/dep_plain/{{ .Name }}.txt": "named\n",
+      "templates/dep_deep/boilerplate.yml": "variables: []\n",
+      "templates/dep_deep/d.txt": "d\n",
+      "templates/dep_deep/inner/most/boilerplate.yml": "variables: []\n",
+      "templates/dep_deep/inner/most/{{ .Token }}.txt": "named\n",
+    }
+    for (const [id, { variables, named, depends, config }] of Object.entries(CASES)) {
+      files[`templates/${id}/boilerplate.yml`] = config ?? configOf(variables ?? [], depends)
+      files[`templates/${id}/a.txt`] = "token={{ .Token }}\n"
+      if (named !== undefined) files[`templates/${id}/${named}`] = "named\n"
+    }
+    return files
+  }
+
+  const LOAD_RUNBOOK = [
+    [
+      '<Form id="cfg">',
+      "```yaml",
+      "- name: Token",
+      "  type: string",
+      "  sensitive: true",
+      "- name: Shout",
+      "  type: string",
+      "  default: '{{ .Token | upper }}'",
+      "- name: Plain",
+      "  type: string",
+      "```",
+      "</Form>",
+    ].join("\n"),
+    '<Publish id="account" />',
+    ...Object.entries(CASES).map(
+      ([id, { reads }]) =>
+        `<Template id="${id}" path="templates/${id}"${reads === undefined ? "" : ` inputsId="${reads}"`} />`,
+    ),
+  ].join("\n\n")
+
+  it("is a configuration error at load that names the name as written, its template, the value it reads and that it is sensitive, for each source and place, and no error where no name reads one", async () => {
+    const errors = await withSession(LOAD_RUNBOOK, (s) => Effect.succeed(errorsOf(s.blocks)), {
+      files: loadFiles(),
+    })
+    const found = new Map(errors as ReadonlyArray<[string, ReadonlyArray<[string, string]>]>)
+    expect(
+      Object.entries(CASES).map(([id, { says }]) => {
+        const listed = found.get(id) ?? []
+        return {
+          id,
+          codes: listed.map(([code]) => code),
+          missing:
+            says === undefined
+              ? []
+              : [
+                  says.written,
+                  says.folder ?? `templates/${id}`,
+                  says.lookup,
+                  "sensitive",
+                  ...(says.url === undefined ? [] : [says.url]),
+                ].filter((part) => !listed.some(([, message]) => message.includes(part))),
+        }
+      }),
+    ).toEqual(
+      Object.entries(CASES).map(([id, { says }]) => ({
+        id,
+        codes: says === undefined ? [] : ["badProp"],
+        missing: [],
+      })),
+    )
+    expect(found.size).toBe(Object.values(CASES).filter(({ says }) => says !== undefined).length)
+  })
+
+  it("quotes a name that reads a sensitive value, and the folder it is in, marked and cut, however they are written", async () => {
+    const hidden = `${String.fromCodePoint(0x202e)}a${String.fromCodePoint(0x200b)}b\nc\td`
+    const folder = `templates/t${hidden}${"y".repeat(1_500)}`
+    const names = [
+      `{{ .Token }}${hidden}${"x".repeat(3_000)}.txt`,
+      `${hidden}${"z".repeat(3_000)}/{{ .Token }}`,
+    ]
+    const messages = await withSession(
+      `<Template id="t" path="${folder}" />`,
+      (s) =>
+        Effect.succeed(
+          s.blocks.flatMap((block) =>
+            block._tag === "Misconfigured" ? block.errors.map((error) => error.message) : [],
+          ),
+        ),
+      {
+        files: {
+          [`${folder}/boilerplate.yml`]: configOf(TOKEN),
+          ...Object.fromEntries(names.map((name) => [`${folder}/${name}`, "named\n"])),
+        },
+      },
+    )
+    expect(messages.length).toBeGreaterThan(0)
+    expect(
+      messages.map((message) => ({
+        long: message.length > 2_000,
+        invisible: INVISIBLE_CHARACTER.test(message),
+        breaks: /[\n\r\t]/.test(message),
+        reads: message.includes(".Token") && message.includes("sensitive"),
+      })),
+    ).toEqual(messages.map(() => ({ long: false, invisible: false, breaks: false, reads: true })))
+  })
+
+  it("quotes a dynamic template-url that could reach a name reading a sensitive value marked and cut, however it is written", async () => {
+    const url = `${DYNAMIC_URL}\\u202ea\\u200bb\\nc\\td${"u".repeat(3_000)}`
+    const messages = await withSession(
+      '<Template id="t" path="templates/t" />',
+      (s) =>
+        Effect.succeed(
+          s.blocks.flatMap((block) =>
+            block._tag === "Misconfigured" ? block.errors.map((error) => error.message) : [],
+          ),
+        ),
+      {
+        files: {
+          ...loadFiles(),
+          "templates/t/boilerplate.yml": dynamicConfig("dep_own", "dep_own", { url }),
+        },
+      },
+    )
+    expect(messages.length).toBeGreaterThan(0)
+    expect(
+      messages.map((message) => ({
+        long: message.length > 2_000,
+        invisible: INVISIBLE_CHARACTER.test(message),
+        breaks: /[\n\r\t]/.test(message),
+        reads: [DYNAMIC_URL, ".Token", "sensitive"].every((part) => message.includes(part)),
+      })),
+    ).toEqual(messages.map(() => ({ long: false, invisible: false, breaks: false, reads: true })))
+  })
+
+  it("refuses to run a Template whose dynamic template-url could write a name that reads a sensitive value, and renders one whose reachable names read none", async () => {
+    const seen = await withSession(
+      ["dynamic_url", "dynamic_open"]
+        .map((id) => `<Template id="${id}" path="templates/${id}" />`)
+        .join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          const refused = yield* s.client.RunBlock({
+            session: s.session,
+            block: blockId("dynamic_url"),
+          })
+          yield* s.set("dynamic_open", { Token: "open-token" })
+          const ended = yield* s.run("dynamic_open")
+          const rendered = s.renders.map(({ templateDir }) => path.posix.basename(templateDir))
+          return { refused, ended, rendered: [...new Set(rendered)] }
+        }),
+      { files: loadFiles() },
+    )
+    expect(seen).toEqual({
+      refused: { _tag: "Refused", reason: { _tag: "Misconfigured" } },
+      ended: { _tag: "Done", outcome: "success" },
+      rendered: ["dynamic_open"],
+    })
+  })
+
+  const RUN_FILES = (named: string | undefined, depends?: Parameters<typeof configOf>[1]) => ({
+    "templates/dep/boilerplate.yml": "variables: []\n",
+    "templates/dep/d.txt": "d\n",
+    "templates/t/boilerplate.yml": configOf([], depends),
+    "templates/t/a.txt": "plain\n",
+    ...(named === undefined ? {} : { [`templates/t/${named}`]: "named\n" }),
+  })
+
+  const runMarked = (label: string, marksFrom: number) =>
+    [
+      `<Mint id="mint" label="${label}" marksFrom={${marksFrom}} />`,
+      '<Template id="t" path="templates/t" />',
+    ].join("\n\n")
+
+  it("fails its run before anything renders when an output a script marks sensitive fills a file's name or a dependency's folder, naming the lookup and never the value", async () => {
+    const shapes = {
+      file: { named: "{{ .outputs.mint.key }}.txt", written: "{{ .outputs.mint.key }}.txt" },
+      outputFolder: {
+        depends: { folder: "{{ .outputs.mint.key }}" },
+        written: "{{ .outputs.mint.key }}",
+      },
+    } as const
+    for (const [shape, { written, ...made }] of Object.entries(shapes)) {
+      const seen = await withSession(
+        runMarked(`run-${shape}`, 1),
+        (s) =>
+          Effect.gen(function* () {
+            expect(yield* s.run("mint")).toEqual({ _tag: "Done", outcome: "success" })
+            const ended = yield* s.run("t")
+            const out = `/work/${s.session}/generated`
+            return {
+              ended,
+              renders: s.renders.length,
+              wrote: yield* s.fs.exists(`${out}/a.txt`),
+              agent: JSON.stringify(
+                yield* s.agent.GetBlock({ session: s.session, block: blockId("t") }),
+              ),
+            }
+          }),
+        {
+          files: RUN_FILES(
+            "named" in made ? made.named : undefined,
+            "depends" in made ? made.depends : undefined,
+          ),
+          settings: { agentAccess: true, confirmAgentRuns: false },
+        },
+      )
+      const message = seen.ended?._tag === "Failed" ? seen.ended.error.message : ""
+      expect({
+        shape,
+        status: seen.ended?._tag,
+        renders: seen.renders,
+        wrote: seen.wrote,
+        missing: [written, "templates/t", ".outputs.mint.key", "sensitive"].filter(
+          (part) => !message.includes(part),
+        ),
+        leaks: [message, seen.agent].some((text) => text.includes("Mint-s3cr3t")),
+      }).toEqual({ shape, status: "Failed", renders: 0, wrote: false, missing: [], leaks: false })
+    }
+  })
+
+  it("fails the next files' preview, never showing the value, once an output it read before is marked sensitive", async () => {
+    const seen = await withSession(
+      runMarked("preview", 2),
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("mint")
+          const generated = yield* s.run("t")
+          const before = s.renders.length
+          yield* s.run("mint")
+          const at = s.blocks.findIndex(({ id }) => id === "t")
+          let shown: unknown
+          for (let tries = 0; tries < 2000; tries++) {
+            const view = yield* s.client.GetSession({ session: s.session })
+            shown = view.shown.find((one) => one.index === at)?.nextFiles
+            if (shown !== undefined && (shown as { _tag: string })._tag === "Failed") break
+            yield* Effect.sleep("1 millis")
+          }
+          return { generated, shown, renders: s.renders.length - before }
+        }),
+      { files: RUN_FILES("{{ .outputs.mint.key }}.txt") },
+    )
+    const message =
+      typeof seen.shown === "object" && seen.shown !== null && "message" in seen.shown
+        ? String(seen.shown.message)
+        : ""
+    expect({
+      generated: seen.generated,
+      tag: (seen.shown as { _tag?: string } | undefined)?._tag,
+      renders: seen.renders,
+      missing: [".outputs.mint.key", "sensitive"].filter((part) => !message.includes(part)),
+      leaks: message.includes("Mint-s3cr3t"),
+    }).toEqual({
+      generated: { _tag: "Done", outcome: "success" },
+      tag: "Failed",
+      renders: 0,
+      missing: [],
+      leaks: false,
+    })
+  }, 30_000)
+
+  it("renders a name an output fills that no script marks sensitive", async () => {
+    const seen = await withSession(
+      runMarked("open", 99),
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("mint")
+          const ended = yield* s.run("t")
+          return { ended, wrote: yield* s.fs.exists(`/work/${s.session}/generated/open-1.txt`) }
+        }),
+      { files: RUN_FILES("{{ .outputs.mint.open }}.txt") },
+    )
+    expect(seen).toEqual({ ended: { _tag: "Done", outcome: "success" }, wrote: true })
+  })
+})
+
+describe("a Template whose dynamic template-urls could render more folders than Runbooks checks", () => {
+  const CHECKS_EVERY = "can't check every name"
+  const opened = (files: Record<string, string>, before = "") =>
+    withSession(
+      `${before}<Template id="app" path="${DYNAMIC_TEMPLATE}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          const errors = s.blocks.flatMap((block) =>
+            block._tag === "Misconfigured"
+              ? block.errors.map(({ code, message }) => ({ code, message }))
+              : [],
+          )
+          const started = yield* s.client.RunBlock({ session: s.session, block: blockId("app") })
+          const ended =
+            started._tag === "Started"
+              ? statusOf(
+                  (yield* s.client.WaitForBlock({
+                    session: s.session,
+                    block: blockId("app"),
+                    timeoutMillis: 10_000,
+                  })).block,
+                )
+              : undefined
+          return { errors, started: started._tag, ended, renders: s.renders.length }
+        }),
+      { files },
+    )
+
+  it("is a configuration error at load saying Runbooks can't check every name, and its run is refused with nothing rendered, when a value it reads is sensitive, and loads and renders when none is", async () => {
+    const sensitive = await opened(dynamicTemplateFolders(400))
+    const plain = await opened(dynamicTemplateFolders(400, { sensitive: false }))
+    expect({
+      codes: sensitive.errors.map(({ code }) => code),
+      says: sensitive.errors.map(({ message }) => message.includes(CHECKS_EVERY)),
+      leaks: JSON.stringify(sensitive.errors).includes(DYNAMIC_SECRET),
+      started: sensitive.started,
+      renders: sensitive.renders,
+      plain: { ...plain, renders: plain.renders > 0 },
+    }).toEqual({
+      codes: ["badProp"],
+      says: [true],
+      leaks: false,
+      started: "Refused",
+      renders: 0,
+      plain: {
+        errors: [],
+        started: "Started",
+        ended: { _tag: "Done", outcome: "success" },
+        renders: true,
+      },
+    })
+  }, 30_000)
+
+  it("names the sensitive name a dynamic template-url could write when its folders are few enough to check, and renders the same template when no value it reads is sensitive", async () => {
+    const named = await opened(dynamicTemplateFolders(10))
+    const plain = await opened(dynamicTemplateFolders(10, { sensitive: false }))
+    expect({
+      codes: named.errors.map(({ code }) => code),
+      missing: [
+        "{{ .__each__ }}.txt",
+        `${DYNAMIC_TEMPLATE}/subs/zzzz`,
+        "Secrets",
+        "sensitive",
+        "{{ templateFolder }}/subs/{{ .Kind }}",
+      ].filter((part) => !named.errors.some(({ message }) => message.includes(part))),
+      checksEvery: named.errors.some(({ message }) => message.includes(CHECKS_EVERY)),
+      started: named.started,
+      renders: named.renders,
+      plain: { ...plain, renders: plain.renders > 0 },
+    }).toEqual({
+      codes: ["badProp"],
+      missing: [],
+      checksEvery: false,
+      started: "Refused",
+      renders: 0,
+      plain: {
+        errors: [],
+        started: "Started",
+        ended: { _tag: "Done", outcome: "success" },
+        renders: true,
+      },
+    })
+  })
+
+  it("is a configuration error at load when another block declares a sensitive output, though no value the template's own form holds is", async () => {
+    const seen = await opened(
+      dynamicTemplateFolders(400, { sensitive: false }),
+      '<Publish id="account" />\n\n',
+    )
+    expect({
+      codes: seen.errors.map(({ code }) => code),
+      says: seen.errors.map(({ message }) => message.includes(CHECKS_EVERY)),
+      started: seen.started,
+      renders: seen.renders,
+    }).toEqual({ codes: ["badProp"], says: [true], started: "Refused", renders: 0 })
+  }, 30_000)
+
+  it("loads when nothing is declared sensitive, and fails its run before anything renders once a script marks an output sensitive, never showing the value, and renders when no script marks one", async () => {
+    const run = (label: string, marksFrom: number) =>
+      withSession(
+        [
+          `<Mint id="mint" label="${label}" marksFrom={${marksFrom}} />`,
+          `<Template id="app" path="${DYNAMIC_TEMPLATE}" />`,
+        ].join("\n\n"),
+        (s) =>
+          Effect.gen(function* () {
+            const errors = errorsOf(s.blocks)
+            const minted = yield* s.run("mint")
+            const ended = yield* s.run("app")
+            return {
+              errors,
+              minted,
+              ended: ended?._tag,
+              message: ended?._tag === "Failed" ? ended.error.message : "",
+              renders: s.renders.length,
+            }
+          }),
+        {
+          files: dynamicTemplateFolders(400, {
+            sensitive: false,
+            text: "{{ .outputs.mint.key }}\n",
+          }),
+        },
+      )
+    const marked = await run("limit-marked", 1)
+    const open = await run("limit-open", 99)
+    expect({
+      errors: marked.errors,
+      minted: marked.minted,
+      ended: marked.ended,
+      says: marked.message.includes(CHECKS_EVERY),
+      leaks: marked.message.includes("Mint-s3cr3t"),
+      renders: marked.renders,
+      open: { errors: open.errors, ended: open.ended, renders: open.renders > 0 },
+    }).toEqual({
+      errors: [],
+      minted: { _tag: "Done", outcome: "success" },
+      ended: "Failed",
+      says: true,
+      leaks: false,
+      renders: 0,
+      open: { errors: [], ended: "Done", renders: true },
+    })
+  }, 30_000)
 })

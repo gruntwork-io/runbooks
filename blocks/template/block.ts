@@ -24,6 +24,7 @@ import {
   dependencyConfigs,
   dependencyFolders,
 } from "@runbooks/core/domain/boilerplate/dependencies"
+import { nameLookups } from "@runbooks/core/domain/boilerplate/nameLookups"
 import {
   boilerplateFileIn,
   ignoredInFile,
@@ -277,6 +278,11 @@ export const template = defineTask({
         ? { root: "repository" as const, path: "." }
         : { root: "generated" as const, path: "." },
   }),
+  writtenNames: (p, texts) =>
+    nameLookups(p.path, texts).pipe(
+      Result.map((names) => names.map((name) => ({ ...name, prop: "path" as const }))),
+      Result.mapError((message) => new PropError({ prop: "path", message })),
+    ),
   renderOutput: renderTemplate,
   run: write,
   instruction: (p, reads) => instruction(p, reads.values),

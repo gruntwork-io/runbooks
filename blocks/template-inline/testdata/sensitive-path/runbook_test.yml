@@ -1,0 +1,27 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: a path that reads a sensitive field is a configuration error, one that reads an output marked sensitive fails its run, and a plain value fills the path
+    inputs:
+      form.Token: Field-s3cr3t-6
+      form.Name: plain-name
+    steps:
+      - block: by_field
+        expect: config_error
+        error_contains: "keys/{{ .inputs.Token }}.txt"
+      - block: by_derived
+        expect: config_error
+        error_contains: "{{ .inputs.Shout }}.txt"
+      - block: mint
+        expect: success
+      - block: by_run
+        expect: fail
+      - block: form
+        expect: success
+      - block: by_name
+        expect: success
+        assertions:
+          - type: file_exists
+            path: named/plain-name.txt
