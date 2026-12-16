@@ -55,9 +55,12 @@ function secretSpans(
   whole: ReadonlySet<string>,
 ): Span[] {
   const spans: Span[] = []
-  for (const secret of secrets)
+  for (const secret of secrets) {
     for (const found of text.matchAll(literal(secret)))
       spans.push([found.index, found.index + found[0].length])
+    for (let at = text.indexOf(secret); at >= 0; at = text.indexOf(secret, at + secret.length))
+      spans.push([at, at + secret.length])
+  }
   const start = text.length - text.trimStart().length
   const end = text.trimEnd().length
   if (start < end && whole.has(text.slice(start, end).toLowerCase())) spans.push([start, end])
@@ -109,21 +112,27 @@ function withoutSplitting(text: string): {
 }
 
 /**
- * Replaces each secret in `input` with `mark`, whatever its case, split or not by a character a reader doesn't see. A value of `MIN_SECRET_LENGTH` characters or more is replaced inside a text, a shorter one only where it is the whole text, less the space around it. A value is taken after its own trim.
+ * Replaces each secret in `input` with `mark`, whatever its case, split or not by a character a reader doesn't see. A value of `MIN_SECRET_LENGTH` characters or more, counted with the space around it, is replaced inside a text, a shorter one only where it is the whole text, less the space around it. Both match with and without that space, and a half of a surrogate pair at either end matches inside a whole pair.
  */
 export function redactSecrets(
   input: string,
   values: Iterable<string> = [],
   { mark = "[REDACTED]" }: { readonly mark?: string } = {},
 ): string {
-  const wanted = [...knownSecrets, ...values]
-    .map((value) => value.replace(SPLITTING_RUN, "").trim())
-    .filter((value) => value !== "")
-  const secrets = wanted
-    .filter((value) => value.length >= MIN_SECRET_LENGTH)
-    .sort((a, b) => b.length - a.length)
+  const wanted = [...knownSecrets, ...values].map((value) => value.replace(SPLITTING_RUN, ""))
+  const secrets = Array.from(
+    new Set(
+      wanted
+        .filter((value) => value.length >= MIN_SECRET_LENGTH)
+        .flatMap((value) => [value, value.trim()])
+        .filter((value) => value !== ""),
+    ),
+  ).sort((a, b) => b.length - a.length)
   const whole = new Set(
-    wanted.filter((value) => value.length < MIN_SECRET_LENGTH).map((value) => value.toLowerCase()),
+    wanted
+      .filter((value) => value.length < MIN_SECRET_LENGTH)
+      .map((value) => value.trim().toLowerCase())
+      .filter((value) => value !== ""),
   )
   const { visible, inText } = withoutSplitting(input)
   let output = ""
