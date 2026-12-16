@@ -40,6 +40,12 @@ const BASE_SETTLE_MILLIS = 300
 const endedOf = ({ state }: StateReply): "merged" | "closed" | undefined =>
   state === "merged" || state === "closed" ? state : undefined
 
+const endedBy = (
+  found: PullRequestFindings,
+  known: StateReply | undefined,
+): "merged" | "closed" | undefined =>
+  known === undefined || known.state === undefined ? found.ended : endedOf(known)
+
 const baseOf = (fields: ReadonlyArray<FieldView> | undefined): string | undefined => {
   const field = fields?.find(({ name }) => name === fieldsFor("PR").baseBranch)
   return field?.type === "string" &&
@@ -130,7 +136,8 @@ export function GitPullRequestView({
       : listedState._tag === "Listed"
         ? listedState.value
         : undefined
-  const pushOffered = known === undefined || (endedOf(known) === undefined && known.branchLocal)
+  const ended = opened === undefined ? undefined : endedBy(opened, known)
+  const pushOffered = ended === undefined && (known === undefined || known.branchLocal)
   const labels = useReply(lookup, asks && opened === undefined ? LABELS : undefined, LabelsReply, {
     attempt,
   })
@@ -477,7 +484,7 @@ function Opened({
       {oneLine(opened.branch)}
     </code>
   )
-  const ended = known === undefined ? undefined : endedOf(known)
+  const ended = endedBy(opened, known)
   const branchGone = ended === undefined && known !== undefined && !known.branchLocal
   const pushOffered = ended === undefined && !branchGone
   const tone = ended === undefined ? "text-success-muted-foreground" : "text-warning-foreground"

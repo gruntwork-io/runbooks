@@ -223,7 +223,7 @@ const refuseEndedRequest = (
     if (openedFrom !== branch || provider !== at.provider || !isRequestOf(url, at)) return
     const state = yield* Effect.option(requestState(at, number))
     if (Option.isNone(state) || state.value === "open") return
-    emit({ _tag: "Findings", findings: earlier.value })
+    emit({ _tag: "Findings", findings: { ...earlier.value, ended: state.value } })
     const noun = NOUN[provider]
     return yield* failed(
       `${noun.abbrev} ${provider === "gitlab" ? "!" : "#"}${number}, from ${namedWord(branch, MAX_BRANCH_CHARS)}, was ${state.value === "merged" ? "merged" : "closed without being merged"}, so Git Push can't add to it. Nothing was pushed. Empty Branch Name, or enter another, and run again.`,
