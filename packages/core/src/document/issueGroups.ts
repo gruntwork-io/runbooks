@@ -16,7 +16,6 @@ export interface IssueGroup {
   readonly suggestion?: string
   /** What the group stands for: its places, or the errors the one that counts the rest stands for. */
   readonly count: number
-  /** In document order. */
   readonly places: readonly [Location, ...Location[]]
 }
 
@@ -79,7 +78,6 @@ interface IssueSpot {
   readonly block: Location["block"]
 }
 
-/** One spot for each file and line a group's places start on, with the first block found there. */
 export function issueSpots({ places }: Pick<IssueGroup, "places">): ReadonlyArray<IssueSpot> {
   const spots = new Map<string, IssueSpot>()
   for (const { file, span, block } of places) {
@@ -89,7 +87,6 @@ export function issueSpots({ places }: Pick<IssueGroup, "places">): ReadonlyArra
   return [...spots.values()]
 }
 
-/** Each file once, in order of first appearance, with its lines: `line 610, templates/a.yml lines 18, 77`. `nameOf` gives a file's name, and none for the file named by nothing. */
 export function issueWhere(
   group: Pick<IssueGroup, "places">,
   nameOf: (file: string) => string | undefined,
