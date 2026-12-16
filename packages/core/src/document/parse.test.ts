@@ -614,6 +614,25 @@ describe("parseRunbook", () => {
       })
     })
 
+    it("keeps inline code that holds a one-line details whole, and opens the one-line details after it", () => {
+      const doc = parsed(
+        "text `a\n<details><summary>b</summary> c`\n\n<details><summary>A</summary>\n\nx\n\n</details>\n",
+      )
+      const [prose, details] = doc.tree.children ?? []
+      expect(JSON.stringify(prose)).toContain("a\\n<details><summary>b</summary> c")
+      expect(details).toMatchObject({
+        name: "details",
+        children: [{ name: "summary", children: [text("A")] }, paragraph("x")],
+      })
+    })
+
+    it("names a real unclosed details at its own line when a one-line details inside an expression comes first", () => {
+      const found = errors("{`a\n<details><summary>b</summary>`}\n\n<details>\n\nreal\n")
+      expect(found.map((e) => [e.location.span.start.line, e.message])).toEqual([
+        [4, expect.stringContaining("`<details>`")],
+      ])
+    })
+
     it("reports a syntax error after a one-line details at its own line, naming its span in the file's lines", () => {
       const found = errors(
         '<details><summary>A</summary>\n\nx\n\n</details>\n\nfine\n\n<Note title="x">\n\ntext\n',

@@ -43,6 +43,7 @@ describe("parseMdx", () => {
 
 describe("parseMdx of a <details> that opens with its <summary> on one line", () => {
   const DETAILS = "<details><summary>A</summary>\n\nx\n\n</details>\n"
+  const AT_TEXT = "<details><summary>b</summary>"
 
   const parsesOf = (source: string) => {
     const reader = spyOn(expressionWork, "expressionReader")
@@ -125,7 +126,7 @@ describe("parseMdx of a <details> that opens with its <summary> on one line", ()
     expect(closed?.type).toBe("paragraph")
     expect(closed?.children?.map((part) => part.name)).toEqual(["details"])
     expect(detailsOf(result.tree)).toHaveLength(1)
-    expect(parses).toBe(2)
+    expect(parses).toBe(3)
   })
 
   it("leaves a line in a code fence as written", () => {
@@ -138,7 +139,6 @@ describe("parseMdx of a <details> that opens with its <summary> on one line", ()
   })
 
   describe("keeps a line whose break would fall in the text of", () => {
-    const AT_TEXT = "<details><summary>b</summary>"
     const later = (written: string) => `${written}\n\n${DETAILS}`
 
     for (const [what, written, type, text] of [
@@ -178,11 +178,12 @@ ${AT_TEXT}\``,
     }
   })
 
-  it("takes two parses to open, three to open with a line left whole, and one where nothing is wrong", () => {
+  it("takes three parses to open a line it may split, and one where no line is a candidate", () => {
     const many = Array.from({ length: 8 }, () => DETAILS).join("\n")
     expect(parsesOf("# A\n").parses).toBe(1)
-    expect(parsesOf(DETAILS).parses).toBe(2)
-    expect(parsesOf(many).parses).toBe(2)
+    expect(parsesOf("<details>\n\nx\n").parses).toBe(1)
+    expect(parsesOf(DETAILS).parses).toBe(3)
+    expect(parsesOf(many).parses).toBe(3)
     expect(parsesOf(`{\`a\n<details><summary>b</summary>\`}\n\n${many}`).parses).toBe(3)
   })
 
@@ -195,7 +196,65 @@ ${AT_TEXT}\``,
         at: { line: 9, column: 1 },
       },
     })
-    expect(parses).toBe(2)
+    expect(parses).toBe(3)
+  })
+
+  it("keeps a one-line details opening inside inline code whole, and opens the one after it", () => {
+    const tree = treeOf(`text \`a\n${AT_TEXT} c\`\n\n${DETAILS}`)
+    const [paragraph] = tree.children ?? []
+    expect(paragraph?.children?.map((part) => [part.type, part.value])).toEqual([
+      ["text", "text "],
+      ["inlineCode", `a\n${AT_TEXT} c`],
+    ])
+    expect(paragraph?.children?.[1]?.position?.end.line).toBe(2)
+    expect(detailsOf(tree)).toEqual([
+      { at: [4, 1], summaryAt: [4, 10], summary: "summary", content: "x" },
+    ])
+  })
+
+  it("keeps a tag's attributes whole when a later one holds the line, in a tag of several lines", () => {
+    for (const [tag, second] of [
+      [`<Note a="x"\n  title="y\n${AT_TEXT}" />`, "title"],
+      [`<Note\n  a="x"\n  b={\`y\n${AT_TEXT}\`}\n/>`, "b"],
+    ] as const) {
+      const tree = treeOf(`${tag}\n\n${DETAILS}`)
+      const [note, details] = tree.children ?? []
+      expect(note?.attributes?.map((attribute) => attribute.name)).toEqual(["a", second])
+      expect(JSON.stringify(note?.attributes)).toContain(`y\\n${AT_TEXT}`)
+      expect(details?.position?.start.line).toBe(tag.split("\n").length + 2)
+      expect(detailsOf(tree)).toHaveLength(1)
+    }
+  })
+
+  describe("names a real unclosed <details> at its own line, though the line before it opens a one-line details inside", () => {
+    const REAL = "\n\n<details>\n\nreal\n"
+    for (const [what, written] of [
+      ["an expression that spreads attributes", `<Note {...{a: \`x\n${AT_TEXT}\`}} />`],
+      ["an export", `export const s = \`\n${AT_TEXT}\n\``],
+      ["a quoted attribute of several lines", `<Note title="x\n${AT_TEXT}" />`],
+      ["an expression", `{\`a\n${AT_TEXT}\`}`],
+    ] as const)
+      it(what, () => {
+        const { result } = parsesOf(written + REAL)
+        expect(result).toEqual({
+          problem: {
+            reason: expect.stringContaining("Expected a closing tag for `<details>`"),
+            at: { line: written.split("\n").length + 2, column: 1 },
+          },
+        })
+      })
+  })
+
+  it("names a real unclosed <details> at its own line when a one-line details inside code follows it, or a one-line details that opens", () => {
+    for (const rest of [`text \`a\n${AT_TEXT} c\`\n`, `${DETAILS}\ntext \`a\n${AT_TEXT} c\`\n`]) {
+      const { result } = parsesOf(`<details>\n\nreal\n\n${rest}`)
+      expect(result).toEqual({
+        problem: {
+          reason: expect.stringContaining("Expected a closing tag for `<details>` (1:1-1:10)"),
+          at: { line: 1, column: 1 },
+        },
+      })
+    }
   })
 
   it("reports an error in a later expression at its line after the lines split above it", () => {
