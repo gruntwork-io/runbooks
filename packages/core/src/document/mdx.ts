@@ -148,7 +148,7 @@ function splitDetailsOpenings(
   return { source: split.join("\n"), breaks }
 }
 
-/** Where MDX reads inline code, an expression, an ESM block or an attribute, from its tokens alone, so a tag left open does not fail the read. Undefined when the read throws. */
+/** Where MDX reads inline code, an expression, an ESM block or an attribute, from its tokens alone, so a tag left open does not fail the read. */
 function textSpans(source: string): ReadonlyArray<OffsetRange> | undefined {
   const spans: OffsetRange[] = []
   const none = () => {}

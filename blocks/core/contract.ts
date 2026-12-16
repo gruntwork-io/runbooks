@@ -334,7 +334,6 @@ export type TaskValues = ReadonlyMap<string, Redacted.Redacted<FieldValue>>
 
 export interface TaskReads {
   readonly values: TaskValues
-  /** The names of `values` that are fields not done: still rendering or waiting, or with an error. */
   readonly pending?: ReadonlySet<string>
   readonly outputs: BlockOutputs
   readonly files: RunbookTexts

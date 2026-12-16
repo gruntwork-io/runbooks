@@ -9,7 +9,6 @@ import {
 } from "../domain/exec/outputValues.ts"
 import { redactor } from "../domain/vcs/redact.ts"
 
-/** The same shape as `A`, with each string a plain or a sensitive one. */
 export type Holding<A> = A extends string
   ? OutputValue
   : A extends Option.Option<infer B>
@@ -18,7 +17,6 @@ export type Holding<A> = A extends string
       ? { readonly [K in keyof A]: Holding<A[K]> }
       : A
 
-/** A request whose strings are sensitive where they read a sensitive value: a read picks `revealRequest` or `maskRequest`. */
 export type HeldRequest = Holding<CredentialRequest>
 
 const isLeaf = (value: unknown): value is OutputValue =>
@@ -90,9 +88,7 @@ const pairLeaves = (use: unknown, shown: unknown): unknown => {
   return typeof shown === typeof use ? use : MISMATCH
 }
 
-/**
- * `use` is what a sign-in takes and `shown` what the same props give with each sensitive value masked: a string that differs is held as sensitive, and one that is equal stays plain. A value that is not a string and differs keeps `use`'s. It is undefined when the two differ in shape.
- */
+/** `shown` is `use` with each sensitive value masked: a string that differs is held as sensitive. Undefined when their shapes differ. */
 export const holdDifferences = (
   use: CredentialRequest,
   shown: CredentialRequest,
@@ -101,7 +97,6 @@ export const holdDifferences = (
   return held === MISMATCH ? undefined : (held as HeldRequest)
 }
 
-/** Holds each string of `use` that `redactor` masks for `values` as sensitive. */
 export const holdContaining = (
   use: CredentialRequest,
   values: ReadonlyArray<string>,

@@ -450,7 +450,6 @@ const isReference = (operand: Operand): operand is Reference => operand._tag !==
 const operandsOf = (condition: Condition): ReadonlyArray<Operand> =>
   condition._tag === "Set" ? [condition.operand] : [condition.left, condition.right]
 
-/** A block missing from `outputs` is not done, and a name in `pending` is a field not done. */
 export interface ValueSources {
   readonly values: TaskValues
   readonly outputs: BlockOutputs
@@ -703,9 +702,7 @@ export type Decided<A> =
   | { readonly _tag: "Value"; readonly value: A }
   | { readonly _tag: "Empty" | "Waiting" | "Missing" }
 
-/**
- * The one rule for a read that has no value. A read that picks a branch of what is done but holds no value is empty, so the condition takes `else`, and of what is not done it waits. What no form or block has is missing. A read that doesn't pick a branch gives its value, or is missing.
- */
+/** A deciding read of what is done but empty is empty, of what is not done it waits, and of what doesn't exist it is missing. */
 export function decidedRead<A>(value: A | undefined, at: Presence, decides: boolean): Decided<A> {
   if (decides && at === "notDone") return { _tag: "Waiting" }
   if (value !== undefined) return { _tag: "Value", value }

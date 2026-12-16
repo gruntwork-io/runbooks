@@ -12,7 +12,6 @@ export type RoleId =
       readonly _tag: "Pending"
       readonly blocks: ReadonlyArray<BlockId>
       readonly inputs: ReadonlyArray<string>
-      /** Inputs whose field is not done: rendering, waiting for an output, or with an error. */
       readonly waited?: ReadonlyArray<string>
     }
 

@@ -152,14 +152,12 @@ function patternsOf(values: ReadonlyArray<string>): Patterns {
   return { secrets, whole }
 }
 
-/** The registered secrets' patterns, compiled once until one is registered or cleared. */
 function knownPatterns(): Patterns {
   if (compiledKnown?.version !== knownVersion)
     compiledKnown = { version: knownVersion, patterns: patternsOf([...knownSecrets]) }
   return compiledKnown.patterns
 }
 
-/** The patterns of `values`, compiled once per list of values: a list over `MAX_COMPILED_KEY_CHARS` characters is compiled each time, and the least recently used of more than `MAX_COMPILED_LISTS` is dropped. The registered secrets are compiled apart, once for every list. */
 function patternsFor(values: ReadonlyArray<string>): Patterns {
   const key = JSON.stringify(values)
   const hit = compiledLists.get(key)
@@ -177,9 +175,7 @@ function patternsFor(values: ReadonlyArray<string>): Patterns {
   return made
 }
 
-/**
- * Replaces each secret in a text with `mark`, whatever its case, split or not by a character a reader doesn't see. A value of `MIN_SECRET_LENGTH` characters or more, counted with the space around it, is replaced inside a text as given, and without that space too when that leaves `MIN_SECRET_LENGTH` or more. What is shorter without the space is replaced only where it is the whole text, less the space around it, as is a value that was shorter to begin with. A half of a surrogate pair at either end matches inside a whole pair. A secret registered after it is made applies to the texts it is given from then on. With `valuesOnly`, only `values` are replaced: no registered secret and no token, URL credential or header.
- */
+/** Replaces each secret in a text with `mark`, whatever its case; a value under `MIN_SECRET_LENGTH` characters is masked only as the whole text. */
 export function redactor(
   values: Iterable<string> = [],
   {

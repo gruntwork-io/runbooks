@@ -473,10 +473,8 @@ const defaultsOf = (request: CredentialRequest, method: MethodView) =>
     ? request.methodDefaults[method.name]
     : undefined
 
-/** The defaults a sign-in form was given beyond the request's that the masker changes, by field: what a client reads of one stands for it. */
 type Filled = Readonly<Record<string, string>>
 
-/** The real texts among `reals` that `hide` shows as `sent`. None when `sent` is a real text itself. */
 const shownAs = (
   reals: ReadonlyArray<string>,
   hide: (text: string) => string,
@@ -490,7 +488,7 @@ type SignInFields =
   | { readonly fields: Fields }
   | { readonly alike: { readonly label: string; readonly shown: string; readonly count: number } }
 
-/** A field that comes back as the masked text of a sensitive default, of a default the form was filled with, or of the one choice that shows so, is what it stands for, untouched. Several choices that show alike are not told apart. */
+/** A field sent back as the masked text of a default or choice stands for the real one; choices that show alike are not told apart. */
 const signInFields = (
   method: MethodView,
   held: HeldRequest,
@@ -842,7 +840,6 @@ const stillTakes = (opened: Opened, request: CredentialRequest, source: string):
     }
   })
 
-/** Masks a provider's text: a held value as `MASK`, any other secret as `[REDACTED]`. `scrubberOf` makes the one. */
 type Scrub = (text: string) => string
 
 const shownWords = (text: string, scrub: Scrub): string => providerWords(scrub(text))
@@ -2283,7 +2280,6 @@ export function makeCredentials(
       }),
     )
 
-  /** Its `id` is the one the provider is asked about, not the one the row shows. */
   const fixableRow = (
     credential: Credential,
     state: Ready,

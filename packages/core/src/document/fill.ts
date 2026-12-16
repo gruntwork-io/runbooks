@@ -24,9 +24,7 @@ import {
 
 export const NOT_DONE: unique symbol = Symbol("NOT_DONE")
 
-/**
- * `undefined` is a value that doesn't exist at all, and `NOT_DONE` one that isn't there yet: a field still rendering or with an error, an output a block hasn't published. Only a fill in "use" waits for it, and one in "show" reads it as missing. A read with `decides` true, one that picks a branch, gives `""` for a value that exists and has nothing: a field with nothing at the path, a block that published without the key.
- */
+/** `undefined` is a value that doesn't exist, `NOT_DONE` one that isn't there yet: a field still rendering or with an error, an output not yet published. */
 export interface FillSources {
   readonly input: (
     path: ReadonlyArray<string>,
@@ -90,7 +88,6 @@ const lookupIn =
       : { value, sensitive: false }
   }
 
-/** Shown text never waits: a condition on what is not done reads as missing and takes `else`. In "use", what a fill waits for is listed in `waited`, and in `missing` beside what doesn't exist (`absent`), and its text leaves out the `if` that waits. */
 const shownOf = (
   text: string,
   sources: FillSources,
@@ -114,14 +111,11 @@ const shownOf = (
 }
 
 interface ReadsSensitive {
-  /** It read a sensitive value: "show" masks it in `value`, "use" keeps it. */
   readonly sensitive: boolean
 }
 
 export interface FilledText extends Filled<string>, ReadsSensitive {
-  /** What `missing` names that doesn't exist, as the references it reads. */
   readonly absent: ReadonlyArray<Reference>
-  /** What `missing` names that is not done yet, as the references it reads. */
   readonly waited: ReadonlyArray<Reference>
 }
 
@@ -258,7 +252,6 @@ export function fillJson(
 export interface MissingIn {
   readonly prop: string
   readonly written: string
-  /** What the read waits for, where it is not done yet rather than absent. */
   readonly waits?: Reference
 }
 
@@ -271,7 +264,6 @@ export interface FilledProps<P> {
   readonly value: P
   readonly missing: ReadonlyArray<MissingIn>
   readonly templated: ReadonlyArray<TemplatedIn>
-  /** The props that read a sensitive value; left out when none did. */
   readonly sensitive?: ReadonlyArray<string>
 }
 
@@ -281,7 +273,6 @@ export interface RefusedProp {
 }
 
 export interface EncodedFill {
-  /** Each prop as the schema encodes it, filled, not yet decoded. */
   readonly entries: Schema.Json
   readonly missing: ReadonlyArray<MissingIn>
   readonly templated: ReadonlyArray<TemplatedIn>

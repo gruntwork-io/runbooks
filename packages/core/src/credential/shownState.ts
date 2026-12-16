@@ -8,7 +8,6 @@ import { type Identity, MAX_FOUND_IN_CHARS, type MethodField, type Target } from
 
 declare const SHOWN: unique symbol
 
-/** A state with each held sensitive value masked: `shownState` is the only function that makes one. */
 export type ShownState = CredentialState & { readonly [SHOWN]: true }
 
 type Hide = (text: string) => string
@@ -220,6 +219,6 @@ const hiding = (hide: Hide, state: CredentialState): CredentialState => {
   }
 }
 
-/** What a client reads of `state`: each held value in it is masked, ids a client sends back too, which `unmaskedAction` in the engine maps to the real one. */
+/** Masked ids a client sends back are mapped to the real ones by `unmaskedAction` in the engine. */
 export const shownState = (state: CredentialState, values: ReadonlyArray<string>): ShownState =>
   hiding(redactor(values, { mark: MASK }), state) as ShownState
