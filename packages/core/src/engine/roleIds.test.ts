@@ -29,3 +29,53 @@ describe("a role id that is no target", () => {
     expect(quoted("x".repeat(100)).length).toBeLessThan(60)
   })
 })
+
+describe("a role id that chooses with a condition", () => {
+  const CHOOSING = "{{ if .inputs.tags.env }}prod-tenant{{ else }}dev-tenant{{ end }}"
+  const sources = (input: (path: ReadonlyArray<string>) => string | undefined) => ({
+    input,
+    output: () => undefined,
+  })
+
+  it("takes else for a value that has none, as an empty field, an absent map key or an unwritten output", () => {
+    expect(
+      roleIdOf(
+        { role: "zone", id: CHOOSING },
+        sources(() => undefined),
+      ),
+    ).toEqual({
+      _tag: "Known",
+      id: "dev-tenant",
+    })
+    expect(
+      roleIdOf(
+        { role: "zone", id: CHOOSING },
+        sources(() => ""),
+      ),
+    ).toEqual({
+      _tag: "Known",
+      id: "dev-tenant",
+    })
+    expect(
+      roleIdOf(
+        { role: "zone", id: "{{ if .outputs.made.zone }}a{{ else }}b{{ end }}" },
+        sources(() => undefined),
+      ),
+    ).toEqual({ _tag: "Known", id: "b" })
+  })
+
+  it("takes the arm for a value that has one, and waits for a plain read of one that has none", () => {
+    expect(
+      roleIdOf(
+        { role: "zone", id: CHOOSING },
+        sources((path) => (path[1] === "env" ? "x" : undefined)),
+      ),
+    ).toEqual({ _tag: "Known", id: "prod-tenant" })
+    expect(
+      roleIdOf(
+        { role: "zone", id: "{{ .inputs.tags.env }}" },
+        sources(() => undefined),
+      ),
+    ).toEqual({ _tag: "Pending", blocks: [], inputs: ["tags.env"] })
+  })
+})

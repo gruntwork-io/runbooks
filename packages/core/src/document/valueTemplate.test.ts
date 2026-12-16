@@ -615,3 +615,55 @@ describe("a template's code with its constants blanked", () => {
     expect(blankConstants('.a "b .c')).toBe(".a " + " ".repeat(5))
   })
 })
+
+describe("what sourcesLookup gives for a read", () => {
+  const given = sources(
+    { tags: { env: "prod" }, name: "Ada", flag: false },
+    outputs({ built: { tag: "v1" } }),
+  )
+  const input = (...path: ReadonlyArray<string>) => ({ _tag: "Input", path }) as const
+  const output = (block: string, key: string) =>
+    ({ _tag: "Output", block: blockId(block), blockAsWritten: block, key }) as const
+  const read = (
+    reference: ReturnType<typeof input> | ReturnType<typeof output>,
+    decides: boolean,
+  ) => sourcesLookup(given)(reference, decides)
+  const EMPTY = { value: "", sensitive: false }
+
+  it("is the value of a field, a key of a map field or an output that has one, deciding or not", () => {
+    for (const decides of [false, true]) {
+      expect(read(input("name"), decides)).toEqual({ value: "Ada", sensitive: false })
+      expect(read(input("flag"), decides)).toEqual({ value: false, sensitive: false })
+      expect(read(input("tags", "env"), decides)).toEqual({ value: "prod", sensitive: false })
+      expect(read(output("built", "tag"), decides)).toEqual({ value: "v1", sensitive: false })
+    }
+  })
+
+  it("is empty for a deciding read of a map key a field lacks and of a key a block in the outputs lacks, and missing for a read that doesn't decide", () => {
+    expect(read(input("tags", "team"), true)).toEqual(EMPTY)
+    expect(read(input("name", "deeper"), true)).toEqual(EMPTY)
+    expect(read(output("built", "other"), true)).toEqual(EMPTY)
+    expect(read(input("tags", "team"), false)).toBe("missing")
+    expect(read(input("name", "deeper"), false)).toBe("missing")
+    expect(read(output("built", "other"), false)).toBe("missing")
+  })
+
+  it("is missing, deciding or not, for a field no form has and for a block absent from the outputs", () => {
+    for (const decides of [false, true]) {
+      expect(read(input("gone"), decides)).toBe("missing")
+      expect(read(input("gone", "key"), decides)).toBe("missing")
+      expect(read(output("unbuilt", "tag"), decides)).toBe("missing")
+    }
+  })
+
+  it("makes an if on a missing map key take else in a run, and a plain read of it missing", () => {
+    expect(rendered("{{ if .inputs.tags.team }}t{{ else }}no-t{{ end }}", given)).toBe("no-t")
+    expect(rendered('{{ if eq .outputs.built.other "x" }}x{{ else }}not-x{{ end }}', given)).toBe(
+      "not-x",
+    )
+    expect(evaluated("{{ .inputs.tags.team }}", given).missing).toHaveLength(1)
+    expect(evaluated("{{ if .inputs.gone }}t{{ else }}no-t{{ end }}", given).missing).toHaveLength(
+      1,
+    )
+  })
+})

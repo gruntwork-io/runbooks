@@ -2418,6 +2418,27 @@ describe("what a run started now reads of a field (`inputReader`)", () => {
     expect(read(["nothing"], true)).toBeUndefined()
   })
 
+  it("reads a key a field has no value at as empty when the value decides, and as waiting or missing when it doesn't, and a field no form has as nothing", () => {
+    const form = formOf(
+      toyFormSpec([
+        field("tier", { default: "small" }),
+        field("tags", { type: "map", default: { env: "dev" } }),
+        field("hidden", { type: "map", default: { env: "dev" }, showWhen: { tier: ["large"] } }),
+        field("name", { default: "n" }),
+      ]),
+    )
+    const read = inputReader(form, NONE)
+    expect(read(["tags", "team"], true)).toEqual({ _tag: "Value", value: "", sensitive: false })
+    expect(read(["hidden", "team"], true)).toEqual({ _tag: "Value", value: "", sensitive: false })
+    expect(read(["name", "deeper"], true)).toEqual({ _tag: "Value", value: "", sensitive: false })
+    expect(read(["tags", "team"], false)).toEqual({ _tag: "Waiting", sensitive: false })
+    expect(read(["hidden", "team"], false)).toEqual({ _tag: "Missing", sensitive: false })
+    expect(read(["name", "deeper"])).toEqual({ _tag: "Waiting", sensitive: false })
+    expect(read(["tags", "env"], true)).toEqual({ _tag: "Value", value: "dev", sensitive: false })
+    expect(read(["nothing", "key"], true)).toBeUndefined()
+    expect(read(["nothing", "key"], false)).toBeUndefined()
+  })
+
   it("reads a field its showWhen hides as its default, and misses a key that holds none", () => {
     const form = formOf(
       toyFormSpec([
