@@ -67,6 +67,7 @@ describe("GoogleAuth's request", () => {
       defaultMethod: Option.some("service_account"),
       methodDefaults: { service_account: {}, oauth: {}, gcloud: {} },
       methodLooks: expect.any(Object),
+      levelHints: expect.any(Object),
     })
   })
 
