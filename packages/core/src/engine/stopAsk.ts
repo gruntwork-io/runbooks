@@ -13,12 +13,22 @@ export function scriptRunningIn(blocks: ReadonlyArray<BlockSummary>): boolean {
   })
 }
 
-export const stopAsk = (switchingTo: string | undefined) => ({
-  title: "Stop the running script?",
-  detail:
+export type ScriptCheck = "none" | "running" | "unknown"
+
+export type StopCheck = Exclude<ScriptCheck, "none">
+
+export const stopAsk = (switchingTo: string | undefined, check: StopCheck) => {
+  const stops =
     switchingTo === undefined
-      ? "A script is still running. Starting the runbook over stops it."
-      : `A script is still running. Switching to ${switchingTo} stops it.`,
-  keep: "Keep running",
-  stop: switchingTo === undefined ? "Stop and start over" : "Stop and switch",
-})
+      ? "Starting the runbook over stops"
+      : `Switching to ${switchingTo} stops`
+  return {
+    title: check === "running" ? "Stop the running script?" : "Stop a script that may be running?",
+    detail:
+      check === "running"
+        ? `A script is still running. ${stops} it.`
+        : `Runbooks couldn't check whether a script is running. ${stops} one that is.`,
+    keep: "Keep running",
+    stop: switchingTo === undefined ? "Stop and start over" : "Stop and switch",
+  }
+}

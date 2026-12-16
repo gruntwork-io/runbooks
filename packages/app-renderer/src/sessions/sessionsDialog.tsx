@@ -7,6 +7,7 @@ import type {
   SavedSessionSummary,
   SessionId,
   SessionSummary,
+  StopCheck,
 } from "@runbooks/core/protocol"
 import { markedOneLine, stopAsk } from "@runbooks/core/protocol"
 import { AppModal } from "@runbooks/ui/app-modal"
@@ -30,8 +31,9 @@ type Stopping =
       readonly target: SavedSessionSummary
       /** A browser moves the focus off the row, disabled during the ask, at its next frame. */
       readonly from: Element | null
+      readonly check: StopCheck
     }
-  | { readonly _tag: "Reset" }
+  | { readonly _tag: "Reset"; readonly check: StopCheck }
 
 export function Sessions({
   engine,
@@ -74,21 +76,24 @@ export function Sessions({
     setSaid(undefined)
     setSwitching(target.session)
     const ask = Effect.gen(function* () {
-      if (!stop && replacing !== undefined && (yield* scriptRunning(engine, replacing)))
-        return "running" as const
+      if (!stop && replacing !== undefined) {
+        const check = yield* scriptRunning(engine, replacing)
+        if (check !== "none") return check
+      }
       return yield* resuming(engine, target, current)
     })
     Effect.runFork(
       Effect.flatMap(ask, (result) =>
         Effect.sync(() => {
-          if (result !== "running" && result._tag === "Switched") {
+          if (typeof result !== "string" && result._tag === "Switched") {
             close()
             return onOpened(result.session)
           }
           if (beingReplaced.current === replacing) beingReplaced.current = undefined
           if (at !== asked.current) return
           setSwitching(undefined)
-          if (result === "running") return setStopping({ _tag: "Switch", target, from })
+          if (typeof result === "string")
+            return setStopping({ _tag: "Switch", target, from, check: result })
           setSaid(result.message)
         }),
       ),
@@ -101,15 +106,19 @@ export function Sessions({
     beingReplaced.current = session
     setResetSaid(undefined)
     const ask = Effect.gen(function* () {
-      if (!stop && (yield* scriptRunning(engine, session))) return "running" as const
+      if (!stop) {
+        const check = yield* scriptRunning(engine, session)
+        if (check !== "none") return check
+      }
       return yield* resetting(engine, current)
     })
     Effect.runFork(
       Effect.flatMap(ask, (result) =>
         Effect.sync(() => {
-          if (result !== "running" && result._tag === "Switched") return onOpened(result.session)
+          if (typeof result !== "string" && result._tag === "Switched")
+            return onOpened(result.session)
           if (beingReplaced.current === session) beingReplaced.current = undefined
-          if (result === "running") return setStopping({ _tag: "Reset" })
+          if (typeof result === "string") return setStopping({ _tag: "Reset", check: result })
           setResetSaid(result.message)
         }),
       ),
@@ -412,7 +421,7 @@ function StopConfirm({
   readonly onStop: () => void
 }) {
   const from = stopping._tag === "Switch" ? stopping.from : null
-  const ask = stopAsk(stopping._tag === "Switch" ? stopping.target.name : undefined)
+  const ask = stopAsk(stopping._tag === "Switch" ? stopping.target.name : undefined, stopping.check)
   return (
     <AppModal
       className="sessions-confirm"

@@ -6,6 +6,7 @@ import type {
   RunbookUnreadable,
   SavedSessionSummary,
   SavedSessions,
+  ScriptCheck,
   SessionId,
   SessionsUnreadable,
   SessionSummary,
@@ -64,10 +65,13 @@ export const listing = (engine: EngineClient): Effect.Effect<SavedSessions | Sai
     catchUnlessInterrupted((cause) => Effect.succeed(said(NOT_LISTED.failed(cause)))),
   )
 
-export const scriptRunning = (engine: EngineClient, session: SessionId): Effect.Effect<boolean> =>
+export const scriptRunning = (
+  engine: EngineClient,
+  session: SessionId,
+): Effect.Effect<ScriptCheck> =>
   engine.GetSession({ session }).pipe(
-    Effect.map(({ blocks }) => scriptRunningIn(blocks)),
-    catchUnlessInterrupted(() => Effect.succeed(false)),
+    Effect.map(({ blocks }): ScriptCheck => (scriptRunningIn(blocks) ? "running" : "none")),
+    catchUnlessInterrupted(() => Effect.succeed<ScriptCheck>("unknown")),
   )
 
 export interface Switched {

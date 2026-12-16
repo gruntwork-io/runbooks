@@ -71,15 +71,14 @@ export const openRecentSession = (
   { window, dialog, later, log }: OpenRecentOptions,
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
-    const running = yield* Effect.gen(function* () {
+    const check = yield* Effect.gen(function* () {
       const shown = shownSession(yield* client.ListSessions())
-      return (
-        shown !== undefined &&
-        scriptRunningIn((yield* client.GetSession({ session: shown.session })).blocks)
-      )
-    }).pipe(Effect.orElseSucceed(() => false))
-    if (running) {
-      const ask = stopAsk(target.name)
+      if (shown === undefined) return "none" as const
+      const { blocks } = yield* client.GetSession({ session: shown.session })
+      return scriptRunningIn(blocks) ? ("running" as const) : ("none" as const)
+    }).pipe(Effect.orElseSucceed(() => "unknown" as const))
+    if (check !== "none") {
+      const ask = stopAsk(target.name, check)
       const { response } = yield* Effect.tryPromise({
         try: () =>
           dialog.showMessageBox(window, {
