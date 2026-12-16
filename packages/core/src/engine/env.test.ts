@@ -1492,6 +1492,57 @@ describe("a block's own env, filled for a run", () => {
     expect(Result.isFailure(result) ? result.failure.message : "").toContain("D in env:")
   })
 
+  it("fails the run naming the variable and the field a condition reads that is not done, where a read that is not pending still fills", async () => {
+    const reads = { ...sources({ Label: "x", other: "y" }), pending: new Set(["Label"]) }
+    const waiting = await filled({ REGION: "{{ if .inputs.Label }}a{{ else }}b{{ end }}" }, reads)
+    const message = Result.isFailure(waiting) ? waiting.failure.message : ""
+    expect(message).toContain("REGION in env:")
+    expect(message).toContain("`.inputs.Label`")
+    expect(message).toContain("not done")
+    const filling = await filled(
+      {
+        PLAIN: "{{ .inputs.Label }}",
+        OTHER: "{{ if .inputs.other }}y{{ else }}n{{ end }}",
+      },
+      reads,
+    )
+    expect(Result.isSuccess(filling) && revealed(filling.success)).toEqual({
+      PLAIN: "x",
+      OTHER: "y",
+    })
+  })
+
+  it("fails the run naming the block of an output a condition reads that is not published yet", async () => {
+    const result = await filled(
+      { TAG: "{{ if .outputs.build.tag }}a{{ else }}b{{ end }}" },
+      sources({}),
+    )
+    const message = Result.isFailure(result) ? result.failure.message : ""
+    expect(message).toContain("TAG in env:")
+    expect(message).toContain("`.outputs.build.tag`")
+    expect(message).toContain("block build")
+    const published = await filled(
+      { TAG: "{{ if .outputs.build.tag }}a{{ else }}b{{ end }}" },
+      sources({}, { build: { tag: "v1" } }),
+    )
+    expect(Result.isSuccess(published) && revealed(published.success)).toEqual({ TAG: "a" })
+  })
+
+  it("gives two problems for a variable that reads one value that waits and one that is missing, and none for a variable that reads neither", async () => {
+    const result = await filled(
+      {
+        BOTH: "{{ if .inputs.Label }}a{{ end }}{{ .inputs.gone }}",
+        FINE: "{{ .inputs.other }}",
+      },
+      { ...sources({ Label: "x", other: "y" }), pending: new Set(["Label"]) },
+    )
+    const message = Result.isFailure(result) ? result.failure.message : ""
+    expect(message.split("BOTH in env:")).toHaveLength(3)
+    expect(message).toContain("`{{ .inputs.gone }}` names no field")
+    expect(message).toContain("`.inputs.Label` picks a branch")
+    expect(message).not.toContain("FINE")
+  })
+
   it("fails the run for a value Runbooks can't fill in, saying where it starts, never quoting it, and joins the problems of each variable", async () => {
     const result = await filled(
       { A: "x {{ fake-secret-7f3a | upper }}", B: "{{ if .inputs.v }}y", C: "{{ .inputs.gone }}" },

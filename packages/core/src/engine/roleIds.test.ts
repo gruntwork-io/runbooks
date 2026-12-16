@@ -115,6 +115,40 @@ describe("a role id that chooses with a condition", () => {
     })
   })
 
+  it("lists the inputs whose field is not done as waited, the blocks of outputs not published as blocks, and each in a mix, apart from the inputs that don't exist", () => {
+    const id =
+      "{{ if .inputs.slow }}a{{ end }}{{ if .outputs.made.zone }}b{{ end }}{{ .inputs.gone }}"
+    expect(
+      idFor(
+        CHOOSING,
+        sources(() => NOT_DONE),
+      ),
+    ).toEqual({ _tag: "Pending", blocks: [], inputs: [], waited: ["tags.env"] })
+    expect(
+      idFor(
+        OUTPUT_CHOOSING,
+        sources(
+          () => undefined,
+          () => NOT_DONE,
+        ),
+      ),
+    ).toEqual({ _tag: "Pending", blocks: ["made" as BlockId], inputs: [] })
+    expect(
+      idFor(
+        id,
+        sources(
+          (path) => (path[0] === "slow" ? NOT_DONE : undefined),
+          () => NOT_DONE,
+        ),
+      ),
+    ).toEqual({
+      _tag: "Pending",
+      blocks: ["made" as BlockId],
+      inputs: ["gone"],
+      waited: ["slow"],
+    })
+  })
+
   it("lists in Pending only what is absent, not a map key or an output a condition read as empty", () => {
     const id =
       "{{ if .inputs.tags.env }}a{{ end }}{{ if .outputs.made.zone }}b{{ end }}{{ .inputs.gone }}{{ .outputs.later.zone }}"

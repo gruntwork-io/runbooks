@@ -446,6 +446,25 @@ describe("a fill in use", () => {
     expect(fillText(slow, pending, "inputs", "show")).toMatchObject({ value: "e", missing: [] })
   })
 
+  it("splits what it reads that doesn't exist, absent, from what is not done, waited, and keeps both in missing", () => {
+    const mixed: FillSources = {
+      input: (names) => (names[0] === "slow" ? NOT_DONE : undefined),
+      output: () => NOT_DONE,
+    }
+    const mixedFill = used(
+      "{{ if .inputs.slow }}a{{ end }}{{ if .outputs.b.o }}c{{ end }}{{ .inputs.gone }}",
+      mixed,
+    )
+    expect(mixedFill.absent.map((reference) => reference._tag)).toEqual(["Input"])
+    expect(mixedFill.waited.map((reference) => reference._tag).sort()).toEqual(["Input", "Output"])
+    expect(mixedFill.missing).toHaveLength(3)
+    expect(mixedFill.missing).toEqual(
+      expect.arrayContaining(["{{ .inputs.gone }}", ".inputs.slow", ".outputs.b.o"]),
+    )
+    const plain = used("{{ .inputs.gone }}", mixed)
+    expect([plain.absent.length, plain.waited.length, plain.missing.length]).toEqual([1, 0, 1])
+  })
+
   it("counts a deciding read of a key a sensitive field lacks as reading a sensitive value, and a plain read of it as missing", () => {
     const from: FillSources = {
       input: (_path, decides) => (decides ? Redacted.make("") : undefined),

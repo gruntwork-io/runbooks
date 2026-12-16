@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Layer, Schema } from "effect"
-import { BlockId } from "@runbooks/blocks-core/contract"
+import { Effect, Layer, Schema, Stream } from "effect"
+import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
 import type { ReachRow } from "@runbooks/core/credential/lifecycle"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import { serveEngine } from "@runbooks/core/handlers"
@@ -13,12 +13,44 @@ import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
-import { asCredential, viewWhen } from "@runbooks/core/test-utils/views"
+import { azureTenantsNeeds, azureTenantsProp } from "@runbooks/core/domain/exec/scriptTask"
+import { asCredential, asTask, viewWhen } from "@runbooks/core/test-utils/views"
 import { azureAuth } from "./block.ts"
 import { AZURE_FAKE, CONTOSO, FABRIKAM } from "./fake.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
+
+const pick = defineTask({
+  name: "Pick",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({ value: Schema.String }),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: ["process"],
+  outputs: () => ({ Id: { sensitive: false } }),
+  run: (p) => Stream.make({ _tag: "Output", key: "Id", value: p.value } as const),
+  instruction: () => [],
+})
+
+const needy = defineTask({
+  name: "Needy",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({ ...azureTenantsProp }),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: ["process"],
+  outputs: () => ({}),
+  run: () => Stream.empty,
+  instruction: () => [],
+  reaches: azureTenantsNeeds,
+})
 
 const trusted = <A>(
   runbook: string,
@@ -31,7 +63,7 @@ const trusted = <A>(
       }).pipe(
         Effect.provide(
           serveEngine({
-            registry: { ...TOY_REGISTRY, AzureAuth: azureAuth },
+            registry: { ...TOY_REGISTRY, AzureAuth: azureAuth, Pick: pick, Needy: needy },
             appVersion: "0.31.0",
             workingFolders: "/work",
             stateFolders: "/state",
@@ -143,5 +175,38 @@ describe("AzureAuth's tenant role id that reads a key of a sensitive map field",
       ["billing", "<redacted>", "needsMfa"],
     ])
     expect(JSON.stringify(rows)).not.toContain(FABRIKAM)
+  })
+})
+
+describe("a task that needs a tenant role whose id reads an input, with the sign-in Ready", () => {
+  const runbookWith = (id: string, form: string) =>
+    [
+      `<Pick id="pick" value="${CONTOSO}" />`,
+      form,
+      `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} inputsId="cfg" tenants={[{ role: "billing", id: ${JSON.stringify(id)} }]} />`,
+      '<Needy id="needy" envFrom={["azure"]} azureTenants={["billing"]} />',
+    ].join("\n\n")
+  const statusOfNeedy = (s: TrustedSession) =>
+    Effect.map(
+      viewWhen(s, "needy", asTask, () => true),
+      (view) => view.status,
+    )
+
+  it("is still a tenant it can't reach for an input no form has", async () => {
+    const status = await trusted(
+      runbookWith(
+        "{{ if .inputs.nobody }}a{{ else }}b{{ end }}",
+        '<Form id="cfg">\n```yaml\n- name: where\n  type: string\n  default: x\n```\n</Form>',
+      ),
+      (s) =>
+        Effect.gen(function* () {
+          yield* signedInAtContoso(s)
+          return yield* statusOfNeedy(s)
+        }),
+    )
+    expect(status).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "TenantUnreachable", block: blockId("azure"), role: "billing" }],
+    })
   })
 })
