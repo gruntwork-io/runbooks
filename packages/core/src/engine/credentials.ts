@@ -473,21 +473,18 @@ const defaultsOf = (request: CredentialRequest, method: MethodView) =>
     ? request.methodDefaults[method.name]
     : undefined
 
-/** A default a sign-in form was given beyond the request's: what a client reads in its place, and what it stands for. */
-type Filled = Readonly<Record<string, { readonly shown: string; readonly real: string }>>
+/** The defaults a sign-in form was given beyond the request's that the masker changes, by field: what a client reads of one stands for it. */
+type Filled = Readonly<Record<string, string>>
 
-/** The real values of a field's choices that `hide` shows as `sent`. None when `sent` is a real choice itself. */
-const choicesShownAs = (
-  field: MethodView["fields"][number] | undefined,
+/** The real texts among `reals` that `hide` shows as `sent`. None when `sent` is a real text itself. */
+const shownAs = (
+  reals: ReadonlyArray<string>,
   hide: (text: string) => string,
   sent: string,
-): ReadonlyArray<string> => {
-  const values =
-    field === undefined || field.secret ? [] : (field.choices ?? []).map((c) => c.value)
-  return values.includes(sent)
+): ReadonlyArray<string> =>
+  reals.includes(sent)
     ? []
-    : Arr.dedupe(values.filter((value) => hide(value) !== value && hide(value) === sent))
-}
+    : Arr.dedupe(reals.filter((real) => hide(real) !== real && hide(real) === sent))
 
 type SignInFields =
   | { readonly fields: Fields }
@@ -506,9 +503,13 @@ const signInFields = (
   const typed: Array<[string, Fields[string]]> = []
   for (const [name, value] of Object.entries(given)) {
     const sent = Redacted.value(value)
-    const fill = Object.hasOwn(filled, name) ? filled[name] : undefined
-    if (fill !== undefined && sent === fill.shown) {
-      typed.push([name, Redacted.make(fill.real)])
+    const [fill] = shownAs(
+      Object.entries(filled).flatMap(([field, real]) => (field === name ? [real] : [])),
+      hide,
+      sent,
+    )
+    if (fill !== undefined) {
+      typed.push([name, Redacted.make(fill)])
       continue
     }
     if (
@@ -518,7 +519,13 @@ const signInFields = (
     )
       continue
     const field = method.fields.find((each) => each.name === name)
-    const [real, ...others] = choicesShownAs(field, hide, sent)
+    const [real, ...others] = shownAs(
+      field === undefined || field.secret
+        ? []
+        : (field.choices ?? []).map((choice) => choice.value),
+      hide,
+      sent,
+    )
     if (real === undefined) typed.push([name, value])
     else if (others.length === 0) typed.push([name, Redacted.make(real)])
     else return { alike: { label: field?.label ?? name, shown: sent, count: others.length + 1 } }
@@ -1214,16 +1221,9 @@ export function makeCredentials(
     method: MethodView,
   ): Filled => {
     if (state._tag !== "SignedOut" && state._tag !== "Switching") return {}
-    const given = defaultsOf(maskRequest(requestOf(credential)), method)
     const hide = maskerOf(credential)
     const filled = state.methods.find((each) => each.name === method.name)?.defaults ?? {}
-    return Object.fromEntries(
-      Object.entries(filled).flatMap(([name, real]) =>
-        real === given?.[name] || hide(real) === real
-          ? []
-          : [[name, { shown: hide(real), real }] as const],
-      ),
-    )
+    return Object.fromEntries(Object.entries(filled).filter(([, real]) => hide(real) !== real))
   }
 
   const signInFieldsOf = (
