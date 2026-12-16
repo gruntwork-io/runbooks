@@ -17,6 +17,7 @@ import {
   MAX_TEST_FILE_BYTES,
   parseTestFile,
   readTestFile,
+  targetNamed,
   targetsOf,
   TestFile,
   testFileJsonSchema,
@@ -186,7 +187,7 @@ describe("the blocks a test names", () => {
     )
     if (parsed._tag !== "Parsed") throw new Error("the runbook does not parse")
     expect(errorsOf(parsed.document.blocks[1]).map((error) => error.code)).toEqual(["duplicateId"])
-    expect(targetsOf(parsed.document).get("x")).toMatchObject({
+    expect(targetNamed(targetsOf(parsed.document), "x")).toMatchObject({
       tag: "Form",
       kind: "form",
       takesInputs: true,
