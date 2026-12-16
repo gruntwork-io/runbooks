@@ -43,6 +43,13 @@ export function refusalOutsideCi(
   ].join("\n")
 }
 
+export function skippedLineOutsideCi(
+  env: Readonly<Record<string, string | undefined>>,
+): string | undefined {
+  if (refusalOutsideCi(env) === undefined) return undefined
+  return `Skipped the baseline's fixtures: outside CI they sign in with the real logins on this machine. \`${REAL_CREDENTIALS}=1 just test-runbooks\` runs them.`
+}
+
 export function fixturePatches(
   folders: ReadonlyArray<string>,
   patches: ReadonlyArray<{ readonly name: string; readonly files: ReadonlyArray<string> }>,
@@ -306,9 +313,13 @@ export function main(wanted: ReadonlyArray<string>, options: GateOptions): GateR
 }
 
 if (import.meta.main) {
+  const args = process.argv.slice(2)
   const refusal = refusalOutsideCi(process.env)
-  if (refusal === undefined)
-    process.exitCode = main(process.argv.slice(2), {
+  if (args[0] === "--skipped-line") {
+    const line = skippedLineOutsideCi(process.env)
+    if (line !== undefined) console.log(line)
+  } else if (refusal === undefined)
+    process.exitCode = main(args, {
       env: process.env,
       runCli: runCliFromSource,
     }).code

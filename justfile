@@ -62,8 +62,12 @@ clean:
     done
     exit 1
 
-# Run all tests; test-runbooks comes last because it stops outside CI without RUNBOOKS_REAL_CREDENTIALS=1
-test: test-unit test-e2e test-docs test-runbooks
+# Run all tests; the baseline's fixtures only in CI or with RUNBOOKS_REAL_CREDENTIALS=1
+test: test-unit test-e2e test-docs
+    #!/usr/bin/env bash
+    set -euo pipefail
+    skipped="$(mise x bun -- bun baseline/gate/fixtures.ts --skipped-line)"
+    if [ -z "$skipped" ]; then just test-runbooks; else echo "$skipped"; fi
 
 [doc("Run the unit tests: every bun test file but docs/'s and Playwright's specs")]
 test-unit: _no-nested-node-modules _bun-install fetch-boilerplate
