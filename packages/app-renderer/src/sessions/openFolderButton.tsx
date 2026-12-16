@@ -87,7 +87,7 @@ export function OpenFolderButton({
         />
       )}
       {said === undefined ? null : (
-        <span role="status" className="text-xs text-destructive">
+        <span role="status" className="session-name-problem">
           {said}
         </span>
       )}

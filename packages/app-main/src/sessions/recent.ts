@@ -2,6 +2,7 @@ import type { BrowserWindow, MessageBoxOptions, MessageBoxReturnValue } from "el
 import { Effect, type Queue } from "effect"
 import { RecentSessions } from "@runbooks/core/domain/system/recentSessions"
 import { errorMessage } from "@runbooks/core/errors/message"
+import { isContainedIn } from "@runbooks/core/path-validation"
 import {
   type EngineClient,
   markedOneLine,
@@ -20,6 +21,7 @@ export interface RecentChanges {
 export function makeRecentChanges(
   addRecentDocument: (runbook: string) => void,
   log: (line: string) => void,
+  clones: string,
 ): RecentChanges {
   const listeners = new Set<() => void>()
   const notify = () => {
@@ -29,12 +31,14 @@ export function makeRecentChanges(
     service: RecentSessions.of({
       opened: (runbook) =>
         Effect.sync(() => {
-          try {
-            addRecentDocument(runbook)
-          } catch (error) {
-            log(
-              `Runbooks could not add ${markedOneLine(runbook)} to the system's recent documents: ${String(error)}`,
-            )
+          if (!isContainedIn(runbook, clones)) {
+            try {
+              addRecentDocument(runbook)
+            } catch (error) {
+              log(
+                `Runbooks could not add ${markedOneLine(runbook)} to the system's recent documents: ${String(error)}`,
+              )
+            }
           }
           notify()
         }),
@@ -67,11 +71,14 @@ export const openRecentSession = (
   { window, dialog, later, log }: OpenRecentOptions,
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
-    const shown = shownSession(yield* client.ListSessions())
-    if (
-      shown !== undefined &&
-      scriptRunningIn((yield* client.GetSession({ session: shown.session })).blocks)
-    ) {
+    const running = yield* Effect.gen(function* () {
+      const shown = shownSession(yield* client.ListSessions())
+      return (
+        shown !== undefined &&
+        scriptRunningIn((yield* client.GetSession({ session: shown.session })).blocks)
+      )
+    }).pipe(Effect.orElseSucceed(() => false))
+    if (running) {
       const ask = stopAsk(target.name)
       const { response } = yield* Effect.tryPromise({
         try: () =>

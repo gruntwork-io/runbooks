@@ -183,6 +183,7 @@ const firstLaunch = firstLaunchNotice()
 const recentChanges = makeRecentChanges(
   (runbook) => app.addRecentDocument(runbook),
   (line) => console.error(line),
+  clones,
 )
 
 app.on("second-instance", (_event, argv, workingDirectory) => {

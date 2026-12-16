@@ -1,4 +1,4 @@
-import type { BlockSummary } from "../../engine/protocol.ts"
+import type { BlockSummary } from "./protocol.ts"
 
 export function scriptRunningIn(blocks: ReadonlyArray<BlockSummary>): boolean {
   return blocks.some((block) => {
