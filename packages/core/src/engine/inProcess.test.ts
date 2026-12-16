@@ -86,6 +86,7 @@ import {
   type SessionView,
   type SettingsChange,
   type ShownView,
+  TickKey,
 } from "./protocol.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -2413,6 +2414,11 @@ const everyCommand = (agent: EngineClient, view: SessionView) => {
       outputs: [{ block: blockId("config"), key: "region", value: "eu-west-1" }],
     }),
     MarkDone: agent.MarkDone({ ...block("greet"), done: true }),
+    TickItem: agent.TickItem({
+      session,
+      tick: Schema.decodeSync(TickKey)("0123456789abcdef"),
+      ticked: true,
+    }),
     ConfirmValues: agent.ConfirmValues(block("config")),
     RunBlock: agent.RunBlock(block("greet")),
     CancelBlock: agent.CancelBlock(block("hang")),
@@ -2535,6 +2541,7 @@ describe("instruction mode, over the transport", () => {
             ConfirmValues: commands.ConfirmValues,
             EnterOutputs: commands.EnterOutputs,
             MarkDone: commands.MarkDone,
+            TickItem: commands.TickItem,
             ReloadFiles: commands.ReloadFiles,
             ResolveApproval: person.ResolveApproval({
               session: view.session,
@@ -2549,6 +2556,7 @@ describe("instruction mode, over the transport", () => {
             ConfirmValues: "answered",
             EnterOutputs: "answered",
             MarkDone: "answered",
+            TickItem: "answered",
             ReloadFiles: "answered",
             ResolveApproval: "UnknownApproval",
           })
@@ -3041,6 +3049,7 @@ const UNUSED = {
   SetValues: unused,
   EnterOutputs: unused,
   MarkDone: unused,
+  TickItem: unused,
   ConfirmValues: unused,
   RunBlock: unused,
   CancelBlock: unused,

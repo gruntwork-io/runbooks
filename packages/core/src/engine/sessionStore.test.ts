@@ -61,6 +61,7 @@ import {
   savedFilesOf,
   savedLogOf,
   SavedReview,
+  SavedTicks,
   savedReviewIn,
   savedReviewOf,
   type SavedSession,
@@ -984,6 +985,7 @@ describe("the saved state's schemas", () => {
     run: SavedRun,
     credential: SavedCredential,
     review: SavedReview,
+    ticks: SavedTicks,
   }
   const SHAPES: Readonly<Record<number, { readonly [kind in SavedKind]: string }>> = {
     2: {
@@ -993,6 +995,7 @@ describe("the saved state's schemas", () => {
       run: "cf624ab7faf0b8e9",
       credential: "d516b932eca4cddd",
       review: "b7afed120cf31e3f",
+      ticks: "18b11b6ff0410685",
     },
   }
 
@@ -1306,6 +1309,17 @@ describe("the rows version 2 saved", () => {
       {
         title: "three thousand files",
         json: `{"files":[${Array.from({ length: 3000 }, (_, n) => `{"path":"/work/f${n}.tf","hash":"${"b".repeat(64)}"}`).join(",")}]}`,
+      },
+    ],
+    ticks: [
+      { title: "no ticks", json: '{"ticks":{}}' },
+      {
+        title: "an item ticked and an item unticked",
+        json: '{"ticks":{"0123456789abcdef":true,"fedcba9876543210":false}}',
+      },
+      {
+        title: "three thousand items",
+        json: `{"ticks":{${Array.from({ length: 3000 }, (_, n) => `"${n.toString(16).padStart(16, "0")}":${n % 2 === 0}`).join(",")}}}`,
       },
     ],
   }
@@ -1807,6 +1821,7 @@ describe("resuming a saved session", () => {
         [blockId("check"), FAILED.payload],
       ]),
       credentials: new Map([[blockId("cloud"), LOGIN.payload]]),
+      ticks: new Map(),
       resumed: { lastUsed: DateTime.makeUnsafe(86_400_000), problems: [] },
     })
   })
