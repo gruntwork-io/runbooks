@@ -284,13 +284,8 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         ])
       if (rest === "rev-parse --verify --quiet HEAD^{commit}")
         return answer([], repo.commits === false ? 1 : 0)
-      // git prints nothing on a detached HEAD, and before 2.22 it has no --show-current.
+      // git prints nothing on a detached HEAD.
       if (rest === "branch --show-current") {
-        const [major = 0, minor = 0] = (/(\d+)\.(\d+)/.exec(world.version ?? "") ?? [])
-          .slice(1)
-          .map(Number)
-        if (world.version !== undefined && (major < 2 || (major === 2 && minor < 22)))
-          return answer([], 129, ["error: unknown option `show-current'"])
         const branch =
           clone !== undefined
             ? branches.get(folder)
@@ -1226,8 +1221,9 @@ describe("a clone", () => {
       REMOTE,
     )
     expect(ended).toEqual({ _tag: "Done", outcome: "success" })
-    expect(spawns[0]?.cwd).toBe(working)
+    expect(spawns[1]?.cwd).toBe(working)
     expect(spawns.map((g) => g.args)).toEqual([
+      ["--version"],
       LIST_CONFIG,
       ["clone", "--progress", "--", REPO_URL, `${working}/infra`],
       ["-C", `${working}/infra`, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
@@ -1290,7 +1286,8 @@ describe("a clone", () => {
       REMOTE,
     )
     const dest = `${working}/repos/vpc`
-    expect(spawns.map((g) => g.args).slice(1, 5)).toEqual([
+    expect(spawns.map((g) => g.args).slice(0, 2)).toEqual([["--version"], LIST_CONFIG])
+    expect(spawns.map((g) => g.args).slice(2, 6)).toEqual([
       [
         "clone",
         "--progress",
@@ -1306,7 +1303,7 @@ describe("a clone", () => {
       ["-C", dest, "sparse-checkout", "set", "--", "modules/vpc"],
       ["-C", dest, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
     ])
-    expect(spawns.map((g) => g.args)[5]).toEqual(["-C", dest, "checkout"])
+    expect(spawns.map((g) => g.args)[6]).toEqual(["-C", dest, "checkout"])
     expect(outputs).toMatchObject({ clone_path: { value: dest } })
   })
 
@@ -3257,16 +3254,6 @@ describe("the branch a GitClone checked out", () => {
     ).toEqual([Option.some("trunk"), Option.some("release/1.2"), Option.none()])
   })
 
-  // `git branch --show-current` came in git 2.22, and a clone asks for no version.
-  it("is none for a clone by a git older than 2.22, which has no --show-current", async () => {
-    const remotes = { [REPO_URL]: { files: ["main.tf"], defaultBranch: "trunk" } }
-    const clone = `<GitClone id="c0" title="Clone" prefilledUrl="${REPO_URL}" prefilledLocalPath="a" />`
-    expect([
-      await branchesOf([clone], { remotes, version: "git version 2.21.0" }),
-      await branchesOf([clone], { remotes, version: "git version 2.22.0" }),
-    ]).toEqual([[Option.none()], [Option.some("trunk")]])
-  })
-
   it("is the branch a local checkout is on, and none on a detached HEAD", async () => {
     expect(
       await branchesOf(
@@ -3459,9 +3446,18 @@ describe("a local checkout", () => {
 
   it("refuses a git older than 2.38, or one whose version it can't read, before any git looks at the folder", async () => {
     for (const [version, message] of [
-      ["git version 2.37.3", "Found Git 2.37.3. Update Git and try again."],
-      ["git version 2.30.0.windows.1", "Found Git 2.30.0. Update Git and try again."],
-      ["git: unknown version", "Runbooks could not read the version of the git it found."],
+      [
+        "git version 2.37.3",
+        "Runbooks needs Git 2.38 or later, and found Git 2.37.3. Update Git and try again.",
+      ],
+      [
+        "git version 2.30.0.windows.1",
+        "Runbooks needs Git 2.38 or later, and found Git 2.30.0. Update Git and try again.",
+      ],
+      [
+        "git: unknown version",
+        "Runbooks needs Git 2.38 or later, and could not read the version of the git it found.",
+      ],
     ] as const) {
       const [ended, spawns] = await withSession(
         LOCAL,
@@ -3473,10 +3469,7 @@ describe("a local checkout", () => {
         { version, checkouts: { "infra-live": {} } },
       )
       expect(ended?._tag, version).toBe("Failed")
-      expect(messageOf(ended), version).toStartWith(
-        "Using a local checkout needs Git 2.38 or later",
-      )
-      expect(messageOf(ended), version).toEndWith(message)
+      expect(messageOf(ended), version).toBe(message)
       expect(spawns, version).toEqual([["--version"]])
     }
   })
@@ -4136,7 +4129,7 @@ describe("adopting a checkout", () => {
     ]
     const ends: Array<readonly [string, string]> = []
     for (const [version] of table) ends.push([version, await adoptsWith(`git version ${version}`)])
-    const found = (version: string) => `Found Git ${/^\d+\.\d+\.\d+/.exec(version)?.[0]}.`
+    const found = (version: string) => `found Git ${/^\d+\.\d+\.\d+/.exec(version)?.[0]}.`
     expect(
       ends.map(([version, end]) => [
         version,
@@ -4144,15 +4137,15 @@ describe("adopting a checkout", () => {
       ]),
     ).toEqual(table.map(([version, takes]) => [version, takes ? "Done" : "refused"]))
     expect(ends.find(([version]) => version === "2.37.9")?.[1]).toBe(
-      "Adopting a checkout needs Git 2.38 or later: older ones ignore the setting that keeps a folder's own config from running commands. Found Git 2.37.9. Update Git and try again.",
+      "Runbooks needs Git 2.38 or later, and found Git 2.37.9. Update Git and try again.",
     )
     for (const [said, exit] of [
       ["git version nonsense", 0],
       ["", 0],
       ["git version 2.54.0", 1],
     ] as const)
-      expect(await adoptsWith(said, exit), `${said} (exit ${exit})`).toContain(
-        "and Runbooks could not read the version of the git it found.",
+      expect(await adoptsWith(said, exit), `${said} (exit ${exit})`).toBe(
+        "Runbooks needs Git 2.38 or later, and could not read the version of the git it found.",
       )
   })
 

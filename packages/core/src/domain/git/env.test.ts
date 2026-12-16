@@ -855,14 +855,48 @@ describe("gitSpawnEnv's repository", () => {
   it.each([
     "GIT_DIR",
     "GIT_WORK_TREE",
+    "GIT_IMPLICIT_WORK_TREE",
     "GIT_COMMON_DIR",
     "GIT_INDEX_FILE",
     "GIT_OBJECT_DIRECTORY",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_GRAFT_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_PREFIX",
+    "GIT_SHALLOW_FILE",
     "GIT_NAMESPACE",
     "GIT_REFERENCE_BACKEND",
   ])("leaves %s out, so the folder git runs in is the repository it works in", (name) => {
     expect(Object.keys(gitSpawnEnv({ PATH: "/usr/bin", [name]: "/elsewhere" }))).not.toContain(name)
+  })
+
+  it.each([
+    ["GIT_CONFIG_PARAMETERS", "'core.fsmonitor'='/tmp/hook'"],
+    ["GIT_CONFIG", "/elsewhere/config"],
+  ])(
+    "leaves %s out, so config the program that started Runbooks gave its git can't win over the guards",
+    (name, value) => {
+      const env = gitSpawnEnv({ PATH: "/usr/bin", [name]: value })
+      expect(Object.keys(env)).not.toContain(name)
+      expect(Object.values(env)).not.toContain(value)
+    },
+  )
+
+  it("keeps the config entries the environment passes by GIT_CONFIG_COUNT, ahead of the guards", () => {
+    const env = gitSpawnEnv({
+      PATH: "/usr/bin",
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "user.name",
+      GIT_CONFIG_VALUE_0: "Block",
+    })
+    expect(env).toMatchObject({
+      GIT_CONFIG_COUNT: "4",
+      GIT_CONFIG_KEY_0: "user.name",
+      GIT_CONFIG_VALUE_0: "Block",
+      GIT_CONFIG_KEY_1: "core.fsmonitor",
+      GIT_CONFIG_VALUE_1: "false",
+    })
   })
 
   it("keeps the rest of the environment, and what only limits where git looks for a repository", () => {

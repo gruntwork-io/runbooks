@@ -976,6 +976,7 @@ describe("resolveRemoteRunbook (real git)", () => {
       nodeFs.writeFileSync(
         nodePath.join(bin, "git"),
         "#!/bin/sh\n" +
+          'if [ "$1" = --version ]; then echo "git version 2.38.0"; exit 0; fi\n' +
           'if [ "$1" = config ]; then exit 0; fi\n' +
           `seq 1 ${FLOOD} | sed 's/^/remote: line /' >&2\n` +
           `echo '${LAST}' >&2\n` +
@@ -1020,6 +1021,7 @@ describe("resolveRemoteRunbook (real git)", () => {
       nodeFs.writeFileSync(
         nodePath.join(bin, "git"),
         "#!/bin/sh\n" +
+          'if [ "$1" = --version ]; then echo "git version 2.38.0"; exit 0; fi\n' +
           'if [ "$1" = config ]; then exit 0; fi\n' +
           `echo "fatal: unable to update url base from redirection: https://x-access-token:${TOKEN}@git.example.com/org/repo.git" >&2\n` +
           `echo "> ${AUTH_HEADER}" >&2\n` +

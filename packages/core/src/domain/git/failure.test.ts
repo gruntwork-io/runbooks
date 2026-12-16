@@ -175,11 +175,6 @@ const SAID: ReadonlyArray<readonly [source: string, stderr: string, kind: GitFai
     "objectsMissing",
   ],
   [
-    "git before 2.34's parse-options, add --sparse",
-    "error: unknown option `sparse'",
-    "sparseUnsupported",
-  ],
-  [
     "git 2.54, clone --branch of a branch the remote doesn't have",
     "Cloning into '/tmp/lines-tPYfOe/c3'...\nfatal: Remote branch nope not found in upstream origin",
     "other",
@@ -271,14 +266,12 @@ const READ_KINDS: Record<ReadKind, true> = {
   dubiousOwnership: true,
   branchExists: true,
   objectsMissing: true,
-  sparseUnsupported: true,
 }
 
 // The last is git's line after any ssh failure, read only when no other says more.
 const PRECEDENCE: ReadonlyArray<readonly [kind: GitFailure["kind"], line: string]> = [
   ["dubiousOwnership", "fatal: detected dubious ownership in repository at '/srv/infra'"],
   ["branchExists", "fatal: a branch named 'main' already exists"],
-  ["sparseUnsupported", "error: unknown option `sparse'"],
   ["hostKeyNotTrusted", "Host key verification failed."],
   ["stalled", "Timeout, server github.com not responding."],
   ["unreachable", "ssh: connect to host 127.0.0.1 port 1: Connection refused"],

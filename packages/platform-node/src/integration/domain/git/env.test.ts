@@ -6,10 +6,13 @@ import * as path from "node:path"
 import { Effect, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { gitSpawnEnv } from "@runbooks/core/domain/git/env"
-import { resolveSshCommand } from "@runbooks/core/domain/git/gitCliClient"
+import { gitCliClient, resolveSshCommand } from "@runbooks/core/domain/git/gitCliClient"
 import { resolveRef } from "@runbooks/core/remote-source"
 import { ChildProcessSpawnerLive } from "../../../layers/ChildProcessSpawner.ts"
 import { GitCliClientLive } from "../../../layers/GitCliClient.ts"
+import { NodeFileSystemLive } from "../../../layers/NodeFileSystem.ts"
+import { GitClient, type GitClientShape } from "@runbooks/core/services/GitClient"
+import { makeTestEnvironment } from "@runbooks/core/test-utils/TestEnvironment"
 import { savedEnv } from "@runbooks/core/test-utils/savedEnv"
 import { makeControlledSpawner } from "@runbooks/core/test-utils/TestSpawner"
 
@@ -285,6 +288,91 @@ describe("gitSpawnEnv repository config (real git)", () => {
       fs.realpathSync(git(cwd, ["rev-parse", "--show-toplevel"], gitSpawnEnv(process.env)).trim())
     expect(toplevel(repo)).toBe(fs.realpathSync(repo))
     expect(toplevel(linked)).toBe(fs.realpathSync(linked))
+  })
+})
+
+describe("git's variables from the program that started Runbooks (real git)", () => {
+  let tmp: string
+  let parent: Record<string, string>
+
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-parent-env-"))
+    fs.mkdirSync(path.join(tmp, "home"))
+    parent = {
+      PATH: process.env.PATH ?? "",
+      HOME: path.join(tmp, "home"),
+      GIT_CONFIG_NOSYSTEM: "1",
+    }
+  })
+
+  afterEach(() => {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  })
+
+  const gitAsParent = (cwd: string, args: string[], config: Record<string, string> = {}) =>
+    execFileSync("git", args, {
+      cwd,
+      env: {
+        ...config,
+        PATH: process.env.PATH ?? "",
+        HOME: path.join(tmp, "home"),
+        GIT_CONFIG_NOSYSTEM: "1",
+      },
+      stdio: "pipe",
+    }).toString()
+
+  const withClient = <A, E>(
+    env: Record<string, string>,
+    use: (client: GitClientShape) => Effect.Effect<A, E>,
+  ) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        return yield* use(yield* GitClient)
+      }).pipe(
+        Effect.provide(
+          gitCliClient.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                ChildProcessSpawnerLive,
+                NodeFileSystemLive,
+                makeTestEnvironment(env, process.platform),
+              ),
+            ),
+          ),
+        ),
+      ),
+    )
+
+  it("are each left out of a git's environment but GIT_CONFIG_COUNT, whose entries come before the guards", () => {
+    const listed = gitAsParent(tmp, ["rev-parse", "--local-env-vars"]).trim().split("\n")
+    expect(listed).toContain("GIT_CONFIG_PARAMETERS")
+    const kept = listed.filter((name) => name in gitSpawnEnv({ ...parent, [name]: "0" }))
+    expect(kept).toEqual(["GIT_CONFIG_COUNT"])
+  })
+
+  it("can't run the command a `git -c core.fsmonitor` names in GIT_CONFIG_PARAMETERS, in a git the client runs or starts", async () => {
+    const repo = path.join(tmp, "repo")
+    gitAsParent(tmp, ["init", "-q", repo])
+    const config = { GIT_CONFIG_PARAMETERS: "'core.fsmonitor'='echo ran > fsmonitor-ran; false'" }
+    const started = { ...parent, ...config }
+    const ran = () => fs.existsSync(path.join(repo, "fsmonitor-ran"))
+
+    await withClient(started, (client) =>
+      Effect.gen(function* () {
+        yield* client.status(repo)
+        const env = yield* client.environment(started)
+        yield* Effect.scoped(
+          Effect.flatMap(
+            client.start(["-C", repo, "status", "--porcelain"], env),
+            (proc) => proc.exitCode,
+          ),
+        )
+      }),
+    )
+    expect(ran()).toBe(false)
+
+    gitAsParent(repo, ["status", "--porcelain"], config)
+    expect(ran()).toBe(true)
   })
 })
 

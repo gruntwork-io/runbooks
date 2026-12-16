@@ -5,17 +5,18 @@ import { Effect, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { cliScopes, detectCliCredentials } from "../domain/github/auth.ts"
 import { detectCliCredentialsForHost } from "../domain/gitlab/auth.ts"
+import { MINIMUM_GIT_VERSION } from "../domain/git/env.ts"
 import { gitCliClient } from "../domain/git/gitCliClient.ts"
 import { coldReadSystemPems } from "../domain/tls/system-ca.ts"
 import { probeGhStatus, probeGlabStatus } from "../domain/vcs/cli-status.ts"
 import { makeTestEnvironment } from "../test-utils/TestEnvironment.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { shrinkOnly } from "../test-utils/shrinkOnly.ts"
-import { makeControlledSpawner } from "../test-utils/TestSpawner.ts"
+import { type ControlledProcess, makeControlledSpawner } from "../test-utils/TestSpawner.ts"
 import type { Environment } from "./Environment.ts"
 import type { FileSystem } from "./FileSystem.ts"
 import { GitClient, type GitClientShape } from "./GitClient.ts"
-import type { ProcessSpawner } from "./ProcessSpawner.ts"
+import type { OutputLine, ProcessSpawner } from "./ProcessSpawner.ts"
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../../..")
 
@@ -37,6 +38,12 @@ interface Silence {
   readonly leftRunning: boolean
 }
 
+/** The version the GitClient layer asks each git for before it starts it, answered so a call reaches the processes past it. */
+const answerOf = (process: ControlledProcess): OutputLine[] =>
+  process.command === "git" && process.args[0] === "--version"
+    ? [{ line: `git version ${MINIMUM_GIT_VERSION}.0`, source: "stdout" }]
+    : []
+
 /** A fallback started after a silent process is silent too, as a peer that stopped answering stays stopped. */
 const silence = (
   call: Effect.Effect<unknown, unknown, Needs>,
@@ -48,7 +55,7 @@ const silence = (
     spawner.processes.forEach((process, index) => {
       if (index >= silentAt || answered.has(index)) return
       answered.add(index)
-      process.finish(0)
+      process.finish(0, answerOf(process))
     })
   const started = () => spawner.processes.map((p) => [p.command, p.args[0]].join(" ").trim())
   return Effect.runPromise(
