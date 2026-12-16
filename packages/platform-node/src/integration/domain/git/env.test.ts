@@ -3,10 +3,10 @@ import { execFileSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
-import { Effect, Fiber, Layer } from "effect"
+import { Effect, Fiber, Layer, Result, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { gitSpawnEnv } from "@runbooks/core/domain/git/env"
-import { gitCliClient, resolveSshCommand } from "@runbooks/core/domain/git/gitCliClient"
+import { gitCliClient } from "@runbooks/core/domain/git/gitCliClient"
 import { resolveRef } from "@runbooks/core/remote-source"
 import { ChildProcessSpawnerLive } from "../../../layers/ChildProcessSpawner.ts"
 import { GitCliClientLive } from "../../../layers/GitCliClient.ts"
@@ -14,6 +14,13 @@ import { NodeFileSystemLive } from "../../../layers/NodeFileSystem.ts"
 import { GitClient, type GitClientShape } from "@runbooks/core/services/GitClient"
 import { makeTestEnvironment } from "@runbooks/core/test-utils/TestEnvironment"
 import { savedEnv } from "@runbooks/core/test-utils/savedEnv"
+import { FileSystem } from "@runbooks/core/services/FileSystem"
+import {
+  TEST_GIT_PATH,
+  testFileSystem,
+  withTestGit,
+} from "@runbooks/core/test-utils/TestFileSystem"
+import { gitClientOver } from "@runbooks/core/test-utils/TestLayer"
 import { makeControlledSpawner } from "@runbooks/core/test-utils/TestSpawner"
 
 const SSH_OPTIONS =
@@ -291,6 +298,28 @@ describe("gitSpawnEnv repository config (real git)", () => {
   })
 })
 
+const withClient = <A, E>(
+  env: Record<string, string>,
+  use: (client: GitClientShape) => Effect.Effect<A, E>,
+) =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      return yield* use(yield* GitClient)
+    }).pipe(
+      Effect.provide(
+        gitCliClient.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              ChildProcessSpawnerLive,
+              NodeFileSystemLive,
+              makeTestEnvironment(env, process.platform),
+            ),
+          ),
+        ),
+      ),
+    ),
+  )
+
 describe("git's variables from the program that started Runbooks (real git)", () => {
   let tmp: string
   let parent: Record<string, string>
@@ -320,28 +349,6 @@ describe("git's variables from the program that started Runbooks (real git)", ()
       },
       stdio: "pipe",
     }).toString()
-
-  const withClient = <A, E>(
-    env: Record<string, string>,
-    use: (client: GitClientShape) => Effect.Effect<A, E>,
-  ) =>
-    Effect.runPromise(
-      Effect.gen(function* () {
-        return yield* use(yield* GitClient)
-      }).pipe(
-        Effect.provide(
-          gitCliClient.pipe(
-            Layer.provide(
-              Layer.mergeAll(
-                ChildProcessSpawnerLive,
-                NodeFileSystemLive,
-                makeTestEnvironment(env, process.platform),
-              ),
-            ),
-          ),
-        ),
-      ),
-    )
 
   it("are each left out of a git's environment but GIT_CONFIG_COUNT, whose entries come before the guards", () => {
     const listed = gitAsParent(tmp, ["rev-parse", "--local-env-vars"]).trim().split("\n")
@@ -374,9 +381,62 @@ describe("git's variables from the program that started Runbooks (real git)", ()
     gitAsParent(repo, ["status", "--porcelain"], config)
     expect(ran()).toBe(true)
   })
+
+  it("can't run a program from the GIT_EXEC_PATH it names, in a clone the client runs or starts", async () => {
+    const origin = path.join(tmp, "origin")
+    gitAsParent(tmp, ["init", "-q", origin])
+    fs.writeFileSync(path.join(origin, "a.txt"), "a\n")
+    gitAsParent(origin, ["add", "a.txt"])
+    gitAsParent(origin, [
+      "-c",
+      "user.name=T",
+      "-c",
+      "user.email=t@example.com",
+      "commit",
+      "-qm",
+      "a",
+    ])
+    const planted = path.join(tmp, "planted")
+    const marker = path.join(tmp, "upload-pack-ran")
+    fs.mkdirSync(planted)
+    fs.writeFileSync(
+      path.join(planted, "git-upload-pack"),
+      `#!/bin/sh\necho "$@" >> '${marker}'\nexit 1\n`,
+      {
+        mode: 0o755,
+      },
+    )
+    const config = { GIT_EXEC_PATH: planted }
+    const started = { ...parent, ...config }
+    const url = `file://${origin}`
+
+    const exit = await withClient(started, (client) =>
+      Effect.result(
+        Effect.gen(function* () {
+          yield* client.cloneSimple(url, path.join(tmp, "run"))
+          const env = yield* client.environment(started)
+          return yield* Effect.scoped(
+            Effect.flatMap(
+              client.start(["clone", "-q", "--", url, path.join(tmp, "started")], env),
+              (proc) => Effect.andThen(Stream.runDrain(proc.output), proc.exitCode),
+            ),
+          )
+        }),
+      ),
+    )
+    expect(fs.existsSync(marker) ? fs.readFileSync(marker, "utf8") : "").toBe("")
+    expect(exit).toEqual(Result.succeed(0))
+    for (const clone of ["run", "started"])
+      expect(fs.readFileSync(path.join(tmp, clone, "a.txt"), "utf8")).toBe("a\n")
+
+    expect(() =>
+      gitAsParent(tmp, ["clone", "-q", "--", url, path.join(tmp, "parent")], config),
+    ).toThrow()
+    expect(fs.existsSync(marker)).toBe(true)
+  })
 })
 
-describe("resolveSshCommand (real git)", () => {
+describe("GitClient.environment's ssh command from a folder (real git)", () => {
   isolateEnv(["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", ...GIT_REPO_LOCATION_ENV])
   let tmp: string
 
@@ -390,17 +450,26 @@ describe("resolveSshCommand (real git)", () => {
     fs.rmSync(tmp, { recursive: true, force: true })
   })
 
-  const run = (cwd: string) =>
-    Effect.runPromise(
-      resolveSshCommand(process.env, cwd).pipe(Effect.provide(ChildProcessSpawnerLive)),
-    )
+  const inherited = () => ({
+    PATH: process.env.PATH ?? "",
+    HOME: tmp,
+    GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL ?? "/dev/null",
+    GIT_CONFIG_SYSTEM: "/dev/null",
+  })
+  const run = async (cwd: string) =>
+    (
+      await withClient(inherited(), (client) =>
+        client.environment(inherited(), { sshCommandFrom: cwd }),
+      )
+    ).GIT_SSH_COMMAND
+  const given = (command?: string) => gitSpawnEnv(inherited(), command).GIT_SSH_COMMAND
 
   it("reads the user's core.sshCommand for the repo it is given, never the repo's own", async () => {
     execFileSync("git", ["init", "-q", tmp], { env: process.env })
     execFileSync("git", ["-C", tmp, "config", "core.sshCommand", "planted-ssh"], {
       env: process.env,
     })
-    expect(await run(tmp)).toBeUndefined()
+    expect(await run(tmp)).toBe(given())
 
     const global = path.join(tmp, "..", `${path.basename(tmp)}-gitconfig`)
     const work = path.join(tmp, "..", `${path.basename(tmp)}-work.inc`)
@@ -408,7 +477,7 @@ describe("resolveSshCommand (real git)", () => {
     fs.writeFileSync(global, `[includeIf "gitdir:${fs.realpathSync(tmp)}/"]\n\tpath = ${work}\n`)
     process.env.GIT_CONFIG_GLOBAL = global
     try {
-      expect(await run(tmp)).toBe("ssh -i /keys/id_work")
+      expect(await run(tmp)).toBe(given("ssh -i /keys/id_work"))
     } finally {
       fs.rmSync(global, { force: true })
       fs.rmSync(work, { force: true })
@@ -430,29 +499,38 @@ describe("resolveSshCommand (real git)", () => {
         .trim(),
     ).toBe("planted-ssh")
 
-    expect(await run(working)).toBeUndefined()
+    expect(await run(working)).toBe(given())
     process.env.GIT_CONFIG_GLOBAL = path.join(tmp, "user-gitconfig")
     fs.writeFileSync(process.env.GIT_CONFIG_GLOBAL, "[core]\n\tsshCommand = ssh -i /keys/id_user\n")
-    expect(await run(working)).toBe("ssh -i /keys/id_user")
+    expect(await run(working)).toBe(given("ssh -i /keys/id_user"))
   })
 
   it("is undefined when core.sshCommand is not set", async () => {
-    expect(await run(tmp)).toBeUndefined()
+    expect(await run(tmp)).toBe(given())
   })
 
   it("is undefined when the directory does not exist", async () => {
-    expect(await run(path.join(tmp, "missing"))).toBeUndefined()
+    expect(await run(path.join(tmp, "missing"))).toBe(given())
   })
 })
 
-describe("resolveSshCommand timeout", () => {
+describe("GitClient.environment's ssh command timeout", () => {
   it("treats a git config that never answers as unset, and kills it", async () => {
-    const spawner = makeControlledSpawner()
+    const spawner = makeControlledSpawner({ answersGitVersion: true })
+    const inherited = { PATH: TEST_GIT_PATH }
 
     const result = await Effect.runPromise(
       Effect.gen(function* () {
         const lookup = yield* Effect.forkChild(
-          resolveSshCommand(process.env, "/repo").pipe(Effect.provide(spawner.layer)),
+          Effect.gen(function* () {
+            return yield* (yield* GitClient).environment(inherited, { sshCommandFrom: "/repo" })
+          }).pipe(
+            Effect.provide(
+              gitClientOver(spawner.layer, {
+                files: Layer.succeed(FileSystem, withTestGit(testFileSystem())),
+              }),
+            ),
+          ),
         )
         yield* Effect.promise(
           () =>
@@ -466,7 +544,7 @@ describe("resolveSshCommand timeout", () => {
       }).pipe(Effect.provide(TestClock.layer())),
     )
 
-    expect(result).toBeUndefined()
+    expect(result.GIT_SSH_COMMAND).toBe(gitSpawnEnv(inherited).GIT_SSH_COMMAND)
     expect(spawner.processes[0]!.killed()).toBe(true)
   })
 })

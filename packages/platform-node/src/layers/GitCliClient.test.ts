@@ -5,7 +5,7 @@ import * as http from "node:http"
 import type { AddressInfo } from "node:net"
 import * as os from "node:os"
 import * as path from "node:path"
-import { Effect, Fiber, Option, Result, Layer } from "effect"
+import { Effect, Fiber, Option, Result, Layer, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import {
   CLONE_DEADLINE_MS,
@@ -16,6 +16,7 @@ import {
 } from "@runbooks/core/services/GitClient"
 import {
   type ControlledProcess,
+  isGit,
   makeControlledSpawner,
   makeRecordingSpawner,
 } from "@runbooks/core/test-utils/TestSpawner"
@@ -36,6 +37,9 @@ import {
 import { GitCliClientLive } from "./GitCliClient.ts"
 import { NodeFileSystemLive } from "./NodeFileSystem.ts"
 import { makeTestEnvironment } from "@runbooks/core/test-utils/TestEnvironment"
+import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { testFileSystem, withTestGit } from "@runbooks/core/test-utils/TestFileSystem"
+import { gitClientOver } from "@runbooks/core/test-utils/TestLayer"
 import { ChildProcessSpawnerLive } from "./ChildProcessSpawner.ts"
 import { buildCloneSteps } from "@runbooks/core/domain/git/cloneSteps"
 import { CLONE_SIZE_POLL_MS } from "@runbooks/core/domain/git/cloneBounds"
@@ -1014,6 +1018,68 @@ describe("GitCliClientLive.stageAll in a sparse checkout (real repo)", () => {
   })
 })
 
+describe("GitCliClientLive's sparse clone (real repo)", () => {
+  let root: string
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitcone-"))
+  })
+
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true })
+  })
+
+  it("checks out a repo path in cone mode, with the files at the top, though the user's config turns cone mode off", async () => {
+    const origin = path.join(root, "origin")
+    for (const dir of ["vpc", "dns"]) {
+      fs.mkdirSync(path.join(origin, "modules", dir), { recursive: true })
+      fs.writeFileSync(path.join(origin, "modules", dir, "main.tf"), `# ${dir}\n`)
+    }
+    fs.writeFileSync(path.join(origin, "README.md"), "top\n")
+    git(origin, "init")
+    git(origin, "config", "uploadpack.allowFilter", "true")
+    git(origin, "add", ".")
+    git(origin, "commit", "-m", "initial")
+    const global = path.join(root, "gitconfig")
+    fs.writeFileSync(global, "[core]\n\tsparseCheckout = true\n\tsparseCheckoutCone = false\n")
+    const work = path.join(root, "work")
+    const steps = Result.getOrThrow(
+      buildCloneSteps(`file://${origin}`, work, { repoPath: "modules/vpc" }),
+    )
+
+    const exits = await Effect.runPromise(
+      Effect.gen(function* () {
+        const client = yield* GitClient
+        const env = yield* client.environment({
+          PATH: process.env.PATH,
+          HOME: root,
+          GIT_CONFIG_GLOBAL: global,
+          GIT_CONFIG_NOSYSTEM: "1",
+        })
+        const codes: number[] = []
+        for (const step of steps)
+          codes.push(
+            yield* Effect.scoped(
+              Effect.flatMap(client.start(step.args, env), (proc) =>
+                Effect.andThen(Stream.runDrain(proc.output), proc.exitCode),
+              ),
+            ),
+          )
+        return codes
+      }).pipe(Effect.provide(layer)),
+    )
+
+    expect(exits).toEqual(steps.map(() => 0))
+    expect(
+      fs
+        .readdirSync(work, { recursive: true, encoding: "utf8" })
+        .filter((file) => !file.startsWith(".git") && fs.statSync(path.join(work, file)).isFile())
+        .sort(),
+    ).toEqual(["README.md", path.join("modules", "vpc", "main.tf")])
+    expect(gitOut(work, "config", "core.sparseCheckoutCone").trim()).toBe("true")
+  })
+})
+
 describe("GitCliClientLive option-like branch names (real repo)", () => {
   let root: string
   let work: string
@@ -1505,20 +1571,44 @@ describe("GitCliClientLive's git version, asked of a spawner", () => {
               (proc) => proc.exitCode,
             ),
           )
-      }).pipe(Effect.provide(GitCliClientLive.pipe(Layer.provide(spawner.layer)))),
+      }).pipe(
+        Effect.provide(
+          gitClientOver(spawner.layer, {
+            files: Layer.succeed(
+              FileSystem,
+              withTestGit(testFileSystem(), ["/a/git", "/b/git", "git", "bin/git", "../git"]),
+            ),
+          }),
+        ),
+        Effect.result,
+      ),
     )
 
-  it("takes Path for PATH, as Windows does, and asks a new PATH again", async () => {
+  it("takes Path for PATH, as Windows does, asks a new PATH again, and runs the git it found there", async () => {
     const spawner = answering()
     await startedWith(spawner, [{ Path: "/a" }, { PATH: "/a" }, { PATH: "/b" }])
-    expect(spawner.calls.map((call) => call.args.join(" "))).toEqual([
-      "--version",
-      "status",
-      "status",
-      "--version",
-      "status",
+    expect(spawner.calls.map((call) => [call.command, ...call.args].join(" "))).toEqual([
+      "/a/git --version",
+      "/a/git status",
+      "/a/git status",
+      "/b/git --version",
+      "/b/git status",
     ])
   })
+
+  it.each([".", "", "bin", ".."])(
+    "refuses a PATH whose only git is in %j, a folder relative to where git runs, as it refuses one with no git, and starts nothing",
+    async (entry) => {
+      const spawner = answering()
+      const relative = await startedWith(spawner, [{ PATH: `${entry}:/nowhere` }])
+      expect(spawner.calls).toEqual([])
+      expect(relative).toEqual(await startedWith(answering(), [{ PATH: "/nowhere" }]))
+      expect(relative).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "SpawnError", cause: { code: "ENOENT" } },
+      })
+    },
+  )
 
   it("asks once for two gits started at once on a PATH it hasn't asked yet", async () => {
     const spawner = answering(50)
@@ -1532,6 +1622,80 @@ describe("GitCliClientLive's git version, asked of a spawner", () => {
     )
     expect(spawner.calls.map((call) => call.args[0])).toEqual(["--version", "config", "config"])
   })
+})
+
+describe("GitCliClientLive's git on a PATH that names the folder git runs in (real git)", () => {
+  let tmp: string
+  let repo: string
+
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitdot-"))
+    repo = path.join(tmp, "repo")
+    git(tmp, "init", "-q", repo)
+    fs.writeFileSync(path.join(repo, "a.txt"), "one\n")
+    git(repo, "add", "a.txt")
+    git(repo, "commit", "-qm", "a")
+    fs.writeFileSync(path.join(repo, "a.txt"), "two\n")
+    fs.writeFileSync(
+      path.join(repo, "git"),
+      `#!/bin/sh\necho "$@" >> '${path.join(tmp, "planted-ran")}'\nexit 1\n`,
+      { mode: 0o755 },
+    )
+  })
+
+  afterEach(() => {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  })
+
+  it.each([".", ""])(
+    "runs the git on PATH, never the repository's own, for a PATH whose first entry is %j",
+    async (first) => {
+      const bin = (process.env.PATH ?? "")
+        .split(path.delimiter)
+        .filter((dir) => path.isAbsolute(dir))
+        .filter((dir) => fs.existsSync(path.join(dir, "git")))[0]
+      const env = {
+        PATH: `${first}${path.delimiter}${bin}`,
+        HOME: tmp,
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_NOSYSTEM: "1",
+      }
+      const read = await Effect.runPromise(
+        Effect.gen(function* () {
+          const client = yield* GitClient
+          const status = yield* client.status(repo)
+          const environment = yield* client.environmentIn(repo, env)
+          const counts = yield* client.diffCounts(repo, ["a.txt"])
+          return { status, counts, path: environment.PATH }
+        }).pipe(
+          Effect.provide(
+            gitCliClient.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  ChildProcessSpawnerLive,
+                  NodeFileSystemLive,
+                  makeTestEnvironment(env, process.platform),
+                ),
+              ),
+            ),
+          ),
+          Effect.result,
+        ),
+      )
+      const planted = path.join(tmp, "planted-ran")
+      expect(fs.existsSync(planted) ? fs.readFileSync(planted, "utf8") : "").toBe("")
+      expect(read).toEqual(
+        Result.succeed({
+          status: [
+            { path: "a.txt", status: "M" },
+            { path: "git", status: "??" },
+          ],
+          counts: [{ path: "a.txt", additions: 1, deletions: 1, isBinary: false }],
+          path: env.PATH,
+        }),
+      )
+    },
+  )
 })
 
 const waitFor = (ready: () => boolean) =>
@@ -2598,7 +2762,7 @@ const recordingLayer = (spawns: GitSpawn[]) =>
         ProcessSpawner,
         Effect.map(ProcessSpawner, (live) => ({
           spawn: (command: string, args: string[], options?: SpawnOptions) => {
-            if (command === "git") spawns.push({ args, env: options?.env })
+            if (isGit(command)) spawns.push({ args, env: options?.env })
             return live.spawn(command, args, options)
           },
         })),

@@ -32,7 +32,8 @@ import {
 } from "@runbooks/core/services/ProcessSpawner"
 import { propsOf } from "@runbooks/core/test-utils/blockNode"
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
-import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { TEST_GIT_PATH, testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { isGit } from "@runbooks/core/test-utils/TestSpawner"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import {
@@ -373,7 +374,7 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
     ProcessSpawner,
     scopedSpawner((command, args, options) =>
       Effect.gen(function* () {
-        if (command !== "git") return yield* Effect.die(new Error(`spawned ${command}, not git`))
+        if (!isGit(command)) return yield* Effect.die(new Error(`spawned ${command}, not git`))
         spawns.push({ args, env: options?.env ?? {}, cwd: options?.cwd })
         const at = options?.cwd === undefined ? undefined : fromWorking(options.cwd)
         if (at !== undefined && world.checkouts?.[at]?.enterable === false)
@@ -1287,7 +1288,7 @@ describe("a clone", () => {
     )
     const dest = `${working}/repos/vpc`
     expect(spawns.map((g) => g.args).slice(0, 2)).toEqual([["--version"], LIST_CONFIG])
-    expect(spawns.map((g) => g.args).slice(2, 6)).toEqual([
+    expect(spawns.map((g) => g.args).slice(2, 5)).toEqual([
       [
         "clone",
         "--progress",
@@ -1299,11 +1300,10 @@ describe("a clone", () => {
         REPO_URL,
         dest,
       ],
-      ["-C", dest, "sparse-checkout", "init", "--cone"],
-      ["-C", dest, "sparse-checkout", "set", "--", "modules/vpc"],
+      ["-C", dest, "sparse-checkout", "set", "--cone", "--", "modules/vpc"],
       ["-C", dest, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
     ])
-    expect(spawns.map((g) => g.args)[6]).toEqual(["-C", dest, "checkout"])
+    expect(spawns.map((g) => g.args)[5]).toEqual(["-C", dest, "checkout"])
     expect(outputs).toMatchObject({ clone_path: { value: dest } })
   })
 
@@ -2114,7 +2114,7 @@ describe("a clone", () => {
     const fs = testFileSystem({ "/work/s/infra/old.txt": "old" }, ["/work/s", "/work/s/infra"])
     const git = fakeGit(fs, REMOTE)
     const input: Parameters<typeof runGitClone>[0] = {
-      env: {},
+      env: { PATH: Redacted.make(TEST_GIT_PATH) },
       cwd: "/work/s",
       roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
       paths: { clone: "/work/s/infra" },
@@ -2486,7 +2486,7 @@ describe("a clone", () => {
       const fs = testFileSystem({}, ["/work/s", "/work/s/infra"])
       const git = fakeGit(fs, world)
       const input: Parameters<typeof runGitClone>[0] = {
-        env: {},
+        env: { PATH: Redacted.make(TEST_GIT_PATH) },
         cwd: "/work/s",
         roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
         paths: { clone: "/work/s/infra" },
@@ -2516,7 +2516,7 @@ describe("a clone", () => {
       checkouts: { infra: { commits: false, remotes: { origin: REPO_URL }, ...checkout } },
     })
     const input: Parameters<typeof runGitClone>[0] = {
-      env: { GITHUB_TOKEN: Redacted.make(TOKEN) },
+      env: { PATH: Redacted.make(TEST_GIT_PATH), GITHUB_TOKEN: Redacted.make(TOKEN) },
       cwd: "/work/s",
       roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
       paths: { clone: "/work/s/infra" },
@@ -2916,7 +2916,7 @@ describe("a clone", () => {
     const runIntoFolderThere = (folder: string) => {
       const fs = testFileSystem({ [`${folder}/old.txt`]: "old" }, ["/work/s", folder])
       const input: Parameters<typeof runGitClone>[0] = {
-        env: {},
+        env: { PATH: Redacted.make(TEST_GIT_PATH) },
         cwd: "/work/s",
         roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
         paths: { clone: folder },
@@ -3928,7 +3928,6 @@ describe("adopting a checkout", () => {
       ]),
     ).toEqual([
       ["clone --progress --no-local --origin", ""],
-      [`-C ${folder} sparse-checkout init`, ""],
       [`-C ${folder} sparse-checkout set`, ""],
       [`-C ${folder} rev-parse --verify`, ""],
       [`-C ${folder} checkout`, ""],
@@ -4458,7 +4457,9 @@ describe("the token a clone sends", () => {
     const git = fakeGit(fs, { remotes: { [url]: {} } })
     const { credential } = given
     const input: Parameters<typeof runGitClone>[0] = {
-      env: Object.fromEntries(Object.entries(env).map(([k, v]) => [k, Redacted.make(v)])),
+      env: Object.fromEntries(
+        Object.entries({ PATH: TEST_GIT_PATH, ...env }).map(([k, v]) => [k, Redacted.make(v)]),
+      ),
       cwd: "/work/s",
       roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
       paths: { clone: "/work/s/infra" },
@@ -4873,7 +4874,7 @@ describe("the GitHub ids a run looks up", () => {
       const events = await Effect.runPromise(
         Stream.runCollect(
           runGitClone({
-            env: {},
+            env: { PATH: Redacted.make(TEST_GIT_PATH) },
             cwd: "/work/s",
             roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
             paths: { clone: "/work/s/infra" },
@@ -5139,7 +5140,7 @@ describe("an SSH URL on the host of the git credential the block names", () => {
     const fs = testFileSystem({}, ["/work/s"])
     const git = fakeGit(fs, { cloneError })
     const input: Parameters<typeof runGitClone>[0] = {
-      env: {},
+      env: { PATH: Redacted.make(TEST_GIT_PATH) },
       cwd: "/work/s",
       roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
       paths: { clone: "/work/s/infra" },

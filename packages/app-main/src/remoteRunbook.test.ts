@@ -14,6 +14,7 @@ import {
 import { VcsCredentials, type VcsCredentialsShape } from "@runbooks/core/services/VcsCredentials"
 import { PASTE_SHELLS } from "@runbooks/core/test-utils/pasteShells"
 import { savedEnv } from "@runbooks/core/test-utils/savedEnv"
+import { isGit } from "@runbooks/core/test-utils/TestSpawner"
 import { ChildProcessSpawnerLive } from "@runbooks/platform-node/layers/ChildProcessSpawner"
 import { GitCliClientLive } from "@runbooks/platform-node/layers/GitCliClient"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
@@ -622,7 +623,7 @@ describe("resolveRemoteRunbook (real git)", () => {
     ProcessSpawner,
     Effect.map(ProcessSpawner, (live) => ({
       spawn: (command: string, args: string[], options?: SpawnOptions) => {
-        if (command === "git") spawns.push({ args, env: options?.env })
+        if (isGit(command)) spawns.push({ args, env: options?.env })
         return live.spawn(command, args, options)
       },
     })),

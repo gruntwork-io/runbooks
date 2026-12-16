@@ -10,11 +10,11 @@ import { gitCliClient } from "../domain/git/gitCliClient.ts"
 import { coldReadSystemPems } from "../domain/tls/system-ca.ts"
 import { probeGhStatus, probeGlabStatus } from "../domain/vcs/cli-status.ts"
 import { makeTestEnvironment } from "../test-utils/TestEnvironment.ts"
-import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
+import { TEST_GIT_PATH, testFileSystem, withTestGit } from "../test-utils/TestFileSystem.ts"
 import { shrinkOnly } from "../test-utils/shrinkOnly.ts"
-import { type ControlledProcess, makeControlledSpawner } from "../test-utils/TestSpawner.ts"
+import { type ControlledProcess, isGit, makeControlledSpawner } from "../test-utils/TestSpawner.ts"
 import type { Environment } from "./Environment.ts"
-import type { FileSystem } from "./FileSystem.ts"
+import { FileSystem } from "./FileSystem.ts"
 import { GitClient, type GitClientShape } from "./GitClient.ts"
 import type { OutputLine, ProcessSpawner } from "./ProcessSpawner.ts"
 
@@ -40,7 +40,7 @@ interface Silence {
 
 /** The version the GitClient layer asks each git for before it starts it, answered so a call reaches the processes past it. */
 const answerOf = (process: ControlledProcess): OutputLine[] =>
-  process.command === "git" && process.args[0] === "--version"
+  isGit(process.command) && process.args[0] === "--version"
     ? [{ line: `git version ${MINIMUM_GIT_VERSION}.0`, source: "stdout" }]
     : []
 
@@ -87,7 +87,11 @@ const silence = (
       Effect.provide(
         gitCliClient.pipe(
           Layer.provideMerge(
-            Layer.mergeAll(spawner.layer, makeTestFileSystem(), makeTestEnvironment()),
+            Layer.mergeAll(
+              spawner.layer,
+              Layer.succeed(FileSystem, withTestGit(testFileSystem())),
+              makeTestEnvironment({ PATH: TEST_GIT_PATH }),
+            ),
           ),
         ),
       ),
@@ -128,11 +132,11 @@ const GIT_METHODS: { readonly [M in keyof GitClientShape]: GivesUp | StartsNone 
   cloneSimple: givesUp(git((c) => c.cloneSimple(URL, "/work/clone"))),
   configValue: givesUp(git((c) => c.configValue("user.name"))),
   environment: { kind: "starts no process", call: git((c) => c.environment({})) },
-  environmentIn: givesUp(git((c) => c.environmentIn(REPO, {}))),
+  environmentIn: givesUp(git((c) => c.environmentIn(REPO, { PATH: TEST_GIT_PATH }))),
   start: givesUp(
     git((c) =>
       Effect.scoped(
-        Effect.flatMap(c.environment({}), (env) =>
+        Effect.flatMap(c.environment({ PATH: TEST_GIT_PATH }), (env) =>
           Effect.flatMap(c.start(["status"], env), (proc) => proc.exitCode),
         ),
       ),

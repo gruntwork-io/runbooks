@@ -1,5 +1,5 @@
 import { Effect, Layer } from "effect"
-import { makeTestFileSystem } from "./TestFileSystem.ts"
+import { makeTestFileSystem, TEST_GIT_PATH, withTestGit } from "./TestFileSystem.ts"
 import { NO_GIT_CONFIG, NO_GITLINKS, makeTestSpawner } from "./TestSpawner.ts"
 import type { SpawnExpectation } from "./TestSpawner.ts"
 import { makeTestEnvironment } from "./TestEnvironment.ts"
@@ -10,7 +10,7 @@ import type { GitLabClientShape } from "../services/GitLabClient.ts"
 import { GitClient } from "../services/GitClient.ts"
 import { gitCliClient } from "../domain/git/gitCliClient.ts"
 import type { Environment } from "../services/Environment.ts"
-import type { FileSystem } from "../services/FileSystem.ts"
+import { FileSystem } from "../services/FileSystem.ts"
 import type { ProcessSpawner } from "../services/ProcessSpawner.ts"
 import type { GitClientShape } from "../services/GitClient.ts"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
@@ -333,8 +333,13 @@ export const gitClientOver = (
     Layer.provide(
       Layer.mergeAll(
         spawner,
-        options.environment ?? makeTestEnvironment(),
-        options.files ?? makeTestFileSystem(),
+        options.environment ?? makeTestEnvironment({ PATH: TEST_GIT_PATH }),
+        Layer.effect(
+          FileSystem,
+          Effect.gen(function* () {
+            return withTestGit(yield* FileSystem)
+          }),
+        ).pipe(Layer.provide(options.files ?? makeTestFileSystem())),
       ),
     ),
   )

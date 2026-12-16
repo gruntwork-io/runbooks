@@ -19,6 +19,26 @@ type Content = string | Uint8Array
 export const makeTestFileSystem = (files: Record<string, string> = {}) =>
   Layer.succeed(FileSystem, testFileSystem(files))
 
+export const TEST_GIT_PATH = "/usr/bin"
+
+export const withTestGit = (
+  files: FileSystemShape,
+  gits: ReadonlyArray<string> = [`${TEST_GIT_PATH}/git`],
+): FileSystemShape => ({
+  ...files,
+  stat: (at) =>
+    gits.includes(at)
+      ? Effect.succeed({
+          size: 0,
+          isFile: true,
+          isDirectory: false,
+          mtime: new Date(0),
+          mode: Option.some(0o755),
+          identity: Option.some(at),
+        })
+      : files.stat(at),
+})
+
 /** The most links followed in a row, as the OS's own limit (40 on Linux). */
 const MAX_LINKS_FOLLOWED = 40
 
