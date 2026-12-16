@@ -66,7 +66,6 @@ import {
   type ScopedConfigEntry,
   gitSpawnEnv,
   gitlinksIn,
-  isPathName,
   parseConfigList,
   pastMaxGitlinks,
   repoCommandOverrides,
@@ -80,6 +79,7 @@ import { redactSecrets } from "../vcs/redact.ts"
 import { boundText, type CloneBound, passedBound, tooLongText, watchBounds } from "./cloneBounds.ts"
 import { compareVersions, extractVersion, parseVersion } from "../prerequisites/version.ts"
 import { gitOnPath } from "./gitOnPath.ts"
+import { isPathName } from "./pathEntries.ts"
 
 interface GitSpawnerShape {
   readonly spawn: (

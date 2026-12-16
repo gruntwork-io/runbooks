@@ -1,9 +1,8 @@
-import * as path from "node:path"
 import { Effect, Result, Stream } from "effect"
 import { GitError, OutputTooLarge } from "../../errors/index.ts"
 import { MAX_WHOLE_LINE_CHARS, type OutputLine } from "../../services/ProcessSpawner.ts"
 import { namedWord, shellQuote } from "../exec/blockEnv.ts"
-import { absoluteEntry } from "./gitOnPath.ts"
+import { absoluteEntry, isPathName, pathDelimiter } from "./pathEntries.ts"
 import { withGitConfig } from "./url.ts"
 
 /** An older git ignores this config without a word: the GitClient layer refuses a git older than MINIMUM_GIT_VERSION before it starts any. */
@@ -70,15 +69,12 @@ const REPOSITORY_VARIABLES = [
   "GIT_REFERENCE_BACKEND",
 ] as const
 
-export const isPathName = (name: string, platform: NodeJS.Platform) =>
-  platform === "win32" ? name.toUpperCase() === "PATH" : name === "PATH"
-
 const withAbsolutePath = (env: Record<string, string | undefined>, platform: NodeJS.Platform) => {
   const names = Object.keys(env).filter((key) => isPathName(key, platform))
   const name = names.at(-1)
   for (const other of names.slice(0, -1)) delete env[other]
   if (name === undefined) return
-  const { delimiter } = platform === "win32" ? path.win32 : path.posix
+  const delimiter = pathDelimiter(platform)
   const absolute = (env[name] ?? "")
     .split(delimiter)
     .map((listed) => absoluteEntry(listed, platform))

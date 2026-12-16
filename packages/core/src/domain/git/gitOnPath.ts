@@ -1,12 +1,7 @@
 import * as path from "node:path"
 import { Effect, Option } from "effect"
 import { FileSystem } from "../../services/FileSystem.ts"
-
-export const absoluteEntry = (listed: string, platform: NodeJS.Platform): string | undefined => {
-  if (platform !== "win32") return path.posix.isAbsolute(listed) ? listed : undefined
-  const entry = listed.replace(/^"(.*)"$/, "$1")
-  return /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(entry) ? entry : undefined
-}
+import { absoluteEntry } from "./pathEntries.ts"
 
 export const gitOnPath = (
   pathValue: string | undefined,
