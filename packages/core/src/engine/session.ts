@@ -152,6 +152,7 @@ import {
   type EvaluateMode,
   holdsReference,
   type Hold,
+  type Reference,
   references,
   SHOWN_POLICY,
   type Template,
@@ -775,6 +776,11 @@ const notedReads = (sources: FillSources, found: Set<string>): FillSources => ({
     return value
   },
 })
+
+const waitsMessage = (reference: Reference): string =>
+  reference._tag === "Output"
+    ? `waits for the outputs of block ${reference.block}, which has not given them yet.`
+    : `waits for the field ${reference.path[0] ?? ""}, which is not done: it is still rendering, waits for an output, or has an error.`
 
 /** What a credential block's props are with each one that read a sensitive value shown masked, or undefined where a prop is no plain string. They are not decoded again, so a credential block's `request` must take any text in a string prop, `<redacted>` among it. */
 const maskedPropsOf = (
@@ -3880,12 +3886,16 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       return Result.fail(new PropError({ prop, message: `is refused once filled: ${message}` }))
     }
     const read = ({ prop }: { readonly prop: string }) => !onlyShows(node.block, prop)
-    const [missing] = filled.success.missing.filter(read)
+    const unread = filled.success.missing.filter(read)
+    const missing = unread.find(({ waits }) => waits === undefined) ?? unread[0]
     if (missing !== undefined)
       return Result.fail(
         new PropError({
           prop: missing.prop,
-          message: `reads ${missing.written}, which has no value.`,
+          message:
+            missing.waits === undefined
+              ? `reads ${missing.written}, which has no value.`
+              : waitsMessage(missing.waits),
         }),
       )
     const [templated] = filled.success.templated.filter(read)

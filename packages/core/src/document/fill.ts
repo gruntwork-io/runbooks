@@ -234,13 +234,15 @@ export function fillJson(
   value: Schema.Json,
   sources: FillSources,
   mode: EvaluateMode = "show",
-): Filled<Schema.Json> & ReadsSensitive {
+): Filled<Schema.Json> & ReadsSensitive & { readonly waited: ReadonlyArray<Reference> } {
   const missing: string[] = []
+  const waited: Reference[] = []
   let sensitive = false
   const walk = (at: Schema.Json): Schema.Json => {
     if (typeof at === "string") {
       const filled = fillText(at, sources, "inputs", mode)
       missing.push(...filled.missing)
+      waited.push(...filled.waited)
       sensitive ||= filled.sensitive
       return filled.value
     }
@@ -250,12 +252,14 @@ export function fillJson(
     return at
   }
   const filled = walk(value)
-  return { value: filled, missing, sensitive }
+  return { value: filled, missing, waited, sensitive }
 }
 
 export interface MissingIn {
   readonly prop: string
   readonly written: string
+  /** What the read waits for, where it is not done yet rather than absent. */
+  readonly waits?: Reference
 }
 
 export interface TemplatedIn {
@@ -303,7 +307,13 @@ export function fillEncodedProps<P>(
   const filled = (at: Schema.Json, prop: string) => {
     if (asWritten.includes(prop)) return at
     const done = fillJson(at, sources, mode)
-    missing.push(...done.missing.map((written) => ({ prop, written })))
+    const waits = new Map(done.waited.map((reference) => [writtenOf(reference), reference]))
+    missing.push(
+      ...done.missing.map((written) => {
+        const reference = waits.get(written)
+        return reference === undefined ? { prop, written } : { prop, written, waits: reference }
+      }),
+    )
     if (done.sensitive) sensitive.push(prop)
     const text = done.missing.length === 0 ? templateIn(done.value) : undefined
     if (text !== undefined) templated.push({ prop, text })
