@@ -23,6 +23,13 @@ const SOURCE_FILE = /\.(?:ts|tsx|mts|cts|js|mjs|cjs|jsx)$/u
 const APP_TEST = /^(?:packages|blocks|e2e)\//u
 const STARTING_FILES = 22
 
+const SCAN_MS_PER_FILE = 20
+const SCAN_FLOOR_MS = 10_000
+const SCANNED_FILES = Bun.spawnSync(["git", "ls-files", "-z"], { cwd: ROOT })
+  .stdout.toString()
+  .split("\0")
+  .filter((file) => SOURCE_FILE.test(file) && TEST_FILE.test(file)).length
+
 const CHILD_PROCESS = /^(?:node:)?child_process$/u
 const BUN_MODULE = /^bun$/u
 const GIT_COMMAND = /(?:^|[\\/])git(?:\.exe)?$/iu
@@ -1274,8 +1281,12 @@ function chainsOf(site: Site, facts: Facts, inside: ReadonlyArray<Fn> = []): Cha
   )
 }
 
-function gitFaultsIn(file: string, source: string, app: boolean): string[] {
-  const facts = factsOf(file, source)
+function gitFaultsIn(
+  file: string,
+  source: string,
+  app: boolean,
+  facts = factsOf(file, source),
+): string[] {
   const faults = new Set<string>()
   const names = (word: string, offset: number) =>
     faults.add(
@@ -1311,8 +1322,7 @@ function gitFaultsIn(file: string, source: string, app: boolean): string[] {
   return [...faults].sort()
 }
 
-function gitStartsIn(file: string, source: string): number {
-  const facts = factsOf(file, source)
+function gitStartsIn(file: string, source: string, facts = factsOf(file, source)): number {
   return facts.sites.filter((site) => startOf(site, facts) !== undefined).length
 }
 
@@ -1928,24 +1938,33 @@ describe("git a test starts", () => {
       expect(TEST_FILE.test(file), file).toBe(false)
   })
 
-  it("is held in every test file of the repo for each start a file writes itself or reaches through a helper it declares, though a start inside a helper imported from another file is not seen: the app's tests pass a sandboxed env, and none names --global or --system", () => {
-    const files = trackedText(ROOT).filter(
-      ([file]) => SOURCE_FILE.test(file) && TEST_FILE.test(file),
-    )
-    const found = files.flatMap(([file, source]) => gitFaultsIn(file, source, APP_TEST.test(file)))
-    expect(found).toEqual([])
-    const starting = files
-      .filter(([file, source]) => gitStartsIn(file, source) > 0)
-      .map(([file]) => file)
-    expect(starting.length).toBeGreaterThanOrEqual(STARTING_FILES)
-    for (const file of [
-      "blocks/git-clone/block.test.ts",
-      "packages/platform-node/src/integration/domain/tls/caBundle.test.ts",
-      "packages/platform-node/src/layers/GitCliClient.test.ts",
-      "e2e/git-clone.spec.ts",
-    ])
-      expect(starting).toContain(file)
-    for (const folder of ["packages/", "blocks/", "e2e/"])
-      expect(starting.some((file) => file.startsWith(folder))).toBe(true)
-  })
+  it(
+    "is held in every test file of the repo for each start a file writes itself or reaches through a helper it declares, though a start inside a helper imported from another file is not seen: the app's tests pass a sandboxed env, and none names --global or --system",
+    () => {
+      const scanned = trackedText(ROOT)
+        .filter(([file]) => SOURCE_FILE.test(file) && TEST_FILE.test(file))
+        .map(([file, source]) => {
+          const facts = factsOf(file, source)
+          return {
+            file,
+            found: gitFaultsIn(file, source, APP_TEST.test(file), facts),
+            starts: gitStartsIn(file, source, facts),
+          }
+        })
+      expect(scanned.length, "the files its time limit counts").toBe(SCANNED_FILES)
+      expect(scanned.flatMap(({ found }) => found)).toEqual([])
+      const starting = scanned.filter(({ starts }) => starts > 0).map(({ file }) => file)
+      expect(starting.length).toBeGreaterThanOrEqual(STARTING_FILES)
+      for (const file of [
+        "blocks/git-clone/block.test.ts",
+        "packages/platform-node/src/integration/domain/tls/caBundle.test.ts",
+        "packages/platform-node/src/layers/GitCliClient.test.ts",
+        "e2e/git-clone.spec.ts",
+      ])
+        expect(starting).toContain(file)
+      for (const folder of ["packages/", "blocks/", "e2e/"])
+        expect(starting.some((file) => file.startsWith(folder))).toBe(true)
+    },
+    Math.max(SCAN_FLOOR_MS, SCANNED_FILES * SCAN_MS_PER_FILE),
+  )
 })
