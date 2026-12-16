@@ -14,6 +14,7 @@ import {
   holdsReference,
   type Lookup,
   type Missing,
+  type Reference,
   SHOWN_POLICY,
   templateOf,
   valueAt,
@@ -112,7 +113,10 @@ interface ReadsSensitive {
   readonly sensitive: boolean
 }
 
-export interface FilledText extends Filled<string>, ReadsSensitive {}
+export interface FilledText extends Filled<string>, ReadsSensitive {
+  /** What `missing` names, as the references it reads. */
+  readonly absent: ReadonlyArray<Reference>
+}
 
 export function fillText(
   text: string,
@@ -125,7 +129,12 @@ export function fillText(
     missing,
     sensitive,
   } = shownOf(text, sources, names, Number.POSITIVE_INFINITY, mode)
-  return { value, missing: missing.map(({ written }) => written), sensitive }
+  return {
+    value,
+    missing: missing.map(({ written }) => written),
+    absent: missing.map(({ source }) => source),
+    sensitive,
+  }
 }
 
 export function fill(

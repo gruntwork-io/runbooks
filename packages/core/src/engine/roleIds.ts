@@ -2,7 +2,6 @@ import { type BlockId, type ReachRole, reachIdIssue } from "@runbooks/blocks-cor
 import { cutText } from "../cut-text.ts"
 import { fillText, type FillSources } from "../document/fill.ts"
 import { type OutputValue, sensitiveOutput } from "../domain/exec/outputValues.ts"
-import { references, SHOWN_POLICY, templateOf } from "../document/valueTemplate.ts"
 
 export type RoleId =
   | { readonly _tag: "Own" }
@@ -35,13 +34,9 @@ export function roleIdOf(
   if (filled.missing.length > 0) {
     const blocks = new Set<BlockId>()
     const inputs = new Set<string>()
-    for (const { reference, asWritten } of references(templateOf(role.id, SHOWN_POLICY))) {
-      if (asWritten) continue
-      if (reference._tag === "Output") {
-        if (sources.output(reference.block, reference.key, false) === undefined)
-          blocks.add(reference.block)
-      } else if (sources.input(reference.path, false) === undefined)
-        inputs.add(reference.path.join("."))
+    for (const reference of filled.absent) {
+      if (reference._tag === "Output") blocks.add(reference.block)
+      else inputs.add(reference.path.join("."))
     }
     return { _tag: "Pending", blocks: [...blocks], inputs: [...inputs] }
   }
