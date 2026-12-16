@@ -3822,14 +3822,16 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         }),
       )
     const [templated] = filled.success.templated.filter(read)
-    return templated === undefined
-      ? Result.succeed(filled.success)
-      : Result.fail(
-          new PropError({
-            prop: templated.prop,
-            message: `is refused once filled: it still holds {{ }} at character ${templateAt(templated.text)}, which nothing fills in.`,
-          }),
-        )
+    if (templated === undefined) return Result.succeed(filled.success)
+    const where = filled.success.sensitive?.includes(templated.prop)
+      ? ""
+      : ` at character ${templateAt(templated.text)}`
+    return Result.fail(
+      new PropError({
+        prop: templated.prop,
+        message: `is refused once filled: it still holds {{ }}${where}, which nothing fills in.`,
+      }),
+    )
   }
 
   const credentialRequestOf = (slot: Slot): Result.Result<HeldRequest, PropError> => {

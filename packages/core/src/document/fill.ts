@@ -241,8 +241,7 @@ export function fillEncodedProps<P>(
     const done = fillJson(at, sources, mode)
     missing.push(...done.missing.map((written) => ({ prop, written })))
     if (done.sensitive) sensitive.push(prop)
-    const checked = mode === "use" && done.sensitive ? fillJson(at, sources, "show") : done
-    const text = done.missing.length === 0 ? templateIn(checked.value) : undefined
+    const text = done.missing.length === 0 ? templateIn(done.value) : undefined
     if (text !== undefined) templated.push({ prop, text })
     return done.value
   }
