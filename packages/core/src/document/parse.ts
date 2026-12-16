@@ -1132,7 +1132,6 @@ class Parse {
     }
   }
 
-  /** A `<summary>` written on a line of its own is a paragraph holding it: it comes out as the element it is, the first in its `<details>`. */
   private detailsChildren(node: MdxNode): TreeNode[] {
     const [first, ...rest] = node.children ?? []
     const [summary, ...after] = first?.type === "paragraph" ? (first.children ?? []) : []

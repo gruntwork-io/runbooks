@@ -14,7 +14,7 @@
 }
 
 @layer utilities {
-  /* The right padding is the chevron's room. This layer beats a component rule's `px-*`; a utility on a select pads only its left (`pl-*`). The chevron is two gradient strokes: the window's image policy blocks a `url()` background. */
+  /* A utility on a select pads only its left (`pl-*`): `px-*` would cover the chevron's room. The chevron is gradient strokes: the window's image policy blocks a `url()` background. */
   select {
     @apply appearance-none bg-no-repeat pr-9;
     background-image:

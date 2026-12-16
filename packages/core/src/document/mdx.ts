@@ -111,7 +111,6 @@ const TEXT_TOKENS = [
 const FENCE = /^ {0,3}(`{3,}|~{3,})/
 const REASON_SPAN = /\((\d+):(\d+)-(\d+):(\d+)\)/
 
-/** MDX closes a `<details>` opened in a paragraph only in that paragraph, so a line opening `<details>` and `<summary>` together, and not closing itself, is broken after `<details>`, but where a line break would change code, an expression or an attribute. */
 function splitDetailsOpenings(
   source: string,
   insideText: (offset: number) => boolean,
@@ -182,7 +181,6 @@ function originalPoint(breaks: ReadonlyArray<LineBreak>, { line, column, offset 
   }
 }
 
-/** Gives each node the place it has in the source before `splitDetailsOpenings` broke its lines. */
 function positionedIn(tree: MdxNode, breaks: ReadonlyArray<LineBreak>): MdxNode {
   const pending: MdxNode[] = [tree]
   for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
