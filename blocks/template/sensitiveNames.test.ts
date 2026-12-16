@@ -49,13 +49,29 @@ const runbooks = (command: "test" | "validate", files: Record<string, string>, n
   return { code: ran.status, out: ran.stdout + ran.stderr }
 }
 
-const AT_LOAD: Readonly<Record<string, { readonly written: string; readonly lookup: string }>> = {
+const AT_LOAD: Readonly<
+  Record<
+    string,
+    {
+      readonly written: string
+      readonly lookup: string
+      readonly within?: string
+      readonly url?: string
+    }
+  >
+> = {
   own_file: { written: "{{ .Token }}.txt", lookup: ".Token" },
   field_folder: { written: "{{ .Token }}/inner.txt", lookup: ".Token" },
   derived_part: { written: "app-{{ .Shout }}.txt", lookup: ".Shout" },
   field_nested: { written: "keys/deep/{{ .Token }}/a.txt", lookup: ".Token" },
   own_output_folder: { written: "{{ .Token }}", lookup: ".Token" },
   own_each: { written: "{{ .__each__ }}", lookup: "Keys" },
+  dyn_url: {
+    written: "{{ .Token }}.txt",
+    lookup: ".Token",
+    within: "shared",
+    url: "{{ templateFolder }}/../../{{ .Kind }}",
+  },
 }
 
 const READ = "{{ .outputs.mint.key }}"
@@ -150,13 +166,14 @@ describe("a template whose written name reads a sensitive value, through runbook
         .map((line) => line.trim())
         .find((line) => line.startsWith(`Error: ${id}: Expected success, got fail: `)) ?? ""
     const seen = [
-      ...Object.entries(AT_LOAD).map(([id, { written, lookup }]) => ({
+      ...Object.entries(AT_LOAD).map(([id, { written, lookup, within, url }]) => ({
         id,
         missing: missingFrom((atLoad.get(id) ?? []).map(({ message }) => message).join("\n"), [
           written,
-          `templates/${id}`,
+          within ?? `templates/${id}`,
           lookup,
           "sensitive",
+          ...(url === undefined ? [] : [url]),
         ]),
       })),
       ...Object.entries(AT_RUN).map(([id, written]) => ({

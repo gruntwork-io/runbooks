@@ -263,12 +263,13 @@ test.describe("Template's names that read a sensitive value, in the window", () 
     await resizeMainWindow(app, WIDE_WINDOW.width, WIDE_WINDOW.height)
     await expect(page.locator("article.runbook")).toBeVisible()
     const misconfigured = {
-      own_file: ["{{ .Token }}.txt", ".Token"],
-      field_folder: ["{{ .Token }}/inner.txt", ".Token"],
-      derived_part: ["app-{{ .Shout }}.txt", ".Shout"],
-      field_nested: ["keys/deep/{{ .Token }}/a.txt", ".Token"],
-      own_output_folder: ["{{ .Token }}", ".Token"],
-      own_each: ["{{ .__each__ }}", "Keys"],
+      own_file: ["{{ .Token }}.txt", ".Token", "templates/own_file"],
+      field_folder: ["{{ .Token }}/inner.txt", ".Token", "templates/field_folder"],
+      derived_part: ["app-{{ .Shout }}.txt", ".Shout", "templates/derived_part"],
+      field_nested: ["keys/deep/{{ .Token }}/a.txt", ".Token", "templates/field_nested"],
+      own_output_folder: ["{{ .Token }}", ".Token", "templates/own_output_folder"],
+      own_each: ["{{ .__each__ }}", "Keys", "templates/own_each"],
+      dyn_url: ["{{ .Token }}.txt", ".Token", "shared", "{{ templateFolder }}/../../{{ .Kind }}"],
     }
     for (const [id, parts] of Object.entries(misconfigured)) {
       const errors = page
@@ -276,10 +277,9 @@ test.describe("Template's names that read a sensitive value, in the window", () 
         .getByRole("list", { name: "Configuration errors" })
         .getByRole("listitem")
       await expect(errors).toHaveCount(1)
-      for (const part of [...parts, `templates/${id}`, "sensitive"])
-        await expect(errors).toContainText(part)
+      for (const part of [...parts, "sensitive"]) await expect(errors).toContainText(part)
     }
-    await expect(page.locator(".issues-errors")).toHaveText("6 errors")
+    await expect(page.locator(".issues-errors")).toHaveText("7 errors")
 
     await trust(page)
     const cfg = page.locator("#runbook-block-cfg")
@@ -300,11 +300,15 @@ test.describe("Template's names that read a sensitive value, in the window", () 
       "plain_output_folder",
       "plain_derived",
       "plain_own",
+      "dyn_open",
     ])
       await expect(await generate(page, id, "Done")).toHaveAttribute("data-outcome", "success")
 
     expect(generatedFiles(userDataDir, "a-plain_file.txt")).toEqual(
       [
+        "a-dyn_open.txt",
+        "open-dyn/open-name.txt",
+        "open-lit/open-name.txt",
         "a-plain_derived.txt",
         "a-plain_file.txt",
         "a-plain_folder.txt",

@@ -2137,12 +2137,52 @@ describe("a name Template writes that reads a sensitive value", () => {
       "",
     ].join("\n")
 
+  const DYNAMIC_URL = "{{ templateFolder }}/../{{ .Kind }}"
+  const dynamicConfig = (
+    literal: string,
+    kind: string,
+    {
+      url = DYNAMIC_URL,
+      inherit = true,
+    }: { readonly url?: string; readonly inherit?: boolean } = {},
+  ) =>
+    [
+      "variables:",
+      ...TOKEN,
+      "  - name: Kind",
+      "    type: string",
+      `    default: ${kind}`,
+      "dependencies:",
+      "  - name: lit",
+      `    template-url: "{{ templateFolder }}/../${literal}"`,
+      "    output-folder: lit",
+      "    dont-inherit-variables: true",
+      "  - name: dyn",
+      `    template-url: "${url}"`,
+      "    output-folder: dyn",
+      ...(inherit ? [] : ["    dont-inherit-variables: true"]),
+      "",
+    ].join("\n")
+
   interface Case {
     readonly reads?: string
     readonly variables?: ReadonlyArray<string>
     readonly named?: string
     readonly depends?: Parameters<typeof configOf>[1]
-    readonly says?: { readonly written: string; readonly lookup: string; readonly folder?: string }
+    readonly config?: string
+    readonly says?: {
+      readonly written: string
+      readonly lookup: string
+      readonly folder?: string
+      readonly url?: string
+    }
+  }
+
+  const DEP_OWN_SAYS = {
+    written: "{{ .Token }}.txt",
+    lookup: ".Token",
+    folder: "templates/dep_own",
+    url: DYNAMIC_URL,
   }
 
   const CASES: Readonly<Record<string, Case>> = {
@@ -2197,6 +2237,10 @@ describe("a name Template writes that reads a sensitive value", () => {
       variables: TOKEN,
       depends: { folder: "own", url: "dep_own", inherit: false },
     },
+    dynamic_url: { config: dynamicConfig("dep_own", "dep_own"), says: DEP_OWN_SAYS },
+    dynamic_elsewhere: { config: dynamicConfig("dep_own", "dep"), says: DEP_OWN_SAYS },
+    dynamic_open: { config: dynamicConfig("dep_plain", "dep_plain") },
+    dynamic_dont_inherit: { config: dynamicConfig("dep_own", "dep_own", { inherit: false }) },
   }
 
   const loadFiles = (): Record<string, string> => {
@@ -2208,9 +2252,12 @@ describe("a name Template writes that reads a sensitive value", () => {
       "templates/dep_own/boilerplate.yml":
         "variables:\n  - name: Token\n    type: string\n    default: own\n",
       "templates/dep_own/{{ .Token }}.txt": "named\n",
+      "templates/dep_plain/boilerplate.yml":
+        "variables:\n  - name: Name\n    type: string\n    default: plain\n",
+      "templates/dep_plain/{{ .Name }}.txt": "named\n",
     }
-    for (const [id, { variables, named, depends }] of Object.entries(CASES)) {
-      files[`templates/${id}/boilerplate.yml`] = configOf(variables ?? [], depends)
+    for (const [id, { variables, named, depends, config }] of Object.entries(CASES)) {
+      files[`templates/${id}/boilerplate.yml`] = config ?? configOf(variables ?? [], depends)
       files[`templates/${id}/a.txt`] = "token={{ .Token }}\n"
       if (named !== undefined) files[`templates/${id}/${named}`] = "named\n"
     }
@@ -2253,9 +2300,13 @@ describe("a name Template writes that reads a sensitive value", () => {
           missing:
             says === undefined
               ? []
-              : [says.written, says.folder ?? `templates/${id}`, says.lookup, "sensitive"].filter(
-                  (part) => !listed.some(([, message]) => message.includes(part)),
-                ),
+              : [
+                  says.written,
+                  says.folder ?? `templates/${id}`,
+                  says.lookup,
+                  "sensitive",
+                  ...(says.url === undefined ? [] : [says.url]),
+                ].filter((part) => !listed.some(([, message]) => message.includes(part))),
         }
       }),
     ).toEqual(
@@ -2299,6 +2350,59 @@ describe("a name Template writes that reads a sensitive value", () => {
         reads: message.includes(".Token") && message.includes("sensitive"),
       })),
     ).toEqual(messages.map(() => ({ long: false, invisible: false, breaks: false, reads: true })))
+  })
+
+  it("quotes a dynamic template-url that could reach a name reading a sensitive value marked and cut, however it is written", async () => {
+    const url = `${DYNAMIC_URL}\\u202ea\\u200bb\\nc\\td${"u".repeat(3_000)}`
+    const messages = await withSession(
+      '<Template id="t" path="templates/t" />',
+      (s) =>
+        Effect.succeed(
+          s.blocks.flatMap((block) =>
+            block._tag === "Misconfigured" ? block.errors.map((error) => error.message) : [],
+          ),
+        ),
+      {
+        files: {
+          ...loadFiles(),
+          "templates/t/boilerplate.yml": dynamicConfig("dep_own", "dep_own", { url }),
+        },
+      },
+    )
+    expect(messages.length).toBeGreaterThan(0)
+    expect(
+      messages.map((message) => ({
+        long: message.length > 2_000,
+        invisible: INVISIBLE_CHARACTER.test(message),
+        breaks: /[\n\r\t]/.test(message),
+        reads: [DYNAMIC_URL, ".Token", "sensitive"].every((part) => message.includes(part)),
+      })),
+    ).toEqual(messages.map(() => ({ long: false, invisible: false, breaks: false, reads: true })))
+  })
+
+  it("refuses to run a Template whose dynamic template-url could write a name that reads a sensitive value, and renders one whose reachable names read none", async () => {
+    const seen = await withSession(
+      ["dynamic_url", "dynamic_open"]
+        .map((id) => `<Template id="${id}" path="templates/${id}" />`)
+        .join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          const refused = yield* s.client.RunBlock({
+            session: s.session,
+            block: blockId("dynamic_url"),
+          })
+          yield* s.set("dynamic_open", { Token: "open-token" })
+          const ended = yield* s.run("dynamic_open")
+          const rendered = s.renders.map(({ templateDir }) => path.posix.basename(templateDir))
+          return { refused, ended, rendered: [...new Set(rendered)] }
+        }),
+      { files: loadFiles() },
+    )
+    expect(seen).toEqual({
+      refused: { _tag: "Refused", reason: { _tag: "Misconfigured" } },
+      ended: { _tag: "Done", outcome: "success" },
+      rendered: ["dynamic_open"],
+    })
   })
 
   const RUN_FILES = (named: string | undefined, depends?: Parameters<typeof configOf>[1]) => ({
