@@ -21,7 +21,7 @@ const welcome = () => {
   const engine = Effect.runSync(
     Scope.provide(makeEngineClient(fakeMain(() => undefined).bridge), scope),
   )
-  render(<Welcome engine={engine} openFromUrl={() => {}} version="0.34.0" />)
+  render(<Welcome engine={engine} openFromUrl={() => {}} onOpened={() => {}} version="0.34.0" />)
   return screen.getByRole("region", { name: "Open a runbook to get started." })
 }
 

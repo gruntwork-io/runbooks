@@ -154,11 +154,12 @@ describe("the window's session requests", () => {
         screen.getAllByRole("heading", { name: "Open a runbook to get started." }),
       ).toHaveLength(2),
     )
+    const listings = (main: FakeMain) =>
+      main.asked.filter(({ tag }) => tag === "ListSavedSessions").length
+    await waitFor(() => expect([listings(one), listings(other)]).toEqual([1, 1]))
     await send(other, "switchSession")
-    await waitFor(() =>
-      expect(other.asked.some(({ tag }) => tag === "ListSavedSessions")).toBe(true),
-    )
-    expect(one.asked.some(({ tag }) => tag === "ListSavedSessions")).toBe(false)
+    await waitFor(() => expect(listings(other)).toBe(2))
+    expect(listings(one)).toBe(1)
     expect(screen.getAllByRole("dialog", { name: "Sessions" })).toHaveLength(1)
   })
 })
