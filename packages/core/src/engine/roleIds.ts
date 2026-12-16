@@ -38,9 +38,10 @@ export function roleIdOf(
     for (const { reference, asWritten } of references(templateOf(role.id, SHOWN_POLICY))) {
       if (asWritten) continue
       if (reference._tag === "Output") {
-        if (sources.output(reference.block, reference.key) === undefined)
+        if (sources.output(reference.block, reference.key, false) === undefined)
           blocks.add(reference.block)
-      } else if (sources.input(reference.path) === undefined) inputs.add(reference.path.join("."))
+      } else if (sources.input(reference.path, false) === undefined)
+        inputs.add(reference.path.join("."))
     }
     return { _tag: "Pending", blocks: [...blocks], inputs: [...inputs] }
   }

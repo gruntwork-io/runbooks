@@ -17,17 +17,26 @@ import {
   type ValueNames,
 } from "./valueTemplate.ts"
 
+/**
+ * `undefined` is a value that doesn't exist yet or at all. A read with `decides` true, one that picks a branch, gives `""` for a value that exists and has nothing: a field with nothing at the path, a block that published without the key.
+ */
 export interface FillSources {
   readonly input: (
     path: ReadonlyArray<string>,
+    decides: boolean,
   ) => FieldValue | Redacted.Redacted<FieldValue> | undefined
-  readonly output: (block: BlockId, key: string) => OutputValue | undefined
+  readonly output: (block: BlockId, key: string, decides: boolean) => OutputValue | undefined
 }
 
 export const viewFillSources = (input: Pick<ViewInput, "values" | "outputs">): FillSources => ({
-  input: ([name, ...keys]) =>
-    name === undefined ? undefined : valueAt(input.values.get(name), keys),
-  output: (block, key) => input.outputs.get(block)?.get(key),
+  input: ([name, ...keys], decides) => {
+    if (name === undefined || !input.values.has(name)) return undefined
+    return valueAt(input.values.get(name), keys) ?? (decides ? "" : undefined)
+  },
+  output: (block, key, decides) => {
+    const published = input.outputs.get(block)
+    return published?.get(key) ?? (decides && published !== undefined ? "" : undefined)
+  },
 })
 
 export interface Filled<A> {
@@ -37,11 +46,11 @@ export interface Filled<A> {
 
 const lookupIn =
   (sources: FillSources): Lookup =>
-  (reference) => {
+  (reference, decides) => {
     const value =
       reference._tag === "Input"
-        ? sources.input(reference.path)
-        : sources.output(reference.block, reference.key)
+        ? sources.input(reference.path, decides)
+        : sources.output(reference.block, reference.key, decides)
     if (value === undefined) return "missing"
     return Redacted.isRedacted(value)
       ? { value: Redacted.value(value), sensitive: true }

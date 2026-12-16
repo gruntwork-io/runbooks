@@ -760,13 +760,13 @@ const withEnvPrefix = (request: CredentialRequest, prefix: string | undefined): 
       }
 
 const notedReads = (sources: FillSources, found: Set<string>): FillSources => ({
-  input: (path) => {
-    const value = sources.input(path)
+  input: (path, decides) => {
+    const value = sources.input(path, decides)
     if (Redacted.isRedacted(value)) found.add(templateText(Redacted.value(value)))
     return value
   },
-  output: (block, key) => {
-    const value = sources.output(block, key)
+  output: (block, key, decides) => {
+    const value = sources.output(block, key, decides)
     if (Redacted.isRedacted(value)) found.add(Redacted.value(value))
     return value
   },
@@ -3311,15 +3311,17 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           values.set(name, held)
     }
     return {
-      input: ([name, ...keys]) => {
+      input: ([name, ...keys], decides) => {
         const held = name === undefined ? undefined : values.get(name)
-        const value = held === undefined ? undefined : valueAt(reveal(held), keys)
-        if (held === undefined || value === undefined) return undefined
+        if (held === undefined) return undefined
+        const value = valueAt(reveal(held), keys) ?? (decides ? "" : undefined)
+        if (value === undefined) return undefined
         return held.sensitive ? Redacted.make(value) : value
       },
-      output: (block, key) => {
+      output: (block, key, decides) => {
         const slot = slots.find((candidate) => candidate.id === block)
-        return (slot === undefined ? undefined : outputsAsRead(slot, formAt))?.get(key)?.value
+        const published = slot === undefined ? undefined : outputsAsRead(slot, formAt)
+        return published?.get(key)?.value ?? (decides && published !== undefined ? "" : undefined)
       },
     }
   }
