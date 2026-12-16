@@ -6,21 +6,21 @@ import {
   type BoilerplateVariable,
   readConfigFile,
 } from "@runbooks/core/domain/boilerplate/config"
+import { LOCAL_PART } from "@runbooks/core/domain/boilerplate/dependencies"
 import {
   ACTION,
   codeOf,
+  inheritsValues,
   LOOKUP,
   MAX_DEPTH,
   MAX_TEMPLATES,
+  readsVarFiles,
   skippedFolders,
 } from "@runbooks/core/domain/boilerplate/nameLookups"
 import { OutputFolderNotEmptyError, RenderError } from "@runbooks/core/errors"
 import type { FileSystemShape } from "@runbooks/core/services/FileSystem"
 
 const MAX_ENTRIES = 10_000
-
-/** go-getter v1.8.10 (boilerplate v0.17.1) may read a folder name with a . or : as remote. */
-const LOCAL_PART = /^(?:\.\.?|[^.:]*)$/
 
 const TEXT_TYPES: ReadonlySet<FieldType> = new Set<FieldType>(["string", "enum"])
 
@@ -265,12 +265,6 @@ export const checkWrites = (
         const declared = variablesOf(dependency.variables)
         const items = itemsOf(dependency, values)
         if (typeof items === "string") return yield* refused(`${of}: ${items}.`)
-        const varFiles = dependency.var_files
-        const readsVarFiles = !(
-          varFiles === undefined ||
-          varFiles === null ||
-          varFiles.length === 0
-        )
 
         for (const each of items) {
           const fills = (code: string) =>
@@ -316,9 +310,9 @@ export const checkWrites = (
             {
               templateFolder: path.resolve(scope.templateFolder, from),
               outputFolder: written,
-              given: readsVarFiles
+              given: readsVarFiles(dependency)
                 ? undefined
-                : dependency["dont-inherit-variables"] === true
+                : !inheritsValues(dependency)
                   ? {}
                   : values === undefined
                     ? undefined

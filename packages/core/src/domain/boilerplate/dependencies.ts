@@ -8,8 +8,10 @@ const toPath = Schema.decodeSync(RunbookPath)
 
 const TEMPLATE_FOLDER = /^\{\{\s*templateFolder\s*\}\}(?=\/|$)/
 
-/** A folder name go-getter reads as local: `.`, `..`, or a name with no `.` or `:`; platform-node's boilerplateWrites.ts holds a copy of this regex. */
-const LOCAL_PART = /^(?:\.\.?|[^.:]*)$/
+/** A folder name go-getter v1.8.10 (boilerplate v0.17.1) reads as local: `.`, `..`, or a name with no `.` or `:`. */
+export const LOCAL_PART = /^(?:\.\.?|[^.:]*)$/
+
+const CONFIG = "boilerplate.yml"
 
 function templateUrls(config: string): ReadonlyArray<string> {
   const read = readYamlData(config)
@@ -22,9 +24,13 @@ function templateUrls(config: string): ReadonlyArray<string> {
   })
 }
 
+const relativeOf = (url: string): string => url.replace(TEMPLATE_FOLDER, ".")
+
+export const urlHoldsValue = (url: string): boolean => relativeOf(url).includes("{{")
+
 export function dependencyFolder(url: string, from: string): string | undefined {
-  const relative = url.replace(TEMPLATE_FOLDER, ".")
-  if (relative.includes("{{") || relative.startsWith("/")) return undefined
+  const relative = relativeOf(url)
+  if (urlHoldsValue(url) || relative.startsWith("/")) return undefined
   if (!relative.split("/").every((part) => LOCAL_PART.test(part))) return undefined
   return joinedPath(from, relative)
 }
@@ -60,15 +66,29 @@ export function dependencyFolders(
   return reachedFolders(template, texts).named.map((folder) => toPath(folder))
 }
 
+export function dependencyConfig(
+  folder: string,
+  texts: RunbookTexts,
+): { readonly file: string; readonly text: string } | undefined {
+  const file = joinedPath(folder, CONFIG)
+  const text = texts.get(file)
+  return text === undefined ? undefined : { file, text }
+}
+
 export function dependencyConfigs(
   template: string,
   texts: RunbookTexts,
 ): ReadonlyArray<{ readonly file: string; readonly text: string }> {
   return reachedFolders(template, texts)
     .visited.slice(1)
-    .flatMap((folder) => {
-      const file = joinedPath(folder, "boilerplate.yml")
-      const text = texts.get(file)
-      return text === undefined ? [] : [{ file, text }]
-    })
+    .flatMap((folder) => dependencyConfig(folder, texts) ?? [])
+}
+
+export function renderableFolders(template: string, texts: RunbookTexts): ReadonlyArray<string> {
+  const roots = [template, ...dependencyFolders(template, texts)]
+  return Array.from(texts.keys()).flatMap((file) => {
+    if (file !== CONFIG && !file.endsWith(`/${CONFIG}`)) return []
+    const folder = file === CONFIG ? "." : file.slice(0, -(CONFIG.length + 1))
+    return roots.some((root) => isIn(folder, root)) ? [folder] : []
+  })
 }

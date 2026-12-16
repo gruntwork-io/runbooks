@@ -20,7 +20,11 @@ export function sensitiveName<N extends NameText>(
 export function sensitiveNameMessage({ name, read }: SensitiveName): string {
   const where = name.where === undefined ? "" : ` in \`${saidPath(name.where)}\``
   const from = read.from === undefined ? "" : `, each item of \`${saidInCode(read.from)}\``
-  return `The name \`${saidInCode(name.text)}\`${where} reads \`${saidInCode(read.written)}\`${from}, which is sensitive. A file's or folder's name is shown wherever its files are listed, so it can't hold a secret. Name it from a value that isn't sensitive.`
+  const through =
+    name.through === undefined
+      ? ""
+      : `, and the task could write it: \`${saidInCode(name.through)}\` may name its folder`
+  return `The name \`${saidInCode(name.text)}\`${where} reads \`${saidInCode(read.written)}\`${from}, which is sensitive${through}. A file's or folder's name is shown wherever its files are listed, so it can't hold a secret. Name it from a value that isn't sensitive.`
 }
 
 export interface FormAt {

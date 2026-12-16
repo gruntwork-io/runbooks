@@ -1,12 +1,17 @@
-import { Predicate, Result, Schema } from "effect"
+import { Result, Schema } from "effect"
 import {
   BlockId,
   type NameRead,
   type NameText,
   type RunbookTexts,
 } from "@runbooks/blocks-core/contract"
-import { readYamlData } from "../../document/yamlData.ts"
-import { dependencyFolder } from "./dependencies.ts"
+import { type BoilerplateConfig, type BoilerplateDependency, readConfigFile } from "./config.ts"
+import {
+  dependencyConfig,
+  dependencyFolder,
+  renderableFolders,
+  urlHoldsValue,
+} from "./dependencies.ts"
 import { boilerplateFileIn, joinedPath } from "./formSpec.ts"
 
 export const MAX_DEPTH = 16
@@ -22,23 +27,25 @@ const SKIPPED_FOLDER = /^(?:\.\/)?((?:[\w-]+\/)*[\w-]+)\/\*\*$/
 
 export const codeOf = (code: string): string => code.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "")
 
-export function skippedFolders(list: unknown): ReadonlyArray<string> {
-  if (!Array.isArray(list)) return []
-  return (list as ReadonlyArray<unknown>).flatMap((entry) => {
-    if (!Predicate.isObject(entry) || Object.keys(entry).some((key) => key !== "path")) return []
-    const folder =
-      typeof entry["path"] === "string" ? SKIPPED_FOLDER.exec(entry["path"])?.[1] : undefined
+export function skippedFolders(list: BoilerplateConfig["skip_files"]): ReadonlyArray<string> {
+  return (list ?? []).flatMap((entry) => {
+    if (Object.keys(entry).some((key) => key !== "path")) return []
+    const folder = entry.path === undefined ? undefined : SKIPPED_FOLDER.exec(entry.path)?.[1]
     return folder === undefined ? [] : [folder]
   })
 }
+
+export const readsVarFiles = (dependency: BoilerplateDependency): boolean =>
+  (dependency.var_files ?? []).length > 0
+
+export const inheritsValues = (dependency: BoilerplateDependency): boolean =>
+  dependency["dont-inherit-variables"] !== true
 
 const toBlockId = Schema.decodeSync(BlockId)
 
 type Stands = Omit<NameRead, "written">
 
-type Lookup = (names: ReadonlyArray<string>) => Stands | undefined
-
-const given: Lookup = ([root, name, key]) => {
+const given = ([root, name, key]: ReadonlyArray<string>): Stands | undefined => {
   if (root === "outputs")
     return name === undefined || key === undefined
       ? undefined
@@ -49,74 +56,87 @@ const given: Lookup = ([root, name, key]) => {
     : { source: { _tag: "Input", name: field } }
 }
 
-const itemOf = (
-  dependency: Readonly<Record<string, unknown>>,
-  outer: Lookup,
-): Lookup | undefined => {
-  const reference = dependency["for_each_reference"]
-  if (dependency["for_each"] !== undefined) return () => undefined
-  if (typeof reference !== "string") return undefined
-  const stands = outer([reference])
-  return () => stands && { ...stands, from: reference }
+const standsFor = (names: ReadonlyArray<string>, each: Stands | undefined): Stands | undefined =>
+  names[0] === "__each__" ? each : given(names)
+
+const eachOf = (
+  dependency: BoilerplateDependency,
+  outer: Stands | undefined,
+): Stands | undefined => {
+  if (dependency.for_each !== undefined && dependency.for_each !== null) return undefined
+  const reference = dependency.for_each_reference
+  if (reference === undefined) return outer
+  const stands = standsFor([reference], outer)
+  return stands && { ...stands, from: reference }
 }
 
-const withItem =
-  (outer: Lookup, item: Lookup | undefined): Lookup =>
-  (names) =>
-    names[0] === "__each__" && item !== undefined ? item(names) : outer(names)
-
-const inheriting = (dependency: Readonly<Record<string, unknown>>, outer: Lookup): Lookup => {
-  const varFiles = dependency["var_files"]
-  const readsVarFiles = !(
-    varFiles === undefined ||
-    varFiles === null ||
-    (Array.isArray(varFiles) && varFiles.length === 0)
-  )
-  return dependency["dont-inherit-variables"] === true || readsVarFiles
-    ? () => undefined
-    : withItem(outer, itemOf(dependency, outer))
-}
-
-function readsIn(text: string, lookup: Lookup): ReadonlyArray<NameRead> {
+function readsIn(text: string, each: Stands | undefined): ReadonlyArray<NameRead> {
   return Array.from(text.matchAll(ACTION), ([, code = ""]) => codeOf(code)).flatMap((written) => {
-    const stands = LOOKUP.test(written) ? lookup(written.slice(1).split(".")) : undefined
+    const stands = LOOKUP.test(written) ? standsFor(written.slice(1).split("."), each) : undefined
     return stands === undefined ? [] : [{ written, ...stands }]
   })
 }
 
+interface Visit {
+  readonly folder: string
+  readonly depth: number
+  readonly each: Stands | undefined
+  readonly through?: string
+}
+
+function configIn(texts: RunbookTexts, { folder, depth }: Visit) {
+  const found = depth === 0 ? boilerplateFileIn(texts, folder) : dependencyConfig(folder, texts)
+  if (found === undefined) return undefined
+  const read = readConfigFile(found.text, depth === 0 ? "template" : "dependency")
+  return Result.isFailure(read) ? undefined : { file: found.file, config: read.success }
+}
+
 export function nameLookups(template: string, texts: RunbookTexts): ReadonlyArray<NameText> {
   const names: NameText[] = []
-  let scopes = 0
-  const walk = (folder: string, lookup: Lookup, depth: number): void => {
-    const config = boilerplateFileIn(texts, folder)
-    if (config === undefined || depth > MAX_DEPTH || ++scopes > MAX_TEMPLATES) return
-    const parsed = readYamlData(config.text)
-    const fields =
-      Result.isSuccess(parsed) && Predicate.isObject(parsed.success) ? parsed.success : {}
-    const skipped = skippedFolders(fields["skip_files"])
+  const top = joinedPath(template, ".")
+  const visits: Visit[] = []
+  const seen = new Set<string>()
+  const visit = (next: Visit): void => {
+    const key = JSON.stringify([next.folder, next.each ?? null])
+    if (seen.has(key)) return
+    seen.add(key)
+    visits.push(next)
+  }
+  let renderable: ReadonlyArray<string> | undefined
+  const picked = () => (renderable = renderable ?? renderableFolders(top, texts))
+  let walked = 0
+  visit({ folder: top, depth: 0, each: undefined })
+  for (let at = 0; at < visits.length; at++) {
+    const here = visits[at]!
+    const { folder, depth, each, through } = here
+    if (depth > MAX_DEPTH) break
+    const read = configIn(texts, here)
+    if (read === undefined) continue
+    if (++walked > MAX_TEMPLATES) break
+    const { file, config } = read
+    const along = through === undefined ? {} : { through }
+    const skipped = skippedFolders(config.skip_files)
     const prefix = folder === "." ? "" : `${folder}/`
-    for (const file of texts.keys()) {
-      const text = file.slice(prefix.length)
-      if (!file.startsWith(prefix) || !text.includes("{{")) continue
+    for (const path of texts.keys()) {
+      const text = path.slice(prefix.length)
+      if (!path.startsWith(prefix) || !text.includes("{{")) continue
       if (skipped.some((skip) => text.startsWith(`${skip}/`))) continue
-      const reads = readsIn(text, lookup)
-      if (reads.length > 0) names.push({ text, where: folder, reads })
+      const reads = readsIn(text, each)
+      if (reads.length > 0) names.push({ text, where: folder, ...along, reads })
     }
-    const dependencies = fields["dependencies"]
-    for (const entry of Array.isArray(dependencies)
-      ? (dependencies as ReadonlyArray<unknown>)
-      : []) {
-      if (!Predicate.isObject(entry)) continue
-      const output = entry["output-folder"]
-      if (typeof output === "string") {
-        const reads = readsIn(output, withItem(lookup, itemOf(entry, lookup)))
-        if (reads.length > 0) names.push({ text: output, where: config.file, reads })
-      }
-      const url = entry["template-url"]
-      const inside = typeof url === "string" ? dependencyFolder(url, folder) : undefined
-      if (inside !== undefined) walk(inside, inheriting(entry, lookup), depth + 1)
+    for (const dependency of config.dependencies ?? []) {
+      const own = eachOf(dependency, each)
+      const output = dependency["output-folder"]
+      const reads = readsIn(output, own)
+      if (reads.length > 0) names.push({ text: output, where: file, ...along, reads })
+      if (!inheritsValues(dependency) || readsVarFiles(dependency)) continue
+      const url = dependency["template-url"]
+      const inside = dependencyFolder(url, folder)
+      if (inside !== undefined) visit({ folder: inside, depth: depth + 1, each: own, ...along })
+      else if (urlHoldsValue(url))
+        for (const candidate of picked())
+          visit({ folder: candidate, depth: depth + 1, each: own, through: url })
     }
   }
-  walk(joinedPath(template, "."), given, 0)
   return names
 }

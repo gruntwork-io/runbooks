@@ -115,6 +115,8 @@ export interface NameText {
   readonly text: string
   /** The runbook file or folder that holds the text; absent when the text is a prop itself. */
   readonly where?: string
+  /** The text, as written, that picks at run time the folder that holds the name, or the folder that renders it: present when the task writes the name only if that text picks it. */
+  readonly through?: string
   readonly reads: ReadonlyArray<NameRead>
 }
 
