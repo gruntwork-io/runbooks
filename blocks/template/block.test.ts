@@ -24,6 +24,11 @@ import {
   type BoilerplateRendererShape,
 } from "@runbooks/core/services/BoilerplateRenderer"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
+import {
+  DYNAMIC_SECRET,
+  DYNAMIC_TEMPLATE,
+  dynamicTemplateFolders,
+} from "@runbooks/core/test-utils/dynamicTemplateFolders"
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
 import {
   memorySessionDatabase,
@@ -2538,4 +2543,150 @@ describe("a name Template writes that reads a sensitive value", () => {
     )
     expect(seen).toEqual({ ended: { _tag: "Done", outcome: "success" }, wrote: true })
   })
+})
+
+describe("a Template whose dynamic template-urls could render more folders than Runbooks checks", () => {
+  const CHECKS_EVERY = "can't check every name"
+  const opened = (files: Record<string, string>, before = "") =>
+    withSession(
+      `${before}<Template id="app" path="${DYNAMIC_TEMPLATE}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          const errors = s.blocks.flatMap((block) =>
+            block._tag === "Misconfigured"
+              ? block.errors.map(({ code, message }) => ({ code, message }))
+              : [],
+          )
+          const started = yield* s.client.RunBlock({ session: s.session, block: blockId("app") })
+          const ended =
+            started._tag === "Started"
+              ? statusOf(
+                  (yield* s.client.WaitForBlock({
+                    session: s.session,
+                    block: blockId("app"),
+                    timeoutMillis: 10_000,
+                  })).block,
+                )
+              : undefined
+          return { errors, started: started._tag, ended, renders: s.renders.length }
+        }),
+      { files },
+    )
+
+  it("is a configuration error at load saying Runbooks can't check every name, and its run is refused with nothing rendered, when a value it reads is sensitive, and loads and renders when none is", async () => {
+    const sensitive = await opened(dynamicTemplateFolders(400))
+    const plain = await opened(dynamicTemplateFolders(400, { sensitive: false }))
+    expect({
+      codes: sensitive.errors.map(({ code }) => code),
+      says: sensitive.errors.map(({ message }) => message.includes(CHECKS_EVERY)),
+      leaks: JSON.stringify(sensitive.errors).includes(DYNAMIC_SECRET),
+      started: sensitive.started,
+      renders: sensitive.renders,
+      plain: { ...plain, renders: plain.renders > 0 },
+    }).toEqual({
+      codes: ["badProp"],
+      says: [true],
+      leaks: false,
+      started: "Refused",
+      renders: 0,
+      plain: {
+        errors: [],
+        started: "Started",
+        ended: { _tag: "Done", outcome: "success" },
+        renders: true,
+      },
+    })
+  }, 30_000)
+
+  it("names the sensitive name a dynamic template-url could write when its folders are few enough to check, and renders the same template when no value it reads is sensitive", async () => {
+    const named = await opened(dynamicTemplateFolders(10))
+    const plain = await opened(dynamicTemplateFolders(10, { sensitive: false }))
+    expect({
+      codes: named.errors.map(({ code }) => code),
+      missing: [
+        "{{ .__each__ }}.txt",
+        `${DYNAMIC_TEMPLATE}/subs/zzzz`,
+        "Secrets",
+        "sensitive",
+        "{{ templateFolder }}/subs/{{ .Kind }}",
+      ].filter((part) => !named.errors.some(({ message }) => message.includes(part))),
+      checksEvery: named.errors.some(({ message }) => message.includes(CHECKS_EVERY)),
+      started: named.started,
+      renders: named.renders,
+      plain: { ...plain, renders: plain.renders > 0 },
+    }).toEqual({
+      codes: ["badProp"],
+      missing: [],
+      checksEvery: false,
+      started: "Refused",
+      renders: 0,
+      plain: {
+        errors: [],
+        started: "Started",
+        ended: { _tag: "Done", outcome: "success" },
+        renders: true,
+      },
+    })
+  })
+
+  it("is a configuration error at load when another block declares a sensitive output, though no value the template's own form holds is", async () => {
+    const seen = await opened(
+      dynamicTemplateFolders(400, { sensitive: false }),
+      '<Publish id="account" />\n\n',
+    )
+    expect({
+      codes: seen.errors.map(({ code }) => code),
+      says: seen.errors.map(({ message }) => message.includes(CHECKS_EVERY)),
+      started: seen.started,
+      renders: seen.renders,
+    }).toEqual({ codes: ["badProp"], says: [true], started: "Refused", renders: 0 })
+  }, 30_000)
+
+  it("loads when nothing is declared sensitive, and fails its run before anything renders once a script marks an output sensitive, never showing the value, and renders when no script marks one", async () => {
+    const run = (label: string, marksFrom: number) =>
+      withSession(
+        [
+          `<Mint id="mint" label="${label}" marksFrom={${marksFrom}} />`,
+          `<Template id="app" path="${DYNAMIC_TEMPLATE}" />`,
+        ].join("\n\n"),
+        (s) =>
+          Effect.gen(function* () {
+            const errors = errorsOf(s.blocks)
+            const minted = yield* s.run("mint")
+            const ended = yield* s.run("app")
+            return {
+              errors,
+              minted,
+              ended: ended?._tag,
+              message: ended?._tag === "Failed" ? ended.error.message : "",
+              renders: s.renders.length,
+            }
+          }),
+        {
+          files: dynamicTemplateFolders(400, {
+            sensitive: false,
+            text: "{{ .outputs.mint.key }}\n",
+          }),
+        },
+      )
+    const marked = await run("limit-marked", 1)
+    const open = await run("limit-open", 99)
+    expect({
+      errors: marked.errors,
+      minted: marked.minted,
+      ended: marked.ended,
+      says: marked.message.includes(CHECKS_EVERY),
+      leaks: marked.message.includes("Mint-s3cr3t"),
+      renders: marked.renders,
+      open: { errors: open.errors, ended: open.ended, renders: open.renders > 0 },
+    }).toEqual({
+      errors: [],
+      minted: { _tag: "Done", outcome: "success" },
+      ended: "Failed",
+      says: true,
+      leaks: false,
+      renders: 0,
+      open: { errors: [], ended: "Done", renders: true },
+    })
+  }, 30_000)
 })

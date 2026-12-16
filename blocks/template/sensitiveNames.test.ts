@@ -3,6 +3,11 @@ import { spawnSync } from "node:child_process"
 import * as nodeFs from "node:fs"
 import * as os from "node:os"
 import * as nodePath from "node:path"
+import {
+  DYNAMIC_SECRET,
+  DYNAMIC_TEMPLATE,
+  dynamicTemplateFolders,
+} from "@runbooks/core/test-utils/dynamicTemplateFolders"
 
 const MAIN = nodePath.resolve(import.meta.dirname, "../../packages/cli/src/main.ts")
 const LOAD = nodePath.resolve(import.meta.dirname, "testdata/sensitive-names")
@@ -261,6 +266,67 @@ describe("a template whose written name reads a sensitive value, through runbook
       errors: Object.fromEntries(Object.keys(AT_LOAD).map((id) => [id, ["badProp"]])),
       code: 1,
       run: { code: 0, errors: 0 },
+    })
+  }, 120_000)
+
+  it("refuses at load a template whose dynamic template-urls could render more folders than Runbooks checks when a value it reads is sensitive, so its test can only expect that error, validates one where none is, and names the sensitive name when the folders are few", () => {
+    const CHECKS_EVERY = "can't check every name"
+    const runbook = `# Many folders\n\n<Template id="app" path="${DYNAMIC_TEMPLATE}" />\n`
+    const many = {
+      "runbook.mdx": runbook,
+      "runbook_test.yml": [
+        "version: 1",
+        "settings:",
+        "  use_temp_working_dir: true",
+        "tests:",
+        "  - name: more folders than Runbooks checks",
+        "    steps:",
+        "      - block: app",
+        "        expect: config_error",
+        `        error_contains: "${CHECKS_EVERY}"`,
+        "",
+      ].join("\n"),
+      ...dynamicTemplateFolders(400),
+    }
+    const validated = runbooks("validate", many, "many-validate")
+    const tested = runbooks("test", many, "many-test")
+    const few = runbooks(
+      "validate",
+      { "runbook.mdx": runbook, ...dynamicTemplateFolders(10) },
+      "few-validate",
+    )
+    const plain = runbooks(
+      "validate",
+      { "runbook.mdx": runbook, ...dynamicTemplateFolders(400, { sensitive: false }) },
+      "plain-validate",
+    )
+    const atMany = errorsByBlock(validated.out, runbook).get("app") ?? []
+    const atFew = errorsByBlock(few.out, runbook).get("app") ?? []
+    expect({
+      many: {
+        code: validated.code,
+        codes: atMany.map(({ code }) => code),
+        says: atMany.map(({ message }) => message.includes(CHECKS_EVERY)),
+        tested: tested.code,
+        passed: tested.out.includes("Results: 1 passed, 0 failed"),
+      },
+      plain: { code: plain.code, valid: plain.out.includes("1 checked: 1 valid") },
+      few: {
+        code: few.code,
+        codes: atFew.map(({ code }) => code),
+        missing: missingFrom(atFew.map(({ message }) => message).join("\n"), [
+          "{{ .__each__ }}.txt",
+          `${DYNAMIC_TEMPLATE}/subs/zzzz`,
+          "Secrets",
+          "sensitive",
+        ]),
+      },
+      shown: [validated.out, tested.out, few.out].some((out) => out.includes(DYNAMIC_SECRET)),
+    }).toEqual({
+      many: { code: 1, codes: ["badProp"], says: [true], tested: 0, passed: true },
+      plain: { code: 0, valid: true },
+      few: { code: 1, codes: ["badProp"], missing: [] },
+      shown: false,
     })
   }, 120_000)
 })
