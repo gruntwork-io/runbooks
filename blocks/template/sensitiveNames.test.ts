@@ -192,6 +192,60 @@ describe("a template whose written name reads a sensitive value, through runbook
     expect(out).not.toContain(RUN_VALUE)
   }, 120_000)
 
+  it("passes validate, and fails the run writing nothing, for a dependency folder that has only a boilerplate.yaml, which boilerplate won't render", () => {
+    const value = `Yaml-s3cr3t-${3 + 4}`
+    const files = {
+      "runbook.mdx": '# Only a boilerplate.yaml\n\n<Template id="app" path="templates/app" />\n',
+      "runbook_test.yml": [
+        "version: 1",
+        "settings:",
+        "  use_temp_working_dir: true",
+        "tests:",
+        "  - name: a dependency boilerplate won't render",
+        "    steps:",
+        "      - block: app",
+        "        expect: fail",
+        "        assertions:",
+        "          - type: file_not_exists",
+        "            path: a-app.txt",
+        "          - type: file_not_exists",
+        "            path: dep",
+        "",
+      ].join("\n"),
+      "templates/app/boilerplate.yml": [
+        "variables:",
+        "  - name: Token",
+        "    type: string",
+        `    default: ${value}`,
+        "    sensitive: true",
+        "dependencies:",
+        "  - name: dep",
+        '    template-url: "{{ templateFolder }}/../dep"',
+        "    output-folder: dep",
+        "",
+      ].join("\n"),
+      "templates/app/a-app.txt": "plain\n",
+      "templates/dep/boilerplate.yaml": "variables: []\n",
+      "templates/dep/{{ .Token }}.txt": "named\n",
+    }
+    const validated = runbooks("validate", files, "yaml-validate")
+    const tested = runbooks("test", files, "yaml-test")
+    const { "templates/dep/boilerplate.yaml": config, ...rest } = files
+    const yml = runbooks(
+      "validate",
+      { ...rest, "templates/dep/boilerplate.yml": config },
+      "yml-validate",
+    )
+    expect({
+      yml: yml.code,
+      validated: validated.code,
+      valid: validated.out.includes("1 checked: 1 valid"),
+      tested: tested.code,
+      passed: tested.out.includes("Results: 1 passed, 0 failed"),
+      shown: [validated.out, tested.out].some((out) => out.includes(value)),
+    }).toEqual({ yml: 1, validated: 0, valid: true, tested: 0, passed: true, shown: false })
+  }, 120_000)
+
   it("validates with one configuration error, a bad prop, for each name a sensitive field fills, and none for the rest or for a name an output fills", () => {
     const load = fixtureFiles(LOAD)
     const loaded = runbooks("validate", load, "validate-load")

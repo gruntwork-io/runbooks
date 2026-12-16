@@ -2119,6 +2119,7 @@ describe("a name Template writes that reads a sensitive value", () => {
       readonly folder: string
       readonly url?: string
       readonly each?: string
+      readonly eachNull?: true
       readonly inherit?: false
     },
   ) =>
@@ -2132,6 +2133,7 @@ describe("a name Template writes that reads a sensitive value", () => {
             `    template-url: "{{ templateFolder }}/../${depends.url ?? "dep"}"`,
             `    output-folder: "${depends.folder}"`,
             ...(depends.each === undefined ? [] : [`    for_each_reference: ${depends.each}`]),
+            ...(depends.eachNull === true ? ["    for_each: null"] : []),
             ...(depends.inherit === false ? ["    dont-inherit-variables: true"] : []),
           ]),
       "",
@@ -2225,6 +2227,11 @@ describe("a name Template writes that reads a sensitive value", () => {
       depends: { folder: "{{ .__each__ }}", each: "Keys" },
       says: { written: "{{ .__each__ }}", lookup: "Keys" },
     },
+    own_each_null: {
+      variables: ["  - name: Keys", "    type: list", "    sensitive: true"],
+      depends: { folder: "{{ .__each__ }}", each: "Keys", eachNull: true },
+      says: { written: "{{ .__each__ }}", lookup: "Keys" },
+    },
     inherited: {
       variables: TOKEN,
       depends: { folder: "inherited", url: "dep_named" },
@@ -2240,6 +2247,14 @@ describe("a name Template writes that reads a sensitive value", () => {
     dynamic_url: { config: dynamicConfig("dep_own", "dep_own"), says: DEP_OWN_SAYS },
     dynamic_elsewhere: { config: dynamicConfig("dep_own", "dep"), says: DEP_OWN_SAYS },
     dynamic_open: { config: dynamicConfig("dep_plain", "dep_plain") },
+    dynamic_deep: {
+      config: dynamicConfig("dep_deep", "dep_deep"),
+      says: {
+        ...DEP_OWN_SAYS,
+        written: "inner/most/{{ .Token }}.txt",
+        folder: "templates/dep_deep",
+      },
+    },
     dynamic_dont_inherit: { config: dynamicConfig("dep_own", "dep_own", { inherit: false }) },
   }
 
@@ -2255,6 +2270,10 @@ describe("a name Template writes that reads a sensitive value", () => {
       "templates/dep_plain/boilerplate.yml":
         "variables:\n  - name: Name\n    type: string\n    default: plain\n",
       "templates/dep_plain/{{ .Name }}.txt": "named\n",
+      "templates/dep_deep/boilerplate.yml": "variables: []\n",
+      "templates/dep_deep/d.txt": "d\n",
+      "templates/dep_deep/inner/most/boilerplate.yml": "variables: []\n",
+      "templates/dep_deep/inner/most/{{ .Token }}.txt": "named\n",
     }
     for (const [id, { variables, named, depends, config }] of Object.entries(CASES)) {
       files[`templates/${id}/boilerplate.yml`] = config ?? configOf(variables ?? [], depends)
