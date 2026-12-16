@@ -1,10 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { type ChildProcess, spawn, spawnSync } from "node:child_process"
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs"
 import path from "node:path"
 import { Schema } from "effect"
+import * as blocks from "@runbooks/blocks"
+import { blocksOf, isAlias, type Registry } from "@runbooks/blocks-core/registry"
 import { STOP_GRACE_MS } from "@runbooks/platform-node/layers/ChildProcessSpawner"
-import { EXIT, TestReport } from "./contract.ts"
+import { EXIT, TestReport, ValidateReport } from "./contract.ts"
 import { tempFolder } from "./test-utils/runCliForTest.ts"
 
 const MAIN = path.join(import.meta.dirname, "main.ts")
@@ -55,6 +65,54 @@ describe("runbooks test", () => {
   })
 })
 
+describe("a TMPDIR runbooks can't make a folder in", () => {
+  const CASES = [
+    ["a file", "ENOTDIR", (at: string) => writeFileSync(at, "")],
+    ["a folder that can't be written to", "EACCES", (at: string) => mkdirSync(at, 0o500)],
+    ["a folder that isn't there", "ENOENT", () => {}],
+  ] as const
+
+  for (const [label, code, make] of CASES)
+    for (const command of ["validate", "test"] as const)
+      it(`fails runbooks ${command}, with TMPDIR ${label}, saying why and what to set, exit 1 and no stack`, () => {
+        const tmp = path.join(folder.path, "tmp")
+        make(tmp)
+        const rb = path.join(folder.path, "rb")
+        mkdirSync(rb)
+        writeFileSync(path.join(rb, "runbook.mdx"), "# Hello\n")
+        writeFileSync(path.join(rb, "runbook_test.yml"), "version: 1\ntests:\n  - name: opens\n")
+        const ran = spawnSync(process.execPath, [MAIN, command, "rb", "--output", "json"], {
+          cwd: folder.path,
+          env: {
+            PATH: process.env["PATH"],
+            HOME: folder.path,
+            TMPDIR: tmp,
+            BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+          },
+          encoding: "utf8",
+          timeout: 60_000,
+        })
+        if (existsSync(tmp)) chmodSync(tmp, 0o700)
+        expect(ran.status).toBe(EXIT.failure)
+        expect(ran.stderr).toStartWith(
+          `A temporary folder to open the runbooks in could not be made: ${code}: `,
+        )
+        expect(ran.stderr).toContain(path.join(tmp, "runbooks-open-"))
+        expect(ran.stderr.trimEnd()).toEndWith(
+          "Set TMPDIR (TEMP on Windows) to a folder you can write to.",
+        )
+        expect(ran.stderr).not.toMatch(/^\s+at /m)
+        const report = Schema.decodeUnknownSync(
+          command === "validate" ? ValidateReport : TestReport,
+        )(JSON.parse(ran.stdout))
+        expect(report.failure).toMatchObject({ _tag: "NoTempFolder" })
+        expect(report.failure?._tag === "NoTempFolder" && report.failure.message).toStartWith(
+          `${code}: `,
+        )
+        expect(report.runbooks).toEqual([])
+      })
+})
+
 describe("the test binary has no open", () => {
   const runbooks = (...argv: string[]) =>
     spawnSync(process.execPath, [MAIN, ...argv], {
@@ -97,8 +155,76 @@ describe("the test binary has no open", () => {
   })
 })
 
+describe("stopping runbooks validate at once", () => {
+  const FORM_TAG = ((registry: Registry) =>
+    Object.keys(registry).find((name) => {
+      const entry = registry[name]!
+      return (
+        !isAlias(entry) &&
+        blocksOf(registry, name).some((block) => block.ignoredSettings !== undefined)
+      )
+    }))(blocks)
+
+  for (const [signal, code] of [
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+  ] as const)
+    it(`ends on a second ${signal} while it opens a runbook, saying so, with ${code}, no report, and no folder left`, async () => {
+      const rb = path.join(folder.path, "rb")
+      const tmp = path.join(folder.path, "tmp")
+      mkdirSync(tmp)
+      const forms = Array.from({ length: 3000 }, (_, i) => `f${i}`)
+      for (const form of forms) {
+        mkdirSync(path.join(rb, form), { recursive: true })
+        writeFileSync(
+          path.join(rb, form, "boilerplate.yml"),
+          "variables:\n  - name: Region\n    default: us-east-1\n",
+        )
+      }
+      writeFileSync(
+        path.join(rb, "runbook.mdx"),
+        `# Slow\n\n${forms.map((form) => `<${FORM_TAG} id="${form}" path="${form}" />`).join("\n\n")}\n`,
+      )
+      const cli = spawn(process.execPath, [MAIN, "validate", "rb", "--output", "json"], {
+        cwd: folder.path,
+        env: {
+          PATH: process.env["PATH"],
+          HOME: folder.path,
+          TMPDIR: tmp,
+          BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+        },
+      })
+      let stdout = ""
+      let stderr = ""
+      cli.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()))
+      cli.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()))
+      const exited = new Promise<number | null>((resolve) => {
+        cli.on("exit", (status) => resolve(status))
+      })
+      const opened = () => readdirSync(tmp).filter((name) => name.startsWith("runbooks-open-"))
+      const until = async (holds: () => boolean, what: string) => {
+        const by = Date.now() + 30_000
+        while (!holds()) {
+          if (Date.now() > by) throw new Error(`No ${what} in 30 s. stderr: ${stderr}`)
+          await Bun.sleep(5)
+        }
+      }
+      await until(() => opened().length === 1, "open folder")
+      cli.kill(signal)
+      await until(() => stderr.includes("Stopping:"), "first stop")
+      cli.kill(signal)
+      expect(await exited).toBe(code)
+      expect(stderr).toBe(
+        "Stopping: checking no more runbooks. Press Ctrl-C again to stop at once.\nStopped at once.\n",
+      )
+      expect(stdout).toBe("")
+      expect(opened()).toEqual([])
+    }, 60_000)
+})
+
 describe("stopping runbooks test", () => {
   const STOP_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/command/testdata/stop")
+  const WRITERS = 8
 
   interface Run {
     readonly cli: ChildProcess
@@ -134,11 +260,14 @@ describe("stopping runbooks test", () => {
     }
   }
 
-  async function start(stop: "ends" | "ignored" | "outlived"): Promise<Run> {
-    const runbook = path.join(folder.path, "stop")
-    const pidsFile = path.join(folder.path, "pids")
-    const home = path.join(folder.path, "home")
-    const tmp = path.join(folder.path, "tmp")
+  async function start(
+    stop: "ends" | "ignored" | "outlived" | "written",
+    at = folder.path,
+  ): Promise<Run> {
+    const runbook = path.join(at, "stop")
+    const pidsFile = path.join(at, "pids")
+    const home = path.join(at, "home")
+    const tmp = path.join(at, "tmp")
     cpSync(STOP_FIXTURE, runbook, { recursive: true })
     mkdirSync(home)
     mkdirSync(tmp)
@@ -153,7 +282,8 @@ describe("stopping runbooks test", () => {
         BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
         SLEEPS_PIDS_FILE: pidsFile,
         ...(stop === "ignored" ? { SLEEPS_IGNORE_STOP: "1" } : {}),
-        ...(stop === "outlived" ? { SLEEPS_CLEANED_FILE: path.join(folder.path, "cleaned") } : {}),
+        ...(stop === "outlived" ? { SLEEPS_CLEANED_FILE: path.join(at, "cleaned") } : {}),
+        ...(stop === "written" ? { SLEEPS_WRITERS: String(WRITERS) } : {}),
       },
       stdio: ["ignore", "pipe", "pipe"],
     })
@@ -173,7 +303,7 @@ describe("stopping runbooks test", () => {
     }
     await eventually("the script and its processes to start", 30_000, () => {
       if (ended !== undefined) throw new Error(`runbooks test ended first:\n${stderr}`)
-      return readPids().length === (stop === "outlived" ? 4 : 3)
+      return readPids().length === { ends: 3, ignored: 3, outlived: 4, written: WRITERS + 1 }[stop]
     })
     return run
   }
@@ -253,11 +383,32 @@ describe("stopping runbooks test", () => {
     expect(code).toBe(130)
   }, 60_000)
 
+  it("leaves no folder of its own on a second Ctrl-C while the script's processes still make folders in the case's, and exits 130", async () => {
+    for (const round of [1, 2, 3, 4, 5]) {
+      const at = path.join(folder.path, String(round))
+      mkdirSync(at)
+      const r = await start("written", at)
+      r.cli.kill("SIGINT")
+      await Bun.sleep(300)
+      r.cli.kill("SIGINT")
+      const { code, survivors } = await finish(r)
+      const left = readdirSync(path.join(at, "tmp")).filter((name) =>
+        /^runbooks-(?:test|open)-/u.test(name),
+      )
+      expect({ round, code, survivors, left }).toEqual({
+        round,
+        code: 130,
+        survivors: [],
+        left: [],
+      })
+    }
+  }, 120_000)
+
   for (const [second, code] of [
     ["SIGINT", 130],
     ["SIGTERM", 143],
   ] as const)
-    it(`ends the grace on ${second} during the stop: kills the script's processes at once, and exits ${code} with no report`, async () => {
+    it(`ends the grace on ${second} during the stop: kills the script's processes at once, and exits ${code} with no report and no folder of its own left`, async () => {
       const r = await start("ignored")
       const stopped = Date.now()
       r.cli.kill("SIGINT")
@@ -269,5 +420,10 @@ describe("stopping runbooks test", () => {
       expect(r.stderr()).toContain("Stopped at once")
       expect(r.stdout()).toBe("")
       expect(ended.code).toBe(code)
+      expect(
+        readdirSync(path.join(folder.path, "tmp")).filter((name) =>
+          /^runbooks-(?:test|open)-/u.test(name),
+        ),
+      ).toEqual([])
     }, 60_000)
 })

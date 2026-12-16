@@ -14,7 +14,7 @@ import {
 import { TestClock } from "effect/testing"
 import { BlockId, defineTask, TaskFailed } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
-import { configErrors } from "@runbooks/core/document/document"
+import { configErrors } from "@runbooks/core/test-utils/configErrors"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { SpawnError } from "@runbooks/core/errors"
 import { type LiveEnvironment, serveEngine } from "@runbooks/core/handlers"

@@ -62,6 +62,7 @@ export type BehaviourChange =
   | "cliInstallHint"
   | "hostPickConfirms"
   | "sensitiveFileNames"
+  | "strictBoilerplateConfig"
 
 interface Change {
   readonly before: string
@@ -312,7 +313,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     before:
       "A block that reads a key of a field that isn't a map, such as {{ .inputs.region.name }} of a string field, waits forever",
     after:
-      "A configuration error at the place it is written, naming the field, its form and its type; runbooks validate doesn't report it",
+      "A configuration error at the place it is written, naming the field, its form and its type, which the app, runbooks validate and runbooks test report when they open the runbook",
     unpinned:
       "No baseline fixture reads a key of a field (testdata/ has no {{ .inputs.X.Y }}), and no old e2e spec does. packages/core/src/engine/engine.test.ts, blocks/template/block.test.ts and blocks/template-inline/block.test.ts test the error.",
   },
@@ -442,6 +443,12 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     unpinned:
       "No baseline fixture or old e2e spec writes a name from a sensitive value: the templated names under testdata/ read DefaultRegion, RootTerragruntFileName, AccountName, AwsRegion and ModuleName, none declared sensitive or derived from a sensitive field, no TemplateInline outputPath there holds a {{ }}, and the one fixture with a sensitive field (kitchen-sink) names no file from it. blocks/template/sensitiveNames.test.ts, blocks/template/block.test.ts and blocks/template-inline/block.test.ts, with the fixtures in blocks/template/testdata/sensitive-names, blocks/template/testdata/sensitive-output-names and blocks/template-inline/testdata/sensitive-path, test the new behaviour.",
   },
+  strictBoilerplateConfig: {
+    before:
+      "A variable's `type` the form doesn't know reads as `string`, one of the seven in another case, such as `Enum`, as that type, a number or true/false `name` or `description` as its text, and an `order:` with no value as 0; the render check takes a dependency's or a `skip_files` entry's settings of another kind, and Boilerplate refuses them as it renders",
+    after:
+      "A setting Boilerplate refuses is a configuration error at its line, saying what to write: any `type` but `string`, `int`, `float`, `bool`, `list`, `map` or `enum` in lowercase, or none, which is `string`; a `name` or `description` that isn't text; an `order` that isn't a whole number; `options:` on a variable that isn't an `enum`. Each is an error in an `<Inputs>` form and a `<Template>` form, and now in a dependency's variables too, in an entry of `dependencies` and in its own `boilerplate.yml`, which the render check reads: the form already refused `options:` on a variable that isn't an `enum`, so only a dependency's is new. A `<Template>` also reads each dependency's and `skip_files` entry's settings, and the `boilerplate.yml` of each dependency whose `template-url` names its folder without a value, such as `./shared` or `{{ templateFolder }}/../shared`, when the runbook opens, even one its `skip` skips. A dependency whose `template-url` holds a value, such as `{{ .Folder }}/shared`, is checked when the template renders. In a dependency, an enum's options from a block's output are newly refused, since Runbooks fills in none there; so, in a dependency's own `boilerplate.yml`, are `{ value, label }` options and an empty list, and, in either, `validations` that aren't a list. `Enum` says to write `enum`, and `name: 7` to write `\"7\"`",
+  },
 }
 
 export const PATCHES: Record<string, ReadonlyArray<BehaviourChange>> = {
@@ -457,7 +464,7 @@ export const PATCHES: Record<string, ReadonlyArray<BehaviourChange>> = {
   "github-pull-request.patch": ["repository"],
   "next-app.patch": ["repository"],
   "kitchen-sink.patch": ["runbookEnv", "cd", "repository"],
-  "error-scenarios.patch": ["testsFailOnConfigErrors"],
+  "error-scenarios.patch": ["testsFailOnConfigErrors", "strictBoilerplateConfig"],
 }
 
 export function patchFiles(): string[] {

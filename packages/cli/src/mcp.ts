@@ -125,7 +125,7 @@ export const mcp = <R extends Registry>(
       args.runbooks.length === 0
         ? []
         : yield* findRunbooks(args.runbooks, options.cwd).pipe(
-            Effect.catch((failure) => notStarted(describeFailure(failure))),
+            Effect.catch((failure) => notStarted(describeFailure(failure, "mcp"))),
           )
     const fs = yield* FileSystem
     const folder = yield* fs.mkdtemp("runbooks-mcp-")

@@ -8,6 +8,8 @@ import { OutputView } from "@runbooks/core/protocol"
 export const CLI_NAME = "runbooks"
 export const CLI_ALIASES = ["runbooks-test"] as const
 
+export type CommandName = "test" | "validate" | "mcp"
+
 export const EXIT = {
   success: 0,
   failure: 1,
@@ -177,6 +179,7 @@ export const CliFailure = Schema.Union([
   Schema.TaggedStruct("TestCaseNotFound", { name: Schema.String, runbooks: Schema.Int }),
   Schema.TaggedStruct("BadFlag", { flag: Schema.String, message: Schema.String }),
   Schema.TaggedStruct("Cancelled", {}),
+  Schema.TaggedStruct("NoTempFolder", { message: Schema.String }),
 ])
 export type CliFailure = typeof CliFailure.Type
 

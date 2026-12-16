@@ -4,7 +4,7 @@ import {
   ElementType,
   type ElementTypes,
   type Field,
-  FieldType,
+  type FieldType,
   FieldValue,
   type FormSpec,
   LengthRule,
@@ -14,17 +14,26 @@ import {
   ValidationKind,
 } from "@runbooks/blocks-core/form"
 import { nearest } from "../../document/nearest.ts"
-import { nodeAt, parseYaml, yamlData } from "../../document/yamlData.ts"
+import {
+  type ConfigOf,
+  type ConfigProblem,
+  type FileProblem,
+  nameOf,
+  nameProblem,
+  needsOptions,
+  notAListOrOutput,
+  parseConfigText,
+  readConfigFile,
+  readShape,
+  readVariable,
+  typeOf,
+  VARIABLE_NEEDS_A_NAME,
+} from "./config.ts"
 import { goRegexRule } from "./goRegex.ts"
 import { listedOptions, optionItemsOf, parseOptionsReference } from "./options.ts"
 import { parseRuleText } from "./ruleText.ts"
 import { said, saidInCode } from "./said.ts"
 import { parseShowWhen, showWhenProblems } from "./showWhen.ts"
-
-export interface ConfigProblem {
-  readonly path: ReadonlyArray<PropertyKey>
-  readonly message: string
-}
 
 export interface ConfigRead {
   readonly spec: FormSpec
@@ -45,21 +54,11 @@ const isMap = (value: unknown): value is Raw =>
 const isAbsent = (value: unknown): value is null | undefined =>
   value === undefined || value === null
 
-const FIELD_TYPES: ReadonlySet<string> = new Set(FieldType.literals)
 const ELEMENT_TYPES: ReadonlySet<string> = new Set(ElementType.literals)
 const VALIDATION_KINDS: ReadonlySet<string> = new Set(ValidationKind.literals)
 const decodeValue = Schema.decodeUnknownResult(FieldValue)
 
 type Report = (path: Path, message: string) => void
-
-function typeOf(raw: unknown): FieldType {
-  const lower = typeof raw === "string" ? raw.toLowerCase() : ""
-  return FIELD_TYPES.has(lower) ? (lower as FieldType) : "string"
-}
-
-function typeAsWritten(raw: unknown): string {
-  return typeof raw === "string" && raw !== "" ? said(raw) : "string"
-}
 
 function textOf(raw: unknown, at: Path, what: string, report: Report): string | undefined {
   if (isAbsent(raw)) return undefined
@@ -76,11 +75,6 @@ function flagOf(raw: unknown, at: Path, what: string, report: Report): boolean {
   return false
 }
 
-function nameOf(raw: unknown): string | undefined {
-  if (typeof raw === "string") return raw === "" ? undefined : raw
-  return typeof raw === "number" || typeof raw === "boolean" ? String(raw) : undefined
-}
-
 export function readBoilerplateForm(
   data: unknown,
   ignoredAs: IgnoredAs = IGNORED_SETTING,
@@ -95,18 +89,20 @@ export function readBoilerplateForm(
       list.push({ path: at, message })
   const report = reportTo(found.problems)
   const ignored = reportTo(found[ignoredAs])
-  if (!isAbsent(data) && !isMap(data))
-    report([], "a boilerplate config must be a map of its settings, such as `variables`")
+  const shape = readShape(data)
+  if (Result.isFailure(shape)) for (const { path, message } of shape.failure) report(path, message)
   const listed = isMap(data) ? data["variables"] : undefined
-  if (!isAbsent(listed) && !Array.isArray(listed))
-    report(["variables"], "`variables` must be a list of variables, each with a `name`")
   const variables: ReadonlyArray<unknown> = Array.isArray(listed) ? listed : []
   const read: Array<{ readonly field: Field; readonly order: number }> = []
   const indexOf = new Map<string, number>()
   variables.forEach((raw, index) => {
     const name = isMap(raw) ? nameOf(raw["name"]) : undefined
     if (!isMap(raw) || name === undefined) {
-      report(["variables", index], "each variable in `variables` needs a `name`, its text")
+      const problem = isMap(raw) ? nameProblem(raw["name"]) : undefined
+      report(
+        ["variables", index, ...(problem?.path ?? [])],
+        problem?.message ?? VARIABLE_NEEDS_A_NAME,
+      )
       return
     }
     if (indexOf.has(name))
@@ -149,9 +145,12 @@ function fieldOf(
     textOf(raw[key], of(key), `the \`${key}\` of the field "${shown}"`, report)
   const flag = (key: string) =>
     flagOf(raw[key], of(key), `\`${key}\` on the field "${shown}"`, report)
-  const type = typeOf(raw["type"])
-  const order = orderOf(raw["order"], of("order"), shown, report)
-  const description = text("description")
+  const typed = readVariable(raw)
+  if (Result.isFailure(typed))
+    for (const { path, message } of typed.failure) report([...at, ...path], message)
+  const type = typeOf(raw)
+  const order = Result.isSuccess(typed) ? (typed.success.order ?? 0) : 0
+  const description = Result.isSuccess(typed) ? typed.success.description : undefined
   const value = defaultOf(raw["default"], of("default"), shown, report)
   const options =
     type === "enum"
@@ -159,7 +158,7 @@ function fieldOf(
       : type === "list"
         ? optionsOf(raw["x-options"], of("x-options"), shown, false, report)
         : undefined
-  optionsPlaced(raw, type, shown, of, report)
+  if (type !== undefined) optionsPlaced(raw, type, shown, of, report)
   const { validations, required } = validationsOf(
     raw["validations"],
     of("validations"),
@@ -172,7 +171,7 @@ function fieldOf(
       ? schemaOf(raw["x-schema"], of("x-schema"), shown, report)
       : undefined
   const label = type === "map" ? text("x-schema-instance-label") : undefined
-  schemaPlaced(raw, type, shown, options !== undefined, of, ignored)
+  if (type !== undefined) schemaPlaced(raw, type, shown, options !== undefined, of, ignored)
   const section = text("x-section")
   const locked = flag("x-locked")
   const hidden = flag("x-hidden")
@@ -193,8 +192,9 @@ function fieldOf(
   }
   const field = ((): Field => {
     switch (type) {
+      case undefined:
       case "string":
-        return { ...common, type }
+        return { ...common, type: "string" }
       case "int":
       case "float":
       case "bool":
@@ -230,18 +230,9 @@ function optionsPlaced(
   of: (key: string) => Path,
   report: Report,
 ): void {
-  if (type === "enum") {
-    const written = raw["options"]
-    if (isAbsent(written) || (Array.isArray(written) && written.length === 0))
-      report(
-        of("options"),
-        `the enum field "${shown}" needs \`options\`: a list of at least one, or a block's output that holds one`,
-      )
-  } else if (!isAbsent(raw["options"]))
-    report(
-      of("options"),
-      `\`options\` is only for an enum field, and "${shown}" has the type ${type}${type === "list" ? ": a list's choices are its `x-options`" : ""}`,
-    )
+  const written = raw["options"]
+  if (type === "enum" && Array.isArray(written) && written.length === 0)
+    report(of("options"), needsOptions(`the enum field "${shown}"`))
   if (type !== "list" && !isAbsent(raw["x-options"]))
     report(
       of("x-options"),
@@ -257,7 +248,6 @@ function schemaPlaced(
   of: (key: string) => Path,
   ignored: Report,
 ): void {
-  const written = typeAsWritten(raw["type"])
   const schema = raw["x-schema"]
   if (!isAbsent(schema)) {
     if (type === "list" && choices)
@@ -273,21 +263,14 @@ function schemaPlaced(
     else if (type !== "list" && type !== "map")
       ignored(
         of("x-schema"),
-        `\`x-schema\` is only for a list or map field, and "${shown}" has the type ${written}: remove it`,
+        `\`x-schema\` is only for a list or map field, and "${shown}" has the type ${type}: remove it`,
       )
   }
   if (type !== "map" && !isAbsent(raw["x-schema-instance-label"]))
     ignored(
       of("x-schema-instance-label"),
-      `\`x-schema-instance-label\` is only for a map field, and "${shown}" has the type ${written}: remove it`,
+      `\`x-schema-instance-label\` is only for a map field, and "${shown}" has the type ${type}: remove it`,
     )
-}
-
-function orderOf(raw: unknown, at: Path, shown: string, report: Report): number {
-  if (isAbsent(raw)) return 0
-  if (typeof raw === "number" && Number.isInteger(raw)) return raw
-  report(at, `the \`order\` of the field "${shown}" must be a whole number, such as 2`)
-  return 0
 }
 
 function defaultOf(
@@ -327,10 +310,7 @@ function optionsOf(
   const reference = typeof raw === "string" ? parseOptionsReference(raw) : undefined
   if (reference !== undefined)
     return { _tag: "FromOutput", block: reference.blockId, output: reference.outputName }
-  report(
-    at,
-    `the \`${key}\` of the field "${shown}" must be a list, or a block's output that holds one, such as "{{ fromJson .outputs.<block_id>.<output_name> }}"`,
-  )
+  if (!scalars) report(at, notAListOrOutput(key, `the field "${shown}"`))
   return undefined
 }
 
@@ -545,48 +525,45 @@ export function boilerplateFileIn(
   return undefined
 }
 
-export interface FileProblem {
-  readonly line: number
-  readonly column: number
-  readonly message: string
-}
-
 export interface FileRead {
   readonly spec: FormSpec
   readonly warnings: ReadonlyArray<FileProblem>
 }
+
+const invalidIn = (file: string, why: string) => `The YAML in ${file} isn't valid: ${why}`
 
 export function readBoilerplateFile(
   file: string,
   text: string,
   ignoredAs: IgnoredAs = IGNORED_SETTING,
 ): Result.Result<FileRead, Arr.NonEmptyReadonlyArray<FileProblem>> {
-  const invalid = (why: string) => `The YAML in ${file} isn't valid: ${why}`
+  const invalid = (why: string) => invalidIn(file, why)
   const ignored = (setting: string) =>
     `The YAML in ${file} has a setting that does nothing: ${setting}`
-  const { doc, lines, problems } = parseYaml(text)
-  const at = (offset: number, message: string): FileProblem => {
-    const { line, col } = lines.linePos(offset)
-    return { line, column: col, message }
-  }
-  const unparsed = problems.map(({ line, column, reason }) => ({
-    line,
-    column,
-    message: invalid(`${reason}.`),
-  }))
-  if (Arr.isReadonlyArrayNonEmpty(unparsed)) return Result.fail(unparsed)
-  const data = yamlData(doc)
-  if (Result.isFailure(data))
-    return Result.fail([at(data.failure.offset, invalid(data.failure.message))])
-  const read = readBoilerplateForm(data.success, ignoredAs)
-  const placed = (found: ReadonlyArray<ConfigProblem>, worded: (why: string) => string) =>
-    found.map(({ path, message }) =>
-      at(nodeAt(doc.contents, path)?.range?.[0] ?? 0, worded(`${message}.`)),
+  const parsed = parseConfigText(text)
+  if (Result.isFailure(parsed))
+    return Result.fail(
+      Arr.map(parsed.failure, (problem) => ({ ...problem, message: invalid(problem.message) })),
     )
+  const { data, at } = parsed.success
+  const read = readBoilerplateForm(data, ignoredAs)
+  const placed = (found: ReadonlyArray<ConfigProblem>, worded: (why: string) => string) =>
+    found.map(({ path, message }): FileProblem => ({ ...at(path), message: worded(`${message}.`) }))
   const unread = placed(read.problems, invalid)
   return Arr.isReadonlyArrayNonEmpty(unread)
     ? Result.fail(unread)
     : Result.succeed({ spec: read.spec, warnings: placed(read.warnings, ignored) })
+}
+
+export function readConfigProblems(
+  file: string,
+  text: string,
+  of: ConfigOf,
+): ReadonlyArray<FileProblem> {
+  const read = readConfigFile(text, of)
+  return Result.isFailure(read)
+    ? read.failure.map(({ message, ...place }) => ({ ...place, message: invalidIn(file, message) }))
+    : []
 }
 
 export function ignoredInFile(
