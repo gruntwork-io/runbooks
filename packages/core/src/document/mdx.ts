@@ -59,28 +59,22 @@ export function parseMdx(source: string): Parsed {
       : { tooSlow: crowded }
   const parsed = parseSource(source)
   if (!("problem" in parsed) || !parsed.problem.reason.startsWith(UNCLOSED_DETAILS)) return parsed
-  let split = splitDetailsOpenings(source, new Set())
+  let spans: ReadonlyArray<OffsetRange> | undefined
+  const split = splitDetailsOpenings(source, (offset) => {
+    spans ??= textSpans(source)
+    return spans.some(({ start, end }) => start < offset && offset < end)
+  })
   if (split.breaks.length === 0) return parsed
-  let again = parseSource(split.source)
-  if ("tree" in again) {
-    const inText = breaksInText(again.tree, split.breaks)
-    if (inText.size > 0) {
-      split = splitDetailsOpenings(source, inText)
-      if (split.breaks.length === 0) return parsed
-      again = parseSource(split.source)
-    }
-  }
-  return placedIn(again, split.breaks)
+  return placedIn(parseSource(split.source), split.breaks)
+}
+
+function mdxPipeline(reading: ExpressionReader) {
+  return unified().use(remarkParse).use(remarkMdx, { acorn: reading.acorn }).use(remarkGfm)
 }
 
 function parseSource(source: string): Parsed {
   const reading = expressionReader(MAX_NESTING)
-  const processor = unified()
-    .use(remarkParse)
-    .use(remarkMdx, { acorn: reading.acorn })
-    .use(remarkGfm)
-    .use(refuseTooDeep)
-    .freeze()
+  const processor = mdxPipeline(reading).use(refuseTooDeep).freeze()
   try {
     const tree = processor.parse(source) as MdxNode
     return refusedFor(reading) ?? { tree }
@@ -88,6 +82,11 @@ function parseSource(source: string): Parsed {
     if (error instanceof TooDeep) return { tooDeep: spanOf(error.node) }
     return refusedFor(reading) ?? { problem: syntaxProblem(error) }
   }
+}
+
+interface OffsetRange {
+  readonly start: number
+  readonly end: number
 }
 
 interface LineBreak {
@@ -99,22 +98,23 @@ interface LineBreak {
 const UNCLOSED_DETAILS = "Expected a closing tag for `<details"
 const DETAILS_THEN_SUMMARY = /^( {0,3}<details(?:\s[^<>\n]*)?>)(?=[ \t]*<summary[\s>])/
 const DETAILS_CLOSED = /<\/details\s*>/
-const TEXT_NODES = new Set([
-  "inlineCode",
+const TEXT_TOKENS = [
+  "codeText",
   "mdxTextExpression",
   "mdxFlowExpression",
-  "mdxJsxAttribute",
-  "mdxJsxAttributeValueExpression",
-  "mdxJsxExpressionAttribute",
   "mdxjsEsm",
-])
+  "mdxJsxFlowTagAttribute",
+  "mdxJsxFlowTagExpressionAttribute",
+  "mdxJsxTextTagAttribute",
+  "mdxJsxTextTagExpressionAttribute",
+] as const
 const FENCE = /^ {0,3}(`{3,}|~{3,})/
 const REASON_SPAN = /\((\d+):(\d+)-(\d+):(\d+)\)/
 
-/** MDX closes a `<details>` opened in a paragraph only in that paragraph, so a line opening `<details>` and `<summary>` together, and not closing itself, is broken after `<details>`, but for the lines it is given. */
+/** MDX closes a `<details>` opened in a paragraph only in that paragraph, so a line opening `<details>` and `<summary>` together, and not closing itself, is broken after `<details>`, but where a line break would change code, an expression or an attribute. */
 function splitDetailsOpenings(
   source: string,
-  skipping: ReadonlySet<number>,
+  insideText: (offset: number) => boolean,
 ): { readonly source: string; readonly breaks: ReadonlyArray<LineBreak> } {
   const breaks: LineBreak[] = []
   let fence: string | undefined
@@ -137,29 +137,36 @@ function splitDetailsOpenings(
       return text
     }
     const opening = DETAILS_THEN_SUMMARY.exec(text)?.[1]
-    if (opening === undefined || skipping.has(at + 1) || DETAILS_CLOSED.test(text)) return text
+    if (opening === undefined || DETAILS_CLOSED.test(text) || insideText(start + opening.length))
+      return text
     breaks.push({ line: at + 1, column: opening.length + 1, offset: start + opening.length })
     return `${opening}\n${text.slice(opening.length)}`
   })
   return { source: split.join("\n"), breaks }
 }
 
-/** The lines whose break fell inside code, an expression or an attribute, where a line break changes what is there. */
-function breaksInText(tree: MdxNode, breaks: ReadonlyArray<LineBreak>): ReadonlySet<number> {
-  const inText = new Set<number>()
-  const pending: MdxNode[] = [tree]
-  for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
-    const start = node.position?.start.offset
-    const end = node.position?.end.offset
-    if (TEXT_NODES.has(node.type) && start !== undefined && end !== undefined)
-      breaks.forEach((at, index) => {
-        const newline = at.offset + index
-        if (start < newline && newline < end) inText.add(at.line)
-      })
-    pending.push(...(node.children ?? []), ...(node.attributes ?? []))
-    if (typeof node.value === "object" && node.value !== null) pending.push(node.value)
+/** Where MDX reads inline code, an expression, an ESM block or an attribute, from its tokens alone, so a tag left open does not fail the read. */
+function textSpans(source: string): ReadonlyArray<OffsetRange> {
+  const spans: OffsetRange[] = []
+  const none = () => {}
+  const keep = (token: {
+    readonly start: { readonly offset: number }
+    readonly end: { readonly offset: number }
+  }) => {
+    spans.push({ start: token.start.offset, end: token.end.offset })
   }
-  return inText
+  mdxPipeline(expressionReader(MAX_NESTING))
+    .use(function (this) {
+      this.data().fromMarkdownExtensions = [
+        {
+          enter: Object.fromEntries(TEXT_TOKENS.map((type) => [type, none])),
+          exit: Object.fromEntries(TEXT_TOKENS.map((type) => [type, keep])),
+        },
+      ]
+    })
+    .freeze()
+    .parse(source)
+  return spans
 }
 
 function originalPoint(breaks: ReadonlyArray<LineBreak>, { line, column, offset }: Point): Point {
