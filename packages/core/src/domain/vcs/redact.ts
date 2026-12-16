@@ -15,14 +15,18 @@ const knownSecrets = new Set<string>()
 
 export const MIN_SECRET_LENGTH = 8
 
+let knownVersion = 0
+
 export function registerSecret(value: string | undefined): void {
-  if (value && value.length >= MIN_SECRET_LENGTH) {
+  if (value && value.length >= MIN_SECRET_LENGTH && !knownSecrets.has(value)) {
     knownSecrets.add(value)
+    knownVersion += 1
   }
 }
 
 export function clearRegisteredSecrets(): void {
   knownSecrets.clear()
+  knownVersion += 1
 }
 
 const ESC = "\u001B"
@@ -46,17 +50,19 @@ export const SPLITTING_RUN = new RegExp(
 
 type Span = readonly [start: number, end: number]
 
+interface Compiled {
+  readonly version: number
+  readonly secrets: ReadonlyArray<{ readonly text: string; readonly pattern: RegExp }>
+  readonly whole: ReadonlySet<string>
+}
+
 const literal = (secret: string): RegExp =>
   new RegExp(secret.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu")
 
-function secretSpans(
-  text: string,
-  secrets: ReadonlyArray<string>,
-  whole: ReadonlySet<string>,
-): Span[] {
+function secretSpans(text: string, { secrets, whole }: Compiled): Span[] {
   const spans: Span[] = []
-  for (const secret of secrets) {
-    for (const found of text.matchAll(literal(secret)))
+  for (const { text: secret, pattern } of secrets) {
+    for (const found of text.matchAll(pattern))
       spans.push([found.index, found.index + found[0].length])
     for (let at = text.indexOf(secret); at >= 0; at = text.indexOf(secret, at + secret.length))
       spans.push([at, at + secret.length])
@@ -111,14 +117,7 @@ function withoutSplitting(text: string): {
   return { visible, inText }
 }
 
-/**
- * Replaces each secret in `input` with `mark`, whatever its case, split or not by a character a reader doesn't see. A value of `MIN_SECRET_LENGTH` characters or more, counted with the space around it, is replaced inside a text, a shorter one only where it is the whole text, less the space around it. Both match with and without that space, and a half of a surrogate pair at either end matches inside a whole pair.
- */
-export function redactSecrets(
-  input: string,
-  values: Iterable<string> = [],
-  { mark = "[REDACTED]" }: { readonly mark?: string } = {},
-): string {
+function compile(values: ReadonlyArray<string>): Compiled {
   const wanted = [...knownSecrets, ...values].map((value) => value.replace(SPLITTING_RUN, ""))
   const secrets = Array.from(
     new Set(
@@ -127,21 +126,70 @@ export function redactSecrets(
         .flatMap((value) => [value, value.trim()])
         .filter((value) => value !== ""),
     ),
-  ).sort((a, b) => b.length - a.length)
+  )
+    .sort((a, b) => b.length - a.length)
+    .map((text) => ({ text, pattern: literal(text) }))
   const whole = new Set(
     wanted
       .filter((value) => value.length < MIN_SECRET_LENGTH)
       .map((value) => value.trim().toLowerCase())
       .filter((value) => value !== ""),
   )
-  const { visible, inText } = withoutSplitting(input)
-  let output = ""
-  let kept = 0
-  for (const [start, end] of merged(secretSpans(visible, secrets, whole))) {
-    output += `${input.slice(kept, inText(start))}${mark}`
-    kept = inText(end - 1) + 1
+  return { version: knownVersion, secrets, whole }
+}
+
+const MAX_COMPILED_LISTS = 32
+const MAX_COMPILED_KEY_CHARS = 262_144
+
+const compiledLists = new Map<string, Compiled>()
+
+/** The patterns of `values` and the known secrets, compiled once per list of values until a known secret is registered or cleared. A list over `MAX_COMPILED_KEY_CHARS` characters is compiled each time, and the least recently used of more than `MAX_COMPILED_LISTS` is dropped. */
+function compiledFor(values: ReadonlyArray<string>): Compiled {
+  const key = JSON.stringify(values)
+  const hit = compiledLists.get(key)
+  if (hit !== undefined && hit.version === knownVersion) {
+    compiledLists.delete(key)
+    compiledLists.set(key, hit)
+    return hit
   }
-  return output + input.slice(kept)
+  const made = compile(values)
+  compiledLists.delete(key)
+  if (key.length <= MAX_COMPILED_KEY_CHARS) {
+    compiledLists.set(key, made)
+    const oldest = compiledLists.keys().next()
+    if (compiledLists.size > MAX_COMPILED_LISTS && !oldest.done) compiledLists.delete(oldest.value)
+  }
+  return made
+}
+
+/**
+ * Replaces each secret in a text with `mark`, whatever its case, split or not by a character a reader doesn't see. A value of `MIN_SECRET_LENGTH` characters or more, counted with the space around it, is replaced inside a text, a shorter one only where it is the whole text, less the space around it. Both match with and without that space, and a half of a surrogate pair at either end matches inside a whole pair. A secret registered after it is made applies to the texts it is given from then on.
+ */
+export function redactor(
+  values: Iterable<string> = [],
+  { mark = "[REDACTED]" }: { readonly mark?: string } = {},
+): (input: string) => string {
+  const given = [...values]
+  let compiled = compiledFor(given)
+  return (input) => {
+    if (compiled.version !== knownVersion) compiled = compiledFor(given)
+    const { visible, inText } = withoutSplitting(input)
+    let output = ""
+    let kept = 0
+    for (const [start, end] of merged(secretSpans(visible, compiled))) {
+      output += `${input.slice(kept, inText(start))}${mark}`
+      kept = inText(end - 1) + 1
+    }
+    return output + input.slice(kept)
+  }
+}
+
+export function redactSecrets(
+  input: string,
+  values: Iterable<string> = [],
+  options: { readonly mark?: string } = {},
+): string {
+  return redactor(values, options)(input)
 }
 
 export const SECRET_WORDS: ReadonlySet<string> = new Set([

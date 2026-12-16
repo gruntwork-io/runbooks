@@ -2,7 +2,7 @@ import { Schema } from "effect"
 import { CredentialError, MAX_TARGET_CHARS } from "@runbooks/blocks-core/contract"
 import { cutText } from "../cut-text.ts"
 import { MASK } from "../domain/exec/outputValues.ts"
-import { redactSecrets } from "../domain/vcs/redact.ts"
+import { redactor } from "../domain/vcs/redact.ts"
 import { type CredentialState, type LevelChoice, type ReachRow } from "./lifecycle.ts"
 import { type Identity, MAX_FOUND_IN_CHARS, type Target } from "./provider.ts"
 
@@ -208,4 +208,4 @@ const hiding = (hide: Hide, state: CredentialState): CredentialState => {
 
 /** What a client reads of `state`: each held value in it is masked, ids a client sends back too, which `unmaskedAction` in the engine maps to the real one. */
 export const shownState = (state: CredentialState, values: ReadonlyArray<string>): ShownState =>
-  hiding((text) => redactSecrets(text, values, { mark: MASK }), state) as ShownState
+  hiding(redactor(values, { mark: MASK }), state) as ShownState

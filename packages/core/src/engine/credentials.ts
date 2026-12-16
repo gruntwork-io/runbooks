@@ -84,7 +84,7 @@ import type { SavedCredential } from "./sessionStore.ts"
 import type { CredentialHandle } from "./env.ts"
 import { said } from "../domain/boilerplate/said.ts"
 import { namedWord } from "../domain/exec/blockEnv.ts"
-import { redactSecrets, secretValues } from "../domain/vcs/redact.ts"
+import { redactor, redactSecrets, secretValues } from "../domain/vcs/redact.ts"
 import { LONE_SURROGATE, markedInvisible } from "../document/invisible.ts"
 import { blockMarkdownTree, textTree } from "../document/markdown.ts"
 import type { TreeNode } from "../document/tree.ts"
@@ -1108,10 +1108,7 @@ export function makeCredentials(
     ...(credential.request === undefined ? [] : sensitiveValuesOf(credential.request)),
   ]
 
-  const maskerOf = (credential: Credential) => {
-    const values = heldValuesOf(credential)
-    return (text: string) => redactSecrets(text, values, { mark: MASK })
-  }
+  const maskerOf = (credential: Credential) => redactor(heldValuesOf(credential), { mark: MASK })
 
   const offeredIds = (credential: Credential): ReadonlyMap<string, ReadonlyArray<string>> => {
     const { state } = credential
