@@ -78,6 +78,7 @@ import { quoted } from "../vcs/forge-failure.ts"
 import { redactSecrets } from "../vcs/redact.ts"
 import { boundText, type CloneBound, passedBound, tooLongText, watchBounds } from "./cloneBounds.ts"
 import { compareVersions, extractVersion, parseVersion } from "../prerequisites/version.ts"
+import { gitOnPath } from "./gitOnPath.ts"
 
 interface GitSpawnerShape {
   readonly spawn: (
@@ -88,8 +89,8 @@ interface GitSpawnerShape {
 
 class GitSpawner extends Context.Service<GitSpawner, GitSpawnerShape>()("GitSpawner") {}
 
-const spawnsGit = (spawner: ProcessSpawnerShape): GitSpawnerShape => ({
-  spawn: (args, options) => spawner.spawn("git", [...args], options),
+const spawnsGit = (spawner: ProcessSpawnerShape, program: string): GitSpawnerShape => ({
+  spawn: (args, options) => spawner.spawn(program, [...args], options),
 })
 
 const withGit = <A>(
@@ -265,7 +266,7 @@ const envIn = (
 const overProcessSpawner = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const spawner = yield* ProcessSpawner
-    return yield* Effect.provideService(effect, GitSpawner, spawnsGit(spawner))
+    return yield* Effect.provideService(effect, GitSpawner, spawnsGit(spawner, "git"))
   })
 
 export const resolveSshCommand = (
@@ -1057,27 +1058,36 @@ const pathOf = (env: Readonly<Record<string, string | undefined>>): string | und
 
 const checkedGit = (spawner: ProcessSpawnerShape, environment: EnvironmentShape) =>
   Effect.gen(function* () {
-    const unchecked = spawnsGit(spawner)
-    const pathsThatPassed = yield* Ref.make<ReadonlySet<string | undefined>>(new Set())
+    const files = yield* FileSystem
+    const gitsThatPassed = yield* Ref.make<ReadonlyMap<string | undefined, string>>(new Map())
     const one = yield* Semaphore.make(1)
-    const checkGitOnPathOf = (env: Record<string, string | undefined>) => {
+    const checkedGitOnPathOf = (env: Record<string, string | undefined>) => {
       const at = pathOf(env)
       return one.withPermits(1)(
-        Effect.flatMap(Ref.get(pathsThatPassed), (done) =>
-          done.has(at)
-            ? Effect.void
-            : checkGitVersion(env).pipe(
-                Effect.provideService(GitSpawner, unchecked),
-                Effect.andThen(Ref.update(pathsThatPassed, (paths) => new Set(paths).add(at))),
-              ),
-        ),
+        Effect.gen(function* () {
+          const known = (yield* Ref.get(gitsThatPassed)).get(at)
+          if (known !== undefined) return known
+          const git = yield* gitOnPath(at, environment.platform).pipe(
+            Effect.provideService(FileSystem, files),
+          )
+          if (git === undefined)
+            return yield* new SpawnError({
+              command: "git",
+              cause: Object.assign(new Error("spawn git ENOENT"), { code: "ENOENT" }),
+            })
+          yield* checkGitVersion(env).pipe(
+            Effect.provideService(GitSpawner, spawnsGit(spawner, git)),
+          )
+          yield* Ref.update(gitsThatPassed, (gits) => new Map(gits).set(at, git))
+          return git
+        }),
       )
     }
     return {
       spawn: (args, options) =>
         Effect.gen(function* () {
-          yield* checkGitOnPathOf(options.env ?? gitSpawnEnv(yield* environment.getAll()))
-          return yield* unchecked.spawn(args, options)
+          const env = options.env ?? gitSpawnEnv(yield* environment.getAll())
+          return yield* spawnsGit(spawner, yield* checkedGitOnPathOf(env)).spawn(args, options)
         }),
     } satisfies GitSpawnerShape
   })
