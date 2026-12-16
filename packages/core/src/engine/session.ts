@@ -3935,6 +3935,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     )
     return {
       values: valuesFor(slot),
+      pending: formValuesOf(slot.node).pending,
       outputs,
       files: texts.get(slot.index) ?? NO_FILES,
       fileBytes: fileBytes.get(slot.index) ?? NO_FILE_BYTES,
@@ -5207,10 +5208,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             ? freshPath
             : Effect.succeedNone
           if (Option.isSome(notRead)) yield* sayPathNotRead(run, notRead.value)
-          const own = yield* ownEnv(run.slot.node.shared.env ?? {}, {
-            ...reads,
-            pending: formValuesOf(run.slot.node).pending,
-          })
+          const own = yield* ownEnv(run.slot.node.shared.env ?? {}, reads)
           const base = yield* baseEnvironment
           const { env, givenBy, conflicts } = yield* buildRunEnv({ base, sources, own, sensitive })
           if (conflicts.length > 0)
