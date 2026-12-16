@@ -130,7 +130,6 @@ export function classifyCloneError(opts: {
     case "dubiousOwnership":
     case "branchExists":
     case "objectsMissing":
-    case "sparseUnsupported":
     case "other":
       return {
         kind: "unknown",

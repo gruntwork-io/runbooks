@@ -8,7 +8,6 @@ export type GitFailure =
   | { readonly kind: "dubiousOwnership" }
   | { readonly kind: "branchExists" }
   | { readonly kind: "objectsMissing" }
-  | { readonly kind: "sparseUnsupported" }
   | { readonly kind: "other" }
 
 interface GitSaid {
@@ -41,7 +40,6 @@ const curl =
 const READERS: ReadonlyArray<Reader> = [
   shaped({ kind: "dubiousOwnership" }, /^fatal: detected dubious ownership in repository at '/),
   shaped({ kind: "branchExists" }, /^fatal: a branch named '.*' already exists\.?$/),
-  shaped({ kind: "sparseUnsupported" }, /^error: unknown option [`']sparse'$/),
   shaped({ kind: "hostKeyNotTrusted" }, /^host key verification failed\.$/),
   shaped({ kind: "stalled", seconds: undefined }, /^timeout, server \S+ not responding\.$/),
   (line) => {

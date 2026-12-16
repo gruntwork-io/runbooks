@@ -4,14 +4,14 @@ import { MAX_WHOLE_LINE_CHARS, type OutputLine } from "../../services/ProcessSpa
 import { namedWord, shellQuote } from "../exec/blockEnv.ts"
 import { withGitConfig } from "./url.ts"
 
-/** An older git ignores this config without a word: code that points git at a directory the user hasn't chosen refuses a git older than SAFE_BARE_REPOSITORY_GIT_VERSION before it runs. */
+/** An older git ignores this config without a word: the GitClient layer refuses a git older than MINIMUM_GIT_VERSION before it starts any. */
 const UNTRUSTED_REPO_CONFIG = [
   ["core.fsmonitor", "false"],
   ["safe.bareRepository", "explicit"],
   ["protocol.ext.allow", "never"],
 ] as const
 
-export const SAFE_BARE_REPOSITORY_GIT_VERSION = "2.38"
+export const MINIMUM_GIT_VERSION = "2.38"
 
 const STALL_SECONDS = 30
 
@@ -46,14 +46,22 @@ const withSshOptions = (command: string) => {
   }
 }
 
-/** The variables git takes a repository from, ahead of the folder it runs in: a copy of git's list (`man git`, "The Git Repository"). */
+/** `git rev-parse --local-env-vars`, less GIT_CONFIG_COUNT, which withGitConfig extends, and with GIT_NAMESPACE and GIT_REFERENCE_BACKEND. */
 const REPOSITORY_VARIABLES = [
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_CONFIG",
+  "GIT_CONFIG_PARAMETERS",
+  "GIT_OBJECT_DIRECTORY",
   "GIT_DIR",
   "GIT_WORK_TREE",
-  "GIT_COMMON_DIR",
+  "GIT_IMPLICIT_WORK_TREE",
+  "GIT_GRAFT_FILE",
   "GIT_INDEX_FILE",
-  "GIT_OBJECT_DIRECTORY",
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_NO_REPLACE_OBJECTS",
+  "GIT_REPLACE_REF_BASE",
+  "GIT_PREFIX",
+  "GIT_SHALLOW_FILE",
+  "GIT_COMMON_DIR",
   "GIT_NAMESPACE",
   "GIT_REFERENCE_BACKEND",
 ] as const

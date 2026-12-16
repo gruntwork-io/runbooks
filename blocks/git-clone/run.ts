@@ -17,7 +17,6 @@ import {
 } from "@runbooks/core/domain/git/cloneBounds"
 import { buildCloneSteps, normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
 import { labelInside } from "@runbooks/core/relative-path"
-import { SAFE_BARE_REPOSITORY_GIT_VERSION } from "@runbooks/core/domain/git/env"
 import { type GitFailure, gitFailureOf } from "@runbooks/core/domain/git/failure"
 import { tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
 import { tryNormalizeGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
@@ -31,11 +30,6 @@ import { tokensFor, variablesTokens } from "@runbooks/core/domain/git/token-host
 import { gitCredentialUsername, stripUrlCredentials } from "@runbooks/core/domain/git/url"
 import { quoted } from "@runbooks/core/domain/vcs/forge-failure"
 import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
-import {
-  compareVersions,
-  extractVersion,
-  parseVersion,
-} from "@runbooks/core/domain/prerequisites/version"
 import {
   MAX_SHELL_WORD,
   namedWord,
@@ -138,8 +132,10 @@ const gitStep = (
       const running = yield* git
         .start(args, env)
         .pipe(
-          Effect.mapError(() =>
-            failed(`Runbooks could not start git to ${what}. Install Git and try again.`),
+          Effect.mapError((error) =>
+            error._tag === "GitError"
+              ? failed(error.stderr)
+              : failed(`Runbooks could not start git to ${what}. Install Git and try again.`),
           ),
         )
       const lines = Stream.mapEffect(linesCut(running.output, LIMITS.maxLogLineLength), (cut) => {
@@ -382,7 +378,6 @@ const isHostKeyNotTrusted = (failure: GitFailure): boolean => {
     case "dubiousOwnership":
     case "branchExists":
     case "objectsMissing":
-    case "sparseUnsupported":
     case "other":
       return false
   }
@@ -400,7 +395,6 @@ const isStoppedByRunbooks = (failure: GitFailure): boolean => {
     case "dubiousOwnership":
     case "branchExists":
     case "objectsMissing":
-    case "sparseUnsupported":
     case "other":
       return false
   }
@@ -418,7 +412,6 @@ const isDubiousOwnership = (failure: GitFailure): boolean => {
     case "repositoryNotFound":
     case "branchExists":
     case "objectsMissing":
-    case "sparseUnsupported":
     case "other":
       return false
   }
@@ -436,7 +429,6 @@ const lackingHint = (failure: GitFailure): string => {
     case "repositoryNotFound":
     case "dubiousOwnership":
     case "branchExists":
-    case "sparseUnsupported":
     case "other":
       return ""
   }
@@ -467,7 +459,6 @@ const isAccessRefused = (failure: GitFailure): boolean => {
     case "dubiousOwnership":
     case "branchExists":
     case "objectsMissing":
-    case "sparseUnsupported":
     case "other":
       return false
   }
@@ -802,7 +793,6 @@ const adoptable = (input: TaskInput<"clone">, source: string, folder: string, ur
     const env = yield* checkedOut(source, gitVariables(input.env), {
       written: source,
       where: "",
-      using: "Adopting a checkout",
       notCheckout: "",
       notTop: "Set Adopt Checkout to its top folder.",
     })
@@ -902,28 +892,9 @@ const promisorPacks = (folder: string, env: GitEnvironment) =>
 const unwritten = (folder: string, env: GitEnvironment) =>
   listed(["-C", folder, "ls-files", "--deleted"], env)
 
-const requireSafeGit = (env: GitEnvironment, using = "Using a local checkout") =>
-  Effect.gen(function* () {
-    const needs = `${using} needs Git ${SAFE_BARE_REPOSITORY_GIT_VERSION} or later`
-    const { exitCode, stdout } = yield* gitQuery(["--version"], env).pipe(
-      Effect.mapError(() =>
-        failed(`${needs}, and Runbooks could not run git. Install Git and try again.`),
-      ),
-    )
-    const found = exitCode === 0 ? extractVersion(stdout.join("\n")) : null
-    const version = found === null ? null : parseVersion(found)
-    if (found === null || version === null)
-      return yield* failed(`${needs}, and Runbooks could not read the version of the git it found.`)
-    if (compareVersions(version, parseVersion(SAFE_BARE_REPOSITORY_GIT_VERSION) ?? []) < 0)
-      return yield* failed(
-        `${needs}: older ones ignore the setting that keeps a folder's own config from running commands. Found Git ${found}. Update Git and try again.`,
-      )
-  })
-
 interface CheckoutWords {
   readonly written: string
   readonly where: string
-  readonly using: string
   readonly notCheckout: string
   readonly notTop: string
 }
@@ -938,7 +909,6 @@ const checkedOut = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
 const checkoutEnv = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
   Effect.gen(function* () {
     const { written } = words
-    yield* requireSafeGit(yield* (yield* GitClient).environment(inherited), words.using)
     const fs = yield* FileSystem
     const cantRead = (cause: unknown) =>
       failed(`Runbooks can't read ${namedPath(written)}${words.where}: ${namedReason(cause)}`)
@@ -1020,7 +990,6 @@ const checkout = (
       const env = yield* checkedOut(folder, gitVariables(input.env), {
         written: textOf(input.values, FIELD.localCheckout),
         where: ` in the session's working folder (${namedPath(folder)})`,
-        using: "Using a local checkout",
         notCheckout: "",
         notTop: "Set Local Checkout to the checkout's top folder.",
       })
@@ -1181,7 +1150,6 @@ const useExisting = (
       const env = yield* checkedOut(folder, gitVariables(input.env), {
         written: folder,
         where: ` in the session's working folder (${namedPath(folder)})`,
-        using: "Using a folder already there",
         notCheckout: ` ${otherwise}`,
         notTop: otherwise,
       })
@@ -1300,7 +1268,6 @@ const seeded = (
       const env = yield* checkoutEnv(folder, gitVariables(input.env), {
         written: folder,
         where: ` in the session's working folder (${namedPath(folder)})`,
-        using: "Creating a default branch",
         notCheckout: ` ${otherwise}`,
         notTop: otherwise,
       })
@@ -1427,7 +1394,6 @@ export const checkResumed = (
     if (found === "nothing") return gone("there is no folder there")
     if (found === "file") return gone("it is a file, not a folder")
     const inherited = gitVariables(resumed.env)
-    yield* requireSafeGit(yield* (yield* GitClient).environment(inherited))
     const env = yield* (yield* GitClient).environmentIn(folder, inherited)
     const { exitCode, stdout } = yield* gitQuery(
       ["-C", folder, "rev-parse", "--show-toplevel"],
