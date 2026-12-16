@@ -1,0 +1,181 @@
+import { Check as CheckIcon, Copy, type LucideIcon } from "lucide-react"
+import {
+  createContext,
+  type KeyboardEvent,
+  type MouseEvent,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react"
+import { useCopyToClipboard } from "./clipboard.ts"
+import { cn } from "./cn.ts"
+
+export type ShellForm =
+  | { readonly _tag: "Word"; readonly word: string }
+  | { readonly _tag: "Unsafe"; readonly reason: string }
+
+export type PathCopying = (path: string) => ShellForm
+
+export const PathCopyingContext = createContext<PathCopying>((path) => ({
+  _tag: "Word",
+  word: path,
+}))
+
+const FEEDBACK = { notCopiedForMs: 6000 } as const
+
+const MENU_ITEM =
+  "w-full cursor-pointer rounded-sm px-2 py-1.5 text-left text-sm whitespace-nowrap hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground focus-visible:outline-hidden"
+
+interface Place {
+  readonly top: number
+  readonly left: number
+}
+
+function PathMenu({
+  place,
+  onAsWritten,
+  onForShell,
+  onClose,
+}: {
+  readonly place: Place
+  readonly onAsWritten: () => void
+  readonly onForShell: () => void
+  readonly onClose: (refocus: boolean) => void
+}) {
+  const list = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    list.current?.querySelector("button")?.focus()
+    const outside = (event: Event) => {
+      if (!(event.target instanceof Node && list.current?.contains(event.target) === true))
+        onClose(false)
+    }
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") onClose(true)
+    }
+    const away = () => onClose(false)
+    document.addEventListener("pointerdown", outside, true)
+    document.addEventListener("keydown", escape)
+    window.addEventListener("resize", away)
+    window.addEventListener("blur", away)
+    document.addEventListener("scroll", away, true)
+    return () => {
+      document.removeEventListener("pointerdown", outside, true)
+      document.removeEventListener("keydown", escape)
+      window.removeEventListener("resize", away)
+      window.removeEventListener("blur", away)
+      document.removeEventListener("scroll", away, true)
+    }
+  }, [onClose])
+  const move = (event: KeyboardEvent) => {
+    const items = Array.from(list.current?.querySelectorAll("button") ?? [])
+    const at = items.findIndex((item) => item === document.activeElement)
+    if (event.key === "ArrowDown") items[(at + 1) % items.length]?.focus()
+    else if (event.key === "ArrowUp") items[(at - 1 + items.length) % items.length]?.focus()
+    else if (event.key === "Tab") onClose(false)
+    else return
+    if (event.key !== "Tab") event.preventDefault()
+  }
+  return (
+    <div
+      ref={list}
+      role="menu"
+      aria-label="Copy path"
+      onKeyDown={move}
+      style={{ top: place.top, left: place.left }}
+      className="fixed z-50 flex flex-col gap-0.5 rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
+    >
+      <button type="button" role="menuitem" className={MENU_ITEM} onClick={onAsWritten}>
+        Copy path as written
+      </button>
+      <button type="button" role="menuitem" className={MENU_ITEM} onClick={onForShell}>
+        Copy for a shell
+      </button>
+    </div>
+  )
+}
+
+const askedForMenu = (event: KeyboardEvent): boolean =>
+  event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")
+
+/** A click copies the path as a shell reads it. A right-click, the menu key or Shift+F10 offers it as written too. */
+export function CopyPath({
+  path,
+  shown,
+  label = "Copy path",
+  icon: Icon = Copy,
+  className,
+  iconClassName,
+}: {
+  readonly path: string
+  /** The path as the window draws one: the caller marks its invisible characters. */
+  readonly shown: string
+  readonly label?: string
+  readonly icon?: LucideIcon
+  readonly className?: string
+  readonly iconClassName?: string
+}) {
+  const shellForm = useContext(PathCopyingContext)
+  const { result, copy, notCopied } = useCopyToClipboard(FEEDBACK)
+  const [menu, setMenu] = useState<Place | undefined>(undefined)
+  const button = useRef<HTMLButtonElement>(null)
+  const form = shellForm(path)
+  const copyForShell = () => {
+    setMenu(undefined)
+    if (form._tag === "Word") void copy(form.word)
+    else notCopied(`${form.reason}. Right-click to copy it as written.`)
+  }
+  const copyAsWritten = () => {
+    setMenu(undefined)
+    void copy(path)
+  }
+  const close = (refocus: boolean) => {
+    setMenu(undefined)
+    if (refocus) button.current?.focus()
+  }
+  const openMenu = (event: MouseEvent<HTMLButtonElement> | KeyboardEvent<HTMLButtonElement>) => {
+    event.preventDefault()
+    const { bottom, left } = event.currentTarget.getBoundingClientRect()
+    setMenu({ top: bottom + 4, left })
+  }
+  const copied = result?._tag === "Copied"
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        className={className}
+        aria-label={label}
+        title={`${label} for a shell. As written: ${shown}`}
+        onClick={copyForShell}
+        onContextMenu={openMenu}
+        onKeyDown={(event) => {
+          if (askedForMenu(event)) openMenu(event)
+        }}
+      >
+        {copied ? (
+          <CheckIcon aria-hidden data-copied="" className={cn(iconClassName, "text-success")} />
+        ) : (
+          <Icon aria-hidden className={iconClassName} />
+        )}
+      </button>
+      {menu === undefined ? null : (
+        <PathMenu
+          place={menu}
+          onAsWritten={copyAsWritten}
+          onForShell={copyForShell}
+          onClose={close}
+        />
+      )}
+      {result === undefined ? null : copied ? (
+        <span role="status" className="sr-only">
+          Copied
+        </span>
+      ) : (
+        <span role="status" className="text-xs text-destructive">
+          {`Not copied: ${result.reason}`}
+        </span>
+      )}
+    </>
+  )
+}

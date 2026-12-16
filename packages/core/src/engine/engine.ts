@@ -39,6 +39,7 @@ import { prepareStateDir } from "../credential/stateDir.ts"
 import { type FileFact, readRunbookFile } from "../document/files.ts"
 import { loadRunbook } from "../document/load.ts"
 import { withinRenderSize } from "../domain/files/renderSize.ts"
+import { RecentSessions } from "../domain/system/recentSessions.ts"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { GitClient } from "../services/GitClient.ts"
@@ -294,6 +295,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         const renderer = yield* BoilerplateRenderer
         const previews = yield* PreviewParser
         const trash = yield* Effect.serviceOption(Trash)
+        const recents = yield* Effect.serviceOption(RecentSessions)
         const dropFolders = (id: SessionId) =>
           Effect.gen(function* () {
             const working = path.join(workingFolders, id)
@@ -791,6 +793,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             ? Option.some(held)
             : Option.flatMap(saved, (found) => found.trusted)
           if (Option.isSome(trusted)) yield* session.trust(trusted.value, runner)
+          if (opener === "person" && Option.isSome(recents)) yield* recents.value.opened(file)
           return { _tag: "Opened", session: session.view() } as const
         })
 
@@ -1185,6 +1188,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                   if (kept !== undefined)
                     return { _tag: "NotTrashed", message: `The session was kept: ${kept}` } as const
                   yield* store.forget(row.value.id)
+                  if (Option.isSome(recents)) yield* recents.value.removed
                   return { _tag: "Deleted" } as const
                 }),
               (taken) => (taken ? release(session, "Deleting") : Effect.void),

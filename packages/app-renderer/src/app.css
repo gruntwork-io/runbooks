@@ -180,6 +180,30 @@
   .welcome-said {
     @apply mt-2 px-1 text-xs text-destructive;
   }
+  .welcome-recent {
+    @apply mt-8;
+  }
+  .welcome-recent > h2 {
+    @apply mb-2 text-xs font-medium text-muted-foreground;
+  }
+  .welcome-recent > ul {
+    @apply m-0 grid list-none gap-1 p-0;
+  }
+  .welcome-recent button {
+    @apply flex w-full cursor-pointer items-center gap-2 rounded-md border border-transparent px-2 py-1.5 text-left text-xs text-foreground transition-colors hover:border-border hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60;
+  }
+  .welcome-recent button > svg {
+    @apply size-3.5 shrink-0 text-muted-foreground;
+  }
+  .welcome-recent-name {
+    @apply min-w-0 flex-1 truncate;
+  }
+  .welcome-recent-name > span {
+    @apply text-muted-foreground;
+  }
+  .welcome-recent-used {
+    @apply shrink-0 text-muted-foreground;
+  }
 
   .instruction-mode,
   .ended {
@@ -1872,7 +1896,8 @@
   .session-tooltip {
     @apply z-50 max-w-72 rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md;
   }
-  .session-tooltip[data-said="NotCopied"] {
+  .session-tooltip[data-said="NotCopied"],
+  .session-tooltip[data-said="NotOpened"] {
     @apply text-destructive;
   }
   .session-name-problem {

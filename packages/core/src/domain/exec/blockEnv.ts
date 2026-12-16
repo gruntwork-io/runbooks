@@ -24,6 +24,16 @@ export function shellPath(path: string): string {
   return `~/${rest === "" ? "" : shellWord(rest)}`
 }
 
+export type ShellPlatform = "darwin" | "linux" | "win32"
+
+const WINDOWS_BARE = /^[A-Za-z0-9_+:./\\-]+$/
+
+/** On Windows, a path with a `%`, `$` or backtick is not safe to paste: cmd and PowerShell expand them inside double quotes. */
+export function shellPathFor(platform: ShellPlatform, path: string): string {
+  if (platform !== "win32") return shellWord(path)
+  return WINDOWS_BARE.test(path) ? path : `"${path}"`
+}
+
 export const MAX_SHELL_WORD = 4096
 
 const ZERO_WIDTH_JOINER = 0x200d

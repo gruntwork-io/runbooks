@@ -21,9 +21,9 @@ Every session has a name made of an adjective and a noun, such as `elegant-eleph
 
 A runbook's name is the `title` in its [front matter](/authoring/runbook-structure/#front-matter), if it sets one, and otherwise the name of the folder its `runbook.mdx` is in. A remote runbook at the root of its repository, with no title, is named after the repository. Hover over a title to see the folder's name and the runbook's path. A name with an invisible character in it, a line break or a tab shows each one as a mark that names it, such as `U+200B`, so none can hide or reorder what the name says. The button before the runbook's name copies the full path of its file: for a remote runbook, the file in its temporary clone. A window zoomed in until the page is narrower than 768 pixels shows only the session's part of the title bar, and no **Menu**. To reach the **Menu** again, widen the window or choose **View > Actual Size**.
 
-The copy button before the session's name copies it. The folder button after the name copies the path of the session's directory. It is the session's directory for every runbook, including a remote one, whose temporary clone it does not point to. Each button says when it has copied, and if it couldn't, why not.
+The copy button before the session's name copies it. The folder button after the name opens the session's directory in your file manager. It is the session's directory for every runbook, including a remote one, whose temporary clone it does not point to. If the directory can't be opened, as when it has been deleted, the button says why. The copy button before the runbook's name copies the runbook's path. Each copy button says when it has copied, and if it couldn't, why not.
 
-Paths on screen are shortened: a path in the session's directory starts with `session/`, as in `session/generated`, and any other path in your home directory starts with `~/`. Hover over one to see it in full. Copy buttons copy the full path, and scripts and other blocks get the full path too.
+Paths on screen are shortened: a path in the session's directory starts with `session/`, as in `session/generated`, and any other path in your home directory starts with `~/`. Hover over one to see it in full. Copy buttons copy the full path, and scripts and other blocks get the full path too. A copy button for a path copies it ready to paste into a shell: on macOS and Linux a path with a space or another character the shell reads is in single quotes, and on Windows it is in double quotes, which both Command Prompt and PowerShell read. A path with only letters, digits and `_ + : . / \ -` is copied as it is. Right-click the button, or focus it and press the menu key or **Shift+F10**, for **Copy path as written** and **Copy for a shell**; hover over it to see the path as written. On Windows, a path that holds a `%`, a `$` or a backtick is changed by the shell inside double quotes, so copy it as written and quote it yourself. A path with a control or invisible character isn't copied for a shell, and the button says why.
 
 Runbooks picks the name when it creates the session, and the session keeps it until you rename it. No two sessions share a name. If a random pick is already taken, Runbooks picks again, and after ten tries it adds a number, as in `elegant-elephant-2`.
 
@@ -142,6 +142,10 @@ Click a session to open its runbook in it. Its blocks and directory come back as
 If a script is running, Runbooks asks before switching, since the switch stops it.
 
 If the session you click is being opened right now, as when an agent opens its runbook, or the open session is being reset or switched from, Runbooks does nothing and says that session is being opened or closed elsewhere. Try again in a moment.
+
+## Recent sessions
+
+**File > Open Recent** lists the ten sessions you used last, the most recent first, each as its runbook's name and the session's name. Choose one to open it as **Switch Session…** does, in place of the open one. A session whose runbook file has been deleted isn't listed. The welcome screen lists the same sessions under **Recent sessions**. Runbooks also tells the operating system each time you open a runbook, so the Dock menu on macOS and the taskbar's jump list on Windows list it, and choosing it there opens the runbook in its most recent session, as [Opening Runbooks](/authoring/opening-runbooks/) says.
 
 ## The session's history
 

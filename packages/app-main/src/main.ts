@@ -4,7 +4,9 @@ import { pathToFileURL } from "node:url"
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
+  Menu,
   nativeTheme,
   net,
   protocol,
@@ -33,6 +35,7 @@ import { ProcessEnvironmentLive } from "@runbooks/platform-node/layers/ProcessEn
 import { VcsCredentialsLive } from "@runbooks/platform-node/layers/VcsCredentialsLive"
 import { APP_USER_DATA, TEST_PORT_VARIABLE } from "@runbooks/platform-node/mcp/contract"
 import { contentSecurityPolicy } from "./contentSecurityPolicy.ts"
+import { contextMenuTemplate } from "./contextMenu.ts"
 import {
   type EmbedPartition,
   hardenEmbedGuest,
@@ -73,6 +76,7 @@ import { INSECURE_SESSION_KEY, insecureSessionKeyOn, safeStorageCipher } from ".
 import { serveAppCommands } from "./system/appCommands.ts"
 import { serveApplicationMenu } from "./system/applicationMenu.ts"
 import { cliActions } from "./system/cliInstallDialogs.ts"
+import { shellFolderOpener } from "./system/folderOpener.ts"
 import { dialogPathPicker } from "./system/pathPicker.ts"
 import { chooseCustomCa } from "./system/customCaChoice.ts"
 import { askToOpenRunbook, closeRunbook } from "./system/systemMenu.ts"
@@ -84,6 +88,7 @@ import { startUpdater } from "./system/updater.ts"
 import { appBoilerplate } from "./vendoredBoilerplate.ts"
 import { appTrash, testTrashFolderOn } from "./sessions/trash.ts"
 import { desktopFolders } from "./sessions/launchFolder.ts"
+import { makeRecentChanges } from "./sessions/recent.ts"
 import { appPlugins } from "./vendoredPlugins.ts"
 
 declare const __RUNBOOKS_VERSION__: string
@@ -174,6 +179,11 @@ const fileLaunches = makeFileLaunches(
 )
 
 const firstLaunch = firstLaunchNotice()
+
+const recentChanges = makeRecentChanges(
+  (runbook) => app.addRecentDocument(runbook),
+  (line) => console.error(line),
+)
 
 app.on("second-instance", (_event, argv, workingDirectory) => {
   focusWindow()
@@ -366,6 +376,7 @@ if (firstInstance)
                   openInBrowser,
                   log: (line) => console.error(line),
                   cli: cli.actions,
+                  recents: recentChanges,
                 }),
               ),
               serveAgentAccess({
@@ -432,6 +443,8 @@ if (firstInstance)
                   ),
                   cliInstaller: cli.installer,
                   pathPicker: dialogPathPicker({ window: appWindow, dialog }),
+                  folderOpener: shellFolderOpener((folder) => shell.openPath(folder)),
+                  recentSessions: recentChanges.service,
                   firstLaunch: firstLaunch.service,
                   remoteRunbooks: remoteRunbooksLayer({
                     later: laterLaunches,
@@ -523,6 +536,18 @@ function openWindow(devServer: URL | undefined): BrowserWindow {
     event.preventDefault()
     openInBrowser(url)
   })
+  appWindow.webContents.on("context-menu", (_event, params) => {
+    const template = contextMenuTemplate(params, {
+      opensOutside: (url) => externalUrl(url) !== undefined,
+      openLink: openInBrowser,
+      copyLink: (url) => {
+        clipboard
+          .writeText(url)
+          .catch((error: unknown) => console.error("A link could not be copied:", error))
+      },
+    })
+    if (template.length > 0) Menu.buildFromTemplate(template).popup({ window: appWindow })
+  })
   appWindow.once("ready-to-show", () => appWindow.show())
   followWindowColors(appWindow, nativeTheme, process.platform)
   return appWindow
@@ -560,9 +585,14 @@ const serveRunbookAssets: Effect.Effect<void, never, Scope.Scope | FileSystem | 
 
 const EXTERNAL_SCHEMES: ReadonlySet<string> = new Set(["http:", "https:", "mailto:"])
 
-function openInBrowser(url: string): void {
+function externalUrl(url: string): URL | undefined {
   const parsed = URL.parse(url)
-  if (parsed === null || !EXTERNAL_SCHEMES.has(parsed.protocol)) return
+  return parsed !== null && EXTERNAL_SCHEMES.has(parsed.protocol) ? parsed : undefined
+}
+
+function openInBrowser(url: string): void {
+  const parsed = externalUrl(url)
+  if (parsed === undefined) return
   shell
     .openExternal(parsed.href)
     .catch((error: unknown) => console.error("A link could not open outside the app:", error))
