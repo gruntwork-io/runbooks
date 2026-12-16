@@ -105,9 +105,11 @@ export { groupIssues, type IssueGroup, issueSpots, issueWhere } from "../documen
 
 export { markedInvisible } from "../document/invisible.ts"
 
-export { type ShellPlatform, shellPathFor, unsafeShellWord } from "../domain/exec/blockEnv.ts"
+export { type ShellPlatform, shellPathFor } from "../domain/exec/blockEnv.ts"
 
 export { recentSessionsOf, runbookNameOf } from "../domain/system/recentSessions.ts"
+
+export { scriptRunningIn, stopAsk } from "../domain/system/stopAsk.ts"
 
 export { MAX_MARKS } from "../document/invisible.ts"
 

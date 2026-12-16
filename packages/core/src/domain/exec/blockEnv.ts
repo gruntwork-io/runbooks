@@ -26,12 +26,32 @@ export function shellPath(path: string): string {
 
 export type ShellPlatform = "darwin" | "linux" | "win32"
 
-const WINDOWS_BARE = /^[A-Za-z0-9_+:./\\-]+$/
+export type ShellPathForm =
+  | { readonly _tag: "Word"; readonly word: string }
+  | { readonly _tag: "Unsafe"; readonly reason: string }
 
-/** On Windows, a path with a `%`, `$` or backtick is not safe to paste: cmd and PowerShell expand them inside double quotes. */
-export function shellPathFor(platform: ShellPlatform, path: string): string {
-  if (platform !== "win32") return shellWord(path)
-  return WINDOWS_BARE.test(path) ? path : `"${path}"`
+const WINDOWS_BARE = /^[A-Za-z0-9_+:./\\-]+$/
+const WINDOWS_QUOTABLE = /^[A-Za-z0-9_+:./\\ -]+$/
+
+/** On Windows a path is a word only if it holds nothing but letters, digits, `_ + : . / \ -` and spaces: Command Prompt and PowerShell expand `$`, `%`, `!` and a backtick inside double quotes. */
+export function shellPathFor(platform: ShellPlatform, path: string): ShellPathForm {
+  const reason = unsafeShellWord(path)
+  if (reason !== undefined) return { _tag: "Unsafe", reason }
+  const word = path.startsWith("-") ? `./${path}` : path
+  if (platform !== "win32") return { _tag: "Word", word: shellWord(word) }
+  if (WINDOWS_BARE.test(word)) return { _tag: "Word", word }
+  if (!WINDOWS_QUOTABLE.test(word))
+    return {
+      _tag: "Unsafe",
+      reason:
+        "it holds a character other than letters, digits, spaces and _ + : . / \\ -, which Command Prompt or PowerShell may read inside double quotes",
+    }
+  if (word.endsWith("\\"))
+    return {
+      _tag: "Unsafe",
+      reason: "it ends with a backslash, which a program reads as escaping the closing quote",
+    }
+  return { _tag: "Word", word: `"${word}"` }
 }
 
 export const MAX_SHELL_WORD = 4096

@@ -8,7 +8,7 @@ import type {
   SessionId,
   SessionSummary,
 } from "@runbooks/core/protocol"
-import { markedOneLine } from "@runbooks/core/protocol"
+import { markedOneLine, stopAsk } from "@runbooks/core/protocol"
 import { AppModal } from "@runbooks/ui/app-modal"
 import { Button } from "@runbooks/ui/button"
 import { DialogDescription, DialogHeader, DialogTitle } from "@runbooks/ui/dialog"
@@ -412,6 +412,7 @@ function StopConfirm({
   readonly onStop: () => void
 }) {
   const from = stopping._tag === "Switch" ? stopping.from : null
+  const ask = stopAsk(stopping._tag === "Switch" ? stopping.target.name : undefined)
   return (
     <AppModal
       className="sessions-confirm"
@@ -423,20 +424,14 @@ function StopConfirm({
       {...FIND_IGNORE}
     >
       <DialogHeader>
-        <DialogTitle>Stop the running script?</DialogTitle>
-        <DialogDescription>
-          {stopping._tag === "Switch"
-            ? `A script is still running. Switching to ${stopping.target.name} stops it.`
-            : "A script is still running. Starting the runbook over stops it."}
-        </DialogDescription>
+        <DialogTitle>{ask.title}</DialogTitle>
+        <DialogDescription>{ask.detail}</DialogDescription>
       </DialogHeader>
       <div className="sessions-confirm-actions">
         <Button variant="outline" onClick={onKeep}>
-          Keep running
+          {ask.keep}
         </Button>
-        <Button onClick={onStop}>
-          {stopping._tag === "Switch" ? "Stop and switch" : "Stop and start over"}
-        </Button>
+        <Button onClick={onStop}>{ask.stop}</Button>
       </div>
     </AppModal>
   )

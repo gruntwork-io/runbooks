@@ -1896,8 +1896,7 @@
   .session-tooltip {
     @apply z-50 max-w-72 rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md;
   }
-  .session-tooltip[data-said="NotCopied"],
-  .session-tooltip[data-said="NotOpened"] {
+  .session-tooltip[data-said="NotCopied"] {
     @apply text-destructive;
   }
   .session-name-problem {

@@ -1,6 +1,16 @@
-import { Effect } from "effect"
+import type { BrowserWindow, MessageBoxOptions, MessageBoxReturnValue } from "electron"
+import { Effect, type Queue } from "effect"
 import { RecentSessions } from "@runbooks/core/domain/system/recentSessions"
-import { markedOneLine } from "@runbooks/core/protocol"
+import { errorMessage } from "@runbooks/core/errors/message"
+import {
+  type EngineClient,
+  markedOneLine,
+  type SavedSessionSummary,
+  scriptRunningIn,
+  shownSession,
+  stopAsk,
+} from "@runbooks/core/protocol"
+import { type Launch, waitToOpen } from "../launch.ts"
 
 export interface RecentChanges {
   readonly service: RecentSessions["Service"]
@@ -38,3 +48,54 @@ export function makeRecentChanges(
     },
   }
 }
+
+export interface OpenRecentOptions {
+  readonly window: BrowserWindow
+  readonly dialog: {
+    readonly showMessageBox: (
+      window: BrowserWindow,
+      options: MessageBoxOptions,
+    ) => Promise<MessageBoxReturnValue>
+  }
+  readonly later: Queue.Enqueue<Launch>
+  readonly log: (line: string) => void
+}
+
+export const openRecentSession = (
+  client: EngineClient,
+  target: Pick<SavedSessionSummary, "session" | "name">,
+  { window, dialog, later, log }: OpenRecentOptions,
+): Effect.Effect<void> =>
+  Effect.gen(function* () {
+    const shown = shownSession(yield* client.ListSessions())
+    if (
+      shown !== undefined &&
+      scriptRunningIn((yield* client.GetSession({ session: shown.session })).blocks)
+    ) {
+      const ask = stopAsk(target.name)
+      const { response } = yield* Effect.tryPromise({
+        try: () =>
+          dialog.showMessageBox(window, {
+            type: "warning",
+            message: ask.title,
+            detail: ask.detail,
+            buttons: [ask.keep, ask.stop],
+            defaultId: 0,
+            cancelId: 0,
+          }),
+        catch: (cause) => cause,
+      })
+      if (response !== 1) return
+    }
+    waitToOpen(
+      later,
+      { session: { id: target.session, name: target.name }, startedIn: undefined, inPlace: true },
+      log,
+    )
+  }).pipe(
+    Effect.catch((error) =>
+      Effect.sync(() =>
+        log(`Runbooks could not open ${markedOneLine(target.name)}: ${errorMessage(error)}`),
+      ),
+    ),
+  )

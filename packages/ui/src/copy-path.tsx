@@ -17,9 +17,9 @@ export type ShellForm =
 
 export type PathCopying = (path: string) => ShellForm
 
-export const PathCopyingContext = createContext<PathCopying>((path) => ({
-  _tag: "Word",
-  word: path,
+export const PathCopyingContext = createContext<PathCopying>(() => ({
+  _tag: "Unsafe",
+  reason: "this window has not said which shell it copies for",
 }))
 
 const FEEDBACK = { notCopiedForMs: 6000 } as const
@@ -98,12 +98,13 @@ function PathMenu({
 const askedForMenu = (event: KeyboardEvent): boolean =>
   event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")
 
-/** A click copies the path as a shell reads it. A right-click, the menu key or Shift+F10 offers it as written too. */
+/** A click copies the path as a shell reads it, or runs `onPress`. A right-click, the menu key or Shift+F10 offers both copies. */
 export function CopyPath({
   path,
   shown,
   label = "Copy path",
   icon: Icon = Copy,
+  onPress,
   className,
   iconClassName,
 }: {
@@ -111,6 +112,7 @@ export function CopyPath({
   /** The path as the window draws one: the caller marks its invisible characters. */
   readonly shown: string
   readonly label?: string
+  readonly onPress?: () => void
   readonly icon?: LucideIcon
   readonly className?: string
   readonly iconClassName?: string
@@ -139,6 +141,12 @@ export function CopyPath({
     setMenu({ top: bottom + 4, left })
   }
   const copied = result?._tag === "Copied"
+  const forShell =
+    form._tag === "Word" ? "Copy for a shell" : `Can't copy for a shell, as ${form.reason}`
+  const title =
+    onPress === undefined
+      ? `${forShell}. As written: ${shown}`
+      : `${label}. Right-click to copy it. As written: ${shown}`
   return (
     <>
       <button
@@ -146,8 +154,8 @@ export function CopyPath({
         type="button"
         className={className}
         aria-label={label}
-        title={`${label} for a shell. As written: ${shown}`}
-        onClick={copyForShell}
+        title={title}
+        onClick={onPress ?? copyForShell}
         onContextMenu={openMenu}
         onKeyDown={(event) => {
           if (askedForMenu(event)) openMenu(event)

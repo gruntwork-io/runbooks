@@ -10,8 +10,7 @@ import type {
   SessionsUnreadable,
   SessionSummary,
 } from "@runbooks/core/protocol"
-import { markedInvisible, markedOneLine } from "@runbooks/core/protocol"
-import { statusOf } from "../byClass.ts"
+import { markedInvisible, markedOneLine, scriptRunningIn } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
 
 export interface RunbookSessions {
@@ -67,7 +66,7 @@ export const listing = (engine: EngineClient): Effect.Effect<SavedSessions | Sai
 
 export const scriptRunning = (engine: EngineClient, session: SessionId): Effect.Effect<boolean> =>
   engine.GetSession({ session }).pipe(
-    Effect.map(({ blocks }) => blocks.some((block) => statusOf(block)?._tag === "Running")),
+    Effect.map(({ blocks }) => scriptRunningIn(blocks)),
     catchUnlessInterrupted(() => Effect.succeed(false)),
   )
 

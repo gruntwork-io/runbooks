@@ -1,4 +1,4 @@
-import { type ShellPlatform, shellPathFor, unsafeShellWord } from "@runbooks/core/protocol"
+import { type ShellPlatform, shellPathFor } from "@runbooks/core/protocol"
 import type { PathCopying } from "@runbooks/ui/copy-path"
 
 export const hostPlatform = (): ShellPlatform => {
@@ -9,9 +9,5 @@ export const hostPlatform = (): ShellPlatform => {
 
 export const pathCopying =
   (platform: ShellPlatform): PathCopying =>
-  (path) => {
-    const reason = unsafeShellWord(path)
-    return reason === undefined
-      ? { _tag: "Word", word: shellPathFor(platform, path) }
-      : { _tag: "Unsafe", reason }
-  }
+  (path) =>
+    shellPathFor(platform, path)

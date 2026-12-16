@@ -4,8 +4,8 @@ import { errorMessage } from "@runbooks/core/errors/message"
 import { recentSessionsOf } from "@runbooks/core/domain/system/recentSessions"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { EngineServed, SavedSessionSummary, WindowCommand } from "@runbooks/core/protocol"
-import { type Launch, waitToOpen } from "../launch.ts"
-import type { RecentChanges } from "../sessions/recent.ts"
+import type { Launch } from "../launch.ts"
+import { openRecentSession, type RecentChanges } from "../sessions/recent.ts"
 import type { CliActions } from "./cliInstallDialogs.ts"
 import { applicationMenu } from "./menu.ts"
 import { menuEntries } from "./menuEntries.ts"
@@ -52,12 +52,8 @@ export const serveApplicationMenu = (
           { openRunbook, closeRunbook: close, openInBrowser, ...cli },
           {
             recent,
-            openRecent: ({ session, name }) =>
-              waitToOpen(
-                later,
-                { session: { id: session, name }, startedIn: undefined, inPlace: true },
-                log,
-              ),
+            openRecent: (target) =>
+              void run(openRecentSession(client, target, { window, dialog, later, log })),
           },
         ),
         app.name,

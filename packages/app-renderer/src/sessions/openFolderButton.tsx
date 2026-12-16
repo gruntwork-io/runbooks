@@ -1,14 +1,8 @@
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipPortal,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@radix-ui/react-tooltip"
 import { Effect } from "effect"
 import { FolderOpen } from "lucide-react"
 import { useEffect, useState } from "react"
-import type { EngineClient, SessionId } from "@runbooks/core/protocol"
+import { type EngineClient, markedOneLine, type SessionId } from "@runbooks/core/protocol"
+import { CopyPath } from "@runbooks/ui/copy-path"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
 
 const NOT_OPENED = failureLines(", so the folder was not opened")
@@ -30,6 +24,13 @@ export const openSessionFolder = (
     catchUnlessInterrupted((cause) => Effect.succeed(NOT_OPENED.failed(cause))),
   )
 
+const folderOf = (engine: EngineClient, session: SessionId): Effect.Effect<string | undefined> =>
+  engine.GetSessionFolder({ session }).pipe(
+    Effect.map(({ folder }) => folder),
+    Effect.catch(() => Effect.succeed(undefined)),
+    catchUnlessInterrupted(() => Effect.succeed(undefined)),
+  )
+
 const LABEL = "Open session directory"
 
 export function OpenFolderButton({
@@ -39,8 +40,18 @@ export function OpenFolderButton({
   readonly engine: EngineClient
   readonly session: SessionId
 }) {
-  const [hovered, setHovered] = useState(false)
+  const [found, setFound] = useState<
+    { readonly session: SessionId; readonly folder: string } | undefined
+  >(undefined)
   const [said, setSaid] = useState<string | undefined>(undefined)
+  useEffect(() => {
+    const fiber = Effect.runFork(
+      Effect.flatMap(folderOf(engine, session), (folder) =>
+        Effect.sync(() => setFound(folder === undefined ? undefined : { session, folder })),
+      ),
+    )
+    return () => fiber.interruptUnsafe()
+  }, [engine, session])
   useEffect(() => {
     if (said === undefined) return
     const timer = setTimeout(() => setSaid(undefined), NOT_OPENED_FOR_MS)
@@ -52,24 +63,34 @@ export function OpenFolderButton({
       Effect.flatMap(openSessionFolder(engine, session), (why) => Effect.sync(() => setSaid(why))),
     )
   }
+  const folder = found?.session === session ? found.folder : undefined
   return (
-    <TooltipProvider delayDuration={400}>
-      <Tooltip open={said !== undefined || hovered} onOpenChange={setHovered}>
-        <TooltipTrigger asChild>
-          <button type="button" className="session-copy" aria-label={LABEL} onClick={open}>
-            <FolderOpen aria-hidden />
-          </button>
-        </TooltipTrigger>
-        <TooltipPortal>
-          <TooltipContent
-            side="bottom"
-            className="session-tooltip"
-            data-said={said === undefined ? undefined : "NotOpened"}
-          >
-            {said ?? LABEL}
-          </TooltipContent>
-        </TooltipPortal>
-      </Tooltip>
-    </TooltipProvider>
+    <>
+      {folder === undefined ? (
+        <button
+          type="button"
+          className="session-copy"
+          aria-label={LABEL}
+          title={LABEL}
+          onClick={open}
+        >
+          <FolderOpen aria-hidden />
+        </button>
+      ) : (
+        <CopyPath
+          path={folder}
+          shown={markedOneLine(folder)}
+          label={LABEL}
+          icon={FolderOpen}
+          onPress={open}
+          className="session-copy"
+        />
+      )}
+      {said === undefined ? null : (
+        <span role="status" className="text-xs text-destructive">
+          {said}
+        </span>
+      )}
+    </>
   )
 }
