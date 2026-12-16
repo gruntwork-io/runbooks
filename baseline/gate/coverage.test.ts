@@ -600,6 +600,53 @@ describe("a fixture's cells", () => {
     })
   })
 
+  it("reads a step's block and an input's block by either spelling of the id, a hyphen and an underscore the same", () => {
+    const hyphened = parseRunbook(
+      RUNBOOK.replaceAll('id="config"', 'id="my-config"')
+        .replaceAll('inputsId="config"', 'inputsId="my-config"')
+        .replaceAll('id="deploy"', 'id="my-deploy"')
+        .replaceAll('dependsOn="deploy"', 'dependsOn="my-deploy"')
+        .replaceAll('id="after"', 'id="the-after"'),
+      registry,
+      { file: "/rb/runbook.mdx", appVersion: "0.34.0" },
+    )
+    if (hyphened._tag !== "Parsed") throw new Error("The runbook doesn't open.")
+    const expected = () => ({
+      Chapter: ["chapters", "cli"] as Array<Interaction>,
+      Command: ["chapters", "cli", "formFeedsTask", "reads", "waits"] as Array<Interaction>,
+      Inputs: ["cli", "formFeedsTask", "reads"] as Array<Interaction>,
+    })
+    expect(
+      cellsOf(
+        {
+          name: "underscores",
+          inputs: { "my_config.Region": "eu-west-1" },
+          steps: [{ block: "my_deploy" }, { block: "the_after", expect: "blocked" }],
+        },
+        hyphened.document,
+      ),
+    ).toEqual(expected())
+    expect(
+      cellsOf(
+        {
+          name: "hyphens",
+          inputs: { "my-config.Region": "eu-west-1" },
+          steps: [{ block: "my-deploy" }, { block: "the-after", expect: "blocked" }],
+        },
+        hyphened.document,
+      ),
+    ).toEqual(expected())
+    expect(
+      cellsOf(
+        {
+          name: "every block",
+          inputs: { "my_config.Region": "eu-west-1" },
+        },
+        hyphened.document,
+      ),
+    ).toMatchObject({ Inputs: ["cli", "formFeedsTask", "reads"] })
+  })
+
   it("covers no reading of a form a test leaves empty, and no wait a test doesn't expect", () => {
     expect(cellsOf({ name: "alone", steps: [{ block: "deploy" }] })).toEqual({
       Chapter: ["chapters", "cli"],

@@ -195,6 +195,75 @@ describe("the blocks a test names", () => {
   })
 })
 
+describe("a block named with a hyphen in the runbook and an underscore in the test file, or the other way", () => {
+  const SPELLED = [
+    '<Form id="my-config">\n```yaml\n- name: region\n  type: string\n```\n</Form>',
+    '<Run id="build_it" command="make" />',
+    '<GitLogin id="my-git" />',
+  ].join("\n\n")
+  const spelled = (() => {
+    const parsed = parseRunbook(SPELLED, REGISTRY, {
+      file: "/rb/runbook.mdx",
+      appVersion: "0.31.0",
+    })
+    if (parsed._tag !== "Parsed") throw new Error("the spelled runbook does not parse")
+    return boundTestFile(targetsOf(parsed.document))
+  })()
+  const read = (text: string) => decode(text, spelled).message
+
+  it("holds a step to its block's kind, whichever way the step spells the id", () => {
+    expect(read(withSteps("- block: my_git\n  env_prefix: X"))).toBeUndefined()
+    expect(read(withSteps("- block: my-git\n  env_prefix: X"))).toBeUndefined()
+    expect(read(withSteps("- block: build-it\n  env_prefix: X"))).toContain(
+      'A step for <Run> "build-it" cannot have env_prefix',
+    )
+    expect(read(withSteps("- block: my_config\n  expect: ready"))).toContain(
+      '<Form> "my_config" cannot be expected to be ready',
+    )
+    expect(read(withSteps("- block: my_config\n  expect: warn"))).toContain(
+      '<Form> "my_config" cannot be expected to be warn',
+    )
+  })
+
+  it("gives a block one env_prefix across steps that spell its id both ways", () => {
+    expect(
+      read(withSteps("- block: my-git\n  env_prefix: CI_\n- block: my_git\n  env_prefix: CI_")),
+    ).toBeUndefined()
+    expect(
+      read(withSteps("- block: my-git\n  env_prefix: CI_\n- block: my_git\n  env_prefix: TEST_")),
+    ).toBe(
+      'runbook_test.yml:8:9: tests[0].steps[1].env_prefix: <GitLogin> "my_git" has env_prefix CI_ in an earlier step of this test case. A block looks for a login once, as its test case starts, so its steps give it one prefix',
+    )
+  })
+
+  it("takes an input for a form whichever way its key spells the id, and refuses one for a block the runbook has under no spelling", () => {
+    const answers = (key: string) =>
+      read(`version: 1\ntests:\n  - name: a\n    inputs:\n      ${key}: x\n`)
+    expect(answers("my-config.region")).toBeUndefined()
+    expect(answers("my_config.region")).toBeUndefined()
+    expect(answers("build-it.region")).toBe(
+      'runbook_test.yml:5:7: tests[0].inputs["build-it.region"]: <Run> "build-it" has no fields for inputs to answer',
+    )
+    expect(answers("my_confg.region")).toContain('No block in the runbook has the id "my_confg"')
+  })
+
+  it("finds each block by the id a step spells, with a hyphen and an underscore the same", () => {
+    const parsed = parseRunbook(SPELLED, REGISTRY, {
+      file: "/rb/runbook.mdx",
+      appVersion: "0.31.0",
+    })
+    if (parsed._tag !== "Parsed") throw new Error("the spelled runbook does not parse")
+    const targets = targetsOf(parsed.document)
+    for (const written of ["my-config", "my_config"])
+      expect(targetNamed(targets, written)).toMatchObject({ tag: "Form", kind: "form" })
+    for (const written of ["build_it", "build-it"])
+      expect(targetNamed(targets, written)).toMatchObject({ tag: "Run", kind: "task" })
+    expect(targetNamed(targets, "my config")).toBeUndefined()
+    expect(targetNamed(targets, "")).toBeUndefined()
+    expect(targetNamed(targets, "nowhere")).toBeUndefined()
+  })
+})
+
 describe("runbook_test.yml", () => {
   it("decodes a file with every key the format has", () => {
     const { file, message } = decode(FULL)

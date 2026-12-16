@@ -273,6 +273,21 @@ describe("a toy's block, read from the registry with the toys in", () => {
     ).toMatchObject({ givesOutputs: true, blocked: true })
   })
 
+  it("finds a step that expects the toy blocked by either spelling of its id, a hyphen and an underscore the same", () => {
+    const hyphened = RUNBOOK.replace('id="second"', 'id="the-second"')
+    for (const written of ["the-second", "the_second"])
+      expect(
+        toyBlockIn(registry, SHOUT, [
+          fixtureOf(hyphened, stepsOf([`block: ${written}\n        expect: blocked`])),
+        ]),
+      ).toMatchObject({ tag: "Shout", blocked: true })
+    expect(
+      toyBlockIn(registry, SHOUT, [
+        fixtureOf(hyphened, stepsOf(["block: the_first\n        expect: blocked"])),
+      ]),
+    ).toMatchObject({ blocked: false })
+  })
+
   it("says why, naming its folder, when its patch adds no line of its block to blocks/index.ts, or the registry has no block of that tag", () => {
     const views = SHOUT.lines.map((line) => ({ ...line, file: "blocks/views.ts" }))
     expect(toyBlockIn(registry, { ...SHOUT, lines: views }, [])).toBe(
