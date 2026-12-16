@@ -1,5 +1,5 @@
-import { Array as Arr, Function, Redacted, Result, Schema } from "effect"
-import type { BlockId, FormOutputDecls, TaskValues } from "@runbooks/blocks-core/contract"
+import { Array as Arr, Function, Result, Schema } from "effect"
+import type { BlockId, FormOutputDecls } from "@runbooks/blocks-core/contract"
 import {
   type Field,
   FieldValue,
@@ -936,14 +936,6 @@ const givenOf = (checked: Checked): Held<FieldValue> =>
 
 const heldBy = ({ asked, error, gives }: Checked): Held<FieldValue> | undefined =>
   gives._tag !== "Ready" || (asked && error !== undefined) ? undefined : gives.value
-
-export const valuesOf = (form: Form, sources: FormSources): TaskValues =>
-  new Map(
-    check(form, sources).map((checked) => [
-      checked.field.name,
-      Redacted.make(reveal(givenOf(checked))),
-    ]),
-  )
 
 export const linkedFieldsOf = (
   form: Form,
