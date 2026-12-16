@@ -1,6 +1,8 @@
 import { AlertTriangle, CheckIcon, ChevronDown, ChevronUp, Copy, XCircle } from "lucide-react"
+import { Option, Schema } from "effect"
 import { useContext, useId, useState } from "react"
 import {
+  BlockId,
   type DocumentView,
   didYouMean,
   fileIn,
@@ -23,11 +25,13 @@ interface Spot {
   readonly block: string | undefined
 }
 
+const decodeBlockId = Schema.decodeUnknownOption(BlockId)
+
 function spotsOf(group: IssueGroup): ReadonlyArray<Spot> {
-  return issueLines(group).map((line) => ({
-    line,
-    block: group.places.find(({ span }) => span.start.line === line)?.block?.id,
-  }))
+  return issueLines(group).map((line) => {
+    const id = group.places.find(({ span }) => span.start.line === line)?.block?.id
+    return { line, block: id === undefined ? undefined : Option.getOrUndefined(decodeBlockId(id)) }
+  })
 }
 
 function flash(element: Element, error: boolean) {
@@ -153,12 +157,13 @@ export function IssuesBar({
       className="issues"
       data-errors={errorCount > 0 ? "" : undefined}
       data-collapsed={collapsed ? "" : undefined}
-      role="status"
       {...FIND_IGNORE}
     >
       <div className="issues-head">
-        {collapsed ? null : <span className="issues-title">This runbook has issues:</span>}
-        {counts}
+        <span className="issues-summary" role="status">
+          {collapsed ? null : <span className="issues-title">This runbook has issues:</span>}
+          {counts}
+        </span>
         {collapsed ? null : (
           <>
             <button

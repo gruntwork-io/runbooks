@@ -554,6 +554,9 @@
   .issues-head {
     @apply flex flex-wrap items-center gap-x-4 gap-y-1;
   }
+  .issues-summary {
+    @apply flex flex-wrap items-center gap-x-4 gap-y-1;
+  }
   .issues-title {
     @apply font-medium;
   }
