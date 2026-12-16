@@ -3383,6 +3383,20 @@ describe("parseRunbook", () => {
       expect(doc.warnings[1]?.message).toContain("inputsId")
     })
 
+    it("warns at a field no form has that a condition reads, and not at a map key a field has, set or not", () => {
+      const doc = parsed(
+        [
+          '<Form id="maps">\n```yaml\n- name: tags\n  type: map\n```\n</Form>',
+          '<Run id="gone" command="ls" inputsId="maps" env={{ A: "{{ if .inputs.tag }}t{{ else }}no-t{{ end }}", B: "{{ if eq .inputs.tags.env \\"x\\" }}x{{ else }}no-x{{ end }}" }} />',
+        ].join("\n\n"),
+      )
+      expect(doc.warnings.map(({ code, suggestion }) => [code, suggestion])).toEqual([
+        ["unknownField", "tags"],
+      ])
+      expect(doc.warnings[0]?.message).toContain("`A`")
+      expect(doc.warnings[0]?.message).toContain("{{ .inputs.tag }}")
+    })
+
     it("gives no warning for a field of a form the block reads: one inputsId names, one nested in it, or its own", () => {
       const registry = {
         ...TOY_REGISTRY,
