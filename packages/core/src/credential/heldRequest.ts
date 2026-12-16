@@ -7,6 +7,7 @@ import {
   revealOutput,
   sensitiveOutput,
 } from "../domain/exec/outputValues.ts"
+import { heldMasker } from "./maskHeld.ts"
 
 /** The same shape as `A`, with each string a plain or a sensitive one. */
 export type Holding<A> = A extends string
@@ -100,15 +101,14 @@ export const holdDifferences = (
   return held === MISMATCH ? undefined : (held as HeldRequest)
 }
 
-/** Holds each string of `use` that holds one of `values`, whatever the case, as sensitive. */
+/** Holds each string of `use` that `heldMasker` masks for `values` as sensitive. */
 export const holdContaining = (
   use: CredentialRequest,
   values: ReadonlyArray<string>,
 ): HeldRequest => {
-  const wanted = values.map((value) => value.trim().toLowerCase()).filter((value) => value !== "")
+  const masked = heldMasker(values)
   return mapLeaves(use, (leaf) => {
     const text = revealOutput(leaf)
-    const lowered = text.trim().toLowerCase()
-    return wanted.some((value) => lowered.includes(value)) ? sensitiveOutput(text) : text
+    return masked(text) === text ? text : sensitiveOutput(text)
   }) as HeldRequest
 }
