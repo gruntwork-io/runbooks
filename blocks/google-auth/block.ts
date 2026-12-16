@@ -336,7 +336,8 @@ export const request = (p: GoogleAuthProps): CredentialRequest => {
     },
     methodLooks: looksOf(scopes.length === 0 ? DEFAULT_SCOPES : scopes),
     levelHints: {
-      project: "The project is used for the API quota and billing of the calls Runbooks makes.",
+      project:
+        "The project is the default project of the runbook's commands: GOOGLE_CLOUD_PROJECT, CLOUDSDK_CORE_PROJECT and GOOGLE_PROJECT are set to it.",
     },
   }
 }

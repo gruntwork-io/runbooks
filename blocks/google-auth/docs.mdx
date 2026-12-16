@@ -231,7 +231,7 @@ Earlier versions also published `GOOGLE_APPLICATION_CREDENTIALS`, `CLOUDSDK_AUTH
 
 With `project`, the block uses only credentials that reach that project. Credentials that come with another project, as a service account key comes with its own, are refused. After a **Google Sign-In** it selects the project without asking, and credentials it finds that reach the project need no confirmation. Without it, the user chooses a project after a **Google Sign-In**.
 
-Pin `project`. The project is used for the API quota and billing of the calls Runbooks makes, so a block that leaves it out lets each user choose which project that is, and a line under **Choose the Project:** says so. A runbook that creates projects can't pin one that doesn't exist yet: pin `project` to the project that holds the OAuth client (see [Your own OAuth client](#your-own-oauth-client)), so the calls the runbook makes are counted and billed there, not in a project the user picks.
+The project is the default project of the runbook's commands: the block sets `GOOGLE_CLOUD_PROJECT`, `CLOUDSDK_CORE_PROJECT` and `GOOGLE_PROJECT` to it (see [Block outputs](#block-outputs)). Pin `project` so every user's runs use the same one. A block that leaves it out lets each user choose, and a line under **Choose the Project:** says what the project is for.
 
 A login that can't read the project the block pins is refused, and the block names the account and the project. Without `project`, a project Google refuses to let the account read is still used, and the card warns that commands that use it may be refused, naming the account and the project. When Google can't answer, the project is used with no warning, pinned or not. Choosing another project drops the warning.
 

@@ -809,9 +809,11 @@ function MethodForm({
   }
   const fieldNamed = (name: string) => method.fields.find((field) => field.name === name)
   const unusable = canSignInWith(method) ? undefined : method.unavailable
+  const entered = (field: Method["fields"][number]): boolean =>
+    field.secret ? secrets.has(field.name) : (typed?.get(field.name) ?? "") !== ""
   const filled =
     method.unavailable?.kind === "notConfigured" &&
-    method.fields.some((field) => ownFields.has(field.name) && holds(field))
+    method.fields.some((field) => ownFields.has(field.name) && entered(field))
   const note = canSignInWith(method) && !filled ? method.unavailable : undefined
   const ready =
     levels.ready &&
