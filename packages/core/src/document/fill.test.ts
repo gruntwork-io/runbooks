@@ -10,6 +10,7 @@ import type { TreeNode } from "./tree.ts"
 import {
   type FillSources,
   fill,
+  fillJson,
   fillMarkdown,
   fillProps,
   fillText,
@@ -593,5 +594,62 @@ describe("a fill of props in use", () => {
     )
     if (Result.isSuccess(plain)) throw new Error("accepted")
     expect(plain.failure.message).toBe(`${"x".repeat(20)} is too long`)
+  })
+
+  it("names what a read waits for in missing, in a prop that reads something not done, and gives none to an absent read", () => {
+    const pending: FillSources = {
+      input: (names, decides) => (names[0] === "slow" ? NOT_DONE : decides ? "" : undefined),
+      output: () => NOT_DONE,
+    }
+    const result = fillProps(
+      Props,
+      {
+        title: "{{ if .inputs.slow }}a{{ else }}b{{ end }}",
+        key: "{{ if .outputs.b.o }}a{{ else }}b{{ end }}",
+        tags: ["{{ .inputs.gone }}"],
+      },
+      pending,
+      [],
+      "use",
+    )
+    if (Result.isFailure(result)) throw new Error(result.failure.message)
+    const [title, key, tag] = result.success.missing
+    expect(result.success.missing).toHaveLength(3)
+    expect(title).toMatchObject({ prop: "title", waits: { _tag: "Input", path: ["slow"] } })
+    expect(key).toMatchObject({ prop: "key", waits: { _tag: "Output", block: "b" } })
+    expect(tag).toEqual({ prop: "tags", written: "{{ .inputs.gone }}" })
+    expect(tag).not.toHaveProperty("waits")
+  })
+
+  it("gives no waits to a prop filled in show, where what is not done reads as missing and takes its else", () => {
+    const pending: FillSources = { input: () => NOT_DONE, output: () => NOT_DONE }
+    const result = fillProps(
+      Props,
+      { title: "{{ if .inputs.slow }}a{{ else }}b{{ end }}", key: "k", tags: [] },
+      pending,
+    )
+    if (Result.isFailure(result)) throw new Error(result.failure.message)
+    expect(result.success.missing).toEqual([])
+    expect(result.success.value.title).toBe("b")
+  })
+
+  it("lists in fillJson the references a text waits for, once for each read, apart from what it reads that is absent", () => {
+    const pending: FillSources = {
+      input: (names, decides) => (names[0] === "slow" ? NOT_DONE : decides ? "" : undefined),
+      output: () => undefined,
+    }
+    const json = fillJson(
+      {
+        a: "{{ if .inputs.slow }}x{{ end }}",
+        b: ["{{ .inputs.gone }}", "{{ if .inputs.slow }}y{{ end }}"],
+        c: 7,
+      },
+      pending,
+      "use",
+    )
+    expect(json.waited.map((reference) => reference._tag)).toEqual(["Input", "Input"])
+    expect(json.missing).toContain("{{ .inputs.gone }}")
+    expect(json.missing).toHaveLength(3)
+    expect(fillJson({ a: "{{ .inputs.gone }}" }, pending, "use").waited).toEqual([])
   })
 })

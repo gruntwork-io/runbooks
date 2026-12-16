@@ -1,10 +1,11 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Layer, Schema, Stream } from "effect"
+import { Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
 import type { ReachRow } from "@runbooks/core/credential/lifecycle"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import { serveEngine } from "@runbooks/core/handlers"
 import type { EngineClient } from "@runbooks/core/protocol"
+import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { once, openTrusted, type TrustedSession } from "@runbooks/core/test-utils/credentialSession"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
@@ -55,6 +56,8 @@ const needy = defineTask({
 const trusted = <A>(
   runbook: string,
   use: (s: TrustedSession) => Effect.Effect<A, unknown>,
+  boilerplate: Layer.Layer<BoilerplateRenderer> = makeTestBoilerplate(),
+  formValues: "live" | "afterSubmit" = "afterSubmit",
 ): Promise<A> =>
   Effect.runPromise(
     Effect.scoped(
@@ -68,11 +71,12 @@ const trusted = <A>(
             workingFolders: "/work",
             stateFolders: "/state",
             processEnvironment: { PATH: "/usr/bin:/bin", HOME: "/home/someone" },
+            formValues,
           }),
         ),
         Effect.provide(fakeCredentialProviders({ azure: AZURE_FAKE })),
         Effect.provide(testSettingsStore()),
-        Effect.provide(makeTestBoilerplate()),
+        Effect.provide(boilerplate),
         Effect.provide(makeTestGitClient()),
         Effect.provide(testSessionStore()),
         Effect.provide(makeTestSpawner()),
@@ -207,6 +211,92 @@ describe("a task that needs a tenant role whose id reads an input, with the sign
     expect(status).toEqual({
       _tag: "Blocked",
       by: [{ _tag: "TenantUnreachable", block: blockId("azure"), role: "billing" }],
+    })
+  })
+})
+
+describe("a task that needs a tenant role whose id reads a field that is rendering", () => {
+  const FORM = [
+    '<Form id="cfg">',
+    "```yaml",
+    "- name: Name",
+    "  type: string",
+    "  default: web",
+    "- name: Label",
+    "  type: string",
+    '  default: "{{ .Name | upper }}"',
+    "```",
+    "</Form>",
+  ].join("\n")
+  const runbook = [
+    FORM,
+    `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} inputsId="cfg" tenants={[{ role: "billing", id: ${JSON.stringify(`{{ if .inputs.Label }}${CONTOSO}{{ else }}${FABRIKAM}{{ end }}`)} }]} />`,
+    '<Needy id="needy" envFrom={["azure"]} azureTenants={["billing"]} />',
+  ].join("\n\n")
+
+  const gated = () => {
+    const gate: { current: Deferred.Deferred<void> } = { current: Deferred.makeUnsafe<void>() }
+    Deferred.doneUnsafe(gate.current, Effect.void)
+    const layer = Layer.succeed(BoilerplateRenderer, {
+      renderFile: () => Effect.die("a value renders within its bounds"),
+      renderFileStrict: () => Effect.die("a value renders within its bounds"),
+      renderPreview: (template, variables) =>
+        Effect.gen(function* () {
+          yield* Deferred.await(gate.current)
+          const text = String(variables["Name"]).toUpperCase()
+          return {
+            text: template === "{{ .Name | upper }}" ? text : template,
+            length: text.length,
+          }
+        }),
+      renderTemplate: () => Effect.die("a value renders no folder"),
+    })
+    return { gate, layer }
+  }
+
+  it("waits for the sign-in, not a tenant it can't reach, while the field renders, and is idle with the sign-in Ready once it is rendered", async () => {
+    const { gate, layer } = gated()
+    const seen = await trusted(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          yield* signedInAtContoso(s)
+          const settled = yield* viewWhen(s, "needy", asTask, (view) => view.status._tag === "Idle")
+          gate.current = yield* Deferred.make<void>()
+          const setting = yield* Effect.forkChild(
+            s.client.SetValues({
+              session: s.session,
+              block: blockId("cfg"),
+              values: { Name: "edge" },
+            }),
+          )
+          const waiting = yield* viewWhen(
+            s,
+            "needy",
+            asTask,
+            (view) => view.status._tag === "Blocked",
+          )
+          yield* Deferred.succeed(gate.current, undefined)
+          yield* Fiber.join(setting)
+          yield* once(s, "azure", "Ready")
+          const rendered = yield* viewWhen(
+            s,
+            "needy",
+            asTask,
+            (view) => view.status._tag === "Idle",
+          )
+          return { settled: settled.status, waiting: waiting.status, rendered: rendered.status }
+        }),
+      layer,
+      "live",
+    )
+    expect(seen).toEqual({
+      settled: { _tag: "Idle" },
+      waiting: {
+        _tag: "Blocked",
+        by: [{ _tag: "WaitingFor", block: blockId("azure"), capability: "env" }],
+      },
+      rendered: { _tag: "Idle" },
     })
   })
 })

@@ -1543,6 +1543,21 @@ describe("a block's own env, filled for a run", () => {
     expect(message).not.toContain("FINE")
   })
 
+  it("names each variable that waits, with the field or the block it waits for, and no variable that doesn't", async () => {
+    const result = await filled(
+      {
+        BY_FIELD: "{{ if .inputs.Label }}a{{ else }}b{{ end }}",
+        BY_BLOCK: "{{ if .outputs.build.tag }}a{{ else }}b{{ end }}",
+        PLAIN: "{{ .inputs.other }}",
+      },
+      { ...sources({ Label: "x", other: "y" }), pending: new Set(["Label"]) },
+    )
+    const message = Result.isFailure(result) ? result.failure.message : ""
+    expect(message).toMatch(/BY_FIELD in env: .*`\.inputs\.Label`/)
+    expect(message).toMatch(/BY_BLOCK in env: .*`\.outputs\.build\.tag`/)
+    expect(message).not.toContain("PLAIN")
+  })
+
   it("fails the run for a value Runbooks can't fill in, saying where it starts, never quoting it, and joins the problems of each variable", async () => {
     const result = await filled(
       { A: "x {{ fake-secret-7f3a | upper }}", B: "{{ if .inputs.v }}y", C: "{{ .inputs.gone }}" },
