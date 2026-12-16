@@ -4,7 +4,7 @@ import { cutText } from "../cut-text.ts"
 import { MASK } from "../domain/exec/outputValues.ts"
 import { redactor } from "../domain/vcs/redact.ts"
 import { type CredentialState, type LevelChoice, type ReachRow } from "./lifecycle.ts"
-import { type Identity, MAX_FOUND_IN_CHARS, type Target } from "./provider.ts"
+import { type Identity, MAX_FOUND_IN_CHARS, type MethodField, type Target } from "./provider.ts"
 
 declare const SHOWN: unique symbol
 
@@ -86,10 +86,22 @@ const errorOf = (hide: Hide, error: CredentialError): CredentialError => {
   })
 }
 
+const fieldOf = (hide: Hide, field: MethodField): MethodField =>
+  field.secret || field.choices === undefined
+    ? field
+    : {
+        ...field,
+        choices: field.choices.map(({ value, label }) => ({
+          value: hide(value),
+          label: hide(label),
+        })),
+      }
+
 const methodsOf = <
   M extends {
     readonly unavailable?: CredentialError
     readonly defaults: Readonly<Record<string, string>>
+    readonly fields: ReadonlyArray<MethodField>
   },
 >(
   hide: Hide,
@@ -97,6 +109,7 @@ const methodsOf = <
 ): ReadonlyArray<M> =>
   methods.map((method) => ({
     ...method,
+    fields: method.fields.map((field) => fieldOf(hide, field)),
     defaults: Object.fromEntries(
       Object.entries(method.defaults).map(([name, value]) => [name, hide(value)]),
     ),

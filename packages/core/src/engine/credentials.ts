@@ -476,32 +476,62 @@ const defaultsOf = (request: CredentialRequest, method: MethodView) =>
 /** A default a sign-in form was given beyond the request's: what a client reads in its place, and what it stands for. */
 type Filled = Readonly<Record<string, { readonly shown: string; readonly real: string }>>
 
-/** A field that comes back as the masked text of a sensitive default, or of a default the form was filled with, is that default, untouched. */
+/** The real values of a field's choices that `hide` shows as `sent`. None when `sent` is a real choice itself. */
+const choicesShownAs = (
+  field: MethodView["fields"][number] | undefined,
+  hide: (text: string) => string,
+  sent: string,
+): ReadonlyArray<string> => {
+  const values =
+    field === undefined || field.secret ? [] : (field.choices ?? []).map((c) => c.value)
+  return values.includes(sent)
+    ? []
+    : Arr.dedupe(values.filter((value) => hide(value) !== value && hide(value) === sent))
+}
+
+type SignInFields =
+  | { readonly fields: Fields }
+  | { readonly alike: { readonly label: string; readonly shown: string; readonly count: number } }
+
+/** A field that comes back as the masked text of a sensitive default, of a default the form was filled with, or of the one choice that shows so, is what it stands for, untouched. Several choices that show alike are not told apart. */
 const signInFields = (
   method: MethodView,
   held: HeldRequest,
   given: Fields,
   filled: Filled,
-): Fields => {
+  hide: (text: string) => string,
+): SignInFields => {
   const defaults = defaultsOf(revealRequest(held), method)
   const shown = defaultsOf(maskRequest(held), method)
-  const typed = Object.entries(given).flatMap(([name, value]): Array<[string, Fields[string]]> => {
+  const typed: Array<[string, Fields[string]]> = []
+  for (const [name, value] of Object.entries(given)) {
+    const sent = Redacted.value(value)
     const fill = Object.hasOwn(filled, name) ? filled[name] : undefined
-    if (fill !== undefined && Redacted.value(value) === fill.shown)
-      return [[name, Redacted.make(fill.real)]]
-    return defaults?.[name] === undefined ||
-      defaults[name] === shown?.[name] ||
-      Redacted.value(value) !== shown?.[name]
-      ? [[name, value]]
-      : []
-  })
+    if (fill !== undefined && sent === fill.shown) {
+      typed.push([name, Redacted.make(fill.real)])
+      continue
+    }
+    if (
+      defaults?.[name] !== undefined &&
+      defaults[name] !== shown?.[name] &&
+      sent === shown?.[name]
+    )
+      continue
+    const field = method.fields.find((each) => each.name === name)
+    const [real, ...others] = choicesShownAs(field, hide, sent)
+    if (real === undefined) typed.push([name, value])
+    else if (others.length === 0) typed.push([name, Redacted.make(real)])
+    else return { alike: { label: field?.label ?? name, shown: sent, count: others.length + 1 } }
+  }
   return {
-    ...Object.fromEntries(
-      Object.entries(defaults ?? {})
-        .filter(([name]) => method.fields.some((field) => field.name === name))
-        .map(([name, value]) => [name, Redacted.make(value)]),
-    ),
-    ...Object.fromEntries(typed),
+    fields: {
+      ...Object.fromEntries(
+        Object.entries(defaults ?? {})
+          .filter(([name]) => method.fields.some((field) => field.name === name))
+          .map(([name, value]) => [name, Redacted.make(value)]),
+      ),
+      ...Object.fromEntries(typed),
+    },
   }
 }
 
@@ -1195,6 +1225,20 @@ export function makeCredentials(
       ),
     )
   }
+
+  const signInFieldsOf = (
+    credential: Credential,
+    state: CredentialState,
+    method: MethodView,
+    given: Fields,
+  ): SignInFields =>
+    signInFields(
+      method,
+      requestOf(credential),
+      given,
+      filledDefaults(credential, state, method),
+      maskerOf(credential),
+    )
 
   const shownResult = (credential: Credential, result: ActResult): ActResult => {
     const hide = maskerOf(credential)
@@ -2466,6 +2510,16 @@ export function makeCredentials(
     refused: { _tag: "NotOffered", field: "id", value: null, offered, message },
   })
 
+  const alikeRefused = ({
+    label,
+    shown,
+    count,
+  }: Extract<SignInFields, { readonly alike: unknown }>["alike"]): ActResult =>
+    typedRefused(
+      [],
+      `${said(label)}: ${count} of its choices show as ${said(shown)}, so the sign-in cannot tell which one you chose. Give them names that differ outside the masked value.`,
+    ).refused
+
   const unlisted = (
     level: Level,
     id: string,
@@ -2711,11 +2765,14 @@ export function makeCredentials(
     const refused = (checked: { readonly refused: ActResult } | object) =>
       "refused" in checked ? checked.refused : undefined
     switch (action._tag) {
-      case "SignIn":
-        return (
-          refused(offeredMethod(opened.value, action.method)) ??
-          refused(formChoices(credential, action, origin))
-        )
+      case "SignIn": {
+        const offered = offeredMethod(opened.value, action.method)
+        if ("refused" in offered) return offered.refused
+        const checked = formChoices(credential, action, origin)
+        if ("refused" in checked) return checked.refused
+        const taken = signInFieldsOf(credential, state, offered.method, action.fields)
+        return "alike" in taken ? alikeRefused(taken.alike) : undefined
+      }
       case "ChooseTarget":
         if (state._tag === "ChoosingTarget")
           return refused(offeredChoice(state, action.level, action.id, origin))
@@ -3140,6 +3197,9 @@ export function makeCredentials(
           const { method } = offered
           const picked = yield* formTargets(credential, provider, state, action, origin)
           if ("refused" in picked) return picked.refused
+          const taken = signInFieldsOf(credential, state, method, action.fields)
+          if ("alike" in taken) return alikeRefused(taken.alike)
+          const { fields } = taken
           const { returnTo } = credential
           yield* stop(credential)
           yield* host.update((emit) => move(credential, signingIn(method.name), emit))
@@ -3148,33 +3208,10 @@ export function makeCredentials(
               return yield* bugInRunbooks(
                 `${credential.slot.id} is switching with no login to go back to`,
               )
-            yield* switchSignIn(
-              credential,
-              open,
-              returnTo,
-              method.name,
-              signInFields(
-                method,
-                requestOf(credential),
-                action.fields,
-                filledDefaults(credential, state, method),
-              ),
-              picked.chosen,
-            )
+            yield* switchSignIn(credential, open, returnTo, method.name, fields, picked.chosen)
             return accepted
           }
-          yield* signIn(
-            credential,
-            provider,
-            method.name,
-            signInFields(
-              method,
-              requestOf(credential),
-              action.fields,
-              filledDefaults(credential, state, method),
-            ),
-            picked.chosen,
-          )
+          yield* signIn(credential, provider, method.name, fields, picked.chosen)
           return accepted
         }
         case "ChooseTarget":
