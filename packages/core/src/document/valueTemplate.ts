@@ -89,7 +89,6 @@ export function* actionSpans(text: string): Generator<ActionSpan | UnclosedActio
   }
 }
 
-/** The text with each `{{ }}` action written over with `mask`, so what is around it can be read as it is. */
 export function maskActions(text: string, mask: string): string {
   let masked = ""
   let at = 0
@@ -179,7 +178,6 @@ export type TemplateBody = ReadonlyArray<TemplateNode>
 
 export interface Template {
   readonly nodes: TemplateBody
-  /** A `{{` with no `}}` after it, left as text. */
   readonly unclosed: boolean
 }
 
@@ -382,7 +380,6 @@ export function parseTemplate(
   return Result.succeed({ nodes: root, unclosed })
 }
 
-/** For a policy that is not strict, which refuses nothing. */
 export const templateOf = (text: string, policy: TemplatePolicy): Template =>
   Result.getOrElse(parseTemplate(text, policy), () => ({
     nodes: [{ _tag: "Text", text }],
@@ -402,11 +399,9 @@ function writtenReferences(written: string): ReadonlyArray<Reference> {
 
 export interface Mention {
   readonly reference: Reference
-  /** In an action shown as written, which nothing fills in. */
   readonly asWritten: boolean
 }
 
-/** Every reference the template names, in every arm of each `if`. */
 export function references(template: Template): ReadonlyArray<Mention> {
   const found: Mention[] = []
   const walk = (body: TemplateBody): void => {
@@ -438,7 +433,6 @@ export function references(template: Template): ReadonlyArray<Mention> {
 export const holdsReference = (text: string): boolean =>
   references(templateOf(text, SHOWN_POLICY)).length > 0
 
-/** Nothing in it is left to Go's templates. */
 export function fillable(template: Template): boolean {
   const clean = (body: TemplateBody): boolean =>
     body.every((node) =>
@@ -504,9 +498,7 @@ export interface Missing {
   readonly written: string
 }
 
-/**
- * What a block waits for in a template, given the values `evaluate` read: each reference a condition read, with `decides`, and each the arm it picked reads. A condition that waits ends the reads of its `if`: no arm is picked.
- */
+/** A condition that waits ends the reads of its `if`: no arm is picked. */
 export interface Hold {
   readonly reference: Reference
   readonly decides: boolean
@@ -519,7 +511,6 @@ export interface Evaluated {
   readonly holds: ReadonlyArray<Hold>
   readonly sensitive: boolean
   readonly waiting: boolean
-  /** The text came to more than the limit, and stops there. */
   readonly over: boolean
 }
 
@@ -666,7 +657,6 @@ export function evaluate(
   }
 }
 
-/** The text and references of the arm of each `if` that comes to the most, by `weigh`. */
 export function largestArm(
   template: Template,
   weigh: (piece: Piece) => number,

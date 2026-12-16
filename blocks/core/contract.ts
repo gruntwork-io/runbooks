@@ -643,7 +643,6 @@ export interface TaskBlock<
   readonly timeLimit?: (p: P) => number | undefined
   readonly exclusive?: (p: P) => boolean
   readonly freshPath?: true
-  /** The props Runbooks fills in itself, at a run or for the view. */
   readonly filled?: ReadonlyArray<StringPropOf<P>>
   readonly run: (p: P, input: TaskInput<N, C, G>) => Stream.Stream<TaskEvent<K, F>, TaskError, R>
   readonly renderOutput?: "output" extends N

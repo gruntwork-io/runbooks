@@ -441,7 +441,6 @@ interface Wait {
   readonly target: number
   readonly blocker: Extract<Blocker, { _tag: "WaitingFor" }>
   readonly outputsOnly: boolean
-  /** Every edge to the target is an output read only in texts Runbooks fills in, so the arms it takes decide whether the wait holds. */
   readonly templated: boolean
 }
 

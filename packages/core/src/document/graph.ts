@@ -18,7 +18,6 @@ export interface WrittenReference {
   readonly source: EdgeSource
   readonly span: Span
   readonly shown?: true
-  /** Read in a text Runbooks fills in, which its `if`s pick arms of. */
   readonly filledIn?: true
   readonly condition?: true
   readonly scope?: string

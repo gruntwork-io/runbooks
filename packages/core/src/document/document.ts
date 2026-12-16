@@ -191,7 +191,6 @@ export interface WrittenInput {
 
 export interface FilledTemplate {
   readonly text: string
-  /** How its fill reads a sensitive value: "show" masks it in a comparison, "use" keeps it. */
   readonly mode: EvaluateMode
 }
 
@@ -203,7 +202,6 @@ export interface NodeFields {
   readonly idAsWritten?: string
   readonly shared: SharedProps
   readonly inputs: ReadonlyArray<WrittenInput>
-  /** The texts of the props and `env` that hold the block, each filled in by Runbooks. */
   readonly templates: ReadonlyArray<FilledTemplate>
   readonly nestedIn?: number
   readonly showWhen?: ShowCondition
