@@ -1,7 +1,7 @@
-import { Effect, Result, Schema, SchemaGetter, SchemaIssue } from "effect"
+import { Effect, Option, Result, Schema, SchemaGetter, SchemaIssue } from "effect"
 import { nodeAt, parseYaml, yamlData } from "@runbooks/core/document/yamlData"
 import { isMap, isScalar, isSeq, type LineCounter, type Node } from "yaml"
-import { isIdWord, type MachineEffect } from "@runbooks/blocks-core/contract"
+import { BlockId, isIdWord, type MachineEffect } from "@runbooks/blocks-core/contract"
 import { FieldValue } from "@runbooks/blocks-core/form"
 import type { AnyBlock } from "@runbooks/blocks-core/registry"
 import type { RunbookDocument } from "@runbooks/core/document/document"
@@ -318,9 +318,19 @@ export interface Target {
   readonly externalChoices: ReadonlyMap<string, string>
 }
 
-export function targetsOf(document: RunbookDocument): Map<string, Target> {
-  const targets = new Map<string, Target>()
-  const seen = new Set<string>()
+export const decodeBlockId = Schema.decodeUnknownOption(BlockId)
+
+export const targetNamed = (
+  targets: ReadonlyMap<BlockId, Target>,
+  written: string,
+): Target | undefined => {
+  const id = decodeBlockId(written)
+  return Option.isNone(id) ? undefined : targets.get(id.value)
+}
+
+export function targetsOf(document: RunbookDocument): Map<BlockId, Target> {
+  const targets = new Map<BlockId, Target>()
+  const seen = new Set<BlockId>()
   for (const node of document.blocks) {
     if (node.id === undefined || seen.has(node.id)) continue
     seen.add(node.id)
@@ -338,7 +348,6 @@ export function targetsOf(document: RunbookDocument): Map<string, Target> {
       ...asksOf(block),
     }
     targets.set(node.id, target)
-    if (node.idAsWritten !== undefined) targets.set(node.idAsWritten, target)
   }
   return targets
 }
@@ -434,17 +443,18 @@ function stepIssues(step: Step, at: ReadonlyArray<PropertyKey>, target: Target):
   return issues
 }
 
-function bindingIssues(file: TestFile, targets: ReadonlyMap<string, Target>): Issue[] {
+function bindingIssues(file: TestFile, targets: ReadonlyMap<BlockId, Target>): Issue[] {
   const issues: Issue[] = []
   file.tests.forEach((test, t) => {
-    const prefixes = new Map<string, string>()
+    const prefixes = new Map<BlockId, string>()
     test.steps?.forEach((step, s) => {
-      const target = targets.get(step.block)
-      if (target === undefined) return
+      const id = Option.getOrUndefined(decodeBlockId(step.block))
+      const target = id === undefined ? undefined : targets.get(id)
+      if (id === undefined || target === undefined) return
       issues.push(...stepIssues(step, ["tests", t, "steps", s], target))
       if (step.env_prefix === undefined) return
-      const first = prefixes.get(step.block)
-      if (first === undefined) prefixes.set(step.block, step.env_prefix)
+      const first = prefixes.get(id)
+      if (first === undefined) prefixes.set(id, step.env_prefix)
       else if (first !== step.env_prefix)
         issues.push({
           path: ["tests", t, "steps", s, "env_prefix"],
@@ -453,7 +463,7 @@ function bindingIssues(file: TestFile, targets: ReadonlyMap<string, Target>): Is
     })
     for (const key of Object.keys(test.inputs ?? {})) {
       const id = key.slice(0, key.indexOf("."))
-      const target = targets.get(id)
+      const target = targetNamed(targets, id)
       if (target === undefined || !target.takesInputs)
         issues.push({
           path: ["tests", t, "inputs", key],
@@ -467,7 +477,7 @@ function bindingIssues(file: TestFile, targets: ReadonlyMap<string, Target>): Is
   return issues
 }
 
-export const boundTestFile = (targets: ReadonlyMap<string, Target>) =>
+export const boundTestFile = (targets: ReadonlyMap<BlockId, Target>) =>
   TestFile.check(Schema.makeFilter((file: TestFile) => bindingIssues(file, targets)))
 
 export const MAX_TEST_FILE_BYTES = 1024 * 1024

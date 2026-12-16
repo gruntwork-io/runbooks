@@ -76,10 +76,12 @@ import { DefaultSettings } from "./testIsolation.ts"
 import {
   type Assertion,
   DEFAULT_EXPECT,
+  decodeBlockId,
   expandEnvValue,
   isFuzzInput,
   type Step,
   type Target,
+  targetNamed,
   type TestCase,
   type TestFile,
 } from "./testFile.ts"
@@ -151,7 +153,7 @@ export interface Loaded {
   readonly file: string
   readonly label: string
   readonly document: RunbookDocument
-  readonly targets: ReadonlyMap<string, Target>
+  readonly targets: ReadonlyMap<BlockId, Target>
   readonly testFile: TestFile
 }
 
@@ -192,11 +194,15 @@ function notBuiltForCase(test: TestCase): string | undefined {
 }
 
 const toBlockId = Schema.decodeSync(BlockId)
-const isBlockId = Schema.is(Schema.NonEmptyString)
-const decodeBlockId = Schema.decodeUnknownOption(BlockId)
+
+interface Answers {
+  readonly as: string
+  readonly values: Record<string, FieldValue>
+}
+
 const answersOf = (fuzzSeed: string, loaded: Loaded, test: TestCase) =>
   Effect.gen(function* () {
-    const answers = new Map<string, Record<string, FieldValue>>()
+    const answers = new Map<BlockId, Answers>()
     for (const [key, input] of Object.entries(test.inputs ?? {})) {
       if (input === null) continue
       const value = isFuzzInput(input)
@@ -206,9 +212,13 @@ const answersOf = (fuzzSeed: string, loaded: Loaded, test: TestCase) =>
           )
         : input
       const dot = key.indexOf(".")
-      const values = answers.get(key.slice(0, dot)) ?? {}
-      values[key.slice(dot + 1)] = value
-      answers.set(key.slice(0, dot), values)
+      const as = key.slice(0, dot)
+      const block = decodeBlockId(as)
+      if (Option.isNone(block))
+        return yield* Effect.fail(`inputs ${key}: The runbook has no block with the id "${as}".`)
+      const answered = answers.get(block.value) ?? { as, values: {} }
+      answered.values[key.slice(dot + 1)] = value
+      answers.set(block.value, answered)
     }
     return answers
   })
@@ -752,16 +762,16 @@ const inputLines = (
   session: SessionId,
   label: string,
   testName: string,
-  answers: ReadonlyMap<string, Readonly<Record<string, FieldValue>>>,
+  answers: ReadonlyMap<BlockId, Answers>,
 ) =>
   Effect.gen(function* () {
     const entries: Array<readonly [string, string]> = []
-    for (const [id, values] of answers) {
-      const view = yield* client.GetBlock({ session, block: toBlockId(id), logLimit: 0 })
+    for (const [id, { as, values }] of answers) {
+      const view = yield* client.GetBlock({ session, block: id, logLimit: 0 })
       const fields = view.class === "form" || view.class === "task" ? (view.fields ?? []) : []
       for (const [name, value] of Object.entries(values))
         entries.push([
-          `${id}.${name}`,
+          `${as}.${name}`,
           fields.find((field) => field.name === name)?.sensitive === false
             ? inputShown(value)
             : "<redacted>",
@@ -816,8 +826,10 @@ function verdict(
 
 const OUTPUT_REFERENCE = /^outputs\.([^.]+)\.(.+)$/u
 
-const nodeNamed = (document: RunbookDocument, id: string): BlockNode | undefined =>
-  document.blocks.find((b) => b.id !== undefined && (b.id === id || b.idAsWritten === id))
+const nodeNamed = (document: RunbookDocument, written: string): BlockNode | undefined => {
+  const id = decodeBlockId(written)
+  return Option.isNone(id) ? undefined : document.blocks.find((b) => b.id === id.value)
+}
 
 const nodesNamed = (document: RunbookDocument, id: string): ReadonlyArray<BlockNode> => {
   const first = nodeNamed(document, id)
@@ -849,7 +861,7 @@ const runStep = (
         ...(log === undefined ? {} : { log }),
         assertions: [],
       }))
-    if (node === undefined || !isBlockId(step.block))
+    if (node === undefined)
       return yield* report(
         { actual: "missing" },
         false,
@@ -884,7 +896,8 @@ const runStep = (
       const outputs = yield* s.client.GetOutputs({ session: s.session })
       const present = step.missing_outputs.filter((reference) => {
         const [, block, key] = OUTPUT_REFERENCE.exec(reference) ?? []
-        return block !== undefined && key !== undefined && outputs[block]?.[key] !== undefined
+        const id = block === undefined ? undefined : Option.getOrUndefined(decodeBlockId(block))
+        return id !== undefined && key !== undefined && outputs[id]?.[key] !== undefined
       })
       if (present.length > 0) {
         passed = false
@@ -1048,8 +1061,8 @@ function envPrefixesOf(test: TestCase): ReadonlyMap<BlockId, string> {
 
 function everyBlock(loaded: Loaded): ReadonlyArray<Step> {
   return loaded.document.blocks.flatMap((node) => {
-    if (node.idAsWritten === undefined) return []
-    const target = loaded.targets.get(node.idAsWritten)
+    if (node.idAsWritten === undefined || node.id === undefined) return []
+    const target = loaded.targets.get(node.id)
     return [
       { block: node.idAsWritten, expect: target?.kind === "external" ? "skip" : DEFAULT_EXPECT },
     ]
@@ -1434,21 +1447,21 @@ const runCaseFrom = <R extends Registry, E, Q>(
       ),
     )
     const invalidInputs = new Map<BlockId, ReadonlyArray<string>>()
-    for (const [id, values] of answers.success) {
-      const set = yield* client.SetValues({ session, block: toBlockId(id), values })
+    for (const [id, { as, values }] of answers.success) {
+      const set = yield* client.SetValues({ session, block: id, values })
       const refused = Object.entries(set.rejected)
       if (refused.length > 0)
         return yield* failedCase(
           test.name,
           started,
-          refused.map(([field, why]) => `inputs ${id}.${field}: ${why}`).join("\n"),
+          refused.map(([field, why]) => `inputs ${as}.${field}: ${why}`).join("\n"),
         )
       const invalid = Object.keys(values).flatMap((field) =>
         Object.hasOwn(set.errors, field)
-          ? [`The test's input ${id}.${field} is invalid: ${set.errors[field]}`]
+          ? [`The test's input ${as}.${field} is invalid: ${set.errors[field]}`]
           : [],
       )
-      if (invalid.length > 0) invalidInputs.set(toBlockId(id), invalid)
+      if (invalid.length > 0) invalidInputs.set(id, invalid)
     }
     if (options.verbose && answers.success.size > 0)
       for (const line of yield* inputLines(
@@ -1486,7 +1499,7 @@ const runCaseFrom = <R extends Registry, E, Q>(
       const report = yield* runStep(
         s,
         step,
-        loaded.targets.get(step.block),
+        targetNamed(loaded.targets, step.block),
         options.verbose,
         implicit,
       )
