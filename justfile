@@ -80,7 +80,7 @@ gate-e2e-specs: _bun-install
 [doc("Run the runbook tests under testdata/ through `runbooks test`, as gate-fixtures runs them; only in CI or with RUNBOOKS_REAL_CREDENTIALS=1")]
 test-runbooks: gate-fixtures
 
-# Stop with the gate's refusal outside CI, before gate-fixtures fetches anything
+# Stop with the gate's refusal outside CI, before gate-fixtures fetches the boilerplate CLI or the plugin binaries
 _refuse-fixtures-outside-ci: _bun-install
     mise x bun -- bun baseline/gate/fixtures.ts --refuse-only
 
