@@ -63,6 +63,7 @@ import {
   blockName,
   type GraphBlock,
   provides,
+  referenceCapabilities,
   referenceGraph,
   type WrittenReference,
 } from "./graph.ts"
@@ -239,6 +240,9 @@ export function writtenProps(block: AnyBlock): ReadonlyArray<WrittenProp> {
 const blockIdOf = (written: unknown): Option.Option<BlockId> =>
   Schema.decodeUnknownOption(BlockId)(written)
 const toHash = Schema.decodeSync(ContentHash)
+
+const idSuggestion = (prop: string, id: string | undefined): string | undefined =>
+  id === undefined || said(id) !== id ? undefined : `${prop}="${id}"`
 
 const lineIn = (text: string, offset: number): number => text.slice(0, offset).split("\n").length
 
@@ -1193,14 +1197,14 @@ class Parse {
         const known = writtenProps(block).flatMap((p) =>
           p.kind === "own" || p.kind === "shared" ? [p.name] : [],
         )
-        const suggestion = nearest(key, known)
+        const near = nearest(key, known)
         this.warn(
           "unknownProp",
           `<${tag}> has no \`${said(key)}\` prop, so it is ignored.`,
           prop.span,
           where,
           key,
-          suggestion,
+          () => this.propNaming(block, written, prop.value, index) ?? near,
         )
       }
       if (ownsKey) input[key] = prop.value
@@ -1782,13 +1786,49 @@ class Parse {
               ? `<${where.tag}> needs its YAML, in a \`\`\`yaml code fence inside it.`
               : `<${where.tag}> has no YAML inside it: ${messages.join("; ")}.`
       const at = prop === childrenProp && fence !== undefined ? fence.span : value?.span
+      const capability =
+        value === undefined && resolved !== undefined
+          ? referenceCapabilities(resolved.block).find(([name]) => name === prop)?.[1]
+          : undefined
       this.error(code, message, at ?? fallback, {
         block: where,
         index,
         ...(prop !== "" ? { prop } : {}),
         ...(value !== undefined ? { received: kindOf(value.value) } : {}),
+        ...(capability === undefined
+          ? {}
+          : { suggestion: () => this.onlyProvider(capability, index, prop) }),
       })
     }
+  }
+
+  private onlyProvider(capability: Capability, except: number, prop: string): string | undefined {
+    const providers = this.blocks.filter(
+      (walked) =>
+        walked !== undefined && walked.index !== except && provides(walked.block, capability),
+    )
+    const [only, ...more] = providers
+    return more.length === 0 ? idSuggestion(prop, only?.idAsWritten) : undefined
+  }
+
+  private propNaming(
+    block: AnyBlock,
+    written: ReadonlyMap<string, Written>,
+    value: PropValue,
+    except: number,
+  ): string | undefined {
+    const id = typeof value === "string" ? blockIdOf(value) : Option.none<BlockId>()
+    const named = Option.isSome(id)
+      ? this.blocks.find((walked) => walked?.id === id.value && walked.index !== except)
+      : undefined
+    if (named === undefined) return undefined
+    const props = referenceCapabilities(block).filter(
+      ([prop, capability]) => !written.has(prop) && provides(named.block, capability),
+    )
+    const [only, ...more] = props
+    return only !== undefined && more.length === 0
+      ? idSuggestion(only[0], named.idAsWritten)
+      : undefined
   }
 
   private duplicateIds(): void {

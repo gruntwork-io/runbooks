@@ -99,7 +99,7 @@ To update, give each of these blocks a `title`. To keep the heading earlier vers
 
 ## Scripts declare their outputs
 
-Earlier versions kept every `name=value` line a Command, Check or Finish script wrote to `$RUNBOOK_OUTPUT`. Now a Command, Check or Finish lists its outputs in the `outputs` prop, and Runbooks keeps only those. A block that reads an output its block doesn't declare, as `{{ .outputs.build.tag }}`, is a configuration error that lists what the block declares. A declared output the script never writes fails the block that reads it, when it runs.
+Earlier versions kept every `name=value` line a Command, Check or Finish script wrote to `$RUNBOOK_OUTPUT`. Now a Command, Check or Finish lists its outputs in the `outputs` prop, and Runbooks keeps only those. A block that reads an output its block doesn't declare, as `{{ .outputs.build.tag }}`, is a configuration error that lists what the block declares and gives the `outputs` to write, such as `outputs={["tag"]}`. It is the same for a read in a `<Template>`'s `boilerplate.yml`. A declared output the script never writes fails the block that reads it, when it runs.
 
 To update, add `outputs` to each Command, Check or Finish whose outputs another block reads:
 
@@ -119,7 +119,7 @@ A line in `$RUNBOOK_OUTPUT` or `$RUNBOOK_ENV` that Runbooks can't read now fails
 
 Earlier versions had an active repository: the first one a `<GitClone>` added, until the user picked another. A pull request block opened its request from it, `$REPO_FILES` held its path, and a `<Template>` or `<TemplateInline>` with `target="worktree"` wrote into it. Now there is no active repository. A block names the block that clones its repository in `repository`:
 
-- `<GitPullRequest>`, `<GitHubPullRequest>` and `<GitLabMergeRequest>` need `repository`, on any page, even one with a single repository. Without it, the block has a configuration error.
+- `<GitPullRequest>`, `<GitHubPullRequest>` and `<GitLabMergeRequest>` need `repository`, on any page, even one with a single repository. Without it, the block has a configuration error. When exactly one block on the page gives a repository, the error suggests `repository="<its id>"`, and so does the warning for an unknown prop, such as `gitCloneId`, that holds its id.
 - A `<Template>` or `<TemplateInline>` with `target="worktree"` needs `repository`.
 - A `<Command>`, `<Check>` or `<Finish>` that names a repository starts in it, and gets its path in `$REPO_FILES`. In one that names none, `$REPO_FILES` is unset.
 

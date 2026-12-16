@@ -61,6 +61,7 @@ export const check = defineTask({
   provides: ["run", "env"],
   effects: ["process"],
   icon: "circle-question-mark",
+  outputsProp: () => "outputs",
   outputs: declaredOutputs,
   run: runScript,
   instruction: (p, reads) =>

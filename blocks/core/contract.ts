@@ -218,6 +218,7 @@ interface BlockBase<P> {
   readonly runbookFilesFrom?: (p: P, texts: RunbookTexts) => ReadonlyArray<RunbookPath>
   readonly ignoredSettings?: (p: P, texts: RunbookTexts) => ReadonlyArray<IgnoredSetting>
   readonly runbookFileNoun?: string
+  readonly outputsProp?: (p: P) => (keyof P & string) | undefined
 }
 
 const Place = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
@@ -955,6 +956,7 @@ export const BEFORE_TRUST = {
   runbookFilesFrom: true,
   ignoredSettings: true,
   outputs: true,
+  outputsProp: true,
   fields: true,
   paths: true,
   writtenNames: true,

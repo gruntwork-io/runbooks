@@ -201,11 +201,26 @@ function fits(
         declared.length > 0
           ? `It declares: ${declared.map((key) => `\`${saidInCode(key)}\``).join(", ")}.`
           : "It declares no outputs."
-      }`,
+      }${declareIt(target, declared, source.key)}`,
     reference.span,
     { ...at(reference, from), suggestion: () => nearest(source.key, declared) },
   )
   return false
+}
+
+const MAX_LISTED_OUTPUTS = 10
+const OUTPUT_NAME = /^\w{1,60}$/
+
+function declareIt(target: GraphBlock, declared: ReadonlyArray<string>, key: string): string {
+  const prop = target.block.outputsProp?.(target.props)
+  if (prop === undefined) return ""
+  const keys = [...declared, key]
+  if (keys.length > MAX_LISTED_OUTPUTS || !keys.every((each) => OUTPUT_NAME.test(each)))
+    return ` To declare it, add the name to \`${prop}\` on ${blockName(target)}.`
+  const list = `${prop}={[${keys.map((each) => `"${each}"`).join(", ")}]}`
+  return declared.length > 0
+    ? ` To declare it, write \`${list}\` on ${blockName(target)}.`
+    : ` To declare it, add \`${list}\` to ${blockName(target)}.`
 }
 
 function tagsWhere(registry: Registry, test: (block: AnyBlock) => boolean): ReadonlyArray<string> {
@@ -217,6 +232,14 @@ function tagsWhere(registry: Registry, test: (block: AnyBlock) => boolean): Read
 
 function fills(block: AnyBlock, scope: string): boolean {
   return block.class === "credential" && block.scope === scope
+}
+
+export function referenceCapabilities(
+  block: AnyBlock,
+): ReadonlyArray<readonly [prop: string, capability: Capability]> {
+  return Object.entries(block.references).flatMap(([prop, reference]) =>
+    typeof reference === "string" ? [[prop, reference] as const] : [],
+  )
 }
 
 export function provides(block: AnyBlock, capability: Capability): boolean {
