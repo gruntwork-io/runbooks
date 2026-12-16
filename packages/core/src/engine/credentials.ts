@@ -84,7 +84,7 @@ import type { SavedCredential } from "./sessionStore.ts"
 import type { CredentialHandle } from "./env.ts"
 import { said } from "../domain/boilerplate/said.ts"
 import { namedWord } from "../domain/exec/blockEnv.ts"
-import { redactor, redactSecrets, secretValues } from "../domain/vcs/redact.ts"
+import { redactor, secretValues } from "../domain/vcs/redact.ts"
 import { LONE_SURROGATE, markedInvisible } from "../document/invisible.ts"
 import { blockMarkdownTree, textTree } from "../document/markdown.ts"
 import type { TreeNode } from "../document/tree.ts"
@@ -805,11 +805,13 @@ const stillTakes = (opened: Opened, request: CredentialRequest, source: string):
     }
   })
 
-const shownWords = (text: string, secrets: ReadonlyArray<string>): string =>
-  providerWords(redactSecrets(text, secrets))
+/** Masks a provider's text: a held value as `MASK`, any other secret as `[REDACTED]`. `scrubberOf` makes the one. */
+type Scrub = (text: string) => string
 
-const refusedWords = (text: string, secrets: ReadonlyArray<string>): string =>
-  markedInvisible(shownWords(text, secrets))
+const shownWords = (text: string, scrub: Scrub): string => providerWords(scrub(text))
+
+const refusedWords = (text: string, scrub: Scrub): string =>
+  markedInvisible(shownWords(text, scrub))
 
 export const MAX_UNMET_NAMES = 20
 
@@ -817,8 +819,8 @@ type Unmet = NonNullable<CredentialError["unmet"]>
 
 type Lacks = Pick<CredentialError, "unmetMore"> & { readonly unmet: Unmet }
 
-const shownUnmet = (all: Unmet, secrets: ReadonlyArray<string>): Lacks => {
-  const name = (text: string) => unmetName(redactSecrets(text, secrets))
+const shownUnmet = (all: Unmet, scrub: Scrub): Lacks => {
+  const name = (text: string) => unmetName(scrub(text))
   let room = MAX_UNMET_NAMES
   let more = 0
   const unmet = all.flatMap((requirement): Array<Unmet[number]> => {
@@ -845,26 +847,26 @@ const shownUnmet = (all: Unmet, secrets: ReadonlyArray<string>): Lacks => {
   return more === 0 ? { unmet } : { unmet, unmetMore: more }
 }
 
-const shownError = (error: CredentialError, secrets: ReadonlyArray<string>): CredentialError =>
+const shownError = (error: CredentialError, scrub: Scrub): CredentialError =>
   withWords(error, {
-    message: shownWords(error.message, secrets),
-    ...(error.unmet === undefined ? {} : shownUnmet(error.unmet, secrets)),
+    message: shownWords(error.message, scrub),
+    ...(error.unmet === undefined ? {} : shownUnmet(error.unmet, scrub)),
     ...(error.interaction === undefined
       ? {}
       : {
           interaction: {
             ...error.interaction,
-            id: redactSecrets(error.interaction.id, secrets),
+            id: scrub(error.interaction.id),
             ...(error.interaction.name === undefined
               ? {}
-              : { name: shownTargetName(redactSecrets(error.interaction.name, secrets)) }),
+              : { name: shownTargetName(scrub(error.interaction.name)) }),
           },
         }),
   })
 
-function providerWordsIn(next: Move, secrets: ReadonlyArray<string>): Move {
-  const words = (text: string) => shownWords(text, secrets)
-  const errorShown = (error: CredentialError) => shownError(error, secrets)
+function providerWordsIn(next: Move, scrub: Scrub): Move {
+  const words = (text: string) => shownWords(text, scrub)
+  const errorShown = (error: CredentialError) => shownError(error, scrub)
   switch (next._tag) {
     case "SignedOut":
       return {
@@ -891,7 +893,7 @@ function providerWordsIn(next: Move, secrets: ReadonlyArray<string>): Move {
     case "RequirementNotMet":
       return {
         ...next,
-        ...shownUnmet(next.unmet, secrets),
+        ...shownUnmet(next.unmet, scrub),
         ...(next.message === undefined ? {} : { message: words(next.message) }),
       }
     case "ChoosingTarget":
@@ -1110,6 +1112,12 @@ export function makeCredentials(
 
   const maskerOf = (credential: Credential) => redactor(heldValuesOf(credential), { mark: MASK })
 
+  const scrubberOf = (credential: Credential): Scrub => {
+    const held = redactor(heldValuesOf(credential), { mark: MASK, valuesOnly: true })
+    const rest = redactor(secretsOf(credential))
+    return (text) => rest(held(text))
+  }
+
   const offeredIds = (credential: Credential): ReadonlyMap<string, ReadonlyArray<string>> => {
     const { state } = credential
     const offered = new Map<string, ReadonlyArray<string>>()
@@ -1251,7 +1259,7 @@ export function makeCredentials(
   }
 
   const move = (credential: Credential, moved: Move, emit: (event: EngineEvent) => void) => {
-    const next = providerWordsIn(moved, secretsOf(credential))
+    const next = providerWordsIn(moved, scrubberOf(credential))
     const from = credential.state
     const allowed =
       from === undefined ? next._tag === "Detecting" : TRANSITIONS[from._tag].includes(next._tag)
@@ -1327,7 +1335,7 @@ export function makeCredentials(
         row: {
           ...shown,
           status: "invalid",
-          message: shownWords(words, secretsOf(credential)),
+          message: shownWords(words, scrubberOf(credential)),
         },
       })
       if (id._tag === "NotNeeded") return { row: { ...shown, status: "notNeeded" } }
@@ -1404,7 +1412,7 @@ export function makeCredentials(
     })
 
   const answerFor = (credential: Credential, id: string, reached: Reached | undefined): Answer => {
-    const secrets = secretsOf(credential)
+    const scrub = scrubberOf(credential)
     if (reached === undefined)
       return { id, status: "unknown", message: "The provider gave no answer for it." }
     const name = present(reached.name)
@@ -1412,8 +1420,8 @@ export function makeCredentials(
     return {
       id,
       status: reached.status,
-      ...(name === undefined ? {} : { name: cutText(redactSecrets(name, secrets), MAX_ROW_NAME) }),
-      ...(message === undefined ? {} : { message: shownWords(message, secrets) }),
+      ...(name === undefined ? {} : { name: cutText(scrub(name), MAX_ROW_NAME) }),
+      ...(message === undefined ? {} : { message: shownWords(message, scrub) }),
     }
   }
 
@@ -1444,7 +1452,7 @@ export function makeCredentials(
                   : {
                       id,
                       status: "unknown" as const,
-                      message: shownWords(answered.failure.message, secretsOf(credential)),
+                      message: shownWords(answered.failure.message, scrubberOf(credential)),
                     }
             credential.answers.set(roleKey(role), answer)
           }
@@ -2345,7 +2353,7 @@ export function makeCredentials(
               id: row.id,
               ...(row.name === undefined ? {} : { name: row.name }),
               status: row.status,
-              message: `Signing in to it did not finish: ${shownWords(finished.failure.message, secretsOf(credential))}`,
+              message: `Signing in to it did not finish: ${shownWords(finished.failure.message, scrubberOf(credential))}`,
             })
         })
         return yield* backTo(credential, opened, from)
@@ -2381,7 +2389,7 @@ export function makeCredentials(
             ...state,
             needsSignIn: {
               ...needs,
-              message: `Signing in to it did not finish: ${shownWords(finished.failure.message, secretsOf(credential))}`,
+              message: `Signing in to it did not finish: ${shownWords(finished.failure.message, scrubberOf(credential))}`,
             },
             toward,
           } satisfies Move
@@ -2480,7 +2488,7 @@ export function makeCredentials(
     parent: Option.Option<string>,
     typed: string,
     offered: ReadonlyArray<string>,
-    secrets: ReadonlyArray<string>,
+    scrub: Scrub,
   ): Effect.Effect<{ readonly refused: ActResult } | { readonly option: Target }> =>
     bounded(opened.provider.targets(level.name, parent, Option.some(typed))).pipe(
       Effect.map((answer) => {
@@ -2493,7 +2501,7 @@ export function makeCredentials(
           : { option: only }
       }),
       Effect.catch((error) =>
-        Effect.succeed(typedRefused(offered, refusedWords(error.message, secrets))),
+        Effect.succeed(typedRefused(offered, refusedWords(error.message, scrub))),
       ),
     )
 
@@ -2643,7 +2651,7 @@ export function makeCredentials(
             parentOf(opened.info.levels, level, chosen, pins),
             pick.typed,
             options.map((candidate) => candidate.id),
-            secretsOf(credential),
+            scrubberOf(credential),
           ),
         )
         const moved = movedSince(credential, state)
@@ -2789,7 +2797,7 @@ export function makeCredentials(
             parentOf(opened.info.levels, state.level, state.chosen, pins),
             choice.typed,
             state.options.map((candidate) => candidate.id),
-            secretsOf(credential),
+            scrubberOf(credential),
           ),
         )
         const moved = movedSince(credential, state)
@@ -2837,7 +2845,7 @@ export function makeCredentials(
     parent: Option.Option<string>,
     id: string | null,
     origin: Origin,
-    secrets: ReadonlyArray<string>,
+    scrub: Scrub,
   ): Effect.Effect<
     | { readonly refused: ActResult }
     | { readonly options: ReadonlyArray<Target>; readonly option: Target | null | undefined }
@@ -2851,7 +2859,7 @@ export function makeCredentials(
           refused: {
             _tag: "ListingFailed",
             level: level.name,
-            message: refusedWords(listed.failure.message, secrets),
+            message: refusedWords(listed.failure.message, scrub),
           },
         }
       const options = listed.success
@@ -2862,7 +2870,7 @@ export function makeCredentials(
       const offered = options.map((candidate) => candidate.id)
       const choice = unlisted(level, id, offered, origin)
       if ("refused" in choice) return choice
-      const checked = yield* typedTarget(opened, level, parent, choice.typed, offered, secrets)
+      const checked = yield* typedTarget(opened, level, parent, choice.typed, offered, scrub)
       return "refused" in checked ? checked : { options, option: checked.option }
     })
 
@@ -2892,7 +2900,7 @@ export function makeCredentials(
       if (from === undefined)
         return yield* bugInRunbooks(`${credential.slot.id} is Ready and holds no values`)
       const listed = yield* host.unlocked(
-        listedChoice(opened, level, parent, id, origin, secretsOf(credential)),
+        listedChoice(opened, level, parent, id, origin, scrubberOf(credential)),
       )
       const moved = movedSince(credential, state)
       if (moved !== undefined) return moved
@@ -2937,7 +2945,7 @@ export function makeCredentials(
         return {
           _tag: "ListingFailed",
           level: name,
-          message: refusedWords(listed.failure.message, secretsOf(credential)),
+          message: refusedWords(listed.failure.message, scrubberOf(credential)),
         } satisfies ActResult
       yield* stop(credential)
       const next = listed.success
@@ -2966,7 +2974,7 @@ export function makeCredentials(
         return {
           _tag: "ListingFailed",
           level: state.switch?.level ?? "",
-          message: refusedWords(listed.failure.message, secretsOf(credential)),
+          message: refusedWords(listed.failure.message, scrubberOf(credential)),
         } satisfies ActResult
       credential.switchChoices = listed.success.map((choice) =>
         startingOn(listingWith(choice, from.identity), from.identity),
@@ -3080,7 +3088,7 @@ export function makeCredentials(
           case "given":
             return env
         }
-      }).pipe(Effect.mapError((error) => shownError(error, secretsOf(credential))))
+      }).pipe(Effect.mapError((error) => shownError(error, scrubberOf(credential))))
     })
 
   const actOn = (

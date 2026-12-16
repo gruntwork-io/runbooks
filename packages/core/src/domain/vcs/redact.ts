@@ -52,6 +52,7 @@ type Span = readonly [start: number, end: number]
 
 interface Compiled {
   readonly version: number
+  readonly valuesOnly: boolean
   readonly secrets: ReadonlyArray<{ readonly text: string; readonly pattern: RegExp }>
   readonly whole: ReadonlySet<string>
 }
@@ -59,7 +60,7 @@ interface Compiled {
 const literal = (secret: string): RegExp =>
   new RegExp(secret.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu")
 
-function secretSpans(text: string, { secrets, whole }: Compiled): Span[] {
+function secretSpans(text: string, { secrets, whole, valuesOnly }: Compiled): Span[] {
   const spans: Span[] = []
   for (const { text: secret, pattern } of secrets) {
     for (const found of text.matchAll(pattern))
@@ -70,6 +71,7 @@ function secretSpans(text: string, { secrets, whole }: Compiled): Span[] {
   const start = text.length - text.trimStart().length
   const end = text.trimEnd().length
   if (start < end && whole.has(text.slice(start, end).toLowerCase())) spans.push([start, end])
+  if (valuesOnly) return spans
   for (const pattern of [URL_CREDENTIAL_PATTERN, URL_PASSWORD_PATTERN])
     for (const found of text.matchAll(pattern))
       spans.push([found.index, found.index + found[0].length - 1])
@@ -117,8 +119,10 @@ function withoutSplitting(text: string): {
   return { visible, inText }
 }
 
-function compile(values: ReadonlyArray<string>): Compiled {
-  const wanted = [...knownSecrets, ...values].map((value) => value.replace(SPLITTING_RUN, ""))
+function compile(values: ReadonlyArray<string>, valuesOnly: boolean): Compiled {
+  const wanted = [...(valuesOnly ? [] : knownSecrets), ...values].map((value) =>
+    value.replace(SPLITTING_RUN, ""),
+  )
   const secrets = Array.from(
     new Set(
       wanted
@@ -135,7 +139,7 @@ function compile(values: ReadonlyArray<string>): Compiled {
       .map((value) => value.trim().toLowerCase())
       .filter((value) => value !== ""),
   )
-  return { version: knownVersion, secrets, whole }
+  return { version: knownVersion, valuesOnly, secrets, whole }
 }
 
 const MAX_COMPILED_LISTS = 32
@@ -144,15 +148,15 @@ const MAX_COMPILED_KEY_CHARS = 262_144
 const compiledLists = new Map<string, Compiled>()
 
 /** The patterns of `values` and the known secrets, compiled once per list of values until a known secret is registered or cleared. A list over `MAX_COMPILED_KEY_CHARS` characters is compiled each time, and the least recently used of more than `MAX_COMPILED_LISTS` is dropped. */
-function compiledFor(values: ReadonlyArray<string>): Compiled {
-  const key = JSON.stringify(values)
+function compiledFor(values: ReadonlyArray<string>, valuesOnly: boolean): Compiled {
+  const key = `${valuesOnly ? "values" : "all"} ${JSON.stringify(values)}`
   const hit = compiledLists.get(key)
   if (hit !== undefined && hit.version === knownVersion) {
     compiledLists.delete(key)
     compiledLists.set(key, hit)
     return hit
   }
-  const made = compile(values)
+  const made = compile(values, valuesOnly)
   compiledLists.delete(key)
   if (key.length <= MAX_COMPILED_KEY_CHARS) {
     compiledLists.set(key, made)
@@ -163,16 +167,19 @@ function compiledFor(values: ReadonlyArray<string>): Compiled {
 }
 
 /**
- * Replaces each secret in a text with `mark`, whatever its case, split or not by a character a reader doesn't see. A value of `MIN_SECRET_LENGTH` characters or more, counted with the space around it, is replaced inside a text, a shorter one only where it is the whole text, less the space around it. Both match with and without that space, and a half of a surrogate pair at either end matches inside a whole pair. A secret registered after it is made applies to the texts it is given from then on.
+ * Replaces each secret in a text with `mark`, whatever its case, split or not by a character a reader doesn't see. A value of `MIN_SECRET_LENGTH` characters or more, counted with the space around it, is replaced inside a text, a shorter one only where it is the whole text, less the space around it. Both match with and without that space, and a half of a surrogate pair at either end matches inside a whole pair. A secret registered after it is made applies to the texts it is given from then on. With `valuesOnly`, only `values` are replaced: no registered secret and no token, URL credential or header.
  */
 export function redactor(
   values: Iterable<string> = [],
-  { mark = "[REDACTED]" }: { readonly mark?: string } = {},
+  {
+    mark = "[REDACTED]",
+    valuesOnly = false,
+  }: { readonly mark?: string; readonly valuesOnly?: boolean } = {},
 ): (input: string) => string {
   const given = [...values]
-  let compiled = compiledFor(given)
+  let compiled = compiledFor(given, valuesOnly)
   return (input) => {
-    if (compiled.version !== knownVersion) compiled = compiledFor(given)
+    if (compiled.version !== knownVersion) compiled = compiledFor(given, valuesOnly)
     const { visible, inText } = withoutSplitting(input)
     let output = ""
     let kept = 0
