@@ -1,8 +1,9 @@
-import { describe, expect, it } from "bun:test"
-import { Effect, Layer, Redacted, Schema } from "effect"
+import { beforeEach, describe, expect, it } from "bun:test"
+import { Effect, Layer, Option, Redacted, Schema } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import { blocksOf } from "@runbooks/blocks-core/registry"
 import { type FakeScript, fakeCredentialProviders } from "@runbooks/core/credential/fake"
+import { CredentialProviders } from "@runbooks/core/credential/provider"
 import { MASK } from "@runbooks/core/domain/exec/outputValues"
 import { serveEngine } from "@runbooks/core/handlers"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
@@ -102,6 +103,10 @@ const trusted = <A>(
   fake: { readonly provider: string; readonly script: FakeScript },
   runbook: string,
   use: (s: TrustedSession) => Effect.Effect<A, unknown>,
+  environment: Readonly<Record<string, string>> = {},
+  around: <R>(
+    providers: Layer.Layer<CredentialProviders, never, R>,
+  ) => Layer.Layer<CredentialProviders, never, R> = (providers) => providers,
 ): Promise<A> => {
   const block = credentialBlocks.find((each) => each.name === tag)
   if (block === undefined) throw new Error(`No credential block is named ${tag}.`)
@@ -116,10 +121,10 @@ const trusted = <A>(
             appVersion: "0.31.0",
             workingFolders: "/work",
             stateFolders: "/state",
-            processEnvironment: { PATH: "/usr/bin:/bin", HOME: "/home/someone" },
+            processEnvironment: { PATH: "/usr/bin:/bin", HOME: "/home/someone", ...environment },
           }),
         ),
-        Effect.provide(fakeCredentialProviders({ [fake.provider]: fake.script })),
+        Effect.provide(around(fakeCredentialProviders({ [fake.provider]: fake.script }))),
         Effect.provide(testSettingsStore()),
         Effect.provide(makeTestBoilerplate()),
         Effect.provide(makeTestGitClient()),
@@ -245,4 +250,115 @@ describe("a credential block that reads a sensitive input a provider also lists 
       })
     })
   }
+})
+
+describe("a credential block whose detection env prefix reads a sensitive input", () => {
+  const HELD_PREFIX = "SECRETPFX_"
+  const PLAIN_PREFIX = "PLAINPFX_"
+  const awsBlock = credentialBlocks.find((each) => each.provider === "aws")
+  if (awsBlock === undefined) throw new Error("No credential block uses aws.")
+  const KEYS = {
+    AWS_ACCESS_KEY_ID: "AKIAFAKE0001",
+    AWS_SECRET_ACCESS_KEY: "fake-aws-secret-0001",
+  }
+  const environment = Object.fromEntries(
+    [HELD_PREFIX, PLAIN_PREFIX].flatMap((prefix) =>
+      Object.entries(KEYS).map(([name, value]) => [`${prefix}${name}`, value] as const),
+    ),
+  )
+  const runbookWith = (prefix: string, reads: boolean) =>
+    [
+      `<Form id="cfg">\n\`\`\`yaml\n- name: c\n  type: string\n  sensitive: true\n  default: ${HELD_PREFIX}\n\`\`\`\n</Form>`,
+      `<${awsBlock.name} id="login" title="Sign in" detectCredentials={[{ env: { prefix: ${JSON.stringify(reads ? "{{ .inputs.c }}" : prefix)} } }]} inputsId="cfg" />`,
+    ].join("\n\n")
+  const aws = { provider: "aws", script: fakes.aws }
+  const sought: Array<string> = []
+  const namingItsPrefix = <R>(inner: Layer.Layer<CredentialProviders, never, R>) =>
+    Layer.effect(
+      CredentialProviders,
+      Effect.gen(function* () {
+        const providers = yield* CredentialProviders
+        return {
+          open: (name, config) =>
+            Effect.map(providers.open(name, config), (provider) => ({
+              ...provider,
+              detect: (sources, constraints) => {
+                const prefix = sources.flatMap((source) =>
+                  source.kind === "env" && Option.isSome(source.prefix)
+                    ? [source.prefix.value]
+                    : [],
+                )[0]
+                sought.push(prefix ?? "")
+                return Effect.map(
+                  provider.detect(sources, constraints),
+                  Option.map((found) => ({
+                    ...found,
+                    identity: {
+                      ...found.identity,
+                      method: prefix === undefined ? "env" : `env:${prefix}`,
+                    },
+                  })),
+                )
+              },
+            })),
+        } satisfies CredentialProviders["Service"]
+      }),
+    ).pipe(Layer.provide(inner))
+
+  const identityMethods = (s: TrustedSession) =>
+    Effect.gen(function* () {
+      const methods: Array<string> = []
+      const found = yield* settled(s, (each) => each._tag === "Found")
+      if (found._tag === "Found") methods.push(found.identity.method)
+      yield* s.client.ActOnCredential({
+        session: s.session,
+        block: blockId("login"),
+        action: { _tag: "Confirm" },
+      })
+      const ready = yield* settled(s, (each) => each._tag === "Ready")
+      if (ready._tag === "Ready") methods.push(ready.identity.method)
+      return [methods, yield* everythingRead(s)] as const
+    })
+
+  beforeEach(() => {
+    sought.length = 0
+  })
+
+  it("shows the identity's method with the prefix as <redacted> in each state that has an identity, and leaks the prefix nowhere", async () => {
+    const [methods, text] = await trusted(
+      awsBlock.name,
+      aws,
+      runbookWith(HELD_PREFIX, true),
+      identityMethods,
+      environment,
+      namingItsPrefix,
+    )
+    expect(methods).toEqual([`env:${MASK}`, `env:${MASK}`])
+    expect(firstLeak(text, [HELD_PREFIX])).toBeUndefined()
+  })
+
+  it("detects through the real prefix, which a login only the real prefix holds shows", async () => {
+    const [methods] = await trusted(
+      awsBlock.name,
+      aws,
+      runbookWith(HELD_PREFIX, true),
+      identityMethods,
+      Object.fromEntries(
+        Object.entries(environment).filter(([name]) => name.startsWith(HELD_PREFIX)),
+      ),
+    )
+    expect(methods).toHaveLength(2)
+  })
+
+  it("shows the method of a prefix that is no held value as it is written", async () => {
+    const [methods] = await trusted(
+      awsBlock.name,
+      aws,
+      runbookWith(PLAIN_PREFIX, false),
+      identityMethods,
+      environment,
+      namingItsPrefix,
+    )
+    expect(methods).toEqual([`env:${PLAIN_PREFIX}`, `env:${PLAIN_PREFIX}`])
+  })
 })
