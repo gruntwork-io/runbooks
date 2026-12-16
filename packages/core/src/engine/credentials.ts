@@ -473,16 +473,28 @@ const defaultsOf = (request: CredentialRequest, method: MethodView) =>
     ? request.methodDefaults[method.name]
     : undefined
 
-/** A field that comes back as the masked text of a sensitive default is the default, untouched. */
-const signInFields = (method: MethodView, held: HeldRequest, given: Fields): Fields => {
+/** A default a sign-in form was given beyond the request's: what a client reads in its place, and what it stands for. */
+type Filled = Readonly<Record<string, { readonly shown: string; readonly real: string }>>
+
+/** A field that comes back as the masked text of a sensitive default, or of a default the form was filled with, is that default, untouched. */
+const signInFields = (
+  method: MethodView,
+  held: HeldRequest,
+  given: Fields,
+  filled: Filled,
+): Fields => {
   const defaults = defaultsOf(revealRequest(held), method)
   const shown = defaultsOf(maskRequest(held), method)
-  const typed = Object.entries(given).filter(
-    ([name, value]) =>
-      defaults?.[name] === undefined ||
+  const typed = Object.entries(given).flatMap(([name, value]): Array<[string, Fields[string]]> => {
+    const fill = Object.hasOwn(filled, name) ? filled[name] : undefined
+    if (fill !== undefined && Redacted.value(value) === fill.shown)
+      return [[name, Redacted.make(fill.real)]]
+    return defaults?.[name] === undefined ||
       defaults[name] === shown?.[name] ||
-      Redacted.value(value) !== shown?.[name],
-  )
+      Redacted.value(value) !== shown?.[name]
+      ? [[name, value]]
+      : []
+  })
   return {
     ...Object.fromEntries(
       Object.entries(defaults ?? {})
@@ -1159,6 +1171,24 @@ export function makeCredentials(
       case "SignOut":
         return action
     }
+  }
+
+  const filledDefaults = (
+    credential: Credential,
+    state: CredentialState,
+    method: MethodView,
+  ): Filled => {
+    if (state._tag !== "SignedOut" && state._tag !== "Switching") return {}
+    const given = defaultsOf(maskRequest(requestOf(credential)), method)
+    const hide = maskerOf(credential)
+    const filled = state.methods.find((each) => each.name === method.name)?.defaults ?? {}
+    return Object.fromEntries(
+      Object.entries(filled).flatMap(([name, real]) =>
+        real === given?.[name] || hide(real) === real
+          ? []
+          : [[name, { shown: hide(real), real }] as const],
+      ),
+    )
   }
 
   const shownResult = (credential: Credential, result: ActResult): ActResult => {
@@ -3118,7 +3148,12 @@ export function makeCredentials(
               open,
               returnTo,
               method.name,
-              signInFields(method, requestOf(credential), action.fields),
+              signInFields(
+                method,
+                requestOf(credential),
+                action.fields,
+                filledDefaults(credential, state, method),
+              ),
               picked.chosen,
             )
             return accepted
@@ -3127,7 +3162,12 @@ export function makeCredentials(
             credential,
             provider,
             method.name,
-            signInFields(method, requestOf(credential), action.fields),
+            signInFields(
+              method,
+              requestOf(credential),
+              action.fields,
+              filledDefaults(credential, state, method),
+            ),
             picked.chosen,
           )
           return accepted

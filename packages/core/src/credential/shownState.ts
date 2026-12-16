@@ -86,15 +86,22 @@ const errorOf = (hide: Hide, error: CredentialError): CredentialError => {
   })
 }
 
-const methodsOf = <M extends { readonly unavailable?: CredentialError }>(
+const methodsOf = <
+  M extends {
+    readonly unavailable?: CredentialError
+    readonly defaults: Readonly<Record<string, string>>
+  },
+>(
   hide: Hide,
   methods: ReadonlyArray<M>,
 ): ReadonlyArray<M> =>
-  methods.map((method) =>
-    method.unavailable === undefined
-      ? method
-      : { ...method, unavailable: errorOf(hide, method.unavailable) },
-  )
+  methods.map((method) => ({
+    ...method,
+    defaults: Object.fromEntries(
+      Object.entries(method.defaults).map(([name, value]) => [name, hide(value)]),
+    ),
+    ...(method.unavailable === undefined ? {} : { unavailable: errorOf(hide, method.unavailable) }),
+  }))
 
 const choicesOf = (hide: Hide, choices: ReadonlyArray<LevelChoice>): ReadonlyArray<LevelChoice> =>
   choices.map((choice) => ({
