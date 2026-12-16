@@ -4518,6 +4518,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         runner.checkResumed(block, props, {
           env,
           repository: state.repository,
+          ...(run.findings === undefined ? {} : { findings: run.findings }),
+          ...Option.match(repositoryFor(run.slot), {
+            onNone: () => ({}),
+            onSome: (namedRepository) => ({ namedRepository }),
+          }),
         }),
       )
       if (Exit.isFailure(answer) || Option.isNone(answer.value)) return

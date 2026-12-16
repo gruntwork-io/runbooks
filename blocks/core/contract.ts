@@ -455,6 +455,8 @@ export type ResumedCheck =
 export interface ResumedRun {
   readonly env: RunEnv
   readonly repository: Option.Option<RepositoryRef>
+  readonly findings?: Schema.Json
+  readonly namedRepository?: RepositoryRef
 }
 
 export type TaskEvent<K extends string, F = never> =

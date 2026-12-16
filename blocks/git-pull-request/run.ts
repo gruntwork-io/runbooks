@@ -7,6 +7,7 @@ import {
   TaskFailed,
   type TaskInput,
 } from "@runbooks/blocks-core/contract"
+import { accessRefusal } from "@runbooks/core/domain/git/accessRefusal"
 import { type GitFailure, gitFailureOf } from "@runbooks/core/domain/git/failure"
 import { gitFolderPart, gitFolderPartReal } from "@runbooks/core/domain/git/git-folder"
 import {
@@ -17,6 +18,7 @@ import {
   type OpenedPullRequest,
 } from "@runbooks/core/domain/git/operations"
 import { type VariablesToken, variablesTokens } from "@runbooks/core/domain/git/token-host"
+import { isHttpRemoteUrl } from "@runbooks/core/domain/git/url"
 import {
   certificateFailureText,
   quoted,
@@ -66,6 +68,12 @@ const branchThere = (branch: string, current: string, noun: string): string =>
   `${branch} is already a branch in the repository, which ${current === "" || current === "HEAD" ? "has no branch checked out" : `is on ${current}`}. ` +
   `To add changes to the ${noun} open from ${branch}, as Git Push does, check out ${branch} in the repository (git switch ${branch}), then run this block again. ` +
   `To open a new ${noun}, set Replace Existing Branch to delete ${branch} first, or choose another Branch Name.`
+
+const lastLine = (stderr: string): string =>
+  stderr
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .at(-1) ?? ""
 
 const isBranchExists = (failure: GitFailure): boolean => {
   switch (failure.kind) {
@@ -441,13 +449,32 @@ const pullRequest = (
           })
           if (refused !== undefined) return Effect.fail(refused)
         }
-        if (error._tag === "GitError" && isBranchExists(gitFailureOf(error)))
-          return gitClient.getCurrentBranch(repo).pipe(
-            Effect.orElseSucceed(() => ""),
-            Effect.flatMap((current) =>
-              Effect.fail(failed(branchThere(branch, current, noun.lower))),
-            ),
-          )
+        if (error._tag === "GitError") {
+          const failure = gitFailureOf(error)
+          if (isBranchExists(failure))
+            return gitClient.getCurrentBranch(repo).pipe(
+              Effect.orElseSucceed(() => ""),
+              Effect.flatMap((current) =>
+                Effect.fail(failed(branchThere(branch, current, noun.lower))),
+              ),
+            )
+          const refusal = isHttpRemoteUrl(remoteUrl)
+            ? accessRefusal(
+                failure,
+                { provider, host: credential.host, source: credential.source },
+                `run this block again with Branch Name ${branch}`,
+              )
+            : undefined
+          if (refusal !== undefined) {
+            const said = quoted(lastLine(error.stderr), credential.token)
+            return Effect.fail(
+              new TaskFailed({
+                message: `Git could not push ${branch} to origin${said === "" ? "." : `: ${said}${/[.!?]$/.test(said) ? "" : "."}`} ${refusal.text}`,
+                ...(refusal.credential === undefined ? {} : { credential: refusal.credential }),
+              }),
+            )
+          }
+        }
         return Effect.fail(failed(reasonOf(error, credential.token)))
       }),
     )

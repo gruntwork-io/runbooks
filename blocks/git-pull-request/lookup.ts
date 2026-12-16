@@ -17,12 +17,14 @@ import {
   type NoLabelsWhy,
   PullRequestAsk,
   PullRequestReply,
+  type StateReply,
 } from "./asks.ts"
 import type { GitPullRequestProps } from "./block.ts"
 import { branchProblem } from "./branch.ts"
 import type { Provider } from "./fields.ts"
 import {
   boundCredential,
+  type Credential,
   gitCredentialOf,
   type OriginRefused,
   ownerRepoOf,
@@ -55,13 +57,35 @@ const noLabelsOf = (refused: OriginRefused): NoLabels => {
   }
 }
 
-interface Located {
+export interface Located {
+  readonly folder: string
   readonly provider: Provider
   readonly token: string
   readonly host: string
   readonly owner: string
   readonly repo: string
 }
+
+export const locateIn = (folder: string, provider: Provider, credential: Credential) =>
+  Effect.gen(function* () {
+    const git = yield* GitClient
+    const remoteUrl = yield* git.getRemoteUrl(folder).pipe(Effect.mapError(() => none("noOrigin")))
+    const bound = yield* boundCredential(provider, credential, remoteUrl).pipe(
+      Effect.mapError(noLabelsOf),
+    )
+    const { owner, repo } = yield* ownerRepoOf(provider, remoteUrl, bound.host).pipe(
+      Effect.mapError(noLabelsOf),
+    )
+    const located: Located = {
+      folder,
+      provider,
+      token: bound.token,
+      host: bound.host,
+      owner,
+      repo,
+    }
+    return located
+  })
 
 const locate = (p: GitPullRequestProps, { gitCredential, repository }: LookupInput) =>
   Effect.gen(function* () {
@@ -71,45 +95,36 @@ const locate = (p: GitPullRequestProps, { gitCredential, repository }: LookupInp
     if (provider === undefined) return yield* Effect.fail(none("otherProvider"))
     const credential = yield* gitCredentialOf(provider, named).pipe(Effect.mapError(noLabelsOf))
     if (Option.isNone(repository)) return yield* Effect.fail(none("noRepository"))
-    const git = yield* GitClient
-    const remoteUrl = yield* git
-      .getRemoteUrl(repository.value.path)
-      .pipe(Effect.mapError(() => none("noOrigin")))
-    const bound = yield* boundCredential(provider, credential, remoteUrl).pipe(
-      Effect.mapError(noLabelsOf),
-    )
-    const { owner, repo } = yield* ownerRepoOf(provider, remoteUrl, bound.host).pipe(
-      Effect.mapError(noLabelsOf),
-    )
-    const located: Located = { provider, token: bound.token, host: bound.host, owner, repo }
-    return located
+    return yield* locateIn(repository.value.path, provider, credential)
   })
 
 const failureText = (
   error: GitHubApiError | GitLabApiError,
   { provider, host, token }: Located,
+  gitlabScopeHint: string,
 ): Effect.Effect<string> =>
   Effect.map(Effect.serviceOption(SystemTrust), (trust) =>
     lookupFailureText(error, {
       at: `${TOKEN_VARIABLES[provider].name} at ${host}`,
       secret: token,
       trust,
-      ...(provider === "gitlab"
-        ? {
-            scopeHint:
-              " Its labels are read from GitLab's API, so the token needs the read_api scope.",
-          }
-        : {}),
+      ...(provider === "gitlab" ? { scopeHint: gitlabScopeHint } : {}),
     }),
   )
+
+const forgeFailed =
+  (found: Located, gitlabScopeHint: string) => (error: GitHubApiError | GitLabApiError) =>
+    Effect.flatMap(failureText(error, found, gitlabScopeHint), (message) =>
+      Effect.fail(new LookupFailed({ message })),
+    )
 
 const listed = (
   found: Located,
 ): Effect.Effect<ForgeLabels, LookupFailed, GitHubClient | GitLabClient> => {
-  const failed = (error: GitHubApiError | GitLabApiError) =>
-    Effect.flatMap(failureText(error, found), (message) =>
-      Effect.fail(new LookupFailed({ message })),
-    )
+  const failed = forgeFailed(
+    found,
+    " Its labels are read from GitLab's API, so the token needs the read_api scope.",
+  )
   return found.provider === "github"
     ? Effect.flatMap(GitHubClient, (client) =>
         client.listLabels(found.token, found.owner, found.repo, found.host),
@@ -159,8 +174,74 @@ const changes = (
   )
 }
 
+const unreadable = ({ why, said }: NoLabels): string => {
+  switch (why) {
+    case "noCredential":
+      return "This block names no git credential with `gitAuthId`, so Runbooks can't ask the provider about the request."
+    case "otherProvider":
+      return "The git credential this block names is for another provider than its request's, so Runbooks can't ask the provider about the request."
+    case "otherHost":
+      return said ?? "The git credential is for another host than the repository's origin."
+    case "noRepository":
+      return "The repository this block opens its request from isn't there."
+    case "noOrigin":
+      return "The repository has no origin Runbooks can read, so it can't tell where the request is."
+    default: {
+      const unhandled: never = why
+      return unhandled
+    }
+  }
+}
+
+export const requestState = (
+  found: Located,
+  number: number,
+): Effect.Effect<StateReply["state"], LookupFailed, GitHubClient | GitLabClient> => {
+  const failed = forgeFailed(
+    found,
+    " A merge request is read from GitLab's API, so the token needs the read_api scope.",
+  )
+  const ref = { owner: found.owner, repo: found.repo, number }
+  return found.provider === "github"
+    ? Effect.flatMap(GitHubClient, (client) =>
+        client.pullRequestState(found.token, ref, found.host),
+      ).pipe(Effect.catch(failed))
+    : Effect.flatMap(GitLabClient, (client) =>
+        client.pullRequestState(found.token, ref, found.host),
+      ).pipe(Effect.catch(failed))
+}
+
+const stateOf = (
+  p: GitPullRequestProps,
+  input: LookupInput,
+  { number, branch }: { readonly number: number; readonly branch: string },
+): Effect.Effect<StateReply, LookupFailed, Services> =>
+  Effect.gen(function* () {
+    const found = yield* locate(p, input).pipe(
+      Effect.catchTag("NoLabels", (reply) =>
+        Effect.fail(new LookupFailed({ message: unreadable(reply) })),
+      ),
+    )
+    const git = yield* GitClient
+    const [state, branchLocal] = yield* Effect.all(
+      [
+        requestState(found, number),
+        git
+          .hasLocalBranch(found.folder, branch)
+          .pipe(
+            Effect.mapError(
+              () =>
+                new LookupFailed({ message: "Runbooks could not ask git about the repository." }),
+            ),
+          ),
+      ],
+      { concurrency: 2 },
+    )
+    return { _tag: "State", state, branchLocal }
+  })
+
 export const pullRequestLookup = defineLookup({
-  does: "list the labels of the repository it opens the request in, as the account its git credential is signed in as, and read which files that repository has changed",
+  does: "list the labels of the repository it opens the request in, read the state of a request the block opened (open, merged or closed) and whether its branch is still in the repository, as the account its git credential is signed in as, and read which files that repository has changed",
   request: PullRequestAsk,
   reply: PullRequestReply,
   answer: (
@@ -175,6 +256,8 @@ export const pullRequestLookup = defineLookup({
           Effect.map((labels): PullRequestReply => ({ _tag: "Labels", ...tidy(labels) })),
           Effect.catchTag("NoLabels", (reply) => Effect.succeed<PullRequestReply>(reply)),
         )
+      case "State":
+        return stateOf(p, input, request)
       case "Changes":
         return changes(input, request.base)
       default: {
