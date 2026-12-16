@@ -71,6 +71,15 @@ describe("GoogleAuth's request", () => {
     })
   })
 
+  it("says under Choose the Project: what the project is for, whether or not the block pins one", () => {
+    for (const written of [{}, { project: "my-project-123456" }]) {
+      const hint = request(props(written)).levelHints?.["project"]
+      expect(hint).toContain("GOOGLE_CLOUD_PROJECT")
+      expect(hint).toContain("CLOUDSDK_CORE_PROJECT")
+      expect(hint).toContain("GOOGLE_PROJECT")
+    }
+  })
+
   it("names each method's button, Authenticate where it gives none", () => {
     const looks = request(props({})).methodLooks ?? {}
     expect(
@@ -1920,6 +1929,7 @@ describe("GoogleAuth against the fake", () => {
     })
     expect(chosen.choosing.credential).toMatchObject({
       level: { name: "project" },
+      hint: expect.stringContaining("GOOGLE_CLOUD_PROJECT"),
       options: [
         { id: "fake-project-dev", name: "Fake Development" },
         { id: "fake-project-prod", name: "Fake Production" },
@@ -1975,6 +1985,7 @@ describe("GoogleAuth against the fake", () => {
       level: { name: "project" },
       options: [{ id: "fake-project-dev" }, { id: "fake-project-prod" }],
       current: "fake-project-dev",
+      hint: expect.stringContaining("GOOGLE_CLOUD_PROJECT"),
     })
     expect(seen.cancelled.credential).toEqual(seen.before.credential)
     expect(seen.after.outputs).toEqual(
