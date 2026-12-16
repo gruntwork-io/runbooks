@@ -203,7 +203,7 @@ interface RowRead {
 
 interface Credential {
   readonly slot: CredentialSlot
-  readonly request: HeldRequest | undefined
+  request: HeldRequest | undefined
   state: CredentialState | undefined
   opened: Option.Option<Opened>
   call: Fiber.Fiber<void> | undefined
@@ -1004,6 +1004,8 @@ export interface Credentials {
     emit: (event: EngineEvent) => void,
   ) => ReadonlyArray<number>
   readonly requestOf: (index: number) => HeldRequest | undefined
+  /** For a request that reveals the same as the one started with, whichever of its values are sensitive. */
+  readonly retake: (index: number, request: HeldRequest, emit: (event: EngineEvent) => void) => void
   readonly restart: (index: number) => Effect.Effect<void>
   readonly begin: (started: ReadonlyArray<number>, open: OpenProvider) => Effect.Effect<void>
   readonly refusal: (
@@ -3294,6 +3296,12 @@ export function makeCredentials(
       }),
 
     requestOf: (index) => at(index).request,
+
+    retake: (index, request, emit) => {
+      const credential = at(index)
+      credential.request = request
+      announce(credential, emit)
+    },
 
     restart: (index) => {
       const credential = at(index)

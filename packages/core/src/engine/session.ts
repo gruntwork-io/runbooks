@@ -93,6 +93,7 @@ import {
   holdContaining,
   holdDifferences,
   type HeldRequest,
+  maskRequest,
   revealRequest,
 } from "../credential/heldRequest.ts"
 import type { CredentialState } from "../credential/lifecycle.ts"
@@ -4085,8 +4086,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         now !== undefined &&
         Result.isSuccess(now) &&
         Equal.equals(revealRequest(now.success), revealRequest(started))
-      )
+      ) {
+        if (!Equal.equals(maskRequest(now.success), maskRequest(started)))
+          credentials.retake(slot.index, now.success, emit)
         return []
+      }
       startingOver.add(slot.id)
       emit({ _tag: "CredentialStartedOver", block: slot.id })
       return [[slot.id, credentials.restart(slot.index)] as const]
