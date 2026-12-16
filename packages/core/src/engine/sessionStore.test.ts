@@ -30,6 +30,7 @@ import {
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { shapeOf } from "../test-utils/schemaShape.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { TickKey } from "../document/tree.ts"
 import { GeneratedHash, LIMITS, SessionId, SessionsUnreadable } from "./protocol.ts"
 import { MAX_RUN_LOG_CHARS } from "./session.ts"
 import {
@@ -64,6 +65,8 @@ import {
   SavedTicks,
   savedReviewIn,
   savedReviewOf,
+  savedTicksIn,
+  savedTicksOf,
   type SavedSession,
   reviewedOf,
   SessionStore,
@@ -1438,6 +1441,86 @@ describe("the files a run touched, saved", () => {
       files: four,
       filesTruncated: true,
     })
+  })
+})
+
+describe("the task-list ticks of a session, saved", () => {
+  const key = (letter: string) => Schema.decodeSync(TickKey)(letter.repeat(16))
+  const sessionOf = (events: ReadonlyArray<SavedEvent>): SavedSession => ({
+    id: ID,
+    runbook: RUNBOOK,
+    name: "brave-badger",
+    createdAt: 0,
+    usedAt: 0,
+    finishedAt: Option.none(),
+    launchedFrom: Option.none(),
+    trusted: Option.none(),
+    nextSequence: 0,
+    events,
+  })
+
+  it("are the session's own: under no block, in place of the last, read back with each item's box, and a row of none dropped", async () => {
+    const database = memorySessionDatabase()
+    const first = new Map([[key("a"), true]])
+    const second = new Map([
+      [key("b"), true],
+      [key("c"), false],
+    ])
+    const { result } = await withStore(
+      Effect.gen(function* () {
+        const saver = yield* keep()
+        yield* saver.ticks(savedTicksOf(first))
+        yield* saver.ticks(savedTicksOf(second))
+        return resumable(yield* (yield* SessionStore).latest(RUNBOOK))
+      }),
+      { database },
+    )
+    expect(database.events().map(({ block, kind }) => [block, kind])).toEqual([["", "ticks"]])
+    expect(Option.map(result, savedTicksIn)).toEqual(Option.some(second))
+    await withStore(
+      Effect.flatMap(keep(), (saver) => saver.ticks(savedTicksOf(new Map()))),
+      { database },
+    )
+    expect(database.events()).toEqual([])
+  })
+
+  it("are none read back from a session that saved none, from a newer version, or under a block", () => {
+    const event = (block: string, content: SavedEvent["content"]): SavedEvent => ({
+      block,
+      kind: "ticks",
+      version: SAVED_SESSION_VERSION,
+      runbookHash: hashOf("a"),
+      fileHashes: {},
+      content,
+    })
+    const saved: Saved = { kind: "ticks", payload: { ticks: { [key("a")]: true } } }
+    expect(savedTicksIn(sessionOf([]))).toEqual(new Map())
+    expect(savedTicksIn(sessionOf([event("", { _tag: "Newer" })]))).toEqual(new Map())
+    expect(savedTicksIn(sessionOf([event("", { _tag: "Unreadable" })]))).toEqual(new Map())
+    expect(savedTicksIn(sessionOf([event("form", { _tag: "Read", saved })]))).toEqual(new Map())
+    expect(savedTicksIn(sessionOf([event("", { _tag: "Read", saved })]))).toEqual(
+      new Map([[key("a"), true]]),
+    )
+  })
+
+  it("reads from a row only the entries whose key is one", async () => {
+    const database = memorySessionDatabase()
+    await withStore(keep(), { database })
+    database.put(
+      row({
+        block: "",
+        kind: "ticks",
+        version: 2,
+        payload: testCiphertext(
+          `{"ticks":{"not-a-key":true,"${"d".repeat(16)}":false,"${"E".repeat(16)}":true}}`,
+        ),
+      }),
+    )
+    const { result } = await withStore(
+      Effect.flatMap(SessionStore, (store) => Effect.map(store.latest(RUNBOOK), resumable)),
+      { database },
+    )
+    expect(Option.map(result, savedTicksIn)).toEqual(Option.some(new Map([[key("d"), false]])))
   })
 })
 
