@@ -331,9 +331,15 @@ export type BlockOutputs = ReadonlyMap<BlockId, ReadonlyMap<string, Redacted.Red
 
 export type TaskValues = ReadonlyMap<string, Redacted.Redacted<FieldValue>>
 
+export interface SensitiveReads {
+  readonly values: ReadonlySet<string>
+  readonly outputs: ReadonlyMap<BlockId, ReadonlySet<string>>
+}
+
 export interface TaskReads {
   readonly values: TaskValues
   readonly outputs: BlockOutputs
+  readonly sensitive: SensitiveReads
   readonly files: RunbookTexts
   readonly fileBytes: RunbookFiles
 }

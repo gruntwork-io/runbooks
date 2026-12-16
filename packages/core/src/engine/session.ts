@@ -81,7 +81,7 @@ import {
   viewPropsSchema,
 } from "@runbooks/blocks-core/registry"
 import { type Blocker, BlockStatus, type Outcome } from "@runbooks/blocks-core/status"
-import { withoutValues } from "@runbooks/blocks-core/template"
+import { withoutSensitiveValues } from "@runbooks/blocks-core/template"
 import {
   CredentialAction,
   holdsRun,
@@ -3479,7 +3479,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     )
     return refused === undefined
       ? undefined
-      : new TaskFailed({ message: withoutValues(refused.message, reads.values, reads.outputs) })
+      : new TaskFailed({ message: withoutSensitiveValues(refused.message, reads) })
   }
 
   const nextRunDraftOf = (node: BlockNode): NextRunDraft | undefined => {
@@ -3650,6 +3650,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   }
 
   const readsFor = (slot: Slot): TaskReads => {
+    const reader = referenceReaderOf(slot)
+    const values = valuesFor(slot)
     const outputs: BlockOutputs = new Map(
       slot.readsOutputs.map((read) => {
         const target = slotAt.get(read.index)
@@ -3667,8 +3669,25 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       }),
     )
     return {
-      values: valuesFor(slot),
+      values,
       outputs,
+      sensitive: {
+        values: new Set(
+          Array.from(values.keys()).filter(
+            (name) => reader({ _tag: "Input", path: [name] }).sensitive,
+          ),
+        ),
+        outputs: new Map(
+          Array.from(outputs, ([block, keys]) => [
+            block,
+            new Set(
+              Array.from(keys.keys()).filter(
+                (key) => reader({ _tag: "Output", block, key }).sensitive,
+              ),
+            ),
+          ]),
+        ),
+      },
       files: texts.get(slot.index) ?? NO_FILES,
       fileBytes: fileBytes.get(slot.index) ?? NO_FILE_BYTES,
     }

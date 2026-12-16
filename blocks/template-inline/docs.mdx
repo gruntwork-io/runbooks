@@ -130,7 +130,7 @@ An agent's Update writes the file only as `<Template>`'s does: what you approve,
 </TemplateInline>
 `````
 
-A template that can't be rendered fails the block with Boilerplate's reason, each value and output the template reads `<redacted>` in it.
+A template that can't be rendered fails the block with Boilerplate's reason, each sensitive value and output the template reads `<redacted>` in it.
 
 A render that takes over 2 seconds is stopped, as the preview's is, and the block fails, saying the render took too long. That holds for Generate, for Update, and for the check of what Update would change. A file of more than 64 MiB fails the block the same way, and its message names the limit and the file's size.
 
@@ -139,7 +139,7 @@ The file stays inside its folder:
 
 - An `outputPath` a value fills to an absolute path, to one with `..` in it, or to one into a folder named `.git`, fails the block before it renders anything. So does one a value leaves empty, or ending in `/`.
 - A file that would leave the folder through a symbolic link fails the block, and so does one a link leads into a repository's `.git` folder, where git would read it as its config or run it as a hook.
-- A message about the file names its path with each value `outputPath` was filled with `<redacted>`, a sensitive one or not.
+- A message about the file names its path with each sensitive value `outputPath` was filled with `<redacted>`.
 </Aside>
 
 ## Instruction mode

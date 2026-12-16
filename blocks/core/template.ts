@@ -1,5 +1,5 @@
 import { Predicate, Redacted } from "effect"
-import type { BlockOutputs, TaskValues, ViewInput } from "./contract.ts"
+import type { BlockOutputs, TaskReads, TaskValues, ViewInput } from "./contract.ts"
 import type { FieldValue } from "./form.ts"
 
 export function templateVariables(
@@ -77,4 +77,24 @@ export function withoutValues(message: string, values: TaskValues, outputs: Bloc
     if (covered[at] !== true) redacted += message[at]
     else if (covered[at - 1] !== true) redacted += "<redacted>"
   return redacted
+}
+
+export function withoutSensitiveValues(
+  message: string,
+  reads: Pick<TaskReads, "values" | "outputs" | "sensitive">,
+): string {
+  const { values, outputs, sensitive } = reads
+  return withoutValues(
+    message,
+    new Map(Array.from(values).filter(([name]) => sensitive.values.has(name))),
+    new Map(
+      Array.from(outputs, ([block, keys]) => {
+        const marked = sensitive.outputs.get(block)
+        return [
+          block,
+          new Map(Array.from(keys).filter(([key]) => marked?.has(key) === true)),
+        ] as const
+      }),
+    ),
+  )
 }

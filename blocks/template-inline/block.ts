@@ -20,7 +20,7 @@ import {
 import {
   templateVariables,
   viewTemplateVariables,
-  withoutValues,
+  withoutSensitiveValues,
 } from "@runbooks/blocks-core/template"
 import { cutText } from "@runbooks/core/cut-text"
 import {
@@ -277,7 +277,7 @@ const renderGenerated = Effect.fnUntraced(function* (
   const fs = yield* FileSystem
   const renderer = yield* BoilerplateRenderer
   const name = fill(p.outputPath ?? DEFAULT_FILE, runSources(reads)).value
-  const redacted = (text: string) => withoutValues(text, reads.values, reads.outputs)
+  const redacted = (text: string) => withoutSensitiveValues(text, reads)
   const shown = redacted(name)
   const problem = filePathProblem(name, redacted)
   if (problem !== undefined) {
@@ -309,7 +309,7 @@ const write = (p: TaskProps, input: TaskInput<"output">) =>
         root: rootOf(p),
         noun: "file",
         renderer: "the template",
-        shown: (path) => withoutValues(path, input.values, input.outputs),
+        shown: (path) => withoutSensitiveValues(path, input),
       })
 
 function instruction(p: TaskProps, _reads: TaskReads, view?: InstructionView): Instruction {
