@@ -196,7 +196,7 @@ function LevelView({
               id={id}
               value={selected}
               onChange={(event) => choose(event.target.value)}
-              className="rounded-md border border-input bg-card px-2 py-1.5 text-sm text-foreground focus:border-ring focus:ring-2 focus:ring-ring focus:outline-none"
+              className="rounded-md border border-input bg-card py-1.5 pl-2 text-sm text-foreground focus:border-ring focus:ring-2 focus:ring-ring focus:outline-none"
             >
               <option value="">{`Select ${label.toLowerCase()}...`}</option>
               {level.folders.map((name) => (

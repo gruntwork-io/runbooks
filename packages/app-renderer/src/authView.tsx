@@ -570,6 +570,7 @@ function Targets({
       className="auth-targets"
     >
       <p className="form-label">{`Choose the ${level.label}:`}</p>
+      {state.hint === undefined ? null : <p className="auth-field-help">{state.hint}</p>}
       {searchable ? (
         <input
           type="search"
@@ -746,6 +747,18 @@ function SignIn({
         id={id}
         method={method}
         typed={typed.get(method.name)}
+        ownFields={
+          new Set(
+            method.fields
+              .filter((field) =>
+                methods.every(
+                  (other) =>
+                    other === method || other.fields.every((each) => each.name !== field.name),
+                ),
+              )
+              .map((field) => field.name),
+          )
+        }
         keep={(field, text) => keep(method.name, field, text)}
         send={send}
         pickPath={pickPath}
@@ -759,6 +772,7 @@ function MethodForm({
   id,
   method,
   typed,
+  ownFields,
   keep,
   send,
   pickPath,
@@ -767,6 +781,7 @@ function MethodForm({
   readonly id: string
   readonly method: Method
   readonly typed: ReadonlyMap<string, string> | undefined
+  readonly ownFields: ReadonlySet<string>
   readonly keep: (field: string, text: string) => void
   readonly send: (action: Action) => void
   readonly pickPath: (browse: PathBrowse) => Effect.Effect<PathPicked>
@@ -794,7 +809,10 @@ function MethodForm({
   }
   const fieldNamed = (name: string) => method.fields.find((field) => field.name === name)
   const unusable = canSignInWith(method) ? undefined : method.unavailable
-  const note = canSignInWith(method) ? method.unavailable : undefined
+  const filled =
+    method.unavailable?.kind === "notConfigured" &&
+    method.fields.some((field) => ownFields.has(field.name) && holds(field))
+  const note = canSignInWith(method) && !filled ? method.unavailable : undefined
   const ready =
     levels.ready &&
     method.fields.every((field) => !field.required || holds(field)) &&

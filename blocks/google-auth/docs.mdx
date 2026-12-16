@@ -231,6 +231,8 @@ Earlier versions also published `GOOGLE_APPLICATION_CREDENTIALS`, `CLOUDSDK_AUTH
 
 With `project`, the block uses only credentials that reach that project. Credentials that come with another project, as a service account key comes with its own, are refused. After a **Google Sign-In** it selects the project without asking, and credentials it finds that reach the project need no confirmation. Without it, the user chooses a project after a **Google Sign-In**.
 
+Pin `project`. The project is used for the API quota and billing of the calls Runbooks makes, so a block that leaves it out lets each user choose which project that is, and a line under **Choose the Project:** says so. A runbook that creates projects can't pin one that doesn't exist yet: pin `project` to the project that holds the OAuth client (see [Your own OAuth client](#your-own-oauth-client)), so the calls the runbook makes are counted and billed there, not in a project the user picks.
+
 A login that can't read the project the block pins is refused, and the block names the account and the project. Without `project`, a project Google refuses to let the account read is still used, and the card warns that commands that use it may be refused, naming the account and the project. When Google can't answer, the project is used with no warning, pinned or not. Choosing another project drops the warning.
 
 ## Scopes
@@ -279,7 +281,7 @@ With none of them, the provider takes the client from the environment Runbooks s
 
 These are separate from `GOOGLE_APPLICATION_CREDENTIALS`, which holds the credentials a sign-in makes.
 
-A block that gives a client offers the **Google Sign-In** tab whether or not the environment holds one, and so does a client typed into the tab. Where there is no client, in the props or the environment, the tab says why in a note, and its button stays, so the user finds out before a click and can still type a client in. A sign-in with none is refused in the same words, shown under the block.
+A block that gives a client offers the **Google Sign-In** tab whether or not the environment holds one, and so does a client typed into the tab. Where there is no client, in the props or the environment, the tab says why in a note, and its button stays, so the user finds out before a click and can still type a client in. The note goes once the user types or chooses a client in one of the tab's own fields. A sign-in with none is refused in the same words, shown under the block.
 
 ### Creating an OAuth client
 

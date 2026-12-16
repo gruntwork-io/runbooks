@@ -681,6 +681,7 @@ export interface CredentialRequest {
   readonly offersChange?: boolean
   readonly changeFixedFor?: { readonly [level: string]: ReadonlyArray<string> }
   readonly levelLooks?: { readonly [level: string]: LevelLook }
+  readonly levelHints?: { readonly [level: string]: string }
   readonly nothingFoundHint?: string
 }
 

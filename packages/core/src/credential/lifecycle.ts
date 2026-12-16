@@ -183,6 +183,7 @@ export const CredentialState = Schema.Union([
     identity: Schema.optionalKey(Identity),
     current: Schema.optionalKey(Schema.NullOr(Schema.String)),
     note: Schema.optionalKey(Schema.String),
+    hint: Schema.optionalKey(Schema.String),
     needsSignIn: Schema.optionalKey(
       Schema.Struct({ ...Target.fields, message: Schema.optionalKey(Schema.String) }),
     ),

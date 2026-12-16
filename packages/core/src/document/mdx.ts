@@ -57,6 +57,25 @@ export function parseMdx(
     return crowded.of === "nesting"
       ? { tooDeep: { start: crowded.at, end: crowded.at } }
       : { tooSlow: crowded }
+  const parsed = parseSource(source)
+  if (
+    !("problem" in parsed) ||
+    !parsed.problem.reason.startsWith("Expected a closing tag for `<details")
+  )
+    return parsed
+  const split = splitDetailsOpenings(source)
+  if (split === undefined) return parsed
+  const again = parseSource(split.source)
+  return "tree" in again ? { tree: positionedIn(again.tree, split.breaks) } : parsed
+}
+
+function parseSource(
+  source: string,
+):
+  | { readonly tree: MdxNode }
+  | { readonly tooDeep: Span }
+  | { readonly tooSlow: TooSlow }
+  | { readonly problem: SyntaxProblem } {
   const reading = expressionReader(MAX_NESTING)
   const processor = unified()
     .use(remarkParse)
@@ -71,6 +90,74 @@ export function parseMdx(
     if (error instanceof TooDeep) return { tooDeep: spanOf(error.node) }
     return refusedFor(reading) ?? { problem: syntaxProblem(error) }
   }
+}
+
+interface LineBreak {
+  readonly line: number
+  readonly column: number
+  readonly offset: number
+}
+
+const DETAILS_THEN_SUMMARY = /^( {0,3}<details(?:\s[^<>\n]*)?>)(?=[ \t]*<summary[\s>])/
+const FENCE = /^ {0,3}(`{3,}|~{3,})/
+
+/** MDX closes a `<details>` opened in a paragraph only in that paragraph, so a line opening `<details>` and `<summary>` together is broken after `<details>`. */
+function splitDetailsOpenings(
+  source: string,
+): { readonly source: string; readonly breaks: ReadonlyArray<LineBreak> } | undefined {
+  const breaks: LineBreak[] = []
+  const lines = source.split("\n")
+  let fence: string | undefined
+  let offset = 0
+  const split = lines.map((text, at) => {
+    const start = offset
+    offset += text.length + 1
+    const marker = FENCE.exec(text)?.[1]
+    if (fence !== undefined) {
+      if (
+        marker !== undefined &&
+        marker.startsWith(fence.slice(0, 1)) &&
+        marker.length >= fence.length
+      )
+        fence = undefined
+      return text
+    }
+    if (marker !== undefined) {
+      fence = marker
+      return text
+    }
+    const opening = DETAILS_THEN_SUMMARY.exec(text)?.[1]
+    if (opening === undefined) return text
+    breaks.push({ line: at + 1, column: opening.length + 1, offset: start + opening.length })
+    return `${opening}\n${text.slice(opening.length)}`
+  })
+  return breaks.length === 0 ? undefined : { source: split.join("\n"), breaks }
+}
+
+/** Gives each node the place it has in the source before `splitDetailsOpenings` broke its lines. */
+function positionedIn(tree: MdxNode, breaks: ReadonlyArray<LineBreak>): MdxNode {
+  const back = ({ line, column, offset }: Point): Point => {
+    const before = breaks.filter((at, index) => at.line + index + 1 <= line)
+    const last = before.at(-1)
+    const onSecondHalf = last !== undefined && last.line + before.length === line
+    return {
+      line: line - before.length,
+      column: onSecondHalf ? column + last.column - 1 : column,
+      ...(offset === undefined
+        ? {}
+        : { offset: offset - breaks.filter((at, index) => at.offset + index < offset).length }),
+    }
+  }
+  const pending: MdxNode[] = [tree]
+  for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+    if (node.position !== undefined)
+      Object.assign(node, {
+        position: { start: back(node.position.start), end: back(node.position.end) },
+      })
+    pending.push(...(node.children ?? []), ...(node.attributes ?? []))
+    if (typeof node.value === "object" && node.value !== null) pending.push(node.value)
+  }
+  return tree
 }
 
 function refusedFor(

@@ -132,6 +132,7 @@ export function LogView({
       block={block}
       named={idAsWritten ?? block}
       page={page}
+      status={status}
       running={running}
       open={open}
       onOpen={setOpen}
@@ -199,6 +200,7 @@ function RunLog({
   block,
   named,
   page,
+  status,
   running,
   open,
   onOpen,
@@ -208,6 +210,7 @@ function RunLog({
   readonly block: BlockView["block"]
   readonly named: string
   readonly page: LogPage
+  readonly status: BlockStatus | undefined
   readonly running: boolean
   readonly open: boolean
   readonly onOpen: (open: boolean) => void
@@ -506,6 +509,7 @@ function RunLog({
         <Maximized
           dialogRef={dialogRef}
           block={named}
+          status={status}
           onOpen={() => {
             if (find.open) {
               setFocusRequest((n) => n + 1)
