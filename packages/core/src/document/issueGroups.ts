@@ -11,7 +11,6 @@ export interface IssueGroup {
   readonly severity: "error" | "warning"
   readonly code: ConfigErrorCode | ConfigWarningCode
   readonly message: string
-  readonly file: string
   readonly expected?: string
   readonly received?: string
   readonly suggestion?: string
@@ -49,22 +48,13 @@ export function groupIssues(
     if (seen.has(same)) continue
     seen.add(same)
     const count = problem._tag === "ConfigError" ? (problem.rest ?? 1) : 1
-    const key = JSON.stringify([
-      severity,
-      code,
-      location.file,
-      message,
-      suggestion,
-      expected,
-      received,
-    ])
+    const key = JSON.stringify([severity, code, message, suggestion, expected, received])
     const found = groups.get(key)
     if (found === undefined)
       groups.set(key, {
         severity,
         code,
         message,
-        file: location.file,
         ...(expected === undefined ? {} : { expected }),
         ...(received === undefined ? {} : { received }),
         ...(suggestion === undefined ? {} : { suggestion }),
@@ -83,6 +73,18 @@ export function groupIssues(
   )
 }
 
-export const issueLines = ({ places }: Pick<IssueGroup, "places">): ReadonlyArray<number> => [
-  ...new Set(places.map(({ span }) => span.start.line)),
-]
+interface IssueSpot {
+  readonly file: string
+  readonly line: number
+  readonly block: Location["block"]
+}
+
+/** One spot for each file and line a group's places start on, with the first block found there. */
+export function issueSpots({ places }: Pick<IssueGroup, "places">): ReadonlyArray<IssueSpot> {
+  const spots = new Map<string, IssueSpot>()
+  for (const { file, span, block } of places) {
+    const key = JSON.stringify([file, span.start.line])
+    if (spots.get(key)?.block === undefined) spots.set(key, { file, line: span.start.line, block })
+  }
+  return [...spots.values()]
+}

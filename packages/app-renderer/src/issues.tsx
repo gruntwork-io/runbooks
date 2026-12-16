@@ -8,7 +8,7 @@ import {
   fileIn,
   groupIssues,
   type IssueGroup,
-  issueLines,
+  issueSpots,
 } from "@runbooks/core/protocol"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import { frameId, goToBlock, PagesContext } from "./blockLink.tsx"
@@ -21,17 +21,17 @@ export const WARNINGS_CLASS = "warnings"
 const MAX_LINES_SHOWN = 5
 
 interface Spot {
-  readonly line: number
+  readonly label: string
   readonly block: string | undefined
 }
 
 const decodeBlockId = Schema.decodeUnknownOption(BlockId)
 
-function spotsOf(group: IssueGroup): ReadonlyArray<Spot> {
-  return issueLines(group).map((line) => {
-    const id = group.places.find(({ span }) => span.start.line === line)?.block?.id
-    return { line, block: id === undefined ? undefined : Option.getOrUndefined(decodeBlockId(id)) }
-  })
+function spotsOf(group: IssueGroup, runbook: string): ReadonlyArray<Spot> {
+  return issueSpots(group).map(({ file, line, block }) => ({
+    label: file === runbook ? `line ${line}` : `${fileIn(file, runbook)}:${line}`,
+    block: block?.id === undefined ? undefined : Option.getOrUndefined(decodeBlockId(block.id)),
+  }))
 }
 
 function flash(element: Element, error: boolean) {
@@ -50,14 +50,11 @@ function flash(element: Element, error: boolean) {
 const counted = (n: number, noun: string): string => `${n} ${n === 1 ? noun : `${noun}s`}`
 
 function copiedLine(group: IssueGroup, runbook: string): string {
-  const lines = issueLines(group)
-  const where = `${lines.length === 1 ? "line" : "lines"} ${lines.join(", ")}`
-  const label =
-    group.file === runbook
-      ? `${where.charAt(0).toUpperCase()}${where.slice(1)}`
-      : `${fileIn(group.file, runbook)}, ${where}`
   const times = group.places.length > 1 ? ` (×${group.count})` : ""
-  return `${label}: ${group.message}${didYouMean(group)}${times}`
+  const where = spotsOf(group, runbook)
+    .map(({ label }) => label)
+    .join(", ")
+  return `${group.message}${didYouMean(group)}${times}: ${where}`
 }
 
 function Group({
@@ -69,28 +66,27 @@ function Group({
   readonly runbook: string
   readonly go: (block: string, error: boolean) => void
 }) {
-  const spots = spotsOf(group)
+  const spots = spotsOf(group, runbook)
   const left = spots.length - MAX_LINES_SHOWN
   return (
     <li className="issues-group">
       <span className="issues-message">{`${group.message}${didYouMean(group)}`}</span>
       {group.places.length > 1 ? <span className="issues-times">{`×${group.count}`}</span> : null}
       <span className="issues-lines">
-        {group.file === runbook ? null : `${fileIn(group.file, runbook)}: `}
-        {spots.slice(0, MAX_LINES_SHOWN).map(({ line, block }) =>
+        {spots.slice(0, MAX_LINES_SHOWN).map(({ label, block }) =>
           block === undefined ? (
-            <span key={line} className="issues-line">
-              {`line ${line}`}
+            <span key={label} className="issues-line">
+              {label}
             </span>
           ) : (
             <button
-              key={line}
+              key={label}
               type="button"
               className="issues-line"
               title="Scroll to this block"
               onClick={() => go(block, group.severity === "error")}
             >
-              {`line ${line}`}
+              {label}
             </button>
           ),
         )}
