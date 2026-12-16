@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
-import { readFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import path from "node:path"
 
 const ROOT = path.resolve(import.meta.dir, "..")
@@ -120,5 +121,76 @@ describe("the justfile", () => {
     const recipe = dump(ROOT).recipes[INSTALL]
     expect(recipe?.dependencies).toEqual([])
     expect(recipe?.body).toEqual([[INSTALL_BODY]])
+  })
+})
+
+describe("just test", () => {
+  const ranTest = (env: Readonly<Record<string, string>>) => {
+    const just = Bun.which("just")
+    if (just === null) throw new Error("just is not on PATH")
+    const stubs = mkdtempSync(path.join(tmpdir(), "just-test-stubs-"))
+    const home = mkdtempSync(path.join(tmpdir(), "just-test-home-"))
+    const called = path.join(stubs, "called")
+    writeFileSync(path.join(stubs, "just"), `#!/bin/sh\necho "just $*" >> "${called}"\n`, {
+      mode: 0o755,
+    })
+    writeFileSync(
+      path.join(stubs, "mise"),
+      '#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n',
+      { mode: 0o755 },
+    )
+    try {
+      const ran = Bun.spawnSync(
+        [
+          just,
+          "--justfile",
+          path.join(ROOT, "justfile"),
+          "--working-directory",
+          ROOT,
+          "--no-deps",
+          "test",
+        ],
+        {
+          env: {
+            PATH: [stubs, path.dirname(process.execPath), "/usr/bin", "/bin"].join(":"),
+            HOME: home,
+            TMPDIR: home,
+            ...env,
+          },
+          stdout: "pipe",
+          stderr: "pipe",
+          timeout: 60_000,
+        },
+      )
+      return {
+        exitCode: ran.exitCode,
+        stdout: ran.stdout.toString(),
+        calls: existsSync(called) ? readFileSync(called, "utf8") : "",
+      }
+    } finally {
+      rmSync(stubs, { recursive: true, force: true })
+      rmSync(home, { recursive: true, force: true })
+    }
+  }
+
+  it("runs the unit, e2e and docs tests first, and the baseline's fixtures only from its own body", () => {
+    const dependencies = dependenciesOf(ROOT).get("test") ?? []
+    expect(
+      ["test-unit", "test-e2e", "test-docs"].filter((recipe) => !dependencies.includes(recipe)),
+    ).toEqual([])
+    expect(dependencies).not.toContain("test-runbooks")
+  })
+
+  it("outside CI says it skipped the baseline's fixtures and how to run them, and runs no test-runbooks", () => {
+    const ran = ranTest({})
+    expect({ exitCode: ran.exitCode, calls: ran.calls }).toEqual({ exitCode: 0, calls: "" })
+    expect(ran.stdout).toContain("RUNBOOKS_REAL_CREDENTIALS=1 just test-runbooks")
+  })
+
+  it("runs test-runbooks in CI, or with RUNBOOKS_REAL_CREDENTIALS=1, and says nothing was skipped", () => {
+    expect([{ CI: "true" }, { RUNBOOKS_REAL_CREDENTIALS: "1" }].map(ranTest)).toEqual([
+      { exitCode: 0, stdout: "", calls: "just test-runbooks\n" },
+      { exitCode: 0, stdout: "", calls: "just test-runbooks\n" },
+    ])
   })
 })

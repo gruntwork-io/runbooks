@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { Effect } from "effect"
@@ -16,7 +16,9 @@ import {
   type CliRun,
   main,
   realEnvironment,
+  refusalOutsideCi,
   selectedFixtures,
+  skippedLineOutsideCi,
   testFilesOf,
   type Verdict,
   verdictOf,
@@ -285,6 +287,92 @@ describe("the fixture gate's environment", () => {
     const flag = FAKE_CREDENTIALS
     expect(realEnvironment({ PATH: "/bin", [flag]: "1" })).toEqual({ PATH: "/bin" })
     expect(realEnvironment({ PATH: "/bin" })).toEqual({ PATH: "/bin" })
+  })
+})
+
+describe("the fixture gate outside CI", () => {
+  const REAL = "RUNBOOKS_REAL_CREDENTIALS"
+  const cases: ReadonlyArray<Readonly<Record<string, string | undefined>>> = [
+    {},
+    { CI: undefined },
+    { CI: "" },
+    { CI: "false" },
+    { CI: "FALSE" },
+    { CI: "0" },
+    { [REAL]: "0" },
+    { [REAL]: "true" },
+    { CI: "true" },
+    { CI: "1" },
+    { [REAL]: "1" },
+    { CI: "false", [REAL]: "1" },
+    { CI: "true", [REAL]: "0" },
+  ]
+
+  it("goes on only when CI is set to anything but false or 0, in any case, or RUNBOOKS_REAL_CREDENTIALS is 1", () => {
+    expect(
+      cases.map((env) => [
+        JSON.stringify(env),
+        refusalOutsideCi({ PATH: "/usr/bin:/bin", ...env }) === undefined ? "goes on" : "refuses",
+      ]),
+    ).toEqual([
+      ["{}", "refuses"],
+      ["{}", "refuses"],
+      ['{"CI":""}', "refuses"],
+      ['{"CI":"false"}', "refuses"],
+      ['{"CI":"FALSE"}', "refuses"],
+      ['{"CI":"0"}', "refuses"],
+      [`{"${REAL}":"0"}`, "refuses"],
+      [`{"${REAL}":"true"}`, "refuses"],
+      ['{"CI":"true"}', "goes on"],
+      ['{"CI":"1"}', "goes on"],
+      [`{"${REAL}":"1"}`, "goes on"],
+      [`{"CI":"false","${REAL}":"1"}`, "goes on"],
+      [`{"CI":"true","${REAL}":"0"}`, "goes on"],
+    ])
+  })
+
+  it("says how to run the fixtures with fake sign-ins, and how to run them with the real logins on purpose", () => {
+    const message = refusalOutsideCi({}) ?? ""
+    expect(message).toContain("bun test baseline/step3Fixtures.test.ts")
+    expect(message).toContain(`${REAL}=1`)
+  })
+
+  it("gives `just test` one line saying it skipped the fixtures and how to run them, where it refuses, and none where it goes on", () => {
+    const skips = cases.filter((env) => skippedLineOutsideCi(env) !== undefined)
+    expect(skips).toEqual(cases.filter((env) => refusalOutsideCi(env) !== undefined))
+    expect(skips.length).toBeGreaterThan(0)
+    const line = skippedLineOutsideCi({}) ?? ""
+    expect(line).toContain(`${REAL}=1 just test-runbooks`)
+    expect(line).not.toContain("\n")
+  })
+
+  it("stops its entry with exit 1 and that message, before it reads the fixtures it is asked for or runs `runbooks test`", () => {
+    const home = mkdtempSync(path.join(tmpdir(), "gate-home-"))
+    const temp = mkdtempSync(path.join(tmpdir(), "gate-tmp-"))
+    try {
+      const ran = Bun.spawnSync(
+        [process.execPath, path.join(import.meta.dir, "fixtures.ts"), "testdata/not-a-fixture"],
+        {
+          cwd: path.resolve(import.meta.dir, "../.."),
+          env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: home, TMPDIR: temp },
+          stdout: "pipe",
+          stderr: "pipe",
+          timeout: 60_000,
+        },
+      )
+      const stderr = ran.stderr.toString()
+      expect({
+        exitCode: ran.exitCode,
+        stdout: ran.stdout.toString(),
+        temp: readdirSync(temp),
+        selected: stderr.includes("Not fixtures the baseline names"),
+      }).toEqual({ exitCode: 1, stdout: "", temp: [], selected: false })
+      expect(stderr).toContain("bun test baseline/step3Fixtures.test.ts")
+      expect(stderr).toContain(`${REAL}=1`)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+      rmSync(temp, { recursive: true, force: true })
+    }
   })
 })
 
