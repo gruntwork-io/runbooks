@@ -772,7 +772,7 @@ const notedReads = (sources: FillSources, found: Set<string>): FillSources => ({
   },
 })
 
-/** What a credential block's props are with each one that read a sensitive value shown masked, or undefined where a prop is no plain string. */
+/** What a credential block's props are with each one that read a sensitive value shown masked, or undefined where a prop is no plain string. They are not decoded again, so a credential block's `request` must take any text in a string prop, `<redacted>` among it. */
 const maskedPropsOf = (
   node: ConfiguredNode,
   props: unknown,
