@@ -1284,8 +1284,11 @@ function withNextRunShown(
   }
 }
 
-const ownerOf = (node: { readonly id?: BlockId; readonly tag: string }): string =>
-  node.id ?? node.tag
+const ownerOf = (node: {
+  readonly id?: BlockId
+  readonly tag: string
+  readonly index: number
+}): string => node.id ?? `${node.tag}@${node.index}`
 
 function markdownOf(
   owner: string,
@@ -2555,10 +2558,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   let savedReview: SavedReview | undefined
   let authoredTicks = authoredTicksOf(documentView)
   let savedTicks: ReadonlyMap<TickKey, boolean> = resume?.ticks ?? new Map()
-  let ticks: ReadonlyMap<TickKey, boolean> = new Map(
-    Array.from(savedTicks).filter(([tick]) => authoredTicks.has(tick)),
-  )
-  if (ticks.size === savedTicks.size) ticks = savedTicks
+  let ticks = savedTicks
   let savedRunbook = document.hash.runbook
   let sessionName = options.name
   let savedName = sessionName
