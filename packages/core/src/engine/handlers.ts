@@ -123,6 +123,7 @@ const handlers = EngineProtocol.toLayer(
       SetValues: engine.setValues,
       EnterOutputs: engine.enterOutputs,
       MarkDone: engine.markDone,
+      TickItem: engine.tickItem,
       ConfirmValues: engine.confirmValues,
       RunBlock: engine.runBlock,
       CancelBlock: engine.cancelBlock,

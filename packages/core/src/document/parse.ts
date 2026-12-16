@@ -52,6 +52,7 @@ import {
 import { ContentHash } from "./contentHash.ts"
 import { envNameProblem } from "./envName.ts"
 import { type FoundError, FoundErrors } from "./foundErrors.ts"
+import { tickedTree } from "./ticks.ts"
 import type { TreeNode } from "./tree.ts"
 import {
   type FileFact,
@@ -478,7 +479,11 @@ class Parse {
       document: {
         file: this.options.file,
         frontMatter: this.frontMatterRead,
-        tree: this.tree,
+        tree: tickedTree(
+          this.tree,
+          {},
+          (index) => this.blocks[index]?.id ?? this.blocks[index]?.tag,
+        ),
         blocks: blocks.map((walked) =>
           nodeOf(
             walked,

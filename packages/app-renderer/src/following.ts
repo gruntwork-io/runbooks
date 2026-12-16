@@ -19,6 +19,7 @@ import type {
   Settings,
   SetValuesResult,
   ShownView,
+  TickKey,
   TrustState,
   Unwatched,
 } from "@runbooks/core/protocol"
@@ -93,6 +94,7 @@ export interface Following {
     value: string | null,
   ) => Effect.Effect<string | undefined>
   readonly markDone: (block: BlockView["block"], done: boolean) => Effect.Effect<string | undefined>
+  readonly tick: (tick: TickKey, ticked: boolean) => Effect.Effect<void>
   readonly resolve: (
     block: BlockView["block"],
     approval: ApprovalId,
@@ -121,6 +123,7 @@ export const FollowingContext = createContext<Following>({
   enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
   enterOutput: () => Effect.succeed(undefined),
   markDone: () => Effect.succeed(undefined),
+  tick: () => Effect.void,
   resolve: () => Effect.succeed(undefined),
   trust: () => Effect.void,
   forgetTrust: () => Effect.void,
@@ -165,6 +168,25 @@ export function useShownViews(): ReadonlyMap<number, ShownView> | undefined {
   const { live } = useContext(FollowingContext)
   const select = () => live.get().shown
   return useSyncExternalStore(live.subscribe, select, select)
+}
+
+export function useTicks(): ReadonlyMap<TickKey, boolean> | undefined {
+  const { live } = useContext(FollowingContext)
+  const select = () => live.get().ticks
+  return useSyncExternalStore(live.subscribe, select, select)
+}
+
+export const NO_TICKS: ReadonlyMap<TickKey, boolean> = new Map()
+
+export function useTicking(): {
+  readonly ticks: ReadonlyMap<TickKey, boolean>
+  readonly onTick: (tick: TickKey, ticked: boolean) => void
+} {
+  const { tick } = useContext(FollowingContext)
+  return {
+    ticks: useTicks() ?? NO_TICKS,
+    onTick: (key, ticked) => Effect.runFork(tick(key, ticked)),
+  }
 }
 
 export function useDocument(): DocumentView | undefined {
@@ -309,6 +331,8 @@ export function followingOf(
           (said) => said,
         ),
       ),
+    tick: (tick, ticked) =>
+      inTurn.withPermit(Effect.ignore(engine.TickItem({ session, tick, ticked }))),
     resolve: (block, approval, approve) =>
       inTurn.withPermit(
         answered(

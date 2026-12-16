@@ -96,6 +96,7 @@ import {
   type SetValues,
   type EnterOutputs,
   type MarkDone,
+  type TickItem,
   TrustNotForgotten,
   type TrustSession,
   UnknownSequence,
@@ -190,6 +191,7 @@ export interface EngineShape {
   readonly setValues: Command<typeof SetValues, Caller>
   readonly enterOutputs: Command<typeof EnterOutputs, Caller>
   readonly markDone: Command<typeof MarkDone, Caller>
+  readonly tickItem: Command<typeof TickItem, Caller>
   readonly confirmValues: Command<typeof ConfirmValues, Caller>
   readonly runBlock: Command<typeof RunBlock, Caller>
   readonly cancelBlock: Command<typeof CancelBlock>
@@ -1328,6 +1330,11 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           markDone: Effect.fn("Engine.markDone")(function* ({ session, block, done }) {
             yield* personOnly("MarkDone")
             return yield* (yield* lookup(session)).markDone(block, done)
+          }),
+
+          tickItem: Effect.fn("Engine.tickItem")(function* ({ session, tick, ticked }) {
+            yield* personOnly("TickItem")
+            return yield* (yield* lookup(session)).tick(tick, ticked)
           }),
 
           confirmValues: Effect.fn("Engine.confirmValues")(function* ({ session, block }) {
