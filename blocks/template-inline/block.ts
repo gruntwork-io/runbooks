@@ -42,6 +42,7 @@ import {
   fillText,
   type FilledText,
   type FillSources,
+  NOT_DONE,
   viewFillSources,
 } from "@runbooks/core/document/fill"
 import {
@@ -250,14 +251,12 @@ const failed = (message: string) => new TaskFailed({ message })
 
 const runSources = (reads: TaskReads): FillSources => ({
   input: ([name, ...keys], decides) => {
-    const held = name === undefined ? undefined : reads.values.get(name)
-    if (name === undefined || held === undefined) return undefined
+    if (name === undefined) return undefined
+    const held = reads.values.get(name)
+    const pending = reads.pending?.has(name) === true
+    if (held === undefined) return pending ? NOT_DONE : undefined
     return filledRead(
-      decidedRead(
-        valueAt(Redacted.value(held), keys),
-        reads.pending?.has(name) === true ? "notDone" : "done",
-        decides,
-      ),
+      decidedRead(valueAt(Redacted.value(held), keys), pending ? "notDone" : "done", decides),
       "",
     )
   },
