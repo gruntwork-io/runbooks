@@ -1,7 +1,23 @@
 import { describe, expect, it } from "bun:test"
-import { Schema } from "effect"
+import { Effect, Layer, Redacted, Schema } from "effect"
+import { BlockId } from "@runbooks/blocks-core/contract"
 import { blocksOf } from "@runbooks/blocks-core/registry"
+import { type FakeScript, fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import { MASK } from "@runbooks/core/domain/exec/outputValues"
+import { serveEngine } from "@runbooks/core/handlers"
+import { FileSystem } from "@runbooks/core/services/FileSystem"
+import type { CredentialAction, CredentialState } from "@runbooks/core/credential/lifecycle"
+import { type TrustedSession, openTrusted } from "@runbooks/core/test-utils/credentialSession"
+import { firstLeak } from "@runbooks/core/test-utils/secretLeaks"
+import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
+import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
+import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
+import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
+import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { asCredential } from "@runbooks/core/test-utils/views"
+import * as fakes from "./fakes.ts"
+import { googleFake } from "./google-auth/fake.ts"
 import * as registry from "./index.ts"
 
 const credentialBlocks = Object.keys(registry).flatMap((tag) =>
@@ -37,6 +53,195 @@ describe("a credential block's request, given props where a prop that read a sen
       it("takes <redacted> in every string prop at once, without throwing", () => {
         const all = Object.fromEntries(props.map((prop) => [prop, MASK]))
         expect(() => block.request(all as never)).not.toThrow()
+      })
+    })
+  }
+})
+
+const RUNBOOK = "/rb/runbook.mdx"
+const blockId = Schema.decodeSync(BlockId)
+
+const GCLOUD_USER = "fake-gcloud@example.com"
+
+interface Listing {
+  readonly provider: string
+  readonly script: FakeScript
+  readonly prop: string
+  readonly method: string
+  readonly field: string
+  readonly held: string
+}
+
+const LISTINGS: ReadonlyArray<Listing> = [
+  {
+    provider: "aws",
+    script: fakes.aws,
+    prop: "ssoRoleName",
+    method: "profile",
+    field: "profile",
+    held: "fake-dev",
+  },
+  {
+    provider: "google",
+    script: googleFake({
+      configurations: [
+        { name: "prod-config-01", account: GCLOUD_USER },
+        { name: "dev", account: GCLOUD_USER },
+      ],
+      adc: { kind: "user", account: GCLOUD_USER },
+    }),
+    prop: "gcloudConfiguration",
+    method: "gcloud",
+    field: "configuration",
+    held: "prod-config-01",
+  },
+]
+
+const trusted = <A>(
+  tag: string,
+  fake: { readonly provider: string; readonly script: FakeScript },
+  runbook: string,
+  use: (s: TrustedSession) => Effect.Effect<A, unknown>,
+): Promise<A> => {
+  const block = credentialBlocks.find((each) => each.name === tag)
+  if (block === undefined) throw new Error(`No credential block is named ${tag}.`)
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        return yield* use(yield* openTrusted(RUNBOOK))
+      }).pipe(
+        Effect.provide(
+          serveEngine({
+            registry: { ...TOY_REGISTRY, [tag]: block },
+            appVersion: "0.31.0",
+            workingFolders: "/work",
+            stateFolders: "/state",
+            processEnvironment: { PATH: "/usr/bin:/bin", HOME: "/home/someone" },
+          }),
+        ),
+        Effect.provide(fakeCredentialProviders({ [fake.provider]: fake.script })),
+        Effect.provide(testSettingsStore()),
+        Effect.provide(makeTestBoilerplate()),
+        Effect.provide(makeTestGitClient()),
+        Effect.provide(testSessionStore()),
+        Effect.provide(makeTestSpawner()),
+        Effect.provide(
+          Layer.succeed(
+            FileSystem,
+            testFileSystem({ [RUNBOOK]: runbook }, [
+              "/rb",
+              "/state",
+              "/state/s1",
+              "/state/s1/login",
+            ]),
+          ),
+        ),
+      ),
+    ),
+  )
+}
+
+const runbookFor = (tag: string, { prop, held }: Listing) =>
+  [
+    `<Form id="cfg">\n\`\`\`yaml\n- name: c\n  type: string\n  sensitive: true\n  default: ${held}\n\`\`\`\n</Form>`,
+    `<${tag} id="login" title="Sign in" detectCredentials={false} ${prop}="{{ .inputs.c }}" inputsId="cfg" />`,
+  ].join("\n\n")
+
+const credentialOf = (s: TrustedSession) =>
+  Effect.map(s.view("login"), (view) => asCredential(view).credential)
+
+const settled = (s: TrustedSession, done: (state: CredentialState) => boolean) =>
+  Effect.gen(function* () {
+    for (let tries = 0; tries < 200; tries++) {
+      const state = yield* credentialOf(s)
+      if (state !== undefined && done(state)) return state
+      yield* s.client.WaitForBlock({
+        session: s.session,
+        block: blockId("login"),
+        timeoutMillis: 50,
+      })
+    }
+    return yield* Effect.die(new Error("The block never got there."))
+  })
+
+const signIn = (s: TrustedSession, { method, field }: Listing, text: string) =>
+  s.client.ActOnCredential({
+    session: s.session,
+    block: blockId("login"),
+    action: {
+      _tag: "SignIn",
+      method,
+      fields: { [field]: Redacted.make(text) },
+    } satisfies CredentialAction,
+  })
+
+const everythingRead = (s: TrustedSession) =>
+  Effect.gen(function* () {
+    const view = yield* s.view("login")
+    const document = yield* s.document()
+    const sent = yield* s.sent()
+    return JSON.stringify([view, document, sent])
+  })
+
+describe("a credential block that reads a sensitive input a provider also lists as a choice", () => {
+  for (const listing of LISTINGS) {
+    const block = credentialBlocks.find((each) => each.provider === listing.provider)
+    if (block === undefined) throw new Error(`No credential block uses ${listing.provider}.`)
+    const run = <A>(use: (s: TrustedSession) => Effect.Effect<A, unknown>) =>
+      trusted(block.name, listing, runbookFor(block.name, listing), use)
+
+    describe(listing.provider, () => {
+      it("lists the choice masked in its value and label, with the real one in no view, document or event", async () => {
+        const [choices, text] = await run((s) =>
+          Effect.gen(function* () {
+            const state = yield* settled(s, (each) => each._tag === "SignedOut")
+            const field =
+              state._tag === "SignedOut"
+                ? state.methods
+                    .find((each) => each.name === listing.method)
+                    ?.fields.find((each) => each.name === listing.field)
+                : undefined
+            return [field?.choices, yield* everythingRead(s)] as const
+          }),
+        )
+        expect(
+          choices?.some((choice) => choice.value === MASK && choice.label.includes(MASK)),
+        ).toBe(true)
+        expect(choices?.some((choice) => choice.value === listing.held)).toBe(false)
+        expect(firstLeak(text, [listing.held])).toBeUndefined()
+      })
+
+      it("signs in with the real choice when the form sends the masked one, and leaks it nowhere after", async () => {
+        const [state, text] = await run((s) =>
+          Effect.gen(function* () {
+            yield* settled(s, (each) => each._tag === "SignedOut")
+            expect(yield* signIn(s, listing, MASK)).toEqual({ _tag: "Accepted" })
+            const now = yield* settled(
+              s,
+              (each) =>
+                each._tag !== "SignedOut" && each._tag !== "SigningIn" && each._tag !== "Detecting",
+            )
+            return [now._tag, yield* everythingRead(s)] as const
+          }),
+        )
+        expect(["Found", "Confirming", "ChoosingTarget", "Ready"]).toContain(state)
+        expect(firstLeak(text, [listing.held])).toBeUndefined()
+      })
+
+      it("sends a value that is no choice as typed, which the provider refuses in its own words", async () => {
+        const message = await run((s) =>
+          Effect.gen(function* () {
+            yield* settled(s, (each) => each._tag === "SignedOut")
+            yield* signIn(s, listing, "no-such-choice")
+            const now = yield* settled(
+              s,
+              (each) => each._tag === "SignedOut" && each.lastError !== undefined,
+            )
+            return now._tag === "SignedOut" ? (now.lastError?.message ?? "") : ""
+          }),
+        )
+        expect(message).toContain("no-such-choice")
+        expect(firstLeak(message, [listing.held])).toBeUndefined()
       })
     })
   }

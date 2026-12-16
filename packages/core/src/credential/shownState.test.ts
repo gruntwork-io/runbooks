@@ -336,6 +336,71 @@ describe("shownState", () => {
     })
   })
 
+  describe("the choices of a sign-in form's field", () => {
+    const profiled = (): MethodView => ({
+      ...method(),
+      fields: [
+        {
+          name: "profile",
+          label: "Profile",
+          required: true,
+          secret: false,
+          choices: [
+            { value: SECRET, label: `${SECRET} (default)` },
+            { value: "plain-profile", label: "plain profile" },
+          ],
+        },
+        { name: "region", label: "Region", required: false, secret: false },
+      ],
+    })
+
+    it("shows a held value in a choice's value and label as <redacted>, and the real value appears nowhere", () => {
+      const result = as(shown({ _tag: "SignedOut", methods: [profiled()] }), "SignedOut")
+      expect(result.methods[0]?.fields[0]?.choices).toEqual([
+        { value: MASK, label: `${MASK} (default)` },
+        { value: "plain-profile", label: "plain profile" },
+      ])
+      expect(firstLeak(textOf(result), [SECRET])).toBeUndefined()
+    })
+
+    it("does the same in a Switching state, and leaves a field without choices as it is", () => {
+      const result = as(
+        shown({
+          _tag: "Switching",
+          identity: identity(),
+          source: "env",
+          methods: [profiled()],
+          choices: [],
+        }),
+        "Switching",
+      )
+      expect(result.methods[0]?.fields[0]?.choices?.[0]).toEqual({
+        value: MASK,
+        label: `${MASK} (default)`,
+      })
+      expect(result.methods[0]?.fields[1]).toEqual(profiled().fields[1])
+    })
+
+    it("shows a choice in another case, and leaves the choices as they are when nothing is held", () => {
+      const upper: MethodView = {
+        ...profiled(),
+        fields: [
+          {
+            name: "profile",
+            label: "Profile",
+            required: true,
+            secret: false,
+            choices: [{ value: SECRET.toUpperCase(), label: SECRET.toLowerCase() }],
+          },
+        ],
+      }
+      const result = as(shown({ _tag: "SignedOut", methods: [upper] }), "SignedOut")
+      expect(result.methods[0]?.fields[0]?.choices).toEqual([{ value: MASK, label: MASK }])
+      const nothing = as(shown({ _tag: "SignedOut", methods: [profiled()] }, []), "SignedOut")
+      expect(nothing.methods[0]?.fields[0]?.choices?.[0]?.value).toBe(SECRET)
+    })
+  })
+
   it("masks a SigningInTo state's chosen target, and leaves a role purpose, its url and its code as they are", () => {
     const base = {
       _tag: "SigningInTo" as const,

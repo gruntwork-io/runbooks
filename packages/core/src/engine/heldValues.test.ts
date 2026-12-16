@@ -1787,3 +1787,280 @@ describe("a pin the login does not meet", () => {
     expect(message).toBe("The block pins account 111; arn:cloud::222:role/Admin is at no account.")
   })
 })
+
+describe("a sign-in form's field that lists choices, where a choice is a held value", () => {
+  const UPPER = HELD.toUpperCase()
+  const profiles = (...values: ReadonlyArray<string>): ProviderInfo => ({
+    ...INFO,
+    methods: [
+      {
+        name: "sso",
+        label: "SSO",
+        fields: [
+          {
+            name: "profile",
+            label: "Profile",
+            required: true,
+            secret: false,
+            choices: values.map((value) => ({ value, label: `Profile ${value}` })),
+          },
+        ],
+      },
+    ],
+  })
+  const runbook = (attributes = "") =>
+    `${formOf()}\n\n<CloudLogin id="cloud" detect={false} region="${READS}"${attributes} inputsId="config" />`
+  const SIGN_IN = (profile: string): CredentialAction => ({
+    _tag: "SignIn",
+    method: "sso",
+    fields: { profile: Redacted.make(profile) },
+  })
+  const scripted = (...values: ReadonlyArray<string>) => ({
+    cloud: cloud({
+      info: profiles(...values),
+      signIn: () => Stream.make(signedIn(who("111"))),
+      targets: () => Effect.succeed([{ id: "Admin", name: "Admin" }]),
+      select: (targets) => Effect.succeed(who("111", targets["role"])),
+    }),
+  })
+  const profileGiven = () => {
+    const [, fields] = argsOf("cloud", "signIn").at(-1) ?? []
+    const given = (fields as Record<string, Redacted.Redacted<string>> | undefined)?.["profile"]
+    return given === undefined ? undefined : Redacted.value(given)
+  }
+  const signIns = () => argsOf("cloud", "signIn").length
+
+  it("lists the choice masked in its value and label, and holds the real one nowhere a client reads", async () => {
+    let read = ""
+    await withCloud(runbook(), scripted(HELD, "plain-profile"), (rb) =>
+      Effect.gen(function* () {
+        const state = yield* rb.until("cloud", "SignedOut")
+        expect(state._tag === "SignedOut" && state.methods[0]?.fields[0]?.choices).toEqual([
+          { value: MASK, label: `Profile ${MASK}` },
+          { value: "plain-profile", label: "Profile plain-profile" },
+        ])
+        read = yield* clientsRead(rb, "cloud")
+      }),
+    )
+    noHeldValueIn(read)
+    noHeldValueIn(eventsText())
+  })
+
+  it("signs in with the real choice when the form sends the masked one, and passes a real choice through", async () => {
+    await withCloud(runbook(), scripted(HELD, "plain-profile"), (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "SignedOut")
+        expect(yield* rb.act("cloud", SIGN_IN(MASK))).toEqual({ _tag: "Accepted" })
+        yield* rb.until("cloud", "Ready")
+      }),
+    )
+    expect(profileGiven()).toBe(HELD)
+    calls = []
+    await withCloud(runbook(), scripted(HELD, "plain-profile"), (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "SignedOut")
+        yield* rb.act("cloud", SIGN_IN("plain-profile"))
+        yield* rb.until("cloud", "Ready")
+      }),
+    )
+    expect(profileGiven()).toBe("plain-profile")
+    noHeldValueIn(eventsText())
+  })
+
+  it("passes a value that is no choice and masks like none, as typed", async () => {
+    await withCloud(runbook(), scripted(HELD, "plain-profile"), (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "SignedOut")
+        yield* rb.act("cloud", SIGN_IN("typed-elsewhere"))
+        yield* rb.until("cloud", "Ready")
+      }),
+    )
+    expect(profileGiven()).toBe("typed-elsewhere")
+  })
+
+  it("refuses the masked text of two choices that mask alike, naming the field and the count, and asks the provider nothing", async () => {
+    let refused: unknown
+    let after: unknown
+    await withCloud(runbook(), scripted(HELD, UPPER), (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "SignedOut")
+        refused = yield* rb.act("cloud", SIGN_IN(MASK))
+        after = asCredential(yield* rb.view("cloud")).credential?._tag
+      }),
+    )
+    expect(refused).toMatchObject({
+      _tag: "NotOffered",
+      field: "id",
+      value: null,
+      offered: [],
+      message: expect.stringContaining(`Profile: 2 of its choices show as ${MASK}`),
+    })
+    expect(after).toBe("SignedOut")
+    expect(signIns()).toBe(0)
+    noHeldValueIn(JSON.stringify(refused))
+  })
+
+  it("refuses an agent's sign-in with two such choices before it asks for approval", async () => {
+    let refused: unknown
+    await withCloud(
+      runbook(),
+      scripted(HELD, UPPER),
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          refused = yield* asAgent(rb.act("cloud", SIGN_IN(MASK)))
+        }),
+      { agents: true },
+    )
+    expect(refused).toMatchObject({ _tag: "NotOffered", field: "id", value: null })
+    expect(signIns()).toBe(0)
+  })
+
+  it("takes a masked text that is a real choice itself as that choice, so one real choice wins over another's mask", async () => {
+    await withCloud(runbook(), scripted(HELD, MASK), (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "SignedOut")
+        expect(yield* rb.act("cloud", SIGN_IN(MASK))).toEqual({ _tag: "Accepted" })
+        yield* rb.until("cloud", "Ready")
+      }),
+    )
+    expect(profileGiven()).toBe(MASK)
+  })
+
+  it("signs in with an untouched held default that masks like a choice, rather than refusing the choices as alike", async () => {
+    await withCloud(
+      runbook(` defaults={{ sso: { profile: "${READS}" } }}`),
+      scripted(HELD, UPPER),
+      (rb) =>
+        Effect.gen(function* () {
+          const state = yield* rb.until("cloud", "SignedOut")
+          expect(state._tag === "SignedOut" && state.methods[0]?.defaults).toEqual({
+            profile: MASK,
+          })
+          expect(yield* rb.act("cloud", SIGN_IN(MASK))).toEqual({ _tag: "Accepted" })
+          yield* rb.until("cloud", "Ready")
+        }),
+    )
+    expect(profileGiven()).toBe(HELD)
+  })
+})
+
+describe("a sign-in default the masker changes without its being a held value", () => {
+  const OTHER = "tok-OTHER-secret-9876"
+  const TEXTS: ReadonlyArray<readonly [string, string]> = [
+    ["a token= parameter", "https://start.example/?token=abcdef1234567890"],
+    ["a password in a URL", "https://admin:s3cretPassw0rd@start.example/path"],
+    ["an Authorization header", "Authorization: Bearer abc123def456ghi789"],
+    ["a registered secret", `https://start.example/${OTHER}`],
+  ]
+  const runbook = `${formOf()}\n\n<HeldLogin id="cloud" levelFields={{ account: "startUrl" }} inputsId="config" />`
+  const SSO = (startUrl: string): Extract<CredentialAction, { readonly _tag: "SignIn" }> => ({
+    _tag: "SignIn",
+    method: "sso",
+    fields: { startUrl: Redacted.make(startUrl) },
+  })
+  const wanting = (id: string) =>
+    cloud({
+      detect: () =>
+        Effect.fail(
+          credentialError("interactionRequired", "It wants multi-factor authentication.", {
+            interaction: { level: "account", id, name: "Account" },
+          }),
+        ),
+      signIn: () => Stream.make(signedIn(who("111"))),
+      targets: () => Effect.succeed([{ id: "Admin", name: "Admin" }]),
+      select: (targets) => Effect.succeed(who("111", targets["role"])),
+    })
+  const startUrlGiven = () => {
+    const [, fields] = argsOf("cloud", "signIn").at(-1) ?? []
+    const given = (fields as Record<string, Redacted.Redacted<string>> | undefined)?.["startUrl"]
+    return given === undefined ? undefined : Redacted.value(given)
+  }
+
+  beforeEach(() => registerSecret(OTHER))
+  afterEach(clearRegisteredSecrets)
+
+  for (const [kind, real] of TEXTS) {
+    it(`shows the target holding ${kind} masked, and signs in with the real text when the form sends what it was shown`, async () => {
+      let shown = ""
+      await withCloud(runbook, { cloud: wanting(real) }, (rb) =>
+        Effect.gen(function* () {
+          const state = yield* rb.until("cloud", "SignedOut")
+          shown = (state._tag === "SignedOut" && state.methods[0]?.defaults["startUrl"]) || ""
+          yield* rb.act("cloud", SSO(shown))
+          yield* rb.until("cloud", "Ready")
+        }),
+      )
+      expect(shown).not.toBe("")
+      expect(shown).not.toBe(real)
+      expect(startUrlGiven()).toBe(real)
+    })
+
+    it(`signs in with what the person typed over the default holding ${kind}, as typed`, async () => {
+      await withCloud(runbook, { cloud: wanting(real) }, (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          yield* rb.act("cloud", SSO("https://typed.example/start"))
+          yield* rb.until("cloud", "Ready")
+        }),
+      )
+      expect(startUrlGiven()).toBe("https://typed.example/start")
+    })
+  }
+
+  it("maps the shown default back in a Switching state as well", async () => {
+    const real = TEXTS[1]![1]
+    let signIns = 0
+    const FORM_INFO: ProviderInfo = {
+      ...INFO,
+      levels: [{ name: "host", label: "Host", chosen: "beforeSignIn" }],
+    }
+    const atHost = (host: string): Identity => ({
+      principal: "octocat",
+      kind: "user",
+      method: "sso",
+      targets: { host: { id: host, name: host } },
+    })
+    await withCloud(
+      `${formOf()}\n\n<HeldLogin id="cloud" form levelFields={{ host: "startUrl" }} inputsId="config" />`,
+      {
+        cloud: cloud({
+          info: FORM_INFO,
+          detect: () => found(atHost("github.com")),
+          targets: () =>
+            Effect.succeed([
+              { id: "github.com", name: "GitHub" },
+              { id: "gitlab.com", name: "GitLab" },
+            ]),
+          signIn: (_method, _fields, { pins }) =>
+            ++signIns === 1
+              ? Stream.fail(
+                  credentialError("interactionRequired", "It wants more.", {
+                    interaction: { level: "host", id: real, name: "Host" },
+                  }),
+                )
+              : Stream.make(signedIn(atHost(pins["host"] ?? ""))),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Found")
+          yield* rb.act("cloud", { _tag: "Confirm" })
+          yield* rb.until("cloud", "Ready")
+          yield* rb.act("cloud", { _tag: "Switch", level: "host" })
+          yield* rb.until("cloud", "Switching")
+          yield* rb.act("cloud", {
+            ...SSO("first.example"),
+            targets: { host: "gitlab.com" },
+          })
+          yield* rb.until("cloud", "SigningIn")
+          const state = yield* rb.until("cloud", "Switching")
+          const shown = (state._tag === "Switching" && state.methods[0]?.defaults["startUrl"]) || ""
+          expect(shown).not.toBe(real)
+          yield* rb.act("cloud", { ...SSO(shown), targets: { host: "gitlab.com" } })
+          yield* rb.until("cloud", "Ready")
+        }),
+    )
+    expect(startUrlGiven()).toBe(real)
+  })
+})
