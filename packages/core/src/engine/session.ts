@@ -234,7 +234,6 @@ import {
   resumeValues,
   savedValuesOf,
   unreviewedOf,
-  valuesOf,
 } from "./form.ts"
 import {
   type CredentialSlot,
@@ -3021,14 +3020,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     node.index,
   ]
 
-  const valuesFor = (slot: Slot): TaskValues =>
-    new Map(
-      valueSourcesOf(slot.node).flatMap((index) => {
-        const form = readFormAt(index)
-        return form === undefined ? [] : Array.from(valuesOf(form, formSourcesOf(index)))
-      }),
-    )
-
   const inheritsAt = (index: number): boolean => {
     const node = document.blocks[index]
     return node !== undefined && inheritsFields(node)
@@ -3651,7 +3642,15 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   const readsFor = (slot: Slot): TaskReads => {
     const reader = referenceReaderOf(slot)
-    const values = valuesFor(slot)
+    const held = new Map(
+      valueSourcesOf(slot.node).flatMap((index) => {
+        const form = readFormAt(index)
+        return form === undefined ? [] : Array.from(heldValuesOf(form, formSourcesOf(index)))
+      }),
+    )
+    const values: TaskValues = new Map(
+      Array.from(held, ([name, value]) => [name, Redacted.make(reveal(value))] as const),
+    )
     const outputs: BlockOutputs = new Map(
       slot.readsOutputs.map((read) => {
         const target = slotAt.get(read.index)
@@ -3673,9 +3672,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       outputs,
       sensitive: {
         values: new Set(
-          Array.from(values.keys()).filter(
-            (name) => reader({ _tag: "Input", path: [name] }).sensitive,
-          ),
+          Array.from(held).flatMap(([name, value]) => (value.sensitive ? [name] : [])),
         ),
         outputs: new Map(
           Array.from(outputs, ([block, keys]) => [
