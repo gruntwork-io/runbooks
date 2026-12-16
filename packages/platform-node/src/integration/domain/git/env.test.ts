@@ -62,13 +62,13 @@ describe("gitSpawnEnv", () => {
   isolateEnv(["GIT_SSH_COMMAND", "GIT_SSH"])
 
   it("forces ssh into batch mode with strict host-key checking", () => {
-    const env = gitSpawnEnv(process.env)
+    const env = gitSpawnEnv(process.env, process.platform)
     expect(env.GIT_SSH_COMMAND).toContain("BatchMode=yes")
     expect(env.GIT_SSH_COMMAND).toContain("StrictHostKeyChecking=yes")
   })
 
   it("has git give up on an http transfer that sends nothing for 30 seconds", () => {
-    const env = gitSpawnEnv(process.env)
+    const env = gitSpawnEnv(process.env, process.platform)
     expect(env.GIT_HTTP_LOW_SPEED_LIMIT).toBe("1")
     expect(env.GIT_HTTP_LOW_SPEED_TIME).toBe("30")
   })
@@ -76,7 +76,7 @@ describe("gitSpawnEnv", () => {
   it("keeps a stall bound the app's environment sets", () => {
     process.env.GIT_HTTP_LOW_SPEED_LIMIT = "1000"
     process.env.GIT_HTTP_LOW_SPEED_TIME = "120"
-    const env = gitSpawnEnv(process.env)
+    const env = gitSpawnEnv(process.env, process.platform)
     delete process.env.GIT_HTTP_LOW_SPEED_LIMIT
     delete process.env.GIT_HTTP_LOW_SPEED_TIME
     expect(env.GIT_HTTP_LOW_SPEED_LIMIT).toBe("1000")
@@ -84,59 +84,69 @@ describe("gitSpawnEnv", () => {
   })
 
   it("has ssh give up on a host that doesn't connect, or stops answering, within 30 seconds", () => {
-    const env = gitSpawnEnv(process.env)
+    const env = gitSpawnEnv(process.env, process.platform)
     expect(env.GIT_SSH_COMMAND).toContain("-o ConnectTimeout=30")
     expect(env.GIT_SSH_COMMAND).toContain("-o ServerAliveInterval=15 -o ServerAliveCountMax=2")
   })
 
   it("disables git's own interactive credential prompt", () => {
-    expect(gitSpawnEnv(process.env).GIT_TERMINAL_PROMPT).toBe("0")
+    expect(gitSpawnEnv(process.env, process.platform).GIT_TERMINAL_PROMPT).toBe("0")
   })
 
   it("preserves the inherited environment so git/ssh still find PATH, HOME, and the ssh-agent", () => {
-    process.env.SSH_AUTH_SOCK = "/tmp/agent.test.sock"
-    const env = gitSpawnEnv(process.env)
-    expect(env.PATH).toBe(process.env.PATH)
-    expect(env.HOME).toBe(process.env.HOME)
-    expect(env.SSH_AUTH_SOCK).toBe("/tmp/agent.test.sock")
-    delete process.env.SSH_AUTH_SOCK
+    const env = gitSpawnEnv(
+      {
+        ...process.env,
+        PATH: "/opt/git/bin:/usr/bin:/bin",
+        HOME: "/home/me",
+        SSH_AUTH_SOCK: "/tmp/agent.test.sock",
+      },
+      process.platform,
+    )
+    expect(env).toMatchObject({
+      PATH: "/opt/git/bin:/usr/bin:/bin",
+      HOME: "/home/me",
+      SSH_AUTH_SOCK: "/tmp/agent.test.sock",
+    })
   })
 
   it("overrides any inherited values that would re-enable prompting", () => {
     process.env.GIT_TERMINAL_PROMPT = "1"
-    expect(gitSpawnEnv(process.env).GIT_TERMINAL_PROMPT).toBe("0")
+    expect(gitSpawnEnv(process.env, process.platform).GIT_TERMINAL_PROMPT).toBe("0")
     delete process.env.GIT_TERMINAL_PROMPT
   })
 
   describe("wraps the ssh client the user's git would run", () => {
     it("runs plain ssh when nothing else is configured", () => {
-      expect(gitSpawnEnv(process.env).GIT_SSH_COMMAND).toBe(`ssh ${SSH_OPTIONS}`)
+      expect(gitSpawnEnv(process.env, process.platform).GIT_SSH_COMMAND).toBe(`ssh ${SSH_OPTIONS}`)
     })
 
     it("keeps an inherited GIT_SSH_COMMAND and appends the batch flags", () => {
       // ssh keeps the first value it sees for an option, so the user's own flags, which come first, still win.
       process.env.GIT_SSH_COMMAND = "ssh -i /keys/id_work"
-      expect(gitSpawnEnv(process.env).GIT_SSH_COMMAND).toBe(`ssh -i /keys/id_work ${SSH_OPTIONS}`)
+      expect(gitSpawnEnv(process.env, process.platform).GIT_SSH_COMMAND).toBe(
+        `ssh -i /keys/id_work ${SSH_OPTIONS}`,
+      )
     })
 
     it("wraps the core.sshCommand it is given", () => {
-      expect(gitSpawnEnv(process.env, "ssh -i /keys/id_work").GIT_SSH_COMMAND).toBe(
-        `ssh -i /keys/id_work ${SSH_OPTIONS}`,
-      )
+      expect(
+        gitSpawnEnv(process.env, process.platform, "ssh -i /keys/id_work").GIT_SSH_COMMAND,
+      ).toBe(`ssh -i /keys/id_work ${SSH_OPTIONS}`)
     })
 
     it("ranks an inherited GIT_SSH_COMMAND over core.sshCommand, as git does", () => {
       process.env.GIT_SSH_COMMAND = "ssh -i /keys/from-env"
-      expect(gitSpawnEnv(process.env, "ssh -i /keys/from-config").GIT_SSH_COMMAND).toBe(
-        `ssh -i /keys/from-env ${SSH_OPTIONS}`,
-      )
+      expect(
+        gitSpawnEnv(process.env, process.platform, "ssh -i /keys/from-config").GIT_SSH_COMMAND,
+      ).toBe(`ssh -i /keys/from-env ${SSH_OPTIONS}`)
     })
 
     it("ranks core.sshCommand over GIT_SSH, as git does", () => {
       process.env.GIT_SSH = "/opt/putty/plink"
-      expect(gitSpawnEnv(process.env, "ssh -i /keys/id_work").GIT_SSH_COMMAND).toBe(
-        `ssh -i /keys/id_work ${SSH_OPTIONS}`,
-      )
+      expect(
+        gitSpawnEnv(process.env, process.platform, "ssh -i /keys/id_work").GIT_SSH_COMMAND,
+      ).toBe(`ssh -i /keys/id_work ${SSH_OPTIONS}`)
     })
 
     it.each([
@@ -147,13 +157,15 @@ describe("gitSpawnEnv", () => {
       (gitSsh, expected) => {
         // GIT_SSH is a bare program run without a shell, so the path is quoted to stay one word.
         process.env.GIT_SSH = gitSsh
-        expect(gitSpawnEnv(process.env).GIT_SSH_COMMAND).toBe(expected)
+        expect(gitSpawnEnv(process.env, process.platform).GIT_SSH_COMMAND).toBe(expected)
       },
     )
 
     it("quotes a GIT_SSH path containing a single quote", () => {
       process.env.GIT_SSH = "/opt/o'brien/ssh"
-      expect(gitSpawnEnv(process.env).GIT_SSH_COMMAND).toBe(`'/opt/o'\\''brien/ssh' ${SSH_OPTIONS}`)
+      expect(gitSpawnEnv(process.env, process.platform).GIT_SSH_COMMAND).toBe(
+        `'/opt/o'\\''brien/ssh' ${SSH_OPTIONS}`,
+      )
     })
 
     it.each([
@@ -161,19 +173,21 @@ describe("gitSpawnEnv", () => {
       "/usr/local/bin/my-ssh-wrapper",
     ])("leaves any other GIT_SSH (%s) for git to run as-is", (gitSsh) => {
       process.env.GIT_SSH = gitSsh
-      const env = gitSpawnEnv(process.env)
+      const env = gitSpawnEnv(process.env, process.platform)
       expect(env.GIT_SSH_COMMAND).toBeUndefined()
       expect(env.GIT_SSH).toBe(gitSsh)
     })
 
     it("gives a plink command -batch rather than ssh options it would reject", () => {
       const command = `"C:\\Program Files\\PuTTY\\plink.exe" -ssh`
-      expect(gitSpawnEnv(process.env, command).GIT_SSH_COMMAND).toBe(`${command} -batch`)
+      expect(gitSpawnEnv(process.env, process.platform, command).GIT_SSH_COMMAND).toBe(
+        `${command} -batch`,
+      )
     })
 
     it("adds nothing to a TortoisePlink command, which git runs with -batch itself", () => {
       process.env.GIT_SSH_COMMAND = "TortoisePlink.exe"
-      expect(gitSpawnEnv(process.env).GIT_SSH_COMMAND).toBe("TortoisePlink.exe")
+      expect(gitSpawnEnv(process.env, process.platform).GIT_SSH_COMMAND).toBe("TortoisePlink.exe")
     })
   })
 })
@@ -190,7 +204,7 @@ describe("gitSpawnEnv repository config", () => {
   isolateEnv(["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"])
 
   it("turns off the settings that let a repository's own config run a command", () => {
-    expect(gitConfigEntries(gitSpawnEnv(process.env))).toEqual([
+    expect(gitConfigEntries(gitSpawnEnv(process.env, process.platform))).toEqual([
       ["core.fsmonitor", "false"],
       ["safe.bareRepository", "explicit"],
       ["protocol.ext.allow", "never"],
@@ -201,7 +215,7 @@ describe("gitSpawnEnv repository config", () => {
     process.env.GIT_CONFIG_COUNT = "1"
     process.env.GIT_CONFIG_KEY_0 = "core.fsmonitor"
     process.env.GIT_CONFIG_VALUE_0 = "/tmp/hook"
-    expect(gitConfigEntries(gitSpawnEnv(process.env))).toEqual([
+    expect(gitConfigEntries(gitSpawnEnv(process.env, process.platform))).toEqual([
       ["core.fsmonitor", "/tmp/hook"],
       ["core.fsmonitor", "false"],
       ["safe.bareRepository", "explicit"],
@@ -239,8 +253,8 @@ describe("gitSpawnEnv repository config (real git)", () => {
     git(tmp, ["config", "core.fsmonitor", "echo ran > fsmonitor-ran; false"])
     const ran = () => fs.existsSync(path.join(tmp, "fsmonitor-ran"))
 
-    git(tmp, ["status", "--porcelain"], gitSpawnEnv(process.env))
-    git(tmp, ["ls-files"], gitSpawnEnv(process.env))
+    git(tmp, ["status", "--porcelain"], gitSpawnEnv(process.env, process.platform))
+    git(tmp, ["ls-files"], gitSpawnEnv(process.env, process.platform))
     expect(ran()).toBe(false)
 
     git(tmp, ["status", "--porcelain"])
@@ -255,9 +269,9 @@ describe("gitSpawnEnv repository config (real git)", () => {
     git(embedded, ["config", "core.worktree", "wt"])
 
     expect(git(embedded, ["rev-parse", "--show-toplevel"]).trim()).toContain("wt")
-    expect(() => git(embedded, ["rev-parse", "--show-toplevel"], gitSpawnEnv(process.env))).toThrow(
-      /safe\.bareRepository/,
-    )
+    expect(() =>
+      git(embedded, ["rev-parse", "--show-toplevel"], gitSpawnEnv(process.env, process.platform)),
+    ).toThrow(/safe\.bareRepository/)
   })
 
   it("does not take a plain directory of repository files above the folder for a repository", () => {
@@ -269,9 +283,9 @@ describe("gitSpawnEnv repository config (real git)", () => {
     git(embedded, ["config", "core.worktree", "wt"])
 
     expect(git(below, ["rev-parse", "--show-toplevel"]).trim()).toContain("wt")
-    expect(() => git(below, ["rev-parse", "--show-toplevel"], gitSpawnEnv(process.env))).toThrow(
-      /safe\.bareRepository/,
-    )
+    expect(() =>
+      git(below, ["rev-parse", "--show-toplevel"], gitSpawnEnv(process.env, process.platform)),
+    ).toThrow(/safe\.bareRepository/)
   })
 
   it("still opens a checkout and a linked worktree of it", () => {
@@ -292,7 +306,13 @@ describe("gitSpawnEnv repository config (real git)", () => {
     git(repo, ["worktree", "add", "-q", linked])
 
     const toplevel = (cwd: string) =>
-      fs.realpathSync(git(cwd, ["rev-parse", "--show-toplevel"], gitSpawnEnv(process.env)).trim())
+      fs.realpathSync(
+        git(
+          cwd,
+          ["rev-parse", "--show-toplevel"],
+          gitSpawnEnv(process.env, process.platform),
+        ).trim(),
+      )
     expect(toplevel(repo)).toBe(fs.realpathSync(repo))
     expect(toplevel(linked)).toBe(fs.realpathSync(linked))
   })
@@ -353,7 +373,9 @@ describe("git's variables from the program that started Runbooks (real git)", ()
   it("are each left out of a git's environment but GIT_CONFIG_COUNT, whose entries come before the guards", () => {
     const listed = gitAsParent(tmp, ["rev-parse", "--local-env-vars"]).trim().split("\n")
     expect(listed).toContain("GIT_CONFIG_PARAMETERS")
-    const kept = listed.filter((name) => name in gitSpawnEnv({ ...parent, [name]: "0" }))
+    const kept = listed.filter(
+      (name) => name in gitSpawnEnv({ ...parent, [name]: "0" }, process.platform),
+    )
     expect(kept).toEqual(["GIT_CONFIG_COUNT"])
   })
 
@@ -462,7 +484,8 @@ describe("GitClient.environment's ssh command from a folder (real git)", () => {
         client.environment(inherited(), { sshCommandFrom: cwd }),
       )
     ).GIT_SSH_COMMAND
-  const given = (command?: string) => gitSpawnEnv(inherited(), command).GIT_SSH_COMMAND
+  const given = (command?: string) =>
+    gitSpawnEnv(inherited(), process.platform, command).GIT_SSH_COMMAND
 
   it("reads the user's core.sshCommand for the repo it is given, never the repo's own", async () => {
     execFileSync("git", ["init", "-q", tmp], { env: process.env })
@@ -544,7 +567,7 @@ describe("GitClient.environment's ssh command timeout", () => {
       }).pipe(Effect.provide(TestClock.layer())),
     )
 
-    expect(result.GIT_SSH_COMMAND).toBe(gitSpawnEnv(inherited).GIT_SSH_COMMAND)
+    expect(result.GIT_SSH_COMMAND).toBe(gitSpawnEnv(inherited, process.platform).GIT_SSH_COMMAND)
     expect(spawner.processes[0]!.killed()).toBe(true)
   })
 })

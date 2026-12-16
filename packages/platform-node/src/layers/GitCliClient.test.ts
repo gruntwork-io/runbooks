@@ -1525,6 +1525,43 @@ describe("GitCliClientLive's git version", () => {
     expect(refused.calls()).toEqual(["--version", "--version"])
   })
 
+  it.each([
+    ["is gone", (program: string) => fs.renameSync(program, `${program}.gone`), "ENOENT"],
+    ["may no longer be run", (program: string) => fs.chmodSync(program, 0o644), "EACCES"],
+  ] as const)(
+    "fails a git it found once that now %s, then looks again and runs the next git on PATH",
+    async (_, takeAway, code) => {
+      const first = fakeGit("first", "echo 'git version 2.38.0'")
+      const second = fakeGit("second", "echo 'git version 2.38.0'")
+      const pathVar = [path.join(tmp, "first"), path.join(tmp, "second"), "/usr/bin", "/bin"].join(
+        path.delimiter,
+      )
+      const results = await withClient(pathVar, (client) =>
+        Effect.gen(function* () {
+          const read = (key: string) => Effect.result(client.configValue(key))
+          const before = yield* read("user.name")
+          yield* Effect.sync(() => takeAway(path.join(tmp, "first", "git")))
+          return [
+            before,
+            yield* read("user.name"),
+            yield* read("user.email"),
+            yield* read("user.email"),
+          ]
+        }),
+      )
+      expect(results).toMatchObject([
+        { _tag: "Success" },
+        { _tag: "Failure", failure: { _tag: "SpawnError", cause: { code } } },
+        { _tag: "Success" },
+        { _tag: "Success" },
+      ])
+      expect([first.calls(), second.calls()]).toEqual([
+        ["--version", "config --get user.name"],
+        ["--version", "config --get user.email", "config --get user.email"],
+      ])
+    },
+  )
+
   it("checks the git each run's own PATH finds: a git it starts with another PATH, and its own", async () => {
     const own = printing("2.37.9")
     const run = printing("2.38.0")
@@ -1560,6 +1597,8 @@ describe("GitCliClientLive's git version, asked of a spawner", () => {
   const startedWith = (
     spawner: ReturnType<typeof makeRecordingSpawner>,
     paths: ReadonlyArray<Record<string, string>>,
+    platform: NodeJS.Platform = "linux",
+    gits: ReadonlyArray<string> = ["/a/git", "/b/git", "git", "bin/git", "../git"],
   ) =>
     Effect.runPromise(
       Effect.gen(function* () {
@@ -1574,25 +1613,92 @@ describe("GitCliClientLive's git version, asked of a spawner", () => {
       }).pipe(
         Effect.provide(
           gitClientOver(spawner.layer, {
-            files: Layer.succeed(
-              FileSystem,
-              withTestGit(testFileSystem(), ["/a/git", "/b/git", "git", "bin/git", "../git"]),
-            ),
+            environment: makeTestEnvironment({ PATH: "/usr/bin" }, platform),
+            files: Layer.succeed(FileSystem, withTestGit(testFileSystem(), gits)),
           }),
         ),
         Effect.result,
       ),
     )
 
-  it("takes Path for PATH, as Windows does, asks a new PATH again, and runs the git it found there", async () => {
+  it("asks a new PATH again, and runs the git it found there", async () => {
     const spawner = answering()
-    await startedWith(spawner, [{ Path: "/a" }, { PATH: "/a" }, { PATH: "/b" }])
+    await startedWith(spawner, [{ PATH: "/a" }, { PATH: "/a" }, { PATH: "/b" }])
     expect(spawner.calls.map((call) => [call.command, ...call.args].join(" "))).toEqual([
       "/a/git --version",
       "/a/git status",
       "/a/git status",
       "/b/git --version",
       "/b/git status",
+    ])
+  })
+
+  it("on linux, finds no git on a variable named Path, which is not PATH there", async () => {
+    const spawner = answering()
+    expect(await startedWith(spawner, [{ Path: "/a" }])).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "SpawnError", cause: { code: "ENOENT" } },
+    })
+    expect(spawner.calls).toEqual([])
+  })
+
+  it("on Windows, takes Path for PATH, the one set last of two, and runs the git.exe it found there", async () => {
+    const spawner = answering()
+    await startedWith(
+      spawner,
+      [{ Path: "C:\\a" }, { PATH: "C:\\a" }, { PATH: "C:\\a", Path: "C:\\b" }],
+      "win32",
+      ["C:\\a\\git.exe", "C:\\b\\git.exe"],
+    )
+    expect(spawner.calls.map((call) => [call.command, ...call.args].join(" "))).toEqual([
+      "C:\\a\\git.exe --version",
+      "C:\\a\\git.exe status",
+      "C:\\a\\git.exe status",
+      "C:\\b\\git.exe --version",
+      "C:\\b\\git.exe status",
+    ])
+  })
+
+  it("keeps the git it found when a run of it fails, and looks again on the next git once it fails to start", async () => {
+    const gits = ["/a/git", "/b/git"]
+    const spawner = makeRecordingSpawner((command, args) =>
+      !gits.includes(command)
+        ? "ENOENT"
+        : args[0] === "--version"
+          ? { lines: [{ line: "git version 2.38.0", source: "stdout" }], exitCode: 0 }
+          : { lines: [], exitCode: 1 },
+    )
+    const results = await Effect.runPromise(
+      Effect.gen(function* () {
+        const client = yield* GitClient
+        const env = yield* client.environment({ PATH: "/a:/b" })
+        const run = Effect.result(
+          Effect.scoped(Effect.flatMap(client.start(["status"], env), (proc) => proc.exitCode)),
+        )
+        const before = [yield* run, yield* run]
+        gits.splice(0, 1)
+        return [...before, yield* run, yield* run]
+      }).pipe(
+        Effect.provide(
+          gitClientOver(spawner.layer, {
+            files: Layer.succeed(FileSystem, withTestGit(testFileSystem(), gits)),
+          }),
+        ),
+      ),
+    )
+    expect(spawner.calls.map((call) => [call.command, ...call.args].join(" "))).toEqual([
+      "/a/git --version",
+      "/a/git status",
+      "/a/git status",
+      "/a/git status",
+      "/b/git --version",
+      "/b/git status",
+    ])
+    expect(results).toMatchObject([
+      { _tag: "Success", success: 1 },
+      { _tag: "Success", success: 1 },
+      { _tag: "Failure", failure: { _tag: "SpawnError", cause: { code: "ENOENT" } } },
+      { _tag: "Success", success: 1 },
     ])
   })
 
@@ -1628,6 +1734,23 @@ describe("GitCliClientLive's git on a PATH that names the folder git runs in (re
   let tmp: string
   let repo: string
 
+  const gitBin = () =>
+    (process.env.PATH ?? "")
+      .split(path.delimiter)
+      .filter((dir) => path.isAbsolute(dir))
+      .filter((dir) => fs.existsSync(path.join(dir, "git")))[0] ?? "/usr/bin"
+
+  const clientOn = (env: Record<string, string>) =>
+    gitCliClient.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ChildProcessSpawnerLive,
+          NodeFileSystemLive,
+          makeTestEnvironment(env, process.platform),
+        ),
+      ),
+    )
+
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitdot-"))
     repo = path.join(tmp, "repo")
@@ -1648,12 +1771,43 @@ describe("GitCliClientLive's git on a PATH that names the folder git runs in (re
   })
 
   it.each([".", ""])(
-    "runs the git on PATH, never the repository's own, for a PATH whose first entry is %j",
+    "runs no ssh from the repository's folder when git pushes over ssh, for a PATH whose first entry is %j",
     async (first) => {
-      const bin = (process.env.PATH ?? "")
-        .split(path.delimiter)
-        .filter((dir) => path.isAbsolute(dir))
-        .filter((dir) => fs.existsSync(path.join(dir, "git")))[0]
+      const planted = path.join(tmp, "planted-ssh-ran")
+      fs.writeFileSync(path.join(repo, "ssh"), `#!/bin/sh\necho "$@" >> '${planted}'\nexit 1\n`, {
+        mode: 0o755,
+      })
+      git(repo, "remote", "add", "origin", "ssh://git@example.invalid/acme/repo.git")
+      const env = {
+        PATH: [first, gitBin(), "/usr/bin", "/bin"].join(path.delimiter),
+        HOME: tmp,
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_SSH_COMMAND: "ssh -F /dev/null",
+      }
+      const pushed = await Effect.runPromise(
+        Effect.gen(function* () {
+          return yield* (yield* GitClient).push(repo, "origin", "main")
+        }).pipe(Effect.provide(clientOn(env)), Effect.result),
+      )
+      expect(fs.existsSync(planted) ? fs.readFileSync(planted, "utf8") : "").toBe("")
+      expect(pushed).toMatchObject({ _tag: "Failure", failure: { _tag: "GitError" } })
+
+      expect(() =>
+        execFileSync(path.join(gitBin(), "git"), ["push", "origin", "main"], {
+          cwd: repo,
+          env: { ...env, GIT_SSH_COMMAND: "ssh -F /dev/null -o BatchMode=yes" },
+          stdio: "pipe",
+        }),
+      ).toThrow()
+      expect(fs.readFileSync(planted, "utf8")).toContain("git@example.invalid")
+    },
+  )
+
+  it.each([".", ""])(
+    "runs the git on PATH, never the repository's own, and leaves that entry out of git's PATH, for a PATH whose first entry is %j",
+    async (first) => {
+      const bin = gitBin()
       const env = {
         PATH: `${first}${path.delimiter}${bin}`,
         HOME: tmp,
@@ -1667,20 +1821,7 @@ describe("GitCliClientLive's git on a PATH that names the folder git runs in (re
           const environment = yield* client.environmentIn(repo, env)
           const counts = yield* client.diffCounts(repo, ["a.txt"])
           return { status, counts, path: environment.PATH }
-        }).pipe(
-          Effect.provide(
-            gitCliClient.pipe(
-              Layer.provide(
-                Layer.mergeAll(
-                  ChildProcessSpawnerLive,
-                  NodeFileSystemLive,
-                  makeTestEnvironment(env, process.platform),
-                ),
-              ),
-            ),
-          ),
-          Effect.result,
-        ),
+        }).pipe(Effect.provide(clientOn(env)), Effect.result),
       )
       const planted = path.join(tmp, "planted-ran")
       expect(fs.existsSync(planted) ? fs.readFileSync(planted, "utf8") : "").toBe("")
@@ -1691,7 +1832,7 @@ describe("GitCliClientLive's git on a PATH that names the folder git runs in (re
             { path: "git", status: "??" },
           ],
           counts: [{ path: "a.txt", additions: 1, deletions: 1, isBinary: false }],
-          path: env.PATH,
+          path: bin,
         }),
       )
     },

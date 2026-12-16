@@ -838,10 +838,65 @@ describe("GitClient.environmentIn", () => {
   })
 })
 
+describe("gitSpawnEnv's PATH", () => {
+  it.each([
+    [
+      "linux",
+      ".:/usr/bin::bin:./x:/opt/git/bin:../y:~/z:/usr/bin",
+      "/usr/bin:/opt/git/bin:/usr/bin",
+    ],
+    ["darwin", ":/usr/local/bin", "/usr/local/bin"],
+  ] as const)(
+    "on %s, keeps only the absolute entries of %j, in order, so no program git starts is looked up in the folder it runs in",
+    (platform, value, kept) => {
+      expect(gitSpawnEnv({ PATH: value }, platform).PATH).toBe(kept)
+    },
+  )
+
+  it.each([".", "", "::", "bin:./x"])(
+    "takes out a PATH of %j, which names no absolute folder, since a shell reads an empty one as the folder it runs in",
+    (value) => {
+      expect(Object.keys(gitSpawnEnv({ PATH: value, HOME: "/home/me" }, "linux"))).not.toContain(
+        "PATH",
+      )
+    },
+  )
+
+  it("adds no PATH to an environment that has none", () => {
+    expect(Object.keys(gitSpawnEnv({ HOME: "/home/me" }, "linux"))).not.toContain("PATH")
+  })
+
+  it("on linux, cleans PATH and leaves a variable named Path as it is", () => {
+    expect(gitSpawnEnv({ Path: ".:/x", PATH: ".:/usr/bin" }, "linux")).toMatchObject({
+      PATH: "/usr/bin",
+      Path: ".:/x",
+    })
+  })
+
+  it.each([
+    [
+      {
+        Path: "C:\\Base",
+        PATH: '.;C:\\Windows;"C:\\Program Files\\Git\\cmd";\\Tools;bin;\\\\server\\tools;C:/Git/bin',
+      },
+      { PATH: "C:\\Windows;C:\\Program Files\\Git\\cmd;\\\\server\\tools;C:/Git/bin" },
+    ],
+    [{ PATH: "C:\\Base", Path: ".;C:\\Runbook\\bin" }, { Path: "C:\\Runbook\\bin" }],
+  ])(
+    "on Windows, keeps of %j the PATH set last, as a later layer of the environment wins, with only its entries that name a drive or a share, unquoted",
+    (inherited, kept) => {
+      const env = gitSpawnEnv(inherited, "win32")
+      expect(
+        Object.fromEntries(Object.entries(env).filter(([name]) => name.toUpperCase() === "PATH")),
+      ).toEqual(kept)
+    },
+  )
+})
+
 describe("gitSpawnEnv's locale", () => {
   const localeOf = (inherited: Record<string, string>) =>
     Object.fromEntries(
-      Object.entries(gitSpawnEnv(inherited)).filter(
+      Object.entries(gitSpawnEnv(inherited, "linux")).filter(
         ([name, value]) => /^(LANG|LANGUAGE|LC_.*)$/.test(name) && value !== undefined,
       ),
     )
@@ -893,7 +948,9 @@ describe("gitSpawnEnv's repository", () => {
     "GIT_NAMESPACE",
     "GIT_REFERENCE_BACKEND",
   ])("leaves %s out, so the folder git runs in is the repository it works in", (name) => {
-    expect(Object.keys(gitSpawnEnv({ PATH: "/usr/bin", [name]: "/elsewhere" }))).not.toContain(name)
+    expect(
+      Object.keys(gitSpawnEnv({ PATH: "/usr/bin", [name]: "/elsewhere" }, "linux")),
+    ).not.toContain(name)
   })
 
   it.each([
@@ -902,25 +959,28 @@ describe("gitSpawnEnv's repository", () => {
   ])(
     "leaves %s out, so config the program that started Runbooks gave its git can't win over the guards",
     (name, value) => {
-      const env = gitSpawnEnv({ PATH: "/usr/bin", [name]: value })
+      const env = gitSpawnEnv({ PATH: "/usr/bin", [name]: value }, "linux")
       expect(Object.keys(env)).not.toContain(name)
       expect(Object.values(env)).not.toContain(value)
     },
   )
 
   it("leaves GIT_EXEC_PATH out, so the git Runbooks checked runs its own programs, not a folder's the program that started Runbooks named", () => {
-    const env = gitSpawnEnv({ PATH: "/usr/bin", GIT_EXEC_PATH: "/elsewhere/libexec" })
+    const env = gitSpawnEnv({ PATH: "/usr/bin", GIT_EXEC_PATH: "/elsewhere/libexec" }, "linux")
     expect(Object.keys(env)).not.toContain("GIT_EXEC_PATH")
     expect(Object.values(env)).not.toContain("/elsewhere/libexec")
   })
 
   it("keeps the config entries the environment passes by GIT_CONFIG_COUNT, ahead of the guards", () => {
-    const env = gitSpawnEnv({
-      PATH: "/usr/bin",
-      GIT_CONFIG_COUNT: "1",
-      GIT_CONFIG_KEY_0: "user.name",
-      GIT_CONFIG_VALUE_0: "Block",
-    })
+    const env = gitSpawnEnv(
+      {
+        PATH: "/usr/bin",
+        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_KEY_0: "user.name",
+        GIT_CONFIG_VALUE_0: "Block",
+      },
+      "linux",
+    )
     expect(env).toMatchObject({
       GIT_CONFIG_COUNT: "4",
       GIT_CONFIG_KEY_0: "user.name",
@@ -931,13 +991,16 @@ describe("gitSpawnEnv's repository", () => {
   })
 
   it("keeps the rest of the environment, and what only limits where git looks for a repository", () => {
-    const env = gitSpawnEnv({
-      PATH: "/usr/bin",
-      HOME: "/home/me",
-      GIT_CEILING_DIRECTORIES: "/home",
-      GIT_DISCOVERY_ACROSS_FILESYSTEM: "1",
-      GIT_DIR: "/elsewhere/.git",
-    })
+    const env = gitSpawnEnv(
+      {
+        PATH: "/usr/bin",
+        HOME: "/home/me",
+        GIT_CEILING_DIRECTORIES: "/home",
+        GIT_DISCOVERY_ACROSS_FILESYSTEM: "1",
+        GIT_DIR: "/elsewhere/.git",
+      },
+      "linux",
+    )
     expect(env).toMatchObject({
       PATH: "/usr/bin",
       HOME: "/home/me",
