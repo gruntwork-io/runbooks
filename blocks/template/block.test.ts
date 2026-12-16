@@ -1136,6 +1136,7 @@ describe("Template's contract", () => {
         values: new Map([["Name\u202e", Redacted.make<FieldValue>("x")]]),
         outputs: new Map(),
         files: new Map(),
+        sensitive: { values: new Set(), outputs: new Map() },
         fileBytes: new Map(),
       },
     )
@@ -1536,32 +1537,22 @@ describe("Template's Generate", () => {
   const NOTE = "n\u00a0o\u200bt\u{e0001}e\u001b\u0007\b\f\v\r\t\u{1f600}\u00e9 w"
 
   // Probed: the CLI's error quotes a value in 9 of 15 shapes, as given or as Go quotes it.
-  it("fails with the renderer's reason, each value it reads redacted however the CLI quotes it, a sensitive one or not", async () => {
+  it("fails with the renderer's reason, each sensitive value it reads redacted however the CLI quotes it", async () => {
     const config = [
       "variables:",
-      "  - name: VpcName",
-      "  - name: Password",
-      "  - name: Note",
-      "  - name: Suffix",
-      "    default: vpc-main",
-      "  - name: Prefix",
-      "    default: s3cret",
-      "  - name: Count",
-      "    type: int",
-      "    default: 1234567",
-      "  - name: Enabled",
-      "    type: bool",
-      "    default: false",
-      "  - name: Zones",
-      "    type: list",
-      "    default: [zone-1a-x]",
-      "  - name: Tags",
-      "    type: map",
-      "    default: { owner-k3y: alice-v4l }",
-      "  - name: Pair",
-      "    default: ab-ab",
-      "  - name: Empty",
-      '    default: ""',
+      ...[
+        ["VpcName"],
+        ["Password"],
+        ["Note"],
+        ["Suffix", "    default: vpc-main"],
+        ["Prefix", "    default: s3cret"],
+        ["Count", "    type: int", "    default: 1234567"],
+        ["Enabled", "    type: bool", "    default: false"],
+        ["Zones", "    type: list", "    default: [zone-1a-x]"],
+        ["Tags", "    type: map", "    default: { owner-k3y: alice-v4l }"],
+        ["Pair", "    default: ab-ab"],
+        ["Empty", '    default: ""'],
+      ].flatMap(([name, ...rest]) => [`  - name: ${name}`, "    sensitive: true", ...rest]),
     ].join("\n")
     const reason = [
       'ERROR: template: main.tf:1:3: executing "main.tf" at <fail .outputs.account.token>: error calling fail: ',
@@ -1607,6 +1598,46 @@ describe("Template's Generate", () => {
           "<redacted> <redacted> [<redacted>] map[<redacted>:<redacted>]",
           "<redacted> <redacted>",
         ].join("\n"),
+      },
+    })
+  })
+
+  it("keeps each plain value it reads in the renderer's reason, one of one letter and one inside a path too, and redacts each sensitive one: one of one letter, a field derived from one and an output a script marks sensitive", async () => {
+    const [status] = await withSession(
+      [
+        '<Mint id="mint" label="plain-kept" marksFrom={1} />',
+        '<Template id="app" path="templates/app" />',
+      ].join("\n\n"),
+      (s) => Effect.andThen(s.run("mint"), Effect.all([s.run("app")])),
+      {
+        files: {
+          "templates/app/boilerplate.yml": [
+            "variables:",
+            "  - name: Token",
+            "    sensitive: true",
+            "    default: tok-s3cret",
+            "  - name: Derived",
+            '    default: "{{ .Token }}-x"',
+            "  - name: Pin",
+            "    sensitive: true",
+            "    default: q",
+            "  - name: Kind",
+            "    default: nocfg",
+            "  - name: Letter",
+            "    default: e",
+          ].join("\n"),
+          "templates/app/a.txt": "{{ .outputs.mint.key }} {{ .outputs.mint.open }}\n",
+        },
+        renderFails:
+          "boilerplate exited with code 1: open subs/nocfg/boilerplate.yml: no such file; tok-s3cret-x Mint-s3cr3t-1 open-1; the pin q is not unique",
+      },
+    )
+    expect(status).toMatchObject({
+      _tag: "Failed",
+      error: {
+        _tag: "TaskFailed",
+        message:
+          "The template could not be rendered: boilerplate exited with code 1: open subs/nocfg/boilerplate.yml: no such file; <redacted> <redacted> open-1; the pin <redacted> is not uni<redacted>ue",
       },
     })
   })
@@ -1703,7 +1734,7 @@ describe("Template's Generate", () => {
     )
     expect(status).toMatchObject({
       _tag: "Failed",
-      error: { _tag: "PathOutsideRoot", root: "generated", path: "<redacted>/hooks/post-commit" },
+      error: { _tag: "PathOutsideRoot", root: "generated", path: ".git/hooks/post-commit" },
     })
     expect(written).toBe(false)
   })
@@ -1731,7 +1762,7 @@ describe("Template's Generate", () => {
     expect(written).toBe(false)
   })
 
-  it("shows a refused file's path with each value in it redacted, whichever check refuses it or the write fails", async () => {
+  it("shows a refused file's path with each sensitive value in it redacted and each plain one as it is, whichever check refuses it or the write fails", async () => {
     const SECRET = "FAKESECRET1234"
     const runbook = [
       '<Clone id="infra" url="https://example.com/infra.git" />',
@@ -1741,7 +1772,14 @@ describe("Template's Generate", () => {
     const base = fileSystemOf(
       runbook,
       {
-        "templates/dir/boilerplate.yml": "variables:\n  - name: Dir\n    default: x\n",
+        "templates/dir/boilerplate.yml": [
+          "variables:",
+          "  - name: Dir",
+          "    default: x",
+          "  - name: Token",
+          "    sensitive: true",
+          `    default: ${SECRET}`,
+        ].join("\n"),
         "templates/dir/{{ .Dir }}/config": "a\n",
       },
       links,
@@ -1777,26 +1815,27 @@ describe("Template's Generate", () => {
         }),
       { fs },
     )
-    const outside = (rule: string) => ({
+    const outside = (dir: string, rule: string) => ({
       _tag: "Failed" as const,
       error: expect.objectContaining({
         _tag: "PathOutsideRoot",
         root: "repository",
-        path: "<redacted>/config",
+        path: `${dir}-<redacted>/config`,
         message: expect.stringContaining(rule),
       }),
     })
     expect(ran).toEqual([
       outside(
-        "The template's file <redacted>/config would be written outside the repository folder",
+        "out",
+        "The template's file out-<redacted>/config would be written outside the repository folder",
       ),
-      outside("The template's file <redacted>/config would be written into"),
-      outside("in the place of the template's file <redacted>/config."),
+      outside("git", "The template's file git-<redacted>/config would be written into"),
+      outside("loop", "in the place of the template's file loop-<redacted>/config."),
       {
         _tag: "Failed",
         error: expect.objectContaining({
           _tag: "TaskFailed",
-          message: "Runbooks could not write <redacted>/config.",
+          message: "Runbooks could not write ro-<redacted>/config.",
         }),
       },
     ])
@@ -1806,32 +1845,36 @@ describe("Template's Generate", () => {
     expect(said.join("\n")).not.toContain(SECRET)
   })
 
-  it("shows a refused file's path an output fills redacted", async () => {
-    const SECRET = "Mint-s3cr3t"
+  it("shows a refused file's path a plain output fills as it is, with a sensitive output's text in it redacted", async () => {
+    const SECRET = "s3cr3t-1"
     const runbook = [
+      `<Publish id="account" secret="${SECRET}" />`,
       '<Mint id="mint" label="refused" marksFrom={99} />',
       '<Template id="vpc" path="templates/dir" />',
     ].join("\n\n")
     const base = fileSystemOf(runbook, {
       "templates/dir/boilerplate.yml": "variables: []\n",
       "templates/dir/{{ .outputs.mint.key }}/config": "plain\n",
+      "templates/dir/token.txt": "{{ .outputs.account.token }}\n",
     })
     const fs: FileSystemShape = {
       ...base,
       isContainedInReal: (file, container) =>
         file.includes(SECRET) ? Effect.succeed(false) : base.isContainedInReal(file, container),
     }
-    const ran = await withSession(runbook, (s) => Effect.andThen(s.run("mint"), s.run("vpc")), {
-      fs,
-    })
+    const ran = await withSession(
+      runbook,
+      (s) => Effect.andThen(Effect.all([s.run("account"), s.run("mint")]), s.run("vpc")),
+      { fs },
+    )
     expect(ran).toEqual({
       _tag: "Failed",
       error: expect.objectContaining({
         _tag: "PathOutsideRoot",
         root: "generated",
-        path: "<redacted>/config",
+        path: "Mint-<redacted>/config",
         message: expect.stringContaining(
-          "The template's file <redacted>/config would be written outside the generated folder",
+          "The template's file Mint-<redacted>/config would be written outside the generated folder",
         ),
       }),
     })

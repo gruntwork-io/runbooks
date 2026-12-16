@@ -759,6 +759,7 @@ describe("in instruction mode", () => {
       values: new Map([["token", Redacted.make<FieldValue>("fake-secret-7f3a")]]),
       outputs: new Map(),
       files: new Map([["a.sh", "#!/usr/bin/env python3\nprint(1)"]]),
+      sensitive: { values: new Set<string>(), outputs: new Map() },
       fileBytes: new Map(),
     }
     expect(command.instruction({ path }, reads)).toEqual([
@@ -809,6 +810,7 @@ describe("its script files, read as the session holds them", () => {
           values: new Map(),
           outputs: new Map(),
           files: new Map([["a.sh", script]]),
+          sensitive: { values: new Set(), outputs: new Map() },
           fileBytes: new Map(),
         },
       )

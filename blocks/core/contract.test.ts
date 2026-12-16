@@ -434,7 +434,9 @@ describe("what the compiler rejects", () => {
 
   it("an instruction that reads what only a run's I/O makes", () => {
     type Reads = Parameters<TaskBlock<object, never, never, "target">["instruction"]>[1]
-    expectTypeOf<keyof Reads>().toEqualTypeOf<"values" | "outputs" | "files" | "fileBytes">()
+    expectTypeOf<keyof Reads>().toEqualTypeOf<
+      "values" | "outputs" | "sensitive" | "files" | "fileBytes"
+    >()
     expectTypeOf<Reads>().toEqualTypeOf<TaskReads>()
     expectTypeOf<TaskInput<"target">>().toExtend<TaskReads>()
   })

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Redacted } from "effect"
-import { withoutValues } from "@runbooks/blocks-core/template"
+import { withoutSensitiveValues } from "@runbooks/blocks-core/template"
 import { redactSourceCredentials } from "../../remote-source.ts"
 import { stripUrlCredentials } from "../git/url.ts"
 import {
@@ -24,7 +24,7 @@ const CHECKED = [
   "redactSecrets",
   "redactSecretsPatterns",
   "quoted",
-  "withoutValues",
+  "withoutSensitiveValues",
   "redactSourceCredentials",
   "stripUrlCredentials",
 ] as const satisfies ReadonlyArray<ScrubberName>
@@ -33,8 +33,12 @@ const SCRUBS: Record<(typeof CHECKED)[number], (hidden: Hidden) => string> = {
   redactSecrets: ({ text, token }) => redactSecrets(text, [token]),
   redactSecretsPatterns: ({ text }) => redactSecrets(text),
   quoted: ({ text, token }) => quoted(text, token),
-  withoutValues: ({ text, token }) =>
-    withoutValues(text, new Map([["v", Redacted.make(token)]]), new Map()),
+  withoutSensitiveValues: ({ text, token }) =>
+    withoutSensitiveValues(text, {
+      values: new Map([["v", Redacted.make(token)]]),
+      outputs: new Map(),
+      sensitive: { values: new Set(["v"]), outputs: new Map() },
+    }),
   redactSourceCredentials: ({ text }) => redactSourceCredentials(text),
   stripUrlCredentials: ({ text }) => stripUrlCredentials(text),
 }

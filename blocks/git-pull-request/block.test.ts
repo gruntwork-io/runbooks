@@ -695,6 +695,7 @@ const run = async (
     ),
     outputs: new Map(),
     files: new Map(),
+    sensitive: { values: new Set(), outputs: new Map() },
     fileBytes: new Map(),
     envSources: new Map(
       Object.entries(options.envSources ?? {}).map(([name, block]) => [name, blockId(block)]),

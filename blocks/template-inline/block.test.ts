@@ -870,7 +870,7 @@ describe("TemplateInline's Generate", () => {
     expect(text).toBe("a\n")
   })
 
-  it("fails with the renderer's reason, each value it reads redacted, a sensitive one or not, and writes nothing", async () => {
+  it("fails with the renderer's reason, each sensitive value it reads redacted and each plain one as it is, and writes nothing", async () => {
     const [status, written] = await withSession(
       [APP, inline('id="gen" inputsId="app" generateFile', "{{ fail }}")].join("\n\n"),
       (s) =>
@@ -882,7 +882,7 @@ describe("TemplateInline's Generate", () => {
       _tag: "Failed",
       error: {
         _tag: "TaskFailed",
-        message: "The template could not be rendered: error calling fail: <redacted>, <redacted>",
+        message: "The template could not be rendered: error calling fail: edge, <redacted>",
       },
     })
     expect(written).toBe(false)
@@ -937,8 +937,8 @@ describe("TemplateInline's Generate", () => {
         error: expect.objectContaining({
           _tag: "PathOutsideRoot",
           root: "generated",
-          path: "<redacted>/hooks/post-commit",
-          message: expect.stringContaining("a path into no folder named <redacted>"),
+          path: ".git/hooks/post-commit",
+          message: expect.stringContaining("a path into no folder named .git"),
         }),
       },
       {
@@ -946,7 +946,7 @@ describe("TemplateInline's Generate", () => {
         error: expect.objectContaining({
           _tag: "PathOutsideRoot",
           root: "generated",
-          path: "<redacted>/hooks/post-commit",
+          path: "../../hooks/post-commit",
           message: expect.stringContaining("with no `..` in it"),
         }),
       },
@@ -955,7 +955,7 @@ describe("TemplateInline's Generate", () => {
         error: expect.objectContaining({
           _tag: "PathOutsideRoot",
           root: "generated",
-          path: "<redacted>/hooks/post-commit",
+          path: "/tmp/hooks/post-commit",
           message: expect.stringContaining("not an absolute one"),
         }),
       },
@@ -1038,11 +1038,23 @@ describe("TemplateInline's Generate", () => {
     expect(written).toBe(false)
   })
 
-  it("shows a refused path with each value in it redacted, whichever check refuses it or the write fails", async () => {
+  it("shows a refused path with each sensitive value in it redacted and each plain one as it is, whichever check refuses it or the write fails", async () => {
     const SECRET = "FAKESECRET1234"
     const runbook = [
       '<Clone id="infra" url="https://example.com/infra.git" />',
-      '<Form id="where">\n```yaml\n- name: Dir\n  type: string\n  default: x\n```\n</Form>',
+      [
+        '<Form id="where">',
+        "```yaml",
+        "- name: Dir",
+        "  type: string",
+        "  default: x",
+        "- name: Token",
+        "  type: string",
+        "  sensitive: true",
+        `  default: ${SECRET}`,
+        "```",
+        "</Form>",
+      ].join("\n"),
       inline(
         'id="gen" inputsId="where" outputPath="{{ .inputs.Dir }}/config" generateFile target="worktree" repository="infra"',
         "a",
@@ -1083,26 +1095,29 @@ describe("TemplateInline's Generate", () => {
         }),
       { fs },
     )
-    const outside = (rule: string) => ({
+    const outside = (dir: string, rule: string) => ({
       _tag: "Failed" as const,
       error: expect.objectContaining({
         _tag: "PathOutsideRoot",
         root: "repository",
-        path: "<redacted>/config",
+        path: `${dir}<redacted>/config`,
         message: expect.stringContaining(rule),
       }),
     })
     expect(ran).toEqual([
-      outside("The file's path `<redacted>/config` is not one Runbooks writes"),
-      outside("must be a path into no folder named <redacted>, which git reads"),
-      outside("The file <redacted>/config would be written outside the repository folder"),
-      outside("The file <redacted>/config would be written into .git"),
-      outside("in the place of the file <redacted>/config."),
+      outside("../", "The file's path `../<redacted>/config` is not one Runbooks writes"),
+      outside(".git:", "must be a path into no folder named .git:<redacted>, which git reads"),
+      outside(
+        "out-",
+        "The file out-<redacted>/config would be written outside the repository folder",
+      ),
+      outside("git-", "The file git-<redacted>/config would be written into .git"),
+      outside("loop-", "in the place of the file loop-<redacted>/config."),
       {
         _tag: "Failed",
         error: expect.objectContaining({
           _tag: "TaskFailed",
-          message: "Runbooks could not write <redacted>/config.",
+          message: "Runbooks could not write ro-<redacted>/config.",
         }),
       },
     ])
@@ -1112,21 +1127,27 @@ describe("TemplateInline's Generate", () => {
     expect(said.join("\n")).not.toContain(SECRET)
   })
 
-  it("shows a refused path an output fills redacted", async () => {
+  it("shows a refused path a plain output fills as it is, with a sensitive output's text in it redacted", async () => {
     const SECRET = "FAKESECRET1234"
     const runbook = [
       `<Mint id="account" marked={false} value="../${SECRET}" />`,
-      inline('id="gen" outputPath="{{ .outputs.account.key }}/config" generateFile', "a"),
+      `<Mint id="vault" marked={true} value="${SECRET}" />`,
+      inline(
+        'id="gen" outputPath="{{ .outputs.account.key }}/config" generateFile',
+        "{{ .outputs.vault.key }}",
+      ),
     ].join("\n\n")
-    const ran = await withSession(runbook, (s) => Effect.andThen(s.run("account"), s.run("gen")))
+    const ran = await withSession(runbook, (s) =>
+      Effect.andThen(Effect.all([s.run("account"), s.run("vault")]), s.run("gen")),
+    )
     expect(ran).toEqual({
       _tag: "Failed",
       error: expect.objectContaining({
         _tag: "PathOutsideRoot",
         root: "generated",
-        path: "<redacted>/config",
+        path: "../<redacted>/config",
         message: expect.stringContaining(
-          "The file's path `<redacted>/config` is not one Runbooks writes",
+          "The file's path `../<redacted>/config` is not one Runbooks writes",
         ),
       }),
     })

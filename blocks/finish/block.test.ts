@@ -522,6 +522,7 @@ describe("in instruction mode", () => {
     values: new Map([["token", Redacted.make<FieldValue>("fake-secret-7d2e")]]),
     outputs: new Map(),
     files: new Map([["checks/final.sh", "#!/usr/bin/env bash\ncurl --fail localhost"]]),
+    sensitive: { values: new Set<string>(), outputs: new Map() },
     fileBytes: new Map(),
   }
 

@@ -25,6 +25,7 @@ import {
   type ActResult,
   type BlockView,
   Caller,
+  type EnterOutputsResult,
   type EventEnvelope,
   type OutputView,
   type RunResult,
@@ -290,6 +291,10 @@ export interface EnvSession {
     values: Readonly<Record<string, string>>,
   ) => Effect.Effect<SetValuesResult, unknown, Caller>
   readonly submit: (block: string) => Effect.Effect<RunResult, unknown, Caller>
+  readonly enter: (
+    block: string,
+    outputs: ReadonlyArray<readonly [from: string, key: string, value: string]>,
+  ) => Effect.Effect<EnterOutputsResult, unknown, Caller>
   readonly outputs: Effect.Effect<
     Readonly<Record<string, Readonly<Record<string, OutputView>>>>,
     unknown,
@@ -399,6 +404,11 @@ export const withEnvSession = <A>(
         status: (block) => Effect.map(engine.getBlock(target(block)), statusOf),
         set: (block, values) => engine.setValues({ ...target(block), values }),
         submit: (block) => engine.runBlock(target(block)),
+        enter: (block, outputs) =>
+          engine.enterOutputs({
+            ...target(block),
+            outputs: outputs.map(([from, key, value]) => ({ block: blockId(from), key, value })),
+          }),
         outputs: engine.getOutputs({ session }),
         envOf: (label) => Object.fromEntries(envGiven(label).filter(([name]) => !isRunFile(name))),
         runFilesOf: (label) =>
