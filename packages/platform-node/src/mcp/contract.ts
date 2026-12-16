@@ -70,7 +70,7 @@ const TAGGED_RESULT = "The result's `_tag` says what happened; the output schema
 const MARKED_DONE =
   "A block the person marked done in instruction mode has `markedDone: true`: they did its step by hand, outside Runbooks, so its status and outputs are as they were. Only the person sets or clears `markedDone`, and a reset of the block clears it."
 const TICKS =
-  "`ticks` lists the task-list items (`- [ ]`) in the runbook's Markdown that the person ticked or unticked, each by the `tick` key of its list item in get_document's tree, with whether it is ticked now; an item it doesn't list is as the runbook writes it. Only the person ticks. Ticks count toward no progress and finish nothing."
+  "`ticks` lists the task-list items (`- [ ]`) in the runbook's Markdown that the person ticked or unticked, each by the `tick` key of its list item, in get_document's tree and block trees or in a block's `markdown` and `descriptionTree` in `shown`, with whether it is ticked now. It lists only an item the runbook has or a shown block draws now: a tick whose item was edited or moved is saved, and listed again if the item returns. An item it doesn't list is as the runbook writes it. Only the person ticks. Ticks count toward no progress and finish nothing."
 const QUESTION =
   "Asked means the block asks a question before its run, and nothing ran: get_block's `question` says what it is about (`subject`), its heading and message, and its `choices`, each a `key` and `label` with what it `does`, or `personOnly` with any `effects` it has beyond the block's."
 

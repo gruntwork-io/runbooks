@@ -4290,15 +4290,25 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       })
     })
 
-  const authoredTickOf = (tick: TickKey): boolean | undefined =>
-    authoredTicks.get(tick) ??
-    tickedItemsOf(
-      Array.from(records.values()).flatMap(({ shownLogged }) =>
-        shownLogged === undefined
-          ? []
-          : [shownLogged.descriptionTree, ...Object.values(shownLogged.markdown ?? {})],
+  const drawnTicks = (): ReadonlyMap<TickKey, boolean> =>
+    new Map([
+      ...tickedItemsOf(
+        Array.from(records.values()).flatMap(({ shownLogged }) =>
+          shownLogged === undefined
+            ? []
+            : [shownLogged.descriptionTree, ...Object.values(shownLogged.markdown ?? {})],
+        ),
       ),
-    ).get(tick)
+      ...authoredTicks,
+    ])
+
+  const authoredTickOf = (tick: TickKey): boolean | undefined => drawnTicks().get(tick)
+
+  const viewTicks = (): Pick<SessionView, "ticks"> => {
+    const drawn = drawnTicks()
+    const kept = Array.from(ticks).filter(([tick]) => drawn.has(tick))
+    return kept.length === 0 ? {} : { ticks: Object.fromEntries(kept) }
+  }
 
   const update = <A>(
     change: (emit: (event: EngineEvent) => void, at: DateTime.Utc) => A,
@@ -5798,7 +5808,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ...(unwatched === undefined ? {} : { unwatched }),
       ...(notSaved === undefined ? {} : { notSaved }),
       ...(finishedBy === undefined ? {} : { finished: finishedBy.finished }),
-      ...(ticks.size === 0 ? {} : { ticks: Object.fromEntries(ticks) }),
+      ...viewTicks(),
     }),
 
     documentView: () => documentView,
