@@ -13,7 +13,6 @@ const UNTRUSTED_REPO_CONFIG = [
 
 export const MINIMUM_GIT_VERSION = "2.38"
 
-/** The command of the GitError with which the GitClient layer refuses a git older than MINIMUM_GIT_VERSION, or one whose version it can't read. */
 export const GIT_VERSION_CHECK = "git --version"
 
 const STALL_SECONDS = 30

@@ -1055,21 +1055,20 @@ const checkGitVersion = (
 const pathOf = (env: Readonly<Record<string, string | undefined>>): string | undefined =>
   Object.entries(env).find(([name]) => name.toUpperCase() === "PATH")?.[1]
 
-/** A spawn waits until `git --version` has passed with the PATH of the env the spawn runs with, as that PATH finds the git it starts. A PATH that passed isn't asked again. */
 const checkedGit = (spawner: ProcessSpawnerShape, environment: EnvironmentShape) =>
   Effect.gen(function* () {
     const unchecked = spawnsGit(spawner)
-    const passed = yield* Ref.make<ReadonlySet<string | undefined>>(new Set())
+    const pathsThatPassed = yield* Ref.make<ReadonlySet<string | undefined>>(new Set())
     const one = yield* Semaphore.make(1)
-    const ensure = (env: Record<string, string | undefined>) => {
+    const checkGitOnPathOf = (env: Record<string, string | undefined>) => {
       const at = pathOf(env)
       return one.withPermits(1)(
-        Effect.flatMap(Ref.get(passed), (done) =>
+        Effect.flatMap(Ref.get(pathsThatPassed), (done) =>
           done.has(at)
             ? Effect.void
             : checkGitVersion(env).pipe(
                 Effect.provideService(GitSpawner, unchecked),
-                Effect.andThen(Ref.update(passed, (paths) => new Set(paths).add(at))),
+                Effect.andThen(Ref.update(pathsThatPassed, (paths) => new Set(paths).add(at))),
               ),
         ),
       )
@@ -1077,7 +1076,7 @@ const checkedGit = (spawner: ProcessSpawnerShape, environment: EnvironmentShape)
     return {
       spawn: (args, options) =>
         Effect.gen(function* () {
-          yield* ensure(options.env ?? gitSpawnEnv(yield* environment.getAll()))
+          yield* checkGitOnPathOf(options.env ?? gitSpawnEnv(yield* environment.getAll()))
           return yield* unchecked.spawn(args, options)
         }),
     } satisfies GitSpawnerShape
