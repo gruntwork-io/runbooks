@@ -1,20 +1,48 @@
 import { describe, expect, it } from "bun:test"
-import { Schema } from "effect"
-import { BlockId } from "@runbooks/blocks-core/contract"
+import { Schema, Stream } from "effect"
+import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import type { ConfigError } from "./configError.ts"
 import { configErrors } from "../test-utils/configErrors.ts"
 import type { RunbookDocument } from "./document.ts"
 import { parseRunbook } from "./parse.ts"
+import type { Registry } from "@runbooks/blocks-core/registry"
 
-const parse = (blocks: ReadonlyArray<string>) =>
-  parseRunbook(blocks.join("\n\n"), TOY_REGISTRY, {
+const DECLARING = {
+  ...TOY_REGISTRY,
+  Run: defineTask({ ...TOY_REGISTRY.Run, outputsProp: () => "outputs" }),
+  Quiet: defineTask({ ...TOY_REGISTRY.Run, name: "Quiet", outputsProp: () => undefined }),
+  Fills: defineTask({
+    name: "Fills",
+    since: "0.1.0",
+    class: "task",
+    props: Schema.Struct({
+      command: Schema.optionalKey(Schema.String),
+      out: Schema.optionalKey(Schema.String),
+    }),
+    children: { kind: "none" },
+    references: {},
+    runbookFiles: () => [],
+    provides: ["run"],
+    effects: [],
+    outputs: () => ({}),
+    filled: ["out"],
+    run: () => Stream.empty,
+    instruction: () => [],
+  }),
+}
+
+const parse = (blocks: ReadonlyArray<string>, registry: Registry = TOY_REGISTRY) =>
+  parseRunbook(blocks.join("\n\n"), registry, {
     file: "demo/runbook.mdx",
     appVersion: "0.31.0",
   })
 
-const parsed = (blocks: ReadonlyArray<string>): RunbookDocument => {
-  const result = parse(blocks)
+const parsed = (
+  blocks: ReadonlyArray<string>,
+  registry: Registry = TOY_REGISTRY,
+): RunbookDocument => {
+  const result = parse(blocks, registry)
   if (result._tag === "Invalid") throw new Error(result.errors.map((e) => e.message).join("\n"))
   return result.document
 }
@@ -432,6 +460,165 @@ describe("the reference graph", () => {
         ["unknownBlock", 3],
         ["missingReference", 5],
       ])
+    })
+  })
+
+  describe("an output read in a text Runbooks fills in", () => {
+    const BUILD = '<Run id="build" command="make" outputs={["path"]} />'
+    const filledIn = (blocks: ReadonlyArray<string>) =>
+      parsed(blocks, DECLARING).edges.map((edge) => edge.filledIn)
+
+    it("makes an edge marked filledIn when every read is in a text a block fills in: an env value, or a filled prop", () => {
+      expect(
+        filledIn([BUILD, '<Run id="a" command="ls" env={{ P: "{{ .outputs.build.path }}" }} />']),
+      ).toEqual([true])
+      expect(filledIn([BUILD, '<Fills id="a" out="{{ .outputs.build.path }}" />'])).toEqual([true])
+    })
+
+    it("makes an edge that is not filledIn for a read in a script", () => {
+      expect(filledIn([BUILD, '<Run id="a" command="cp {{ .outputs.build.path }} x" />'])).toEqual([
+        undefined,
+      ])
+    })
+
+    it("reads the condition of an if and each of its arms as reads of the filled text", () => {
+      const found = parsed(
+        [
+          '<Run id="build" command="make" outputs={["a", "b", "c"]} />',
+          `<Run id="x" command="ls" env={{ P: ${JSON.stringify(
+            '{{ if .outputs.build.a }}{{ .outputs.build.b }}{{ else if eq .outputs.build.c "x" }}y{{ end }}',
+          )} }} />`,
+        ],
+        DECLARING,
+      ).edges
+      expect(found.map((edge) => [edge.source, edge.filledIn])).toEqual([
+        [{ _tag: "Output", key: "a", guarded: false }, true],
+        [{ _tag: "Output", key: "b", guarded: false }, true],
+        [{ _tag: "Output", key: "c", guarded: false }, true],
+      ])
+    })
+
+    it("drops filledIn when the same output is also read where nothing fills it in, whichever is written first", () => {
+      const read = "{{ .outputs.build.path }}"
+      expect(filledIn([BUILD, `<Fills id="a" out="${read}" command="ls ${read}" />`])).toEqual([
+        undefined,
+      ])
+      expect(filledIn([BUILD, `<Fills id="a" command="ls ${read}" out="${read}" />`])).toEqual([
+        undefined,
+      ])
+      expect(
+        filledIn([BUILD, `<Run id="a" command="ls ${read}" env={{ P: "${read}" }} />`]),
+      ).toEqual([undefined])
+    })
+
+    it("keeps one edge for an output each of two blocks reads, each marked on its own", () => {
+      expect(
+        filledIn([
+          BUILD,
+          '<Fills id="a" out="{{ .outputs.build.path }}" />',
+          '<Run id="b" command="ls {{ .outputs.build.path }}" />',
+        ]),
+      ).toEqual([true, undefined])
+    })
+  })
+
+  describe("an output a block doesn't declare, read by others", () => {
+    const messages = (blocks: ReadonlyArray<string>) => {
+      const found = configErrors(parse(blocks, DECLARING)).filter(
+        (error) => error.code === "undeclaredOutput",
+      )
+      return found.map((error) => error.message)
+    }
+
+    it("is one message for the producer, listing every output any block reads, whoever reads and however often", () => {
+      const found = messages([
+        '<Run id="b" command="ls" outputs={["a"]} />',
+        '<Run id="c" command="echo {{ .outputs.b.x }} {{ .outputs.b.y }}" env={{ Z: "{{ .outputs.b.x }}" }} />',
+        '<Run id="d" command="echo {{ .outputs.b.x }}" />',
+      ])
+      expect(found).toHaveLength(4)
+      expect(new Set(found).size).toBe(1)
+      expect(found[0]).toContain("doesn't declare `x`, `y`")
+      expect(found[0]).toContain("It declares: `a`.")
+    })
+
+    it("is a message for each producer, naming its own outputs", () => {
+      const found = messages([
+        '<Run id="b" command="ls" outputs={["a"]} />',
+        '<Run id="e" command="ls" />',
+        '<Run id="c" command="echo {{ .outputs.b.x }} {{ .outputs.e.y }}" />',
+      ])
+      expect(found).toHaveLength(2)
+      expect(found[0]).toContain('<Run id="b"> doesn\'t declare `x`')
+      expect(found[0]).not.toContain("`y`")
+      expect(found[1]).toContain('<Run id="e"> doesn\'t declare `y`')
+      expect(found[1]).toContain("It declares no outputs.")
+    })
+
+    it("gives the nearest declared name only for one name read, and none for several", () => {
+      const suggestions = (read: string) =>
+        configErrors(
+          parse(
+            ['<Run id="b" command="ls" outputs={["path"]} />', `<Run id="c" command="${read}" />`],
+            DECLARING,
+          ),
+        ).map((error) => error.suggestion)
+      expect(suggestions("echo {{ .outputs.b.pth }}")).toEqual(["path"])
+      expect(suggestions("echo {{ .outputs.b.pth }} {{ .outputs.b.other }}")).toEqual([
+        undefined,
+        undefined,
+      ])
+    })
+
+    it("says which prop to write the names in, keeping what the block declares and adding what is read", () => {
+      const [declared] = messages([
+        '<Run id="b" command="ls" outputs={["a"]} />',
+        '<Run id="c" command="echo {{ .outputs.b.x }}" />',
+      ])
+      expect(declared).toEndWith('To declare it, write `outputs={["a", "x"]}` on <Run id="b">.')
+      const [none] = messages([
+        '<Run id="b" command="ls" />',
+        '<Run id="c" command="echo {{ .outputs.b.x }} {{ .outputs.b.y }}" />',
+      ])
+      expect(none).toEndWith('To declare them, add `outputs={["x", "y"]}` to <Run id="b">.')
+    })
+
+    it("says to add the names to the prop, without writing the list, for a name the list can't hold or more than ten", () => {
+      const [odd] = messages([
+        '<Run id="b" command="ls" />',
+        '<Run id="c" command="echo {{ .outputs.b.1st }}" />',
+      ])
+      expect(odd).toEndWith('To declare it, add the names to `outputs` on <Run id="b">.')
+      const keys = Array.from({ length: 11 }, (_, n) => `k${n}`)
+      const [many] = messages([
+        '<Run id="b" command="ls" />',
+        `<Run id="c" command="echo ${keys.map((key) => `{{ .outputs.b.${key} }}`).join(" ")}" />`,
+      ])
+      expect(many).toEndWith('To declare them, add the names to `outputs` on <Run id="b">.')
+      expect(many).not.toContain("outputs={[")
+    })
+
+    it("lists the first names that fit and counts the rest", () => {
+      const keys = Array.from({ length: 80 }, (_, n) => `output_${String(n).padStart(2, "0")}`)
+      const [found] = messages([
+        '<Run id="b" command="ls" />',
+        `<Run id="c" command="echo ${keys.map((key) => `{{ .outputs.b.${key} }}`).join(" ")}" />`,
+      ])
+      expect(found).toContain("`output_00`, `output_01`")
+      expect(found).toMatch(/ and \d+ more, which other blocks read\./)
+      expect(found).not.toContain("`output_79`")
+      expect(found?.length).toBeLessThan(900)
+    })
+
+    it("gives no advice on where to declare for a block that has no prop to declare them in, or none just now", () => {
+      for (const tag of ["Note", "Quiet"]) {
+        const [found] = messages([
+          tag === "Note" ? '<Note id="b" />' : '<Quiet id="b" command="ls" />',
+          '<Run id="c" command="echo {{ .outputs.b.x }}" />',
+        ])
+        expect(found).not.toContain("To declare")
+        expect(found).toContain("doesn't declare `x`")
+      }
     })
   })
 
