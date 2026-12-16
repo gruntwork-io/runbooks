@@ -57,20 +57,20 @@ export function parseMdx(source: string): Parsed {
     return crowded.of === "nesting"
       ? { tooDeep: { start: crowded.at, end: crowded.at } }
       : { tooSlow: crowded }
-  let breaks: ReadonlyArray<LineBreak> = []
-  let parsed = parseSource(source)
-  while (
-    "problem" in parsed &&
-    parsed.problem.reason.startsWith(UNCLOSED_DETAILS) &&
-    breaks.length < MAX_DETAILS_SPLITS
-  ) {
-    const named = originalPoint(breaks, parsed.problem.at).line
-    const next = splitDetailsOpenings(source, new Set([...breaks.map((at) => at.line), named]))
-    if (next.breaks.length === breaks.length) break
-    breaks = next.breaks
-    parsed = parseSource(next.source)
+  const parsed = parseSource(source)
+  if (!("problem" in parsed) || !parsed.problem.reason.startsWith(UNCLOSED_DETAILS)) return parsed
+  let split = splitDetailsOpenings(source, new Set())
+  if (split.breaks.length === 0) return parsed
+  let again = parseSource(split.source)
+  if ("tree" in again) {
+    const inText = breaksInText(again.tree, split.breaks)
+    if (inText.size > 0) {
+      split = splitDetailsOpenings(source, inText)
+      if (split.breaks.length === 0) return parsed
+      again = parseSource(split.source)
+    }
   }
-  return breaks.length === 0 ? parsed : placedIn(parsed, breaks)
+  return placedIn(again, split.breaks)
 }
 
 function parseSource(source: string): Parsed {
@@ -96,17 +96,23 @@ interface LineBreak {
   readonly offset: number
 }
 
-/** Each line split costs a parse of the whole source. */
-const MAX_DETAILS_SPLITS = 100
 const UNCLOSED_DETAILS = "Expected a closing tag for `<details"
 const DETAILS_THEN_SUMMARY = /^( {0,3}<details(?:\s[^<>\n]*)?>)(?=[ \t]*<summary[\s>])/
+const DETAILS_CLOSED = /<\/details\s*>/
+const TEXT_NODES = new Set([
+  "inlineCode",
+  "mdxTextExpression",
+  "mdxFlowExpression",
+  "mdxJsxAttribute",
+  "mdxJsxAttributeValueExpression",
+])
 const FENCE = /^ {0,3}(`{3,}|~{3,})/
 const REASON_SPAN = /\((\d+):(\d+)-(\d+):(\d+)\)/
 
-/** MDX closes a `<details>` opened in a paragraph only in that paragraph, so a line opening `<details>` and `<summary>` together is broken after `<details>`: only the lines it is given, in the order they have in the source. */
+/** MDX closes a `<details>` opened in a paragraph only in that paragraph, so a line opening `<details>` and `<summary>` together, and not closing itself, is broken after `<details>`, but for the lines it is given. */
 function splitDetailsOpenings(
   source: string,
-  lines: ReadonlySet<number>,
+  skipping: ReadonlySet<number>,
 ): { readonly source: string; readonly breaks: ReadonlyArray<LineBreak> } {
   const breaks: LineBreak[] = []
   let fence: string | undefined
@@ -128,12 +134,30 @@ function splitDetailsOpenings(
       fence = marker
       return text
     }
-    const opening = lines.has(at + 1) ? DETAILS_THEN_SUMMARY.exec(text)?.[1] : undefined
-    if (opening === undefined) return text
+    const opening = DETAILS_THEN_SUMMARY.exec(text)?.[1]
+    if (opening === undefined || skipping.has(at + 1) || DETAILS_CLOSED.test(text)) return text
     breaks.push({ line: at + 1, column: opening.length + 1, offset: start + opening.length })
     return `${opening}\n${text.slice(opening.length)}`
   })
   return { source: split.join("\n"), breaks }
+}
+
+/** The lines whose break fell inside code, an expression or an attribute, where a line break changes what is there. */
+function breaksInText(tree: MdxNode, breaks: ReadonlyArray<LineBreak>): ReadonlySet<number> {
+  const inText = new Set<number>()
+  const pending: MdxNode[] = [tree]
+  for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+    const start = node.position?.start.offset
+    const end = node.position?.end.offset
+    if (TEXT_NODES.has(node.type) && start !== undefined && end !== undefined)
+      breaks.forEach((at, index) => {
+        const newline = at.offset + index
+        if (start < newline && newline < end) inText.add(at.line)
+      })
+    pending.push(...(node.children ?? []), ...(node.attributes ?? []))
+    if (typeof node.value === "object" && node.value !== null) pending.push(node.value)
+  }
+  return inText
 }
 
 function originalPoint(breaks: ReadonlyArray<LineBreak>, { line, column, offset }: Point): Point {
