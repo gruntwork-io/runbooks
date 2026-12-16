@@ -1,0 +1,147 @@
+import { describe, expect, it } from "bun:test"
+import { Effect, Layer, Schema } from "effect"
+import { BlockId } from "@runbooks/blocks-core/contract"
+import type { ReachRow } from "@runbooks/core/credential/lifecycle"
+import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
+import { serveEngine } from "@runbooks/core/handlers"
+import type { EngineClient } from "@runbooks/core/protocol"
+import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { once, openTrusted, type TrustedSession } from "@runbooks/core/test-utils/credentialSession"
+import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
+import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
+import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
+import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
+import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { asCredential, viewWhen } from "@runbooks/core/test-utils/views"
+import { azureAuth } from "./block.ts"
+import { AZURE_FAKE, CONTOSO, FABRIKAM } from "./fake.ts"
+
+const RUNBOOK = "/rb/runbook.mdx"
+const blockId = Schema.decodeSync(BlockId)
+
+const trusted = <A>(
+  runbook: string,
+  use: (s: TrustedSession) => Effect.Effect<A, unknown>,
+): Promise<A> =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        return yield* use(yield* openTrusted(RUNBOOK))
+      }).pipe(
+        Effect.provide(
+          serveEngine({
+            registry: { ...TOY_REGISTRY, AzureAuth: azureAuth },
+            appVersion: "0.31.0",
+            workingFolders: "/work",
+            stateFolders: "/state",
+            processEnvironment: { PATH: "/usr/bin:/bin", HOME: "/home/someone" },
+          }),
+        ),
+        Effect.provide(fakeCredentialProviders({ azure: AZURE_FAKE })),
+        Effect.provide(testSettingsStore()),
+        Effect.provide(makeTestBoilerplate()),
+        Effect.provide(makeTestGitClient()),
+        Effect.provide(testSessionStore()),
+        Effect.provide(makeTestSpawner()),
+        Effect.provide(
+          Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: runbook }, ["/rb", "/state"])),
+        ),
+      ),
+    ),
+  )
+
+const act = (s: TrustedSession, action: Parameters<EngineClient["ActOnCredential"]>[0]["action"]) =>
+  s.client.ActOnCredential({ session: s.session, block: blockId("azure"), action })
+
+const choose = (s: TrustedSession, level: string, id: string | null) =>
+  Effect.gen(function* () {
+    yield* viewWhen(
+      s,
+      "azure",
+      asCredential,
+      (view) => view.credential?._tag === "ChoosingTarget" && view.credential.level.name === level,
+    )
+    yield* act(s, { _tag: "ChooseTarget", level, id })
+  })
+
+const signedInAtContoso = (s: TrustedSession) =>
+  Effect.gen(function* () {
+    yield* once(s, "azure", "SignedOut")
+    yield* act(s, { _tag: "SignIn", method: "cli", fields: {} })
+    yield* choose(s, "tenant", CONTOSO)
+    yield* choose(s, "subscription", null)
+    yield* once(s, "azure", "Ready")
+  })
+
+const rowsWhen = (s: TrustedSession, until: (rows: ReadonlyArray<ReachRow>) => boolean) =>
+  Effect.map(
+    viewWhen(
+      s,
+      "azure",
+      asCredential,
+      (view) =>
+        view.credential?._tag === "Ready" &&
+        view.credential.reach !== undefined &&
+        until(view.credential.reach),
+    ),
+    (view) => (view.credential?._tag === "Ready" ? (view.credential.reach ?? []) : []),
+  )
+
+describe("AzureAuth's tenant role ids that read a map field's key", () => {
+  const FALLBACK = `{{ if .inputs.tags.tenant }}{{ .inputs.tags.tenant }}{{ else }}${FABRIKAM}{{ end }}`
+  const runbook = [
+    '<Form id="cfg">\n```yaml\n- name: tags\n  type: map\n  default: {}\n```\n</Form>',
+    `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} inputsId="cfg" tenants={[{ role: "billing", id: ${JSON.stringify(FALLBACK)} }, { role: "plain", id: "{{ .inputs.tags.tenant }}", optional: true }]} />`,
+  ].join("\n\n")
+
+  it("reaches the fallback for a key the field lacks, where a plain read of it still waits, and reads the key once it is set", async () => {
+    const seen = await trusted(runbook, (s) =>
+      Effect.gen(function* () {
+        yield* signedInAtContoso(s)
+        const before = yield* rowsWhen(s, (rows) => rows[0]?.status === "needsMfa")
+        yield* s.client.SetValues({
+          session: s.session,
+          block: blockId("cfg"),
+          values: { tags: { tenant: CONTOSO } },
+        })
+        yield* s.client.RunBlock({ session: s.session, block: blockId("cfg") })
+        const after = yield* rowsWhen(
+          s,
+          (rows) => rows[0]?.id === CONTOSO && rows[1]?.id === CONTOSO,
+        )
+        return { before, after }
+      }),
+    )
+    expect(seen.before.map((row) => [row.role, row.id, row.status])).toEqual([
+      ["billing", FABRIKAM, "needsMfa"],
+      ["plain", undefined, "pending"],
+    ])
+    expect(seen.before[1]?.pendingOn).toBeUndefined()
+    expect(seen.after.map((row) => [row.role, row.id])).toEqual([
+      ["billing", CONTOSO],
+      ["plain", CONTOSO],
+    ])
+  })
+})
+
+describe("AzureAuth's tenant role id that reads a key of a sensitive map field", () => {
+  const FALLBACK = `{{ if .inputs.secrets.tenant }}{{ .inputs.secrets.tenant }}{{ else }}${FABRIKAM}{{ end }}`
+  const runbook = [
+    '<Form id="cfg">\n```yaml\n- name: secrets\n  type: map\n  sensitive: true\n  default: {}\n```\n</Form>',
+    `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} inputsId="cfg" tenants={[{ role: "billing", id: ${JSON.stringify(FALLBACK)} }]} />`,
+  ].join("\n\n")
+
+  it("is checked at the fallback, and shown as <redacted>, as a value of a sensitive field is, though the key is not set", async () => {
+    const rows = await trusted(runbook, (s) =>
+      Effect.gen(function* () {
+        yield* signedInAtContoso(s)
+        return yield* rowsWhen(s, (all) => all[0]?.status === "needsMfa")
+      }),
+    )
+    expect(rows.map((row) => [row.role, row.id, row.status])).toEqual([
+      ["billing", "<redacted>", "needsMfa"],
+    ])
+    expect(JSON.stringify(rows)).not.toContain(FABRIKAM)
+  })
+})

@@ -5,8 +5,18 @@ import { Redacted, Result, Schema } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { OutputValue } from "../domain/exec/outputValues.ts"
+import { firstLeak } from "../test-utils/secretLeaks.ts"
 import type { TreeNode } from "./tree.ts"
-import { type FillSources, fill, fillMarkdown, fillProps, type FilledMarkdown } from "./fill.ts"
+import {
+  type FillSources,
+  fill,
+  fillMarkdown,
+  fillProps,
+  fillText,
+  type FilledMarkdown,
+  NOT_DONE,
+  viewFillSources,
+} from "./fill.ts"
 import { MAX_BLOCK_MARKDOWN_CHARS } from "./markdown.ts"
 import { MAX_NESTING } from "./mdx.ts"
 import { fillReferences } from "./valueReads.ts"
@@ -365,5 +375,204 @@ describe("a markdown fill", () => {
     expect(
       fillMarkdown(`${">".repeat(MAX_NESTING + 1)} {{ .inputs.a }}`, sources({ a: "A" })).value,
     ).toBeUndefined()
+  })
+})
+
+describe("a fill in use", () => {
+  const view = (
+    values: Readonly<Record<string, FieldValue>> = {},
+    published: Readonly<Record<string, Readonly<Record<string, string>>>> = {},
+  ) =>
+    viewFillSources({
+      values: new Map(Object.entries(values)),
+      outputs: new Map(
+        Object.entries(published).map(([block, keys]) => [
+          Schema.decodeSync(BlockId)(block),
+          new Map(Object.entries(keys)),
+        ]),
+      ),
+    })
+  const used = (written: string, from: FillSources) => fillText(written, from, "inputs", "use")
+
+  it("takes else for a condition on a map key a present field lacks, with nothing missing, and misses a plain read of it", () => {
+    const from = view({ m: { a: "x" } })
+    const taken = used("{{ if .inputs.m.k }}t{{ else }}e{{ end }}", from)
+    expect(taken.value).toBe("e")
+    expect(taken.missing).toEqual([])
+    expect(taken.absent).toEqual([])
+    expect(used("{{ .inputs.m.k }}", from).missing).toEqual(["{{ .inputs.m.k }}"])
+    expect(used("{{ .inputs.m.a }}", from).value).toBe("x")
+  })
+
+  it("takes else for a condition on a key a published block lacks, and is missing for an unpublished block and a field no form has", () => {
+    const from = view({}, { b: { o2: "v" } })
+    expect(used("{{ if .outputs.b.o }}t{{ else }}e{{ end }}", from)).toMatchObject({
+      value: "e",
+      missing: [],
+    })
+    expect(used("{{ if .outputs.b.o2 }}t{{ else }}e{{ end }}", from).value).toBe("t")
+    expect(used("{{ if .outputs.c.o }}t{{ else }}e{{ end }}", from).missing).toEqual([
+      ".outputs.c.o",
+    ])
+    expect(used("{{ if .inputs.nobody }}t{{ else }}e{{ end }}", from).missing).toEqual([
+      ".inputs.nobody",
+    ])
+    expect(used("{{ .outputs.b.o }}", from).missing).toEqual(["{{ .outputs.b.o }}"])
+  })
+
+  it("is unchanged for a plain read: a value is put in and one with none is missing", () => {
+    const from = view({ name: "Ada" }, { b: { o2: "v" } })
+    expect(used("{{ .inputs.name }}/{{ .outputs.b.o2 }}", from)).toMatchObject({
+      value: "Ada/v",
+      missing: [],
+    })
+    expect(used("{{ .inputs.name }}/{{ .inputs.gone }}", from).missing).toEqual([
+      "{{ .inputs.gone }}",
+    ])
+  })
+
+  it("waits for what is not done, naming it in missing, and shows it as missing, taking else", () => {
+    const pending: FillSources = {
+      input: (names, decides) => (names[0] === "slow" ? NOT_DONE : decides ? "" : undefined),
+      output: () => NOT_DONE,
+    }
+    const slow = "{{ if .inputs.slow }}t{{ else }}e{{ end }}"
+    const waiting = used(slow, pending)
+    expect(waiting.missing).toEqual([".inputs.slow"])
+    expect(waiting.value).toBe("")
+    expect(used("{{ if .outputs.b.o }}t{{ else }}e{{ end }}", pending).missing).toEqual([
+      ".outputs.b.o",
+    ])
+    expect(fillText(slow, pending, "inputs", "show")).toMatchObject({ value: "e", missing: [] })
+  })
+
+  it("counts a deciding read of a key a sensitive field lacks as reading a sensitive value, and a plain read of it as missing", () => {
+    const from: FillSources = {
+      input: (_path, decides) => (decides ? Redacted.make("") : undefined),
+      output: () => undefined,
+    }
+    const taken = used("{{ if .inputs.secrets.k }}t{{ else }}e{{ end }}", from)
+    expect(taken).toMatchObject({ value: "e", missing: [], sensitive: true })
+    expect(used("{{ .inputs.secrets.k }}", from)).toMatchObject({
+      missing: ["{{ .inputs.secrets.k }}"],
+      sensitive: false,
+    })
+  })
+
+  it("keeps a sensitive value whole, where show masks it", () => {
+    const from = sources({ token: Redacted.make("tok-FAKE-12345678") })
+    expect(used("t={{ .inputs.token }}", from)).toMatchObject({
+      value: "t=tok-FAKE-12345678",
+      sensitive: true,
+    })
+    expect(fillText("t={{ .inputs.token }}", from)).toMatchObject({
+      value: "t=<redacted>",
+      sensitive: true,
+    })
+    expect(used("{{ .inputs.name }}", sources({ name: "Ada" })).sensitive).toBe(false)
+  })
+})
+
+describe("a fill of props in use", () => {
+  const SECRET = "tok-FAKE-12345678"
+  const Props = Schema.Struct({
+    title: Schema.String,
+    key: Schema.String,
+    tags: Schema.Array(Schema.String),
+  })
+  const from = sources({
+    token: Redacted.make(SECRET),
+    name: "Ada",
+    nested: Redacted.make("{{ .inputs.name }}-FAKE-12345678"),
+  })
+
+  it("keeps the value of a sensitive input and lists the props that read one, where show masks it", () => {
+    const props = {
+      title: "Hi {{ .inputs.name }}",
+      key: "{{ .inputs.token }}",
+      tags: ["{{ .inputs.token }}", "x"],
+    }
+    const used = fillProps(Props, props, from, [], "use")
+    expect(used).toEqual(
+      Result.succeed({
+        value: { title: "Hi Ada", key: SECRET, tags: [SECRET, "x"] },
+        missing: [],
+        templated: [],
+        sensitive: ["key", "tags"],
+      }),
+    )
+    const shown = fillProps(Props, props, from)
+    if (Result.isFailure(shown)) throw new Error(shown.failure.message)
+    expect(shown.success.value.key).toBe("<redacted>")
+    expect(JSON.stringify(shown.success.value)).not.toContain("FAKE")
+    const plain = fillProps(
+      Props,
+      { title: "{{ .inputs.name }}", key: "k", tags: [] },
+      from,
+      [],
+      "use",
+    )
+    if (Result.isFailure(plain)) throw new Error(plain.failure.message)
+    expect(plain.success.sensitive).toBeUndefined()
+  })
+
+  it("puts a value that holds {{ in as it is, filling nothing in it, and names the prop as templated", () => {
+    const result = fillProps(
+      Props,
+      { title: "{{ .inputs.nested }}", key: "k", tags: [] },
+      from,
+      [],
+      "use",
+    )
+    if (Result.isFailure(result)) throw new Error(result.failure.message)
+    expect(result.success.value.title).toBe("{{ .inputs.name }}-FAKE-12345678")
+    expect(result.success.missing).toEqual([])
+    expect(result.success.templated).toEqual([
+      { prop: "title", text: "{{ .inputs.name }}-FAKE-12345678" },
+    ])
+    expect(result.success.sensitive).toEqual(["title"])
+  })
+
+  it("holds no run of 8 characters of a sensitive value in a refusal the schema gives, quoting it masked", () => {
+    const Strict = Schema.Struct({
+      key: Schema.String.check(
+        Schema.makeFilter(
+          (given) =>
+            given.startsWith("{{") || given.startsWith("ok-") || `${given} must start with ok-`,
+        ),
+      ),
+    })
+    const refused = fillProps(Strict, { key: "{{ .inputs.token }}" }, from, [], "use")
+    if (Result.isSuccess(refused)) throw new Error("accepted")
+    expect(refused.failure.prop).toBe("key")
+    expect(refused.failure.message).toContain("<redacted> must start with ok-")
+    expect(firstLeak(refused.failure.message, [SECRET])).toBeUndefined()
+    const plain = fillProps(Strict, { key: "{{ .inputs.name }}" }, from, [], "use")
+    if (Result.isSuccess(plain)) throw new Error("accepted")
+    expect(plain.failure.message).toBe("Ada must start with ok-")
+  })
+
+  it("holds no run of 8 characters of a sensitive value when only the real one is refused, and says no more than that", () => {
+    const Short = Schema.Struct({
+      key: Schema.String.check(
+        Schema.makeFilter(
+          (given) => given.startsWith("{{") || given.length <= 10 || `${given} is too long`,
+        ),
+      ),
+    })
+    const refused = fillProps(Short, { key: "{{ .inputs.token }}" }, from, [], "use")
+    if (Result.isSuccess(refused)) throw new Error("accepted")
+    expect(refused.failure.prop).toBe("key")
+    expect(refused.failure.message).toBe("the value it reads is not one it takes")
+    expect(firstLeak(refused.failure.message, [SECRET])).toBeUndefined()
+    const plain = fillProps(
+      Short,
+      { key: "{{ .inputs.nested }}" },
+      sources({ nested: "x".repeat(20) }),
+      [],
+      "use",
+    )
+    if (Result.isSuccess(plain)) throw new Error("accepted")
+    expect(plain.failure.message).toBe(`${"x".repeat(20)} is too long`)
   })
 })
