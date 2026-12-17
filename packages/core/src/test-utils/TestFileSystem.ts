@@ -88,6 +88,7 @@ export const testFileSystem = (
   const watches = new Set<{
     readonly paths: ReadonlyArray<string>
     readonly depth: number | undefined
+    readonly skipNames: ReadonlySet<string>
     readonly report: (event: FileChangeEvent) => void
   }>()
   const report = (type: FileChangeEvent["type"], path: string) => {
@@ -95,8 +96,9 @@ export const testFileSystem = (
       const seen = watch.paths.some((watched) => {
         if (path === watched) return true
         if (!path.startsWith(`${watched}/`)) return false
-        const below = path.slice(watched.length + 1).split("/").length - 1
-        return watch.depth === undefined || below <= watch.depth
+        const parts = path.slice(watched.length + 1).split("/")
+        if (parts.some((part) => watch.skipNames.has(part))) return false
+        return watch.depth === undefined || parts.length - 1 <= watch.depth
       })
       if (seen) watch.report({ type, path })
     }
@@ -385,6 +387,7 @@ export const testFileSystem = (
             const watch = {
               paths: [...paths],
               depth: options?.depth,
+              skipNames: new Set(options?.skipNames ?? []),
               report: (event: FileChangeEvent) => {
                 Queue.offerUnsafe(queue, event)
               },

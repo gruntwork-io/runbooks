@@ -420,6 +420,17 @@ describe("the runbook's folder, read for its scripts' copy", () => {
     expect(scripted.warnings).toEqual([])
   })
 
+  it("is not read for a block that could run a script but whose props give none, so a link in the folder warns of nothing", async () => {
+    const { result, calls, warnings } = await loadIn(
+      '<Script id="a" />\n',
+      { "/rb/lib.sh": "lib" },
+      { "/rb/link.sh": "/rb/lib.sh" },
+    )
+    expect(result.runbookFolder).toBeUndefined()
+    expect(calls.filter((call) => call.method === "readdirWithTypes")).toEqual([])
+    expect(warnings).toEqual([])
+  })
+
   it("warns at the runbook's first line of each path it leaves out, and still opens the runbook", async () => {
     const { warnings } = await loadIn(
       '\n\n<Script id="a" command="echo hi" />\n',

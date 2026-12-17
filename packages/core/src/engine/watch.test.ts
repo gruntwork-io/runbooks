@@ -1,6 +1,17 @@
 import path from "node:path"
 import { describe, expect, it } from "bun:test"
-import { DateTime, Deferred, Duration, Effect, Fiber, Layer, Queue, Schema, Stream } from "effect"
+import {
+  DateTime,
+  Deferred,
+  Duration,
+  Effect,
+  Fiber,
+  Layer,
+  Option,
+  Queue,
+  Schema,
+  Stream,
+} from "effect"
 import { TestClock } from "effect/testing"
 import {
   BlockId,
@@ -10,7 +21,7 @@ import {
   type TaskEvent,
   type TaskInput,
 } from "@runbooks/blocks-core/contract"
-import type { FileFact } from "../document/files.ts"
+import { type FileFact, NOT_COPIED } from "../document/files.ts"
 import { FileWatchError, FileWatchLimitError } from "../errors/index.ts"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
@@ -51,6 +62,23 @@ const registryWith = (more: Readonly<Record<string, Script>>) => {
       ...TOY_REGISTRY.Run,
       run: (p, input) => scripts[p.command ?? ""]?.(input) ?? Stream.empty,
     }),
+    Copies: defineTask({
+      ...TOY_REGISTRY.Script,
+      name: "Copies",
+      outputs: () => ({ out: { sensitive: false } }),
+      run: (_p, input) =>
+        Stream.make({
+          _tag: "Output",
+          key: "out",
+          value: Option.match(input.runbookFolder?.files ?? Option.none(), {
+            onNone: () => "(no copy)",
+            onSome: (files) => {
+              const lib = files.get("lib.sh")
+              return lib === undefined ? "(no lib.sh)" : new TextDecoder().decode(lib.bytes)
+            },
+          }),
+        }),
+    }),
   }
 }
 
@@ -69,7 +97,11 @@ const FILES = {
 const FOLDERS = ["/rb", "/rb/scripts", "/rb/templates", "/rb/lib"]
 
 interface Watching {
-  readonly calls: Array<{ readonly paths: ReadonlyArray<string>; readonly depth?: number }>
+  readonly calls: Array<{
+    readonly paths: ReadonlyArray<string>
+    readonly depth?: number
+    readonly skipNames?: ReadonlyArray<string>
+  }>
   open: number
   runbookReads: number
   readonly reads: Array<string>
@@ -121,6 +153,7 @@ const withWatch = async <A, E>(
       watching.calls.push({
         paths: [...paths],
         ...(options?.depth === undefined ? {} : { depth: options.depth }),
+        ...(options?.skipNames === undefined ? {} : { skipNames: [...options.skipNames] }),
       })
       if (watchFailsWith !== undefined) return Stream.fail(watchFailsWith)
       return Stream.unwrap(
@@ -820,6 +853,138 @@ describe("a session's watcher", () => {
       "/rb/deploy.sh",
       "/rb/scripts/nested.sh",
     ])
+  })
+
+  describe("the runbook's folder, copied for scripts", () => {
+    const COPIES = '<Copies id="copy" command="cat lib.sh" />'
+    const COPY_FILES = { "/rb/lib.sh": "v1\n" }
+    const FOLDER_WATCH = { paths: ["/rb"], depth: 16, skipNames: [...NOT_COPIED] }
+    const folderReads = (watching: Watching) =>
+      watching.reads.filter((file) => file === "/rb/lib.sh").length
+
+    it("in `runbookAndFiles`, is watched 16 deep without the folders a copy leaves out, in place of the folder's depth-0 watch", async () => {
+      const { watching } = await withWatch(opened("runbookAndFiles"), {
+        runbook: runbookOf(COPIES, '<Run id="deploy" command="deploy" path="deploy.sh" />'),
+        files: { ...COPY_FILES, "/rb/deploy.sh": "echo deploy\n" },
+      })
+      expect(watching.calls).toEqual([FOLDER_WATCH])
+    })
+
+    it("is read once as its watch starts, so a save made while it started reaches the next run", async () => {
+      const { result } = await withWatch(
+        (watched) =>
+          Effect.gen(function* () {
+            const files = yield* FileSystem
+            watched.startingWatch = (paths) =>
+              paths.includes("/rb") ? files.writeFile("/rb/lib.sh", "v2\n") : Effect.void
+            const rb = yield* opened("runbookAndFiles")
+            delete watched.startingWatch
+            yield* rb.trust
+            yield* tick(DEBOUNCE)
+            return ranWith(asTask((yield* rb.run("copy")).block))
+          }),
+        { runbook: COPIES, files: COPY_FILES },
+      )
+      expect(result).toEqual({ _tag: "Shown", value: "v2\n" })
+    })
+
+    it("is read again once for a burst of saves of files no block names, which the next run gets, reloading nothing else", async () => {
+      const { result, watching } = await withWatch(
+        (watched) =>
+          Effect.gen(function* () {
+            const rb = yield* opened("runbookAndFiles")
+            yield* rb.trust
+            yield* tick(DEBOUNCE)
+            const before = ranWith(asTask((yield* rb.run("copy")).block))
+            const reads = folderReads(watched)
+            const runbookReads = watched.runbookReads
+            yield* rb.write("/rb/lib.sh", "v2\n")
+            yield* rb.write("/rb/notes.txt", "a note\n")
+            yield* rb.write("/rb/lib/helper.sh", "echo helper\n")
+            yield* tick(DEBOUNCE)
+            const after = ranWith(asTask((yield* rb.run("copy")).block))
+            const session = yield* rb.session
+            yield* rb.close
+            return {
+              before,
+              after,
+              reread: folderReads(watched) - reads,
+              runbookReread: watched.runbookReads - runbookReads,
+              trusted: session.trust.trusted,
+              logged: yield* rb.logged,
+            }
+          }),
+        { runbook: COPIES, files: COPY_FILES },
+      )
+      expect(result.before).toEqual({ _tag: "Shown", value: "v1\n" })
+      expect(result.after).toEqual({ _tag: "Shown", value: "v2\n" })
+      expect(result.reread).toBe(1)
+      expect(result.runbookReread).toBe(0)
+      expect(result.trusted).toBe(true)
+      expect(result.logged.filter((tag) => tag === "DocumentChanged")).toEqual([])
+      expect(result.logged.filter((tag) => tag === "TrustChanged")).toHaveLength(1)
+      expect(watching.calls).toEqual([FOLDER_WATCH])
+    })
+
+    it("is not read again for a save under a folder a copy leaves out, nor for a save of a file a block names, which shows as before", async () => {
+      const { result } = await withWatch(
+        (watched) =>
+          Effect.gen(function* () {
+            const rb = yield* opened("runbookAndFiles")
+            yield* rb.trust
+            yield* tick(DEBOUNCE)
+            const reads = folderReads(watched)
+            yield* rb.write("/rb/node_modules/pkg/index.js", "skipped\n")
+            yield* rb.write("/rb/lib/.git/HEAD", "skipped\n")
+            yield* rb.write("/rb/scripts/.venv/bin/python", "skipped\n")
+            yield* tick(DEBOUNCE)
+            const skipped = folderReads(watched) - reads
+            yield* rb.write("/rb/deploy.sh", "echo deploy v2\n")
+            yield* tick(DEBOUNCE)
+            return {
+              skipped,
+              named: folderReads(watched) - reads,
+              deploy: (yield* rb.block("deploy")).filesOnDisk,
+            }
+          }),
+        {
+          runbook: runbookOf(COPIES, '<Run id="deploy" command="deploy" path="deploy.sh" />'),
+          files: { ...COPY_FILES, "/rb/deploy.sh": "echo deploy\n" },
+        },
+      )
+      expect(result.skipped).toBe(0)
+      expect(result.named).toBe(0)
+      expect(result.deploy?.files).toMatchObject([{ path: "deploy.sh", change: "modified" }])
+    })
+
+    it("is watched only while a block runs a script: from a reload that adds one, until a reload that takes it out", async () => {
+      const { result, watching } = await withWatch(
+        (watched) =>
+          Effect.gen(function* () {
+            const rb = yield* opened("runbookAndFiles")
+            yield* rb.write(RUNBOOK, runbookOf("# Deploy", COPIES))
+            yield* tick(DEBOUNCE)
+            const added = watched.open
+            yield* rb.write(RUNBOOK, "# Deploy\n\nNo scripts now.")
+            yield* tick(DEBOUNCE)
+            return { added, removed: watched.open }
+          }),
+        { runbook: "# Deploy", files: COPY_FILES },
+      )
+      expect(watching.calls).toEqual([
+        { paths: ["/rb"], depth: 0 },
+        FOLDER_WATCH,
+        { paths: ["/rb"], depth: 0 },
+      ])
+      expect(result).toEqual({ added: 1, removed: 1 })
+    })
+
+    it("is not watched in `notice` or `runbook`", async () => {
+      for (const watch of ["notice", "runbook"] as const) {
+        const { watching } = await withWatch(opened(watch), { runbook: COPIES, files: COPY_FILES })
+        expect(watching.calls).toEqual([{ paths: ["/rb"], depth: 0 }])
+      }
+    })
   })
 
   it("closes its watches when the session closes", async () => {

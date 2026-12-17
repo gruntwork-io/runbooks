@@ -258,7 +258,9 @@ const withEngine = <A, E>(
     boilerplate = {},
     processEnvironment = {},
     liveEnvironment,
+    links = {},
   }: {
+    readonly links?: Readonly<Record<string, string>>
     readonly processEnvironment?: Readonly<Record<string, string>>
     readonly liveEnvironment?: LiveEnvironment
     readonly scripts?: Readonly<Record<string, Script>>
@@ -287,7 +289,7 @@ const withEngine = <A, E>(
       Effect.provide(makeTestGitClient()),
       Effect.provide(testSessionStore({ database })),
       Effect.provide(
-        Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: runbook, ...files }, ["/rb"])),
+        Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: runbook, ...files }, ["/rb"], links)),
       ),
       Effect.provideService(Caller, { origin: "person" }),
     ),
@@ -2603,6 +2605,45 @@ describe("the runbook's folder a script's run reads", () => {
   const copied = (rb: Effect.Success<typeof opened>) =>
     Effect.map(rb.run("copy"), ({ block }) => ranWith(asTask(block)))
   const shown = (value: string) => ({ _tag: "Shown", value }) as const
+
+  it("keeps its warnings current: a reload that finds a link added or taken away changes the document's warnings, of the same hash, and leaves trust and runs alone; one that finds them the same says nothing", () => {
+    const links: Record<string, string> = {}
+    return withEngine(
+      '<Copies id="copy" command="cat lib.sh" />',
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        yield* copied(rb)
+        const { hash } = yield* rb.document
+        const recording = yield* rb.record
+        const { sequence } = yield* rb.session
+        const warned = Effect.map(rb.document, (document) => ({
+          hash: document.hash,
+          warnings: document.warnings.map((warning) => [warning.code, warning.message]),
+        }))
+        links["/rb/link.sh"] = "/rb/lib.sh"
+        yield* rb.reload
+        const added = yield* warned
+        yield* rb.reload
+        delete links["/rb/link.sh"]
+        yield* rb.reload
+        const removed = yield* warned
+        expect(added).toEqual({
+          hash,
+          warnings: [["notCopied", expect.stringContaining("link.sh")]],
+        })
+        expect(removed).toEqual({ hash, warnings: [] })
+        expect((yield* rb.session).trust).toEqual({ trusted: true, hash })
+        expect(yield* rb.status("copy")).toEqual(DONE)
+        yield* rb.close
+        const events = after(yield* Fiber.join(recording), sequence)
+        expect(events.filter((event) => event === "DocumentChanged")).toHaveLength(2)
+        expect(events).not.toContain("TrustChanged")
+        expect(events).not.toContain("BlockStatusChanged copy")
+      }),
+      { files: { "/rb/lib.sh": "v1\n" }, links },
+    )
+  })
 
   it("is the folder as the session read it: an edit on disk reaches no run until a reload reads it, which changes no hash and starts no block over", () =>
     withEngine(
