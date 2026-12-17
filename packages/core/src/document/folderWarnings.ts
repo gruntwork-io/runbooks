@@ -63,9 +63,14 @@ const overLimit = (limit: FolderLimit, path: string): string => {
   }
 }
 
-export function folderWarnings(folder: RunbookFolderRead): ReadonlyArray<string> {
+/** `leftOutRead` is true when a script could read what the copy leaves out: a `path` script, or a script that names `$RUNBOOK_SOURCE_FILES`. */
+export function folderWarnings(
+  folder: RunbookFolderRead,
+  leftOutRead: boolean,
+): ReadonlyArray<string> {
   switch (folder._tag) {
     case "Read":
+      if (!leftOutRead) return []
       return LEFT_OUT_ORDER.flatMap((why) => {
         const paths = folder.leftOut.filter((left) => left.why === why).map(({ path }) => path)
         return paths.length === 0 ? [] : [leftOutMessage(why, paths)]

@@ -311,6 +311,7 @@ class Parse {
   private readonly further = new Map<number, Further>()
   private readonly scriptFiles = new Map<number, ReadonlySet<string>>()
   private runsScript = false
+  private scriptReadsCopy = false
   private readonly rolesAt = new Map<number, Span>()
   private readonly envAt = new Map<number, Span>()
   private readonly writtenAt = new Map<number, ReadonlyMap<string, Written>>()
@@ -485,7 +486,7 @@ class Parse {
     this.unknownFields(blocks, texts)
     this.sensitiveNames(blocks, texts)
     if (folder !== undefined)
-      for (const message of folderWarnings(folder))
+      for (const message of folderWarnings(folder, this.scriptReadsCopy))
         this.warn("notCopied", message, LINE_ONE, undefined, undefined)
     const order = byPlace(this.options.file)
     const { errors, more } = this.found.list()
@@ -1346,6 +1347,7 @@ class Parse {
         ? (block.scripts?.(props.success) ?? [])
         : []
     if (scripts.length > 0) this.runsScript = true
+    if (scripts.some((s) => s._tag === "File")) this.scriptReadsCopy = true
     const scriptProps = new Set(scripts.flatMap((s) => (s._tag === "Prop" ? [s.prop] : [])))
     this.scriptFiles.set(
       index,
@@ -1368,6 +1370,8 @@ class Parse {
       read.add(prop)
       const at = written.get(prop)?.span ?? (prop === childrenProp ? fence?.span : undefined)
       if (scriptProps.has(prop)) {
+        if (typeof value === "string" && value.includes("RUNBOOK_SOURCE_FILES"))
+          this.scriptReadsCopy = true
         this.warnEach(
           "referenceInScript",
           firstReads(typeof value === "string" ? distinctReferences(scriptReferences(value)) : []),
