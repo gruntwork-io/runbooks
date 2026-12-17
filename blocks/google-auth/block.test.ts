@@ -376,6 +376,8 @@ describe("GoogleAuth's request", () => {
       "CLOUDSDK_ACTIVE_CONFIG_NAME",
       "GOOGLE_AUTH_TYPE",
       "GOOGLE_CREDENTIALS",
+      "GOOGLE_CLOUD_KEYFILE_JSON",
+      "GCLOUD_KEYFILE_JSON",
       "GCLOUD_PROJECT",
     ])
     const outputs = googleAuth.outputs(props({}))
@@ -1445,9 +1447,11 @@ describe("GoogleAuth against the fake", () => {
     expect((await signIn("")).credential?._tag).toBe("Ready")
   })
 
-  it("gives a run that names it in envFrom its key, the key's file and its project, and no run the machine's Google names", async () => {
+  it("gives a run that names it in envFrom its key, the key's file and its project, and none of the machine's Google names, the key files Terraform's provider reads among them", async () => {
     const machine = {
       GOOGLE_CREDENTIALS: "fake-machine-key",
+      GOOGLE_CLOUD_KEYFILE_JSON: "fake-machine-keyfile",
+      GCLOUD_KEYFILE_JSON: "/home/someone/fake-machine-keyfile.json",
       GOOGLE_APPLICATION_CREDENTIALS: "/home/someone/fake-machine-key.json",
       GCLOUD_PROJECT: "fake-machine-project",
       CLOUDSDK_CORE_PROJECT: "fake-machine-project",
