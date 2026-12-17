@@ -161,7 +161,6 @@
   .ended {
     @apply mb-4 rounded-lg border border-border bg-muted px-4 py-3 text-sm text-foreground;
   }
-  .warnings,
   .unknown-parts,
   .not-saved,
   .unwatched,
@@ -172,9 +171,6 @@
   }
   .failed {
     @apply border-destructive/30 bg-destructive-muted text-destructive;
-  }
-  .markdown-body .warnings {
-    @apply list-none pl-3;
   }
 
   .trust {
@@ -547,16 +543,25 @@
     @apply rounded-none border-0 border-t;
   }
   .issues {
-    @apply fixed top-15 left-1/2 z-50 flex w-max max-w-[min(42rem,calc(100%-2rem))] -translate-x-1/2 items-center justify-center gap-6 rounded-lg border border-warning/30 bg-warning-muted p-4 text-warning-foreground shadow-md;
+    @apply mb-4 flex flex-col gap-2 rounded-lg border border-warning/30 bg-warning-muted p-3 text-sm text-warning-foreground;
   }
   .issues[data-errors] {
     @apply border-destructive/30 bg-destructive-muted text-destructive;
+  }
+  .issues[data-collapsed] {
+    @apply w-fit py-1;
+  }
+  .issues-head {
+    @apply flex flex-wrap items-center gap-x-4 gap-y-1;
+  }
+  .issues-summary {
+    @apply flex flex-wrap items-center gap-x-4 gap-y-1;
   }
   .issues-title {
     @apply font-medium;
   }
   .issues-counts {
-    @apply flex items-center gap-4 text-sm;
+    @apply flex items-center gap-4;
   }
   .issues-errors,
   .issues-warnings {
@@ -568,22 +573,38 @@
   .issues-warnings {
     @apply text-warning-foreground;
   }
-  .issues-copy {
-    @apply flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-sm transition-colors hover:bg-black/5 [&>svg]:size-3.5;
+  .issues-copy,
+  .issues-toggle {
+    @apply flex cursor-pointer items-center gap-1 rounded px-2 py-1 transition-colors hover:bg-black/5 [&>svg]:size-3.5;
+  }
+  .issues-toggle {
+    @apply ml-auto;
+  }
+  .issues[data-collapsed] .issues-toggle {
+    @apply ml-0;
   }
   .issues-copy[data-copied] {
     @apply bg-success-muted text-success;
   }
-  .issues-not-copied {
-    @apply text-sm;
+  .markdown-body .issues-list {
+    @apply m-0 flex list-none flex-col gap-1.5 p-0;
   }
-  .issues-details {
-    @apply flex items-center gap-2 text-sm;
+  .markdown-body .issues-list + .issues-list {
+    @apply mt-2;
   }
-  .issues-position {
-    @apply tabular-nums opacity-75;
+  .issues-group {
+    @apply flex flex-wrap items-baseline gap-x-2;
   }
-  .issues-details > button {
+  .issues-message {
+    @apply min-w-0 break-words;
+  }
+  .issues-times {
+    @apply font-medium tabular-nums;
+  }
+  .issues-lines {
+    @apply flex flex-wrap items-baseline gap-x-2 tabular-nums opacity-75;
+  }
+  button.issues-line {
     @apply cursor-pointer underline underline-offset-2 hover:opacity-80;
   }
   [data-log-line][data-time]::before {

@@ -64,13 +64,13 @@ const BLOCK_IDS = [
 const DEV_MODE = { RUNBOOKS_FAKE_CREDENTIALS: "1" }
 
 const AUTH_ID_WARNINGS = [
-  /^Line \d+: `awsAuthId` still works, and `envFrom` replaces it: envFrom=\{\["aws-auth-test"\]\} passes the same variables\.$/,
-  /^Line \d+: `gitAuthId` still works, and `envFrom` replaces it: envFrom=\{\["gh-auth-test"\]\} passes the same variables\.$/,
-  /^Line \d+: `googleAuthId` still works, and `envFrom` replaces it: envFrom=\{\["google-auth-test"\]\} passes the same variables\.$/,
+  /^`awsAuthId` still works, and `envFrom` replaces it: envFrom=\{\["aws-auth-test"\]\} passes the same variables\.$/,
+  /^`gitAuthId` still works, and `envFrom` replaces it: envFrom=\{\["gh-auth-test"\]\} passes the same variables\.$/,
+  /^`googleAuthId` still works, and `envFrom` replaces it: envFrom=\{\["google-auth-test"\]\} passes the same variables\.$/,
 ]
 
 const UNNAMED_GIT_CREDENTIAL_WARNING =
-  /^Line \d+: <GitClone id="clone-test"> names no git credential, and the runbook has one, <GitHubAuth id="gh-auth-test">\. .* Add gitAuthId="gh-auth-test" to name it; the block then waits for it to sign in\.$/
+  /^<GitClone id="clone-test"> names no git credential, and the runbook has one, <GitHubAuth id="gh-auth-test">\. .* Add gitAuthId="gh-auth-test" to name it; the block then waits for it to sign in\.$/
 
 const WARNINGS = [...AUTH_ID_WARNINGS, UNNAMED_GIT_CREDENTIAL_WARNING]
 

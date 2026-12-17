@@ -1,12 +1,13 @@
 import { Console, Deferred, Effect, type Scope, Schema } from "effect"
 import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
+import { groupIssues } from "@runbooks/core/document/issueGroups"
 import { loadRunbook } from "@runbooks/core/document/load"
 import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { GitClient } from "@runbooks/core/services/GitClient"
 import type { AtOnce } from "./atOnce.ts"
 import { describeFailure } from "./cliFailure.ts"
-import { problemLines, shownPath } from "./configProblems.ts"
+import { groupLines, shownPath } from "./configProblems.ts"
 import { type CliFailure, type ValidateArgs, ValidateReport } from "./contract.ts"
 import { openingProblems, type ProblemsOf } from "./openingProblems.ts"
 import { findRunbooks } from "./runbookPaths.ts"
@@ -58,7 +59,8 @@ function text(checked: ReadonlyArray<Checked>, cwd: string): string {
   for (const { runbook } of checked) {
     const { path, errors, warnings } = runbook
     if (errors.length === 0 && warnings.length === 0) lines.push(`${shownPath(path, cwd)}: valid`)
-    for (const problem of [...errors, ...warnings]) lines.push(...problemLines(problem, cwd))
+    for (const group of groupIssues([...errors, ...warnings], path))
+      lines.push(...groupLines(group, cwd))
   }
   const invalid = checked.filter(({ errors }) => errors > 0).length
   const errors = checked.reduce((n, { errors: e }) => n + e, 0)

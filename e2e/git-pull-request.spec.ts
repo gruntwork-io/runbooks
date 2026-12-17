@@ -394,7 +394,7 @@ const USER_URL = "/api/v3/user"
 const OCTO_USER = { login: "octo-e2e", name: "Octo E2E", email: "octo@example.com" }
 
 const UNNAMED_CLONE_WARNING =
-  /^Line \d+: <GitClone id="infra"> names no git credential, and the runbook has one, <GitHubAuth id="git">\./
+  /^<GitClone id="infra"> names no git credential, and the runbook has one, <GitHubAuth id="git">\./
 
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 

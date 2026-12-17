@@ -67,7 +67,7 @@ async function fillAccountsTagsAndCatalog(form: Locator): Promise<void> {
 const DEV_MODE = { RUNBOOKS_FAKE_CREDENTIALS: "1", GITHUB_TOKEN: "fake-github-token-0001" }
 
 const GIT_AUTH_ID_WARNING =
-  /^Line \d+: `gitAuthId` still works, and `envFrom` replaces it: envFrom=\{\["gh-auth"\]\} passes the same variables\.$/
+  /^`gitAuthId` still works, and `envFrom` replaces it: envFrom=\{\["gh-auth"\]\} passes the same variables\.$/
 
 const EMPTY_REPO = "https://github.com/gruntwork-test/empty-repo"
 
