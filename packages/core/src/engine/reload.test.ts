@@ -40,6 +40,7 @@ import {
   testCredentialProviders,
 } from "../test-utils/TestCredentialProviders.ts"
 import { eventually } from "../test-utils/eventually.ts"
+import { settle } from "../test-utils/settle.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import {
   makeHold,
@@ -540,6 +541,65 @@ describe("a credential block's read of a form in instruction mode", () => {
       { providers, scripts: SCRIPTS },
     )
   })
+
+  const staysSignedIn = (form: string, submits: boolean, signedAs: string) => {
+    const providers = providersOf({ cloud: finds })
+    return withEngine(
+      runbookOf(
+        form,
+        '<CloudLogin id="cloud" account="111" region="{{ .inputs.region }}" inputsId="form" />',
+      ),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const settings = yield* SettingsStore
+        yield* rb.trust
+        const recording = yield* rb.record
+        const signsIn = Effect.map(rb.block("cloud"), (view) =>
+          asCredential(view).instruction?.map((step) =>
+            step.kind === "text" ? step.markdown : step.kind,
+          ),
+        )
+        if (submits) {
+          yield* rb.set("form", { region: signedAs })
+          yield* rb.run("form")
+        }
+        expect(statusOf((yield* rb.wait("cloud")).block)).toEqual(DONE)
+        expect(yield* signsIn).toEqual([`Signs in to ${signedAs}.`])
+        expect(providers.opens).toEqual(["open cloud"])
+
+        yield* settings.change({ instructionMode: true })
+        yield* rb.set("form", { region: "ap-south-1" })
+        yield* eventually(signsIn, (steps) => steps?.[0] === "Signs in to ap-south-1.")
+        yield* settle
+        expect(yield* rb.status("cloud")).toEqual(DONE)
+        expect(providers.opens).toEqual(["open cloud"])
+
+        yield* settings.change({ instructionMode: false })
+        yield* eventually(signsIn, (steps) => steps?.[0] === `Signs in to ${signedAs}.`)
+        yield* settle
+        expect(yield* rb.status("cloud")).toEqual(DONE)
+        expect(providers.opens).toEqual(["open cloud"])
+
+        yield* rb.close
+        const events = yield* Fiber.join(recording)
+        expect(events.filter(({ event }) => event._tag === "CredentialStartedOver")).toEqual([])
+      }),
+      { providers, scripts: SCRIPTS },
+    )
+  }
+
+  it("keeps a block signed in from a submitted form signed in, its provider open, while a value is typed in the mode and once it turns off", () =>
+    staysSignedIn(formOf("form", ["region"]), true, "eu-west-1"))
+
+  it("keeps a block signed in from a form never submitted, at its default, signed in, its provider open, while a value is typed in the mode and once it turns off", () =>
+    staysSignedIn(
+      formOf("form", ["region"]).replace(
+        "- name: region\n  type: string",
+        "- name: region\n  type: string\n  default: eu-north-1",
+      ),
+      false,
+      "eu-north-1",
+    ))
 })
 
 describe("reloading a runbook with two blocks of one id", () => {
