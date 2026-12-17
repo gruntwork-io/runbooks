@@ -64,7 +64,6 @@ export type BehaviourChange =
   | "sensitiveFileNames"
   | "strictBoilerplateConfig"
   | "undeclaredOutputRead"
-  | "reloadKeepsText"
   | "filesPanelFillsWidth"
 
 interface Change {
@@ -459,14 +458,6 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       'A configuration error at each read, in the runbook or in the file, the same for every read of one block: it names the block, every output read from it and the `outputs={[...]}` to write on it, such as `outputs={["tag"]}`; a block whose outputs are fixed lists what it gives',
     unpinned:
       "baseline/declared-outputs.test.ts loads every runbook under testdata/ and fails on an undeclared read, and the frozen fixtures declare their outputs in place, so no patch carries it; the document tests state the message.",
-  },
-  reloadKeepsText: {
-    before:
-      "View > Reload reloads the page, which asks the main process for the runbook again, and the main process reads runbook.mdx from disk: an edit made since the runbook opened shows",
-    after:
-      "View > Reload redraws the window with the session as it is, which holds the runbook text it read when it opened: an edit shows only after File > Open Runbook… opens the runbook again, or, with --watch, when the file is saved",
-    unpinned:
-      'No baseline fixture or old e2e spec edits a runbook and then reloads: the old sessions.spec.ts View > Reload test reloads one nothing changed, and its counterpart is e2e/sessions.spec.ts. e2e/watch-mode.spec.ts ("with no flags, a runbook saved on disk isn\'t reloaded") tests that a save without --watch changes nothing.',
   },
   filesPanelFillsWidth: {
     before:
