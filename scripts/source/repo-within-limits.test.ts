@@ -89,9 +89,11 @@ describe("the repository's runbooks and docs pages sit well inside the limits", 
 
   it("hold no runbook whose folder is near the files, folders or bytes a script's copy of it holds", () => {
     const skipped: ReadonlySet<string> = new Set(COPY_SKIPPED_DIRS)
+    const every = tracked(".")
     const folders = RUNBOOKS.map((runbook) => {
       const folder = path.dirname(runbook)
-      const files = tracked(folder)
+      const files = every
+        .filter((file) => folder === "." || file.startsWith(`${folder}/`))
         .map((file) => path.relative(folder, file))
         .filter((file) => !file.split("/").some((part) => skipped.has(part)))
       const parents = new Set(
