@@ -1753,6 +1753,7 @@ interface SavedBlock {
   readonly submitted: SubmitState | undefined
   readonly run: RunState | null | undefined
   readonly wrote: Wrote | undefined
+  readonly written: Written | undefined
   readonly credential: CredentialState | undefined
   readonly env: CredentialEnv | undefined
   readonly entered: EnteredOutputs | undefined
@@ -1772,6 +1773,7 @@ const NOTHING_SAVED: SavedBlock = {
   submitted: undefined,
   run: undefined,
   wrote: undefined,
+  written: undefined,
   credential: undefined,
   env: undefined,
   entered: undefined,
@@ -2601,6 +2603,20 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const run = runAt(index)
     return run === undefined ? records.get(index)?.wrote : wroteOf(run)
   }
+  const turnSeed = (
+    index: number,
+    seed: Written | undefined,
+    turned: { readonly output: string; readonly files: Owned },
+  ) => {
+    if (seed === undefined || !("seeded" in seed)) return
+    const run = runAt(index)
+    if (run !== undefined) {
+      if (run.written === seed) run.written = turned
+      return
+    }
+    const record = records.get(index)
+    if (record?.wrote?.written === seed) record.wrote = { ...record.wrote, written: turned }
+  }
   const formNowAt = (index: number): Form | undefined => records.get(index)?.form?.now
   let nextRequestOrder = 0
   let withdrawnByReload: ReadonlyArray<PersonRequest> = []
@@ -2824,14 +2840,18 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           const run = runAt(slot.index)
           const state = run?.state ?? null
           const wrote = run === undefined ? records.get(slot.index)?.wrote : undefined
-          if (slot.node.class === "task" && (state !== last.run || wrote !== last.wrote))
+          const written = run?.written
+          if (
+            slot.node.class === "task" &&
+            (state !== last.run || wrote !== last.wrote || written !== last.written)
+          )
             write(
               run !== undefined
                 ? saver.put(slot.id, { kind: "run", payload: savedRunOf(run) }, files)
                 : wrote !== undefined
                   ? saver.put(slot.id, { kind: "run", payload: savedResetOf(wrote) }, files)
                   : saver.drop(slot.id, "run"),
-              mark({ run: state, wrote }),
+              mark({ run: state, wrote, written }),
             )
           const entered = records.get(slot.index)?.entered
           if (entered !== last.entered)
@@ -4565,6 +4585,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             }
             const version = newNextFilesVersion()
             now.kept = { key: asked.key, version, scope: held, ...read.success }
+            turnSeed(index, asked.written, {
+              output: read.success.output,
+              files: read.success.owned,
+            })
             now.shown = { _tag: "Rendered", version }
             taken = true
           })
@@ -5449,7 +5473,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const writing =
           block.renderOutput === undefined
             ? undefined
-            : yield* renderedFor(block, props, reads, paths, rendering, held, runner)
+            : yield* renderedFor(block, props, reads, paths, rendering, held, runner, run)
         const input = taskInput(
           at,
           reads,
@@ -5510,6 +5534,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     },
     held: Scope.Scope,
     runner: Runner,
+    run: Run,
   ): Effect.Effect<{ readonly rendered: RenderedOutput; readonly written: Written }, TaskError> =>
     Effect.gen(function* () {
       const { accepts } = rendering
@@ -5530,6 +5555,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       const folder = yield* Scope.provide(runner.makeRenderFolder(rendersFolder), held)
       yield* runner.renderOutput(block, props, reads, folder)
       const owned = ownedIn(rendering.written, output)
+      turnSeed(run.slot.index, rendering.written, { output, files: owned })
       const read = yield* runner.readNextFiles(folder, output, owned)
       return {
         rendered: {
