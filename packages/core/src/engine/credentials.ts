@@ -196,8 +196,7 @@ type Choosing =
 
 interface RowRead {
   readonly row: ReachRow
-  /** The id the provider is asked about: `row.id` shows it masked. */
-  readonly id?: string
+  readonly realId?: string
 }
 
 interface Credential {
@@ -640,6 +639,8 @@ const sameState = (now: CredentialState | undefined, state: CredentialState): bo
 const KEEPS_ANSWERS: ReadonlyArray<CredentialStateTag> = ["Ready", "ChoosingTarget", "SigningInTo"]
 
 type Fixable = ReachRow & { readonly id: string; readonly status: ReachStatus }
+
+type FixableWithRealId = Fixable & { readonly realId: string }
 
 const isFixable = (row: ReachRow): row is Fixable => row.id !== undefined && signInFixes(row.status)
 
@@ -1418,7 +1419,7 @@ export function makeCredentials(
           status: answer?.status ?? "unchecked",
           ...(answer?.message === undefined ? {} : { message: answer.message }),
         },
-        id: target.id,
+        realId: target.id,
       }
     })
   }
@@ -1431,7 +1432,9 @@ export function makeCredentials(
       if (read === undefined) return []
       const rows = read.map(({ row }) => row)
       credential.reachIds = new Map(
-        read.flatMap(({ row, id }) => (id === undefined ? [] : [[roleKey(row.role), id] as const])),
+        read.flatMap(({ row, realId: id }) =>
+          id === undefined ? [] : [[roleKey(row.role), id] as const],
+        ),
       )
       if (JSON.stringify(rows) !== JSON.stringify(state.reach)) {
         const next = { ...state, reach: rows }
@@ -1441,7 +1444,7 @@ export function makeCredentials(
       if (state._tag !== "Ready" || !ask) return []
       const again = credential.askAll
       credential.askAll = false
-      const targets = read.flatMap(({ row: { role, status }, id }) =>
+      const targets = read.flatMap(({ row: { role, status }, realId: id }) =>
         (again || status === "unchecked") &&
         id !== undefined &&
         !credential.asking.has(askKey(role, id))
@@ -2284,14 +2287,14 @@ export function makeCredentials(
     credential: Credential,
     state: Ready,
     role: string,
-  ): { readonly row: Fixable } | { readonly offered: ReadonlyArray<string> } => {
+  ): { readonly row: FixableWithRealId } | { readonly offered: ReadonlyArray<string> } => {
     // A service principal has no user to sign in again.
     const fixable =
       state.identity.kind === "servicePrincipal"
         ? []
         : (state.reach ?? []).filter(isFixable).flatMap((row) => {
-            const id = credential.reachIds.get(roleKey(row.role))
-            return id === undefined ? [] : [{ ...row, id }]
+            const real = credential.reachIds.get(roleKey(row.role))
+            return real === undefined ? [] : [{ ...row, realId: real }]
           })
     const row = fixable.find((candidate) => roleKey(candidate.role) === roleKey(role))
     return row === undefined ? { offered: fixable.map((candidate) => candidate.role) } : { row }
@@ -2368,7 +2371,12 @@ export function makeCredentials(
       )
     })
 
-  const signInTo = (credential: Credential, opened: Opened, from: ToReady, row: Fixable) =>
+  const signInTo = (
+    credential: Credential,
+    opened: Opened,
+    from: ToReady,
+    row: FixableWithRealId,
+  ) =>
     start(credential, (turn) =>
       Effect.gen(function* () {
         const finished = yield* runSignInTo(
@@ -2383,14 +2391,14 @@ export function makeCredentials(
             waiting: false,
           },
           credential.slot.block.reach?.level ?? "",
-          row.id,
+          row.realId,
         )
         yield* host.update(() => {
           if (credential.turn !== turn) return
           if (Result.isSuccess(finished)) credential.askAll = true
           else
             credential.answers.set(roleKey(row.role), {
-              id: row.id,
+              id: row.realId,
               ...(row.name === undefined ? {} : { name: row.name }),
               status: row.status,
               message: `Signing in to it did not finish: ${shownWords(finished.failure.message, scrubberOf(credential))}`,
