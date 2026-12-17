@@ -171,10 +171,20 @@ const emit = defineTask({
 
 const envWriter = defineTask({ ...writer, name: "EnvWriter", effects: ["files", "process"] })
 
+const destWriter = defineTask({
+  ...writer,
+  name: "DestWriter",
+  paths: (_p, values) => {
+    const dest = Redacted.value(values.get("dest") ?? Redacted.make("a"))
+    return { output: { root: "generated" as const, path: typeof dest === "string" ? dest : "a" } }
+  },
+})
+
 const REGISTRY = {
   ...TOY_REGISTRY,
   Writer: writer,
   EnvWriter: envWriter,
+  DestWriter: destWriter,
   Unplaced: unplaced,
   Emit: emit,
 }
@@ -452,6 +462,29 @@ describe("a task's next files", () => {
           ])
           expect(yield* rb.read("main.txt")).toBe("one\n")
         }),
+      )
+    })
+
+    it("render by themselves once the mode is off with agent access on, where no denial of an agent's approvals starts it", async () => {
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          const settings = yield* SettingsStore
+          yield* rb.start()
+          yield* rb.wait
+          yield* rb.rendered()
+          const before = yield* rb.state
+          yield* settings.change({ instructionMode: true })
+          yield* rb.set({ main: "two" })
+          yield* Effect.sleep("100 millis")
+          expect(yield* rb.state).toBeUndefined()
+          yield* settings.change({ instructionMode: false })
+          expect(rb.listed(yield* rb.rendered(before))).toEqual([
+            ["main.txt", "modified", ["deletion one", "addition two"]],
+          ])
+        }),
+        { agentAccess: true, autoAccept: false },
       )
     })
 
@@ -3174,6 +3207,153 @@ describe("auto-accept", () => {
           expect([after.total, yield* rb.read("main.txt"), yield* rb.runs]).toEqual([0, "two\n", 2])
         }),
         { autoAccept: false },
+      )
+    })
+  })
+
+  describe("a person's keep in another output folder", () => {
+    const DEST_TEXT = [
+      form('<Form id="cfg">', [
+        "- name: main",
+        "  type: string",
+        "  default: one",
+        "- name: dest",
+        "  type: string",
+        "  default: a",
+      ]),
+      '<DestWriter id="gen" inputsId={["cfg"]} />',
+    ].join("\n\n")
+    const RELOADED = `${DEST_TEXT}\n\n${form('<Form id="other">', ["- name: z", "  type: string", '  default: ""'])}`
+
+    const mainIn = (next: NextFiles) =>
+      [next.kept, next.files.find(({ path }) => path === "main.txt")?.state] as const
+
+    const primed = (rb: Commands) =>
+      Effect.gen(function* () {
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        yield* rb.write("b/main.txt", "mine B\n")
+        yield* rb.write("c/main.txt", "mine C\n")
+      })
+
+    const movedTo = (rb: Commands, dest: string) =>
+      Effect.gen(function* () {
+        const before = yield* rb.state
+        yield* rb.set({ dest })
+        return yield* rb.rendered(before)
+      })
+
+    const keptIn = (rb: Commands, dest: string) =>
+      Effect.gen(function* () {
+        const shown = yield* movedTo(rb, dest)
+        expect(yield* rb.keep(shown.version, ["main.txt"])).toEqual({ _tag: "Kept" })
+        return yield* rb.getNextFiles
+      })
+
+    it("holds a keep in a folder the block never ran into through a reload, and through a move to the folder it ran into or a third and back", async () => {
+      await withEngine(
+        DEST_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* primed(rb)
+          const kept = yield* keptIn(rb, "b")
+          const before = yield* rb.state
+          yield* rb.reload(RELOADED)
+          const reloaded = yield* rb.rendered(before)
+          yield* movedTo(rb, "a")
+          const fromA = yield* movedTo(rb, "b")
+          yield* movedTo(rb, "c")
+          const fromC = yield* movedTo(rb, "b")
+          expect([kept, reloaded, fromA, fromC].map(mainIn)).toEqual([
+            [1, "kept"],
+            [1, "kept"],
+            [1, "kept"],
+            [1, "kept"],
+          ])
+          expect(yield* rb.read("b/main.txt")).toBe("mine B\n")
+        }),
+        { editedFiles: "template" },
+      )
+    })
+
+    it("carries a keep in another folder through the person's Accept all into it, and through a run into a third, leaving another folder's keep", async () => {
+      await withEngine(
+        DEST_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* primed(rb)
+          yield* keptIn(rb, "c")
+          const keptB = yield* keptIn(rb, "b")
+          expect((yield* rb.start(keptB.version))._tag).toBe("Started")
+          yield* rb.wait
+          const afterB = yield* rb.rendered()
+          const inC = yield* movedTo(rb, "c")
+          const toA = yield* movedTo(rb, "a")
+          expect((yield* rb.start(toA.version))._tag).toBe("Started")
+          yield* rb.wait
+          const backB = yield* movedTo(rb, "b")
+          const backC = yield* movedTo(rb, "c")
+          expect([
+            yield* rb.read("b/main.txt"),
+            yield* rb.read("b/dest.txt"),
+            ...[afterB, inC, backB, backC].map(mainIn),
+          ]).toEqual(["mine B\n", "b\n", [1, "kept"], [1, "kept"], [1, "kept"], [1, "kept"]])
+        }),
+        { editedFiles: "template" },
+      )
+    })
+
+    it("keeps a kept file through a run into another folder and back", async () => {
+      await withEngine(
+        DEST_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* primed(rb)
+          const keptB = yield* keptIn(rb, "b")
+          yield* rb.start(keptB.version)
+          yield* rb.wait
+          const afterB = yield* rb.rendered()
+          const inC = yield* movedTo(rb, "c")
+          yield* rb.start(inC.version)
+          yield* rb.wait
+          const back = yield* movedTo(rb, "b")
+          expect([
+            mainIn(afterB),
+            yield* rb.read("c/main.txt"),
+            mainIn(back),
+            yield* rb.read("b/main.txt"),
+          ]).toEqual([[1, "kept"], "one\n", [1, "kept"], "mine B\n"])
+        }),
+        { editedFiles: "template" },
+      )
+    })
+
+    it("forgets a folder's keep once the person takes the template's file there, so their next edit there is no keep after a run elsewhere", async () => {
+      await withEngine(
+        DEST_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* primed(rb)
+          const keptB = yield* keptIn(rb, "b")
+          yield* rb.start(keptB.version)
+          yield* rb.wait
+          const afterB = yield* rb.rendered()
+          expect((yield* rb.accept(afterB.version, ["main.txt"]))._tag).toBe("Started")
+          yield* rb.wait
+          const taken = [yield* rb.read("b/main.txt"), (yield* rb.rendered()).kept]
+          yield* rb.write("b/main.txt", "mine B\n")
+          const toA = yield* movedTo(rb, "a")
+          yield* rb.start(toA.version)
+          yield* rb.wait
+          const back = yield* movedTo(rb, "b")
+          expect([
+            taken,
+            mainIn(back),
+            back.files.find(({ path }) => path === "main.txt")?.edited === undefined,
+          ]).toEqual([["one\n", undefined], [undefined, undefined], false])
+        }),
+        { editedFiles: "template" },
       )
     })
   })
