@@ -45,31 +45,186 @@ export interface SyntaxProblem {
   readonly at: Position
 }
 
-export function parseMdx(
-  source: string,
-):
+type Parsed =
   | { readonly tree: MdxNode }
   | { readonly tooDeep: Span }
   | { readonly tooSlow: TooSlow }
-  | { readonly problem: SyntaxProblem } {
+  | { readonly problem: SyntaxProblem }
+
+export function parseMdx(source: string): Parsed {
   const crowded = tooMuchMarkdown(source, MAX_NESTING, "skipped")
   if (crowded !== undefined)
     return crowded.of === "nesting"
       ? { tooDeep: { start: crowded.at, end: crowded.at } }
       : { tooSlow: crowded }
+  const parsed = parseSource(source)
+  if (!("problem" in parsed) || !parsed.problem.reason.startsWith(UNCLOSED_DETAILS)) return parsed
+  let spans: ReadonlyArray<OffsetRange> | undefined
+  let unread = false
+  const split = splitDetailsOpenings(source, (offset) => {
+    if (!unread) {
+      spans ??= textSpans(source)
+      unread = spans === undefined
+    }
+    return spans?.some(({ start, end }) => start < offset && offset < end) ?? false
+  })
+  if (unread || split.breaks.length === 0) return parsed
+  return placedIn(parseSource(split.source), split.breaks)
+}
+
+function mdxPipeline(reading: ExpressionReader) {
+  return unified().use(remarkParse).use(remarkMdx, { acorn: reading.acorn }).use(remarkGfm)
+}
+
+function parseSource(source: string): Parsed {
   const reading = expressionReader(MAX_NESTING)
-  const processor = unified()
-    .use(remarkParse)
-    .use(remarkMdx, { acorn: reading.acorn })
-    .use(remarkGfm)
-    .use(refuseTooDeep)
-    .freeze()
+  const processor = mdxPipeline(reading).use(refuseTooDeep).freeze()
   try {
     const tree = processor.parse(source) as MdxNode
     return refusedFor(reading) ?? { tree }
   } catch (error) {
     if (error instanceof TooDeep) return { tooDeep: spanOf(error.node) }
     return refusedFor(reading) ?? { problem: syntaxProblem(error) }
+  }
+}
+
+interface OffsetRange {
+  readonly start: number
+  readonly end: number
+}
+
+interface LineBreak {
+  readonly line: number
+  readonly column: number
+  readonly offset: number
+}
+
+const UNCLOSED_DETAILS = "Expected a closing tag for `<details"
+const DETAILS_THEN_SUMMARY = /^( {0,3}<details(?:\s[^<>\n]*)?>)(?=[ \t]*<summary[\s>])/
+const DETAILS_CLOSED = /<\/details\s*>/
+const TEXT_TOKENS = [
+  "codeText",
+  "mdxTextExpression",
+  "mdxFlowExpression",
+  "mdxjsEsm",
+  "mdxJsxFlowTagAttribute",
+  "mdxJsxFlowTagExpressionAttribute",
+  "mdxJsxTextTagAttribute",
+  "mdxJsxTextTagExpressionAttribute",
+] as const
+const FENCE = /^ {0,3}(`{3,}|~{3,})/
+const REASON_SPAN = /\((\d+):(\d+)-(\d+):(\d+)\)/
+
+function splitDetailsOpenings(
+  source: string,
+  insideText: (offset: number) => boolean,
+): { readonly source: string; readonly breaks: ReadonlyArray<LineBreak> } {
+  const breaks: LineBreak[] = []
+  let fence: string | undefined
+  let offset = 0
+  const split = source.split("\n").map((text, at) => {
+    const start = offset
+    offset += text.length + 1
+    const marker = FENCE.exec(text)?.[1]
+    if (fence !== undefined) {
+      if (
+        marker !== undefined &&
+        marker.startsWith(fence.slice(0, 1)) &&
+        marker.length >= fence.length
+      )
+        fence = undefined
+      return text
+    }
+    if (marker !== undefined) {
+      fence = marker
+      return text
+    }
+    const opening = DETAILS_THEN_SUMMARY.exec(text)?.[1]
+    if (opening === undefined || DETAILS_CLOSED.test(text) || insideText(start + opening.length))
+      return text
+    breaks.push({ line: at + 1, column: opening.length + 1, offset: start + opening.length })
+    return `${opening}\n${text.slice(opening.length)}`
+  })
+  return { source: split.join("\n"), breaks }
+}
+
+/** Where MDX reads inline code, an expression, an ESM block or an attribute, from its tokens alone, so a tag left open does not fail the read. */
+function textSpans(source: string): ReadonlyArray<OffsetRange> | undefined {
+  const spans: OffsetRange[] = []
+  const none = () => {}
+  const keep = (token: {
+    readonly start: { readonly offset: number }
+    readonly end: { readonly offset: number }
+  }) => {
+    spans.push({ start: token.start.offset, end: token.end.offset })
+  }
+  try {
+    mdxPipeline(expressionReader(MAX_NESTING))
+      .use(function (this) {
+        this.data().fromMarkdownExtensions = [
+          {
+            enter: Object.fromEntries(TEXT_TOKENS.map((type) => [type, none])),
+            exit: Object.fromEntries(TEXT_TOKENS.map((type) => [type, keep])),
+          },
+        ]
+      })
+      .freeze()
+      .parse(source)
+  } catch {
+    return undefined
+  }
+  return spans
+}
+
+function originalPoint(breaks: ReadonlyArray<LineBreak>, { line, column, offset }: Point): Point {
+  const before = breaks.filter((at, index) => at.line + index + 1 <= line)
+  const last = before.at(-1)
+  const onSecondHalf = last !== undefined && last.line + before.length === line
+  return {
+    line: line - before.length,
+    column: onSecondHalf ? column + last.column - 1 : column,
+    ...(offset === undefined
+      ? {}
+      : { offset: offset - breaks.filter((at, index) => at.offset + index < offset).length }),
+  }
+}
+
+function positionedIn(tree: MdxNode, breaks: ReadonlyArray<LineBreak>): MdxNode {
+  const pending: MdxNode[] = [tree]
+  for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+    if (node.position !== undefined)
+      Object.assign(node, {
+        position: {
+          start: originalPoint(breaks, node.position.start),
+          end: originalPoint(breaks, node.position.end),
+        },
+      })
+    pending.push(...(node.children ?? []), ...(node.attributes ?? []))
+    if (typeof node.value === "object" && node.value !== null) pending.push(node.value)
+  }
+  return tree
+}
+
+function placedIn(parsed: Parsed, breaks: ReadonlyArray<LineBreak>): Parsed {
+  const place = ({ line, column }: Position): Position => {
+    const { line: originalLine, column: originalColumn } = originalPoint(breaks, { line, column })
+    return { line: originalLine, column: originalColumn }
+  }
+  if ("tree" in parsed) return { tree: positionedIn(parsed.tree, breaks) }
+  if ("tooDeep" in parsed)
+    return { tooDeep: { start: place(parsed.tooDeep.start), end: place(parsed.tooDeep.end) } }
+  if ("tooSlow" in parsed)
+    return { tooSlow: { of: parsed.tooSlow.of, at: place(parsed.tooSlow.at) } }
+  const { reason, at } = parsed.problem
+  return {
+    problem: {
+      reason: reason.replace(REASON_SPAN, (_, ...[startLine, startColumn, endLine, endColumn]) => {
+        const start = place({ line: Number(startLine), column: Number(startColumn) })
+        const end = place({ line: Number(endLine), column: Number(endColumn) })
+        return `(${start.line}:${start.column}-${end.line}:${end.column})`
+      }),
+      at: place(at),
+    },
   }
 }
 

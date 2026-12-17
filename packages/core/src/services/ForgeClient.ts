@@ -41,6 +41,12 @@ export type OpenPullRequestQuery = Pick<
   "owner" | "repo" | "baseBranch" | "headBranch"
 >
 
+export type PullRequestState = "open" | "merged" | "closed"
+
+export type PullRequestRef = Pick<PullRequestParams, "owner" | "repo"> & {
+  readonly number: number
+}
+
 export interface PullRequestResult {
   readonly url: string
   readonly number: number
@@ -73,4 +79,9 @@ export interface ForgeClientShape<E> {
     query: OpenPullRequestQuery,
     host?: string,
   ) => Effect.Effect<Option.Option<PullRequestResult>, E>
+  readonly pullRequestState: (
+    token: string,
+    request: PullRequestRef,
+    host?: string,
+  ) => Effect.Effect<PullRequestState, E>
 }

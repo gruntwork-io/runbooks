@@ -13,6 +13,10 @@ export const MAX_BASE_CHARS = 255
 
 export const PullRequestAsk = Schema.Union([
   Schema.TaggedStruct("Labels", {}),
+  Schema.TaggedStruct("State", {
+    number: Schema.Int.check(Schema.isGreaterThan(0)),
+    branch: Schema.String.check(Schema.isMaxLength(MAX_BASE_CHARS)),
+  }),
   Schema.TaggedStruct("Changes", {
     base: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(MAX_BASE_CHARS))),
   }),
@@ -64,5 +68,13 @@ export const ChangesReply = Schema.Union([
 ])
 export type ChangesReply = typeof ChangesReply.Type
 
-export const PullRequestReply = Schema.Union([LabelsReply, ChangesReply])
+export const PullRequestStates = ["open", "merged", "closed"] as const
+
+export const StateReply = Schema.TaggedStruct("State", {
+  state: Schema.optionalKey(Schema.Literals(PullRequestStates)),
+  branchLocal: Schema.Boolean,
+})
+export type StateReply = typeof StateReply.Type
+
+export const PullRequestReply = Schema.Union([LabelsReply, ChangesReply, StateReply])
 export type PullRequestReply = typeof PullRequestReply.Type

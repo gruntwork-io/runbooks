@@ -69,6 +69,8 @@ const TAGGED_RESULT = "The result's `_tag` says what happened; the output schema
 
 const MARKED_DONE =
   "A block the person marked done in instruction mode has `markedDone: true`: they did its step by hand, outside Runbooks, so its status and outputs are as they were. Only the person sets or clears `markedDone`, and a reset of the block clears it."
+const TICKS =
+  "`ticks` lists the task-list items (`- [ ]`) in the runbook's Markdown that the person ticked or unticked, each by the `tick` key of its list item, in get_document's tree and block trees or in a block's `markdown` and `descriptionTree` in `shown`, with whether it is ticked now. It lists only an item the runbook has or a shown block draws now: a tick whose item was edited or moved is saved, and listed again if the item returns. An item it doesn't list is as the runbook writes it. Only the person ticks. Ticks count toward no progress and finish nothing."
 const QUESTION =
   "Asked means the block asks a question before its run, and nothing ran: get_block's `question` says what it is about (`subject`), its heading and message, and its `choices`, each a `key` and `label` with what it `does`, or `personOnly` with any `effects` it has beyond the block's."
 
@@ -148,6 +150,8 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       description:
         "A session: whether it is trusted, its `sequence` (the `after` for read_events), each block in order with its class and the `actions` you may take on it now, and, once a run or the person's mark finished the session, which block's and when (`finished`). A form, task or credential block has its `status`, and a display block none; a task or credential block has the `approval` its run or action awaits. " +
         MARKED_DONE +
+        " " +
+        TICKS +
         " Present only while it holds: why the session is not being saved (`notSaved`), why it holds back a reload of its runbook (`reloadHeld`), and why it watches nothing (`unwatched`). A task's `question` is the question it asks before its run, which run_block answers and cancel_block withdraws; the warnings under its description, its `notices`, show in get_block. A block that reads data for its view has its `viewData` state here: a `Read` without its `data`, which get_block gives, or why its latest read kept none, such as `TooLarge`, `SessionFull` or `ReadFailed`.",
       hints: READ,
     },
@@ -239,7 +243,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "read_events",
       title: "Read a session's events",
       description:
-        "The session's events after `after` (get_session's `sequence`, or a page's `next`), at most `limit`. With none yet, waits up to `timeoutMillis` for the next. An event names its block by id, or, for a block that may have none, by its index in get_document's `blocks`. ApprovalResolved says whether what you asked for was approved; `approved: false` means it did not start, whether the person denied it or it was withdrawn. NotSavedChanged, ReloadHeldChanged and Unwatched say what get_session's `notSaved`, `reloadHeld` and `unwatched` are now. QuestionChanged gives a task's `question` as it is now, or none once it went, and NoticesChanged says its `notices` changed: get_block reads them. MarkedDoneChanged gives a block's `markedDone` as it is now, or none once it is cleared. ShownChanged gives a block's `viewData` state as get_session does, without a `Read`'s `data`. The output schema lists every event.",
+        "The session's events after `after` (get_session's `sequence`, or a page's `next`), at most `limit`. With none yet, waits up to `timeoutMillis` for the next. An event names its block by id, or, for a block that may have none, by its index in get_document's `blocks`. ApprovalResolved says whether what you asked for was approved; `approved: false` means it did not start, whether the person denied it or it was withdrawn. NotSavedChanged, ReloadHeldChanged and Unwatched say what get_session's `notSaved`, `reloadHeld` and `unwatched` are now. QuestionChanged gives a task's `question` as it is now, or none once it went, and NoticesChanged says its `notices` changed: get_block reads them. MarkedDoneChanged gives a block's `markedDone` as it is now, or none once it is cleared. TickChanged gives an item's `tick` and whether it is ticked now. ShownChanged gives a block's `viewData` state as get_session does, without a `Read`'s `data`. The output schema lists every event.",
       hints: READ,
     },
     GetSettings: {

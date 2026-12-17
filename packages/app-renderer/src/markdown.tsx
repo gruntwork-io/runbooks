@@ -7,10 +7,11 @@ import {
   MarkdownPart,
   markedInvisible,
   markedOneLine,
+  type TickKey,
 } from "@runbooks/core/protocol"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import { BlockFrame } from "./frame.tsx"
-import { useInstructionMode, useShownViews } from "./following.ts"
+import { NO_TICKS, useInstructionMode, useShownViews, useTicking } from "./following.ts"
 import { ScriptCode, ScriptText } from "./scriptText.tsx"
 
 type TreeNode = DocumentView["tree"]
@@ -207,6 +208,8 @@ interface Walk {
   readonly frameKeys: ReadonlyMap<number, string>
   readonly inline: boolean
   readonly tickable: boolean
+  readonly ticks: ReadonlyMap<TickKey, boolean>
+  readonly onTick: (tick: TickKey, ticked: boolean) => void
   readonly sections: ReadonlyMap<TreeNode, string>
 }
 
@@ -282,8 +285,10 @@ interface MarkdownProps {
 }
 
 export function Markdown(props: MarkdownProps) {
-  return drawMarkdown({ ...props, framed: useShownFrames(props.document) })
+  return drawMarkdown({ ...props, framed: useShownFrames(props.document), ...useTicking() })
 }
+
+const NO_TICK = () => {}
 
 export function drawMarkdown({
   document,
@@ -292,7 +297,13 @@ export function drawMarkdown({
   page,
   sections = new Map(),
   framed,
-}: MarkdownProps & { readonly framed: ReadonlySet<string> }) {
+  ticks = NO_TICKS,
+  onTick = NO_TICK,
+}: MarkdownProps & {
+  readonly framed: ReadonlySet<string>
+  readonly ticks?: Walk["ticks"]
+  readonly onTick?: Walk["onTick"]
+}) {
   const walk: Walk = {
     blocks: document.blocks,
     definitions: definitionsIn(document.tree),
@@ -302,6 +313,8 @@ export function drawMarkdown({
     frameKeys: frameKeysOf(document.blocks),
     inline: false,
     tickable: true,
+    ticks,
+    onTick,
     sections,
   }
   if (page === undefined) return render(document.tree, 0, walk)
@@ -336,6 +349,7 @@ export function InlineMarkdown({
     frameKeys: new Map(),
     inline: true,
     tickable: true,
+    ...useTicking(),
     sections: new Map(),
   }
   return render(tree, 0, walk)
@@ -357,6 +371,8 @@ export function CodeMarkdown({
     frameKeys: new Map(),
     inline,
     tickable: false,
+    ticks: NO_TICKS,
+    onTick: NO_TICK,
     sections: new Map(),
   }
   return render(tree, 0, walk)
@@ -555,10 +571,19 @@ function listItem(
   loose: boolean,
   walk: Walk,
 ): ReactNode {
+  const { tick } = part
   const box =
-    typeof part.checked === "boolean" ? (
+    typeof part.checked !== "boolean" ? null : tick === undefined ? (
       <input key="task" type="checkbox" disabled={!walk.tickable} defaultChecked={part.checked} />
-    ) : null
+    ) : (
+      <input
+        key="task"
+        type="checkbox"
+        disabled={!walk.tickable}
+        checked={walk.ticks.get(tick) ?? part.checked}
+        onChange={(event) => walk.onTick(tick, event.currentTarget.checked)}
+      />
+    )
   const items = tree.children ?? []
   const leadsWithParagraph = items[0] !== undefined && read(items[0]).type === "paragraph"
   const rendered = items.map((child, index) => {

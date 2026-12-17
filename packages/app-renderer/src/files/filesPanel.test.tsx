@@ -15,11 +15,13 @@ import { CARD_TIME_MS, type Colourer, PAGE_TIME_MS } from "./colourer.ts"
 import { type FakeMain, fails, fakeMain } from "../fakeMain.ts"
 import { type Following, FollowingContext, followingOf } from "../following.ts"
 import { makeLiveStore } from "../live.ts"
+import { PathCopyingContext } from "@runbooks/ui/copy-path"
 import { installClipboard, installDom, scrolledTo } from "../testDom.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
 const { FilesSplit } = await import("./filesPanel.tsx")
+const { pathCopying } = await import("../system/pathCopying.ts")
 const { ColourerContext, makeWindowColourer } = await import("./syntax.tsx")
 const { lineCount } = await import("./fileCard.tsx")
 const { sizeText } = await import("./words.ts")
@@ -133,13 +135,15 @@ const shown = async (given: Main = {}) => {
   const { settings } = followed
   const following: Following = { ...followed, live }
   const { container } = render(
-    <FollowingContext value={following}>
-      <ColourerContext value={given.colourer ?? windowColourer}>
-        <FilesSplit engine={engine} session={SESSION}>
-          <main className="app-main">The runbook</main>
-        </FilesSplit>
-      </ColourerContext>
-    </FollowingContext>,
+    <PathCopyingContext value={pathCopying("linux")}>
+      <FollowingContext value={following}>
+        <ColourerContext value={given.colourer ?? windowColourer}>
+          <FilesSplit engine={engine} session={SESSION}>
+            <main className="app-main">The runbook</main>
+          </FilesSplit>
+        </ColourerContext>
+      </FollowingContext>
+    </PathCopyingContext>,
   )
   const split = container.querySelector<HTMLElement>(".files-split")
   if (split === null) throw new Error("no split")
@@ -279,7 +283,11 @@ describe("the Files panel", () => {
       ["inU+202EfraU+200BxU+0009yU+000Az.sh", 4],
       ["inU+202EfraU+200BxU+0009yU+000Az.sh", "in[U+202E]fra[U+200B]x[U+0009]y[U+000A]z.sh"],
     ])
-    await userEvent.click(within(card).getByRole("button", { name: "Copy file path" }))
+    const copy = within(card).getByRole("button", { name: "Copy file path" })
+    await userEvent.click(copy)
+    expect(written).toEqual([])
+    fireEvent.contextMenu(copy)
+    await userEvent.click(screen.getByRole("menuitem", { name: "Copy path as written" }))
     expect(written).toEqual([odd])
     const longCard = screen.getByTestId(`code-file-${markedOneLine(long)}`, {
       normalizer: (id) => id,
@@ -2234,9 +2242,12 @@ describe("a folder the Files panel draws", () => {
       name?.querySelectorAll("mark.next-run-invisible").length,
     ]).toEqual([MARKED, `session/${DRAWN}`, 3])
     const copy = within(path).getByRole("button", { name: `Copy full path: ${MARKED}` })
-    expect(copy.getAttribute("title")).toBe(`Copy full path: ${MARKED}`)
+    expect(copy.getAttribute("title")).toContain(`As written: ${MARKED}`)
     expect(hiddenIn(path.innerHTML)).toEqual([])
     await userEvent.click(copy)
+    expect(written).toEqual([])
+    fireEvent.contextMenu(copy)
+    await userEvent.click(screen.getByRole("menuitem", { name: "Copy path as written" }))
     expect(written).toEqual([ODD])
   })
 

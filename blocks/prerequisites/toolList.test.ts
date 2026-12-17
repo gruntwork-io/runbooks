@@ -185,6 +185,35 @@ describe("a tool list that cannot be read", () => {
     ])
   })
 
+  it("refuses a versionArgs argument that reads a value through a pipe or a condition, as it does one that reads it alone", () => {
+    for (const arg of [
+      "{{ .inputs.ctx | upper }}",
+      "{{ .outputs.cluster.name | quote }}",
+      "{{ if .inputs.ctx }}x{{ end }}",
+      '{{ if eq .inputs.ctx "a" }}--client{{ else }}--short{{ end }}',
+      "--context={{ .inputs.ctx }}",
+    ])
+      expect(problems({ tools: [{ name: "kubectl", versionArgs: ["version", arg] }] })).toEqual([
+        [
+          "tools.0.versionArgs",
+          expect.stringContaining("a value they read would reach the tool as `{{ }}` text"),
+        ],
+      ])
+  })
+
+  it("keeps a versionArgs argument whose `{{ }}` names no input or output, a pipe of the tool's own among them", () => {
+    for (const arg of [
+      "{{ .Client.Version | upper }}",
+      "{{ range .Items }}x{{ end }}",
+      "{{.Names}}",
+    ]) {
+      const list = read({ tools: [{ name: "docker", versionArgs: ["version", arg] }] })
+      expect(list.requirements).toMatchObject([
+        { tool: { name: "docker", versionArgs: ["version", arg] } },
+      ])
+    }
+  })
+
   it("refuses a versionArgs argument the block can't show as it runs: a control or invisible character, or too long, naming it", () => {
     expect(
       problems({

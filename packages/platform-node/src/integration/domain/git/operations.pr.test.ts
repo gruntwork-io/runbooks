@@ -63,7 +63,7 @@ describe("runGitSteps", () => {
 
     expect(steps).toEqual(["stageAll", "commit", "push"])
     expect(pr.number).toBe(42)
-    expect(logs).toContain("Resuming on existing branch runbook/123…")
+    expect(logs).toContain("runbook/123 is already checked out, so this run adds to it…")
   })
 
   it("on a resumed branch with nothing staged, skips the commit but still pushes", async () => {
@@ -664,7 +664,7 @@ describe("createPullRequest retry (real git)", () => {
     )
 
     expect(second).toMatchObject({ _tag: "Success", success: { number: 42 } })
-    expect(logs).toContain("Resuming on existing branch runbook/123…")
+    expect(logs).toContain("runbook/123 is already checked out, so this run adds to it…")
     expect(git(remote, "show", "--name-only", "--format=", "runbook/123").trim()).toBe(
       "generated.tf",
     )
@@ -719,7 +719,9 @@ describe("createPullRequest retry (real git)", () => {
       _tag: "Success",
       success: { number: 42, branch: "runbook/124" },
     })
-    expect(logs).toContain("No new changes to commit; pushing the existing commits…")
+    expect(logs).toContain(
+      "Nothing new to commit, but the commits already on this branch aren't on origin yet, so this run pushes them…",
+    )
     expect(git(remote, "show", "--name-only", "--format=", "runbook/124").trim()).toBe(
       "generated.tf",
     )
@@ -814,7 +816,9 @@ describe("createPullRequest retry (real git)", () => {
 
     expect(result).toMatchObject({ _tag: "Success", success: { branch: "runbook/123" } })
     expect(opened).toEqual(["runbook/123"])
-    expect(logs).toContain("No new changes to commit; pushing the existing commits…")
+    expect(logs).toContain(
+      "Nothing new to commit, and the commits on this branch are already on origin…",
+    )
     expect(git(work, "rev-parse", "HEAD").trim()).toBe(head)
     expect(git(remote, "rev-parse", "runbook/123").trim()).toBe(head)
   })

@@ -1,11 +1,14 @@
 import type { Location } from "./configError.ts"
 import { markedOneLine } from "./invisible.ts"
 
+export function fileIn(file: string, runbook: string): string {
+  const folder = runbook.slice(0, Math.max(runbook.lastIndexOf("/"), runbook.lastIndexOf("\\")) + 1)
+  return markedOneLine(file.startsWith(folder) ? file.slice(folder.length) : file)
+}
+
 export function place({ file, span }: Location, runbook: string): string {
   const line = span.start.line
-  if (file === runbook) return `Line ${line}`
-  const folder = runbook.slice(0, Math.max(runbook.lastIndexOf("/"), runbook.lastIndexOf("\\")) + 1)
-  return `${markedOneLine(file.startsWith(folder) ? file.slice(folder.length) : file)}, line ${line}`
+  return file === runbook ? `Line ${line}` : `${fileIn(file, runbook)}, line ${line}`
 }
 
 export function blockErrorLine(

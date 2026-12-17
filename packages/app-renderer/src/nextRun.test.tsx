@@ -117,6 +117,7 @@ const following = (
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     enterOutput: () => Effect.succeed(undefined),
     markDone: () => Effect.succeed(undefined),
+    tick: () => Effect.void,
     resolve: () => Effect.succeed(undefined),
     trust: () => Effect.void,
     forgetTrust: () => Effect.void,

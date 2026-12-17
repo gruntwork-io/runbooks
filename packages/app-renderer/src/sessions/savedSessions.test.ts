@@ -1,7 +1,9 @@
 import { describe, expect, it } from "bun:test"
-import { Schema } from "effect"
-import { SavedSessionSummary } from "@runbooks/core/protocol"
-import { groupByRunbook } from "./savedSessions.ts"
+import { Effect, Exit, Fiber, Schema } from "effect"
+import { type EngineClient, SavedSessionSummary, SessionId } from "@runbooks/core/protocol"
+import { type EngineBridge, makeEngineClient } from "../engine.ts"
+import { dies, fails, fakeMain } from "../fakeMain.ts"
+import { groupByRunbook, scriptRunning } from "./savedSessions.ts"
 
 const at = "2026-11-29T10:00:00.000Z"
 const saved = (session: string, name: string, path: string) =>
@@ -47,5 +49,81 @@ describe("the Sessions dialog's groups", () => {
       ["/work/network/runbook.mdx", ["quiet-otter"]],
     ])
     expect(groupByRunbook(LISTED, "nothing", undefined)).toEqual([])
+  })
+})
+
+describe("scriptRunning", () => {
+  const SESSION = Schema.decodeSync(SessionId)("0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70")
+
+  const IDLE = { _tag: "Idle" }
+  const DONE = { _tag: "Done", outcome: "success" }
+
+  const view = (statuses: ReadonlyArray<Record<string, unknown>>) => ({
+    session: SESSION,
+    name: "brave-badger",
+    path: "/work/deploy/runbook.mdx",
+    trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
+    blocks: statuses.map((status, n) => ({
+      block: `b${n}`,
+      tag: "Example",
+      class: "task",
+      status,
+      actions: [],
+      outputs: {},
+    })),
+    shown: [],
+    warnings: [],
+  })
+
+  const checking = (bridge: EngineBridge, use: (client: EngineClient) => Effect.Effect<unknown>) =>
+    Effect.runPromise(Effect.scoped(Effect.flatMap(makeEngineClient(bridge), use)))
+
+  const checkedWith = (answer: unknown) =>
+    checking(fakeMain((tag) => (tag === "GetSession" ? answer : undefined)).bridge, (client) =>
+      scriptRunning(client, SESSION),
+    )
+
+  it("says none when no block of the session is running", async () => {
+    expect(await checkedWith(view([]))).toBe("none")
+    expect(await checkedWith(view([IDLE, DONE]))).toBe("none")
+  })
+
+  it("says none when the session has already closed", async () => {
+    expect(await checkedWith(fails({ _tag: "UnknownSession", session: SESSION }))).toBe("none")
+  })
+
+  it("says running when a block is", async () => {
+    expect(await checkedWith(view([IDLE, { _tag: "Running" }]))).toBe("running")
+  })
+
+  it("says unknown when the engine can't be asked, refuses, or fails", async () => {
+    const refusing = {
+      send: () => {
+        throw new RangeError("A message to the engine is too long.")
+      },
+      onMessage: () => () => {},
+    }
+    expect(await checking(refusing, (client) => scriptRunning(client, SESSION))).toBe("unknown")
+    expect(
+      await checkedWith(
+        fails({ _tag: "Forbidden", command: "GetSession", origin: "person", reason: "personOnly" }),
+      ),
+    ).toBe("unknown")
+    expect(await checkedWith(dies({ name: "Error", message: "The engine broke." }))).toBe("unknown")
+  })
+
+  it("is interrupted, not unknown, when the window stops asking", async () => {
+    const exit = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const client = yield* makeEngineClient(fakeMain(() => undefined).bridge)
+          const fiber = yield* Effect.forkChild(scriptRunning(client, SESSION))
+          yield* Effect.sleep("20 millis")
+          yield* Fiber.interrupt(fiber)
+          return yield* Fiber.await(fiber)
+        }),
+      ),
+    )
+    expect(Exit.isFailure(exit) && Exit.hasInterrupts(exit)).toBe(true)
   })
 })

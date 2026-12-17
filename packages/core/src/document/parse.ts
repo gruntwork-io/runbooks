@@ -42,6 +42,7 @@ import {
   type BoundBlock,
   type DocumentHash,
   type Edge,
+  type FilledTemplate,
   type FrontMatter,
   type NodeFields,
   type WrittenInput,
@@ -51,6 +52,7 @@ import {
 import { ContentHash } from "./contentHash.ts"
 import { envNameProblem } from "./envName.ts"
 import { type FoundError, FoundErrors } from "./foundErrors.ts"
+import { tickedTree } from "./ticks.ts"
 import type { TreeNode } from "./tree.ts"
 import {
   type FileFact,
@@ -63,6 +65,7 @@ import {
   blockName,
   type GraphBlock,
   provides,
+  referenceCapabilities,
   referenceGraph,
   type WrittenReference,
 } from "./graph.ts"
@@ -92,6 +95,7 @@ import {
   type TemplateReference,
   templateReferences,
 } from "./templateReferences.ts"
+import { references as mentionsIn, SHOWN_POLICY, templateOf } from "./valueTemplate.ts"
 
 export interface ParseOptions {
   readonly file: string
@@ -239,6 +243,9 @@ export function writtenProps(block: AnyBlock): ReadonlyArray<WrittenProp> {
 const blockIdOf = (written: unknown): Option.Option<BlockId> =>
   Schema.decodeUnknownOption(BlockId)(written)
 const toHash = Schema.decodeSync(ContentHash)
+
+const idSuggestion = (prop: string, id: string | undefined): string | undefined =>
+  id === undefined || said(id) !== id ? undefined : `${prop}="${id}"`
 
 const lineIn = (text: string, offset: number): number => text.slice(0, offset).split("\n").length
 
@@ -472,7 +479,11 @@ class Parse {
       document: {
         file: this.options.file,
         frontMatter: this.frontMatterRead,
-        tree: this.tree,
+        tree: tickedTree(
+          this.tree,
+          {},
+          (index) => this.blocks[index]?.id ?? this.blocks[index]?.tag,
+        ),
         blocks: blocks.map((walked) =>
           nodeOf(
             walked,
@@ -652,8 +663,8 @@ class Parse {
     for (const reader of blocks) {
       const at = this.envAt.get(reader.index)
       const reads = Object.entries(reader.shared.env ?? {}).flatMap(([variable, value]) =>
-        templateReferences(value).flatMap((reference) =>
-          reference._tag === "Input" ? [{ variable, path: reference.path }] : [],
+        mentionsIn(templateOf(value, SHOWN_POLICY)).flatMap(({ reference }) =>
+          reference._tag === "Input" ? [{ variable, path: reference.path.join(".") }] : [],
         ),
       )
       if (at === undefined || reads.length === 0) continue
@@ -1113,7 +1124,35 @@ class Parse {
       const value = attributeValue(attribute.value)
       if (value !== undefined) props[attribute.name] = value
     }
-    return { type: node.type, name, props, children: this.children(node) }
+    const children = name === "details" ? this.detailsChildren(node) : this.children(node)
+    const [only, ...more] = children
+    return {
+      type: node.type,
+      name,
+      props,
+      children:
+        name === "summary" && only?.type === "paragraph" && more.length === 0
+          ? (only.children ?? [])
+          : children,
+    }
+  }
+
+  private detailsChildren(node: MdxNode): TreeNode[] {
+    const [first, ...rest] = node.children ?? []
+    const [summary, ...after] = first?.type === "paragraph" ? (first.children ?? []) : []
+    if (first === undefined || summary?.type !== "mdxJsxTextElement" || summary.name !== "summary")
+      return this.children(node)
+    const [text, ...others] = after
+    const body =
+      text?.type === "text" && typeof text.value === "string"
+        ? [{ ...text, value: text.value.replace(/^\s+/, "") }, ...others]
+        : after
+    const kept = body.filter((part) => part.type !== "text" || part.value !== "")
+    return [
+      ...this.node({ ...summary, type: "mdxJsxFlowElement" }),
+      ...(kept.length === 0 ? [] : this.node({ ...first, children: kept })),
+      ...rest.flatMap((child) => this.node(child)),
+    ]
   }
 
   private block(node: MdxNode, tag: string): TreeNode[] {
@@ -1193,14 +1232,14 @@ class Parse {
         const known = writtenProps(block).flatMap((p) =>
           p.kind === "own" || p.kind === "shared" ? [p.name] : [],
         )
-        const suggestion = nearest(key, known)
+        const near = nearest(key, known)
         this.warn(
           "unknownProp",
           `<${tag}> has no \`${said(key)}\` prop, so it is ignored.`,
           prop.span,
           where,
           key,
-          suggestion,
+          () => this.propNaming(block, written, prop.value, index) ?? near,
         )
       }
       if (ownsKey) input[key] = prop.value
@@ -1300,7 +1339,10 @@ class Parse {
       this.writtenAt.set(index, written)
     const ownRead =
       block.class === "task" && block.scripts !== undefined && Result.isFailure(props) ? {} : input
+    const unfilled: ReadonlyArray<string> = block.class === "display" ? (block.asWritten ?? []) : []
+    const filled: ReadonlyArray<string> = block.class === "task" ? (block.filled ?? []) : []
     const inputs = new Map<string, WrittenInput>()
+    const templates: FilledTemplate[] = []
     const read = new Set<string>()
     for (const [prop, value] of [...Object.entries(ownRead), ...Object.entries(shared)]) {
       if (read.has(prop)) continue
@@ -1322,10 +1364,31 @@ class Parse {
         continue
       }
       const shown = onlyShows(block, prop)
-      const reads = this.templateReads(index, prop, value, at ?? span, shown)
-      if (!shown)
-        for (const path of reads)
-          if (!inputs.has(path)) inputs.set(path, { path, prop, span: at ?? span })
+      const evaluated =
+        prop === "env" ||
+        block.class === "credential" ||
+        filled.includes(prop) ||
+        (shown && !unfilled.includes(prop))
+      const reads = this.templateReads(index, prop, value, at ?? span, shown, evaluated)
+      if (!shown) {
+        for (const path of reads) {
+          const held = inputs.get(path)
+          if (held === undefined || (held.filledIn === true && !evaluated))
+            inputs.set(path, {
+              path,
+              prop,
+              span: at ?? span,
+              ...(evaluated ? { filledIn: true } : {}),
+            })
+        }
+        if (evaluated)
+          templates.push(
+            ...strings(value).map((text) => ({
+              text,
+              mode: prop === "env" ? ("use" as const) : ("show" as const),
+            })),
+          )
+      }
     }
 
     if (block.class === "task" && block.reaches !== undefined && Result.isSuccess(props))
@@ -1338,6 +1401,7 @@ class Parse {
       props: Result.isSuccess(props) ? props.success : undefined,
       shared: decodedShared,
       inputs: [...inputs.values()],
+      templates,
       ...(showWhen !== undefined ? { showWhen } : {}),
       span,
     }
@@ -1591,9 +1655,26 @@ class Parse {
     value: unknown,
     span: Span,
     shown: boolean,
+    evaluated: boolean,
   ): ReadonlyArray<string> {
-    const references = strings(value).flatMap((text) => templateReferences(text))
-    for (const reference of distinctOutputs(references)) {
+    const texts = strings(value)
+    const found: ReadonlyArray<TemplateReference> = evaluated
+      ? texts.flatMap((text) =>
+          mentionsIn(templateOf(text, SHOWN_POLICY)).map(({ reference }) =>
+            reference._tag === "Input"
+              ? { _tag: "Input", path: reference.path.join("."), span }
+              : {
+                  _tag: "Output",
+                  block: reference.block,
+                  blockAsWritten: reference.blockAsWritten,
+                  key: reference.key,
+                  guarded: false,
+                  span,
+                },
+          ),
+        )
+      : texts.flatMap((text) => templateReferences(text))
+    for (const reference of distinctOutputs(found)) {
       this.references.push({
         from,
         prop,
@@ -1602,9 +1683,10 @@ class Parse {
         source: { _tag: "Output", key: reference.key, guarded: reference.guarded },
         span,
         ...(shown ? { shown } : {}),
+        ...(evaluated && !shown ? { filledIn: true as const } : {}),
       })
     }
-    return references.flatMap((reference) => (reference._tag === "Input" ? [reference.path] : []))
+    return found.flatMap((reference) => (reference._tag === "Input" ? [reference.path] : []))
   }
 
   private withNestedForm(
@@ -1762,7 +1844,7 @@ class Parse {
           "badProp",
           `<${where.tag}> sets \`${prop}\` itself, to a value <${of}> refuses: ${messages.join("; ")}. The fault is in how Runbooks defines <${where.tag}>, not in this runbook: use <${of}> and set \`${prop}\` yourself.`,
           fallback,
-          { block: where, index, prop, received: kindOf(resolved.locked[prop]) },
+          { block: where, index, prop, ...receivedOf(resolved.locked[prop]) },
         )
         continue
       }
@@ -1782,13 +1864,49 @@ class Parse {
               ? `<${where.tag}> needs its YAML, in a \`\`\`yaml code fence inside it.`
               : `<${where.tag}> has no YAML inside it: ${messages.join("; ")}.`
       const at = prop === childrenProp && fence !== undefined ? fence.span : value?.span
+      const capability =
+        value === undefined && resolved !== undefined
+          ? referenceCapabilities(resolved.block).find(([name]) => name === prop)?.[1]
+          : undefined
       this.error(code, message, at ?? fallback, {
         block: where,
         index,
         ...(prop !== "" ? { prop } : {}),
-        ...(value !== undefined ? { received: kindOf(value.value) } : {}),
+        ...(value !== undefined ? receivedOf(value.value) : {}),
+        ...(capability === undefined
+          ? {}
+          : { suggestion: () => this.onlyProvider(capability, index, prop) }),
       })
     }
+  }
+
+  private onlyProvider(capability: Capability, except: number, prop: string): string | undefined {
+    const providers = this.blocks.filter(
+      (walked) =>
+        walked !== undefined && walked.index !== except && provides(walked.block, capability),
+    )
+    const [only, ...more] = providers
+    return more.length === 0 ? idSuggestion(prop, only?.idAsWritten) : undefined
+  }
+
+  private propNaming(
+    block: AnyBlock,
+    written: ReadonlyMap<string, Written>,
+    value: PropValue,
+    except: number,
+  ): string | undefined {
+    const id = typeof value === "string" ? blockIdOf(value) : Option.none<BlockId>()
+    const named = Option.isSome(id)
+      ? this.blocks.find((walked) => walked?.id === id.value && walked.index !== except)
+      : undefined
+    if (named === undefined) return undefined
+    const props = referenceCapabilities(block).filter(
+      ([prop, capability]) => !written.has(prop) && provides(named.block, capability),
+    )
+    const [only, ...more] = props
+    return only !== undefined && more.length === 0
+      ? idSuggestion(only[0], named.idAsWritten)
+      : undefined
   }
 
   private duplicateIds(): void {
@@ -2080,6 +2198,11 @@ function propKeys(schema: Schema.Top): ReadonlySet<string> | undefined {
   }
   return collect(SchemaAST.toEncoded(schema.ast)) ? keys : undefined
 }
+
+const receivedOf = (value: unknown): { readonly received?: string } =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? {}
+    : { received: kindOf(value) }
 
 function kindOf(value: unknown): string {
   if (typeof value === "string") return "text"

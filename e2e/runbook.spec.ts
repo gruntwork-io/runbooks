@@ -60,10 +60,12 @@ test.describe("a runbook given on the command line", () => {
     await expect(broken.getByRole("list", { name: "Configuration errors" })).toHaveText(
       /^Line 5: .*`command`/,
     )
-    await expect(page.getByRole("list", { name: "Warnings" }).getByRole("listitem")).toHaveText([
-      /^Line 7: .*`colour` prop/,
-      'Line 11: `awsAuthId` still works, and `envFrom` replaces it: envFrom={["aws"]} passes the same variables.',
+    const warnings = page.getByRole("list", { name: "Warnings" })
+    await expect(warnings.locator(".issues-message")).toHaveText([
+      /^.*`colour` prop/,
+      '`awsAuthId` still works, and `envFrom` replaces it: envFrom={["aws"]} passes the same variables.',
     ])
+    await expect(warnings.locator(".issues-line")).toHaveText(["line 7", "line 11"])
   })
 
   test("shows the author's markup as data: no image loads, no handler, popover or off-page link", async ({

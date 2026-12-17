@@ -1,6 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test"
 import { createHash } from "node:crypto"
-import { Effect, Result, Schema } from "effect"
+import { Effect, Result, Schema, Stream } from "effect"
 import {
   type Alias,
   BlockId,
@@ -558,6 +558,91 @@ describe("parseRunbook", () => {
     expect(JSON.stringify(doc.tree)).not.toContain("position")
   })
 
+  describe("a <details> and its <summary>", () => {
+    const summaryAndRest = (source: string) => {
+      const [details] = parsed(source).tree.children ?? []
+      const [summary, ...rest] = details?.children ?? []
+      return { name: details?.name, summary, rest }
+    }
+    const text = (value: string) => ({ type: "text", value })
+    const paragraph = (value: string) => ({ type: "paragraph", children: [text(value)] })
+
+    it("draws a summary on a line of its own as the summary, the first thing in the details", () => {
+      const { name, summary, rest } = summaryAndRest(
+        "<details>\n<summary>More **here**</summary>\n\nText\n\n</details>\n",
+      )
+      expect(name).toBe("details")
+      expect(summary).toMatchObject({
+        name: "summary",
+        children: [text("More "), { type: "strong" }],
+      })
+      expect(rest).toEqual([paragraph("Text")])
+    })
+
+    it("reads a summary on the line of its details the same way", () => {
+      const own = summaryAndRest("<details>\n<summary>More</summary>\n\nText\n\n</details>\n")
+      const one = summaryAndRest("<details><summary>More</summary>\n\nText\n\n</details>\n")
+      expect(one).toEqual(own)
+    })
+
+    it("keeps the words after a summary on its line as the first paragraph of the content", () => {
+      const { summary, rest } = summaryAndRest(
+        "<details><summary>More</summary> and more\n\nText\n\n</details>\n",
+      )
+      expect(summary).toMatchObject({ name: "summary", children: [text("More")] })
+      expect(rest).toEqual([paragraph("and more"), paragraph("Text")])
+    })
+
+    it("unwraps a summary that holds one paragraph to its inline content, and keeps one that holds more", () => {
+      const one = summaryAndRest(
+        "<details>\n\n<summary>\n\nHeading\n\n</summary>\n\nText\n\n</details>\n",
+      )
+      expect(one.summary).toMatchObject({ name: "summary", children: [text("Heading")] })
+      const two = summaryAndRest(
+        "<details>\n\n<summary>\n\nHeading\n\nSecond\n\n</summary>\n\nText\n\n</details>\n",
+      )
+      expect(two.summary).toMatchObject({
+        name: "summary",
+        children: [paragraph("Heading"), paragraph("Second")],
+      })
+    })
+
+    it("leaves a details with no summary as its content", () => {
+      expect(summaryAndRest("<details>\n\nText\n\n</details>\n")).toMatchObject({
+        summary: paragraph("Text"),
+        rest: [],
+      })
+    })
+
+    it("keeps inline code that holds a one-line details whole, and opens the one-line details after it", () => {
+      const doc = parsed(
+        "text `a\n<details><summary>b</summary> c`\n\n<details><summary>A</summary>\n\nx\n\n</details>\n",
+      )
+      const [prose, details] = doc.tree.children ?? []
+      expect(JSON.stringify(prose)).toContain("a\\n<details><summary>b</summary> c")
+      expect(details).toMatchObject({
+        name: "details",
+        children: [{ name: "summary", children: [text("A")] }, paragraph("x")],
+      })
+    })
+
+    it("names a real unclosed details at its own line when a one-line details inside an expression comes first", () => {
+      const found = errors("{`a\n<details><summary>b</summary>`}\n\n<details>\n\nreal\n")
+      expect(found.map((e) => [e.location.span.start.line, e.message])).toEqual([
+        [4, expect.stringContaining("`<details>`")],
+      ])
+    })
+
+    it("reports a syntax error after a one-line details at its own line, naming its span in the file's lines", () => {
+      const found = errors(
+        '<details><summary>A</summary>\n\nx\n\n</details>\n\nfine\n\n<Note title="x">\n\ntext\n',
+      )
+      expect(found.map((e) => [e.location.span.start.line, e.message])).toEqual([
+        [9, expect.stringContaining("(9:1-9:17)")],
+      ])
+    })
+  })
+
   it("reads the front matter, and keeps the file's line numbers after it", () => {
     const doc = parsed(
       '---\ntitle: Deploy\nrunbooks: ">= 0.30"\n---\n\n<Run id="a" command="ls" />',
@@ -677,7 +762,12 @@ describe("parseRunbook", () => {
 
     it("refuses an env value whose {{ }} Runbooks cannot fill in, naming the variable", () => {
       for (const value of [
-        "{{ if .inputs.a }}y{{ end }}",
+        "{{ if .inputs.a }}y",
+        "{{ else }}y",
+        "y{{ end }}",
+        "{{ if .inputs.a }}a{{ else }}b{{ else }}c{{ end }}",
+        '{{ if hasKey .outputs.b "k" }}y{{ end }}',
+        "{{ if .inputs.a | upper }}y{{ end }}",
         "{{ .inputs.a | upper }}",
         '{{ eq .inputs.a "x" }}',
         "{{.Names}}",
@@ -698,6 +788,28 @@ describe("parseRunbook", () => {
       ).toEqual([])
     })
 
+    it("takes an env value that chooses with if, else if, else and eq or ne", () => {
+      const choosing = JSON.stringify(
+        '{{ if .inputs.a }}x{{ else if eq .inputs.b "y" }}y{{ else }}z{{ end }}',
+      )
+      const comparing = JSON.stringify('{{ if ne .inputs.a "" }}x{{ end }}')
+      const doc = parse(`<Run id="a" env={{ A: ${choosing}, B: ${comparing} }} />`)
+      expect(configErrors(doc).filter((error) => error.code === "badProp")).toEqual([])
+    })
+
+    it("refuses an env value with an if inside 100 others, naming the variable", () => {
+      const nested = (depth: number) =>
+        `${"{{ if .inputs.a }}".repeat(depth)}x${"{{ end }}".repeat(depth)}`
+      const refusedAt = (depth: number) =>
+        configErrors(
+          parse(`<Run id="a" env={{ OK: "y", DEEP: ${JSON.stringify(nested(depth))} }} />`),
+        )
+      expect(refusedAt(100)).toEqual([])
+      const found = refusedAt(101)
+      expect(found.map((e) => [e.code, e.location.prop])).toEqual([["badProp", "env"]])
+      expect(found[0]?.message).toEndWith("(at DEEP)")
+    })
+
     it("refuses an env value that reads an output of a block the runbook does not have", () => {
       expect(
         errors('<Run id="a" env={{ X: "{{ .outputs.nope.k }}" }} />').map((e) => [
@@ -711,6 +823,95 @@ describe("parseRunbook", () => {
       expect(brief(errors('<Clone id="g" />'))).toEqual([
         ["badProp", 1, "<Clone> needs the `url` prop."],
       ])
+    })
+
+    describe("the repository a block needs", () => {
+      const Needs = defineTask({
+        name: "Needs",
+        since: "0.1.0",
+        class: "task",
+        props: Schema.Struct({ repository: BlockId }),
+        children: { kind: "none" },
+        references: { repository: "repository" },
+        runbookFiles: () => [],
+        provides: ["run"],
+        effects: [],
+        outputs: () => ({}),
+        run: () => Stream.empty,
+        instruction: () => [],
+      })
+      const Optional = defineTask({
+        name: "Optional",
+        since: "0.1.0",
+        class: "task",
+        props: Schema.Struct({ repository: Schema.optionalKey(BlockId) }),
+        children: { kind: "none" },
+        references: { repository: "repository" },
+        runbookFiles: () => [],
+        provides: ["run"],
+        effects: [],
+        outputs: () => ({}),
+        run: () => Stream.empty,
+        instruction: () => [],
+      })
+      const FOLDERS = { ...SCOPED, Needs, Optional }
+      const checked = (source: string) => {
+        const result = parseRunbook(source, FOLDERS, {
+          file: "demo/runbook.mdx",
+          appVersion: "0.31.0",
+        })
+        return {
+          errors: configErrors(result),
+          warnings: result._tag === "Invalid" ? result.warnings : result.document.warnings,
+        }
+      }
+      const CLONE = '<Clone id="infra" url="https://example.com/infra.git" />'
+
+      it("suggests the one block on the page that gives a repository, for a missing prop", () => {
+        const [error, ...rest] = checked(`${CLONE}\n\n<Needs id="n" />`).errors
+        expect(rest).toEqual([])
+        expect(error).toMatchObject({ code: "badProp", location: { prop: "repository" } })
+        expect(error?.suggestion).toBe('repository="infra"')
+      })
+
+      it("suggests none when no block gives a repository, or two do", () => {
+        const none = checked('<Needs id="n" />').errors
+        expect(none.map((error) => error.suggestion)).toEqual([undefined])
+        const two = checked(
+          `${CLONE}\n\n<Clone id="other" url="https://example.com/other.git" />\n\n<Needs id="n" />`,
+        ).errors
+        expect(two.map((error) => error.suggestion)).toEqual([undefined])
+      })
+
+      it("suggests nothing for an id too long to say whole", () => {
+        const long = "x".repeat(100)
+        const [error] = checked(
+          `<Clone id="${long}" url="https://example.com/infra.git" />\n\n<Needs id="n" />`,
+        ).errors
+        expect(error?.code).toBe("badProp")
+        expect(error?.suggestion).toBeUndefined()
+      })
+
+      it("suggests the prop that takes the block a prop of another name names, for an unknown prop", () => {
+        const { warnings } = checked(`${CLONE}\n\n<Optional id="o" gitCloneId="infra" />`)
+        const [warning, ...rest] = warnings
+        expect(rest).toEqual([])
+        expect(warning).toMatchObject({ code: "unknownProp" })
+        expect(warning?.suggestion).toBe('repository="infra"')
+      })
+
+      it("keeps the nearest known name for an unknown prop whose block gives no repository, or whose prop is written already", () => {
+        const notRepository = checked(
+          '<Run id="r" command="ls" />\n\n<Optional id="o" repositor="r" />',
+        ).warnings
+        expect(notRepository[0]?.suggestion).toBe("repository")
+        const named = checked(
+          `${CLONE}\n\n<Optional id="o" repository="infra" gitCloneId="infra" />`,
+        ).warnings
+        expect(named[0]?.suggestion).not.toBe('repository="infra"')
+        const unknownBlock = checked('<Optional id="o" gitCloneId="nobody" />').warnings
+        expect(unknownBlock[0]?.suggestion).toBeUndefined()
+      })
     })
 
     it("reports a refused prop once when the block has its own and it is a shared prop too", () => {
@@ -1438,6 +1639,27 @@ describe("parseRunbook", () => {
       ).toEqual([["region", "shell", 14]])
     })
 
+    it("marks an input only a filled text reads, an env value's, and gives each such text for the block to evaluate", () => {
+      const env = JSON.stringify(
+        '{{ if .inputs.a }}{{ .inputs.b }}{{ else if eq .inputs.c "x" }}d{{ end }}',
+      )
+      const result = withScripts(
+        `<Sh id="gen" shell="{{ .inputs.s }}" env={{ A: ${env}, B: "{{ .inputs.s }}" }} command='ls' />`,
+      )
+      expect(configErrors(result)).toEqual([])
+      const [block] = result._tag === "Parsed" ? result.document.blocks : []
+      expect(block?.inputs.map(({ path, filledIn }) => [path, filledIn])).toEqual([
+        ["s", undefined],
+        ["a", true],
+        ["b", true],
+        ["c", true],
+      ])
+      expect(block?.templates).toEqual([
+        { text: JSON.parse(env) as string, mode: "use" },
+        { text: "{{ .inputs.s }}", mode: "use" },
+      ])
+    })
+
     it("reads none of a script block's own props when they are refused, only its shared ones", () => {
       const result = withScripts(
         `<Sh id="gen" outputs={5} env={{ X: "{{ .outputs.gone.k }}" }} command='echo {{ .outputs.gone.k }}' />`,
@@ -1854,7 +2076,7 @@ describe("parseRunbook", () => {
       const shown = refused(
         `<Run id="a" command="ls" />\n\n<When of="a" key="${key}" is={["x"]}>shown</When>`,
       )
-      expect(shown).toContain(`<When> reads a.${cut("k")}, and`)
+      expect(shown).toContain(`<Run id="a"> doesn't declare \`${cut("k")}\``)
       expect(refused(`<When of="${name}" key="${key}" is={["x"]}>shown</When>`)).toContain(
         `<When> reads ${cut("n")}.${cut("k")}, and no block has the id`,
       )
@@ -3244,6 +3466,20 @@ describe("parseRunbook", () => {
       expect(doc.warnings[0]?.message).toContain("REGION")
       expect(doc.warnings[0]?.message).toContain("regoin")
       expect(doc.warnings[1]?.message).toContain("inputsId")
+    })
+
+    it("warns at a field no form has that a condition reads, and not at a map key a field has, set or not", () => {
+      const doc = parsed(
+        [
+          '<Form id="maps">\n```yaml\n- name: tags\n  type: map\n```\n</Form>',
+          '<Run id="gone" command="ls" inputsId="maps" env={{ A: "{{ if .inputs.tag }}t{{ else }}no-t{{ end }}", B: "{{ if eq .inputs.tags.env \\"x\\" }}x{{ else }}no-x{{ end }}" }} />',
+        ].join("\n\n"),
+      )
+      expect(doc.warnings.map(({ code, suggestion }) => [code, suggestion])).toEqual([
+        ["unknownField", "tags"],
+      ])
+      expect(doc.warnings[0]?.message).toContain("`A`")
+      expect(doc.warnings[0]?.message).toContain("{{ .inputs.tag }}")
     })
 
     it("gives no warning for a field of a form the block reads: one inputsId names, one nested in it, or its own", () => {

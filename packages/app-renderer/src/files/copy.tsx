@@ -1,6 +1,7 @@
 import { CheckIcon, Copy, Folder } from "lucide-react"
 import { markedOneLine } from "@runbooks/core/protocol"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
+import { CopyPath } from "@runbooks/ui/copy-path"
 import { ScriptText } from "../scriptText.tsx"
 
 const COPIED_FOR = { copiedForMs: 1500 }
@@ -48,7 +49,12 @@ export function FolderPath({
       <span title={markedOneLine(folder)}>
         <ScriptText text={`${within}/${folder.split(/[\\/]/).at(-1) ?? ""}`} oneLine />
       </span>
-      <CopyButton text={folder} label={`Copy full path: ${markedOneLine(folder)}`} />
+      <CopyPath
+        path={folder}
+        shown={markedOneLine(folder)}
+        label={`Copy full path: ${markedOneLine(folder)}`}
+        className="files-copy"
+      />
     </div>
   )
 }

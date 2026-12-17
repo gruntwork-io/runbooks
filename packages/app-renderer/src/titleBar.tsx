@@ -1,14 +1,13 @@
-import { Cause, Effect } from "effect"
-import { Copy, FileText, FolderOpen } from "lucide-react"
+import { Effect } from "effect"
+import { Copy, FileText } from "lucide-react"
 import { type ReactNode, useEffect } from "react"
 import {
   type DocumentView,
   type EngineClient,
   markedOneLine,
-  type SessionId,
   type SessionSummary,
 } from "@runbooks/core/protocol"
-import { failureLines } from "./defect.ts"
+import { CopyPath } from "@runbooks/ui/copy-path"
 import { FIND_IGNORE } from "./find/matches.ts"
 import { useDocument } from "./following.ts"
 import { Logo } from "./logo.tsx"
@@ -19,6 +18,7 @@ import { ScriptText } from "./scriptText.tsx"
 import type { WindowCommands } from "./palette/windowCommands.ts"
 import { CopyButton } from "./sessions/copyButton.tsx"
 import { useSessionName } from "./sessions/following.ts"
+import { OpenFolderButton } from "./sessions/openFolderButton.tsx"
 import type { SessionRequests } from "./sessions/requests.ts"
 import { SessionName } from "./sessions/sessionName.tsx"
 
@@ -66,19 +66,6 @@ function runbookNameOf(title: string | undefined, file: string): RunbookName | u
 const windowTitleOf = (session: string, runbook: RunbookName | undefined): string =>
   [session, ...(runbook === undefined ? [] : [markedOneLine(runbook.name)]), APP_TITLE].join(" - ")
 
-const NOT_COPIED = failureLines("")
-
-const folderOf = (engine: EngineClient, session: SessionId) =>
-  engine.GetSessionFolder({ session }).pipe(
-    Effect.map(({ folder }) => folder),
-    Effect.catchTags({
-      RpcClientError: (error) => Effect.fail(NOT_COPIED.unanswered(error)),
-      UnknownSession: () => Effect.fail(NOT_COPIED.closed),
-      Forbidden: (error) => Effect.fail(NOT_COPIED.refused(error.command)),
-    }),
-    Effect.catchDefect((defect) => Effect.fail(NOT_COPIED.failed(Cause.die(defect)))),
-  )
-
 export function RunbookTitle({
   engine,
   session,
@@ -106,7 +93,13 @@ export function RunbookTitle({
       <div className="title-bar-center">
         {runbook === undefined ? null : (
           <div className="title-bar-runbook">
-            <CopyButton what="runbook path" icon={FileText} text={Effect.succeed(session.path)} />
+            <CopyPath
+              path={session.path}
+              shown={markedOneLine(session.path)}
+              label="Copy runbook path"
+              icon={FileText}
+              className="session-copy"
+            />
             <span
               className="title-bar-runbook-name"
               title={runbook.tooltip}
@@ -125,11 +118,7 @@ export function RunbookTitle({
           name={name}
           onRenameRequest={requests.onRenameSession}
         />
-        <CopyButton
-          what="session directory"
-          icon={FolderOpen}
-          text={folderOf(engine, session.session)}
-        />
+        <OpenFolderButton engine={engine} session={session.session} />
         {progress.total === 0 ? null : (
           <div className="title-bar-steps">
             <ProgressCount progress={progress} />

@@ -1,9 +1,9 @@
 import { readdirSync, readFileSync } from "node:fs"
 import path from "node:path"
-import { Effect, Predicate, Result } from "effect"
+import { Effect, Option, Predicate, Result } from "effect"
 import type { Registry } from "@runbooks/blocks-core/registry"
 import type { TestCaseReport } from "@runbooks/cli/contract"
-import { kindOf, parseTestFile, type TestFile } from "@runbooks/cli/testFile"
+import { decodeBlockId, kindOf, parseTestFile, type TestFile } from "@runbooks/cli/testFile"
 import { configErrors } from "@runbooks/core/test-utils/configErrors"
 import { parseRunbook } from "@runbooks/core/document/parse"
 
@@ -76,7 +76,8 @@ export function writtenSkips(
   return decoded.success.tests.flatMap((test) =>
     (test.steps ?? []).flatMap((step, index): ReadonlyArray<SkipProblem> => {
       if (step.expect !== "skip") return []
-      const node = blocks.find((b) => b.id === step.block || b.idAsWritten === step.block)
+      const id = decodeBlockId(step.block)
+      const node = Option.isNone(id) ? undefined : blocks.find((b) => b.id === id.value)
       if (node?.class === "credential") return []
       if (node !== undefined && kindOf(node.block) === "external")
         return [

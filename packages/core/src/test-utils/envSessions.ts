@@ -18,6 +18,7 @@ import type {
   CredentialStateTag,
 } from "../credential/lifecycle.ts"
 import type { CredentialProviders } from "../credential/provider.ts"
+import type { Registry } from "@runbooks/blocks-core/registry"
 import { Engine, type LiveEnvironment } from "../engine/engine.ts"
 import type { FormValues } from "../engine/session.ts"
 import type { SettingsStore } from "../engine/settings.ts"
@@ -333,6 +334,7 @@ export const withEnvSession = <A>(
     readonly envPrefixes?: ReadonlyMap<BlockId, string>
     readonly systemTrust?: SystemTrustShape
     readonly secrets?: ReadonlyArray<Redacted.Redacted<string>>
+    readonly blocks?: Registry
   },
   use: UseEnvSession<A>,
 ): Promise<A> => {
@@ -415,7 +417,7 @@ export const withEnvSession = <A>(
     }).pipe(
       Effect.provide(
         Engine.layer({
-          registry: envRegistry(noted),
+          registry: { ...envRegistry(noted), ...setup.blocks },
           appVersion: "0.31.0",
           workingFolders: setup.workingFolders,
           stateFolders: "/state",

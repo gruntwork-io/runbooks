@@ -16,7 +16,7 @@ import { drawsAsMarkdown, markdownTree, textTree } from "../document/markdown.ts
 import { MAX_NESTING } from "../document/mdx.ts"
 import { nearest } from "../document/nearest.ts"
 import { namesRead, outputsReadBy } from "../document/valueReads.ts"
-import { valueAt } from "../document/valueTemplate.ts"
+import { decidedRead, valueAt } from "../document/valueTemplate.ts"
 import type { ShownOptions } from "../domain/boilerplate/options.ts"
 import { said } from "../domain/boilerplate/said.ts"
 import { showsOf } from "../domain/boilerplate/showWhen.ts"
@@ -807,24 +807,34 @@ export type InputRead =
   | { readonly _tag: "Value"; readonly value: FieldValue; readonly sensitive: boolean }
   | { readonly _tag: "Waiting" | "Missing"; readonly sensitive: boolean }
 
+const notDone = ({ asked, error, gives }: Checked): boolean =>
+  gives._tag === "Waiting" || gives._tag === "Rendering" || (asked && error !== undefined)
+
 export function inputReader(
   form: Form,
   sources: FormSources,
-): (path: readonly [string, ...Array<string>]) => InputRead | undefined {
+): (path: readonly [string, ...Array<string>], decides?: boolean) => InputRead | undefined {
   const checked = checkedByName(form, sources)
-  return ([name, ...keys]) => {
+  return ([name, ...keys], decides = false) => {
     const found = checked.get(name)
     if (found === undefined) return undefined
     const given = givenOf(found)
     const { sensitive } = given
-    const { asked, error, field, gives } = found
-    if (gives._tag === "Waiting" || gives._tag === "Rendering" || (asked && error !== undefined))
-      return { _tag: "Waiting", sensitive }
+    const { asked, field } = found
+    if (notDone(found)) return { _tag: "Waiting", sensitive }
     const value = valueAt(reveal(given), keys)
-    if (asked && isEmptyInput(field, keys, value)) return { _tag: "Waiting", sensitive }
-    return value === undefined
-      ? { _tag: "Missing", sensitive }
-      : { _tag: "Value", value, sensitive }
+    const empty = asked && isEmptyInput(field, keys, value)
+    const read = decidedRead(empty ? undefined : value, "done", decides)
+    switch (read._tag) {
+      case "Value":
+        return { _tag: "Value", value: read.value, sensitive }
+      case "Empty":
+        return { _tag: "Value", value: "", sensitive }
+      case "Waiting":
+        return { _tag: "Waiting", sensitive }
+      case "Missing":
+        return { _tag: empty ? "Waiting" : "Missing", sensitive }
+    }
   }
 }
 
@@ -954,11 +964,24 @@ export const linkedFieldsOf = (
 const readAcross = (checked: Checked): Linked<Held<FieldValue>> =>
   checked.error === undefined ? readBy(checked) : { _tag: "Failed", error: checked.error }
 
+export function readValuesOf(
+  form: Form,
+  sources: FormSources,
+): {
+  readonly held: ReadonlyMap<string, Held<FieldValue>>
+  readonly pending: ReadonlySet<string>
+} {
+  const checked = check(form, sources)
+  return {
+    held: new Map(checked.map((entry) => [entry.field.name, givenOf(entry)])),
+    pending: new Set(checked.filter(notDone).map(({ field }) => field.name)),
+  }
+}
+
 export const heldValuesOf = (
   form: Form,
   sources: FormSources,
-): ReadonlyMap<string, Held<FieldValue>> =>
-  new Map(check(form, sources).map((checked) => [checked.field.name, givenOf(checked)]))
+): ReadonlyMap<string, Held<FieldValue>> => readValuesOf(form, sources).held
 
 export const viewValuesOf = (
   form: Form,

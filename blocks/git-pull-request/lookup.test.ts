@@ -120,6 +120,8 @@ interface World {
   readonly counts?: GitClientShape["diffCounts"]
   readonly ahead: (ref: string) => ReturnType<GitClientShape["countCommitsNotIn"]>
   readonly unreadable?: GitError
+  readonly branches?: ReadonlySet<string>
+  readonly branchUnreadable?: boolean
 }
 
 const checkout = defineTask({
@@ -229,6 +231,16 @@ const withLookups = <A>(
             counted.push(ref)
             return world.ahead(ref)
           }),
+    ...(world?.branches === undefined
+      ? {}
+      : {
+          hasLocalBranch: (_folder: string, branch: string) =>
+            world.branchUnreadable === true
+              ? Effect.fail(
+                  new GitError({ command: "git rev-parse", stderr: "fatal: no", exitCode: 128 }),
+                )
+              : Effect.succeed(world.branches?.has(branch) === true),
+        }),
     getRemoteUrl: (folder) =>
       Effect.suspend(() => {
         asked.push(folder)
@@ -1093,6 +1105,174 @@ describe("GitPullRequest's lookup, for the changes a request would commit", () =
           expect(lookups.changed).toEqual([])
         }),
       { world: empty() },
+    )
+  })
+})
+
+describe("GitPullRequest's lookup, for the state of a request it opened", () => {
+  const STATE = { _tag: "State", number: 7, branch: "add-vpc" } as const
+  const world = (over: Partial<World> = {}): World => ({
+    status: [],
+    ahead: () => Effect.succeed(0),
+    branches: new Set(["main", "add-vpc"]),
+    ...over,
+  })
+  const answering = (state: "open" | "merged" | "closed"): Forges => ({
+    github: { pullRequestState: () => Effect.succeed(state) },
+    gitlab: { pullRequestState: () => Effect.succeed(state) },
+  })
+  const messageOf = (failure: unknown): string =>
+    failure instanceof LookupFailed ? failure.message : ""
+
+  it("says whether it is open, merged or closed, and whether its branch is in the repository, as the account its credential is signed in as", async () => {
+    for (const state of ["open", "merged", "closed"] as const)
+      await withLookups(
+        answering(state),
+        ({ ask, calls, signIn }) =>
+          Effect.gen(function* () {
+            yield* signIn("gh", "pr-gh")
+            expect(yield* ask("pr-gh", STATE)).toEqual({ _tag: "State", state, branchLocal: true })
+            expect(
+              calls.map(({ call, token, host, args }) => [call, token, host, ...args]),
+            ).toEqual([
+              [
+                "pullRequestState",
+                ACCOUNTS.gh.token,
+                "github.com",
+                { owner: "acme", repo: "infra", number: 7 },
+              ],
+            ])
+          }),
+        { world: world() },
+      )
+  })
+
+  it("reads a merge request on GitLab, a nested group's too", async () => {
+    await withLookups(
+      answering("merged"),
+      ({ ask, calls, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn("gl", "pr-gl")
+          expect(yield* ask("pr-gl", STATE)).toEqual({
+            _tag: "State",
+            state: "merged",
+            branchLocal: true,
+          })
+          expect(calls.map(({ call, token, host, args }) => [call, token, host, ...args])).toEqual([
+            [
+              "pullRequestState",
+              ACCOUNTS.gl.token,
+              "gitlab.com",
+              { owner: "acme/platform", repo: "lab", number: 7 },
+            ],
+          ])
+        }),
+      { world: world() },
+    )
+  })
+
+  it("says the branch is not in the repository when it isn't, whatever the request's state", async () => {
+    await withLookups(
+      answering("open"),
+      ({ ask, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn("gh", "pr-gh")
+          expect(yield* ask("pr-gh", { ...STATE, branch: "gone" })).toEqual({
+            _tag: "State",
+            state: "open",
+            branchLocal: false,
+          })
+        }),
+      { world: world() },
+    )
+  })
+
+  it("gives no state, and still says whether the branch is there, when the forge can't be read, with no token in what it says", async () => {
+    for (const status of [401, 403, 404, 500])
+      await withLookups(
+        {
+          github: {
+            pullRequestState: () =>
+              Effect.fail(new GitHubApiError({ status, message: `no for ${ACCOUNTS.gh.token}` })),
+          },
+        },
+        ({ ask, signIn }) =>
+          Effect.gen(function* () {
+            yield* signIn("gh", "pr-gh")
+            expect(yield* ask("pr-gh", STATE), String(status)).toEqual({
+              _tag: "State",
+              branchLocal: true,
+            })
+          }),
+        { world: world() },
+      )
+  })
+
+  it("fails with words that say why when it can't tell where the request is", async () => {
+    await withLookups(
+      answering("merged"),
+      ({ ask, calls, signIn }) =>
+        Effect.gen(function* () {
+          const bare = messageOf(yield* Effect.flip(ask("pr-bare", STATE)))
+          expect(bare).toContain("gitAuthId")
+          yield* signIn("ghe", "pr-elsewhere")
+          const elsewhere = messageOf(yield* Effect.flip(ask("pr-elsewhere", STATE)))
+          expect(elsewhere).toContain("git.acme.dev")
+          expect(elsewhere).toContain("github.com")
+          expect(calls).toEqual([])
+        }),
+      { world: world() },
+    )
+  })
+
+  it("fails when git can't say whether the branch is there", async () => {
+    await withLookups(
+      answering("open"),
+      ({ ask, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn("gh", "pr-gh")
+          const failed = yield* Effect.flip(ask("pr-gh", STATE))
+          expect(failed).toBeInstanceOf(LookupFailed)
+          expect(messageOf(failed)).toContain("could not ask git")
+        }),
+      { world: world({ branchUnreadable: true }) },
+    )
+  })
+
+  it("refuses a request with no number a request has, or a branch of over 255 characters, asking nothing, and an agent too", async () => {
+    await withLookups(
+      answering("merged"),
+      (lookups) =>
+        Effect.gen(function* () {
+          yield* lookups.signIn("gh", "pr-gh")
+          for (const request of [
+            { ...STATE, number: 0 },
+            { ...STATE, number: -3 },
+            { ...STATE, number: 1.5 },
+            { ...STATE, number: "7" },
+            { _tag: "State", branch: "add-vpc" },
+            { _tag: "State", number: 7 },
+            { ...STATE, branch: "a".repeat(256) },
+          ]) {
+            const refused = yield* Effect.flip(lookups.ask("pr-gh", request))
+            expect(refused, JSON.stringify(request)).toMatchObject({
+              _tag: "LookupRefused",
+              reason: "badRequest",
+            })
+          }
+          const agent = yield* Effect.flip(
+            lookups.agent.Lookup({
+              session: lookups.session,
+              block: blockId("pr-gh"),
+              request: STATE,
+            }),
+          )
+          expect(agent).toEqual(
+            new Forbidden({ command: "Lookup", origin: "agent", reason: "personOnly" }),
+          )
+          expect(lookups.calls).toEqual([])
+        }),
+      { world: world() },
     )
   })
 })

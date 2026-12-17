@@ -208,7 +208,7 @@ describe("ShowWhen's props", () => {
     expect(at('id="sw" equals="pick-provider" output="pick-provider.REGION"')).toEqual([
       "undeclaredOutput",
       "output",
-      '`output` on <ShowWhen id="sw"> reads pick-provider.REGION, and <Run id="pick-provider"> doesn\'t declare `REGION`. It declares: `PROVIDER`.',
+      '<Run id="pick-provider"> doesn\'t declare `REGION`, which other blocks read. It declares: `PROVIDER`.',
     ])
     expect(at('id="sw" equals="pick-provider.PROVIDER" output="pick-provider.REGION"')[1]).toBe(
       "output",

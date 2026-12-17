@@ -8,6 +8,7 @@ import {
   SessionSummary,
   type ShownView,
 } from "@runbooks/core/protocol"
+import { PathCopyingContext } from "@runbooks/ui/copy-path"
 import { makeEngineClient } from "./engine.ts"
 import { fails, fakeMain, type FakeMain } from "./fakeMain.ts"
 import { type Following, FollowingContext } from "./following.ts"
@@ -29,7 +30,9 @@ const { agentAccessOf } = await import("./agentAccess/control.ts")
 const { pageSources } = await import("./pageSources.ts")
 const { makeWindowCommands, WindowCommandsContext } = await import("./palette/windowCommands.ts")
 const { makeDialogOpener } = await import("./system/customCaDialog.tsx")
-const { act, cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
+const { pathCopying } = await import("./system/pathCopying.ts")
+const { act, cleanup, fireEvent, render, screen, waitFor, within } =
+  await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 
 const SESSION = Schema.decodeSync(SessionId)("0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70")
@@ -88,6 +91,7 @@ const barOf = async (
     act: () => Effect.succeed(undefined),
     enterOutput: () => Effect.succeed(undefined),
     markDone: () => Effect.succeed(undefined),
+    tick: () => Effect.void,
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),
     trust: () => Effect.void,
@@ -113,16 +117,18 @@ const barOf = async (
   )
   const shown = render(
     <WindowCommandsContext value={commands}>
-      <FollowingContext value={following}>
-        <TitleBar commands={commands}>
-          <RunbookTitle
-            engine={engine}
-            session={{ ...summary, path }}
-            document={document}
-            requests={requests}
-          />
-        </TitleBar>
-      </FollowingContext>
+      <PathCopyingContext value={pathCopying("linux")}>
+        <FollowingContext value={following}>
+          <TitleBar commands={commands}>
+            <RunbookTitle
+              engine={engine}
+              session={{ ...summary, path }}
+              document={document}
+              requests={requests}
+            />
+          </TitleBar>
+        </FollowingContext>
+      </PathCopyingContext>
     </WindowCommandsContext>,
   )
   return { store, shown, requests, commands }
@@ -159,7 +165,7 @@ describe("the title bar", () => {
       "Session",
       "Copy session name",
       "Rename session brave-badger",
-      "Copy session directory",
+      "Open session directory",
       "Menu",
     ])
   })
@@ -445,55 +451,120 @@ describe("the session's name", () => {
 describe("the copy buttons", () => {
   const FOLDER = `/data/v1/sessions/${SESSION}`
 
-  const folderMain = (answer: unknown = { folder: FOLDER }) =>
-    fakeMain((tag) => (tag === "GetSessionFolder" ? answer : undefined))
+  const folderMain = (opened?: unknown) =>
+    fakeMain((tag) =>
+      tag === "GetSessionFolder"
+        ? { folder: FOLDER }
+        : tag === "OpenSessionFolder"
+          ? opened
+          : undefined,
+    )
   const button = (name: string) => screen.getByRole("button", { name })
   const saying = (name: string) => {
     const tooltip = button(name).getAttribute("aria-describedby")
     return tooltip === null ? undefined : document.getElementById(tooltip)?.textContent
   }
   const says = (name: string, text: string) => waitFor(() => expect(saying(name)).toBe(text))
+  const folderKnown = () =>
+    waitFor(() => expect(button("Open session directory").title).toContain("As written: "))
+  const asks = (main: FakeMain, tag: string) => main.asked.filter((each) => each.tag === tag)
+  const copyAs = async (name: string, item: string) => {
+    fireEvent.contextMenu(button(name))
+    await act(async () => void fireEvent.click(screen.getByRole("menuitem", { name: item })))
+  }
 
-  it("copies the session's name, and its folder, which it asks the engine for, saying so for a moment", async () => {
+  it("copies the session's name, saying so for a moment", async () => {
     const user = userEvent.setup()
     const written = installClipboard()
-    const main = folderMain()
-    await barOf(main, { name: "prod-deploy" })
+    await barOf(folderMain(), { name: "prod-deploy" })
     act(() => button("Copy session name").focus())
     await says("Copy session name", "Copy session name")
     await user.click(button("Copy session name"))
     await says("Copy session name", "Session name copied")
     expect(written).toEqual(["prod-deploy"])
-
-    await user.click(button("Copy session directory"))
-    await says("Copy session directory", "Session directory copied")
-    expect(written).toEqual(["prod-deploy", FOLDER])
-    expect(main.asked.filter(({ tag }) => tag === "GetSessionFolder")).toEqual([
-      { tag: "GetSessionFolder", payload: { session: SESSION } },
-    ])
-    act(() => button("Copy session directory").blur())
+    act(() => button("Copy session name").blur())
     await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull(), { timeout: 3_000 })
   })
 
-  it("copies the runbook's path, saying so for a moment", async () => {
+  it("copies the runbook's path as a shell reads it on a click, saying so", async () => {
     const user = userEvent.setup()
     const written = installClipboard()
     await barOf(folderMain())
     await user.click(button("Copy runbook path"))
-    await says("Copy runbook path", "Runbook path copied")
+    await waitFor(() => expect(screen.getByText("Copied")).toBeDefined())
     expect(written).toEqual(["/work/deploy/runbook.mdx"])
   })
 
-  it("says why the folder was not copied when the session closed, writing nothing", async () => {
+  it("quotes a runbook path that holds a space, and copies it as written from the right-click menu", async () => {
     const user = userEvent.setup()
     const written = installClipboard()
-    await barOf(folderMain(fails({ _tag: "UnknownSession", session: SESSION })))
-    await user.click(button("Copy session directory"))
-    await says(
-      "Copy session directory",
-      "The session directory was not copied: This runbook's session closed.",
+    await barOf(folderMain(), {}, { path: "/work/my deploy/runbook.mdx" })
+    await user.click(button("Copy runbook path"))
+    await waitFor(() => expect(written).toEqual(["'/work/my deploy/runbook.mdx'"]))
+    await copyAs("Copy runbook path", "Copy path as written")
+    await waitFor(() =>
+      expect(written).toEqual(["'/work/my deploy/runbook.mdx'", "/work/my deploy/runbook.mdx"]),
     )
+  })
+
+  it("copies a runbook path with a control character only as written, saying why a click did not", async () => {
+    const user = userEvent.setup()
+    const written = installClipboard()
+    const path = "/work/dep\u001Bloy/runbook.mdx"
+    await barOf(folderMain(), {}, { path })
+    await user.click(button("Copy runbook path"))
+    await waitFor(() => expect(screen.getByText(/^Not copied: it holds U\+001B/u)).toBeDefined())
     expect(written).toEqual([])
+    await copyAs("Copy runbook path", "Copy path as written")
+    await waitFor(() => expect(written).toEqual([path]))
+  })
+
+  it("opens the session's folder in the file manager on a click, and writes nothing to the clipboard", async () => {
+    const user = userEvent.setup()
+    const written = installClipboard()
+    const main = folderMain()
+    await barOf(main)
+    await folderKnown()
+    await user.click(button("Open session directory"))
+    await waitFor(() => expect(asks(main, "OpenSessionFolder")).toHaveLength(1))
+    expect(asks(main, "OpenSessionFolder")).toEqual([
+      { tag: "OpenSessionFolder", payload: { session: SESSION } },
+    ])
+    expect(written).toEqual([])
+    expect(screen.queryByText(/not opened/u)).toBeNull()
+  })
+
+  it("copies the session's folder, as a shell reads it or as written, from the right-click menu, once the engine has said where it is", async () => {
+    const written = installClipboard()
+    const main = folderMain()
+    await barOf(main)
+    await folderKnown()
+    await copyAs("Open session directory", "Copy for a shell")
+    await waitFor(() => expect(written).toEqual([FOLDER]))
+    await copyAs("Open session directory", "Copy path as written")
+    await waitFor(() => expect(written).toEqual([FOLDER, FOLDER]))
+    expect(asks(main, "OpenSessionFolder")).toEqual([])
+  })
+
+  it("says why the folder was not opened when the file manager refused, beside the button", async () => {
+    const user = userEvent.setup()
+    const message = "Runbooks could not open /x: the file manager did not answer in time"
+    await barOf(folderMain(fails({ _tag: "OpenFolderError", message })))
+    await folderKnown()
+    await user.click(button("Open session directory"))
+    await waitFor(() => expect(screen.getByText(message)).toBeDefined())
+  })
+
+  it("says why the folder was not opened when the session closed", async () => {
+    const user = userEvent.setup()
+    await barOf(folderMain(fails({ _tag: "UnknownSession", session: SESSION })))
+    await folderKnown()
+    await user.click(button("Open session directory"))
+    await waitFor(() =>
+      expect(
+        screen.getByText("This runbook's session closed, so the folder was not opened."),
+      ).toBeDefined(),
+    )
   })
 
   it("says why the clipboard did not take what it copied", async () => {
@@ -674,7 +745,7 @@ describe("the step count and the progress bar", () => {
     expect(finished.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true")
     expect(finished.parentElement?.className).toBe("title-bar-steps")
     expect(finished.parentElement?.previousElementSibling?.getAttribute("aria-label")).toBe(
-      "Copy session directory",
+      "Open session directory",
     )
   })
 

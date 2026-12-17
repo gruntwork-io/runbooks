@@ -190,8 +190,11 @@ test.describe("Saved sessions", () => {
       await expect(first.page.getByText(/^Resumed session/)).toHaveCount(0)
       sessionDir = await showSession(first.page, "unset")
       expect(path.dirname(sessionDir)).toBe(sessionDirs)
-      await first.page.getByRole("button", { name: "Copy session directory" }).click()
-      await expect(first.page.getByRole("tooltip")).toHaveText("Session directory copied")
+      const folderButton = first.page.getByRole("button", { name: "Open session directory" })
+      await expect(folderButton).toHaveAttribute("title", /As written: /)
+      await folderButton.click({ button: "right" })
+      await first.page.getByRole("menuitem", { name: "Copy path as written" }).click()
+      await expect(first.page.getByText("Copied", { exact: true })).toBeAttached()
       expect(await first.app.evaluate(({ clipboard }) => clipboard.readText())).toBe(sessionDir)
       expect(path.basename(sessionDir)).toMatch(
         /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,

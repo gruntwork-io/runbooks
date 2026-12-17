@@ -7,9 +7,25 @@ import {
   type OptionsSource,
   templateText,
 } from "@runbooks/blocks-core/form"
-import { fillWithin, type Reference, referencesIn, unfilledPart } from "../document/fill.ts"
-import { actionSpans, blankConstants, templateActions, valueAt } from "../document/valueTemplate.ts"
-import { namesBeyondFill, namesRead, outputsIn, stringsIn } from "../document/valueReads.ts"
+import { fillWithin } from "../document/fill.ts"
+import {
+  actionSpans,
+  blankConstants,
+  DEFAULT_POLICY,
+  evaluate,
+  fillable,
+  type Reference,
+  templateActions,
+  templateOf,
+  valueAt,
+} from "../document/valueTemplate.ts"
+import {
+  fillReferences,
+  namesBeyondFill,
+  namesRead,
+  outputsIn,
+  stringsIn,
+} from "../document/valueReads.ts"
 import {
   describeOptionsSource,
   parseOutputOptions,
@@ -173,75 +189,40 @@ export type Piece =
       readonly source: PartSource
     }
 
-const CONTROL = /^(?:if|else|end|range|with|define|block|template|break|continue)\b/
-
 export function piecesOf(text: string): ReadonlyArray<Piece> {
-  const whole: ReadonlyArray<Piece> = [
-    { _tag: "Part", key: `=${text}`, code: text, written: text, source: computedSource(text) },
-  ]
-  const pieces: Piece[] = []
-  let at = 0
-  let trimNext = false
-  const pushText = (piece: string) => {
-    const last = pieces.at(-1)
-    if (last?._tag === "Text") pieces[pieces.length - 1] = { _tag: "Text", text: last.text + piece }
-    else if (piece !== "") pieces.push({ _tag: "Text", text: piece })
-  }
-  const addText = (raw: string, trimEnd: boolean) => {
-    let piece = trimNext ? raw.replace(/^[ \t\r\n]+/, "") : raw
-    if (trimEnd) piece = piece.replace(/[ \t\r\n]+$/, "")
-    pushText(piece)
-  }
-  const spans = Array.from(actionSpans(text))
-  for (const [index, action] of Array.from(templateActions(text, "boilerplate")).entries()) {
-    const span = spans[index]
-    if (action._tag === "Unclosed" || span?._tag !== "Action") return whole
-    const code = text.slice(span.codeStart, span.codeEnd).trim()
-    if (CONTROL.test(code) || blankConstants(code).includes("$")) return whole
-    addText(text.slice(at, action.start), action.trimBefore)
-    at = action.end
-    trimNext = action.trimAfter
-    const { holds } = action
-    switch (holds._tag) {
-      case "Comment":
-        break
-      case "Constant":
-        pushText(holds.text)
-        break
-      case "Input":
-        pieces.push({
-          _tag: "Part",
-          key: `inputs.${holds.path.join(".")}`,
-          code: `{{ ${code} }}`,
-          written: action.written,
-          source: { _tag: "Field", path: holds.path },
-        })
-        break
-      case "Output":
-        pieces.push({
-          _tag: "Part",
-          key: `outputs.${holds.block}.${holds.key}`,
-          code: `{{ ${code} }}`,
-          written: action.written,
-          source: { _tag: "Output", block: holds.block, key: holds.key },
-        })
-        break
-      case "If":
-      case "Else":
-      case "End":
-      case "Other":
-        return whole
-    }
-  }
-  addText(text.slice(at), false)
-  return pieces
+  const template = templateOf(text, DEFAULT_POLICY)
+  if (!fillable(template) || template.nodes.some((node) => node._tag === "If"))
+    return [
+      { _tag: "Part", key: `=${text}`, code: text, written: text, source: computedSource(text) },
+    ]
+  return evaluate(template, () => ({ value: "", sensitive: false }), "use").pieces.map(
+    (piece): Piece => {
+      if (piece._tag === "Text") return piece
+      const { source, code, written } = piece.ref
+      return source._tag === "Input"
+        ? {
+            _tag: "Part",
+            key: `inputs.${source.path.join(".")}`,
+            code: `{{ ${code} }}`,
+            written,
+            source: { _tag: "Field", path: source.path },
+          }
+        : {
+            _tag: "Part",
+            key: `outputs.${source.block}.${source.key}`,
+            code: `{{ ${code} }}`,
+            written,
+            source: { _tag: "Output", block: source.block, key: source.key },
+          }
+    },
+  )
 }
 
 const computedSource = (text: string): PartSource => ({
   _tag: "Computed",
   names: Array.from(
     new Set([
-      ...referencesIn(text, "boilerplate").flatMap((reference) =>
+      ...fillReferences(text).flatMap((reference) =>
         reference._tag === "Input" ? [reference.path[0]!] : [],
       ),
       ...namesBeyondFill(text),
@@ -478,12 +459,12 @@ function partComesTo(
   left: number,
 ): Linked<Held<string>> {
   const { code } = part
-  const fills = unfilledPart(code, "boilerplate") === undefined
+  const fills = fillable(templateOf(code, DEFAULT_POLICY))
   const waiting = new Map<BlockId, string>()
   let sensitive = false
   const variables = new Map<string, FieldValue>()
   const given = new Map<BlockId, Map<string, string>>()
-  for (const reference of referencesIn(code, "boilerplate")) {
+  for (const reference of fillReferences(code)) {
     const read = readReference(reference, reads)
     if (read._tag === "Failed") return read
     if (read._tag === "Waiting") {

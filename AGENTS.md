@@ -77,7 +77,7 @@ Iframe and TemplateInline are choosers (`defineChooser`): their props pick the c
 
 Five channels carry what a block shows or asks beyond its class, run alike by the engine and every client, naming no block:
 
-- `findings`: what a task's run found, for its view.
+- `findings`: what a task's run found, for its view and its next run.
 - `question`: what a task's run asks before it starts, with its choices; a person-only choice may declare `effects` (`push` only), which the trust prompt names.
 - notices: a warning under a block (`Notice`), posted from `checkResumed` or `freshPath`.
 - `viewData`: what a display, form or task block reads for its view, after trust.

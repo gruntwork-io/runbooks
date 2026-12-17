@@ -1,8 +1,19 @@
 import { Redacted, Result, Schema } from "effect"
 import type { BlockId, RunbookPath } from "@runbooks/blocks-core/contract"
+import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
 import { ContentHash } from "../document/contentHash.ts"
 import { invisibleCharactersIn } from "../document/invisible.ts"
-import { parseValueTemplate } from "../document/valueTemplate.ts"
+import {
+  ENV_POLICY,
+  evaluate,
+  largestArm,
+  type Looked,
+  type Lookup,
+  parseTemplate,
+  type Piece,
+  type Reference,
+  references,
+} from "../document/valueTemplate.ts"
 import { variableBytes } from "./env.ts"
 import { RUN_ENV_LIMITS } from "./envLimits.ts"
 import {
@@ -19,7 +30,7 @@ import {
 } from "./protocol.ts"
 
 export type ReferenceRead =
-  | { readonly _tag: "Value" | "Entered"; readonly value: string; readonly sensitive: boolean }
+  | { readonly _tag: "Value" | "Entered"; readonly value: FieldValue; readonly sensitive: boolean }
   | { readonly _tag: "Waiting" | "Missing"; readonly sensitive: boolean }
 
 export type HeldSource =
@@ -70,48 +81,103 @@ const SKIPPED = { _tag: "Skipped" } as const
 const stateOf = (entered: boolean, value: EnteredValue): ReferenceState =>
   entered ? { _tag: "Entered", value } : value
 
-function drafted(
-  env: Readonly<Record<string, string>>,
-  read: (source: ReferenceSource) => ReferenceRead,
-): Drafted | undefined {
+const sourceOf = (reference: Reference): ReferenceSource =>
+  reference._tag === "Input"
+    ? { _tag: "Input", path: [reference.path[0]!, ...reference.path.slice(1)] }
+    : { _tag: "Output", block: reference.block, key: reference.key }
+
+const fingerprint = (got: ReferenceRead): Redacted.Redacted<string> =>
+  Redacted.make(
+    got._tag === "Value"
+      ? `=${templateText(got.value)}`
+      : got._tag === "Entered"
+        ? `Entered=${templateText(got.value)}`
+        : got._tag,
+  )
+
+const looked = (got: ReferenceRead): Looked =>
+  got._tag === "Value" || got._tag === "Entered"
+    ? { value: got.value, sensitive: got.sensitive }
+    : got._tag === "Waiting"
+      ? "waiting"
+      : "missing"
+
+const measure = (piece: Piece, reads: ReadonlyMap<Reference, ReferenceRead>): string => {
+  if (piece._tag === "Text") return piece.text
+  const got = reads.get(piece.ref.source)
+  return got !== undefined && !got.sensitive && (got._tag === "Value" || got._tag === "Entered")
+    ? templateText(got.value)
+    : ""
+}
+
+export type ReadReference = (source: ReferenceSource, decides: boolean) => ReferenceRead
+
+export const lookupFrom =
+  (read: ReadReference): Lookup =>
+  (reference, decides) =>
+    looked(read(sourceOf(reference), decides))
+
+function drafted(env: Readonly<Record<string, string>>, read: ReadReference): Drafted | undefined {
   const variables: EnvVariable[] = []
   const toShow: ToShow[] = []
   const hidden: Array<Redacted.Redacted<string>> = []
   for (const [name, template] of Object.entries(env)) {
-    const parsed = parseValueTemplate(template)
+    const parsed = parseTemplate(template, ENV_POLICY)
     if (Result.isFailure(parsed)) return undefined
+    const reads = new Map<Reference, ReferenceRead>()
+    const held: Array<{ readonly source: ReferenceSource; readonly got: ReferenceRead }> = []
+    const evaluated = evaluate(
+      parsed.success,
+      (reference, decides) => {
+        const source = sourceOf(reference)
+        const got = read(source, decides)
+        reads.set(reference, got)
+        if (got.sensitive) hidden.push(fingerprint(got))
+        if (decides && (got.sensitive || got._tag === "Waiting" || got._tag === "Missing"))
+          held.push({ source, got })
+        return looked(got)
+      },
+      "use",
+    )
+    const [first] = held
+    if (first !== undefined) {
+      const { source, got } = first
+      const state: ReferenceState = got.sensitive
+        ? stateOf(got._tag === "Entered", { _tag: "Hidden" })
+        : { _tag: got._tag === "Waiting" ? "Waiting" : "Missing" }
+      const bytes = variableBytes(
+        name,
+        largestArm(parsed.success, (piece) => measure(piece, reads).length)
+          .map((piece) => measure(piece, reads))
+          .join(""),
+      )
+      variables.push({
+        name,
+        parts: [{ _tag: "Reference", source, state }],
+        ...(!got.sensitive && bytes > RUN_ENV_LIMITS.variableBytes ? { tooLarge: bytes } : {}),
+      })
+      continue
+    }
     const parts: EnvPart[] = []
     let readsHidden = false
     let text = ""
-    for (const part of parsed.success) {
-      if (part._tag === "Text") {
-        parts.push({ _tag: "Text", text: part.text })
-        text += part.text
+    for (const piece of evaluated.pieces) {
+      if (piece._tag === "Text") {
+        parts.push({ _tag: "Text", text: piece.text })
+        text += piece.text
         continue
       }
-      const [first = "", ...keys] = part.source._tag === "Input" ? part.source.path : []
-      const source: ReferenceSource =
-        part.source._tag === "Input"
-          ? { _tag: "Input", path: [first, ...keys] }
-          : { _tag: "Output", block: part.source.block, key: part.source.key }
-      const got = read(source)
+      const got = reads.get(piece.ref.source)!
+      const source = sourceOf(piece.ref.source)
       const entered = got._tag === "Entered"
       if (got.sensitive) {
         readsHidden = true
-        hidden.push(
-          Redacted.make(
-            got._tag === "Value"
-              ? `=${got.value}`
-              : got._tag === "Entered"
-                ? `Entered=${got.value}`
-                : got._tag,
-          ),
-        )
         parts.push({ _tag: "Reference", source, state: stateOf(entered, { _tag: "Hidden" }) })
       } else if (got._tag === "Value" || got._tag === "Entered") {
-        toShow.push({ value: got.value, parts, at: parts.length, entered })
+        const value = templateText(got.value)
+        toShow.push({ value, parts, at: parts.length, entered })
         parts.push({ _tag: "Reference", source, state: stateOf(entered, SKIPPED) })
-        text += got.value
+        text += value
       } else parts.push({ _tag: "Reference", source, state: { _tag: got._tag } })
     }
     const bytes = variableBytes(name, text)
@@ -129,11 +195,11 @@ export function envOutputs(
 ): ReadonlyMap<BlockId, ReadonlySet<string>> {
   const outputs = new Map<BlockId, Set<string>>()
   for (const template of Object.values(env)) {
-    const parsed = parseValueTemplate(template)
+    const parsed = parseTemplate(template, ENV_POLICY)
     if (Result.isFailure(parsed)) continue
-    for (const part of parsed.success)
-      if (part._tag === "Reference" && part.source._tag === "Output") {
-        const { block, key } = part.source
+    for (const { reference } of references(parsed.success))
+      if (reference._tag === "Output") {
+        const { block, key } = reference
         outputs.set(block, (outputs.get(block) ?? new Set()).add(key))
       }
   }
@@ -142,7 +208,7 @@ export function envOutputs(
 
 export function sensitiveNames(
   env: Readonly<Record<string, string>>,
-  read: (source: ReferenceSource) => ReferenceRead,
+  read: ReadReference,
 ): ReadonlySet<string> {
   const names = new Set<string>()
   for (const { name, parts } of drafted(env, read)?.env ?? [])
@@ -156,7 +222,7 @@ export function draftNextRun(
   document: ContentHash,
   scripts: NextRunScripts,
   env: Readonly<Record<string, string>>,
-  read: (source: ReferenceSource) => ReferenceRead,
+  read: ReadReference,
 ): NextRunDraft | undefined {
   const draft = drafted(env, read)
   if (draft === undefined) return undefined
@@ -196,23 +262,30 @@ export function nextRunProblems(
       message: `Its \`env\` sets ${names} variables, more than the ${LIMITS.maxNextRunEnv} Runbooks shows before a run.`,
       prop: "env",
     })
-  const draft = drafted(env, (source) => ({
-    _tag: source._tag === "Output" ? "Entered" : "Value",
-    value: "",
-    sensitive: false,
+  const parsed = Object.entries(env).map(([name, template]) => ({
+    name,
+    template: parseTemplate(template, ENV_POLICY),
   }))
-  for (const variable of draft?.env ?? [])
-    if (variable.parts.length > LIMITS.maxEnvParts)
+  const variables: EnvVariable[] = []
+  for (const { name, template } of parsed) {
+    if (Result.isFailure(template)) continue
+    const parts = largestArm(template.success, (piece) => JSON.stringify(partOf(piece)).length).map(
+      partOf,
+    )
+    if (parts.length > LIMITS.maxEnvParts)
       problems.push({
-        message: `Its \`env\` writes ${variable.name} in ${variable.parts.length} parts, text and \`{{ }}\` values, more than the ${LIMITS.maxEnvParts} Runbooks shows before a run.`,
+        message: `Its \`env\` writes ${name} in ${parts.length} parts, text and \`{{ }}\` values, more than the ${LIMITS.maxEnvParts} Runbooks shows before a run.`,
         prop: "env",
       })
-  if (problems.length > 0 || draft === undefined) return problems
+    variables.push({ name, parts, tooLarge: Number.MAX_SAFE_INTEGER })
+  }
+  if (problems.length > 0 || parsed.some(({ template }) => Result.isFailure(template)))
+    return problems
   const largest = {
     version: MEASURING_VERSION,
     document: MEASURING_DOCUMENT,
     scripts,
-    env: draft.env.map((variable) => ({ ...variable, tooLarge: Number.MAX_SAFE_INTEGER })),
+    env: variables,
   }
   const chars = JSON.stringify(largest).length
   if (chars > LIMITS.maxNextRunChars)
@@ -222,6 +295,15 @@ export function nextRunProblems(
     })
   return problems
 }
+
+const partOf = (piece: Piece): EnvPart =>
+  piece._tag === "Text"
+    ? { _tag: "Text", text: piece.text }
+    : {
+        _tag: "Reference",
+        source: sourceOf(piece.ref.source),
+        state: stateOf(piece.ref.source._tag === "Output", SKIPPED),
+      }
 
 const toVersion = Schema.decodeSync(NextRunVersion)
 

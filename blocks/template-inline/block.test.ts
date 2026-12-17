@@ -1,7 +1,13 @@
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
 import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
-import { BlockId, defineTask, TaskFailed, type ViewInput } from "@runbooks/blocks-core/contract"
+import {
+  BlockId,
+  defineTask,
+  TaskFailed,
+  type TaskReads,
+  type ViewInput,
+} from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { ConfigError } from "@runbooks/core/document/configError"
@@ -41,6 +47,7 @@ import {
   RenderedFile,
   renderFile,
   templateInline,
+  templateInlineFile,
 } from "./block.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -1340,6 +1347,68 @@ describe("TemplateInline's outputPath that reads a sensitive value", () => {
     )
   })
 
+  const IN_CONDITIONS: Readonly<
+    Record<string, { readonly path: string; readonly reads?: string }>
+  > = {
+    cond_condition: {
+      path: "{{ if .inputs.Token }}a{{ else }}b{{ end }}.yaml",
+      reads: ".inputs.Token",
+    },
+    cond_compare: {
+      path: "{{ if eq .inputs.Token .inputs.Plain }}a{{ else }}b{{ end }}.yaml",
+      reads: ".inputs.Token",
+    },
+    cond_taken_arm: {
+      path: "{{ if .inputs.Plain }}{{ .inputs.Token }}{{ else }}b{{ end }}.yaml",
+      reads: ".inputs.Token",
+    },
+    cond_other_arm: {
+      path: "{{ if .inputs.Plain }}a{{ else }}{{ .inputs.Token }}{{ end }}.yaml",
+      reads: ".inputs.Token",
+    },
+    cond_else_if_arm: {
+      path: "{{ if .inputs.Plain }}a{{ else if .inputs.Plain }}{{ .outputs.account.token }}{{ else }}b{{ end }}.yaml",
+      reads: ".outputs.account.token",
+    },
+    cond_plain: {
+      path: "{{ if .inputs.Plain }}{{ .inputs.Plain }}{{ else }}b{{ end }}.yaml",
+    },
+    cond_plain_compare: {
+      path: "{{ if eq .inputs.Plain .inputs.Plain }}a{{ else }}b{{ end }}.yaml",
+    },
+  }
+
+  it("is a configuration error at load when a condition or any arm of an if in a generated file's path reads a sensitive value, though the arm isn't the one taken, and none for an if that reads plain values only", async () => {
+    const runbook = [
+      KEYS,
+      '<Publish id="account" />',
+      ...Object.entries(IN_CONDITIONS).map(([id, { path: written }]) =>
+        inline(`id="${id}" inputsId="keys" outputPath="${written}" generateFile`, "a"),
+      ),
+    ].join("\n\n")
+    const errors = await withSession(runbook, (s) => Effect.succeed(errorsOf(s.blocks)))
+    const found = new Map(errors as ReadonlyArray<[string, ReadonlyArray<[string, string]>]>)
+    expect(
+      Object.entries(IN_CONDITIONS).map(([id, { reads }]) => {
+        const listed = found.get(id) ?? []
+        return {
+          id,
+          codes: listed.map(([code]) => code),
+          readsIt:
+            reads === undefined ? true : listed.some(([, message]) => message.includes(reads)),
+          sensitive: listed.every(([, message]) => message.includes("sensitive")),
+        }
+      }),
+    ).toEqual(
+      Object.entries(IN_CONDITIONS).map(([id, { reads }]) => ({
+        id,
+        codes: reads === undefined ? [] : ["badProp"],
+        readsIt: true,
+        sensitive: true,
+      })),
+    )
+  })
+
   it("quotes a path that reads a sensitive value marked and cut, however it is written", async () => {
     const hidden = `${String.fromCodePoint(0x202e)}a${String.fromCodePoint(0x200b)}b`
     const messages = await withSession(
@@ -1406,5 +1475,174 @@ describe("TemplateInline's outputPath that reads a sensitive value", () => {
       ),
       leaks: [message, seen.view].some((text) => text.includes("Mint-s3cr3t")),
     }).toEqual({ status: "Failed", wrote: false, missing: [], leaks: false })
+  })
+})
+
+describe("TemplateInline's file path, filled at a run", () => {
+  const MAPPED = [
+    '<Form id="m">',
+    "```yaml",
+    "- name: M",
+    "  type: map",
+    "  default:",
+    "    name: ana",
+    "```",
+    "</Form>",
+  ].join("\n")
+
+  const generated = (written: string) =>
+    withSession(
+      [MAPPED, inline(`id="gen" inputsId="m" outputPath="${written}" generateFile`, "t")].join(
+        "\n\n",
+      ),
+      (s) =>
+        Effect.gen(function* () {
+          const ended = yield* s.run("gen")
+          return {
+            ended,
+            wrote: yield* s.fs.exists(generatedOf(s)),
+            files: asTask(yield* s.view("gen")).files,
+          }
+        }),
+    )
+
+  it("refuses a run whose path reads a key a map field lacks, naming the field, and writes nothing", async () => {
+    const { ended, wrote } = await generated("{{ .inputs.M.k }}/f.txt")
+    expect({ ended, wrote }).toEqual({
+      ended: { _tag: "Blocked", by: [{ _tag: "EmptyInput", block: blockId("m"), input: "M.k" }] },
+      wrote: false,
+    })
+  })
+
+  it("writes the path an if takes for a key a map field lacks", async () => {
+    const { ended, files } = await generated("{{ if .inputs.M.k }}yes{{ else }}no{{ end }}/f.txt")
+    expect(ended).toEqual({ _tag: "Done", outcome: "success" })
+    expect(files).toEqual([
+      { path: expect.stringMatching(/\/generated\/no\/f\.txt$/), change: "created" },
+    ])
+  })
+
+  describe("rendered from the reads it is given", () => {
+    const attempt = (outputPath: string, reads: Partial<TaskReads>) => {
+      const fs = fileSystemOf("")
+      return Effect.runPromise(
+        Effect.gen(function* () {
+          const props = { template: "t", outputPath, generateFile: true as const }
+          const given: TaskReads = {
+            values: new Map(),
+            outputs: new Map(),
+            files: new Map(),
+            fileBytes: new Map(),
+            ...reads,
+          }
+          const failure = yield* Effect.flip(
+            templateInlineFile.renderOutput!(props, given, "/work/generated"),
+          )
+          return {
+            message: "message" in failure ? failure.message : "",
+            wrote: yield* fs.exists("/work/generated"),
+          }
+        }).pipe(
+          Effect.provide(Layer.succeed(FileSystem, fs)),
+          Effect.provide(Layer.succeed(BoilerplateRenderer, renderer().shape)),
+        ),
+      )
+    }
+    const pendingName = {
+      values: new Map([["Name", Redacted.make("edge")]]),
+      pending: new Set(["Name"]),
+    }
+    const pendingNoValue = { pending: new Set(["Name"]) }
+    const produced = (outputPath: string, reads: Partial<TaskReads>, at: string) => {
+      const fs = fileSystemOf("")
+      return Effect.runPromise(
+        Effect.gen(function* () {
+          const props = { template: "t", outputPath, generateFile: true as const }
+          yield* templateInlineFile.renderOutput!(
+            props,
+            {
+              values: new Map(),
+              outputs: new Map(),
+              files: new Map(),
+              fileBytes: new Map(),
+              ...reads,
+            },
+            "/work/generated",
+          )
+          return yield* fs.readFile(`/work/generated/${at}`)
+        }).pipe(
+          Effect.provide(Layer.succeed(FileSystem, fs)),
+          Effect.provide(Layer.succeed(BoilerplateRenderer, renderer().shape)),
+        ),
+      )
+    }
+    const owner = {
+      values: new Map([["M", Redacted.make({ name: "ana" })]]),
+    }
+
+    it("fails a path that reads a key a map field lacks, naming the read, with no braces, and writes nothing", async () => {
+      const seen = await attempt("{{ .inputs.M.k }}/f.txt", owner)
+      expect(seen).toEqual({
+        message: "The file's path reads `.inputs.M.k`, which has no value.",
+        wrote: false,
+      })
+    })
+
+    it("fails a path whose if reads a field not done, saying so, not that it has no value, and writes nothing", async () => {
+      const seen = await attempt("{{ if .inputs.Name }}a{{ else }}b{{ end }}/f.txt", pendingName)
+      expect(seen).toEqual({
+        message: "The file's path reads `.inputs.Name`, which is not done.",
+        wrote: false,
+      })
+    })
+
+    it("fails a path that reads a pending field plainly with no value yet, as not done, and writes nothing", async () => {
+      const seen = await attempt("{{ .inputs.Name }}/f.txt", pendingNoValue)
+      expect(seen).toEqual({
+        message: "The file's path reads `.inputs.Name`, which is not done.",
+        wrote: false,
+      })
+    })
+
+    it("fails a path whose if reads a pending field with no value yet, as not done, and writes nothing", async () => {
+      const seen = await attempt("{{ if .inputs.Name }}a{{ else }}b{{ end }}/f.txt", pendingNoValue)
+      expect(seen).toEqual({
+        message: "The file's path reads `.inputs.Name`, which is not done.",
+        wrote: false,
+      })
+    })
+
+    it("writes to the path a plain read of a pending field fills when it holds a value", async () => {
+      const text = await produced("{{ .inputs.Name }}/f.txt", pendingName, "edge/f.txt")
+      expect(text).toBe("t\n")
+    })
+
+    it("fails a path that reads a field neither pending nor held, plainly or in an if, as having no value, and writes nothing", async () => {
+      const plain = await attempt("{{ .inputs.Name }}/f.txt", {})
+      const decided = await attempt("{{ if .inputs.Name }}a{{ else }}b{{ end }}/f.txt", {})
+      const message = "The file's path reads `.inputs.Name`, which has no value."
+      expect([plain, decided]).toEqual([
+        { message, wrote: false },
+        { message, wrote: false },
+      ])
+    })
+
+    it("fails a path whose if reads an output its block hasn't given, as not done", async () => {
+      const seen = await attempt("{{ if .outputs.account.token }}a{{ else }}b{{ end }}/f.txt", {})
+      expect(seen).toEqual({
+        message: "The file's path reads `.outputs.account.token`, which is not done.",
+        wrote: false,
+      })
+    })
+
+    it("says both in one message for a path that reads an absent value and a field not done", async () => {
+      const seen = await attempt(
+        "{{ .inputs.Gone }}/{{ if .inputs.Name }}a{{ else }}b{{ end }}.txt",
+        pendingName,
+      )
+      expect(seen.message).toBe(
+        "The file's path reads `.inputs.Gone`, which has no value and `.inputs.Name`, which is not done.",
+      )
+    })
   })
 })

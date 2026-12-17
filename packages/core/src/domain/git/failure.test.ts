@@ -344,3 +344,32 @@ describe("gitFailureOf", () => {
     ).toEqual({ kind: "stoppedByRunbooks" })
   })
 })
+
+describe("gitFailureOf's authentication refusals", () => {
+  it("say forbidden for a server's 403, in a clone's and a clone's pack request, and for no other refusal", () => {
+    const refused = SAID.filter(([, , kind]) => kind === "authenticationRefused")
+    expect(refused.length).toBeGreaterThan(0)
+    const forbidden = refused.flatMap(([source, stderr]) =>
+      "forbidden" in gitFailureOf({ stderr }) ? [source] : [],
+    )
+    expect(forbidden).toEqual(
+      refused.filter(([, stderr]) => /error: 403/.test(stderr)).map(([source]) => source),
+    )
+    expect(forbidden).toHaveLength(2)
+  })
+
+  it("keeps the 403 a refusal of access, not of sign-in, whatever the text around it", () => {
+    expect(
+      gitFailureOf({
+        stderr:
+          "fatal: unable to access 'https://github.com/acme/infra/': The requested URL returned error: 403",
+      }),
+    ).toEqual({ kind: "authenticationRefused", forbidden: true })
+    expect(
+      gitFailureOf({
+        stderr:
+          "remote: Invalid username or password.\nfatal: Authentication failed for 'https://github.com/acme/infra/'",
+      }),
+    ).toEqual({ kind: "authenticationRefused" })
+  })
+})

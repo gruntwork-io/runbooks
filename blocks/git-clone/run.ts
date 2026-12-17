@@ -1,5 +1,6 @@
 import { Effect, Option, Predicate, Redacted, Ref, Stream } from "effect"
 import {
+  type BlockId,
   type GitCredentialRef,
   type ResumedCheck,
   type ResumedRun,
@@ -18,6 +19,7 @@ import {
 import { buildCloneSteps, normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
 import { labelInside } from "@runbooks/core/relative-path"
 import { GIT_VERSION_CHECK } from "@runbooks/core/domain/git/env"
+import { type AccessRefusal, accessRefusal } from "@runbooks/core/domain/git/accessRefusal"
 import { type GitFailure, gitFailureOf } from "@runbooks/core/domain/git/failure"
 import { tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
 import { tryNormalizeGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
@@ -119,12 +121,28 @@ const log = (line: string): Event => ({ _tag: "Log", stream: "stdout", line })
 
 const HINT_LINES = 20
 
+const withAccessRefusal = (
+  said: string,
+  exitCode: number,
+  failure: GitFailure,
+  hint: (failure: GitFailure) => string,
+  refusal: (failure: GitFailure) => AccessRefusal | undefined,
+): TaskFailed => {
+  const access = refusal(failure)
+  return new TaskFailed({
+    message: `${said}${hint(failure)}${access === undefined ? "" : ` ${access.text}`}`,
+    exitCode,
+    ...(access?.credential === undefined ? {} : { credential: access.credential }),
+  })
+}
+
 const gitStep = (
   args: ReadonlyArray<string>,
   env: GitEnvironment,
   what: string,
   unsecret: (text: string) => string,
   hint: (failure: GitFailure) => string = () => "",
+  refusal: (failure: GitFailure) => AccessRefusal | undefined = () => undefined,
 ): Stream.Stream<Event, TaskFailed, GitClient> =>
   Stream.unwrap(
     Effect.gen(function* () {
@@ -160,11 +178,15 @@ const gitStep = (
           const seen = yield* Ref.get(recent)
           const last = quoted(seen.at(-1) ?? "", undefined)
           const said = last === "" ? "." : `: ${last}${/[.!?…]$/.test(last) ? "" : "."}`
+          const failure = gitFailureOf({ stderr: seen.join("\n") })
           return Stream.fail(
-            new TaskFailed({
-              message: `git could not ${what} (exit ${code})${said}${hint(gitFailureOf({ stderr: seen.join("\n") }))}`,
-              exitCode: code,
-            }),
+            withAccessRefusal(
+              `git could not ${what} (exit ${code})${said}`,
+              code,
+              failure,
+              hint,
+              refusal,
+            ),
           )
         }),
       )
@@ -306,7 +328,16 @@ interface CloneAuth {
   readonly username: string
   readonly host: string
   readonly provider: "github" | "gitlab"
+  readonly source: BlockId | undefined
+  readonly variable: string | undefined
 }
+
+const AGAIN = "run this block again"
+
+const refusalOf =
+  (auth: CloneAuth | undefined, operation: "clone" | "push") =>
+  (failure: GitFailure): AccessRefusal | undefined =>
+    auth === undefined ? undefined : accessRefusal(failure, auth, AGAIN, operation)
 
 const tokenFor = (
   url: string,
@@ -334,6 +365,8 @@ const tokenFor = (
           username: gitCredentialUsername(provider),
           host,
           provider,
+          source: named.block,
+          variable: undefined,
         },
       })
     return Effect.succeed({
@@ -356,6 +389,8 @@ const tokenFor = (
         username: gitCredentialUsername(one.provider),
         host,
         provider: one.provider,
+        source: one.source,
+        variable: one.variable,
       },
     })
   return Effect.succeed(
@@ -689,6 +724,7 @@ const clone = (
                     ? (failure) =>
                         hostKeyHint(url)(failure) + signInHint(url, input.gitCredential)(failure)
                     : lackingHint,
+                  refusalOf(auth, "clone"),
                 ),
           { concurrency: 1 },
         ),
@@ -1310,7 +1346,11 @@ const seeded = (
       const { auth, note } = yield* tokenFor(url, input)
       const unsecret = (text: string) => redactSecrets(text, auth === undefined ? [] : [auth.token])
       const gitFailed =
-        (what: string, hint: (failure: GitFailure) => string = () => "") =>
+        (
+          what: string,
+          hint: (failure: GitFailure) => string = () => "",
+          refusal: (failure: GitFailure) => AccessRefusal | undefined = () => undefined,
+        ) =>
         (error: GitError | SpawnError) => {
           if (error._tag === "SpawnError")
             return failed(`Runbooks could not start git to ${what}. Install Git and try again.`)
@@ -1321,10 +1361,13 @@ const seeded = (
               .at(-1) ?? "",
             undefined,
           )
-          return new TaskFailed({
-            message: `git could not ${what} (exit ${error.exitCode})${last === "" ? "." : `: ${last}${/[.!?…]$/.test(last) ? "" : "."}`}${hint(gitFailureOf(error))}`,
-            exitCode: error.exitCode,
-          })
+          return withAccessRefusal(
+            `git could not ${what} (exit ${error.exitCode})${last === "" ? "." : `: ${last}${/[.!?…]$/.test(last) ? "" : "."}`}`,
+            error.exitCode,
+            gitFailureOf(error),
+            hint,
+            refusal,
+          )
         }
       const git = yield* GitClient
       const undo = Effect.ignore(
@@ -1346,6 +1389,7 @@ const seeded = (
               `push ${named} to ${shown}`,
               (failure) =>
                 hostKeyHint(url)(failure) + signInHint(url, input.gitCredential)(failure),
+              refusalOf(auth, "push"),
             ),
           ),
           Effect.onError(() => undo),

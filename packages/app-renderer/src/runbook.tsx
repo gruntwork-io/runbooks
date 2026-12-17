@@ -1,7 +1,7 @@
-import { type DocumentView, didYouMean, place, type SessionSummary } from "@runbooks/core/protocol"
+import type { DocumentView, SessionSummary } from "@runbooks/core/protocol"
 import { PagesContext } from "./blockLink.tsx"
 import { useDocument, useEnded, useInstructionMode } from "./following.ts"
-import { IssuesBar, WARNINGS_CLASS } from "./issues.tsx"
+import { IssuesBar } from "./issues.tsx"
 import { Markdown, unknownParts } from "./markdown.tsx"
 import { usePages } from "./pages.tsx"
 import { navigationOf } from "./palette/navigation.ts"
@@ -27,7 +27,6 @@ export function Runbook({
   usePublished("navigation", navigationOf(sections.list, pages.moves, pages.pages))
   return (
     <PagesContext value={pages.pages}>
-      <IssuesBar document={document} runbook={session.path} />
       <article className="runbook markdown-body">
         {ended === undefined ? null : <p className="ended">{ended}</p>}
         {instructionMode ? (
@@ -38,15 +37,7 @@ export function Runbook({
         ) : null}
         <WatchNotes document={document} runbook={session.path} />
         <TrustPrompt document={document} remote={session.remote === true} />
-        {document.warnings.length === 0 ? null : (
-          <ul className={WARNINGS_CLASS} aria-label="Warnings">
-            {document.warnings.map((warning, index) => (
-              <li key={index}>
-                {`${place(warning.location, session.path)}: ${warning.message}${didYouMean(warning)}`}
-              </li>
-            ))}
-          </ul>
-        )}
+        <IssuesBar document={document} runbook={session.path} />
         {hidden === 0 ? null : (
           <p className="unknown-parts">
             {`This window can't show ${hidden === 1 ? "1 part" : `${hidden} parts`} of the runbook yet, so it shows their text: ${unknown.map(([label, count]) => `${label} (${count})`).join(", ")}.`}

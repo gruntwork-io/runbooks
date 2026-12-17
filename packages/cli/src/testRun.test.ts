@@ -358,6 +358,58 @@ describe("a test case's step, as the engine answers", () => {
   })
 })
 
+describe("a test case's inputs, read with no binding to the runbook", () => {
+  const inputsReport = (key: string) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const loaded = yield* loadedOf(
+          '<Run id="my-run" command="run" />',
+          `version: 1\ntests:\n  - name: bad\n    inputs:\n      "${key}": x\n`,
+          false,
+        )
+        const client: CaseClient = {
+          GetBlock: unsent("GetBlock"),
+          RunBlock: unsent("RunBlock"),
+          SetValues: unsent("SetValues"),
+          WaitForBlock: unsent("WaitForBlock"),
+          CancelBlock: unsent("CancelBlock"),
+          GetOutputs: unsent("GetOutputs"),
+          ActOnCredential: unsent("ActOnCredential"),
+          ReadEvents: unsent("ReadEvents"),
+          GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
+        }
+        return yield* runCase(
+          {
+            registry: TOY_REGISTRY,
+            verbose: false,
+            stop: yield* Deferred.make<void>(),
+            fuzzSeed: "race",
+            log: () => Effect.void,
+          },
+          loaded,
+          loaded.testFile.tests[0]!,
+          () =>
+            Effect.succeed(
+              Result.succeed({
+                client,
+                session: SESSION,
+                generated: "/rb/generated",
+                environment: {},
+              }),
+            ),
+        )
+      }).pipe(Effect.provide(NodeFileSystemLive)),
+    )
+
+  it("fails the case, naming the key, when its block id is no id, before the engine is asked anything", async () => {
+    const report = await inputsReport("my/run.region")
+    expect([report.outcome, report.message]).toEqual([
+      "failed",
+      'inputs my/run.region: The runbook has no block with the id "my/run".',
+    ])
+  })
+})
+
 describe("a sign-in step, as the engine answers", () => {
   const identity = { principal: "fake-key@example.com", kind: "user", method: "env", targets: {} }
   const viewOf = (credential: unknown, status: unknown) =>

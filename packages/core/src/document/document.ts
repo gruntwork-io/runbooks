@@ -17,7 +17,7 @@ import { ContentHash } from "./contentHash.ts"
 import { envNameProblem } from "./envName.ts"
 import type { FileFact } from "./files.ts"
 import { TreeNode } from "./tree.ts"
-import { parseValueTemplate } from "./valueTemplate.ts"
+import { ENV_POLICY, type EvaluateMode, parseTemplate } from "./valueTemplate.ts"
 
 export const DocumentHash = Schema.Struct({
   runbook: ContentHash,
@@ -45,7 +45,7 @@ const EnvProp = Schema.Record(Schema.String, EnvValue).check(
     Object.entries(env).flatMap(([name, value]) => {
       const problem = envNameProblem(name)
       if (problem !== undefined) return [{ path: [name], issue: ENV_NAME_PROBLEMS[problem] }]
-      const template = parseValueTemplate(value)
+      const template = parseTemplate(value, ENV_POLICY)
       return Result.isFailure(template) ? [{ path: [name], issue: template.failure.message }] : []
     }),
   ),
@@ -148,7 +148,7 @@ export const SharedProps = Schema.Struct({
   env: Schema.optionalKey(
     EnvProp.annotate({
       description:
-        'Variables a run gets, by name, such as `env={{ REGION: "{{ .inputs.Region }}", DEBUG: true }}`. A value is a string, a number or a boolean, and can read inputs and outputs. Variables `envFrom` gives are overridden.',
+        'Variables a run gets, by name, such as `env={{ REGION: "{{ .inputs.Region }}", DEBUG: true }}`. A value is a string, a number or a boolean. A string can hold `{{ .inputs.<name> }}`, `{{ .outputs.<block>.<key> }}`, and `{{ if }}`, `{{ else if }}`, `{{ else }}` and `{{ end }}` whose condition is a value, or `eq` or `ne` of two values: no pipe or other function. The block waits for each value a condition reads and each value in the text a condition picks, and for none in the text left out. Variables `envFrom` gives are overridden.',
     }),
   ),
   showWhenBlock: Schema.optionalKey(
@@ -172,6 +172,7 @@ export const Edge = Schema.Struct({
   source: EdgeSource,
   file: Schema.String,
   span: Span,
+  filledIn: Schema.optionalKey(Schema.Literal(true)),
 })
 export type Edge = typeof Edge.Type
 
@@ -181,9 +182,16 @@ export type BoundBlock<C extends BlockClass = BlockClass> = C extends BlockClass
 
 export interface WrittenInput {
   readonly path: string
+  /** Read in a text Runbooks fills in, so which arm it is in decides whether it holds the block. */
+  readonly filledIn?: true
   readonly prop?: string
   readonly span: Span
   readonly inFile?: string
+}
+
+export interface FilledTemplate {
+  readonly text: string
+  readonly mode: EvaluateMode
 }
 
 export interface NodeFields {
@@ -194,6 +202,7 @@ export interface NodeFields {
   readonly idAsWritten?: string
   readonly shared: SharedProps
   readonly inputs: ReadonlyArray<WrittenInput>
+  readonly templates: ReadonlyArray<FilledTemplate>
   readonly nestedIn?: number
   readonly showWhen?: ShowCondition
   readonly span: Span

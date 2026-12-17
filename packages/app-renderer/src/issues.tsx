@@ -1,29 +1,38 @@
-import { AlertTriangle, CheckIcon, Copy, XCircle } from "lucide-react"
-import { useRef, useState } from "react"
-import { blockErrorLine, type DocumentView, didYouMean, place } from "@runbooks/core/protocol"
+import { AlertTriangle, CheckIcon, ChevronDown, ChevronUp, Copy, XCircle } from "lucide-react"
+import { Option, Schema } from "effect"
+import { useContext, useId, useState } from "react"
+import {
+  BlockId,
+  type DocumentView,
+  didYouMean,
+  fileIn,
+  groupIssues,
+  type IssueGroup,
+  issueSpots,
+  issueWhere,
+} from "@runbooks/core/protocol"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
+import { frameId, goToBlock, PagesContext } from "./blockLink.tsx"
 import { FIND_IGNORE } from "./find/matches.ts"
 
 export const BLOCK_ERRORS_CLASS = "block-errors"
 
 export const WARNINGS_CLASS = "warnings"
 
-const ISSUE_PLACES = `.${WARNINGS_CLASS}, .${BLOCK_ERRORS_CLASS}`
+const MAX_LINES_SHOWN = 5
 
-interface Shown {
-  readonly position: number
-  readonly total: number
-  readonly issues: number
+interface Spot {
+  readonly label: string
+  readonly block: string | undefined
 }
 
-const targetOf = (spot: Element): Element => spot.closest(".block") ?? spot
+const decodeBlockId = Schema.decodeUnknownOption(BlockId)
 
-function nextIndex(places: ReadonlyArray<Element>, last: Element | null): number {
-  if (last?.isConnected !== true) return 0
-  const index = places.findIndex(
-    (spot) => (last.compareDocumentPosition(spot) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
-  )
-  return index === -1 ? 0 : index
+function spotsOf(group: IssueGroup, runbook: string): ReadonlyArray<Spot> {
+  return issueSpots(group).map(({ file, line, block }) => ({
+    label: file === runbook ? `line ${line}` : `${fileIn(file, runbook)}:${line}`,
+    block: block?.id === undefined ? undefined : Option.getOrUndefined(decodeBlockId(block.id)),
+  }))
 }
 
 function flash(element: Element, error: boolean) {
@@ -39,6 +48,53 @@ function flash(element: Element, error: boolean) {
   )
 }
 
+const counted = (n: number, noun: string): string => `${n} ${n === 1 ? noun : `${noun}s`}`
+
+function copiedLine(group: IssueGroup, runbook: string): string {
+  const times = group.places.length > 1 ? ` (×${group.count})` : ""
+  const where = issueWhere(group, (file) => (file === runbook ? undefined : fileIn(file, runbook)))
+  return `${group.message}${didYouMean(group)}${times}: ${where}`
+}
+
+function Group({
+  group,
+  runbook,
+  go,
+}: {
+  readonly group: IssueGroup
+  readonly runbook: string
+  readonly go: (block: string, error: boolean) => void
+}) {
+  const spots = spotsOf(group, runbook)
+  const left = spots.length - MAX_LINES_SHOWN
+  return (
+    <li className="issues-group">
+      <span className="issues-message">{`${group.message}${didYouMean(group)}`}</span>
+      {group.places.length > 1 ? <span className="issues-times">{`×${group.count}`}</span> : null}
+      <span className="issues-lines">
+        {spots.slice(0, MAX_LINES_SHOWN).map(({ label, block }) =>
+          block === undefined ? (
+            <span key={label} className="issues-line">
+              {label}
+            </span>
+          ) : (
+            <button
+              key={label}
+              type="button"
+              className="issues-line"
+              title="Scroll to this block"
+              onClick={() => go(block, group.severity === "error")}
+            >
+              {label}
+            </button>
+          ),
+        )}
+        {left > 0 ? <span className="issues-more">{`and ${left} more`}</span> : null}
+      </span>
+    </li>
+  )
+}
+
 export function IssuesBar({
   document: shown,
   runbook,
@@ -47,81 +103,109 @@ export function IssuesBar({
   readonly runbook: string
 }) {
   const { result, copy: copyIssues } = useCopyToClipboard()
-  const [went, setWent] = useState<Shown | undefined>(undefined)
-  const last = useRef<Element | null>(null)
+  const [collapsedFor, setCollapsedFor] = useState<string | undefined>(undefined)
+  const pages = useContext(PagesContext)
+  const listId = useId()
 
-  const errors = shown.blocks.flatMap((block) =>
-    block._tag === "Misconfigured"
-      ? block.errors.map(
-          (error) => `${blockErrorLine(block.tag, error, runbook)}${didYouMean(error)}`,
-        )
-      : [],
+  const groups = groupIssues(
+    [
+      ...shown.blocks.flatMap((block) => (block._tag === "Misconfigured" ? block.errors : [])),
+      ...shown.warnings,
+    ],
+    runbook,
   )
-  const warnings = shown.warnings.map(
-    (warning) => `${place(warning.location, runbook)}: ${warning.message}${didYouMean(warning)}`,
-  )
-  const issues = errors.length + warnings.length
-  if (issues === 0) return null
+  if (groups.length === 0) return null
 
-  const copy = () => copyIssues([...errors, ...warnings].join("\n"))
+  const errors = groups.filter(({ severity }) => severity === "error")
+  const warnings = groups.filter(({ severity }) => severity === "warning")
+  const errorCount = errors.reduce((sum, group) => sum + group.count, 0)
+  const warningCount = warnings.reduce((sum, group) => sum + group.count, 0)
+  const collapsed = collapsedFor === shown.hash
   const copied = result?._tag === "Copied"
 
-  const showNext = () => {
-    const places = [...window.document.querySelectorAll(ISSUE_PLACES)]
-    const index = nextIndex(places, last.current)
-    const next = places[index]
-    if (next === undefined) return
-    last.current = next
-    const target = targetOf(next)
-    target.scrollIntoView({ behavior: "smooth", block: "center" })
-    flash(target, next.classList.contains(BLOCK_ERRORS_CLASS))
-    setWent({ position: index + 1, total: places.length, issues })
+  const go = (block: string, error: boolean) => {
+    const document = window.document
+    goToBlock(pages.show, document, block, "across-pages")
+    const frame = document.getElementById(frameId(block))
+    if (frame !== null) flash(frame, error)
   }
 
-  const cycling = went !== undefined && went.total > 1 && went.issues === issues
-  const hasErrors = errors.length > 0
-  return (
-    <div className="issues" data-errors={hasErrors ? "" : undefined} role="status" {...FIND_IGNORE}>
-      <span className="issues-title">This runbook has issues:</span>
-      <span className="issues-counts">
-        {hasErrors ? (
-          <span className="issues-errors">
-            <XCircle aria-hidden="true" />
-            {`${errors.length} ${errors.length === 1 ? "error" : "errors"}`}
-          </span>
-        ) : null}
-        {warnings.length > 0 ? (
-          <span className="issues-warnings">
-            <AlertTriangle aria-hidden="true" />
-            {`${warnings.length} ${warnings.length === 1 ? "warning" : "warnings"}`}
-          </span>
-        ) : null}
-      </span>
-      <button
-        type="button"
-        className="issues-copy"
-        data-copied={copied ? "" : undefined}
-        title="Copy all errors to clipboard"
-        onClick={copy}
-      >
-        {copied ? <CheckIcon aria-hidden="true" /> : <Copy aria-hidden="true" />}
-        {copied ? "Copied!" : "Copy"}
-      </button>
-      {result?._tag === "NotCopied" ? (
-        <span className="issues-not-copied">{`Not copied: ${result.reason}`}</span>
+  const counts = (
+    <span className="issues-counts">
+      {errorCount > 0 ? (
+        <span className="issues-errors">
+          <XCircle aria-hidden="true" />
+          {counted(errorCount, "error")}
+        </span>
       ) : null}
-      <span className="issues-details">
-        {cycling ? (
-          <span className="issues-position">{`${went.position} of ${went.total}`}</span>
-        ) : null}
+      {warningCount > 0 ? (
+        <span className="issues-warnings">
+          <AlertTriangle aria-hidden="true" />
+          {counted(warningCount, "warning")}
+        </span>
+      ) : null}
+    </span>
+  )
+
+  return (
+    <div
+      className="issues"
+      data-errors={errorCount > 0 ? "" : undefined}
+      data-collapsed={collapsed ? "" : undefined}
+      {...FIND_IGNORE}
+    >
+      <div className="issues-head">
+        <span className="issues-summary" role="status">
+          {collapsed ? null : <span className="issues-title">This runbook has issues:</span>}
+          {counts}
+        </span>
+        {collapsed ? null : (
+          <>
+            <button
+              type="button"
+              className="issues-copy"
+              data-copied={copied ? "" : undefined}
+              title="Copy all errors and warnings to clipboard"
+              onClick={() =>
+                copyIssues(groups.map((group) => copiedLine(group, runbook)).join("\n"))
+              }
+            >
+              {copied ? <CheckIcon aria-hidden="true" /> : <Copy aria-hidden="true" />}
+              {copied ? "Copied!" : "Copy"}
+            </button>
+            {result?._tag === "NotCopied" ? (
+              <span className="issues-not-copied">{`Not copied: ${result.reason}`}</span>
+            ) : null}
+          </>
+        )}
         <button
           type="button"
-          title="Scroll to where the next error or warning shows"
-          onClick={showNext}
+          className="issues-toggle"
+          aria-expanded={!collapsed}
+          aria-controls={listId}
+          aria-label={collapsed ? "Show errors and warnings" : "Hide errors and warnings"}
+          title={collapsed ? "Show errors and warnings" : "Hide until the runbook changes"}
+          onClick={() => setCollapsedFor(collapsed ? undefined : shown.hash)}
         >
-          {cycling ? "Next issue" : "Show details"}
+          {collapsed ? <ChevronDown aria-hidden="true" /> : <ChevronUp aria-hidden="true" />}
         </button>
-      </span>
+      </div>
+      <div id={listId} hidden={collapsed}>
+        {errors.length === 0 ? null : (
+          <ul className="issues-list" aria-label="Errors">
+            {errors.map((group, index) => (
+              <Group key={index} group={group} runbook={runbook} go={go} />
+            ))}
+          </ul>
+        )}
+        {warnings.length === 0 ? null : (
+          <ul className={`issues-list ${WARNINGS_CLASS}`} aria-label="Warnings">
+            {warnings.map((group, index) => (
+              <Group key={index} group={group} runbook={runbook} go={go} />
+            ))}
+          </ul>
+        )}
+      </div>
     </div>
   )
 }

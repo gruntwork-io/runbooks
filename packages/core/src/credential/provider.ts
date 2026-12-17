@@ -8,7 +8,7 @@ import {
 import * as Wire from "../plugin/generated/credential.ts"
 
 const MAX_FOUND_IN = 10
-const MAX_FOUND_IN_CHARS = 32
+export const MAX_FOUND_IN_CHARS = 32
 
 export const Target = Schema.Struct({
   id: Schema.String,

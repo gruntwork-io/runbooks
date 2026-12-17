@@ -61,7 +61,8 @@ describe("runbooks validate", () => {
     runbook("many", many.join("\n\n"))
     const text = await validate(["many"])
     expect(text.code).toBe(EXIT.failure)
-    expect(text.stdout.match(/ error badProp: /g)).toHaveLength(MAX_ERRORS + 1)
+    expect(text.stdout.match(/ error badProp: /g)).toHaveLength(2)
+    expect(text.stdout).toMatch(new RegExp(`\\(×${MAX_ERRORS}, lines 1, 3, 5, `))
     expect(text.stdout).toContain("And 30 more errors from here on, not listed one by one.")
     // The count is every error the runbook holds, the 30 the last line stands for among them, as runbooks test counts.
     expect(text.stdout).toContain(`1 invalid. ${MAX_ERRORS + 30} errors, 0 warnings.`)
@@ -72,6 +73,46 @@ describe("runbooks validate", () => {
       "And 30 more errors from here on, not listed one by one.",
     )
     expect(report?.errors.at(-1)?.location.span.start.line).toBe(1 + 2 * MAX_ERRORS)
+  })
+
+  it("prints one line for the errors that say the same thing, at the first, with how many and every line", async () => {
+    runbook(
+      "same",
+      ['<Run id="a" args="x" />', '<Run id="b" args="y" />', '<Run id="c" command="make" />'].join(
+        "\n\n",
+      ),
+    )
+    const run = await validate(["same"])
+    const lines = run.stdout.split("\n").filter((line) => line.includes(" error badProp: "))
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatch(
+      /^same\/runbook\.mdx:1:\d+: error badProp: .*`args`.*\(×2, lines 1, 3\)$/,
+    )
+    expect(run.stdout).toContain("1 invalid. 2 errors, 0 warnings.")
+  })
+
+  it("prints each of those errors on its own in json, as before", async () => {
+    runbook("same", ['<Run id="a" args="x" />', '<Run id="b" args="y" />'].join("\n\n"))
+    const [report] = decodeReport((await validate(["same", "--output", "json"])).stdout).runbooks
+    expect(report?.errors.map((error) => error.location.span.start.line)).toEqual([1, 3])
+    expect(new Set(report?.errors.map((error) => error.message)).size).toBe(1)
+  })
+
+  it("prints a warning several blocks share once, with its lines, and a different one apart", async () => {
+    runbook(
+      "warned",
+      [
+        '<Run id="a" command="x" colour="blue" />',
+        '<Run id="b" command="x" colour="blue" />',
+        '<Run id="c" command="x" size="big" />',
+      ].join("\n\n"),
+    )
+    const run = await validate(["warned"])
+    const lines = run.stdout.split("\n").filter((line) => line.includes(" warning unknownProp: "))
+    expect(lines).toHaveLength(2)
+    expect(lines[0]).toMatch(/`colour`.*\(×2, lines 1, 3\)$/)
+    expect(lines[1]).toMatch(/`size`[^×]*$/)
+    expect(run.stdout).toContain("0 errors, 3 warnings.")
   })
 
   it("prints no runbook text in a YAML error, as text or as JSON", async () => {

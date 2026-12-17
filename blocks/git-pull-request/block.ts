@@ -15,6 +15,7 @@ import { branchProblem } from "./branch.ts"
 import { fieldsFor, formNoun, PROVIDERS, unescapeNewlines } from "./fields.ts"
 import { PullRequestFindings } from "./findings.ts"
 import { pullRequestLookup } from "./lookup.ts"
+import { checkResumed } from "./resumed.ts"
 import { DEFAULT_COMMIT_MESSAGE, OUTPUTS, runPullRequest } from "./run.ts"
 
 export const COMMIT_SECTION = "Customize commit"
@@ -222,6 +223,7 @@ export const gitPullRequest = defineTask({
   run: runPullRequest,
   findings: PullRequestFindings,
   folds: ["form"],
+  checkResumed: (_p, resumed) => checkResumed(resumed),
   lookup: pullRequestLookup,
   instruction: instructionOf,
   labels: (p) => {
