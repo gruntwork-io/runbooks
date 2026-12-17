@@ -5783,8 +5783,17 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             Effect.tap(() =>
               Effect.sync(() => {
                 if (writing === undefined) return
+                const before = run.written
                 run.written = writing.written
-                recordAt(run.slot.index).keptElsewhere.delete(writing.written.output)
+                const elsewhere = recordAt(run.slot.index).keptElsewhere
+                elsewhere.delete(writing.written.output)
+                if (
+                  before !== undefined &&
+                  "output" in before &&
+                  before.output !== writing.written.output &&
+                  before.kept.size > 0
+                )
+                  elsewhere.set(before.output, before.kept)
               }),
             ),
           ),
