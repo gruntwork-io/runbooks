@@ -266,6 +266,7 @@ describe("what a task's block says of its files, above its buttons", () => {
     ["agentChange", "An AI agent changed the values: 1 change waits for you.Accept all"],
     ["noPersonChange", "The values it reads didn't change: 1 change waits for you.Accept all"],
     ["lastRunFailed", "The last run failed: 1 change waits.Accept all"],
+    ["blockReset", "The block was reset: 1 change waits.Accept all"],
     [
       "instructionMode",
       "Instruction mode is on: 1 change waits. Nothing is written until it is off.",

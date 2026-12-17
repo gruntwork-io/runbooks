@@ -547,6 +547,16 @@ describe("a file the template changes, in the Pending tab", () => {
     ])
   })
 
+  it("says a reset block's changes wait until the person runs it or accepts them, with Accept all", async () => {
+    const user = userEvent.setup()
+    const { asked } = draw(nextOf([PROD], { waits: "blockReset" }))
+    expect(why()).toBe(
+      "The block was reset, so its changes wait until you run it or accept them.Accept all",
+    )
+    await user.click(within(group()).getByRole("button", { name: "Accept all" }))
+    expect(asked).toEqual([{ _tag: "RunBlock", nextFilesVersion: V1 }])
+  })
+
   it("names the block's output folder as the Files panel's Generated files names it: in the session's folder", () => {
     draw(nextOf([PROD], { waits: "autoAcceptOff", folder: ROOT }))
     expect(within(group()).getByTitle(ROOT).textContent).toBe("session/generated")
