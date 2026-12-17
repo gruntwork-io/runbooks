@@ -3357,4 +3357,219 @@ describe("auto-accept", () => {
       )
     })
   })
+
+  describe("a person's change that wrote nothing, each file it would write being held or kept", () => {
+    const edited = (rb: Commands) =>
+      Effect.gen(function* () {
+        yield* rb.set({ extra: "e" })
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        yield* rb.write("main.txt", "mine\n")
+        yield* rb.write("extra.txt", "mine too\n")
+      })
+
+    const flags = (next: NextFiles) => [next.held, next.kept, next.wroteNothing]
+
+    const wroteNothing = (rb: Commands) =>
+      Effect.gen(function* () {
+        yield* edited(rb)
+        yield* rb.set({ main: "two", extra: "f" })
+        return yield* settled(rb, yield* rb.state)
+      })
+
+    it.each(["ask", "mine"] as const)(
+      "under %s, holds or keeps each file it would write, starts no run, and says so",
+      async (choice) => {
+        const seen = await withEngine(
+          WITH_FIELD,
+          Effect.gen(function* () {
+            const rb = yield* opened()
+            const next = yield* wroteNothing(rb)
+            return [flags(next), yield* rb.runs, yield* rb.read("main.txt")]
+          }),
+          { autoAccept: true, editedFiles: choice },
+        )
+        expect<unknown>(seen).toEqual([
+          choice === "ask" ? [2, undefined, true] : [undefined, 2, true],
+          1,
+          "mine\n",
+        ])
+      },
+    )
+
+    it.each(["ask", "mine"] as const)(
+      "under %s, is a run that says nothing of writing nothing when the change also writes a file the person didn't change",
+      async (choice) => {
+        const seen = await withEngine(
+          WITH_FIELD,
+          Effect.gen(function* () {
+            const rb = yield* opened()
+            yield* edited(rb)
+            yield* rb.set({ main: "two", extra: "f", more: "n" })
+            const next = yield* settled(rb, yield* rb.state)
+            return [flags(next), yield* rb.runs, yield* rb.read("more.txt")]
+          }),
+          { autoAccept: true, editedFiles: choice },
+        )
+        expect<unknown>(seen).toEqual([
+          choice === "ask" ? [2, undefined, undefined] : [undefined, 2, undefined],
+          2,
+          "n\n",
+        ])
+      },
+    )
+
+    const WAYS: ReadonlyArray<
+      readonly [
+        string,
+        EditedFiles,
+        (rb: Commands, next: NextFiles) => Effect.Effect<unknown, unknown, Caller>,
+      ]
+    > = [
+      ["an auto-accept run", "ask", (rb) => rb.set({ more: "n" })],
+      ["Accept all", "ask", (rb, next) => rb.start(next.version)],
+      ["Update as it is", "ask", (rb) => rb.start()],
+      ["a file's own Accept", "ask", (rb, next) => rb.accept(next.version, ["main.txt"])],
+      [
+        "an agent's run the person approves",
+        "mine",
+        (rb) =>
+          Effect.gen(function* () {
+            yield* asAgent(rb.confirm)
+            const asked = yield* asAgent(rb.start())
+            if (asked._tag !== "AwaitingApproval")
+              throw new Error(`Expected an approval: ${JSON.stringify(asked)}`)
+            yield* rb.resolve(asked.approval, true)
+          }),
+      ],
+    ]
+
+    it.each(WAYS)("is gone once %s starts a run, under %s", async (_, choice, starts) => {
+      const seen = await withEngine(
+        WITH_FIELD,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          const next = yield* wroteNothing(rb)
+          const before = yield* rb.state
+          yield* starts(rb, next)
+          const after = yield* settled(rb, before)
+          return [next.wroteNothing, yield* rb.runs, after.wroteNothing]
+        }),
+        { autoAccept: true, editedFiles: choice, agentAccess: true, confirmAgentRuns: true },
+      )
+      expect<unknown>(seen).toEqual([true, 2, undefined])
+    })
+
+    it("is gone once the block is reset, and a change after that waits doesn't bring it back", async () => {
+      const seen = await withEngine(
+        WITH_FIELD,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          const next = yield* wroteNothing(rb)
+          yield* rb.reset
+          const reset = yield* rb.state
+          yield* rb.set({ more: "n" })
+          const after = yield* rb.rendered(reset)
+          return [next.wroteNothing, after.files.length, after.wroteNothing]
+        }),
+        { autoAccept: true, editedFiles: "ask" },
+      )
+      expect<unknown>(seen).toEqual([true, 3, undefined])
+    })
+
+    it("says nothing of a person's change back to what the block wrote, which leaves nothing to write", async () => {
+      const seen = await withEngine(
+        WITH_FIELD,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* rb.start()
+          yield* rb.wait
+          yield* rb.rendered()
+          yield* rb.set({ main: "two" })
+          const waiting = yield* rb.rendered(yield* rb.state)
+          yield* rb.set({ main: "one" })
+          const back = yield* rb.rendered(yield* rb.state)
+          return [waiting.total, back.total, back.wroteNothing]
+        }),
+        { autoAccept: false, editedFiles: "template" },
+      )
+      expect<unknown>(seen).toEqual([1, 0, undefined])
+    })
+
+    it("keeps saying so across a reload of the runbook, which lets go of the files it held", async () => {
+      const seen = await withEngine(
+        WITH_FIELD,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          const next = yield* wroteNothing(rb)
+          const before = yield* rb.state
+          yield* rb.reload(`${WITH_FIELD}\n\nA line after the block.\n`)
+          const after = yield* rb.rendered(before)
+          return [flags(next), flags(after)]
+        }),
+        { autoAccept: true, editedFiles: "ask" },
+      )
+      expect<unknown>(seen).toEqual([
+        [2, undefined, true],
+        [undefined, undefined, true],
+      ])
+    })
+
+    it.each([
+      ["only the files the person changed", { main: "two", extra: "f" }, true],
+      ["a file they didn't change too", { main: "two", extra: "f", more: "n" }, undefined],
+    ] as const)(
+      "with auto-accept off, under mine, a change that would write %s says it wrote nothing: %j",
+      async (_, values, said) => {
+        const seen = await withEngine(
+          WITH_FIELD,
+          Effect.gen(function* () {
+            const rb = yield* opened()
+            yield* edited(rb)
+            yield* rb.set(values)
+            const next = yield* rb.rendered(yield* rb.state)
+            return [next.kept, next.wroteNothing, yield* rb.runs]
+          }),
+          { autoAccept: false, editedFiles: "mine" },
+        )
+        expect<unknown>(seen).toEqual([2, said, 1])
+      },
+    )
+
+    it("says nothing of an agent's change that would write only files the person changed", async () => {
+      const seen = await withEngine(
+        WITH_FIELD,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* edited(rb)
+          yield* asAgent(rb.set({ main: "two", extra: "f" }))
+          const next = yield* rb.rendered(yield* rb.state)
+          return [flags(next), yield* rb.runs]
+        }),
+        { autoAccept: true, editedFiles: "mine", agentAccess: true },
+      )
+      expect<unknown>(seen).toEqual([[undefined, 2, undefined], 1])
+    })
+
+    it("says nothing once Accept all's run, past an agent's change, holds the files the person changed", async () => {
+      const seen = await withEngine(
+        WITH_FIELD,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* edited(rb)
+          yield* asAgent(rb.set({ more: "n" }))
+          yield* rb.set({ main: "two", extra: "f" })
+          const shown = yield* rb.rendered(yield* rb.state)
+          const before = yield* rb.state
+          expect((yield* rb.start(shown.version))._tag).toBe("Started")
+          yield* rb.wait
+          const ran = yield* rb.rendered(before)
+          return [shown.waits, flags(ran), yield* rb.read("more.txt"), yield* rb.runs]
+        }),
+        { autoAccept: true, editedFiles: "ask", agentAccess: true },
+      )
+      expect<unknown>(seen).toEqual(["agentChange", [2, undefined, undefined], "n\n", 2])
+    })
+  })
 })
