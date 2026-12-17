@@ -104,7 +104,7 @@ Without `--watch`, Runbooks reads the runbook and its files once, when the runbo
 
 ### Watch mode
 
-With [`--watch`](/commands/watch/), each save of `runbook.mdx` reloads it, and reads every file its blocks name again. The session stays trusted through the reload, so whatever is on disk at that moment runs, and anything that can write to the runbook's files while you work can change what runs. This is the mode for authors editing their own files. An agent can't open a runbook in watch mode.
+With [`--watch`](/commands/watch/), each save of `runbook.mdx` reloads it, and reads every file its blocks name again. The session stays trusted through the reload, so whatever is on disk at that moment runs, and anything that can write to the runbook's files while you work can change what runs. A save while a **View > Reload** waits for a running block, or after one that found errors, counts as that **View > Reload**, and asks you to trust the runbook again. This is the mode for authors editing their own files. An agent can't open a runbook in watch mode.
 
 ### Keeping the files a runbook names
 
