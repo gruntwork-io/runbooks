@@ -101,7 +101,7 @@ The embedded `<Inputs>` renders inside the Check, so users fill in variables bef
 
 ## Writing scripts
 
-Scripts can be defined inline with the `command` prop or stored in external files referenced by the `path` prop. A script runs with the interpreter its first line names, such as `#!/usr/bin/env python3`, and with bash if it names none. A script for bash or sh runs under bash.
+Scripts can be defined inline with the `command` prop or stored in external files referenced by the `path` prop. A script runs with the interpreter its first line names, such as `#!/usr/bin/env python3`, and with bash if it names none. Runbooks finds the interpreter by its file name on `PATH`, so `#!/bin/bash` runs the first `bash` on `PATH`. With `env`, its options only locate the interpreter and Runbooks doesn't honor them: `#!/usr/bin/env -S bash -e` runs `bash -e`. A script for bash or sh runs under bash. See [Interpreter detection](/security/shell-execution-context/#interpreter-detection).
 
 ### Defining scripts
 

@@ -347,9 +347,13 @@ const NOT_SECRETS: ReadonlySet<string> = new Set([
   "AZURE_EXTENSION_DIR",
   "ARM_USE_CLI",
   "ARM_USE_OIDC",
+  "ARM_USE_MSI", // A switch, true or false, for managed identity.
+  "ARM_USE_AKS_WORKLOAD_IDENTITY", // A switch, true or false, for AKS workload identity.
   "ARM_OIDC_REQUEST_URL",
   "CLOUDSDK_ACTIVE_CONFIG_NAME",
   "GCLOUD_PROJECT",
+  "GOOGLE_IMPERSONATE_SERVICE_ACCOUNT", // A service account's email, which grants nothing alone.
+  "GOOGLE_BACKEND_IMPERSONATE_SERVICE_ACCOUNT", // The gcs backend's account to impersonate, an email.
   "GH_HOST",
   "GITLAB_URI",
   "GL_HOST",

@@ -4,6 +4,7 @@ import os from "node:os"
 import path from "node:path"
 import type { BrowserWindow, MenuItemConstructorOptions, OpenDialogOptions } from "electron"
 import { Effect, Queue, type Scope } from "effect"
+import { Engine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
   DOCS_URL,
@@ -19,7 +20,13 @@ import { makeLaterLaunches } from "../launch.ts"
 import { INSTALL_CLI, UNINSTALL_CLI } from "./cliInstallDialogs.ts"
 import { applicationMenu, type MenuEntry } from "./menu.ts"
 import { menuEntries } from "./menuEntries.ts"
-import { askToOpenRunbook, closeRunbook, closeShownSession, systemMenu } from "./systemMenu.ts"
+import {
+  askToOpenRunbook,
+  closeRunbook,
+  closeShownSession,
+  rereadShownRunbook,
+  systemMenu,
+} from "./systemMenu.ts"
 
 const shown = (menu: MenuItemConstructorOptions | undefined): string[] =>
   (menu?.submenu as MenuItemConstructorOptions[] | undefined)?.map((item) =>
@@ -34,7 +41,12 @@ const itemOf = (template: MenuItemConstructorOptions[], menu: string, label: str
     (i) => i.label === label,
   )
 
-const noActions = { openRunbook: () => {}, closeRunbook: () => {}, openInBrowser: () => {} }
+const noActions = {
+  openRunbook: () => {},
+  closeRunbook: () => {},
+  reloadRunbook: () => {},
+  openInBrowser: () => {},
+}
 const noSend = () => {}
 
 const click = (item: MenuItemConstructorOptions | undefined) => {
@@ -140,13 +152,14 @@ describe("the system package's menu entries", () => {
     }
   })
 
-  it("opens the docs and the issue tracker from Help, and runs File's items' actions", () => {
+  it("opens the docs and the issue tracker from Help, and runs File's and View's items' actions", () => {
     const opened: string[] = []
     const asked: string[] = []
     const template = applicationMenu(
       systemMenu("linux", {
         openRunbook: () => asked.push("open"),
         closeRunbook: () => asked.push("close"),
+        reloadRunbook: (page) => asked.push(`reload ${page}`),
         openInBrowser: (url) => opened.push(url),
       }),
       "Runbooks",
@@ -160,7 +173,11 @@ describe("the system package's menu entries", () => {
 
     choose("File", "Open Runbook…")
     choose("File", "Close Runbook")
-    expect(asked).toEqual(["open", "close"])
+    choose("View", "Reload")
+    choose("View", "Force Reload")
+    expect(asked).toEqual(["open", "close", "reload cached", "reload fresh"])
+    expect(itemOf(template, "View", "Reload")?.accelerator).toBe("CmdOrCtrl+R")
+    expect(itemOf(template, "View", "Force Reload")?.accelerator).toBe("Shift+CmdOrCtrl+R")
     expect(itemOf(template, "File", "Open Runbook…")?.accelerator).toBe("CmdOrCtrl+O")
     expect(itemOf(template, "File", "Close Runbook")?.accelerator).toBe("CmdOrCtrl+Shift+W")
   })
@@ -246,8 +263,8 @@ describe("the system package's menu entries", () => {
     ).toEqual([
       "Command Palette…",
       "-",
-      "role:reload",
-      "role:forceReload",
+      "Reload",
+      "Force Reload",
       "role:toggleDevTools",
       "-",
       "role:zoomIn",
@@ -325,8 +342,8 @@ describe("the menu bar, from every package's entries", () => {
   const VIEW = [
     "Command Palette… CmdOrCtrl+K",
     "-",
-    "role:reload",
-    "role:forceReload",
+    "Reload CmdOrCtrl+R",
+    "Force Reload Shift+CmdOrCtrl+R",
     "role:toggleDevTools",
     "-",
     "role:zoomIn",
@@ -416,7 +433,7 @@ describe("the runbook the window shows", () => {
   afterEach(() => rmSync(folder, { recursive: true, force: true }))
 
   const withEngine = <A>(
-    use: (client: EngineClient) => Effect.Effect<A, unknown, Scope.Scope | EngineServed>,
+    use: (client: EngineClient) => Effect.Effect<A, unknown, Scope.Scope | EngineServed | Engine>,
   ) =>
     Effect.runPromise(
       Effect.flatMap(makeInProcessClient("person"), use).pipe(
@@ -515,6 +532,87 @@ describe("the runbook the window shows", () => {
       }),
     )
     expect(reloads).toEqual({ none: 0, closed: 1, logged: [], open: 0 })
+  })
+
+  it("reads the runbook a person opened last again from disk, then reloads the page: a changed one asks for trust again, and an agent's isn't read", async () => {
+    const read = await withEngine((person) =>
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        yield* person.ChangeSettings({ changes: { agentAccess: true } })
+        const agent = yield* makeInProcessClient("agent")
+        const runbookOf = (name: string) => path.join(folder, name, "runbook.mdx")
+        const first = yield* person.OpenSession({ path: runbookOf("first") })
+        const second = yield* agent.OpenSession({ path: runbookOf("second") })
+        if (first._tag !== "Opened" || second._tag !== "Opened") throw new Error("did not open")
+        const [mine, theirs] = [first.session.session, second.session.session]
+        yield* person.TrustSession({ session: mine, hash: first.session.trust.hash })
+        const hashes = Effect.all([
+          Effect.map(person.GetDocument({ session: mine }), ({ hash }) => hash),
+          Effect.map(agent.GetDocument({ session: theirs }), ({ hash }) => hash),
+        ])
+        const before = yield* hashes
+        for (const name of ["first", "second"])
+          writeFileSync(runbookOf(name), `# The ${name} runbook\n\nEdited on disk.\n`)
+        let reloaded = 0
+        const logged: string[] = []
+        yield* rereadShownRunbook(person, engine, {
+          reload: () => void reloaded++,
+          log: (line) => logged.push(line),
+        })
+        const after = yield* hashes
+        return {
+          reloaded,
+          logged,
+          mineChanged: after[0] !== before[0],
+          theirsChanged: after[1] !== before[1],
+          trusted: (yield* person.GetSession({ session: mine })).trust.trusted,
+        }
+      }),
+    )
+    expect(read).toEqual({
+      reloaded: 1,
+      logged: [],
+      mineChanged: true,
+      theirsChanged: false,
+      trusted: false,
+    })
+  })
+
+  it("keeps an unchanged runbook's trust when it reads it again, and reloads the page with none open", async () => {
+    const read = await withEngine((person) =>
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        let reloaded = 0
+        const logged: string[] = []
+        const reread = rereadShownRunbook(person, engine, {
+          reload: () => void reloaded++,
+          log: (line) => logged.push(line),
+        })
+        yield* reread
+        const none = reloaded
+        const opened = yield* person.OpenSession({
+          path: path.join(folder, "first", "runbook.mdx"),
+        })
+        if (opened._tag !== "Opened") throw new Error("did not open")
+        const { session, trust } = opened.session
+        yield* person.TrustSession({ session, hash: trust.hash })
+        yield* reread
+        return {
+          none,
+          reloaded,
+          logged,
+          trust: (yield* person.GetSession({ session })).trust,
+          held: trust.hash,
+        }
+      }),
+    )
+    expect(read).toEqual({
+      none: 1,
+      reloaded: 2,
+      logged: [],
+      trust: { trusted: true, hash: read.held },
+      held: read.held,
+    })
   })
 
   const window = {} as BrowserWindow

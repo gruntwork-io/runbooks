@@ -54,7 +54,7 @@ The block's form has these fields. The `prefilled*` props set their starting val
 - In **Customize commit**, folded until the user opens it:
   - **Branch Name**: the new branch the changes are committed to and pushed. Empty: `runbook/<the time, in seconds>`, such as `runbook/1764400000`, a new one each run.
   - **Commit Message**: Empty: "Changes from runbook".
-  - **Base Branch**: the branch the request asks to merge into. Empty: the branch the block `repository` names checked out. For a GitClone that clones from **Git URL**, that is the branch its **Ref** names, or the repository's default branch with no **Ref**. For a clone of an adopted checkout, it is **Ref**, or else the branch the checkout was on. For a local checkout and for **Use existing**, it is the branch the checkout is on, whatever **Ref** says, as **Use existing** doesn't check **Ref** out. When that block checked out a tag or a commit, the run fails and asks for it, and so it does when the block's git is older than 2.22, which can't say which branch is checked out.
+  - **Base Branch**: the branch the request asks to merge into. Empty: the branch the block `repository` names checked out. For a GitClone that clones from **Git URL**, that is the branch its **Ref** names, or the repository's default branch with no **Ref**. For a clone of an adopted checkout, it is **Ref**, or else the branch the checkout was on. For a local checkout and for **Use existing**, it is the branch the checkout is on, whatever **Ref** says, as **Use existing** doesn't check **Ref** out. When that block checked out a tag or a commit, the run fails and asks for it.
   - **Replace Existing Branch**: delete a local branch of the same name, if there is one, before making the branch. See [Running it again](#running-it-again).
 - After **Customize commit**, folded: **What files will be committed?** See [What files will be committed?](#what-files-will-be-committed).
 
@@ -185,6 +185,8 @@ When the branch is there but isn't checked out, for example one an earlier runbo
 A [resumed session](/commands/sessions/#resuming-a-session) shows the block as it was, with its outputs, then checks in the background, for a block that opened a request, whether the repository the block names still has the request's branch. With a GitHub or GitLab token in the environment Runbooks started with, it asks the provider whether the request was merged or closed too: the login `gitAuthId` names isn't signed in yet, so its token isn't used. The card asks only when it shows and when **Git Push** is clicked, so one shown before that login signs in stays as it was until **Git Push** is clicked, which asks again.
 
 The block stays done, with its outputs. It says under its description "PR #42 was merged" or "PR #42 was closed", or "The branch of PR #42 isn't in this repository", with what to do: create another PR, or fetch the branch from `origin` and check it out. The message stays until the block runs again or is reset. When the check can't tell, because git or the provider can't be asked, the block says nothing.
+
+A run that checks out the request's branch, even one that then fails, leaves the repository on it, so a resumed `<GitClone>` of that repository expects it there, not on the branch it cloned.
 
 ## Outputs
 

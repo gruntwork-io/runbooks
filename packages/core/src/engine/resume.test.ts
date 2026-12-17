@@ -203,6 +203,8 @@ beforeEach(() => {
   laterRuns.deployThenFail = 0
   counted.runs = 0
   checksAsked.length = 0
+  branchesChecked.length = 0
+  branchesRead.length = 0
   slowCheck.release = Deferred.makeUnsafe()
   slowCheck.answered = Deferred.makeUnsafe()
 })
@@ -268,10 +270,43 @@ const branched = defineTask({
     }),
 })
 
+const branchesRead: Array<Option.Option<string>> = []
+
+const switches = defineTask({
+  name: "Switches",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({ repository: BlockId, branch: Schema.String }),
+  children: { kind: "none" },
+  references: { repository: "repository" },
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: ["process"],
+  outputs: () => ({}),
+  run: (p, input) =>
+    Stream.concat(
+      Stream.fromEffectDrain(Effect.sync(() => branchesRead.push(input.repository.branch))),
+      Stream.make({ _tag: "CheckedOut", branch: p.branch } as const),
+    ),
+  instruction: () => [],
+})
+
+const failsOnBranch = defineTask({
+  ...switches,
+  name: "FailsOnBranch",
+  run: (p) =>
+    Stream.concat(
+      Stream.make({ _tag: "CheckedOut", branch: p.branch } as const),
+      Stream.fail(new TaskFailed({ message: "the push was refused" })),
+    ),
+})
+
 const REGISTRY = {
   ...TOY_REGISTRY,
   Checked: checked,
   Branched: branched,
+  Switches: switches,
+  FailsOnBranch: failsOnBranch,
   Unlisted: defineTask({ ...TOY_REGISTRY.Clone, name: "Unlisted", listsRepository: () => false }),
   Echo: echoes,
   Run: run,
@@ -1481,6 +1516,95 @@ describe("resuming a session", () => {
       }),
     )
     expect(checkedOut).toEqual([Option.some("release/1.2")])
+  })
+
+  const branchOnResume = (on: Machine) =>
+    start(
+      on,
+      Effect.gen(function* () {
+        yield* Effect.sync(() => (branchesChecked.length = 0))
+        yield* open
+        for (let tries = 0; tries < 5000 && branchesChecked.length === 0; tries++)
+          yield* Effect.sleep("1 millis")
+        return [...branchesChecked]
+      }),
+    )
+  const runIn = (on: Machine, blocks: ReadonlyArray<string>) =>
+    start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        for (const block of blocks)
+          expect(statusOf((yield* rb.run(block)).block)).toEqual({
+            _tag: "Done",
+            outcome: "success",
+          })
+      }),
+    )
+  const CLONE_AND_TWO = [
+    '<Branched id="repo" url="https://example.com/acme/infra.git" />',
+    '<Switches id="vpc" repository="repo" branch="add-vpc" />',
+    '<Switches id="subnet" repository="repo" branch="add-subnet" />',
+  ].join("\n\n")
+
+  it("brings back the branch a later block that works in the repository left it on, and gives later blocks the branch the clone checked out", async () => {
+    const on = machine(CLONE_AND_TWO)
+    await runIn(on, ["repo", "vpc"])
+    expect(await branchOnResume(on)).toEqual([Option.some("add-vpc")])
+    await runIn(on, ["subnet"])
+    expect(branchesRead).toEqual([Option.some("release/1.2"), Option.some("release/1.2")])
+  })
+
+  it("brings back the branch of the last run that changed it, of two blocks in one repository", async () => {
+    const on = machine(CLONE_AND_TWO)
+    await runIn(on, ["repo", "vpc", "subnet"])
+    expect(await branchOnResume(on)).toEqual([Option.some("add-subnet")])
+    await runIn(on, ["vpc"])
+    expect(await branchOnResume(on)).toEqual([Option.some("add-vpc")])
+  })
+
+  it("brings back the branch a later block left the repository on before its run failed", async () => {
+    const on = machine(
+      [
+        '<Branched id="repo" url="https://example.com/acme/infra.git" />',
+        '<FailsOnBranch id="pr" repository="repo" branch="add-vpc" />',
+      ].join("\n\n"),
+    )
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("repo")
+        expect(statusOf((yield* rb.run("pr")).block)).toMatchObject({ _tag: "Failed" })
+      }),
+    )
+    expect(await branchOnResume(on)).toEqual([Option.some("add-vpc")])
+  })
+
+  it("forgets the branch a later block left the repository on once the block that made it runs again, or is reset and runs again", async () => {
+    const again = machine(CLONE_AND_TWO)
+    await runIn(again, ["repo", "vpc"])
+    expect(await branchOnResume(again)).toEqual([Option.some("add-vpc")])
+    await runIn(again, ["repo"])
+    expect(await branchOnResume(again)).toEqual([Option.some("release/1.2")])
+
+    const reset = machine(CLONE_AND_TWO)
+    await runIn(reset, ["repo", "vpc"])
+    expect(await branchOnResume(reset)).toEqual([Option.some("add-vpc")])
+    await start(
+      reset,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.reset("repo")
+        expect(statusOf((yield* rb.run("repo")).block)).toEqual({
+          _tag: "Done",
+          outcome: "success",
+        })
+      }),
+    )
+    expect(await branchOnResume(reset)).toEqual([Option.some("release/1.2")])
   })
 
   it("saves a reset: the block comes back as it was before it ran", async () => {

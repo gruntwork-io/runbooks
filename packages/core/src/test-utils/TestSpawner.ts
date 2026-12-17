@@ -1,7 +1,12 @@
 import { Effect, Layer, Stream } from "effect"
-import { LIST_CONFIG, LIST_INDEX } from "../domain/git/env.ts"
+import { LIST_CONFIG, LIST_INDEX, MINIMUM_GIT_VERSION } from "../domain/git/env.ts"
 import { ProcessSpawner, scopedSpawner } from "../services/ProcessSpawner.ts"
-import type { OutputLine, SpawnedProcess, SpawnOptions } from "../services/ProcessSpawner.ts"
+import type {
+  OutputLine,
+  ProcessSpawnerShape,
+  SpawnedProcess,
+  SpawnOptions,
+} from "../services/ProcessSpawner.ts"
 import { SpawnError } from "../errors/index.ts"
 
 export const KILLED_EXIT_CODE = 128 + 15
@@ -26,9 +31,36 @@ export interface RecordedSpawn {
   readonly stdin?: string | undefined
 }
 
+const GIT_VERSION_LINE = `git version ${MINIMUM_GIT_VERSION}.0`
+
+const GIT = /(?:^|[\\/])git(?:\.com|\.exe)?$/u
+
+export const isGit = (command: string) => GIT.test(command)
+
+const asksGitVersion = (command: string, args: ReadonlyArray<string>) =>
+  isGit(command) && args.length === 1 && args[0] === "--version"
+
+const answeredGitVersion: SpawnedProcess = {
+  output: Stream.make({ line: GIT_VERSION_LINE, source: "stdout" }),
+  exitCode: Effect.succeed(0),
+  overMemoryLimit: Effect.succeed(false),
+  kill: Effect.void,
+}
+
+export const answeringGitVersion = (spawner: ProcessSpawnerShape): ProcessSpawnerShape => ({
+  spawn: (command, args, options) =>
+    asksGitVersion(command, args)
+      ? Effect.succeed(answeredGitVersion)
+      : spawner.spawn(command, args, options),
+})
+
+/** `answersGitVersion` answers `git --version` with a version that passes, and leaves it out of what the spawner records. */
 export const makeRecordingSpawner = (
   respond: (command: string, args: string[], cwd: string | undefined) => SpawnResponse | "ENOENT",
-  opts: { delayMs?: number | ((args: string[], cwd: string | undefined) => number) } = {},
+  opts: {
+    delayMs?: number | ((args: string[], cwd: string | undefined) => number)
+    answersGitVersion?: true
+  } = {},
 ) => {
   const calls: RecordedSpawn[] = []
   let active = 0
@@ -38,6 +70,8 @@ export const makeRecordingSpawner = (
     ProcessSpawner,
     scopedSpawner((command, args, options) =>
       Effect.suspend(() => {
+        if (opts.answersGitVersion && asksGitVersion(command, args))
+          return Effect.succeed(answeredGitVersion)
         calls.push({ command, args, env: options?.env, stdin: options?.stdin })
         const response = respond(command, args, options?.cwd)
         if (response === "ENOENT") {
@@ -79,7 +113,9 @@ export interface ControlledProcess {
   readonly killed: () => boolean
 }
 
-export const makeControlledSpawner = (opts: { deferSpawn?: boolean } = {}) => {
+export const makeControlledSpawner = (
+  opts: { deferSpawn?: boolean; answersGitVersion?: true } = {},
+) => {
   const processes: ControlledProcess[] = []
   let kills = 0
 
@@ -87,6 +123,10 @@ export const makeControlledSpawner = (opts: { deferSpawn?: boolean } = {}) => {
     ProcessSpawner,
     scopedSpawner((command, args, options) =>
       Effect.callback<SpawnedProcess>((resume) => {
+        if (opts.answersGitVersion && asksGitVersion(command, args)) {
+          resume(Effect.succeed(answeredGitVersion))
+          return
+        }
         let killed = false
         let ended = false
         let overMemory = false
@@ -152,11 +192,12 @@ export const makeTestSpawner = (expectations: SpawnExpectation[] = []) =>
     ProcessSpawner,
     scopedSpawner((command, args) => {
       const match = expectations.find((e) => {
-        if (e.command !== command) return false
+        if (e.command !== command && !(e.command === "git" && isGit(command))) return false
         if (e.args && JSON.stringify(e.args) !== JSON.stringify(args)) return false
         return true
       })
 
+      if (!match && asksGitVersion(command, args)) return Effect.succeed(answeredGitVersion)
       if (!match) {
         return Effect.fail(
           new SpawnError({

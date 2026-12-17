@@ -7,6 +7,7 @@ import {
   TaskFailed,
   type TaskEvent,
 } from "@runbooks/blocks-core/contract"
+import { FileReadError, FileWriteError } from "../errors/index.ts"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { eventually } from "../test-utils/eventually.ts"
@@ -1679,13 +1680,17 @@ describe("auto-accept", () => {
         renderGate = undefined
         yield* Deferred.succeed(gate, undefined)
         yield* eventually(rb.folderExists(into ?? ""), (kept) => !kept)
+        const renders = rendersInto.length
         yield* rb.set({ extra: "more" })
+        yield* rb.confirm
+        yield* rb.wait
         expect([
           yield* rb.read("main.txt"),
           yield* rb.exists("extra.txt"),
           yield* rb.runs,
           yield* rb.state,
-        ]).toEqual(["one\n", false, 1, undefined])
+          rendersInto.length - renders,
+        ]).toEqual(["one\n", false, 1, undefined, 0])
       }).pipe(
         Effect.ensuring(
           Effect.sync(() => {
@@ -2112,6 +2117,238 @@ describe("auto-accept", () => {
       machine,
     )
   })
+
+  const ZERO = "0".repeat(64)
+
+  const savedGen = (machine: Machine) =>
+    machine.database
+      .events()
+      .flatMap((row) =>
+        row.kind === "run" && row.block === "gen"
+          ? [JSON.parse(Option.getOrThrow(testPlaintext(row.payload)))]
+          : [],
+      )
+
+  const heldUnderZero = (output: string) => ({
+    output,
+    files: ["extra.txt", "main.txt"].map((path) => ({ path, hash: ZERO })),
+  })
+
+  type Commands = Effect.Success<ReturnType<typeof opened>>
+
+  const heldOpenRead = <A, E, R>(
+    use: (rb: Commands, gate: Deferred.Deferred<void>) => Effect.Effect<A, E, R>,
+  ) => {
+    const gate = Effect.runSync(Deferred.make<void>())
+    return Effect.gen(function* () {
+      renderGate = gate
+      const gated = gatedInto.length
+      const rb = yield* opened()
+      yield* eventually(
+        Effect.sync(() => gatedInto.length),
+        (count) => count > gated,
+      )
+      renderGate = undefined
+      const result = yield* use(rb, gate)
+      yield* rb.close
+      return result
+    }).pipe(
+      Effect.ensuring(
+        Effect.andThen(
+          Effect.sync(() => {
+            renderGate = undefined
+            failNextRender = undefined
+          }),
+          Deferred.succeed(gate, undefined),
+        ),
+      ),
+    )
+  }
+
+  const failsWhileReadsWait = (rb: Commands, gate: Deferred.Deferred<void>) =>
+    Effect.gen(function* () {
+      const engine = yield* Engine
+      const renders = rendersInto.length
+      yield* rb.start()
+      yield* eventually(
+        Effect.sync(() => rendersInto.length),
+        (rendered) => rendered > renders,
+      )
+      renderGate = gate
+      return yield* eventually(
+        Effect.map(
+          engine.getBlock({ session: rb.session, block: blockId("gen") }),
+          (view) => asTask(view).status,
+        ),
+        (status) => status._tag === "Failed",
+      )
+    })
+
+  const failedRunAfter = (first: "read" | "held read" | "failed read") =>
+    first === "held read"
+      ? heldOpenRead((rb, gate) =>
+          Effect.gen(function* () {
+            failNextRender = "It broke."
+            expect(yield* failsWhileReadsWait(rb, gate)).toEqual({
+              _tag: "Failed",
+              error: new TaskFailed({ message: "It broke." }),
+            })
+          }),
+        )
+      : Effect.gen(function* () {
+          if (first === "failed read") failNextRender = "It broke."
+          const rb = yield* opened()
+          if (first === "read") yield* rb.rendered()
+          else yield* eventually(rb.state, (state) => state?._tag === "Failed")
+          failNextRender = "It broke."
+          yield* rb.start()
+          expect((yield* rb.wait).status._tag).toBe("Failed")
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              failNextRender = undefined
+            }),
+          ),
+        )
+
+  const SEEDED_SESSIONS = {
+    "a read turned it first": ["read"],
+    "a run failed in its render before any read": ["held read"],
+    "a run failed in its render, and the render still fails once the session opens again": [
+      "held read",
+      "failed read",
+    ],
+  } as const
+
+  it.each(
+    (["Done", "Reset"] as const).flatMap((ended) =>
+      Object.entries(SEEDED_SESSIONS).map(([how, sessions]) => [ended, how, sessions] as const),
+    ),
+  )(
+    "keeps the seed of a save without ownership after a %s run through sessions opened again and failed runs, when %s, saved as owned under the zero hash, then lists extra.txt as removed and edited",
+    async (ended, _, sessions) => {
+      const machine = machineOf(RUNBOOK_TEXT)
+      const output = await savedWithout(machine, (rb) =>
+        ended === "Reset" ? Effect.asVoid(rb.reset) : Effect.void,
+      )
+      for (const first of sessions)
+        await withEngine(RUNBOOK_TEXT, failedRunAfter(first), {}, machine)
+      expect(savedGen(machine).map(({ _tag, owned }) => [_tag, owned])).toEqual([
+        ["Failed", heldUnderZero(output)],
+      ])
+      const listed = await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* rb.rendered()
+          const was = yield* rb.state
+          yield* rb.set({ extra: "" })
+          const next = yield* rb.rendered(was)
+          return [rb.listed(next), next.files.map(({ edited }) => edited)]
+        }),
+        {},
+        machine,
+      )
+      expect(listed).toEqual([[["extra.txt", "deleted", ["deletion e"]]], ["untracked"]])
+    },
+  )
+
+  it.each(["Done", "Reset"] as const)(
+    "turns the seed of a save without ownership after a %s run once a read knows its output folder, and saves it as owned under the zero hash, nothing else changed",
+    async (ended) => {
+      const machine = machineOf(RUNBOOK_TEXT)
+      const output = await savedWithout(machine, (rb) =>
+        ended === "Reset" ? Effect.asVoid(rb.reset) : Effect.void,
+      )
+      const before = savedGen(machine).map(({ _tag, owned }) => [_tag, owned])
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* rb.rendered()
+          yield* rb.close
+        }),
+        {},
+        machine,
+      )
+      expect([before, savedGen(machine).map(({ _tag, owned }) => [_tag, owned])]).toEqual([
+        [[ended, undefined]],
+        [[ended, heldUnderZero(output)]],
+      ])
+    },
+  )
+
+  it("keeps what a run that wrote owns when a read that turns the seed, held while the run went, ends after it", async () => {
+    const machine = machineOf(RUNBOOK_TEXT)
+    const output = await savedWithout(machine, () => Effect.void)
+    await withEngine(
+      RUNBOOK_TEXT,
+      heldOpenRead((rb, gate) =>
+        Effect.gen(function* () {
+          const into = gatedInto.at(-1)
+          yield* rb.start()
+          expect((yield* rb.wait).status).toEqual({ _tag: "Done", outcome: "success" })
+          yield* Deferred.succeed(gate, undefined)
+          yield* eventually(rb.folderExists(into ?? ""), (kept) => !kept)
+        }),
+      ),
+      {},
+      machine,
+    )
+    const [saved] = savedGen(machine)
+    expect([
+      saved?.owned?.output,
+      saved?.owned?.files.map(({ path, hash }: { path: string; hash: string }) => [
+        path,
+        hash === ZERO,
+      ]),
+    ]).toEqual([
+      output,
+      [
+        ["extra.txt", false],
+        ["main.txt", false],
+      ],
+    ])
+  })
+
+  it.each(["its render's files can't be read", "its process fails"] as const)(
+    "saves the seed a run's render turned, as owned under the zero hash, when the run then fails because %s",
+    async (failure) => {
+      const machine = machineOf(RUNBOOK_TEXT)
+      const output = await savedWithout(machine, () => Effect.void)
+      const armed = { walk: false, copy: false }
+      const { files } = machine
+      const broken: Machine = {
+        database: machine.database,
+        files: {
+          ...files,
+          walk: (dir) =>
+            armed.walk
+              ? Stream.fail(new FileReadError({ path: dir, cause: "broken" }))
+              : files.walk(dir),
+          copyFile: (from, to) =>
+            armed.copy
+              ? Effect.fail(new FileWriteError({ path: to, cause: "broken" }))
+              : files.copyFile(from, to),
+        },
+      }
+      await withEngine(
+        RUNBOOK_TEXT,
+        heldOpenRead((rb, gate) =>
+          Effect.gen(function* () {
+            if (failure === "its process fails") armed.copy = true
+            else armed.walk = true
+            yield* failsWhileReadsWait(rb, gate)
+          }),
+        ),
+        {},
+        broken,
+      )
+      expect(savedGen(machine).map(({ _tag, owned }) => [_tag, owned])).toEqual([
+        ["Failed", heldUnderZero(output)],
+      ])
+    },
+  )
 
   it("seeds nothing from a save that holds neither ownership nor files", async () => {
     const machine = machineOf(RUNBOOK_TEXT)
