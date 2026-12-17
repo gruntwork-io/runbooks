@@ -1,11 +1,12 @@
 import { describe, expect, it } from "bun:test"
 import { Effect } from "effect"
 import { gitClientOver } from "../../test-utils/TestLayer.ts"
+import { TEST_GIT_PATH } from "../../test-utils/TestFileSystem.ts"
 import { makeRecordingSpawner, type SpawnResponse } from "../../test-utils/TestSpawner.ts"
 import { GIT_SSL_BACKEND_DEFAULT, probeGitSslBackend } from "./cli-status.ts"
 
 const probedWith = (response: SpawnResponse | "ENOENT") => {
-  const spawner = makeRecordingSpawner(() => response)
+  const spawner = makeRecordingSpawner(() => response, { answersGitVersion: true })
   return Effect.runPromise(
     probeGitSslBackend().pipe(Effect.provide(gitClientOver(spawner.layer))),
   ).then((answer) => ({ answer, calls: spawner.calls }))
@@ -19,7 +20,7 @@ describe("probeGitSslBackend", () => {
     })
     expect(answer).toBe("schannel")
     expect(calls.map(({ command, args }) => [command, ...args])).toEqual([
-      ["git", "config", "--get", "http.sslBackend"],
+      [`${TEST_GIT_PATH}/git`, "config", "--get", "http.sslBackend"],
     ])
   })
 

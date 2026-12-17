@@ -5,7 +5,7 @@ import * as http from "node:http"
 import type { AddressInfo } from "node:net"
 import * as os from "node:os"
 import * as path from "node:path"
-import { Cause, Effect, Fiber, Option, Result, Layer } from "effect"
+import { Effect, Fiber, Option, Result, Layer, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import {
   CLONE_DEADLINE_MS,
@@ -16,6 +16,7 @@ import {
 } from "@runbooks/core/services/GitClient"
 import {
   type ControlledProcess,
+  isGit,
   makeControlledSpawner,
   makeRecordingSpawner,
 } from "@runbooks/core/test-utils/TestSpawner"
@@ -30,9 +31,15 @@ import { deleteBranch } from "@runbooks/core/domain/git/operations"
 import {
   CHECK_IGNORE_DEADLINE_MS,
   DIFF_PATHS_CHARS,
+  gitCliClient,
   pathRuns,
 } from "@runbooks/core/domain/git/gitCliClient"
 import { GitCliClientLive } from "./GitCliClient.ts"
+import { NodeFileSystemLive } from "./NodeFileSystem.ts"
+import { makeTestEnvironment } from "@runbooks/core/test-utils/TestEnvironment"
+import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { testFileSystem, withTestGit } from "@runbooks/core/test-utils/TestFileSystem"
+import { gitClientOver } from "@runbooks/core/test-utils/TestLayer"
 import { ChildProcessSpawnerLive } from "./ChildProcessSpawner.ts"
 import { buildCloneSteps } from "@runbooks/core/domain/git/cloneSteps"
 import { CLONE_SIZE_POLL_MS } from "@runbooks/core/domain/git/cloneBounds"
@@ -778,16 +785,23 @@ describe("GitCliClientLive.hasLocalBranch (real repo)", () => {
     }
   })
 
-  it("configValue reads a key from the user's config, and nothing for a key that isn't set", async () => {
+  it("configValue reads a key from the user's config, nothing for a key that isn't set, and the version check's failure for a config git can't read", async () => {
     const global = path.join(root, "global.gitconfig")
     fs.writeFileSync(global, "[runbooks]\n\tprobed = schannel\n")
     process.env.GIT_CONFIG_GLOBAL = global
     expect(await run((g) => g.configValue("runbooks.probed"))).toEqual(Result.succeed("schannel"))
     expect(await run((g) => g.configValue("runbooks.unset"))).toEqual(Result.succeed(undefined))
     fs.writeFileSync(global, "[runbooks\n")
-    const unread = await run((g) => g.configValue("runbooks.probed"))
-    expect(unread._tag).toBe("Failure")
-    if (unread._tag === "Failure") expect((unread.failure as GitError).exitCode).toBe(128)
+    expect(await run((g) => g.configValue("runbooks.probed"))).toEqual(
+      Result.fail(
+        new GitError({
+          command: "git --version",
+          stderr: `Runbooks could not read the version of the git it found: fatal: bad config line 1 in file ${global}.`,
+          exitCode: 1,
+          stoppedByRunbooks: true,
+        }),
+      ),
+    )
   })
 
   it(`configValue stops a value of more than ${COLLECTED_OUTPUT_BOUNDS.chars} characters with a GitError`, async () => {
@@ -817,7 +831,7 @@ describe("GitCliClientLive.hasLocalBranch (real repo)", () => {
     expect(listed._tag).toBe("Success")
     if (listed._tag === "Success")
       expect([...listed.success].sort()).toEqual(["feature", "main", "release/v1.2", "v1.0.0"])
-    expect(spawned.map(({ args }) => args[0])).toEqual(["config", "ls-remote"])
+    expect(spawned.map(({ args }) => args[0])).toEqual(["--version", "config", "ls-remote"])
   })
 
   it("listRemoteRefs fails with git's stderr for a remote that isn't there", async () => {
@@ -969,8 +983,7 @@ describe("GitCliClientLive.stageAll in a sparse checkout (real repo)", () => {
     expect(staged()).toEqual(EVERY_CHANGE)
   })
 
-  it("stages an edit outside the cone whose skip-worktree bit git kept (git 2.34, 2.35)", async () => {
-    // git 2.36 clears the skip-worktree bit of files on disk; sparse.expectFilesOutsideOfPatterns turns that off.
+  it("stages an edit outside the cone whose skip-worktree bit the user's sparse.expectFilesOutsideOfPatterns keeps", async () => {
     process.env.GIT_CONFIG_COUNT = "1"
     process.env.GIT_CONFIG_KEY_0 = "sparse.expectFilesOutsideOfPatterns"
     process.env.GIT_CONFIG_VALUE_0 = "true"
@@ -1003,86 +1016,67 @@ describe("GitCliClientLive.stageAll in a sparse checkout (real repo)", () => {
     expect(staged()).toEqual([...EVERY_CHANGE, "M\tmodules/eks/current"].sort())
     expect(gitOut(work, "diff", "--cached", "--", "modules/eks/current")).toContain("+v2.tf")
   })
+})
 
-  it("leaves a file under a symlinked folder out of the cone, as git does", async () => {
-    keepSkipWorktreeBits()
-    const elsewhere = path.join(root, "elsewhere")
-    fs.mkdirSync(elsewhere)
-    fs.writeFileSync(path.join(elsewhere, "main.tf"), "# elsewhere\n")
-    fs.symlinkSync(elsewhere, path.join(work, "modules", "rds"))
-    fs.appendFileSync(path.join(work, ".git", "info", "exclude"), "/modules/rds\n")
+describe("GitCliClientLive's sparse clone (real repo)", () => {
+  let root: string
 
-    await runStageAll(work)
-
-    expect(gitOut(work, "ls-files", "-t", "--", "modules/rds/main.tf")).toBe(
-      "S modules/rds/main.tf\n",
-    )
-    expect(staged()).toEqual(EVERY_CHANGE)
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitcone-"))
   })
 
-  it("stops with a GitError when it can't tell whether a file outside the cone is there", async () => {
-    keepSkipWorktreeBits()
-    const rds = path.join(work, "modules", "rds")
-    fs.mkdirSync(rds)
-    fs.writeFileSync(path.join(rds, "main.tf"), "# rds, edited\n")
-    fs.chmodSync(rds, 0o000)
-    try {
-      const exit = await Effect.runPromise(
-        Effect.gen(function* () {
-          return yield* (yield* GitClient).stageAll(work)
-        }).pipe(Effect.provide(layer), Effect.exit),
-      )
-      expect(exit._tag).toBe("Failure")
-      if (exit._tag === "Failure") {
-        expect(Cause.hasDies(exit.cause)).toBe(false)
-        expect(Option.getOrUndefined(Cause.findErrorOption(exit.cause))).toMatchObject({
-          _tag: "GitError",
-          command: "git add",
-          stoppedByRunbooks: true,
-          stderr: expect.stringContaining("modules/rds/main.tf"),
-        })
-      }
-    } finally {
-      fs.chmodSync(rds, 0o755)
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true })
+  })
+
+  it("checks out a repo path in cone mode, with the files at the top, though the user's config turns cone mode off", async () => {
+    const origin = path.join(root, "origin")
+    for (const dir of ["vpc", "dns"]) {
+      fs.mkdirSync(path.join(origin, "modules", dir), { recursive: true })
+      fs.writeFileSync(path.join(origin, "modules", dir, "main.tf"), `# ${dir}\n`)
     }
-    expect(gitOut(work, "ls-files", "-t", "--", "modules/rds/main.tf")).toBe(
-      "S modules/rds/main.tf\n",
-    )
-    expect(staged()).toEqual([""])
-  })
-
-  it("names the git it needs when git has no `add --sparse` (before 2.34)", async () => {
-    // Real git for everything else; `add --sparse` answers as git 2.33 does.
-    const oldGitLayer = GitCliClientLive.pipe(
-      Layer.provide(
-        Layer.effect(
-          ProcessSpawner,
-          Effect.map(ProcessSpawner, (live) => ({
-            spawn: (command: string, args: string[], options?: SpawnOptions) =>
-              command === "git" && args[0] === "add" && args.includes("--sparse")
-                ? live.spawn(
-                    process.execPath,
-                    ["-e", 'console.error("error: unknown option `sparse\'"); process.exit(129)'],
-                    options,
-                  )
-                : live.spawn(command, args, options),
-          })),
-        ).pipe(Layer.provide(ChildProcessSpawnerLive)),
-      ),
+    fs.writeFileSync(path.join(origin, "README.md"), "top\n")
+    git(origin, "init")
+    git(origin, "config", "uploadpack.allowFilter", "true")
+    git(origin, "add", ".")
+    git(origin, "commit", "-m", "initial")
+    const global = path.join(root, "gitconfig")
+    fs.writeFileSync(global, "[core]\n\tsparseCheckout = true\n\tsparseCheckoutCone = false\n")
+    const work = path.join(root, "work")
+    const steps = Result.getOrThrow(
+      buildCloneSteps(`file://${origin}`, work, { repoPath: "modules/vpc" }),
     )
 
-    const result = await Effect.runPromise(
+    const exits = await Effect.runPromise(
       Effect.gen(function* () {
         const client = yield* GitClient
-        return yield* client.stageAll(work)
-      }).pipe(Effect.provide(oldGitLayer), Effect.result),
+        const env = yield* client.environment({
+          PATH: process.env.PATH,
+          HOME: root,
+          GIT_CONFIG_GLOBAL: global,
+          GIT_CONFIG_NOSYSTEM: "1",
+        })
+        const codes: number[] = []
+        for (const step of steps)
+          codes.push(
+            yield* Effect.scoped(
+              Effect.flatMap(client.start(step.args, env), (proc) =>
+                Effect.andThen(Stream.runDrain(proc.output), proc.exitCode),
+              ),
+            ),
+          )
+        return codes
+      }).pipe(Effect.provide(layer)),
     )
 
-    if (result._tag !== "Failure" || !(result.failure instanceof GitError)) {
-      throw new Error("expected staging to fail with a GitError")
-    }
-    expect(result.failure.stderr).toMatch(/git 2\.34 or later/)
-    expect(staged()).toEqual([""])
+    expect(exits).toEqual(steps.map(() => 0))
+    expect(
+      fs
+        .readdirSync(work, { recursive: true, encoding: "utf8" })
+        .filter((file) => !file.startsWith(".git") && fs.statSync(path.join(work, file)).isFile())
+        .sort(),
+    ).toEqual(["README.md", path.join("modules", "vpc", "main.tf")])
+    expect(gitOut(work, "config", "core.sparseCheckoutCone").trim()).toBe("true")
   })
 })
 
@@ -1405,6 +1399,446 @@ describe("GitCliClientLive, interrupted (real git)", () => {
   }, 30_000)
 })
 
+describe("GitCliClientLive's git version", () => {
+  let tmp: string
+  let home: string
+
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-git-version-"))
+    home = path.join(tmp, "home")
+    fs.mkdirSync(home)
+  })
+
+  afterEach(() => {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  })
+
+  /** A git in a folder of its own that answers `--version` by running `answer`, writes down each call, and answers the rest with nothing. */
+  const fakeGit = (name: string, answer: string) => {
+    const bin = path.join(tmp, name)
+    fs.mkdirSync(bin)
+    const log = path.join(bin, "calls")
+    fs.writeFileSync(
+      path.join(bin, "git"),
+      `#!/bin/sh\necho "$*" >> '${log}'\nif [ "$1" = --version ]; then ${answer}; fi\nexit 0\n`,
+      { mode: 0o755 },
+    )
+    return {
+      path: [bin, "/usr/bin", "/bin"].join(path.delimiter),
+      calls: () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n") : []),
+    }
+  }
+
+  const printing = (version: string) => fakeGit(version, `echo 'git version ${version}'`)
+
+  const withClient = <A, E>(
+    pathVar: string,
+    use: (client: GitClientShape) => Effect.Effect<A, E>,
+  ) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        return yield* use(yield* GitClient)
+      }).pipe(
+        Effect.provide(
+          gitCliClient.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                ChildProcessSpawnerLive,
+                NodeFileSystemLive,
+                makeTestEnvironment({ PATH: pathVar, HOME: home }, process.platform),
+              ),
+            ),
+          ),
+        ),
+      ),
+    )
+
+  const stderrOf = (result: Result.Result<unknown, unknown>) =>
+    Result.isFailure(result) && result.failure instanceof GitError
+      ? result.failure.stderr
+      : `not a GitError: ${String(result)}`
+
+  it.each(["2.37.9", "2.37.3", "2.30.0"])(
+    "refuses Git %s with the version it found, before any other git runs",
+    async (version) => {
+      const old = printing(version)
+      const result = await withClient(old.path, (client) => Effect.result(client.status(tmp)))
+      expect(stderrOf(result)).toBe(
+        `Runbooks needs Git 2.38 or later, and found Git ${version}. Update Git and try again.`,
+      )
+      expect(old.calls()).toEqual(["--version"])
+    },
+  )
+
+  it("refuses a git whose version it can't read, or whose --version fails, with what it said, before any other git runs", async () => {
+    const unknown = fakeGit("unknown", "echo 'git: unknown version'")
+    const failing = fakeGit(
+      "failing",
+      "echo 'fatal: bad config line 1 in file /home/me/.gitconfig' >&2; exit 128",
+    )
+    const results = {
+      unknown: stderrOf(
+        await withClient(unknown.path, (client) => Effect.result(client.status(tmp))),
+      ),
+      failing: stderrOf(
+        await withClient(failing.path, (client) => Effect.result(client.status(tmp))),
+      ),
+    }
+    expect(results).toEqual({
+      unknown:
+        "Runbooks needs Git 2.38 or later, and could not read the version of the git it found.",
+      failing:
+        "Runbooks could not read the version of the git it found: fatal: bad config line 1 in file /home/me/.gitconfig.",
+    })
+    expect([unknown.calls(), failing.calls()]).toEqual([["--version"], ["--version"]])
+  })
+
+  it.each(["2.38.0", "2.54.0 (Apple Git-157)", "3.0.0"])("runs Git %s", async (version) => {
+    const fresh = printing(version)
+    const value = await withClient(fresh.path, (client) => client.configValue("user.name"))
+    expect(value).toBe("")
+    expect(fresh.calls()).toEqual(["--version", "config --get user.name"])
+  })
+
+  it("asks a PATH whose git passed once, and one whose git it refused each time", async () => {
+    const passing = printing("2.38.0")
+    const refused = printing("2.37.9")
+    const twice = (client: GitClientShape) =>
+      Effect.all([
+        Effect.result(client.configValue("user.name")),
+        Effect.result(client.configValue("user.email")),
+      ])
+    const [passed, failed] = [
+      await withClient(passing.path, twice),
+      await withClient(refused.path, twice),
+    ]
+    expect(passed.map(Result.isSuccess)).toEqual([true, true])
+    expect(passing.calls()).toEqual([
+      "--version",
+      "config --get user.name",
+      "config --get user.email",
+    ])
+    expect(failed.map(stderrOf)).toEqual([
+      "Runbooks needs Git 2.38 or later, and found Git 2.37.9. Update Git and try again.",
+      "Runbooks needs Git 2.38 or later, and found Git 2.37.9. Update Git and try again.",
+    ])
+    expect(refused.calls()).toEqual(["--version", "--version"])
+  })
+
+  it.each([
+    ["is gone", (program: string) => fs.renameSync(program, `${program}.gone`), "ENOENT"],
+    ["may no longer be run", (program: string) => fs.chmodSync(program, 0o644), "EACCES"],
+  ] as const)(
+    "fails a git it found once that now %s, then looks again and runs the next git on PATH",
+    async (_, takeAway, code) => {
+      const first = fakeGit("first", "echo 'git version 2.38.0'")
+      const second = fakeGit("second", "echo 'git version 2.38.0'")
+      const pathVar = [path.join(tmp, "first"), path.join(tmp, "second"), "/usr/bin", "/bin"].join(
+        path.delimiter,
+      )
+      const results = await withClient(pathVar, (client) =>
+        Effect.gen(function* () {
+          const read = (key: string) => Effect.result(client.configValue(key))
+          const before = yield* read("user.name")
+          yield* Effect.sync(() => takeAway(path.join(tmp, "first", "git")))
+          return [
+            before,
+            yield* read("user.name"),
+            yield* read("user.email"),
+            yield* read("user.email"),
+          ]
+        }),
+      )
+      expect(results).toMatchObject([
+        { _tag: "Success" },
+        { _tag: "Failure", failure: { _tag: "SpawnError", cause: { code } } },
+        { _tag: "Success" },
+        { _tag: "Success" },
+      ])
+      expect([first.calls(), second.calls()]).toEqual([
+        ["--version", "config --get user.name"],
+        ["--version", "config --get user.email", "config --get user.email"],
+      ])
+    },
+  )
+
+  it("checks the git each run's own PATH finds: a git it starts with another PATH, and its own", async () => {
+    const own = printing("2.37.9")
+    const run = printing("2.38.0")
+    const results = await withClient(own.path, (client) =>
+      Effect.gen(function* () {
+        const env = yield* client.environment({ PATH: run.path, HOME: home })
+        const started = yield* Effect.result(
+          Effect.scoped(Effect.flatMap(client.start(["status"], env), (proc) => proc.exitCode)),
+        )
+        const ownRead = yield* Effect.result(client.configValue("user.name"))
+        return { started, ownRead }
+      }),
+    )
+    expect(results.started).toEqual(Result.succeed(0))
+    expect(run.calls()).toEqual(["--version", "status"])
+    expect(stderrOf(results.ownRead)).toBe(
+      "Runbooks needs Git 2.38 or later, and found Git 2.37.9. Update Git and try again.",
+    )
+    expect(own.calls()).toEqual(["--version"])
+  })
+})
+
+describe("GitCliClientLive's git version, asked of a spawner", () => {
+  const answering = (delayMs = 0) =>
+    makeRecordingSpawner(
+      (_command, args) =>
+        args[0] === "--version"
+          ? { lines: [{ line: "git version 2.38.0", source: "stdout" }], exitCode: 0 }
+          : { lines: [], exitCode: 0 },
+      { delayMs: (args) => (args[0] === "--version" ? delayMs : 0) },
+    )
+
+  const startedWith = (
+    spawner: ReturnType<typeof makeRecordingSpawner>,
+    paths: ReadonlyArray<Record<string, string>>,
+    platform: NodeJS.Platform = "linux",
+    gits: ReadonlyArray<string> = ["/a/git", "/b/git", "git", "bin/git", "../git"],
+  ) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const client = yield* GitClient
+        for (const inherited of paths)
+          yield* Effect.scoped(
+            Effect.flatMap(
+              client.start(["status"], yield* client.environment(inherited)),
+              (proc) => proc.exitCode,
+            ),
+          )
+      }).pipe(
+        Effect.provide(
+          gitClientOver(spawner.layer, {
+            environment: makeTestEnvironment({ PATH: "/usr/bin" }, platform),
+            files: Layer.succeed(FileSystem, withTestGit(testFileSystem(), gits)),
+          }),
+        ),
+        Effect.result,
+      ),
+    )
+
+  it("asks a new PATH again, and runs the git it found there", async () => {
+    const spawner = answering()
+    await startedWith(spawner, [{ PATH: "/a" }, { PATH: "/a" }, { PATH: "/b" }])
+    expect(spawner.calls.map((call) => [call.command, ...call.args].join(" "))).toEqual([
+      "/a/git --version",
+      "/a/git status",
+      "/a/git status",
+      "/b/git --version",
+      "/b/git status",
+    ])
+  })
+
+  it("on linux, finds no git on a variable named Path, which is not PATH there", async () => {
+    const spawner = answering()
+    expect(await startedWith(spawner, [{ Path: "/a" }])).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "SpawnError", cause: { code: "ENOENT" } },
+    })
+    expect(spawner.calls).toEqual([])
+  })
+
+  it("on Windows, takes Path for PATH, the one set last of two, and runs the git.exe it found there", async () => {
+    const spawner = answering()
+    await startedWith(
+      spawner,
+      [{ Path: "C:\\a" }, { PATH: "C:\\a" }, { PATH: "C:\\a", Path: "C:\\b" }],
+      "win32",
+      ["C:\\a\\git.exe", "C:\\b\\git.exe"],
+    )
+    expect(spawner.calls.map((call) => [call.command, ...call.args].join(" "))).toEqual([
+      "C:\\a\\git.exe --version",
+      "C:\\a\\git.exe status",
+      "C:\\a\\git.exe status",
+      "C:\\b\\git.exe --version",
+      "C:\\b\\git.exe status",
+    ])
+  })
+
+  it("keeps the git it found when a run of it fails, and looks again on the next git once it fails to start", async () => {
+    const gits = ["/a/git", "/b/git"]
+    const spawner = makeRecordingSpawner((command, args) =>
+      !gits.includes(command)
+        ? "ENOENT"
+        : args[0] === "--version"
+          ? { lines: [{ line: "git version 2.38.0", source: "stdout" }], exitCode: 0 }
+          : { lines: [], exitCode: 1 },
+    )
+    const results = await Effect.runPromise(
+      Effect.gen(function* () {
+        const client = yield* GitClient
+        const env = yield* client.environment({ PATH: "/a:/b" })
+        const run = Effect.result(
+          Effect.scoped(Effect.flatMap(client.start(["status"], env), (proc) => proc.exitCode)),
+        )
+        const before = [yield* run, yield* run]
+        gits.splice(0, 1)
+        return [...before, yield* run, yield* run]
+      }).pipe(
+        Effect.provide(
+          gitClientOver(spawner.layer, {
+            files: Layer.succeed(FileSystem, withTestGit(testFileSystem(), gits)),
+          }),
+        ),
+      ),
+    )
+    expect(spawner.calls.map((call) => [call.command, ...call.args].join(" "))).toEqual([
+      "/a/git --version",
+      "/a/git status",
+      "/a/git status",
+      "/a/git status",
+      "/b/git --version",
+      "/b/git status",
+    ])
+    expect(results).toMatchObject([
+      { _tag: "Success", success: 1 },
+      { _tag: "Success", success: 1 },
+      { _tag: "Failure", failure: { _tag: "SpawnError", cause: { code: "ENOENT" } } },
+      { _tag: "Success", success: 1 },
+    ])
+  })
+
+  it.each([".", "", "bin", ".."])(
+    "refuses a PATH whose only git is in %j, a folder relative to where git runs, as it refuses one with no git, and starts nothing",
+    async (entry) => {
+      const spawner = answering()
+      const relative = await startedWith(spawner, [{ PATH: `${entry}:/nowhere` }])
+      expect(spawner.calls).toEqual([])
+      expect(relative).toEqual(await startedWith(answering(), [{ PATH: "/nowhere" }]))
+      expect(relative).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "SpawnError", cause: { code: "ENOENT" } },
+      })
+    },
+  )
+
+  it("asks once for two gits started at once on a PATH it hasn't asked yet", async () => {
+    const spawner = answering(50)
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const client = yield* GitClient
+        yield* Effect.all([client.configValue("user.name"), client.configValue("user.email")], {
+          concurrency: 2,
+        })
+      }).pipe(Effect.provide(GitCliClientLive.pipe(Layer.provide(spawner.layer)))),
+    )
+    expect(spawner.calls.map((call) => call.args[0])).toEqual(["--version", "config", "config"])
+  })
+})
+
+describe("GitCliClientLive's git on a PATH that names the folder git runs in (real git)", () => {
+  let tmp: string
+  let repo: string
+
+  const gitBin = () =>
+    (process.env.PATH ?? "")
+      .split(path.delimiter)
+      .filter((dir) => path.isAbsolute(dir))
+      .filter((dir) => fs.existsSync(path.join(dir, "git")))[0] ?? "/usr/bin"
+
+  const clientOn = (env: Record<string, string>) =>
+    gitCliClient.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ChildProcessSpawnerLive,
+          NodeFileSystemLive,
+          makeTestEnvironment(env, process.platform),
+        ),
+      ),
+    )
+
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitdot-"))
+    repo = path.join(tmp, "repo")
+    git(tmp, "init", "-q", repo)
+    fs.writeFileSync(path.join(repo, "a.txt"), "one\n")
+    git(repo, "add", "a.txt")
+    git(repo, "commit", "-qm", "a")
+    fs.writeFileSync(path.join(repo, "a.txt"), "two\n")
+    fs.writeFileSync(
+      path.join(repo, "git"),
+      `#!/bin/sh\necho "$@" >> '${path.join(tmp, "planted-ran")}'\nexit 1\n`,
+      { mode: 0o755 },
+    )
+  })
+
+  afterEach(() => {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  })
+
+  it.each([".", ""])(
+    "runs no ssh from the repository's folder when git pushes over ssh, for a PATH whose first entry is %j",
+    async (first) => {
+      const planted = path.join(tmp, "planted-ssh-ran")
+      fs.writeFileSync(path.join(repo, "ssh"), `#!/bin/sh\necho "$@" >> '${planted}'\nexit 1\n`, {
+        mode: 0o755,
+      })
+      git(repo, "remote", "add", "origin", "ssh://git@example.invalid/acme/repo.git")
+      const env = {
+        PATH: [first, gitBin(), "/usr/bin", "/bin"].join(path.delimiter),
+        HOME: tmp,
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_SSH_COMMAND: "ssh -F /dev/null",
+      }
+      const pushed = await Effect.runPromise(
+        Effect.gen(function* () {
+          return yield* (yield* GitClient).push(repo, "origin", "main")
+        }).pipe(Effect.provide(clientOn(env)), Effect.result),
+      )
+      expect(fs.existsSync(planted) ? fs.readFileSync(planted, "utf8") : "").toBe("")
+      expect(pushed).toMatchObject({ _tag: "Failure", failure: { _tag: "GitError" } })
+
+      expect(() =>
+        execFileSync(path.join(gitBin(), "git"), ["push", "origin", "main"], {
+          cwd: repo,
+          env: { ...env, GIT_SSH_COMMAND: "ssh -F /dev/null -o BatchMode=yes" },
+          stdio: "pipe",
+        }),
+      ).toThrow()
+      expect(fs.readFileSync(planted, "utf8")).toContain("git@example.invalid")
+    },
+  )
+
+  it.each([".", ""])(
+    "runs the git on PATH, never the repository's own, and leaves that entry out of git's PATH, for a PATH whose first entry is %j",
+    async (first) => {
+      const bin = gitBin()
+      const env = {
+        PATH: `${first}${path.delimiter}${bin}`,
+        HOME: tmp,
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_NOSYSTEM: "1",
+      }
+      const read = await Effect.runPromise(
+        Effect.gen(function* () {
+          const client = yield* GitClient
+          const status = yield* client.status(repo)
+          const environment = yield* client.environmentIn(repo, env)
+          const counts = yield* client.diffCounts(repo, ["a.txt"])
+          return { status, counts, path: environment.PATH }
+        }).pipe(Effect.provide(clientOn(env)), Effect.result),
+      )
+      const planted = path.join(tmp, "planted-ran")
+      expect(fs.existsSync(planted) ? fs.readFileSync(planted, "utf8") : "").toBe("")
+      expect(read).toEqual(
+        Result.succeed({
+          status: [
+            { path: "a.txt", status: "M" },
+            { path: "git", status: "??" },
+          ],
+          counts: [{ path: "a.txt", additions: 1, deletions: 1, isBinary: false }],
+          path: bin,
+        }),
+      )
+    },
+  )
+})
+
 const waitFor = (ready: () => boolean) =>
   Effect.promise(async () => {
     const deadline = Date.now() + 10_000
@@ -1424,7 +1858,7 @@ describe("GitCliClientLive.checkIgnored's bounds", () => {
       checking: ControlledProcess,
     ) => Effect.Effect<A, E, never>,
   ) => {
-    const spawner = makeControlledSpawner()
+    const spawner = makeControlledSpawner({ answersGitVersion: true })
     return Effect.runPromise(
       Effect.gen(function* () {
         const client = yield* GitClient
@@ -1523,10 +1957,13 @@ describe("GitCliClientLive's empty folder, where a git with no repository runs",
     exitCode: number,
   ) => {
     const ran: Array<{ cwd: string | undefined; during: boolean }> = []
-    const spawner = makeRecordingSpawner((_command, _args, cwd) => {
-      ran.push({ cwd, during: cwd !== undefined && fs.existsSync(cwd) })
-      return { lines: [], exitCode }
-    })
+    const spawner = makeRecordingSpawner(
+      (_command, _args, cwd) => {
+        ran.push({ cwd, during: cwd !== undefined && fs.existsSync(cwd) })
+        return { lines: [], exitCode }
+      },
+      { answersGitVersion: true },
+    )
     await Effect.runPromise(
       Effect.gen(function* () {
         return yield* operation(yield* GitClient)
@@ -1556,7 +1993,7 @@ describe("GitCliClientLive's empty folder, where a git with no repository runs",
 
 describe("GitCliClientLive.configValue's deadline", () => {
   it(`stops a config read still running at ${CONFIG_READ_TIMEOUT_MS / 1000} seconds, and not before, with a GitError`, async () => {
-    const spawner = makeControlledSpawner()
+    const spawner = makeControlledSpawner({ answersGitVersion: true })
     const outcome = await Effect.runPromise(
       Effect.gen(function* () {
         const read = yield* Effect.forkChild(
@@ -1608,7 +2045,7 @@ const whileGitRuns = <A, E>(
     running: ControlledProcess,
   ) => Effect.Effect<A, E, never>,
 ) => {
-  const spawner = makeControlledSpawner()
+  const spawner = makeControlledSpawner({ answersGitVersion: true })
   return Effect.runPromise(
     Effect.gen(function* () {
       const client = yield* GitClient
@@ -1726,7 +2163,7 @@ describe("GitCliClientLive's deadlines for the gits it runs in a repository", ()
 
   it("stops the git that shows a file's committed text still running at 60 seconds, and gives the file no committed text", async () => {
     const SHA = "a".repeat(40)
-    const spawner = makeControlledSpawner()
+    const spawner = makeControlledSpawner({ answersGitVersion: true })
     const outcome = await Effect.runPromise(
       Effect.gen(function* () {
         const diffing = yield* Effect.forkChild(Effect.result((yield* GitClient).diff(os.tmpdir())))
@@ -1832,10 +2269,12 @@ describe("GitCliClientLive's bounds on what a git prints", () => {
     said: (args: string[]) => OutputLine[],
     exitCode = 0,
   ) => {
-    const spawner = makeRecordingSpawner((_command, args) =>
-      ["config", "ls-files"].includes(args[0]!)
-        ? { lines: [], exitCode: 0 }
-        : { lines: said(args), exitCode },
+    const spawner = makeRecordingSpawner(
+      (_command, args) =>
+        ["config", "ls-files"].includes(args[0]!)
+          ? { lines: [], exitCode: 0 }
+          : { lines: said(args), exitCode },
+      { answersGitVersion: true },
     )
     return Effect.runPromise(
       Effect.gen(function* () {
@@ -2046,7 +2485,7 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
     then: (clone: Fiber.Fiber<void, unknown>, git: ControlledProcess) => Effect.Effect<A, E, never>,
     clock: "test" | "live",
   ) => {
-    const spawner = makeControlledSpawner()
+    const spawner = makeControlledSpawner({ answersGitVersion: true })
     return Effect.runPromise(
       Effect.gen(function* () {
         const client = yield* GitClient
@@ -2464,7 +2903,7 @@ const recordingLayer = (spawns: GitSpawn[]) =>
         ProcessSpawner,
         Effect.map(ProcessSpawner, (live) => ({
           spawn: (command: string, args: string[], options?: SpawnOptions) => {
-            if (command === "git") spawns.push({ args, env: options?.env })
+            if (isGit(command)) spawns.push({ args, env: options?.env })
             return live.spawn(command, args, options)
           },
         })),

@@ -64,6 +64,7 @@ export type BehaviourChange =
   | "sensitiveFileNames"
   | "strictBoilerplateConfig"
   | "undeclaredOutputRead"
+  | "filesPanelFillsWidth"
 
 interface Change {
   readonly before: string
@@ -457,6 +458,14 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       'A configuration error at each read, in the runbook or in the file, the same for every read of one block: it names the block, every output read from it and the `outputs={[...]}` to write on it, such as `outputs={["tag"]}`; a block whose outputs are fixed lists what it gives',
     unpinned:
       "baseline/declared-outputs.test.ts loads every runbook under testdata/ and fails on an undeclared read, and the frozen fixtures declare their outputs in place, so no patch carries it; the document tests state the message.",
+  },
+  filesPanelFillsWidth: {
+    before:
+      "The Files panel is at most 80rem wide unless the runbook was dragged, the panes together at most 130rem, and the panel slides open and shut over 700 ms",
+    after:
+      "The panel takes all the width the runbook leaves it, at least 25rem, with no upper bound, and it shows and hides at once, with no slide",
+    unpinned:
+      "No baseline fixture or old e2e spec reads the panel's width above 25rem or the length of its slide: the old specs that open it drag the runbook's width, which e2e/resize-runbook.spec.ts covers.",
   },
 }
 

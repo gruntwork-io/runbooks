@@ -176,6 +176,43 @@ test.describe("Chapter in the window", () => {
     await run(page, "in_project")
   })
 
+  test("keeps a block after the last chapter as far below the chapter's page links as they are below the chapter", async ({
+    launch,
+  }, testInfo) => {
+    const folder = testInfo.outputPath("after-chapters")
+    fs.mkdirSync(folder, { recursive: true })
+    fs.writeFileSync(
+      path.join(folder, "runbook.mdx"),
+      [
+        "# After the chapters",
+        '<Chapter id="one" title="One">\n\n<Command id="first" title="First" command="echo one" />\n\n</Chapter>',
+        '<Chapter id="two" title="Two">\n\n<Command id="second" title="Second" command="echo two" />\n\n</Chapter>',
+        '<Command id="after" title="After every chapter" command="echo after" />',
+      ].join("\n\n"),
+    )
+    const { page } = await launch({ args: [folder] })
+    await expectCleanRunbook(page)
+    const links = page.getByRole("navigation", { name: "Chapter pages" })
+    const after = frameOf(page, "after")
+    for (const chapter of ["One", "Two"]) {
+      await expect(barOf(page)).toContainText(chapter)
+      await expect(links).toBeVisible()
+      await expect(after).toBeVisible()
+      const above = await links.evaluate((nav) =>
+        Number.parseFloat(getComputedStyle(nav).marginTop),
+      )
+      const linksBox = await links.boundingBox()
+      const afterBox = await after.boundingBox()
+      if (linksBox === null || afterBox === null)
+        throw new Error("the links or the block have no box")
+      expect(above).toBeGreaterThan(0)
+      expect(afterBox.y - (linksBox.y + linksBox.height), chapter).toBeGreaterThanOrEqual(
+        above - 0.5,
+      )
+      if (chapter === "One") await links.getByRole("button", { name: /Two/ }).click()
+    }
+  })
+
   test("misconfigured: each error with its line, and its content under it, in a chapter of its own", async ({
     launch,
   }) => {

@@ -9,6 +9,7 @@ import { LIMITS, RepositoryChanges } from "@runbooks/core/protocol"
 import { GIT_FILE_BOUNDS, GitClient, type GitClientShape } from "@runbooks/core/services/GitClient"
 import { ProcessSpawner, type SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
 import { REAL_GIT_TEST_TIMEOUT_MS } from "@runbooks/core/test-utils/realProcessTimeout"
+import { isGit } from "@runbooks/core/test-utils/TestSpawner"
 import { ChildProcessSpawnerLive } from "../../../layers/ChildProcessSpawner.ts"
 import { GitCliClientLive } from "../../../layers/GitCliClient.ts"
 import { NodeFileSystemLive } from "../../../layers/NodeFileSystem.ts"
@@ -69,7 +70,7 @@ const realGit = Layer.merge(
           const inner = yield* ProcessSpawner
           return {
             spawn: (command: string, args: string[], options?: SpawnOptions) => {
-              if (command === "git") spawned.push(args)
+              if (isGit(command)) spawned.push(args)
               return inner.spawn(command, args, options)
             },
           }

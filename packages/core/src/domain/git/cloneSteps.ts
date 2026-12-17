@@ -40,11 +40,7 @@ export function buildCloneSteps(
     const { ref, local } = options
     if (!repoPath && !local) return [{ args: gitCloneArgs(url, dest, { ref }) }]
     const sparse = repoPath
-      ? [
-          // Before git 2.37, sparse-checkout set without init --cone uses non-cone patterns.
-          { args: ["-C", dest, "sparse-checkout", "init", "--cone"] },
-          { args: ["-C", dest, "sparse-checkout", "set", "--", repoPath] },
-        ]
+      ? [{ args: ["-C", dest, "sparse-checkout", "set", "--cone", "--", repoPath] }]
       : []
     return [
       { args: gitCloneArgs(url, dest, { ref, sparse: repoPath !== undefined, local }) },

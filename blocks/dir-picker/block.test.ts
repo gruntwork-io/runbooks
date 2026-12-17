@@ -14,11 +14,13 @@ import type {
   EngineClient,
   FieldView,
   SessionId,
+  SettingsChange,
   ShownView,
 } from "@runbooks/core/protocol"
 import { RELATIVE_NO_UP_PATTERN } from "@runbooks/core/relative-path"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
+import { eventually } from "@runbooks/core/test-utils/eventually"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
@@ -96,6 +98,7 @@ const withSession = <A>(
   use: (s: Session) => Effect.Effect<A, unknown>,
   files: Readonly<Record<string, string>> = {},
   disk: Disk = {},
+  settings: SettingsChange = {},
 ) => {
   const memory = testFileSystem({ [RUNBOOK]: runbook, ...files }, ["/rb"], disk.links)
   const fs = disk.through?.(memory) ?? memory
@@ -168,7 +171,7 @@ const withSession = <A>(
           }),
         ),
         Effect.provide(testCredentialProviders({}, [])),
-        Effect.provide(testSettingsStore()),
+        Effect.provide(testSettingsStore(settings)),
         Effect.provide(makeTestBoilerplate()),
         Effect.provide(makeTestGitClient()),
         Effect.provide(testSessionStore()),
@@ -292,6 +295,51 @@ describe("DirPicker", () => {
         expect(yield* s.status("reader")).toEqual({ _tag: "Idle" })
         expect(yield* s.shown("reader")).toBe("target.PATH=production/us-east-1")
       }),
+    )
+  })
+
+  it("in instruction mode, gives its readers the path typed, each change as it is typed, though the mode refuses its Submit", async () => {
+    await withSession(
+      [PICKER, READER].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.set("target", "production/us-east-1")
+          expect(yield* s.shown("reader")).toBe("target.PATH=production/us-east-1")
+          yield* s.set("target", "dev")
+          expect(yield* s.shown("reader")).toBe("target.PATH=dev")
+          expect(yield* s.status("target")).not.toMatchObject({ _tag: "Done" })
+        }),
+      {},
+      {},
+      { instructionMode: true },
+    )
+  })
+
+  it("in instruction mode, shows the path typed as its `PATH`, none for a path it refuses, and withdraws it once the mode turns off, its readers waiting on its run throughout", async () => {
+    await withSession(
+      [PICKER, READER].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          const waiting = {
+            _tag: "Blocked",
+            by: [{ _tag: "WaitingFor", block: blockId("target"), capability: "run" }],
+          } as const
+          yield* s.set("target", "dev")
+          expect(yield* s.outputs("target")).toEqual({ PATH: { _tag: "Shown", value: "dev" } })
+          expect(yield* s.status("reader")).toEqual(waiting)
+          yield* s.set("target", "../outside")
+          expect(yield* s.outputs("target")).toEqual({})
+          expect(yield* s.shown("reader")).toBe("")
+          yield* s.set("target", "dev")
+          yield* s.client.ChangeSettings({ changes: { instructionMode: false } })
+          yield* eventually(s.outputs("target"), (outputs) => Object.keys(outputs).length === 0)
+          expect(yield* s.outputs("target")).toEqual({})
+          expect(yield* s.shown("reader")).toBe("")
+          expect(yield* s.status("reader")).toEqual(waiting)
+        }),
+      {},
+      {},
+      { instructionMode: true },
     )
   })
 
