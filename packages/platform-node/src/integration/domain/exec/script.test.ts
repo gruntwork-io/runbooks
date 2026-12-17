@@ -46,6 +46,10 @@ describe("detectInterpreter", () => {
     ["--unset and its name", "#!/usr/bin/env --unset AWS_PROFILE python3 -u"],
     ["--unset=", "#!/usr/bin/env --unset=AWS_PROFILE python3 -u"],
     ["-C and its folder", "#!/usr/bin/env -C /tmp python3 -u"],
+    ["-P and its path", "#!/usr/bin/env -P /opt/bin python3 -u"],
+    ["-a and its name", "#!/usr/bin/env -a py python3 -u"],
+    ["--argv0 and its name", "#!/usr/bin/env --argv0 py python3 -u"],
+    ["--argv0=", "#!/usr/bin/env --argv0=py python3 -u"],
     ["--chdir and its folder", "#!/usr/bin/env --chdir /tmp python3 -u"],
     ["--chdir=", "#!/usr/bin/env --chdir=/tmp python3 -u"],
     ["NAME=value settings", "#!/usr/bin/env PYTHONUNBUFFERED=1 LANG=C python3 -u"],
@@ -72,6 +76,24 @@ describe("detectInterpreter", () => {
       "#!/usr/bin/env -i",
     ])
       expect(detectInterpreter(`${shebang}\necho hi`, ""), shebang).toEqual(["bash", []])
+  })
+
+  it("takes an interpreter env names by its path by its file name, as an absolute shebang's is", () => {
+    expect(detectInterpreter("#!/usr/bin/env /usr/local/bin/bash\necho hi", "")).toEqual([
+      "bash",
+      [],
+    ])
+    expect(detectInterpreter("#!/usr/bin/env -S /opt/homebrew/bin/bash -e\necho hi", "")).toEqual([
+      "bash",
+      ["-e"],
+    ])
+    expect(
+      detectInterpreter("#!/usr/bin/env --split-string=/usr/local/bin/bash -e\necho hi", ""),
+    ).toEqual(["bash", ["-e"]])
+    expect(detectInterpreter("#!/usr/bin/env -P /opt/bin /opt/bin/python3\nprint(1)", "")).toEqual([
+      "python3",
+      [],
+    ])
   })
 
   it("keeps a program whose name only ends in env as the interpreter", () => {
@@ -316,6 +338,20 @@ skipIfNoBash("a script runScript runs, on real bash", () => {
     )
     expect(result.exitCode).toBe(1)
     expect(result.stdout).toBe("before\n")
+    expect(logLines(result.stderr)).toEqual(["[INFO]  started"])
+  })
+
+  it("runs a script whose env names bash by a path under bash with the helpers, wherever that path is", async () => {
+    expect(resolveScriptRunner("#!/usr/bin/env /usr/local/bin/bash\necho hi", "")).toEqual({
+      interpreter: "bash",
+      args: [],
+      wrap: true,
+    })
+    const result = await runLive(
+      '#!/usr/bin/env /no/such/folder/bash\nlog_info "started"\necho ran\n',
+    )
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout).toBe("ran\n")
     expect(logLines(result.stderr)).toEqual(["[INFO]  started"])
   })
 
