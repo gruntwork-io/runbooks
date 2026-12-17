@@ -563,7 +563,6 @@ interface Written {
 
 const NOTHING_OWNED: Owned = new Map()
 
-/** Nothing for a folder the block's runs never wrote in, as a repository cloned again elsewhere. */
 const ownedIn = (written: Written | undefined, output: string): Owned =>
   written?.output === output ? written.files : NOTHING_OWNED
 
@@ -577,13 +576,11 @@ interface KeptRender {
   readonly read: NextFilesRead
 }
 
-/** What a run that accepts next files leaves as they are: nothing, or each file a person changed (auto-accept). */
 interface Accepts {
   readonly kept: KeptRender
   readonly holds: "nothing" | "edited"
 }
 
-/** What a task that renders its output reads has changed since its latest run started, and who changed it; a change no one asked for is no one's. */
 interface ReadsChanged {
   readonly seen: string
   readonly by: ReadonlySet<Origin>
@@ -687,7 +684,6 @@ interface BlockRecord {
   viewDataFailuresLogged: LoggedReadFailures | undefined
   nextFiles: NextFilesHeld | undefined
   nextFilesStarted: number | undefined
-  /** Not saved: a session opened again knows of no change. */
   readsChanged: ReadsChanged | undefined
   shownLogged: ShownView | undefined
   readonly markdownFilled: FilledMarkdown
@@ -4439,7 +4435,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     held.kept = undefined
   }
 
-  /** `by` is who asked for the step: a change it makes to what a task that renders its output reads is theirs. */
   const noteReadsChanged = (by: Origin | undefined) =>
     inOnePass(() => {
       for (const node of document.blocks) {
@@ -4536,14 +4531,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             taken = true
           })
         }).pipe(Effect.onExit(() => (taken ? Effect.void : Scope.close(held, Exit.void))))
-        // Apart from this render's fiber, which the run's own step interrupts as it starts.
         const shown = records.get(index)?.nextFiles?.shown
         if (taken && shown?._tag === "Rendered")
           yield* Effect.forkIn(autoAccept(index, shown.version), scope)
       })
     })
 
-  /** Whether auto-accept writes the next files `slot` shows at `version`: a person, not an agent, changed what the block reads since its latest run, and the block asks no question, which no one is there to answer. */
   const autoAccepts = (slot: Slot, version: NextFilesVersion): boolean => {
     const blockRecord = records.get(slot.index)
     const shown = blockRecord?.nextFiles?.shown
@@ -4564,7 +4557,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     )
   }
 
-  /** Writes the next files shown at `version` as a person's Accept would, but leaves each file a person changed since the block wrote it. */
   const autoAccept = (index: number, version: NextFilesVersion): Effect.Effect<void> =>
     lock.withPermit(
       Effect.gen(function* () {
@@ -4576,7 +4568,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         if (!writesBeyondEdited(again.read) || Option.isNone(slot.runnable)) return
         const kept = takeKept(index)
         if (kept === undefined) return
-        // A run that never started never takes the render: its folder goes now.
         yield* start(
           slot,
           slot.runnable.value,
@@ -5297,7 +5288,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         if (Option.isSome(kept) && isCurrent(run))
           emit({ _tag: "OutputsPublished", block: run.slot.id, outputs: outputsView(kept.value) })
       }
-      // The outputs it publishes are the change of whoever asked for it.
     }, run.origin)
 
   const envSourcesFor = (slot: Slot): Effect.Effect<ReadonlyArray<EnvSource>> =>
@@ -5441,7 +5431,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           Stream.runForEachArray(runner.start(block, props, input, held), (batch) =>
             record(run, runnable, batch),
           ).pipe(
-            // A run that failed or was stopped part way leaves what the block owned as it was: what it wrote counts as edited.
             Effect.tap(() =>
               Effect.sync(() => {
                 if (writing !== undefined) run.written = writing.written
@@ -5475,7 +5464,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     )
   }
 
-  /** A run that accepts next files writes none its `holds` leaves, which keep what the block owned of them. */
   const renderedFor = (
     block: TaskOf<AnyBlock>,
     props: unknown,
@@ -5509,7 +5497,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       const owned = ownedIn(rendering.written, output)
       const read = yield* runner.readNextFiles(folder, output, owned)
       return {
-        // Every file it gave, the same as there too, as a run with no next files shown always wrote.
         rendered: {
           folder,
           files: [...new Set([...read.rendered.keys(), ...read.writes])],
@@ -5618,7 +5605,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               emit({ _tag: "OutputsWithdrawn", block: slot.id })
             recordAt(slot.index).run = run
             recordAt(slot.index).wrote = undefined
-            // What it reads is as it runs it: a change since is one after it (`noteReadsChanged`).
             recordAt(slot.index).readsChanged = undefined
             clearNotices(slot, emit)
           })
@@ -5657,7 +5643,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         reviewFor(slot, origin) ??
         nextRunChanged(slot, nextRunVersion)
       if (reason !== undefined) return { _tag: "Refused", reason } as const
-      // What the blocks that read it get as of a Submit is the change of whoever submitted it.
       yield* update(() => {
         const { form } = recordAt(slot.index)
         if (form !== undefined) form.submit = { state: "submitted", last: form.now }
@@ -6625,7 +6610,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             blockRecord.entered = next.size === 0 ? undefined : next
             movePlace(slot.index)
             return { rejected }
-            // Only a person enters outputs (`EnterOutputs`).
           }, "person")
         }),
       ),

@@ -7,7 +7,6 @@ import { type DiffLine, LIMITS, type NextFile, type NextFileDiff } from "../../e
 import { FileSystem } from "../../services/FileSystem.ts"
 import { sameAsWritten } from "./sameFile.ts"
 
-/** Each file a task's runs wrote in its output folder, by its path there with `/`, with the SHA-256 of the bytes a run last wrote. */
 export type Owned = ReadonlyMap<string, string>
 
 export interface NextFilesRead {
@@ -15,7 +14,6 @@ export interface NextFilesRead {
   readonly total: number
   readonly writes: ReadonlyArray<string>
   readonly removed: ReadonlyArray<string>
-  /** Each of `writes` and `removed` in the output folder now that is not as `owned` has it. */
   readonly edited: ReadonlyArray<string>
   readonly rendered: Owned
   readonly disk: string
@@ -141,7 +139,6 @@ const renderedFiles = (rendered: string) =>
     return found.sort(byCodeUnit)
   })
 
-/** A file the render gives under other letters than the one the block wrote, on a file system that ignores case, counts as never written. */
 const editedOn = (owned: Owned, at: string, disk: Side): boolean =>
   disk._tag !== "Absent" && !(disk._tag === "Read" && owned.get(at) === disk.hash)
 

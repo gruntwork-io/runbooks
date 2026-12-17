@@ -380,7 +380,6 @@ export interface QuestionInput<N extends string> {
 
 export interface RenderedOutput {
   readonly folder: string
-  /** Each file of `folder` the run writes at the same path in `output`; one not listed stays as it is there. */
   readonly files: ReadonlyArray<string>
   readonly removed: ReadonlyArray<string>
 }

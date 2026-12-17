@@ -39,7 +39,6 @@ export const MAX_SAVED_PAYLOAD_CHARS = 1_048_576
 export const MAX_SAVED_LOG_LINES = 500
 export const MAX_SAVED_LOG_CHARS = 65_536
 export const MAX_SAVED_FILES_CHARS = 131_072
-/** A file past this many characters is, to a resumed session, one the block never wrote: its next files hold it for the person. */
 export const MAX_SAVED_OWNED_CHARS = 65_536
 export const MAX_SAVED_REVIEWED_CHARS = 262_144
 export const MAX_SAVED_REVIEWED_TEXT_CHARS = 524_288
@@ -145,7 +144,6 @@ export type SavedOutputs = typeof SavedOutputs.Type
 
 const OwnedFile = Schema.Struct({ path: Schema.String, hash: GeneratedHash })
 
-/** An entry that isn't a path with a SHA-256 hash is dropped: a file the block never wrote, which its next files hold. */
 const OwnedFiles = Schema.Array(Schema.Unknown).pipe(
   Schema.decodeTo(Schema.Array(OwnedFile), {
     decode: SchemaGetter.transform((files) => files.filter(Schema.is(OwnedFile))),
@@ -175,7 +173,6 @@ export const SavedRun = Schema.Union([
     ...SavedFiles.fields,
     owned: field(SavedOwned),
   }),
-  /** What the run's block owned as it started: what the run wrote part way counts as edited. */
   Schema.TaggedStruct("Running", { owned: field(SavedOwned) }),
   Schema.TaggedStruct("Done", {
     outcome: Outcome,

@@ -45,13 +45,11 @@ export const renderKey = ({ block, props, reads, paths, repository, run }: Rende
     )
     .digest("hex")
 
-/** Differs once a value or an output the render reads changes; the runbook's own text and files are not in it. */
 export const readsKey = (reads: TaskReads): string =>
   createHash("sha256")
     .update(JSON.stringify(setBySomeone(reads)))
     .digest("hex")
 
-/** Past this many files left, the rest are forgotten: they stay in the output folder, listed no more. */
 const MAX_LEFT_REMOVALS = LIMITS.maxRenderedFiles
 
 export const ownedAfter = (owned: Owned, read: NextFilesRead, left: ReadonlySet<string>): Owned => {

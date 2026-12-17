@@ -1918,7 +1918,6 @@ export const NextFile = Schema.Struct({
   additions: LineCount,
   deletions: LineCount,
   diff: NextFileDiff,
-  /** Not as the block's runs last wrote it: auto-accept holds it, and only a person's run that names it writes over or removes it. */
   edited: Schema.optionalKey(Schema.Literal(true)),
 })
 export type NextFile = typeof NextFile.Type
@@ -1940,7 +1939,6 @@ export const NextFiles = Schema.Struct({
   folder: AbsolutePath,
   files: Schema.Array(NextFile).check(Schema.isMaxLength(LIMITS.maxNextFiles)),
   total: LineCount,
-  /** How many of `total` are `edited`, those past the limit too. */
   edited: Schema.optionalKey(LineCount),
 }).check(
   Schema.makeFilter(
