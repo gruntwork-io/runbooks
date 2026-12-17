@@ -1838,6 +1838,30 @@ describe("GitPullRequest's run", () => {
     expect(result.outputs).toEqual({})
   })
 
+  it("says it left the repository on the branch it pushed, after its warning, when the request already open isn't adopted, whether none was found or the lookup failed", async () => {
+    const onBranch = { ...github(), current: "add-vpc", branches: new Set(["main", "add-vpc"]) }
+    const [notFound, lookupFailed] = await Promise.all([
+      run({}, { repo: onBranch, github: alreadyThere }, { values: { branchName: "add-vpc" } }),
+      run(
+        {},
+        {
+          repo: onBranch,
+          github: alreadyThere,
+          open: () => Effect.fail(new GitHubApiError({ status: 502, message: "Bad Gateway" })),
+        },
+        { values: { branchName: "add-vpc" } },
+      ),
+    ])
+    for (const result of [notFound, lookupFailed]) {
+      expect(result.failure).toBeUndefined()
+      expect(result.events.slice(-2)).toEqual([
+        { _tag: "Warning", message: result.warnings[0] },
+        { _tag: "CheckedOut", branch: "add-vpc" },
+      ])
+      expect(result.events.filter((event) => event._tag === "CheckedOut")).toHaveLength(1)
+    }
+  })
+
   describe("when the provider's words echo the token", () => {
     const SECRET = "FAKESECRET1234"
     const echo = `Bad credentials for ${SECRET} (Authorization: Bearer ${SECRET})`
