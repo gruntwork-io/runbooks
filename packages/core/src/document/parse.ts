@@ -98,7 +98,7 @@ import {
   type TemplateReference,
   templateReferences,
 } from "./templateReferences.ts"
-import { references as mentionsIn, SHOWN_POLICY, templateOf, writtenOf } from "./valueTemplate.ts"
+import { references as mentionsIn, SHOWN_POLICY, templateOf } from "./valueTemplate.ts"
 
 export interface ParseOptions {
   readonly file: string
@@ -897,7 +897,7 @@ class Parse {
             parent._tag === "Input"
               ? fieldSensitive(formOf(reader), parent.path[0] ?? "", outputSensitive)
               : outputSensitive(parent.block, parent.key)
-          return sensitive ? writtenOf(parent) : undefined
+          return sensitive ? suggest.parent : undefined
         })
         if (problem !== undefined)
           this.error("badProp", problem.message, span, {
