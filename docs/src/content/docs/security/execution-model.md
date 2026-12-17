@@ -108,7 +108,7 @@ With [`--watch`](/commands/watch/), each save of `runbook.mdx` reloads it, and r
 
 ### Keeping the files a runbook names
 
-With `--watch --disable-live-file-reload`, each save of `runbook.mdx` still reloads it, so an edited inline `command` runs after the reload. Every file a block names keeps the text Runbooks holds, and a block whose file changed shows a "Script changed" notice, as without `--watch`.
+With `--watch --disable-live-file-reload`, each save of `runbook.mdx` still reloads it, so an edited inline `command` runs after the reload. Every file a block names keeps the text Runbooks holds until you choose **View > Reload**, which reads them again and asks you to trust the runbook again if one changed, and a block whose file changed shows a "Script changed" notice, as without `--watch`.
 
 ### Reloading a changed file
 
