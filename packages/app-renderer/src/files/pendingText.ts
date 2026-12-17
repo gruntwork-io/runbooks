@@ -333,7 +333,7 @@ const ACCEPT_SENTENCE: Readonly<Record<Edited, string>> = {
 }
 
 export const overwriteNote = (file: NextFile): string =>
-  `${editedSentenceOf(file)} ${removes(file) ? "Accept removes it." : ACCEPT_SENTENCE[editedKindOf(file)]}`
+  `${file.diff._tag === "Unreadable" ? "Runbooks can't read it." : editedSentenceOf(file)} ${removes(file) ? "Accept removes it." : ACCEPT_SENTENCE[editedKindOf(file)]}`
 
 export const keptNote = (file: NextFile): string =>
   removes(file)
