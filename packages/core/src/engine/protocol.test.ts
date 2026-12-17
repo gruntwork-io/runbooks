@@ -1238,7 +1238,7 @@ describe("engine protocol", () => {
         payload(input)
         return "taken"
       } catch (error) {
-        return String(error).match(/at (\[[^\n]*)/)?.[1] ?? String(error)
+        return String(error).match(/at ((?:\[[^\]]*\])+)/)?.[1] ?? String(error)
       }
     }
     const many = Array.from({ length: LIMITS.maxRenderedFiles + 1 }, (_, i) => `f${i}`)
@@ -1260,7 +1260,7 @@ describe("engine protocol", () => {
           { nextFilesVersion: version.slice(1) },
         ].map((over) => refusedAt(payload, { ...named, ...over })),
       ).toEqual([
-        '["files"]',
+        '["files"][0]',
         '["files"][0]',
         '["files"][0]',
         '["files"][0]',

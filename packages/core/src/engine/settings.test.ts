@@ -22,7 +22,7 @@ import {
   type SettingsStoreShape,
 } from "./settings.ts"
 
-const ADDED_TO_VERSION_1 = ["autoAccept"] as const
+const ADDED_TO_VERSION_1 = ["autoAccept", "editedFiles"] as const
 
 const fileOf = (settings: Record<string, unknown>, version = 1) =>
   JSON.stringify({ version, settings })
@@ -116,6 +116,33 @@ describe("the settings store", () => {
       version: 1,
       settings: { theme: "dark", instructionMode: false },
     })
+  })
+
+  it("writes the template's file over an edited one by default, reads each choice for edited files a file holds, and keeps one it does not take as the default, named", async () => {
+    const choices = await Promise.all(
+      ["template", "mine", "ask", "theirs"].map((editedFiles) =>
+        viewOf(memorySettingsFile(fileOf({ editedFiles }))),
+      ),
+    )
+    expect([
+      DEFAULT_SETTINGS.editedFiles,
+      ...choices.map(({ settings, problems }) => [
+        settings.editedFiles,
+        problems.map((problem) => ("setting" in problem ? problem.setting : problem._tag)),
+      ]),
+    ]).toEqual([
+      "template",
+      ["template", []],
+      ["mine", []],
+      ["ask", []],
+      ["template", ["editedFiles"]],
+    ])
+    const file = memorySettingsFile()
+    await change(file, { editedFiles: "ask" })
+    expect([savedIn(file), (await viewOf(file)).settings.editedFiles]).toEqual([
+      { version: 1, settings: { editedFiles: "ask" } },
+      "ask",
+    ])
   })
 
   it("keeps a setting it does not know, names it, and writes it back", async () => {
