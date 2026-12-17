@@ -108,7 +108,7 @@ In every mode, Runbooks watches the files that blocks name. When one changes on 
 1. The window sends the block's ID. The engine checks that the session is trusted and that the block has nothing to wait for.
 2. It builds the run's environment from the block's `envFrom` and `env`. See [A run's environment](/security/shell-execution-context/#a-runs-environment).
 3. It writes the script, as Runbooks holds it, to a folder of the run's own, with the [logging functions](/authoring/blocks/command/#logging) for a bash or sh script.
-4. It reads the shebang line to pick the interpreter, defaulting to `bash`.
+4. It reads the shebang line to pick the interpreter, by file name on `PATH`, defaulting to `bash`. See [Interpreter detection](/security/shell-execution-context/#interpreter-detection).
 5. It runs the interpreter on the file without a terminal and with empty standard input, in the session's directory, or in the repository the block names.
 6. It streams the script's output to the window.
 7. When the script ends with exit code 0 or 2, it reads `$RUNBOOK_OUTPUT` and `$RUNBOOK_ENV`, and copies `$GENERATED_FILES` into the generated folder. Whatever the exit code, and when the block's time limit stopped the script, it reads the plans in `$RUNBOOK_PLAN_DIR`, within [limits](/authoring/blocks/command/#showing-a-plan). It reads none from a run you stop. Then it deletes the run's folder.

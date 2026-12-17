@@ -154,7 +154,7 @@ else
 fi
 ```
 
-A script runs with the interpreter its first line names, such as `#!/usr/bin/env python3`, and with bash if it names none. A script for bash or sh runs under bash. This applies to inline scripts too.
+A script runs with the interpreter its first line names, such as `#!/usr/bin/env python3`, and with bash if it names none. Runbooks finds the interpreter by its file name on `PATH`, so `#!/bin/bash` runs the first `bash` on `PATH`, not `/bin/bash`. With `env`, its options only locate the interpreter and Runbooks doesn't honor them: `#!/usr/bin/env -S bash -e` runs `bash -e`, and `-i` or `-u NAME` change nothing, because the script runs with the run's own environment. A script for bash or sh runs under bash. This applies to inline scripts too.
 
 Scripts start in the session's directory, not in the runbook's folder. A block that names a repository with `repository` starts in that repository instead. See [Execution context](#execution-context).
 
@@ -648,7 +648,7 @@ Above them, the block shows what a run started now would run:
 
 The variables a block named in `envFrom` gives aren't shown: a run gets them as that block last set them.
 
-In [instruction mode](/intro/instruction-mode/), the block shows none of this but in an AI agent's request to run it: its instruction shows the script to run by hand.
+In [instruction mode](/intro/instruction-mode/), the block shows none of this but in an AI agent's request to run it: its instruction shows the `env` as `export` lines, then the script, to run by hand. See [Filling in values](/intro/instruction-mode/#filling-in-values).
 
 The view follows the forms the block reads. Until a form's first **Submit**, a run gets the form's starting values, and the view shows those. After it, a value you type shows at once.
 
