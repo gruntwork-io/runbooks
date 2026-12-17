@@ -1103,6 +1103,46 @@ describe("reloading a session's runbook", () => {
     )
   })
 
+  it("holds a person's View > Reload of a changed runbook while a block runs, keeping trust, then takes it and asks for trust again once the run ends, the form's typed values kept", () => {
+    const gate = makeGate()
+    return withEngine(
+      BEFORE,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const files = yield* FileSystem
+        const rb = yield* opened
+        const session = rb.view.session
+        const hash = rb.view.trust.hash
+        yield* rb.trust
+        yield* rb.set("form", { region: "eu-west-1" })
+        yield* rb.start("kept")
+        yield* Deferred.await(gate.taken)
+        const { sequence } = yield* rb.session
+        yield* files.writeFile(RUNBOOK, AFTER)
+        expect(yield* engine.reloadRunbook(session, "read", "reread")).toEqual({
+          _tag: "Running",
+          blocks: [blockId("kept")],
+        })
+        expect((yield* rb.session).trust).toEqual({ trusted: true, hash })
+        expect((yield* rb.session).reloadHeld).toEqual({
+          _tag: "Running",
+          blocks: [blockId("kept")],
+        })
+        yield* Deferred.succeed(gate.open, undefined)
+        yield* rb.next("DocumentChanged", sequence)
+        const taken = yield* rb.document
+        expect(taken.hash).not.toEqual(hash)
+        expect((yield* rb.session).trust).toEqual({ trusted: false, hash: taken.hash })
+        expect((yield* rb.session).reloadHeld).toBeUndefined()
+        const region = ((yield* rb.form("form")).fields ?? []).find(
+          (field) => field.name === "region",
+        )
+        expect(region?.value).toEqual({ _tag: "Shown", value: "eu-west-1" })
+      }),
+      { scripts: { ...SCRIPTS, kept: gated(gate) } },
+    )
+  })
+
   it("ends a wait for a block whose approval a reload withdrew, though the block put at its old place then runs", () => {
     const gate = makeGate()
     return withEngine(
