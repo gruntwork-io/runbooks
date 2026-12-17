@@ -133,7 +133,12 @@ export const testFileSystem = (
     exists: (path) =>
       Effect.sync(() => {
         const at = target(path)
-        return at !== undefined && (at in files || dirs.has(at))
+        return (
+          at !== undefined &&
+          (at in files ||
+            dirs.has(at) ||
+            Object.keys(files).some((key) => key.startsWith(`${at}/`)))
+        )
       }),
 
     writeFile: (path, content, options) =>
