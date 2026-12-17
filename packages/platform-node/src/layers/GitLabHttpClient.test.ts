@@ -767,6 +767,59 @@ describe("GitLabHttpClient.findOpenPullRequest", () => {
   })
 })
 
+describe("GitLabHttpClient.pullRequestState", () => {
+  const read = (number = 7) =>
+    Effect.runPromise(
+      Effect.flatMap(GitLabClient, (c) =>
+        c.pullRequestState(
+          "glpat-abc",
+          { owner: "group/sub", repo: "proj", number },
+          "https://gitlab.example.com",
+        ),
+      ).pipe(Effect.provide(GitLabHttpClientLive)),
+    )
+
+  it("asks the instance for the merge request by its iid, in the project's encoded path, with the token", async () => {
+    const asked: Array<{ url: string; token: string | null }> = []
+    mockFetch((url, init) => {
+      asked.push({ url, token: new Headers(init?.headers).get("authorization") })
+      return json({ state: "opened" })
+    })
+    await read(12)
+    expect(asked.map(({ url }) => url)).toEqual([
+      "https://gitlab.example.com/api/v4/projects/group%2Fsub%2Fproj/merge_requests/12",
+    ])
+    expect(asked[0]?.token).toContain("glpat-abc")
+  })
+
+  it("says merged for a merged one, closed for a closed one, and open for the rest it can still be added to", async () => {
+    const stateOf = async (state: string) => {
+      mockFetch(() => json({ state }))
+      return read()
+    }
+    expect(await stateOf("merged")).toBe("merged")
+    expect(await stateOf("closed")).toBe("closed")
+    expect(await stateOf("opened")).toBe("open")
+    expect(await stateOf("locked")).toBe("open")
+  })
+
+  it("fails with GitLab's status when it refuses or doesn't know the merge request", async () => {
+    for (const status of [401, 403, 404]) {
+      mockFetch(() => json({ message: "no" }, status))
+      const result = await Effect.runPromise(
+        Effect.result(
+          Effect.flatMap(GitLabClient, (c) =>
+            c.pullRequestState("glpat-abc", { owner: "g", repo: "p", number: 1 }),
+          ).pipe(Effect.provide(GitLabHttpClientLive)),
+        ),
+      )
+      if (result._tag !== "Failure") throw new Error(`${status} was read`)
+      expect(result.failure).toBeInstanceOf(GitLabApiError)
+      expect(result.failure.status).toBe(status)
+    }
+  })
+})
+
 describe("GitLabHttpClient.listLabels", () => {
   const listLabels = (token: string, owner: string, repo: string) =>
     Effect.gen(function* () {

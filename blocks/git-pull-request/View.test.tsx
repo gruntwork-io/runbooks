@@ -627,14 +627,17 @@ describe("GitPullRequest's view draws the request a run opened in the form's pla
       ahead: 0,
       ...over,
     })
+  const STATE_ASK = { _tag: "State", number: 42, branch: "runbook/1764400000" }
+  const withoutState = (look: ReturnType<typeof makeLookup>) =>
+    look.asked.filter(({ request }) => (request as { _tag: string })._tag !== "State")
   const summarized = (looked: LookedUp, found = OPENED) => {
     const look = makeLookup()
     draw(look, DONE, false, undefined, found)
     fireEvent.click(screen.getByRole("button", { name: PUSH_NAME }))
-    const [ask] = look.asked
+    const [ask] = withoutState(look)
     act(() => ask?.done(looked))
     return {
-      asked: look.asked.map(({ request }) => request),
+      asked: withoutState(look).map(({ request }) => request),
       said: screen.getByRole("button", { name: PUSH_NAME }).nextElementSibling?.textContent,
     }
   }
@@ -651,7 +654,7 @@ describe("GitPullRequest's view draws the request a run opened in the form's pla
     expect(button("or create another PR")).not.toBeNull()
     expect(button(PUSH_NAME)?.getAttribute("aria-expanded")).toBe("false")
     expect(document.querySelector("[data-slot='labels'], [data-section-slot]")).toBeNull()
-    expect(look.asked).toEqual([])
+    expect(look.asked.map(({ request }) => request)).toEqual([STATE_ASK])
   })
 
   it("says the request was updated, and why, when it was already open, in a merge request's words on GitLab", () => {
@@ -669,16 +672,154 @@ describe("GitPullRequest's view draws the request a run opened in the form's pla
     expect(button("or create another MR")).not.toBeNull()
   })
 
-  it("Git Push enters the request's branch in Branch Name and clears Replace Existing Branch, then runs the block, so the run commits and pushes to that branch and never deletes it", () => {
-    const view = draw(makeLookup(), DONE, false, undefined, OPENED)
+  const PUSHED = [
+    {
+      _tag: "SetValues",
+      values: { branchName: "runbook/1764400000", replaceExistingBranch: false },
+    },
+    { _tag: "RunBlock" },
+  ]
+  const stateReply = (state: "open" | "merged" | "closed" | undefined, branchLocal = true) =>
+    replied({ _tag: "State", ...(state === undefined ? {} : { state }), branchLocal })
+  const clickPush = (look: ReturnType<typeof makeLookup>, answer: LookedUp | undefined) => {
     fireEvent.click(screen.getByRole("button", { name: "Git Push" }))
-    expect(view.acted).toEqual([
-      {
-        _tag: "SetValues",
-        values: { branchName: "runbook/1764400000", replaceExistingBranch: false },
-      },
-      { _tag: "RunBlock" },
-    ])
+    if (answer !== undefined) act(() => look.asked.at(-1)?.done(answer))
+  }
+
+  it("Git Push asks the request's state, and when it is open enters its branch in Branch Name and clears Replace Existing Branch, then runs the block, so the run commits and pushes to that branch and never deletes it", () => {
+    const look = makeLookup()
+    const view = draw(look, DONE, false, undefined, OPENED)
+    clickPush(look, undefined)
+    expect(view.acted).toEqual([])
+    expect(look.asked.at(-1)?.request).toEqual(STATE_ASK)
+    act(() => look.asked.at(-1)?.done(stateReply("open")))
+    expect(view.acted).toEqual(PUSHED)
+  })
+
+  it("Git Push runs the block when the state can't be read, so the run itself decides", () => {
+    for (const answer of [
+      { _tag: "Failed", said: "GitHub said no" } as const,
+      stateReply(undefined),
+    ]) {
+      cleanup()
+      const look = makeLookup()
+      const view = draw(look, DONE, false, undefined, OPENED)
+      clickPush(look, answer)
+      expect(view.acted).toEqual(PUSHED)
+    }
+  })
+
+  it("draws a merged or closed request as that, with no Git Push and only Create another, when Git Push finds it so", () => {
+    for (const state of ["merged", "closed"] as const) {
+      cleanup()
+      const look = makeLookup()
+      const view = draw(look, DONE, false, undefined, OPENED)
+      clickPush(look, stateReply(state))
+      expect(view.acted).toEqual([])
+      expect(card()?.textContent).toContain(`PR #42 was ${state}`)
+      expect(button("Git Push")).toBeNull()
+      expect(button(PUSH_NAME)).toBeNull()
+      fireEvent.click(screen.getByRole("button", { name: "Create another PR" }))
+      expect(view.acted).toEqual([
+        { _tag: "SetValues", values: { branchName: "" } },
+        { _tag: "ResetBlock" },
+      ])
+    }
+  })
+
+  it("draws a merged or closed request as that as soon as its state is read, in a merge request's words on GitLab", () => {
+    const look = makeLookup()
+    draw(look, DONE, false, undefined, {
+      ...OPENED,
+      provider: "gitlab",
+      number: 7,
+      url: "https://gitlab.com/acme/infra/-/merge_requests/7",
+    })
+    expect(card()?.textContent).toContain("MR !7 opened successfully")
+    act(() => look.asked[0]?.done(stateReply("merged")))
+    expect(card()?.textContent).toContain("MR !7 was merged")
+    expect(button("Git Push")).toBeNull()
+    expect(button("Create another MR")).not.toBeNull()
+  })
+
+  it("offers no Git Push for a request whose branch is no longer in the repository, and says so", () => {
+    const look = makeLookup()
+    draw(look, DONE, false, undefined, OPENED)
+    act(() => look.asked[0]?.done(stateReply("open", false)))
+    expect(card()?.textContent).toContain("PR #42 opened successfully")
+    expect(document.body.textContent).toContain("branch isn't in the repository")
+    expect(button("Git Push")).toBeNull()
+    expect(button("Create another PR")).not.toBeNull()
+  })
+
+  it("keeps Git Push for an open request whose state can't be read", () => {
+    const look = makeLookup()
+    draw(look, DONE, false, undefined, OPENED)
+    act(() => look.asked[0]?.done({ _tag: "Failed", said: "GitHub said no" }))
+    expect(button("Git Push")).not.toBeNull()
+    expect(card()?.textContent).toContain("PR #42 opened successfully")
+  })
+
+  it("keeps the request a run was refused for on its card, with its state, when the run failed", () => {
+    const look = makeLookup()
+    const refused = status({ _tag: "Failed", error: { _tag: "TaskFailed", message: "was merged" } })
+    draw(look, refused, false, undefined, OPENED)
+    expect(card()?.textContent).toContain("Branch: runbook/1764400000")
+    act(() => look.asked[0]?.done(stateReply("merged")))
+    expect(card()?.textContent).toContain("PR #42 was merged")
+  })
+
+  const REFUSED = status({ _tag: "Failed", error: { _tag: "TaskFailed", message: "was merged" } })
+  const GITLAB_OPENED: PullRequestFindings = {
+    ...OPENED,
+    provider: "gitlab",
+    number: 7,
+    url: "https://gitlab.com/acme/infra/-/merge_requests/7",
+  }
+
+  it("draws a request the push guard found merged or closed as that, with no Git Push, whether the state can't be read or says none, on GitHub and GitLab", () => {
+    for (const [found, label] of [
+      [OPENED, "PR #42"],
+      [GITLAB_OPENED, "MR !7"],
+    ] as const)
+      for (const ended of ["merged", "closed"] as const)
+        for (const answer of [
+          undefined,
+          { _tag: "Failed", said: "GitHub said no" } as const,
+          stateReply(undefined),
+        ]) {
+          cleanup()
+          const look = makeLookup()
+          draw(look, REFUSED, false, found.provider, { ...found, ended })
+          if (answer !== undefined) act(() => look.asked[0]?.done(answer))
+          const where = `${label} ${ended} ${JSON.stringify(answer)}`
+          expect(card()?.textContent, where).toContain(`${label} was ${ended}`)
+          expect(button("Git Push"), where).toBeNull()
+          expect(button(PUSH_NAME), where).toBeNull()
+          expect(
+            button(`Create another ${found.provider === "gitlab" ? "MR" : "PR"}`),
+            where,
+          ).not.toBeNull()
+        }
+  })
+
+  it("draws the request the lookup says is open as open, with Git Push, whatever its findings say of how a run ended", () => {
+    const look = makeLookup()
+    draw(look, REFUSED, false, undefined, { ...OPENED, ended: "merged" })
+    expect(card()?.textContent).toContain("PR #42 was merged")
+    act(() => look.asked[0]?.done(stateReply("open")))
+    expect(card()?.textContent).toContain("PR #42 opened successfully")
+    expect(card()?.textContent).not.toContain("was merged")
+    expect(button("Git Push")).not.toBeNull()
+    expect(button("Create another PR")).toBeNull()
+  })
+
+  it("draws the state the lookup gives over the findings', merged or closed for open findings", () => {
+    const look = makeLookup()
+    draw(look, REFUSED, false, undefined, { ...OPENED, ended: "merged" })
+    act(() => look.asked[0]?.done(stateReply("closed")))
+    expect(card()?.textContent).toContain("PR #42 was closed")
+    expect(button("Git Push")).toBeNull()
   })
 
   it("keeps what it said of the request through a Git Push that changed nothing, and says nothing changed", () => {
@@ -719,17 +860,15 @@ describe("GitPullRequest's view draws the request a run opened in the form's pla
     expect((button(/Pushing\.\.\./) as HTMLButtonElement | null)?.disabled).toBe(true)
     expect((button("or create another PR") as HTMLButtonElement | null)?.disabled).toBe(true)
     expect(button(PUSH_NAME)).toBeNull()
-    expect(look.asked).toEqual([])
+    expect(withoutState(look)).toEqual([])
     view.finds(undefined, IDLE)
     expect(card()).toBeNull()
     expect(document.querySelector("[data-section-slot]")).not.toBeNull()
   })
 
-  it("draws no card for a run that ended with a warning or failed, before its status is known, or in instruction mode", () => {
-    const FAILED = status({ _tag: "Failed", error: { _tag: "TaskFailed", message: "no" } })
+  it("draws no card for a run that ended with a warning, before its status is known, or in instruction mode", () => {
     for (const [shown, instructed] of [
       [status({ _tag: "Done", outcome: "warning" }), false],
-      [FAILED, false],
       [undefined, false],
       [DONE, true],
     ] as const) {

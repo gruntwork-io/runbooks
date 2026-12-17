@@ -853,6 +853,78 @@ describe("GitHubHttpClient.findOpenPullRequest", () => {
   })
 })
 
+describe("GitHubHttpClient.pullRequestState", () => {
+  const read = (host?: string, number = 20) =>
+    Effect.runPromise(
+      withClient(
+        Effect.flatMap(GitHubClient, (c) =>
+          c.pullRequestState("ghp_t", { owner: "acme", repo: "infra", number }, host),
+        ),
+      ),
+    )
+
+  it("asks for the pull request by its number, with the token, on github.com or the enterprise host it names", async () => {
+    const asked: Array<{ url: string; authorization: string | null }> = []
+    mockFetch((url, init) => {
+      asked.push({ url, authorization: new Headers(init?.headers).get("authorization") })
+      return json({ state: "open", merged: false })
+    })
+    await read()
+    await read("ghes.example.com", 3)
+    expect(asked).toEqual([
+      { url: "https://api.github.com/repos/acme/infra/pulls/20", authorization: "Bearer ghp_t" },
+      {
+        url: "https://ghes.example.com/api/v3/repos/acme/infra/pulls/3",
+        authorization: "Bearer ghp_t",
+      },
+    ])
+  })
+
+  it("says open for an open pull request, merged for a merged one whatever its state says, and closed for a closed one", async () => {
+    const stateOf = async (answer: Record<string, unknown>) => {
+      mockFetch(() => json(answer))
+      return read()
+    }
+    expect(await stateOf({ state: "open" })).toBe("open")
+    expect(await stateOf({ state: "open", merged: false })).toBe("open")
+    expect(await stateOf({ state: "closed", merged: true })).toBe("merged")
+    expect(await stateOf({ state: "closed", merged: false })).toBe("closed")
+    expect(await stateOf({ state: "closed" })).toBe("closed")
+  })
+
+  it("fails with GitHub's status when it refuses or doesn't know the pull request", async () => {
+    for (const status of [401, 403, 404, 500]) {
+      mockFetch(() => json({ message: "no" }, status))
+      const result = await Effect.runPromise(
+        Effect.result(
+          withClient(
+            Effect.flatMap(GitHubClient, (c) =>
+              c.pullRequestState("ghp_t", { owner: "acme", repo: "infra", number: 9 }),
+            ),
+          ),
+        ),
+      )
+      if (result._tag !== "Failure") throw new Error(`${status} was read`)
+      expect(result.failure).toBeInstanceOf(GitHubApiError)
+      expect(result.failure.status).toBe(status)
+    }
+  })
+
+  it("fails when the answer is no pull request's", async () => {
+    mockFetch(() => json({ message: "ok" }))
+    const result = await Effect.runPromise(
+      Effect.result(
+        withClient(
+          Effect.flatMap(GitHubClient, (c) =>
+            c.pullRequestState("ghp_t", { owner: "acme", repo: "infra", number: 9 }),
+          ),
+        ),
+      ),
+    )
+    expect(result._tag).toBe("Failure")
+  })
+})
+
 describe("GitHubHttpClient OAuth device flow", () => {
   const startFlow = () =>
     Effect.runPromise(
@@ -1452,6 +1524,12 @@ describe("GitHubHttpClient host routing", () => {
           `https://api.github.com/${path}/pulls`,
           `https://api.github.com/${path}/issues/7/labels`,
         ],
+      },
+      {
+        name: "pullRequestState",
+        call: (c, owner, repo) => c.pullRequestState("ghp_t", { owner, repo, number: 7 }),
+        answer: () => json({ state: "open" }),
+        urls: (path) => [`https://api.github.com/${path}/pulls/7`],
       },
       {
         name: "findOpenPullRequest",

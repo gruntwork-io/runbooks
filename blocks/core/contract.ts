@@ -446,6 +446,7 @@ interface TaskInputOwn<N extends string, C extends string> extends TaskReads {
   readonly envSources: ReadonlyMap<string, BlockId>
   readonly answer: Option.Option<C>
   readonly rendered?: RenderedOutput
+  readonly findings?: Schema.Json
 }
 
 export type ResumedCheck =
@@ -455,6 +456,8 @@ export type ResumedCheck =
 export interface ResumedRun {
   readonly env: RunEnv
   readonly repository: Option.Option<RepositoryRef>
+  readonly findings?: Schema.Json
+  readonly namedRepository?: RepositoryRef
 }
 
 export type TaskEvent<K extends string, F = never> =

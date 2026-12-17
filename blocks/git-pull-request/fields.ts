@@ -20,6 +20,8 @@ export const fieldsFor = (abbrev: "PR" | "MR") =>
     replaceExistingBranch: "replaceExistingBranch",
   }) as const
 
+export const MAX_BRANCH_CHARS = 80
+
 export const formNoun = (provider: Provider | undefined) => NOUN[provider ?? "github"]
 
 export const textOf = (values: TaskValues, name: string): string => {

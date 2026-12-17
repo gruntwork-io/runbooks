@@ -197,6 +197,11 @@ const ListedPullRequest = Schema.Struct({
   base: Schema.Struct({ ref: Schema.String, repo: Schema.Struct({ id: Schema.Number }) }),
 })
 
+const PullRequestStatus = Schema.Struct({
+  state: Schema.String,
+  merged: Schema.optionalKey(Schema.Boolean),
+})
+
 const toRepo = (r: typeof RepoOfOwner.Type): GitHubRepo => ({
   id: r.id,
   ownerId: r.owner.id,
@@ -483,6 +488,19 @@ export const makeGitHubHttpClient = (
           number: pull.number,
           branch: pull.head.ref,
         }))
+      }),
+
+    pullRequestState: (token, request, host) =>
+      Effect.gen(function* () {
+        const API_BASE = yield* apiBaseFor(host)
+        const path = yield* repoPath(request.owner, request.repo)
+        const pull = yield* githubJson(
+          `${API_BASE}/${path}/pulls/${request.number}`,
+          PullRequestStatus,
+          "a pull request",
+          { token },
+        )
+        return pull.merged === true ? "merged" : pull.state === "open" ? "open" : "closed"
       }),
   }
 }

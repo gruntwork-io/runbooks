@@ -13,7 +13,9 @@ const POLLED = 15_000
 
 const TOKEN = "fake-token-for-the-stand-in"
 
-function githubStandIn() {
+type RequestState = "open" | "merged" | "closed"
+
+function githubStandIn(request: { state: RequestState } = { state: "open" }) {
   let opened = 0
   return forgeStandIn(({ method, url, body }, web) => {
     if (method === "GET" && url === "/api/v3/user")
@@ -32,6 +34,15 @@ function githubStandIn() {
       return [201, { number: 7, html_url: `${web}/acme/infra/pull/7`, head: { ref: head } }]
     }
     if (method === "POST" && url === "/api/v3/repos/acme/infra/issues/7/labels") return [200, []]
+    if (method === "GET" && url === "/api/v3/repos/acme/infra/pulls/7" && opened > 0)
+      return [
+        200,
+        {
+          number: 7,
+          state: request.state === "open" ? "open" : "closed",
+          merged: request.state === "merged",
+        },
+      ]
     if (
       method === "GET" &&
       url ===
@@ -68,7 +79,8 @@ test.describe("GitPullRequest in the window", () => {
   }, testInfo) => {
     const folder = testInfo.outputPath("forge")
     fs.mkdirSync(folder, { recursive: true })
-    const github = await githubStandIn()
+    const request: { state: RequestState } = { state: "open" }
+    const github = await githubStandIn(request)
     try {
       const origin = path.join(folder, "origin.git")
       const ssh = path.join(folder, "ssh")
@@ -252,7 +264,23 @@ test.describe("GitPullRequest in the window", () => {
       await expect(pr).not.toContainText(TOKEN)
       expect(output()).not.toContain(TOKEN)
 
-      await pr.getByRole("button", { name: "or create another PR" }).click()
+      request.state = "merged"
+      const asked = github.received.length
+      await pr.getByRole("button", { name: "Git Push", exact: true }).click()
+      await expect(pr).toHaveAttribute("data-status", "Failed")
+      await expect(pr).toContainText(
+        "Failed: PR #7, from add-vpc, was merged, so Git Push can't add to it. Nothing was pushed. Empty Branch Name, or enter another, and run again.",
+      )
+      const after = github.received.slice(asked)
+      expect(after.map((r) => [r.method, r.url, r.authorization])).toEqual([
+        ["GET", "/api/v3/repos/acme/infra/pulls/7", `Bearer ${TOKEN}`],
+      ])
+      expect(git(origin, "log", "--format=%s", "add-vpc").split("\n")).toHaveLength(3)
+      await expect(pr.locator('[role="status"]', { hasText: "PR #7 was merged" })).toBeVisible()
+      await expect(pr.getByRole("button", { name: "Git Push", exact: true })).toHaveCount(0)
+      await expect(pr.getByRole("button", { name: "What will Git Push commit?" })).toHaveCount(0)
+
+      await pr.getByRole("button", { name: "Create another PR", exact: true }).click()
       await expect(
         pr.getByRole("button", { name: "Create Pull Request", exact: true }),
       ).toBeVisible()

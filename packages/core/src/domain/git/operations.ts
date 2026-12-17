@@ -271,7 +271,7 @@ const runGitSteps = (
         .pipe(Effect.orElseSucceed(() => true)))
 
     if (resuming) {
-      yield* report(`Resuming on existing branch ${params.headBranch}…`)
+      yield* report(`${params.headBranch} is already checked out, so this run adds to it…`)
     } else {
       yield* report(`Creating branch ${params.headBranch}…`)
       yield* gitClient.createBranch(params.repoPath, params.headBranch)
@@ -281,7 +281,11 @@ const runGitSteps = (
       yield* report("Committing changes…")
       yield* gitClient.commit(params.repoPath, params.commitMessage, { author })
     } else {
-      yield* report("No new changes to commit; pushing the existing commits…")
+      yield* report(
+        changed
+          ? "Nothing new to commit, but the commits already on this branch aren't on origin yet, so this run pushes them…"
+          : "Nothing new to commit, and the commits on this branch are already on origin…",
+      )
     }
 
     yield* report(`Pushing ${params.headBranch} to origin…`)
