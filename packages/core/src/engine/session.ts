@@ -4021,7 +4021,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     }
     const keeping = keepingOf(index, render)
     const marked = blockRecord.readsChanged
-    const byPerson = marked?.by.has("person") === true && marked.ranSince !== true
+    const byPerson =
+      blockRecord.run !== undefined && marked?.by.has("person") === true && marked.ranSince !== true
     if (!writesBeyond(render.read, keeping)) {
       if (byPerson && render.read.writes.length + render.read.removed.length > 0)
         blockRecord.wroteNothing = true
@@ -4702,7 +4703,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const blockRecord = records.get(node.index)
         if (blockRecord === undefined) continue
         const slot = slotAt.get(node.index)
-        if (blockRecord.run === undefined || slot === undefined || !rendersOutput(node)) {
+        if (
+          (blockRecord.run === undefined && blockRecord.wrote === undefined) ||
+          slot === undefined ||
+          !rendersOutput(node)
+        ) {
           blockRecord.readsChanged = undefined
           continue
         }
