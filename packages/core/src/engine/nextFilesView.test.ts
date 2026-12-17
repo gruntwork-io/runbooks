@@ -16,6 +16,7 @@ import {
   type MemorySessionDatabase,
   memorySessionDatabase,
 } from "../test-utils/TestSessionDatabase.ts"
+import { testCiphertext, testPlaintext } from "../test-utils/TestSessionCipher.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
@@ -1343,20 +1344,33 @@ describe("auto-accept", () => {
     )
   })
 
-  it("writes nothing while it is off, nor in instruction mode", async () => {
-    for (const settings of [{ autoAccept: false }, { autoAccept: true, instructionMode: true }]) {
+  it("writes nothing while it is off, nor in instruction mode, though a render that started before either ends", async () => {
+    for (const change of [{ autoAccept: false }, { instructionMode: true }]) {
       await withEngine(
         RUNBOOK_TEXT,
         Effect.gen(function* () {
           const rb = yield* opened()
+          const settings = yield* SettingsStore
           yield* rb.start()
           yield* rb.wait
           yield* rb.rendered()
+          const shown = yield* rb.state
+          const gate = yield* Deferred.make<void>()
+          renderGate = gate
           yield* rb.set({ main: "two" })
-          const next = yield* settled(rb, yield* rb.state)
+          yield* settings.change(change)
+          renderGate = undefined
+          yield* Deferred.succeed(gate, undefined)
+          const next = yield* settled(rb, shown)
           expect([yield* rb.read("main.txt"), next.total, yield* rb.runs]).toEqual(["one\n", 1, 1])
-        }),
-        settings,
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              renderGate = undefined
+            }),
+          ),
+        ),
+        ON,
       )
     }
   })
@@ -1449,6 +1463,54 @@ describe("auto-accept", () => {
         yield* rb.set({ extra: "g" })
         yield* settled(rb, yield* rb.state)
         expect([yield* rb.read("main.txt"), yield* rb.read("extra.txt")]).toEqual(["mine\n", "g\n"])
+      }),
+      ON,
+      machine,
+    )
+  })
+
+  it("holds each file a session saved before the block owned its files left in the output", async () => {
+    const machine = machineOf(RUNBOOK_TEXT)
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.set({ extra: "e" })
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+      }),
+      ON,
+      machine,
+    )
+    const saved = machine.database.events().flatMap((row) => {
+      const run = JSON.parse(Option.getOrThrow(testPlaintext(row.payload)))
+      return row.kind === "run" && "owned" in run ? [{ row, run }] : []
+    })
+    for (const { row, run } of saved) {
+      const { owned, ...rest } = run
+      const written = { output: owned.output, digest: "d" }
+      machine.database.put({
+        ...row,
+        payload: testCiphertext(JSON.stringify({ ...rest, written })),
+      })
+    }
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.set({ main: "two", extra: "f" })
+        const held = yield* settled(rb)
+        expect([yield* rb.read("main.txt"), yield* rb.read("extra.txt"), yield* rb.runs]).toEqual([
+          "one\n",
+          "e\n",
+          0,
+        ])
+        expect([saved.length, held.edited, held.files.map(({ edited }) => edited)]).toEqual([
+          1,
+          2,
+          [true, true],
+        ])
       }),
       ON,
       machine,

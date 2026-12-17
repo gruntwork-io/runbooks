@@ -998,7 +998,7 @@ describe("the saved state's schemas", () => {
       values: "fd67b3080ea25d3f",
       entered: "5d894f8721d4677c",
       markedDone: "1ff7f89240b7ae65",
-      run: "cf624ab7faf0b8e9",
+      run: "e84955b1218be873",
       credential: "d516b932eca4cddd",
       review: "b7afed120cf31e3f",
       ticks: "18b11b6ff0410685",
@@ -1329,8 +1329,13 @@ describe("the rows version 2 saved", () => {
     ],
   }
 
-  const savedOf = (kind: SavedKind, { json, run }: Golden): Saved =>
-    run === undefined ? ({ kind, payload: parsed(json) } as Saved) : { kind: "run", payload: run }
+  const savedOf = (kind: SavedKind, { json, run }: Golden): Saved => {
+    if (run !== undefined) return { kind: "run", payload: run }
+    const payload = parsed(json) as Record<string, unknown>
+    if (kind !== "run") return { kind, payload } as Saved
+    const { written: _, ...owning } = payload
+    return { kind, payload: owning } as Saved
+  }
 
   const readBack = async (kind: SavedKind, rows: ReadonlyArray<Golden>) => {
     const database = memorySessionDatabase()
