@@ -1,27 +1,20 @@
 import { describe, it, expect } from "bun:test"
-import { Effect } from "effect"
+import { Effect, Layer, Option, Redacted, Stream } from "effect"
 import { spawnSync } from "node:child_process"
 import * as nodeFs from "node:fs"
 import * as nodePath from "node:path"
 import * as os from "node:os"
+import type { RunEnv, TaskInput } from "@runbooks/blocks-core/contract"
 import {
   detectInterpreter,
   isBashInterpreter,
-  isValidEnvVarName,
+  LOGGING_FUNCTIONS,
   resolveScriptRunner,
-  prepareScript,
-  wrapBashScript,
-  parseEnvCapture,
-  parseEnvCaptureContent,
 } from "@runbooks/core/domain/exec/script"
+import { runScript } from "@runbooks/core/domain/exec/scriptTask"
 import { LOG_CHANNELS, logChannelFiles } from "@runbooks/core/domain/exec/logChannels"
-import { makeTestFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
-import type { FileSystem } from "@runbooks/core/services/FileSystem"
+import { ChildProcessSpawnerLive } from "../../../layers/ChildProcessSpawner.ts"
 import { NodeFileSystemLive } from "../../../layers/NodeFileSystem.ts"
-
-function runFs<A, E>(effect: Effect.Effect<A, E, FileSystem>, files: Record<string, string> = {}) {
-  return Effect.runPromise(effect.pipe(Effect.provide(makeTestFileSystem(files))))
-}
 
 describe("detectInterpreter", () => {
   it("returns provided language when specified", () => {
@@ -32,10 +25,59 @@ describe("detectInterpreter", () => {
     expect(detectInterpreter("#!/usr/bin/env python3\nprint('hi')", "")).toEqual(["python3", []])
   })
 
-  it("detects #!/usr/bin/env with args", () => {
+  it("reads what follows env -S as the interpreter and its args", () => {
     expect(detectInterpreter("#!/usr/bin/env -S node --experimental\nconsole.log(1)", "")).toEqual([
-      "-S",
-      ["node", "--experimental"],
+      "node",
+      ["--experimental"],
+    ])
+    expect(detectInterpreter("#!/usr/bin/env -S bash -e\necho hi", "")).toEqual(["bash", ["-e"]])
+    expect(detectInterpreter("#!/usr/bin/env -S python3\nprint(1)", "")).toEqual(["python3", []])
+    expect(detectInterpreter("#!/usr/bin/env --split-string=python3 -u\nprint(1)", "")).toEqual([
+      "python3",
+      ["-u"],
+    ])
+  })
+
+  it.each([
+    ["-i", "#!/usr/bin/env -i python3 -u"],
+    ["--ignore-environment", "#!/usr/bin/env --ignore-environment python3 -u"],
+    ["-0 and -v", "#!/usr/bin/env -0 -v python3 -u"],
+    ["-u and its name", "#!/usr/bin/env -u AWS_PROFILE python3 -u"],
+    ["--unset and its name", "#!/usr/bin/env --unset AWS_PROFILE python3 -u"],
+    ["--unset=", "#!/usr/bin/env --unset=AWS_PROFILE python3 -u"],
+    ["-C and its folder", "#!/usr/bin/env -C /tmp python3 -u"],
+    ["--chdir and its folder", "#!/usr/bin/env --chdir /tmp python3 -u"],
+    ["--chdir=", "#!/usr/bin/env --chdir=/tmp python3 -u"],
+    ["NAME=value settings", "#!/usr/bin/env PYTHONUNBUFFERED=1 LANG=C python3 -u"],
+    ["-i, -u and a setting together", "#!/usr/bin/env -i -u HOME A=1 python3 -u"],
+  ])("skips env's %s and finds the interpreter after them", (_what, shebang) => {
+    expect(detectInterpreter(`${shebang}\nprint(1)`, "")).toEqual(["python3", ["-u"]])
+  })
+
+  it("takes an env the shebang names with no folder, or another folder, as env", () => {
+    expect(detectInterpreter("#!env bash -e\necho hi", "")).toEqual(["bash", ["-e"]])
+    expect(detectInterpreter("#!/bin/env -S bash -e\necho hi", "")).toEqual(["bash", ["-e"]])
+    expect(detectInterpreter("#!/usr/bin/env\tpython3\nprint(1)", "")).toEqual(["python3", []])
+    expect(detectInterpreter("#!/usr/bin/env  python3  -u\nprint(1)", "")).toEqual([
+      "python3",
+      ["-u"],
+    ])
+  })
+
+  it("falls back to bash for an env that names no interpreter", () => {
+    for (const shebang of [
+      "#!/usr/bin/env",
+      "#!/usr/bin/env ",
+      "#!/usr/bin/env -S",
+      "#!/usr/bin/env -i",
+    ])
+      expect(detectInterpreter(`${shebang}\necho hi`, ""), shebang).toEqual(["bash", []])
+  })
+
+  it("keeps a program whose name only ends in env as the interpreter", () => {
+    expect(detectInterpreter("#!/usr/local/bin/myenv python3\nprint(1)", "")).toEqual([
+      "myenv",
+      ["python3"],
     ])
   })
 
@@ -43,8 +85,12 @@ describe("detectInterpreter", () => {
     expect(detectInterpreter("#!/bin/bash\necho hi", "")).toEqual(["bash", []])
   })
 
-  it("detects #!/usr/bin/python3", () => {
+  it("looks an absolute shebang's interpreter up on PATH by its file name, wherever the shebang says it is", () => {
     expect(detectInterpreter("#!/usr/bin/python3\nprint(1)", "")).toEqual(["python3", []])
+    expect(detectInterpreter("#!/opt/tools/bin/python3 -u\nprint(1)", "")).toEqual([
+      "python3",
+      ["-u"],
+    ])
   })
 
   it("detects shebang with args", () => {
@@ -93,6 +139,24 @@ describe("resolveScriptRunner", () => {
     })
   })
 
+  it("wraps an env -S bash or sh script, with the args env -S passes", () => {
+    expect(resolveScriptRunner("#!/usr/bin/env -S bash -e\necho hi", "")).toEqual({
+      interpreter: "bash",
+      args: ["-e"],
+      wrap: true,
+    })
+    expect(resolveScriptRunner("#!/usr/bin/env -S sh -e\necho hi", "")).toEqual({
+      interpreter: "bash",
+      args: ["-O", "xpg_echo", "-e"],
+      wrap: true,
+    })
+    expect(resolveScriptRunner("#!/usr/bin/env -i bash\necho hi", "")).toEqual({
+      interpreter: "bash",
+      args: [],
+      wrap: true,
+    })
+  })
+
   it("treats an explicit sh language like a #!/bin/sh shebang", () => {
     for (const lang of ["sh", "/bin/sh", "/usr/bin/sh"]) {
       expect(resolveScriptRunner("echo hi", lang)).toEqual({
@@ -130,151 +194,210 @@ describe("resolveScriptRunner", () => {
       args: [],
       wrap: false,
     })
-  })
-})
-
-describe("wrapBashScript", () => {
-  it("includes user script", () => {
-    const wrapped = wrapBashScript("echo hello", "/tmp/env", "/tmp/pwd")
-    expect(wrapped).toContain("echo hello")
-  })
-
-  it("includes env capture paths", () => {
-    const wrapped = wrapBashScript("echo hi", "/tmp/env.txt", "/tmp/pwd.txt")
-    expect(wrapped).toContain("/tmp/env.txt")
-    expect(wrapped).toContain("/tmp/pwd.txt")
-  })
-
-  it("includes logging functions", () => {
-    const wrapped = wrapBashScript("echo hi", "/tmp/env", "/tmp/pwd")
-    expect(wrapped).toContain("log_info")
-    expect(wrapped).toContain("log_warn")
-    expect(wrapped).toContain("log_error")
-    expect(wrapped).toContain("log_debug")
-  })
-
-  it("includes trap override mechanism", () => {
-    const wrapped = wrapBashScript("echo hi", "/tmp/env", "/tmp/pwd")
-    expect(wrapped).toContain("__runbooks_capture_env")
-    expect(wrapped).toContain("__runbooks_combined_exit")
-    expect(wrapped).toContain("builtin trap __runbooks_combined_exit EXIT")
-  })
-
-  it("starts with bash shebang", () => {
-    const wrapped = wrapBashScript("echo hi", "/tmp/env", "/tmp/pwd")
-    expect(wrapped.startsWith("#!/bin/bash")).toBe(true)
-  })
-})
-
-describe("parseEnvCapture", () => {
-  it("parses NUL-delimited env output", async () => {
-    const result = await runFs(parseEnvCapture("/env.txt", "/pwd.txt"), {
-      "/env.txt": "HOME=/home/user\0PATH=/usr/bin\0LANG=en_US.UTF-8\0",
-      "/pwd.txt": "/work/dir\n",
-    })
-    expect(result.env).toEqual({
-      HOME: "/home/user",
-      PATH: "/usr/bin",
-      LANG: "en_US.UTF-8",
-    })
-    expect(result.pwd).toBe("/work/dir")
-  })
-
-  it("handles multiline values in NUL-delimited format", async () => {
-    const result = await runFs(parseEnvCapture("/env.txt", "/pwd.txt"), {
-      "/env.txt": "KEY=line1\nline2\nline3\0OTHER=val\0",
-      "/pwd.txt": "/work",
-    })
-    expect(result.env!.KEY).toBe("line1\nline2\nline3")
-    expect(result.env!.OTHER).toBe("val")
-  })
-
-  it("falls back to newline-delimited parsing", async () => {
-    const result = await runFs(parseEnvCapture("/env.txt", "/pwd.txt"), {
-      "/env.txt": "HOME=/home/user\nPATH=/usr/bin\n",
-      "/pwd.txt": "/work",
-    })
-    expect(result.env).toEqual({
-      HOME: "/home/user",
-      PATH: "/usr/bin",
+    expect(resolveScriptRunner("#!/usr/bin/env -S python3 -u\nprint(1)", "")).toEqual({
+      interpreter: "python3",
+      args: ["-u"],
+      wrap: false,
     })
   })
-
-  it("handles multiline values in newline fallback", async () => {
-    const result = await runFs(parseEnvCapture("/env.txt", "/pwd.txt"), {
-      "/env.txt": "SSH_KEY=-----BEGIN RSA-----\nbase64data\n-----END RSA-----\nPATH=/usr/bin\n",
-      "/pwd.txt": "/work",
-    })
-    expect(result.env!.SSH_KEY).toBe("-----BEGIN RSA-----\nbase64data\n-----END RSA-----")
-    expect(result.env!.PATH).toBe("/usr/bin")
-  })
-
-  it("returns undefined env when env file is missing", async () => {
-    const result = await runFs(parseEnvCapture("/nonexistent", "/pwd.txt"), { "/pwd.txt": "/work" })
-    expect(result.env).toBeUndefined()
-    expect(result.pwd).toBe("/work")
-  })
-
-  it("returns empty pwd when pwd file is missing", async () => {
-    const result = await runFs(parseEnvCapture("/env.txt", "/nonexistent"), { "/env.txt": "A=1\0" })
-    expect(result.env).toEqual({ A: "1" })
-    expect(result.pwd).toBe("")
-  })
-
-  it("returns undefined env for empty env file", async () => {
-    const result = await runFs(parseEnvCapture("/env.txt", "/pwd.txt"), {
-      "/env.txt": "",
-      "/pwd.txt": "/work",
-    })
-    expect(result.env).toBeUndefined()
-  })
-})
-
-describe("parseEnvCaptureContent", () => {
-  it("parses a NUL-delimited capture", () => {
-    expect(parseEnvCaptureContent("A=1\0B=line1\nline2\0")).toEqual({ A: "1", B: "line1\nline2" })
-  })
-
-  it("returns undefined for an empty capture", () => {
-    expect(parseEnvCaptureContent("")).toBeUndefined()
-  })
-})
-
-describe("isValidEnvVarName", () => {
-  it.each(["PATH", "HOME", "_PRIVATE", "__DOUBLE", "FOO_BAR_BAZ", "x", "A1", "_"])(
-    "accepts %s",
-    (name) => {
-      expect(isValidEnvVarName(name)).toBe(true)
-    },
-  )
-
-  it.each(["", "1FOO", "foo.bar", "foo-bar", "FOO BAR", "FOO=BAR", "FÖÖ", "café"])(
-    "rejects %s",
-    (name) => {
-      expect(isValidEnvVarName(name)).toBe(false)
-    },
-  )
 })
 
 const bashAvailable = process.platform !== "win32" && nodeFs.existsSync("/bin/bash")
 
 const skipIfNoBash = bashAvailable ? describe : describe.skip
 
-skipIfNoBash("wrapBashScript (real bash)", () => {
-  function makeTmp() {
-    return nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), "script-wrap-test-"))
+function cleanEnv(): Record<string, string> {
+  const env: Record<string, string> = {}
+  for (const [name, value] of Object.entries(process.env))
+    if (value !== undefined) env[name] = value
+  delete env.BASH_ENV
+  delete env.DEBUG
+  delete env._RUNBOOKS_LOGGING_LOADED
+  for (const { envVar } of LOG_CHANNELS) delete env[envVar]
+  return env
+}
+
+const LOG_TIMESTAMP = /^\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\] /
+const logLines = (text: string) =>
+  text
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      expect(line).toMatch(LOG_TIMESTAMP)
+      return line.replace(LOG_TIMESTAMP, "")
+    })
+
+skipIfNoBash("a script runScript runs, on real bash", () => {
+  interface Ran {
+    readonly stdout: string
+    readonly stderr: string
+    readonly exitCode: number
   }
 
-  function cleanEnv(): Record<string, string | undefined> {
-    const env: Record<string, string | undefined> = { ...process.env }
-    delete env.BASH_ENV
-    delete env._RUNBOOKS_LOGGING_LOADED
-    for (const { envVar } of LOG_CHANNELS) delete env[envVar]
-    return env
+  function inputOf(env: Record<string, string>, cwd: string): TaskInput {
+    const runEnv: RunEnv = Object.fromEntries(
+      Object.entries({ ...cleanEnv(), ...env }).map(([name, value]) => [
+        name,
+        Redacted.make(value),
+      ]),
+    )
+    return {
+      values: new Map(),
+      outputs: new Map(),
+      files: new Map(),
+      fileBytes: new Map(),
+      env: runEnv,
+      cwd,
+      roots: { runbook: cwd, working: cwd, generated: cwd },
+      paths: {},
+      envSources: new Map(),
+      answer: Option.none(),
+    }
+  }
+
+  function runLive(script: string, env: Record<string, string> = {}): Promise<Ran> {
+    const cwd = nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), "script-live-test-"))
+    const lines = { stdout: [] as string[], stderr: [] as string[] }
+    return Effect.runPromise(
+      Stream.runForEach(runScript({ command: script }, inputOf(env, cwd)), (event) =>
+        Effect.sync(() => {
+          if (event._tag === "Log") lines[event.stream].push(event.line)
+        }),
+      ).pipe(
+        Effect.as(0),
+        Effect.catchTag("TaskFailed", (failed) => Effect.succeed(failed.exitCode ?? -1)),
+        Effect.map((exitCode) => ({
+          stdout: lines.stdout.map((line) => `${line}\n`).join(""),
+          stderr: lines.stderr.map((line) => `${line}\n`).join(""),
+          exitCode,
+        })),
+        Effect.provide(Layer.merge(ChildProcessSpawnerLive, NodeFileSystemLive)),
+        Effect.ensuring(Effect.sync(() => nodeFs.rmSync(cwd, { recursive: true, force: true }))),
+      ),
+    )
+  }
+
+  it("runs a #!/bin/sh script's EXIT trap and its subshell's, as sh does", async () => {
+    const result = await runLive(
+      "#!/bin/sh\ntrap 'echo USER_CLEANUP' EXIT\n( trap 'echo SUB_CLEANUP' EXIT; echo in-sub )\necho after-sub\n",
+    )
+    expect(result).toEqual({
+      stdout: "in-sub\nSUB_CLEANUP\nafter-sub\nUSER_CLEANUP\n",
+      stderr: "",
+      exitCode: 0,
+    })
+  })
+
+  it("a #!/bin/sh script's echo expands backslash escapes, as under dash and macOS sh", async () => {
+    expect((await runLive('#!/bin/sh\necho "a\\nb"\n')).stdout).toBe("a\nb\n")
+  })
+
+  it("a #!/bin/bash script's echo keeps bash's default and prints escapes literally", async () => {
+    expect((await runLive('#!/bin/bash\necho "a\\nb"\n')).stdout).toBe("a\\nb\n")
+  })
+
+  it("keeps the script's exit code through its own EXIT trap", async () => {
+    expect(await runLive("trap 'echo CLEANUP' EXIT\nexit 42")).toEqual({
+      stdout: "CLEANUP\n",
+      stderr: "",
+      exitCode: 42,
+    })
+  })
+
+  it("keeps the script's own line numbers, though the helpers are sourced first", async () => {
+    expect((await runLive('echo "line $LINENO"\necho "line $LINENO"')).stdout).toBe(
+      "line 1\nline 2\n",
+    )
+  })
+
+  it("runs an env -S bash -e script under bash with -e and the helpers", async () => {
+    const result = await runLive(
+      '#!/usr/bin/env -S bash -e\nlog_info "started"\necho before\nfalse\necho after\n',
+    )
+    expect(result.exitCode).toBe(1)
+    expect(result.stdout).toBe("before\n")
+    expect(logLines(result.stderr)).toEqual(["[INFO]  started"])
+  })
+
+  it("runs an env -S python3 -u script with python3 and its -u", async () => {
+    const python = spawnSync("python3", ["-c", "print(1)"], { encoding: "utf8" })
+    if (python.status !== 0) return
+    const result = await runLive(
+      "#!/usr/bin/env -S python3 -u\nimport sys\nprint(type(sys.stdout.buffer).__name__)\n",
+    )
+    expect(result).toEqual({ stdout: "FileIO\n", stderr: "", exitCode: 0 })
+  })
+
+  it("shows each log_* line once, in the order written, and none on stdout", async () => {
+    const result = await runLive(
+      `set -euo pipefail
+       log_info "step 1: starting"
+       log_error "step 1 failed"
+       log_debug "retry count 1"
+       log_info "step 2: retrying"
+       log_warn "step 2 slow"
+       log_info two  words`,
+      { DEBUG: "true" },
+    )
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout).toBe("")
+    expect(logLines(result.stderr)).toEqual([
+      "[INFO]  step 1: starting",
+      "[ERROR] step 1 failed",
+      "[DEBUG] retry count 1",
+      "[INFO]  step 2: retrying",
+      "[WARN]  step 2 slow",
+      "[INFO]  two words",
+    ])
+  })
+
+  it("log_debug is silent when DEBUG is unset", async () => {
+    expect(await runLive(`log_debug "should not appear"`)).toEqual({
+      stdout: "",
+      stderr: "",
+      exitCode: 0,
+    })
+  })
+
+  it("log_* calls inside a function don't leak into its $(...) capture", async () => {
+    const result = await runLive(
+      `set -euo pipefail
+       get_json() {
+         log_info "info-msg"
+         log_warn "warn-msg"
+         log_error "err-msg"
+         log_debug "debug-msg"
+         echo '{"ok":true}'
+       }
+       json=$(get_json)
+       echo "json=[$json]"`,
+      { DEBUG: "true" },
+    )
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout).toBe('json=[{"ok":true}]\n')
+    expect(logLines(result.stderr)).toEqual([
+      "[INFO]  info-msg",
+      "[WARN]  warn-msg",
+      "[ERROR] err-msg",
+      "[DEBUG] debug-msg",
+    ])
+  })
+
+  it("leaves the script's stdout and stderr apart", async () => {
+    expect(await runLive(`echo out\necho err >&2`)).toEqual({
+      stdout: "out\n",
+      stderr: "err\n",
+      exitCode: 0,
+    })
+  })
+})
+
+skipIfNoBash("the log helpers runScript sources, on real bash", () => {
+  function makeTmp() {
+    return nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), "script-helpers-test-"))
   }
 
   function makeLogFiles(dir: string) {
-    // A space in the name, so a helper that doesn't quote $RUNBOOK_LOG fails.
     const logDir = nodePath.join(dir, "log files")
     nodeFs.mkdirSync(logDir)
     const files = logChannelFiles(logDir, LOG_CHANNELS)
@@ -290,48 +413,23 @@ skipIfNoBash("wrapBashScript (real bash)", () => {
     }
   }
 
-  function runWrapped(
-    userScript: string,
+  function runSourcing(
+    helpers: string,
+    calls: string,
     extraEnv: Record<string, string> = {},
     { logFiles = true }: { logFiles?: boolean } = {},
-  ): {
-    stdout: string
-    stderr: string
-    exitCode: number
-    capturedEnv: Record<string, string> | null
-    capturedPwd: string | null
-    log: string
-    levelLogs: string
-  } {
+  ) {
     const tmp = makeTmp()
     try {
-      const envPath = nodePath.join(tmp, "env.txt")
-      const pwdPath = nodePath.join(tmp, "pwd.txt")
-      const scriptPath = nodePath.join(tmp, "script.sh")
       const logs = logFiles ? makeLogFiles(tmp) : null
-
-      const wrapped = wrapBashScript(userScript, envPath, pwdPath)
-      nodeFs.writeFileSync(scriptPath, wrapped)
-      nodeFs.chmodSync(scriptPath, 0o755)
-
-      const res = spawnSync("/bin/bash", [scriptPath], {
+      const res = spawnSync("/bin/bash", ["-c", `. "$1"\n${calls}`, "_", helpers], {
         encoding: "utf8",
         env: { ...cleanEnv(), ...logs?.env, ...extraEnv },
       })
-
-      const capturedEnv = nodeFs.existsSync(envPath)
-        ? parseNulEnv(nodeFs.readFileSync(envPath, "utf8"))
-        : null
-      const capturedPwd = nodeFs.existsSync(pwdPath)
-        ? nodeFs.readFileSync(pwdPath, "utf8").trim()
-        : null
-
       return {
         stdout: res.stdout ?? "",
         stderr: res.stderr ?? "",
         exitCode: res.status ?? -1,
-        capturedEnv,
-        capturedPwd,
         ...(logs?.read() ?? { log: "", levelLogs: "" }),
       }
     } finally {
@@ -339,213 +437,25 @@ skipIfNoBash("wrapBashScript (real bash)", () => {
     }
   }
 
-  function parseNulEnv(data: string): Record<string, string> {
-    const out: Record<string, string> = {}
-    for (const entry of data.split("\0")) {
-      if (entry === "") continue
-      const idx = entry.indexOf("=")
-      if (idx === -1) continue
-      out[entry.slice(0, idx)] = entry.slice(idx + 1)
+  function withInjected<A>(body: (helpers: string) => A): A {
+    const tmp = makeTmp()
+    try {
+      const helpers = nodePath.join(tmp, "helpers.sh")
+      nodeFs.writeFileSync(helpers, LOGGING_FUNCTIONS)
+      return body(helpers)
+    } finally {
+      nodeFs.rmSync(tmp, { recursive: true, force: true })
     }
-    return out
   }
 
-  it("runs both the user's EXIT trap and our env capture", () => {
-    const result = runWrapped(
-      `trap 'echo USER_CLEANUP' EXIT
-       export MY_VAR=hello
-       echo running`,
-    )
-    expect(result.exitCode).toBe(0)
-    expect(result.stdout).toContain("running")
-    expect(result.stdout).toContain("USER_CLEANUP")
-    expect(result.capturedEnv).not.toBeNull()
-    expect(result.capturedEnv!.MY_VAR).toBe("hello")
-  })
-
-  it("only the last user EXIT trap runs, env capture still runs", () => {
-    const result = runWrapped(
-      `trap 'echo FIRST_CLEANUP' EXIT
-       trap 'echo SECOND_CLEANUP' EXIT
-       export MARKER=last
-       echo run`,
-    )
-    expect(result.exitCode).toBe(0)
-    expect(result.stdout).toContain("SECOND_CLEANUP")
-    expect(result.stdout).not.toContain("FIRST_CLEANUP")
-    expect(result.capturedEnv!.MARKER).toBe("last")
-  })
-
-  it("'trap - EXIT' (reset) still runs env capture", () => {
-    const result = runWrapped(
-      `trap 'echo SHOULD_NOT_RUN' EXIT
-       trap - EXIT
-       export AFTER_RESET=yes
-       echo done`,
-    )
-    expect(result.exitCode).toBe(0)
-    expect(result.stdout).toContain("done")
-    expect(result.stdout).not.toContain("SHOULD_NOT_RUN")
-    expect(result.capturedEnv).not.toBeNull()
-    expect(result.capturedEnv!.AFTER_RESET).toBe("yes")
-  })
-
-  it("'trap -- handler EXIT' runs the user's handler and env capture", () => {
-    const result = runWrapped(
-      `trap -- 'echo USER_CLEANUP' EXIT
-       export MY_VAR=hello
-       echo running`,
-    )
-    expect(result.exitCode).toBe(0)
-    expect(result.stdout).toContain("USER_CLEANUP")
-    expect(result.capturedEnv).not.toBeNull()
-    expect(result.capturedEnv!.MY_VAR).toBe("hello")
-  })
-
-  it("lowercase 'exit' is intercepted like EXIT", () => {
-    const result = runWrapped(
-      `trap 'echo USER_CLEANUP' exit
-       export MY_VAR=hello
-       echo running`,
-    )
-    expect(result.exitCode).toBe(0)
-    expect(result.stdout).toContain("USER_CLEANUP")
-    expect(result.capturedEnv).not.toBeNull()
-    expect(result.capturedEnv!.MY_VAR).toBe("hello")
-  })
-
-  it("'trap handler INT EXIT' keeps the EXIT handler and installs the INT one", () => {
-    const result = runWrapped(
-      `trap 'echo USER_CLEANUP' INT EXIT
-       trap -p INT
-       export MY_VAR=hello`,
-    )
-    expect(result.exitCode).toBe(0)
-    expect(result.stdout).toMatch(/trap -- 'echo USER_CLEANUP' (SIG)?INT/)
-    expect(result.stdout).toContain("USER_CLEANUP")
-    expect(result.capturedEnv).not.toBeNull()
-    expect(result.capturedEnv!.MY_VAR).toBe("hello")
-  })
-
-  it.each(["trap EXIT", "trap 0", "trap -- - EXIT", "trap 0 INT"])(
-    "'%s' resets the user's EXIT handler and still runs env capture",
-    (reset) => {
-      const result = runWrapped(
-        `trap 'echo SHOULD_NOT_RUN' EXIT
-       ${reset}
-       export AFTER_RESET=yes
-       echo done`,
-      )
-      expect(result.exitCode).toBe(0)
-      expect(result.stdout).toContain("done")
-      expect(result.stdout).not.toContain("SHOULD_NOT_RUN")
-      expect(result.capturedEnv).not.toBeNull()
-      expect(result.capturedEnv!.AFTER_RESET).toBe("yes")
-    },
-  )
-
-  it("the trap override works under set -euo pipefail", () => {
-    const result = runWrapped(
-      `set -euo pipefail
-       trap -- 'echo FIRST_CLEANUP' EXIT
-       trap - EXIT
-       trap 'echo on-int' INT
-       trap 'echo USER_CLEANUP' EXIT
-       export MY_VAR=hello
-       echo running`,
-    )
-    expect(result.exitCode).toBe(0)
-    expect(result.stdout).toContain("running")
-    expect(result.stdout).toContain("USER_CLEANUP")
-    expect(result.stdout).not.toContain("FIRST_CLEANUP")
-    expect(result.capturedEnv).not.toBeNull()
-    expect(result.capturedEnv!.MY_VAR).toBe("hello")
-  })
-
-  // bash resets traps in a subshell, so the wrapper's EXIT handler is not installed there.
-  it("an EXIT trap set in a ( ) subshell runs when the subshell exits", () => {
-    const result = runWrapped(
-      `set -euo pipefail
-       trap 'echo TOP_CLEANUP' EXIT
-       ( trap 'echo SUB_CLEANUP' EXIT; echo in-sub )
-       echo after-sub
-       export MY_VAR=hello`,
-    )
-    expect(result.exitCode).toBe(0)
-    expect(result.stdout).toBe("in-sub\nSUB_CLEANUP\nafter-sub\nTOP_CLEANUP\n")
-    expect(result.capturedEnv).not.toBeNull()
-    expect(result.capturedEnv!.MY_VAR).toBe("hello")
-  })
-
-  it("an EXIT trap set in a $( ) command substitution runs, and its output is captured", () => {
-    const result = runWrapped(
-      `set -u
-       x=$(trap 'echo CS_CLEANUP' EXIT; echo value)
-       echo "x=[$x]"
-       export MY_VAR=hello`,
-    )
-    expect(result.exitCode).toBe(0)
-    expect(result.stdout).toContain("x=[value\nCS_CLEANUP]")
-    expect(result.capturedEnv).not.toBeNull()
-    expect(result.capturedEnv!.MY_VAR).toBe("hello")
-  })
-
-  function runPrepared(content: string) {
-    return Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const setup = yield* prepareScript(content, "")
-          const res = yield* Effect.sync(() =>
-            spawnSync(setup.interpreter, [...setup.args, setup.scriptPath], {
-              encoding: "utf8",
-            }),
-          )
-          const captured = yield* parseEnvCapture(setup.envCapturePath, setup.pwdCapturePath)
-          return { stdout: res.stdout ?? "", env: captured.env }
-        }),
-      ).pipe(Effect.provide(NodeFileSystemLive)),
-    )
-  }
-
-  it("prepareScript runs a #!/bin/sh script under bash, so its EXIT trap and env capture both work", async () => {
-    const { stdout, env } = await runPrepared(
-      "#!/bin/sh\ntrap 'echo USER_CLEANUP' EXIT\nexport MY_VAR=hello\necho running\n",
-    )
-    expect(stdout).toContain("running")
-    expect(stdout).toContain("USER_CLEANUP")
-    expect(env?.MY_VAR).toBe("hello")
-  })
-
-  it("prepareScript runs a #!/bin/sh script's subshell EXIT trap, as sh does", async () => {
-    const { stdout, env } = await runPrepared(
-      "#!/bin/sh\n( trap 'echo SUB_CLEANUP' EXIT; echo in-sub )\necho after-sub\nexport MY_VAR=hello\n",
-    )
-    expect(stdout).toBe("in-sub\nSUB_CLEANUP\nafter-sub\n")
-    expect(env?.MY_VAR).toBe("hello")
-  })
-
-  it("a #!/bin/sh script's echo expands backslash escapes, as under dash and macOS sh", async () => {
-    const { stdout } = await runPrepared('#!/bin/sh\necho "a\\nb"\n')
-    expect(stdout).toBe("a\nb\n")
-  })
-
-  it("a #!/bin/bash script's echo keeps bash's default and prints escapes literally", async () => {
-    const { stdout } = await runPrepared('#!/bin/bash\necho "a\\nb"\n')
-    expect(stdout).toBe("a\\nb\n")
-  })
-
-  const LOG_TIMESTAMP = /^\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\] /
-  const logLines = (text: string) =>
-    text
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => {
-        expect(line).toMatch(LOG_TIMESTAMP)
-        return line.replace(LOG_TIMESTAMP, "")
-      })
+  const runInjected = (
+    calls: string,
+    extraEnv: Record<string, string> = {},
+    options: { logFiles?: boolean } = {},
+  ) => withInjected((helpers) => runSourcing(helpers, calls, extraEnv, options))
 
   it("log_info/warn/error append timestamped lines to RUNBOOK_LOG, never stdout or stderr", () => {
-    const result = runWrapped(
+    const result = runInjected(
       `set -euo pipefail
        log_info "info-msg"
        log_warn "warn-msg"
@@ -564,65 +474,13 @@ skipIfNoBash("wrapBashScript (real bash)", () => {
     expect(result.stderr).toBe("")
   })
 
-  it("keeps lines of different levels in the order the script wrote them", () => {
-    const result = runWrapped(
-      `log_info "step 1: starting"
-       log_error "step 1 failed"
-       log_debug "retry count 1"
-       log_info "step 2: retrying"
-       log_warn "step 2 slow"
-       log_info "step 3: done"`,
-      { DEBUG: "true" },
-    )
-    expect(logLines(result.log)).toEqual([
-      "[INFO]  step 1: starting",
-      "[ERROR] step 1 failed",
-      "[DEBUG] retry count 1",
-      "[INFO]  step 2: retrying",
-      "[WARN]  step 2 slow",
-      "[INFO]  step 3: done",
-    ])
-  })
-
-  it("log_debug is silent when DEBUG is unset", () => {
-    const result = runWrapped(`log_debug "should not appear"`, { DEBUG: "" })
-    expect(result.log).toBe("")
-    expect(result.stdout).toBe("")
-    expect(result.stderr).toBe("")
-  })
-
   it("log_debug logs when DEBUG=true", () => {
-    const result = runWrapped(`log_debug "debug-msg"`, { DEBUG: "true" })
+    const result = runInjected(`log_debug "debug-msg"`, { DEBUG: "true" })
     expect(logLines(result.log)).toEqual(["[DEBUG] debug-msg"])
   })
 
-  it("log_* calls inside a function don't leak into its $(...) capture", () => {
-    const result = runWrapped(
-      `set -euo pipefail
-       get_json() {
-         log_info "info-msg"
-         log_warn "warn-msg"
-         log_error "err-msg"
-         log_debug "debug-msg"
-         echo '{"ok":true}'
-       }
-       json=$(get_json)
-       echo "json=[$json]"`,
-      { DEBUG: "true" },
-    )
-    expect(result.exitCode).toBe(0)
-    expect(result.stdout).toBe('json=[{"ok":true}]\n')
-    expect(result.stderr).toBe("")
-    expect(logLines(result.log)).toEqual([
-      "[INFO]  info-msg",
-      "[WARN]  warn-msg",
-      "[ERROR] err-msg",
-      "[DEBUG] debug-msg",
-    ])
-  })
-
   it("the helpers write to stderr when RUNBOOK_LOG is unset", () => {
-    const result = runWrapped(
+    const result = runInjected(
       `log_info "info-msg"
        echo out
        log_error "err-msg"`,
@@ -635,7 +493,7 @@ skipIfNoBash("wrapBashScript (real bash)", () => {
   })
 
   it("the helpers write to stderr when RUNBOOK_LOG can't be written, even under set -e", () => {
-    const result = runWrapped(
+    const result = runInjected(
       `set -euo pipefail
        log_info "info-msg"
        log_error "err-msg"
@@ -645,12 +503,6 @@ skipIfNoBash("wrapBashScript (real bash)", () => {
     expect(result.exitCode).toBe(0)
     expect(result.stdout).toBe("still running\n")
     expect(logLines(result.stderr)).toEqual(["[INFO]  info-msg", "[ERROR] err-msg"])
-  })
-
-  it("the wrapper leaves the script's stdout and stderr apart", () => {
-    const result = runWrapped(`echo out\necho err >&2`)
-    expect(result.stdout).toBe("out\n")
-    expect(result.stderr).toBe("err\n")
   })
 
   it("scripts/logging.sh writes the same lines as the injected helpers", () => {
@@ -667,64 +519,23 @@ skipIfNoBash("wrapBashScript (real bash)", () => {
     ]
     const unwritable = { RUNBOOK_LOG: "/nonexistent-runbooks-log-dir/runbook.log" }
     const loggingSh = nodePath.resolve(import.meta.dirname, "../../../../../../scripts/logging.sh")
-    const tmp = makeTmp()
-    try {
-      const logFiles = makeLogFiles(tmp)
-      const runLocal = (env: Record<string, string>) =>
-        spawnSync("/bin/bash", ["-c", `source "$1"\n${calls}`, "_", loggingSh], {
-          encoding: "utf8",
-          env: { ...cleanEnv(), DEBUG: "true", ...env },
-        })
+    const local = runSourcing(loggingSh, calls, { DEBUG: "true" })
+    const injected = runInjected(calls, { DEBUG: "true" })
+    expect(local.exitCode).toBe(0)
+    expect(local.stdout).toBe("")
+    expect(local.stderr).toBe("")
+    expect(logLines(local.log)).toEqual(expected)
+    expect(local.levelLogs).toBe("")
+    expect(logLines(injected.log)).toEqual(expected)
 
-      const local = runLocal(logFiles.env)
-      const injected = runWrapped(calls, { DEBUG: "true" })
-      expect(local.status).toBe(0)
-      expect(local.stdout).toBe("")
-      expect(local.stderr).toBe("")
-      const localLogs = logFiles.read()
-      expect(logLines(localLogs.log)).toEqual(expected)
-      expect(localLogs.levelLogs).toBe("")
-      expect(logLines(injected.log)).toEqual(expected)
-
-      for (const env of [{}, unwritable]) {
-        const outside = runLocal(env)
-        const injectedOutside = runWrapped(calls, { DEBUG: "true", ...env }, { logFiles: false })
-        expect(outside.status).toBe(0)
-        expect(outside.stdout).toBe("")
-        expect(logLines(outside.stderr)).toEqual(expected)
-        expect(injectedOutside.exitCode).toBe(0)
-        expect(logLines(injectedOutside.stderr)).toEqual(expected)
-      }
-    } finally {
-      nodeFs.rmSync(tmp, { recursive: true, force: true })
+    for (const env of [{}, unwritable]) {
+      const outside = runSourcing(loggingSh, calls, { DEBUG: "true", ...env }, { logFiles: false })
+      const injectedOutside = runInjected(calls, { DEBUG: "true", ...env }, { logFiles: false })
+      expect(outside.exitCode).toBe(0)
+      expect(outside.stdout).toBe("")
+      expect(logLines(outside.stderr)).toEqual(expected)
+      expect(injectedOutside.exitCode).toBe(0)
+      expect(logLines(injectedOutside.stderr)).toEqual(expected)
     }
-  })
-
-  it("captures multi-line env values via NUL-delimited env -0", () => {
-    const result = runWrapped(
-      `export MULTILINE=$'line1\nline2\nline3'
-       echo set`,
-    )
-    expect(result.exitCode).toBe(0)
-    expect(result.capturedEnv).not.toBeNull()
-    expect(result.capturedEnv!.MULTILINE).toBe("line1\nline2\nline3")
-  })
-
-  it("captures the working directory the user cd'd into", () => {
-    const tmp = nodeFs.realpathSync(nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), "pwd-test-")))
-    try {
-      const result = runWrapped(`cd ${JSON.stringify(tmp)}\necho here`)
-      expect(result.exitCode).toBe(0)
-      // bash's pwd may return either the symlink path or its realpath, depending on the platform.
-      expect(nodeFs.realpathSync(result.capturedPwd!)).toBe(tmp)
-    } finally {
-      nodeFs.rmSync(tmp, { recursive: true, force: true })
-    }
-  })
-
-  it("preserves the user's exit code through the EXIT trap chain", () => {
-    const result = runWrapped(`exit 42`)
-    expect(result.exitCode).toBe(42)
-    expect(result.capturedEnv).not.toBeNull()
   })
 })
