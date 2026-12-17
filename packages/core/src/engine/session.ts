@@ -4855,8 +4855,17 @@ const openSession = Effect.fnUntraced(function* (
       })
     })
 
-  const formsReadBy = (slot: Slot): ReadonlyArray<Form | undefined> =>
-    valueSourcesOf(slot.node).map((index) => readFormAt(index))
+  const formsReadBy = (slot: Slot): ReadonlyArray<Form | undefined> => {
+    const walked = new Set<number>()
+    const walk = (index: number) => {
+      if (walked.has(index)) return
+      walked.add(index)
+      const node = document.blocks[index]
+      if (node !== undefined) for (const from of inputsReadBy(node, blockIndices)) walk(from.index)
+    }
+    for (const index of valueSourcesOf(slot.node)) walk(index)
+    return Array.from(walked, (index) => readFormAt(index))
+  }
 
   const upstreamOf = (slot: Slot): ReadonlyArray<Upstream> => {
     const indices = new Set<number>()
@@ -6741,12 +6750,7 @@ const openSession = Effect.fnUntraced(function* (
             const held = approve
               ? approvalsAsked().find((candidate) => candidate.approval.approval === approval)
               : undefined
-            return held?.asked._tag === "run"
-              ? Effect.andThen(
-                  rendersEnd(() => readsRendering(held.slot.id)),
-                  recheckTenants(held.slot),
-                )
-              : Effect.void
+            return held?.asked._tag === "run" ? recheckTenants(held.slot) : Effect.void
           }),
         ),
         lock.withPermit(
@@ -6870,6 +6874,7 @@ const openSession = Effect.fnUntraced(function* (
           })
           yield* Scope.close(scope, Exit.void)
           yield* update((emit) => emit({ _tag: "SessionClosed" }))
+          forgetCompiledLists()
           closeState = "closed"
           yield* saver.close(log.end()).pipe(Effect.catch(logStoreError))
         }),
