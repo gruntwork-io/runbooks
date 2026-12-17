@@ -34,7 +34,7 @@ import {
 } from "./review.ts"
 import { makeRepositoriesStore, type RepositoriesRead } from "./repositories.ts"
 import { Counted, PendingLabel, RepositoryView, type Tab } from "./repository.tsx"
-import { KeptCards, KeptTree, PendingTab, useKeptWithin } from "./pending.tsx"
+import { KeptCards, KeptTree, PendingTab, useKeptCountWithin, useKeptWithin } from "./pending.tsx"
 import { makePendingStore, PendingContext } from "./pendingStore.ts"
 import { holdsFolder, within } from "./pendingText.ts"
 import {
@@ -69,6 +69,9 @@ const isWide = () => wideQuery()?.matches ?? true
 
 export const countText = (count: number): string =>
   `${count} ${count === 1 ? "file" : "files"} generated`
+
+const keptText = (count: number): string =>
+  `${count} kept as you changed ${count === 1 ? "it" : "them"}`
 
 export function FilesSplit({
   engine,
@@ -415,6 +418,7 @@ function Generated({
 }) {
   const [scroller, setScroller] = useState<HTMLElement | null>(null)
   const kept = useKeptWithin(generated.folder)
+  const keptCount = useKeptCountWithin(generated.folder)
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
   const [selected, setSelected] = useState<string | undefined>(undefined)
   const [cards, setCards] = useState<ReadonlyMap<string, boolean>>(new Map())
@@ -479,6 +483,12 @@ function Generated({
     <section className="files-generated files-with-tree" data-testid="filetree-generated">
       <p className="files-count">
         <span className="files-count-text">{countText(generated.files.length)}</span>
+        {keptCount > 0 ? (
+          <>
+            <span aria-hidden> · </span>
+            <span className="files-kept-count">{keptText(keptCount)}</span>
+          </>
+        ) : null}
         {marks.size > 0 ? (
           <>
             <span aria-hidden> · </span>

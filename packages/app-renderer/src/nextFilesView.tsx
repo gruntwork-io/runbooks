@@ -16,6 +16,7 @@ import {
   type BlockId,
   type BlockNotice,
   noticeOf,
+  reasonPhrase,
   type Written,
   writtenLine,
 } from "./files/pendingText.ts"
@@ -261,8 +262,12 @@ export function NextFileBody({ diff }: { readonly diff: NextFileDiff }) {
           {`The view shows at most ${LIMITS.maxNextFilesLines.toLocaleString("en-US")} lines and ${sizeText(LIMITS.maxNextFilesChars)} of diffs at once, so this file's isn't shown.`}
         </p>
       )
-    case "Unreadable":
-      return <p className="files-note">{`Can't show this file's diff: ${diff.reason}`}</p>
+    case "Unreadable": {
+      const cause = reasonPhrase(diff.reason)
+      return (
+        <p className="files-note">{`Can't show this file's diff${cause === undefined ? "" : `: ${cause}`}.`}</p>
+      )
+    }
     default: {
       const unhandled: never = diff
       throw new Error(`The view has no diff for ${JSON.stringify(unhandled)}.`)

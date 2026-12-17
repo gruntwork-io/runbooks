@@ -1910,6 +1910,14 @@ export const OutputPath = Schema.NonEmptyString.check(
   }),
 )
 
+/** The reasons a next file's diff is `Unreadable`, each a fixed phrase the window words itself. */
+export const NEXT_FILE_UNREADABLE = {
+  permissionDenied: "Permission denied.",
+  notAFile: "It is not a file.",
+  outsideItsFolder: "It leads outside its folder.",
+  notRead: "It could not be read.",
+} as const
+
 export const NextFileDiff = Schema.Union([
   Schema.TaggedStruct("Lines", {
     lines: Schema.Array(DiffLine).check(Schema.isMaxLength(LIMITS.maxNextFileLines)),

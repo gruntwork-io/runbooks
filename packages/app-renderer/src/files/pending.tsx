@@ -219,7 +219,7 @@ function PendingGroupView({
           {said}
         </p>
       )}
-      <FolderPath folder={next.folder} />
+      <FolderPath folder={next.folder} within="session" />
       <TreeSplit
         heading="Pending"
         tree={
@@ -427,12 +427,14 @@ function NextFileEntry({
 
 function SidesBody({ file, yours }: { readonly file: NextFile; readonly yours: boolean }) {
   const { diff } = file
-  if (diff._tag === "Unreadable")
+  if (diff._tag === "Unreadable") {
+    const cause = reasonPhrase(diff.reason)
     return (
       <p className="pending-unreadable">
-        {`Runbooks can't read this file (${reasonPhrase(diff.reason)}), so it can't show how it differs.`}
+        {`Runbooks can't read this file${cause === undefined ? "" : ` (${cause})`}, so it can't show how it differs.`}
       </p>
     )
+  }
   if (diff._tag !== "Lines" || diff.lines.length === 0) return <NextFileBody diff={diff} />
   const sides = sidesOf(diff.lines)
   const more = diff.more === undefined ? null : <MoreLinesNote more={diff.more} />

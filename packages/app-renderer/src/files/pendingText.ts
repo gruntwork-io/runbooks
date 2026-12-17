@@ -4,6 +4,7 @@ import {
   type EditedFiles,
   markedOneLine,
   type NextFile,
+  NEXT_FILE_UNREADABLE,
   type NextFiles,
   type NextFilesVersion,
 } from "@runbooks/core/protocol"
@@ -381,7 +382,11 @@ export function sidesOf(lines: ReadonlyArray<DiffLine>): Sides {
   return { yours, template }
 }
 
-export const reasonPhrase = (reason: string): string =>
-  markedOneLine(
-    reason.replace(/\.$/, "").replace(/^([A-Z])(?=[a-z])/, (first) => first.toLowerCase()),
-  )
+const UNREADABLE_CAUSE: ReadonlyMap<string, string> = new Map([
+  [NEXT_FILE_UNREADABLE.permissionDenied, "permission denied"],
+  [NEXT_FILE_UNREADABLE.notAFile, "it is not a file"],
+  [NEXT_FILE_UNREADABLE.outsideItsFolder, "it leads outside its folder"],
+])
+
+/** The words for why a next file can't be read, or none for a reason the window doesn't know. */
+export const reasonPhrase = (reason: string): string | undefined => UNREADABLE_CAUSE.get(reason)

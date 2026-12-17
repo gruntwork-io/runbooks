@@ -58,7 +58,7 @@ const checkPlace = (
   })
 
 /** Windows refuses a write over a read-only file with EPERM, where POSIX gives EACCES. */
-const isPermissionDenied = (cause: unknown): boolean =>
+export const isPermissionDenied = (cause: unknown): boolean =>
   Predicate.isObject(cause) && (cause["code"] === "EACCES" || cause["code"] === "EPERM")
 
 const copyOver = (fs: FileSystemShape, from: string, to: string) =>
