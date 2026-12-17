@@ -1,5 +1,6 @@
-import { ChevronRight } from "lucide-react"
-import { useState } from "react"
+import { CheckIcon, ChevronRight, Clock, Info } from "lucide-react"
+import { useContext, useState } from "react"
+import type { ViewRequest } from "@runbooks/blocks/viewMap"
 import {
   LIMITS,
   markedOneLine,
@@ -8,7 +9,17 @@ import {
   type NextFilesState,
   type NextFilesVersion,
 } from "@runbooks/core/protocol"
+import { Button } from "@runbooks/ui/button"
+import { useEditedFiles } from "./following.ts"
 import { ChangeIcon, changeWord, DiffTable, Proportion } from "./files/diffCard.tsx"
+import {
+  type BlockId,
+  type BlockNotice,
+  noticeOf,
+  type Written,
+  writtenLine,
+} from "./files/pendingText.ts"
+import { FilesRevealContext } from "./files/reveal.ts"
 import { plural, sizeText } from "./files/words.ts"
 import type { NextFilesShown } from "./nextFiles.ts"
 
@@ -16,7 +27,6 @@ export type UpdateOffer =
   | { readonly _tag: "Run" }
   | { readonly _tag: "Waiting" }
   | { readonly _tag: "Nothing" }
-  | { readonly _tag: "Update"; readonly version: NextFilesVersion }
 
 export function updateOffer(
   state: NextFilesState | undefined,
@@ -30,11 +40,7 @@ export function updateOffer(
     case "Failed":
       return { _tag: "Waiting" }
     case "Read":
-      return shown.next.files.length > 0
-        ? { _tag: "Update", version: shown.next.version }
-        : ended
-          ? { _tag: "Nothing" }
-          : { _tag: "Run" }
+      return shown.next.files.length === 0 && !ended ? { _tag: "Run" } : { _tag: "Nothing" }
     default: {
       const unhandled: never = shown
       throw new Error(`The view has no offer for ${JSON.stringify(unhandled)}.`)
@@ -45,6 +51,95 @@ export function updateOffer(
 const CHECKING = "Checking what Update would change…"
 
 export function NextFilesView({
+  block,
+  written,
+  state,
+  shown,
+  act,
+}: {
+  readonly block: BlockId | undefined
+  readonly written: Written | undefined
+  readonly state: NextFilesState | undefined
+  readonly shown: NextFilesShown | undefined
+  readonly act: (request: ViewRequest) => void
+}) {
+  const reveals = useContext(FilesRevealContext)
+  const choice = useEditedFiles()
+  const next =
+    state?._tag === "Rendered" && shown?._tag === "Read" && shown.next.files.length > 0
+      ? shown.next
+      : undefined
+  const notice = next === undefined ? undefined : noticeOf(next, choice)
+  const summary =
+    block === undefined || written === undefined || written.files === 0 ? null : (
+      <div className="block-written-row" role="status">
+        <CheckIcon aria-hidden />
+        <span>{writtenLine(written, next)}</span>
+        <Button
+          type="button"
+          variant="link"
+          size="sm"
+          onClick={() => reveals.request(block, "changed")}
+        >
+          Changed files
+        </Button>
+      </div>
+    )
+  return (
+    <>
+      {summary === null && notice === undefined ? null : (
+        <section className="block-written" aria-label="What the block wrote">
+          {summary}
+          {block === undefined || next === undefined || notice === undefined ? null : (
+            <NoticeRow notice={notice} block={block} version={next.version} act={act} />
+          )}
+        </section>
+      )}
+      <NextFilesNote state={state} shown={shown} />
+    </>
+  )
+}
+
+function NoticeRow({
+  notice: { tone, text, action },
+  block,
+  version,
+  act,
+}: {
+  readonly notice: BlockNotice
+  readonly block: BlockId
+  readonly version: NextFilesVersion
+  readonly act: (request: ViewRequest) => void
+}) {
+  const reveals = useContext(FilesRevealContext)
+  const Icon = tone === "kept" ? Info : Clock
+  return (
+    <div className="block-written-row" data-tone={tone} role="status">
+      <Icon aria-hidden />
+      <span>{text}</span>
+      {action === "accept" ? (
+        <Button
+          type="button"
+          size="sm"
+          onClick={() => act({ _tag: "RunBlock", nextFilesVersion: version })}
+        >
+          Accept all
+        </Button>
+      ) : (
+        <Button
+          type="button"
+          variant="link"
+          size="sm"
+          onClick={() => reveals.request(block, action === "pending" ? "pending" : "changed")}
+        >
+          {action === "pending" ? "Review in Pending" : "See them"}
+        </Button>
+      )}
+    </div>
+  )
+}
+
+function NextFilesNote({
   state,
   shown,
 }: {
@@ -80,25 +175,12 @@ function Read({ shown }: { readonly shown: NextFilesShown | undefined }) {
       </p>
     )
   if (shown._tag === "Failed") return <p className="next-files-note">{shown.line}</p>
-  const { files, total, folder } = shown.next
-  if (files.length === 0)
-    return (
-      <p className="next-files-note" role="status">
-        {`Nothing to update: the files in ${folder} are as it would write them.`}
-      </p>
-    )
-  const more = total - files.length
-  return (
-    <section className="next-files" aria-label="What Update would change">
-      <p className="next-files-summary" role="status">
-        {`Update would change ${plural(total, "file", "files")} in ${folder}:`}
-      </p>
-      {files.map((file) => (
-        <NextFileCard key={file.path} file={file} />
-      ))}
-      <MoreNextFiles more={more} />
-    </section>
-  )
+  const { files, folder } = shown.next
+  return files.length === 0 ? (
+    <p className="next-files-note" role="status">
+      {`Nothing to update: the files in ${folder} are as it would write them.`}
+    </p>
+  ) : null
 }
 
 export function MoreNextFiles({ more }: { readonly more: number }) {

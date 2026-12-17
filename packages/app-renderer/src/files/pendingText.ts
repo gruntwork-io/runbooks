@@ -164,7 +164,7 @@ export function statusOf(next: NextFiles, choice: EditedFiles): Status {
       rest:
         kinds.size === 1 && only !== undefined
           ? HELD_BECAUSE[only][waiting === 1 ? 0 : 1]
-          : "each one says why",
+          : "each is not as the block last wrote it",
       heldOnly,
     }
   }
@@ -177,6 +177,56 @@ export function statusOf(next: NextFiles, choice: EditedFiles): Status {
       undefined,
     heldOnly,
   }
+}
+
+export interface Written {
+  readonly files: number
+  readonly truncated: boolean
+}
+
+export function writtenLine(written: Written, next: NextFiles | undefined): string {
+  const files = plural(written.files, "file", "files")
+  const held = next?.held ?? 0
+  const kept = next?.kept ?? 0
+  return [
+    written.truncated ? `Wrote at least ${files}` : `Wrote ${files}`,
+    ...(held > 0 ? [`${held} held`] : []),
+    ...(kept > 0 ? [`kept ${kept} of yours`] : []),
+  ].join(" · ")
+}
+
+export interface BlockNotice {
+  readonly tone: "waits" | "held" | "kept"
+  readonly text: string
+  readonly action: "accept" | "pending" | "changed"
+}
+
+const WAITS_LINE = {
+  autoAcceptOff: (count: string) => `${count}: Auto-accept is off.`,
+  agentChange: (count: string) => `An AI agent changed the values: ${count} for you.`,
+  noPersonChange: (count: string) =>
+    `The runbook changed, or its session opened again: ${count} for you.`,
+} as const
+
+export function noticeOf(next: NextFiles, choice: EditedFiles): BlockNotice | undefined {
+  const waiting = waitingCount(next)
+  if (next.waits !== undefined)
+    return {
+      tone: "waits",
+      text: WAITS_LINE[next.waits](plural(waiting, "change waits", "changes wait")),
+      action: "accept",
+    }
+  const status = statusOf(next, choice)
+  if (status.heldOnly && status.rest !== undefined)
+    return { tone: "held", text: `${status.count}: ${status.rest}.`, action: "pending" }
+  const kept = next.kept ?? 0
+  if (waiting === 0 && kept > 0)
+    return {
+      tone: "kept",
+      text: `Kept ${plural(kept, "file", "files")} you changed${choice === "mine" ? ", as Always use mine says" : ""}.`,
+      action: "changed",
+    }
+  return undefined
 }
 
 const linesDiffer = (count: number): string =>
@@ -225,26 +275,26 @@ export interface Sides {
 export function sidesOf(lines: ReadonlyArray<DiffLine>): Sides {
   const yours: SideLine[] = []
   const template: SideLine[] = []
-  let ruled = false
+  let lineBreak = false
   for (const { kind, text } of lines) {
     switch (kind) {
       case "deletion":
         yours.push({ text, differs: true, ruleAbove: false, ruleBelow: false })
-        ruled = true
+        lineBreak = true
         break
       case "addition":
-        template.push({ text, differs: true, ruleAbove: ruled, ruleBelow: false })
-        ruled = false
+        template.push({ text, differs: true, ruleAbove: lineBreak, ruleBelow: false })
+        lineBreak = false
         break
       case "context":
         yours.push({ text, differs: false, ruleAbove: false, ruleBelow: false })
-        template.push({ text, differs: false, ruleAbove: ruled, ruleBelow: false })
-        ruled = false
+        template.push({ text, differs: false, ruleAbove: lineBreak, ruleBelow: false })
+        lineBreak = false
         break
     }
   }
   const last = template.at(-1)
-  if (ruled && last !== undefined) template[template.length - 1] = { ...last, ruleBelow: true }
+  if (lineBreak && last !== undefined) template[template.length - 1] = { ...last, ruleBelow: true }
   return { yours, template }
 }
 

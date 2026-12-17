@@ -8,6 +8,7 @@ import type {
   BlockView,
   CancelResult,
   DocumentView,
+  EditedFiles,
   EngineClient,
   EnterOutputsResult,
   KeepResult,
@@ -157,6 +158,12 @@ export function useInstructionMode(): boolean {
   const selectSetting = () => instructionModeOf(settings)
   const setting = useSyncExternalStore(settings.subscribe, selectSetting, selectSetting)
   return read ?? setting
+}
+
+export function useEditedFiles(): EditedFiles {
+  const { settings } = useContext(FollowingContext)
+  const select = () => settings.get()?.editedFiles ?? "template"
+  return useSyncExternalStore(settings.subscribe, select, select)
 }
 
 export function useShown(index: number): ShownView | undefined {

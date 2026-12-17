@@ -1,10 +1,10 @@
 import { Effect } from "effect"
 import { Info } from "lucide-react"
-import { type ReactNode, useContext, useState, useSyncExternalStore } from "react"
+import { type ReactNode, useContext, useState } from "react"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
 import { type EditedFiles, markedOneLine, type NextFile } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
-import { FollowingContext } from "../following.ts"
+import { FollowingContext, useEditedFiles } from "../following.ts"
 import { MoreLinesNote, MoreNextFiles, NextFileBody, NextFileCard } from "../nextFilesView.tsx"
 import { ScriptText } from "../scriptText.tsx"
 import { FolderPath } from "./copy.tsx"
@@ -34,12 +34,6 @@ import { keptGroupId, pendingGroupId } from "./reveal.ts"
 import { filesInTreeOrder, rowsOf, type TreeNode, treeOf } from "./tree.ts"
 import { TreeSplit } from "./treeSplit.tsx"
 import { plural } from "./words.ts"
-
-function useEditedFiles(): EditedFiles {
-  const { settings } = useContext(FollowingContext)
-  const select = () => settings.get()?.editedFiles ?? "template"
-  return useSyncExternalStore(settings.subscribe, select, select)
-}
 
 export function usePendingSummary(): PendingSummary {
   const groups = useContext(PendingContext)

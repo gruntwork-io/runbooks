@@ -557,13 +557,30 @@
   .block .block-log-part {
     @apply m-0 text-sm text-muted-foreground;
   }
-  .block .next-files {
-    @apply mb-3;
+  .block .block-written {
+    @apply mb-3 overflow-hidden rounded-md border border-border bg-background;
   }
-  .block .next-files > .files-card {
-    @apply mb-2;
+  .block .block-written-row {
+    @apply flex items-center gap-2.5 px-3 py-2 text-[13px] leading-[19px] [&>span]:min-w-0 [&>span]:flex-1 [&>svg]:size-4 [&>svg]:shrink-0 [&>button]:shrink-0;
   }
-  .block .next-files-summary,
+  .block .block-written-row:not([data-tone]) > svg {
+    @apply text-success;
+  }
+  .block .block-written-row[data-tone] {
+    @apply items-start [&>svg]:mt-0.5;
+  }
+  .block .block-written-row[data-tone]:not(:first-child) {
+    @apply border-t border-border;
+  }
+  .block .block-written-row[data-tone="waits"] {
+    @apply bg-info-muted text-info;
+  }
+  .block .block-written-row[data-tone="held"] {
+    @apply border-warning/30 bg-warning-muted text-warning-foreground [&>button]:font-semibold [&>button]:text-warning-foreground;
+  }
+  .block .block-written-row[data-tone="kept"] {
+    @apply text-foreground [&>svg]:text-muted-foreground;
+  }
   .block .next-files-note {
     @apply mb-2 text-sm text-muted-foreground;
   }
