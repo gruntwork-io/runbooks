@@ -122,6 +122,7 @@ import { said, saidBlock, saidPath } from "../domain/boilerplate/said.ts"
 import { refusedName } from "../document/writtenNames.ts"
 import { templateExpressionAt } from "../domain/boilerplate/templateString.ts"
 import { blockMarkdownTree } from "../document/markdown.ts"
+import { tickedItemsIn, tickedTree } from "../document/ticks.ts"
 import { nearest } from "../document/nearest.ts"
 import { blockName } from "../document/graph.ts"
 import {
@@ -206,6 +207,7 @@ import {
   ShownView,
   takenInInstructionMode,
   type ViewDataView,
+  type TickKey,
   type TrustResult,
   type TrustState,
   UnknownApproval,
@@ -305,6 +307,7 @@ import {
   type SavedEntered,
   type SavedKind,
   type SavedOutputs,
+  savedTicksOf,
   type SavedReview,
   type SavedRun,
   type SessionSaver,
@@ -1281,7 +1284,14 @@ function withNextRunShown(
   }
 }
 
+const ownerOf = (node: {
+  readonly id?: BlockId
+  readonly tag: string
+  readonly index: number
+}): string => node.id ?? `${node.tag}@${node.index}`
+
 function markdownOf(
+  owner: string,
   block: AnyBlock,
   props: Schema.Json | undefined,
   decoded: unknown,
@@ -1295,7 +1305,11 @@ function markdownOf(
     return made === undefined ? [] : [[name, made] as const]
   })
   const all = [...trees, ...nestedMarkdownOf(block, decoded, tree)]
-  return all.length === 0 ? undefined : Object.fromEntries(all)
+  return all.length === 0
+    ? undefined
+    : Object.fromEntries(
+        all.map(([name, made]) => [name, tickedTree(made, { block: owner, prop: name })]),
+      )
 }
 
 function nestedMarkdownOf(
@@ -1326,7 +1340,30 @@ function nestedMarkdownOf(
   })
 }
 
+const tickedItemsOf = (trees: ReadonlyArray<TreeNode | undefined>): ReadonlyMap<TickKey, boolean> =>
+  new Map(trees.flatMap((tree) => (tree === undefined ? [] : [...tickedItemsIn(tree)])))
+
+const shownTickedItems = (shown: ShownView | undefined): ReadonlyMap<TickKey, boolean> =>
+  shown === undefined
+    ? new Map()
+    : tickedItemsOf([shown.descriptionTree, ...Object.values(shown.markdown ?? {})])
+
+const authoredTicksOf = ({
+  tree,
+  blocks,
+}: Pick<DocumentView, "tree" | "blocks">): ReadonlyMap<TickKey, boolean> =>
+  tickedItemsOf([
+    tree,
+    ...blocks.flatMap((block) => [
+      block.descriptionTree,
+      ...Object.values(block._tag === "Configured" ? (block.markdown ?? {}) : {}),
+    ]),
+  ])
+
 const viewDataDoesOf = (block: AnyBlock): string | undefined => viewDataOf(block)?.does
+
+const tickedAt = (tree: TreeNode | undefined, block: string, prop: string): TreeNode | undefined =>
+  tree === undefined ? undefined : tickedTree(tree, { block, prop })
 
 const descriptionTreeOf = (
   node: BlockNode,
@@ -1335,7 +1372,7 @@ const descriptionTreeOf = (
 ): TreeNode | undefined =>
   description === undefined || (node._tag === "Configured" && node.class === "display")
     ? undefined
-    : tree(description)
+    : tickedAt(tree(description), ownerOf(node), "description")
 
 function documentViewOf(
   document: RunbookDocument,
@@ -1379,7 +1416,7 @@ function documentViewOf(
           ? { _tag: "Misconfigured", ...placed, class: "display", ...page, errors: node.errors }
           : { _tag: "Misconfigured", ...placed, class: node.class, errors: node.errors }
       const sent = props.get(node.index)
-      const markdown = markdownOf(block, sent, node.props, blockMarkdownTree)
+      const markdown = markdownOf(ownerOf(node), block, sent, node.props, blockMarkdownTree)
       const content = {
         ...(sent === undefined ? {} : { props: sent }),
         ...(markdown === undefined ? {} : { markdown }),
@@ -2138,6 +2175,7 @@ export interface Session {
     block: BlockId,
     done: boolean,
   ) => Effect.Effect<void, UnknownSession | UnknownBlock>
+  readonly tick: (tick: TickKey, ticked: boolean) => Effect.Effect<void, UnknownSession>
   readonly confirmValues: (
     block: BlockId,
     origin: Origin,
@@ -2523,6 +2561,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   let review: SavedReview | undefined
   let savedReview: SavedReview | undefined
+  let authoredTicks = authoredTicksOf(documentView)
+  let savedTicks: ReadonlyMap<TickKey, boolean> = resume?.ticks ?? new Map()
+  let ticks = savedTicks
   let savedRunbook = document.hash.runbook
   let sessionName = options.name
   let savedName = sessionName
@@ -2612,6 +2653,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           const reviewed = review
           write(saver.review(reviewed), () => {
             savedReview = reviewed
+          })
+        }
+        if (ticks !== savedTicks) {
+          const ticked = ticks
+          write(saver.ticks(savedTicksOf(ticked)), () => {
+            savedTicks = ticked
           })
         }
         for (const block of removedSaved)
@@ -3328,6 +3375,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       shows === undefined || filled === undefined
         ? undefined
         : markdownOf(
+            ownerOf(shows.node),
             shows.node.block,
             shows.written,
             shows.node.props,
@@ -3689,7 +3737,18 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       const before = blockRecord.shownLogged
       if (shown === undefined || (before !== undefined && sameShown(before, shown))) return []
       blockRecord.shownLogged = shown
-      return [{ _tag: "ShownChanged", shown }]
+      const drawnBefore = shownTickedItems(before)
+      const drawnNow = Array.from(shownTickedItems(shown).keys()).filter(
+        (tick) => !drawnBefore.has(tick) && ticks.has(tick),
+      )
+      return [
+        { _tag: "ShownChanged", shown },
+        ...drawnNow.map((tick): EngineEvent => ({
+          _tag: "TickChanged",
+          tick,
+          ticked: ticks.get(tick) === true,
+        })),
+      ]
     })
     movedPlaces.clear()
     return changes
@@ -4246,6 +4305,22 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         }).pipe(Effect.onExit(() => (taken ? Effect.void : Scope.close(held, Exit.void))))
       })
     })
+
+  const loggedShown = (): ReadonlyArray<ShownView> =>
+    Array.from(records.values())
+      .flatMap(({ shownLogged }) => (shownLogged === undefined ? [] : [shownLogged]))
+      .sort((a, b) => a.index - b.index)
+
+  const drawnTicks = (): ReadonlyMap<TickKey, boolean> =>
+    new Map([...loggedShown().flatMap((shown) => [...shownTickedItems(shown)]), ...authoredTicks])
+
+  const authoredTickOf = (tick: TickKey): boolean | undefined => drawnTicks().get(tick)
+
+  const viewTicks = (): Pick<SessionView, "ticks"> => {
+    const drawn = drawnTicks()
+    const kept = Array.from(ticks).filter(([tick]) => drawn.has(tick))
+    return kept.length === 0 ? {} : { ticks: Object.fromEntries(kept) }
+  }
 
   const update = <A>(
     change: (emit: (event: EngineEvent) => void, at: DateTime.Utc) => A,
@@ -5616,6 +5691,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           texts = next.texts
           fileBytes = next.fileBytes
           documentView = documentViewOf(read.document, read.props, next.texts)
+          authoredTicks = authoredTicksOf(documentView)
           slots = nextSlots
           blockIndices = blockIndicesOf(read.document)
           enclosing = enclosingConditions(read.document)
@@ -5734,9 +5810,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ...lastLogged(),
       trust: trustState(),
       blocks: inOnePass(() => slots.map(summaryOf)),
-      shown: Array.from(records.values())
-        .flatMap(({ shownLogged }) => (shownLogged === undefined ? [] : [shownLogged]))
-        .sort((a, b) => a.index - b.index),
+      shown: loggedShown(),
       warnings: document.warnings,
       ...(resume === undefined ? {} : { resumed: resume.resumed }),
       ...(previousFinished === undefined ? {} : { previousFinished }),
@@ -5744,6 +5818,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ...(unwatched === undefined ? {} : { unwatched }),
       ...(notSaved === undefined ? {} : { notSaved }),
       ...(finishedBy === undefined ? {} : { finished: finishedBy.finished }),
+      ...viewTicks(),
     }),
 
     documentView: () => documentView,
@@ -6236,6 +6311,24 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             blockRecord.markedDone = done
             emit(markedDoneChanged(slot))
             if (done) finishBy(slot, at)
+          })
+        }),
+      ),
+
+    tick: (tick, ticked) =>
+      lock.withPermit(
+        Effect.gen(function* () {
+          yield* notClosing
+          yield* update((emit) => {
+            const authored = authoredTickOf(tick)
+            if (authored === undefined) return
+            if ((ticks.get(tick) ?? authored) === ticked)
+              return emit({ _tag: "TickChanged", tick, ticked })
+            const next = new Map(ticks)
+            if (ticked === authored) next.delete(tick)
+            else next.set(tick, ticked)
+            ticks = next
+            emit({ _tag: "TickChanged", tick, ticked })
           })
         }),
       ),

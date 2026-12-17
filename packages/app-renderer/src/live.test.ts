@@ -7,6 +7,7 @@ import {
   RunApproval,
   SessionId,
   Settings,
+  TickKey,
 } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { dies, type FakeMain, fails, fakeMain, streamBuffer } from "./fakeMain.ts"
@@ -1171,6 +1172,54 @@ describe("the window following a session", () => {
           event({ _tag: "TrustChanged", trust: { trusted: true, hash: HASH } }),
         ])
         expect(yield* next).not.toHaveProperty("notSaved")
+      }),
+    )
+  })
+
+  it("shows the ticks its view gives, then each TickChanged's, an item put back included, and reads them again when its events jump", async () => {
+    const first = Schema.decodeSync(TickKey)("a".repeat(16))
+    const second = Schema.decodeSync(TickKey)("b".repeat(16))
+    let session: Record<string, unknown> = { ticks: { [first]: true } }
+    const main = fakeMain((tag, payload) =>
+      answering({ greet: task("greet") }, session)(tag, payload),
+    )
+    await following(main, (next) =>
+      Effect.gen(function* () {
+        expect((yield* next).ticks).toEqual(new Map([[first, true]]))
+        main.stream("Events", [
+          event({ _tag: "TickChanged", tick: second, ticked: false }),
+          event({ _tag: "TickChanged", tick: first, ticked: false }),
+        ])
+        expect((yield* next).ticks).toEqual(
+          new Map([
+            [first, false],
+            [second, false],
+          ]),
+        )
+        main.stream("Events", [
+          event({ _tag: "TrustChanged", trust: { trusted: true, hash: HASH } }),
+        ])
+        expect((yield* next).ticks).toEqual(
+          new Map([
+            [first, false],
+            [second, false],
+          ]),
+        )
+        session = { sequence: 9, ticks: { [second]: true } }
+        nextEventIs(9)
+        main.stream("Events", [
+          event({ _tag: "TrustChanged", trust: { trusted: true, hash: HASH } }),
+        ])
+        expect((yield* next).ticks).toEqual(new Map([[second, true]]))
+      }),
+    )
+  })
+
+  it("has no ticks when its view lists none", async () => {
+    const main = fakeMain(answering({ greet: task("greet") }))
+    await following(main, (next) =>
+      Effect.gen(function* () {
+        expect(yield* next).not.toHaveProperty("ticks")
       }),
     )
   })

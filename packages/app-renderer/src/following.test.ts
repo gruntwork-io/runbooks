@@ -1,6 +1,13 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Queue, Schema } from "effect"
-import { BlockId, DocumentView, LIMITS, SessionId, Settings } from "@runbooks/core/protocol"
+import {
+  BlockId,
+  DocumentView,
+  LIMITS,
+  SessionId,
+  Settings,
+  TickKey,
+} from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { dies, type FakeMain, fakeMain, fails } from "./fakeMain.ts"
 import { followingOf } from "./following.ts"
@@ -220,6 +227,34 @@ describe("marking a block done, as the person", () => {
     const died = await said(dies({ name: "Error", message: "boom" }))
     expect(died).toStartWith("The engine failed")
     expect(died).toContain("boom")
+  })
+})
+
+describe("ticking a task-list item, as the person", () => {
+  const TICK = Schema.decodeSync(TickKey)("0123456789abcdef")
+  const ticking = async (answer: unknown, ticked: boolean) => {
+    const main = mainPicking({ _tag: "Cancelled" }, { TickItem: answer })
+    await following(main, (followed) => followed.tick(TICK, ticked))
+    return main.asked.filter(({ tag }) => tag === "TickItem")
+  }
+
+  it("sends the item's key with whether to tick it or untick it", async () => {
+    expect(await ticking(null, true)).toEqual([
+      { tag: "TickItem", payload: { session: SESSION, tick: TICK, ticked: true } },
+    ])
+    expect(await ticking(null, false)).toEqual([
+      { tag: "TickItem", payload: { session: SESSION, tick: TICK, ticked: false } },
+    ])
+  })
+
+  it("says nothing when the engine refuses it, as for a session that closed or a command it takes from no window", async () => {
+    expect(await ticking(fails({ _tag: "UnknownSession", session: SESSION }), true)).toHaveLength(1)
+    expect(
+      await ticking(
+        fails({ _tag: "Forbidden", command: "TickItem", origin: "agent", reason: "personOnly" }),
+        true,
+      ),
+    ).toHaveLength(1)
   })
 })
 

@@ -53,6 +53,8 @@ Task lists:
 - [ ] Another task
 ```
 
+A tick you make on a task-list item is saved with the [session](/commands/sessions/#the-sessions-history), and comes back when you open the session again. Runbooks finds the item by its text, the heading above it and the text of the items it is nested under, so editing an item's text clears its tick, and so does moving it to another section or renaming that heading. Two items with the same text under the same heading keep their ticks in the order they are written. A tick counts toward no [progress](/authoring/blocks/#progress), and an agent can read it but not set it.
+
 ### Links
 
 ```markdown

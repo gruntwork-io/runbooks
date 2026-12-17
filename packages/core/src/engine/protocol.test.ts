@@ -225,6 +225,7 @@ const Handlers = EngineProtocol.toLayer({
   SetValues: unused,
   EnterOutputs: unused,
   MarkDone: unused,
+  TickItem: unused,
   ConfirmValues: unused,
   RunBlock: ({ session: id }) =>
     id === session
@@ -4132,6 +4133,7 @@ describe("the engine's events", () => {
       "ApprovalRequested",
       "ApprovalResolved",
       "Warning",
+      "TickChanged",
       "SessionRenamed",
       "SessionClosed",
     ])

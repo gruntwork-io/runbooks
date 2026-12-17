@@ -36,7 +36,7 @@ import {
 } from "../errors/index.ts"
 import { ContentHash } from "../document/contentHash.ts"
 import { envNameProblem } from "../document/envName.ts"
-import { TreeNode } from "../document/tree.ts"
+import { TickKey, TreeNode } from "../document/tree.ts"
 import { INVISIBLE_CHARACTER } from "../document/invisible.ts"
 import { PlanSummary } from "../domain/plan/summary.ts"
 import { RUN_ENV_LIMITS } from "./envLimits.ts"
@@ -47,7 +47,7 @@ export { CliInstallError } from "../errors/index.ts"
 
 export { MarkdownNotPreviewed, PreviewFailed } from "../errors/index.ts"
 
-export { MarkdownPart } from "../document/tree.ts"
+export { MarkdownPart, TickKey } from "../document/tree.ts"
 
 export {
   hasChanges,
@@ -1005,6 +1005,7 @@ export const SessionView = Schema.Struct({
   unwatched: Schema.optionalKey(Unwatched),
   notSaved: Schema.optionalKey(NotSaved),
   finished: Schema.optionalKey(Finished),
+  ticks: Schema.optionalKey(Schema.Record(TickKey, Schema.Boolean)),
 })
 export type SessionView = typeof SessionView.Type
 
@@ -1513,6 +1514,7 @@ export const EngineEvent = Schema.Union([
     block: BlockId,
     markedDone: Schema.optionalKey(Schema.Literal(true)),
   }),
+  Schema.TaggedStruct("TickChanged", { tick: TickKey, ticked: Schema.Boolean }),
   Schema.TaggedStruct("SessionFinished", { block: BlockId }),
   Schema.TaggedStruct("SessionRenamed", { name: Schema.String }),
   Schema.TaggedStruct("SessionClosed", {}),
@@ -2118,6 +2120,11 @@ export class MarkDone extends Rpc.make("MarkDone", {
   error: Schema.Union([UnknownSession, UnknownBlock, Forbidden]),
 }) {}
 
+export class TickItem extends Rpc.make("TickItem", {
+  payload: { ...session, tick: TickKey, ticked: Schema.Boolean },
+  error: Schema.Union([UnknownSession, Forbidden]),
+}) {}
+
 export class ConfirmValues extends Rpc.make("ConfirmValues", {
   payload: block,
   success: Schema.Array(FieldView),
@@ -2394,6 +2401,7 @@ export const EngineProtocol = RpcGroup.make(
   SetValues,
   EnterOutputs,
   MarkDone,
+  TickItem,
   ConfirmValues,
   RunBlock,
   CancelBlock,
@@ -2448,6 +2456,7 @@ export const PERSON_ONLY = [
   "GetNextFiles",
   "EnterOutputs",
   "MarkDone",
+  "TickItem",
   "Lookup",
   "PreviewMarkdown",
   "ResolveApproval",
@@ -2511,6 +2520,7 @@ export function takenInInstructionMode(request: InstructionModeRequest): boolean
     case "SetValues":
     case "EnterOutputs":
     case "MarkDone":
+    case "TickItem":
     case "ConfirmValues":
     case "ReloadFiles":
     case "WaitForBlock":
