@@ -515,6 +515,7 @@ type RunState =
       readonly outputs: ReadonlyMap<string, Held<string>>
       readonly env: ReadonlyMap<string, Redacted.Redacted<string>>
       readonly repository: Option.Option<RepositoryRef>
+      readonly checkedOut: Option.Option<string>
     }
   | {
       readonly _tag: "Failed"
@@ -1853,6 +1854,10 @@ function savedRunOf(run: Run): SavedRun {
             path: ref.path,
             remoteUrl: Option.getOrNull(ref.remoteUrl),
             ...Option.match(ref.branch, { onNone: () => ({}), onSome: (branch) => ({ branch }) }),
+            ...Option.match(state.checkedOut, {
+              onNone: () => ({}),
+              onSome: (checkedOut) => ({ checkedOut }),
+            }),
           }),
         }),
         log: savedLogOf(log.slice(log.start()), log.end()),
@@ -1962,6 +1967,7 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
               ...unlistedIf(slot),
             }),
           ),
+          checkedOut: Option.fromUndefinedOr(saved.repository?.checkedOut),
         },
         {
           ...saved.log,
@@ -3232,9 +3238,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     return undefined
   }
 
-  const repositoryFor = (slot: Slot): Option.Option<RepositoryRef> => {
+  const repositoryRunOf = (slot: Slot): Run | undefined => {
     const wait = slot.waits.find(({ blocker }) => blocker.capability === "repository")
-    const state = wait === undefined ? undefined : runAt(wait.target)?.state
+    return wait === undefined ? undefined : runAt(wait.target)
+  }
+
+  const repositoryFor = (slot: Slot): Option.Option<RepositoryRef> => {
+    const state = repositoryRunOf(slot)?.state
     return state?._tag === "Done" ? state.repository : Option.none()
   }
 
@@ -4705,7 +4715,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       const answer = yield* Effect.exit(
         runner.checkResumed(block, props, {
           env,
-          repository: state.repository,
+          repository: Option.map(state.repository, (ref) => ({
+            ...ref,
+            branch: Option.orElse(state.checkedOut, () => ref.branch),
+          })),
           ...(run.findings === undefined ? {} : { findings: run.findings }),
           ...Option.match(repositoryFor(run.slot), {
             onNone: () => ({}),
@@ -5086,7 +5099,35 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       run.log.push(lines)
     })
 
-  const record = (run: Run, runnable: Runnable, batch: ReadonlyArray<TaskEvent<string, unknown>>) =>
+  const leaveRepositoryOn = (run: Run, branch: string) =>
+    update(() => {
+      const owner = repositoryRunOf(run.slot)
+      if (run.state._tag !== "Running" || owner?.state._tag !== "Done") return
+      if (Option.isSome(owner.state.repository))
+        owner.state = { ...owner.state, checkedOut: Option.some(branch) }
+    })
+
+  const record = (
+    run: Run,
+    runnable: Runnable,
+    batch: ReadonlyArray<TaskEvent<string, unknown>>,
+  ) => {
+    const left = Arr.findLast(batch, (event) =>
+      event._tag === "CheckedOut" ? Option.some(event.branch) : Option.none(),
+    )
+    return Effect.andThen(
+      recordRunning(run, runnable, batch),
+      runnable.node.block.repository === undefined && Option.isSome(left)
+        ? leaveRepositoryOn(run, left.value)
+        : Effect.void,
+    )
+  }
+
+  const recordRunning = (
+    run: Run,
+    runnable: Runnable,
+    batch: ReadonlyArray<TaskEvent<string, unknown>>,
+  ) =>
     updateRunning((emit, at) => {
       const state = run.state
       if (state._tag !== "Running") return
@@ -5118,7 +5159,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             break
           }
           case "CheckedOut":
-            state.branch = Option.some(event.branch)
+            if (runnable.node.block.repository !== undefined)
+              state.branch = Option.some(event.branch)
             break
         }
       }
@@ -5179,6 +5221,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             branch: state.branch,
             ...unlistedIf(run.slot),
           })),
+          checkedOut: Option.none(),
         }
         run.fromEarlierRun = false
         if (isCurrent(run))
