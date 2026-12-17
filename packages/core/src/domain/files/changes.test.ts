@@ -12,7 +12,6 @@ const FOLDER = "/work/s1/infra"
 
 const MAIN_TF = 'provider "aws" {\n  region = "us-east-1"\n}\n'
 
-/** A tracked file's entry in git's diff against the commit, as GitClient gives it. */
 const tracked = (path: string, committed: string | undefined, counts = [0, 0]): DiffEntry => ({
   path,
   changeType: "modified",
@@ -22,7 +21,6 @@ const tracked = (path: string, committed: string | undefined, counts = [0, 0]): 
   isBinary: false,
 })
 
-/** A tracked file's line counts as git gives them (`GitClient.diffCounts`). */
 const counted = (path: string, [additions, deletions]: [number, number], isBinary = false) => ({
   path,
   additions,
@@ -31,15 +29,12 @@ const counted = (path: string, [additions, deletions]: [number, number], isBinar
 })
 
 interface Repository {
-  /** The files on disk, by their path in the repository. */
   readonly files: Record<string, string | Uint8Array>
   readonly status: ReadonlyArray<StatusEntry>
-  /** git's diff against the commit, of the whole repository or of one path. */
   readonly diff?: GitClientShape["diff"]
   readonly change?: (fs: FileSystemShape) => Partial<FileSystemShape>
 }
 
-/** What the engine reads of a repository holding `files`, of which git says `status` changed. */
 const read = ({ files, status, diff, change = () => ({}) }: Repository) => {
   const base = testFileSystem(
     Object.fromEntries(
@@ -63,7 +58,6 @@ const read = ({ files, status, diff, change = () => ({}) }: Repository) => {
   )
 }
 
-/** Each file's path, change and diff's tag. */
 const tags = (changes: RepositoryChanges) =>
   changes.files.map(({ path, change, diff }) => [path, change, diff._tag])
 
@@ -120,7 +114,6 @@ describe("reading a repository's changed files", () => {
       ],
       total: 3,
     })
-    // What the engine gives, the protocol takes.
     expect(Schema.decodeUnknownSync(RepositoryChanges)(changes)).toEqual(changes)
   })
 
@@ -261,7 +254,6 @@ describe("reading a repository's changed files", () => {
   })
 
   it("counts a version's bytes, not its characters, against the bound", async () => {
-    // Two bytes a character in UTF-8: half the bound in characters is the bound in bytes.
     const wide = "é".repeat(LIMITS.maxRepositoryFileBytes / 2 + 1)
     const changes = await read({
       files: { "wide.txt": "x\n" },
@@ -276,7 +268,6 @@ describe("reading a repository's changed files", () => {
     const paths = Array.from({ length: count }, (_, i) => `f${String(i).padStart(3, "0")}.txt`)
     const changes = await read({
       files: Object.fromEntries(paths.map((path) => [path, ""])),
-      // git's order, which is not path order.
       status: [...paths].reverse().map((path) => ({ path, status: "??" })),
     })
     expect(changes.total).toBe(count)
@@ -301,8 +292,6 @@ describe("reading a repository's changed files", () => {
   })
 
   it("leaves out lines that would take the answer past its bound, and gives a later file's that fit", async () => {
-    // Files of 1,024-character lines, endings counted. Eight of the largest
-    // fill the bound; the eighth here is one line short of it.
     const text = (lines: number) =>
       `${Array.from({ length: lines }, () => "x".repeat(1023)).join("\n")}\n`
     const largest = LIMITS.maxRepositoryFileBytes / 1024
@@ -436,7 +425,6 @@ describe("reading a repository's changed files", () => {
   })
 })
 
-/** What the summary reads of a repository holding `files`, of which git says `status` changed, `ahead` of `main` in the commits it holds. */
 const summarize = (
   {
     files,
@@ -459,7 +447,6 @@ const summarize = (
           Layer.succeed(FileSystem, fs),
           makeTestGitClient({
             status: () => Effect.succeed([...status]),
-            // The summary counts lines from git's own counts and reads no committed text.
             diff: () => Effect.die("the summary reads no committed text"),
             diffCounts: counts ?? (() => Effect.die("no tracked file changed, so no counts")),
             countCommitsNotIn: count,
@@ -500,12 +487,10 @@ describe("summarizing a repository's changed files", () => {
     expect(summary).toEqual({
       files: 3,
       counted: 3,
-      // added.txt +2; main.tf +1 -1; old.txt -3.
       additions: 3,
       deletions: 4,
       nested: [],
       nestedCount: 0,
-      // In path order, each with how it changed.
       listed: [
         { path: "added.txt", change: "created" },
         { path: "main.tf", change: "modified" },
@@ -513,14 +498,12 @@ describe("summarizing a repository's changed files", () => {
       ],
       ahead: 2,
     })
-    // The tab's own numbers: the same lines, summed.
     const changes = await read(repository)
     expect(summary.additions).toBe(changes.files.reduce((total, file) => total + file.additions, 0))
     expect(summary.deletions).toBe(changes.files.reduce((total, file) => total + file.deletions, 0))
   })
 
   it("counts a tracked file's lines as git counts them, and reads neither its committed text nor the file", async () => {
-    // No file is on disk: the counts are git's, whatever the file holds.
     const summary = await summarize(
       {
         files: {},
@@ -589,19 +572,17 @@ describe("summarizing a repository's changed files", () => {
     expect(asked.slice(1).every((only) => only.length === 1)).toBe(true)
     expect(summary.files).toBe(count + 1)
     expect(summary.counted).toBe(LIMITS.maxRepositoryChanges)
-    // Every tracked file of the first 500 has +1 but f001, whose counts git could not give.
     expect(summary.additions).toBe(LIMITS.maxRepositoryChanges - 1)
   })
 
-  // git adds every line of a file it did not have, which `git diff --numstat`
-  // gives as `<lines>` (`-` for a binary file) once the file is added.
   it("counts the lines of each untracked file as git would add them, however long the file: one past what the tab shows, one with no final line break, CRLF lines, an empty one", async () => {
     const bytes = (text: string) => new TextEncoder().encode(text)
+    const big = bytes("0123456789\n".repeat(60_000))
+    expect(big.length).toBeGreaterThan(LIMITS.maxRepositoryFileBytes)
     const summary = await summarize(
       {
         files: {
-          // 660,000 bytes: past the 524,288 the tab reads.
-          "big.txt": bytes("0123456789\n".repeat(60_000)),
+          "big.txt": big,
           "nofinal.txt": bytes("a\nb"),
           "crlf.txt": bytes("a\r\nb\r\n"),
           "empty.txt": bytes(""),
@@ -656,7 +637,6 @@ describe("summarizing a repository's changed files", () => {
       return file
     }
     const mebibytes = (count: number) => count * 1024 * 1024
-    // One of 8 MiB, the most a file may be, and one byte more: that file and those after it are not counted.
     const exact = await summarize(
       {
         files: {
@@ -673,7 +653,6 @@ describe("summarizing a repository's changed files", () => {
       counted: 1,
       additions: mebibytes(8) / line.length,
     })
-    // Four files of 8 MiB, the 32 MiB read in all, then one byte more: that file is not counted.
     const names = ["f0.txt", "f1.txt", "f2.txt", "f3.txt"]
     const together = await summarize(
       {
@@ -748,7 +727,6 @@ describe("summarizing a repository's changed files", () => {
       nested: ["z-lib"],
       nestedCount: 1,
     })
-    // The first 50 files are named, in path order; the rest only counted.
     expect(summary.listed).toEqual(paths.slice(0, 50).map((path) => ({ path, change: "created" })))
   })
 
@@ -764,7 +742,6 @@ describe("summarizing a repository's changed files", () => {
     )
     expect(summary.nestedCount).toBe(26)
     expect(summary.nested).toHaveLength(20)
-    // Path order: "deep/…" first, then vendor/lib-00 on.
     expect(summary.nested[0]).toBe(`${long.slice(0, 254)}…`)
     expect(summary.nested[0]).toHaveLength(255)
     expect(summary.nested.slice(1)).toEqual(folders.slice(0, 19))

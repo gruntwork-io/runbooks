@@ -13,7 +13,6 @@ import {
   uninstallCliWithDialog,
 } from "./cliInstallDialogs.ts"
 
-/** An unpackaged build, as `just dev` and the e2e tests run it. */
 const UNPACKAGED: CliHost = {
   platform: "darwin",
   execPath: "/repo/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron",
@@ -26,7 +25,6 @@ const PACKAGED: CliHost = {
   isPackaged: true,
 }
 
-/** The dialogs over stand-ins: what they showed, as "error" or the box's type, then its text. */
 function showing(given: Partial<CliInstallDialogs> = {}) {
   const shown: string[] = []
   const logged: string[] = []
@@ -55,7 +53,6 @@ const notInstalled = () => Promise.resolve({ installed: false, platform: "darwin
 
 describe("installing the runbooks command", () => {
   it("says a development build can't, in an error box", async () => {
-    // cliInstall.ts's own check and install: the install refuses before it writes anything.
     const { shown, dialogs } = showing({ host: UNPACKAGED })
     await installCliWithDialog(dialogs)
     expect(shown).toEqual([
@@ -146,7 +143,6 @@ describe("the CLI actions", () => {
       },
     })
     const { actions } = cliActions(dialogs)
-    // The palette's row, a second click, then the menu's items.
     actions.installCli()
     await Bun.sleep(0)
     actions.installCli()
@@ -161,20 +157,17 @@ describe("the CLI actions", () => {
     expect(shown).toEqual([
       "info: CLI Installed\nThe 'runbooks' command was installed successfully.\nYou can now run 'runbooks' from any terminal.\nInstalled at: /usr/local/bin/runbooks",
     ])
-    // Once it has finished, the next request runs.
     actions.uninstallCli()
     await Bun.sleep(0)
     expect([installs, uninstalls]).toEqual([1, 1])
   })
 })
 
-/** The development build's reason, cliInstall.ts's own. */
 const DEVELOPMENT_BUILD =
   "The 'runbooks' command can only be installed from an installed copy of Runbooks, not a development build."
 
 describe("the welcome screen's install (InstallCli)", () => {
   it("fails with why a development build can't, and shows no error box, where the menu's item shows one", async () => {
-    // cliInstall.ts's own check and install: the install refuses before it writes anything.
     const { shown, dialogs } = showing({ host: UNPACKAGED })
     const { actions, installer } = cliActions(dialogs)
     expect(await Effect.runPromise(Effect.flip(installer.install))).toEqual(
@@ -218,7 +211,6 @@ describe("the welcome screen's install (InstallCli)", () => {
   it("runs one at a time with the menu's: it fails saying what main is doing, and holds the menu's off until it settles, after the window stops waiting too", async () => {
     let installs = 0
     let uninstalls = 0
-    /** Settles each install or uninstall started, first started first. */
     const settle: Array<() => void> = []
     const { shown, logged, dialogs } = showing({
       checkCliInstall: notInstalled,
@@ -244,7 +236,6 @@ describe("the welcome screen's install (InstallCli)", () => {
     expect(await Effect.runPromise(Effect.flip(installer.install))).toEqual(busy("uninstalling"))
     settle.shift()?.()
     await Bun.sleep(0)
-    // The window asks, then stops waiting, as a reload does: the install runs on.
     const asked = Effect.runFork(installer.install)
     await Bun.sleep(0)
     await Effect.runPromise(Fiber.interrupt(asked))
@@ -258,7 +249,6 @@ describe("the welcome screen's install (InstallCli)", () => {
       "info: CLI Uninstalled\nThe 'runbooks' command has been removed from your PATH.\n",
       "info: CLI Installed\nThe 'runbooks' command was installed successfully.\nYou can now run 'runbooks' from any terminal.\nInstalled at: /usr/local/bin/runbooks",
     ])
-    // Once it has settled, the next runs.
     actions.uninstallCli()
     expect(uninstalls).toBe(2)
   })

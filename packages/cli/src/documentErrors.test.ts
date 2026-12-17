@@ -16,7 +16,6 @@ const error = (line: number, over: { message?: string; file?: string; rest?: num
     ...(over.rest === undefined ? {} : { rest: over.rest }),
   })
 
-/** A block with `errors`, as the document holds it. */
 const block = (...errors: ReadonlyArray<ConfigError>) => ({ tag: "Widget", errors })
 
 describe("a runbook's errors as its document lists them", () => {
@@ -39,7 +38,6 @@ describe("a runbook's errors as its document lists them", () => {
 
   it("counts the errors the document leaves out once, not once for each block that carries the count", () => {
     const listed = Array.from({ length: MAX_ERRORS }, (_, index) => block(error(index + 1)))
-    // The document gives its count to each block with no error of its own, a copy of it each.
     const counted = Array.from({ length: 4_900 }, () =>
       block(error(MAX_ERRORS + 1, { message: restMessage(4_900), rest: 4_900 })),
     )
@@ -75,7 +73,6 @@ describe("a runbook's errors as its document lists them", () => {
       "[Widget] Line 1: error at 1",
       "[Widget] Line 2: And 7 more errors from here on, not listed one by one.",
     ])
-    // The report still holds each as the document does.
     expect(listing.errors).toHaveLength(3)
   })
 
@@ -113,7 +110,6 @@ describe("a message that holds characters nobody sees", () => {
   })
 })
 
-/** A block with `errors`, as the document holds it, with its index and the id it may have. */
 const placed = (index: number, id: string | undefined, ...errors: ReadonlyArray<ConfigError>) => ({
   tag: "Widget",
   index,

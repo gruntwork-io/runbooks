@@ -1,58 +1,10 @@
-/**
- * What keeps runbook MDX declarative: every construct that would run
- * JavaScript, hand the app raw HTML or another document to load, or restyle
- * the app's window, is refused at parse time, before any client shows the
- * runbook.
- *
- * The renderer no longer evaluates MDX, but it still renders HTML elements
- * and their props, so the element and prop checks still matter:
- * - `import` / `export` statements;
- * - spread props such as `<Command {...props} />`;
- * - `{...}` in text or between blocks, unless it is empty, a comment, or a
- *   literal value;
- * - `prop={...}` values that are not literal values;
- * - elements that load scripts, embed documents, or hand the app another
- *   document to load (BLOCKED_ELEMENTS): a `<meta>` refresh navigates the
- *   window, `<base>` moves where every relative link and image loads from,
- *   and `<link>` loads a stylesheet or prefetches a page;
- * - `<style>` elements (BLOCKED_ELEMENTS), whose CSS applies to the whole
- *   window: one can hide the trust banner or restyle the app around the
- *   runbook;
- * - custom elements (`<x-widget>`), whose props React passes through as DOM
- *   attributes, so `ONANIMATIONSTART="..."` becomes an inline handler;
- * - dotted element names, which reach properties of a block;
- * - namespaced element names, because `<svg><svg:script>` creates a real
- *   script element that slips past a check on the name `script`;
- * - props and object keys that inject raw HTML or replace a prototype
- *   (BLOCKED_PROPS);
- * - `javascript:` URLs in any prop, because React only neutralizes them in
- *   props spelled exactly `href`, `src`, `action`, `formAction` or
- *   `xlinkHref`;
- * - `javascript:` URLs in markdown links, images and link definitions, so no
- *   renderer has to neutralize them.
- *
- * A literal value is a string, number, boolean, null or regex literal; a
- * template string without `${...}`; a number with a leading `-` or `+`; or an
- * array or object made only of literal values.
- *
- * The ESM and expression checks are an allowlist and fail closed. The element
- * and prop checks are a denylist of the known routes from literal markup to
- * script: defense in depth on top of the renderer's sandbox, context
- * isolation, CSP and navigation guard, not a complete HTML sanitizer.
- *
- * Ported from src/remarkLiteralOnly.ts, which threw on the first problem.
- * This reports every one, as the parser reports all errors in one pass.
- */
 import type { Node as EstreeNode, Program } from "estree"
 import { cutText } from "../cut-text.ts"
 import type { MdxNode } from "./mdx.ts"
 
-/** One construct the check refuses. */
 export interface Refusal {
-  /** The node to point at: the element, the attribute, the expression, the link. */
   readonly node: MdxNode
   readonly message: string
-  /** The element's name, when the refusal is about an element or its prop. */
   readonly element?: string
   readonly prop?: string
 }
@@ -60,7 +12,6 @@ export interface Refusal {
 const LITERALS_HINT =
   "Only literal values are allowed: strings, numbers, booleans, null, template strings without ${...}, and arrays or objects of those."
 
-/** Every construct in `tree` that would run code or load a document, in document order. */
 export function refusals(tree: MdxNode): ReadonlyArray<Refusal> {
   const found: Refusal[] = []
   const visit = (node: MdxNode) => {
@@ -84,7 +35,6 @@ export function refusals(tree: MdxNode): ReadonlyArray<Refusal> {
       case "mdxJsxTextElement":
         found.push(...elementRefusals(node))
         break
-      // A reference link has no URL: its definition, where the author fixes it, has.
       case "link":
       case "image":
       case "definition":
@@ -103,8 +53,6 @@ export function refusals(tree: MdxNode): ReadonlyArray<Refusal> {
   return found
 }
 
-// Elements that load and run scripts, embed other documents, hand the app
-// another document to load, or restyle the whole window. Compared lowercased.
 const BLOCKED_ELEMENTS = new Set([
   "script",
   "iframe",
@@ -121,16 +69,12 @@ const BLOCKED_ELEMENTS = new Set([
   "style",
 ])
 
-// Prop names (compared lowercased) that are never literal content:
-// `dangerouslySetInnerHTML` and `srcDoc` inject raw HTML; `__proto__`
-// replaces the prototype of the props it appears in.
 const BLOCKED_PROPS = new Set(["dangerouslysetinnerhtml", "srcdoc", "__proto__"])
 
-// A `javascript:` scheme as browsers parse one: tabs and newlines inside it are ignored.
+/** Browsers drop leading C0 controls and spaces before a URL's scheme, and tabs and newlines inside it. */
 const JAVASCRIPT_SCHEME =
   /^j[\r\n\t]*a[\r\n\t]*v[\r\n\t]*a[\r\n\t]*s[\r\n\t]*c[\r\n\t]*r[\r\n\t]*i[\r\n\t]*p[\r\n\t]*t[\r\n\t]*:/i
 
-/** A `javascript:` URL: browsers skip leading control characters and spaces, U+0000 to U+0020. */
 function isJavascriptUrl(text: string): boolean {
   let start = 0
   while (start < text.length && text.charCodeAt(start) <= 0x20) start++
@@ -143,8 +87,6 @@ function elementRefusals(element: MdxNode): Refusal[] {
   const found: Refusal[] = []
   const refuse = (message: string) => found.push({ node: element, message, element: name })
 
-  // Only a name that starts with a lowercase letter is an HTML element, and
-  // the DOM matches tag names case-insensitively. `<Iframe>` is a block.
   if (/^[a-z]/.test(name) && BLOCKED_ELEMENTS.has(name.toLowerCase())) {
     refuse(`${tag} elements are not allowed in runbooks.`)
   }
@@ -180,7 +122,6 @@ function elementRefusals(element: MdxNode): Refusal[] {
         `the \`${prop}\` prop of ${tag} must be a literal value, not {${excerpt(value.value)}}. ${LITERALS_HINT}`,
       )
     }
-    // An SVG animation's `values` is a `;`-separated list, so test each entry.
     if (propStrings(value).some((text) => text.split(";").some(isJavascriptUrl))) {
       refuseProp(
         `\`javascript:\` URLs like the \`${prop}\` prop of ${tag} are not allowed in runbooks.`,
@@ -190,8 +131,6 @@ function elementRefusals(element: MdxNode): Refusal[] {
   return found
 }
 
-// The strings a prop value can put in the DOM: a plain string, or the strings
-// in a literal `{...}` value. React writes an array as its comma-joined items.
 function propStrings(value: MdxNode["value"]): string[] {
   if (typeof value === "string") return [value]
   const statement = value?.data?.estree?.body[0]
@@ -207,8 +146,6 @@ function literalStrings(node: EstreeNode | null): string[] {
   return []
 }
 
-// Literal-only: empty (`{}`, `{/* comment */}`) or one expression statement
-// whose expression is a literal value. No program fails closed.
 function isLiteralProgram(program: Program | null | undefined): boolean {
   if (!program) return false
   const [statement, ...rest] = program.body
@@ -218,7 +155,7 @@ function isLiteralProgram(program: Program | null | undefined): boolean {
 }
 
 function isLiteralValue(node: EstreeNode | null): boolean {
-  if (!node) return false // array hole: `[1, , 2]`
+  if (!node) return false
   if (node.type === "Literal") return true
   if (node.type === "TemplateLiteral") return node.expressions.length === 0
   if (node.type === "UnaryExpression") {
@@ -243,7 +180,6 @@ function isLiteralValue(node: EstreeNode | null): boolean {
   return false
 }
 
-// `{ __proto__: x }` and `{ '__proto__': x }` set the object's prototype.
 function isProtoKey(key: EstreeNode): boolean {
   return (
     (key.type === "Identifier" && key.name === "__proto__") ||
@@ -251,7 +187,6 @@ function isProtoKey(key: EstreeNode): boolean {
   )
 }
 
-// A short, single-line excerpt of the offending source.
 function excerpt(source: MdxNode["value"]): string {
   const text = typeof source === "string" ? source.replace(/\s+/g, " ").trim() : ""
   return text.length > 60 ? `${cutText(text, 57)}...` : text

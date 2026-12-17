@@ -2,22 +2,6 @@
 
 set -euo pipefail
 
-# Script to refuse a release whose app keeps its data in another folder than
-# the released app's, `runbooks` in the OS's app data folder. The app
-# imports each user's settings from the released app's files there, so an
-# app with another folder starts every user who updates with none of them.
-#
-# It reads APP_USER_DATA from packages/platform-node/src/mcp/contract.ts at
-# the release's commit, through GitHub's API: the job's checkout is the ref
-# the workflow was started from, not the release's.
-#
-# Usage: enforce-app-user-data.sh <commit SHA>
-# Or via environment variable:
-#   COMMIT=abc123... enforce-app-user-data.sh
-# Environment variables:
-#   GH_TOKEN: GitHub token for authentication (required)
-#   GITHUB_REPOSITORY: owner/repo, which GitHub Actions sets (required)
-
 readonly CONTRACT="packages/platform-node/src/mcp/contract.ts"
 readonly RELEASED='export const APP_USER_DATA = "runbooks"'
 
@@ -26,7 +10,6 @@ function main {
 	: "${GH_TOKEN:?ERROR: GH_TOKEN is a required environment variable}"
 	: "${GITHUB_REPOSITORY:?ERROR: GITHUB_REPOSITORY is a required environment variable}"
 
-	# Run alone, nothing has checked the commit, and it goes into an API path.
 	[[ "$ref" =~ ^[0-9a-f]{40}$ ]] || { printf '::error::Input commit is %q: expected the full 40-character SHA of a commit.\n' "$ref"; exit 1; }
 
 	local contract
@@ -35,10 +18,6 @@ function main {
 		exit 1
 	fi
 
-	# The definition is the one line that starts `export const APP_USER_DATA`,
-	# and it must be the released line exactly: a copy in a comment or a
-	# string makes two, and trailing text, a carriage return or indentation
-	# makes none match.
 	local defs count
 	defs=$(grep -nE '^export const APP_USER_DATA([^A-Za-z0-9_]|$)' <<<"$contract" || true)
 	count=$(grep -c . <<<"$defs" || true)

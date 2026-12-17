@@ -1,4 +1,6 @@
 import { describe, expect, it } from "bun:test"
+import { MAX_ROW_NAME } from "@runbooks/core/credential/lifecycle"
+import { HOSTILE_NAME, isGivenAsName, MARKED_NAME_START } from "../test-utils/hostileName.ts"
 import { AGENT_RESULTS, markedJson } from "./agentViews.ts"
 
 describe("markedJson", () => {
@@ -25,12 +27,8 @@ describe("markedJson", () => {
   })
 })
 
-// What an agent's tools give of a task's plan (`AGENT_RESULTS`): each string
-// marked, and the summary cut to fit once the marks have lengthened it, to a
-// limit these tests hold to the character.
 const NONE = { add: 0, change: 0, destroy: 0, replace: 0, import: 0, forget: 0, move: 0 }
 
-/** The plan summary of one unit named `u` and U+202E, listing a resource for each of `addresses`. */
 const summaryOf = (addresses: ReadonlyArray<string>) => ({
   units: [
     {
@@ -44,11 +42,6 @@ const summaryOf = (addresses: ReadonlyArray<string>) => ({
   totals: { ...NONE, add: addresses.length },
 })
 
-/**
- * A summary whose JSON, with its one U+202E written as the mark `[U+202E]`
- * (7 characters longer), is `marked` characters: addresses of 4,000
- * characters, the last one as long as it takes.
- */
 const summaryMarkedAt = (marked: number) => {
   const target = marked - "[U+202E]".length + "\u202e".length
   const addresses: string[] = []
@@ -58,7 +51,6 @@ const summaryMarkedAt = (marked: number) => {
   return summaryOf(addresses)
 }
 
-/** What get_block and wait_for_block give of a task whose plan is `summary`. */
 const given = (summary: ReturnType<typeof summaryOf>) => {
   const block = { class: "task", plan: { summary } }
   const got = AGENT_RESULTS.GetBlock?.project?.(block) as { plan: { summary: typeof summary } }
@@ -92,23 +84,7 @@ describe("a task's plan, as an agent's tools give it", () => {
   })
 })
 
-// What an agent's tools give of the text a sign-in block's provider sends
-// (`AGENT_RESULTS`): each name written as a line, cut to a line's length, and
-// the text drawn as the window draws it. The provider's text holds a right-to-left
-// override, a zero-width joiner, ESC, a line break and a lone surrogate, and is
-// 1,000 characters long.
-const HOSTILE_NAME = `Fa\u202Ek\u200De\u001B[2J\nx\uD800${"n".repeat(1_000)}`
-/** What `HOSTILE_NAME` starts with once marked, every character a reader doesn't see written by its code point. */
-const MARKED_START = "Fa[U+202E]k[U+200D]e[U+001B][2J[U+000A]x[U+D800]"
-/** A provider's message, as long as the warnings of an identity may be. */
 const HOSTILE_WARNING = `Verify\u202E the roles.\n${"w".repeat(3_000)}`
-
-/** Whether `name` is as a name is given an agent: marked, on one line, 200 characters at most, cut with an ellipsis. */
-const isGivenAsName = (name: unknown): boolean =>
-  typeof name === "string" &&
-  name.startsWith(MARKED_START) &&
-  name.length === 200 &&
-  name.endsWith("n…")
 
 const target = (id: string) => ({ id, name: HOSTILE_NAME })
 const identity = {
@@ -119,14 +95,11 @@ const identity = {
   warnings: [{ message: HOSTILE_WARNING }],
 }
 
-/** The block `credential` is the state of, as get_block and wait_for_block give it. */
 const credentialBlock = (credential: unknown) => ({ class: "credential", credential })
 
-/** What a tool gives of the success of its command: as the tool's call makes it, the success itself unless the tool projects it. */
 const toolGives = (tag: keyof typeof AGENT_RESULTS, success: unknown): any =>
   (AGENT_RESULTS[tag]?.project ?? ((same: unknown) => same))(success)
 
-/** What get_block gives of the state, and what wait_for_block gives of it. */
 const credentialGiven = (credential: unknown) => {
   const block = credentialBlock(credential)
   return [
@@ -135,11 +108,9 @@ const credentialGiven = (credential: unknown) => {
   ]
 }
 
-/** Each identity's text, as given: the principal and the names a name, the warning cut to a page and marked. */
 const expectIdentityGiven = (identityGiven: any) => {
   expect(isGivenAsName(identityGiven.principal)).toBe(true)
   expect(isGivenAsName(identityGiven.targets.tenant.name)).toBe(true)
-  // An id is what an action sends: left to the mark every tool result gets.
   expect(identityGiven.targets.tenant.id).toBe("t-1")
   expect(identityGiven.targets.subscription).toBeNull()
   const [warning] = identityGiven.warnings
@@ -331,10 +302,7 @@ describe("a sign-in block's state, as an agent's tools give it", () => {
   })
 })
 
-// What an agent's tools give of what its own action on a sign-in block acts
-// on (`ApprovalTarget`), which holds its text and the provider's.
 describe("a sign-in block's approval, as an agent's tools give it", () => {
-  /** A target of an approval: the role, level and id the agent named, and the name the provider gave, each a line the engine cut to 200. */
   const approved = {
     approval: "ap-1",
     block: "swap",
@@ -348,13 +316,12 @@ describe("a sign-in block's approval, as an agent's tools give it", () => {
   }
   const run = { approval: "ap-2", block: "build", action: "run" }
 
-  /** Expects `approval` as given: each text of its target a line, the name cut to 200. */
   const expectGiven = (got: any) => {
     expect(got.target.level).toBe("ten[U+202E]ant")
     expect(got.target.role).toBe("r[U+200D]ole")
     expect(got.target.id).toBe("i[U+000A]d")
-    expect(got.target.name.startsWith(MARKED_START)).toBe(true)
-    expect(got.target.name).toHaveLength(200)
+    expect(got.target.name.startsWith(MARKED_NAME_START)).toBe(true)
+    expect(got.target.name).toHaveLength(MAX_ROW_NAME)
     expect(got.target.name.endsWith("n…")).toBe(true)
     expect({ ...got, target: undefined }).toEqual({ ...approved, target: undefined })
   }

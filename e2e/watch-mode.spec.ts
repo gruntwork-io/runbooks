@@ -1,26 +1,3 @@
-/**
- * Watch mode in the window, end to end: the old app's
- * electron/e2e/watch-mode.spec.ts, its 4th test as #682 changed it
- * (`inlineCommandReloads` in baseline/behaviour-changes.ts, which
- * baseline/gate/e2eSpecs.ts names for it). The app's flags pick
- * the session's watch mode (packages/app-main/src/launch.ts): none
- * `notice`, `--watch` `runbookAndFiles`, and `--watch
- * --disable-live-file-reload` `runbook`.
- *
- * Each test writes a throwaway runbook in its own output folder, launches
- * the app on it with the flags, trusts it through the trust prompt, and
- * edits files on disk. Running a block after shows which text the session
- * runs: the runbook it reloaded, or a script file's text as the session
- * held it until it was reloaded from the block's "Script changed" notice.
- *
- * The old spec's 2nd test reads the script through the block's source view,
- * "View Source Code", before the edit and after the save. Two tests the old
- * spec lacks pin what a launch must not reload: a plain launch reloads no
- * runbook save, and `--disable-live-file-reload` reads no script file
- * again.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
- */
 import fs from "node:fs"
 import path from "node:path"
 import type { Locator, Page, TestInfo } from "@playwright/test"
@@ -37,7 +14,6 @@ function runbook(heading: string, message: string): string {
   return `# ${heading}\n\n<Command id="greet" command="echo ${message}" />\n`
 }
 
-/** The runbook's folder, in the test's output folder, holding `files`. */
 function runbookFolder(testInfo: TestInfo, files: Readonly<Record<string, string>>): string {
   const folder = testInfo.outputPath("runbook")
   fs.mkdirSync(folder, { recursive: true })
@@ -45,7 +21,6 @@ function runbookFolder(testInfo: TestInfo, files: Readonly<Record<string, string
   return folder
 }
 
-/** Launches the app with `flags` on the runbook in `folder`, waits for it to render, and trusts it. */
 async function launchOn(
   launch: (options?: LaunchOptions) => Promise<Launched>,
   flags: ReadonlyArray<string>,
@@ -57,10 +32,7 @@ async function launchOn(
   return page
 }
 
-/**
- * Edits runbook.mdx on disk and waits for the window to show the new
- * version. Writes again if the first write landed before the watch began.
- */
+/** Writes again if the first write landed before the watch began. */
 async function editRunbook(page: Page, file: string): Promise<void> {
   await expect(async () => {
     fs.writeFileSync(file, runbook("After edit", "watch-after"))
@@ -70,7 +42,6 @@ async function editRunbook(page: Page, file: string): Promise<void> {
   }).toPass({ timeout: 15_000 })
 }
 
-/** Runs greet and waits for it to be done. */
 async function runGreet(page: Page): Promise<Locator> {
   const block = page.locator("#runbook-block-greet")
   await block.getByRole("button", { name: "Run" }).click()
@@ -79,15 +50,9 @@ async function runGreet(page: Page): Promise<Locator> {
   return block
 }
 
-/** The log of a run that printed `line` alone. */
 const printed = (line: string) => new RegExp(`^${line}\\n$`)
 
-/**
- * Writes `text` to the script `file` and waits until `block`'s notice shows
- * it on disk. Writes again if the first write landed before the watch began.
- * Once it shows, the watcher has taken every save before the write, since it
- * takes saves in order.
- */
+/** Writes again if the first write landed before the watch began. */
 async function editScript(block: Locator, file: string, text: string): Promise<void> {
   const diff = block.getByTestId("script-change-diff")
   await expect(async () => {
@@ -183,13 +148,11 @@ test.describe("Watch mode", () => {
     })
     const page = await launchOn(launch, ["--watch"], folder)
     const block = page.locator("#runbook-block-greet")
-    // The block's source view, closed at first, shows the script once opened.
     const source = block.getByRole("region", { name: "Source of greet.sh" })
     await source.getByRole("button", { name: "View Source Code" }).click()
     const code = source.getByLabel("Source code")
     await expect(code).toHaveText("#!/bin/bash\necho script-before\n")
     await editScript(block, path.join(folder, "greet.sh"), "script-after")
-    // The session still holds the script it read, which the view shows.
     await expect(code).toHaveText("#!/bin/bash\necho script-before\n")
 
     const file = path.join(folder, "runbook.mdx")

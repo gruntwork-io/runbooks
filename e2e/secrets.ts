@@ -1,19 +1,7 @@
-/**
- * Where the auth specs look for a secret: a page's text, a message, a log,
- * a user data folder. A secret can leak encoded as well as typed, so each
- * is looked for in every form a store or a message is likely to give it
- * (`formsOf`), as the baseline gate checks. Its tests are
- * baseline/gate/secrets.test.ts, as unit tests skip e2e/.
- */
 import fs from "node:fs"
 import path from "node:path"
 
-/**
- * The base64 characters `bytes` alone decide when they start 0, 1 or 2
- * bytes into an encoded run: where they sit in a longer value decides
- * their first and last characters, so those are left off. A value whose
- * last few bits alone differ from them reads as them.
- */
+/** The first and last base64 characters depend on where the bytes sit in a longer value, so they are left off. */
 function base64Cores(bytes: Buffer): ReadonlyArray<string> {
   return [0, 1, 2].map((offset) => {
     const encoded = Buffer.concat([Buffer.alloc(offset), bytes]).toString("base64")
@@ -21,11 +9,6 @@ function base64Cores(bytes: Buffer): ReadonlyArray<string> {
   })
 }
 
-/**
- * The forms `secret` may take in text, each once: as typed, base64 at each
- * of the three alignments, hex in either case, URL-escaped and
- * JSON-escaped.
- */
 export function formsOf(
   secret: string,
 ): ReadonlyArray<{ readonly form: string; readonly text: string }> {
@@ -44,7 +27,6 @@ export function formsOf(
   )
 }
 
-/** Which of `secrets` `text` holds, in any of its forms, each as "secret (form)". */
 export const secretsIn = (text: string, secrets: ReadonlyArray<string>) =>
   secrets.flatMap((secret) =>
     formsOf(secret)
@@ -52,12 +34,7 @@ export const secretsIn = (text: string, secrets: ReadonlyArray<string>) =>
       .map(({ form }) => `${secret} (${form})`),
   )
 
-/**
- * The files under `folder`, by their path in it, that hold any of
- * `secrets`, in any of its forms, in UTF-8 or in UTF-16, as Chromium keeps
- * some of its strings. Throws if the folder holds no file, so an empty or
- * wrong folder is not a pass.
- */
+/** Throws if the folder holds no file, so an empty or wrong folder is not a pass. */
 export const filesHolding = (folder: string, secrets: ReadonlyArray<string>) => {
   const files = fs
     .readdirSync(folder, { recursive: true, encoding: "utf8" })

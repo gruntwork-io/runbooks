@@ -1,14 +1,3 @@
-/**
- * The credential contract suite against GitAuth's in-process `git`
- * provider, as the app builds it (`gitCredentialProvider`): the real GitHub
- * and GitLab HTTP clients, sending every request to a local stand-in for
- * GitHub, GitLab and GitHub's device flow instead of the hosts, and gh's
- * login answered by a test spawner. No real token, no network: the stand-in
- * listens on 127.0.0.1, and the offline cases get one that never answers.
- *
- * The account group has no pinMismatch case: a git sign-in is made at the
- * provider and host it is pinned to, as the contract suite's doc says.
- */
 import { afterAll } from "bun:test"
 import { Effect, Layer, Option } from "effect"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
@@ -30,7 +19,6 @@ import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { makeGitHubHttpClient } from "../../layers/GitHubHttpClient.ts"
 import { makeGitLabHttpClient } from "../../layers/GitLabHttpClient.ts"
 
-/** The tokens the stand-in takes, and who each is. */
 const USERS: Readonly<Record<string, string>> = {
   "fake-github-token-0001": "octocat",
   "fake-ghes-token-0001": "hubber",
@@ -38,7 +26,6 @@ const USERS: Readonly<Record<string, string>> = {
   "fake-granted-token-0001": "octocat",
   "fake-cli-token-0001": "octocat",
 }
-/** A token the stand-in takes, and says has expired. */
 const EXPIRED = "fake-expired-token-0001"
 
 const json = (body: unknown, headers: Record<string, string> = {}) =>
@@ -50,11 +37,6 @@ const tokenOf = (request: Request) =>
     "",
   )
 
-/**
- * GitHub's API and device flow under /github/<host>/, and GitLab's API under
- * /gitlab/<host>/, for any host: each answers as the real one does for the
- * calls the provider makes.
- */
 const standIn = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
@@ -95,7 +77,6 @@ const standIn = Bun.serve({
   },
 })
 
-/** A stand-in that takes each request and never answers: the offline cases' network. */
 const silent = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
@@ -107,7 +88,6 @@ afterAll(() => {
   void silent.stop(true)
 })
 
-/** The app's git provider, its clients sending each host's requests to `origin`. */
 const served = (origin: string) =>
   withInProcess(
     { git: gitCredentialProvider },
@@ -181,7 +161,6 @@ const SCENARIOS: ContractScenarios = {
     { method: "oauth", fields: {}, pins: { provider: "gitlab" } },
     { method: "pat", fields: { token: "fake-github-token-0001" }, pins: { provider: "bitbucket" } },
   ],
-  // A token checked against a host that never answers.
   waitingSignIn: { method: "pat", fields: { token: "fake-github-token-0001" }, pins: GITHUB },
   account: {
     signIn: { method: "pat", fields: { token: "fake-github-token-0001" }, pins: GITHUB },

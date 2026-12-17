@@ -1,8 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { wrapParts } from "./planView.ts"
 
-// Where plan notation may wrap: at spaces, and after a , / . - _ or : in a
-// word long enough (24 characters) that it might not fit on a line of its own.
 describe("wrapParts", () => {
   it("wraps a long value after its separators", () => {
     expect(wrapParts('"Microsoft.Authorization/roleAssignments/write"')).toEqual([
@@ -21,7 +19,6 @@ describe("wrapParts", () => {
       "team-",
       '0"',
     ])
-    // Only separators that follow the quote or bracket: this one has no other.
     expect(wrapParts('["/aaaaaaaaaaaaaaaaaaaaaaaaaaaa"]')).toEqual([
       '["/aaaaaaaaaaaaaaaaaaaaaaaaaaaa"]',
     ])
@@ -40,9 +37,7 @@ describe("wrapParts", () => {
   it("never splits a word shorter than 24 characters, whatever separators it has", () => {
     expect(wrapParts('"pipelines-staging"')).toEqual(['"pipelines-staging"'])
     expect(wrapParts("(known after apply)")).toEqual(["(known after apply)"])
-    // 23 characters with ten separators: whole.
     expect(wrapParts("a.b/c-d_e:f.g/h-i_j:k.l")).toEqual(["a.b/c-d_e:f.g/h-i_j:k.l"])
-    // 24: split after each.
     expect(wrapParts("a.b/c-d_e:f.g/h-i_j:k.lm")).toHaveLength(12)
   })
 
@@ -139,12 +134,10 @@ describe("wrapParts", () => {
         },
       ],
     })
-    // As the plan notation shows a string attribute: its JSON.
     const value = JSON.stringify(policy)
     const parts = wrapParts(value)
     expect(parts.join("")).toBe(value)
     expect(Math.max(...parts.map((part) => part.length))).toBeLessThanOrEqual(40)
-    // A separator straight after a quote isn't a break: a key keeps its value.
     expect(parts).toContain('\\"Effect\\":\\"Allow\\",')
   })
 })

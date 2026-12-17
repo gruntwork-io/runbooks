@@ -3,7 +3,6 @@ import { filesInTreeOrder, rowsOf, treeOf } from "./tree.ts"
 
 const PATHS = ["config/static.txt", "README.md", "config/app.yaml", "notes/inline.txt", "a.txt"]
 
-/** Each row as `name@level`, as the tree shows it. */
 const shown = (open: ReadonlySet<string> | "all") =>
   rowsOf(treeOf(PATHS), open).map(({ node, level }) => `${node.name}@${level}`)
 
@@ -21,7 +20,6 @@ describe("the generated files' tree", () => {
       "a.txt@1",
       "README.md@1",
     ])
-    // A folder inside a closed one stays out, open or not.
     const nested = treeOf(["a/b/c.txt"])
     expect(rowsOf(nested, new Set(["a/b"])).map(({ node }) => node.path)).toEqual(["a"])
     expect(rowsOf(nested, new Set(["a", "a/b"])).map(({ node }) => node.path)).toEqual([

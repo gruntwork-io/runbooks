@@ -1,13 +1,10 @@
 #!/usr/bin/env node
-// Merge multiple electron-builder `latest-mac.yml` auto-update manifests into one.
 
 import { readFileSync, writeFileSync } from "node:fs"
 import { parse, stringify, Scalar } from "yaml"
 
 const MINIMUM_DARWIN_VERSION = "22.0.0"
 
-// A single-quoted YAML string, so js-yaml (which electron-updater uses to parse
-// the manifest) reads it back as a string.
 const quoted = (value) => Object.assign(new Scalar(value), { type: Scalar.QUOTE_SINGLE })
 
 const [output, ...inputs] = process.argv.slice(2)
@@ -36,9 +33,7 @@ for (const { path, doc } of docs) {
   }
 }
 
-// electron-builder emits `releaseDate` as a quoted string. Preserve the quotes:
-// js-yaml decodes an *unquoted* ISO timestamp as a Date rather than the string
-// the type expects.
+// js-yaml, which electron-updater parses this with, reads an unquoted ISO timestamp as a Date.
 if (typeof merged.releaseDate === "string") {
   merged.releaseDate = quoted(merged.releaseDate)
 }

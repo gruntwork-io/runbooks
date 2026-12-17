@@ -9,7 +9,6 @@ import { docsMessage, docsProblems } from "./coverage.ts"
 import { parsedTable } from "./mdx-table.ts"
 import { folderOf, propRows, propsTable } from "./props-table.ts"
 
-/** A task, as Command is, with one prop. */
 const deploy = defineTask({
   name: "Deploy",
   since: "0.1.0",
@@ -29,14 +28,12 @@ const deploy = defineTask({
 
 const ship = { name: "Ship", since: "0.1.0", of: "Deploy", locked: { script: "ship.sh" } }
 
-/** Deploy's table as `just props-tables` writes it. */
 const TABLE = (() => {
   const rows = propRows({ Deploy: deploy }, "Deploy")
   if (Result.isFailure(rows)) throw new Error(JSON.stringify(rows.failure))
   return propsTable(rows.success)
 })()
 
-/** A page that names Ship and holds `table` under its Props heading. */
 const pageHolding = (table: string) =>
   `# Deploy\n\nWrite \`<Ship>\` to deploy with ship.sh.\n\n## Props\n\n${table}\n\n## Testing\n`
 
@@ -84,7 +81,6 @@ describe("docsProblems", () => {
 
 const BLOCKS = path.join(import.meta.dir, "..", "..", "blocks")
 
-/** A page's text under blocks/, or undefined when there is none. */
 const read = (at: string) => {
   const file = path.join(BLOCKS, at)
   return existsSync(file) ? readFileSync(file, "utf8") : undefined
@@ -95,8 +91,6 @@ describe("the docs of every block in the registry", () => {
     expect(docsProblems(registry, read).map(docsMessage)).toEqual([])
   })
 
-  // The loop reaches every block: without its page, or with its table
-  // changed, each one fails.
   const blocks = Object.entries(registry).flatMap(([tag, entry]) =>
     isAlias(entry) ? [] : [{ tag, page: `${folderOf(entry.name)}/docs.mdx` }],
   )

@@ -1,10 +1,3 @@
-/**
- * `just props-tables`: writes each block's props table into its docs page,
- * blocks/<folder>/docs.mdx, between the page's markers (`TABLE_START`,
- * `TABLE_END`). A page without them is left as it is. Exits 1, naming each
- * prop at fault, when a block's table can't be generated, and each block
- * with no page; then no page is written.
- */
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { Result } from "effect"

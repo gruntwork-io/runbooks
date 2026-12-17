@@ -31,7 +31,6 @@ const lockFile = (content: string) => {
   return file
 }
 
-/** The lock's error, which must name the file. */
 const problemOf = async (file: string) => {
   const exit = await Effect.runPromiseExit(readPluginsLock(file))
   if (Exit.isSuccess(exit)) throw new Error(`${file} decoded`)
@@ -87,7 +86,6 @@ describe("the checked-in lock", () => {
       )
     for (const { kind, name, sha256 } of plugins) {
       for (const platform of PLATFORMS) {
-        // A file that isn't the plugin: the owner refuses it for its pin.
         writeFileSync(path.join(dir, binaryName(kind, name, platform)), "not the plugin")
         expect(await Effect.runPromise(open(name, platform))).toMatchObject({
           _tag: "PluginHashMismatch",

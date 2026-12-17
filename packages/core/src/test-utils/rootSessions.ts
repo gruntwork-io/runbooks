@@ -1,14 +1,3 @@
-/**
- * For the tests of the roots the engine sets, in the core and against the
- * real filesystem: two toy tasks, and a trusted session to run them in.
- * `Touch` names one path, in the root its props say. `Clone` makes a
- * repository where its `localPath` field says, as GitClone does, and with
- * `fresh` asks, as GitClone's clone does, when that folder is already
- * there (`question`), what to do with it: a run told to delete it deletes
- * it, as GitClone's Delete & Clone does. `Asks` asks what its props say,
- * whatever is on disk. Each notes its latest run's input, by its `label`
- * prop.
- */
 import path from "node:path"
 import { Effect, type Layer, Option, Redacted, Schema, Stream } from "effect"
 import {
@@ -34,14 +23,9 @@ import { TOY_REGISTRY, toyFormSpec } from "./toyRegistry.ts"
 
 const blockId = Schema.decodeSync(BlockId)
 
-/**
- * The input of each block's latest run, by its label: with the repository
- * it was given, for a `Touch` that names one.
- */
 type Input = TaskInput<string> & { readonly repository?: RepositoryRef }
 type Seen = Map<string, Input>
 
-/** What the toy Clone asks of a folder already there, as GitClone does. */
 export const CLONE_QUESTION = {
   heading: "The folder is already there",
   message: "Delete it and clone in its place, or use it as it is.",
@@ -51,7 +35,6 @@ export const CLONE_QUESTION = {
   ],
 } as const
 
-/** What the toy Asks offers. */
 export const ASKS_CHOICES = [{ key: "go", label: "Go", does: "It goes." }] as const
 
 const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
@@ -87,9 +70,7 @@ const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
         label: Schema.String,
         localPath: Schema.optionalKey(Schema.String),
         fresh: Schema.optionalKey(Schema.Boolean),
-        /** The branch its run says it checked out (`CheckedOut`); none unless given. */
         branch: Schema.optionalKey(Schema.String),
-        /** False keeps its repository out of the Files panel's list (`TaskBlock.listsRepository`). */
         listed: Schema.optionalKey(Schema.Boolean),
       }),
       children: { kind: "none" },
@@ -151,7 +132,6 @@ const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
       class: "task",
       props: Schema.Struct({
         label: Schema.String,
-        /** Its subject, `repeat` times over. */
         subject: Schema.String,
         repeat: Schema.optionalKey(Schema.Int),
         subjectLabel: Schema.optionalKey(Schema.String),
@@ -188,23 +168,16 @@ const commandsFor = (engine: Engine["Service"], session: SessionId) => {
   return {
     set: (block: string, values: Readonly<Record<string, FieldValue>>) =>
       engine.setValues({ ...target(block), values }),
-    /** A block's view data, as its view has it now. */
     viewData: (block: string) =>
       Effect.map(engine.getBlock(target(block)), (view) =>
         view.class === "credential" ? undefined : view.viewData,
       ),
-    /** The block's status once its run ends. */
     run: (block: string) =>
       Effect.gen(function* () {
         yield* engine.runBlock(target(block))
         const done = yield* engine.waitForBlock({ ...target(block), timeoutMillis: 5000 })
         return statusOf(done.block)
       }),
-    /**
-     * What RunBlock answers, with `choice` as its answer to the block's
-     * question if given: a reply about `subject`, as a window answers the
-     * question it shows, or else sent ahead, as the test CLI does.
-     */
     ask: (block: string, choice?: string, subject?: string) =>
       engine.runBlock({
         ...target(block),
@@ -215,59 +188,44 @@ const commandsFor = (engine: Engine["Service"], session: SessionId) => {
                 subject === undefined ? { choice, ahead: true as const } : { choice, subject },
             }),
       }),
-    /** The block as it is now. */
     view: (block: string) => engine.getBlock(target(block)),
-    /** The block once it is not running or waiting, or after `timeoutMillis`. */
     wait: (block: string, timeoutMillis = 5000) =>
       engine.waitForBlock({ ...target(block), timeoutMillis }),
-    /** CancelBlock, for the question about `subject` only if given, as a window's Cancel on it is. */
     cancel: (block: string, subject?: string) =>
       engine.cancelBlock({
         ...target(block),
         ...(subject === undefined ? {} : { subject }),
       }),
-    /** Answers an approval, as the person. */
     resolve: (approval: ApprovalId, approve: boolean) =>
       engine.resolveApproval({ session, approval, approve }),
-    /** Accepts the block's form as shown, as an agent's review does. */
     confirm: (block: string) => engine.confirmValues(target(block)),
     reset: (block: string) => engine.resetBlock(target(block)),
-    /** Reads the runbook again from its file, as a watch mode that reloads does. */
     reload: engine.reloadRunbook(session, "read"),
-    /** Changes the settings, as the person does in the app. */
     changeSettings: (changes: SettingsChange) =>
       Effect.gen(function* () {
         return yield* (yield* SettingsStore).change(changes)
       }),
-    /** The session's events so far. */
     events: Effect.map(engine.readEvents({ session, timeoutMillis: 0 }), (page) => page.events),
   }
 }
 
 export type RootsSession = ReturnType<typeof commandsFor> & {
-  /** The session's working folder, as the engine should set it. */
   readonly working: string
   readonly seen: Seen
 }
 
-/** What a test does with its session. */
 export type UseRootsSession<A, E> = (
   rb: RootsSession,
 ) => Effect.Effect<A, E, Engine | Caller | SettingsStore>
 
-/** Opens the runbook at `file`, trusts it, and gives `use` its commands. */
 export const withRootsSession = <A, E>(
   setup: {
     readonly file: string
     readonly workingFolders: string
     readonly fileSystem: Layer.Layer<FileSystem>
-    /** What git says of a repository, where a test asks it. */
     readonly git?: Partial<GitClientShape>
-    /** What each `Clone` run does before it ends, to hold it running: nothing unless given. */
     readonly cloning?: Effect.Effect<void>
-    /** The settings the engine starts with: agent access, for one. */
     readonly settings?: SettingsChange
-    /** A test's own blocks, beside these. */
     readonly blocks?: Registry
   },
   use: UseRootsSession<A, E>,

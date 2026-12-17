@@ -1,11 +1,4 @@
 #!/usr/bin/env bash
-# check-doc-links.sh <notes.md> [<dist>]: checks each
-# https://runbooks.gruntwork.io/ link in release notes against a docs site
-# build, by default the one built from this checkout, docs/dist/
-# (`cd docs && bun install --frozen-lockfile && bun run build`): the page
-# must exist, and its #anchor must be an id on that page. Prints each link
-# that fails and exits 1, or how many it checked and exits 0. Exits 2 when
-# there is no build to check against.
 set -euo pipefail
 
 notes=${1:?usage: check-doc-links.sh <notes.md> [<dist>]}

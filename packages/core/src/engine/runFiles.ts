@@ -1,34 +1,3 @@
-/**
- * The two files a process task's script writes to, which the engine owns:
- * `$RUNBOOK_OUTPUT`, for its outputs, and `$RUNBOOK_ENV`, for what it gives
- * the blocks that name it in `envFrom`. The engine makes them in a folder
- * of the run's own, reads them once the run has ended well (exit 0 or 2),
- * and removes the folder when the run ends.
- *
- * Both take one format (the plan: `$RUNBOOK_ENV` takes the same format as
- * `$RUNBOOK_OUTPUT`):
- *
- * - `NAME=value`. The line is trimmed, so the value keeps its leading
- *   spaces and loses its trailing ones. The value runs to the line's end,
- *   `=` included.
- * - `NAME<<DELIMITER`, then the value's lines, then `DELIMITER` on a line
- *   of its own, for a value with newlines in it.
- * - `sensitive:NAME=value` marks an output sensitive. A name stays
- *   sensitive once marked, and its last value wins. Every variable in
- *   `$RUNBOOK_ENV` is held as sensitive, marked or not.
- * - Blank lines are skipped, and a line may end in `\r\n`.
- *
- * Reading is bounded (`RUN_FILE_LIMITS`). Any line Runbooks cannot read
- * fails the run, naming the file and the line, never what the line held.
- *
- * The run also gets `$GENERATED_FILES`, an empty folder of its own, as
- * today's app gives one. Once the run has ended well, the engine copies what
- * the script left there into the session's generated folder.
- *
- * And `$RUNBOOK_PLAN_DIR`, an empty folder for the plans it writes as JSON
- * (domain/plan/summary.ts), which the engine reads once the script has
- * exited, whatever its exit code (domain/plan/planDir.ts).
- */
 import path from "node:path"
 import { Data, Effect, Redacted, type Scope, Stream } from "effect"
 import { TaskFailed } from "@runbooks/blocks-core/contract"
@@ -40,24 +9,14 @@ import { utf8Bytes, variableBytes } from "./env.ts"
 import { RUN_ENV_LIMITS } from "./envLimits.ts"
 import { type FileChange, LIMITS } from "./protocol.ts"
 
-/** What the engine reads of a run file, at most. */
 export const RUN_FILE_LIMITS = {
-  /** Bytes in one file. */
   bytes: 1024 * 1024,
-  /** Lines in one file. */
   lines: 10_000,
-  /** Characters in a name. */
   nameLength: 256,
-  /**
-   * Bytes in an output's value, in UTF-8. A variable's is bounded by what
-   * a process can take (`RUN_ENV_LIMITS.variableBytes`).
-   */
   valueBytes: 128 * 1024,
-  /** Problems a run's error names; it counts the rest. */
   problemsNamed: 10,
 } as const
 
-/** The variable that names each file. */
 export type RunFile = "RUNBOOK_OUTPUT" | "RUNBOOK_ENV"
 
 type LineProblem =
@@ -66,24 +25,19 @@ type LineProblem =
   | { readonly _tag: "Unterminated" }
   | { readonly _tag: "NotAName" }
   | { readonly _tag: "NameTooLong" }
-  /** The rest name a valid name, which a message may show. */
   | { readonly _tag: "Reserved"; readonly name: string }
   | { readonly _tag: "ValueTooLong"; readonly name: string }
-  /** A variable no process can take: `bytes` as `NAME=value` and its NUL. */
   | { readonly _tag: "VariableTooLong"; readonly name: string; readonly bytes: number }
   | { readonly _tag: "NulInValue"; readonly name: string }
 
 type FileProblem = { readonly _tag: "TooLarge" } | { readonly _tag: "TooManyLines" }
 
-/** A line, or a whole file, Runbooks cannot read. */
 export type RunFileProblem =
   | { readonly file: RunFile; readonly line: number; readonly problem: LineProblem }
   | { readonly file: RunFile; readonly line?: never; readonly problem: FileProblem }
 
-/** One name's value, as its last line left it. */
 export interface Written {
   readonly value: Redacted.Redacted<string>
-  /** A line marked it `sensitive:`. */
   readonly marked: boolean
 }
 
@@ -95,7 +49,6 @@ export interface ParsedRunFile {
 const SENSITIVE_PREFIX = "sensitive:"
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 
-/** What is wrong with `name`, read from `file`. An output may take any name a shell can export. */
 const nameProblem = (file: RunFile, name: string): LineProblem | undefined => {
   if (name.length > RUN_FILE_LIMITS.nameLength) return { _tag: "NameTooLong" }
   if (file === "RUNBOOK_OUTPUT") return NAME.test(name) ? undefined : { _tag: "NotAName" }
@@ -114,13 +67,11 @@ const valueProblem = (file: RunFile, name: string, value: string): LineProblem |
     return utf8Bytes(value) > RUN_FILE_LIMITS.valueBytes
       ? { _tag: "ValueTooLong", name }
       : undefined
-  // A process's environment cannot hold a NUL; an output may.
   if (value.includes("\0")) return { _tag: "NulInValue", name }
   const bytes = variableBytes(name, value)
   return bytes > RUN_ENV_LIMITS.variableBytes ? { _tag: "VariableTooLong", name, bytes } : undefined
 }
 
-/** Reads `text`, the contents of `file`. Pure, so the test CLI can share it. */
 export function parseRunFile(file: RunFile, text: string): ParsedRunFile {
   const lines = text.split("\n").map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line))
   if (lines.at(-1) === "") lines.pop()
@@ -132,7 +83,6 @@ export function parseRunFile(file: RunFile, text: string): ParsedRunFile {
   let index = 0
   while (index < lines.length) {
     const lineNumber = index + 1
-    // Defined: the loop runs while index < lines.length.
     const line = lines[index]!.trim()
     index++
     if (line === "") continue
@@ -149,7 +99,6 @@ export function parseRunFile(file: RunFile, text: string): ParsedRunFile {
       }
       const end = lines.findIndex((candidate, at) => at >= index && candidate.trim() === delimiter)
       if (end === -1) {
-        // The rest of the file is the value, so nothing after it can be read.
         problemAt(lineNumber, { _tag: "Unterminated" })
         break
       }
@@ -205,7 +154,6 @@ const describeProblem = (problem: LineProblem | FileProblem): string => {
   }
 }
 
-/** The run's error for `problems`: each names its file and line, never what the line held. */
 export const runFilesFailed = (problems: ReadonlyArray<RunFileProblem>): TaskFailed => {
   const named = problems
     .slice(0, RUN_FILE_LIMITS.problemsNamed)
@@ -223,18 +171,15 @@ export const runFilesFailed = (problems: ReadonlyArray<RunFileProblem>): TaskFai
   })
 }
 
-/** Where a run's script writes, by the variable that names each file or folder. */
 export type RunFiles = {
   readonly [file in RunFile | "GENERATED_FILES" | "RUNBOOK_PLAN_DIR"]: string
 }
 
-/** What a run's script wrote, once it is read. */
 export interface RunWrote {
   readonly outputs: ReadonlyMap<string, Written>
   readonly env: ReadonlyMap<string, Redacted.Redacted<string>>
 }
 
-/** Makes the run's two files and its generated-files and plan folders, empty, in a folder of its own that goes when `Scope` closes. */
 export const makeRunFiles: Effect.Effect<RunFiles, TaskFailed, FileSystem | Scope.Scope> =
   Effect.gen(function* () {
     const fs = yield* FileSystem
@@ -270,14 +215,12 @@ const readRunFile = (file: RunFile, at: string) =>
       ? { written: new Map(), problems: [{ file, problem: { _tag: "TooLarge" } } as const] }
       : parseRunFile(file, head.text)
   }).pipe(
-    // A script may remove its file: then it wrote nothing.
     Effect.catchTag("FileNotFoundError", () =>
       Effect.succeed<ParsedRunFile>({ written: new Map(), problems: [] }),
     ),
     Effect.mapError(() => new TaskFailed({ message: `Runbooks could not read $${file}.` })),
   )
 
-/** Reads what the run's script wrote to both files. */
 export const readRunFiles = (files: RunFiles): Effect.Effect<RunWrote, TaskFailed, FileSystem> =>
   Effect.gen(function* () {
     const outputs = yield* readRunFile("RUNBOOK_OUTPUT", files.RUNBOOK_OUTPUT)
@@ -290,26 +233,12 @@ export const readRunFiles = (files: RunFiles): Effect.Effect<RunWrote, TaskFaile
     }
   })
 
-/** What `copyGenerated` copied, and what it would not. */
 export interface Copied {
-  /** Each file it copied, by its path in the generated folder: the first `LIMITS.maxRunFiles`. */
   readonly changes: ReadonlyArray<FileChange>
-  /** Whether it copied more files than `changes` lists. */
   readonly truncated: boolean
-  /** Each symbolic link the script left, by its path in `$GENERATED_FILES`, which it does not copy. */
   readonly links: ReadonlyArray<string>
 }
 
-/**
- * Copies what a run's script left in `$GENERATED_FILES` (`from`) into the
- * session's generated folder, as today's app does: folders and files, not
- * symbolic links. A file is `modified` if the generated folder had one at
- * its path, else `created`. A file whose place in the generated folder leads
- * out of it, through a link there, is refused, and the run fails.
- *
- * A copy that stops part way fails with what it had copied by then, since
- * those files are in the generated folder.
- */
 export const copyGenerated = (
   from: string,
   generated: string,
@@ -332,7 +261,6 @@ export const copyGenerated = (
           return yield* new TaskFailed({
             message: `Runbooks did not copy ${named} from $GENERATED_FILES: its place in the generated folder leads outside it.`,
           })
-        // A file named into `.git`, or led there by a link a repository cloned into the folder holds.
         const intoGit = yield* gitFolderPartReal(fs, to, generated).pipe(
           Effect.catchTag("FileReadError", () =>
             Effect.fail(
@@ -373,7 +301,6 @@ export const copyGenerated = (
     return copied()
   })
 
-/** A copy from `$GENERATED_FILES` stopped at `failure`, having copied `copied`. */
 export class CopyFailed extends Data.TaggedError("CopyFailed")<{
   readonly failure: TaskFailed
   readonly copied: Copied

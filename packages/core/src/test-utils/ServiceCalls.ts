@@ -1,8 +1,3 @@
-/**
- * Doubles that write down every call made to a service, in one list across
- * services, so a test can assert on all the I/O some code did rather than
- * on a few spies. Each call is noted when it runs, not when it is built.
- */
 import { Effect, Stream } from "effect"
 import type { FileSystemShape } from "../services/FileSystem.ts"
 import type { ProcessSpawnerShape } from "../services/ProcessSpawner.ts"
@@ -30,7 +25,6 @@ const noter = (service: ServiceCall["service"], calls: ServiceCall[]) => ({
     }),
 })
 
-/** `inner`, noting each call in `calls`. */
 export function recordFileSystem(inner: FileSystemShape, calls: ServiceCall[]): FileSystemShape {
   const { effect, stream } = noter("FileSystem", calls)
   return {
@@ -63,7 +57,6 @@ export function recordFileSystem(inner: FileSystemShape, calls: ServiceCall[]): 
   }
 }
 
-/** `inner`, noting each call in `calls`. */
 export function recordProcessSpawner(
   inner: ProcessSpawnerShape,
   calls: ServiceCall[],

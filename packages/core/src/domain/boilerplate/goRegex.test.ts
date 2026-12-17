@@ -10,12 +10,10 @@ import {
   withPatternScope,
 } from "./goRegex.ts"
 
-/** Whether the value matches `pattern`, somewhere in it, as the form checks it. */
 function matches(pattern: string, value: string): boolean {
   return Result.getOrThrow(goRegexRule(pattern)).regexp.test(value)
 }
 
-/** Why `pattern` can't be a rule, or undefined when it can. */
 function problem(pattern: string): string | undefined {
   const rule = goRegexRule(pattern)
   return Result.isFailure(rule) ? rule.failure : undefined
@@ -48,17 +46,13 @@ describe("goRegexRule, matching", () => {
   })
 
   it("matches what is Go's to match, where JavaScript's differs", () => {
-    // `.` matches everything but a newline, a carriage return included
     expect(matches("^.$", "\r")).toBe(true)
     expect(matches("^.$", "\u2028")).toBe(true)
-    // `\s` is the ASCII spaces: no non-breaking space, no vertical tab
     expect(matches("^\\s$", "\f")).toBe(true)
     expect(matches("^\\s$", " ")).toBe(false)
     expect(matches("^\\s$", "\v")).toBe(false)
-    // `\w`, `\d` and `\b` are ASCII
     expect(matches("^\\w$", "é")).toBe(false)
     expect(matches("^\\d$", "٣")).toBe(false)
-    // `$` is the end of the text, not before a final newline
     expect(matches("^ab$", "ab\n")).toBe(false)
     expect(matches("\\Aab\\z", "ab\n")).toBe(false)
     expect(matches("\\Aab\\z", "ab")).toBe(true)
@@ -124,7 +118,6 @@ describe("goRegexRule, refusing", () => {
   })
 
   it("writes an escape or a bidirectional override in what RE2 quotes of the pattern as its code point, not as the character", () => {
-    // RE2 quotes the pattern's own text: `runbooks validate` prints it to a terminal.
     const reason = problem("[\u001b[31m\u202e")
     expect(reason).toBe("missing closing ]: `[<U+001B>[31m<U+202E>`")
   })
@@ -143,18 +136,15 @@ describe("goRegexRule, refusing", () => {
   })
 
   it(`refuses a pattern that compiles to more than ${MAX_PROGRAM_SIZE} instructions, naming the limit and its size`, () => {
-    // Each x{1000} is a little over 1,000 instructions.
     expect(Result.isSuccess(goRegexRule("x{1000}".repeat(8)))).toBe(true)
     expect(problem("x{1000}".repeat(9))).toBe(
       `it is too large: it compiles to 9002 instructions, more than the ${MAX_PROGRAM_SIZE} a pattern may (a repeat such as x{1000} is 1,000)`,
     )
-    // Under 100 characters, so the length limit isn't what refuses it.
     expect(problem("\\pL{1000}".repeat(9))).toContain("it is too large")
   })
 
   it("refuses a pattern whose repeats make it far too large, without compiling it", () => {
-    // 315 times (a|b){0,1000}: 4,095 characters, under the length cap, and 1,260,002
-    // instructions, which take 600 to 800 ms and 900 MB to compile.
+    // 315 times (a|b){0,1000} is 1,260,002 instructions, which take 600 to 800 ms and 900 MB to compile.
     const huge = "(a|b){0,1000}".repeat(315)
     expect(huge.length).toBeLessThan(MAX_PATTERN_CHARS)
     const compile = spyOn(RE2JS, "compile")
@@ -182,7 +172,6 @@ describe("withPatternScope", () => {
     const [first, second] = withPatternScope(scope, () => [rule("^[a-z]+$"), rule("^[a-z]+$")])
     expect(second).toBe(first)
     expect(rule("^[a-z]+$")).not.toBe(first)
-    // Each scope has its own, and one that ends restores the outer.
     withPatternScope(scope, () => {
       const inner = withPatternScope(new PatternScope(), () => rule("^[a-z]+$"))
       expect(inner).not.toBe(first)
@@ -215,15 +204,12 @@ describe("withPatternScope", () => {
       ),
     )
     expect(outcomes.again).toEqual(outcomes.over)
-    // Outside any scope there is no budget.
     expect(Result.isSuccess(goRegexRule("j{1000}"))).toBe(true)
   })
 
   it("charges the budget with a pattern it refuses, as the work of compiling it was done", () => {
     const scope = new PatternScope()
     withPatternScope(scope, () => {
-      // Each is 9,002 instructions, over the most a pattern may be, so each is refused for its size;
-      // together they are over the document's budget, which is spent on what was refused.
       for (let i = 0; i < 8; i++) {
         const refused = goRegexRule(`${String.fromCharCode(97 + i)}{1000}`.repeat(9))
         expect(Result.isFailure(refused) && refused.failure).toContain("it is too large")

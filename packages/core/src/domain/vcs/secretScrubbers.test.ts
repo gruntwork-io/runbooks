@@ -2,11 +2,13 @@ import { describe, expect, it } from "bun:test"
 import { Redacted } from "effect"
 import { withoutValues } from "@runbooks/blocks-core/template"
 import { redactSourceCredentials } from "../../remote-source.ts"
+import { stripUrlCredentials } from "../git/url.ts"
 import {
   type Exemption,
   firstLeak,
   type Hidden,
   problemWith,
+  RUN_LENGTH,
   SCRUBBER_EXEMPTIONS,
   SCRUBBERS,
   type ScrubberName,
@@ -14,25 +16,19 @@ import {
   splitsProblemWith,
   unknownExemptions,
 } from "../../test-utils/secretLeaks.ts"
+import { shrinkOnly } from "../../test-utils/shrinkOnly.ts"
 import { quoted } from "./forge-failure.ts"
 import { redactSecrets } from "./redact.ts"
 
-// A secret a scrubber is told of leaves no run of 8 of its characters in
-// what it returns, however a host's sentence holds it: whole, split, encoded,
-// or in a URL or a header. What each scrubber lets through today is listed,
-// with its reason, in SCRUBBER_EXEMPTIONS (test-utils/secretLeaks.ts); the
-// git credential provider's sign-in errors are in gitAuth/failureText.test.ts.
-
-/** The scrubbers this file checks: the git credential provider's failure text is in gitAuth/failureText.test.ts. */
 const CHECKED = [
   "redactSecrets",
   "redactSecretsPatterns",
   "quoted",
   "withoutValues",
   "redactSourceCredentials",
+  "stripUrlCredentials",
 ] as const satisfies ReadonlyArray<ScrubberName>
 
-/** Each of them, given a form of the token as a host's sentence holds it. */
 const SCRUBS: Record<(typeof CHECKED)[number], (hidden: Hidden) => string> = {
   redactSecrets: ({ text, token }) => redactSecrets(text, [token]),
   redactSecretsPatterns: ({ text }) => redactSecrets(text),
@@ -40,17 +36,18 @@ const SCRUBS: Record<(typeof CHECKED)[number], (hidden: Hidden) => string> = {
   withoutValues: ({ text, token }) =>
     withoutValues(text, new Map([["v", Redacted.make(token)]]), new Map()),
   redactSourceCredentials: ({ text }) => redactSourceCredentials(text),
+  stripUrlCredentials: ({ text }) => stripUrlCredentials(text),
 }
 
-/** Fail with `problem`, if there is one: its message is the fix to make. */
 const expectNone = (problem: string | undefined): void => {
   if (problem !== undefined) throw new Error(problem)
 }
 
-for (const name of CHECKED) {
-  const scrub = SCRUBS[name]
+const MARK = "<redacted>"
+
+const checkLeaks = (title: string, name: ScrubberName, scrub: (hidden: Hidden) => string) => {
   const { cases, splits } = SCRUBBERS[name]
-  describe(name, () => {
+  describe(title, () => {
     for (const hidden of cases)
       it(`leaves no run of a token that is ${hidden.how}`, () => {
         expectNone(problemWith(name, hidden, firstLeak(scrub(hidden), hidden.secrets)))
@@ -67,9 +64,77 @@ for (const name of CHECKED) {
   })
 }
 
+for (const name of CHECKED) checkLeaks(name, name, SCRUBS[name])
+
+checkLeaks("redactSecrets with the <redacted> mark", "redactSecrets", ({ text, token }) =>
+  redactSecrets(text, [token], { mark: MARK }),
+)
+
+describe("redactSecrets with a mark", () => {
+  const TOKEN = "Kx7aq2ZpkW9mR3tY"
+  const marked = (text: string, values: ReadonlyArray<string>) =>
+    redactSecrets(text, values, { mark: MARK })
+
+  it("writes the mark it is given where it writes [REDACTED] with none", () => {
+    expect(redactSecrets(`said ${TOKEN} end`, [TOKEN])).toBe("said [REDACTED] end")
+    expect(marked(`said ${TOKEN} end`, [TOKEN])).toBe(`said ${MARK} end`)
+    expect(marked(`${TOKEN} and ${TOKEN}`, [TOKEN])).toBe(`${MARK} and ${MARK}`)
+  })
+
+  it("writes a mark that holds replacement patterns as it is", () => {
+    expect(redactSecrets(`said ${TOKEN} end`, [TOKEN], { mark: "$& $1 $$" })).toBe(
+      "said $& $1 $$ end",
+    )
+  })
+
+  it("finds a value in another case, inside a text", () => {
+    expect(marked(`said ${TOKEN.toUpperCase()} end`, [TOKEN])).toBe(`said ${MARK} end`)
+    expect(marked(`said ${TOKEN.toLowerCase()} end`, [TOKEN])).toBe(`said ${MARK} end`)
+    expect(marked(`said ${TOKEN} end`, [TOKEN.toUpperCase()])).toBe(`said ${MARK} end`)
+  })
+
+  it("finds a value split by U+200B, in another case too, and takes the character out with it", () => {
+    const split = `${TOKEN.slice(0, 7).toUpperCase()}\u200b${TOKEN.slice(7).toUpperCase()}`
+    expect(marked(`said ${split} end`, [TOKEN])).toBe(`said ${MARK} end`)
+    expect(marked(`said ${TOKEN.slice(0, 7)}\u200b${TOKEN.slice(7)} end`, [TOKEN])).toBe(
+      `said ${MARK} end`,
+    )
+  })
+
+  it("finds a value that holds regular expression characters only as it is written", () => {
+    const value = "a.b*c+d?e(f)[g]h|i^j$k{l}m\\n"
+    expect(marked(`said ${value} end`, [value])).toBe(`said ${MARK} end`)
+    expect(marked("said aXb*c+d?e(f)[g]h|i^j$k{l}m\\n end", [value])).toBe(
+      "said aXb*c+d?e(f)[g]h|i^j$k{l}m\\n end",
+    )
+    expect(marked("said aaaaaaaa end", ["a+a+a+a+"])).toBe("said aaaaaaaa end")
+  })
+
+  it("replaces the longer of two values that overlap, whichever is given first", () => {
+    const short = "abcdefgh"
+    const long = "abcdefghijkl"
+    for (const values of [
+      [short, long],
+      [long, short],
+    ])
+      expect(marked(`x ${long} y ${short} z`, values)).toBe(`x ${MARK} y ${MARK} z`)
+    expect(marked(`x zzabcdefghijkl y`, [short, "defghijkl"])).toBe(`x zz${MARK} y`)
+  })
+
+  it("replaces a value of fewer than 8 characters where it is the whole text, with the space around it kept", () => {
+    expect(marked("us", ["us"])).toBe(MARK)
+    expect(marked(" US ", ["us"])).toBe(` ${MARK} `)
+    expect(marked("\tUs\n", ["US"])).toBe(`\t${MARK}\n`)
+  })
+
+  it("takes no value that is empty or only space, and a short one after its trim", () => {
+    expect(marked(" us ", [" us "])).toBe(` ${MARK} `)
+    expect(marked("say us", ["", " ", "\n"])).toBe("say us")
+  })
+})
+
 describe("the leak check", () => {
   const token = "Kx7aq2ZpkW9mR3tY2vLb8NcD4hQ"
-  /** `token` in pieces of 5 characters, none of 8, joined by `separator`. */
   const pieces = (separator: string) => token.match(/.{1,5}/g)?.join(separator) ?? ""
   const everyByte = (text: string) =>
     Array.from(
@@ -139,7 +204,6 @@ describe("the exemptions' bookkeeping", () => {
     expect(problemWith("quoted", hidden("whole"), undefined, [])).toBeUndefined()
   })
 
-  /** The kind of `SPLIT_KINDS` called `name`. */
   const kindNamed = (name: string) => {
     const found = SPLIT_KINDS.find((kind) => kind.name === name)
     if (found === undefined) throw new Error(`no kind of split is called ${name}`)
@@ -255,5 +319,15 @@ describe("SCRUBBER_EXEMPTIONS", () => {
   it("names only scrubbers and forms of a token that are checked, each with its reason", () => {
     expect(unknownExemptions()).toEqual([])
     expect(SCRUBBER_EXEMPTIONS.filter(({ reason }) => reason.trim() === "")).toEqual([])
+  })
+
+  it("only shrinks", () => {
+    shrinkOnly(SCRUBBER_EXEMPTIONS, 49)
+  })
+})
+
+describe("the run of a token that is a leak", () => {
+  it("is 8 characters, whatever MIN_SECRET_LENGTH is", () => {
+    expect(RUN_LENGTH).toBe(8)
   })
 })

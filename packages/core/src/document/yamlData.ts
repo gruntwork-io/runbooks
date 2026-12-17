@@ -1,19 +1,3 @@
-/**
- * The YAML a runbook and its files hold, parsed, and the data it holds: the
- * front matter, a block's YAML children, `runbook_test.yml` and
- * `boilerplate.yml`.
- *
- * An error says where and why in words of Runbooks' own, and quotes none of
- * the text. The yaml library's messages hold the lines around a mistake, and
- * some quote the text at it, so a secret written beside a mistake (a
- * sensitive field's default) would show in an error that `validate` prints
- * and every client of the engine gets.
- *
- * An alias may repeat a node, but it may not name a node that holds it,
- * since the data would then hold itself, and nothing that reads it would
- * end. Nor may aliases repeat so often that the data grows far past the
- * file: the yaml library refuses that ("Excessive alias count").
- */
 import { Result } from "effect"
 import {
   type Alias,
@@ -28,7 +12,6 @@ import {
   visit,
 } from "yaml"
 
-/** Why YAML could not be parsed, for each error the yaml library gives: never its message. */
 const REASONS: { readonly [Code in ErrorCode]: string } = {
   ALIAS_PROPS: "an alias has an anchor or a tag, which it can't",
   BAD_ALIAS: "an anchor or alias name is empty or ends in a colon",
@@ -51,7 +34,7 @@ const REASONS: { readonly [Code in ErrorCode]: string } = {
   MULTIPLE_DOCS: "it holds more than one YAML document",
   MULTIPLE_TAGS: "a node has more than one tag",
   NON_STRING_KEY: "a key isn't text",
-  // The library says so for a stack overflow while it builds a list or map, which only nesting causes.
+  // yaml gives this for a stack overflow while it builds a list or map, which only nesting causes.
   RESOURCE_EXHAUSTION: "its lists and maps are nested too deep to read",
   TAB_AS_INDENT: "a tab indents a line; YAML indents with spaces only",
   TAG_RESOLVE_FAILED: "a `!` tag isn't one YAML knows",
@@ -59,19 +42,12 @@ const REASONS: { readonly [Code in ErrorCode]: string } = {
     "something here doesn't belong, such as a stray comma or text after a block scalar's `|` or `>`",
 }
 
-/** Where YAML fails to parse, in its own text, and why. */
 export interface YamlProblem {
-  /** 1-based. */
   readonly line: number
-  /** 1-based. */
   readonly column: number
   readonly reason: string
 }
 
-/**
- * `text` parsed as one YAML document, each of its errors as a problem, and
- * its line counter for placing an offset in it.
- */
 export function parseYaml(text: string): {
   readonly doc: Document.Parsed
   readonly lines: LineCounter
@@ -89,11 +65,6 @@ export function parseYaml(text: string): {
   }
 }
 
-/**
- * The YAML node a decode issue at `path` points at: for a key, the key
- * itself, so an unexpected key's line is its own; for a key that is
- * missing, the map that lacks it.
- */
 export function nodeAt(root: Node | null, path: ReadonlyArray<PropertyKey>): Node | null {
   let node = root
   for (const [i, key] of path.entries()) {
@@ -111,20 +82,18 @@ export function nodeAt(root: Node | null, path: ReadonlyArray<PropertyKey>): Nod
   return node
 }
 
-/** Why a document's data cannot be read, and the offset of the alias at fault. */
 export interface YamlDataProblem {
   readonly message: string
   readonly offset: number
 }
 
-/** The data `doc` holds, or why it cannot be read. `doc` parsed without errors. */
 export function yamlData(doc: Document): Result.Result<unknown, YamlDataProblem> {
   let data: unknown
   try {
     data = doc.toJS()
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    // The library refuses an alias bomb with this message; it has no type.
+    // yaml throws an alias bomb as a plain ReferenceError, told apart only by its message.
     return Result.fail(
       message.includes("Excessive alias count")
         ? {
@@ -146,12 +115,6 @@ export function yamlData(doc: Document): Result.Result<unknown, YamlDataProblem>
   return Result.succeed(data)
 }
 
-/**
- * The data `text` holds as one YAML document, or why it cannot be read, as
- * a sentence naming the line of a syntax problem. For a reader that needs
- * the data and no problem's place: the form's reader (`readBoilerplateFile`)
- * places each problem itself.
- */
 export function readYamlData(text: string): Result.Result<unknown, string> {
   const { doc, problems } = parseYaml(text)
   const [first] = problems
@@ -159,7 +122,6 @@ export function readYamlData(text: string): Result.Result<unknown, string> {
   return Result.mapError(yamlData(doc), ({ message }) => message)
 }
 
-/** Where the first alias `matches` starts, or the document's start if none does. */
 function aliasOffset(
   doc: Document,
   matches: (alias: Alias, path: readonly unknown[]) => boolean,
@@ -175,15 +137,10 @@ function aliasOffset(
   return offset
 }
 
-/**
- * Whether a list or map in `data` holds itself, at any depth. A loop, not
- * recursion, so deeply nested data cannot overflow the stack.
- */
 function holdsItself(data: unknown): boolean {
   const done = new Set<object>()
   const open = new Set<object>()
   const path: Array<{ readonly node: object; readonly children: unknown[]; next: number }> = []
-  /** Starts on `value`; true if it is already on the path, a loop. */
   const enter = (value: unknown): boolean => {
     if (typeof value !== "object" || value === null || done.has(value)) return false
     if (open.has(value)) return true

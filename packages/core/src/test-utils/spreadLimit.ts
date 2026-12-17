@@ -1,9 +1,4 @@
-/**
- * The most values this engine spreads into one call, `push(...values)`:
- * about 124,000 under Node 24 and 638,000 under Bun 1.4, past which it
- * throws a `RangeError`. A test that wants the value past it reads it from the engine
- * it runs on.
- */
+/** About 124,000 values under Node 24 and 638,000 under Bun 1.4 can be spread into one call before a RangeError. */
 export function spreadLimit(): number {
   const spreads = (count: number): boolean => {
     try {

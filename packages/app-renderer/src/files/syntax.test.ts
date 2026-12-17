@@ -1,16 +1,10 @@
 import { describe, expect, it } from "bun:test"
 import { readFileSync } from "node:fs"
 
-// The contrast of each colour syntax.css gives a token, on the surfaces a
-// card's text is drawn on: the panel's background, and a changed line's
-// mark (app.css's .files-line-mark), in theme.css's light (`:root`) and
-// dark (`.dark`). WCAG AA asks 4.5:1 of text.
-
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8")
 const syntax = read("./syntax.css")
 const theme = read("../../../ui/src/theme.css")
 
-/** The custom properties a rule of theme.css sets, by name without its `--`. */
 function tokensOf(selector: string): ReadonlyMap<string, string> {
   const start = theme.indexOf(`\n${selector} {`)
   if (start === -1) throw new Error(`theme.css has no ${selector} rule.`)
@@ -18,7 +12,6 @@ function tokensOf(selector: string): ReadonlyMap<string, string> {
   return new Map(Array.from(body.matchAll(/--([a-z0-9-]+):\s*([^;]+);/g), ([, n, v]) => [n!, v!]))
 }
 
-/** The colour each rule of syntax.css's block for `selector` gives, by its selector. */
 function coloursOf(selector: string): ReadonlyArray<readonly [string, string]> {
   const start = syntax.indexOf(`${selector} {`)
   if (start === -1) throw new Error(`syntax.css has no ${selector} rule.`)
@@ -29,10 +22,6 @@ function coloursOf(selector: string): ReadonlyArray<readonly [string, string]> {
   ])
 }
 
-/**
- * The classes a rule of syntax.css names alone: `.name`, or `:is(.a, .b)`.
- * A rule on one class with another (`.keyword:is(.module)`) names none.
- */
 const classesAlone = (selector: string): ReadonlyArray<string> => {
   const alone = /^(?::is\((.+)\)|(\.[a-z-]+))$/.exec(selector)
   const names = (alone?.[1] ?? alone?.[2])?.split(",").map((name) => name.trim()) ?? []
@@ -42,7 +31,6 @@ const classesAlone = (selector: string): ReadonlyArray<string> => {
 const linear = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
 const clip = (v: number) => Math.min(1, Math.max(0, v))
 
-/** A colour's sRGB channels, 0 to 1, gamma encoded: `#rrggbb`, `#rgb`, `hsl()` or `oklch()`. */
 function rgbOf(colour: string): readonly [number, number, number] {
   const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(colour)
   if (hex !== null) {
@@ -84,13 +72,11 @@ function rgbOf(colour: string): readonly [number, number, number] {
   ]
 }
 
-/** The relative luminance of a colour. */
 function luminance(colour: string): number {
   const [r, g, b] = rgbOf(colour).map(linear) as [number, number, number]
   return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
-/** WCAG's contrast ratio of two colours. */
 function contrast(text: string, surface: string): number {
   const [x, y] = [luminance(text), luminance(surface)]
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
@@ -98,7 +84,6 @@ function contrast(text: string, surface: string): number {
 
 const LIGHT = tokensOf(":root")
 const DARK = new Map([...LIGHT, ...tokensOf(".dark")])
-/** The surfaces a card's text is drawn on: the panel's, and a changed line's mark. */
 const SURFACES = ["bg-default", "success-muted"]
 const THEMES = [
   ["light", "html:not(.dark) .files-text .token", LIGHT],

@@ -18,25 +18,18 @@ import { E2E_COUNTERPARTS, proofsOf } from "./e2eSpecs.ts"
 import { ENTRIES, GUARDED, SWITCHES } from "./fakes.ts"
 import { putToysIn, toysIn } from "./toyBlock.ts"
 
-/**
- * The gates run as `just` runs them: `bun baseline/gate/<gate>.ts`, a
- * process of its own, read by its exit code and its lines. A gate takes the
- * tree's root from its own folder, so a case that changes the tree runs a
- * copy of the gate in a tree of its own, and this tree is only read.
- */
 const ROOT = path.resolve(import.meta.dir, "../..")
 
-/** How long a gate's run may take before it is killed. Each takes about a second. */
+/** How long a gate's run may take before it is killed; each takes about a second. */
 const RUN_WITHIN = 20_000
-/** How long a test may take: its runs, in parallel, and the copy. */
 const TEST_WITHIN = RUN_WITHIN + 10_000
+const WAITS_PAST_RUN_WITHIN = `sleep ${(RUN_WITHIN / 1000) * 3}`
 
 const trees: Array<string> = []
 afterAll(() => {
   for (const root of trees) rmSync(root, { recursive: true, force: true })
 })
 
-/** The folders on the way to `file` from the root: "", "a" and "a/b" for "a/b/c.ts". */
 function foldersOf(file: string): ReadonlyArray<string> {
   const folders = [""]
   for (let folder = path.dirname(file); folder !== "."; folder = path.dirname(folder))
@@ -44,13 +37,7 @@ function foldersOf(file: string): ReadonlyArray<string> {
   return folders
 }
 
-/**
- * A tree in a folder of its own for a run of `entry`: a copy of it, of each
- * file of this tree it loads and of `also`, of the tsconfig files in each
- * folder on the way to them (Bun resolves the packages' names, such as
- * `@runbooks/cli/contract`, through them), and a link to this tree's
- * node_modules.
- */
+/** tsconfig files on the way are copied: Bun resolves package names like `@runbooks/cli/contract` through them. */
 function treeFor(entry: string, also: ReadonlyArray<string> = []): string {
   const root = mkdtempSync(path.join(tmpdir(), "baseline-gate-run-"))
   trees.push(root)
@@ -68,7 +55,6 @@ function treeFor(entry: string, also: ReadonlyArray<string> = []): string {
   return root
 }
 
-/** Writes `files`, by path, into the tree at `root`. */
 function write(root: string, files: Readonly<Record<string, string>>): void {
   for (const [file, text] of Object.entries(files)) {
     mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
@@ -76,7 +62,6 @@ function write(root: string, files: Readonly<Record<string, string>>): void {
   }
 }
 
-/** Runs the gate at `root`/`gate` from `root`, killed at RUN_WITHIN: its exit code, or the signal that killed it, and its lines. */
 async function run(root: string, gate: string, ...args: ReadonlyArray<string>) {
   const ran = Bun.spawn({
     cmd: [process.execPath, path.join(root, gate), ...args],
@@ -95,7 +80,6 @@ async function run(root: string, gate: string, ...args: ReadonlyArray<string>) {
 
 describe("bun baseline/gate/e2eSpecs.ts", () => {
   const GATE = "baseline/gate/e2eSpecs.ts"
-  /** The specs in e2e/, which the gate reads for each credit and citation. */
   const specs = [...new Bun.Glob("e2e/*.ts").scanSync({ cwd: ROOT })]
 
   it(
@@ -133,7 +117,6 @@ describe("bun baseline/gate/e2eSpecs.ts", () => {
 describe("bun baseline/gate/toyBlock.ts count", () => {
   const GATE = "baseline/gate/toyBlock.ts"
 
-  /** A toy's patch that adds a file of each length at each path: one in its folder, `folder`, and `outside`. */
   const patchAdding = (outside: Readonly<Record<string, number>>, folder = "blocks/toy/"): string =>
     Object.entries({ [`${folder}block.ts`]: 5, ...outside })
       .flatMap(([file, lines]) => [
@@ -147,7 +130,6 @@ describe("bun baseline/gate/toyBlock.ts count", () => {
       .join("\n")
       .concat("\n")
 
-  /** Runs the count in a tree whose toys are a patch of each of `toys`, by its folder's name. */
   const counted = (toys: Readonly<Record<string, Readonly<Record<string, number>>>>) => {
     const root = treeFor(GATE)
     write(
@@ -208,11 +190,9 @@ describe("bun baseline/gate/toyBlock.ts count", () => {
 describe("bun baseline/gate/toyBlock.ts covered", () => {
   const GATE = "baseline/gate/toyBlock.ts"
   const TOYS = "baseline/gate/toys"
-  /** The toys' patches, in name order, as covered reads them. */
   const PATCHES = readdirSync(path.join(ROOT, TOYS))
     .sort()
     .map((name) => `${TOYS}/${name}`)
-  /** What covered reads besides its imports: the registry's files, the toys' patches, and package.json, whose version the toys' fixtures are parsed for. */
   const READ = [
     "blocks/index.ts",
     "blocks/views.ts",
@@ -221,10 +201,6 @@ describe("bun baseline/gate/toyBlock.ts covered", () => {
     "package.json",
   ]
 
-  /**
-   * A copy of what covered reads of this tree, each of `patches` written
-   * into the toys' folder by name, or taken out of it for null.
-   */
   function treeWith(patches: Readonly<Record<string, string | null>> = {}): string {
     const root = treeFor(GATE, READ)
     for (const [name, text] of Object.entries(patches))
@@ -233,7 +209,6 @@ describe("bun baseline/gate/toyBlock.ts covered", () => {
     return root
   }
 
-  /** `root` with its toys put in, as `run` puts them in before covered. */
   function withToysIn(root: string): string {
     expect(putToysIn(root, toysIn(path.join(root, TOYS)))).toBeUndefined()
     return root
@@ -256,7 +231,6 @@ describe("bun baseline/gate/toyBlock.ts covered", () => {
   it(
     "exits 1 for a toy whose block it can't read from the registry, though every class has a toy, naming it",
     async () => {
-      // A sixth toy: a folder with a block.ts, and no line in blocks/index.ts.
       const bare = [
         "diff --git a/blocks/toy-bare/block.ts b/blocks/toy-bare/block.ts",
         "new file mode 100644",
@@ -330,19 +304,16 @@ describe("bun baseline/gate/toyBlock.ts run", () => {
     (name) => `baseline/gate/toys/${name}`,
   )
   const FOLDERS = PATCHES.map((patch) => `blocks/${path.basename(patch, ".patch")}/`)
-  /** This tree's version, which the toys' fixtures are parsed for: covered passes in a copy with it. */
   const { version } = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as {
     readonly version: string
   }
 
-  /** A copy of what the gate reads of this tree, with a package.json of this version and `scripts`. */
   function treeRunning(scripts: Readonly<Record<string, string>>): string {
     const root = treeFor(GATE, [...REGISTRY, ...PATCHES])
     write(root, { "package.json": JSON.stringify({ private: true, version, scripts }) })
     return root
   }
 
-  /** What the run at `root` changed of the registry's files, given them `before`, and the toys' folders it left. */
   const leftIn = (root: string, before: ReadonlyArray<string>) => ({
     changed: REGISTRY.filter(
       (file, at) => readFileSync(path.join(root, file), "utf8") !== before[at],
@@ -352,7 +323,6 @@ describe("bun baseline/gate/toyBlock.ts run", () => {
   const registryOf = (root: string) =>
     REGISTRY.map((file) => readFileSync(path.join(root, file), "utf8"))
 
-  /** `stream`'s text, read until `done` holds for it or the stream ends. */
   async function readUntil(
     stream: ReadableStream<Uint8Array>,
     done: (text: string) => boolean,
@@ -371,8 +341,7 @@ describe("bun baseline/gate/toyBlock.ts run", () => {
 
   /**
    * The gate's run at `root` once its lint step has started: the copy's own
-   * `lint` script, which waits, so a signal comes while a step runs. It
-   * waits past RUN_WITHIN, so a gate that left the step running is killed.
+   * `lint` script, which waits, so a signal comes while a step runs.
    */
   async function runningLint(root: string) {
     const gate = Bun.spawn({
@@ -394,7 +363,7 @@ describe("bun baseline/gate/toyBlock.ts run", () => {
   ] as const)(
     "on %s while a step runs, takes the toys out and exits %d",
     async (signal, code) => {
-      const root = treeRunning({ lint: "sleep 60" })
+      const root = treeRunning({ lint: WAITS_PAST_RUN_WITHIN })
       const before = registryOf(root)
       const gate = await runningLint(root)
       gate.kill(signal)
@@ -409,12 +378,10 @@ describe("bun baseline/gate/toyBlock.ts run", () => {
     TEST_WITHIN,
   )
 
-  // A folder git can't remove files from, as a locked file is, keeps
-  // ToyForm in the tree. The other toys come out.
   it(
     "on SIGINT with a toy it can't take out, says that toy is still in the tree and how to take it out by hand, and exits 3, not 130",
     async () => {
-      const root = treeRunning({ lint: "sleep 60" })
+      const root = treeRunning({ lint: WAITS_PAST_RUN_WITHIN })
       const before = registryOf(root)
       const gate = await runningLint(root)
       const form = path.join(root, "blocks/toy-form")
@@ -439,8 +406,6 @@ describe("bun baseline/gate/toyBlock.ts run", () => {
     },
     TEST_WITHIN,
   )
-  // In the copy, the steps with the toys in fail: it has no tests, and its
-  // own `lint` script fails.
   it(
     "exits 1 when a step with the toys in fails, naming the recipes that remake a toy's patch, and takes the toys out",
     async () => {
@@ -467,8 +432,6 @@ describe("bun baseline/gate/toyBlock.ts run", () => {
     TEST_WITHIN,
   )
 
-  // ToyAuth goes in. ToyDisplay can't, as blocks/views.ts can't be read,
-  // and so can't be taken out: the tree may hold its line there.
   it(
     "exits 3 when a toy that can't go in can't be taken out either, naming it as still in, and takes out the toys it put in",
     async () => {
@@ -494,8 +457,6 @@ describe("bun baseline/gate/toyBlock.ts run", () => {
     TEST_WITHIN,
   )
 
-  // With no credential toy, covered fails. Each step after it fails in the
-  // copy too, so a run that went on would print each one's `== <step>: exit`.
   it(
     "runs covered first, and once it fails runs no other step, takes the toys out and exits 1, naming no recipe that remakes a patch",
     async () => {
@@ -530,7 +491,6 @@ describe("bun baseline/gate/toyBlock.ts put and patch", () => {
   const PATCHES = readdirSync(path.join(ROOT, "baseline/gate/toys")).map(
     (name) => `baseline/gate/toys/${name}`,
   )
-  /** git with no configuration but this test's, so no user's or machine's changes what it writes. */
   const isolated = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" }
   const gitIn = (root: string, ...args: ReadonlyArray<string>) =>
     Bun.spawnSync(["git", "-c", "user.name=toy", "-c", "user.email=toy@example.com", ...args], {
@@ -540,7 +500,6 @@ describe("bun baseline/gate/toyBlock.ts put and patch", () => {
       stderr: "pipe",
     })
 
-  /** A copy of what the gate reads of this tree, committed to a repository of its own. */
   function committedTree(): string {
     const root = treeFor(GATE, [...REGISTRY, ...PATCHES])
     for (const args of [
@@ -583,7 +542,6 @@ describe("bun baseline/gate/toyBlock.ts put and patch", () => {
     "writes a toy's patch the same once the registry's files hold more lines than when it was written, so adding a block remakes no patch",
     async () => {
       const root = committedTree()
-      // What a block added since leaves in each registry file: a line at its end.
       for (const file of REGISTRY) {
         const at = path.join(root, file)
         writeFileSync(at, `${readFileSync(at, "utf8")}// A line a block added since.\n`)
@@ -630,15 +588,12 @@ describe("bun baseline/gate/fakes.ts", () => {
     TEST_WITHIN,
   )
 
-  /**
-   * What GUARDED's proofs read that no import names: the plugins' lock, and
-   * the AwsAuth fixture engine.test.ts opens. Without them a proof fails
-   * in the copy, and its STALE GUARD line fails the run too.
-   */
-  const PROOFS_READ = ["resources/plugins.lock", "blocks/aws-auth/testdata/detect/runbook.mdx"]
+  const PROOFS_READ = [
+    "resources/plugins.lock",
+    "blocks/aws-auth/testdata/detect/runbook.mdx",
+    "blocks/command/testdata/close/scripts/stuck.sh",
+  ]
 
-  // A copy of what the gate reads of this tree, its one fault the CLI's entry
-  // importing the fake provider itself: no other line fails the run.
   it(
     "exits 1 for an entry that imports the fake provider past no guard, naming the entry and the fake, with no other fault",
     async () => {

@@ -1,8 +1,3 @@
-/**
- * A resource change in OpenTofu's plan notation, rebuilt from the plan
- * summary's attribute paths: nested values as blocks, `-> (known after
- * apply)`, and `# forces replacement` where OpenTofu puts it.
- */
 import type { PlanAction, PlanAttributeChange, PlanResourceChange } from "@runbooks/core/protocol"
 import { naturalCompare, splitAddress, type AddressParts } from "./planView.ts"
 
@@ -29,7 +24,6 @@ export interface Token {
 
 export interface PlanLine {
   tokens: Token[]
-  /** How far a wrapped line's next rows indent, in characters: past the sign */
   hang: number
 }
 
@@ -61,7 +55,6 @@ const comment = (pad: number, text: string): PlanLine =>
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 type Key = string | number
 
-/** A summary value parsed back, or its text when the summary cut it short. */
 function parse(text: string): { ok: true; value: Json } | { ok: false; text: string } {
   try {
     return { ok: true, value: JSON.parse(text) as Json }
@@ -78,10 +71,6 @@ function scalarTokens(value: null | boolean | number | string): Token[] {
   return [{ text: String(value), kind: "number" }]
 }
 
-/**
- * How a value would print on one line: a scalar as OpenTofu prints it, else
- * its JSON. A value the summary cut (it ends or starts with …) isn't JSON.
- */
 function valueTokens(text: string): { tokens: Token[]; cut: boolean } {
   const parsed = parse(text)
   if (!parsed.ok) return { tokens: [{ text, kind: "string" }], cut: true }
@@ -89,7 +78,6 @@ function valueTokens(text: string): { tokens: Token[]; cut: boolean } {
   return { tokens: scalarTokens(parsed.value), cut: false }
 }
 
-/** A key OpenTofu writes bare: an HCL identifier. Any other key it quotes. */
 const PLAIN_KEY = /^[A-Za-z_][A-Za-z0-9_-]*$/
 
 const keyText = (key: string): string => (PLAIN_KEY.test(key) ? key : JSON.stringify(key))
@@ -120,12 +108,10 @@ function unquote(inner: string): string {
   }
 }
 
-/** `a.b["c"][0]` as its keys: `a`, `b`, `c`, 0. */
 function parsePath(path: string): Key[] {
   const keys: Key[] = []
   const re = /\["((?:[^"\\]|\\.)*)"\]|\[(\d+)\]|([^.[\]]+)/g
   for (let m = re.exec(path); m; m = re.exec(path)) {
-    // The summary quotes a key that isn't a plain name, as JSON: `tags["k8s.io/role"]`.
     if (m[1] !== undefined) keys.push(unquote(m[1]))
     else if (m[2] !== undefined) keys.push(Number(m[2]))
     else if (m[3] !== undefined) keys.push(m[3])
@@ -163,7 +149,6 @@ const sortedKeys = (node: Node): Key[] =>
 const forcesAny = (node: Node): boolean =>
   !!node.attribute?.forcesReplacement || [...node.children.values()].some(forcesAny)
 
-/** A whole value under one sign: `key = { ... }`, `[ ... ]` or a scalar. */
 function emitValue(
   out: PlanLine[],
   value: Json,
@@ -188,10 +173,6 @@ function emitValue(
   out.push(line(pad + 2, NONE, [{ text: list ? "]" : "}", kind: "punct" }, ...tail, ...after]))
 }
 
-/**
- * What happens to the values under a node: created, updated, or removed with
- * the whole object or list they're in.
- */
 type Mode = "create" | "update" | "remove"
 
 const MODE_SIGN: Record<Mode, Sign> = { create: ADD, update: UPDATE, remove: DELETE }
@@ -225,18 +206,15 @@ function emitLeaf(
   const before = attribute.before !== undefined ? valueTokens(attribute.before) : null
   const next = attribute.after !== undefined ? valueTokens(attribute.after) : null
   const cut = !!before?.cut || !!next?.cut
-  // A long value that changes far in is cut around the change, so it starts with ….
   const windowed = !!attribute.before?.startsWith("…") || !!attribute.after?.startsWith("…")
 
   if (inList) {
-    // A list element that changes is an old element out and a new one in.
     if (before) out.push(line(pad, DELETE, [...before.tokens, ...after, ...forces]))
     if (attribute.unknownAfter) out.push(line(pad, ADD, [UNKNOWN, ...after]))
     else if (next) out.push(line(pad, ADD, [...next.tokens, ...after]))
   } else if (before && attribute.unknownAfter) {
     const parsed = parse(attribute.before ?? "")
     if (parsed.ok && isContainer(parsed.value)) {
-      // A value that becomes unknown is shown whole, each part on its way out.
       const list = Array.isArray(parsed.value)
       out.push(line(pad, UPDATE, [...head, { text: list ? "[" : "{", kind: "punct" }, ...forces]))
       const entries = entriesOf(parsed.value)
@@ -260,7 +238,6 @@ function emitLeaf(
   } else if (attribute.unknownAfter) {
     out.push(line(pad, ADD, [...head, UNKNOWN, ...forces]))
   } else if (before) {
-    // Inside an object or list that goes as a whole, only the whole says `-> null`.
     const gone = mode === "remove" ? [] : [ARROW, NULL]
     out.push(line(pad, DELETE, [...head, ...before.tokens, ...gone, ...forces]))
   }
@@ -276,21 +253,14 @@ function emitNode(
   width: number,
   mode: Mode,
   forcesShown: boolean,
-  /** Whether the node is a resource's attribute, not a value nested in one */
   top: boolean,
 ): void {
-  // An object or list that is null on one side is created or removed whole.
-  // As an attribute, OpenTofu signs it as a create or a delete. Nested in a
-  // value, it's a change from or to null: `~ key = null -> {`, `} -> null`.
   const nullSide = node.attribute?.nullSide
   const own: Mode = nullSide === "before" ? "create" : nullSide === "after" ? "remove" : mode
   const sign = nullSide && !top ? UPDATE : MODE_SIGN[own]
   const fromNull = nullSide === "before" && !top ? [NULL, ARROW] : []
   if (node.children.size === 0) {
     if (node.attribute && nullSide) {
-      // An object or list that is null on one side and holds nothing but null
-      // values on the other has no parts to list, so its one line is all it
-      // gets, with the braces closed: `~ key = {} -> null`.
       const forces = !forcesShown && node.attribute.forcesReplacement ? [FORCES] : []
       out.push(
         line(pad, sign, [
@@ -309,7 +279,6 @@ function emitNode(
   }
   const keys = sortedKeys(node)
   const list = keys.every((k) => typeof k === "number")
-  // "# forces replacement" goes on the outermost value that holds the cause.
   const forces = !forcesShown && forcesAny(node)
   out.push(
     line(pad, sign, [
@@ -343,7 +312,6 @@ const SIGN: Partial<Record<PlanAction, Sign>> = {
   read: { text: "<=", kind: "plain" },
 }
 
-/** A replace's sign: destroy then create, or create then destroy for create_before_destroy. */
 const DESTROY_FIRST: Sign = { text: "-/+", kind: "replace" }
 const CREATE_FIRST: Sign = { text: "+/-", kind: "replace" }
 
@@ -354,7 +322,6 @@ const signOf = (resource: PlanResourceChange): Sign =>
       : DESTROY_FIRST
     : (SIGN[resource.action] ?? NONE)
 
-/** What the plan does to a resource, as OpenTofu's heading comment says it. */
 function heading(resource: PlanResourceChange): string {
   const { address, action, actionReason, previousAddress } = resource
   switch (action) {
@@ -383,12 +350,10 @@ function heading(resource: PlanResourceChange): string {
   }
 }
 
-/** Why a resource is destroyed, as OpenTofu says it under the heading. */
 function deleteReason(reason: string | undefined, parts: AddressParts): string | null {
   if (!reason) return null
   switch (reason) {
     case "delete_because_no_resource_config": {
-      // The resource as its module names it: no module path, only data. for a data source.
       const data = parts.prefix.endsWith("data.") ? "data." : ""
       return `(because ${data}${parts.type}.${parts.name} is not in configuration)`
     }
@@ -410,13 +375,8 @@ function deleteReason(reason: string | undefined, parts: AddressParts): string |
   }
 }
 
-/**
- * Where a resource's attribute names start, past their signs. OpenTofu writes
- * its comments in the block at this column too.
- */
 const NAME_COLUMN = 8
 
-/** The resource's change in OpenTofu's plan notation, one entry per line. */
 export function planLines(resource: PlanResourceChange): PlanLine[] {
   const parts = splitAddress(resource.address)
   const out: PlanLine[] = [

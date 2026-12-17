@@ -1,18 +1,4 @@
 #!/usr/bin/env -S bun --no-env-file
-/**
- * The fake credential plugin (`@runbooks/core/credential/fake`) as a
- * process, for the credential client's tests through the transport owner
- * and for the contract suite. It imports the core, so it runs from here:
- * a test pins a wrapper script that starts it with Bun
- * (`../integration/credential/pluginBin.ts`).
- *
- * It speaks the transport as the plugins' Rust loop does: one JSON object
- * per line, `configure` first, calls answered as they finish, and when
- * standard input closes it abandons what is running, unanswered, and
- * exits 0. `configure`'s settings may carry `fakeScript`, a `FakeScript`
- * as JSON; without it the script is `FAKE_SCRIPT`. `FAKE_STARTS` in its
- * environment names a file it appends its process id to when it starts.
- */
 import { appendFileSync } from "node:fs"
 import { createInterface } from "node:readline"
 import { Effect, Fiber } from "effect"
@@ -41,7 +27,6 @@ const write = (message: unknown) => {
 const unreadable = (code: number, message: string) =>
   write({ jsonrpc: "2.0", id: null, error: { code, message, data: { kind: "invalidParams" } } })
 
-/** The calls being answered: closing standard input abandons them. */
 const running = new Set<Fiber.Fiber<void>>()
 
 const lines = createInterface({ input: process.stdin })

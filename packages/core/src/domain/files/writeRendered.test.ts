@@ -17,7 +17,6 @@ const NAMING: Naming = {
   shown: (path) => path.replaceAll("s3cret", "<redacted>"),
 }
 
-/** Each file in the render's folder, by its path there: what a block's first run writes. */
 const allOf = (fs: FileSystemShape) =>
   Effect.runPromise(
     Stream.runCollect(fs.walk(RENDERED)).pipe(
@@ -26,10 +25,6 @@ const allOf = (fs: FileSystemShape) =>
     ),
   )
 
-/**
- * The events a run that writes `rendered` gives, or its failure, over
- * `fs`: each file `files` lists, every file of the render unless it says.
- */
 const write = async (
   fs: FileSystemShape,
   removed: ReadonlyArray<string> = [],

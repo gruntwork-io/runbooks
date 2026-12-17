@@ -1,22 +1,36 @@
-/**
- * View Plan's tooltips, as today's kit tooltip draws them
- * (web/src/components/ui/tooltip.tsx): Radix's, with a provider of its own,
- * the foreground's color, and an arrow. The kit has none, so it stays with
- * the plan, for its bars, its Show in logs and its copy buttons.
+/*!
+ * Adapted from https://github.com/shadcn-ui/ui
+ *
+ * MIT License
+ *
+ * Copyright (c) 2023 shadcn
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
  */
+
 import { Arrow, Content, Portal, Provider, Root, Trigger } from "@radix-ui/react-tooltip"
 import type { ReactElement, ReactNode } from "react"
 import { markedOneLineWithin } from "@runbooks/core/protocol"
 import { cn } from "@runbooks/ui/cn"
 
-/** The most characters of a name a tooltip says, a cut's ellipsis and the marks of its invisible characters counted. */
 const MAX_NAME = 100
 
-/**
- * `name`, a unit's name or a value, as a tooltip says it: one line with each
- * invisible character marked, and its start when it is longer, so a tooltip
- * stays a line whatever the name is.
- */
 export const tipName = (name: string): string => markedOneLineWithin(name, MAX_NAME)
 
 export function Tip({
@@ -32,21 +46,12 @@ export function Tip({
 }: {
   readonly text: ReactNode
   readonly side: "top" | "bottom"
-  /** How far the arrow stands off what it points at */
   readonly sideOffset?: number | undefined
-  /** How long a hover waits before it shows, in milliseconds. Focus shows it at once. */
   readonly delay: number
-  /**
-   * The tooltip takes no pointer, and closes as the pointer leaves what it
-   * points at, so a pointer can't stop on it.
-   */
   readonly passThrough?: boolean
-  /** Whether it shows, for a caller that decides: absent, hover and focus do. */
   readonly open?: boolean | undefined
-  /** Hears hover and focus ask it to show or go, when the caller decides (`open`). */
   readonly onOpenChange?: ((open: boolean) => void) | undefined
   readonly className?: string
-  /** What it points at: one element, which takes its handlers */
   readonly children: ReactElement
 }) {
   return (

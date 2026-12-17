@@ -31,7 +31,6 @@ const pr = (
   isCrossRepository,
 })
 
-// main <- a (#1) <- b (#2) <- c (#3), and d (#4) off main on its own.
 const A = pr(1, "a", "main")
 const STACK = [A, pr(2, "b", "a"), pr(3, "c", "b"), pr(4, "d", "main")]
 const always = () => true
@@ -59,7 +58,6 @@ describe("decide", () => {
   })
 
   it("asks whether each tip holds the head, and is covered by those that do", () => {
-    // b has two pull requests on it: c, and e on its own.
     const tree = [...STACK, pr(5, "e", "b")]
     const asked: number[] = []
     const holds = (tip: OpenPullRequest) => {
@@ -71,7 +69,6 @@ describe("decide", () => {
   })
 
   it("tests a pull request whose stack above it a closed pull request broke", () => {
-    // x <- y (closed, so not listed) <- z: z is based on y's branch, not x's.
     const broken = [pr(10, "x", "main"), pr(12, "z", "y")]
     expect(decide(broken, "x", always)).toEqual({ run: true })
     expect(decide(broken, "z", always)).toEqual({ run: true })
@@ -118,10 +115,28 @@ describe("below", () => {
 
 describe("isTesting", () => {
   const job = (name: string, status: string) => ({ name, status })
+  const TEST_YML = path.join(import.meta.dir, "../.github/workflows/test.yml")
+  interface Job {
+    readonly name: string
+    readonly needs?: ReadonlyArray<string>
+  }
 
   it("is a run whose Stack tip finished and a test of which is queued or running", () => {
     expect(isTesting([job("Stack tip", "completed"), job("E2E Tests", "in_progress")])).toBe(true)
     expect(isTesting([job("Stack tip", "completed"), job("Unit Tests", "queued")])).toBe(true)
+  })
+
+  it("counts as a test each job test.yml's CI Summary waits on but Stack tip, and no other", () => {
+    const jobs = (Bun.YAML.parse(readFileSync(TEST_YML, "utf8")) as { jobs: Record<string, Job> })
+      .jobs
+    const tests = new Set((jobs["ci-summary"]?.needs ?? []).filter((id) => id !== "stack-tip"))
+    expect(tests.size).toBeGreaterThan(0)
+    const counted = Object.values(jobs).filter(({ name }) =>
+      isTesting([job("Stack tip", "completed"), job(name, "queued")]),
+    )
+    expect(counted.map(({ name }) => name).sort()).toEqual(
+      [...tests].map((id) => jobs[id]?.name ?? id).sort(),
+    )
   })
 
   it("is not a run still deciding, nor one whose tests were skipped", () => {
@@ -171,7 +186,6 @@ describe("parsing gh's answers", () => {
   })
 
   it("refuses a pull request whose isCrossRepository is missing or not a boolean", () => {
-    // Read as absent, it would count a fork's pull request as this repository's.
     const { isCrossRepository: _, ...noFork } = A
     for (const item of [noFork, { ...A, isCrossRepository: "false" }])
       expect(() => parsePullRequests(JSON.stringify([item]))).toThrow(
@@ -199,7 +213,6 @@ describe("parsing gh's answers", () => {
   })
 })
 
-/** A run as the fake gh lists it: `status` is the run's, `jobs` what its jobs answer gives. */
 interface FakeRun {
   readonly databaseId: number
   readonly headBranch: string
@@ -208,7 +221,6 @@ interface FakeRun {
   readonly jobs: ReadonlyArray<RunJob>
 }
 
-/** What the fake gh answers: `compare` maps `<base>...<head>` to its status, and a missing one fails. */
 interface World {
   readonly prs: ReadonlyArray<OpenPullRequest>
   readonly compare?: Readonly<Record<string, string>>
@@ -216,18 +228,15 @@ interface World {
   readonly refuseCancel?: boolean
 }
 
-/** A gh that answers from `world` and records each call; it throws on a call it has no answer for. */
 const fakeGh = (world: World) => {
   const calls: Array<ReadonlyArray<string>> = []
   const flag = (args: ReadonlyArray<string>, name: string) => args[args.indexOf(name) + 1]
   const gh: Gh = (args) => {
     calls.push(args)
     const [group, command = ""] = args
-    // Like gh, at most `--limit` items.
     const limit = Number(flag(args, "--limit"))
     if (group === "pr" && command === "list") return JSON.stringify(world.prs.slice(0, limit))
     if (group === "run" && command === "list") {
-      // Only the fields `--json` names, as gh gives.
       const fields = (flag(args, "--json") ?? "").split(",")
       return JSON.stringify(
         (world.runs ?? [])
@@ -259,7 +268,6 @@ const job = (name: string, status: string): RunJob => ({ name, status })
 const TESTING = [job("Stack tip", "completed"), job("Unit Tests", "in_progress")]
 
 describe("runDecide", () => {
-  // b was pushed alone as sha-b2, so the tip, c at sha-c, holds it only if the compare says so.
   const world = (status: string | undefined): World => ({
     prs: STACK,
     compare: status === undefined ? {} : { "sha-b2...sha-c": status },
@@ -295,8 +303,6 @@ describe("runDecide", () => {
 })
 
 describe("runCancelBelow", () => {
-  // c (#3) is the tip; its base is b. b's run 11 is testing, 12 is still deciding, 13 skipped
-  // its tests, and d's run 14 is testing but d (#4) is not below c.
   const RUNS: ReadonlyArray<FakeRun> = [
     { databaseId: 11, headBranch: "b", headSha: "sha-b", status: "in_progress", jobs: TESTING },
     {
@@ -367,7 +373,6 @@ describe("runCancelBelow", () => {
   })
 
   it("leaves the run of a head below that the tip's head doesn't hold, as when it was pushed alone", () => {
-    // b was pushed alone as sha-b2, its run 15 tests it, and c was then pushed without a restack.
     const pushedAlone: FakeRun = {
       databaseId: 15,
       headBranch: "b",
@@ -386,7 +391,6 @@ describe("runCancelBelow", () => {
   })
 
   it("asks whether the tip holds the run's own head, not its pull request's head now", () => {
-    // b's run 17 tests sha-b0, from before b was pushed again as sha-b.
     const older: FakeRun = {
       databaseId: 17,
       headBranch: "b",
@@ -435,7 +439,6 @@ describe("runCancelBelow", () => {
 })
 
 describe("gh's list limits", () => {
-  // Pull requests on branches of their own, none above or below another of the stack.
   const loose = (count: number) =>
     Array.from({ length: count }, (_, i) => pr(100 + i, `loose-${i}`, "main"))
 
@@ -476,7 +479,6 @@ describe("gh's list limits", () => {
 })
 
 describe("the roots: test.yml's push branches, main", () => {
-  // main's own pull request into another branch, under every stack off main.
   const TREE = [...STACK, pr(50, "main", "release")]
 
   it("are test.yml's on.push.branches", () => {
@@ -530,13 +532,11 @@ describe("the command line", () => {
       [],
       ["decide", "o/r", "head"],
       ["decide", "o/r", "head", "not-a-sha"],
-      // A full sha only: one character more, or a sha with text before it, is not one.
       ["decide", "o/r", "head", `${sha}0`],
       ["decide", "o/r", "head", `x${sha}`],
       ["cancel-below", "o/r", "CI", "b", `${sha}0`],
       ["cancel-below", "o/r", "CI", "b", `x${sha}`],
       ["cancel-below", "o/r", "CI", "b"],
-      // The form before the tip's head sha: --dry-run must not be taken for the sha.
       ["cancel-below", "o/r", "CI", "b", "--dry-run"],
       ["cancel-below", "o/r", "CI", "b", sha, "--now"],
     ]) {

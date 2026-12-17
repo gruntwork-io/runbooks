@@ -8,13 +8,11 @@ import { installEmbedRelay, type RelayIpc, type RelayWindow } from "./embedRelay
 
 const ORIGIN = "runbook-asset://r0123456789abcdef0123456789abcdef"
 
-/** A guest's window and `ipcRenderer` with the relay installed, and what passes through it. */
 function relayedGuest() {
   const listeners: Array<(event: { source: unknown; data: unknown }) => void> = []
   const postedToPage: Array<readonly [unknown, string]> = []
   const win: RelayWindow = {
     addEventListener: (_type, listener) => void listeners.push(listener),
-    // As a window does: the page gets what is posted, and so does the relay, as from the window.
     postMessage: (message, origin) => {
       postedToPage.push([message, origin])
       for (const listener of listeners) listener({ source: win, data: message })
@@ -31,7 +29,6 @@ function relayedGuest() {
   return {
     sentToView,
     postedToPage,
-    /** The page, or a frame inside it (`source`), posts `data` to the page's window. */
     pagePosts: (data: unknown, source: unknown = win) => {
       for (const listener of listeners) listener({ source, data })
     },
@@ -87,9 +84,7 @@ describe("installEmbedRelay", () => {
     guest.viewSends(inputs)
     guest.viewSends({ type: "other", inputs: {} })
     expect(guest.postedToPage).toEqual([[inputs, ORIGIN]])
-    // What the relay posted reached it as the page's window's own message.
     expect(guest.sentToView).toEqual([])
-    // A type it posted is never the page's to send.
     guest.pagePosts({ type: "runbooks:inputs", inputs: { forged: "x" } })
     guest.pagePosts({ type: "runbooks:get-inputs" })
     expect(guest.sentToView).toEqual([[PAGE_MESSAGE_CHANNEL, { type: "runbooks:get-inputs" }]])

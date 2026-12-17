@@ -1,52 +1,3 @@
-/**
- * The plugin recipes over `resources/plugins.lock`: `just fetch-plugins`,
- * `just check-plugins` and `just bump-plugins`.
- *
- *   bun scripts/plugins/lock.ts fetch [--platform <os>-<arch>]
- *   bun scripts/plugins/lock.ts check [--platform <os>-<arch>] [--bin-dir <dir>]
- *   bun scripts/plugins/lock.ts bump <version>
- *   bun scripts/plugins/lock.ts schemas
- *   bun scripts/plugins/lock.ts pins
- *
- * - fetch: downloads each binary the lock pins for the platform (the host's
- *   by default) from its release into a temporary folder beside
- *   `resources/bin`, and checks its SHA-256. A download that fails or
- *   doesn't match moves none of them in. When every one matches, they are
- *   moved into `resources/bin` one at a time under their installed names,
- *   mode 755; a file system error partway through can leave some moved and
- *   the rest not, and the next fetch moves the rest. A binary already there
- *   with its pinned hash is not downloaded again, and plugin binaries the
- *   lock does not pin for the platform are removed.
- * - check: a bin folder (`--bin-dir`, relative to the repo root, or
- *   `resources/bin`) holds exactly the plugin binaries the lock pins for
- *   the platform, each with its pinned hash, and executable. That is all a
- *   release may bundle.
- * - bump: reads a release's `SHA256SUMS`, checks each line against the
- *   digest GitHub's API gives for that asset, and rewrites the lock with
- *   every plugin binary in it, at that version.
- * - schemas: the protocol schemas in `plugin/` are byte for byte the ones
- *   each pinned release lists in its `SHA256SUMS`: every `*.schema.json` it
- *   lists is in `plugin/` with that hash, and `plugin/` holds no other.
- * - pins: every pin in the lock is the line its release's `SHA256SUMS`
- *   lists for that binary, and the lock pins every binary the release lists
- *   for a platform the app knows, as bump writes it.
- *
- * fetch, check, schemas and pins print `<sha256>  <file>` per file on standard output,
- * the format `shasum -a 256 -c` reads. Problems go to standard error, all of
- * them in one pass.
- *
- * A request that fails, or whose answer is not ok, is asked again up to 3 more
- * times, 1, 2 then 4 seconds apart, unless part of the answer has arrived.
- *
- * Exit codes: 0 done. 1 a binary, a pin, the release, the bin folder or a
- * schema does not match the lock, or a download failed; fetch and bump then change
- * nothing.
- * 2 a usage error, or the lock is not valid.
- *
- * scripts/boilerplate/lock.ts uses EXIT, LIMITS and five exports made for it:
- * `downloadTo`, `getText`, `inspect`, `mismatch` and `GitHubRelease`. A change
- * to one is a change to both scripts.
- */
 import { createHash } from "node:crypto"
 import { createReadStream } from "node:fs"
 import * as fs from "node:fs/promises"
@@ -58,43 +9,32 @@ import { Platform, type PluginEntry, PluginKind } from "@runbooks/core/plugin/tr
 import { binaryName } from "@runbooks/platform-node/layers/NodePluginProcess"
 import { PluginsLock, readPluginsLock } from "@runbooks/platform-node/layers/PluginsLock"
 
-/** Every plugin is released from this one repo, all at one version. */
 const REPO = "gruntwork-io/runbooks-plugins"
 const LOCK_FILE = "resources/plugins.lock"
 const BIN_DIR = "resources/bin"
-/** The protocol schemas the app is built against, which each pinned release must list byte for byte. */
 const SCHEMA_DIR = "plugin"
 const SCHEMA_FILE = /^[a-z0-9-]+\.schema\.json$/
-/** Where fetch stages its downloads: beside `resources/bin`, on its filesystem, and outside what is bundled. */
+/** Beside resources/bin, as a rename can't cross filesystems, and outside what is bundled. */
 const STAGING_PREFIX = ".plugins-download-"
 
 export const EXIT = { ok: 0, mismatch: 1, usage: 2 } as const
 
 export const LIMITS = {
-  /** One binary. The largest in v0.1.0 is 20.8 MB. */
   binaryBytes: 64 * 1024 * 1024,
-  /** A release's `SHA256SUMS`: one line per binary and schema. */
   sumsBytes: 64 * 1024,
-  /** One protocol schema in `plugin/`. */
   schemaBytes: 1024 * 1024,
-  /** The API's answer for one release. */
   releaseBytes: 1024 * 1024,
-  /** One request, from sending it to the last byte of the answer. */
   requestMillis: 5 * 60_000,
-  /** The wait before asking again after a failed request, doubled before each later try. */
   retryMillis: 1000,
 }
 type Limits = typeof LIMITS
-/** How many more times a failed request is asked: GitHub's release CDN answers 618 at times. */
+/** Workaround: GitHub's release CDN answered HTTP 618, an expired download link, during an incident, so a failed request is retried (https://www.githubstatus.com/incidents/6j7gctcffjyj). */
 const RETRIES = 3
 
 export interface Context {
-  /** The repo root: the lock is `<root>/resources/plugins.lock`. */
   readonly root: string
-  /** Where releases are downloaded from (`https://github.com`) and described (`https://api.github.com`). */
   readonly releases: { readonly download: string; readonly api: string }
   readonly limits: Limits
-  /** `process.platform` and `process.arch`, for the default platform. */
   readonly host: { readonly platform: string; readonly arch: string }
   readonly out: (line: string) => void
   readonly err: (line: string) => void
@@ -181,10 +121,6 @@ async function run(argv: ReadonlyArray<string>, context: Context): Promise<numbe
   }
 }
 
-// ---------------------------------------------------------------------------
-// Arguments
-// ---------------------------------------------------------------------------
-
 const HOST_OS: Readonly<Record<string, string>> = {
   darwin: "darwin",
   linux: "linux",
@@ -222,18 +158,12 @@ async function pinnedPlugins(context: Context): Promise<ReadonlyArray<PluginEntr
     : new UsageError(failure.error.message)
 }
 
-// ---------------------------------------------------------------------------
-// Names
-// ---------------------------------------------------------------------------
-
-/** What a release names a binary: `runbooks-credential-aws_0.1.0_darwin_arm64`, `.exe` on Windows. */
 function assetName(plugin: PluginEntry, platform: Platform): string {
   const [os, arch] = platform.split("-")
   return `runbooks-${plugin.kind}-${plugin.name}_${plugin.version}_${os}_${arch}${os === "windows" ? ".exe" : ""}`
 }
 
 const KINDS = PluginKind.literals.join("|")
-/** A file name the transport owner could start: `runbooks-<kind>-...`. */
 const PLUGIN_BINARY = new RegExp(`^runbooks-(?:${KINDS})-`)
 const ASSET = new RegExp(
   `^runbooks-(${KINDS})-([a-z0-9]+(?:-[a-z0-9]+)*)_([0-9A-Za-z.-]+)_([a-z0-9]+)_([a-z0-9]+)(\\.exe)?$`,
@@ -256,19 +186,13 @@ function parseAsset(name: string): Asset | undefined {
   return { kind: decoded.value, name: plugin, version, os, arch, exe: exe !== undefined }
 }
 
-// ---------------------------------------------------------------------------
-// fetch
-// ---------------------------------------------------------------------------
-
 interface Wanted {
-  /** The installed name, in the bin folder. */
   readonly file: string
   readonly asset: string
   readonly version: string
   readonly sha256: string
 }
 
-/** What the lock pins for `platform`, or the plugins it pins no binary for there. */
 function wantedFor(plugins: ReadonlyArray<PluginEntry>, platform: Platform) {
   const wanted: Array<Wanted> = []
   const unpinned: Array<string> = []
@@ -353,7 +277,6 @@ type Download =
   | { readonly kind: "done"; readonly sha256: string }
   | { readonly kind: "failed"; readonly reason: string }
 
-/** Downloads `url` to a new file, owner-only, hashing it as it comes. */
 export async function downloadTo(url: string, file: string, limits: Limits): Promise<Download> {
   const hash = createHash("sha256")
   const handle = await fs.open(file, "wx", 0o600)
@@ -369,10 +292,7 @@ export async function downloadTo(url: string, file: string, limits: Limits): Pro
   return { kind: "done", sha256: hash.digest("hex") }
 }
 
-/**
- * Writes all of `chunk`: a write may take fewer bytes than it is given, and
- * the file would then hold less than was hashed. Throws if a write takes none.
- */
+/** A write may take fewer bytes than it is given, leaving the file short of what was hashed. */
 export async function writeAll(
   handle: Pick<fs.FileHandle, "write">,
   chunk: Uint8Array,
@@ -384,16 +304,6 @@ export async function writeAll(
   }
 }
 
-/**
- * GETs `url`, giving each chunk of the answer to `take`. Why it failed, or undefined.
- *
- * A request that fails, or whose answer is not ok, is asked again up to RETRIES more times,
- * `limits.retryMillis` apart and twice that before each later try, each try bounded by
- * `limits.requestMillis`. Only until the first chunk goes to `take`: a failure partway
- * through the answer, or in `take` itself, is not asked again, because what `take` already
- * has (a file being written, a hash) can't be taken back. An answer past `limit` is not
- * asked again either.
- */
 export async function get(
   url: string,
   limit: number,
@@ -478,17 +388,12 @@ export async function getText(
     : ({ kind: "failed", reason: failed } as const)
 }
 
-// ---------------------------------------------------------------------------
-// check
-// ---------------------------------------------------------------------------
-
 type Present =
   | { readonly kind: "missing" }
   | { readonly kind: "notAFile" }
   | { readonly kind: "tooLarge" }
   | { readonly kind: "file"; readonly sha256: string; readonly executable: boolean }
 
-/** What is at `file`: a symlink is not a file, and one past `limit` bytes is not hashed. */
 export async function inspect(file: string, limit: number): Promise<Present> {
   let info
   try {
@@ -504,7 +409,6 @@ export async function inspect(file: string, limit: number): Promise<Present> {
   return { kind: "file", sha256: hash.digest("hex"), executable: (info.mode & 0o111) !== 0 }
 }
 
-/** The files in `dir` named like a plugin binary. A missing folder holds none. */
 async function pluginBinariesIn(dir: string): Promise<ReadonlyArray<string>> {
   try {
     return (await fs.readdir(dir)).filter((file) => PLUGIN_BINARY.test(file)).sort()
@@ -564,10 +468,6 @@ async function checkPlugins(
   return EXIT.ok
 }
 
-// ---------------------------------------------------------------------------
-// schemas
-// ---------------------------------------------------------------------------
-
 async function schemasIn(dir: string): Promise<ReadonlyArray<string>> {
   try {
     return (await fs.readdir(dir)).filter((file) => SCHEMA_FILE.test(file)).sort()
@@ -577,7 +477,6 @@ async function schemasIn(dir: string): Promise<ReadonlyArray<string>> {
   }
 }
 
-/** A pinned release's `SHA256SUMS`, with a problem per line it can't read, or why it couldn't be fetched. */
 type ReleasedSums =
   | {
       readonly kind: "read"
@@ -654,10 +553,6 @@ async function checkSchemas(
   return EXIT.ok
 }
 
-// ---------------------------------------------------------------------------
-// pins
-// ---------------------------------------------------------------------------
-
 async function checkPins(context: Context, plugins: ReadonlyArray<PluginEntry>): Promise<number> {
   const problems: Array<string> = []
   const matched: Array<string> = []
@@ -702,11 +597,6 @@ async function checkPins(context: Context, plugins: ReadonlyArray<PluginEntry>):
   return EXIT.ok
 }
 
-// ---------------------------------------------------------------------------
-// bump
-// ---------------------------------------------------------------------------
-
-/** The fields of GitHub's release object this reads. `digest` is `sha256:<hex>`. */
 export const GitHubRelease = Schema.Struct({
   tag_name: Schema.String,
   assets: Schema.Array(
@@ -716,7 +606,6 @@ export const GitHubRelease = Schema.Struct({
 
 const SUMS_LINE = /^([0-9a-f]{64}) [ *]([0-9A-Za-z._-]+)$/
 
-/** `SHA256SUMS` in `shasum -a 256` format: file name to hash, and each line that is not one. */
 function parseSums(text: string) {
   const sums = new Map<string, string>()
   const problems: Array<string> = []

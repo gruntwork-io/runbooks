@@ -1,22 +1,3 @@
-/**
- * Prerequisites: checks that the tools a runbook needs are installed, from
- * the list in the ```yaml fence inside it (`toolList.ts`): each tool on
- * PATH, at a version that meets its constraint, or any one tool of an
- * `anyOf` list. A required tool not met fails the block; only optional
- * ones not met is a warning, whose outputs are kept. It gives each tool's
- * path, and the version it read, as outputs (`toolOutputs`).
- *
- * It runs no script of the runbook's, so it is not a script task: bash looks
- * the tools up, then runs each version command (`check.ts`). What it runs is
- * the tool list, in the runbook's text, so trust covers it, and its view
- * shows each version command as it runs it. It runs processes
- * (`effects: ["process"]`), so, as every task with that effect does, it waits
- * for an exclusive task and holds one back, and takes `envFrom` and `env`,
- * which set the PATH it looks on. Before each check the app reads PATH again
- * from the login shell (`freshPath`), so it finds a tool installed since; a
- * read that fails or is stopped leaves PATH as it was, and the engine says
- * so under the block and in its log. It must have a `title`.
- */
 import { Schema } from "effect"
 import { defineTask, type Instruction, requiredTitle } from "@runbooks/blocks-core/contract"
 import { runCheck } from "./check.ts"
@@ -32,11 +13,8 @@ import {
 } from "./toolList.ts"
 
 const PrerequisitesProps = Schema.Struct({
-  /** Its heading, which it must have (`requiredTitle`): today's default, "Tools this runbook needs", is gone. */
   title: requiredTitle('name it, such as title="Tools this runbook needs"'),
-  /** The tools, from the ```yaml fence inside it: only there, as the parser reads it. */
   yaml: ToolListYaml,
-  /** Shown by the view (`shown`), each in the status it is for. */
   successMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:
@@ -64,7 +42,6 @@ const PrerequisitesProps = Schema.Struct({
 })
 type PrerequisitesProps = typeof PrerequisitesProps.Type
 
-/** One tool as a line of the instruction's list: its name, constraint, description and install hint. */
 function toolLine(tool: Tool): string {
   const version = tool.version === undefined ? "" : ` \`${tool.version}\``
   const description = tool.description === undefined ? "" : `: ${tool.description}`
@@ -72,7 +49,6 @@ function toolLine(tool: Tool): string {
   return `**${tool.name}**${version}${description}${install}`
 }
 
-/** One requirement as markdown list items: a tool, or an `anyOf` list's tools under it. */
 function requirementLines(requirement: Requirement): ReadonlyArray<string> {
   if (requirement._tag === "Tool")
     return [`- ${toolLine(requirement.tool)}${requirement.tool.optional ? " (optional)" : ""}`]
@@ -84,7 +60,6 @@ function requirementLines(requirement: Requirement): ReadonlyArray<string> {
   ]
 }
 
-/** Today's instruction mode: the tools, with every install hint, and the commands that check them. */
 const instruction = (list: ToolList): Instruction => [
   { kind: "text", markdown: list.requirements.flatMap(requirementLines).join("\n") },
   { kind: "text", markdown: "To check them, run:" },
@@ -93,7 +68,6 @@ const instruction = (list: ToolList): Instruction => [
 
 export const prerequisites = defineTask({
   name: "Prerequisites",
-  // It first shipped in v0.28.0 (72bd37c0, #367).
   since: "0.28.0",
   class: "task",
   props: PrerequisitesProps,
@@ -106,17 +80,10 @@ export const prerequisites = defineTask({
   freshPath: true,
   outputs: (p: PrerequisitesProps) => toolOutputs(p.yaml),
   run: (p, input) => runCheck(p.yaml, input),
-  // What the check found of each tool, which the view marks, a failed check's too.
   findings: CheckFindings,
   instruction: (p) => instruction(p.yaml),
-  // Today's button says "Check", which names another block here (the lint's block-name rule), so
-  // it says what it checks, then today's "Check again". The frame's status line has no ellipsis,
-  // as Check's "Checking" has none.
   labels: { run: "Check the tools", running: "Checking the tools", again: "Check again" },
-  // The tool list shows what the check found: the log and the outputs stay closed, and the block its size.
   folds: ["log", "outputs"],
-  // The tool list too: the view shows each tool, its texts as markdown, and the command that reads
-  // its version.
   shown: {
     props: ["yaml", "successMessage", "warnMessage", "failMessage", "runningMessage"],
     markdown: ["successMessage", "warnMessage", "failMessage", "runningMessage"],

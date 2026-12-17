@@ -17,7 +17,6 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
-/** What the check made of the template whose `boilerplate.yml` holds `config`, with a dependency folder `x` beside it. */
 const checked = (config: string) => {
   const template = path.join(root, "template")
   mkdirSync(path.join(template, "x"), { recursive: true })

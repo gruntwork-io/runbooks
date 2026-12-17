@@ -7,7 +7,12 @@ import * as nodePath from "node:path"
 import { Effect, Option, Predicate, Result, Stream } from "effect"
 import { passedBound } from "@runbooks/core/domain/git/cloneBounds"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
-import { fileSystemContract } from "@runbooks/core/test-utils/fileSystemContract"
+import {
+  caseFoldingContract,
+  fileSystemContract,
+  type VolumeFolds,
+  WATCH_EVENT_MILLIS,
+} from "@runbooks/core/test-utils/fileSystemContract"
 import {
   type FolderReader,
   folderUse,
@@ -34,8 +39,32 @@ fileSystemContract("on disk", (links = {}) => {
     nodeFs.mkdirSync(nodePath.dirname(nodePath.join(root, at)), { recursive: true })
     nodeFs.symlinkSync(nodePath.join(root, to), nodePath.join(root, at))
   }
-  return { fs: Effect.runSync(Effect.provide(FileSystem, NodeFileSystemLive)), root }
+  return {
+    fs: Effect.runSync(Effect.provide(FileSystem, NodeFileSystemLive)),
+    root,
+    ignoresModes: process.getuid?.() === 0,
+  }
 })
+
+const volumeFolds = (): VolumeFolds => {
+  const probe = nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), "runbooks-fold-"))
+  try {
+    nodeFs.writeFileSync(nodePath.join(probe, "Probe.txt"), "")
+    nodeFs.writeFileSync(nodePath.join(probe, "caf\u00e9.txt"), "")
+    return {
+      case: nodeFs.existsSync(nodePath.join(probe, "probe.txt")),
+      unicode: nodeFs.existsSync(nodePath.join(probe, "cafe\u0301.txt")),
+    }
+  } finally {
+    nodeFs.rmSync(probe, { recursive: true, force: true })
+  }
+}
+
+caseFoldingContract(
+  "on disk",
+  () => ({ fs: Effect.runSync(Effect.provide(FileSystem, NodeFileSystemLive)), root }),
+  volumeFolds(),
+)
 
 const readUpTo = (path: string, maxBytes: number) =>
   Effect.runPromise(
@@ -72,7 +101,6 @@ const withFs = <A, E>(f: (fs: FileSystemShape) => Effect.Effect<A, E>) =>
     }).pipe(Effect.provide(NodeFileSystemLive)),
   )
 
-/** A path's permission bits, read without the layer. */
 const modeOf = (path: string) => nodeFs.statSync(path).mode & 0o777
 
 describe("modes", () => {
@@ -146,9 +174,7 @@ describe("isSymbolicLink", () => {
   })
 })
 
-// Every failure of these three was a FileNotFoundError.
 describe("stat, realpath and isSymbolicLink", () => {
-  /** What each of the three fails with at `at`: its tag, and its cause's code for a read error. */
   const failures = (at: string) =>
     withFs((fs) =>
       Effect.forEach(
@@ -176,10 +202,9 @@ describe("stat, realpath and isSymbolicLink", () => {
     )
   })
 
-  // A folder the user can't search is the commonest case,
-  // and CI runs as a user other than root, whom no mode stops.
+  // CI runs as a user other than root, whom no mode stops.
   it("fail with a read error, its cause kept, in a folder the user can't search", async () => {
-    if (process.getuid?.() === 0) return // root searches any folder
+    if (process.getuid?.() === 0) return
     const locked = nodePath.join(root, "locked")
     nodeFs.mkdirSync(locked)
     nodeFs.writeFileSync(nodePath.join(locked, "file"), "x")
@@ -217,8 +242,6 @@ describe("walk", () => {
     expect(Result.isFailure(walked) && walked.failure._tag).toBe("FileReadError")
   })
 
-  // A file removed between readdir and lstat
-  // failed the whole walk. The reader removes it at that point.
   it("skips a file removed after its folder was read, and a folder removed before its own read", async () => {
     nodeFs.mkdirSync(nodePath.join(root, "gone-folder", "inner"), { recursive: true })
     nodeFs.writeFileSync(nodePath.join(root, "gone-folder", "inner", "f.txt"), "1")
@@ -240,8 +263,6 @@ describe("walk", () => {
     ])
   })
 
-  // A folder replaced by a file mid-walk failed
-  // the walk with ENOTDIR. The reader replaces each at its point.
   it("skips what was in a folder replaced by a file, before its own read or its entries' lstat; a file as the folder walked still fails", async () => {
     for (const folder of ["swapped", "swapped-later"]) {
       nodeFs.mkdirSync(nodePath.join(root, folder))
@@ -304,8 +325,7 @@ describe("walk", () => {
         Stream.runForEach((entry) =>
           Effect.gen(function* () {
             if (sizes.length === 0) {
-              // Wait, long enough for an unbounded walk to read every entry,
-              // then grow every file: an entry read from now on is 1 byte.
+              // Long enough for an unbounded walk to read every entry; any shorter and such a walk passes.
               yield* Effect.sleep("200 millis")
               fill("x")
             }
@@ -315,18 +335,14 @@ describe("walk", () => {
       ),
     )
     expect(sizes).toHaveLength(count)
-    // Read before the files grew: the chunk the reader took, a full buffer,
-    // and the entry waiting to go in.
     const ahead = sizes.filter((size) => size === 0).length
     expect(ahead).toBeLessThanOrEqual(2 * WALK_BUFFER + 1)
   })
 })
 
 describe("watch", () => {
-  // The watch's own bound decides, and closing it closes the watcher: past
-  // bun's per-test timeout, bun would abandon the test with the watcher still
-  // open into the tests after it.
-  const BOUND_MILLIS = 10_000
+  // Past bun's per-test timeout, bun would abandon the test with the watcher still open into the tests after it.
+  const BOUND_MILLIS = 2 * WATCH_EVENT_MILLIS
   it(
     "says it is ready once chokidar is, then reports a file written after",
     async () => {
@@ -367,12 +383,9 @@ describe("watchErrorOf", () => {
   })
 })
 
-// The measure's walk is bounded.
 describe("folderUse", () => {
-  /** A folder: each entry a file of that many bytes, or a folder. */
   type Tree = { readonly [name: string]: number | Tree }
 
-  /** A reader of `tree` at /root, noting what it has open at once. */
   const readerOf = (tree: Tree) => {
     const seen = { opened: 0, open: 0, mostOpen: 0, stats: 0, statting: 0, mostStatting: 0 }
     const at = (p: string) => {
@@ -468,7 +481,6 @@ describe("folderUse", () => {
   })
 
   it("stops reading once it holds more bytes than its bound", async () => {
-    // Over after its first MEASURE_POOL files, statted at once.
     const { reader, seen } = readerOf(files(1_000, 10))
     expect(await folderUse("/root", { bytes: 50, entries: Infinity }, reader)).toEqual({
       bytes: 10 * MEASURE_POOL,
@@ -548,12 +560,6 @@ describe("folderUse", () => {
 })
 
 describe("folderUse, under a path longer than the system opens", () => {
-  /**
-   * A folder in `top` holding `levels` folders of `name`, one in the next,
-   * and in the last a file of `bytes` bytes. It is made from the bottom up,
-   * each folder moved into a new one by short paths, as no call can open
-   * the whole path.
-   */
   const deepTree = (top: string, name: string, levels: number, bytes: number) => {
     let made = nodePath.join(top, "0")
     nodeFs.mkdirSync(made)
@@ -576,7 +582,6 @@ describe("folderUse, under a path longer than the system opens", () => {
       const passed = await Effect.runPromise(
         passedBound(deep).pipe(Effect.provide(NodeFileSystemLive)),
       )
-      // Its first path too long to open, wherever this system's longest path ends.
       expect(
         Option.map(
           passed,

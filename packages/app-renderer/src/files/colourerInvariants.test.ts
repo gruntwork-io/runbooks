@@ -9,14 +9,6 @@ import {
 import { type ColourRequest, isRecord } from "./syntaxMessages.ts"
 import type { Token } from "./syntaxTokens.ts"
 
-// What the colourer holds whatever its workers do and whenever they do it:
-// over workers a test controls, which start late or fail or answer what
-// they shouldn't, on a clock a test moves. The colourer's own tests
-// (colourer.test.ts) run it over the syntax worker on the real clock.
-
-// The clock. The colourer reads `performance.now` and sets timers by the
-// globals, so each test replaces them, and puts them back after.
-
 let now = 0
 interface Timer {
   readonly at: number
@@ -55,8 +47,6 @@ const uninstallClock = () => {
 beforeEach(installClock)
 afterEach(uninstallClock)
 
-// What the colourer sends the console when a worker fails, which a random
-// run does often: kept for the tests that read it, and out of the output.
 let sentToConsole: unknown[][] = []
 beforeEach(() => {
   sentToConsole = []
@@ -66,13 +56,11 @@ beforeEach(() => {
 })
 afterEach(() => mock.restore())
 
-/** Lets the microtasks the colourer and the fakes queue run. */
 const flush = async () => {
   for (let i = 0; i < 5; i += 1) await Promise.resolve()
 }
 const pendingTimers = () => timers.filter((timer) => !timer.cancelled)
 
-/** Moves the clock `ms` on, running each timer that falls due, in order. */
 async function advance(ms: number) {
   const target = now + ms
   for (;;) {
@@ -89,29 +77,21 @@ async function advance(ms: number) {
   await flush()
 }
 
-// The workers.
-
-/** What a fake worker that fails to start says went wrong. */
 const FAILED_WITH = "Uncaught ReferenceError: document is not defined"
 
-/** How a fake worker starts: at once, after 50 ms, by failing, or never: it says nothing. */
 type Start = "now" | "delay" | "error" | "never"
 
 interface Posted extends ColourRequest {
-  /** The time it was posted. */
   readonly at: number
 }
 
-/** A worker a test controls: it says and does only what the test has it. */
 class FakeWorker implements SyntaxWorker {
   terminated = false
   terminatedAt = -1
   terminatedTwice = false
   started = false
-  /** When it first answered each request, by id. */
   readonly repliedAt = new Map<number, number>()
   readonly requests: Posted[] = []
-  /** The `error` events it sent. */
   readonly failures: MessageEvent[] = []
   readonly #message: Array<(event: MessageEvent) => void> = []
   readonly #error: Array<(event: MessageEvent) => void> = []
@@ -147,12 +127,6 @@ class FakeWorker implements SyntaxWorker {
     for (const listener of this.#message) listener(new MessageEvent("message", { data }))
   }
 
-  /**
-   * Sends the colourer an `error` event it may cancel, as a worker that
-   * failed does: with a `message`, as an ErrorEvent has when the script ran
-   * and threw, or without, as a browser sends when a worker's script
-   * doesn't load.
-   */
   fail(message?: string) {
     const failure = Object.assign(
       new MessageEvent("error", { cancelable: true }),
@@ -162,7 +136,6 @@ class FakeWorker implements SyntaxWorker {
     for (const listener of this.#error) listener(failure)
   }
 
-  /** The request posted last. */
   lastRequest(): Posted {
     const last = this.requests.at(-1)
     if (last === undefined) throw new Error("the worker has no request")
@@ -170,7 +143,6 @@ class FakeWorker implements SyntaxWorker {
   }
 }
 
-/** A colourer over fake workers that start by `mode`, and the workers it started. */
 const colourerOver = (mode: Start = "now") => {
   const workers: FakeWorker[] = []
   const colourer = makeColourer(() => {
@@ -181,15 +153,11 @@ const colourerOver = (mode: Start = "now") => {
   return { colourer, workers }
 }
 
-/** What a worker says when it coloured `request`: one token, its whole text. */
 const coloured = (request: ColourRequest) => ({
   _tag: "Coloured",
   id: request.id,
   tokens: [["token x", request.text]],
 })
-
-// A random run: asks, withdrawals, time, and a worker saying what it should
-// and what it shouldn't, in an order a seed gives.
 
 const rng = (seed: number) => {
   let state = seed >>> 0
@@ -210,9 +178,7 @@ interface AskRecord {
   settled: number
   result: ReadonlyArray<Token> | undefined
   withdrawn: boolean
-  /** How many times it had settled when the test withdrew it. */
   settledAtWithdraw: number
-  /** Whether `colour` had returned. */
   returned: boolean
   answeredBeforeReturn: boolean
   withdraw: () => void
@@ -238,11 +204,6 @@ const OPS = [
   "error",
 ] as const
 
-/**
- * A random run of `STEPS` steps on seed `seed`: the problems it found. With
- * `unique`, every ask has a text of its own, so the time each card and each
- * page had can be told from what the fakes saw.
- */
 async function run(seed: number, unique: boolean): Promise<ReadonlyArray<string>> {
   resetClock()
   const random = rng(seed)
@@ -250,7 +211,6 @@ async function run(seed: number, unique: boolean): Promise<ReadonlyArray<string>
   const problems: string[] = []
   const workers: FakeWorker[] = []
   const colourer = makeColourer(() => {
-    // Rarely, a worker can't be made at all.
     if (random() < 0.02) throw new Error("refused")
     const roll = random()
     const worker = new FakeWorker(
@@ -279,7 +239,6 @@ async function run(seed: number, unique: boolean): Promise<ReadonlyArray<string>
   const addAsk = () => {
     const pageIndex = Math.floor(random() * pages.length)
     const k = asks.length
-    // Without `unique`, texts repeat on purpose.
     const text = unique ? `u${k}\n` : `t${Math.floor(random() * 6)}\n`
     const ask: AskRecord = {
       k,
@@ -303,7 +262,6 @@ async function run(seed: number, unique: boolean): Promise<ReadonlyArray<string>
     asks.push(ask)
   }
   const answer = (kind: Exclude<(typeof OPS)[number], "ask" | "withdraw" | "advance">) => {
-    // Now and then a worker the colourer ended answers late.
     const worker = random() < 0.2 ? pick(workers) : live()[0]
     if (worker === undefined || worker.requests.length === 0) return
     const last = worker.lastRequest()
@@ -347,7 +305,6 @@ async function run(seed: number, unique: boolean): Promise<ReadonlyArray<string>
         if (ask !== undefined && !ask.withdrawn) {
           ask.withdrawn = true
           ask.settledAtWithdraw = ask.settled
-          // The worker on a card that has not settled is the one on its text.
           const holder = unique
             ? workers.find(
                 (worker) =>
@@ -380,7 +337,6 @@ async function run(seed: number, unique: boolean): Promise<ReadonlyArray<string>
     await flush()
     check(`seed ${seed} step ${step} ${op}`)
   }
-  // No more answers: time alone must settle every card still wanted.
   for (let i = 0; i < 12; i += 1) await advance(1000)
   check(`seed ${seed} drained`)
   const unsettled = asks.filter((ask) => !ask.withdrawn && ask.settled === 0)
@@ -388,7 +344,6 @@ async function run(seed: number, unique: boolean): Promise<ReadonlyArray<string>
   else if (pendingTimers().length > 0)
     problems.push(`seed ${seed}: ${pendingTimers().length} timers left after every ask settled`)
   if (unique) {
-    // Each request's time, from its post to its answer or the worker's end, summed by page.
     const pageOf = new Map(asks.map((ask) => [ask.text, ask.pageIndex]))
     const perPage = [0, 0, 0]
     const posted: Array<{ readonly page: number; readonly at: number; readonly held: number }> = []
@@ -402,7 +357,6 @@ async function run(seed: number, unique: boolean): Promise<ReadonlyArray<string>
         if (held > CARD_TIME_MS)
           problems.push(`seed ${seed}: a card held a worker ${held} ms, over ${CARD_TIME_MS}`)
       }
-    // A worker is only asked for a card whose page has the least time left.
     const before = [0, 0, 0]
     for (const request of posted.sort((a, b) => a.at - b.at)) {
       if (PAGE_TIME_MS - before[request.page]! < MIN_CARD_TIME_MS - 1e-6)
@@ -446,7 +400,6 @@ describe("the colourer's page time", () => {
     await advance(200)
     for (let i = 0; i < 30; i += 1) await advance(1000)
     expect(answers.filter((answer) => answer === "waiting")).toEqual([])
-    // Three cards' time, each ended its worker; the rest never asked one.
     expect(PAGE_TIME_MS / CARD_TIME_MS).toBe(3)
     expect(workers).toHaveLength(PAGE_TIME_MS / CARD_TIME_MS)
     expect(workers.flatMap(({ requests }) => requests)).toHaveLength(PAGE_TIME_MS / CARD_TIME_MS)
@@ -462,14 +415,15 @@ describe("the colourer's page time", () => {
       }),
     )
     await flush()
-    // The first card folds a little before its time, the next two time out:
-    // 999.4 + 1,000 + 1,000 of the page's 3,000 ms, 0.6 ms left.
-    await advance(999.4)
+    const folds = CARD_TIME_MS - 0.6
+    const left = PAGE_TIME_MS - folds - 2 * CARD_TIME_MS
+    expect(left).toBeGreaterThan(0)
+    expect(left).toBeLessThan(MIN_CARD_TIME_MS)
+    await advance(folds)
     withdraws[0]!()
     await flush()
     await advance(CARD_TIME_MS)
     await advance(CARD_TIME_MS)
-    // Nothing a worker could colour in 0.6 ms: the card is plain, and no worker is made for it.
     expect(workers).toHaveLength(3)
     expect(answers[3]).toBeUndefined()
     expect(workers.flatMap(({ requests }) => requests.map(({ text }) => text))).toEqual([
@@ -487,7 +441,6 @@ describe("the colourer's page time", () => {
     for (const text of ["b\n", "c\n", "d\n"])
       colourer.colour(page, text, "hcl", () => plainAt.push(now))
     await flush()
-    // Half a card's time of the page's, spent.
     await advance(CARD_TIME_MS / 2)
     withdraw()
     await flush()
@@ -499,10 +452,6 @@ describe("the colourer's page time", () => {
     ])
   })
 
-  /**
-   * Asks a page's fourth card after its first two timed out and its third
-   * folded `held` ms after its worker took it: the texts the workers were asked.
-   */
   const askedAfterThirdFolds = async (held: number) => {
     const { colourer, workers } = colourerOver()
     const page = {}
@@ -555,7 +504,6 @@ describe("the colourer, one case at a time", () => {
     await advance(10)
     workers[0]!.say(coloured(workers[0]!.requests[0]!))
     await flush()
-    // Its time began when the worker took it, not when it asked.
     await advance(CARD_TIME_MS - 5)
     expect(second).toBe("waiting")
     await advance(30)
@@ -602,13 +550,11 @@ describe("the colourer, one case at a time", () => {
     })
     await flush()
     await advance(CARD_TIME_MS)
-    // The first card timed out: the second is on a fresh worker.
     const ended = workers[0]!
     expect(ended.terminated).toBe(true)
     ended.say(coloured(ended.requests[0]!))
     await flush()
     expect(second).toBe("waiting")
-    // Nor with the second's text under the first's id.
     ended.say({ _tag: "Coloured", id: ended.requests[0]!.id, tokens: [["token x", "b\n"]] })
     await flush()
     expect(second).toBe("waiting")
@@ -644,7 +590,6 @@ describe("the colourer, one case at a time", () => {
     await advance(1)
     expect(answers).toEqual([undefined, undefined])
     expect(workers[0]!.terminated).toBe(true)
-    // A card that asks after it is plain at once, and gets no worker.
     let later: unknown = "waiting"
     colourer.colour({}, "c\n", "hcl", (tokens) => {
       later = tokens
@@ -669,13 +614,10 @@ describe("the colourer, one case at a time", () => {
       })
     await flush()
     await advance(100)
-    // The first worker answers a card it was never given, before it says it
-    // started: it ends, and a second takes its place.
     workers[0]!.say({ _tag: "Coloured", id: 1, tokens: [] })
     await flush()
     expect(workers).toHaveLength(2)
     expect(workers[0]!.terminated).toBe(true)
-    // Past the time the first worker had to start.
     await advance(CARD_TIME_MS - 50)
     expect(workers[1]!.terminated).toBe(false)
     expect(sentToConsole).toEqual([])

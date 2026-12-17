@@ -2,15 +2,9 @@
  * The theme's colors as the browser reads them, for the tests that measure
  * contrast: the kit's theme.css custom properties for each mode and panel
  * tone, their OKLCH values converted the way the browser does, and WCAG's
- * luminance and contrast ratio. Headless Chrome's rendering of the compiled
- * CSS agreed to within 0.001 of luminance when this was written (today's
- * web/src/components/mdx/_shared/components/ViewPlan/__tests__/themeColors.ts).
- *
- * A test reads theme.css and gives it to `themeOf`, which keeps this module
- * free of I/O, as the window's code is.
+ * luminance and contrast ratio.
  */
 
-/** A value with its var() references followed, fallbacks included. */
 export function resolveVar(value: string, vars: Record<string, string>): string {
   const ref = value.match(/^var\((--[\w-]+)(?:,\s*(.+))?\)$/)
   if (!ref) return value
@@ -22,7 +16,6 @@ export function resolveVar(value: string, vars: Record<string, string>): string 
 
 type Rgb = readonly [number, number, number]
 
-/** An oklch() color as linear sRGB, through OKLab, clipped to the gamut. */
 export function linearRgb(color: string): Rgb {
   const m = color.match(/^oklch\(([\d.]+)(%?)\s+([\d.]+)\s+([\d.]+)/)
   if (!m) throw new Error(`not an opaque oklch() color: ${color}`)
@@ -48,13 +41,8 @@ export const luminance = (color: string) => luminanceOf(linearRgb(color))
 export const ratio = (x: number, y: number) => (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
 export const contrast = (a: string, b: string) => ratio(luminance(a), luminance(b))
 
-/** The theme's modes and panel tones, and the variables each pair sets, from theme.css's text. */
 export function themeOf(css: string) {
-  /**
-   * The custom properties a rule sets, as written, with the runs of
-   * whitespace in a value that the formatter wraps closed up: the first rule
-   * of the selector.
-   */
+  /** A rule's properties as written, with the runs of whitespace the formatter wraps closed up: the first rule. */
   const rule = (selector: string): Record<string, string> => {
     const start = css.indexOf(`${selector} {`)
     if (start === -1) throw new Error(`no ${selector} in theme.css`)

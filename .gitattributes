@@ -3,6 +3,13 @@
 # core.autocrlf; renderWindowsLauncher gives the batch file its CRLF endings.
 packages/app-main/src/system/cli-launcher/* text eol=lf
 
+# The runbooks' fixtures are LF in every checkout, including Windows ones with
+# core.autocrlf, which would write a template with CRLF: it renders CRLF, and a
+# runbook test's file_equals on its output is written with LF.
+# scripts/source/fixture-line-endings.test.ts fails on a checkout that does not.
+testdata/** text=auto eol=lf
+blocks/*/testdata/** text=auto eol=lf
+
 # The window's View Plan tests draw these summaries, which the plan summarizer writes:
 # packages/core/src/domain/plan/recordedSummaries.test.ts, with WRITE_PLAN_SUMMARIES=1.
 testdata/test-fixtures/plan-view/summaries.json linguist-generated

@@ -1,0 +1,92 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 2m
+tests:
+  - name: a name that reads a sensitive field is a configuration error, and a plain value renders in each name
+    inputs:
+      cfg.Token: Field-s3cr3t-2
+      cfg.Plain: plain-value
+      plain_own.Name: own-plain
+    steps:
+      - block: own_file
+        expect: config_error
+        error_contains: "{{ .Token }}.txt"
+      - block: field_folder
+        expect: config_error
+        error_contains: "{{ .Token }}"
+      - block: derived_part
+        expect: config_error
+        error_contains: "app-{{ .Shout }}.txt"
+      - block: field_nested
+        expect: config_error
+        error_contains: "{{ .Token }}"
+      - block: own_output_folder
+        expect: config_error
+        error_contains: "{{ .Token }}"
+      - block: own_each
+        expect: config_error
+        error_contains: "{{ .__each__ }}"
+      - block: dyn_url
+        expect: config_error
+        error_contains: "{{ templateFolder }}/../../{{ .Kind }}"
+      - block: cfg
+        expect: success
+      - block: plain_file
+        expect: success
+        assertions:
+          - type: file_exists
+            path: plain-value.txt
+          - type: file_exists
+            path: a-plain_file.txt
+      - block: plain_part
+        expect: success
+        assertions:
+          - type: file_exists
+            path: app-plain-value.txt
+          - type: file_exists
+            path: a-plain_part.txt
+      - block: plain_folder
+        expect: success
+        assertions:
+          - type: file_exists
+            path: plain-value/inner.txt
+          - type: file_exists
+            path: a-plain_folder.txt
+      - block: plain_nested
+        expect: success
+        assertions:
+          - type: file_exists
+            path: keys/deep/plain-value/a.txt
+          - type: file_exists
+            path: a-plain_nested.txt
+      - block: plain_output_folder
+        expect: success
+        assertions:
+          - type: file_exists
+            path: out-plain-value/d.txt
+          - type: file_exists
+            path: a-plain_output_folder.txt
+      - block: plain_derived
+        expect: success
+        assertions:
+          - type: file_exists
+            path: loud-PLAIN-VALUE.txt
+          - type: file_exists
+            path: a-plain_derived.txt
+      - block: plain_own
+        expect: success
+        assertions:
+          - type: file_exists
+            path: own-own-plain.txt
+          - type: file_exists
+            path: a-plain_own.txt
+      - block: dyn_open
+        expect: success
+        assertions:
+          - type: file_exists
+            path: open-lit/open-name.txt
+          - type: file_exists
+            path: open-dyn/open-name.txt
+          - type: file_exists
+            path: a-dyn_open.txt

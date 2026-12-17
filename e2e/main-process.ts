@@ -1,25 +1,11 @@
-/**
- * Calls into the Electron main process that survive a lost result.
- *
- * Playwright evaluates with CDP's `awaitPromise`, and V8 holds the promise it
- * waits on only weakly until the promise's callbacks run. Right after launch
- * the main process is busy (the boilerplate WASM compiles in the background),
- * so a garbage collection can free that promise first. The call then fails
- * with "Resulting promise was garbage collected." even though the callback
- * already ran: Playwright calls it synchronously, before the wait. See
- * https://github.com/microsoft/playwright/issues/33737.
- */
+/** Playwright's call can lose its result to garbage collection after launch: https://github.com/microsoft/playwright/issues/33737 */
+import { randomUUID } from "node:crypto"
 import type { ElectronApplication } from "@playwright/test"
 
-// Bounds readFromMain: each lost result needs a garbage collection to land in
-// a sub-millisecond window, so a second failure in a row is already rare.
+// Each lost result needs a garbage collection in a sub-millisecond window, so a second in a row is already rare.
 const MAX_READ_ATTEMPTS = 5
 
-/**
- * Run a side effect in the main process, such as clicking a menu item or
- * resizing a window. A lost result is ignored, because the callback has
- * already run by then and returns nothing.
- */
+/** A lost result is ignored: the callback has already run by then and returns nothing. */
 export async function runInMain<Arg>(
   app: ElectronApplication,
   fn: Parameters<typeof app.evaluate<void, Arg>>[0],
@@ -32,14 +18,7 @@ export async function runInMain<Arg>(
   }
 }
 
-/**
- * Resize the app's only window. setSize sets Electron's logical window size,
- * which is the size the page's viewport (window.innerWidth/innerHeight) gets.
- * window.outerWidth/outerHeight can read larger, because they also count any
- * frame border drawn outside that size. Since Electron 43 a frameless window on
- * Linux has one: under Xvfb, with no shadow to draw, it is 4px on the left,
- * right and bottom, so a 1024px-wide window reports an outerWidth of 1032.
- */
+/** Since Electron 43 a frameless Linux window under Xvfb has a 4px border, so outerWidth reads larger. */
 export async function resizeMainWindow(
   app: ElectronApplication,
   width: number,
@@ -56,20 +35,64 @@ export async function resizeMainWindow(
   )
 }
 
+type Calls = Map<string, Promise<unknown>>
+
+interface Start {
+  readonly id: string
+  readonly source: string
+  readonly arg: unknown
+}
+
+let calledSoFar = 0
+
 /**
- * Read a value from the main process, retrying when the result is lost.
- * Only for callbacks that change nothing, since a retry runs them again.
+ * Read a value from the main process. `fn` runs there once, however many times a lost result makes
+ * this retry: the first step starts it under the call's id and returns nothing, the second reads its
+ * outcome from the store.
  */
 export async function readFromMain<R, Arg>(
   app: ElectronApplication,
-  fn: Parameters<typeof app.evaluate<R, Arg>>[0],
+  fn: Exclude<Parameters<typeof app.evaluate<R, Arg>>[0], string>,
   arg: Arg,
 ): Promise<R> {
-  for (let attempt = 1; ; attempt++) {
+  const id = `${calledSoFar++}-${randomUUID()}`
+  await retryLost(() => app.evaluate(startOnce, { id, source: String(fn), arg }))
+  return (await retryLost(() => app.evaluate(readOnce, id))) as R
+}
+
+// Playwright sends these two to main as source text, so each names nothing outside itself.
+
+/** Starts the call `id` unless the store has it, from the source of the function Playwright would have run. */
+export function startOnce(electron: unknown, { id, source, arg }: Start, store?: Calls): void {
+  let calls = store ?? (Reflect.get(globalThis, "runbooksE2eCalls") as Calls | undefined)
+  if (calls === undefined) {
+    calls = new Map()
+    Reflect.set(globalThis, "runbooksE2eCalls", calls)
+  }
+  if (calls.has(id)) return
+  const started = Promise.resolve().then(() => {
+    const vm = process.getBuiltinModule("node:vm")
+    const run = vm.runInThisContext(`(${source})`) as (electron: unknown, arg: unknown) => unknown
+    return run(electron, arg)
+  })
+  started.catch(() => undefined)
+  calls.set(id, started)
+}
+
+/** What the call `id` returns or throws, as often as it is asked. */
+export function readOnce(_electron: unknown, id: string, store?: Calls): Promise<unknown> {
+  const calls = store ?? (Reflect.get(globalThis, "runbooksE2eCalls") as Calls | undefined)
+  const started = calls?.get(id)
+  if (started === undefined) throw new Error(`Main never started the call ${id}.`)
+  return started
+}
+
+async function retryLost<T>(attempt: () => Promise<T>): Promise<T> {
+  for (let attempts = 1; ; attempts++) {
     try {
-      return await app.evaluate(fn, arg)
+      return await attempt()
     } catch (err) {
-      if (!isLostResult(err) || attempt === MAX_READ_ATTEMPTS) throw err
+      if (!isLostResult(err) || attempts === MAX_READ_ATTEMPTS) throw err
     }
   }
 }

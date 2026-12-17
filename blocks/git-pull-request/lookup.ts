@@ -1,26 +1,3 @@
-/**
- * GitPullRequest's lookup (`TaskBlock.lookup`): what its form asks while it
- * is open. Labels are the names of the labels of the repository the
- * request is opened in, as the account the block's git credential
- * (`gitAuthId`) is signed in as, for the dropdown of the Labels field.
- *
- * - It asks the provider only where the run would send its token: the
- *   provider, the token and the host are `origin.ts`'s, the repository is
- *   the one the engine gives (`LookupInput.repository`, never the
- *   request's), and origin is read from it through git. A block with no
- *   `gitAuthId` has no list: the token in its variables is the run's, which
- *   a lookup is never given.
- * - Where it may not ask, it says so (`NoLabels`) and asks nothing.
- * - The reply holds names alone, at most `MAX_LABELS` of them, sorted
- *   without regard to case, each once, and says when there are more (a
- *   repository whose labels fill more pages than the provider's client
- *   reads is `truncated` too, not a failure). A name over `MAX_LABEL_CHARS`
- *   characters, or blank, or with a control character or half a surrogate
- *   pair, is left out: the window draws the rest with their invisible
- *   characters marked.
- * - The provider's failure is its words, quoted with no token in them, and
- *   for a rate limit or a certificate what to do (`lookupFailureText`).
- */
 import { Effect, Option } from "effect"
 import { defineLookup, LookupFailed, type LookupInput } from "@runbooks/blocks-core/contract"
 import { LONE_SURROGATE } from "@runbooks/core/document/invisible"
@@ -28,7 +5,7 @@ import { repositoryChangeSummary } from "@runbooks/core/domain/files/changes"
 import type { GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
 import { lookupFailureText, quoted } from "@runbooks/core/domain/vcs/forge-failure"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
-import type { ForgeLabels } from "@runbooks/core/services/ForgeClient"
+import type { ForgeLabels, PullRequestState } from "@runbooks/core/services/ForgeClient"
 import { GitClient } from "@runbooks/core/services/GitClient"
 import { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"
@@ -40,12 +17,14 @@ import {
   type NoLabelsWhy,
   PullRequestAsk,
   PullRequestReply,
+  type StateReply,
 } from "./asks.ts"
 import type { GitPullRequestProps } from "./block.ts"
 import { branchProblem } from "./branch.ts"
 import type { Provider } from "./fields.ts"
 import {
   boundCredential,
+  type Credential,
   gitCredentialOf,
   type OriginRefused,
   ownerRepoOf,
@@ -53,7 +32,6 @@ import {
   TOKEN_VARIABLES,
 } from "./origin.ts"
 
-/** What an answer asks for, as a block's functions together do (`defineTask` takes the widest, which `run` also asks for). */
 type Services = GitClient | GitHubClient | GitLabClient | FileSystem
 
 type NoLabels = Extract<PullRequestReply, { readonly _tag: "NoLabels" }>
@@ -64,7 +42,6 @@ const none = (why: NoLabelsWhy, said?: string): NoLabels => ({
   ...(said === undefined ? {} : { said }),
 })
 
-/** A refusal of `origin.ts` as the reply that says why there is no list. */
 const noLabelsOf = (refused: OriginRefused): NoLabels => {
   switch (refused.why) {
     case "otherProvider":
@@ -80,20 +57,36 @@ const noLabelsOf = (refused: OriginRefused): NoLabels => {
   }
 }
 
-/** Where the labels are, and the token that may ask for them. */
-interface Located {
+export interface Located {
+  readonly folder: string
   readonly provider: Provider
   readonly token: string
-  /** The host the token goes to, as `host[:port]`. */
   readonly host: string
   readonly owner: string
   readonly repo: string
 }
 
-/**
- * The repository's place on the provider, and the token bound to it, or
- * why there is none (`NoLabels`, as the failure).
- */
+export const locateIn = (folder: string, provider: Provider, credential: Credential) =>
+  Effect.gen(function* () {
+    const git = yield* GitClient
+    const remoteUrl = yield* git.getRemoteUrl(folder).pipe(Effect.mapError(() => none("noOrigin")))
+    const bound = yield* boundCredential(provider, credential, remoteUrl).pipe(
+      Effect.mapError(noLabelsOf),
+    )
+    const { owner, repo } = yield* ownerRepoOf(provider, remoteUrl, bound.host).pipe(
+      Effect.mapError(noLabelsOf),
+    )
+    const located: Located = {
+      folder,
+      provider,
+      token: bound.token,
+      host: bound.host,
+      owner,
+      repo,
+    }
+    return located
+  })
+
 const locate = (p: GitPullRequestProps, { gitCredential, repository }: LookupInput) =>
   Effect.gen(function* () {
     if (Option.isNone(gitCredential)) return yield* Effect.fail(none("noCredential"))
@@ -102,50 +95,36 @@ const locate = (p: GitPullRequestProps, { gitCredential, repository }: LookupInp
     if (provider === undefined) return yield* Effect.fail(none("otherProvider"))
     const credential = yield* gitCredentialOf(provider, named).pipe(Effect.mapError(noLabelsOf))
     if (Option.isNone(repository)) return yield* Effect.fail(none("noRepository"))
-    const git = yield* GitClient
-    const remoteUrl = yield* git
-      .getRemoteUrl(repository.value.path)
-      .pipe(Effect.mapError(() => none("noOrigin")))
-    const bound = yield* boundCredential(provider, credential, remoteUrl).pipe(
-      Effect.mapError(noLabelsOf),
-    )
-    const { owner, repo } = yield* ownerRepoOf(provider, remoteUrl, bound.host).pipe(
-      Effect.mapError(noLabelsOf),
-    )
-    const located: Located = { provider, token: bound.token, host: bound.host, owner, repo }
-    return located
+    return yield* locateIn(repository.value.path, provider, credential)
   })
 
-/** `error`, the provider's failure, in words the person acts on, with no token in them. */
 const failureText = (
   error: GitHubApiError | GitLabApiError,
   { provider, host, token }: Located,
+  gitlabScopeHint: string,
 ): Effect.Effect<string> =>
   Effect.map(Effect.serviceOption(SystemTrust), (trust) =>
     lookupFailureText(error, {
       at: `${TOKEN_VARIABLES[provider].name} at ${host}`,
       secret: token,
       trust,
-      ...(provider === "gitlab"
-        ? {
-            scopeHint:
-              " Its labels are read from GitLab's API, so the token needs the read_api scope.",
-          }
-        : {}),
+      ...(provider === "gitlab" ? { scopeHint: gitlabScopeHint } : {}),
     }),
   )
 
-/**
- * The names of the repository's labels, as the provider lists them, and
- * whether it has more than its client read: its failure as the lookup's.
- */
+const forgeFailed =
+  (found: Located, gitlabScopeHint: string) => (error: GitHubApiError | GitLabApiError) =>
+    Effect.flatMap(failureText(error, found, gitlabScopeHint), (message) =>
+      Effect.fail(new LookupFailed({ message })),
+    )
+
 const listed = (
   found: Located,
 ): Effect.Effect<ForgeLabels, LookupFailed, GitHubClient | GitLabClient> => {
-  const failed = (error: GitHubApiError | GitLabApiError) =>
-    Effect.flatMap(failureText(error, found), (message) =>
-      Effect.fail(new LookupFailed({ message })),
-    )
+  const failed = forgeFailed(
+    found,
+    " Its labels are read from GitLab's API, so the token needs the read_api scope.",
+  )
   return found.provider === "github"
     ? Effect.flatMap(GitHubClient, (client) =>
         client.listLabels(found.token, found.owner, found.repo, found.host),
@@ -155,26 +134,17 @@ const listed = (
       ).pipe(Effect.catch(failed))
 }
 
-/** Whether `name` is one the reply lists: text with no control character, of at most `MAX_LABEL_CHARS` characters. */
 const listable = (name: string): boolean =>
   name.trim() !== "" &&
   name.length <= MAX_LABEL_CHARS &&
   !/\p{Cc}/u.test(name) &&
   !LONE_SURROGATE.test(name)
 
-/** Code unit order of the name without its case, then with it: the same on every system. */
 const byName = (a: string, b: string): number => {
   const [x, y] = [a.toLowerCase(), b.toLowerCase()]
   return x < y ? -1 : x > y ? 1 : a < b ? -1 : a > b ? 1 : 0
 }
 
-/**
- * The names a reply lists of what the provider listed: those it takes,
- * sorted, each once in any case, the first `MAX_LABELS`. It is `truncated`
- * when more were left out, or when the provider has more than its client
- * read (`ForgeLabels.truncated`): the names sorted are those of the pages
- * read.
- */
 const tidy = ({ names, truncated }: ForgeLabels) => {
   const kept = new Map<string, string>()
   for (const name of names.filter(listable).sort(byName)) {
@@ -185,12 +155,6 @@ const tidy = ({ names, truncated }: ForgeLabels) => {
   return { names: all.slice(0, MAX_LABELS), truncated: truncated || all.length > MAX_LABELS }
 }
 
-/**
- * What the repository's changes come to: nothing till the block that makes
- * it has. The commits ahead are counted from `base` as typed, else the
- * branch that block checked out, the base the run will use; a base that is
- * no branch name counts none.
- */
 const changes = (
   { repository }: LookupInput,
   base: string | undefined,
@@ -206,13 +170,78 @@ const changes = (
     named !== undefined && branchProblem(named) === undefined ? named : undefined,
   ).pipe(
     Effect.map((summary): ChangesReply => ({ _tag: "Changes", ...summary })),
-    // git's words, as the host's are: one line, with no control character.
     Effect.mapError((error) => new LookupFailed({ message: quoted(error.message, undefined) })),
   )
 }
 
+const unreadable = ({ why, said }: NoLabels): string => {
+  switch (why) {
+    case "noCredential":
+      return "This block names no git credential with `gitAuthId`, so Runbooks can't ask the provider about the request."
+    case "otherProvider":
+      return "The git credential this block names is for another provider than its request's, so Runbooks can't ask the provider about the request."
+    case "otherHost":
+      return said ?? "The git credential is for another host than the repository's origin."
+    case "noRepository":
+      return "The repository this block opens its request from isn't there."
+    case "noOrigin":
+      return "The repository has no origin Runbooks can read, so it can't tell where the request is."
+    default: {
+      const unhandled: never = why
+      return unhandled
+    }
+  }
+}
+
+export const requestState = (
+  found: Located,
+  number: number,
+): Effect.Effect<PullRequestState, LookupFailed, GitHubClient | GitLabClient> => {
+  const failed = forgeFailed(
+    found,
+    " A merge request is read from GitLab's API, so the token needs the read_api scope.",
+  )
+  const ref = { owner: found.owner, repo: found.repo, number }
+  return found.provider === "github"
+    ? Effect.flatMap(GitHubClient, (client) =>
+        client.pullRequestState(found.token, ref, found.host),
+      ).pipe(Effect.catch(failed))
+    : Effect.flatMap(GitLabClient, (client) =>
+        client.pullRequestState(found.token, ref, found.host),
+      ).pipe(Effect.catch(failed))
+}
+
+const stateOf = (
+  p: GitPullRequestProps,
+  input: LookupInput,
+  { number, branch }: { readonly number: number; readonly branch: string },
+): Effect.Effect<StateReply, LookupFailed, Services> =>
+  Effect.gen(function* () {
+    const found = yield* locate(p, input).pipe(
+      Effect.catchTag("NoLabels", (reply) =>
+        Effect.fail(new LookupFailed({ message: unreadable(reply) })),
+      ),
+    )
+    const git = yield* GitClient
+    const [state, branchLocal] = yield* Effect.all(
+      [
+        Effect.option(requestState(found, number)),
+        git
+          .hasLocalBranch(found.folder, branch)
+          .pipe(
+            Effect.mapError(
+              () =>
+                new LookupFailed({ message: "Runbooks could not ask git about the repository." }),
+            ),
+          ),
+      ],
+      { concurrency: 2 },
+    )
+    return { _tag: "State", ...(Option.isSome(state) ? { state: state.value } : {}), branchLocal }
+  })
+
 export const pullRequestLookup = defineLookup({
-  does: "list the labels of the repository it opens the request in, as the account its git credential is signed in as, and read which files that repository has changed",
+  does: "list the labels of the repository it opens the request in, read the state of a request the block opened (open, merged or closed) and whether its branch is still in the repository, as the account its git credential is signed in as, and read which files that repository has changed",
   request: PullRequestAsk,
   reply: PullRequestReply,
   answer: (
@@ -227,6 +256,8 @@ export const pullRequestLookup = defineLookup({
           Effect.map((labels): PullRequestReply => ({ _tag: "Labels", ...tidy(labels) })),
           Effect.catchTag("NoLabels", (reply) => Effect.succeed<PullRequestReply>(reply)),
         )
+      case "State":
+        return stateOf(p, input, request)
       case "Changes":
         return changes(input, request.base)
       default: {

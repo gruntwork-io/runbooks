@@ -2,20 +2,12 @@ import { beforeEach, describe, expect, it } from "bun:test"
 import type confetti from "canvas-confetti"
 import { celebration, type Stage } from "./celebrate.ts"
 
-// The celebration on a stand-in page: a cannon whose bursts the test
-// settles by hand, as the animation ending would, and an EventTarget for
-// the window it listens on. The canvas in a page is e2e/finish.spec.ts's.
-
 interface Fake {
   readonly stage: Stage
   readonly page: EventTarget
-  /** The options each cannon was made with. */
   readonly made: Array<confetti.GlobalOptions>
-  /** The options of each burst fired. */
   readonly bursts: Array<confetti.Options | undefined>
-  /** How many times the confetti was cleared. */
   readonly resets: () => number
-  /** Ends the animation: each burst in flight settles. */
   readonly settle: () => void
   reduced: boolean
 }
@@ -40,7 +32,6 @@ function fake(): Fake {
       reducedMotion: () => state.reduced,
       make: (options) => {
         made.push(options)
-        // The fake fires as the library's does; only its types are wider.
         return cannon as unknown as confetti.CreateTypes
       },
       events: () => page,
@@ -57,7 +48,6 @@ function fake(): Fake {
   return state
 }
 
-/** Lets the bursts' settling run its handlers. */
 const flush = () =>
   new Promise((resolve) => {
     setTimeout(resolve, 0)

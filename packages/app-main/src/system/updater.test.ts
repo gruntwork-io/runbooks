@@ -2,7 +2,6 @@ import { describe, expect, it } from "bun:test"
 import type { MessageBoxOptions } from "electron"
 import { startUpdater, UPDATE_CHECK_DELAY_MS, type Updater } from "./updater.ts"
 
-/** electron-updater's autoUpdater, as the updater uses it: what it was asked, and its events to emit. */
 function fakeUpdater(check: () => Promise<unknown> = () => Promise.resolve(null)) {
   const listeners = new Map<string, (value?: unknown) => void>()
   const asked: string[] = []
@@ -27,7 +26,6 @@ function fakeUpdater(check: () => Promise<unknown> = () => Promise.resolve(null)
   return { updater: updater as unknown as Updater, fake: updater, asked, emit }
 }
 
-/** Starts the updater over stand-ins; the message boxes answer `response`. */
 function starting(packaged: boolean, response = 0, check?: () => Promise<unknown>) {
   const { updater, fake, asked, emit } = fakeUpdater(check)
   const logged: string[] = []
@@ -56,7 +54,6 @@ function starting(packaged: boolean, response = 0, check?: () => Promise<unknown
   return { fake, asked, emit, logged, shown, scheduled, checkLater, loaded: () => loaded }
 }
 
-/** Lets the message boxes' answers and what follows them run. */
 const settle = () => Bun.sleep(0)
 
 describe("the updater", () => {

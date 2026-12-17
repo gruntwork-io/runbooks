@@ -29,7 +29,6 @@ const KEY_FILE = path.join(FIXTURES, "ca-key.pem")
 const LEAF_FILE = path.join(FIXTURES, "localhost-cert.pem")
 const CA = new X509Certificate(readFileSync(CA_FILE)).toString()
 const LEAF = new X509Certificate(readFileSync(LEAF_FILE)).toString()
-/** What main trusts of `file`, read as main reads it. */
 const trustedOf = (file: string) => trustedFrom(file, parseCustomCa(readFileSync(file)))
 
 let folder: string
@@ -40,7 +39,7 @@ beforeEach(() => {
 afterEach(() => rmSync(folder, { recursive: true, force: true }))
 
 describe("the Custom CA Certificate menu item", () => {
-  it("opens the window's dialog, from the app menu's settings on macOS and Help's elsewhere, with today's id", () => {
+  it("opens the window's dialog, from the app menu's settings on macOS and Help's elsewhere, with the id custom-ca", () => {
     const item = { id: "custom-ca", label: "Custom CA Certificate…" }
     expect(customCaMenu("darwin")).toEqual([
       { menu: "app", section: "settings", command: "customCa", item },
@@ -62,7 +61,7 @@ describe("the Custom CA Certificate menu item", () => {
 })
 
 describe("Choose File…", () => {
-  it("asks for a certificate file as today's dialog does, starting in the folder of the one set now", () => {
+  it("asks for a pem, crt, cer or cert file, or any file under All Files, with a Trust button, starting in the folder of the one the setting names", () => {
     expect(chooseDialogOptions(null)).toEqual({
       title: "Choose a CA Certificate",
       buttonLabel: "Trust",
@@ -75,14 +74,6 @@ describe("Choose File…", () => {
     expect(chooseDialogOptions("/certs/corp/ca.pem").defaultPath).toBe("/certs/corp")
   })
 
-  /**
-   * Chooses `picked` (undefined: cancels) over the app's engine; gives what
-   * it asked, said, trusted and saved, and what main's TLS was given last.
-   * Given `before`, the setting names it first; given `trusting`, main
-   * trusts that file first. `settingsText` is the settings file at start;
-   * `lockSettings` makes the settings file's folder read-only, and
-   * `bundleGone` takes the bundle's folder away, as the choice starts.
-   */
   const choosing = (
     picked: string | undefined,
     options: {
@@ -110,7 +101,6 @@ describe("Choose File…", () => {
       tls,
       env: {},
       log: () => {},
-      // The Custom CA Certificate dialog never reads the OS store again.
       coldRead: () => Effect.die(new Error("The dialog read the OS trust store.")),
     })
     if (options.trusting !== undefined) trust.trustCustom(trustedOf(options.trusting))
@@ -189,7 +179,7 @@ describe("Choose File…", () => {
     expect(saved).toBe(CA_FILE)
   })
 
-  it("starts in the folder of the file set now", async () => {
+  it("starts in the folder of the file the setting names", async () => {
     const { asked } = await choosing(undefined, { before: CA_FILE })
     expect(asked[0]?.defaultPath).toBe(FIXTURES)
   })
@@ -212,7 +202,6 @@ describe("Choose File…", () => {
     expect([said, trusted, saved]).toEqual([[], NOTHING_TRUSTED, null])
   })
 
-  /** What main's message box said, as `choosing` gives it. */
   const detail = (said: ReadonlyArray<MessageBoxOptions>) =>
     said.map((box) => [box.type, box.message, box.detail])
 

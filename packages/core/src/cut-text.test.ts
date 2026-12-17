@@ -12,7 +12,6 @@ describe("cutText", () => {
     expect(cutText(SMILE, 1)).toBe("")
   })
 
-  // Half of a character the text already has is its own to keep: only a pair this cut parts loses its first half.
   it("keeps a high surrogate the text holds alone, at its end or before a unit that is no low half, and parts only a pair", () => {
     expect(cutText("ab\ud800", 100)).toBe("ab\ud800")
     expect(cutText("ab\ud800", 3)).toBe("ab\ud800")
@@ -23,8 +22,7 @@ describe("cutText", () => {
     expect(cutText(`ab\ud800${SMILE}`, 3)).toBe("ab\ud800")
   })
 
-  // Only a high half (U+D800 to U+DBFF) before a low half (U+DC00 to U+DFFF) is a pair: the units either side of
-  // each range are no half of one.
+  // Only a high half (U+D800 to U+DBFF) before a low half (U+DC00 to U+DFFF) is a pair.
   it("parts a pair only by a high half before a low half, at the edges of both ranges", () => {
     for (const [high, low] of [
       ["\ud800", "\udc00"],

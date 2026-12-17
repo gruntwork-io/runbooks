@@ -1,13 +1,18 @@
 import { describe, expect, it } from "bun:test"
 import type { MenuItemConstructorOptions } from "electron"
-import type { WindowCommand } from "@runbooks/core/protocol"
+import { DateTime, Schema } from "effect"
+import { type SavedSessionSummary, SessionId, type WindowCommand } from "@runbooks/core/protocol"
 import { applicationMenu } from "../system/menu.ts"
 import { systemMenu } from "../system/systemMenu.ts"
-import { SESSIONS_MENU } from "./menu.ts"
+import {
+  NO_RECENT_SESSIONS,
+  type RecentSessionsMenu,
+  recentSessionsMenu,
+  SESSIONS_MENU,
+} from "./menu.ts"
 
 const noActions = { openRunbook: () => {}, closeRunbook: () => {}, openInBrowser: () => {} }
 
-/** The File menu's items, from the system package's entries and these. */
 function fileMenu(send: (command: WindowCommand) => void): MenuItemConstructorOptions[] {
   const template = applicationMenu(
     [...systemMenu("linux", noActions), ...SESSIONS_MENU],
@@ -19,7 +24,7 @@ function fileMenu(send: (command: WindowCommand) => void): MenuItemConstructorOp
 }
 
 describe("the sessions package's menu entries", () => {
-  it("go in File between Open from URL… and Close Runbook, with today's ids and no accelerator", () => {
+  it("go in File between Open from URL… and Close Runbook, with the ids switch-session, rename-session and reset-session and no accelerator", () => {
     const items = fileMenu(() => {})
     expect(items.map((item) => (item.type === "separator" ? "-" : item.label))).toEqual([
       "Open Runbook…",
@@ -53,5 +58,91 @@ describe("the sessions package's menu entries", () => {
       ;(click as () => void)()
     }
     expect(sent).toEqual(["switchSession", "renameSession", "resetSession"])
+  })
+})
+
+const click = (item: MenuItemConstructorOptions | undefined) => {
+  if (item?.click === undefined) throw new Error(`${item?.label ?? "The item"} does nothing`)
+  ;(item.click as () => void)()
+}
+
+describe("the Open Recent submenu", () => {
+  const session = (name: string, runbook: string): SavedSessionSummary => ({
+    session: Schema.decodeSync(SessionId)("0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70"),
+    name,
+    path: runbook,
+    createdAt: DateTime.makeUnsafe("2026-12-01T09:00:00.000Z"),
+    usedAt: DateTime.makeUnsafe("2026-12-01T10:00:00.000Z"),
+    open: false,
+    runbookFound: true,
+  })
+
+  const submenu = (
+    platform: NodeJS.Platform,
+    menu: RecentSessionsMenu,
+  ): MenuItemConstructorOptions[] => {
+    const [entry] = recentSessionsMenu(platform, menu)
+    const item: MenuItemConstructorOptions | undefined = entry?.item
+    return (item?.submenu as MenuItemConstructorOptions[] | undefined) ?? []
+  }
+
+  it("is File > Open Recent, in the section of Open Runbook… and Open from URL…, with no accelerator", () => {
+    const [entry] = recentSessionsMenu("linux", NO_RECENT_SESSIONS)
+    expect([entry?.menu, entry?.section, entry?.item.label, entry?.item.accelerator]).toEqual([
+      "File",
+      "open",
+      "Open Recent",
+      undefined,
+    ])
+  })
+
+  it("says, disabled, that there are no recent sessions when there are none", () => {
+    expect(submenu("linux", NO_RECENT_SESSIONS)).toEqual([
+      { label: "No Recent Sessions", enabled: false },
+    ])
+  })
+
+  it("lists each session as its runbook's folder and its name, in the order it is given", () => {
+    const items = submenu("linux", {
+      recent: [
+        session("brave-badger", "/work/deploy/runbook.mdx"),
+        session("calm-crane", "C:\\work\\network\\runbook.mdx"),
+        session("keen-kiwi", "/work/notes.md"),
+      ],
+      openRecent: () => {},
+    })
+    expect(items.map((item) => item.label)).toEqual([
+      "deploy (brave-badger)",
+      "network (calm-crane)",
+      "notes.md (keen-kiwi)",
+    ])
+  })
+
+  it("opens the session of the item that was clicked", () => {
+    const opened: string[] = []
+    const first = session("brave-badger", "/work/deploy/runbook.mdx")
+    const second = session("calm-crane", "/work/network/runbook.mdx")
+    const items = submenu("linux", {
+      recent: [first, second],
+      openRecent: (target) => void opened.push(target.name),
+    })
+    click(items[1])
+    click(items[0])
+    expect(opened).toEqual(["calm-crane", "brave-badger"])
+  })
+
+  it("marks an invisible character in a runbook's name", () => {
+    const items = submenu("linux", {
+      recent: [session("brave-badger", "/work/de\u200Bploy/runbook.mdx")],
+      openRecent: () => {},
+    })
+    expect(items[0]?.label).toBe("de[U+200B]ploy (brave-badger)")
+  })
+
+  it("doubles an ampersand off macOS, where it would mark an accelerator, and not on macOS", () => {
+    const recent = [session("brave-badger", "/work/r&d/runbook.mdx")]
+    expect(submenu("linux", { recent, openRecent: () => {} })[0]?.label).toBe("r&&d (brave-badger)")
+    expect(submenu("win32", { recent, openRecent: () => {} })[0]?.label).toBe("r&&d (brave-badger)")
+    expect(submenu("darwin", { recent, openRecent: () => {} })[0]?.label).toBe("r&d (brave-badger)")
   })
 })

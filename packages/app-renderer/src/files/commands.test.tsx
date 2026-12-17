@@ -1,13 +1,11 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { readFileSync } from "node:fs"
 import { Effect, Exit, Scope } from "effect"
 import { makeEngineClient } from "../engine.ts"
 import { type FakeMain, fakeMain } from "../fakeMain.ts"
 import { installDom } from "../testDom.ts"
 
-// The files package's palette command (commands.ts) in the window
-// (app.tsx): Show or Hide generated files, over a main with a runbook open
-// whose session has generated nothing yet. jsdom has no media queries: a
-// test gives the window its width (`layout`).
+// jsdom has no media queries: a test gives the window its width (`layout`).
 const uninstall = installDom()
 afterAll(uninstall)
 const { App } = await import("../app.tsx")
@@ -24,6 +22,11 @@ afterEach(async () => {
     setTimeout(resolve, 10)
   })
 })
+
+const APP_CSS = readFileSync(new URL("../app.css", import.meta.url), "utf8")
+const THEME_CSS = readFileSync(new URL("../../../ui/src/theme.css", import.meta.url), "utf8")
+const BREAKPOINT = /--breakpoint-lg:\s*(\d+)px/.exec(THEME_CSS)?.[1]
+const WIDE = `(width >= ${BREAKPOINT}px)`
 
 const STREAMS = new Set(["Events", "WatchSettings", "WatchWindowCommands"])
 const HASH = `sha256:${"3".repeat(64)}`
@@ -44,7 +47,6 @@ const VIEW = {
   problems: [],
 }
 
-/** A main with a runbook open, whose session has generated no files and registered no repository. */
 const runbookMain = () =>
   fakeMain((tag) => {
     if (tag === "ListSessions")
@@ -84,11 +86,12 @@ const runbookMain = () =>
   }, STREAMS)
 
 /**
- * Gives the window `wide`, from 1250px as app.css has it, or narrower,
+ * Gives the window `wide`, from the breakpoint theme.css has, or narrower,
  * which `resize` changes as the window's media query would.
  */
 function layout(wide: boolean) {
   let now = wide
+  const asked: string[] = []
   const changes = new Set<() => void>()
   const query = {
     get matches() {
@@ -99,10 +102,14 @@ function layout(wide: boolean) {
   }
   const other = { matches: false, addEventListener: () => {}, removeEventListener: () => {} }
   Object.defineProperty(globalThis.window, "matchMedia", {
-    value: (media: string) => (media === "(width >= 1250px)" ? query : other),
+    value: (media: string) => {
+      asked.push(media)
+      return media === WIDE ? query : other
+    },
     configurable: true,
   })
   return {
+    asked,
     resize: (next: boolean) => {
       now = next
       for (const changed of changes) changed()
@@ -110,7 +117,6 @@ function layout(wide: boolean) {
   }
 }
 
-/** The window over `main`, once it shows `heading`. */
 async function windowOver(main: FakeMain, heading: string) {
   const user = userEvent.setup()
   const scope = await Effect.runPromise(Scope.make())
@@ -123,7 +129,6 @@ async function windowOver(main: FakeMain, heading: string) {
   return { user, container }
 }
 
-/** The rows of the palette's group `heading`, as their text says them. */
 const groupRows = (heading: string) => {
   const palette = screen.getByRole("dialog", { name: "Command Palette" })
   const group = [...palette.querySelectorAll("[cmdk-group]")].find(
@@ -150,7 +155,7 @@ describe("Show generated files", () => {
     expect(groupRows("Navigate")).toEqual([])
   })
 
-  it("when wide, shows the Files panel after Find in page…, and Hide generated files hides it, as today's", async () => {
+  it("when wide, shows the Files panel after Find in page…, and Hide generated files hides it", async () => {
     layout(true)
     const { user, container } = await windowOver(runbookMain(), "Deploy")
     const split = () => container.querySelector<HTMLElement>(".files-split")!
@@ -170,7 +175,6 @@ describe("Show generated files", () => {
     await user.keyboard("artifacts{Enter}")
     await closed()
     expect(split().dataset.files).toBe("hidden")
-    // The panel's own button says the same.
     await user.click(screen.getByRole("button", { name: "Show generated files" }))
     await user.keyboard("{Control>}k{/Control}")
     expect(groupRows("Navigate").at(-1)).toBe("Hide generated files")
@@ -197,14 +201,12 @@ describe("Show generated files", () => {
     expect(groupRows("Navigate").at(-1)).toBe("Hide generated files")
   })
 
-  it("when narrow and showing the files, Jump to section brings the runbook back before it scrolls to the heading, as today's", async () => {
+  it("when narrow and showing the files, Jump to section brings the runbook back before it scrolls to the heading", async () => {
     layout(false)
     const { user, container } = await windowOver(runbookMain(), "Deploy")
     const split = () => container.querySelector<HTMLElement>(".files-split")!
     await user.click(screen.getByRole("button", { name: "Code" }))
     expect(split().dataset.narrow).toBe("files")
-    // What the window shows as each heading scrolls into view: the
-    // palette's rows scroll too.
     const prototype = globalThis.window.Element.prototype
     const own = prototype.scrollIntoView
     const scrolled: string[] = []
@@ -226,7 +228,7 @@ describe("Show generated files", () => {
     )
   })
 
-  it("when narrow, keeps the Markdown and Code toggle out of find in page, as app chrome, as today's", async () => {
+  it("when narrow, keeps the Markdown and Code toggle out of find in page, as app chrome", async () => {
     layout(false)
     const { user } = await windowOver(runbookMain(), "Deploy")
     expect(screen.getByRole("button", { name: "Markdown" })).toBeDefined()
@@ -241,13 +243,21 @@ describe("Show generated files", () => {
     await waitFor(() => expect(status()).toBe("1 of 1"))
   })
 
-  it("says what the layout shows now, as the window crosses 1250px", async () => {
+  it("asks for the media query theme.css's breakpoint gives, and app.css's two queries name that breakpoint", async () => {
+    const { asked } = layout(true)
+    await windowOver(runbookMain(), "Deploy")
+    expect(BREAKPOINT).toBeDefined()
+    expect(asked).toContain(WIDE)
+    expect(APP_CSS).toContain(`@media (width < ${BREAKPOINT}px)`)
+    expect(APP_CSS).toContain(`@media ${WIDE}`)
+  })
+
+  it("says what the layout shows, as the window crosses the breakpoint", async () => {
     const window = layout(true)
     const { user } = await windowOver(runbookMain(), "Deploy")
     await user.keyboard("{Control>}k{/Control}")
     await user.keyboard("artifacts{Enter}")
     await closed()
-    // Shown beside the runbook; narrower, the runbook shows in its place.
     window.resize(false)
     await user.keyboard("{Control>}k{/Control}")
     expect(groupRows("Navigate").at(-1)).toBe("Show generated files")

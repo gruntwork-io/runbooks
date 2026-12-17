@@ -6,9 +6,6 @@ import { fakeMain, type FakeMain } from "../fakeMain.ts"
 import { makeWindowCommands } from "../palette/windowCommands.ts"
 import { installDom } from "../testDom.ts"
 
-// The window (app.tsx) over a main with no runbook open, which streams the
-// window commands its menu sends: the window runs the sessions package's
-// with its own requests (`WindowCommands.sessions`).
 const uninstall = installDom()
 afterAll(uninstall)
 const { App } = await import("../app.tsx")
@@ -20,8 +17,7 @@ const scopes: Scope.Closeable[] = []
 afterEach(async () => {
   cleanup()
   for (const scope of scopes.splice(0)) await Effect.runPromise(Scope.close(scope, Exit.void))
-  // React's scheduler runs what the last commit left on a later turn: let
-  // it, while the page is still there, before the file's last test ends.
+  // React's scheduler runs what the last commit left on a later turn: let it, before the file's last test ends.
   await new Promise((resolve) => {
     setTimeout(resolve, 10)
   })
@@ -37,7 +33,6 @@ const welcomeMain = () =>
     new Set(["Events", "WatchSettings", "WatchWindowCommands"]),
   )
 
-/** A main with one runbook open, its session `s-1`, which leaves a reset unanswered. */
 const runbookMain = () =>
   fakeMain(
     (tag) => {
@@ -45,7 +40,6 @@ const runbookMain = () =>
       if (tag === "GetDocument") return DOCUMENT
       if (tag === "GetSettings") return VIEW
       if (tag === "ListSavedSessions") return { sessions: [], more: false }
-      // No script runs, so a reset doesn't ask first.
       if (tag === "GetSession") return SESSION
       return undefined
     },
@@ -99,13 +93,11 @@ const engineOf = async (main: FakeMain): Promise<EngineClient> => {
   return Effect.runPromise(Scope.provide(makeEngineClient(main.bridge), scope))
 }
 
-/** The window over `engine`, with its own commands, as the page makes it. */
 const Window = ({ engine }: { readonly engine: EngineClient }) => {
   const [commands] = useState(() => makeWindowCommands(engine))
   return <App engine={engine} commands={commands} version="0.31.0" />
 }
 
-/** Main sends `sent`, in order, as clicks on its menu items do. */
 async function send(main: FakeMain, ...sent: ReadonlyArray<WindowCommand>) {
   await waitFor(() =>
     expect(main.asked.some(({ tag }) => tag === "WatchWindowCommands")).toBe(true),
@@ -163,17 +155,17 @@ describe("the window's session requests", () => {
         screen.getAllByRole("heading", { name: "Open a runbook to get started." }),
       ).toHaveLength(2),
     )
+    const listings = (main: FakeMain) =>
+      main.asked.filter(({ tag }) => tag === "ListSavedSessions").length
+    await waitFor(() => expect([listings(one), listings(other)]).toEqual([1, 1]))
     await send(other, "switchSession")
-    await waitFor(() =>
-      expect(other.asked.some(({ tag }) => tag === "ListSavedSessions")).toBe(true),
-    )
-    expect(one.asked.some(({ tag }) => tag === "ListSavedSessions")).toBe(false)
+    await waitFor(() => expect(listings(other)).toBe(2))
+    expect(listings(one)).toBe(1)
     expect(screen.getAllByRole("dialog", { name: "Sessions" })).toHaveLength(1)
   })
 })
 
 describe("the Header menu's session items", () => {
-  /** The Header menu's items and separators, opened, as their text says them. */
   const menuItems = () =>
     [...screen.getByRole("menu").querySelectorAll("[role=menuitem], [role=separator]")].map(
       (each) =>
@@ -182,7 +174,7 @@ describe("the Header menu's session items", () => {
           : `${each.textContent}${each.getAttribute("aria-disabled") === "true" ? " (disabled)" : ""}`,
     )
 
-  it("are Switch Session…, Rename Session, Reset Session and Close Runbook after the logs' section, as today's, the last three disabled with no runbook open", async () => {
+  it("are Switch Session…, Rename Session, Reset Session and Close Runbook after the logs' section, the last three disabled with no runbook open", async () => {
     const user = userEvent.setup()
     const main = welcomeMain()
     render(<Window engine={await engineOf(main)} />)

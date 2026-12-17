@@ -1,0 +1,116 @@
+import { describe, expect, it } from "bun:test"
+import { Schema } from "effect"
+import { BlockId } from "@runbooks/blocks-core/contract"
+import { type GitAccess, accessRefusal } from "./accessRefusal.ts"
+import type { GitFailure } from "./failure.ts"
+
+const SIGNED_IN = Schema.decodeSync(BlockId)("git")
+const AGAIN = "run this block again"
+
+const access = (over: Partial<GitAccess> = {}): GitAccess => ({
+  provider: "github",
+  host: "github.com",
+  source: undefined,
+  variable: undefined,
+  ...over,
+})
+
+const FORBIDDEN: GitFailure = { kind: "authenticationRefused", forbidden: true }
+const REFUSED: GitFailure = { kind: "authenticationRefused" }
+const NOT_FOUND: GitFailure = { kind: "repositoryNotFound" }
+
+describe("accessRefusal, for a token from the block's variables", () => {
+  it("says a 403 was answered with the token accepted, names the variable, and links no block", () => {
+    const refusal = accessRefusal(FORBIDDEN, access({ variable: "GH_TOKEN" }), AGAIN, "clone")
+    expect(refusal?.text).toStartWith(
+      "GitHub at github.com answered 403: it accepted the token in GH_TOKEN",
+    )
+    expect(refusal?.text).toContain("access to the repository")
+    expect(refusal?.text).toEndWith("Then run this block again.")
+    expect(refusal?.credential).toBeUndefined()
+  })
+
+  it("names GITHUB_TOKEN, GitHub's first, when no variable is known, and GITLAB_TOKEN on GitLab", () => {
+    expect(accessRefusal(FORBIDDEN, access(), AGAIN, "clone")?.text).toContain(
+      "the token in GITHUB_TOKEN",
+    )
+    const gitlab = accessRefusal(
+      FORBIDDEN,
+      access({ provider: "gitlab", host: "gitlab.example.com" }),
+      AGAIN,
+      "clone",
+    )
+    expect(gitlab?.text).toStartWith("GitLab at gitlab.example.com answered 403")
+    expect(gitlab?.text).toContain("the token in GITLAB_TOKEN")
+  })
+
+  it("adds write access only for a push", () => {
+    const text = (operation: "clone" | "push") =>
+      accessRefusal(FORBIDDEN, access({ variable: "GH_TOKEN" }), AGAIN, operation)?.text
+    expect(text("push")).toContain("such as write access for a push")
+    expect(text("clone")).not.toContain("write access")
+  })
+
+  it("tells the token to be replaced for a refusal of sign-in, and where the repository wasn't found", () => {
+    const refused = accessRefusal(REFUSED, access({ variable: "GH_TOKEN" }), AGAIN, "push")
+    expect(refused?.text).toBe(
+      "GitHub at github.com refused access with this block's token. Give this block a new GH_TOKEN, then run this block again.",
+    )
+    const missing = accessRefusal(NOT_FOUND, access({ variable: "GH_TOKEN" }), AGAIN, "clone")
+    expect(missing?.text).toContain("answered that the repository wasn't found")
+    expect(missing?.text).toContain("give this block a GH_TOKEN that has access")
+    expect(refused?.credential).toBeUndefined()
+    expect(missing?.credential).toBeUndefined()
+  })
+})
+
+describe("accessRefusal, for the git credential a block names", () => {
+  const named = access({ source: SIGNED_IN })
+
+  it("links the block it signed in with, as access denied, for each refusal it speaks of", () => {
+    for (const failure of [FORBIDDEN, REFUSED, NOT_FOUND])
+      expect(accessRefusal(failure, named, AGAIN, "clone")?.credential, failure.kind).toEqual({
+        block: SIGNED_IN,
+        kind: "accessDenied",
+      })
+  })
+
+  it("says this block's token for a 403, to sign in again for a refusal, and to sign in with an account that has access for a missing repository", () => {
+    expect(accessRefusal(FORBIDDEN, named, AGAIN, "clone")?.text).toContain(
+      "it accepted this block's token",
+    )
+    expect(accessRefusal(REFUSED, named, AGAIN, "clone")?.text).toContain(
+      "Sign in again, then run this block again.",
+    )
+    expect(accessRefusal(NOT_FOUND, named, AGAIN, "clone")?.text).toContain(
+      "sign in with an account that has access",
+    )
+  })
+
+  it("puts the caller's own words where it says what to do again", () => {
+    expect(
+      accessRefusal(REFUSED, named, "run this block again with Branch Name add-vpc", "push")?.text,
+    ).toEndWith("then run this block again with Branch Name add-vpc.")
+  })
+})
+
+describe("accessRefusal, for a failure that is not about access", () => {
+  it("says nothing of each other kind", () => {
+    const others: ReadonlyArray<GitFailure> = [
+      { kind: "stoppedByRunbooks" },
+      { kind: "hostKeyNotTrusted" },
+      { kind: "stalled", seconds: 45 },
+      { kind: "unreachable" },
+      { kind: "dubiousOwnership" },
+      { kind: "branchExists" },
+      { kind: "objectsMissing" },
+      { kind: "sparseUnsupported" },
+      { kind: "other" },
+    ]
+    for (const failure of others)
+      expect(
+        accessRefusal(failure, access({ source: SIGNED_IN }), AGAIN, "clone"),
+        failure.kind,
+      ).toBeUndefined()
+  })
+})

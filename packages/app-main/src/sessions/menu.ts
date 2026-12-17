@@ -1,9 +1,5 @@
-/**
- * The sessions package's menu entries: File's Switch Session…, Rename
- * Session… and Reset Session, with today's ids and places
- * (electron/main/menu.ts). The window runs each (`command`):
- * packages/app-renderer/src/sessions/windowCommands.ts.
- */
+import { type SavedSessionSummary, markedOneLine } from "@runbooks/core/protocol"
+import { runbookNameOf } from "@runbooks/core/domain/system/recentSessions"
 import type { MenuEntry } from "../system/menu.ts"
 
 export const SESSIONS_MENU: ReadonlyArray<MenuEntry> = [
@@ -23,7 +19,41 @@ export const SESSIONS_MENU: ReadonlyArray<MenuEntry> = [
     menu: "File",
     section: "session",
     command: "resetSession",
-    // No accelerator, as today's: it starts over what the runbook's blocks have done.
     item: { id: "reset-session", label: "Reset Session" },
   },
 ]
+
+export interface RecentSessionsMenu {
+  readonly recent: ReadonlyArray<SavedSessionSummary>
+  readonly openRecent: (session: SavedSessionSummary) => void
+}
+
+export const NO_RECENT_SESSIONS: RecentSessionsMenu = { recent: [], openRecent: () => {} }
+
+const recentLabel = (platform: NodeJS.Platform, session: SavedSessionSummary): string => {
+  const label = `${markedOneLine(runbookNameOf(session.path))} (${session.name})`
+  return platform === "darwin" ? label : label.replaceAll("&", "&&")
+}
+
+export function recentSessionsMenu(
+  platform: NodeJS.Platform,
+  { recent, openRecent }: RecentSessionsMenu,
+): MenuEntry[] {
+  return [
+    {
+      menu: "File",
+      section: "open",
+      item: {
+        id: "open-recent",
+        label: "Open Recent",
+        submenu:
+          recent.length === 0
+            ? [{ label: "No Recent Sessions", enabled: false }]
+            : recent.map((session) => ({
+                label: recentLabel(platform, session),
+                click: () => openRecent(session),
+              })),
+      },
+    },
+  ]
+}

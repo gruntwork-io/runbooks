@@ -1,0 +1,60 @@
+# Names that read a sensitive field
+
+A Template never writes a file or a folder whose name holds a sensitive value. A name that reads a field marked sensitive, or a field whose default reads one, is a configuration error when the runbook opens.
+
+`cfg` has a sensitive `Token`, a `Shout` whose default reads it, and a plain `Plain` and `Loud`.
+
+<Inputs id="cfg">
+```yaml
+variables:
+  - name: Token
+    type: string
+    sensitive: true
+  - name: Shout
+    type: string
+    default: '{{ .Token | upper }}'
+  - name: Plain
+    type: string
+  - name: Loud
+    type: string
+    default: '{{ .Plain | upper }}'
+```
+</Inputs>
+
+## Configuration errors
+
+<Template id="own_file" path="templates/own_file" />
+
+<Template id="field_folder" path="templates/field_folder" inputsId="cfg" />
+
+<Template id="derived_part" path="templates/derived_part" inputsId="cfg" />
+
+<Template id="field_nested" path="templates/field_nested" inputsId="cfg" />
+
+<Template id="own_output_folder" path="templates/own_output_folder" />
+
+<Template id="own_each" path="templates/own_each" />
+
+`dyn_url` reads `shared` twice: through a template-url written out, which doesn't pass on `Token`, and through one that reads `Kind`, which does. `shared` holds a file named from `Token`.
+
+<Template id="dyn_url" path="templates/dyn_url" />
+
+## Plain values
+
+<Template id="plain_file" path="templates/plain_file" inputsId="cfg" />
+
+<Template id="plain_part" path="templates/plain_part" inputsId="cfg" />
+
+<Template id="plain_folder" path="templates/plain_folder" inputsId="cfg" />
+
+<Template id="plain_nested" path="templates/plain_nested" inputsId="cfg" />
+
+<Template id="plain_output_folder" path="templates/plain_output_folder" inputsId="cfg" />
+
+<Template id="plain_derived" path="templates/plain_derived" inputsId="cfg" />
+
+<Template id="plain_own" path="templates/plain_own" />
+
+`dyn_open` reads `shared_open` the same two ways, and every name there reads a value that isn't sensitive.
+
+<Template id="dyn_open" path="templates/dyn_open" />

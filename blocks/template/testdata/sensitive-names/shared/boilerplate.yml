@@ -1,0 +1,4 @@
+variables:
+  - name: Token
+    type: string
+    default: x

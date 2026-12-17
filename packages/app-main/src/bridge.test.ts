@@ -1,9 +1,8 @@
 import { describe, expect, it } from "bun:test"
 import { EventEmitter } from "node:events"
+import { LIMITS } from "@runbooks/core/protocol"
+import { MAX_SAVED_PAYLOAD_CHARS } from "@runbooks/core/sessionStore"
 import { FROM_PAGE, makeBridge, MAX_PAGE_MESSAGE, TO_PAGE } from "./bridge.ts"
-
-// The bridge over a stand-in for ipcRenderer: an emitter for what main
-// sends, and a list of what the page sent.
 
 const fakeIpc = () => {
   const ipc = Object.assign(new EventEmitter(), {
@@ -34,6 +33,14 @@ describe("the engine bridge", () => {
     expect(() => bridge.send("x".repeat(MAX_PAGE_MESSAGE + 1))).toThrow(RangeError)
     bridge.send("x".repeat(MAX_PAGE_MESSAGE))
     expect(ipc.sent.map(([, message]) => message.length)).toEqual([MAX_PAGE_MESSAGE])
+  })
+
+  it("takes a message as large as the most values one SetValues enters", () => {
+    expect(LIMITS.maxValuesChars).toBeLessThanOrEqual(MAX_PAGE_MESSAGE)
+  })
+
+  it("takes a message as long as a saved session's payload", () => {
+    expect(MAX_PAGE_MESSAGE).toBe(MAX_SAVED_PAYLOAD_CHARS)
   })
 
   it("hands a listener main's messages, and never the IPC event", () => {

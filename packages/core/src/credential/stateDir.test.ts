@@ -8,7 +8,6 @@ import { isOwnerOnly, prepareStateDir, stateDirOf } from "./stateDir.ts"
 
 const DIR = "/state/s1/cloud"
 
-/** Prepares `DIR` in an in-memory filesystem holding `files` and `folders`, and reads its mode back. */
 const prepare = (
   files: Record<string, string> = {},
   folders: ReadonlyArray<string> = [],

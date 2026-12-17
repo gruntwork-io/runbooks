@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test"
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -11,27 +12,24 @@ import {
 import { tmpdir } from "node:os"
 import path from "node:path"
 
-/**
- * release.yml, the workflow that builds a release: what its steps run, and
- * with which environment, read from the workflow and run with bash.
- */
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
-/** `value`'s `key`, when `value` is a map. */
 const at = (value: unknown, key: string): unknown => (isRecord(value) ? value[key] : undefined)
 
-// A test runs a script with bash once or more, each starting gh and jq: on a
-// loaded machine each run takes about a second, past bun's 5 second default.
+// A test may run a script several times, each starting bash, gh and jq: about a second each on a loaded machine, past bun's 5 second default.
 setDefaultTimeout(30_000)
 
 const ROOT = path.join(import.meta.dir, "..")
+const BETA_READERS = [
+  ".github/scripts/release/create-draft.sh",
+  ".github/scripts/release/enforce-uptick.sh",
+]
 const workflow: unknown = Bun.YAML.parse(
   readFileSync(path.join(ROOT, ".github/workflows/release.yml"), "utf8"),
 )
 const jobs = at(workflow, "jobs")
 
-/** A job's steps. */
 const stepsOf = (job: string): ReadonlyArray<unknown> => {
   const steps = at(at(jobs, job), "steps")
   return Array.isArray(steps) ? steps : []
@@ -45,29 +43,20 @@ afterEach(() => {
   rmSync(scratch, { recursive: true, force: true })
 })
 
-/** Writes an executable bash script into `dir`. */
 const writeTool = (dir: string, name: string, body: string) => {
   mkdirSync(dir, { recursive: true })
   writeFileSync(path.join(dir, name), `#!/usr/bin/env bash\n${body}\n`)
   chmodSync(path.join(dir, name), 0o755)
 }
 
-/**
- * What the fake `gh` answers a call with: its output, a listing's pages, or
- * the error it fails with.
- */
 type Answer =
   | { readonly out: string }
+  | { readonly json: string }
   | { readonly pages: readonly [string, ...ReadonlyArray<string>] }
   | { readonly fail: string }
 
-/** The file the fake `gh` reads a call's answer from, named for the endpoint or command. */
 const answerFile = (key: string) => key.replace(/[^A-Za-z0-9._-]/gu, "_")
 
-/**
- * Each call's arguments, from the fake `gh`'s record: for each call, the
- * count of its arguments, then each of them, every one ended by a NUL.
- */
 const argvOf = (file: string): ReadonlyArray<ReadonlyArray<string>> => {
   const fields = readFileSync(file, "utf8").split("\0")
   const argv: Array<ReadonlyArray<string>> = []
@@ -76,19 +65,7 @@ const argvOf = (file: string): ReadonlyArray<ReadonlyArray<string>> => {
   return argv
 }
 
-/**
- * A release script, run with bash as its step runs it, given `args` and
- * `env` in repository o/r, with a fake `gh` on PATH. The fake answers
- * `gh api <endpoint>` and `gh <command> <subcommand>` from `answers`, with
- * only the fields a `--json` call asks for, as gh does (an answer jq can't
- * read, as given), and with a listing's first page alone unless the call
- * asks for every page with `--paginate`, when it prints each page in turn.
- * It fails as GitHub does for an endpoint `answers` doesn't hold, and
- * succeeds silently at any other command. It records each call's
- * arguments, a line a call and as the list gh was given, and the script's
- * step outputs. `bash` runs the script, and `tools` are more fake commands
- * on PATH, each a name and its bash body.
- */
+/** Its `release create` refuses a body over 125000 bytes: GitHub's 422 limit doesn't say bytes or characters. */
 const runScript = (
   script: string,
   args: ReadonlyArray<string>,
@@ -105,6 +82,7 @@ const runScript = (
   mkdirSync(dir)
   for (const [key, answer] of Object.entries(answers))
     if ("out" in answer) writeFileSync(path.join(dir, answerFile(key)), answer.out)
+    else if ("json" in answer) writeFileSync(path.join(dir, `${answerFile(key)}.json`), answer.json)
     else if ("pages" in answer) {
       const [first, ...rest] = answer.pages
       writeFileSync(path.join(dir, answerFile(key)), first)
@@ -119,15 +97,37 @@ const runScript = (
       'key="$1 $2"',
       'fields=""',
       'paginate=""',
+      'filter=""',
       'previous=""',
       'for arg in "$@"; do',
       '  if [[ "$1" == api && "$arg" == repos/* ]]; then key="$arg"; fi',
       '  if [[ "$previous" == --json ]]; then fields="$arg"; fi',
       '  if [[ "$arg" == --paginate ]]; then paginate=1; fi',
+      '  if [[ "$previous" == --jq ]]; then filter="$arg"; fi',
       '  previous="$arg"',
       "done",
       "file=\"$GH_ANSWERS/$(printf '%s' \"$key\" | tr -c 'A-Za-z0-9._-' '_')\"",
       'if [[ -f "$file.fail" ]]; then cat "$file.fail" >&2; exit 1; fi',
+      'if [[ -f "$file.json" && -n "$filter" ]]; then jq -r "$filter" "$file.json"; exit $?; fi',
+      'if [[ -f "$file.json" ]]; then cat "$file.json"; exit 0; fi',
+      'if [[ "$1" == release && "$2" == create ]]; then',
+      '  body=""; generate=""; before=""',
+      '  for arg in "$@"; do',
+      '    if [[ "$before" == --notes-file && "$arg" == - ]]; then body=$(cat; printf x); body=${body%x}; fi',
+      '    if [[ "$before" == --notes-file && "$arg" != - ]]; then body=$(cat "$arg"; printf x); body=${body%x}; fi',
+      '    if [[ "$arg" == --generate-notes ]]; then generate=1; fi',
+      '    before="$arg"',
+      "  done",
+      "  generated=\"$GH_ANSWERS/$(printf '%s' \"repos/$GITHUB_REPOSITORY/releases/generate-notes\" | tr -c 'A-Za-z0-9._-' '_')\"",
+      '  if [[ -n "$generate" && -f "$generated.json" ]]; then body=$(jq -j .body "$generated.json"; printf x); body=${body%x}; fi',
+      "  if (( $(printf '%s' \"$body\" | wc -c) > 125000 )); then",
+      '    echo "HTTP 422: Validation Failed (https://api.github.com/repos/$GITHUB_REPOSITORY/releases)" >&2',
+      '    echo "body is too long (maximum is 125000 characters)" >&2',
+      "    exit 1",
+      "  fi",
+      '  printf \'%s\' "$body" >"$GH_NOTES"',
+      "  exit 0",
+      "fi",
       `if [[ -f "$file" && -n "$fields" ]]; then jq -c --arg fields "$fields" '($fields | split(",")) as $asked | with_entries(select(.key as $key | any($asked[]; . == $key)))' "$file" 2>/dev/null || cat "$file"; exit 0; fi`,
       'if [[ -f "$file" && -n "$paginate" && -f "$file.more" ]]; then cat "$file"; echo; cat "$file.more"; exit 0; fi',
       'if [[ -f "$file" ]]; then cat "$file"; exit 0; fi',
@@ -139,6 +139,7 @@ const runScript = (
   const calls = path.join(run, "calls")
   const argv = path.join(run, "argv")
   const output = path.join(run, "output")
+  const notes = path.join(run, "notes")
   writeFileSync(calls, "")
   writeFileSync(argv, "")
   writeFileSync(output, "")
@@ -151,6 +152,7 @@ const runScript = (
       GITHUB_OUTPUT: output,
       GH_CALLS: calls,
       GH_ARGV: argv,
+      GH_NOTES: notes,
       GH_ANSWERS: dir,
       ...env,
     },
@@ -161,8 +163,10 @@ const runScript = (
   return {
     code: result.exitCode,
     out: result.stdout.toString(),
+    err: result.stderr.toString(),
     calls: lines(calls),
     argv: argvOf(argv),
+    notes: existsSync(notes) ? readFileSync(notes, "utf8") : undefined,
     outputs: Object.fromEntries(
       lines(output).map((line) => [
         line.slice(0, line.indexOf("=")),
@@ -172,7 +176,6 @@ const runScript = (
   }
 }
 
-/** Whether a gate's refusal is an error annotation that says each of `parts`. */
 const refusal = (
   result: { readonly code: number; readonly out: string },
   parts: ReadonlyArray<string>,
@@ -183,32 +186,112 @@ const refusal = (
 })
 const REFUSED = { code: 1, annotated: true, missing: [] }
 
-describe("Validate Release in release.yml: the version is vX.Y.Z", () => {
+describe("Validate Release in release.yml: the version is vX.Y.Z or vX.Y.Z-beta.N", () => {
   const SCRIPT = ".github/scripts/release/validate-semver.sh"
+
+  it("is a beta by the same pattern in each script that reads one", () => {
+    const betaPattern = (script: string): RegExp => {
+      const found = /^readonly BETA_RE='(.+)'$/m.exec(readFileSync(path.join(ROOT, script), "utf8"))
+      return new RegExp(found?.[1] ?? "(?!)")
+    }
+    const patterns = [SCRIPT, ...BETA_READERS].map(betaPattern)
+    const versions = [
+      "v0.36.0-beta.1",
+      "v10.20.30-beta.123",
+      "v1.0.0-beta.0",
+      "v1.0.0-beta.01",
+      "v1.0.0-beta",
+      "v1.0.0-rc.1",
+      "v1.0.0",
+      "v01.0.0-beta.1",
+      "v1.0.0-beta.1\n",
+      "v1.0.0-beta.1-beta.1",
+    ]
+    for (const pattern of patterns)
+      expect(versions.map((version) => pattern.test(version))).toEqual(
+        versions.map((version) => patterns[0]!.test(version)),
+      )
+    expect(patterns[0]!.test("v0.36.0-beta.1")).toBe(true)
+    expect(patterns[0]!.test("v1.0.0-rc.1")).toBe(false)
+  })
 
   it("passes a version of the form vX.Y.Z", () => {
     for (const version of ["v0.35.1", "v1.0.0", "v10.20.30"])
       expect({ version, code: runScript(SCRIPT, [version]).code }).toEqual({ version, code: 0 })
   })
 
-  it("refuses any other version, naming the input, its value and the form it expects", () => {
-    for (const version of ["v1.0.0-rc1", "v1.0.0+build.1", "1.0.0", "v1", "v01.0.0", "main"])
+  it("passes a beta, vX.Y.Z-beta.N with N from 1, however many digits N has", () => {
+    for (const version of [
+      "v0.36.0-beta.1",
+      "v1.0.0-beta.9",
+      "v1.0.0-beta.10",
+      "v10.20.30-beta.123",
+    ])
+      expect({ version, code: runScript(SCRIPT, [version]).code }).toEqual({ version, code: 0 })
+  })
+
+  it("refuses any other version, naming the input, its value and the forms it expects", () => {
+    for (const version of [
+      "v1.0.0-rc1",
+      "v1.0.0-rc.1",
+      "v1.0.0-alpha.1",
+      "v1.0.0-Beta.1",
+      "v1.0.0-beta",
+      "v1.0.0-beta.",
+      "v1.0.0-beta.0",
+      "v1.0.0-beta.01",
+      "v1.0.0-beta.-1",
+      "v1.0.0-beta.1.2",
+      "v1.0.0-beta.1-x",
+      "v1.0.0-beta.1+build.1",
+      "v1.0.0-beta1",
+      "xv1.0.0-beta.1",
+      "refs/tags/v1.0.0-beta.1",
+      "xv1.0.0",
+      "V1.0.0-beta.1",
+      "1.0.0-beta.1",
+      "v01.0.0-beta.1",
+      "v1.0-beta.1",
+      "v1.0.0+build.1",
+      "1.0.0",
+      "v1",
+      "v01.0.0",
+      "main",
+    ])
       expect({
         version,
-        ...refusal(runScript(SCRIPT, [version]), [`Input version is ${version}:`, "vX.Y.Z"]),
+        ...refusal(runScript(SCRIPT, [version]), [
+          `Input version is ${version}:`,
+          "vX.Y.Z",
+          "vX.Y.Z-beta.N",
+        ]),
       }).toEqual({
         version,
         ...REFUSED,
       })
-    expect(refusal(runScript(SCRIPT, [""]), ["Input version is '':", "vX.Y.Z"])).toEqual(REFUSED)
+    expect(
+      refusal(runScript(SCRIPT, [""]), ["Input version is '':", "vX.Y.Z", "vX.Y.Z-beta.N"]),
+    ).toEqual(REFUSED)
+  })
+
+  it("refuses a beta with a line break after it, shown on one line so it can't start a workflow command", () => {
+    const result = runScript(SCRIPT, ["v1.0.0-beta.1\n::set-output name=x::y"])
+    expect(
+      refusal(result, ["Input version is $'v1.0.0-beta.1\\n::set-output name=x::y':"]),
+    ).toEqual(REFUSED)
+    expect(result.out.split("\n").filter((line) => line.startsWith("::"))).toHaveLength(1)
+  })
+
+  it("refuses a beta with a line break before it, shown on one line", () => {
+    const result = runScript(SCRIPT, ["\nv1.0.0-beta.1"])
+    expect(refusal(result, ["Input version is $'\\nv1.0.0-beta.1':"])).toEqual(REFUSED)
+    expect(result.out.split("\n").filter((line) => line.startsWith("::"))).toHaveLength(1)
   })
 })
 
 const SHA = "0123456789abcdef0123456789abcdef01234567"
 const OTHER = "89abcdef0123456789abcdef0123456789abcdef"
-/** Another commit whose SHA starts with SHA's first 7 characters, as `git log --oneline` shows it. */
 const SAME_SHORT = `${SHA.slice(0, 7)}${OTHER.slice(7)}`
-/** Targets a draft made or retargeted by hand can hold that no run can be given as its commit. */
 const NOT_A_SHA = [
   "main",
   OTHER.slice(0, 7),
@@ -219,7 +302,6 @@ const NOT_A_SHA = [
 ]
 const RELEASES = "repos/o/r/releases?per_page=100"
 
-/** A release as GitHub's API lists it. */
 const release = (tag: string, state: "draft" | "published" | "prerelease", target = SHA) => ({
   tag_name: tag,
   draft: state === "draft",
@@ -245,6 +327,12 @@ describe("Validate Release in release.yml: the inputs, the gates and the draft",
       { name: "version", required: true, type: "string", default: undefined },
       { name: "commit", required: true, type: "string", default: undefined },
     ])
+  })
+
+  it("tells whoever starts it that the version is vX.Y.Z or a beta, vX.Y.Z-beta.N", () => {
+    const version = at(at(at(at(workflow, "on"), "workflow_dispatch"), "inputs"), "version")
+    expect(at(version, "description")).toContain("vX.Y.Z (e.g. v1.0.2)")
+    expect(at(version, "description")).toContain("vX.Y.Z-beta.N (e.g. v1.1.0-beta.1)")
   })
 
   it("runs one release of a version at a time, cancelling none, so two runs can't each create a draft", () => {
@@ -371,7 +459,6 @@ describe("Validate Release in release.yml: the commit is a full SHA of a commit 
 })
 
 describe("Validate Release in release.yml: each script that reads GitHub at the commit, run alone", () => {
-  /** Each script's arguments, given the commit. Each checks the commit's form with its own copy of the pattern. */
   const SCRIPTS: Readonly<Record<string, (commit: string) => ReadonlyArray<string>>> = {
     "enforce-commit-sha.sh": (commit) => [commit],
     "enforce-commit-on-main.sh": (commit) => [commit],
@@ -379,7 +466,6 @@ describe("Validate Release in release.yml: each script that reads GitHub at the 
     "enforce-app-user-data.sh": (commit) => [commit],
     "enforce-package-version.sh": (commit) => ["v0.35.1", commit],
   }
-  /** Commits that aren't a full lowercase SHA, each with how the refusal prints it (%q). */
   const MALFORMED: ReadonlyArray<readonly [string, string]> = [
     ["abc/../../releases", "abc/../../releases"],
     [SHA.toUpperCase(), SHA.toUpperCase()],
@@ -483,6 +569,36 @@ describe("Validate Release in release.yml: package.json's version at the commit 
     ).toEqual(REFUSED)
   })
 
+  it("passes a beta when package.json's version at the commit is the version without its v, suffix included", () => {
+    const { code, calls } = withVersion("v0.36.0-beta.1", packageJson("0.36.0-beta.1"))
+    expect({ code, calls }).toEqual({
+      code: 0,
+      calls: [`api -H Accept: application/vnd.github.raw ${PACKAGE}`],
+    })
+  })
+
+  it("refuses a beta when package.json's version is the release without its suffix, another beta, or only starts with the beta's", () => {
+    for (const found of ["0.36.0", "0.36.0-beta.2", "0.36.0-beta.10", "0.36.0-rc.1", "0.35.0"])
+      expect({
+        found,
+        ...refusal(withVersion("v0.36.0-beta.1", packageJson(found)), [
+          "Input version is v0.36.0-beta.1",
+          `package.json's version at ${SHA} is ${found}`,
+          "expected 0.36.0-beta.1",
+        ]),
+      }).toEqual({ found, ...REFUSED })
+  })
+
+  it("refuses a release when package.json's version is a beta of it", () => {
+    expect(
+      refusal(withVersion("v0.36.0", packageJson("0.36.0-beta.1")), [
+        "Input version is v0.36.0",
+        "is 0.36.0-beta.1",
+        "expected 0.36.0",
+      ]),
+    ).toEqual(REFUSED)
+  })
+
   it("refuses when it can't read package.json at the commit, or package.json has no version", () => {
     for (const answer of [{ fail: "gh: Not Found (HTTP 404)" }, { out: "{}" }, { out: "not json" }])
       expect({
@@ -497,7 +613,8 @@ describe("Validate Release in release.yml: package.json's version at the commit 
 
 describe("Validate Release in release.yml: the version is an uptick from the published releases", () => {
   const SCRIPT = ".github/scripts/release/enforce-uptick.sh"
-  const tags = (version: string) => `repos/o/r/git/matching-refs/tags/${version}`
+  const tags = (version: string) =>
+    `repos/o/r/git/matching-refs/tags/${version.replace(/-beta\.\d+$/u, "")}`
   /** The releases as GitHub lists them, newest first: v0.9.0 is the newest, v0.35.0 the highest. */
   const PUBLISHED = [
     release("v0.9.0", "published"),
@@ -617,12 +734,286 @@ describe("Validate Release in release.yml: the version is an uptick from the pub
       refusal(untagged, ["Input version is v0.35.1:", "could not list the tags of o/r"]),
     ).toEqual(REFUSED)
   })
+  describe("a beta, vX.Y.Z-beta.N", () => {
+    const betas = (base: string, ...numbers: ReadonlyArray<number>) =>
+      numbers.map((n) => release(`${base}-beta.${n}`, "prerelease"))
+
+    it("passes the first beta of the next patch, minor or major release, handing on the highest release as where its notes start", () => {
+      for (const version of ["v0.35.1-beta.1", "v0.36.0-beta.1", "v1.0.0-beta.1"]) {
+        const { code, outputs } = uptick(version)
+        expect({ version, code, outputs }).toEqual({
+          version,
+          code: 0,
+          outputs: { previous: "v0.35.0" },
+        })
+      }
+    })
+
+    it("passes the next beta of a version, with its notes starting from the highest published beta", () => {
+      const result = uptick("v0.36.0-beta.2", [...PUBLISHED, ...betas("v0.36.0", 1)])
+      expect({ code: result.code, outputs: result.outputs }).toEqual({
+        code: 0,
+        outputs: { previous: "v0.36.0-beta.1" },
+      })
+    })
+
+    it("counts N as a number: beta.11 follows beta.10, whichever order GitHub lists them in", () => {
+      const listed = [...PUBLISHED, ...betas("v0.36.0", 9, 2, 10, 3, 1, 4, 5, 6, 8, 7)]
+      const next = uptick("v0.36.0-beta.11", listed)
+      expect({ code: next.code, outputs: next.outputs }).toEqual({
+        code: 0,
+        outputs: { previous: "v0.36.0-beta.10" },
+      })
+      expect(
+        refusal(uptick("v0.36.0-beta.10", listed), [
+          "Input version is v0.36.0-beta.10:",
+          "already published",
+        ]),
+      ).toEqual(REFUSED)
+      expect(
+        refusal(uptick("v0.36.0-beta.9", [...PUBLISHED, ...betas("v0.36.0", 9, 10)]), [
+          "already published",
+        ]),
+      ).toEqual(REFUSED)
+    })
+
+    it("refuses a beta that isn't the next one, saying which it is", () => {
+      const first = uptick("v0.36.0-beta.2")
+      expect({
+        ...refusal(first, [
+          "Input version is v0.36.0-beta.2:",
+          "expected v0.36.0-beta.1, the first beta of v0.36.0",
+        ]),
+        outputs: first.outputs,
+      }).toEqual({ ...REFUSED, outputs: {} })
+      const skipped = uptick("v0.36.0-beta.4", [...PUBLISHED, ...betas("v0.36.0", 1, 2)])
+      expect({
+        ...refusal(skipped, [
+          "Input version is v0.36.0-beta.4:",
+          "expected v0.36.0-beta.3, the next beta of v0.36.0, after its highest published beta, v0.36.0-beta.2",
+        ]),
+        outputs: skipped.outputs,
+      }).toEqual({ ...REFUSED, outputs: {} })
+      const behind = uptick("v0.36.0-beta.1", [...PUBLISHED, ...betas("v0.36.0", 2)])
+      expect(
+        refusal(behind, ["Input version is v0.36.0-beta.1:", "expected v0.36.0-beta.3"]),
+      ).toEqual(REFUSED)
+    })
+
+    it("numbers the betas of each version on its own", () => {
+      const listed = [...PUBLISHED, ...betas("v0.36.0", 1, 2, 3)]
+      expect(uptick("v1.0.0-beta.1", listed).code).toBe(0)
+      expect(uptick("v0.35.1-beta.1", listed).code).toBe(0)
+      expect(
+        refusal(uptick("v1.0.0-beta.4", listed), ["expected v1.0.0-beta.1, the first beta"]),
+      ).toEqual(REFUSED)
+    })
+
+    it("counts a published beta that isn't marked as a pre-release, and a draft of one it doesn't", () => {
+      const listed = [
+        ...PUBLISHED,
+        release("v0.36.0-beta.1", "published"),
+        release("v0.36.0-beta.2", "draft"),
+        release("v0.36.0-beta.7", "draft"),
+      ]
+      const { code, outputs } = uptick("v0.36.0-beta.2", listed)
+      expect({ code, outputs }).toEqual({ code: 0, outputs: { previous: "v0.36.0-beta.1" } })
+      expect(refusal(uptick("v0.36.0-beta.3", listed), ["expected v0.36.0-beta.2"])).toEqual(
+        REFUSED,
+      )
+    })
+
+    it("starts a beta's notes from the highest published release by semver, whichever was published last", () => {
+      const listed = [...PUBLISHED, ...betas("v1.0.0", 1), ...betas("v0.36.0", 1)]
+      const { code, outputs } = uptick("v0.36.0-beta.2", listed)
+      expect({ code, outputs }).toEqual({ code: 0, outputs: { previous: "v1.0.0-beta.1" } })
+    })
+
+    it("refuses a beta of a version that isn't the next patch, minor or major of the highest release, however many betas it has", () => {
+      const listed = [...PUBLISHED, ...betas("v0.36.0", 1, 2)]
+      for (const version of [
+        "v0.34.9-beta.1",
+        "v0.37.0-beta.1",
+        "v0.35.2-beta.1",
+        "v0.10.0-beta.1",
+        "v0.41.0-beta.1",
+        "v0.51.0-beta.1",
+        "v2.0.0-beta.1",
+      ]) {
+        const result = uptick(version, listed)
+        expect({
+          version,
+          ...refusal(result, [
+            `Input version is ${version}:`,
+            "expected a beta of the next patch, minor or major of v0.35.0",
+            "v0.35.1, v0.36.0 or v1.0.0",
+          ]),
+          outputs: result.outputs,
+        }).toEqual({ version, ...REFUSED, outputs: {} })
+      }
+    })
+
+    it("refuses a beta of a version that is already published as a release, naming it", () => {
+      for (const version of ["v0.35.0-beta.1", "v0.34.0-beta.1"])
+        expect({
+          version,
+          ...refusal(uptick(version), [
+            `Input version is ${version}:`,
+            `expected a beta of a version with no published release, but ${version.replace("-beta.1", "")} is already published`,
+          ]),
+        }).toEqual({ version, ...REFUSED })
+      const prerelease = uptick("v0.36.0-beta.1", [...PUBLISHED, release("v0.36.0", "prerelease")])
+      expect(
+        refusal(prerelease, ["Input version is v0.36.0-beta.1:", "v0.36.0 is already published"]),
+      ).toEqual(REFUSED)
+    })
+
+    it("refuses a beta of a version that is tagged as a release, naming the tag", () => {
+      const tagged = uptick("v0.36.0-beta.1", PUBLISHED, ["refs/tags/v0.36.0"])
+      expect(
+        refusal(tagged, [
+          "Input version is v0.36.0-beta.1:",
+          "expected a beta of a version with no tag, but tag v0.36.0 already exists",
+        ]),
+      ).toEqual(REFUSED)
+    })
+
+    it("refuses a beta with a published release or a tag, naming it, and passes over a draft of it", () => {
+      const published = uptick("v0.36.0-beta.1", [...PUBLISHED, ...betas("v0.36.0", 1)])
+      expect(refusal(published, ["Input version is v0.36.0-beta.1:", "already published"])).toEqual(
+        REFUSED,
+      )
+      const tagged = uptick("v0.36.0-beta.1", PUBLISHED, ["refs/tags/v0.36.0-beta.1"])
+      expect(
+        refusal(tagged, ["Input version is v0.36.0-beta.1:", "tag v0.36.0-beta.1 already exists"]),
+      ).toEqual(REFUSED)
+      expect(
+        uptick("v0.36.0-beta.1", [...PUBLISHED, release("v0.36.0-beta.1", "draft")]).code,
+      ).toBe(0)
+    })
+
+    it("tells a beta's tag from the tags that only start with it or with its version", () => {
+      const refs = [
+        "refs/tags/v0.36.0-beta.10",
+        "refs/tags/v0.36.0-beta.11",
+        "refs/tags/v0.36.00",
+        "refs/tags/v0.36.01",
+      ]
+      expect(uptick("v0.36.0-beta.1", PUBLISHED, refs).code).toBe(0)
+    })
+
+    it("reads every page of the releases and of the tags", () => {
+      const result = runScript(
+        SCRIPT,
+        ["v0.36.0-beta.3"],
+        {},
+        {
+          [RELEASES]: {
+            pages: [
+              JSON.stringify([...betas("v0.36.0", 2), release("v0.35.0", "published")]),
+              JSON.stringify(betas("v0.36.0", 1)),
+            ],
+          },
+          [tags("v0.36.0")]: {
+            pages: [JSON.stringify([{ ref: "refs/tags/v0.36.0-beta.1" }]), "[]"],
+          },
+        },
+      )
+      expect({ code: result.code, outputs: result.outputs }).toEqual({
+        code: 0,
+        outputs: { previous: "v0.36.0-beta.2" },
+      })
+      const tagged = runScript(
+        SCRIPT,
+        ["v0.36.0-beta.3"],
+        {},
+        {
+          [RELEASES]: listing(release("v0.35.0", "published"), ...betas("v0.36.0", 1, 2)),
+          [tags("v0.36.0")]: {
+            pages: [
+              JSON.stringify([{ ref: "refs/tags/v0.36.0-beta.1" }]),
+              '[{"ref":"refs/tags/v0.36.0-beta.3"}]',
+            ],
+          },
+        },
+      )
+      expect(refusal(tagged, ["tag v0.36.0-beta.3 already exists"])).toEqual(REFUSED)
+    })
+
+    it("refuses when no vX.Y.Z release is published, though betas are, and when GitHub can't list the releases or the tags", () => {
+      const none = uptick("v0.36.0-beta.2", betas("v0.36.0", 1))
+      expect(
+        refusal(none, ["Input version is v0.36.0-beta.2:", "no published vX.Y.Z release"]),
+      ).toEqual(REFUSED)
+      const unlisted = runScript(
+        SCRIPT,
+        ["v0.36.0-beta.1"],
+        {},
+        { [RELEASES]: { fail: "gh: HTTP 502" }, [tags("v0.36.0")]: { out: "[]" } },
+      )
+      expect(
+        refusal(unlisted, ["Input version is v0.36.0-beta.1:", "but GitHub could not list them"]),
+      ).toEqual(REFUSED)
+      const untagged = runScript(
+        SCRIPT,
+        ["v0.36.0-beta.1"],
+        {},
+        { [RELEASES]: listing(...PUBLISHED), [tags("v0.36.0")]: { fail: "gh: HTTP 502" } },
+      )
+      expect(
+        refusal(untagged, ["Input version is v0.36.0-beta.1:", "could not list the tags of o/r"]),
+      ).toEqual(REFUSED)
+    })
+  })
+
+  describe("a release after betas", () => {
+    const betas = (base: string, ...numbers: ReadonlyArray<number>) =>
+      numbers.map((n) => release(`${base}-beta.${n}`, "prerelease"))
+
+    it("is the next patch, minor or major of the highest release, which no beta raises, and starts its notes from that release", () => {
+      const listed = [...betas("v1.0.0", 1), ...betas("v0.36.0", 1, 2), ...PUBLISHED]
+      for (const version of ["v0.35.1", "v0.36.0", "v1.0.0"]) {
+        const { code, outputs } = uptick(version, listed)
+        expect({ version, code, outputs }).toEqual({
+          version,
+          code: 0,
+          outputs: { previous: "v0.35.0" },
+        })
+      }
+      expect(
+        refusal(uptick("v0.37.0", listed), [
+          "Input version is v0.37.0:",
+          "expected the next patch, minor or major of v0.35.0",
+          "v0.35.1, v0.36.0 or v1.0.0",
+        ]),
+      ).toEqual(REFUSED)
+    })
+
+    it("passes with betas of it published or tagged, and a beta published without its pre-release mark counts for no release", () => {
+      const listed = [...PUBLISHED, release("v0.36.0-beta.1", "published"), ...betas("v0.36.0", 2)]
+      const refs = ["refs/tags/v0.36.0-beta.1", "refs/tags/v0.36.0-beta.2"]
+      const { code, outputs } = uptick("v0.36.0", listed, refs)
+      expect({ code, outputs }).toEqual({ code: 0, outputs: { previous: "v0.35.0" } })
+    })
+
+    it("still refuses a release that is published or tagged", () => {
+      const listed = [...PUBLISHED, ...betas("v0.36.0", 1)]
+      expect(
+        refusal(uptick("v0.35.0", listed), ["Input version is v0.35.0:", "already published"]),
+      ).toEqual(REFUSED)
+      expect(
+        refusal(uptick("v0.36.0", listed, ["refs/tags/v0.36.0"]), [
+          "Input version is v0.36.0:",
+          "tag v0.36.0 already exists",
+        ]),
+      ).toEqual(REFUSED)
+    })
+  })
 })
 
 describe("Validate Release in release.yml: CI passed at the commit", () => {
   const SCRIPT = ".github/scripts/release/enforce-ci-passed.sh"
   const RUNS = `repos/o/r/actions/workflows/test.yml/runs?head_sha=${SHA}&event=push&branch=main&per_page=100`
-  /** A run of CI on a push to main at the commit, as the Actions API lists it. */
   const ciRun = (id: number, status: string, conclusion: string | null) => ({
     id,
     head_sha: SHA,
@@ -641,6 +1032,16 @@ describe("Validate Release in release.yml: CI passed at the commit", () => {
         [RUNS]: { out: JSON.stringify({ total_count: runs.length, workflow_runs: runs }) },
       },
     )
+
+  it("reads the runs of the workflow named CI, which is a file under .github/workflows", () => {
+    const named = /^readonly CI_WORKFLOW="([^"]+)"$/m.exec(
+      readFileSync(path.join(ROOT, SCRIPT), "utf8"),
+    )
+    const file = path.join(ROOT, ".github/workflows", named?.[1] ?? "")
+    expect(named).not.toBeNull()
+    expect(at(Bun.YAML.parse(readFileSync(file, "utf8")), "name")).toBe("CI")
+    expect(RUNS).toContain(`/workflows/${named?.[1]}/runs`)
+  })
 
   it("passes when CI has a run for the commit, on a push to main, that concluded success", () => {
     const { code, calls } = ci(ciRun(1, "completed", "failure"), ciRun(2, "completed", "success"))
@@ -673,24 +1074,186 @@ describe("Validate Release in release.yml: CI passed at the commit", () => {
 
 describe("Validate Release in release.yml: create the draft, or reuse it on a rerun", () => {
   const SCRIPT = ".github/scripts/release/create-draft.sh"
-  const create = (...releases: ReadonlyArray<ReturnType<typeof release>>) =>
+  const GENERATE = "repos/o/r/releases/generate-notes"
+  /** A UTF-8 locale this machine has: `C.utf8` on the Ubuntu runner, `en_US.UTF-8` on a Mac. */
+  const UTF8_LOCALE = Bun.spawnSync(["locale", "-a"])
+    .stdout.toString()
+    .split("\n")
+    .find((name) => /^(C|en_US)\.utf-?8$/iu.test(name))
+  const LIMIT = 125_000
+  const GENERATED =
+    "## What's Changed\n* Add a block (#1)\n* Fix a crash (#2)\n\n**Full Changelog**: https://github.com/o/r/compare/v0.35.0...v0.35.1"
+  const notesAs = (body: string): Answer => ({ json: JSON.stringify({ name: "A name", body }) })
+  const createIn = (
+    env: Readonly<Record<string, string>>,
+    notes: Answer,
+    ...releases: ReadonlyArray<ReturnType<typeof release>>
+  ) =>
     runScript(
       SCRIPT,
       [],
-      { VERSION: "v0.35.1", COMMIT: SHA, PREVIOUS: "v0.35.0" },
-      { [RELEASES]: listing(...releases) },
+      { VERSION: "v0.35.1", COMMIT: SHA, PREVIOUS: "v0.35.0", ...env },
+      { [RELEASES]: listing(...releases), [GENERATE]: notes },
     )
+  const createWith = (notes: Answer, ...releases: ReadonlyArray<ReturnType<typeof release>>) =>
+    createIn({}, notes, ...releases)
+  const create = (...releases: ReadonlyArray<ReturnType<typeof release>>) =>
+    createWith(notesAs(GENERATED), ...releases)
   const created = (calls: ReadonlyArray<string>) =>
     calls.filter((call) => call.startsWith("release create"))
+  const generating = (argv: ReadonlyArray<ReadonlyArray<string>>) =>
+    argv.filter((args) => args.includes(GENERATE))
+  const fieldsOf = (args: ReadonlyArray<string>) =>
+    args.filter((_, index) => args[index - 1] === "-f").sort()
+  const warnings = (out: string) => out.split("\n").filter((line) => line.startsWith("::warning"))
+  const TOO_LONG = Array.from({ length: 9000 }, (_, index) => `* Add a thing (#${index})`).join(
+    "\n",
+  )
 
-  it("creates a draft of the version, pinned to the commit and titled with the version, when it has no release", () => {
-    const { code, calls } = create(release("v0.35.0", "published", OTHER))
-    expect({ code, created: created(calls) }).toEqual({
+  it("creates a draft of the version, pinned to the commit and titled with the version, with GitHub's generated notes since the previous tag, without their trailing line breaks, when they fit a release body", () => {
+    const { code, out, notes, argv, calls } = create(release("v0.35.0", "published", OTHER))
+    expect({
+      code,
+      notes,
+      generated: generating(argv).map(fieldsOf),
+      created: created(calls),
+      says: out.includes("GitHub's generated notes since v0.35.0"),
+      warnings: warnings(out),
+    }).toEqual({
       code: 0,
-      created: [
-        `release create v0.35.1 --draft --target ${SHA} --title v0.35.1 --generate-notes --notes-start-tag v0.35.0`,
-      ],
+      notes: GENERATED,
+      generated: [["previous_tag_name=v0.35.0", `tag_name=v0.35.1`, `target_commitish=${SHA}`]],
+      created: [`release create v0.35.1 --draft --target ${SHA} --title v0.35.1 --notes-file -`],
+      says: true,
+      warnings: [],
     })
+  })
+
+  it("leaves the line breaks at the end of the generated notes out of the body, which gh prints one after", () => {
+    const { code, notes } = createWith(notesAs(`${GENERATED}\n\n`))
+    expect({ code, notes }).toEqual({ code: 0, notes: GENERATED })
+  })
+
+  it("creates the draft with a short body that links the changes when the generated notes are too long for a release", () => {
+    const size = Buffer.byteLength(TOO_LONG)
+    expect(size).toBeGreaterThan(LIMIT)
+    const { code, out, notes, calls } = createWith(notesAs(TOO_LONG))
+    const body = notes ?? ""
+    expect({
+      code,
+      created: created(calls),
+      missing: [
+        "GitHub's generated list of changes since v0.35.0 is too long",
+        `${size} bytes`,
+        `${LIMIT} characters`,
+        "https://github.com/o/r/compare/v0.35.0...v0.35.1",
+      ].filter((part) => !body.includes(part)),
+      short: body.length < 500,
+      keeps: body.includes("Add a thing"),
+      warned: warnings(out).map((line) => line.includes(`${size} bytes`)),
+    }).toEqual({
+      code: 0,
+      created: [`release create v0.35.1 --draft --target ${SHA} --title v0.35.1 --notes-file -`],
+      missing: [],
+      short: true,
+      keeps: false,
+      warned: [true],
+    })
+  })
+
+  it("keeps notes of exactly the limit and falls back for one byte more", () => {
+    const results = [LIMIT, LIMIT + 1].map((size) => {
+      const text = "x".repeat(size)
+      const { code, out, notes } = createWith(notesAs(text))
+      return {
+        size,
+        code,
+        kept: notes === text,
+        fellBack: (notes ?? "").includes(`${size} bytes`),
+        warned: warnings(out).length,
+      }
+    })
+    expect(results).toEqual([
+      { size: LIMIT, code: 0, kept: true, fellBack: false, warned: 0 },
+      { size: LIMIT + 1, code: 0, kept: false, fellBack: true, warned: 1 },
+    ])
+  })
+
+  it("runs the next test in a locale where bash and wc count a character that takes two bytes as one", () => {
+    const counts = Bun.spawnSync(
+      [
+        "bash",
+        "-c",
+        'x=é; echo "${#x} $(printf %s "$x" | wc -m | tr -d " ") $(printf %s "$x" | wc -c | tr -d " ")"',
+      ],
+      { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", LC_ALL: UTF8_LOCALE ?? "" } },
+    )
+    expect({ locale: UTF8_LOCALE !== undefined, counts: counts.stdout.toString().trim() }).toEqual({
+      locale: true,
+      counts: "1 1 2",
+    })
+  })
+
+  it("counts bytes, so notes of fewer characters than the limit but more bytes fall back", () => {
+    const results = [62_500, 62_501].map((characters) => {
+      const text = "é".repeat(characters)
+      const { code, notes } = createIn({ LC_ALL: UTF8_LOCALE ?? "" }, notesAs(text))
+      return {
+        characters,
+        underInCharacters: text.length <= LIMIT,
+        code,
+        kept: notes === text,
+        fellBack: (notes ?? "").includes(`${Buffer.byteLength(text)} bytes`),
+      }
+    })
+    expect(results).toEqual([
+      { characters: 62_500, underInCharacters: true, code: 0, kept: true, fellBack: false },
+      { characters: 62_501, underInCharacters: true, code: 0, kept: false, fellBack: true },
+    ])
+  })
+
+  it("refuses when GitHub can't generate the notes, naming the version and the tag, creating nothing", () => {
+    const result = createWith({ fail: "gh: HTTP 502" })
+    expect({
+      ...refusal(result, [
+        "Could not generate the release notes of v0.35.1 since v0.35.0",
+        "so the draft was not created",
+        "Run the workflow again",
+      ]),
+      created: created(result.calls),
+    }).toEqual({ ...REFUSED, created: [] })
+  })
+
+  it("fails when GitHub refuses the draft, and doesn't say it was created", () => {
+    const result = runScript(
+      SCRIPT,
+      [],
+      { VERSION: "v0.35.1", COMMIT: SHA, PREVIOUS: "v0.35.0" },
+      {
+        [RELEASES]: listing(),
+        [GENERATE]: notesAs(GENERATED),
+        "release create": { fail: "HTTP 422: Validation Failed" },
+      },
+    )
+    expect({
+      code: result.code,
+      created: created(result.calls),
+      says: result.out.includes("Created the draft release"),
+    }).toEqual({
+      code: 1,
+      created: [`release create v0.35.1 --draft --target ${SHA} --title v0.35.1 --notes-file -`],
+      says: false,
+    })
+  })
+
+  it("asks GitHub for no notes when it reuses a draft or refuses", () => {
+    const results = [
+      create(release("v0.35.1", "draft")),
+      create(release("v0.35.1", "draft", OTHER)),
+      create(release("v0.35.1", "published")),
+      create(release("v0.35.1", "draft"), release("v0.35.1", "draft")),
+    ].map(({ argv }) => generating(argv))
+    expect(results).toEqual([[], [], [], []])
   })
 
   it("reuses the version's draft when it targets the commit, so a failed build can run again", () => {
@@ -775,13 +1338,184 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
       created: created(twice.calls),
     }).toEqual({ ...REFUSED, created: [] })
   })
+  describe("a beta, vX.Y.Z-beta.N", () => {
+    const BETA = "v0.36.0-beta.2"
+    const createBetaWith = (
+      notes: Answer,
+      ...releases: ReadonlyArray<ReturnType<typeof release>>
+    ) =>
+      runScript(
+        SCRIPT,
+        [],
+        { VERSION: BETA, COMMIT: SHA, PREVIOUS: "v0.36.0-beta.1" },
+        { [RELEASES]: listing(...releases), [GENERATE]: notes },
+      )
+    const createBeta = (...releases: ReadonlyArray<ReturnType<typeof release>>) =>
+      createBetaWith(notesAs(GENERATED), ...releases)
+    const draftOf = (version: string, marked: boolean, target = SHA) => ({
+      ...release(version, "draft", target),
+      prerelease: marked,
+    })
+    const edited = (calls: ReadonlyArray<string>) =>
+      calls.filter((call) => call.startsWith("release edit"))
+
+    it("creates the draft marked as a pre-release, pinned to the commit, with notes from the tag it was given", () => {
+      const { code, calls, argv, notes } = createBeta(
+        release("v0.36.0-beta.1", "prerelease", OTHER),
+      )
+      expect({
+        code,
+        created: created(calls),
+        from: generating(argv).map((args) => args.filter((arg) => arg.startsWith("previous_tag"))),
+        notes,
+      }).toEqual({
+        code: 0,
+        created: [
+          `release create ${BETA} --draft --prerelease --target ${SHA} --title ${BETA} --notes-file -`,
+        ],
+        from: [["previous_tag_name=v0.36.0-beta.1"]],
+        notes: GENERATED,
+      })
+    })
+
+    it("creates the draft marked as a pre-release with the short body too, when the notes are too long", () => {
+      const { code, out, calls, notes } = createBetaWith(notesAs(TOO_LONG))
+      expect({
+        code,
+        created: created(calls),
+        links: (notes ?? "").includes(
+          "https://github.com/o/r/compare/v0.36.0-beta.1...v0.36.0-beta.2",
+        ),
+        warned: warnings(out).length,
+      }).toEqual({
+        code: 0,
+        created: [
+          `release create ${BETA} --draft --prerelease --target ${SHA} --title ${BETA} --notes-file -`,
+        ],
+        links: true,
+        warned: 1,
+      })
+    })
+
+    it("asks GitHub for no notes when it reuses a beta's draft, marking it as a pre-release or not", () => {
+      const results = [draftOf(BETA, true), draftOf(BETA, false)].map((draft) => {
+        const { code, argv, calls } = createBeta(draft)
+        return { code, generated: generating(argv), created: created(calls) }
+      })
+      expect(results).toEqual([
+        { code: 0, generated: [], created: [] },
+        { code: 0, generated: [], created: [] },
+      ])
+    })
+
+    it("creates a new draft for the release, not marked as a pre-release and editing no beta's, though betas of it are published", () => {
+      const { code, calls } = runScript(
+        SCRIPT,
+        [],
+        { VERSION: "v0.36.0", COMMIT: SHA, PREVIOUS: "v0.35.0" },
+        {
+          [RELEASES]: listing(
+            release("v0.36.0-beta.2", "prerelease", OTHER),
+            release("v0.36.0-beta.1", "prerelease", OTHER),
+            release("v0.35.0", "published", OTHER),
+          ),
+          [GENERATE]: notesAs(GENERATED),
+        },
+      )
+      expect({ code, created: created(calls), edited: edited(calls) }).toEqual({
+        code: 0,
+        created: [`release create v0.36.0 --draft --target ${SHA} --title v0.36.0 --notes-file -`],
+        edited: [],
+      })
+    })
+
+    it("reuses the beta's draft when it targets the commit and is a pre-release, changing nothing", () => {
+      const { code, out, calls } = createBeta(draftOf(BETA, true))
+      expect({
+        code,
+        created: created(calls),
+        edited: edited(calls),
+        says: out.includes(`Reusing the draft release ${BETA}`),
+      }).toEqual({ code: 0, created: [], edited: [], says: true })
+    })
+
+    it("marks the reused draft of a beta as a pre-release when it isn't one, so publishing it can't make it the latest release", () => {
+      const { code, out, calls } = createBeta(draftOf(BETA, false))
+      expect({
+        code,
+        created: created(calls),
+        edited: edited(calls),
+        says: out.includes(`Marked the draft release ${BETA} as a pre-release`),
+      }).toEqual({
+        code: 0,
+        created: [],
+        edited: [`release edit ${BETA} --prerelease`],
+        says: true,
+      })
+    })
+
+    it("leaves a release's reused draft as it is, marked as a pre-release or not", () => {
+      for (const marked of [true, false]) {
+        const { code, calls } = runScript(
+          SCRIPT,
+          [],
+          { VERSION: "v0.35.1", COMMIT: SHA, PREVIOUS: "v0.35.0" },
+          { [RELEASES]: listing(draftOf("v0.35.1", marked)) },
+        )
+        expect({ marked, code, created: created(calls), edited: edited(calls) }).toEqual({
+          marked,
+          code: 0,
+          created: [],
+          edited: [],
+        })
+      }
+    })
+
+    it("refuses the beta's draft when it targets another commit, naming both, and changes nothing", () => {
+      const result = createBeta(draftOf(BETA, false, OTHER))
+      expect({
+        ...refusal(result, [`Input commit is ${SHA}`, `targets ${OTHER}`, BETA]),
+        created: created(result.calls),
+        edited: edited(result.calls),
+      }).toEqual({ ...REFUSED, created: [], edited: [] })
+    })
+
+    it("refuses a beta already published, or with more than one draft, creating nothing", () => {
+      const published = createBeta(release(BETA, "prerelease"))
+      expect({
+        ...refusal(published, [`Input version is ${BETA}`, "already published"]),
+        created: created(published.calls),
+      }).toEqual({ ...REFUSED, created: [] })
+      const twice = createBeta(draftOf(BETA, true), draftOf(BETA, true))
+      expect({
+        ...refusal(twice, [`Input version is ${BETA}`, "2 draft releases"]),
+        created: created(twice.calls),
+        edited: edited(twice.calls),
+      }).toEqual({ ...REFUSED, created: [], edited: [] })
+    })
+
+    it("keys its drafts by the whole tag: another beta's draft, and the release's, are not the beta's", () => {
+      const { code, calls } = createBeta(
+        draftOf("v0.36.0-beta.1", true, OTHER),
+        draftOf("v0.36.0-beta.20", true, OTHER),
+        draftOf("v0.36.0", false, OTHER),
+        release("v0.35.0", "published"),
+      )
+      expect({ code, created: created(calls), edited: edited(calls) }).toEqual({
+        code: 0,
+        created: [
+          `release create ${BETA} --draft --prerelease --target ${SHA} --title ${BETA} --notes-file -`,
+        ],
+        edited: [],
+      })
+    })
+  })
 })
 
 describe("Validate Release in release.yml: the released app's data folder", () => {
   const SCRIPT = ".github/scripts/release/enforce-app-user-data.sh"
   const CONTRACT = "packages/platform-node/src/mcp/contract.ts"
   const contract = readFileSync(path.join(ROOT, CONTRACT), "utf8")
-  /** contract.ts as it is, with APP_USER_DATA's line set to `value`'s. */
   const withFolder = (value: string) =>
     contract.replace(
       /^export const APP_USER_DATA = .*$/mu,
@@ -790,11 +1524,6 @@ describe("Validate Release in release.yml: the released app's data folder", () =
   const lineOf = (text: string) =>
     text.split("\n").findIndex((line) => line.startsWith("export const APP_USER_DATA = ")) + 1
 
-  /**
-   * The guard's script, run as the step runs it, with a `gh` that answers
-   * the API with `answer` (or fails when it is undefined) and records what
-   * it was asked.
-   */
   const guard = (answer: string | undefined) => {
     const bin = path.join(scratch, "bin")
     writeTool(bin, "gh", 'printf \'%s\\n\' "$@" > "$GH_ASKED"\ncat "$GH_ANSWER"')
@@ -814,9 +1543,7 @@ describe("Validate Release in release.yml: the released app's data folder", () =
     let asked: ReadonlyArray<string> = []
     try {
       asked = readFileSync(path.join(scratch, "asked"), "utf8").trimEnd().split("\n")
-    } catch {
-      // gh was never run.
-    }
+    } catch {}
     return { code: result.exitCode, out: result.stdout.toString(), asked }
   }
 
@@ -907,7 +1634,6 @@ describe("Validate Release in release.yml: the released app's data folder", () =
     const released = withFolder("runbooks")
     const line = lineOf(released)
     const refused = {
-      // A copy of the released line in a comment, the definition another folder.
       "two lines, one in a comment": `/*\nexport const APP_USER_DATA = "runbooks"\n*/\n${withFolder("runbooks-rebuild")}`,
       "trailing text": withFolder('runbooks" + "-rebuild'),
       "a trailing comment": released.replace(
@@ -947,7 +1673,6 @@ describe("Validate Release in release.yml: the released app's data folder", () =
 describe("Upload Release Assets in release.yml: a rerun replaces what an earlier run left", () => {
   const SCRIPT = ".github/scripts/release/upload-assets.sh"
   const BUILT = ["Runbooks-0.35.1-arm64.dmg", "SHA256SUMS", "latest-mac.yml"]
-  /** The release as `gh release view` shows it. */
   const view = (draft: {
     isDraft: boolean
     targetCommitish: string
@@ -955,11 +1680,6 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
   }): Answer => ({
     out: JSON.stringify({ ...draft, assets: draft.assets.map((name) => ({ name })) }),
   })
-  /**
-   * upload-assets.sh on this run's installers, with `gh release view`
-   * answering `shown`, run by `bash` with more fake `tools`, and with a
-   * folder of its own as its TMPDIR, with what it `left` there.
-   */
   const upload = (
     shown: Answer,
     {
@@ -1018,8 +1738,7 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
       ),
     }).toEqual({
       code: 0,
-      // gh reads each argument after -- as an argument, never a flag: it
-      // deletes an asset named --help rather than printing its help.
+      // gh reads each argument after -- as an argument, never a flag: it deletes an asset named --help.
       deletes: names.map((name) => ["release", "delete-asset", "--yes", "--", "v0.35.1", name]),
     })
   })
@@ -1056,8 +1775,7 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
   })
 
   it("uploads to an empty draft with /bin/bash, which is bash 3.2 on macOS", () => {
-    // bash before 4.4 calls an empty array unbound under set -u. Only
-    // macOS's /bin/bash is that old: on Linux this runs bash 5.
+    // bash before 4.4 calls an empty array unbound under set -u; only macOS's /bin/bash is that old.
     const empty = view({ isDraft: true, targetCommitish: SHA, assets: [] })
     const { code, calls } = upload(empty, { bash: "/bin/bash" })
     expect({ code, writes: writes(calls) }).toEqual({
@@ -1130,7 +1848,6 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
   })
 
   it("makes its file for the asset names in its TMPDIR, so that test can see what it leaves", () => {
-    // With an rm that removes nothing, the file stays where it was made.
     const { code, left } = upload(view({ isDraft: true, targetCommitish: SHA, assets: [] }), {
       tools: { rm: "exit 0" },
     })
@@ -1168,7 +1885,6 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
     const { isDraft: _isDraft, ...withoutIsDraft } = draft
     const { targetCommitish: _target, ...withoutTarget } = draft
     const { assets: _assets, ...withoutAssets } = draft
-    /** What gh prints, and the field the refusal names. */
     const shown: ReadonlyArray<readonly [string, string]> = [
       [JSON.stringify(withoutAssets), "assets"],
       [JSON.stringify(withoutIsDraft), "isDraft"],
@@ -1201,19 +1917,201 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
   })
 })
 
+describe("release.yml's electron-builder runs", () => {
+  const runsOf = (job: string): ReadonlyArray<string> =>
+    stepsOf(job)
+      .map((step) => at(step, "run"))
+      .flatMap((run) => (typeof run === "string" ? run.split("\n") : []))
+      .map((line) => line.trim())
+      .filter((line) => /\b(?:electron-builder|package) --/.test(line) && !line.startsWith("#"))
+
+  it("each pass --publish never, since Upload Release Assets is the sole uploader", () => {
+    const runs = Object.keys(jobs as object).flatMap(runsOf)
+    expect(runs.length).toBeGreaterThanOrEqual(3)
+    expect(runs.filter((line) => !line.includes("--publish never"))).toEqual([])
+  })
+
+  it("package macOS one arch at a time in one job: no matrix, and --arm64 and --x64 in separate passes", () => {
+    expect(at(at(at(jobs, "build-macos"), "strategy"), "matrix")).toBeUndefined()
+    const passes = runsOf("build-macos").filter((line) => line.startsWith("package --"))
+    expect(
+      passes.map((line) => ["--arm64", "--x64"].filter((arch) => line.includes(arch))),
+    ).toEqual([["--arm64"], ["--x64"]])
+    expect(passes.filter((line) => !line.includes("--mac"))).toEqual([])
+  })
+})
+
+describe("release.yml's uploaded artifacts and the checksums of them", () => {
+  const uploaded = Object.keys(jobs as object)
+    .flatMap((job) => stepsOf(job))
+    .filter((step) => String(at(step, "uses")).startsWith("actions/upload-artifact@"))
+    .flatMap((step) => String(at(at(step, "with"), "path")).split("\n"))
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
+
+  it("are the same files: each installer and archive uploaded is checksummed, the update manifests aside", () => {
+    const script = readFileSync(
+      path.join(ROOT, ".github/scripts/release/generate-checksums.sh"),
+      "utf8",
+    )
+    const checksummed = /local -a files=\(([^)]*)\)/.exec(script)?.[1]?.trim().split(/\s+/) ?? []
+    expect(uploaded.length).toBeGreaterThan(0)
+    expect(
+      uploaded
+        .filter((line) => !line.startsWith("out/latest"))
+        .map((line) => line.replace("out/", ""))
+        .sort(),
+    ).toEqual(checksummed.sort())
+  })
+
+  it("name the update manifests by a pattern, which no checksum covers", () => {
+    expect(uploaded.filter((line) => line.startsWith("out/latest"))).not.toEqual([])
+  })
+})
+
+describe("release.yml's artifact bundles: Upload Release Assets unpacks them into one folder (merge-multiple)", () => {
+  const build = at(
+    JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as unknown,
+    "build",
+  )
+  const builderFiles = ["builder-debug.yml", "builder-effective-config.yaml"]
+  const runners = [
+    {
+      runsOn: "macos",
+      os: "mac",
+      built: [
+        ["arm64", "dmg"],
+        ["arm64", "zip"],
+        ["x64", "dmg"],
+        ["x64", "zip"],
+      ],
+      manifest: "latest-mac.yml",
+    },
+    {
+      runsOn: "ubuntu",
+      os: "linux",
+      built: [
+        ["x86_64", "AppImage"],
+        ["amd64", "deb"],
+      ],
+      manifest: "latest-linux.yml",
+    },
+    { runsOn: "windows", os: "win", built: [["x64", "exe"]], manifest: "latest.yml" },
+  ] as const
+
+  const installer = (os: string, arch: string, ext: string): string =>
+    Object.entries({
+      productName: String(at(build, "productName")),
+      version: "0.35.0",
+      os,
+      arch,
+      ext,
+    }).reduce(
+      (name, [key, value]) => name.replaceAll(`\${${key}}`, value),
+      String(at(build, "artifactName")),
+    )
+
+  // The builder's debug and effective-config files carry no platform in their names, so any runner may write them.
+  const written = (runner: (typeof runners)[number]): ReadonlyArray<string> =>
+    [
+      ...runner.built.map(([arch, ext]) => installer(runner.os, arch, ext)),
+      runner.manifest,
+      ...builderFiles,
+    ].map((name) => `out/${name}`)
+
+  const stepsUsing = (action: string) =>
+    Object.keys(jobs as object).flatMap((job) =>
+      stepsOf(job)
+        .filter((step) => String(at(step, "uses")).startsWith(`${action}@`))
+        .map((step) => ({ job, with: at(step, "with") })),
+    )
+
+  const merging = stepsUsing("actions/download-artifact").filter(
+    (step) => String(at(step.with, "merge-multiple")) === "true",
+  )
+
+  const bundles = stepsUsing("actions/upload-artifact")
+    .map((step) => ({
+      name: typeof at(step.with, "name") === "string" ? String(at(step.with, "name")) : "artifact",
+      runner: runners.find((each) =>
+        String(at(at(jobs, step.job), "runs-on")).startsWith(each.runsOn),
+      ),
+      globs: String(at(step.with, "path"))
+        .split("\n")
+        .map((line) => line.trim().replace(/^\.\//u, ""))
+        .filter((line) => line !== ""),
+    }))
+    .filter((bundle) =>
+      merging.some((download) => {
+        const pattern = at(download.with, "pattern")
+        const name = at(download.with, "name")
+        if (typeof pattern === "string") return new Bun.Glob(pattern).match(bundle.name)
+        return typeof name === "string" ? name === bundle.name : true
+      }),
+    )
+
+  const held = (bundle: (typeof bundles)[number]): ReadonlyArray<string> =>
+    (bundle.runner === undefined ? [] : written(bundle.runner)).filter((name) =>
+      bundle.globs.some((glob) => new Bun.Glob(glob).match(name)),
+    )
+
+  it("are found: at least three, each from a runner the check knows and holding that runner's update manifest", () => {
+    expect(merging.length).toBeGreaterThan(0)
+    expect(bundles.length).toBeGreaterThanOrEqual(3)
+    expect(
+      bundles.filter((bundle) => bundle.runner === undefined).map((each) => each.name),
+    ).toEqual([])
+    expect(
+      bundles.flatMap((bundle) => bundle.globs).filter((glob) => glob.startsWith("!")),
+    ).toEqual([])
+    expect(
+      bundles
+        .filter((bundle) => !held(bundle).includes(`out/${bundle.runner?.manifest ?? "no runner"}`))
+        .map((bundle) => bundle.name),
+    ).toEqual([])
+  })
+
+  it("name each installer by its OS, so no two runners write one", () => {
+    expect(String(at(build, "artifactName"))).toContain("${os}")
+    const names = runners.flatMap((runner) =>
+      runner.built.map(([arch, ext]) => installer(runner.os, arch, ext)),
+    )
+    expect(new Set(names).size).toBe(names.length)
+  })
+
+  it("hold no file twice: no name two runners write is in two bundles", () => {
+    const twice = bundles.flatMap((first, index) =>
+      bundles.slice(index + 1).flatMap((second) =>
+        held(first)
+          .filter((name) => held(second).includes(name))
+          .map((name) => `${first.name} and ${second.name} both hold ${name}`),
+      ),
+    )
+    expect(twice).toEqual([])
+  })
+
+  it("hold none of the builder's own files, which every runner writes", () => {
+    expect(
+      bundles.flatMap((bundle) =>
+        held(bundle)
+          .filter((name) => builderFiles.some((file) => name === `out/${file}`))
+          .map((name) => `${bundle.name} holds ${name}`),
+      ),
+    ).toEqual([])
+  })
+})
+
 describe("Build macOS in release.yml: the signing and notarizing secrets", () => {
   const PACKAGE = "Package for macOS"
   const step = stepsOf("build-macos").find((each) => at(each, "name") === PACKAGE)
   const runOf = at(step, "run")
   const script = typeof runOf === "string" ? runOf : ""
   const envOf = at(step, "env")
-  /** The step's env names whose value is a secret. */
   const SECRETS = Object.entries(isRecord(envOf) ? envOf : {})
     .filter(([, value]) => typeof value === "string" && value.includes("secrets."))
     .map(([name]) => name)
   const fake = (name: string) => `fake-${name}-5f3a`
 
-  /** What electron-builder reads: each signing variable it was given. */
   const SIGNING = [
     "CSC_LINK",
     "CSC_KEY_PASSWORD",
@@ -1223,13 +2121,6 @@ describe("Build macOS in release.yml: the signing and notarizing secrets", () =>
     "APPLE_TEAM_ID",
   ]
 
-  /**
-   * The step's script, run with bash in a folder of its own, its secrets set to
-   * fakes (MACOS_CERTIFICATE to `certificate`), and `just`, `mise` and `env`
-   * standing in to record each call: its arguments and its environment.
-   * `env` then runs the real one on its arguments, so a command it starts
-   * reaches the stand-ins too.
-   */
   const packageFor = (certificate: string) => {
     const run = mkdtempSync(path.join(scratch, "run-"))
     const calls = path.join(run, "calls")
@@ -1274,7 +2165,6 @@ describe("Build macOS in release.yml: the signing and notarizing secrets", () =>
     })
   }
 
-  /** The step's secrets whose fake value a call's environment holds. */
   const heldBy = (env: ReadonlyMap<string, string>) =>
     SECRETS.filter((name) => [...env.values()].some((value) => value.includes(fake(name))))
   const signingIn = (env: ReadonlyMap<string, string>) =>

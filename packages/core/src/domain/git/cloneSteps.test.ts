@@ -24,7 +24,6 @@ describe("buildCloneSteps", () => {
       { args: ["clone", "--progress", "--filter=blob:none", "--no-checkout", "--", URL, DEST] },
       { args: ["-C", DEST, "sparse-checkout", "init", "--cone"] },
       { args: ["-C", DEST, "sparse-checkout", "set", "--", "modules/vpc"] },
-      // An empty repository has nothing to check out.
       { args: ["-C", DEST, "checkout"], skipIfNoCommits: true },
     ])
   })
@@ -65,7 +64,6 @@ describe("buildCloneSteps", () => {
       },
       { args: ["-C", DEST, "checkout"], skipIfNoCommits: true },
     ])
-    // Sparse, but not blobless: the clone of a checkout takes every object, so it never fetches one later.
     expect(local({ repoPath: "modules/vpc" })).toEqual([
       {
         args: [

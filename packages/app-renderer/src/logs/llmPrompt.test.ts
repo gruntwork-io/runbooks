@@ -3,13 +3,8 @@ import { Schema } from "effect"
 import { BlockStatus } from "@runbooks/core/protocol"
 import { llmPrompt } from "./llmPrompt.ts"
 
-// The prompt behind a log's Copy prompt for LLM (llmPrompt.ts), as the tests
-// of 0.35 and earlier (web/src/components/mdx/_shared/lib/llmPrompt.test.ts)
-// have it for a log the prompt holds: this app has no log file to point at.
-
 const RUNBOOK = "/work/runbooks/setup/runbook.mdx"
 const decodeStatus = Schema.decodeUnknownSync(BlockStatus)
-/** A block's status as the engine sends it; absent for none. */
 const status = (shown: unknown) => (shown === undefined ? undefined : decodeStatus(shown))
 
 const FAILED =
@@ -52,7 +47,6 @@ describe("a log's prompt for an LLM", () => {
       { _tag: "Running" },
       "The step is still running. Summarize its progress so far and point out any errors or warnings in the logs.",
     ],
-    // No final status: today's pending.
     [{ _tag: "Failed", error: { _tag: "TaskCancelled" } }, PENDING],
     [{ _tag: "Idle" }, PENDING],
     [{ _tag: "NeedsInput", fields: ["region"] }, PENDING],
@@ -84,7 +78,6 @@ describe("a log's prompt for an LLM", () => {
   })
 
   it("counts the lines the run wrote, when the session kept fewer", () => {
-    // The session dropped the first 10,000 of 10,150.
     const lines = Array.from({ length: 150 }, (_, n) => `line ${n + 10_001}`)
     const prompt = llmPrompt({
       block: "deploy",

@@ -1,9 +1,3 @@
-/**
- * The transport owner against a real plugin process: `../fixtures/pluginStub.ts`,
- * copied into a temporary bin folder as `runbooks-credential-stub` and
- * pinned by its SHA-256, so every test goes through the hash check, the
- * spawn and the pipes. Each method of the stub scripts one behaviour.
- */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import {
   appendFileSync,
@@ -46,28 +40,26 @@ import {
   type StreamItem,
   type StreamMethod,
 } from "@runbooks/core/plugin/transport"
+import {
+  CONTRACT_PROTOCOL,
+  type PluginSubject,
+  pluginProcessContract,
+} from "@runbooks/core/test-utils/pluginProcessContract"
 import { binaryName, nodePluginProcess } from "./NodePluginProcess.ts"
 
+const sha256Of = (bytes: string | Uint8Array): Sha256 =>
+  Schema.decodeUnknownSync(Sha256)(new Bun.CryptoHasher("sha256").update(bytes).digest("hex"))
+
 const STUB = path.join(import.meta.dirname, "..", "fixtures", "pluginStub.ts")
-/**
- * The stub's SHA-256, pinned as `plugins.lock` pins a released binary. After
- * changing the stub, pin it again with the output of
- * `shasum -a 256 packages/platform-node/src/fixtures/pluginStub.ts`.
- */
-const STUB_SHA256 = Schema.decodeUnknownSync(Sha256)(
-  "9b4e9d6329e3ed1817529fec615f80a4dafbdfa459c85048ae543cb114b92ea3",
-)
+const STUB_SHA256 = sha256Of(readFileSync(STUB))
 
 const PLATFORM = Schema.decodeUnknownSync(Platform)(
   `${process.platform}-${process.arch === "x64" ? "amd64" : process.arch}`,
 )
 const BINARY = binaryName("credential", "stub", PLATFORM)
-/** What the owner is told the person can do about a binary that is missing or not the pinned one. */
 const WHEN_MISSING = "Install the stub again."
-/** Bun for the stub's `#!`, and `/bin` for its `sleep`: the only environment a test gives it. */
 const PATH = `${path.dirname(process.execPath)}:/usr/bin:/bin`
 
-/** Bun's per-test timeout for a test that waits out `LIMITS.exitGraceMillis`. */
 const WAITS_OUT_GRACE = LIMITS.exitGraceMillis + 5_000
 
 const pinned = (sha256: Partial<Record<Platform, Sha256>>): PluginEntry => ({
@@ -77,20 +69,9 @@ const pinned = (sha256: Partial<Record<Platform, Sha256>>): PluginEntry => ({
   sha256,
 })
 
-/** The plugins `run` takes, with a binary of exactly `text` pinned as the stub. */
-const pinnedText = (text: string) => [
-  pinned({
-    [PLATFORM]: Schema.decodeUnknownSync(Sha256)(
-      new Bun.CryptoHasher("sha256").update(text).digest("hex"),
-    ),
-  }),
-]
+const pinnedText = (text: string) => [pinned({ [PLATFORM]: sha256Of(text) })]
 
-/**
- * A shell plugin's answer to configure, the first request. A shell plugin
- * starts faster than the stub, and can close its own standard output,
- * which Bun cannot.
- */
+/** A shell plugin starts faster than the stub, and can close its own standard output, which Bun cannot. */
 const SHELL_CONFIGURED = `printf '%s\\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"1","driverVersion":"0.0.0","received":{},"pid":0}}'`
 
 const Empty = Schema.Struct({})
@@ -138,7 +119,6 @@ const remoteError = method(
   Schema.Struct({ kind: Schema.String, detail: Schema.String }),
   Empty,
 )
-/** Answers `timedOut` a second before the limit `configure` gave it. */
 const budget = method("budget", Empty, Empty, 1_500)
 const count: StreamMethod<{ readonly n: number }, { readonly i: number }, { readonly n: number }> =
   {
@@ -146,11 +126,6 @@ const count: StreamMethod<{ readonly n: number }, { readonly i: number }, { read
     notification: { method: "count.tick", params: Schema.Struct({ i: Schema.Int }) },
   }
 
-/**
- * Ticks whose lines are exactly the sizes in `groups`, in bytes without the
- * newline, each padded with `char`: the first group at once, and each next
- * one when `release` asks (pluginStub.ts).
- */
 const sized: StreamMethod<
   { readonly groups: ReadonlyArray<ReadonlyArray<number>>; readonly char?: string },
   { readonly i: number },
@@ -166,10 +141,8 @@ const sized: StreamMethod<
   ),
   notification: { method: "sized.tick", params: Schema.Struct({ i: Schema.Int }) },
 }
-/** Has the `sized` stream that waits send its next group, and answers after it. */
 const release = method("release", Empty, Empty)
 
-/** Methods whose answer breaks the protocol, by name (`protocol violations`). */
 const VIOLATIONS = [
   "unknownId",
   "notJson",
@@ -179,14 +152,12 @@ const VIOLATIONS = [
   "notifyCall",
 ] as const
 const violating = (name: (typeof VIOLATIONS)[number]) => method(name, Empty, Empty)
-/** A call that streams count.tick, answered with a notification of another name. */
 const notifyWrong: StreamMethod<typeof Empty.Type, { readonly i: number }, { readonly n: number }> =
   {
     ...method("notifyWrong", Empty, Schema.Struct({ n: Schema.Int })),
     notification: { method: "count.tick", params: Schema.Struct({ i: Schema.Int }) },
   }
-/** The text the stub puts in each message that breaks the protocol (pluginStub.ts). */
-const PLUGIN_TEXT = "plugin-text-4242"
+const PLUGIN_TEXT = /const PLUGIN_TEXT = "([^"]+)"/.exec(readFileSync(STUB, "utf8"))?.[1] ?? ""
 
 const stubProtocol = (
   configureTimeoutMillis?: number,
@@ -242,10 +213,9 @@ afterEach(() => {
   rmSync(runDir, { recursive: true, force: true })
 })
 
-/** The stub's environment: `extra`, and a HOME of its own so Bun never reads or writes the real one. */
 const environment = (extra: Record<string, string> = {}) => ({
   PATH,
-  HOME: bin,
+  HOME: bin, // so Bun never reads or writes the real HOME
   STUB_STARTED: started,
   ...extra,
 })
@@ -255,7 +225,6 @@ const given = (extra?: Record<string, string>) =>
     Object.entries(environment(extra)).map(([name, value]) => [name, Redacted.make(value)]),
   )
 
-/** Runs `effect` in a scope over the owner, pinned to the stub. */
 const run = <A, E>(
   effect: Effect.Effect<A, E, PluginProcess | Scope.Scope>,
   plugins: ReadonlyArray<PluginEntry> = [pinned({ [PLATFORM]: STUB_SHA256 })],
@@ -294,17 +263,12 @@ const alive = (pid: number) => {
   }
 }
 
-/**
- * Waits until `pid` is gone, however long a loaded machine takes to end it:
- * an orphan is reaped by init, not by this process, so there is no exit to
- * wait for. A process that never goes fails the test at its timeout.
- */
+/** An orphan is reaped by init, not by this process, so there is no exit to wait for. */
 const gone = async (pid: number) => {
   while (alive(pid)) await Bun.sleep(20)
   return true
 }
 
-/** The stub's process id, from the file it writes when it starts. */
 const stubPid = () => Number(readFileSync(started, "utf8"))
 
 describe("starting a plugin", () => {
@@ -378,9 +342,7 @@ describe("starting a plugin", () => {
 
   it("refuses a binary whose SHA-256 is not the pinned one, starts nothing and keeps no copy", async () => {
     appendFileSync(path.join(bin, BINARY), "\n// changed after it was pinned\n")
-    const actual = new Bun.CryptoHasher("sha256")
-      .update(readFileSync(path.join(bin, BINARY)))
-      .digest("hex")
+    const actual = sha256Of(readFileSync(path.join(bin, BINARY)))
     const error = await run(Effect.flip(open()))
     expect(error).toMatchObject({
       _tag: "PluginHashMismatch",
@@ -429,7 +391,6 @@ describe("starting a plugin", () => {
 })
 
 describe("the binary that runs", () => {
-  /** Writes the path it runs from to `RAN_FROM`, answers configure, then waits for standard input to close. */
   const SAYS_WHERE = [
     "#!/bin/sh",
     `printf '%s' "$0" > "$RAN_FROM"`,
@@ -472,13 +433,7 @@ describe("the binary that runs", () => {
     expect(readdirSync(runDir)).toEqual([])
   })
 
-  // Linux refuses to run a file while any process holds it open for writing, with ETXTBSY. A child
-  // forked while the copy is open holds its descriptor until that child runs its own program: a
-  // script another block starts, or another plugin's start, in the same process. A run on
-  // Linux CI failed `posix_spawn '/tmp/plugin-lXbDIQ/runbooks-credential-aws'` with it. macOS
-  // refuses nothing, so this holds what causes it: while the copy is open for writing, no
-  // callback of the process runs, so nothing can fork then. Whatever else runs, between the
-  // events of the loop, finds the copy absent or whole.
+  // Linux refuses to run a file open for writing (ETXTBSY), macOS does not: no callback runs while it is open.
   it("is never seen half-written by what else runs in the process, as a callback of its event loop", async () => {
     const padding = `#${"x".repeat(1_022)}\n`
     const text = `#!/bin/sh\nread -r request\n${SHELL_CONFIGURED}\nwhile read -r request; do :; done\n${padding.repeat(32_768)}`
@@ -491,9 +446,7 @@ describe("the binary that runs", () => {
         for (const folder of readdirSync(runDir))
           for (const file of readdirSync(path.join(runDir, folder)))
             seen.add(statSync(path.join(runDir, folder, file)).size)
-      } catch {
-        // The session's end removed the folder between the listing and the stat: no copy is left to see.
-      }
+      } catch {}
       if (looking) setImmediate(look)
     }
     setImmediate(look)
@@ -502,11 +455,9 @@ describe("the binary that runs", () => {
       pinnedText(text),
     )
     looking = false
-    // A copy that fills in over many turns is seen at many sizes; one made at once at only its own.
     expect([...seen].filter((size) => size !== whole)).toEqual([])
   })
 
-  /** Answers configure, then waits for standard input to close. */
   const PINNED_SCRIPT = [
     "#!/bin/sh",
     "read -r request",
@@ -514,13 +465,7 @@ describe("the binary that runs", () => {
     "while read -r request; do :; done",
     "",
   ].join("\n")
-  /** The program swapped in: a line in `RACE_MARKER` each time it runs. */
   const OTHER_SCRIPT = '#!/bin/sh\necho ran >> "$RACE_MARKER"\n'
-  /**
-   * Renames each script in turn over the binary, each an atomic replace,
-   * until it is killed. It writes a line once it has swapped in the other
-   * script, written at once: the loop never lets an asynchronous write out.
-   */
   const SWAPPER = `
     const { linkSync, renameSync, writeSync } = require("node:fs")
     const { PINNED, OTHER, SPARE, TARGET } = process.env
@@ -530,10 +475,7 @@ describe("the binary that runs", () => {
     for (;;) for (const from of [PINNED, OTHER]) swap(from)
   `
   const OPENS = 20
-  /**
-   * Bun's timeout for the race. On macOS an open takes about 100 ms, not
-   * 5: Gatekeeper checks each new program file before it first runs.
-   */
+  /** On macOS an open takes about 100 ms, not 5: Gatekeeper checks each new program file before it first runs. */
   const RACE_TIMEOUT = 15_000
 
   it(
@@ -584,7 +526,6 @@ describe("the binary that runs", () => {
         : 0
       expect({ ranOther, outcomes }).toEqual({ ranOther: 0, outcomes: expect.any(Object) })
       expect(outcomes.opened ?? 0).toBeGreaterThan(0)
-      // The swaps reached the opens: some hash checks read the other script.
       expect(outcomes.PluginHashMismatch ?? 0).toBeGreaterThan(0)
     },
     RACE_TIMEOUT,
@@ -592,7 +533,6 @@ describe("the binary that runs", () => {
 })
 
 describe("the protocol version", () => {
-  /** Opens with `extra`, expecting a failure, and whether the stub stopped before the scope closed. */
   const refused = (extra: Record<string, string>) =>
     run(
       Effect.gen(function* () {
@@ -724,11 +664,9 @@ describe("an exit", () => {
       expect.objectContaining({ _tag: "PluginExited", plugin: "stub", code: 3, stderr: "dying\n" }),
     )
     expect(after).toBe(exited)
-    // All it wrote is kept, so none of it was cut.
     expect(exited).not.toHaveProperty("stderrCut")
   })
 
-  /** Answers configure, then exits, leaving a child that holds its standard output open. */
   const EXITS_IDLE = [
     "#!/bin/sh",
     'echo $$ > "$STUB_STARTED"',
@@ -740,8 +678,6 @@ describe("an exit", () => {
     "",
   ].join("\n")
 
-  // The credential client
-  // asks before each call, and starts another plugin when this is false.
   it("with no call open leaves the session not open, though its child holds standard output", async () => {
     writeFileSync(path.join(bin, BINARY), EXITS_IDLE)
     let grandchild = 0
@@ -778,11 +714,6 @@ describe("an exit", () => {
 })
 
 describe("standard output closing", () => {
-  /**
-   * The test clock, noting the millis of each sleep as it begins: the clock
-   * moves only once a wait has begun, so a test waits for that wait to begin
-   * (`waitBegins`) before it moves the clock past it.
-   */
   const notingClock = Effect.gen(function* () {
     const clock = yield* TestClock.testClockWith(Effect.succeed)
     const begun = yield* Queue.unbounded<number>()
@@ -796,7 +727,6 @@ describe("standard output closing", () => {
       sleep: (duration) =>
         Effect.andThen(Queue.offer(begun, Duration.toMillis(duration)), clock.sleep(duration)),
     }
-    /** Waits until a wait of `millis` begins, however long the plugin takes to get there. */
     const waitBegins = (millis: number) =>
       Effect.gen(function* () {
         while ((yield* Queue.take(begun)) !== millis) {}
@@ -804,7 +734,6 @@ describe("standard output closing", () => {
     return { clock, noting, waitBegins }
   })
 
-  /** Answers configure, closes standard output on the next request, and runs until standard input closes. */
   const CLOSES_STDOUT = [
     "#!/bin/sh",
     'echo $$ > "$STUB_STARTED"',
@@ -845,7 +774,6 @@ describe("standard output closing", () => {
     expect(seen.after).toBe(seen.first)
   })
 
-  /** Answers configure, closes standard output on the next request, and runs until killed. */
   const CLOSES_STDOUT_IGNORES_STDIN = [
     "#!/bin/sh",
     'echo $$ > "$STUB_STARTED"',
@@ -857,11 +785,9 @@ describe("standard output closing", () => {
     "",
   ].join("\n")
 
-  // #636's test did not pin this kill, about 10 s after standard output closes.
   it("while the plugin ignores standard input closing too, kills its group a grace period after the session ends", async () => {
     writeFileSync(path.join(bin, BINARY), CLOSES_STDOUT_IGNORES_STDIN)
     const kill = process.kill
-    /** Each SIGKILL sent, with the test clock's time. */
     const kills: Array<{ readonly pid: number; readonly at: number }> = []
     let plugin = 0
     try {
@@ -1037,13 +963,10 @@ describe("a stream", () => {
     })
   })
 
-  // One reader takes the plugin's standard output for every call, so a
-  // stream's reader that stops taking must not stop the others' answers.
   it("whose reader stalls leaves another call on the session answered", async () => {
     const answered = await run(
       Effect.gen(function* () {
         const session = yield* open()
-        // Takes the first of 100 ticks, and no other.
         yield* Effect.forkScoped(
           Stream.runForEach(session.stream(count, { n: 100 }), () => Effect.never),
         )
@@ -1055,26 +978,18 @@ describe("a stream", () => {
   }, 20_000)
 
   type Tick = StreamItem<{ readonly i: number }, { readonly n: number }>
-  /** The ticks 1 to `n`, then the result, as a stream gives them. */
   const ticks = (n: number): Array<Tick> => [
     ...Array.from({ length: n }, (_, i): Tick => ({ _tag: "Notification", params: { i: i + 1 } })),
     { _tag: "Result", result: { n } },
   ]
 
-  /** A tick line whose size does not matter: the first, which the reader takes before the others come. */
   const SMALL = 1_000
-  /** Sizes of tick lines that add up to `total` bytes, none longer than a line may be, the last `SMALL`. */
   const linesOf = (total: number): Array<number> => {
     const sizes: Array<number> = []
     for (let left = total - SMALL; left > 0; left -= LIMITS.maxLineBytes)
       sizes.push(Math.min(left, LIMITS.maxLineBytes))
     return [...sizes, SMALL]
   }
-  /**
-   * Reads `stream` in a fiber of the scope, one item at a time: it takes an
-   * item, hands it over, and takes the next only once `next` allows it. So
-   * the test knows what the stream holds that its reader has not taken.
-   */
   const paced = <A, E>(stream: Stream.Stream<A, E>) =>
     Effect.gen(function* () {
       const taken = yield* Queue.unbounded<A>()
@@ -1085,9 +1000,7 @@ describe("a stream", () => {
         ),
       )
       return {
-        /** The first item, which the reader takes unasked. */
         first: Queue.take(taken),
-        /** The `n` items the reader takes once allowed `n` more. */
         next: (n: number) =>
           Effect.andThen(
             Queue.offerAll(
@@ -1098,11 +1011,6 @@ describe("a stream", () => {
           ),
       }
     })
-  /**
-   * A session whose `sized` stream sends a first tick, which its reader
-   * takes, then lines of the sizes in `held`, which it does not: the error
-   * that ended the session, if any, whether it is open, and the reader.
-   */
   const holding = (held: ReadonlyArray<number>, char?: string) =>
     Effect.gen(function* () {
       const session = yield* open()
@@ -1110,7 +1018,6 @@ describe("a stream", () => {
         session.stream(sized, { groups: [[SMALL], held], ...(char === undefined ? {} : { char }) }),
       )
       yield* reader.first
-      // `release` is answered after the lines it asked for, so all of them came.
       const ended = yield* session
         .call(release, {})
         .pipe(Effect.match({ onFailure: Option.some, onSuccess: () => Option.none() }))
@@ -1144,8 +1051,7 @@ describe("a stream", () => {
     expect(stillOpen).toBe(false)
   }, 20_000)
 
-  // A JavaScript string counts a three-byte character as one and a
-  // four-byte one as two, so a count of characters would hold more.
+  // A JavaScript string counts a three-byte character as one and a four-byte one as two.
   for (const [width, char] of [
     ["three", "\u20ac"],
     ["four", "\u{1F600}"],
@@ -1174,7 +1080,6 @@ describe("a stream", () => {
         const first = yield* reader.first
         yield* session.call(release, {})
         const before = yield* reader.next(held.length)
-        // The reader took all it held, and waits again while as much comes.
         yield* session.call(release, {})
         const heldAgain = yield* session.isOpen
         const after = yield* reader.next(held.length + 1)
@@ -1207,7 +1112,6 @@ describe("giving up a call", () => {
           session.call(later, { word: "never", millis: 10_000 }),
           100,
         )
-        // Not open from the moment standard input closes, before the plugin exits.
         expect(yield* session.isOpen).toBe(false)
         return [first, yield* Effect.flip(session.call(echo, { word: "after" }))] as const
       }),
@@ -1264,3 +1168,26 @@ describe("closing the session", () => {
     WAITS_OUT_GRACE,
   )
 })
+
+const spawned: PluginSubject = {
+  using: (plugin, use) =>
+    run(
+      Effect.exit(
+        Effect.gen(function* () {
+          const owner = yield* PluginProcess
+          const session = yield* owner.open(
+            CONTRACT_PROTOCOL,
+            "stub",
+            given({
+              ...(plugin.speaks === undefined ? {} : { STUB_SPEAKS: plugin.speaks }),
+              ...(plugin.answers === undefined ? {} : { STUB_ANSWERS: plugin.answers }),
+            }),
+            (fields) => fields,
+          )
+          return yield* use(session)
+        }),
+      ),
+    ),
+}
+
+pluginProcessContract("nodePluginProcess", () => spawned)

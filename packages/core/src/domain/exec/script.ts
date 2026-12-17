@@ -1,26 +1,7 @@
-/**
- * Script preparation and environment capture.
- */
 import { Effect, type Scope } from "effect"
 import { FileSystem } from "../../services/FileSystem.ts"
 import type { FileWriteError } from "../../errors/index.ts"
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
-/**
- * Logging functions injected into every bash script wrapper.
- * Provides log_info, log_warn, log_error, log_debug.
- *
- * All four append to the one file named by RUNBOOK_LOG (see logChannels.ts),
- * so their lines keep the order the script wrote them in, and each line names
- * its level. They never write to stdout, so a function that logs and then
- * prints a value returns only that value through `$(...)`. When RUNBOOK_LOG
- * is unset, or the file can't be written (a background job still logging
- * after the run ended and the file was deleted), they write to stderr
- * instead of failing. Keep in sync with scripts/logging.sh.
- */
 export const LOGGING_FUNCTIONS = `
 # --- Runbooks Logging Functions ---
 # (auto-injected; see also scripts/logging.sh for local development)
@@ -62,12 +43,7 @@ log_debug() {
 # --- End Runbooks Logging Functions ---
 `
 
-/** Valid shell/output identifier: starts with a letter or underscore, rest alphanumeric or underscore. */
 const IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
-
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
 
 export interface ScriptSetup {
   readonly scriptPath: string
@@ -78,48 +54,30 @@ export interface ScriptSetup {
   readonly pwdCapturePath: string
 }
 
-// ---------------------------------------------------------------------------
-// Interpreter Detection
-// ---------------------------------------------------------------------------
-
-/**
- * Detect the interpreter from a shebang line or the provided language parameter.
- * Returns [interpreter, args].
- */
 export function detectInterpreter(script: string, providedLang: string): [string, string[]] {
-  // If language is explicitly provided, use it
   if (providedLang) {
     return [providedLang, []]
   }
 
-  // Parse shebang line. split always returns at least one element.
   const firstLine = script.split("\n", 1)[0]!
   if (firstLine.startsWith("#!")) {
     const shebang = firstLine.slice(2).trim()
 
-    // Handle #!/usr/bin/env <interpreter> [args...]
     if (shebang.includes("/env ")) {
       const [, interpreter, ...args] = shebang.split(/\s+/)
       if (interpreter !== undefined) {
         return [interpreter, args]
       }
     } else {
-      // Handle #!/bin/bash or #!/usr/bin/python3 etc.
       const [interpreterPath, ...args] = shebang.split(/\s+/)
       const interpreter = interpreterPath!.slice(interpreterPath!.lastIndexOf("/") + 1)
       return [interpreter, args]
     }
   }
 
-  // Default to bash
   return ["bash", []]
 }
 
-/**
- * Returns true for shells whose scripts get the bash wrapper (bash and sh).
- * The wrapper is bash code, so those scripts always run under bash; see
- * resolveScriptRunner.
- */
 export function isBashInterpreter(interpreter: string): boolean {
   switch (interpreter) {
     case "bash":
@@ -134,18 +92,7 @@ export function isBashInterpreter(interpreter: string): boolean {
   }
 }
 
-/**
- * Decide how to run a script. Scripts whose interpreter is bash or sh get the
- * env-capture wrapper, and the wrapper is bash code, so they always run under
- * `bash`, even with a `#!/bin/sh` shebang. dash (/bin/sh on Debian/Ubuntu)
- * can't parse the `trap()` override. bash-as-sh (macOS) runs in POSIX mode,
- * where the special builtin `trap` wins over the override, so a user EXIT trap
- * disables env capture. Shebang args (e.g. `-e`) are kept.
- *
- * sh scripts also get `-O xpg_echo`. dash and macOS /bin/sh both expand
- * backslash escapes in `echo` ("a\nb" prints two lines), and plain bash does
- * not, so without it a `#!/bin/sh` script's echo output would change.
- */
+/** dash can't parse the wrapper's trap() override, and bash as sh lets the builtin trap win. */
 export function resolveScriptRunner(
   content: string,
   language: string,
@@ -157,19 +104,6 @@ export function resolveScriptRunner(
   return { interpreter: "bash", args: isSh ? ["-O", "xpg_echo", ...args] : args, wrap }
 }
 
-// ---------------------------------------------------------------------------
-// Bash Script Wrapping
-// ---------------------------------------------------------------------------
-
-/**
- * Wraps a user script with Runbooks infrastructure:
- *  1. Environment capture -- dumps env vars and pwd to temp files on exit
- *  2. Logging injection -- defines log_info, log_warn, log_error, log_debug
- *  3. EXIT trap interception -- chains user EXIT traps with our capture handler
- *
- * Uses `env -0` for NUL-terminated output to handle values with embedded newlines.
- * The result is bash code: run it with `bash`, never `sh` (see resolveScriptRunner).
- */
 export function wrapBashScript(
   script: string,
   envCapturePath: string,
@@ -319,17 +253,6 @@ ${script}
 `
 }
 
-// ---------------------------------------------------------------------------
-// Script Preparation (Effectful)
-// ---------------------------------------------------------------------------
-
-/**
- * Prepare a script for execution. Writes a temp file, detects the interpreter,
- * and optionally wraps bash scripts with env capture and logging injection.
- *
- * The returned ScriptSetup's temp files are cleaned up automatically via the
- * Effect Scope (addFinalizer).
- */
 export const prepareScript = (
   content: string,
   language: string,
@@ -344,7 +267,6 @@ export const prepareScript = (
     let pwdCapturePath = ""
 
     if (isBash) {
-      // Create temp files for environment capture
       const envDir = yield* fs.mkdtemp("runbook-env-capture-")
       envCapturePath = `${envDir}/env.txt`
       yield* fs.writeFile(envCapturePath, "")
@@ -353,7 +275,6 @@ export const prepareScript = (
       pwdCapturePath = `${pwdDir}/pwd.txt`
       yield* fs.writeFile(pwdCapturePath, "")
 
-      // Register cleanup for env/pwd capture temp dirs
       yield* Effect.addFinalizer(() =>
         Effect.all([
           fs.rm(envDir, { recursive: true, force: true }).pipe(Effect.ignore),
@@ -361,16 +282,13 @@ export const prepareScript = (
         ]).pipe(Effect.asVoid),
       )
 
-      // Wrap the script with env capture and logging
       scriptToWrite = wrapBashScript(content, envCapturePath, pwdCapturePath)
     }
 
-    // Write the script to a temp file
     const scriptDir = yield* fs.mkdtemp("runbook-script-")
     const scriptPath = `${scriptDir}/script.sh`
     yield* fs.writeFile(scriptPath, scriptToWrite)
 
-    // Register cleanup for the script temp dir
     yield* Effect.addFinalizer(() =>
       fs.rm(scriptDir, { recursive: true, force: true }).pipe(Effect.ignore),
     )
@@ -385,31 +303,14 @@ export const prepareScript = (
     } satisfies ScriptSetup
   })
 
-// ---------------------------------------------------------------------------
-// Environment Capture Parsing
-// ---------------------------------------------------------------------------
-
-/**
- * Check if a string is a valid environment variable name.
- * Must start with a letter or underscore, rest alphanumeric or underscore.
- */
 export function isValidEnvVarName(name: string): boolean {
   return IDENT_RE.test(name)
 }
 
-/**
- * Parse the contents of an env capture file written by the bash wrapper.
- * Entries are NUL-terminated (from `env -0`) to handle multiline values.
- * Falls back to newline-delimited parsing if no NUL characters found.
- *
- * Pure, so the test CLI (which runs scripts synchronously) shares this parser
- * with the app. Returns undefined when the capture holds no variables.
- */
 export function parseEnvCaptureContent(data: string): Record<string, string> | undefined {
   const parsed: Record<string, string> = {}
 
   if (data.includes("\0")) {
-    // NUL-delimited: each entry is a complete KEY=VALUE pair
     for (const entry of data.split("\0")) {
       if (entry === "") continue
       const idx = entry.indexOf("=")
@@ -418,15 +319,12 @@ export function parseEnvCaptureContent(data: string): Record<string, string> | u
       }
     }
   } else {
-    // Newline-delimited fallback: handle multiline values by detecting
-    // continuation lines (lines that don't start a new KEY=VALUE pair)
     let currentKey = ""
     let valueLines: string[] = []
 
     for (const line of data.split("\n")) {
       const idx = line.indexOf("=")
       if (idx > 0 && isValidEnvVarName(line.slice(0, idx))) {
-        // Save previous key-value if any
         if (currentKey) {
           parsed[currentKey] = valueLines.join("\n")
         }
@@ -436,7 +334,6 @@ export function parseEnvCaptureContent(data: string): Record<string, string> | u
         valueLines.push(line)
       }
     }
-    // Don't forget the last key
     if (currentKey) {
       parsed[currentKey] = valueLines.join("\n")
     }
@@ -445,12 +342,6 @@ export function parseEnvCaptureContent(data: string): Record<string, string> | u
   return Object.keys(parsed).length > 0 ? parsed : undefined
 }
 
-/**
- * Parse the captured environment from temp files written by the bash wrapper.
- * See parseEnvCaptureContent for the env file format.
- *
- * Returns { env, pwd } where env may be undefined if the file was empty/missing.
- */
 export const parseEnvCapture = (
   envCapturePath: string,
   pwdCapturePath: string,
@@ -458,14 +349,12 @@ export const parseEnvCapture = (
   Effect.gen(function* () {
     const fs = yield* FileSystem
 
-    // Read environment capture
     let env: Record<string, string> | undefined = undefined
     const envResult = yield* fs.readFile(envCapturePath).pipe(Effect.option)
     if (envResult._tag === "Some") {
       env = parseEnvCaptureContent(envResult.value)
     }
 
-    // Read working directory capture
     let pwd = ""
     const pwdResult = yield* fs.readFile(pwdCapturePath).pipe(Effect.option)
     if (pwdResult._tag === "Some") {

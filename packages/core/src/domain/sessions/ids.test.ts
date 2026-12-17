@@ -25,7 +25,6 @@ describe("sessionIdAt", () => {
     expect(ids.at(-1)).toStartWith("ffffffff-ffff-7")
   })
 
-  // The engine always gives it ten, so a caller meets this only through a defect in Runbooks.
   it("takes exactly ten random bytes, and says it is a bug in Runbooks when it gets other", () => {
     const refused = (bytes: number) => {
       try {
@@ -38,7 +37,6 @@ describe("sessionIdAt", () => {
     for (const bytes of [9, 16, 0, 11]) {
       const error = refused(bytes)
       expect(error, `${bytes} bytes`).toBeInstanceOf(Error)
-      // The fault is in Runbooks, which the message says first, and which counts it names.
       expect((error as Error).message).toStartWith(
         "This is a bug in Runbooks, not in the runbook: ",
       )

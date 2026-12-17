@@ -1,9 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from "bun:test"
 import { installDom } from "./testDom.ts"
 
-// The two status regions a screen reader announces, in a jsdom page
-// (testDom.ts). Time is the test's: the timers are fake, and a test moves
-// them by the milliseconds the window waits, so it holds under any load.
 const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, render, screen } = await import("@testing-library/react")
@@ -13,7 +10,6 @@ afterEach(() => jest.useRealTimers())
 afterEach(cleanup)
 
 const region = () => screen.getByRole("status")
-/** Lets `ms` milliseconds pass: each timer due by then runs. */
 const wait = (ms: number) => act(() => void jest.advanceTimersByTime(ms))
 
 describe("a status drawn as something is posted", () => {

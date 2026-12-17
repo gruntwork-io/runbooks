@@ -6,20 +6,13 @@ import { followWindowCommands } from "./windowCommands.ts"
 
 const WATCH = "WatchWindowCommands"
 
-/** Waits a turn at a time until `done`, as main's answers arrive on later turns. */
 const until = (done: () => boolean) =>
   Effect.gen(function* () {
     while (!done()) yield* Effect.sleep(1)
   })
 
-/** What the last `following` logged. */
 let logged: string[] = []
 
-/**
- * Follows the window commands `main` sends, with a `run` that records
- * each (and then does `also`), until `act` is done, which `following` is
- * given; gives what it ran. What it logs goes to `logged`.
- */
 const following = (
   act: (
     main: FakeMain,

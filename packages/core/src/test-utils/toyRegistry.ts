@@ -1,9 +1,3 @@
-/**
- * A registry of toy blocks, one per kind of thing the parser, the graph and
- * the engine must handle. No real block has their tags: only a block's folder may name
- * it (`runbooks/block-name-outside-its-folder`), and the core's tests test
- * the core, not a block.
- */
 import { Array as Arr, Effect, Option, Schema, Stream } from "effect"
 import {
   type Alias,
@@ -40,11 +34,6 @@ import { LIMITS } from "../engine/protocol.ts"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 
-/**
- * Display, markdown children, its own `title` and `description`, which are
- * shared props too, and a `confirmationText` of its own, not empty, as
- * Admonition's.
- */
 const note = defineDisplay({
   name: "Note",
   since: "0.1.0",
@@ -64,10 +53,6 @@ const note = defineDisplay({
   markdown: ["title", "description"],
 })
 
-/**
- * Display, a page of the runbook (`page`), as Chapter is: markdown
- * children, which are the page, and a `title` of its own, required.
- */
 const part = defineDisplay({
   name: "Part",
   since: "0.1.0",
@@ -81,10 +66,6 @@ const part = defineDisplay({
   page: { noun: "part" },
 })
 
-/**
- * Display, markdown children, shown only while block `of`'s output `key`
- * is one of `is` (with `not`, none of them), as ShowWhen's (`showWhen`).
- */
 const when = defineDisplay({
   name: "When",
   since: "0.1.0",
@@ -111,20 +92,11 @@ const when = defineDisplay({
   }),
 })
 
-/**
- * A file rendered for a block's view, as TemplateInline's view data is:
- * its name, filled, and the renderer's text, or its failure.
- */
 const RenderedFile = Schema.Union([
   Schema.TaggedStruct("Rendered", { file: Schema.String, text: Schema.String }),
   Schema.TaggedStruct("Failed", { file: Schema.String, message: Schema.String }),
 ])
 
-/**
- * Just enough of TemplateInline's read for the engine's tests: `template`
- * rendered with what the read gets, within the renderer's preview bounds,
- * under `file` filled.
- */
 const renderedFile = (file: string, template: string, input: ViewInput) =>
   Effect.gen(function* () {
     const renderer = yield* BoilerplateRenderer
@@ -150,12 +122,6 @@ const renderedFile = (file: string, template: string, input: ViewInput) =>
       )
   })
 
-/**
- * Display whose `text` is the last code fence in it (`fence` children),
- * which its view data renders, as TemplateInline's is, under the name
- * `file`, and whose view gets `text` as written (`asWritten`), as
- * TemplateInline's gets its template.
- */
 const snippet = defineDisplay({
   name: "Snippet",
   since: "0.1.0",
@@ -175,12 +141,6 @@ const snippet = defineDisplay({
   },
 })
 
-/**
- * Task whose `template` is the last code fence in it, as TemplateInline's
- * Generate is: what the fence reads, it waits for. Its instruction says
- * whether its view, with the file its view data renders, is drawn above
- * it (`InstructionView`).
- */
 const render = defineTask({
   name: "Render",
   since: "0.1.0",
@@ -205,14 +165,6 @@ const render = defineTask({
   },
 })
 
-/**
- * Display whose view data is `value` as a number, a test's handle on what
- * the engine keeps of a read: `"never"` reads forever, `"die"` dies,
- * `"throw"` throws as it is asked, before it makes an effect, and any
- * other text that is no number gives NaN, which its schema can't encode as
- * JSON. `size` gives a text too, of `fill`, `x` unless given, that many
- * times over.
- */
 const gauge = defineDisplay({
   name: "Gauge",
   since: "0.1.0",
@@ -254,13 +206,6 @@ const RunProps = Schema.Struct({
   doneMessage: Schema.optionalKey(Schema.String),
 })
 
-/**
- * Task with the process effect: takes `dependsOn`, `envFrom` and `env`, and
- * gives environment to blocks that name it in `envFrom`. Outputs what
- * `outputs` lists. Takes markdown children, as Command does, so a form can
- * nest in it. Shows `doneMessage`, markdown, as Command its `successMessage`,
- * and a reload may change it and keep the run (`cosmetic`).
- */
 const run = defineTask({
   name: "Run",
   since: "0.1.0",
@@ -278,12 +223,6 @@ const run = defineTask({
   cosmetic: ["doneMessage"],
 })
 
-/**
- * Task that runs a script, as Command does (`scripts`): `command` or `path`,
- * starting in the repository `repository` names, with `envFrom` and `env`.
- * Outputs what `outputs` lists. A resumed session marks its outputs when it
- * read a block that declares `outsideState`.
- */
 const script = defineTask({
   name: "Script",
   since: "0.1.0",
@@ -305,12 +244,6 @@ const script = defineTask({
   instruction: (p) => [{ kind: "code", language: "bash", code: p.command ?? "" }],
 })
 
-/**
- * A rule as a toy form's YAML writes it: a regex's pattern is its text,
- * compiled with no flags, and the decode refuses one that doesn't compile.
- * Each plain kind is a member of its own, so a decode picks the member by
- * `kind` and reports only that member's problems.
- */
 const ToyRule = Schema.Union([
   ...PlainRule.fields.kind.literals.map((kind) =>
     Schema.Struct({ kind: Schema.Literal(kind), message: PlainRule.fields.message }),
@@ -323,7 +256,6 @@ const ToyRule = Schema.Union([
   }),
 ])
 
-/** What every toy field has, whatever its type: a `Field`'s, its flags defaulting to off. */
 const toyFields = {
   name: Schema.String,
   description: Schema.optionalKey(Schema.String),
@@ -338,11 +270,6 @@ const toyFields = {
   showWhen: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
 }
 
-/**
- * A field as a toy form's YAML writes it: a `Field`, by its type, whose
- * flags default to off. Each type is a member of its own, so a decode
- * picks the member by `type` and reports only that member's problems.
- */
 export const ToyField = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("string"),
@@ -350,8 +277,7 @@ export const ToyField = Schema.Union([
     multiline: Schema.optionalKey(Schema.Literal(true)),
     markdown: Schema.optionalKey(Schema.Literal(true)),
   }).check(
-    // Markdown is a member of `Field` of its own, which a decode of a union would report the problems of
-    // with every string field's, so the one struct checks what that member's type says.
+    // A decode of a union would report markdown's problems with every string field's, so one struct checks them.
     Schema.makeFilter(
       (text: {
         readonly multiline?: true
@@ -388,7 +314,6 @@ export type ToyField = typeof ToyField.Type
 const ruleOf = (rule: typeof ToyRule.Type): Validation =>
   rule.kind === "regex" ? Option.getOrThrow(regexRule(rule.pattern, rule.message)) : rule
 
-/** A `Field` for a toy field, its flags defaulting to off. The decode of a markdown one checked that it is multiline and no secret. */
 const toField = (field: ToyField): Field => {
   const filled = {
     description: "",
@@ -409,7 +334,6 @@ export const toyFormSpec = (fields: ReadonlyArray<ToyField>): FormSpec => ({
   sections: [],
 })
 
-/** Form whose fields come from fenced YAML children. Each field is also an output of its name. */
 const form = defineForm({
   name: "Form",
   since: "0.1.0",
@@ -424,13 +348,6 @@ const form = defineForm({
   fields: (p) => Effect.succeed(toyFormSpec(p.variables)),
 })
 
-/**
- * Form like DirPicker: fields from fenced YAML children, and outputs from its
- * `outputs` prop, each naming the field it carries. `outputs={{ PATH: "path" }}`
- * publishes the field `path` as `PATH`. Shows `label`, markdown and never
- * empty, which a reload may change and keep its Submit (`cosmetic`), and
- * `levels`.
- */
 const publisher = defineForm({
   name: "Publisher",
   since: "0.1.0",
@@ -453,10 +370,6 @@ const publisher = defineForm({
   cosmetic: ["label"],
 })
 
-/**
- * Form like an Iframe with `outputs`: one required text field per output,
- * named by it, which a client sets on the page's behalf.
- */
 const embed = defineForm({
   name: "Embed",
   since: "0.1.0",
@@ -474,24 +387,12 @@ const embed = defineForm({
     ),
 })
 
-/**
- * What a Picker's view picks from: the folders in the one its field's path
- * names, in its root, by name as the file system gives them; or that the
- * folder could not be read; or that its root is a repository not made yet.
- * Each says the path it read, as the read got it.
- */
 const PickerData = Schema.Union([
   Schema.TaggedStruct("Listed", { path: Schema.String, folders: Schema.Array(Schema.String) }),
   Schema.TaggedStruct("Unreadable", { path: Schema.String }),
   Schema.TaggedStruct("NoRepository", {}),
 ])
 
-/**
- * Form like DirPicker: one `path` field, published as `PATH`, which its
- * view picks from the folders its view data lists: in the folder the path
- * names in `root`, a folder in the runbook's folder, or in the repository
- * `from` names. `secret` makes the field sensitive.
- */
 const picker = defineForm({
   name: "Picker",
   since: "0.1.0",
@@ -540,11 +441,6 @@ const picker = defineForm({
   },
 })
 
-/**
- * Task that names a credential by a reference prop of its own, and makes a
- * repository, whose folder and outputs stand for something outside the
- * session, as GitClone's do (`outsideState`).
- */
 const clone = defineTask({
   name: "Clone",
   since: "0.1.0",
@@ -576,19 +472,13 @@ const clone = defineTask({
 })
 
 const GitLoginProps = Schema.Struct({
-  /** Pins its provider. */
   provider: Schema.optionalKey(Schema.Literals(["github", "gitlab"])),
-  /** Detects from the environment, as GitAuth does from GITHUB_TOKEN. */
   detect: Schema.optionalKey(Schema.Boolean),
-  /** Asks its host in the sign-in form (`levelLooks`), with its words for finding nothing. */
   form: Schema.optionalKey(Schema.Boolean),
-  /** With `form`, gives its host level a label alone, with no field for a typed host. */
   plainLook: Schema.optionalKey(Schema.Boolean),
-  /** Pins its host. */
   host: Schema.optionalKey(Schema.String),
 })
 
-/** GitLogin's look of its host level, as GitAuth's of a GitLab host. */
 const GIT_LEVEL_LOOKS: { readonly [level: string]: LevelLook } = {
   host: {
     label: "Git host",
@@ -600,12 +490,6 @@ const GIT_LEVEL_LOOKS: { readonly [level: string]: LevelLook } = {
   },
 }
 
-/**
- * Credential: gives environment, and a git credential to blocks that name it
- * in `gitAuthId`: GITHUB_TOKEN's for github.com, else GITLAB_TOKEN's for
- * gitlab.com. Its login stands for an account outside the session, as
- * GitAuth's does (`outsideState`).
- */
 const gitLogin = defineCredential({
   name: "GitLogin",
   since: "0.1.0",
@@ -651,24 +535,8 @@ const gitLogin = defineCredential({
   },
 })
 
-/** A detection source as AwsAuth's `detectCredentials` lists one: the environment, or a block's outputs. */
 const CloudSource = Schema.Union([Schema.Literal("env"), Schema.Struct({ block: BlockId })])
 
-/**
- * Credential with every part of a request: detection from the environment
- * (off with `detect={false}`) and from an earlier block's outputs, `account`
- * and `role` pins, required scopes, a region setting, a default method and
- * per-method field defaults. Its provider is named "cloud". `keysFrom` names
- * a block directly, a source after the environment. `sources` lists the
- * sources in place of the environment, naming its blocks inside its
- * entries, as AwsAuth's `detectCredentials` does. `named` lists sources
- * the provider names itself, after those. `methods` lists the sign-in
- * methods it offers, as written: an empty list offers every one. Shows
- * `note`, which a reload may change and keep its login (`cosmetic`). Its
- * scope is AwsAuth's, "aws", so `awsAuthId` may name it.
- */
-/** CloudLogin's look of its `keys` method, which names a field the method lacks, and none of `sso`. */
-/** Two regions to pick from, as a block's look lists them. */
 export const TOY_PICKER: FieldPicker = {
   choices: [
     { value: "us-east-1", label: "US East (N. Virginia)" },
@@ -687,8 +555,7 @@ const CLOUD_LOOKS: { readonly [method: string]: MethodLook } = {
     help: [{ question: "Where are my keys?", answer: "In the [console](https://example.com)." }],
     fields: {
       accessKey: { placeholder: "AKIAEXAMPLE", help: "It starts with `AKIA`." },
-      // A secret field, a field with a picker and one with choices take no Browse…, whatever the look says.
-      // Each of `token`, `region` and `lane` has only the one of the three, so each rule is checked by itself.
+      // Each of `token`, `region` and `lane` has only one of secret, picker or choices, so each rule is checked alone.
       secretKey: { placeholder: "wJalrEXAMPLEKEY", picker: TOY_PICKER, browse: { kind: "file" } },
       token: { browse: { kind: "file" } },
       region: { placeholder: "Select region...", picker: TOY_PICKER, browse: { kind: "file" } },
@@ -699,7 +566,6 @@ const CLOUD_LOOKS: { readonly [method: string]: MethodLook } = {
   },
 }
 
-/** The look of CloudLogin's `keys` method that says `text` in each place its markdown goes. */
 const lookSaying = (text: string): { readonly [method: string]: MethodLook } => ({
   keys: {
     description: text,
@@ -708,7 +574,6 @@ const lookSaying = (text: string): { readonly [method: string]: MethodLook } => 
   },
 })
 
-/** CLOUD_LOOKS, its pickers each listing `size` regions. */
 const lookWithPickerOf = (size: number): { readonly [method: string]: MethodLook } => {
   const regions: FieldPicker = {
     ...TOY_PICKER,
@@ -746,25 +611,18 @@ const cloudLogin = defineCredential({
     sources: Schema.optionalKey(Schema.Array(CloudSource)),
     named: Schema.optionalKey(Schema.Array(Schema.String)),
     scopes: Schema.optionalKey(Schema.Array(Schema.String)),
-    /** Never empty, as AwsAuth's region. */
     region: Schema.optionalKey(Schema.NonEmptyString),
     method: Schema.optionalKey(Schema.String),
     methods: Schema.optionalKey(Schema.Array(Schema.String)),
     defaults: Schema.optionalKey(
       Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)),
     ),
-    /** By level name, the sign-in field that takes the id of a target at the level. */
     levelFields: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
     note: Schema.optionalKey(Schema.String),
-    /** Draws its methods with `CLOUD_LOOKS`. */
     looks: Schema.optionalKey(Schema.Boolean),
-    /** Asks its view for a button to change a Ready block's first level it does not pin. */
     offersChange: Schema.optionalKey(Schema.Boolean),
-    /** By level name, the identity kinds whose target at the level the block fixes. */
     changeFixedFor: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
-    /** Draws its methods with `CLOUD_LOOKS`, each picker listing this many regions. */
     pickerSize: Schema.optionalKey(Schema.Number),
-    /** Draws its `keys` method with this text as each markdown of its look. */
     lookText: Schema.optionalKey(Schema.String),
   }),
   children: { kind: "none" },
@@ -837,18 +695,12 @@ const bash: Alias<typeof RunProps> = {
   locked: { shell: "bash" },
 }
 
-/**
- * Ask's props: a question, the answers it asks for, as Iframe's `outputs`,
- * and whether its view is sent its forms' values (`viewValues`), as an
- * Iframe's local page is.
- */
 const AskProps = Schema.Struct({
   question: Schema.String,
   answers: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)),
   shares: Schema.optionalKey(Schema.Boolean),
 })
 
-/** Ask without answers: a display block that shows its question. */
 const askShown = defineDisplay({
   name: "Ask",
   since: "0.3.0",
@@ -862,10 +714,6 @@ const askShown = defineDisplay({
   viewValues: (p) => p.shares === true,
 })
 
-/**
- * Ask with answers: a form with a required field for each, which only its
- * view sets, as Iframe's page sets its outputs.
- */
 const askAsked = defineForm({
   name: "Ask",
   since: "0.3.0",
@@ -893,10 +741,6 @@ const askAsked = defineForm({
   viewValues: (p) => p.shares === true,
 })
 
-/**
- * A chooser (`Chooser`), as Iframe is: a display block without `answers`,
- * a form with a non-empty array of them. It picks by shape only.
- */
 const ask = defineChooser({
   name: "Ask",
   since: "0.3.0",

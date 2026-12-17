@@ -18,23 +18,15 @@ import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { asDisplay } from "@runbooks/core/test-utils/views"
 import { admonition } from "./block.ts"
 
-// Admonition through the engine, as a window sees it: the real parser and
-// the real session, over an in-memory file system. A display block gives
-// the runbook nothing and has no lifecycle, so what there is to see is
-// what the document says of it, and the props it sends the view.
-
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
 
 interface Opened {
   readonly document: DocumentView
-  /** What the window is sent for the block with id `block`. */
   readonly view: (block: string) => Effect.Effect<BlockView, unknown>
-  /** The session as the window is sent it. */
   readonly session: Effect.Effect<SessionView, unknown>
 }
 
-/** An untrusted session of `runbook`: a display block needs no trust to be drawn. */
 const opened = <A>(runbook: string, use: (s: Opened) => Effect.Effect<A, unknown>): Promise<A> =>
   Effect.runPromise(
     Effect.scoped(
@@ -70,7 +62,6 @@ const opened = <A>(runbook: string, use: (s: Opened) => Effect.Effect<A, unknown
     ),
   )
 
-/** Each misconfigured block's errors: its code, line and message. */
 const errorsIn = (runbook: string) =>
   opened(runbook, ({ document }) =>
     Effect.succeed(
@@ -250,9 +241,7 @@ describe("Admonition", () => {
       markdown: { title: deploy("{{ .inputs.env }}"), description: docs },
     })
     expect(block).not.toHaveProperty("markdown.confirmationText")
-    // Its frame draws none of it, so no tree of the shared description is sent beside its own prop's.
     expect(block).not.toHaveProperty("descriptionTree")
-    // The shared title and description are filled as text: the frame shows no header for it.
     const filledTitle = "**Deploy** to [prod](https://evil.example) <img src=x>"
     expect(shown).toEqual([
       {

@@ -10,30 +10,18 @@ import { resolveSshCommand } from "@runbooks/core/domain/git/gitCliClient"
 import { resolveRef } from "@runbooks/core/remote-source"
 import { ChildProcessSpawnerLive } from "../../../layers/ChildProcessSpawner.ts"
 import { GitCliClientLive } from "../../../layers/GitCliClient.ts"
+import { savedEnv } from "@runbooks/core/test-utils/savedEnv"
 import { makeControlledSpawner } from "@runbooks/core/test-utils/TestSpawner"
 
 const SSH_OPTIONS =
   "-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=2"
 
-/**
- * Clear `keys` from process.env for each test and put the originals back
- * after, so neither the developer's shell nor another test decides the result.
- */
 function isolateEnv(keys: string[]): void {
-  const saved = new Map<string, string | undefined>()
+  const env = savedEnv(process.env)
   beforeEach(() => {
-    for (const key of keys) {
-      saved.set(key, process.env[key])
-      delete process.env[key]
-    }
+    for (const key of keys) env.set(key, undefined)
   })
-  afterEach(() => {
-    for (const key of keys) {
-      const value = saved.get(key)
-      if (value === undefined) delete process.env[key]
-      else process.env[key] = value
-    }
-  })
+  afterEach(env.restore)
 }
 
 /**
@@ -52,10 +40,7 @@ const GIT_REPO_LOCATION_ENV = [
   "GIT_CEILING_DIRECTORIES",
 ]
 
-/**
- * A stand-in ssh that appends its arguments to `log` and fails the way an
- * unreachable host would. Named `ssh` so git treats it as OpenSSH.
- */
+/** Named `ssh` so git treats the stand-in as OpenSSH. */
 function writeFakeSsh(dir: string): { command: string; log: string } {
   const log = path.join(dir, "ssh-args.log")
   const command = path.join(dir, "ssh")
@@ -67,9 +52,6 @@ describe("gitSpawnEnv", () => {
   isolateEnv(["GIT_SSH_COMMAND", "GIT_SSH"])
 
   it("forces ssh into batch mode with strict host-key checking", () => {
-    // BatchMode=yes makes ssh fail instead of prompting (passphrase/password),
-    // and StrictHostKeyChecking=yes makes an unknown host fail fast rather than
-    // hanging on the "Are you sure you want to continue connecting?" prompt.
     const env = gitSpawnEnv(process.env)
     expect(env.GIT_SSH_COMMAND).toContain("BatchMode=yes")
     expect(env.GIT_SSH_COMMAND).toContain("StrictHostKeyChecking=yes")
@@ -102,8 +84,6 @@ describe("gitSpawnEnv", () => {
   })
 
   it("preserves the inherited environment so git/ssh still find PATH, HOME, and the ssh-agent", () => {
-    // spawn() replaces the inherited env wholesale when given an explicit one,
-    // so dropping these would break git and ssh entirely.
     process.env.SSH_AUTH_SOCK = "/tmp/agent.test.sock"
     const env = gitSpawnEnv(process.env)
     expect(env.PATH).toBe(process.env.PATH)
@@ -124,8 +104,7 @@ describe("gitSpawnEnv", () => {
     })
 
     it("keeps an inherited GIT_SSH_COMMAND and appends the batch flags", () => {
-      // The user's own flags come first, and ssh keeps the first value it sees
-      // for an option, so anything they set explicitly still wins.
+      // ssh keeps the first value it sees for an option, so the user's own flags, which come first, still win.
       process.env.GIT_SSH_COMMAND = "ssh -i /keys/id_work"
       expect(gitSpawnEnv(process.env).GIT_SSH_COMMAND).toBe(`ssh -i /keys/id_work ${SSH_OPTIONS}`)
     })
@@ -156,8 +135,7 @@ describe("gitSpawnEnv", () => {
     ])(
       "runs a plink GIT_SSH (%s) with -batch, since git only adds it for TortoisePlink",
       (gitSsh, expected) => {
-        // GIT_SSH is a bare program run without a shell, so the path is quoted
-        // to stay one word — git still reads plink from its basename.
+        // GIT_SSH is a bare program run without a shell, so the path is quoted to stay one word.
         process.env.GIT_SSH = gitSsh
         expect(gitSpawnEnv(process.env).GIT_SSH_COMMAND).toBe(expected)
       },
@@ -190,7 +168,6 @@ describe("gitSpawnEnv", () => {
   })
 })
 
-/** The `GIT_CONFIG_KEY_<n>` / `GIT_CONFIG_VALUE_<n>` pairs in `env`, in order. */
 function gitConfigEntries(env: Record<string, string | undefined>): Array<[string, string]> {
   const count = Number.parseInt(env.GIT_CONFIG_COUNT ?? "0", 10)
   return Array.from({ length: count }, (_, i) => [
@@ -224,7 +201,6 @@ describe("gitSpawnEnv repository config", () => {
 })
 
 describe("gitSpawnEnv repository config (real git)", () => {
-  // Only the config each test writes, and gitSpawnEnv's, decides the result.
   isolateEnv([
     "GIT_CONFIG_GLOBAL",
     "GIT_CONFIG_SYSTEM",
@@ -245,14 +221,10 @@ describe("gitSpawnEnv repository config (real git)", () => {
     fs.rmSync(tmp, { recursive: true, force: true })
   })
 
-  /** Run git in `cwd`, as itself (`env` undefined) or as Runbooks spawns it. */
   const git = (cwd: string, args: string[], env?: Record<string, string | undefined>) =>
     execFileSync("git", args, { cwd, env: env ?? process.env, stdio: "pipe" }).toString()
 
   it("does not run the command a repository's core.fsmonitor names", () => {
-    // What a <GitClone> block's local checkout can be: a directory someone
-    // else prepared. git runs core.fsmonitor from the work tree's root, so
-    // the command leaves its mark there.
     git(tmp, ["init", "-q"])
     git(tmp, ["config", "core.fsmonitor", "echo ran > fsmonitor-ran; false"])
     const ran = () => fs.existsSync(path.join(tmp, "fsmonitor-ran"))
@@ -261,16 +233,11 @@ describe("gitSpawnEnv repository config (real git)", () => {
     git(tmp, ["ls-files"], gitSpawnEnv(process.env))
     expect(ran()).toBe(false)
 
-    // The same repository does run it for a git without gitSpawnEnv's config,
-    // so the check above can't pass for want of a working command.
     git(tmp, ["status", "--porcelain"])
     expect(ran()).toBe(true)
   })
 
   it("does not take a plain directory of repository files for a repository", () => {
-    // A clone can carry these as committed files, config included, where a
-    // `.git` directory can't be committed. Without safe.bareRepository git
-    // opens the directory as a repository and reads that config.
     const embedded = path.join(tmp, "embedded")
     git(tmp, ["init", "-q", "--bare", embedded])
     fs.mkdirSync(path.join(embedded, "wt"))
@@ -284,8 +251,6 @@ describe("gitSpawnEnv repository config (real git)", () => {
   })
 
   it("does not take a plain directory of repository files above the folder for a repository", () => {
-    // git looks up from its cwd and takes the first repository it meets, so
-    // a folder below such a directory, with no .git of its own, would open it.
     const embedded = path.join(tmp, "embedded")
     const below = path.join(embedded, "wt", "sub")
     git(tmp, ["init", "-q", "--bare", embedded])
@@ -324,7 +289,6 @@ describe("gitSpawnEnv repository config (real git)", () => {
 })
 
 describe("resolveSshCommand (real git)", () => {
-  // Only the config each test writes decides the answer.
   isolateEnv(["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", ...GIT_REPO_LOCATION_ENV])
   let tmp: string
 
@@ -344,9 +308,6 @@ describe("resolveSshCommand (real git)", () => {
     )
 
   it("reads the user's core.sshCommand for the repo it is given, never the repo's own", async () => {
-    // The multi-account setup, kept in the user's config: an includeIf for
-    // the checkout's folder. A command in the checkout's own config is not
-    // the user's to have chosen.
     execFileSync("git", ["init", "-q", tmp], { env: process.env })
     execFileSync("git", ["-C", tmp, "config", "core.sshCommand", "planted-ssh"], {
       env: process.env,
@@ -367,9 +328,6 @@ describe("resolveSshCommand (real git)", () => {
   })
 
   it("never reads a repository's core.sshCommand from a folder inside it", async () => {
-    // A clone into `<working>/.git` makes the working folder a checkout whose
-    // config is the clone's: a later clone that lands in that folder looks
-    // up its ssh command there.
     execFileSync("git", ["init", "-q", tmp], { env: process.env })
     execFileSync("git", ["-C", tmp, "config", "core.sshCommand", "planted-ssh"], {
       env: process.env,
@@ -401,8 +359,6 @@ describe("resolveSshCommand (real git)", () => {
 
 describe("resolveSshCommand timeout", () => {
   it("treats a git config that never answers as unset, and kills it", async () => {
-    // Every clone and push waits on this lookup, so a git stuck reading its
-    // config (say, a home directory on a stalled network share) must not hang them.
     const spawner = makeControlledSpawner()
 
     const result = await Effect.runPromise(
@@ -410,7 +366,6 @@ describe("resolveSshCommand timeout", () => {
         const lookup = yield* Effect.forkChild(
           resolveSshCommand(process.env, "/repo").pipe(Effect.provide(spawner.layer)),
         )
-        // Let the lookup spawn git and register its timeout with the TestClock.
         yield* Effect.promise(
           () =>
             new Promise((resolve) => {
@@ -447,9 +402,6 @@ describe("remote-source resolveRef ssh command (real git)", () => {
   })
 
   it("runs ls-remote over the user's core.sshCommand, in batch mode", async () => {
-    // resolveRef has no repo, so it reads config where git runs. Environment
-    // config outranks every config file, including the one of the checkout
-    // these tests run from.
     const fakeSsh = writeFakeSsh(tmp)
     process.env.GIT_CONFIG_COUNT = "1"
     process.env.GIT_CONFIG_KEY_0 = "core.sshCommand"
@@ -465,7 +417,6 @@ describe("remote-source resolveRef ssh command (real git)", () => {
     const args = fs.readFileSync(fakeSsh.log, "utf8")
     expect(args).toContain(`-i /keys/id_work ${SSH_OPTIONS}`)
     expect(args).toContain("git-upload-pack")
-    // Real git and ssh processes: like the other real-git tests, more than
-    // bun's 5 s default, which a loaded full-suite run can exceed.
+    // Real git and ssh processes: more than bun's 5 s default, which a loaded full-suite run can exceed.
   }, 30_000)
 })

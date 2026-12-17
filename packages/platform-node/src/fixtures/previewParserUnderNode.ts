@@ -1,22 +1,10 @@
-/**
- * Previews read through `nodePreviewParser` under Node, which holds a
- * worker to its `resourceLimits` as Bun does not: for the worker's heap
- * test (`../integration/layers/previewParserHeap.test.ts`), which bundles
- * this and the worker for Node and runs it there.
- *
- * Its arguments are pairs of a worker script and a file holding a text.
- * For each pair, in order, it prints one line of JSON: the type of the
- * preview's tree's root, why the text was refused, or how reading it
- * failed. Then it exits 0, so a worker that ran out of heap did not end
- * this process.
- */
+/** Bun doesn't hold a worker to its resourceLimits, so the heap test runs this under Node. */
 import { readFileSync } from "node:fs"
 import { Effect, ManagedRuntime } from "effect"
 import { LIMITS } from "@runbooks/core/protocol"
 import { PreviewParser } from "@runbooks/core/services/PreviewParser"
 import { nodePreviewParser } from "../layers/NodePreviewParser.ts"
 
-/** The engine's bound on a preview's tree, as JSON. */
 const MOST_TREE_CHARS = 24 * LIMITS.maxPreviewMarkdownChars
 
 const pairs = process.argv.slice(2)

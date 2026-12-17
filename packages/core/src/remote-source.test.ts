@@ -69,7 +69,6 @@ describe("redactSourceCredentials", () => {
       withUserinfo("https", `user:${PASSWORD}`, "github.com/o/r/tree/main/x"),
       "https://github.com/o/r/tree/main/x",
     ],
-    // A token can pose as the username, so an http(s) userinfo goes entirely.
     [withUserinfo("https", "ghp_" + "a".repeat(36), "github.com/o/r"), "https://github.com/o/r"],
     [
       withUserinfo("git::https", `u:${PASSWORD}`, "git.example.com/o/r.git//x?ref=main"),
@@ -93,7 +92,6 @@ describe("redactSourceCredentials", () => {
       "git::https://git.example.com/o/r.git//x",
     ],
     [withUserinfo("ssh", `git:p@${PASSWORD}`, "host/o/r.git"), "ssh://git@host/o/r.git"],
-    // A `?` or `#` before the path leaves no repository, so it can't hide one.
     [
       withUserinfo("https", `user:p#${PASSWORD}`, "git.example.com/o/r"),
       "https://git.example.com/o/r",
@@ -102,7 +100,6 @@ describe("redactSourceCredentials", () => {
       withUserinfo("https", `user:p?${PASSWORD}`, "git.example.com/o/r"),
       "https://git.example.com/o/r",
     ],
-    // Transports parseRemoteSource rejects still reach its error's url field.
     [withUserinfo("ftp", `user:${PASSWORD}`, "host/o/r"), "ftp://host/o/r"],
     [withUserinfo("git::ftp", `user:${PASSWORD}`, "host/o/r"), "git::ftp://host/o/r"],
     [withUserinfo("git+https", `user:${PASSWORD}`, "host/o/r"), "git+https://host/o/r"],
@@ -147,8 +144,7 @@ describe("redactSourceCredentials", () => {
   })
 
   it("keeps the `\\@` of an https URL, whose host ends at the `\\`", () => {
-    // Taking `evil.example\` for userinfo would show a github.com source
-    // for a clone of evil.example.
+    // Taking `evil.example\` for userinfo would show a github.com source for a clone of evil.example.
     const source = "https://evil.example\\@github.com/o/tree/main/x"
     expect(parse(source).host).toBe("evil.example")
     expect(redactSourceCredentials(source)).toBe(source)
@@ -362,9 +358,6 @@ describe("parseRemoteSource", () => {
     })
   })
 
-  // go-getter sources name the ref explicitly (or not at all), so they never
-  // go through resolveRef — the regression was a ref-less
-  // `github.com/o/r//dir` being split as if `dir` were a branch.
   describe("go-getter shorthand", () => {
     it("github.com/owner/repo//path?ref=…", () => {
       expect(parse("github.com/owner/repo//modules/vpc?ref=main")).toEqual({
@@ -586,8 +579,7 @@ describe("parseRemoteSource", () => {
       expect(parseError("github.com/owner/repo//../../etc?ref=main")).toContain(
         "must stay inside the repository",
       )
-      // A literal `../` in a browser URL is collapsed by the URL parser; an
-      // encoded slash survives it and reaches the path check.
+      // A literal `../` in a browser URL is collapsed by the URL parser; an encoded slash survives it.
       expect(parseError("https://github.com/owner/repo/tree/main/x%2F..%2F..%2Fy")).toContain(
         "must stay inside the repository",
       )
@@ -634,10 +626,8 @@ describe("parseRemoteSource", () => {
       `git::user:${PASSWORD}@host/o/r`,
       // A token posing as the user, which the URL parser reads as a scheme.
       `git::${PASSWORD}:x-oauth-basic@github.com/o/r`,
-      // One `/`: the URL parser finds no host ("no repository in …").
       `git::ssh:/git:${PASSWORD}@host/o/r.git`,
     ])("keeps credentials out of the error's url field and message: %s", (input) => {
-      // The url field ends up in logs, like the message.
       const result = Effect.runSync(Effect.result(parseRemoteSource(input)))
       if (result._tag === "Success") throw new Error(`expected ${input} to be rejected`)
       expect(result.failure.url).not.toContain(PASSWORD)
@@ -646,10 +636,6 @@ describe("parseRemoteSource", () => {
     })
   })
 })
-
-// ---------------------------------------------------------------------------
-// resolveRef — picks the longest matching ref from `git ls-remote` output.
-// ---------------------------------------------------------------------------
 
 describe("resolveRef", () => {
   // ls-remote output: <sha>\t<refname>; refs/heads/<branch> or refs/tags/<tag>
@@ -769,13 +755,11 @@ describe("resolveRef", () => {
   describe(`with a listing of ${REF_LIST_MAX_CHARS} characters`, () => {
     const SHA = "a".repeat(40)
     const URL = "https://github.com/o/r.git"
-    /** One branch line of `chars` characters on stdout. */
     const branchOf = (chars: number): OutputLine => ({
       line: `${SHA}\trefs/heads/${"b".repeat(chars - 52)}`,
       source: "stdout",
     })
     const MAIN: OutputLine = { line: `${SHA}\trefs/heads/main`, source: "stdout" }
-    /** git's stderr, which does not count. */
     const WARNING: OutputLine = { line: "w".repeat(1_000), source: "stderr" }
     const resolveWith = async (lines: OutputLine[]) => {
       const spawner = makeRecordingSpawner((_command, args) =>
@@ -804,8 +788,7 @@ describe("resolveRef", () => {
     })
 
     it("counts a character past U+FFFF, such as an emoji, once, not as the two UTF-16 units it takes", async () => {
-      // 9,999,892 emoji after the 52 characters of an id and `refs/heads/`:
-      // the same 10,000,000 characters as above, in 19,999,836 UTF-16 units.
+      // 9,999,892 emoji after the 52 characters of an id and `refs/heads/` are 19,999,836 UTF-16 units.
       const emoji: OutputLine = {
         line: `${SHA}\trefs/heads/${"\u{1f600}".repeat(REF_LIST_MAX_CHARS - 56 - 52)}`,
         source: "stdout",
@@ -859,10 +842,6 @@ describe("resolveRef", () => {
     }
   })
 })
-
-// ---------------------------------------------------------------------------
-// GitHub Enterprise hosts (GHES / ghe.com)
-// ---------------------------------------------------------------------------
 
 describe("parseRemoteSource — GitHub enterprise hosts", () => {
   const parseWith = (url: string, githubHosts?: string[]) =>
@@ -956,9 +935,7 @@ describe("parseRemoteSource — GitHub enterprise hosts", () => {
     expect(result.refAndPath).toBe("main/dir")
   })
 
-  // The GitHub tree/blob shape matches any host, so a plain URL of a GitLab
-  // project nested under a subgroup literally named `tree`/`blob`
-  // (`group/team/blob/project`) must not misparse as GitHub `group/team`.
+  // The GitHub tree/blob shape matches any host: a GitLab `group/team/blob/project` must not misparse as GitHub.
   it("a plain GitLab URL with a `blob`/`tree` subgroup still parses as GitLab", () => {
     const result = parseWith("https://gitlab.com/group/team/blob/project")
     expect(result.owner).toBe("group/team/blob")

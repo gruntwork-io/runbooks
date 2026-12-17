@@ -1,9 +1,3 @@
-/**
- * A log's search strip, as today's LogSearchBar.tsx
- * (web/src/components/mdx/_shared/components/LogSearchBar.tsx), and the
- * icon buttons of the log's bars. The log view owns the search's state and
- * handles Escape.
- */
 import {
   CaseSensitive,
   ChevronDown,
@@ -20,10 +14,9 @@ import { cn } from "@runbooks/ui/cn"
 import { FIND_IGNORE } from "../find/matches.ts"
 import type { Found } from "./logSearch.ts"
 
-/** The search's toggles. */
 export type SearchOption = "matchCase" | "regex" | "onlyMatching"
 
-/** Alt+C, Alt+R and Alt+L flip the toggles, by key position: Alt types other letters on macOS. */
+/** By key position: on macOS, Alt with a letter types another character. */
 const OPTION_KEYS: Partial<Record<string, SearchOption>> = {
   KeyC: "matchCase",
   KeyR: "regex",
@@ -41,7 +34,6 @@ const TOGGLES: ReadonlyArray<{
   { option: "onlyMatching", label: "Show only matching lines", key: "L", Icon: ListFilter },
 ]
 
-/** An icon button named by its text, which only a screen reader reads. */
 export function IconButton({
   ref,
   label,
@@ -58,7 +50,6 @@ export function IconButton({
   readonly Icon: LucideIcon
   readonly pressed?: boolean
   readonly disabled?: boolean
-  /** Leaves focus where it is, as the search strip's buttons leave it in the input. */
   readonly keepFocus?: boolean
   readonly onClick: () => void
 }) {
@@ -84,10 +75,6 @@ export function IconButton({
   )
 }
 
-/**
- * The search strip, laid out like the find-in-page bar: the query, "3 of
- * 38", the toggles, then previous, next and close.
- */
 export function SearchBar({
   query,
   invalid,
@@ -101,7 +88,6 @@ export function SearchBar({
   onClose,
 }: {
   readonly query: string
-  /** The query is a regular expression that doesn't parse. */
   readonly invalid: boolean
   readonly options: Readonly<Record<SearchOption, boolean>>
   readonly found: Found

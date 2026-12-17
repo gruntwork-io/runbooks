@@ -1,45 +1,36 @@
-/**
- * Template in the window, end to end: its test runbook
- * (blocks/template/testdata/generate) opened in place and trusted through
- * the trust prompt, its form filled in, and Generate clicked, with the
- * vendored boilerplate CLI rendering the files into the session's generated
- * folder. Nothing is written before the click, or when the session comes
- * back in a second start of the app. Once generated, a changed input shows
- * what Update would change, and only Update writes it. A variable the form
- * it reads (`inputsId`) has is that form's, read-only. A file named for a
- * block's output waits for that block to run.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
- */
 import fs from "node:fs"
 import path from "node:path"
-import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
+import type { Page } from "@playwright/test"
+import {
+  expect,
+  expectCleanRunbook,
+  test,
+  trust,
+  INSECURE_SESSION_KEY,
+  filesNamed,
+  pageHolds,
+  WIDE_WINDOW,
+  writtenNamed,
+} from "./fixtures.ts"
+import { resizeMainWindow } from "./main-process.ts"
 
 const GENERATE = path.join(import.meta.dirname, "..", "blocks", "template", "testdata", "generate")
-
-/**
- * Lets Linux's hardcoded key encrypt, where there is no secret service, as
- * saved-sessions.spec.ts does: without it the app saves no run there, so
- * none comes back. Other platforms ignore it.
- */
-const INSECURE_KEY = { RUNBOOKS_TEST_INSECURE_SESSION_KEY: "1" }
-
-/** Each file named `name` under the app's session folders, by its path from `userData`. */
-const filesNamed = (userData: string, name: string) =>
-  fs
-    .readdirSync(userData, { recursive: true, encoding: "utf8" })
-    .filter((file) => path.basename(file) === name)
-
-/**
- * Each file named `name` in the sessions' own folders (`v1/sessions/dirs`),
- * by its path from `userData`: not in the renders of what Update would
- * write, which the engine keeps in the sessions' state folders once a
- * block has generated.
- */
-const writtenNamed = (userData: string, name: string) =>
-  filesNamed(userData, name).filter((file) =>
-    file.startsWith(path.join("v1", "sessions", "dirs") + path.sep),
-  )
+const SENSITIVE_NAMES = path.join(
+  import.meta.dirname,
+  "..",
+  "blocks",
+  "template",
+  "testdata",
+  "sensitive-names",
+)
+const SENSITIVE_OUTPUT_NAMES = path.join(
+  import.meta.dirname,
+  "..",
+  "blocks",
+  "template",
+  "testdata",
+  "sensitive-output-names",
+)
 
 test.describe("Template in the window", () => {
   test(
@@ -117,7 +108,7 @@ test.describe("Template in the window", () => {
     launch,
     userDataDir,
   }) => {
-    const first = await launch({ args: [GENERATE], env: INSECURE_KEY })
+    const first = await launch({ args: [GENERATE], env: INSECURE_SESSION_KEY })
     const vpc = first.page.locator("#runbook-block-vpc")
     await trust(first.page)
     await vpc.getByRole("button", { name: "Generate" }).click()
@@ -128,8 +119,7 @@ test.describe("Template in the window", () => {
     fs.writeFileSync(main, "edited by hand\n")
     await first.app.close()
 
-    const second = await launch({ args: [GENERATE], env: INSECURE_KEY })
-    // The session comes back with its run, and the file as the person left it.
+    const second = await launch({ args: [GENERATE], env: INSECURE_SESSION_KEY })
     await expect(second.page.locator("#runbook-block-vpc")).toHaveAttribute("data-status", "Done")
     await expect(second.page.locator("#runbook-block-vpc")).toHaveAttribute(
       "data-outcome",
@@ -181,7 +171,6 @@ test.describe("Template in the window", () => {
     const { page } = await launch({ args: [runbook] })
     await trust(page)
     const app = page.locator("#runbook-block-app")
-    // The form's default, not the template's, and no typing in it.
     const environment = app.getByRole("textbox", { name: "Environment (inherited)" })
     await expect(environment).toHaveValue("prod")
     await expect(environment).not.toBeEditable()
@@ -243,5 +232,141 @@ test.describe("Template in the window", () => {
       expect.stringMatching(/^v1\/sessions\/dirs\/[\w-]+\/generated\/us-east-1\.tf$/),
     ])
     expect(fs.readFileSync(path.join(userDataDir, written[0]!), "utf8")).toBe("plain\n")
+  })
+})
+
+test.describe("Template's names that read a sensitive value, in the window", () => {
+  const generatedFiles = (userDataDir: string, one: string) => {
+    const [written] = writtenNamed(userDataDir, one)
+    if (written === undefined) return []
+    const folder = path.join(userDataDir, path.dirname(written))
+    return fs
+      .readdirSync(folder, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => path.relative(folder, path.join(entry.parentPath, entry.name)))
+      .sort()
+  }
+
+  const generate = async (page: Page, id: string, outcome: "Done" | "Failed") => {
+    const block = page.locator(`#runbook-block-${id}`)
+    await block.getByRole("button", { name: "Generate" }).click()
+    await expect(block).toHaveAttribute("data-status", outcome)
+    return block
+  }
+
+  test("shows a configuration error on each Template whose name reads a sensitive field, naming the name, its template and the field, and generates each plain name", async ({
+    launch,
+    userDataDir,
+  }) => {
+    const TOKEN = "Field-s3cr3t-2"
+    const { app, page } = await launch({ args: [SENSITIVE_NAMES] })
+    await resizeMainWindow(app, WIDE_WINDOW.width, WIDE_WINDOW.height)
+    await expect(page.locator("article.runbook")).toBeVisible()
+    const misconfigured = {
+      own_file: ["{{ .Token }}.txt", ".Token", "templates/own_file"],
+      field_folder: ["{{ .Token }}/inner.txt", ".Token", "templates/field_folder"],
+      derived_part: ["app-{{ .Shout }}.txt", ".Shout", "templates/derived_part"],
+      field_nested: ["keys/deep/{{ .Token }}/a.txt", ".Token", "templates/field_nested"],
+      own_output_folder: ["{{ .Token }}", ".Token", "templates/own_output_folder"],
+      own_each: ["{{ .__each__ }}", "Keys", "templates/own_each"],
+      dyn_url: ["{{ .Token }}.txt", ".Token", "shared", "{{ templateFolder }}/../../{{ .Kind }}"],
+    }
+    for (const [id, parts] of Object.entries(misconfigured)) {
+      const errors = page
+        .locator(`#runbook-block-${id}`)
+        .getByRole("list", { name: "Configuration errors" })
+        .getByRole("listitem")
+      await expect(errors).toHaveCount(1)
+      for (const part of [...parts, "sensitive"]) await expect(errors).toContainText(part)
+    }
+    await expect(page.locator(".issues-errors")).toHaveText("7 errors")
+
+    await trust(page)
+    const cfg = page.locator("#runbook-block-cfg")
+    await cfg.getByTestId("field-Token").locator("input").fill(TOKEN)
+    await cfg.getByTestId("field-Plain").locator("input").fill("plain-value")
+    await cfg.getByRole("button", { name: "Submit" }).click()
+    await expect(cfg).toHaveAttribute("data-status", "Done")
+    await page
+      .locator("#runbook-block-plain_own")
+      .getByTestId("field-Name")
+      .locator("input")
+      .fill("own-plain")
+    for (const id of [
+      "plain_file",
+      "plain_part",
+      "plain_folder",
+      "plain_nested",
+      "plain_output_folder",
+      "plain_derived",
+      "plain_own",
+      "dyn_open",
+    ])
+      await expect(await generate(page, id, "Done")).toHaveAttribute("data-outcome", "success")
+
+    expect(generatedFiles(userDataDir, "a-plain_file.txt")).toEqual(
+      [
+        "a-dyn_open.txt",
+        "open-dyn/open-name.txt",
+        "open-lit/open-name.txt",
+        "a-plain_derived.txt",
+        "a-plain_file.txt",
+        "a-plain_folder.txt",
+        "a-plain_nested.txt",
+        "a-plain_output_folder.txt",
+        "a-plain_own.txt",
+        "a-plain_part.txt",
+        "app-plain-value.txt",
+        "keys/deep/plain-value/a.txt",
+        "loud-PLAIN-VALUE.txt",
+        "out-plain-value/d.txt",
+        "own-own-plain.txt",
+        "plain-value.txt",
+        "plain-value/inner.txt",
+      ].sort(),
+    )
+    expect(await pageHolds(page, TOKEN, "#runbook-block-cfg")).toBe(false)
+  })
+
+  test("fails Generate on each Template whose name reads an output a script marked sensitive, naming the name, its template and the output, and writes nothing, the value nowhere in the window", async ({
+    launch,
+    userDataDir,
+  }) => {
+    const VALUE = "Run-s3cr3t-4"
+    const { app, page } = await launch({ args: [SENSITIVE_OUTPUT_NAMES] })
+    await resizeMainWindow(app, WIDE_WINDOW.width, WIDE_WINDOW.height)
+    await expectCleanRunbook(page)
+    await trust(page)
+    const mint = page.locator("#runbook-block-mint")
+    await mint.getByRole("button", { name: "Run" }).click()
+    await expect(mint).toHaveAttribute("data-status", "Done")
+
+    const READ = "{{ .outputs.mint.key }}"
+    const refused = {
+      run_file: `${READ}.txt`,
+      run_part: `app-${READ}.txt`,
+      run_folder: `${READ}/inner.txt`,
+      run_nested: `keys/deep/${READ}/a.txt`,
+      run_output_folder: READ,
+    }
+    for (const [id, written] of Object.entries(refused)) {
+      const block = await generate(page, id, "Failed")
+      for (const part of [written, `templates/${id}`, ".outputs.mint.key", "sensitive"])
+        await expect(block).toContainText(part)
+    }
+    await expect(page.getByRole("treeitem")).toHaveCount(0)
+    expect(writtenNamed(userDataDir, "a-run_file.txt")).toEqual([])
+    expect(await pageHolds(page, VALUE)).toBe(false)
+
+    await expect(await generate(page, "plain_output", "Done")).toHaveAttribute(
+      "data-outcome",
+      "success",
+    )
+    await expect(page.getByRole("treeitem", { name: "open-value.txt", exact: true })).toBeVisible()
+    expect(generatedFiles(userDataDir, "a-plain_output.txt")).toEqual([
+      "a-plain_output.txt",
+      "open-value.txt",
+    ])
+    expect(await pageHolds(page, VALUE)).toBe(false)
   })
 })

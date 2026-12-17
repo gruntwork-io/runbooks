@@ -11,10 +11,6 @@ afterAll(() => Effect.runSync(Scope.close(scope, Exit.void)))
 
 const HASH = `sha256:${"0".repeat(64)}`
 
-/**
- * The window's commands, from every package's source, showing a session
- * whose trust is `trust`, which counts each forget asked.
- */
 function showing(trust: Record<string, unknown>) {
   const engine = Effect.runSync(
     Scope.provide(makeEngineClient(fakeMain(() => undefined).bridge), scope),

@@ -2,13 +2,8 @@ import { describe, it, expect } from "bun:test"
 import type { Field } from "@runbooks/blocks-core/form"
 import { parseShowWhen, showsOf, showWhenProblems, type ShowWhenVariable } from "./showWhen.ts"
 
-/** A variable as the engine's form gives it to `showsOf`, with its default. */
 type Variable = ShowWhenVariable & { readonly default?: unknown }
 
-/**
- * The variables `showsOf` hides, a condition seeing a shown variable's
- * value in `values`, and a hidden one's default, as the engine's form does.
- */
 const hiddenVariables = (
   variables: ReadonlyArray<Variable>,
   values: Readonly<Record<string, unknown>>,
@@ -94,7 +89,6 @@ describe("showsOf", () => {
 })
 
 describe("showWhenProblems", () => {
-  /** A text field named `name`, `showWhen` its conditions. */
   const text = (name: string, showWhen?: Record<string, string[]>): Field => ({
     name,
     type: "string",

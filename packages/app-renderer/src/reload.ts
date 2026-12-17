@@ -1,9 +1,3 @@
-/**
- * The window asking the engine to reload a block's files, for the frame's
- * "Script changed" notice: what came of the last ask for each block, in a
- * store React reads, and the ask itself. A reload takes effect through the
- * session's events (`DocumentChanged`), which `live.ts` follows.
- */
 import { Effect } from "effect"
 import type {
   BlockView,
@@ -20,31 +14,17 @@ const NOT_RELOADED = failureLines(", so nothing was reloaded")
 
 type BlockId = BlockView["block"]
 
-/** What came of the last ask to reload a block's files. */
 export interface Reloading {
-  /** The hash of the files the block showed, which the ask sent. */
   readonly hash: FilesOnDisk["hash"]
-  /**
-   * The runbook the page drew when the person asked, as `live.ts` read it.
-   * The window reads the runbook again for each `DocumentChanged`, so an
-   * answer holds only until the page draws the runbook that took the
-   * files, or any other (`reloadOver`).
-   */
   readonly drawn: DocumentView | undefined
-  /**
-   * The engine's answer (`ReloadFilesResult`), while it is asked
-   * (`Asking`), or why it gave none (`Failed`).
-   */
   readonly answer:
     | ReloadFilesResult
     | { readonly _tag: "Asking" }
     | { readonly _tag: "Failed"; readonly line: string }
 }
 
-/** What came of the last ask for each block, by id, for React to read (`useSyncExternalStore`). */
 export type ReloadingStore = Store<ReadonlyMap<BlockId, Reloading>>
 
-/** A store that holds nothing until `set` is called. */
 export function makeReloadingStore(): ReloadingStore & {
   readonly set: (block: BlockId, reloading: Reloading) => void
 } {
@@ -56,12 +36,6 @@ export function makeReloadingStore(): ReloadingStore & {
   }
 }
 
-/**
- * What came of the last ask to reload a block's files, while it holds: the
- * ask was for the files the block shows now (`onDisk`), from the page drawn
- * now (`drawn`). A hash alone could hold again: two blocks that name one
- * file can each take it in turn, and the file come back to bytes it had.
- */
 export const reloadOver = (
   reloading: Reloading | undefined,
   onDisk: FilesOnDisk,
@@ -71,11 +45,6 @@ export const reloadOver = (
     ? reloading.answer
     : undefined
 
-/**
- * Asks the engine to reload `block`'s files in `session` at `hash`, the
- * hash of the files the person was shown, and gives its answer. Every
- * failure is a line that says nothing was reloaded.
- */
 export const askToReload = (
   engine: EngineClient,
   session: SessionId,

@@ -1,21 +1,20 @@
-import { describe, expect, it } from "bun:test"
+import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import { assetUrl } from "@runbooks/core/document/assetUrl"
+import { installDom } from "@runbooks/ui/test-dom"
 import { iframeForm, iframePage } from "./block.ts"
 import { IframeView } from "./View.tsx"
 
-// What Iframe's view draws from its props before the person loads the page.
-// Loading and reloading it, which need a click, and what it says to its
-// page, are e2e/iframe.spec.ts's; the rules of what it says are
-// messages.test.ts's.
+const uninstall = installDom()
+afterAll(uninstall)
+const { cleanup, fireEvent, render, screen } = await import("@testing-library/react")
+afterEach(cleanup)
 
 const decodeProps = Schema.decodeUnknownSync(iframePage.props)
 
-/** The window's asset URLs for the session `s1` (the frame binds the core's `assetUrl`). */
 const ASSET = (url: string) => assetUrl(url, "s1")
 
-/** The view of `props`, with the asset URLs `asset` gives. */
 const drawnWith = (props: unknown, asset: (url: string) => string | undefined) =>
   renderToStaticMarkup(<IframeView props={decodeProps(props)} assetUrl={asset} />)
 
@@ -38,6 +37,18 @@ describe("Iframe's view", () => {
     expect(html).not.toContain('aria-label="Reload"')
   })
 
+  it("draws the loaded page's webview with its page, title and size and no security attribute: main locks each guest down", () => {
+    const { container } = render(
+      <IframeView
+        props={decodeProps({ src: "https://example.com/", height: 300 })}
+        assetUrl={ASSET}
+      />,
+    )
+    fireEvent.click(screen.getByText("Load page"))
+    const webview = container.querySelector("webview")
+    expect(webview?.getAttributeNames().sort()).toEqual(["class", "src", "style", "title"])
+  })
+
   it("keeps a long host's end in view: its location is drawn right to left", () => {
     const location = /<span class="([^"]*)" title="[^"]*" data-testid="iframe-location">/.exec(
       drawn({ src: "https://console.aws.amazon.com.signin.evil.example/" }),
@@ -53,7 +64,7 @@ describe("Iframe's view", () => {
     expect(drawn({ src: "./assets/site/index.html" })).not.toContain("Open in browser")
   })
 
-  it("marks a site with today's globe and a page from the assets folder with its file icon", () => {
+  it("marks a site with a globe and a page from the assets folder with its file icon", () => {
     const site = drawn({ src: "https://example.com/" })
     expect(site).toContain("lucide-globe")
     expect(site).not.toContain("lucide-file-code")

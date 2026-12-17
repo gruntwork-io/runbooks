@@ -1,9 +1,6 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { installDom } from "../testDom.ts"
 
-// Find in page's matching, painting and scrolling, over a jsdom page.
-// jsdom lays nothing out, so a test that needs a box gives it one
-// (`withLayout`), and it has no Custom Highlight API (`withHighlights`).
 const uninstall = installDom()
 afterAll(uninstall)
 const {
@@ -58,7 +55,6 @@ describe("findTextRanges", () => {
   })
 
   it("reads a space in the query as any run of whitespace", () => {
-    // A paragraph's text node keeps the markdown's soft line breaks, which draw as one space.
     const root = mount("<p>deploy the\nlambda   function</p>")
     expect(texts(findTextRanges(root, "the lambda function"))).toEqual(["the\nlambda   function"])
   })
@@ -101,8 +97,7 @@ describe("findTextRanges", () => {
   })
 
   it("leaves out text directly inside a closed <details>, which draws only its summary", () => {
-    // MDX writes a one-line <details> this way, and Chromium's checkVisibility
-    // is true for the closed <details>, as its summary is drawn.
+    // Chromium's checkVisibility is true for a closed <details>, as its summary is drawn; MDX writes one this way.
     const root = mount("<details><summary>s zzq</summary>zzq</details>")
     const closed = findTextRanges(root, "zzq")
     expect(closed.map((r) => r.startContainer.parentElement?.tagName)).toEqual(["SUMMARY"])
@@ -145,7 +140,6 @@ describe("indexAtOrAfter", () => {
   })
 })
 
-/** A rect in window coordinates, for jsdom, which has none. */
 function box(top: number, left: number, width: number, height: number): DOMRect {
   const rect = {
     top,
@@ -175,7 +169,6 @@ describe("firstMatchInView", () => {
     expect(firstMatchInView([])).toBe(-1)
   })
 
-  /** Four matches: above the view, under the bar, at `nextTop`, and 2000px down. */
   function matches(nextTop: number): Range[] {
     const root = mount("<p>needle</p><p>needle</p><p>needle</p><p>needle</p>")
     const ranges = findTextRanges(root, "needle")
@@ -190,7 +183,6 @@ describe("firstMatchInView", () => {
 
   it("passes over a match above the view, and one under the find bar for the next on screen", () => {
     expect(firstMatchInView(matches(300), BAR)).toBe(2)
-    // Nothing in the way: the match at the top of the view.
     expect(firstMatchInView(matches(300))).toBe(1)
   })
 
@@ -206,17 +198,12 @@ describe("firstMatchInView", () => {
     Reflect.set(pane, "getBoundingClientRect", () => box(100, 0, 1000, 400))
     Object.defineProperty(pane, "clientHeight", { value: 400 })
     const ranges = findTextRanges(root, "needle")
-    // The first is scrolled above the pane's top, though still inside the window.
     withLayout(ranges, [box(60, 10, 50, 20), box(150, 10, 50, 20), box(600, 10, 50, 20)])
     expect(firstMatchInView(ranges)).toBe(1)
   })
 })
 
 describe("scrollRangeIntoView", () => {
-  /**
-   * A 400px-high pane at the top of the window, scrolled 500px, and a match
-   * on its first line in view at `left`. The match moves as the pane scrolls.
-   */
   function scrolledPane(left: number) {
     const root = mount('<div style="overflow-y: auto"><p>needle</p></div>')
     const pane = root.firstElementChild as HTMLElement
@@ -283,7 +270,6 @@ class FakeHighlight extends Set<Range> {
   priority = 0
 }
 
-/** Installs a highlight registry for `check`, and takes it away after. */
 function withHighlights(check: (registry: Map<string, FakeHighlight>) => void): void {
   const registry = new Map<string, FakeHighlight>()
   Reflect.set(CSS, "highlights", registry)
@@ -307,7 +293,6 @@ describe("paintHighlights", () => {
       expect([...active]).toEqual([ranges[1]!])
       expect(active.priority).toBeGreaterThan(registry.get(FIND_MATCH_HIGHLIGHT)!.priority)
 
-      // No current match: the matches, and nothing over them.
       paintHighlights(ranges, -1)
       expect(registry.get(FIND_MATCH_HIGHLIGHT)!.size).toBe(3)
       expect(registry.get(FIND_ACTIVE_HIGHLIGHT)!.size).toBe(0)

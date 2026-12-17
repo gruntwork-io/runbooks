@@ -1,10 +1,3 @@
-/**
- * The reference graph: each reference a block makes, checked against the
- * block it names, as edges between block indices. A reference is a
- * configuration error when it names no block, names a block without the
- * capability its prop needs, reads an output key the block does not
- * declare, or closes a cycle.
- */
 import type { BlockId, Capability } from "@runbooks/blocks-core/contract"
 import { type AnyBlock, blocksOf, providesOf, type Registry } from "@runbooks/blocks-core/registry"
 import type { BlockErrorCode, Span } from "./configError.ts"
@@ -12,62 +5,28 @@ import type { Edge, EdgeSource, NodeFields } from "./document.ts"
 import { said, saidInCode, saidPath } from "../domain/boilerplate/said.ts"
 import { nearest } from "./nearest.ts"
 
-/**
- * A block as the graph checks references against it, before they decide
- * whether it is configured: its registry block, and its props, undefined
- * when they don't decode.
- */
 export interface GraphBlock extends Pick<NodeFields, "index" | "tag" | "id" | "idAsWritten"> {
   readonly block: AnyBlock
   readonly props: unknown
 }
 
-/** One reference as the author wrote it, before the block it names is looked up. */
 export interface WrittenReference {
-  /** The index of the block that reads. */
   readonly from: number
-  /**
-   * The prop the reference is written in, or that names the file it is in.
-   * Absent for a file no prop holds as written.
-   */
   readonly prop?: string
   readonly target: BlockId
-  /** The target's id as written, for messages. */
   readonly targetAsWritten: string
   readonly source: EdgeSource
-  /** In the runbook, or in `inFile` when there is one. */
   readonly span: Span
-  /**
-   * In text the block only shows: checked as any reference is, but making
-   * no edge, so nothing waits for it.
-   */
   readonly shown?: true
-  /**
-   * A show condition's (`BlockNode.showWhen`), so also `shown`. It may not
-   * name its own block, nor read an output its block declares sensitive:
-   * nothing secret decides what shows.
-   */
+  readonly filledIn?: true
   readonly condition?: true
-  /**
-   * An `*AuthId`'s: the scope of the credential block it may name
-   * (`CredentialBlock.scope`). Another block, even one that gives
-   * environment variables, is a configuration error.
-   */
   readonly scope?: string
-  /** A file a block names, when the reference is written in it. */
   readonly inFile?: {
-    /** Relative to the runbook's folder, for messages. */
     readonly path: string
-    /** As error locations name it. */
     readonly location: string
   }
 }
 
-/**
- * Reports one configuration error at a reference, in the block at `index`,
- * the reading block. The message is built only if the document lists the
- * error (`FoundErrors`): a file holds hundreds of thousands of reads.
- */
 export type Report = (
   code: BlockErrorCode,
   message: () => string,
@@ -75,14 +34,12 @@ export type Report = (
   more: {
     readonly block: { readonly tag: string; readonly id?: string }
     readonly prop?: string
-    /** The nearest name, searched for only if the document lists the error (`FoundErrors`). */
     readonly suggestion?: () => string | undefined
     readonly index: number
     readonly file?: string
   },
 ) => void
 
-/** What a block with the capability does, as it reads after "which doesn't". */
 const DOES: Record<Capability, string> = {
   values: "give values",
   run: "run",
@@ -91,14 +48,6 @@ const DOES: Record<Capability, string> = {
   repository: "give a repository",
 }
 
-/**
- * The edges `references` make between `blocks`, each reference that fails
- * reported and left out, and each `shown` one checked alone. Two
- * references with the same source between the same blocks make one edge,
- * at the first. Each reference is checked as it is taken from `references`
- * and held no longer, unless it makes an edge, so a caller that makes them
- * as they are asked for holds only those.
- */
 export function referenceGraph(
   blocks: ReadonlyArray<GraphBlock>,
   references: Iterable<WrittenReference>,
@@ -113,9 +62,9 @@ export function referenceGraph(
   const ids = blocks.flatMap((node) => (node.idAsWritten === undefined ? [] : [node.idAsWritten]))
 
   const edges: Edge[] = []
-  /** The reference each edge came from, by the edge's position. */
   const madeBy: WrittenReference[] = []
-  const seen = new Set<string>()
+  const seen = new Map<string, number>()
+  const unread = new Map<number, Unread>()
   for (const reference of references) {
     const from = blocks[reference.from]
     if (from === undefined) continue
@@ -145,25 +94,31 @@ export function referenceGraph(
       )
       continue
     }
-    if (!fits(reference, from, target, registry, report)) continue
+    if (!fits(reference, from, target, registry, report, unread)) continue
     if (reference.shown) continue
     const key = `${reference.from} ${target.index} ${JSON.stringify(reference.source)}`
-    if (seen.has(key)) continue
-    seen.add(key)
+    const known = seen.get(key)
+    if (known !== undefined) {
+      const { filledIn: _, ...rest } = edges[known]!
+      if (!reference.filledIn) edges[known] = rest
+      continue
+    }
+    seen.set(key, edges.length)
     edges.push({
       from: reference.from,
       to: target.index,
       source: reference.source,
       file: reference.inFile?.location ?? file,
       span: reference.span,
+      ...(reference.filledIn ? { filledIn: true } : {}),
     })
     madeBy.push(reference)
   }
+  reportUndeclared(unread, report)
   reportCycles(blocks, edges, madeBy, report)
   return edges
 }
 
-/** "`dependsOn` on <Command id="deploy"> names "setup"", or the template it reads. */
 function what(reference: WrittenReference, from: GraphBlock): string {
   const { source, prop, targetAsWritten, inFile } = reference
   const where =
@@ -179,7 +134,6 @@ function what(reference: WrittenReference, from: GraphBlock): string {
     : `${where} reads {{ .outputs.${target}.${said(source.key)} }}`
 }
 
-/** `<Run id="deploy">`, or `<Run>` for a block without an id: its id quoted (`said`). */
 export function blockName(node: Pick<NodeFields, "tag" | "idAsWritten">): string {
   return node.idAsWritten === undefined
     ? `<${node.tag}>`
@@ -195,13 +149,20 @@ function at(reference: WrittenReference, from: GraphBlock) {
   }
 }
 
-/** Whether `target` gives what `reference` needs: its capability, or the output key it reads. */
+interface Unread {
+  readonly target: GraphBlock
+  readonly declared: ReadonlyArray<string>
+  readonly keys: string[]
+  readonly readers: Array<{ readonly reference: WrittenReference; readonly from: GraphBlock }>
+}
+
 function fits(
   reference: WrittenReference,
   from: GraphBlock,
   target: GraphBlock,
   registry: Registry,
   report: Report,
+  unread: Map<number, Unread>,
 ): boolean {
   const { source } = reference
   const { block } = target
@@ -234,7 +195,6 @@ function fits(
     )
     return false
   }
-  // Its props did not decode, which is reported; there is nothing to check against.
   if (target.props === undefined) return true
   const outputs = block.class === "display" ? {} : block.outputs(target.props)
   const declared = Object.keys(outputs)
@@ -251,21 +211,71 @@ function fits(
     )
     return false
   }
-  report(
-    "undeclaredOutput",
-    () =>
-      `${what(reference, from)}, and ${blockName(target)} doesn't declare \`${saidInCode(source.key)}\`. ${
-        declared.length > 0
-          ? `It declares: ${declared.map((key) => `\`${saidInCode(key)}\``).join(", ")}.`
-          : "It declares no outputs."
-      }`,
-    reference.span,
-    { ...at(reference, from), suggestion: () => nearest(source.key, declared) },
-  )
+  const entry = unread.get(target.index) ?? { target, declared, keys: [], readers: [] }
+  if (!entry.keys.includes(source.key)) entry.keys.push(source.key)
+  entry.readers.push({ reference, from })
+  unread.set(target.index, entry)
   return false
 }
 
-/** Each tag whose block, or one of whose blocks, passes `test`, as `<Tag>`, sorted. */
+function reportUndeclared(unread: ReadonlyMap<number, Unread>, report: Report): void {
+  for (const { target, declared, keys, readers } of unread.values()) {
+    const message = undeclaredMessage(target, declared, keys)
+    const [only, ...more] = keys
+    for (const { reference, from } of readers) {
+      report("undeclaredOutput", () => message, reference.span, {
+        ...at(reference, from),
+        suggestion: () =>
+          only !== undefined && more.length === 0 ? nearest(only, declared) : undefined,
+      })
+    }
+  }
+}
+
+const MAX_LISTED_OUTPUTS = 10
+const LISTED_CHARS = 450
+const OUTPUT_NAME = /^[A-Za-z_]\w{0,59}$/
+
+function undeclaredMessage(
+  target: GraphBlock,
+  declared: ReadonlyArray<string>,
+  keys: ReadonlyArray<string>,
+): string {
+  return `${blockName(target)} doesn't declare ${listed(keys)}, which other blocks read. ${
+    declared.length > 0 ? `It declares: ${listed(declared)}.` : "It declares no outputs."
+  }${declareIt(target, declared, keys)}`
+}
+
+function listed(keys: ReadonlyArray<string>): string {
+  const shown: string[] = []
+  let chars = 0
+  for (const key of keys) {
+    const item = `\`${saidInCode(key)}\``
+    if (shown.length > 0 && chars + item.length > LISTED_CHARS) break
+    shown.push(item)
+    chars += item.length + 2
+  }
+  const rest = keys.length - shown.length
+  return rest > 0 ? `${shown.join(", ")} and ${rest} more` : shown.join(", ")
+}
+
+function declareIt(
+  target: GraphBlock,
+  declared: ReadonlyArray<string>,
+  keys: ReadonlyArray<string>,
+): string {
+  const prop = target.block.outputsProp?.(target.props)
+  if (prop === undefined) return ""
+  const all = [...declared, ...keys]
+  const them = keys.length === 1 ? "it" : "them"
+  if (all.length > MAX_LISTED_OUTPUTS || !all.every((each) => OUTPUT_NAME.test(each)))
+    return ` To declare ${them}, add the names to \`${prop}\` on ${blockName(target)}.`
+  const list = `${prop}={[${all.map((each) => `"${each}"`).join(", ")}]}`
+  return declared.length > 0
+    ? ` To declare ${them}, write \`${list}\` on ${blockName(target)}.`
+    : ` To declare ${them}, add \`${list}\` to ${blockName(target)}.`
+}
+
 function tagsWhere(registry: Registry, test: (block: AnyBlock) => boolean): ReadonlyArray<string> {
   return Object.keys(registry)
     .filter((tag) => blocksOf(registry, tag).some(test))
@@ -273,20 +283,22 @@ function tagsWhere(registry: Registry, test: (block: AnyBlock) => boolean): Read
     .map((tag) => `<${tag}>`)
 }
 
-/** Whether `block` is a credential block of `scope`. */
 function fills(block: AnyBlock, scope: string): boolean {
   return block.class === "credential" && block.scope === scope
 }
 
-/** Whether `block` gives `capability` to blocks that name it (`providesOf`). */
+export function referenceCapabilities(
+  block: AnyBlock,
+): ReadonlyArray<readonly [prop: string, capability: Capability]> {
+  return Object.entries(block.references).flatMap(([prop, reference]) =>
+    typeof reference === "string" ? [[prop, reference] as const] : [],
+  )
+}
+
 export function provides(block: AnyBlock, capability: Capability): boolean {
   return providesOf(block).includes(capability)
 }
 
-/**
- * One error for each cycle: each set of blocks that wait for each other,
- * at the first of them in the file, naming the shortest loop through it.
- */
 function reportCycles(
   blocks: ReadonlyArray<GraphBlock>,
   edges: ReadonlyArray<Edge>,
@@ -320,7 +332,6 @@ function reportCycles(
   }
 }
 
-/** Tarjan's algorithm: the sets of nodes that can each reach every other one in the set. */
 function stronglyConnected(
   size: number,
   edges: ReadonlyArray<Edge>,
@@ -363,7 +374,6 @@ function stronglyConnected(
   return components
 }
 
-/** The edges of the shortest path from `start` back to itself inside `members`, or none. */
 function shortestLoop(
   start: number,
   members: ReadonlySet<number>,

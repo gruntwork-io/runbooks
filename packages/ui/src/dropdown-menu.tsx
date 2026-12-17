@@ -1,3 +1,29 @@
+/*!
+ * Adapted from https://github.com/shadcn-ui/ui
+ *
+ * MIT License
+ *
+ * Copyright (c) 2023 shadcn
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
 import * as React from "react"
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu"
 import { CheckIcon, ChevronRightIcon, CircleIcon } from "lucide-react"
@@ -20,15 +46,7 @@ function DropdownMenuTrigger({
   return <DropdownMenuPrimitive.Trigger data-slot="dropdown-menu-trigger" {...props} />
 }
 
-/**
- * A menu's content. It leaves a pointerdown on its own trigger, which its
- * `aria-labelledby` names, to the trigger, which opens and closes the menu
- * on pointerdown. A closing menu stays on the page while it fades out
- * (animate-out), and Radix keeps it listening for a click outside it until
- * then: without this, a click on the trigger in that time opened the menu
- * and the closing one took the same pointerdown as a click outside it and
- * closed it again at once, so a second Download Logs, say, opened nothing.
- */
+/** Workaround: Radix DropdownMenu 2.2.1's fading menu takes a trigger press as an outside click, lacking Popover's trigger check (https://github.com/radix-ui/primitives/blob/925c88b773bb32aecf1b52a296a1a21ba7a720b9/packages/react/dropdown-menu/src/dropdown-menu.tsx#L198-L203). */
 function DropdownMenuContent({
   className,
   sideOffset = 4,

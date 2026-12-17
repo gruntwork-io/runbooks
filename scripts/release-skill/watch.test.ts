@@ -6,12 +6,6 @@ import {
   watchPage,
 } from "../../.claude/skills/release/capture-checks.ts"
 
-/**
- * The page's side of a recording's watch for private text
- * (.claude/skills/release/capture-checks.ts), in the kit's jsdom page. A
- * recording's frames show the page between the watch's reads, so each way
- * the watch reads is tested on a line shown only between two of them.
- */
 const uninstall = installDom()
 afterAll(uninstall)
 // jsdom lays nothing out, so it has no innerText: the text shown, here, is the text in the page.
@@ -22,19 +16,16 @@ Object.defineProperty(HTMLElement.prototype, "innerText", {
   },
 })
 
-// A made-up machine's, not this one's.
 const patterns = privateTextOf({
   home: "/Users/grace",
   user: "grace",
   host: "grace-mbp.local",
 }).map(({ pattern }) => ({ source: pattern.source, flags: pattern.flags }))
 
-/** Lets the page run what it has queued: a MutationObserver's callback, and a timer's turn. */
 const settle = () =>
   new Promise((resolve) => {
     setTimeout(resolve, 0)
   })
-/** Waits for the page's next animation frame. */
 const nextFrame = () =>
   new Promise((resolve) => {
     requestAnimationFrame(resolve)

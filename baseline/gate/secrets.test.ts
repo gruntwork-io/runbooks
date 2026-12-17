@@ -1,5 +1,3 @@
-// The auth specs' secret check (e2e/secrets.ts). The e2e specs run only in
-// CI's E2E job, and unit tests skip e2e/, so its own tests are here.
 import { afterAll, describe, expect, it } from "bun:test"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -7,10 +5,8 @@ import path from "node:path"
 import { filesHolding, secretsIn } from "../../e2e/secrets.ts"
 
 const SECRET = "fake-aws-secret-0001"
-/** A secret with every character URL and JSON escape. */
 const ODD = 'a/b"c d\\e+f\n'
 
-/** `secret` base64-encoded after `prefix` and before more of a value, as a store keeps it. */
 const base64After = (prefix: string, secret: string) =>
   Buffer.from(`${prefix}${secret}"}`, "utf8").toString("base64")
 

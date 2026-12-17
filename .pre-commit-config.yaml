@@ -3,10 +3,6 @@ repos:
     hooks:
       - id: docs-spellcheck
         name: Spellcheck docs
-        # docs/package.json's "spellcheck" script, at its cspell version,
-        # without needing a `bun install` in docs/ first. The files it checks
-        # are docs/cspell.json's "files"; `files` below matches each of them
-        # (scripts/docs/spellcheck.test.ts).
         entry: bash -c 'cd docs && bunx --bun cspell@10.5.2 --no-progress'
         language: system
         files: ^(docs/src/content/.*\.(md|mdx)|blocks/[^/]+/docs\.mdx)$

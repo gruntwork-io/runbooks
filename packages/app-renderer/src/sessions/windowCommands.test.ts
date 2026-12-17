@@ -15,7 +15,6 @@ afterAll(() => Effect.runSync(Scope.close(scope, Exit.void)))
 
 const SESSION_COMMANDS: Array<string> = ["switchSession", "renameSession", "resetSession"]
 
-/** What each command asked of the sessions: the requests' listeners, in order. */
 function asked(requests: SessionRequests): string[] {
   const heard: string[] = []
   stops.push(requests.onSwitchSession(() => heard.push("switch")))
@@ -24,7 +23,6 @@ function asked(requests: SessionRequests): string[] {
   return heard
 }
 
-/** The window's commands, from every package's source, as the page makes them. */
 function windowCommands() {
   const engine = Effect.runSync(
     Scope.provide(makeEngineClient(fakeMain(() => undefined).bridge), scope),
@@ -32,7 +30,6 @@ function windowCommands() {
   return makeWindowCommands(engine)
 }
 
-/** The window's commands with a runbook open: it publishes its places (`navigation.ts`). */
 function withRunbook() {
   const commands = windowCommands()
   commands.publish("navigation", {
@@ -75,7 +72,7 @@ describe("the sessions package's window commands", () => {
     expect(heard).toEqual(["switch"])
   })
 
-  it("are the Header menu's Session section, as today's: Switch Session… always, Rename Session, Reset Session and Close Runbook while a runbook is open", () => {
+  it("are the Header menu's Session section: Switch Session… always, Rename Session, Reset Session and Close Runbook while a runbook is open", () => {
     const listed = (commands: ReturnType<typeof windowCommands>) =>
       commands
         .commands(commands.now())

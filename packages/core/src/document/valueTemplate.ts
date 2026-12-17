@@ -1,42 +1,23 @@
-/**
- * Text whose `{{ }}` name values, as a block's `env` values are written:
- * `{{ .inputs.<name> }}` and `{{ .outputs.<block>.<key> }}`. It is the part
- * of Go's template language whose result needs no template engine: text,
- * references, template comments, string constants (`{{ "{{" }}`,
- * ``{{`{{.Names}}`}}``), and the `{{-` and `-}}` trims, which drop the white
- * space beside them. Any other action (`if`, a pipe, a function) is refused.
- *
- * The same reading of the actions serves the fill of the text a block shows
- * and a credential block's props (fill.ts), which also takes today's
- * conditionals: `if`, `else if`, `else` and `end`, with `eq` and `ne`.
- */
 import { Redacted, Result, Schema } from "effect"
 import { BlockId, type BlockOutputs, type TaskValues } from "@runbooks/blocks-core/contract"
-import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
+import { type FieldValue, isTemplateTrue, templateText } from "@runbooks/blocks-core/form"
+import { maskOutput } from "../domain/exec/outputValues.ts"
 
-/**
- * How a template names a form's values: `inputs`, only under `.inputs`, as
- * a block's props, the text it shows and its `env` do; `boilerplate`, also
- * by name at the top (`.Name`, `.Tags.env`), as a boilerplate config's
- * defaults and a template's files do. `.inputs` and `.outputs` are never a
- * name.
- */
 export type ValueNames = "inputs" | "boilerplate"
 
-/** A reference to a value, as an action or a condition holds it. */
-type Reference =
-  /** `.inputs.<name>`, or a map field's key: `.inputs.tags.env`. */
+export type Reference =
   | { readonly _tag: "Input"; readonly path: ReadonlyArray<string> }
-  | { readonly _tag: "Output"; readonly block: BlockId; readonly key: string }
+  | {
+      readonly _tag: "Output"
+      readonly block: BlockId
+      readonly blockAsWritten: string
+      readonly key: string
+    }
 
-/** What a condition compares: a reference's value, or a double-quoted string's text. */
 export type Operand = Reference | { readonly _tag: "Constant"; readonly text: string }
 
-/** An `if` condition as today's app evaluates it in the text a block shows. */
 export type Condition =
-  /** True as Go's `if` decides on the operand's value (`isTemplateTrue`): not false, 0, or an empty text, list or map. */
   | { readonly _tag: "Set"; readonly operand: Operand }
-  /** `eq` (`equal`) or `ne` of two operands. */
   | {
       readonly _tag: "Compare"
       readonly equal: boolean
@@ -44,60 +25,42 @@ export type Condition =
       readonly right: Operand
     }
 
-/** What an action holds. */
 export type ActionHolds =
   | { readonly _tag: "Comment" }
-  /** A string constant: its text. */
   | { readonly _tag: "Constant"; readonly text: string }
   | Reference
-  /** `if` or `else if` with a condition the fill evaluates (fill.ts). */
   | { readonly _tag: "If"; readonly elseIf: boolean; readonly condition: Condition }
   | { readonly _tag: "Else" }
   | { readonly _tag: "End" }
-  /** Anything else: another condition, a pipe, a function, or text for another tool. */
   | { readonly _tag: "Other" }
 
-/** One `{{ }}` action in a text. */
 export interface TemplateAction {
   readonly _tag: "Action"
-  /** The index of its `{{`, and the index after its `}}`. */
   readonly start: number
   readonly end: number
-  /** As written, from `{{` to `}}`. */
   readonly written: string
   readonly trimBefore: boolean
   readonly trimAfter: boolean
   readonly holds: ActionHolds
 }
 
-/** A `{{` with no `}}` after it. */
 export interface UnclosedAction {
   readonly _tag: "Unclosed"
   readonly start: number
 }
 
-/** Where an action is in a template: its code runs from `codeStart` to `codeEnd`, its trim markers left out. */
 export interface ActionSpan {
   readonly _tag: "Action"
-  /** The index of its `{{`. */
   readonly start: number
   readonly codeStart: number
   readonly codeEnd: number
-  /** The index after its `}}`. */
   readonly end: number
   readonly trimBefore: boolean
   readonly trimAfter: boolean
 }
 
-/**
- * Where each action in `text` is, in order, as Go reads them: a `}}` inside
- * a string constant or a comment does not close its action, and a trim
- * marker is a `-` with a space on its inner side. An unclosed `{{` is
- * followed by the actions after it, as text that is not a template would
- * read. Every reader of a template's actions reads them here.
- */
+/** Every reader of the `{{ }}` actions in a runbook's own text reads them here. */
 export function* actionSpans(text: string): Generator<ActionSpan | UnclosedAction> {
-  // How the scans for each action's end have read the text (`actionEnd`), made once there is a `{{`.
   let taken: Uint8Array | undefined
   let at = 0
   while (true) {
@@ -126,7 +89,17 @@ export function* actionSpans(text: string): Generator<ActionSpan | UnclosedActio
   }
 }
 
-/** Each action in `text`, in order, as `actionSpans` finds them, with what each holds, its values named as `names` says. */
+export function maskActions(text: string, mask: string): string {
+  let masked = ""
+  let at = 0
+  for (const span of actionSpans(text)) {
+    if (span._tag !== "Action") continue
+    masked += text.slice(at, span.start) + mask.repeat(span.end - span.start)
+    at = span.end
+  }
+  return masked + text.slice(at)
+}
+
 export function* templateActions(
   text: string,
   names: ValueNames = "inputs",
@@ -149,86 +122,340 @@ export function* templateActions(
   }
 }
 
-/** A reference to a value, and the index of its `{{` in the template. */
-export interface ValueReference {
-  /** As written, for a message. */
-  readonly written: string
-  readonly at: number
-  readonly source: Extract<ActionHolds, { readonly _tag: "Input" | "Output" }>
-}
-
-/** A template's text, in order, with each reference apart. */
-export type TemplatePart =
-  | { readonly _tag: "Text"; readonly text: string }
-  | ({ readonly _tag: "Reference" } & ValueReference)
-
-/** Why a template cannot be filled in, and the index in it where that starts. */
 export interface TemplateProblem {
   readonly at: number
   readonly message: string
 }
 
-/**
- * The template as text and references, its trims applied and its comments
- * and constants made text. The first action Runbooks cannot fill in, or an
- * unclosed `{{`, is the problem.
- */
-export function parseValueTemplate(
-  template: string,
-): Result.Result<ReadonlyArray<TemplatePart>, TemplateProblem> {
-  const parts: TemplatePart[] = []
-  let text = ""
+export interface TemplatePolicy {
+  readonly names: ValueNames
+  readonly conditions: boolean
+  readonly strict: boolean
+}
+
+export const ENV_POLICY: TemplatePolicy = { names: "inputs", conditions: true, strict: true }
+export const SHOWN_POLICY: TemplatePolicy = { names: "inputs", conditions: true, strict: false }
+export const DEFAULT_POLICY: TemplatePolicy = {
+  names: "boilerplate",
+  conditions: true,
+  strict: false,
+}
+export const ONE_VALUE_POLICY: TemplatePolicy = { names: "inputs", conditions: false, strict: true }
+
+export interface Ref {
+  readonly _tag: "Ref"
+  readonly source: Reference
+  readonly written: string
+  readonly code: string
+  readonly at: number
+  readonly trimBefore: boolean
+  readonly trimAfter: boolean
+}
+
+export interface Arm {
+  readonly condition: Condition
+  readonly at: number
+  readonly body: TemplateBody
+}
+
+export type TemplateNode =
+  | { readonly _tag: "Text"; readonly text: string }
+  | Ref
+  | {
+      readonly _tag: "If"
+      readonly arms: ReadonlyArray<Arm>
+      readonly otherwise: TemplateBody | undefined
+    }
+  | {
+      readonly _tag: "Written"
+      readonly text: string
+      readonly refs: ReadonlyArray<Reference>
+      /** `refs` come from a search of an action Runbooks does not read, not from a value or condition it does. */
+      readonly scanned: boolean
+    }
+
+export type TemplateBody = ReadonlyArray<TemplateNode>
+
+export interface Template {
+  readonly nodes: TemplateBody
+  readonly unclosed: boolean
+}
+
+const MAX_DEPTH = 100
+
+const GUIDE =
+  'A `{{ }}` may hold a value, `{{ .inputs.<name> }}` or `{{ .outputs.<block>.<key> }}`, or `if`, `else if`, `else` and `end`, with a value, or `eq` or `ne` of two values, as the condition. To write `{{` as text, write `{{ "{{" }}`.'
+
+const problemAt = (at: number, kind: string, guide = false): TemplateProblem => ({
+  at,
+  message: `The \`{{ }}\` at character ${at + 1} is ${kind}${guide ? `, which Runbooks can't use here. ${GUIDE}` : "."}`,
+})
+
+function refusedKind(code: string): string {
+  const bare = blankConstants(code)
+  if (/^(if|else\s+if)\b/.test(bare))
+    return "an if whose condition is not a value, or `eq` or `ne` of two values"
+  if (bare.includes("|")) return "a pipe"
+  const word = /^[A-Za-z_]\w*/.exec(bare)?.[0]
+  if (word === "eq" || word === "ne") return "an `eq` or `ne` outside an if"
+  if (word !== undefined) return "a function other than `eq` or `ne`"
+  return "a name that is not an input or an output"
+}
+
+function pairing(actions: ReadonlyArray<TemplateAction>): TemplateProblem | undefined {
+  const open: Array<{ readonly at: number; otherwise: boolean }> = []
+  for (const { holds, start } of actions) {
+    if (holds._tag === "If" && !holds.elseIf) {
+      if (open.length >= MAX_DEPTH) return problemAt(start, `an if inside ${MAX_DEPTH} others`)
+      open.push({ at: start, otherwise: false })
+    } else if (holds._tag === "If" || holds._tag === "Else") {
+      const top = open.at(-1)
+      const word = holds._tag === "If" ? "an else if" : "an else"
+      if (top === undefined) return problemAt(start, `${word} outside an if`)
+      if (top.otherwise) return problemAt(start, `${word} after an else`)
+      if (holds._tag === "Else") top.otherwise = true
+    } else if (holds._tag === "End" && open.pop() === undefined)
+      return problemAt(start, "an end outside an if")
+  }
+  const last = open.at(-1)
+  return last === undefined ? undefined : problemAt(last.at, "an if with no end")
+}
+
+type Item =
+  | { readonly _tag: "Text"; text: string }
+  | { readonly _tag: "Action"; readonly action: TemplateAction }
+
+interface Frame {
+  readonly parent: TemplateNode[]
+  readonly arms: Arm[]
+  condition: Condition
+  at: number
+  body: TemplateNode[]
+  otherwise: TemplateNode[] | undefined
+}
+
+export function parseTemplate(
+  text: string,
+  policy: TemplatePolicy,
+): Result.Result<Template, TemplateProblem> {
+  const items: Item[] = []
   let at = 0
-  for (const action of templateActions(template)) {
-    if (action._tag === "Unclosed")
-      return Result.fail({ at: action.start, message: "A `{{` is not closed with `}}`." })
-    const before = template.slice(at, action.start)
-    text += action.trimBefore ? before.replace(TRAILING_SPACE, "") : before
+  let unclosed = false
+  for (const action of templateActions(text, policy.names)) {
+    if (action._tag === "Unclosed") {
+      if (policy.strict)
+        return Result.fail({
+          at: action.start,
+          message: `The \`{{\` at character ${action.start + 1} is not closed with \`}}\`.`,
+        })
+      unclosed = true
+      continue
+    }
+    items.push({ _tag: "Text", text: text.slice(at, action.start) }, { _tag: "Action", action })
     at = action.end
-    if (action.trimAfter) at += (LEADING_SPACE.exec(template.slice(at))?.[0] ?? "").length
-    const { holds, written } = action
+  }
+  items.push({ _tag: "Text", text: text.slice(at) })
+
+  const actions = items.flatMap((item) => (item._tag === "Action" ? [item.action] : []))
+  if (policy.strict) {
+    for (const { holds, start, written, trimBefore, trimAfter } of actions) {
+      if (holds._tag === "Other")
+        return Result.fail(
+          problemAt(start, refusedKind(codeOf(written, trimBefore, trimAfter)), true),
+        )
+      if (
+        !policy.conditions &&
+        (holds._tag === "If" || holds._tag === "Else" || holds._tag === "End")
+      )
+        return Result.fail(
+          problemAt(
+            start,
+            holds._tag === "If" ? "an if" : holds._tag === "Else" ? "an else" : "an end",
+            true,
+          ),
+        )
+    }
+  }
+  const unpaired = policy.conditions ? pairing(actions) : undefined
+  if (policy.strict && unpaired !== undefined) return Result.fail(unpaired)
+  const structured = policy.conditions && unpaired === undefined
+
+  for (const [index, item] of items.entries()) {
+    if (item._tag !== "Action") continue
+    const { holds, trimBefore, trimAfter } = item.action
+    const evaluated =
+      holds._tag === "Comment" ||
+      holds._tag === "Constant" ||
+      (structured && (holds._tag === "If" || holds._tag === "Else" || holds._tag === "End"))
+    if (!evaluated) continue
+    const before = items[index - 1]
+    const after = items[index + 1]
+    if (trimBefore && before?._tag === "Text") before.text = before.text.replace(TRAILING_SPACE, "")
+    if (trimAfter && after?._tag === "Text") after.text = after.text.replace(LEADING_SPACE, "")
+  }
+
+  const root: TemplateNode[] = []
+  const frames: Frame[] = []
+  let body = root
+  for (const item of items) {
+    if (item._tag === "Text") {
+      body.push({ _tag: "Text", text: item.text })
+      continue
+    }
+    const { holds, written, start, trimBefore, trimAfter } = item.action
     switch (holds._tag) {
       case "Comment":
         break
       case "Constant":
-        text += holds.text
+        body.push({ _tag: "Text", text: holds.text })
         break
       case "Input":
       case "Output":
-        if (text !== "") parts.push({ _tag: "Text", text })
-        text = ""
-        parts.push({ _tag: "Reference", written, at: action.start, source: holds })
+        body.push({
+          _tag: "Ref",
+          source: holds,
+          written,
+          code: codeOf(written, trimBefore, trimAfter),
+          at: start,
+          trimBefore,
+          trimAfter,
+        })
         break
       case "If":
       case "Else":
-      case "End":
+      case "End": {
+        if (!structured) {
+          body.push({
+            _tag: "Written",
+            text: written,
+            refs: holds._tag === "If" ? operandsOf(holds.condition).filter(isReference) : [],
+            scanned: false,
+          })
+          break
+        }
+        if (holds._tag === "If" && !holds.elseIf) {
+          const frame: Frame = {
+            parent: body,
+            arms: [],
+            condition: holds.condition,
+            at: start,
+            body: [],
+            otherwise: undefined,
+          }
+          frames.push(frame)
+          body = frame.body
+          break
+        }
+        const frame = frames.at(-1)!
+        if (holds._tag === "End") {
+          if (frame.otherwise === undefined)
+            frame.arms.push({ condition: frame.condition, at: frame.at, body: frame.body })
+          frames.pop()
+          body = frame.parent
+          body.push({ _tag: "If", arms: frame.arms, otherwise: frame.otherwise })
+          break
+        }
+        frame.arms.push({ condition: frame.condition, at: frame.at, body: frame.body })
+        if (holds._tag === "Else") {
+          frame.otherwise = []
+          body = frame.otherwise
+        } else {
+          frame.condition = holds.condition
+          frame.at = start
+          frame.body = []
+          body = frame.body
+        }
+        break
+      }
       case "Other":
-        return Result.fail({
-          at: action.start,
-          // Nothing of the action is quoted: it may hold a secret, quoted or not.
-          message: `The \`{{ }}\` at character ${action.start + 1} is not a value Runbooks can insert. A \`{{ }}\` may name a value, \`{{ .inputs.<name> }}\` or \`{{ .outputs.<block>.<key> }}\`, and nothing else: no condition, pipe or function. To write \`{{\` as text, write \`{{ "{{" }}\`.`,
+        body.push({
+          _tag: "Written",
+          text: written,
+          refs: writtenReferences(written),
+          scanned: true,
         })
+        break
     }
   }
-  text += template.slice(at)
-  if (text !== "") parts.push({ _tag: "Text", text })
-  return Result.succeed(parts)
+  return Result.succeed({ nodes: root, unclosed })
 }
 
-/**
- * What a template's references read: the block's values and the outputs its
- * templates name, each redacted, as the task reads them.
- */
+export const templateOf = (text: string, policy: TemplatePolicy): Template =>
+  Result.getOrElse(parseTemplate(text, policy), () => ({
+    nodes: [{ _tag: "Text", text }],
+    unclosed: false,
+  }))
+
+const codeOf = (written: string, trimBefore: boolean, trimAfter: boolean): string =>
+  written.slice(trimBefore ? 3 : 2, written.length - (trimAfter ? 3 : 2)).trim()
+
+function writtenReferences(written: string): ReadonlyArray<Reference> {
+  return Array.from(blankConstants(written).matchAll(REFERENCE_PATTERN), (found) =>
+    found[1] !== undefined
+      ? { _tag: "Input", path: found[1].split(".") }
+      : { _tag: "Output", block: toBlockId(found[2]!), blockAsWritten: found[2]!, key: found[3]! },
+  )
+}
+
+export interface Mention {
+  readonly reference: Reference
+  readonly asWritten: boolean
+}
+
+export function references(template: Template): ReadonlyArray<Mention> {
+  const found: Mention[] = []
+  const walk = (body: TemplateBody): void => {
+    for (const node of body) {
+      switch (node._tag) {
+        case "Text":
+          break
+        case "Ref":
+          found.push({ reference: node.source, asWritten: false })
+          break
+        case "Written":
+          for (const reference of node.refs) found.push({ reference, asWritten: node.scanned })
+          break
+        case "If":
+          for (const arm of node.arms) {
+            for (const operand of operandsOf(arm.condition))
+              if (isReference(operand)) found.push({ reference: operand, asWritten: false })
+            walk(arm.body)
+          }
+          if (node.otherwise !== undefined) walk(node.otherwise)
+          break
+      }
+    }
+  }
+  walk(template.nodes)
+  return found
+}
+
+export const holdsReference = (text: string): boolean =>
+  references(templateOf(text, SHOWN_POLICY)).length > 0
+
+export function fillable(template: Template): boolean {
+  const clean = (body: TemplateBody): boolean =>
+    body.every((node) =>
+      node._tag === "Written"
+        ? false
+        : node._tag === "If"
+          ? node.arms.every((arm) => clean(arm.body)) && clean(node.otherwise ?? [])
+          : true,
+    )
+  return !template.unclosed && clean(template.nodes)
+}
+
+const isReference = (operand: Operand): operand is Reference => operand._tag !== "Constant"
+
+const operandsOf = (condition: Condition): ReadonlyArray<Operand> =>
+  condition._tag === "Set" ? [condition.operand] : [condition.left, condition.right]
+
 export interface ValueSources {
   readonly values: TaskValues
   readonly outputs: BlockOutputs
+  readonly pending?: ReadonlySet<string>
 }
 
-/**
- * What `{{ .inputs.<name>.<keys> }}` reads in a field's `value`: the value
- * itself, or, for each key, the map's entry, as `.inputs.tags.env` reads
- * `env`. Undefined where there is none.
- */
 export function valueAt(
   value: FieldValue | undefined,
   keys: ReadonlyArray<string>,
@@ -245,57 +472,287 @@ export function valueAt(
   return at
 }
 
-/** The value a reference names, as text, redacted. */
-function valueOf(
-  reference: ValueReference,
-  sources: ValueSources,
-): Result.Result<Redacted.Redacted<string>, TemplateProblem> {
-  const { source, written, at } = reference
-  if (source._tag === "Output") {
-    const value = sources.outputs.get(source.block)?.get(source.key)
-    return value === undefined
-      ? Result.fail({
-          at,
-          message: `\`${written}\` names an output block ${source.block} has not given.`,
-        })
-      : Result.succeed(value)
-  }
-  const [name, ...keys] = source.path
-  const field = sources.values.get(name!)
-  const value = valueAt(field === undefined ? undefined : Redacted.value(field), keys)
-  return value === undefined
-    ? Result.fail({
-        at,
-        message: `\`${written}\` names no field of the forms this block reads (its \`inputsId\` forms and its own).`,
-      })
-    : Result.succeed(Redacted.make(templateText(value)))
+export interface Found {
+  readonly value: FieldValue
+  readonly sensitive: boolean
 }
 
-/** `template` with each reference replaced by its value, redacted. */
-export function renderValueTemplate(
-  template: string,
-  sources: ValueSources,
-): Result.Result<Redacted.Redacted<string>, TemplateProblem> {
-  const parsed = parseValueTemplate(template)
-  if (Result.isFailure(parsed)) return Result.fail(parsed.failure)
-  let text = ""
-  for (const part of parsed.success) {
-    if (part._tag === "Text") {
-      text += part.text
-      continue
+export type Looked = Found | "missing" | "waiting"
+
+/** `decides` is true when the value picks a branch, and false when it is put in the text. */
+export type Lookup = (reference: Reference, decides: boolean) => Looked
+
+/** "show" masks a sensitive value in the text and in a comparison. "use" keeps every value as it is. */
+export type EvaluateMode = "show" | "use"
+
+export type Piece =
+  | { readonly _tag: "Text"; readonly text: string }
+  | {
+      readonly _tag: "Ref"
+      readonly ref: Ref
+      readonly text: string
+      readonly read: Looked | undefined
     }
-    const value = valueOf(part, sources)
-    if (Result.isFailure(value)) return Result.fail(value.failure)
-    text += Redacted.value(value.success)
-  }
-  return Result.succeed(Redacted.make(text))
+
+export interface Missing {
+  readonly source: Reference
+  readonly written: string
 }
 
+/** A condition that waits ends the reads of its `if`: no arm is picked. */
+export interface Hold {
+  readonly reference: Reference
+  readonly decides: boolean
+}
+
+export interface Evaluated {
+  readonly text: string
+  readonly pieces: ReadonlyArray<Piece>
+  readonly missing: ReadonlyArray<Missing>
+  readonly holds: ReadonlyArray<Hold>
+  readonly sensitive: boolean
+  readonly waiting: boolean
+  readonly over: boolean
+}
+
+function append(pieces: Piece[], piece: Piece): void {
+  if (piece._tag === "Ref") {
+    pieces.push(piece)
+    return
+  }
+  if (piece.text === "") return
+  const last = pieces.at(-1)
+  if (last?._tag === "Text")
+    pieces[pieces.length - 1] = { _tag: "Text", text: last.text + piece.text }
+  else pieces.push(piece)
+}
+
+const isFound = (read: Looked): read is Found => read !== "missing" && read !== "waiting"
+
+export const writtenOf = (reference: Reference): string =>
+  reference._tag === "Input"
+    ? `.inputs.${reference.path.join(".")}`
+    : `.outputs.${reference.blockAsWritten}.${reference.key}`
+
+export function evaluate(
+  template: Template,
+  lookup: Lookup,
+  mode: EvaluateMode,
+  limit = Number.POSITIVE_INFINITY,
+): Evaluated {
+  const pieces: Piece[] = []
+  const missing: Missing[] = []
+  const holds = new Map<string, Hold>()
+  const reads = new Map<Ref, Looked>()
+  let sensitive = false
+  let waiting = false
+  let undecided = false
+  let over = false
+  let size = 0
+
+  const record = (reference: Reference, decides: boolean): void => {
+    const key = `${decides ? "?" : "="}${writtenOf(reference)}`
+    if (!holds.has(key)) holds.set(key, { reference, decides })
+  }
+  const read = (reference: Reference, decides: boolean): Looked => {
+    record(reference, decides)
+    const got = lookup(reference, decides)
+    if (got === "waiting") waiting = true
+    else if (got !== "missing" && got.sensitive) sensitive = true
+    return got
+  }
+  const readRef = (ref: Ref): Looked => {
+    const held = reads.get(ref)
+    if (held !== undefined) return held
+    const got = read(ref.source, false)
+    reads.set(ref, got)
+    if (got === "missing") missing.push({ source: ref.source, written: ref.written })
+    return got
+  }
+  const textOf = ({ value, sensitive: secret }: Found): string => {
+    const text = templateText(value)
+    return mode === "show" && secret ? maskOutput(Redacted.make(text)) : text
+  }
+  const decide = (reference: Reference): Looked => {
+    const got = read(reference, true)
+    if (got === "waiting") undecided = true
+    if (got === "missing" && mode === "use")
+      missing.push({ source: reference, written: writtenOf(reference) })
+    return got
+  }
+  const operandText = (operand: Operand): string => {
+    if (operand._tag === "Constant") return operand.text
+    const got = decide(operand)
+    return isFound(got) ? textOf(got) : ""
+  }
+  const isTrue = (condition: Condition): boolean => {
+    if (condition._tag === "Compare")
+      return (operandText(condition.left) === operandText(condition.right)) === condition.equal
+    const { operand } = condition
+    if (operand._tag === "Constant") return isTemplateTrue(operand.text)
+    const got = decide(operand)
+    return isFound(got) && isTemplateTrue(got.value)
+  }
+  const add = (piece: Piece): void => {
+    if (over) return
+    size += piece.text.length
+    if (size > limit) over = true
+    else append(pieces, piece)
+  }
+  const run = (body: TemplateBody): void => {
+    for (const [index, node] of body.entries()) {
+      if (over) return
+      switch (node._tag) {
+        case "Text": {
+          const before = body[index - 1]
+          const after = body[index + 1]
+          let { text } = node
+          if (before?._tag === "Ref" && before.trimAfter && isFound(readRef(before)))
+            text = text.replace(LEADING_SPACE, "")
+          if (after?._tag === "Ref" && after.trimBefore && isFound(readRef(after)))
+            text = text.replace(TRAILING_SPACE, "")
+          add({ _tag: "Text", text })
+          break
+        }
+        case "Ref": {
+          const got = readRef(node)
+          const text = isFound(got)
+            ? textOf(got)
+            : got === "missing" && mode === "show"
+              ? node.written
+              : ""
+          add({ _tag: "Ref", ref: node, text, read: got })
+          break
+        }
+        case "Written":
+          for (const reference of node.refs) record(reference, false)
+          add({ _tag: "Text", text: node.text })
+          break
+        case "If": {
+          undecided = false
+          let taken: (typeof node.arms)[number] | undefined
+          for (const arm of node.arms) {
+            const picked = isTrue(arm.condition)
+            if (undecided) break
+            if (picked) {
+              taken = arm
+              break
+            }
+          }
+          if (undecided) break
+          run(taken === undefined ? (node.otherwise ?? []) : taken.body)
+          break
+        }
+      }
+    }
+  }
+  run(template.nodes)
+  return {
+    text: pieces.map((piece) => piece.text).join(""),
+    pieces,
+    missing,
+    holds: [...holds.values()],
+    sensitive,
+    waiting,
+    over,
+  }
+}
+
+export function largestArm(
+  template: Template,
+  weigh: (piece: Piece) => number,
+): ReadonlyArray<Piece> {
+  const collect = (body: TemplateBody): Piece[] => {
+    const pieces: Piece[] = []
+    for (const node of body) {
+      switch (node._tag) {
+        case "Text":
+          append(pieces, { _tag: "Text", text: node.text })
+          break
+        case "Written":
+          append(pieces, { _tag: "Text", text: node.text })
+          break
+        case "Ref":
+          append(pieces, { _tag: "Ref", ref: node, text: "", read: undefined })
+          break
+        case "If": {
+          let largest: Piece[] = []
+          let most = -1
+          for (const arm of [...node.arms.map(({ body: inner }) => inner), node.otherwise ?? []]) {
+            const arms = collect(arm)
+            const weight = arms.reduce((sum, piece) => sum + weigh(piece), 0)
+            if (weight > most) {
+              largest = arms
+              most = weight
+            }
+          }
+          for (const piece of largest) append(pieces, piece)
+          break
+        }
+      }
+    }
+    return pieces
+  }
+  return collect(template.nodes)
+}
+
+export type Presence = "done" | "notDone" | "none"
+
+export type Decided<A> =
+  | { readonly _tag: "Value"; readonly value: A }
+  | { readonly _tag: "Empty" | "Waiting" | "Missing" }
+
+/** A deciding read of what is done but empty is empty, of what is not done it waits, and of what doesn't exist it is missing. */
+export function decidedRead<A>(value: A | undefined, at: Presence, decides: boolean): Decided<A> {
+  if (decides && at === "notDone") return { _tag: "Waiting" }
+  if (value !== undefined) return { _tag: "Value", value }
+  return { _tag: decides && at === "done" ? "Empty" : "Missing" }
+}
+
+const lookedFrom = (read: Decided<FieldValue>): Looked => {
+  switch (read._tag) {
+    case "Value":
+      return { value: read.value, sensitive: false }
+    case "Empty":
+      return { value: "", sensitive: false }
+    case "Waiting":
+      return "waiting"
+    case "Missing":
+      return "missing"
+  }
+}
+
+export const sourcesLookup =
+  (sources: ValueSources): Lookup =>
+  (reference, decides) => {
+    if (reference._tag === "Output") {
+      const outputs = sources.outputs.get(reference.block)
+      const value = outputs?.get(reference.key)
+      return lookedFrom(
+        decidedRead(
+          value === undefined ? undefined : Redacted.value(value),
+          outputs === undefined ? "notDone" : "done",
+          decides,
+        ),
+      )
+    }
+    const [name, ...keys] = reference.path
+    const field = sources.values.get(name!)
+    const value = valueAt(field === undefined ? undefined : Redacted.value(field), keys)
+    return lookedFrom(
+      decidedRead(
+        value,
+        field === undefined ? "none" : sources.pending?.has(name!) ? "notDone" : "done",
+        decides,
+      ),
+    )
+  }
+
+export const REFERENCE_PATTERN =
+  /\.inputs\.([a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*)|\.outputs\.([a-zA-Z0-9_-]+)\.(\w+)/g
 const INPUT = /^\.inputs((?:\.[A-Za-z0-9_-]+)+)$/
 const OUTPUT = /^\.outputs\.([A-Za-z0-9_-]+)\.(\w+)$/
-/** A value by name at the top, as boilerplate reads it: a Go identifier, then a map's keys. */
 const NAMED = /^\.([A-Za-z_][A-Za-z0-9_]*)((?:\.[A-Za-z0-9_-]+)*)$/
-/** An operand of a condition: a reference, or a double-quoted string, as today's app reads one. */
 const OPERANDS: Record<ValueNames, string> = {
   inputs: String.raw`(\.(?:inputs|outputs)\.[A-Za-z0-9_.-]+|"(?:[^"\\]|\\.)*")`,
   boilerplate: String.raw`(\.[A-Za-z0-9_.-]+|"(?:[^"\\]|\\.)*")`,
@@ -312,17 +769,11 @@ const BARE: Record<ValueNames, RegExp> = {
   boilerplate: new RegExp(String.raw`^${OPERANDS.boilerplate}$`),
 }
 const toBlockId = Schema.decodeSync(BlockId)
-/** White space as Go's template trim markers trim it. */
 const LEADING_SPACE = /^[ \t\r\n]+/
 const TRAILING_SPACE = /[ \t\r\n]+$/
 const isSpace = (char: string | undefined) =>
   char === " " || char === "\t" || char === "\r" || char === "\n"
 
-/**
- * How a scan for an action's `}}` reads the text at an index: as code, as a
- * comment, as code after a comment, or inside a constant, by its quote. Each
- * is a bit of the byte `taken` holds for the index.
- */
 const CODE = 1
 const COMMENT = 2
 const AFTER_COMMENT = 4
@@ -330,28 +781,15 @@ const DOUBLE_QUOTED = 8
 const SINGLE_QUOTED = 16
 const RAW_QUOTED = 32
 
-/** How a scan reads inside the constant that opens with `quote`. */
 const readingConstant = (quote: string | undefined): number =>
   quote === '"' ? DOUBLE_QUOTED : quote === "'" ? SINGLE_QUOTED : RAW_QUOTED
 
-/** Whether a scan read the index `at` as `reading` before, marking that it is read so now. */
 function readBefore(taken: Uint8Array, at: number, reading: number): boolean {
   const before = taken[at] ?? 0
   taken[at] = before | reading
   return (before & reading) !== 0
 }
 
-/**
- * The index of the `}}` that closes the action whose code starts at `start`, or -1.
- *
- * `taken` is shared by the scans of one text. It holds, for each index, the
- * ways a scan has read it. A scan goes on from an index as any scan that
- * read it that way did, so one that reaches an index an earlier scan read
- * that way ends as that scan did, without a `}}`: a scan that found one is
- * followed only by scans that start after it. A text is read once in each
- * way an index can be read, where a scan from each `{{` read it again from
- * each, as `{{ ` repeated before a stray `"` made it.
- */
 function actionEnd(text: string, start: number, taken: Uint8Array): number {
   let at = start
   while (at < text.length && isSpace(text[at])) at++
@@ -377,12 +815,6 @@ function actionEnd(text: string, start: number, taken: Uint8Array): number {
   return -1
 }
 
-/**
- * `code` with each string or character constant, quotes included, blanked
- * to spaces, so a search of it finds only what Go runs. It keeps `code`'s
- * length, so an index into it is one into `code`. A constant left open
- * blanks the rest.
- */
 export function blankConstants(code: string): string {
   const kept: string[] = []
   let from = 0
@@ -402,11 +834,6 @@ export function blankConstants(code: string): string {
   return kept.join("")
 }
 
-/**
- * The index after the constant that starts with the quote at `start`, or -1.
- * With `taken`, a constant read at an index the scans read before as one
- * has no end either (`actionEnd`).
- */
 function constantEnd(text: string, start: number, taken?: Uint8Array): number {
   const quote = text[start]
   const reading = readingConstant(quote)
@@ -422,7 +849,6 @@ function constantEnd(text: string, start: number, taken?: Uint8Array): number {
   return -1
 }
 
-/** What an action's code, its trims and spaces removed, holds. */
 function holdsOf(code: string, names: ValueNames): ActionHolds {
   if (code.startsWith("/*")) return { _tag: "Comment" }
   if (/^`[^`]*`$/.test(code)) return { _tag: "Constant", text: code.slice(1, -1) }
@@ -450,13 +876,18 @@ function referenceOf(code: string, names: ValueNames): Reference | undefined {
   const input = INPUT.exec(code)
   if (input) return { _tag: "Input", path: input[1]!.slice(1).split(".") }
   const output = OUTPUT.exec(code)
-  if (output) return { _tag: "Output", block: toBlockId(output[1]!), key: output[2]! }
+  if (output)
+    return {
+      _tag: "Output",
+      block: toBlockId(output[1]!),
+      blockAsWritten: output[1]!,
+      key: output[2]!,
+    }
   const named = names === "boilerplate" ? NAMED.exec(code) : null
   if (named === null || named[1] === "inputs" || named[1] === "outputs") return undefined
   return { _tag: "Input", path: code.slice(1).split(".") }
 }
 
-/** The condition `code` is, if it is one the fill evaluates. */
 function conditionOf(code: string, names: ValueNames): Condition | undefined {
   const compare = COMPARE[names].exec(code)
   if (compare) {
@@ -477,7 +908,6 @@ function operandOf(code: string, names: ValueNames): Operand | undefined {
     const text: unknown = JSON.parse(code)
     return typeof text === "string" ? { _tag: "Constant", text } : undefined
   } catch {
-    // A Go-only escape, which the fill leaves as written.
     return undefined
   }
 }

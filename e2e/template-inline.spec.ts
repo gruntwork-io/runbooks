@@ -1,16 +1,17 @@
-/**
- * TemplateInline in the window, end to end: its test runbook
- * (blocks/template-inline/testdata/preview) opened in place, each file
- * rendered by the vendored boilerplate WASM once trusted, again as the
- * form's values change, and written only by a click on Generate. A
- * template that never ends is stopped, and the next block's file, queued
- * behind it, still renders.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
- */
 import fs from "node:fs"
 import path from "node:path"
-import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
+import {
+  expect,
+  expectCleanRunbook,
+  test,
+  trust,
+  INSECURE_SESSION_KEY,
+  filesNamed,
+  pageHolds,
+  WIDE_WINDOW,
+  writtenNamed,
+} from "./fixtures.ts"
+import { resizeMainWindow } from "./main-process.ts"
 
 const PREVIEW = path.join(
   import.meta.dirname,
@@ -21,29 +22,14 @@ const PREVIEW = path.join(
   "preview",
 )
 
-/**
- * Lets Linux's hardcoded key encrypt, where there is no secret service, as
- * saved-sessions.spec.ts does: without it the app saves no session there,
- * so none comes back trusted. Other platforms ignore it.
- */
-const INSECURE_KEY = { RUNBOOKS_TEST_INSECURE_SESSION_KEY: "1" }
-
-/** Each file named `name` under the app's session folders, by its path from `userData`. */
-const filesNamed = (userData: string, name: string) =>
-  fs
-    .readdirSync(userData, { recursive: true, encoding: "utf8" })
-    .filter((file) => path.basename(file) === name)
-
-/**
- * Each file named `name` in the sessions' own folders (`v1/sessions/dirs`),
- * by its path from `userData`: not in the renders of what Update would
- * write, which the engine keeps in the sessions' state folders once a
- * block has generated.
- */
-const writtenNamed = (userData: string, name: string) =>
-  filesNamed(userData, name).filter((file) =>
-    file.startsWith(path.join("v1", "sessions", "dirs") + path.sep),
-  )
+const SENSITIVE_PATH = path.join(
+  import.meta.dirname,
+  "..",
+  "blocks",
+  "template-inline",
+  "testdata",
+  "sensitive-path",
+)
 
 test.describe("TemplateInline in the window", () => {
   test(
@@ -89,14 +75,10 @@ test.describe("TemplateInline in the window", () => {
       expect(fs.readFileSync(path.join(userDataDir, written[0]!), "utf8")).toBe(
         "service:\n  name: web\n  port: 8080\n",
       )
-      // The preview alone writes nothing.
       expect(filesNamed(userDataDir, "web.env")).toEqual([])
     },
   )
 
-  // The renderer renders one template at a time. A preview's time limit
-  // starts once its render has the renderer, so the second file, queued
-  // behind the endless one, renders when that one is stopped.
   test(
     "says a template that never ends took too long, and renders the file queued behind it",
     { tag: "@packaged" },
@@ -135,12 +117,10 @@ test.describe("TemplateInline in the window", () => {
     },
   )
 
-  // Instruction mode shows no trust prompt, so a session trusted before is
-  // the one whose files it shows.
   test("in instruction mode, shows a Generate's file above where to save it, and offers no Generate", async ({
     launch,
   }) => {
-    const first = await launch({ args: [PREVIEW], env: INSECURE_KEY })
+    const first = await launch({ args: [PREVIEW], env: INSECURE_SESSION_KEY })
     await trust(first.page)
     const service = first.page.locator("#runbook-block-service")
     await service.getByRole("button", { name: "Submit" }).click()
@@ -150,7 +130,7 @@ test.describe("TemplateInline in the window", () => {
 
     const { page } = await launch({
       args: [PREVIEW],
-      env: INSECURE_KEY,
+      env: INSECURE_SESSION_KEY,
       settings: { instructionMode: true },
     })
     const generated = page.locator("#runbook-block-config")
@@ -162,7 +142,6 @@ test.describe("TemplateInline in the window", () => {
     await expect(generated.getByRole("button", { name: "Generate" })).toHaveCount(0)
   })
 
-  // In a session never trusted, no file is drawn: the instruction gives the template.
   test("in instruction mode, a session never trusted gives each block's template as written, and asks for no trust", async ({
     launch,
   }) => {
@@ -175,7 +154,6 @@ test.describe("TemplateInline in the window", () => {
     await expect(instruction.locator("pre")).toContainText("name: {{ .inputs.ServiceName }}")
     await expect(generated.locator(".template-inline")).toHaveCount(0)
     await expect(generated.getByRole("button", { name: "Generate" })).toHaveCount(0)
-    // The display says where its file renders, as no prompt on the page offers trust.
     const shown = page.locator("#runbook-block-env")
     await expect(shown).toContainText(
       "Instruction mode renders this file only in a session you trusted before.",
@@ -185,5 +163,57 @@ test.describe("TemplateInline in the window", () => {
     )
     await expect(shown).not.toContainText("Trust this runbook")
     await expect(page.getByRole("region", { name: "Trust this runbook" })).toHaveCount(0)
+  })
+})
+
+test.describe("TemplateInline's path that reads a sensitive value, in the window", () => {
+  test("shows a configuration error on a generated file's path that reads a sensitive field, fails Generate on one that reads an output a script marked sensitive and writes nothing, and writes a plain path, the values nowhere in the window", async ({
+    launch,
+    userDataDir,
+  }) => {
+    const FIELD = "Field-s3cr3t-6"
+    const RUN = "Run-s3cr3t-5"
+    const { app, page } = await launch({ args: [SENSITIVE_PATH] })
+    await resizeMainWindow(app, WIDE_WINDOW.width, WIDE_WINDOW.height)
+    await expect(page.locator("article.runbook")).toBeVisible()
+    const misconfigured = {
+      by_field: ["keys/{{ .inputs.Token }}.txt", ".inputs.Token"],
+      by_derived: ["{{ .inputs.Shout }}.txt", ".inputs.Shout"],
+    }
+    for (const [id, parts] of Object.entries(misconfigured)) {
+      const errors = page
+        .locator(`#runbook-block-${id}`)
+        .getByRole("list", { name: "Configuration errors" })
+        .getByRole("listitem")
+      await expect(errors).toHaveCount(1)
+      for (const part of [...parts, "sensitive"]) await expect(errors).toContainText(part)
+    }
+    await expect(page.locator(".issues-errors")).toHaveText("2 errors")
+
+    await trust(page)
+    const mint = page.locator("#runbook-block-mint")
+    await mint.getByRole("button", { name: "Run" }).click()
+    await expect(mint).toHaveAttribute("data-status", "Done")
+    const byRun = page.locator("#runbook-block-by_run")
+    await byRun.getByRole("button", { name: "Generate" }).click()
+    await expect(byRun).toHaveAttribute("data-status", "Failed")
+    for (const part of ["run/{{ .outputs.mint.key }}.txt", ".outputs.mint.key", "sensitive"])
+      await expect(byRun).toContainText(part)
+    await expect(page.getByRole("treeitem")).toHaveCount(0)
+    expect(await pageHolds(page, RUN)).toBe(false)
+
+    const form = page.locator("#runbook-block-form")
+    await form.getByTestId("field-Token").locator("input").fill(FIELD)
+    await form.getByTestId("field-Name").locator("input").fill("plain-name")
+    await form.getByRole("button", { name: "Submit" }).click()
+    await expect(form).toHaveAttribute("data-status", "Done")
+    const byName = page.locator("#runbook-block-by_name")
+    await byName.getByRole("button", { name: "Generate" }).click()
+    await expect(byName).toHaveAttribute("data-status", "Done")
+    expect(writtenNamed(userDataDir, "plain-name.txt")).toEqual([
+      expect.stringMatching(/^v1\/sessions\/dirs\/[\w-]+\/generated\/named\/plain-name\.txt$/),
+    ])
+    expect(await pageHolds(page, RUN)).toBe(false)
+    expect(await pageHolds(page, FIELD, "#runbook-block-form")).toBe(false)
   })
 })

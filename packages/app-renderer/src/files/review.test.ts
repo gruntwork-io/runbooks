@@ -30,7 +30,6 @@ describe("what the panel says of the review marks", () => {
     }
     const after = unmarked(generated, [
       { path: "a", hash: hashOf("a") },
-      // Changed since: it keeps its mark.
       { path: "b", hash: hashOf("x") },
       { path: "c" },
     ])

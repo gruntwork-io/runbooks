@@ -116,9 +116,6 @@ describe("ConfigError", () => {
 })
 
 describe("the codes that refuse a runbook", () => {
-  // A document lists the errors that refuse it ahead of the others, and a
-  // runbook with one opens nothing: a code left out of this list is one the
-  // parse would list last, and open the runbook past.
   it("are the seven of a runbook's own text and size, and no code of a block", () => {
     expect(RunbookErrorCode.literals.filter(refusesRunbook)).toEqual([
       "syntax",

@@ -4,9 +4,6 @@ import { makeEngineClient } from "../engine.ts"
 import { fakeMain } from "../fakeMain.ts"
 import { installDom } from "../testDom.ts"
 
-// The Header menu (headerMenu.tsx) in the window (app.tsx), with the
-// page's sources (pageSources.ts), over a main with no runbook open,
-// against today's Header.tsx, item for item.
 const uninstall = installDom()
 afterAll(uninstall)
 const { App } = await import("../app.tsx")
@@ -24,7 +21,7 @@ afterEach(async () => {
 })
 
 describe("the Header menu", () => {
-  it("with no runbook open, is today's, item for item", async () => {
+  it("with no runbook open, lists each item in order, those for a runbook disabled", async () => {
     const user = userEvent.setup()
     const main = fakeMain(
       (tag) => (tag === "ListSessions" ? [] : undefined),
@@ -51,9 +48,6 @@ describe("the Header menu", () => {
           ? "separator"
           : `${each.textContent}${each.getAttribute("aria-disabled") === "true" ? " (disabled)" : ""}`,
       )
-    // Today's labels the theme's items "Theme" and the toggle "Mode", which
-    // are no items. Instruction mode waits for the settings, which this main
-    // never streams.
     expect(items).toEqual([
       "Command Palette…Ctrl+K",
       "separator",

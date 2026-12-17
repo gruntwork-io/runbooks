@@ -8,6 +8,7 @@ import {
 } from "../../document/invisible.ts"
 import {
   clearRegisteredSecrets,
+  redactor,
   redactSecrets,
   registerSecret,
   SECRET_ENDINGS,
@@ -53,8 +54,6 @@ describe("redactSecrets — shape regexes", () => {
   })
 })
 
-// A host may echo the request's headers, and a
-// Basic header holds the token base64-encoded, where no value matches it.
 describe("redactSecrets: an Authorization header's credentials", () => {
   it.each([
     ["Authorization: Bearer fakeopaque0042", "Authorization: Bearer [REDACTED]"],
@@ -79,7 +78,6 @@ describe("redactSecrets: an Authorization header's credentials", () => {
   })
 })
 
-// A format character draws as nothing, so a secret split by one reads whole; marked, its halves show.
 describe("redactSecrets: a secret split by a format character", () => {
   const RLO = "\u202E"
   const ZWSP = "\u200B"
@@ -120,13 +118,10 @@ describe("redactSecrets: a secret split by a format character", () => {
   it("redacts a token split at every character, after a long text", () => {
     const before = "word ".repeat(20_000)
     const text = `${before}${RLO}ghp_${`a${ZWSP}`.repeat(40)} end`
-    // The last U+200B comes after the token, so it stays.
     expect(redactSecrets(text)).toBe(`${before}${RLO}[REDACTED]${ZWSP} end`)
   })
 })
 
-// A person reads a secret whole when what splits it draws as nothing, so
-// redaction looks past every character the window marks, and U+FE0F.
 describe("redactSecrets: a token split by one invisible character", () => {
   const FIRST = "a".repeat(18)
   const SECOND = "b".repeat(18)
@@ -151,8 +146,6 @@ describe("redactSecrets: a token split by one invisible character", () => {
   })
 })
 
-// The window draws a joiner in a recommended emoji sequence as part of it and marks none there, but a secret that
-// holds emoji is still one a joiner splits: marking's exception is not redaction's.
 describe("redactSecrets: a joiner in an emoji sequence", () => {
   it("is looked past, as the one that joins nothing is", () => {
     const joiner = String.fromCodePoint(0x200d)
@@ -173,9 +166,6 @@ describe("redactSecrets: a joiner in an emoji sequence", () => {
 })
 
 describe("what redaction looks past and what the window marks", () => {
-  // Redaction looks past ESC only where it would split ANSI colour, so ESC is
-  // the one character marking has and redaction hasn't. Marking passes U+FE0F
-  // after an emoji, which one character alone can't tell, so each lone one is both.
   it("are one set of characters, but ESC", () => {
     const marked = INVISIBLE_CHARACTER
     const looked = new RegExp(SPLITTING_RUN.source, "u")
@@ -200,7 +190,6 @@ describe("redactSecrets: a token parameter and a URL's password", () => {
     expect(redactSecrets(text)).toBe(redacted)
   })
 
-  // A name's last word decides: `private_token` and `impersonated_token` are tokens, `tokens` and `token_count` are not.
   it.each([
     ["x-token=fakeopaque0042", "x-token=[REDACTED]"],
     ["impersonated_token=fakeopaque0042", "impersonated_token=[REDACTED]"],
@@ -209,7 +198,6 @@ describe("redactSecrets: a token parameter and a URL's password", () => {
     expect(redactSecrets(text)).toBe(redacted)
   })
 
-  // Without URL_PASSWORD_PATTERN's scheme lookbehind, `a:b@c` and `user:name@example.com` are a password's.
   it.each([
     "https://registry.npmjs.org:443/@scope/pkg",
     "git@github.com:org/repo.git",
@@ -224,7 +212,6 @@ describe("redactSecrets: a token parameter and a URL's password", () => {
   })
 })
 
-// A log line's colour is a sequence that starts with ESC, which redaction keeps in the text it reads (SPLITTING_RUN).
 describe("redactSecrets: ANSI colour around a value", () => {
   it.each([
     ["\x1b[1mtoken=fakeopaque0042", "\x1b[1mtoken=[REDACTED]"],
@@ -240,7 +227,6 @@ describe("redactSecrets: ANSI colour around a value", () => {
   })
 })
 
-// A run of invisible characters stops before ESC, a tab or a line break wherever they fall in it, not only at its start.
 describe("redactSecrets: an invisible character just before ESC, a tab or a line break", () => {
   it.each([
     ["token=fakeopaque0042\u200b\x1b[0m done", "\x1b[0m done"],
@@ -256,8 +242,7 @@ describe("redactSecrets: an invisible character just before ESC, a tab or a line
 
 describe("redactSecrets — exact-match registry", () => {
   it("redacts GitLab's unprefixed 64-hex OAuth tokens once registered — the only safe way", () => {
-    const oauthToken = "9".repeat(32) + "a".repeat(32) // 64 hex chars, no prefix
-    // Unregistered: the shape regexes cannot catch it.
+    const oauthToken = "9".repeat(32) + "a".repeat(32)
     expect(redactSecrets(`using ${oauthToken}`)).toContain(oauthToken)
     registerSecret(oauthToken)
     expect(redactSecrets(`using ${oauthToken}`)).toBe("using [REDACTED]")
@@ -309,9 +294,164 @@ describe("redactSecrets: the values a caller passes", () => {
   })
 })
 
+describe("redactSecrets: a value that is not found as it is written", () => {
+  it("masks a short value with a trailing newline inside a longer text", () => {
+    expect(redactSecrets("said abc1234\nmore text", ["abc1234\n"])).not.toContain("abc1234")
+  })
+
+  it("masks a value ending in half of a surrogate pair where the text holds the whole pair, and one starting with the other half", () => {
+    expect(redactSecrets("said abcdefgh\u{1F600} end", ["abcdefgh\ud83d"])).not.toContain(
+      "abcdefgh",
+    )
+    expect(redactSecrets("said \u{1F600}abcdefgh end", ["\ude00abcdefgh"])).not.toContain(
+      "abcdefgh",
+    )
+  })
+
+  it("masks a value that is short once trimmed only as the whole text, and a value long once trimmed inside a text, with and without its space", () => {
+    const spaced = `a${" ".repeat(7)}`
+    expect(redactSecrets("a banana and a cat", [spaced])).toBe("a banana and a cat")
+    expect(redactSecrets("a", [spaced])).toBe("[REDACTED]")
+    expect(redactSecrets("  A ", [spaced])).toBe("  [REDACTED] ")
+    expect(redactSecrets(`said ${spaced}end`, [spaced])).toBe("said [REDACTED]end")
+
+    const padded = "  abcdefgh  "
+    expect(redactSecrets("x abcdefgh y", [padded])).toBe("x [REDACTED] y")
+    expect(redactSecrets("x  abcdefgh  y", [padded])).toBe("x[REDACTED]y")
+  })
+
+  it("masks a value of astral characters whatever its case", () => {
+    const value = "\u{10400}\u{10401}\u{10402}\u{10403}\u{10404}"
+    const lower = "\u{10428}\u{10429}\u{1042A}\u{1042B}\u{1042C}"
+    expect(redactSecrets(`said ${lower} end`, [value])).toBe("said [REDACTED] end")
+    expect(redactSecrets(`said ${value} end`, [lower])).toBe("said [REDACTED] end")
+  })
+})
+
+describe("redactor", () => {
+  const TOKEN = "fake-value-0001"
+
+  it("masks each text it is given as redactSecrets does, in the mark it is given", () => {
+    const mask = redactor([TOKEN], { mark: "<redacted>" })
+    expect(mask(`one ${TOKEN}`)).toBe("one <redacted>")
+    expect(mask(`two ${TOKEN} ${TOKEN}`)).toBe("two <redacted> <redacted>")
+    expect(mask("three")).toBe("three")
+  })
+
+  it("applies a secret registered after it was made to the next text it is given, and stops once the secrets are cleared", () => {
+    const mask = redactor([TOKEN])
+    expect(mask("said registered-secret-1 end")).toBe("said registered-secret-1 end")
+    registerSecret("registered-secret-1")
+    expect(mask(`${TOKEN} and registered-secret-1`)).toBe("[REDACTED] and [REDACTED]")
+    clearRegisteredSecrets()
+    expect(mask(`${TOKEN} and registered-secret-1`)).toBe("[REDACTED] and registered-secret-1")
+  })
+
+  it("masks the values of each list it is made with, however many lists were made before and whatever the size of one", () => {
+    const lists = Array.from({ length: 40 }, (_, at) => `list-value-${String(at).padStart(4, "0")}`)
+    const masks = lists.map((value) => redactor([value]))
+    for (const [at, value] of lists.entries()) {
+      expect(masks[at]?.(`say ${value}`)).toBe("say [REDACTED]")
+      expect(redactor([value])(`say ${value}`)).toBe("say [REDACTED]")
+    }
+    for (const [at, value] of lists.entries()) {
+      expect(masks[at]?.(`say ${value}`)).toBe("say [REDACTED]")
+      expect(masks[at]?.(`say ${lists[(at + 1) % lists.length]}`)).toBe(
+        `say ${lists[(at + 1) % lists.length]}`,
+      )
+    }
+    const big = `big-${"x".repeat(300_000)}`
+    const mask = redactor([big])
+    expect(mask(`said ${big} end`)).toBe("said [REDACTED] end")
+    expect(redactor([big])(`said ${big} end`)).toBe("said [REDACTED] end")
+    expect(redactor([big])("said something else")).toBe("said something else")
+  })
+
+  it("replaces only the values it is given with valuesOnly, and leaves a token parameter, an Authorization header, a URL's credentials and a registered secret as they are", () => {
+    registerSecret("registered-secret-1")
+    const text = [
+      `held ${TOKEN}`,
+      `ghp_${"a".repeat(36)}`,
+      "token=abcdefghijkl",
+      "Authorization: Bearer abcdefghijkl",
+      "https://x-access-token:abcdefghijkl@example.com/a.git",
+      "registered-secret-1",
+    ].join("\n")
+    const held = redactor([TOKEN], { mark: "<redacted>", valuesOnly: true })(text)
+    expect(held).toBe(text.replace(TOKEN, "<redacted>"))
+    const all = redactor([TOKEN], { mark: "<redacted>" })(text)
+    expect(all).not.toContain("abcdefghijkl")
+    expect(all).not.toContain("registered-secret-1")
+  })
+
+  it("masks again once the secrets are cleared and registered anew, with a list's own values masked throughout", () => {
+    const mask = redactor([TOKEN])
+    registerSecret("registered-secret-1")
+    expect(mask(`${TOKEN} registered-secret-1`)).toBe("[REDACTED] [REDACTED]")
+    clearRegisteredSecrets()
+    expect(mask(`${TOKEN} registered-secret-1`)).toBe("[REDACTED] registered-secret-1")
+    expect(redactor([TOKEN])(`${TOKEN} registered-secret-1`)).toBe("[REDACTED] registered-secret-1")
+    registerSecret("registered-secret-1")
+    expect(mask(`${TOKEN} registered-secret-1`)).toBe("[REDACTED] [REDACTED]")
+    expect(redactor([TOKEN])(`${TOKEN} registered-secret-1`)).toBe("[REDACTED] [REDACTED]")
+  })
+
+  it("masks every registered secret and every list's values, however many secrets are registered", () => {
+    const known = Array.from(
+      { length: 50 },
+      (_, at) => `known-secret-${String(at).padStart(4, "0")}`,
+    )
+    for (const value of known) registerSecret(value)
+    const lists = Array.from({ length: 40 }, (_, at) => `list-value-${String(at).padStart(4, "0")}`)
+    for (const value of lists) {
+      const text = `${value} ${known.at(-1)} ${known[0]}`
+      expect(redactor([value])(text)).toBe("[REDACTED] [REDACTED] [REDACTED]")
+    }
+    for (const value of lists)
+      expect(redactor([value])(`${value} ${known[7]}`)).toBe("[REDACTED] [REDACTED]")
+  })
+
+  it("masks everything redactSecrets does for the same list, the registered secrets, tokens, headers and URL credentials included", () => {
+    registerSecret("registered-secret-1")
+    const text = [
+      `held ${TOKEN} and ${TOKEN.toUpperCase()}`,
+      "registered-secret-1",
+      `ghp_${"a".repeat(36)}`,
+      "token=abcdefghijkl",
+      "Authorization: Bearer abcdefghijkl",
+      "https://x-access-token:abcdefghijkl@example.com/a.git",
+      "https://user:abcdefghijkl@example.com/a.git",
+      "nothing to hide here",
+    ].join("\n")
+    for (const list of [[], [TOKEN], [TOKEN, "  padded-value-0  "], ["short"]])
+      for (const options of [{}, { mark: "<redacted>" }]) {
+        const plain = redactSecrets(text, list, options)
+        expect(redactor(list, options)(text)).toBe(plain)
+        expect(redactor(list, options)(text)).toBe(plain)
+      }
+    expect(redactSecrets(text, [TOKEN])).not.toContain("abcdefghijkl")
+    expect(redactSecrets(text, [TOKEN])).not.toContain("registered-secret-1")
+  })
+
+  it("writes each mark in a text two redactors mask, a held value's and every other secret's", () => {
+    registerSecret("registered-secret-1")
+    const text = `${TOKEN} and registered-secret-1 and token=abcdefghijkl`
+    const held = redactor([TOKEN], { mark: "<redacted>", valuesOnly: true })(text)
+    expect(held).toBe("<redacted> and registered-secret-1 and token=abcdefghijkl")
+    expect(redactSecrets(held, [])).toBe("<redacted> and [REDACTED] and token=[REDACTED]")
+  })
+
+  it("keeps a valuesOnly redactor's lists apart from the other's for the same values", () => {
+    registerSecret("registered-secret-1")
+    const text = `${TOKEN} registered-secret-1`
+    expect(redactor([TOKEN], { valuesOnly: true })(text)).toBe("[REDACTED] registered-secret-1")
+    expect(redactor([TOKEN])(text)).toBe("[REDACTED] [REDACTED]")
+    expect(redactor([TOKEN], { valuesOnly: true })(text)).toBe("[REDACTED] registered-secret-1")
+  })
+})
+
 describe("secretValues: which of an environment's values are secrets", () => {
   const VALUE = "fake-value-0042"
-  /** "refused VALUE", less the values of `{ [name]: VALUE }` that are secrets. */
   const quoted = (name: string) =>
     redactSecrets(`refused ${VALUE}`, secretValues({ [name]: VALUE }))
 
@@ -328,7 +468,6 @@ describe("secretValues: which of an environment's values are secrets", () => {
     "GPG_PASSPHRASE",
     "MYSQL_PWD",
     "GOOGLE_APPLICATION_CREDENTIALS",
-    // What the cloud providers give a run beside their keys: a key id, a session token, a bearer token.
     "AWS_ACCESS_KEY_ID",
     "PROD_AWS_SESSION_TOKEN",
     "GOOGLE_OAUTH_ACCESS_TOKEN",
@@ -374,8 +513,6 @@ describe("secretValues: which of an environment's values are secrets", () => {
     expect(quoted(name)).toBe("refused [REDACTED]")
   })
 
-  // A word counts only whole: PATH starts with PAT, KEYCHAIN with KEY,
-  // AUTHOR with AUTH, and OLDPWD is one word.
   it.each([
     "PATH",
     "HOME",
@@ -424,13 +561,11 @@ describe("secretValues: which of an environment's values are secrets", () => {
   })
 })
 
-/** The page that tells a runbook's author which variables a sign-in step's message redacts. */
 const TESTING_PAGE = path.resolve(
   import.meta.dirname,
   "../../../../../docs/src/content/docs/authoring/testing.mdx",
 )
 
-/** The words in backticks in the testing page, between `after` and the first `before` past it. */
 function listed(after: string, before: string): ReadonlyArray<string> {
   const page = readFileSync(TESTING_PAGE, "utf8")
   const start = page.indexOf(after)

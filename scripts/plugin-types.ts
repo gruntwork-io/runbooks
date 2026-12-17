@@ -1,19 +1,3 @@
-/**
- * Generates the Effect schemas for the plugin protocol from its JSON Schema
- * files, so this repo keeps no hand-written copy of the protocol.
- *
- *   bun scripts/plugin-types.ts           write packages/core/src/plugin/generated/*.ts
- *   bun scripts/plugin-types.ts --check   exit 1 if a generated file is out of date
- *
- * Each `plugin/<name>.schema.json` becomes `generated/<name>.ts`, one export
- * per `$defs` entry. A `$ref` into another schema file
- * (`base.schema.json#/$defs/x`) is resolved by copying that file's
- * definitions in under a `Base` prefix.
- *
- * Each export is marked `@__PURE__`, so a bundle keeps only the schemas it
- * reads: the window reads a few, through `credential/provider.ts`
- * (scripts/renderer-bundle.test.ts).
- */
 import { readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { Codegen, type JsonSchema, Predicate, SchemaRepresentation } from "effect"
@@ -46,7 +30,6 @@ function readSchema(name: string): SchemaFile {
 const prefixed = (prefix: string, name: string) =>
   `${prefix}${name.charAt(0).toUpperCase()}${name.slice(1)}`
 
-/** Rewrites `<other $id>#/$defs/x` to a local ref to the copied definition. */
 function rewriteRefs(value: unknown, others: ReadonlyMap<string, string>): unknown {
   if (Array.isArray(value)) return value.map((item) => rewriteRefs(item, others))
   if (!Predicate.isObject(value)) return value
@@ -67,10 +50,6 @@ function rewriteRefs(value: unknown, others: ReadonlyMap<string, string>): unkno
   return out
 }
 
-/**
- * Whether a representation holds a Suspend, as a definition that refers to
- * itself does: its type can't be `typeof X.Type`, which the files use.
- */
 const suspends = (value: unknown): boolean =>
   Array.isArray(value)
     ? value.some(suspends)
@@ -104,8 +83,6 @@ function generate(name: string): string {
   const schemas = SchemaRepresentation.fromJsonSchemaMultiDocument(document)
   const [first, ...rest] = schemas.map((schema) => schema.ast)
   if (first === undefined) throw new Error(`plugin/${name}.schema.json produced no schema`)
-  // Each $defs entry is a reference of the roots. Codegen declares each
-  // once, dependencies first.
   const { references } = SchemaRepresentation.toRepresentations([first, ...rest])
   const recursive = Object.keys(references).filter((ref) => suspends(references[ref]))
   if (recursive.length > 0) {
@@ -123,8 +100,6 @@ function generate(name: string): string {
     "",
   ]
   for (const { fragments } of module.finalize().declarations) {
-    // Codegen writes `export type X = <type>` and `export const X = <schema>`:
-    // keep the schema, marked pure, and derive the type from it.
     const runtime = fragments
       .map((fragment) => /^export const (\w+) = ([\s\S]+)$/u.exec(fragment))
       .find((match) => match !== null)
@@ -153,7 +128,6 @@ function format(source: string, filename: string): string {
   return result.stdout.toString()
 }
 
-/** The generated files that differ from what the schemas produce now. */
 export function outdated(): string[] {
   return SCHEMAS.filter((name) => {
     const file = path.join(OUT_DIR, `${name}.ts`)

@@ -10,7 +10,6 @@ import {
 
 const TOKEN = "ghp_TESTTOKEN1234567890"
 
-/** Decode the basic-auth credentials out of an `Authorization: Basic …` header value. */
 const decodeBasic = (header: string | undefined) =>
   atob((header ?? "").replace(/^Authorization: Basic /, ""))
 
@@ -36,13 +35,11 @@ describe("stripUrlCredentials", () => {
       "https://gitlab.example.com:8443/group/sub/proj.git",
     ],
     [`http://${TOKEN}@git.corp.net/team/repo`, "http://git.corp.net/team/repo"],
-    // Another scheme keeps its user, which is part of the address, and loses its password.
     [
       `ssh://git:${TOKEN}@gitlab.example.com:2222/group/proj.git`,
       "ssh://git@gitlab.example.com:2222/group/proj.git",
     ],
     [`git://anon:${TOKEN}@example.com/x.git`, "git://anon@example.com/x.git"],
-    // A query or a fragment, where a token may ride too.
     [
       `https://gitlab.example.com/group/proj.git?private_token=${TOKEN}`,
       "https://gitlab.example.com/group/proj.git",
@@ -56,7 +53,6 @@ describe("stripUrlCredentials", () => {
   })
 
   it("returns a credential-free http(s) URL exactly as given", () => {
-    // No re-serialization: a URL without userinfo round-trips byte for byte.
     for (const url of ["https://github.com/owner/repo", "https://GitHub.com/owner/repo.git"]) {
       expect(stripUrlCredentials(url)).toBe(url)
     }
@@ -88,11 +84,8 @@ describe("withGitHttpAuth", () => {
     expect(env).toEqual({
       ...base,
       GIT_CONFIG_COUNT: "3",
-      // Reset the user's credential helpers so a rejected token can't make git
-      // fall back to (and then erase) the user's own saved login.
       GIT_CONFIG_KEY_0: "credential.helper",
       GIT_CONFIG_VALUE_0: "",
-      // Reset, then set, the auth header for the URL's origin.
       GIT_CONFIG_KEY_1: "http.https://gitlab.example.com:8443/.extraHeader",
       GIT_CONFIG_VALUE_1: "",
       GIT_CONFIG_KEY_2: "http.https://gitlab.example.com:8443/.extraHeader",
@@ -117,7 +110,6 @@ describe("withGitHttpAuth", () => {
       expect(key).not.toContain(TOKEN)
       expect(key).not.toContain("olduser")
     }
-    // The fresh token wins over whatever userinfo the URL carried.
     expect(decodeBasic(env.GIT_CONFIG_VALUE_2)).toBe(`x-access-token:${TOKEN}`)
   })
 
@@ -138,12 +130,10 @@ describe("withGitHttpAuth", () => {
     expect(env.GIT_CONFIG_KEY_1).toBe("user.name")
     expect(env.GIT_CONFIG_KEY_2).toBe("credential.helper")
     expect(env.GIT_CONFIG_KEY_4).toBe("http.https://github.com/.extraHeader")
-    // The caller's env object is not mutated.
     expect(withExisting.GIT_CONFIG_COUNT).toBe("2")
   })
 
   it.each([
-    // An SSH remote keeps its own user and port; a token has no place there.
     "ssh://git@gitlab.example.com:2222/group/proj.git",
     "git@github.com:owner/repo.git",
     "git://example.com/x.git",
@@ -180,8 +170,6 @@ describe("isHttpRemoteUrl", () => {
 })
 
 describe("isPlainHttpRemoteUrl", () => {
-  // Read the way withGitHttpAuth reads a URL, not by its spelling: each of
-  // these gets a token header for the cleartext origin http://gitlab.corp.
   it.each([
     "http://gitlab.corp/g/p.git",
     "HTTP://GitLab.corp/g/p.git",

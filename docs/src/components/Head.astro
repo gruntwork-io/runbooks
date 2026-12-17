@@ -10,7 +10,6 @@ import Analytics from '@vercel/analytics/astro';
 <link rel="icon" href="/favicon-dark.svg" type="image/svg+xml" media="(prefers-color-scheme: dark)" />
 <Analytics />
 
-<!-- Replace Terraform icons with OpenTofu icons in FileTree for .tf files -->
 <script>
   // OpenTofu logo SVG path (official logo simplified for 24x24 viewBox)
   const opentofuPath = `
@@ -21,7 +20,6 @@ import Analytics from '@vercel/analytics/astro';
     document.querySelectorAll('starlight-file-tree').forEach(tree => {
       tree.querySelectorAll('.file .tree-entry').forEach(entry => {
         const text = entry.textContent || '';
-        // Check if this is a .tf, .tfvars, or .tf.json file
         if (text.match(/\.tf($|\s|\.json)|\.tfvars/)) {
           const svg = entry.querySelector('svg.tree-icon');
           if (svg) {
@@ -33,14 +31,13 @@ import Analytics from '@vercel/analytics/astro';
     });
   }
   
-  // Run when DOM is ready
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', replaceTerraformIconsWithOpenTofu);
   } else {
     replaceTerraformIconsWithOpenTofu();
   }
   
-  // Also run after Astro page transitions (for view transitions)
+  // Also run after Astro page transitions
   document.addEventListener('astro:page-load', replaceTerraformIconsWithOpenTofu);
 </script>
 

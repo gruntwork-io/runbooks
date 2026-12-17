@@ -1,54 +1,3 @@
-/**
- * AzureAuth: signs in to Azure, and gives the blocks that name it in
- * `envFrom` (or `azureAuthId`) the sign-in's environment. A credential
- * block: it does no I/O, and turns its props into one request for the
- * `azure` provider, whose answers the engine moves the block through. The
- * common auth view draws it.
- *
- * - It must have a `title` (`requiredTitle`): today's default, "Azure
- *   Authentication", is gone.
- * - Its sign-in methods are the provider's: Azure CLI, Device Code and
- *   Service Principal, each through `az`. The view draws each field the
- *   provider describes, a Service Principal's Federated Token among them.
- *   `methods` lists those it offers, in its order, and none offers all
- *   three. `defaultTab` names the tab it opens on, which `methods` must
- *   list; none opens the first listed, else Azure CLI. An id it has no
- *   method for, or no method listed, is a configuration error
- *   (`methodTab`, `methodList`), where today's block opened Azure CLI.
- * - The `cli` source finds the person's own `az` login, an Azure CLI login
- *   (`TIES`): a block whose `methods` leaves out Azure CLI may not list
- *   it, and by default looks in the environment only.
- * - `detectCredentials` lists where to look for a login first: a service
- *   principal in the environment (`"env"`), the environment under a
- *   prefix, the person's own `az` login (`"cli"`), and a block's outputs
- *   (`{ block }`, at most one). `false` turns detection off. By default it
- *   looks in the environment, then the `az` login. A `{ block }` source is
- *   a reference: an id no block has is a configuration error, and so is a
- *   block that runs nothing, such as a form or another sign-in block.
- *   Detection waits there for that block to run unless a source before it
- *   has a login. A prefix is one the plugin reads (`PREFIX`), so another is
- *   a configuration error at its line, not a refusal once the block starts.
- * - It takes `inputsId`, and the engine fills its props from the forms that
- *   names and other blocks' outputs (the block contract's Filling), each
- *   form as of its latest Submit. A change to a value a sign-in prop reads
- *   starts the block over; one only its title or description reads does
- *   not.
- * - `tenantId` pins the tenant, by id or domain, and fills in each tab's
- *   Tenant ID; `subscriptionId` pins the subscription, by id or name. A
- *   login that can't reach a pinned one is refused, and one that can needs
- *   no confirmation. `requiredRoles` are the roles the principal must
- *   hold, each at an ARM scope or the chosen subscription (the plugin's
- *   rule when it names no scope).
- * - `cloud` names the Azure cloud, `public` or `usgovernment`, which the
- *   request sends as the plugin's `cloud` setting: the plugin runs `az
- *   cloud set` in the block's own `az` folder before it signs in, and in
- *   its copy of a detected `az login`. A blank one sets nothing, and one
- *   that reads a value is checked once filled, as `defaultTab` is.
- * - Its outputs are identity: the cloud, the tenant, the subscription, the
- *   client id of a service principal, the principal's name, object id and
- *   kind, and the sign-in method. The secret, the certificate, and the
- *   `az` login's folder reach a run only through `envFrom`.
- */
 import { Option, Schema } from "effect"
 import {
   BlockId,
@@ -74,16 +23,6 @@ import {
 } from "@runbooks/core/credential/methodTab"
 import { trimLikeRust } from "@runbooks/core/credential/trimLikeRust"
 
-/**
- * Every name the provider may set for a run: every one is stripped from
- * every run's base environment, and the provider starts with the
- * machine's own values of them. The plugin's `names` at the version
- * resources/plugins.lock pins. The six from `ARM_USE_OIDC` to
- * `ARM_OIDC_REQUEST_TOKEN` are where it finds a federated token, so a
- * machine's own token reaches no run: azurerm would prefer it to the
- * sign-in. Of those six, a run gets only `AZURE_FEDERATED_TOKEN_FILE`,
- * from a sign-in whose token is in that file.
- */
 const AZURE_NAMES = [
   "AZURE_CONFIG_DIR",
   "AZURE_EXTENSION_DIR",
@@ -113,7 +52,6 @@ const AZURE_NAMES = [
   "ARM_OIDC_REQUEST_TOKEN",
 ] as const
 
-/** The names among them that say who signed in and where: what another block may read. */
 const IDENTITY_OUTPUTS = [
   "AZURE_TENANT_ID",
   "ARM_TENANT_ID",
@@ -130,46 +68,33 @@ const IDENTITY_OUTPUTS = [
   "AZURE_AUTH_TYPE",
 ] as const satisfies ReadonlyArray<(typeof AZURE_NAMES)[number]>
 
-/** What each tenant role's variable starts with: `AZURE_TENANT_LANDING_ZONE`. */
 const TENANT_ENV = "AZURE_TENANT_"
 
-/** The keys the block's own `AZURE_TENANT_ID` and `AZURE_TENANT_NAME` take, which no role may. */
+/** Must be the suffixes of AZURE_TENANT_ID and AZURE_TENANT_NAME after TENANT_ENV. */
 const OWN_TENANT_KEYS = ["ID", "NAME"]
 
-/** The provider's level whose targets the tenant roles name. */
 const TENANT_LEVEL = "tenant"
 
-/** A tenant ID: a GUID. */
 const TENANT_GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu
 
-/** A label of a domain name: letters, digits and hyphens, not starting or ending with one. */
 const DOMAIN_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/iu
 
-/**
- * Why `id` is neither a tenant ID nor a domain name (`contoso.onmicrosoft.com`),
- * which Azure takes for a tenant, as a phrase for after a role's name; none
- * for either.
- */
 export const tenantIdProblem = (id: string): string | undefined =>
   TENANT_GUID.test(id) ||
   (id.includes(".") && id.split(".").every((label) => DOMAIN_LABEL.test(label)))
     ? undefined
     : "is not a tenant ID or a domain name"
 
-/** The provider's sign-in methods, the block's tabs, in its order. */
 const METHODS = ["cli", "device_code", "service_principal"] as const
 
-/** The tab the block opens on without `defaultTab` or `methods`. */
 const DEFAULT_TAB: (typeof METHODS)[number] = "cli"
 
-/** Each method's tab, by its id. */
 const LABELS = {
   cli: "Azure CLI",
   device_code: "Device Code",
   service_principal: "Service Principal",
 } satisfies Record<(typeof METHODS)[number], string>
 
-/** Each tab's Tenant ID, with today's placeholder and help. */
 const TENANT_LOOK = {
   tenantId: {
     placeholder: "00000000-0000-0000-0000-000000000000 or contoso.onmicrosoft.com",
@@ -177,7 +102,6 @@ const TENANT_LOOK = {
   },
 }
 
-/** How each method's tab is drawn, in today's words. */
 const LOOKS = {
   cli: {
     icon: "terminal",
@@ -208,13 +132,11 @@ const LOOKS = {
   },
 } satisfies Record<(typeof METHODS)[number], MethodLook>
 
-/** The detection sources that find a method's login, by source: the person's own `az` login is Azure CLI's. */
 const TIES = { cli: "cli" } as const
 
-/** Where today's block looks with no `detectCredentials`. */
 const DEFAULT_SOURCES = ["env", "cli"] as const
 
-/** The plugin's rule for a prefix (`is_prefix`): it refuses any other. */
+/** The plugin's is_prefix, copied: upper-case letters, digits and underscores, a letter first and an underscore last. */
 const PREFIX = /^[A-Z][A-Z0-9_]*_$/
 
 const Prefix = Schema.String.check(
@@ -224,39 +146,30 @@ const Prefix = Schema.String.check(
   }),
 )
 
-/** Where to look for a login. */
 const Source = Schema.Union([
   Schema.Literals(["env", "cli"]),
   Schema.Struct({ env: Schema.Struct({ prefix: Schema.optionalKey(Prefix) }) }),
   Schema.Struct({ block: BlockId }),
 ])
 
-/** A role the principal must hold, at an ARM scope or `subscription`, the chosen one. */
 const RequiredRole = Schema.Struct({
   role: Schema.String,
   scope: Schema.optionalKey(Schema.String),
 })
 
-/**
- * Text with something in it, trimmed as the plugin trims it (Rust's trim, not
- * JavaScript's), or undefined for none: a blank prop sets nothing, as today.
- */
+/** Trims as Rust's trim does, as the plugin does; google-auth holds a copy, and git-auth one that trims as JavaScript does. */
 const given = (text: string | undefined): string | undefined => {
   const trimmed = text === undefined ? undefined : trimLikeRust(text)
   return trimmed === undefined || trimmed === "" ? undefined : trimmed
 }
 
-/** The clouds the plugin's `cloud` setting names, each as `az cloud set --name` names it. */
+/** The cloud names the plugin's cloud setting takes, each with az's own spelling, copied. */
 const CLOUDS = { public: "AzureCloud", usgovernment: "AzureUSGovernment" } as const
 
 type AzureCloud = keyof typeof CLOUDS
 
 const isCloud = (text: string): text is AzureCloud => Object.hasOwn(CLOUDS, text)
 
-/**
- * `cloud`: a cloud, trimmed, or a blank one, which names none; one that
- * reads a value, `{{ .inputs.Cloud }}`, is checked once filled.
- */
 const Cloud = Schema.String.check(
   Schema.makeFilter((cloud: string) => {
     const named = given(cloud)
@@ -337,7 +250,6 @@ const sourceOf = (source: typeof Source.Type): DetectSource => {
   return { kind: "env", prefix: Option.fromUndefinedOr(source.env.prefix) }
 }
 
-/** The roles it requires, each named, its scope trimmed; a role with no name requires nothing. */
 const rolesOf = (p: AzureAuthProps) =>
   (p.requiredRoles ?? []).flatMap(({ role, scope }) => {
     const name = given(role)
@@ -346,7 +258,6 @@ const rolesOf = (p: AzureAuthProps) =>
     return [at === undefined ? { role: name } : { role: name, scope: at }]
   })
 
-/** The cloud its filled props name, or undefined for none: the schema refuses any other. */
 const cloudOf = (p: AzureAuthProps): AzureCloud | undefined => {
   const cloud = given(p.cloud)
   return cloud !== undefined && isCloud(cloud) ? cloud : undefined
@@ -375,9 +286,7 @@ export const request = (p: AzureAuthProps): CredentialRequest => {
     methodLooks: LOOKS,
     levelFields: { tenant: "tenantId" },
     offersChange: true,
-    // Today's app offers Change tenant with neither the tenant nor the subscription pinned. A
-    // pinned subscription with a free tenant would pick a pair that may not exist, for any login.
-    // A service principal is in the one tenant it signed in to.
+    // A service principal's login is in the one tenant it signed in to.
     changeFixedFor: {
       tenant:
         subscription !== undefined && tenant === undefined
@@ -387,13 +296,6 @@ export const request = (p: AzureAuthProps): CredentialRequest => {
   }
 }
 
-/**
- * Instruction mode's "Sign in to Azure", as today's: the tenant it pins
- * in the heading, then the `az cloud set` command for a cloud other than
- * the public one, az's own, the tenant, the subscription and each role it
- * requires, at its scope or the subscription. A value that can't be pasted
- * is left out (`hintLines`), and its hint says why.
- */
 export const instruction = (p: AzureAuthProps): ReadonlyArray<InstructionStep> => {
   const cloud = cloudOf(p)
   const tenant = given(p.tenantId)
@@ -430,7 +332,6 @@ export const azureAuth = defineCredential({
   props: AzureAuthProps,
   children: { kind: "none" },
   references: {
-    // A source reads the block's outputs once it has run, as `{{ .outputs }}` does.
     detectCredentials: {
       capability: "run",
       ids: (sources) =>
@@ -446,7 +347,6 @@ export const azureAuth = defineCredential({
   effects: ["network", "browser"],
   scope: "azure",
   provider: "azure",
-  // The tenants and subscriptions it chose among change in Azure between sessions.
   outsideState: true,
   envNames: AZURE_NAMES,
   outputs: () =>

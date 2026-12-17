@@ -3,7 +3,7 @@ import { Deferred, Effect, Exit, Layer, Option, Redacted, Schema, Stream } from 
 import { BlockId, labelsOf } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { registryProblems } from "@runbooks/blocks-core/registry"
-import { configErrors } from "@runbooks/core/document/document"
+import { configErrors } from "@runbooks/core/test-utils/configErrors"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type {
@@ -22,7 +22,9 @@ import type { StatusEntry } from "@runbooks/core/services/GitClient"
 import type {
   OpenPullRequestQuery,
   PullRequestParams,
+  PullRequestRef,
   PullRequestResult,
+  PullRequestState,
 } from "@runbooks/core/services/ForgeClient"
 import { SystemTrust, type SystemTrustShape } from "@runbooks/core/services/SystemTrust"
 import { propsOf } from "@runbooks/core/test-utils/blockNode"
@@ -54,7 +56,6 @@ const REGISTRY = { ...TOY_REGISTRY, GitPullRequest: gitPullRequest }
 const blockId = Schema.decodeSync(BlockId)
 const decodeProps = Schema.decodeUnknownSync(gitPullRequest.props)
 
-/** Fake tokens: they never leave the test. */
 const GITHUB = "fake-github-token-5d1e"
 const GITLAB = "fake-gitlab-token-77b0"
 const GH = "fake-gh-token-2b7e"
@@ -78,7 +79,6 @@ describe("GitPullRequest's props", () => {
     const missing =
       'the `repository` prop of <GitPullRequest>: name the block that clones the repository in `repository`, such as repository="infra": the request is opened from that repository'
     expect(errorsOf(`${CLONE}<GitPullRequest id="pr" title="Open" />`)).toEqual([missing])
-    // A required prop is refused with the other props, not only once they pass.
     expect(errorsOf(`${CLONE}<GitPullRequest id="pr" />`)).toEqual([
       "<GitPullRequest> needs the `title` prop.",
       missing,
@@ -98,7 +98,7 @@ describe("GitPullRequest's props", () => {
     expect(withProvider("bitbucket")).not.toEqual([])
   })
 
-  it("names a git credential with gitAuthId, reads githubAuthId, its old name, as it, and refuses both, GitHubPullRequest too", () => {
+  it("names a git credential with gitAuthId, reads githubAuthId as it, and refuses both, GitHubPullRequest too", () => {
     const registry = { ...REGISTRY, GitHubPullRequest: gitHubPullRequest }
     for (const tag of ["GitPullRequest", "GitHubPullRequest"]) {
       const request = (props: string) =>
@@ -156,7 +156,6 @@ describe("GitPullRequest's props", () => {
     expect(branch("")).toEqual([])
     expect(branch("--receive-pack=evil")).toEqual([expect.stringContaining("it starts with -")])
     expect(branch("a..b")).toEqual([expect.stringContaining("it holds ..")])
-    // One that reads other values is the form's to refuse, not a name git refuses.
     expect(branch("add-{{ .inputs.Name }}-unit")).toEqual([])
   })
 })
@@ -197,7 +196,7 @@ describe("branchProblem", () => {
 })
 
 describe("GitPullRequest's form", () => {
-  it("names its fields for the provider's noun, as today's form labels them", () => {
+  it("names its fields for the provider's noun, PR for GitHub and MR for GitLab", () => {
     const names = (p: Partial<GitPullRequestProps>) =>
       formOf(decodeProps({ title: "Open", repository: "infra", ...p })).fields.map((f) => f.name)
     const commit = ["labels", "branchName", "commitMessage", "baseBranch", "replaceExistingBranch"]
@@ -252,7 +251,7 @@ describe("GitPullRequest's form", () => {
     }
   })
 
-  it("shows each field's help behind an (i) beside its label, as today's form does", () => {
+  it("shows each field's help behind an (i) beside its label", () => {
     const form = formOf(decodeProps({ title: "Open", repository: "infra" }))
     expect(form.fields.map((f) => [f.name, f.descriptionAsTip])).toEqual(
       form.fields.map((f) => [f.name, true]),
@@ -327,7 +326,7 @@ describe("GitPullRequest's form in a session", () => {
 })
 
 describe("GitPullRequest's words for its run", () => {
-  it("are today's button's: Create Pull Request, or Create Merge Request on GitLab", () => {
+  it("are the button's: Create Pull Request, or Create Merge Request on GitLab", () => {
     const words = (p: Partial<GitPullRequestProps>) =>
       labelsOf(gitPullRequest, decodeProps({ title: "Open", repository: "infra", ...p }), new Map())
     const pullRequest = { run: "Create Pull Request", running: "Creating Pull Request..." }
@@ -350,7 +349,7 @@ describe("GitPullRequest's words for its run", () => {
       ).not.toHaveProperty("reset")
   })
 
-  it("draw its run at the frame's small size, as today's Create Pull Request: they declare no size", () => {
+  it("draw its run at the frame's small size: they declare no size", () => {
     for (const provider of ["github", "gitlab"] as const)
       expect(
         labelsOf(
@@ -432,7 +431,6 @@ describe("GitPullRequest's instruction", () => {
           "**b**\x01",
           `a${rlo}b`,
           `${"l".repeat(45)}\x01`,
-          // The 40th code unit is the first half of an emoji: the cut leaves the whole emoji out.
           `a${smile.repeat(25)}\x01`,
         ],
       }),
@@ -480,23 +478,13 @@ describe("GitPullRequest's instruction", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// The run, against a repository the test makes up and the providers' APIs
-// as stand-ins.
-// ---------------------------------------------------------------------------
-
-/** The repository the run opens the request from. */
 interface Repo {
-  /** origin's URL; none: the repository has no origin. */
   remote?: string | undefined
   current: string
   changes: ReadonlyArray<StatusEntry>
   branches: Set<string>
-  /** The branch the block that made the repository checked out (`RepositoryRef.branch`); none: a tag or a commit. */
   checkedOut?: string
-  /** git can't read the repository: a query fails as git's exit 128 does. */
   unreadable?: boolean
-  /** git has no identity of its own: a commit that names no author fails, as git's does. */
   noIdentity?: boolean
 }
 
@@ -504,34 +492,30 @@ interface World {
   readonly repo: Repo
   readonly files?: Record<string, string>
   readonly links?: Record<string, string>
-  /** What the API answers to a create, by default the request it made. */
   readonly github?: (
     p: PullRequestParams,
   ) => Effect.Effect<PullRequestResult, GitHubApiError> | undefined
   readonly gitlab?: (p: PullRequestParams) => Effect.Effect<never, GitLabApiError> | undefined
-  /** What either provider answers to a lookup of the request open from a branch: by default, none. */
   readonly open?: (
     query: OpenPullRequestQuery,
   ) => Effect.Effect<Option.Option<PullRequestResult>, GitHubApiError | GitLabApiError>
-  /** What GitHub answers to the token's check, which names the commit's author: by default the test client's failure. */
   readonly user?: () => Effect.Effect<
     { readonly login: string; readonly name?: string },
     GitHubApiError
   >
-  /** What GitLab answers to the token's check, as `user` is GitHub's. */
   readonly gitlabUser?: () => Effect.Effect<
     { readonly login: string; readonly name?: string },
     GitLabApiError
   >
-  /** What git answers to the push, after it is recorded: by default, that it pushed. */
   readonly push?: () => Effect.Effect<void, GitError>
-  /** Whether HEAD has commits no branch of origin's has: by default, none. */
   readonly aheadOfOrigin?: boolean
+  readonly state?: (
+    request: PullRequestRef,
+  ) => Effect.Effect<PullRequestState, GitHubApiError | GitLabApiError>
 }
 
 const REPO = "/work/s/infra"
 
-/** What a query of a repository git can't read fails with: git's exit 128. */
 const unreadable = (command: string) =>
   new GitError({
     command,
@@ -543,31 +527,26 @@ const run = async (
   props: Partial<GitPullRequestProps>,
   world: World,
   options: {
-    /** The run's variables, over a GITHUB_TOKEN; undefined leaves a variable out. */
     readonly env?: Record<string, string | undefined>
     readonly values?: Record<string, FieldValue>
-    /** The git credential of the block `gitAuthId` names, `signin`, as the engine hands it. */
     readonly credential?: {
       readonly provider: string
       readonly host: string
       readonly token: string
     }
-    /** What reads the system's trust store again, as the app's main gives it: none, unless given. */
     readonly trust?: SystemTrustShape
-    /** The block that gave each variable of `env`, by name (`TaskInput.envSources`): none unless given. */
     readonly envSources?: Record<string, string>
+    readonly findings?: Schema.Json
   } = {},
 ) => {
   const { repo } = world
+  const stateCalls: Array<{ token: string; request: PullRequestRef; host?: string }> = []
   const steps: string[] = []
   const pushes: Array<{ branch: string; token: string | undefined; username: string | undefined }> =
     []
-  /** The URL each push's token was chosen for, which GitClient sends it to only (`PushAuth.url`). */
   const tokenUrls: Array<string | undefined> = []
   const opened: Array<{ token: string; params: PullRequestParams; host?: string }> = []
-  /** Each lookup of the request open from a branch, with its token and host. */
   const lookups: Array<{ token: string; query: OpenPullRequestQuery; host?: string }> = []
-  /** The author each commit named, if it named one. */
   const authors: Array<string | undefined> = []
   const git = makeTestGitClient({
     getRemoteUrl: () =>
@@ -586,7 +565,6 @@ const run = async (
       repo.unreadable === true
         ? Effect.fail(unreadable(`git rev-parse --verify --quiet refs/heads/${branch}`))
         : Effect.succeed(repo.branches.has(branch)),
-    // Staging makes each untracked change an added one, as `git add -A` does.
     stageAll: () =>
       Effect.sync(() => {
         steps.push("stage")
@@ -638,8 +616,19 @@ const run = async (
     hasCommitsNotIn: () => Effect.succeed(world.aheadOfOrigin !== undefined),
     hasCommitsNotOnRemote: () => Effect.succeed(world.aheadOfOrigin === true),
   })
+  const stateOf =
+    <E>(error: (cause: GitHubApiError | GitLabApiError) => E) =>
+    (token: string, request: PullRequestRef, host?: string) =>
+      Effect.suspend(() => {
+        stateCalls.push({ token, request, ...(host === undefined ? {} : { host }) })
+        return Effect.mapError(
+          world.state?.(request) ?? Effect.succeed<PullRequestState>("open"),
+          error,
+        )
+      })
   const user = world.user
   const github = makeTestGitHubClient({
+    pullRequestState: stateOf((e) => (e instanceof GitHubApiError ? e : new GitHubApiError(e))),
     ...(user === undefined
       ? {}
       : { validateToken: () => Effect.map(Effect.suspend(user), (found) => ({ user: found })) }),
@@ -665,6 +654,7 @@ const run = async (
   })
   const gitlabUser = world.gitlabUser
   const gitlab = makeTestGitLabClient({
+    pullRequestState: stateOf((e) => (e instanceof GitLabApiError ? e : new GitLabApiError(e))),
     ...(gitlabUser === undefined
       ? {}
       : {
@@ -690,8 +680,6 @@ const run = async (
         )
       }),
   })
-  // The run spawns nothing itself: every git is GitClient's. Any process it
-  // started would be recorded here, with the environment it got.
   const spawner = makeRecordingSpawner(() => ({ lines: [], exitCode: 0 }))
   const fs = testFileSystem(world.files ?? {}, [REPO, `${REPO}/.git`], world.links ?? {})
   const env = { GITHUB_TOKEN: GITHUB, ...options.env }
@@ -731,10 +719,14 @@ const run = async (
       Object.entries(options.envSources ?? {}).map(([name, block]) => [name, blockId(block)]),
     ),
     answer: Option.none(),
+    ...(options.findings === undefined ? {} : { findings: options.findings }),
   }
   const p = decodeProps({ title: "Open", repository: "infra", ...props })
+  const seen: Array<Stream.Success<ReturnType<typeof runPullRequest>>> = []
   const exit = await Effect.runPromiseExit(
-    Stream.runCollect(runPullRequest(p, input)).pipe(
+    Stream.runForEach(runPullRequest(p, input), (event) =>
+      Effect.sync(() => void seen.push(event)),
+    ).pipe(
       Effect.provide(
         Layer.mergeAll(
           git,
@@ -747,7 +739,7 @@ const run = async (
       ),
     ),
   )
-  const events = Exit.isSuccess(exit) ? [...exit.value] : []
+  const events = seen
   const error = Exit.isFailure(exit)
     ? (Option.getOrUndefined(Exit.findErrorOption(exit)) as
         | { message?: string; credential?: unknown }
@@ -756,20 +748,19 @@ const run = async (
   return {
     events,
     failure: error?.message,
-    /** The block and kind a failure for a credential names (`TaskFailed.credential`). */
     failedFor: error?.credential,
     steps,
     pushes,
     tokenUrls,
     opened,
     lookups,
+    stateCalls,
     authors,
     outputs: Object.fromEntries(
       events.flatMap((e) => (e._tag === "Output" ? [[e.key, e.value]] : [])),
     ),
     logs: events.flatMap((e) => (e._tag === "Log" ? [e.line] : [])),
     warnings: events.flatMap((e) => (e._tag === "Warning" ? [e.message] : [])),
-    /** What the run found for its view's card: the request, its link and the branch pushed. */
     findings: events.flatMap((e) => (e._tag === "Findings" ? [e.findings] : [])),
     spawns: spawner.calls,
   }
@@ -802,7 +793,6 @@ describe("GitPullRequest's run", () => {
     expect(result.pushes).toEqual([
       { branch: "add-vpc", token: GITHUB, username: "x-access-token" },
     ])
-    // The token goes only to the origin of origin's URL, which the run bound it to.
     expect(result.tokenUrls).toEqual(["https://github.com/acme/infra.git"])
     expect(result.opened).toEqual([
       {
@@ -1067,8 +1057,6 @@ describe("GitPullRequest's run", () => {
     })
 
     it("refuses a login of another provider, naming the block and both providers, and sends no token", async () => {
-      // A GitHubPullRequest (provider locked to github) whose gitAuthId names a GitLab login,
-      // with a GITHUB_TOKEN among the run's variables that it must not fall back to.
       const result = await run(
         { provider: "github" },
         { repo: github() },
@@ -1080,13 +1068,11 @@ describe("GitPullRequest's run", () => {
       expect(result.failure).toBe(
         "`gitAuthId` names signin, which signs in to GitLab, but this block opens a pull request on GitHub. Name a block that signs in to GitHub in `gitAuthId`.",
       )
-      // It names the block it relies on, which the window links to.
       expect(result.failedFor).toEqual({ block: "signin", kind: "pinMismatch" })
       expect([...result.steps, ...result.pushes, ...result.opened]).toEqual([])
     })
 
     it("refuses a login for another host than origin's, saying to name a login for origin's host in gitAuthId", async () => {
-      // GITHUB_HOST names origin's host, and changes nothing: the named login wins.
       const result = await run(
         { provider: "github" },
         { repo: { ...github(), remote: "https://ghe.acme.com/acme/infra.git" } },
@@ -1104,8 +1090,6 @@ describe("GitPullRequest's run", () => {
     })
   })
 
-  // A refused token's failure links to the block that gave it, where the
-  // person signs in again.
   describe("when the host refuses the token", () => {
     const refusing = (status: number) => (): Effect.Effect<never, GitHubApiError> =>
       Effect.fail(new GitHubApiError({ status, message: "Bad credentials" }))
@@ -1137,8 +1121,6 @@ describe("GitPullRequest's run", () => {
       ])
     })
 
-    // GitLab's 403 is a scope the token lacks, and a rate
-    // limit, on either forge, is no fault of the token's.
     it("says the same of GitLab's 403, and that a rate limit takes no more requests for now, naming no block", async () => {
       const onGitLab = (error: GitLabApiError) =>
         run(
@@ -1193,7 +1175,6 @@ describe("GitPullRequest's run", () => {
         { envSources: { GITHUB_TOKEN: "github" }, values: { branchName: "add-vpc" } },
       )
       expect(result.failedFor).toEqual({ block: "github", kind: "accessDenied" })
-      // And a token for another host than origin's, from the same block.
       const wrongHost = await run(
         { provider: "github" },
         { repo: { ...github(), remote: "https://ghe.acme.com/acme/infra.git" } },
@@ -1202,9 +1183,6 @@ describe("GitPullRequest's run", () => {
       expect(wrongHost.failedFor).toEqual({ block: "github", kind: "pinMismatch" })
     })
 
-    // A token the host refuses is refused at the check of who it signs in
-    // as, before the request. On a machine with no git identity of its own,
-    // carrying on would fail the commit in git's words, with no link.
     it("stops at the check of who the token signs in as when the host refuses it there, before anything is committed, on a machine with no git identity", async () => {
       const onGitHub = await run(
         { provider: "github" },
@@ -1280,8 +1258,6 @@ describe("GitPullRequest's run", () => {
       }
     })
 
-    // With no block to sign in at, the words say what
-    // changes the token instead.
     it("names no block for a token no block gave, and says to give the block another, nor for a failure that isn't the token's", async () => {
       const ownToken = await Promise.all(
         [401, 403].map((status) =>
@@ -1377,7 +1353,6 @@ describe("GitPullRequest's run", () => {
 
   it("without a provider, opens the request on the provider whose token it has", async () => {
     const repo: Repo = { ...github(), remote: "https://gitlab.com/acme/infra.git" }
-    // A GitLab token only: the form is named for a pull request, as today's is before it knows.
     const result = await run(
       {},
       { repo },
@@ -1472,9 +1447,6 @@ describe("GitPullRequest's run", () => {
     expect([...wrongHost.opened, ...plainHttp.opened, ...noOrigin.opened]).toEqual([])
   })
 
-  // The owner and the repository came from
-  // origin's path as given, and GitHub's client put them in the request's
-  // path, so ../../user/keys sent the pull request to /user/keys/pulls.
   it("refuses an origin that names no GitHub owner and repository, before anything is committed", async () => {
     for (const [remote, says] of [
       ["git@github.com:../../user/keys.git", '"../../user" is not a GitHub owner'],
@@ -1490,9 +1462,6 @@ describe("GitPullRequest's run", () => {
     }
   })
 
-  // The run's failure is the engine's message, which it refuses past 524,288
-  // characters, and the window draws whole: an origin's text, from the runbook's
-  // repository, is quoted to a line and cut, as a forge's words are.
   it("keeps what a failure quotes of origin to a few hundred characters each, however long origin is", async () => {
     const long = "a".repeat(1_000_000)
     const failures = await Promise.all(
@@ -1556,8 +1525,6 @@ describe("GitPullRequest's run", () => {
     }
   })
 
-  // 0.34.0 opens the request into the branch the clone checked out, and an
-  // empty Base Branch keeps that.
   it("merges into the branch the clone checked out when Base Branch is empty: the default branch, or the branch its ref named", async () => {
     for (const checkedOut of ["main", "release/1.2"]) {
       const result = await run(
@@ -1611,7 +1578,6 @@ describe("GitPullRequest's run", () => {
     expect(intoGit.failure).toContain("x is a symbolic link into .git, a repository's own folder")
     const intoGitFolder = await linked({ [`${REPO}/x`]: `${REPO}/.git` })
     expect(intoGitFolder.failure).toContain("x is a symbolic link into .git")
-    // A hook that isn't there yet: a write through the link would make it.
     const toAHook = await linked({ [`${REPO}/x`]: `${REPO}/.git/hooks/pre-commit` })
     expect(toAHook.failure).toContain("x is a symbolic link into .git, a repository's own folder")
     const cycle = await linked({ [`${REPO}/x`]: `${REPO}/y`, [`${REPO}/y`]: `${REPO}/x` })
@@ -1629,15 +1595,12 @@ describe("GitPullRequest's run", () => {
 
     const fine = await linked({ [`${REPO}/x`]: `${REPO}/README.md` })
     expect(fine.failure).toBeUndefined()
-    // A link to a file not made yet, outside .git, is a fine thing to commit.
     const later = await linked({ [`${REPO}/x`]: `${REPO}/docs/later.md` })
     expect(later.failure).toBeUndefined()
     expect(later.steps).toContain("commit Changes from runbook")
     expect(later.opened).toHaveLength(1)
   })
 
-  // Since 0.34.0 (main's #1602) the app takes the request already open
-  // from the branch.
   const alreadyThere = () =>
     Effect.fail(
       new GitHubApiError({
@@ -1732,7 +1695,6 @@ describe("GitPullRequest's run", () => {
       "A pull request from add-vpc is already open (#20), and this run had no new changes to commit and no commits to push, so it is as it was.",
       "No change to pull request #20: https://github.com/acme/infra/pull/20",
     ])
-    // Commits origin lacks, such as a failed push's, are pushed to it: a change.
     const pushed = await adopt(true)
     expect(pushed.findings.map(({ changed }) => changed)).toEqual([true])
     expect(pushed.logs.at(-1)).toBe(
@@ -1796,7 +1758,6 @@ describe("GitPullRequest's run", () => {
     )
   })
 
-  // Every other test's base is main.
   it("looks for the request open into the Base Branch typed", async () => {
     const result = await run(
       {},
@@ -1836,7 +1797,6 @@ describe("GitPullRequest's run", () => {
       "A pull request for add-vpc already exists, and the commits were pushed to add-vpc. Runbooks found no pull request open from add-vpc in acme/infra into main, so this block has no outputs: the open one may be from a fork's branch of the same name, or into another base branch. To open a request of its own, run this block again with another Branch Name. (GitHub said: Validation Failed: A pull request already exists for acme:add-vpc.)",
     ])
     expect(result.outputs).toEqual({})
-    // No card: the request it pushed to was not found.
     expect(result.findings).toEqual([])
   })
 
@@ -1857,9 +1817,6 @@ describe("GitPullRequest's run", () => {
     expect(result.outputs).toEqual({})
   })
 
-  // A host's answer can echo the token it was
-  // sent, and the run showed the lookup's, the refusal's and any other
-  // failure's words as they came.
   describe("when the provider's words echo the token", () => {
     const SECRET = "FAKESECRET1234"
     const echo = `Bad credentials for ${SECRET} (Authorization: Bearer ${SECRET})`
@@ -1872,7 +1829,6 @@ describe("GitPullRequest's run", () => {
       current: "add-vpc",
       branches: new Set(["main", "add-vpc"]),
     })
-    /** GitHub's refusal of a second pull request from the branch, echoing the token. */
     const refusedAsOpen = () =>
       Effect.fail(
         new GitHubApiError({
@@ -1880,10 +1836,8 @@ describe("GitPullRequest's run", () => {
           message: `Validation Failed: A pull request already exists for acme:add-vpc. ${echo}`,
         }),
       )
-    /** A run whose create GitHub refuses as already open, and whose lookup fails with `error`. */
     const lookupFailing = (error: GitHubApiError) =>
       run({}, { repo: onBranch(), github: refusedAsOpen, open: () => Effect.fail(error) }, options)
-    /** Everything a run showed: its log lines, its warnings, its failure, its outputs and what it found for the card. */
     const shown = (result: Awaited<ReturnType<typeof run>>) =>
       JSON.stringify([
         result.logs,
@@ -1907,9 +1861,7 @@ describe("GitPullRequest's run", () => {
           }),
         ),
       ])
-      // No open one found: the refusal's words are the only ones shown.
       const notFound = await run({}, { repo: onBranch(), github: refusedAsOpen }, options)
-      // One found: its URL is the provider's too.
       const adopted = await run(
         {},
         {
@@ -1965,7 +1917,6 @@ describe("GitPullRequest's run", () => {
         },
         options,
       )
-      // The words echo the token the run sent.
       expect(push.pushes.map((p) => p.token)).toEqual([SECRET])
       expect(lookups.map((r) => r.lookups.map((l) => l.token))).toEqual([
         [SECRET],
@@ -1976,7 +1927,6 @@ describe("GitPullRequest's run", () => {
       for (const result of [...lookups, notFound, adopted, ...creates, labels, push])
         expect(shown(result)).not.toContain(SECRET)
       expect(adopted.outputs.PR_ID).toBe("20")
-      // Each still says what went wrong.
       for (const result of [...lookups, notFound, ...creates, push])
         expect(result.failure ?? result.warnings[0]).toBeString()
       expect(notFound.warnings).toEqual([
@@ -2011,9 +1961,6 @@ describe("GitPullRequest's run", () => {
       expect(result.outputs.PR_URL).toBe(found?.url)
     })
 
-    // The lookup's 401, 403 and 429 read as the create's do ("when the host
-    // refuses the token"): the link to the sign-in, or the wait. Any other
-    // lookup failure is still a warning.
     it("fails a lookup the provider refuses for the token, naming the sign-in, and one it rate-limits, saying how long to wait", async () => {
       const [unauthorized, forbidden, limited, unavailable] = await Promise.all([
         lookupFailing(new GitHubApiError({ status: 401, message: echo })),
@@ -2105,7 +2052,6 @@ describe("GitPullRequest's run", () => {
     expect(result.outputs).toEqual({})
   })
 
-  // A 401 and a 403 are the token's: see "when the host refuses the token".
   it("fails with the provider's own reason for any other refusal", async () => {
     const result = await run(
       {},
@@ -2121,13 +2067,11 @@ describe("GitPullRequest's run", () => {
     expect(result.failure).toBe("Validation Failed: base is invalid")
   })
 
-  /** The app's trust, whose reads of the store find nothing new. */
   const APP_TRUST: SystemTrustShape = {
     reread: Effect.succeedNone,
     caBundleFile: Effect.succeedNone,
   }
 
-  /** The run's failure when the request fails on a certificate of `kind`. */
   const failingWith = async (
     kind: "tls" | "server-cert",
     message: string,
@@ -2157,7 +2101,6 @@ describe("GitPullRequest's run", () => {
       "Add your organization's CA certificate with Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux, or install it in the system's trust store,",
     )
     expect(untrusted).toMatch(/then run this block again with Branch Name runbook\/\d+\./)
-    // Never the token the request sent.
     expect(untrusted).toEndWith(
       "Error: (what it said held a secret the app sent it, so the app does not show it)",
     )
@@ -2236,7 +2179,6 @@ describe("GitPullRequest's run", () => {
       message: "unable to get local issuer certificate (UNABLE_TO_GET_ISSUER_CERT_LOCALLY)",
       kind: "tls",
     })
-    /** A store read that finds the host's authority, or fails with `notRead`, counted. */
     const reading = (notRead?: string) => {
       const counted = { reads: 0, trusted: false }
       const trust: SystemTrustShape = {
@@ -2346,8 +2288,7 @@ describe("GitPullRequest's run", () => {
     expect(replaced.logs).toContain("Deleting the local branch add-vpc…")
   })
 
-  it("asks git through GitClient alone, so no git it runs gets the run's GITHUB_TOKEN (#972)", async () => {
-    // The query whether the branch to replace is there.
+  it("asks git through GitClient alone, so no git it runs gets the run's GITHUB_TOKEN", async () => {
     const result = await run(
       {},
       { repo: { ...github(), branches: new Set(["main", "add-vpc"]) } },
@@ -2380,34 +2321,273 @@ describe("GitPullRequest's run", () => {
     )
     expect(result.failure).toBeUndefined()
     expect(result.steps).not.toContain("delete add-vpc")
-    expect(result.logs).toContain("Resuming on existing branch add-vpc…")
+    expect(result.logs).toContain("add-vpc is already checked out, so this run adds to it…")
   })
 })
 
-// ---------------------------------------------------------------------------
-// Two requests on one page, in a session of the engine. Before main's #669,
-// its second PR/MR block showed the first one's log, error, status and
-// request, and registered its outputs: the blocks shared one IPC channel.
-// This app's page talks to the engine over one channel too, but each
-// event names its block, and a log line its run, so it carries none of
-// #669's fix: these tests show each block keeps its own.
-// ---------------------------------------------------------------------------
+describe("GitPullRequest's run after the request it opened ended", () => {
+  const EARLIER = {
+    provider: "github",
+    number: 7,
+    url: "https://github.com/acme/infra/pull/7",
+    branch: "add-vpc",
+    alreadyOpen: false,
+    changed: true,
+  } as const
+  const ended = (state: PullRequestState) => ({ state: () => Effect.succeed(state) })
+  const again = (
+    world: Partial<World> = {},
+    options: Parameters<typeof run>[2] = {},
+    props: Partial<GitPullRequestProps> = {},
+  ) =>
+    run(
+      props,
+      { repo: github(), ...world },
+      { findings: EARLIER, values: { branchName: "add-vpc" }, ...options },
+    )
+  const outcomeOf = (failure: string | undefined) =>
+    failure === undefined ? "ran" : failure.includes("was merged") ? "refused" : failure
+  const NOTHING_DONE = { steps: [], pushes: [], opened: [] }
+
+  it("refuses a request that was merged, or closed without being merged, pushing and opening nothing", async () => {
+    const merged = await again(ended("merged"))
+    const closed = await again(ended("closed"))
+    expect(merged.failure).toContain(
+      "PR #7, from add-vpc, was merged, so Git Push can't add to it.",
+    )
+    expect(closed.failure).toContain(
+      "PR #7, from add-vpc, was closed without being merged, so Git Push can't add to it.",
+    )
+    expect(merged.findings).toEqual([{ ...EARLIER, ended: "merged" }])
+    expect(closed.findings).toEqual([{ ...EARLIER, ended: "closed" }])
+    for (const result of [merged, closed]) {
+      expect(result.failure).toContain("Nothing was pushed.")
+      expect({ steps: result.steps, pushes: result.pushes, opened: result.opened }).toEqual(
+        NOTHING_DONE,
+      )
+      expect(result.stateCalls).toEqual([
+        { token: GITHUB, request: { owner: "acme", repo: "infra", number: 7 }, host: "github.com" },
+      ])
+    }
+  })
+
+  it("keeps the earlier findings on the run it refuses, and refuses the next run from them too", async () => {
+    const first = await again(ended("merged"))
+    expect(first.findings).toEqual([{ ...EARLIER, ended: "merged" }])
+    const second = await again(ended("merged"), { findings: first.findings[0] as Schema.Json })
+    expect(second.failure).toBe(first.failure)
+    expect(second.findings).toEqual([{ ...EARLIER, ended: "merged" }])
+    expect(second.pushes).toEqual([])
+  })
+
+  it("runs on, reading the state once, when the request is still open", async () => {
+    const result = await again(ended("open"))
+    expect(result.failure).toBeUndefined()
+    expect(result.pushes).toEqual([
+      { branch: "add-vpc", token: GITHUB, username: "x-access-token" },
+    ])
+    expect(result.stateCalls).toHaveLength(1)
+    expect(result.findings).toEqual([expect.objectContaining({ branch: "add-vpc" })])
+  })
+
+  it("runs on when the state can't be read, as the push's own failure then says what is wrong", async () => {
+    for (const status of [401, 403, 404, 500]) {
+      const result = await again({
+        state: () => Effect.fail(new GitHubApiError({ status, message: "no" })),
+      })
+      expect(result.failure, String(status)).toBeUndefined()
+      expect(result.pushes, String(status)).toHaveLength(1)
+      expect(result.stateCalls, String(status)).toHaveLength(1)
+    }
+  })
+
+  it("reads no state for a branch other than the request's, or for earlier findings of another provider or no shape of its own", async () => {
+    const other = await again(ended("merged"), { values: { branchName: "add-dns" } })
+    expect(other.failure).toBeUndefined()
+    expect(other.stateCalls).toEqual([])
+    const gitlab = await again(ended("merged"), { findings: { ...EARLIER, provider: "gitlab" } })
+    expect(gitlab.failure).toBeUndefined()
+    expect(gitlab.stateCalls).toEqual([])
+    for (const junk of [{}, { number: "7" }, "7", null, [EARLIER]]) {
+      const result = await again(ended("merged"), { findings: junk })
+      expect(result.failure, JSON.stringify(junk)).toBeUndefined()
+      expect(result.stateCalls, JSON.stringify(junk)).toEqual([])
+    }
+  })
+
+  it("reads no state on a first run, which has no earlier findings", async () => {
+    const result = await run(
+      {},
+      { repo: github(), ...ended("merged") },
+      { values: { branchName: "add-vpc" } },
+    )
+    expect(result.failure).toBeUndefined()
+    expect(result.stateCalls).toEqual([])
+  })
+
+  it("names a merge request on GitLab in its own words", async () => {
+    const result = await run(
+      { provider: "gitlab" },
+      {
+        repo: { ...github(), remote: "git@gitlab.example.com:platform/infra.git" },
+        ...ended("closed"),
+      },
+      {
+        env: { GITHUB_TOKEN: "", GITLAB_TOKEN: GITLAB, GITLAB_HOST: "gitlab.example.com" },
+        findings: {
+          provider: "gitlab",
+          number: 3,
+          url: "https://gitlab.example.com/platform/infra/-/merge_requests/3",
+          branch: "add-vpc",
+          alreadyOpen: false,
+          changed: true,
+        },
+        values: { MRTitle: "Add the VPC", branchName: "add-vpc" },
+      },
+    )
+    expect(result.failure).toContain(
+      "MR !3, from add-vpc, was closed without being merged, so Git Push can't add to it.",
+    )
+    expect(result.pushes).toEqual([])
+    expect(result.findings).toEqual([
+      expect.objectContaining({ provider: "gitlab", ended: "closed" }),
+    ])
+    expect(result.stateCalls).toEqual([
+      expect.objectContaining({ request: { owner: "platform", repo: "infra", number: 3 } }),
+    ])
+  })
+
+  describe("checks the request is this repository's before it asks, by its URL", () => {
+    const GITHUB_ENTERPRISE: Repo = { ...github(), remote: "https://ghe.acme.com/acme/infra.git" }
+    const GITLAB_NESTED: Repo = {
+      ...github(),
+      remote: "https://gitlab.example.com/platform/team/infra.git",
+    }
+    const refused = async (
+      url: string,
+      repo: Repo = github(),
+      env: Record<string, string> = {},
+    ) => {
+      const result = await run(
+        {},
+        { repo, ...ended("merged") },
+        { env, findings: { ...EARLIER, url }, values: { branchName: "add-vpc" } },
+      )
+      return outcomeOf(result.failure)
+    }
+
+    it("takes the request's own host, its owner and repository right before pull and its number, in any case", async () => {
+      for (const url of [
+        "https://github.com/acme/infra/pull/7",
+        "https://GitHub.com/Acme/Infra/pull/7",
+        "https://github.com/acme/infra/pull/7#issuecomment-1",
+        "https://github.com/acme/infra/pull/7/files?w=1",
+        "https://github.com:443/acme/infra/pull/7",
+        "https://github.com/prefix/acme/infra/pull/7",
+      ])
+        expect(await refused(url), url).toBe("refused")
+    })
+
+    it("lets a port on one side only pass, and a port on both sides that differ not", async () => {
+      const ghe = { GITHUB_HOST: "ghe.acme.com" }
+      expect(
+        await refused("https://ghe.acme.com:8443/acme/infra/pull/7", GITHUB_ENTERPRISE, ghe),
+      ).toBe("refused")
+      expect(await refused("https://ghe.acme.com/acme/infra/pull/7", GITHUB_ENTERPRISE, ghe)).toBe(
+        "refused",
+      )
+      const ported = { GITHUB_HOST: "ghe.acme.com:8443" }
+      const onPort: Repo = { ...github(), remote: "https://ghe.acme.com:8443/acme/infra.git" }
+      expect(await refused("https://ghe.acme.com/acme/infra/pull/7", onPort, ported)).toBe(
+        "refused",
+      )
+      expect(await refused("https://ghe.acme.com:8443/acme/infra/pull/7", onPort, ported)).toBe(
+        "refused",
+      )
+      expect(await refused("https://ghe.acme.com:9443/acme/infra/pull/7", onPort, ported)).toBe(
+        "ran",
+      )
+    })
+
+    it("refuses to read a request of another host, owner or repository, or not at a request's address", async () => {
+      for (const url of [
+        "https://github.com.evil.com/acme/infra/pull/7",
+        "https://evil.com/github.com/acme/infra/pull/7",
+        "https://ghe.acme.com/acme/infra/pull/7",
+        "https://github.com/other/infra/pull/7",
+        "https://github.com/acme/infra2/pull/7",
+        "https://github.com/acme/infra-fork/pull/7",
+        "https://github.com/acme/pull/7",
+        "https://github.com/acme/infra/pull/",
+        "https://github.com/acme/infra/pull/seven",
+        "https://github.com/acme/infra/pull/7a",
+        "https://github.com/acme/infra/pull",
+        "https://github.com/acme/infra/issues/7",
+        "https://github.com/acme/infra/-/merge_requests/7",
+        "https://github.com/infra/acme/pull/7",
+        "not a url",
+        "",
+        "/acme/infra/pull/7",
+      ])
+        expect(await refused(url), url).toBe("ran")
+    })
+
+    it("reads a nested group's merge request, and a GitLab behind a path, by owner, repository and /-/merge_requests/", async () => {
+      const gitlab = (url: string, repo: Repo = GITLAB_NESTED, host = "gitlab.example.com") =>
+        run(
+          { provider: "gitlab" },
+          { repo, ...ended("merged") },
+          {
+            env: { GITHUB_TOKEN: "", GITLAB_TOKEN: GITLAB, GITLAB_HOST: host },
+            findings: {
+              provider: "gitlab",
+              number: 3,
+              url,
+              branch: "add-vpc",
+              alreadyOpen: false,
+              changed: true,
+            },
+            values: { MRTitle: "Add the VPC", branchName: "add-vpc" },
+          },
+        ).then((result) => outcomeOf(result.failure))
+      expect(
+        await gitlab(
+          "https://gitlab.example.com/platform/team/infra/-/merge_requests/3",
+          undefined,
+          "https://gitlab.example.com",
+        ),
+      ).toBe("refused")
+      for (const url of [
+        "https://gitlab.example.com/platform/team/infra/-/merge_requests/3",
+        "https://gitlab.example.com/gitlab/platform/team/infra/-/merge_requests/3",
+        "https://GITLAB.example.com/Platform/Team/Infra/-/merge_requests/3?diff=1",
+      ])
+        expect(await gitlab(url), url).toBe("refused")
+      for (const url of [
+        "https://gitlab.example.com.evil.com/platform/team/infra/-/merge_requests/3",
+        "https://gitlab.example.com/team/infra/-/merge_requests/3",
+        "https://gitlab.example.com/platform/team/infra2/-/merge_requests/3",
+        "https://gitlab.example.com/platform/team/infra/merge_requests/3",
+        "https://gitlab.example.com/platform/team/infra/-/issues/3",
+        "https://gitlab.example.com/platform/team/infra/-/merge_requests/new",
+      ])
+        expect(await gitlab(url), url).toBe("ran")
+    })
+  })
+})
 
 describe("Two GitPullRequest blocks on one page", () => {
-  /** Each block's repository, the folder its Clone makes, and the branch it opens its request from. */
   const PAGE = {
     "pr-infra": { repository: "infra", branch: "runbook/infra-vpc" },
     "pr-platform": { repository: "platform", branch: "runbook/platform-dns" },
   } as const
   type PrBlock = keyof typeof PAGE
-  /** Each block's own fake token, so a create that carried the other's shows. */
   const TOKEN: Record<PrBlock, string> = {
     "pr-infra": "fake-github-token-infra-7a1c",
     "pr-platform": "fake-github-token-platform-3b2e",
   }
   const pullRequest = (id: PrBlock) =>
     `<GitPullRequest id="${id}" title="Open ${PAGE[id].repository}'s request" provider="github" repository="${PAGE[id].repository}" env={{ GITHUB_TOKEN: "${TOKEN[id]}" }} prefilledPullRequestTitle="Change ${PAGE[id].repository}" prefilledBranchName="${PAGE[id].branch}" />`
-  // The toy Clone stands in for GitClone: a request reads only the repository a clone made.
   const PAGE_RUNBOOK = [
     '<Clone id="infra" url="https://github.com/acme/infra" />',
     '<Clone id="platform" url="https://github.com/acme/platform" />',
@@ -2415,13 +2595,6 @@ describe("Two GitPullRequest blocks on one page", () => {
     pullRequest("pr-platform"),
   ].join("\n\n")
 
-  /**
-   * A session of the page, its git a fake that keeps each clone's folder
-   * apart, and GitHub a fake that numbers each request in the order it got
-   * it. The create of a branch in `holds` waits, once it is `reached`, for
-   * `release`: the run is still running then. The create of a branch in
-   * `fails` fails, as GitHub's 500 with FAILURE.
-   */
   const onPage = <A>(
     { holds, fails = new Set() }: { holds: ReadonlySet<string>; fails?: ReadonlySet<string> },
     use: (page: {
@@ -2430,11 +2603,8 @@ describe("Two GitPullRequest blocks on one page", () => {
       readonly target: (id: string) => { readonly session: SessionId; readonly block: BlockId }
       readonly reached: Deferred.Deferred<void>
       readonly release: Deferred.Deferred<void>
-      /** The head branch of each create GitHub got, in order. */
       readonly opened: ReadonlyArray<string>
-      /** The token each create carried, by its head branch. */
       readonly tokens: ReadonlyMap<string, string>
-      /** The branches pushed from each clone's folder, by the folder's name. */
       readonly pushed: ReadonlyMap<string, ReadonlyArray<string>>
     }) => Effect.Effect<A, unknown>,
   ): Promise<A> => {
@@ -2507,7 +2677,6 @@ describe("Two GitPullRequest blocks on one page", () => {
             yield* client.RunBlock(target(id))
             yield* client.WaitForBlock({ ...target(id), timeoutMillis: 10_000 })
           }
-          // Clone checks out no branch, so each request names the one it merges into.
           for (const id of Object.keys(PAGE))
             yield* client.SetValues({ ...target(id), values: { baseBranch: "main" } })
           return yield* use({ client, session, target, reached, release, opened, tokens, pushed })
@@ -2539,10 +2708,8 @@ describe("Two GitPullRequest blocks on one page", () => {
     )
   }
 
-  /** What GitHub says when a create in `fails` fails. */
   const FAILURE = "pr-platform's create broke, 9f2d"
 
-  /** The text of each line of a block's latest run, as its view shows it. */
   const linesOf = (view: BlockView) => asTask(view).log?.lines.map((line) => line.text) ?? []
 
   it("each shows only its own log, status, request and outputs, the second started while the first runs", async () => {
@@ -2556,7 +2723,6 @@ describe("Two GitPullRequest blocks on one page", () => {
           ...target("pr-platform"),
           timeoutMillis: 10_000,
         })
-        // pr-infra still waits for GitHub's answer: pr-platform's end is not its.
         const infraRunning = yield* client.GetBlock(target("pr-infra"))
         yield* Deferred.succeed(page.release, undefined)
         const infraEnded = yield* client.WaitForBlock({
@@ -2618,7 +2784,6 @@ describe("Two GitPullRequest blocks on one page", () => {
     })
     expect(seen.infra.outputs).toEqual(shownAs("1", INFRA_URL))
     expect(seen.platform.outputs).toEqual(shownAs("2", PLATFORM_URL))
-    // Each request's outputs, under its own block: none under the other's, or a clone's.
     expect(seen.outputs).toEqual({
       infra: {},
       platform: {},
@@ -2626,7 +2791,6 @@ describe("Two GitPullRequest blocks on one page", () => {
       [blockId("pr-platform")]: shownAs("2", PLATFORM_URL),
     })
 
-    // What a window draws from: each block's events hold its own lines and outputs.
     const eventsOf = (id: PrBlock) =>
       seen.events.flatMap(({ event }) =>
         (event._tag === "LogLines" || event._tag === "OutputsPublished") &&
@@ -2645,8 +2809,6 @@ describe("Two GitPullRequest blocks on one page", () => {
     expect(published("pr-infra")).toEqual([shownAs("1", INFRA_URL)])
     expect(published("pr-platform")).toEqual([shownAs("2", PLATFORM_URL)])
 
-    // GitHub got one request from each branch, each with its block's token,
-    // and each clone pushed its own branch.
     expect(seen.opened).toEqual(["runbook/infra-vpc", "runbook/platform-dns"])
     expect(seen.tokens).toEqual({
       "runbook/infra-vpc": TOKEN["pr-infra"],
@@ -2683,7 +2845,6 @@ describe("Two GitPullRequest blocks on one page", () => {
     )
     const URL = "https://github.com/acme/infra/pull/2"
 
-    // The cancelled run's own lines, in its own log.
     expect(seen.cancelled.status).toMatchObject({
       _tag: "Failed",
       error: { _tag: "TaskCancelled" },
@@ -2751,12 +2912,9 @@ describe("Two GitPullRequest blocks on one page", () => {
     )
     const URL = "https://github.com/acme/infra/pull/1"
 
-    // pr-platform failed with GitHub's words, in its own view.
     expect(seen.platform.status).toMatchObject({ _tag: "Failed", error: { _tag: "TaskFailed" } })
     expect(JSON.stringify(seen.platform)).toContain(FAILURE)
 
-    // pr-infra, running when pr-platform failed, ended well, and nothing of
-    // the failure reached its view or its events.
     expect(seen.infraRunning.status).toEqual({ _tag: "Running" })
     expect(JSON.stringify(seen.infraRunning)).not.toContain(FAILURE)
     expect(seen.infra.status).toEqual({ _tag: "Done", outcome: "success" })
@@ -2773,5 +2931,118 @@ describe("Two GitPullRequest blocks on one page", () => {
     )
     expect(infraEvents.length).toBeGreaterThan(0)
     expect(JSON.stringify(infraEvents)).not.toContain(FAILURE)
+  })
+})
+
+describe("GitPullRequest in a session whose request ended", () => {
+  const ENGINE_RUNBOOK = [
+    '<Clone id="infra" url="https://github.com/acme/infra" />',
+    `<GitPullRequest id="pr" title="Open" provider="github" repository="infra" env={{ GITHUB_TOKEN: "${GITHUB}" }} prefilledPullRequestTitle="Change infra" prefilledBranchName="runbook/vpc" />`,
+  ].join("\n\n")
+
+  const inSession = <A>(
+    stateOf: () => PullRequestState,
+    use: (page: {
+      readonly client: EngineClient
+      readonly session: SessionId
+      readonly pushed: ReadonlyArray<string>
+    }) => Effect.Effect<A, unknown>,
+  ): Promise<A> => {
+    const pushed: string[] = []
+    let changes: StatusEntry[] = [{ path: "main.tf", status: "??" }]
+    const git = makeTestGitClient({
+      getRemoteUrl: () => Effect.succeed("https://github.com/acme/infra.git"),
+      status: () => Effect.sync(() => [...changes]),
+      getCurrentBranch: () => Effect.succeed("main"),
+      hasLocalBranch: () => Effect.succeed(false),
+      stageAll: () =>
+        Effect.sync(() => {
+          changes = changes.map((c) => ({ ...c, status: "A" }))
+        }),
+      createBranch: () => Effect.void,
+      commit: () => Effect.void,
+      push: (_folder, _remote, branch) => Effect.sync(() => void pushed.push(branch)),
+      hasCommitsNotIn: () => Effect.succeed(false),
+      hasCommitsNotOnRemote: () => Effect.succeed(false),
+    })
+    const forge = makeTestGitHubClient({
+      createPullRequest: (_token, params, host) =>
+        Effect.succeed({
+          url: `https://${host}/${params.owner}/${params.repo}/pull/5`,
+          number: 5,
+          branch: params.headBranch,
+        }),
+      pullRequestState: () => Effect.sync(stateOf),
+    })
+    return Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const client = yield* makeInProcessClient("person")
+          const open = yield* client.OpenSession({ path: RUNBOOK })
+          if (open._tag !== "Opened") throw new Error(open.errors.map((e) => e.message).join())
+          const { session, trust } = open.session
+          yield* client.TrustSession({ session, hash: trust.hash })
+          yield* client.RunBlock({ session, block: blockId("infra") })
+          yield* client.WaitForBlock({ session, block: blockId("infra"), timeoutMillis: 10_000 })
+          yield* client.SetValues({ session, block: blockId("pr"), values: { baseBranch: "main" } })
+          return yield* use({ client, session, pushed })
+        }).pipe(
+          Effect.provide(
+            serveEngine({
+              registry: REGISTRY,
+              appVersion: "0.31.0",
+              workingFolders: "/work",
+              stateFolders: "/state",
+              processEnvironment: { PATH: "/usr/bin:/bin", HOME: "/home/someone" },
+            }),
+          ),
+          Effect.provide(testCredentialProviders({}, [])),
+          Effect.provide(testSettingsStore()),
+          Effect.provide(makeTestBoilerplate()),
+          Effect.provide(testSessionStore()),
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: ENGINE_RUNBOOK }, ["/rb"])),
+              makeRecordingSpawner(() => ({ lines: [], exitCode: 0 })).layer,
+              git,
+              forge,
+              makeTestGitLabClient({}),
+            ),
+          ),
+        ),
+      ),
+    )
+  }
+
+  it("refuses each run that would push to the request once it is merged, with its findings kept on the block, and pushes nothing", async () => {
+    let state: PullRequestState = "open"
+    const seen = await inSession(
+      () => state,
+      ({ client, session, pushed }) =>
+        Effect.gen(function* () {
+          const target = { session, block: blockId("pr") }
+          const ran = () =>
+            Effect.gen(function* () {
+              yield* client.RunBlock(target)
+              return asTask(
+                (yield* client.WaitForBlock({ ...target, timeoutMillis: 10_000 })).block,
+              )
+            })
+          const opened = yield* ran()
+          state = "merged"
+          const second = yield* ran()
+          const third = yield* ran()
+          return { opened, second, third, pushed: [...pushed] }
+        }),
+    )
+    expect(seen.opened.status).toEqual({ _tag: "Done", outcome: "success" })
+    for (const refused of [seen.second, seen.third]) {
+      expect(refused.status).toMatchObject({
+        _tag: "Failed",
+        error: { _tag: "TaskFailed", message: expect.stringContaining("was merged") },
+      })
+      expect(refused.findings).toEqual({ ...(seen.opened.findings as object), ended: "merged" })
+    }
+    expect(seen.pushed).toEqual(["runbook/vpc"])
   })
 })

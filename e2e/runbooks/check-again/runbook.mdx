@@ -1,0 +1,19 @@
+# Check again, offered when it is taken
+
+Each sign-in block twice. The first looks in no source, so it takes no Check again while signed out, and its form offers none. The second looks only at variables under a prefix the window's test sets nothing under, finds nothing, and offers Check again, or, under GitLab's host picker, Reload.
+
+<AwsAuth id="aws_off" title="AWS, looking nowhere" detectCredentials={false} />
+
+<AwsAuth id="aws_on" title="AWS, looking in the environment" detectCredentials={[{ env: { prefix: "NOWHERE_" } }]} />
+
+<AzureAuth id="azure_off" title="Azure, looking nowhere" detectCredentials={false} />
+
+<AzureAuth id="azure_on" title="Azure, looking in the environment" detectCredentials={[{ env: { prefix: "NOWHERE_" } }]} />
+
+<GoogleAuth id="google_off" title="Google Cloud, looking nowhere" detectCredentials={false} />
+
+<GoogleAuth id="google_on" title="Google Cloud, looking in the environment" detectCredentials={[{ env: { prefix: "NOWHERE_" } }]} />
+
+<GitLabAuth id="gitlab_off" title="GitLab, looking nowhere" detectCredentials={false} />
+
+<GitLabAuth id="gitlab_on" title="GitLab, looking in the environment" detectCredentials={[{ env: { prefix: "NOWHERE_" } }]} />

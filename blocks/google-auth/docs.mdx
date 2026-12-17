@@ -43,7 +43,7 @@ Each tab's button, **Authenticate** on **Service Account Key**, **Sign in with G
 
 The closed field shows what the sign-in will use. It opens on the first row, or on the one `gcloudConfiguration` names. Choose another row to sign in with it.
 
-The list is read when the block opens. A configuration activated, created or deleted in a terminal after that shows once the user chooses **Check again**, which reads it again, on a block that looks for credentials. With `detectCredentials={false}`, Check again doesn't read the list, and it shows when the runbook reloads. A field left as it opened signs in with whichever configuration gcloud has active at that moment.
+The list is read when the block opens. A configuration activated, created or deleted in a terminal after that shows once the user chooses **Check again**, which reads it again, on a block that looks for credentials. With `detectCredentials={false}`, the form has no **Check again**, and a new configuration shows when the runbook reloads. A field left as it opened signs in with whichever configuration gcloud has active at that moment.
 
 When no active configuration can be used, such as an `active_config` that names a configuration since deleted, a `CLOUDSDK_ACTIVE_CONFIG_NAME` that names one the machine lacks, or a name gcloud doesn't accept, that name isn't listed, **No configuration** is the first row, and the tab signs in with it. A `gcloudConfiguration` the machine lacks shows as a row of its own, and the sign-in fails, naming it and the configurations the machine has: `gcloud has no configuration prod; its configurations are default, dev`. A machine with more than 999 configuration files lists none: the field takes a name typed in, and leaves the active one in use when blank.
 
@@ -166,7 +166,7 @@ A prop can read a form's field, as `{{ .inputs.name }}` from an Inputs block tha
 />
 ```
 
-The block waits for what its props read, as a [Command](/authoring/blocks/command/) does: for each block whose output they read to finish, and for each field they read to have a value. Until the form is first submitted, the block gets the values it started with, as other blocks do. After that, it gets the values of the form's latest Submit, not each change as the user types: what it signs in with changes only when the user submits, so it never signs in with a half-typed project or region. A prop that reads a value that doesn't exist, or that its value makes invalid, is an error the block shows, until what it reads changes. So is a prop that still holds `{{ }}` once filled, which Runbooks never fills in: a value that holds one, such as an answer of `{{ .inputs.Other }}`, or an action it leaves as written, such as `{{ upper .inputs.Name }}`. Its error names the prop and the character where that `{{` starts, and quotes none of the prop's text, which may be a secret. `title` and `description` may hold `{{ }}`: they only show. An agent can't sign in while a form that `inputsId` names hasn't been submitted.
+The block waits for what its props read, as a [Command](/authoring/blocks/command/) does: for each block whose output they read to finish, and for each field they read to have a value. Until the form is first submitted, the block gets the values it started with, as other blocks do. After that, it gets the values of the form's latest Submit, not each change as the user types: what it signs in with changes only when the user submits, so it never signs in with a half-typed project or region. A prop that reads a value that doesn't exist, or that its value makes invalid, is an error the block shows, until what it reads changes. So is a prop that still holds `{{ }}` once filled, which Runbooks never fills in: a value that holds one, such as an answer of `{{ .inputs.Other }}`, or an action it leaves as written, such as `{{ upper .inputs.Name }}`. Its error names the prop and the character where that `{{` starts, and quotes none of the prop's text, which may be a secret. For a prop that read a sensitive value, it leaves out the character too, as it counts the value's own. `title` and `description` may hold `{{ }}`: they only show. An agent can't sign in while a form that `inputsId` names hasn't been submitted.
 
 When a value its props read changes, the block starts over with the new values: once the user submits the form again with a field it reads changed, or once a block whose output it reads gives a new one. It stops what it was doing and drops the credentials it gave, so a block that names it in `envFrom` waits for it again. It then tries the login it had again, if that still fits the new props, and otherwise looks for credentials as it did at first. A change that only its `title` or `description` reads starts nothing over: they show the value, and wait for nothing. A [sensitive](/authoring/boilerplate/#variable-properties) field or output shows `<redacted>` in them.
 
@@ -231,6 +231,8 @@ Earlier versions also published `GOOGLE_APPLICATION_CREDENTIALS`, `CLOUDSDK_AUTH
 
 With `project`, the block uses only credentials that reach that project. Credentials that come with another project, as a service account key comes with its own, are refused. After a **Google Sign-In** it selects the project without asking, and credentials it finds that reach the project need no confirmation. Without it, the user chooses a project after a **Google Sign-In**.
 
+The project is the default project of the runbook's commands: the block sets `GOOGLE_CLOUD_PROJECT`, `CLOUDSDK_CORE_PROJECT` and `GOOGLE_PROJECT` to it (see [Block outputs](#block-outputs)). Pin `project` so every user's runs use the same one. A block that leaves it out lets each user choose, and a line under **Choose the Project:** says what the project is for.
+
 A login that can't read the project the block pins is refused, and the block names the account and the project. Without `project`, a project Google refuses to let the account read is still used, and the card warns that commands that use it may be refused, naming the account and the project. When Google can't answer, the project is used with no warning, pinned or not. Choosing another project drops the warning.
 
 ## Scopes
@@ -279,7 +281,7 @@ With none of them, the provider takes the client from the environment Runbooks s
 
 These are separate from `GOOGLE_APPLICATION_CREDENTIALS`, which holds the credentials a sign-in makes.
 
-A block that gives a client offers the **Google Sign-In** tab whether or not the environment holds one, and so does a client typed into the tab. Where there is no client, in the props or the environment, the tab says why in a note, and its button stays, so the user finds out before a click and can still type a client in. A sign-in with none is refused in the same words, shown under the block.
+A block that gives a client offers the **Google Sign-In** tab whether or not the environment holds one, and so does a client typed into the tab. Where there is no client, in the props or the environment, the tab says why in a note, and its button stays, so the user finds out before a click and can still type a client in. The note goes once the user types or chooses a client in one of the tab's own fields. A sign-in with none is refused in the same words, shown under the block.
 
 ### Creating an OAuth client
 
@@ -318,7 +320,7 @@ By default, the block looks for credentials in the standard Google environment v
 | `'gcloud'` | The active gcloud configuration's project, region and zone, with those Application Default Credentials. For a user's login, a configuration set up for another user is refused, with a message naming both: list `'adc'` to take the credentials without the configuration's settings |
 | `{ block: 'block-id' }` | The outputs of a block that runs, such as a Command that creates a key. Not an Inputs form or a sign-in block: see [A source must run](#a-source-must-run). One per GoogleAuth block |
 
-`detectCredentials={false}` turns detection off: the user always signs in.
+`detectCredentials={false}` turns detection off: the user always signs in, and the block has nothing to look in again, so it offers **Check again** only when it can't sign in at all, such as when a tool it needs is missing.
 
 The block looks once the runbook is trusted, at each source in order, and offers the first credentials it finds that fit the block: that reach the project it pins, and grant the scopes it requires. Credentials that don't fit don't stop it: it goes on to the next source. At a `{ block }` source whose block hasn't run yet, it waits for that block, and shows that it does, before it looks at any source after it. Once that block has run, the block looks at its outputs. If that block failed, or its outputs hold no credentials, or credentials that don't work, the block goes on to the next source.
 

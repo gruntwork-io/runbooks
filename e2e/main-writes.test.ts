@@ -3,17 +3,11 @@ import path from "node:path"
 
 const KEEP_WRITES = path.join(import.meta.dirname, "main-writes.mjs")
 
-/** The cap on what `keepWrites` keeps, as its callers are promised it. */
 const CAP = 1024 * 1024
 
-/** Where the child says what its script returned, after everything it wrote. */
 const REPORT = "\nreport:"
 
-/**
- * A process that runs `body`, an expression for an async function's result,
- * and says what it gave. Each write the body makes waits for its callback,
- * so what it writes lands in order.
- */
+/** Each write the body makes waits for its callback, so what it writes lands in order. */
 const program = (body: string) => `
 import { spawnSync } from "node:child_process"
 import { keepWrites } from ${JSON.stringify(KEEP_WRITES)}
@@ -44,11 +38,6 @@ async function run<Report>(body: string) {
   }
 }
 
-/**
- * Two lines written to standard error with another process's line between
- * them, as Chromium's GPU process does to Electron's main, then bytes to
- * standard output. Gives what `keepWrites` kept.
- */
 const INTERLEAVED = `
   const kept = keepWrites([process.stdout, process.stderr])
   await wrote(process.stderr, "main: first\\n")
@@ -61,8 +50,6 @@ const INTERLEAVED = `
 describe("keepWrites", () => {
   it("keeps main's lines whole and in order, without the line another process wrote between them", async () => {
     const { stderr, report } = await run<string>(INTERLEAVED)
-    // The stream a parent reads has the other process's line in the middle,
-    // so a multi-line message of main's is not in it as one string.
     expect(stderr).toBe("main: first\nchromium: between\nmain: second\n")
     expect(stderr).not.toContain("main: first\nmain: second\n")
     expect(report).toBe("main: first\nmain: second\nmain: bytes\n")
@@ -120,7 +107,6 @@ describe("keepWrites", () => {
     const lines = report.split("\n")
     expect(lines.pop()).toBe("")
     const numbers = lines.map((line) => line.match(/^line (\d+) x{1000}$/)?.[1])
-    // Each line whole, in order, up to the last written, and the cap used to within a line.
     const first = 1999 - numbers.length + 1
     expect(numbers).toEqual(numbers.map((_, i) => String(first + i)))
     expect(first).toBeGreaterThan(0)

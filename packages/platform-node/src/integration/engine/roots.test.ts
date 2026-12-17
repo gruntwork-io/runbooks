@@ -9,14 +9,6 @@ import { type UseRootsSession, withRootsSession } from "@runbooks/core/test-util
 import { asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { NodeFileSystemLive } from "../../layers/NodeFileSystem.ts"
 
-// The engine's roots against the real filesystem, for what only a real
-// symbolic link shows. Ported by name from electron/main/ipc/path-guard.test.ts.
-// Layout, under a realpath'd temp root (macOS' /var is a symlink):
-//   outside/secret.txt
-//   outside/Documents/
-//   rb/runbook.mdx
-//   work/<session>/              <- the session's working folder
-//   work/<session>/link -> outside, planted as a cloned repository might ship it
 let root = ""
 let outside = ""
 
@@ -38,7 +30,6 @@ const RUNBOOK = [
   '<Touch id="secret" label="secret" root="working" path="link/secret.txt" />',
 ].join("\n\n")
 
-/** A trusted session of `RUNBOOK`, its working folder holding `link`, a symbolic link to `outside`. */
 const withLinkedSession = <A, E>(use: UseRootsSession<A, E>) => {
   const file = nodePath.join(root, "rb", "runbook.mdx")
   nodeFs.writeFileSync(file, RUNBOOK)
@@ -144,14 +135,12 @@ describe("the engine's roots, on the real filesystem", () => {
             nodeFs.writeFileSync(marker(folder), "kept")
           }
           expect(yield* rb.ask("clone")).toEqual({ _tag: "Asked", subject: repo })
-          // The folder changed after the question: its answer asks about the new one.
           yield* rb.set("clone", { localPath: "repo-b" })
           expect(yield* rb.ask("clone", "delete", repo)).toEqual({ _tag: "Asked", subject: repoB })
           expect([marker(repo), marker(repoB)].map((at) => nodeFs.existsSync(at))).toEqual([
             true,
             true,
           ])
-          // One client uses repo-b; another's delete, answering the same question after, asks again.
           expect((yield* rb.ask("clone", "use", repoB))._tag).toBe("Started")
           expect(statusOf((yield* rb.wait("clone")).block)).toEqual({
             _tag: "Done",
@@ -159,7 +148,6 @@ describe("the engine's roots, on the real filesystem", () => {
           })
           expect(yield* rb.ask("clone", "delete", repoB)).toEqual({ _tag: "Asked", subject: repoB })
           expect(nodeFs.existsSync(marker(repoB))).toBe(true)
-          // Answered, the delete deletes repo-b, and only repo-b.
           expect((yield* rb.ask("clone", "delete", repoB))._tag).toBe("Started")
           yield* rb.wait("clone")
           expect(nodeFs.existsSync(repoB)).toBe(false)
@@ -168,9 +156,6 @@ describe("the engine's roots, on the real filesystem", () => {
     )
   })
 
-  // Row 4u: a link a cloned repository holds
-  // can lead a path a block names into the repository's `.git`, where a file
-  // written becomes config, or a hook git runs at the next commit.
   it("rejects a path in a repository that a link it holds leads into its .git, the file there or not yet", async () => {
     const file = nodePath.join(root, "rb", "runbook.mdx")
     const written = ["x/config", "x/hooks/new", "h/new", "ok/f.txt"]
@@ -204,7 +189,6 @@ describe("the engine's roots, on the real filesystem", () => {
                 message: `${at} leads into .git through a symbolic link, which git reads as a repository's own folder: name another folder.`,
               }),
             })
-          // A link that stays out of .git is followed, as before.
           expect(yield* rb.run("t3")).toEqual({ _tag: "Done", outcome: "success" })
           expect([...rb.seen.keys()]).toEqual(["clone", "t3"])
         }),

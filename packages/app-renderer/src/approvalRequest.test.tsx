@@ -12,8 +12,6 @@ import { installDom } from "./testDom.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 
-// What an agent asked of a block that waits for the person, in the block's
-// frame, as the person answers it, in a jsdom page (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, render, screen, within } = await import("@testing-library/react")
@@ -36,7 +34,6 @@ const placed = (kind: "task" | "credential", fields: Record<string, unknown> = {
     ...fields,
   })
 
-/** The block's view as the engine sends it, awaiting the approval `asked` names, if it names one. */
 const viewOf = (
   asked:
     | {
@@ -69,23 +66,15 @@ interface Answer {
   readonly approve: boolean
 }
 
-/**
- * The page with `block` alone in it, the engine holding `view` of it and
- * showing `shown` of it, in instruction mode when `instructionMode` is on.
- * Each answer the person gives is kept, and the engine's answer is
- * `answer`'s.
- */
 function page(
   view: BlockView,
   {
     block = placed("task"),
     shown,
-    instructionMode = false,
     answer = () => Effect.succeed(undefined),
   }: {
     readonly block?: DocumentBlock
     readonly shown?: ShownView
-    readonly instructionMode?: boolean
     readonly answer?: () => Effect.Effect<string | undefined>
   } = {},
 ) {
@@ -94,7 +83,6 @@ function page(
   live.set({
     blocks: new Map([[view.block, view]]),
     ...(shown === undefined ? {} : { shown: new Map([[shown.index, shown]]) }),
-    instructionMode,
   })
   const following: Following = {
     live,
@@ -106,6 +94,8 @@ function page(
     sessionFolder: NO_SESSION_FOLDER,
     act: () => Effect.succeed(undefined),
     enterOutput: () => Effect.succeed(undefined),
+    markDone: () => Effect.succeed(undefined),
+    tick: () => Effect.void,
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: (asked, approval, approve) =>
       Effect.suspend(() => {
@@ -147,12 +137,10 @@ describe("an agent's request in its block's frame", () => {
     expect(request()?.textContent).toContain("An AI agent asks to run this block.")
     await user.click(screen.getByRole("button", { name: "Approve" }))
     expect(answered).toEqual([{ block: "deploy", approval: "a-1", approve: true }])
-    // The engine took it: nothing more to answer, until the request goes from the view.
     expect(screen.getByRole("button", { name: "Approve" })).toHaveProperty("disabled", true)
     expect(screen.getByRole("button", { name: "Deny" })).toHaveProperty("disabled", true)
     act(() => live.set({ blocks: new Map([["deploy", viewOf(undefined)]]) }))
     expect(request()).toBeNull()
-    // Another request, from scratch.
     act(() => live.set({ blocks: new Map([["deploy", viewOf({ ...RUN, approval: "a-2" })]]) }))
     await user.click(screen.getByRole("button", { name: "Deny" }))
     expect(answered.at(-1)).toEqual({ block: "deploy", approval: "a-2", approve: false })
@@ -212,6 +200,26 @@ describe("an agent's request in its block's frame", () => {
       { block: placed("credential") },
     )
     expect(request()?.textContent).toContain("None")
+  })
+
+  it("names the target an agent's ChooseTarget or SignInTo is for by the masked name and ID the engine sent, with no value of its own", () => {
+    for (const action of ["ChooseTarget", "SignInTo"]) {
+      page(
+        viewOf(
+          {
+            approval: "a-1",
+            action,
+            target: { level: "account", id: "<redacted>", name: "Held <redacted>" },
+          },
+          { class: "credential" },
+        ),
+        { block: placed("credential") },
+      )
+      expect(request()?.querySelector(".block-approval-target dd:last-of-type")?.textContent).toBe(
+        "Held <redacted> (<redacted>)",
+      )
+      cleanup()
+    }
   })
 
   it("says an agent's Update writes the changes the block shows, and nothing once a file there changes", () => {
@@ -288,7 +296,6 @@ describe("an agent's request in its block's frame", () => {
   it("turns its buttons off while the engine is asked, and on again, saying why, when the ask failed, until another request replaces it", async () => {
     const user = userEvent.setup()
     const answering = Effect.runSync(Deferred.make<string | undefined>())
-    // A credential block's, whose agent asks for one action, then another.
     const { answered, live } = page(
       viewOf({ approval: "a-1", action: "SignIn" }, { class: "credential" }),
       { block: placed("credential"), answer: () => Deferred.await(answering) },
@@ -305,7 +312,6 @@ describe("an agent's request in its block's frame", () => {
       "block-approval-said",
     )
     expect(screen.getByRole("button", { name: "Approve" })).toHaveProperty("disabled", false)
-    // The agent asked again, for another action: what was said is of the one before.
     act(() =>
       live.set({
         blocks: new Map([
@@ -326,15 +332,6 @@ describe("an agent's request in its block's frame", () => {
     expect(request()?.textContent).toContain("An AI agent asks to run this block.")
   })
 
-  it("in instruction mode, which runs nothing, offers Deny alone and says how to approve", async () => {
-    const user = userEvent.setup()
-    const { answered } = page(viewOf(RUN), { instructionMode: true })
-    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull()
-    expect(request()?.textContent).toContain("Turn off instruction mode to approve it.")
-    await user.click(screen.getByRole("button", { name: "Deny" }))
-    expect(answered).toEqual([{ block: "deploy", approval: "a-1", approve: false }])
-  })
-
   it("draws no request for a block whose view holds none", () => {
     page(viewOf(undefined))
     expect(request()).toBeNull()
@@ -345,7 +342,6 @@ describe("an agent's request in its block's frame", () => {
     const ASKED = "0123456789abcdef0123456789abcdef"
     const OTHER = "fedcba9876543210fedcba9876543210"
     const SCRIPTED = placed("task", { props: { command: 'echo "Hello, $NAME"' } })
-    /** What the block shows: its next run at `version`, its NAME `name`. */
     const nextRunAt = (version: string, name: string) =>
       Schema.decodeUnknownSync(ShownView)({
         index: 0,
@@ -375,7 +371,6 @@ describe("an agent's request in its block's frame", () => {
         },
       })
     const frame = () => document.getElementById("runbook-block-deploy")
-    /** Where the frame draws the next run: in the request, or in the body. */
     const drawnIn = () =>
       Array.from(frame()?.querySelectorAll(".next-run") ?? [], (drawn) =>
         drawn.closest(".block-approval") === null ? "body" : "request",
@@ -410,7 +405,6 @@ describe("an agent's request in its block's frame", () => {
       expect(request()?.textContent).toContain(
         "This window shows a different run than the one the agent asked about, so it can't approve yet. If the run changed, the request goes and the agent can ask again.",
       )
-      // Approve stays focusable, does nothing, and is described by why.
       const approve = screen.getByRole("button", { name: "Approve" })
       expect(approve.getAttribute("aria-disabled")).toBe("true")
       expect(approve).toHaveProperty("disabled", false)
@@ -419,28 +413,9 @@ describe("an agent's request in its block's frame", () => {
       expect(why?.getAttribute("role")).toBe("status")
       await user.click(approve)
       expect(answered).toEqual([])
-      // What it would run now is the body's, above Run, not the request's.
       expect(drawnIn()).toEqual(["body"])
       await user.click(screen.getByRole("button", { name: "Deny" }))
       expect(answered).toEqual([{ block: "deploy", approval: "a-1", approve: false }])
-    })
-
-    // Instruction mode draws no next run above Run
-    // (`drawn` in frame.tsx is none there), but the request still draws the
-    // one it asks, so the person reads what they deny.
-    it("draws the next run it asks in instruction mode too, with Deny alone, and doesn't say it changed", () => {
-      page(viewOf({ ...RUN, nextRunVersion: ASKED }), {
-        block: SCRIPTED,
-        shown: nextRunAt(ASKED, "Ada"),
-        instructionMode: true,
-      })
-      expect(drawnIn()).toEqual(["request"])
-      expect(request()?.querySelector(".next-run-vars")?.textContent).toBe("NAMEAda")
-      expect(request()?.textContent).not.toContain(
-        "a different run than the one the agent asked about",
-      )
-      expect(screen.queryByRole("button", { name: "Approve" })).toBeNull()
-      expect(screen.getByRole("button", { name: "Deny" })).toHaveProperty("disabled", false)
     })
 
     it("draws an output its env reads as a chip that takes no value: the person approves the run as drawn", () => {

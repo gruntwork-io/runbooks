@@ -1,21 +1,3 @@
-/**
- * The command palette, as today's app draws it (CommandPalette.tsx): a
- * dialog with a search box over the window's commands (`commands.ts`), in
- * their groups. Typing ranks them with cmdk's own fuzzy scoring, the best
- * group first, and shows each choice of a list that matches, as "Jump to
- * section › Verify". A search command (`Search`) is the last row while
- * something is typed, whatever the rest score.
- *
- * Enter runs the selected command: an action as the palette closes, a
- * list in the palette's place, whose Backspace on an empty search goes
- * back. Escape, or a click on the backdrop, closes it, and the focus goes
- * back to what had it, unless the command put it somewhere, as Find in
- * page… puts it in the find bar. It starts afresh each time it opens.
- *
- * It is the window's kind of dialog (`@runbooks/ui/app-modal`), through
- * the kit's CommandDialog: a backdrop dims the page as today's overlay
- * does, and takes the click that closes it.
- */
 import { defaultFilter } from "cmdk"
 import { CheckIcon, type LucideIcon } from "lucide-react"
 import { type KeyboardEvent, type ReactNode, useState, useSyncExternalStore } from "react"
@@ -34,9 +16,6 @@ import type { WindowCommands } from "./windowCommands.ts"
 
 export function CommandPalette({ commands }: { readonly commands: WindowCommands }) {
   const open = useSyncExternalStore(commands.palette.subscribe, commands.palette.get)
-  // Each opening is a dialog of its own. The dialog stays in the page as it
-  // fades out, so one opened again before then would keep the list and the
-  // search it closed on; the closing one goes at once instead.
   const [openings, setOpenings] = useState({ open, count: 0 })
   if (openings.open !== open) setOpenings({ open, count: openings.count + (open ? 1 : 0) })
   return (
@@ -47,7 +26,6 @@ export function CommandPalette({ commands }: { readonly commands: WindowCommands
       backdrop="palette-backdrop"
       showCloseButton={false}
       shouldFilter={false}
-      // Find in page neither searches it nor closes its bar for it, as today's.
       {...FIND_IGNORE}
       {...FIND_BAR_WAITS}
     >
@@ -56,9 +34,7 @@ export function CommandPalette({ commands }: { readonly commands: WindowCommands
   )
 }
 
-/** A row of the palette's list. */
 interface Row {
-  /** Unique in the list: cmdk's value for it. */
   readonly key: string
   readonly icon: LucideIcon
   readonly content: ReactNode
@@ -71,15 +47,9 @@ interface Row {
 interface Group {
   readonly heading: string | undefined
   readonly rows: ReadonlyArray<Row>
-  /** The score of its best match: 1 with nothing typed. */
   readonly best: number
 }
 
-/**
- * `entries` matching `search`, best first, with cmdk's own scoring, and
- * the best score. With nothing typed, every entry, in order. The palette
- * ranks rather than cmdk, so the search row stays last.
- */
 function rank<T>(
   entries: ReadonlyArray<T>,
   search: string,
@@ -103,10 +73,8 @@ const Current = () => (
   </>
 )
 
-/** The words a typed search's row for a choice of `list` starts with, as "Jump to section". */
 const prefixOf = (list: Choices): string => list.label.replace(/…$/, "")
 
-/** Inside the dialog, which unmounts it as it closes: the list and the search start afresh each time it opens. */
 function PaletteBody({ commands }: { readonly commands: WindowCommands }) {
   const settings = useSyncExternalStore(commands.settings.subscribe, commands.settings.get)
   const published = useSyncExternalStore(commands.published.subscribe, commands.published.get)
@@ -115,25 +83,14 @@ function PaletteBody({ commands }: { readonly commands: WindowCommands }) {
   const all = commands.commands({ ...commands.now(), settings, ...published })
   const search = query.trim()
 
-  /**
-   * Closes, then runs `action`. What the action focuses keeps the focus:
-   * the dialog gives it back only to a page that has lost it.
-   */
   const closeThen = (action: () => void) => {
     commands.setPalette(false)
     action()
   }
 
   const lists = all.filter((command): command is Choices => command._tag === "Choices")
-  // A list that is gone, as when its runbook closed, goes back to the commands.
   const list = lists.find((each) => each.id === listing)
 
-  /**
-   * The choices of `of` that match: in its own list, set in by depth and
-   * the current one marked, or, `typed` in the commands, each after the
-   * list's name. " (section)" in a typed one's value keeps a choice named
-   * as a command apart from it, and makes "section" match every one.
-   */
   const choiceRows = (of: Choices, typed: boolean) => {
     const ranked = rank(of.choices, search, (choice) => ({
       value: typed ? `${choice.label} (${of.noun})` : choice.label,
@@ -206,11 +163,9 @@ function PaletteBody({ commands }: { readonly commands: WindowCommands }) {
   })
   if (search !== "") {
     for (const each of lists) groups.push({ heading: each.heading, ...choiceRows(each, true) })
-    // Ties keep their order, as cmdk's do.
     groups.sort((a, b) => b.best - a.best)
   }
   const shownGroups = groups.filter(({ rows }) => rows.length > 0)
-  // Whatever was typed can be searched for, so the list never dead-ends.
   const searchRows =
     search === ""
       ? []
@@ -283,8 +238,6 @@ function drawRow(row: Row) {
       value={row.key}
       disabled={row.disabled ?? false}
       onSelect={row.select}
-      // As today's palette sets a section in by its level. A style prop is
-      // set through the CSSOM, which the CSP allows.
       style={row.depth === undefined ? undefined : { paddingLeft: `${0.5 + row.depth}rem` }}
     >
       <Icon />
@@ -294,7 +247,6 @@ function drawRow(row: Row) {
   )
 }
 
-/** The list's empty state: cmdk's own follows its filter, which the palette doesn't use. */
 function Empty({ children }: { readonly children: ReactNode }) {
   return <div className="py-6 text-center text-sm">{children}</div>
 }

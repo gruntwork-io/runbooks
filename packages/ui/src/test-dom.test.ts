@@ -3,19 +3,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
-// A page is one test file's (test-dom.ts). bun runs every test file on one
-// global object, with one module registry, unless it runs them with
-// --isolate: a second file's page there finds the modules the first file
-// loaded, with or without a page, so what it sees depends on which file ran
-// first.
+// bun runs every test file on one global object and module registry unless it runs them with --isolate.
 
 const TEST_DOM = path.join(import.meta.dirname, "test-dom.ts")
 
-/**
- * `bun test` with `flags`, over test files named for their parts in `installs`,
- * each of which installs a page and uses it. A file's part is the line that
- * installs: `afterAll(installDom())`, as a test file does, unless it says other.
- */
 function run(
   flags: ReadonlyArray<string>,
   installs: Readonly<Record<string, string>>,

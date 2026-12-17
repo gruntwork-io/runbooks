@@ -1,12 +1,3 @@
-/**
- * A person's markdown read into the tree a preview draws (`previewTree`),
- * in a worker thread of its own (`nodePreviewParser`). The parse is
- * synchronous, and some texts hold their thread for seconds, so on the
- * engine's thread nothing could stop one: here, ending the thread stops
- * it. The worker reads the text its `workerData` holds (`PreviewRequest`),
- * says it has it, says what it came to, and waits to be ended, so its
- * answer never comes after its exit.
- */
 import { parentPort, workerData } from "node:worker_threads"
 import { Option, Result, Schema } from "effect"
 import { previewTree } from "@runbooks/core/document/markdown"
@@ -36,5 +27,5 @@ say(
     ? { _tag: "Previewed", tree: JSON.stringify(previewed.success) }
     : { _tag: "Refused", ...previewed.failure },
 )
-// A listener holds the thread open until the engine ends it.
+// A message listener holds the thread open until the engine ends it.
 port.on("message", () => {})

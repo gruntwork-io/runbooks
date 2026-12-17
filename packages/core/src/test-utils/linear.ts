@@ -1,10 +1,4 @@
-/**
- * How much longer `run` takes on one input made of 16n units than on 16
- * inputs of n units each: the same text, so about 1 when `run` is linear in
- * it and about 16 when it is quadratic. Another process on the machine only
- * ever adds time, so the two sides are timed in turn and each is its fastest
- * of three: a slow moment slows one sample, not one side.
- */
+/** Big over small time: about 1 when `run` is linear in the text, about 16 when it is quadratic. */
 export function bigOverSmall(
   run: (input: string) => unknown,
   make: (n: number) => string,

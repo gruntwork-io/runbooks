@@ -1,0 +1,9 @@
+variables:
+  - name: Keys
+    type: list
+    sensitive: true
+dependencies:
+  - name: dep
+    template-url: "{{ templateFolder }}/../dep"
+    output-folder: "{{ .__each__ }}"
+    for_each_reference: Keys

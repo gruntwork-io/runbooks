@@ -11,13 +11,9 @@ const RENDERED = "/tmp/runbooks-next-1"
 const OUTPUT = "/work/s1/generated"
 
 interface Folders {
-  /** What the render gave, by path in its folder. */
   readonly rendered: Record<string, string | Uint8Array>
-  /** What is in the output folder, by path in it. */
   readonly output?: Record<string, string | Uint8Array>
-  /** Links, each from its path in the output folder to where it leads. */
   readonly links?: Record<string, string>
-  /** Folders in the output folder. */
   readonly folders?: ReadonlyArray<string>
 }
 
@@ -35,13 +31,11 @@ const fileSystem = (folders: Folders) =>
 
 const sha256 = (content: string | Uint8Array) => createHash("sha256").update(content).digest("hex")
 
-/** What the block owns: each file it wrote, by its path in the output folder, as it wrote it. */
 const owns = (files: Record<string, string>): Owned =>
   new Map(Object.entries(files).map(([at, content]) => [at, sha256(content)]))
 
 const NONE: Owned = new Map()
 
-/** What a read finds, `owned` naming the files the block's runs wrote there and what they wrote. */
 const readOn = (fs: FileSystemShape, owned: Owned = NONE): Promise<NextFilesRead> =>
   Effect.runPromise(
     readNextFiles(RENDERED, OUTPUT, owned).pipe(Effect.provide(Layer.succeed(FileSystem, fs))),
@@ -49,14 +43,12 @@ const readOn = (fs: FileSystemShape, owned: Owned = NONE): Promise<NextFilesRead
 
 const read = (folders: Folders, owned: Owned = NONE) => readOn(fileSystem(folders), owned)
 
-/** Each file's path, change and diff's tag. */
 const listed = (next: NextFilesRead) =>
   next.files.map((file) => [file.path, file.change, file.diff._tag])
 
 const lines = (file: NextFile | undefined) =>
   file?.diff._tag === "Lines" ? file.diff.lines.map(({ kind, text }) => `${kind} ${text}`) : []
 
-/** The protocol takes what the read gives, at a version, in the output folder. */
 const decodes = (next: NextFilesRead) =>
   Schema.decodeUnknownSync(NextFiles)({
     version: "0123456789abcdef0123456789abcdef",
@@ -106,14 +98,10 @@ describe("a task's next files", () => {
     ])
     expect(lines(next.files[1])).toEqual(["deletion gone"])
     expect(lines(next.files[2])).toEqual(["addition output {}"])
-    // It removes only a file the run before wrote: never one it didn't, nor one not there.
     expect(next.removed).toEqual(["old.tf"])
-    // What it writes: each file it creates or changes, never one it writes as it is.
     expect(next.writes).toEqual(["main.tf", "vpc/outputs.tf"])
-    // Each file there is as the block wrote it, so a person changed none.
     expect(next.edited).toEqual([])
     expect(next.files.some((file) => file.edited === true)).toBe(false)
-    // What the block owns of each, once a run wrote them: all the render gave.
     expect(next.rendered).toEqual(
       owns({
         "main.tf": 'region = "eu-west-1"\nname = "vpc"\n',
@@ -126,7 +114,6 @@ describe("a task's next files", () => {
   })
 
   describe("on a file system that ignores case and Unicode normalization", () => {
-    /** What a read finds with the render and the output folder on a system that folds names, or one that doesn't. */
     const readFolding = (
       rendered: Record<string, string>,
       output: Record<string, string>,
@@ -241,10 +228,8 @@ describe("a task's next files", () => {
     ])
     expect([after.edited, after.files[0]?.edited]).toEqual([["main.tf"], true])
     expect(decodes(after).edited).toBe(1)
-    // Put back as the block wrote it, it is the block's again.
     await Effect.runPromise(fs.writeFile(`${OUTPUT}/main.tf`, "region = us\n"))
     expect((await readOn(fs, owned)).edited).toEqual([])
-    // A file removed there is new again, and nobody's edit.
     await Effect.runPromise(fs.rm(`${OUTPUT}/main.tf`))
     const removed = await readOn(fs, owned)
     expect(listed(removed)).toEqual([["main.tf", "created", "Lines"]])
@@ -341,7 +326,6 @@ describe("a task's next files", () => {
       links,
       folders: ["folder.tf", "old"],
     })
-    // The test filesystem takes a path as written for the real one: here a link leads where it says.
     const outside = new Set(Object.keys(links).map((at) => `${OUTPUT}/${at}`))
     const next = await readOn(
       {
@@ -387,7 +371,6 @@ describe("a task's next files", () => {
         edited: true,
       },
     ])
-    // A file the run before wrote that is a folder now, or leads out, stays.
     expect(next.removed).toEqual([])
     // One it can't read there is none the block wrote as it is: only a person writes over it.
     expect(next.edited).toEqual(["folder.tf", "linked.tf"])
@@ -424,9 +407,7 @@ describe("a task's next files", () => {
       expect(all.files).toHaveLength(LIMITS.maxNextFiles)
       expect(all.files.at(-1)?.path).toBe(`f${String(LIMITS.maxNextFiles - 1).padStart(4, "0")}`)
       expect(all.total).toBe(LIMITS.maxNextFiles + 2)
-      // It creates them all, each one it writes, so none is edited.
       expect([all.writes.length, all.edited]).toEqual([LIMITS.maxNextFiles + 2, []])
-      // Every file there the block never wrote, past those listed: auto-accept holds each.
       const over = await read({
         rendered,
         output: Object.fromEntries(Object.keys(rendered).map((at) => [at, "y"])),
@@ -442,7 +423,6 @@ describe("a task's next files", () => {
 
     it("giving lines until they reach `maxNextFilesChars`, a later smaller file's still", async () => {
       const largest = "x".repeat(LIMITS.maxNextFileBytes)
-      // Each file's one line counts its text and its ending.
       const fit = Math.floor(LIMITS.maxNextFilesChars / (LIMITS.maxNextFileBytes + 1))
       const rendered = {
         ...Object.fromEntries(Array.from({ length: fit + 1 }, (_, i) => [`big${i}`, largest])),
@@ -459,7 +439,6 @@ describe("a task's next files", () => {
     })
 
     it("cutting a file's lines at `maxNextFileLines`, saying how many more, and counting every line it adds and deletes", async () => {
-      // A file of more lines than a page, its last changed: 6,999 lines the same, a deletion and an addition.
       const text = (last: string) =>
         `${Array.from({ length: LIMITS.maxNextFileLines + 1_999 }, (_, i) => `line ${i}\n`).join("")}${last}\n`
       const next = await read({
@@ -473,7 +452,6 @@ describe("a task's next files", () => {
       ])
       expect(next.files[0]).toMatchObject({ additions: 1, deletions: 1 })
       expect(decodes(next).files).toHaveLength(1)
-      // A file of exactly a page lists every line, and says nothing more.
       const page = Array.from({ length: LIMITS.maxNextFileLines }, () => "x\n").join("")
       const whole = (await read({ rendered: { "b.txt": page } })).files[0]?.diff
       expect(whole?._tag === "Lines" && [whole.lines.length, whole.more]).toEqual([
@@ -491,7 +469,6 @@ describe("a task's next files", () => {
           a1: rows(each),
           a2: rows(each),
           a3: rows(each),
-          // Past the room that is left, within one file's limit.
           b: rows(each + 1),
           c: rows(each),
         },

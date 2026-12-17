@@ -17,9 +17,6 @@ import { installDom } from "@runbooks/ui/test-dom"
 import * as registry from "./index.ts"
 import type { View, ViewRequest, ViewsFor } from "./viewMap.ts"
 
-// The views draw with Radix and cmdk, which decide as they load whether there
-// is a page, and then never open a popover without one: so a page is
-// installed (test-dom.ts) before any view loads in this process.
 const uninstall = installDom()
 afterAll(uninstall)
 const ownViews = await import("./views.ts")
@@ -56,7 +53,6 @@ const toy = {
     effects: [],
   }),
   Shell: shell,
-  /** Shell, showing its `shell`. */
   Shows: defineTask({ ...shell, name: "Shows", shown: { props: ["shell"] } }),
   Bash: {
     name: "Bash",
@@ -69,7 +65,6 @@ const toy = {
 type Views = ViewsFor<typeof toy>
 type NoteView = View<typeof NoteProps.Type>
 type ShellView = View<typeof ShellProps.Type>
-/** The view of a block that shows none of its props. */
 type BareView = View<Pick<typeof ShellProps.Type, never>>
 
 describe("the view map's type", () => {
@@ -101,7 +96,6 @@ describe("the view map's type", () => {
 })
 
 describe("a view map drawing from the props the engine sends", () => {
-  /** A display block whose props the engine sends encoded: `count` as a string. */
   const CountProps = Schema.Struct({ count: Schema.NumberFromString })
   const counted = {
     Count: defineDisplay({
@@ -116,7 +110,6 @@ describe("a view map drawing from the props the engine sends", () => {
       effects: [],
     }),
   } satisfies Registry
-  /** Count's view, drawing one more than its decoded count. */
   const CountView: View<typeof CountProps.Type> = ({ props, status, children }) =>
     createElement("p", null, `${props.count + 1} ${status?._tag ?? "no status"}`, children)
   const drawnFrom = (
@@ -160,7 +153,6 @@ describe("a view map drawing from the props the engine sends", () => {
   })
 
   it("gives another block's view only the props it shows, decoded with their fields alone", () => {
-    // A check that spans a prop the view doesn't get, as DirPicker's one root.
     const GreetProps = Schema.Struct({
       name: Schema.String,
       token: Schema.optionalKey(Schema.String),
@@ -197,7 +189,6 @@ describe("a view map drawing from the props the engine sends", () => {
   })
 
   it("gives a task's view what its latest run found, decoded with its block's schema, and says so when that does not decode", () => {
-    /** What a toy check finds, which the engine sends encoded: `count` as a string. */
     const Found = Schema.Struct({ count: Schema.NumberFromString })
     const checks = {
       Checks: defineTask({
@@ -242,7 +233,6 @@ describe("a view map drawing from the props the engine sends", () => {
     expect(drawnWith({ count: 2 })).toBe(
       '<p class="block-no-view">The window can&#x27;t read what &lt;Checks&gt;&#x27;s latest run found.</p>',
     )
-    // A block that finds nothing gets none, whatever comes.
     const CountFound: View<typeof CountProps.Type> = ({ findings }) =>
       createElement("p", null, String(findings))
     const Count = viewsFromJson(counted, { Count: CountFound }).Count
@@ -271,7 +261,6 @@ describe("a view map drawing from the props the engine sends", () => {
   })
 
   it("gives a view what its block read for it, a Read's data decoded with its block's schema, each other state as the engine sent it, and says so when the data does not decode", () => {
-    /** What a toy gauge reads, which the engine sends encoded: `count` as a string. */
     const Gauged = Schema.Struct({ count: Schema.NumberFromString })
     const gauges = {
       Gauge: defineDisplay({
@@ -292,7 +281,6 @@ describe("a view map drawing from the props the engine sends", () => {
         },
       }),
     } satisfies Registry
-    // One more than the count: "21" were the count the string the engine sent.
     const GaugeView: View<{}, never, typeof Gauged.Type> = ({ viewData }) =>
       createElement(
         "p",
@@ -381,7 +369,6 @@ describe("a view map drawing from the props the engine sends", () => {
     }) => createElement("p", null, JSON.stringify(props))
     const map = viewsFromJson(picked, { Pick: PickView })
     expect(Object.keys(map).sort()).toEqual(["Pick display", "Pick form"])
-    // The form's own schema decodes its keys; the display block's has none.
     const props = { text: "Region?", keys: ["1", "2"] }
     const viewOf = (block: {
       readonly block: string
@@ -399,7 +386,6 @@ describe("a view map drawing from the props the engine sends", () => {
 
 describe("the app's view map", () => {
   it("has a view for each display block in the registry, and others only for its blocks of another class", () => {
-    // Each block by the key the frame looks its view up under: a chooser's variant by its class.
     const blocks = Object.keys(registry).flatMap((tag) => {
       const entry = (registry as Registry)[tag]!
       return isAlias(entry)
@@ -416,14 +402,11 @@ describe("the app's view map", () => {
     expect(display.length).toBeGreaterThan(0)
     const drawn = Object.keys(views)
     expect(drawn.filter((tag) => display.includes(tag)).sort()).toEqual(display.sort())
-    // A form's or a task's own view takes the place of its markdown. A
-    // block of any class may have one: any view is a registry block's.
     const others = blocks.filter(([tag, kind]) => kind !== "display" && drawn.includes(tag))
     expect(drawn.sort()).toEqual([...display, ...others.map(([tag]) => tag)].sort())
   })
 
   it("draws each line of views.ts: each names a block in the registry, not an alias or a tag it lacks", () => {
-    // The map keeps only a block's view, so a line for any other tag would draw nowhere.
     const strays = Object.keys(ownViews).filter((tag) => {
       const entry = Object.hasOwn(registry, tag) ? (registry as Registry)[tag] : undefined
       return entry === undefined || isAlias(entry)

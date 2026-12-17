@@ -1,9 +1,6 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { installDom } from "./test-dom.ts"
 
-// The kit's popover, in a jsdom page (test-dom.ts), as the repository
-// browsers use it: opened from its trigger, drawn outside the box that holds
-// the trigger, and not modal.
 const uninstall = installDom()
 afterAll(uninstall)
 const { cleanup, render, screen } = await import("@testing-library/react")

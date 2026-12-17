@@ -1,22 +1,9 @@
-/**
- * A block's frame as the window draws it from the engine: its id badge,
- * its status as the engine has it, and what it waits for, each block it
- * waits for a link that scrolls to it. In instruction mode, set in the
- * settings file or turned on from the Header's Menu, a task's command to
- * copy in place of its view.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
- * Only the test that turns instruction mode on from the Menu trusts its
- * runbook, so its Command offers Run until then; every other session is
- * untrusted (trust.spec.ts trusts one).
- */
 import fs from "node:fs"
 import path from "node:path"
 import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 const runbook = (name: string) => path.join(import.meta.dirname, "runbooks", name)
 
-/** The instruction mode the settings file in `userDataDir` holds: none before the engine writes it. */
 const savedInstructionMode = (userDataDir: string): unknown => {
   const file = path.join(userDataDir, "settings.json")
   return fs.existsSync(file)
@@ -58,8 +45,6 @@ test.describe("a block's frame", () => {
     const text = page.locator("article.runbook p", { hasText: "Run it" })
     await expect(title).toHaveText("DeployU+202Eexe")
     await expect(text).toHaveText("Run itU+202E now, thenU+200B check.")
-    // Each a chip the person sees: the mark's own small type, in the block and in the runbook's
-    // text alike, where github-markdown.css styles a <mark> as a highlight.
     for (const mark of [
       title.locator("mark.next-run-invisible"),
       text.locator("mark.next-run-invisible").first(),
@@ -107,7 +92,6 @@ test.describe("a block's frame", () => {
     launch,
     userDataDir,
   }) => {
-    // No settings file: the mode is off.
     const { page } = await launch({ args: [runbook("walk")] })
     await expectCleanRunbook(page)
     await trust(page)
@@ -128,7 +112,44 @@ test.describe("a block's frame", () => {
     await expect(block.getByText("Run this command:")).toBeVisible()
     await expect(block.locator(".block-command code")).toHaveText("touch ran-on-open")
     await expect(run).toHaveCount(0)
-    // The engine keeps the mode in the settings file.
     await expect.poll(() => savedInstructionMode(userDataDir)).toBe(true)
+  })
+
+  test("marks a step done in instruction mode from its corner: the block turns green and counts as done, until the mark comes off", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [runbook("walk")], settings: { instructionMode: true } })
+    const block = page.getByRole("region", { name: "<Command> block" })
+    const progress = page.getByRole("progressbar", { name: "Runbook progress" })
+    const unmarked = async () => {
+      await expect(block).not.toHaveAttribute("data-completed")
+      await expect(progress).toHaveAttribute("aria-valuetext", "0 of 1 step done")
+    }
+    await unmarked()
+    await expect(block.getByRole("button", { name: "Mark as done", pressed: false })).toHaveText(
+      "Mark as done",
+    )
+
+    await block.getByRole("button", { name: "Mark as done", pressed: false }).click()
+    await expect(block).toHaveAttribute("data-completed", "true")
+    await expect(progress).toHaveAttribute("aria-valuetext", "1 of 1 step done")
+    await expect(block).toHaveAttribute("data-status", "Blocked")
+    const marked = block.getByRole("button", { name: "Mark as done", pressed: true })
+    await expect(marked).toHaveText("Done")
+    await expect(block).toHaveCSS(
+      "background-color",
+      await page.evaluate(() => {
+        const done = document.createElement("section")
+        done.className = "block"
+        done.dataset["status"] = "Done"
+        document.body.append(done)
+        const color = getComputedStyle(done).backgroundColor
+        done.remove()
+        return color
+      }),
+    )
+
+    await marked.click()
+    await unmarked()
   })
 })

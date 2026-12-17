@@ -1,6 +1,3 @@
-/**
- * Live implementation of the Environment service using process.env.
- */
 import { Effect, Layer } from "effect"
 import { Environment } from "@runbooks/core/services/Environment"
 import type { EnvironmentShape } from "@runbooks/core/services/Environment"

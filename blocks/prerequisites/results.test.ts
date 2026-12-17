@@ -104,7 +104,6 @@ describe("what the check found of a tool", () => {
     expect(checkTool(GH, "/gh", ran("x".repeat(300))).note).toBe(
       `"gh --version" printed: ${"x".repeat(200)}…`,
     )
-    // Never half of a character past U+FFFF.
     expect(checkTool(GH, "/gh", ran(`${"x".repeat(199)}\u{1f600}y`)).note).toBe(
       `"gh --version" printed: ${"x".repeat(199)}…`,
     )
@@ -301,7 +300,6 @@ describe("what a check gives its view", () => {
         checkTool(kubectl, "/usr/bin/kubectl", ran("boom", 1)).result,
       ]).tools,
     ).toEqual({
-      // The last result of a name is its: a list names each tool once.
       tofu: { status: "unknownVersion", path: "/usr/bin/tofu" },
       kubectl: {
         status: "broken",
@@ -309,7 +307,6 @@ describe("what a check gives its view", () => {
         error: '"kubectl version" exited with code 1. It printed:\nboom',
       },
     })
-    // As the engine sends it, which the view decodes.
     const json = Schema.toCodecJson(CheckFindings)
     expect(Schema.decodeUnknownSync(json)(Schema.encodeSync(json)(found))).toEqual(found)
   })

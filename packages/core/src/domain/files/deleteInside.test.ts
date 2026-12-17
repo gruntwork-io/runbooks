@@ -4,8 +4,6 @@ import { FileSystem } from "../../services/FileSystem.ts"
 import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { deleteInside, parentOf } from "./deleteInside.ts"
 
-// What only a real link shows is in platform-node's integration test of the
-// same name. Here: which folder it checks, on each platform's separator.
 describe("deleteInside", () => {
   it("checks the folder the folder is in, by either separator, before it deletes", async () => {
     const asked: Array<string> = []

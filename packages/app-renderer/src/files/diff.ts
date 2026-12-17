@@ -1,31 +1,13 @@
-/**
- * How the Files panel draws a changed file's lines, as the engine gives
- * them (`RepositoryDiff`'s `Lines`): each numbered in the committed version
- * and the one on disk, and the runs of unchanged lines more than a few away
- * from a change folded, as today's panel folds them
- * (web/src/lib/unifiedDiff.ts, `buildDiffSections`).
- */
 import type { DiffLine } from "@runbooks/core/protocol"
 
-/** Unchanged lines a change shows before and after it. */
 export const CONTEXT_LINES = 3
 
-/** A line, and its number in each version it is in, from 1. */
 export interface NumberedLine {
   readonly line: DiffLine
-  /** In the committed version: absent for an addition. */
   readonly before?: number
-  /** On disk: absent for a deletion. */
   readonly after?: number
 }
 
-/**
- * The lines as the panel draws them: each change with `CONTEXT_LINES`
- * around it, changes no more than twice that apart shown together, and
- * each run of unchanged lines between them `Folded`, `at` the file's
- * start, its end, or between two changes. A file with no change is all
- * one fold.
- */
 export type DiffSection =
   | { readonly _tag: "Shown"; readonly lines: ReadonlyArray<NumberedLine> }
   | {

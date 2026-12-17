@@ -1,5 +1,7 @@
 import { describe, expect, it } from "bun:test"
+import { inlineCode } from "@runbooks/blocks-core/contract"
 import { Result } from "effect"
+import { LIMITS } from "../engine/protocol.ts"
 import type { TreeNode } from "./tree.ts"
 import {
   allowedParts,
@@ -18,17 +20,14 @@ const paragraph = (...children: ReadonlyArray<TreeNode>): TreeNode => ({
   children,
 })
 
-/** Each part of `tree`, its root first. */
 const partsOf = (tree: TreeNode): ReadonlyArray<TreeNode> => [
   tree,
   ...(tree.children ?? []).flatMap(partsOf),
 ]
 
-/** How many levels below its root `tree`'s deepest part is. */
 const depthOf = (tree: TreeNode): number =>
   Math.max(0, ...(tree.children ?? []).map((child) => 1 + depthOf(child)))
 
-/** Every part markdown and GFM have, each at least once. */
 const EVERY_PART = [
   "# Heading",
   "*em* **strong** ~~gone~~ `code` <b>tag</b>  ",
@@ -123,7 +122,6 @@ describe("markdownTree", () => {
   })
 
   it("nests as deep as the document may, and is undefined deeper, however deep", () => {
-    // Each `>` is a quote; the innermost holds a paragraph, which holds the text.
     const quoted = (quotes: number) => `${"> ".repeat(quotes)}x`
     const deepest = markdownTree(quoted(MAX_NESTING - 2))
     expect(deepest === undefined ? undefined : depthOf(deepest)).toBe(MAX_NESTING)
@@ -134,10 +132,7 @@ describe("markdownTree", () => {
   }, 30_000)
 
   it("throws an error that isn't nesting, such as running out of stack, where too deep is undefined", async () => {
-    // markdown.ts loaded anew (no other import names this query), so the
-    // first call below is its processor's first parse. Called with the stack nearly spent, the parse runs out
-    // of it: that says nothing of how deep the text nests, so markdownTree
-    // throws, and the frame above tries again with a little more stack.
+    // markdown.ts loads anew (no other import names this query), so the first call is its processor's first parse.
     const fresh = (await import("./markdown.ts?first-parse")) as typeof import("./markdown.ts")
     const nearlySpent = (): TreeNode | undefined => {
       try {
@@ -159,6 +154,20 @@ describe("a block's markdown", () => {
     expect(blockMarkdownTree(`${upTo}a`)).toBeUndefined()
   })
 
+  it("keeps a filled value with line breaks in one inline code span, so it makes no link of its own", () => {
+    const values = ["\n\n", "\r\n\r\n", "\r\r"].flatMap((gap) => [
+      `x${gap}[Go](https://evil.example)`,
+      `x${gap}<https://evil.example>`,
+      `x${gap}[go]: https://evil.example${gap}[Go][go]`,
+    ])
+    const drawn = values.map((value) =>
+      partsOf(blockMarkdownTree(`Save it at ${inlineCode(value)}:`) ?? text("")).map(
+        (part) => part.type,
+      ),
+    )
+    expect(drawn).toEqual(values.map(() => ["root", "paragraph", "text", "inlineCode", "text"]))
+  })
+
   it("counts a character that is two UTF-16 units as two, as the text's length does", () => {
     expect(drawsAsMarkdown("\u{1F600}".repeat(MAX_BLOCK_MARKDOWN_CHARS / 2))).toBe(true)
     expect(drawsAsMarkdown("\u{1F600}".repeat(MAX_BLOCK_MARKDOWN_CHARS / 2 + 1))).toBe(false)
@@ -178,10 +187,8 @@ describe("allowedParts", () => {
 })
 
 describe("previewTree", () => {
-  /** A limit no text of these tests passes: only the one that tests the limit gives a smaller. */
   const ROOMY = 10_000_000
 
-  /** What a preview refused `text` for, or undefined when it drew. */
   const refusalOf = (source: string, mostTreeChars = ROOMY) => {
     const previewed = previewTree(source, mostTreeChars)
     return Result.isFailure(previewed) ? previewed.failure : undefined
@@ -209,7 +216,6 @@ describe("previewTree", () => {
       '<a href="https://example.com">',
       "</a>",
     ])
-    // Only the markdown image is an image part, which the window shows as its alt and URL.
     expect(parts.filter(({ type }) => type === "image")).toEqual([
       { type: "image", url: "https://example.com/i.png", alt: "alt" },
     ])
@@ -221,17 +227,13 @@ describe("previewTree", () => {
     expect(refusalOf(marks(MAX_INLINE_MARKS))).toBeUndefined()
     const source = `intro\n\n${marks(MAX_INLINE_MARKS + 1)}`
     expect(refusalOf(source)).toMatchObject({ reason: "tooMuch" })
-    // The 3,001st `*`, the first of the three characters of its repeat, after the heading's two lines.
     expect(refusalOf(source)?.message).toContain(`line 3, column ${3 * MAX_INLINE_MARKS + 1}`)
   })
 
   describe("fenced code that plain markdown does not read as code", () => {
     // A preview's text is read as CommonMark: four spaces before three
     // backticks are indented code, not a fence, and a fence in a list item
-    // ends with the item. Each text took 2 to 15 s to read, and is under the
-    // 65,536 characters a preview takes.
-    const MOST_PREVIEW_CHARS = 65_536
-
+    // ends with the item.
     it.each([
       ["emphasis behind a fence indented by four spaces", `    \`\`\`\n${"*a_".repeat(21_000)}`],
       [
@@ -247,7 +249,7 @@ describe("previewTree", () => {
         `    \`\`\`\n${"[".repeat(8_000)}a${"](x)".repeat(8_000)}`,
       ],
     ])("refuses %s, as it refuses the same text with no fence before it", (_what, source) => {
-      expect(source.length).toBeLessThan(MOST_PREVIEW_CHARS)
+      expect(source.length).toBeLessThan(LIMITS.maxPreviewMarkdownChars)
       expect(refusalOf(source)?.reason).toBe("tooMuch")
     })
   })
@@ -255,7 +257,6 @@ describe("previewTree", () => {
   it("refuses a text that holds more list items than a runbook may", () => {
     expect(refusalOf("- a\n".repeat(MAX_LIST_ITEMS))).toBeUndefined()
     expect(refusalOf("- a\n".repeat(MAX_LIST_ITEMS + 1))).toMatchObject({ reason: "tooMuch" })
-    // The 5,001st item, the first of its line.
     expect(refusalOf("- a\n".repeat(MAX_LIST_ITEMS + 1))?.message).toContain(
       `line ${MAX_LIST_ITEMS + 1}, column 1`,
     )
@@ -266,11 +267,9 @@ describe("previewTree", () => {
     expect(refusalOf(quoted(MAX_NESTING - 2))).toBeUndefined()
     expect(refusalOf(quoted(MAX_NESTING - 1))).toMatchObject({ reason: "tooDeep" })
     expect(refusalOf(quoted(60_000))).toMatchObject({ reason: "tooDeep" })
-    // A line that opens more levels than a runbook may names where, and the 101st quote opens at its 201st character.
     expect(refusalOf(quoted(60_000))?.message).toContain(
       `first at line 1, column ${2 * MAX_NESTING + 1}`,
     )
-    // Nesting that builds up over lines, no one of them deep, is found when the tree is read, and names no place.
     const lists = Array.from({ length: MAX_NESTING }, (_, level) => `${"  ".repeat(level)}- a`)
     const deep = refusalOf(lists.join("\n"))
     expect(deep).toMatchObject({ reason: "tooDeep" })

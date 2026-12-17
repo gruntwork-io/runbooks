@@ -28,7 +28,6 @@ import {
 const ROOT = path.join(import.meta.dir, "..", "..")
 const EDIT = "https://example.com/edit/main/"
 
-/** A task, as Command is, named in two words so its folder has a dash. */
 const deployApp = defineTask({
   name: "DeployApp",
   since: "0.1.0",
@@ -45,7 +44,6 @@ const deployApp = defineTask({
 })
 const shipApp = { name: "ShipApp", since: "0.1.0", of: "DeployApp", locked: { script: "ship.sh" } }
 
-/** blocks/index.ts for DeployApp and its alias ShipApp. */
 const REGISTRY = [
   "/** The registry. */",
   'export { deployApp as DeployApp } from "./deploy-app/block.ts"',
@@ -76,7 +74,6 @@ afterEach(() => {
   for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-/** A repository holding blocks/deploy-app/docs.mdx with `page` in it. */
 function repoWith(page: string): string {
   const root = mkdtempSync(path.join(tmpdir(), "site-pages-"))
   temps.push(root)
@@ -184,8 +181,6 @@ describe("the docs site, for every block in the registry", () => {
     expect(siteProblems(registry, site).map(docsMessage)).toEqual([])
   })
 
-  // The loop reaches every block and alias: without its page or its
-  // redirect, each one fails.
   it("finds each block unserved, and each alias unredirected", () => {
     for (const [tag, entry] of Object.entries(registry)) {
       const without = {

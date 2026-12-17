@@ -6,11 +6,6 @@ import { Effect } from "effect"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { APP_PAGE, isPageUrl, pageFile } from "./pageScheme.ts"
 
-// Layout, under a realpath'd temp folder (macOS' /var is a symlink):
-//   outside/secret.txt
-//   renderer/index.html            <- the build's root
-//   renderer/assets/index.js
-//   renderer/leak.js -> ../outside/secret.txt
 let folder = ""
 let root = ""
 

@@ -22,12 +22,10 @@ const REPO = "/gruntwork-io/boilerplate"
 const PLATFORMS = ["darwin-arm64", "darwin-amd64", "linux-arm64", "linux-amd64", "windows-amd64"]
 const WASM = ["boilerplate-full.wasm.br", "wasm_exec.js"]
 
-/** What a release names the CLI for a platform. */
 const cliAsset = (platform: string) => {
   const [os, arch] = platform.split("-")
   return `boilerplate_${os}_${arch}${os === "windows" ? ".exe" : ""}`
 }
-/** Each asset's bytes, different for each asset and version. */
 const bytes = (asset: string, version = "0.17.1") => `${asset} ${version}\n`
 const ASSETS = [...PLATFORMS.map(cliAsset), ...WASM]
 
@@ -51,7 +49,6 @@ const serveAssets = (version = "0.17.1") => {
   for (const asset of ASSETS)
     serve(`${REPO}/releases/download/v${version}/${asset}`, bytes(asset, version))
 }
-/** The API's description of a release, with a digest for each asset `digest` gives one. */
 const serveRelease = (
   version: string,
   digest: (asset: string) => string | null = (asset) => `sha256:${sha256(bytes(asset, version))}`,
@@ -64,7 +61,6 @@ const serveRelease = (
     }),
   )
 
-/** The API's answer for `asked` describing the release `answered`, with its own digests. */
 const serveOtherRelease = (asked: string, answered: string) =>
   serve(
     `/repos${REPO}/releases/tags/v${asked}`,

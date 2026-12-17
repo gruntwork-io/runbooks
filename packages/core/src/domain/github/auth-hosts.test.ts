@@ -1,8 +1,3 @@
-/**
- * GitHub Enterprise (GHES / ghe.com) host handling in the GitHub auth domain:
- * env-token host binding, multi-host hosts.yml, OAuth client selection and
- * the session-env credential contract.
- */
 import { describe, it, expect } from "bun:test"
 import { Effect } from "effect"
 import {
@@ -28,14 +23,9 @@ import { Layer } from "effect"
 const GHES = "ghes.example.com"
 const GHEC = "acme.ghe.com"
 
-// ---------------------------------------------------------------------------
-// Env binding
-// ---------------------------------------------------------------------------
-
 describe("githubEnvBindings", () => {
   it("no GH_HOST → standard tokens bound to github.com, no enterprise binding", () => {
     expect(githubEnvBindings({})).toEqual({ standard: "github.com" })
-    // blank counts as unset
     expect(githubEnvBindings({ GH_HOST: "  " })).toEqual({ standard: "github.com" })
   })
 
@@ -73,7 +63,6 @@ describe("githubEnvBindings", () => {
     })
     expect(githubEnvBindings({ MYAPP_GH_HOST: GHEC }, "MYAPP_")).toEqual({ standard: GHEC })
     expect(githubEnvBindings({ MYAPP_GH_HOST: "ftp://x" }, "MYAPP_")).toEqual({})
-    // ...and the unprefixed binding ignores <PREFIX>GH_HOST
     expect(githubEnvBindings({ MYAPP_GH_HOST: GHES })).toEqual({ standard: "github.com" })
   })
 
@@ -112,11 +101,9 @@ describe("githubEnvTokenVarsForHost / githubEnvCredentialForHost — scoping mat
       token: "ghp_enterprise",
       envVar: "GH_ENTERPRISE_TOKEN",
     })
-    // never GITHUB_TOKEN for a GHES host
     expect(
       githubEnvCredentialForHost(GHES, { GITHUB_TOKEN: "ghp_dotcom", GH_HOST: GHES }),
     ).toBeUndefined()
-    // never GH_ENTERPRISE_TOKEN for github.com
     expect(githubEnvCredentialForHost("github.com", env)?.envVar).toBe("GITHUB_TOKEN")
     expect(
       githubEnvCredentialForHost("github.com", {
@@ -124,9 +111,7 @@ describe("githubEnvTokenVarsForHost / githubEnvCredentialForHost — scoping mat
         GH_HOST: GHES,
       }),
     ).toBeUndefined()
-    // never to a DIFFERENT GHES host (no harvesting via an authored host)
     expect(githubEnvCredentialForHost("other-ghes.example.com", env)).toBeUndefined()
-    // nor to a ghe.com tenant
     expect(githubEnvCredentialForHost(GHEC, env)).toBeUndefined()
   })
 
@@ -136,7 +121,6 @@ describe("githubEnvTokenVarsForHost / githubEnvCredentialForHost — scoping mat
       token: "ghp_e2",
       envVar: "GITHUB_ENTERPRISE_TOKEN",
     })
-    // no GITHUB_TOKEN/GH_TOKEN divergence hint on the enterprise pair
     const both = { GH_HOST: GHES, GH_ENTERPRISE_TOKEN: "a", GITHUB_ENTERPRISE_TOKEN: "b" }
     expect(githubEnvCredentialForHost(GHES, both)).toEqual({
       token: "a",
@@ -148,9 +132,7 @@ describe("githubEnvTokenVarsForHost / githubEnvCredentialForHost — scoping mat
     const env = { ...ALL, GH_HOST: GHEC }
     expect(githubEnvCredentialForHost(GHEC, env)?.token).toBe("ghp_dotcom")
     expect(githubEnvCredentialForHost("github.com", env)).toBeUndefined()
-    // another tenant gets nothing
     expect(githubEnvCredentialForHost("other.ghe.com", env)).toBeUndefined()
-    // enterprise tokens are never bound for a ghe.com GH_HOST
     expect(
       githubEnvCredentialForHost(GHEC, { GH_HOST: GHEC, GH_ENTERPRISE_TOKEN: "e" }),
     ).toBeUndefined()
@@ -207,7 +189,6 @@ describe("githubEnvTokenVarsForHost / githubEnvCredentialForHost — scoping mat
         token: "p_ent",
         envVar: "MYAPP_GH_ENTERPRISE_TOKEN",
       })
-      // never the prefixed github.com token for the GHES host, nor the reverse
       expect(githubEnvCredentialForHost("github.com", env, "MYAPP_")?.token).toBe("p_dotcom")
       expect(
         githubEnvCredentialForHost(
@@ -293,10 +274,6 @@ describe("detectEnvCredentials(host, prefix)", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// gh CLI (per host)
-// ---------------------------------------------------------------------------
-
 describe("detectCliCredentials(host)", () => {
   it("pins --hostname to the requested host and strips every token/host env var", async () => {
     const spawner = makeRecordingSpawner(() => ({
@@ -328,10 +305,6 @@ describe("detectCliCredentials(host)", () => {
     }
   })
 })
-
-// ---------------------------------------------------------------------------
-// hosts.yml (multi-host)
-// ---------------------------------------------------------------------------
 
 const MULTI_HOST_YML = `
 github.com:
@@ -403,7 +376,6 @@ describe("parseGhHostsToken (per host)", () => {
       entryExists: true,
       token: "gho_tenant",
     })
-    // api.<sub>.ghe.com normalizes to the tenant
     expect(parseGhHostsToken(MULTI_HOST_YML, "api.acme.ghe.com").token).toBe("gho_tenant")
   })
 
@@ -471,10 +443,6 @@ describe("detectHostsYmlCredentials / detectGhConfigHosts", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// OAuth client ID
-// ---------------------------------------------------------------------------
-
 describe("resolveOAuthClientId", () => {
   it("github.com falls back to the Gruntwork default", () => {
     expect(resolveOAuthClientId("github.com")).toBe(DEFAULT_GITHUB_OAUTH_CLIENT_ID)
@@ -508,10 +476,6 @@ describe("resolveOAuthClientId", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// Session env
-// ---------------------------------------------------------------------------
-
 describe("githubSessionEnv", () => {
   it("github.com: token, user, host vars; no GH_ENTERPRISE_TOKEN", () => {
     expect(githubSessionEnv("github.com", "t", "octocat")).toEqual({
@@ -541,5 +505,76 @@ describe("githubSessionEnv", () => {
 
   it("omits GITHUB_USER without a login", () => {
     expect("GITHUB_USER" in githubSessionEnv("github.com", "t")).toBe(false)
+  })
+})
+
+describe("a gh hosts.yml of the wrong shape", () => {
+  const withHostsYml = (content: string) =>
+    Layer.mergeAll(
+      makeTestEnvironment({ GH_CONFIG_DIR: "/cfg/gh" }),
+      makeTestFileSystem({ "/cfg/gh/hosts.yml": content }),
+    )
+
+  const WRONG_ENTRIES: ReadonlyArray<readonly [string, string]> = [
+    ["a number", "5"],
+    ["a string", "gho_astoken"],
+    ["a list", "[gho_a]"],
+  ]
+
+  for (const [label, entry] of WRONG_ENTRIES) {
+    it(`a host whose entry is ${label} is no host, and the others stay`, async () => {
+      const content = `github.com: ${entry}\n${GHES}:\n  oauth_token: ghp_ghes\n`
+      expect(parseGhHosts(content)).toEqual([GHES])
+      expect(parseGhHostsToken(content, "github.com")).toEqual({ entryExists: false })
+      expect(parseGhHostsToken(content, GHES)).toEqual({ entryExists: true, token: "ghp_ghes" })
+      const layer = withHostsYml(content)
+      expect(await Effect.runPromise(detectGhConfigHosts().pipe(Effect.provide(layer)))).toEqual([
+        GHES,
+      ])
+      expect(
+        await Effect.runPromise(
+          detectHostsYmlCredentials("github.com").pipe(Effect.provide(layer)),
+        ),
+      ).toEqual({ entryExists: false })
+    })
+  }
+
+  const HOLDING_ITSELF: ReadonlyArray<readonly [string, string]> = [
+    ["a host's entry", "github.com: &gh\n  oauth_token: gho_loop\n  again: *gh\n"],
+    ["the file", "&top\ngithub.com:\n  oauth_token: gho_loop\nself: *top\n"],
+  ]
+
+  for (const [label, content] of HOLDING_ITSELF) {
+    it(`a file where an alias makes ${label} hold itself is no hosts file: no host, no token`, async () => {
+      expect(parseGhHosts(content)).toEqual([])
+      expect(parseGhHostsToken(content, "github.com")).toEqual({ entryExists: false })
+      const layer = withHostsYml(content)
+      expect(await Effect.runPromise(detectGhConfigHosts().pipe(Effect.provide(layer)))).toEqual([])
+      expect(
+        await Effect.runPromise(
+          detectHostsYmlCredentials("github.com").pipe(Effect.provide(layer)),
+        ),
+      ).toEqual({ entryExists: false })
+    })
+  }
+
+  it("a host whose entry is null is a host with no token on disk", () => {
+    expect(parseGhHosts("github.com:\n")).toEqual(["github.com"])
+    expect(parseGhHostsToken("github.com:\n")).toEqual({ entryExists: true })
+  })
+
+  it("a field of the wrong type reads as absent, and the entry stays", () => {
+    expect(parseGhHostsToken("github.com:\n  oauth_token: 5\n")).toEqual({ entryExists: true })
+    expect(parseGhHostsToken("github.com:\n  user: a\n  users: [a]\n")).toEqual({
+      entryExists: true,
+    })
+    expect(parseGhHostsToken("github.com:\n  user: a\n  users:\n    a: 5\n")).toEqual({
+      entryExists: true,
+    })
+    expect(
+      parseGhHostsToken("github.com:\n  user: [a]\n  users:\n    a:\n      oauth_token: t\n"),
+    ).toEqual({
+      entryExists: true,
+    })
   })
 })

@@ -2,7 +2,34 @@ import { describe, it, expect, beforeEach, afterEach } from "bun:test"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
-import { openFileTail, TAIL_CHUNK_BYTES } from "./ChildProcessSpawner.ts"
+import { Effect } from "effect"
+import { ProcessSpawner, type SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
+import { eventually } from "@runbooks/core/test-utils/eventually"
+import { processSpawnerContract } from "@runbooks/core/test-utils/processSpawnerContract"
+import { ChildProcessSpawnerLive, openFileTail, TAIL_CHUNK_BYTES } from "./ChildProcessSpawner.ts"
+
+processSpawnerContract("on this machine", () => {
+  const spawn = (command: string, args: string[], options?: SpawnOptions) =>
+    Effect.flatMap(Effect.provide(ProcessSpawner, ChildProcessSpawnerLive), (spawner) =>
+      spawner.spawn(command, args, options),
+    )
+  const printedOnce = Effect.gen(function* () {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "spawner-contract-"))
+    yield* Effect.addFinalizer(() => Effect.sync(() => fs.rmSync(dir, { recursive: true })))
+    const logFilePath = path.join(dir, "output.log")
+    const process = yield* spawn("sh", ["-c", "echo started; exec sleep 30"], { logFilePath })
+    yield* eventually(
+      Effect.sync(() => (fs.existsSync(logFilePath) ? fs.readFileSync(logFilePath, "utf8") : "")),
+      (log) => log === "started\n",
+    )
+    return process
+  })
+  return {
+    running: spawn("sleep", ["30"]),
+    printed: printedOnce,
+    ended: spawn("echo", ["done"]),
+  }
+})
 
 describe("openFileTail", () => {
   let dir: string
@@ -52,7 +79,7 @@ describe("openFileTail", () => {
     fs.writeFileSync(file, "")
     const t = tail()
     const bytes = Buffer.from("café ✓\n")
-    fs.appendFileSync(file, bytes.subarray(0, 4)) // "caf" + the first byte of "é"
+    fs.appendFileSync(file, bytes.subarray(0, 4))
     t.read()
     fs.appendFileSync(file, bytes.subarray(4))
     t.finish()
@@ -69,10 +96,8 @@ describe("openFileTail", () => {
     t.finish()
   })
 
-  // #594: finish read what was left of a log file in one go.
   it("reads a chunk at a time while its reader keeps up, on finish too, and goes on from there", () => {
     fs.writeFileSync(file, "")
-    // The reader falls behind at each line, so each read takes one chunk.
     let keepingUp = true
     const t = openFileTail(
       file,

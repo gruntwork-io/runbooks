@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { type FakeAnswer, openFake, refusalOf } from "@runbooks/core/test-utils/fakePluginCalls"
 import { GOOGLE_FAKE, googleFake } from "./fake.ts"
+import { GOOGLE_REGIONS } from "./regions.ts"
 
 // What the Google fake answers to a call a block never sends, in the words
 // of the Google plugin's refusals.
@@ -313,7 +314,6 @@ describe("the Google fake's project, region and zone from a source", () => {
   }
   type Run = { result: { values: ReadonlyArray<{ name: string; value: string }> } }
 
-  /** What a detect finds in `environment`, and the run it gives. */
   const foundIn = async (
     environment: { readonly [name: string]: string },
     options: {
@@ -419,10 +419,8 @@ describe("the Google fake's project, region and zone from a gcloud configuration
   })
   type Run = { result: { values: ReadonlyArray<{ name: string; value: string }> } }
   type Targets = { targets: { project?: { id: string } } }
-  /** A sign-in answers its identity; a detect answers it with the source it was found in. */
   type Identity = { result: Targets | { identity?: Targets } }
 
-  /** What a run gets after `signedIn` ran on a session of the machine above. */
   const runAfter = async (
     signedIn: (session: Awaited<ReturnType<typeof openFake>>["session"]) => Promise<unknown>,
     options: Parameters<typeof openFake>[1] = {},
@@ -513,5 +511,16 @@ describe("the Google fake's refusal of a pin to a project the login can't read",
       message:
         "The block uses project fake-project-dev, which fake-deployer@fake-project-prod.iam.gserviceaccount.com can't read. Sign in as an identity with access to it.",
     })
+  })
+})
+
+describe("GoogleAuth's regions", () => {
+  it("lists each region once, each a region name the fake takes as a default region", async () => {
+    const values = GOOGLE_REGIONS.map(({ value }) => value)
+    expect(new Set(values).size).toBe(values.length)
+    for (const value of values) {
+      const { configured } = await openFake(GOOGLE_FAKE, { settings: { defaultRegion: value } })
+      expect([value, "result" in configured]).toEqual([value, true])
+    }
   })
 })

@@ -1,20 +1,3 @@
-/**
- * `PluginProcess` in memory: a plugin is a `PluginHandler`, an object that
- * answers requests as the binary's process would, and a session runs it in
- * a fiber of its own instead of a child process. Engine tests and a dev
- * mode with no binaries reach a plugin-backed credential provider through
- * it, by the same client code the app runs.
- *
- * What it keeps of the transport owner (`NodePluginProcess`): `configure`
- * goes first with the owner's fields and must answer this protocol
- * version; every params and result goes through its schema and through
- * JSON; each call has its method's limit, and one past it ends the
- * session; a stream's notifications are bounded; a remote error ends only
- * its call; giving up a call, or closing the scope, ends the session, and
- * every later call fails with `PluginExited`. What it leaves out: the
- * binary, its hash, its pipes, their line limit and the bytes a stream
- * holds.
- */
 import { Deferred, Effect, Exit, Layer, Queue, Redacted, Schema, Scope, Stream } from "effect"
 import { bugInRunbooks } from "../errors/bug.ts"
 import { ConfigureParams, ConfigureResult } from "./generated/base.ts"
@@ -38,25 +21,13 @@ import {
   type StreamMethod,
 } from "./transport.ts"
 
-/**
- * The error a plugin answers with: its error kind, its message, and the
- * rest of its `data`. On the wire the kind is also `data.kind`. The
- * transport gives the client `data` without it, in memory as over a
- * process.
- */
 export interface PluginRefusal {
   readonly kind: string
   readonly message: string
   readonly data?: { readonly [field: string]: unknown }
 }
 
-/** One running plugin, in memory: its process's state lives in the handler. */
 export interface PluginHandler<R = never> {
-  /**
-   * Answers one request with its result, or refuses it. `notify` sends a
-   * notification for this request (signIn's prompts), its `request` field
-   * added. A request given up is interrupted, as stdin closing aborts it.
-   */
   readonly answer: (
     method: string,
     params: unknown,
@@ -64,25 +35,14 @@ export interface PluginHandler<R = never> {
   ) => Effect.Effect<unknown, PluginRefusal, R>
 }
 
-/** Starts a plugin in memory with the environment its process would get. */
 export type PluginFactory<R = never> = (env: {
   readonly [name: string]: string
 }) => Effect.Effect<PluginHandler<R>, never, R>
 
-/**
- * Notifications a stream holds before the handler's `notify` waits. Here
- * that stops only the handler's own call; the owner, whose one reader serves
- * every call, holds up to `LIMITS.maxStreamBytes` instead.
- */
 const STREAM_BUFFER = 16
 
 const isConfigureParams = Schema.is(ConfigureParams)
 
-/**
- * A `PluginProcess` whose plugins are `plugins`, keyed by kind and name
- * (`credential/fake`). An unknown one fails with `PluginExited`, as a
- * binary that is not there would never start.
- */
 export const memoryPluginProcess = <R>(
   caller: string,
   plugins: { readonly [kindAndName: string]: PluginFactory<R> },
@@ -129,14 +89,12 @@ const start = <K extends string, P, C, R>(
   Effect.gen(function* () {
     type SessionError = PluginTransportError | PluginRemoteError<K>
     const handler = yield* factory(
-      // A process reads its environment as plain strings.
       Object.fromEntries(Object.entries(env).map(([name, value]) => [name, Redacted.value(value)])),
     )
     const limits = callTimeoutsOf(protocol)
     const over = yield* Deferred.make<never, PluginTransportError>()
     let nextId = 1
 
-    /** Ends the session with `error`: running calls fail with it, and so does every later one. */
     const end = (error: PluginTransportError) => Effect.asVoid(Deferred.fail(over, error))
     yield* Scope.addFinalizer(scope, end(new PluginExited({ plugin, code: 0, stderr: "" })))
 
@@ -177,10 +135,6 @@ const start = <K extends string, P, C, R>(
         ended(violation(`${what} does not match its schema`)),
       )
 
-    /**
-     * Runs one request: the handler's answer, within the method's limit and
-     * the session. Past the limit, or given up, the session ends.
-     */
     const request = <A>(
       method: string,
       params: unknown,
@@ -250,10 +204,7 @@ const start = <K extends string, P, C, R>(
                     `a ${method.notification.method} notification`,
                   )
                   yield* Queue.offer(items, { _tag: "Notification", params: notification })
-                }).pipe(
-                  // A notification that breaks the protocol has ended the session; the request fails with it.
-                  Effect.catch(() => Effect.void),
-                )
+                }).pipe(Effect.catch(() => Effect.void))
             const result = yield* request(method.name, encoded, notify, (raw) =>
               decode(method.result, raw, `the result of ${method.name}`),
             )

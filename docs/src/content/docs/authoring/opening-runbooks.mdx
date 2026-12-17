@@ -8,7 +8,8 @@ See the [open command reference](/commands/open/) for the full list of flags and
 
 1. In the app, choose **File > Open Runbook…** (`Cmd+O` or `Ctrl+O`) and pick a `runbook.mdx` file or the folder that holds one. It opens in place of the runbook the window shows.
 2. In the app, choose **File > Open from URL…** (`Cmd+Shift+O` or `Ctrl+Shift+O`), **Open from URL** on the welcome screen, or **Open from URL…** in the command palette, and paste a remote source in one of the forms below. Runbooks clones it and opens the runbook in place of the runbook the window shows. If it can't clone it, or the source is longer than 4096 characters, the dialog says why under its field.
-3. Start the app with the runbook's source, a local path or a remote URL, on its command line. `runbooks open <source>` does that, with the [installed command](/intro/installation/#installing-the-runbooks-command); or start the app itself, as [Starting the app without the `runbooks` command](/commands/open/#starting-the-app-without-the-runbooks-command) says. The source can be:
+3. In the app, choose **File > Open Recent** and a session, or one of the **Recent sessions** on the welcome screen. It opens that session, as [Switching sessions](/commands/sessions/#switching-sessions) does. The Dock menu on macOS and the jump list on Windows list the `.mdx` runbooks you opened lately from a file, not one opened from a URL, and choosing one opens it in its most recent session.
+4. Start the app with the runbook's source, a local path or a remote URL, on its command line. `runbooks open <source>` does that, with the [installed command](/intro/installation/#installing-the-runbooks-command); or start the app itself, as [Starting the app without the `runbooks` command](/commands/open/#starting-the-app-without-the-runbooks-command) says. The source can be:
 
 ```bash
 # Local

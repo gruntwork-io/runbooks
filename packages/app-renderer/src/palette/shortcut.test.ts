@@ -1,14 +1,11 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { installDom } from "../testDom.ts"
 
-// A shortcut as each platform shows it (shortcut.ts), as today's
-// formatShortcut does (web/src/lib/platform.ts). jsdom's user agent isn't
-// macOS's; a test sets one that is.
+// jsdom's user agent isn't macOS's; a test sets one that is.
 const uninstall = installDom()
 afterAll(uninstall)
 const { shortcutOf } = await import("./shortcut.ts")
 
-/** Runs as on macOS: the user agent says so. */
 const onMac = () => {
   Object.defineProperty(globalThis.navigator, "userAgent", {
     value: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",

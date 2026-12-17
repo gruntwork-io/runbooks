@@ -1,17 +1,3 @@
-/**
- * `runbooks test`: each runbook's `runbook_test.yml`, run by the engine in
- * process (`testRun.ts`), and one report in the format asked for.
- *
- * Every runbook and every test file is loaded before anything runs, so a
- * test file that does not decode stops the command before any block runs.
- * Then the runbooks run, up to `--max-parallel` at once; a runbook whose
- * settings say `parallelizable: false` runs alone, after the others. The
- * report keeps the runbooks in path order, however they ran.
- *
- * Ctrl-C or SIGTERM (`stop`) cancels the running block of each runbook,
- * starts nothing more, and ends with the report so far, the failure
- * `Cancelled` and exit 1.
- */
 import path from "node:path"
 import {
   Clock,
@@ -26,11 +12,11 @@ import {
 } from "effect"
 import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
-import { configErrors } from "@runbooks/core/document/document"
 import { loadRunbook } from "@runbooks/core/document/load"
 import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import type { GitClient } from "@runbooks/core/services/GitClient"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
+import type { AtOnce } from "./atOnce.ts"
 import { describeFailure } from "./cliFailure.ts"
 import { shownPath } from "./configProblems.ts"
 import type {
@@ -40,24 +26,22 @@ import type {
   TestCaseReport,
   TestReport,
 } from "./contract.ts"
+import { openingProblems } from "./openingProblems.ts"
 import { findRunbooks } from "./runbookPaths.ts"
 import { boundTestFile, isFuzzInput, readTestFile, targetsOf, type TestFile } from "./testFile.ts"
 import { renderTestReport } from "./testReport.ts"
-import { type Loaded, millisSince, type RanTests, runTests } from "./testRun.ts"
+import { type Loaded, millisSince, runTests } from "./testRun.ts"
 
 const TEST_FILE = "runbook_test.yml"
 
 interface TestOptions<R extends Registry> {
   readonly registry: R
   readonly appVersion: string
-  /** Where relative paths resolve, and what printed paths are relative to. */
   readonly cwd: string
-  /** The environment each test case's blocks start from. */
   readonly env: Readonly<Record<string, string>>
-  /** Completes on the first Ctrl-C or SIGTERM. */
   readonly stop: Deferred.Deferred<void>
-  /** What each test case's credential blocks sign in with. */
   readonly credentialProviders: Layer.Layer<CredentialProviders, never, FileSystem>
+  readonly atOnce?: AtOnce
 }
 
 type Services<R extends Registry> =
@@ -66,28 +50,19 @@ type Services<R extends Registry> =
   | GitClient
   | Exclude<ServicesOf<R>, Scope.Scope>
 
-/** A runbook found, before its tests run. `document` is undefined when it does not open. */
 interface Found extends Omit<Loaded, "document" | "testFile"> {
   readonly document: Loaded["document"] | undefined
-  /** The test file, or why it could not be loaded: the runbook then fails one test, `config`. */
   readonly testFile: Result.Result<TestFile, string>
-  /**
-   * Every configuration error the parse finds: the runbook's, or each block's,
-   * whether or not a step runs the block. The report holds the session
-   * document's instead, which has the engine's too, when a test case opened one.
-   */
   readonly errors: RunbookTestReport["errors"]
   readonly warnings: RunbookTestReport["warnings"]
 }
 
-/** A runbook to test, and the test cases chosen from its test file: none when it could not be loaded. */
 interface Chosen extends Found {
   readonly tests: TestFile["tests"]
 }
 
 const causeText = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 
-/** The runbooks the paths name that have a test file. A runbook named on its own without one is a warning. */
 const runbooksWithTests = (paths: ReadonlyArray<string>, cwd: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
@@ -101,8 +76,6 @@ const runbooksWithTests = (paths: ReadonlyArray<string>, cwd: string) =>
       )
       for (const file of files) {
         if (found.has(file)) continue
-        // A test file there that can't be read is tested, to fail its
-        // `config` test saying why: only one that isn't there is skipped.
         const tested = yield* fs.stat(path.join(path.dirname(file), TEST_FILE)).pipe(
           Effect.as(true),
           Effect.catchTags({
@@ -122,7 +95,6 @@ const runbooksWithTests = (paths: ReadonlyArray<string>, cwd: string) =>
     return [...found].sort()
   })
 
-/** The runbook and its test file, decoded against the runbook's blocks. */
 const load = <R extends Registry>(file: string, options: TestOptions<R>) =>
   Effect.gen(function* () {
     const parsed = yield* loadRunbook(file, options.registry, {
@@ -135,12 +107,8 @@ const load = <R extends Registry>(file: string, options: TestOptions<R>) =>
       }),
     )
     const testPath = path.join(path.dirname(file), TEST_FILE)
-    // A runbook that does not open still has its test file read, unbound to
-    // its blocks, so a broken test file is reported either way.
     const targets = parsed._tag === "Parsed" ? targetsOf(parsed.document) : new Map()
-    // A test file that can't be loaded fails its runbook's `config` test; the other runbooks still run.
     const testFile = yield* Effect.result(
-      // Its message names the file as the report shows paths, with the line and column.
       readTestFile(
         testPath,
         parsed._tag === "Parsed" ? boundTestFile(targets) : undefined,
@@ -155,7 +123,6 @@ const load = <R extends Registry>(file: string, options: TestOptions<R>) =>
     }
   })
 
-/** The one test of a runbook whose test file could not be loaded, as today's CLI names it. */
 const badTestFile = (message: string): TestCaseReport => ({
   name: "config",
   outcome: "failed",
@@ -165,7 +132,6 @@ const badTestFile = (message: string): TestCaseReport => ({
   assertions: [],
 })
 
-/** A test case of a runbook that does not open: failed, with nothing run. */
 const notOpened = (name: string): TestCaseReport => ({
   name,
   outcome: "failed",
@@ -175,11 +141,6 @@ const notOpened = (name: string): TestCaseReport => ({
   assertions: [],
 })
 
-/**
- * Runs `runbooks test` and writes its report: the data to stdout, or to
- * `--output-file`, and a failure's message to stderr. True when every test
- * passed and nothing failed.
- */
 export const test = <R extends Registry>(
   args: TestArgs,
   options: TestOptions<R>,
@@ -187,44 +148,45 @@ export const test = <R extends Registry>(
   Effect.gen(function* () {
     const runbooks: RunbookTestReport[] = []
     let failure: CliFailure | undefined
-    // Reported when a test case chosen draws from it, so its values can be drawn again.
     const fuzzSeed = Option.isSome(args.fuzzSeed)
       ? args.fuzzSeed.value
       : String(yield* Random.nextIntBetween(0, 2 ** 32 - 1))
     let fuzzed = false
+    const wanted = args.test._tag === "Some" ? args.test.value : undefined
 
     const prepared = yield* Effect.result(
       Effect.gen(function* () {
         const files = yield* runbooksWithTests(args.paths, options.cwd)
-        const all: Found[] = []
+        const problemsOf = yield* openingProblems(options)
+        const chosen: Chosen[] = []
         for (const file of files) {
+          if (yield* Deferred.isDone(options.stop))
+            return yield* Effect.fail<CliFailure>({ _tag: "Cancelled" })
           const { parsed, testFile, targets } = yield* load(file, options)
-          all.push({
+          const tests = Result.isFailure(testFile)
+            ? []
+            : testFile.success.tests.filter((t) => wanted === undefined || t.name === wanted)
+          if (Result.isSuccess(testFile) && tests.length === 0) continue
+          const { errors, warnings } = yield* problemsOf(parsed)
+          chosen.push({
             file,
             label: shownPath(file, options.cwd),
             document: parsed._tag === "Parsed" ? parsed.document : undefined,
             targets,
             testFile,
-            errors: configErrors(parsed),
-            warnings: parsed._tag === "Parsed" ? parsed.document.warnings : parsed.warnings,
+            errors,
+            warnings,
+            tests,
           })
         }
-        return all
-      }),
+        return { runbookCount: files.length, chosen }
+      }).pipe(Effect.scoped),
     )
     if (prepared._tag === "Failure") failure = prepared.failure
     else {
-      const wanted = args.test._tag === "Some" ? args.test.value : undefined
-      const chosen = prepared.success.flatMap((found): ReadonlyArray<Chosen> => {
-        const { testFile } = found
-        if (Result.isFailure(testFile)) return [{ ...found, testFile, tests: [] }]
-        const tests = testFile.success.tests.filter(
-          (t) => wanted === undefined || t.name === wanted,
-        )
-        return tests.length === 0 ? [] : [{ ...found, testFile, tests }]
-      })
+      const { runbookCount, chosen } = prepared.success
       if (wanted !== undefined && chosen.length === 0)
-        failure = { _tag: "TestCaseNotFound", name: wanted, runbooks: prepared.success.length }
+        failure = { _tag: "TestCaseNotFound", name: wanted, runbooks: runbookCount }
       else {
         fuzzed = chosen.some((found) =>
           found.tests.some((t) =>
@@ -236,10 +198,10 @@ export const test = <R extends Registry>(
           Effect.gen(function* () {
             const started = yield* Clock.monotonicTimeNanos
             const { document, testFile } = found
-            const ran: RanTests = Result.isFailure(testFile)
-              ? { tests: [badTestFile(testFile.failure)], errors: undefined }
+            const tests = Result.isFailure(testFile)
+              ? [badTestFile(testFile.failure)]
               : document === undefined
-                ? { tests: found.tests.map((t) => notOpened(t.name)), errors: undefined }
+                ? found.tests.map((t) => notOpened(t.name))
                 : yield* runTests(
                     {
                       registry: options.registry,
@@ -250,6 +212,7 @@ export const test = <R extends Registry>(
                       stop: options.stop,
                       fuzzSeed,
                       credentialProviders: options.credentialProviders,
+                      atOnce: options.atOnce,
                     },
                     { ...found, document, testFile: testFile.success },
                     found.tests,
@@ -257,9 +220,9 @@ export const test = <R extends Registry>(
             return {
               path: found.file,
               durationMillis: yield* millisSince(started),
-              errors: ran.errors ?? found.errors,
+              errors: found.errors,
               warnings: found.warnings,
-              tests: ran.tests,
+              tests,
             } satisfies RunbookTestReport
           })
         const alone = (found: (typeof chosen)[number]) =>
@@ -295,7 +258,7 @@ export const test = <R extends Registry>(
       ...(fuzzed ? { fuzzSeed } : {}),
       ...(failure === undefined ? {} : { failure }),
     }
-    if (failure !== undefined) yield* Console.error(describeFailure(failure))
+    if (failure !== undefined) yield* Console.error(describeFailure(failure, "test"))
     const rendered = renderTestReport(report, args.output, {
       cwd: options.cwd,
       verbose: args.verbose,

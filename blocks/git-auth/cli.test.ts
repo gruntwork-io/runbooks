@@ -5,26 +5,10 @@ import { createServer } from "node:net"
 import * as os from "node:os"
 import * as nodePath from "node:path"
 
-// GitAuth's testdata through the `runbooks test` entry point, as an author
-// runs it: the real registry, GitAuth's provider at face value as the entry
-// point serves it, a real bash, the real file system. Each folder's
-// runbook_test.yml says which blocks sign in, which are skipped with
-// nothing to find, and which show an error.
-//
-// It runs with only PATH from this process's environment, and a home and a
-// temporary folder of its own, so no token or gh login of the person's
-// reaches it. Ahead on PATH are a gh and a glab that only note that they
-// ran, and every request goes to a proxy here that notes it and refuses
-// it: `runbooks test` sends no token anywhere and runs neither CLI.
-
 const MAIN = nodePath.resolve(import.meta.dirname, "../../packages/cli/src/main.ts")
 const TESTDATA = nodePath.join(import.meta.dirname, "testdata")
 
-/**
- * The first line of each request the proxy here was sent: a CONNECT names
- * its host. It refuses each one. The app engine's test and the runbooks mcp
- * test have the same: the core, which all three may import, does no I/O.
- */
+/** The first line of each request the proxy here was sent: a CONNECT names its host. It refuses each one. */
 const requests: string[] = []
 const proxy = createServer((socket) => {
   socket.once("data", (data) => {

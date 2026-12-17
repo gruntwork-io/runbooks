@@ -3,14 +3,16 @@ import { EventEmitter } from "node:events"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { Deferred, Effect, Fiber, Layer, Queue, type Scope, Stream } from "effect"
+import { Deferred, Effect, Fiber, Layer, Queue, Schema, type Scope, Stream } from "effect"
 import { type Rpc, RpcClient, type RpcMessage, RpcSerialization, type RpcServer } from "effect/rpc"
+import { MAX_RUNBOOK_BYTES } from "@runbooks/core/document/load"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
   type EngineClient,
   EngineProtocol,
   type LaunchNotice,
   RunbookUnreadable,
+  SessionId,
   type WatchMode,
 } from "@runbooks/core/protocol"
 import type { GitClient } from "@runbooks/core/services/GitClient"
@@ -41,18 +43,13 @@ import {
   makeLaterLaunches,
   MAX_NOTICE_LINE,
   MAX_WAITING_LAUNCHES,
+  openFromUrl,
   serveLaunch,
   waitToOpen,
 } from "./launch.ts"
 
-// The server end over stand-ins for the window's web contents and its
-// frames, serving the app's real engine over a temporary user data folder.
-// A page is a listener on what main sends, and an emitter of what it sends.
-
-/** The page main loads in a build (pageScheme.ts). */
 const PAGE = new URL("runbooks-app://window/index.html")
 
-/** A frame, as `WebFrameMain` describes one. */
 interface FakeFrame {
   url: string
   parent: FakeFrame | null
@@ -69,13 +66,11 @@ const mainFrame = (routingId = 1, url = PAGE.href): FakeFrame => ({
   routingId,
 })
 
-/** The window's web contents: what the server reads and calls of `WebContents`. */
 class FakeContents extends EventEmitter {
   readonly ipc = new EventEmitter()
   mainFrame = mainFrame()
   destroyed = false
   type = "window"
-  /** What the page now shown hears from main. */
   page: ((text: string) => void) | undefined
   isDestroyed() {
     return this.destroyed
@@ -86,13 +81,11 @@ class FakeContents extends EventEmitter {
   send(channel: string, text: string) {
     if (channel === TO_PAGE) this.page?.(text)
   }
-  /** Shows a new document in the main frame, as a load or a reload commits one. */
   navigate(frame: FakeFrame = mainFrame(this.mainFrame.routingId)) {
     this.mainFrame = frame
     this.page = undefined
     this.emit("did-navigate")
   }
-  /** Sends `message` to main as `frame` would, from `sender`. */
   fromFrame(frame: FakeFrame | null, message: unknown, sender: unknown = this) {
     this.ipc.emit(FROM_PAGE, { sender, senderFrame: frame }, message)
   }
@@ -101,9 +94,7 @@ class FakeContents extends EventEmitter {
 let folder: string
 let contents: FakeContents
 let logged: string[]
-/** What main told the window of the launches it served (`Launches.tell`). */
 let told: LaunchNotice[]
-/** What main kept for the window of the app's own launch (`Launches.keepFirst`). */
 let kept: LaunchNotice[]
 beforeEach(() => {
   folder = realpathSync(mkdtempSync(path.join(os.tmpdir(), "runbooks-ipc-server-")))
@@ -114,17 +105,11 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(folder, { recursive: true, force: true }))
 
-/** What the server took from the page and tried to send it, by client id. */
 interface Seen {
   readonly taken: Array<[number, RpcMessage.FromClientEncoded]>
   readonly sent: Array<[number, RpcMessage.FromServerEncoded]>
 }
 
-/**
- * Runs `use` with the server serving the engine over the stand-in contents,
- * which have not loaded a page yet. The protocol is wrapped to see what the
- * server takes and sends.
- */
 const withServer = <A>(use: (seen: Seen) => Effect.Effect<A, unknown, Scope.Scope>) =>
   Effect.runPromise(
     Effect.scoped(
@@ -181,7 +166,6 @@ const withServer = <A>(use: (seen: Seen) => Effect.Effect<A, unknown, Scope.Scop
     ),
   )
 
-/** Runs `use` with the server end alone, which no server reads from. */
 const withProtocol = <A>(
   use: (protocol: RpcServer.Protocol["Service"]) => Effect.Effect<A, unknown, Scope.Scope>,
 ) =>
@@ -194,7 +178,6 @@ const withProtocol = <A>(
     ),
   )
 
-/** The server's answer to `requestId`, as it sends one. */
 const exitOf = (requestId: string, value: string): RpcMessage.FromServerEncoded => ({
   _tag: "Exit",
   requestId,
@@ -203,7 +186,6 @@ const exitOf = (requestId: string, value: string): RpcMessage.FromServerEncoded 
 
 const { codecFor } = RpcSerialization.json
 
-/** A client on the page the contents show now, as the renderer makes one. */
 const pageClient = Effect.fnUntraced(function* () {
   const page = contents
   const frame = page.mainFrame
@@ -225,7 +207,6 @@ const pageClient = Effect.fnUntraced(function* () {
   return client
 })
 
-/** A page that sends raw messages, and keeps what main sends it. */
 const rawPage = () => {
   const frame = contents.mainFrame
   const heard: RpcMessage.FromServerEncoded[] = []
@@ -245,7 +226,6 @@ const request = (id: string, tag: string, payload: unknown = null) => ({
   headers: [],
 })
 
-/** Waits until `ready` holds, for at most two seconds. */
 const until = (ready: () => boolean) =>
   Effect.promise(async () => {
     for (let waited = 0; !ready(); waited += 5) {
@@ -254,10 +234,8 @@ const until = (ready: () => boolean) =>
     }
   })
 
-/** Lets every fiber that can run, run. */
 const settle = Effect.promise(() => Bun.sleep(50))
 
-/** Whether the server answered `id`, and not with a failure. */
 const answered = (heard: RpcMessage.FromServerEncoded[], id: string) =>
   heard.some(
     (message) =>
@@ -276,7 +254,6 @@ describe("the engine over IPC", () => {
         contents.navigate()
         const client = yield* pageClient()
         const settings = yield* client.GetSettings()
-        // Only a person may change settings or trust a runbook.
         const changed = yield* client.ChangeSettings({ changes: { theme: "dark" } })
         const opened = yield* client.OpenSession({ path: path.join(FIXTURE, "runbook.mdx") })
         if (opened._tag !== "Opened") throw new Error("The fixture did not open.")
@@ -462,9 +439,7 @@ describe("the engine over IPC", () => {
   })
 
   it("sends a reloaded page nothing the server answers for the page before it", async () => {
-    // Each page's client numbers its requests from 0, so an answer to the
-    // old page that the server sends after the reload has the id of the new
-    // page's first request.
+    // Each page's client numbers requests from 0, so a late answer to the old page carries the new page's first id.
     const heard = await withProtocol((protocol) =>
       Effect.gen(function* () {
         contents.navigate()
@@ -585,7 +560,6 @@ describe("the engine over IPC", () => {
   })
 })
 
-/** Credentials for no host. A source the parser refuses gets no further than the hosts. */
 const unused = (name: string) => () => Effect.die(`${name} is not used by a refused source`)
 const NO_CREDENTIALS = {
   enumerateGitHubHosts: () => Effect.succeed({ configHosts: [], defaultHost: "github.com" }),
@@ -602,11 +576,6 @@ const NO_CREDENTIALS = {
 }
 const noCredentials = Layer.succeed(VcsCredentials, NO_CREDENTIALS)
 
-/**
- * The engine a launch's runbook opens on, over the test's user data folder,
- * with what cloning takes. `launchRunbook`, given last, takes the place of
- * the engine's own handler.
- */
 const launchEngine = (
   launchRunbook?: Layer.Layer<Rpc.Handler<"LaunchRunbook">>,
   {
@@ -617,7 +586,6 @@ const launchEngine = (
     ),
   }: {
     readonly firstLaunch?: ReturnType<typeof firstLaunchNotice>["service"]
-    /** What a remote source is cloned with: git itself, and no credentials, unless a test fakes them. */
     readonly cloning?: Layer.Layer<GitClient | VcsCredentials>
   } = {},
 ) => {
@@ -655,17 +623,12 @@ const launchEngine = (
   return launchRunbook === undefined ? engine : Layer.merge(engine, launchRunbook)
 }
 
-/** A `LaunchRunbook` that keeps each payload main sends in `asked`, and opens nothing. */
 const recordingLaunches = (asked: unknown[]) =>
   EngineProtocol.toLayerHandler("LaunchRunbook", (payload) => {
     asked.push(payload)
     return Effect.fail(new RunbookUnreadable({ path: payload.path ?? "", message: "recorded" }))
   })
 
-/**
- * The launches main serves: `first`, those put in `later`, and each time it
- * shows one, in the watch mode the app's command line asked for.
- */
 const launchesOf = (
   first: Launch | undefined,
   later: Queue.Dequeue<Launch>,
@@ -683,16 +646,12 @@ const launchesOf = (
 })
 
 describe("a runbook the launch names", () => {
-  /**
-   * Has the page send `ListSessions` before main serves anything, then serves
-   * the launch of `argument` and returns what the page heard.
-   */
   const listFirst = (
     argument: string,
     launchRunbook?: Layer.Layer<Rpc.Handler<"LaunchRunbook">>,
     watch?: WatchMode,
     launchedFrom?: string,
-    remote?: true,
+    remote?: string,
     cloning?: Layer.Layer<GitClient | VcsCredentials>,
   ) =>
     Effect.runPromise(
@@ -756,17 +715,26 @@ describe("a runbook the launch names", () => {
 
   it("asks the engine to open a remote source's clone as remote, and a runbook on the disk as no such thing", async () => {
     const asked: unknown[] = []
-    await listFirst(FIXTURE, recordingLaunches(asked), "notice", undefined, true)
+    await listFirst(
+      FIXTURE,
+      recordingLaunches(asked),
+      "notice",
+      undefined,
+      "https://example.com/rb",
+    )
     await listFirst(FIXTURE, recordingLaunches(asked), "notice")
     expect(asked).toEqual([
-      { path: path.join(FIXTURE, "runbook.mdx"), remote: true, watch: "notice" },
+      {
+        path: path.join(FIXTURE, "runbook.mdx"),
+        remote: "https://example.com/rb",
+        watch: "notice",
+      },
       { path: path.join(FIXTURE, "runbook.mdx"), watch: "notice" },
     ])
   })
 
-  it("asks the engine to open the clone a launch that names a remote source makes as remote", async () => {
+  it("asks the engine to open the clone a launch that names a remote source makes as remote, with the source and not its credentials", async () => {
     const asked: unknown[] = []
-    // A clone that writes `rb/runbook.mdx` in its folder, over ssh, which takes no token.
     const cloning = Layer.merge(
       makeTestGitClient({
         cloneSimple: (_url, dest) =>
@@ -781,7 +749,7 @@ describe("a runbook the launch names", () => {
       }),
     )
     await listFirst(
-      "git::ssh://git@git.example.com/org/repo.git//rb",
+      "git::ssh://git:not-a-password@git.example.com/org/repo.git//rb",
       recordingLaunches(asked),
       "notice",
       undefined,
@@ -792,7 +760,7 @@ describe("a runbook the launch names", () => {
     expect(asked).toEqual([
       {
         path: expect.stringMatching(/\/repo\/rb\/runbook\.mdx$/),
-        remote: true,
+        remote: "git::ssh://git@git.example.com/org/repo.git//rb",
         watch: "notice",
       },
     ])
@@ -810,7 +778,6 @@ describe("a runbook the launch names", () => {
   })
 
   it("is not open when the engine fails opening it, and main says so and serves the page", async () => {
-    // As a runbook nested deep enough to overflow the engine's stack does.
     const dies = EngineProtocol.toLayerHandler("LaunchRunbook", () =>
       Effect.die(new RangeError("Maximum call stack size exceeded")),
     )
@@ -916,11 +883,6 @@ describe("a runbook the launch names", () => {
 })
 
 describe("a runbook a later launch names", () => {
-  /**
-   * Serves the launch of `first`, puts each of `later` in line, waits until
-   * `done` holds, and returns the runbooks of the sessions the page lists and
-   * each time main showed one.
-   */
   const serveLater = (
     first: string | undefined,
     later: ReadonlyArray<Launch>,
@@ -1042,6 +1004,65 @@ describe("a runbook a later launch names", () => {
     expect(logged).toEqual([])
   })
 
+  const resumeSaved = (resume: (saved: SessionId) => Launch) =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const protocol = yield* makeIpcServerProtocol({
+            contents,
+            page: PAGE,
+            log: (line) => logged.push(line),
+          })
+          contents.navigate()
+          const waiting = yield* makeLaterLaunches()
+          const shown: string[] = []
+          const launches = launchesOf({ argument: FIXTURE, startedIn: folder }, waiting, shown)
+          return yield* Effect.gen(function* () {
+            yield* Effect.forkScoped(serveLaunch(protocol, launches))
+            const person = yield* makeInProcessClient("person")
+            const listed = Effect.map(person.ListSessions(), (all) => all.map((s) => s.path))
+            while ((yield* listed).length === 0) yield* Effect.sleep(5)
+            const other = path.join(folder, "other.mdx")
+            writeFileSync(other, "# Other\n")
+            const opened = yield* person.OpenSession({ path: other })
+            if (opened._tag !== "Opened") throw new Error("The runbook did not open.")
+            yield* person.CloseSession({ session: opened.session.session })
+            waitToOpen(waiting, resume(opened.session.session), launches.log)
+            yield* until(() => shown.length === 1 || told.length === 1)
+            yield* settle
+            return { sessions: yield* listed, shown: [...shown] }
+          }).pipe(Effect.provide(launchEngine()))
+        }),
+      ).pipe(Effect.timeout("5 seconds")),
+    )
+
+  it("resumes the saved session a launch names, in place of the runbook shown, which closes", async () => {
+    const { sessions, shown } = await resumeSaved((saved) => ({
+      session: { id: saved, name: "brave-badger" },
+      startedIn: undefined,
+      inPlace: true,
+    }))
+    expect(sessions).toEqual([path.join(folder, "other.mdx")])
+    expect(shown).toEqual(["shown"])
+    expect(logged).toEqual([])
+  })
+
+  it("tells the window a session it names is no longer saved, and keeps the runbook shown", async () => {
+    const { sessions, shown } = await resumeSaved(() => ({
+      session: {
+        id: Schema.decodeSync(SessionId)("0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70"),
+        name: "gone-goose",
+      },
+      startedIn: undefined,
+      inPlace: true,
+    }))
+    expect(sessions).toEqual([path.join(FIXTURE, "runbook.mdx")])
+    expect(shown).toEqual([])
+    expect(told.map(({ type, message, detail }) => [type, message, detail])).toEqual([
+      ["error", "Runbooks could not open the session", "It is no longer saved."],
+    ])
+  })
+
   it("keeps the runbook shown when the one to open in its place does not open", async () => {
     const refused = path.join(folder, "refused.mdx")
     writeFileSync(refused, "# Refused\n\n[click](javascript:alert(1))\n")
@@ -1131,13 +1152,11 @@ describe("a runbook a later launch names", () => {
     expect(lines).toHaveLength(11)
     expect(lines.slice(0, 10).every((line) => line.startsWith(`${refused}:`))).toBe(true)
     expect(lines.at(-1)).toBe("…and 2 more.")
-    // The log has every one.
     expect(logged.filter((line) => line.startsWith(`  ${refused}:`))).toHaveLength(links)
   })
 
   it("tells the window each line cut to its first 300 characters, and how many it cut, while the log has it whole", async () => {
-    // The name of a block is quoted at 60 characters, so what makes the line long is the path, which
-    // the line starts with: a file name of the most a folder holds (255 bytes) and the message after it.
+    // A block's name is quoted at 60 characters, so the path, with its 204-byte file name, makes the line long.
     const refused = path.join(folder, `${"r".repeat(200)}.mdx`)
     writeFileSync(refused, "# Refused\n\n<Nope />\n")
     await serveLater(
@@ -1155,8 +1174,7 @@ describe("a runbook a later launch names", () => {
     expect(300 + cut).toBe(whole.length - "  ".length)
   })
 
-  // A line of a notice is its path, where, and the message, and the window cuts it at 300
-  // characters: the message says what to do first, and fits below a path of 200.
+  // A notice line is cut at 300 characters; the message says what to do first and fits below a path of 200.
   it.each([
     ["list items", `# T\n\n${"- a\n".repeat(5_001)}`, "Split the runbook"],
     ["link, emphasis and table characters", `# T\n\n${"*a ".repeat(3_001)}`, "Split the runbook"],
@@ -1184,8 +1202,9 @@ describe("a runbook a later launch names", () => {
       expect(line.length).toBeLessThanOrEqual(MAX_NOTICE_LINE)
       const said = line.slice(file.length).replace(/^:\d+:\d+: /, "")
       expect(said).toStartWith(remedy)
-      // A runbook holds at most 256 KiB, so its place is at most 6 digits and 6 digits.
-      expect(said.length).toBeLessThanOrEqual(MAX_NOTICE_LINE - 200 - ":262144:262144: ".length)
+      expect(said.length).toBeLessThanOrEqual(
+        MAX_NOTICE_LINE - 200 - `:${MAX_RUNBOOK_BYTES}:${MAX_RUNBOOK_BYTES}: `.length,
+      )
     },
   )
 
@@ -1207,11 +1226,9 @@ describe("a runbook a later launch names", () => {
     const token = "ghp_" + "a".repeat(36)
     // Only the Authorization header rule takes this one out.
     const header = "opaque-header-value-0123"
-    /** The start of a missing path, `length` characters long: the folder, then x's, a / every 64 so no name is too long. */
     const startOf = (length: number) =>
       `${folder}/${Array.from({ length: length - folder.length - 1 }, (_, at) => (at % 64 === 63 ? "/" : "x")).join("")}`
     const rows: ReadonlyArray<readonly [string, string, string]> = [
-      // Why, the path launched, and the line the box says it in.
       ["a token", `${folder}/a-${token}-b`, `${folder}/a-[REDACTED]-b`],
       // Cut first, it would show ghp_a, which no rule knows for a token.
       [
@@ -1329,13 +1346,12 @@ describe("a runbook a later launch names", () => {
 })
 
 describe("the session a launch shows", () => {
-  /**
-   * One start of the app over the test's user data folder: serves `first`,
-   * puts each of `later` in line, waits until main has shown `shows` of
-   * them, and returns the sessions the page lists, each time main showed
-   * one, and what it logged.
-   */
-  const startApp = (first: Launch, later: ReadonlyArray<Launch> = [], shows = 0) =>
+  const startApp = (
+    first: Launch,
+    later: ReadonlyArray<Launch> = [],
+    shows = 0,
+    cloning?: Layer.Layer<GitClient | VcsCredentials>,
+  ) =>
     Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -1348,7 +1364,6 @@ describe("the session a launch shows", () => {
           const client = yield* pageClient()
           const waiting = yield* makeLaterLaunches()
           const shown: string[] = []
-          // Each show, as main makes it: the test waits for them, not for a time.
           const eachShow = yield* Queue.unbounded<void>()
           const launches: Launches = {
             ...launchesOf(first, waiting, shown),
@@ -1359,11 +1374,9 @@ describe("the session a launch shows", () => {
           }
           for (const launch of later) waitToOpen(waiting, launch, launches.log)
           yield* serveLaunch(protocol, launches).pipe(
-            Effect.provide(launchEngine()),
+            Effect.provide(launchEngine(undefined, cloning === undefined ? {} : { cloning })),
             Effect.forkScoped,
           )
-          // Main serves the page only once the first launch's open is done,
-          // and shows a later launch's runbook once its open is done.
           yield* Queue.takeN(eachShow, shows)
           const sessions = yield* client.ListSessions()
           return { sessions: sessions.map(({ session, path: file }) => ({ session, file })), shown }
@@ -1421,26 +1434,26 @@ describe("the session a launch shows", () => {
     expect(logged).toEqual([])
   })
 
-  it("shows the runbook a later launch names when it is open already but not shown, in a session of its own, and leaves the first open", async () => {
+  it("shows the session of the runbook a later launch names when it is open already but not shown, as it is, and leaves the other open", async () => {
     const other = one()
+    const { sessions: opened } = await startApp({ argument: FIXTURE, startedIn: folder })
     const { sessions, shown } = await startApp(
       { argument: FIXTURE, startedIn: folder },
       [
-        // The window shows this one, so the first runbook is open and not shown...
         { argument: other, startedIn: folder },
-        // ...until a launch names it.
         { argument: FIXTURE, startedIn: folder },
       ],
       2,
     )
-    expect(sessions.map(({ file }) => file)).toEqual([fixture, other, fixture])
-    expect(new Set(sessions.map(({ session }) => session)).size).toBe(3)
+    expect(sessions.map(({ file }) => file)).toEqual([other, fixture])
+    expect(sessions[1]?.session).toBe(opened[0]?.session)
     expect(shown).toEqual(["shown", "shown"])
     expect(logged).toEqual([])
   })
 
-  it("shows the runbook a launch that replaces the shown one names when it is open already, and closes only the one replaced", async () => {
+  it("shows the session of the runbook a launch that replaces the shown one names when it is open already, and closes only the one replaced", async () => {
     const other = one()
+    const { sessions: opened } = await startApp({ argument: FIXTURE, startedIn: folder })
     const { sessions, shown } = await startApp(
       { argument: FIXTURE, startedIn: folder },
       [
@@ -1449,17 +1462,102 @@ describe("the session a launch shows", () => {
       ],
       2,
     )
-    expect(sessions.map(({ file }) => file)).toEqual([fixture, fixture])
-    expect(sessions[0]?.session).not.toBe(sessions[1]?.session)
+    expect(sessions).toEqual(opened)
+    expect(sessions.map(({ file }) => file)).toEqual([fixture])
     expect(shown).toEqual(["shown", "shown"])
     expect(logged).toEqual([])
   })
 
-  /**
-   * The app's first launch and the files the OS asks it to open, as main
-   * wires them: `before` is heard before `serveLaunch` takes the first
-   * launch, and `after` once it has.
-   */
+  it("keeps the session of the runbook shown when a launch names it again, closes nothing and shows nothing, in place of it or beside it", async () => {
+    const other = one()
+    const { sessions: opened } = await startApp({ argument: FIXTURE, startedIn: folder })
+    const { sessions, shown } = await startApp(
+      { argument: FIXTURE, startedIn: folder },
+      [
+        { argument: FIXTURE, startedIn: folder, inPlace: true },
+        { argument: FIXTURE, startedIn: folder },
+        { argument: other, startedIn: folder },
+      ],
+      1,
+    )
+    expect(sessions.map(({ file }) => file)).toEqual([fixture, other])
+    expect(sessions[0]?.session).toBe(opened[0]?.session)
+    expect(shown).toEqual(["shown"])
+    expect(logged).toEqual([])
+  })
+
+  describe("of a remote source", () => {
+    const SOURCE = "git::ssh://git@git.example.com/org/repo.git//rb"
+    const cloning = Layer.merge(
+      makeTestGitClient({
+        cloneSimple: (_url, dest) =>
+          Effect.sync(() => {
+            for (const name of ["rb", "rb2"]) {
+              mkdirSync(path.join(dest, name), { recursive: true })
+              writeFileSync(path.join(dest, name, "runbook.mdx"), "# Remote\n")
+            }
+          }),
+      }),
+      Layer.succeed(VcsCredentials, {
+        ...NO_CREDENTIALS,
+        detectProvider: () => Effect.succeed(undefined),
+      }),
+    )
+    const clones = () => path.join(folder, "user data", "v1", "clones")
+    const fromUrl = (source: string) =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          const later = yield* makeLaterLaunches()
+          yield* openFromUrl(source, { later, clones: clones(), log: (line) => logged.push(line) })
+          return yield* Queue.clear(later)
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              cloning,
+              ChildProcessSpawnerLive,
+              ProcessEnvironmentLive,
+              NodeFileSystemLive,
+            ),
+          ),
+        ),
+      )
+
+    it("shows the session its source is open in when Open from URL… names it again, though its clone is another, and closes the runbook replaced", async () => {
+      const other = one()
+      const [again] = await fromUrl(SOURCE)
+      const { sessions, shown } = await startApp(
+        { argument: SOURCE, startedIn: folder },
+        [{ argument: other, startedIn: folder }, ...(again === undefined ? [] : [again])],
+        2,
+        cloning,
+      )
+      expect(sessions).toHaveLength(1)
+      expect(sessions[0]?.file.startsWith(clones())).toBe(true)
+      expect(again?.argument).toBeDefined()
+      expect(again?.argument).not.toBe(sessions[0]?.file)
+      expect(shown).toEqual(["shown", "shown"])
+      expect(logged).toEqual([])
+    })
+
+    it("answers a later launch that names a source open already with its session, shows nothing for it, and opens another for a source that is not open", async () => {
+      const other = one()
+      const { sessions, shown } = await startApp(
+        { argument: SOURCE, startedIn: folder },
+        [
+          { argument: SOURCE, startedIn: folder },
+          { argument: SOURCE.replace("//rb", "//rb2"), startedIn: folder },
+          { argument: other, startedIn: folder },
+        ],
+        2,
+        cloning,
+      )
+      expect(sessions).toHaveLength(3)
+      expect(sessions[2]?.file).toBe(other)
+      expect(shown).toEqual(["shown", "shown"])
+      expect(logged).toEqual([])
+    })
+  })
+
   const withFiles = (
     first: Launch,
     before: ReadonlyArray<string>,
@@ -1478,11 +1576,9 @@ describe("the session a launch shows", () => {
 
   it("opens a file a cold start's double-click gives, in the place of the session the start would resume", async () => {
     await startApp({ argument: FIXTURE, startedIn: folder })
-    // A start with nothing to open resumes that session...
     expect((await startApp({ startedIn: folder })).sessions.map(({ file }) => file)).toEqual([
       fixture,
     ])
-    // ...and one a file opens does not.
     const { first, later } = withFiles({ startedIn: folder }, [one()])
     const { sessions, shown } = await startApp(first, later)
     expect(sessions.map(({ file }) => file)).toEqual([path.join(folder, "one.mdx")])

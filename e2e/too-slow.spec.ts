@@ -2,7 +2,6 @@ import fs from "node:fs"
 import type { Page } from "@playwright/test"
 import { expect, test } from "./fixtures.ts"
 
-/** The window's notice that `file` did not open. */
 const notice = (page: Page, file: string) =>
   page.getByRole("alert", { name: `Runbooks could not open ${file}` })
 

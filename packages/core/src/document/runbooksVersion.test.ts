@@ -7,9 +7,9 @@ describe("versionProblem", () => {
     [">= 0.28", "1.0.0"],
     ["~> 0.28", "0.31.2"],
     [">= 0.28, < 1", "0.29.0"],
-    // A pre-release or build counts as its release.
     [">= 0.28", "0.28.0-rc.1"],
-    // A version that isn't numbers, which no release has, meets any requirement.
+    [">= 0.36", "0.36.0-beta.1"],
+    [">= 0.36", "0.36.0-beta.12"],
     [">= 0.28", "dev"],
   ])("is undefined when %s is met by %s", (requirement, version) => {
     expect(versionProblem(requirement, version)).toBeUndefined()
@@ -21,6 +21,15 @@ describe("versionProblem", () => {
     )
     expect(versionProblem("~> 0.29.2", "0.29.1")).toContain("Update Runbooks")
     expect(versionProblem("> 0.28", "0.28.0")).toContain("Update Runbooks")
+  })
+
+  it("reads a beta as its release, and names the beta in what it says", () => {
+    expect(versionProblem(">= 0.37", "0.36.0-beta.1")).toBe(
+      "This runbook needs Runbooks >= 0.37, and this is Runbooks 0.36.0-beta.1. Update Runbooks to use it.",
+    )
+    expect(versionProblem("< 0.36", "0.36.0-beta.12")).toBe(
+      "This runbook needs Runbooks < 0.36, and this is Runbooks 0.36.0-beta.12.",
+    )
   })
 
   it("doesn't say to update when a later version wouldn't meet the requirement either", () => {

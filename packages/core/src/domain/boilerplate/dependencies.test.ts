@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { dependencyFolders } from "./dependencies.ts"
 
-/** A config whose dependencies render from each of `urls`. */
 const dependingOn = (...urls: ReadonlyArray<string>) =>
   [
     "variables: []",
@@ -43,7 +42,6 @@ describe("a template's dependency folders", () => {
         "templates/unit/boilerplate.yml": dependingOn(
           "{{ .Folder }}/x",
           "../{{ .Name }}",
-          // A function with no `.` in it, which a folder name may hold.
           "../{{ outputFolder }}",
           "/srv/templates/x",
           "git::https://example.com/r.git",
@@ -66,7 +64,6 @@ describe("a template's dependency folders", () => {
     expect(
       named("templates/unit", {
         "templates/unit/boilerplate.yml": dependingOn("../src", "./parts"),
-        // Back to the template, and on to `common`.
         "templates/src/boilerplate.yml": dependingOn("../unit", "../common"),
         "templates/unit/parts/boilerplate.yml": dependingOn("../../common", "../../extra"),
       }),
@@ -78,6 +75,38 @@ describe("a template's dependency folders", () => {
       named("t", { "t/boilerplate.yaml": dependingOn("../shared"), "u/boilerplate.yml": ":" }),
     ).toEqual(["shared"])
     expect(named("u", { "u/boilerplate.yml": "dependencies: [\n" })).toEqual([])
+  })
+
+  it("are named from a config whose variable has a type Boilerplate refuses, in it and in a dependency's, so the engine reads their files", () => {
+    const badType = (config: string, type: string) =>
+      config.replace("variables: []", `variables:\n  - name: a\n    type: ${type}`)
+    expect(
+      named("templates/unit", {
+        "templates/unit/boilerplate.yml": badType(dependingOn("../src"), "String"),
+        "templates/src/boilerplate.yml": badType(dependingOn("../lib"), "nonsense"),
+      }),
+    ).toEqual(["templates/src", "templates/lib"])
+  })
+
+  it("are named from a dependency entry whose variables hold a type Boilerplate refuses, and from the entries beside one that isn't a map", () => {
+    const config = [
+      "variables: []",
+      "dependencies:",
+      "  - name: a",
+      '    template-url: "../one"',
+      '    output-folder: "./a"',
+      "    variables:",
+      "      - name: x",
+      "        type: Enum",
+      "  - just text",
+      "  - name: c",
+      '    template-url: "../two"',
+      '    output-folder: "./c"',
+    ].join("\n")
+    expect(named("templates/unit", { "templates/unit/boilerplate.yml": config })).toEqual([
+      "templates/one",
+      "templates/two",
+    ])
   })
 
   it("name nothing from a config whose alias names a node that holds it, which the form can't read", () => {

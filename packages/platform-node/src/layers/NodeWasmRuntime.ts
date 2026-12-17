@@ -1,17 +1,3 @@
-/**
- * Node-side live implementation of {@link WasmRuntime}, over the vendored
- * boilerplate WASM in the folder the entry point names (`BoilerplateWasm`):
- * the copy in resources/wasm (`just fetch-boilerplate`), from the same
- * release as the vendored CLI.
- *
- * A single template's render (`renderTemplate`), which a preview runs
- * without a click, renders in a worker thread of its own (wasmWorker.ts):
- * a WASM call holds its thread until it returns, so only ending the thread
- * can stop one, as the engine's time limit does.
- *
- * Concurrency: the boilerplate Go runtime is single-goroutine. The worker
- * renders one at a time, so no two calls re-enter the bridge at once.
- */
 import { Worker } from "node:worker_threads"
 import { Effect, Layer, Option, Schema, Semaphore } from "effect"
 import { WasmRuntime } from "@runbooks/core/services/WasmRuntime"
@@ -27,74 +13,31 @@ import { type BoilerplateWasm, RenderReply, type RenderRequest, WorkerStarted } 
 
 export type { BoilerplateWasm } from "./wasmLoad.ts"
 
-/**
- * The JS heap a render's worker may hold, in MB: past it, the thread ends,
- * and the render fails. The WASM's own memory, which Go's heap lives in, is
- * not the JS heap: `WORKER_WASM_BYTES` bounds it.
- */
+/** resourceLimits holds only the JS heap: Go's heap lives in the WASM memory. */
 const WORKER_HEAP_MB = 256
 
-/**
- * The most a worker's WASM memory may grow to, in bytes, which Go's heap
- * lives in: past it, Go's program stops as it does when it runs out of
- * memory, and the render fails. Without it a template could take the 4 GiB
- * a WASM module may, and a default renders before trust.
- *
- * 1 GiB, not less: a form's value comes to at most 1 MiB, and renders in
- * at most 74 MiB, but the worker renders more than values. It renders a
- * preview's whole text, and cuts it after, and at run time a
- * TemplateInline's files and a Command's or Check's script, with no time
- * limit. A text of 153.6 million characters, a 100 KiB body over 1,500
- * items, takes 612 MiB, in 70 ms.
- */
 const WORKER_WASM_BYTES = 1024 * 1024 * 1024
 
-/**
- * The WASM memory, in bytes, past which a worker is ended once it renders:
- * Go never gives its heap back, so a worker that rendered a large text
- * would hold it while the app runs. The next render starts a fresh one.
- */
+/** WASM memory never shrinks, so a worker that grew past this holds it until it is ended. */
 const WORKER_RETIRE_BYTES = 256 * 1024 * 1024
 
-/**
- * How long a worker may take to say it loaded the WASM, in milliseconds,
- * before the render waiting on it fails and the worker ends. It loads in
- * 0.3 to 0.5 s, so a loaded machine has 60 times that. Without a limit, a
- * worker that never answers leaves every render behind it waiting.
- */
 const WORKER_START_MILLIS = 30_000
 
-/** A worker, and what it said once it started: whether it loaded the WASM. */
 interface Running {
   readonly worker: Worker
   readonly started: Promise<Started>
 }
 
-/** A worker's start, as `Running.started` gives it: the worker's own answer, or its end before one. */
 type Started = WorkerStarted | { readonly _tag: "Ended"; readonly message: string }
 
 const failedWorker = (error: unknown): string =>
   `The boilerplate WASM's worker failed: ${errorMessage(error)}`
 const endedWorker = (code: number): string =>
   `The boilerplate WASM's worker ended (exit code ${code}).`
-/** A message the worker does not send: its text is left out, as it may hold a rendered file. */
 const UNREADABLE = "The boilerplate WASM's worker answered with a message it does not send."
 const decodeStarted = Schema.decodeUnknownOption(WorkerStarted)
 const decodeReply = Schema.decodeUnknownOption(RenderReply)
 
-/**
- * Renders single templates in a worker thread over `wasm`: one worker at a
- * time, which renders one template at a time (`lock`). A render given a time
- * limit is timed from when the worker, loaded, has taken it: its wait for
- * the lock, behind another's render, and for a worker to load, is not
- * counted. One past its limit is interrupted. A render interrupted
- * while the worker loads leaves it loading for the next. One interrupted
- * while it renders ends the worker, and the next render starts a fresh one,
- * as does one after the worker ended on its own, could not load the WASM,
- * did not load it in `WORKER_START_MILLIS`, stopped Go's program, answered
- * with something it does not send, or grew its memory past
- * `WORKER_RETIRE_BYTES`. `end` ends it.
- */
 const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
   let current: Running | undefined
   const retire = (running: Running) => {
@@ -110,8 +53,6 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
       },
       resourceLimits: { maxOldGenerationSizeMb: WORKER_HEAP_MB },
     })
-    // A thread that idles holds no process open; one a render waits on, by
-    // the render's listener on it, does.
     worker.unref()
     const started = new Promise<Started>((resolve) => {
       const settle = (answer: Started) => {
@@ -147,11 +88,8 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
         worker.off("error", onError)
         worker.off("exit", onExit)
       }
-      // Timed from when the worker, loaded, takes it, as its time limit is.
       const began = performance.now()
       const millis = () => Math.round(performance.now() - began)
-      // One render at a time, and a worker whose render was given up is
-      // ended: any answer is this render's.
       const onMessage = (message: unknown) => {
         const decoded = decodeReply(message)
         if (Option.isNone(decoded)) return ended(UNREADABLE)
@@ -173,7 +111,6 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
           case "Stopped":
             return ended(reply.message)
           default: {
-            // Its text may hold what a template rendered: only its tag is quoted.
             const unhandled: never = reply
             done()
             retire(running)
@@ -196,13 +133,12 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
       worker.on("error", onError)
       worker.on("exit", onExit)
       worker.postMessage(request)
-      // Interrupted while Go renders: only ending the thread stops it.
+      // A WASM call holds its thread until it returns: only ending the thread stops it.
       return Effect.sync(() => {
         done()
         retire(running)
       })
     })
-  /** `rendering` stopped once it has taken `millis`, as one that took too long. */
   const within = (
     rendering: Effect.Effect<RenderedText, WasmError>,
     millis: number | undefined,
@@ -225,7 +161,6 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
             }),
           ),
         )
-  /** `template`'s render, within `bounds` when given: a preview's. */
   const render = (
     template: string,
     varsJSON: string,
@@ -263,7 +198,6 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
                 ),
                 bounds?.timeLimitMillis,
               )
-            // The next render starts a worker that loads again: the folder may have been fetched since.
             retire(running)
             return Effect.fail(
               new WasmError({
@@ -282,11 +216,6 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
   return { render, end }
 }
 
-/**
- * The WASM runtime over the vendored module in `wasm.folder`, loaded in its
- * worker on the first render. A failed load is tried again on the next
- * render: the folder may have been fetched since.
- */
 export const nodeWasmRuntime = (wasm: BoilerplateWasm) =>
   Layer.effect(
     WasmRuntime,

@@ -1,0 +1,47 @@
+# A generated file's path never holds a sensitive value
+
+A path that reads a field marked sensitive, or a field whose default reads one, is a configuration error when the runbook opens. A path that reads an output a script marks sensitive as it runs fails that run, before anything is written.
+
+`mint` gives `key`, which its script marks sensitive.
+
+<Command id="mint" outputs={["key"]} command={`echo "sensitive:key=Run-s3cr3t-$((2 + 3))" >> "$RUNBOOK_OUTPUT"`} />
+
+`form` has a sensitive `Token`, a `Shout` whose default reads it, and a plain `Name`.
+
+<Inputs id="form">
+```yaml
+variables:
+  - name: Token
+    type: string
+    sensitive: true
+  - name: Shout
+    type: string
+    default: '{{ .Token | upper }}'
+  - name: Name
+    type: string
+```
+</Inputs>
+
+<TemplateInline id="by_field" inputsId="form" outputPath="keys/{{ .inputs.Token }}.txt" generateFile>
+```text
+plain
+```
+</TemplateInline>
+
+<TemplateInline id="by_derived" inputsId="form" outputPath="{{ .inputs.Shout }}.txt" generateFile>
+```text
+plain
+```
+</TemplateInline>
+
+<TemplateInline id="by_run" outputPath="run/{{ .outputs.mint.key }}.txt" generateFile>
+```text
+plain
+```
+</TemplateInline>
+
+<TemplateInline id="by_name" inputsId="form" outputPath="named/{{ .inputs.Name }}.txt" generateFile>
+```text
+name: {{ .inputs.Name }}
+```
+</TemplateInline>

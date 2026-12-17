@@ -5,7 +5,6 @@ import { tokensFor, variablesTokens } from "./token-host.ts"
 
 const blockId = Schema.decodeSync(BlockId)
 
-/** What `variablesTokens` reads from `env`, each variable's block from `sources`: variable, host and words, by provider. */
 const read = (env: Record<string, string>, sources: Record<string, string> = {}) =>
   variablesTokens(
     Object.fromEntries(Object.entries(env).map(([name, value]) => [name, Redacted.make(value)])),
@@ -114,7 +113,6 @@ describe("variablesTokens", () => {
     expect(
       read({ GH_ENTERPRISE_TOKEN: "e", GITHUB_ENTERPRISE_TOKEN: "f", GH_HOST: "ghe.acme.dev" }),
     ).toEqual([expect.objectContaining({ variable: "GH_ENTERPRISE_TOKEN", token: "e" })])
-    // Not otherwise: no GH_HOST, a GHE.com tenant's or github.com, one Runbooks can't read, or GITHUB_HOST set.
     for (const hosts of [
       {},
       { GH_HOST: "acme.ghe.com" },
@@ -162,7 +160,6 @@ describe("variablesTokens", () => {
         isFor: "for no host, as script gave GH_HOST and login gave GH_ENTERPRISE_TOKEN",
       }),
     ])
-    // A default host is no variable's, so it is the token's whoever gave it.
     expect(read({ GITHUB_TOKEN: "t", GH_HOST: "ghe.acme.dev" }, { GH_HOST: "script" })).toEqual([
       expect.objectContaining({ host: "github.com" }),
     ])
@@ -173,7 +170,6 @@ describe("variablesTokens", () => {
       sources: Record<string, string>,
     ): ReadonlyArray<string | undefined> =>
       read(env, sources).map(({ host, isFor }) => host ?? isFor)
-    // A login's token, and a host variable a later block or the clone's own env set blank.
     expect(
       blank(
         { GITHUB_TOKEN: "t", GITHUB_HOST: "" },
@@ -195,7 +191,6 @@ describe("variablesTokens", () => {
     expect(blank({ GITLAB_TOKEN: "t", GITLAB_URI: "" }, { GITLAB_TOKEN: "login" })).toEqual([
       "for no host, as no block set GITLAB_URI blank and login gave GITLAB_TOKEN",
     ])
-    // Set blank by the token's own block, or with the token from no block either, it is unset.
     expect(
       blank(
         { GITLAB_TOKEN: "t", GITLAB_HOST: "" },
@@ -203,7 +198,6 @@ describe("variablesTokens", () => {
       ),
     ).toEqual(["gitlab.com"])
     expect(blank({ GITHUB_TOKEN: "t", GITHUB_HOST: "" }, {})).toEqual(["github.com"])
-    // One after the variable that names the host moves nothing.
     expect(
       blank(
         { GITLAB_TOKEN: "t", GITLAB_HOST: "git.acme.dev", GL_HOST: "" },

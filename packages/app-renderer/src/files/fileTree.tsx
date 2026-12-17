@@ -1,8 +1,3 @@
-/**
- * A Files panel tree of files and folders: each a tree item, a folder's
- * files shown while it is open, a file picked by click, Enter or Space,
- * and a folder opened and closed by those or the arrow keys.
- */
 import { ChevronRight, File as FileIcon, Folder, FolderOpen } from "lucide-react"
 import type { ReactNode } from "react"
 import { markedOneLine } from "@runbooks/core/protocol"
@@ -20,22 +15,14 @@ export function FileTree({
   badges,
   dimmed,
 }: {
-  /** The tree's name. */
   readonly label: string
   readonly nodes: ReadonlyArray<TreeNode>
-  /** The folders open, by path. */
   readonly open: ReadonlySet<string>
-  /** The file picked, by path. */
   readonly selected: string | undefined
-  /** A folder to open or close, or a file to pick. */
   readonly onPick: (node: TreeNode) => void
-  /** A file's icon, by path: a file without one has today's plain file icon. */
   readonly icons?: ReadonlyMap<string, ReactNode>
-  /** What a tree item's description says of it, by path. */
   readonly descriptions?: ReadonlyMap<string, string>
-  /** What shows after an item's name, by path: a generated file's review mark. */
   readonly badges?: ReadonlyMap<string, ReactNode>
-  /** The items shown dimmed, by path: what git ignores, as today's panel. */
   readonly dimmed?: ReadonlySet<string>
 }) {
   return (

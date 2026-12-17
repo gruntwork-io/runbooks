@@ -5,17 +5,6 @@ import type { PlanResourceChange, PlanUnit } from "@runbooks/core/protocol"
 import { fixturePlan, recordedSummaries } from "../test-utils/recordedPlans.ts"
 import { planLines } from "./planNotation.ts"
 
-// The real plans of testdata/test-fixtures/terragrunt-plans, summarized by the
-// real summarizer, as recorded in testdata/test-fixtures/plan-view
-// (test-utils/recordedPlans.ts): the window can't import it. The expected
-// text is modelled on what `tofu plan` (1.13.9) printed for the same plans,
-// but isn't the same text:
-// - Values that don't change aren't in the summary, so none is shown, and the
-//   unchanged count isn't tofu's: tofu always prints id, name and tags and
-//   counts only the rest as hidden, where the summary counts every top-level
-//   attribute that keeps its value.
-// - "# forces replacement" goes where the plan's replace_paths point. Tofu
-//   printed none for terraform_data's triggers_replace.
 const summarizePlanDir = recordedSummaries(
   JSON.parse(
     readFileSync(
@@ -25,7 +14,6 @@ const summarizePlanDir = recordedSummaries(
   ),
 )
 
-/** A plan's unit, as the summarizer gives it: a plan file at the top of a folder is the unit of its name. */
 function summarizePlan(name: string, plan: unknown): PlanUnit {
   const unit = summarizePlanDir([{ relativePath: `${name}.json`, content: { json: plan } }])
     ?.units[0]
@@ -40,7 +28,6 @@ function resource(subscription: string, address: string): PlanResourceChange {
   return found
 }
 
-/** The notation as text, a line each, without trailing spaces. */
 const text = (r: PlanResourceChange): string[] =>
   planLines(r).map((line) =>
     line.tokens
@@ -49,7 +36,6 @@ const text = (r: PlanResourceChange): string[] =>
       .trimEnd(),
   )
 
-/** The lines with their alignment collapsed, to check content without layout. */
 const squashed = (r: PlanResourceChange): string[] =>
   text(r).map((line) => line.replace(/\s+/g, " ").trim())
 
@@ -123,7 +109,6 @@ describe("planLines", () => {
       '      ~ id  = "i-1" -> (known after apply)',
       "    }",
     ])
-    // The sign is one token, of the replace kind, whichever order it says.
     const sign = lines[1]!.tokens.find((t) => t.text.trim() === "+/-")
     expect(sign?.kind).toBe("replace")
     const destroyFirst = planLines({
@@ -170,7 +155,6 @@ describe("planLines", () => {
   it("says how many top-level attributes it hides because they don't change", () => {
     const lines = squashed(resource("dev", "terraform_data.role_definition"))
     expect(lines).toContain("# (1 unchanged attribute hidden)")
-    // Inside the resource's braces, at the attributes' name column (8), as tofu writes it.
     expect(text(resource("dev", "terraform_data.role_definition")).slice(-2)).toEqual([
       "        # (1 unchanged attribute hidden)",
       "    }",
@@ -227,7 +211,6 @@ describe("planLines", () => {
       "        # (2 unchanged attributes hidden)",
     ])
     expect(comments.every(at8)).toBe(true)
-    // The attribute lines' names start at the same column, past a sign at 6.
     expect(update.find((line) => /~ name\s+=/.test(line))).toMatch(/^ {6}~ name/)
   })
 
@@ -341,8 +324,6 @@ describe("planLines", () => {
   })
 
   it("writes a nested object that is null on one side as a change from or to null", () => {
-    // As OpenTofu 1.13.9 prints it: only a resource's own attribute is signed
-    // as a create or a delete.
     expect(
       text({
         address: "a.b",
@@ -492,7 +473,6 @@ describe("planLines", () => {
     expect(lines).toContain('~ "k8s.io/role" = "a" -> "b"')
     expect(lines).toContain('~ "q\\"t" = "q" -> "s"')
     expect(lines).toContain('~ "" = "e" -> "f"')
-    // No line nests on the key's dot.
     expect(lines.join("\n")).not.toMatch(/~ k8s = |~ io\/role = /)
   })
 
@@ -616,10 +596,6 @@ describe("planLines", () => {
 })
 
 describe("an object that is null on one side and holds only nulls on the other", () => {
-  // Such an object has no parts to list, so the summary has just its marker:
-  // the path, which side is null, and whether it forces replacement. One line
-  // says it, signed as an object with parts would be. The marker doesn't say
-  // whether it was an object or a list, so either is written as {}.
   const marker = (attributes: PlanResourceChange["attributes"]): PlanResourceChange => ({
     address: "a.b",
     action: "update",
@@ -627,7 +603,6 @@ describe("an object that is null on one side and holds only nulls on the other",
   })
   const lines = (attributes: PlanResourceChange["attributes"]) => text(marker(attributes))
 
-  /** A resource's summary as the real summarizer makes it from a plan's before and after. */
   function through(before: unknown, after: unknown, replacePaths: string[][] = []) {
     const plan = {
       format_version: "1.2",
@@ -745,7 +720,6 @@ describe("an object that is null on one side and holds only nulls on the other",
   })
 
   it("is the line an object that is empty, not null-valued, is written with at the top", () => {
-    // {} -> null is the same change to a reader, so it reads the same.
     const empty = squashed(through({ cfg: {} }, { cfg: null }))
     const nulls = squashed(through({ cfg: { k: null } }, { cfg: null }))
     expect(nulls).toEqual(empty)

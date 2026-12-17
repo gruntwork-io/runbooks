@@ -1,15 +1,13 @@
 #!/usr/bin/env bun
-/**
- * The `runbooks` binary. It reads the process's arguments, environment and
- * working directory, runs the command over the Node layers, and sets the
- * process's exit code. Nothing else here reads the process.
- */
-import { writeSync } from "node:fs"
+import { rmSync, writeSync } from "node:fs"
 import { constants, tmpdir } from "node:os"
 import path from "node:path"
 import { Effect, Layer } from "effect"
 import * as registry from "@runbooks/blocks"
-import { ChildProcessSpawnerLive } from "@runbooks/platform-node/layers/ChildProcessSpawner"
+import {
+  ChildProcessSpawnerLive,
+  killUnfinished,
+} from "@runbooks/platform-node/layers/ChildProcessSpawner"
 import { GitCliClientLive } from "@runbooks/platform-node/layers/GitCliClient"
 import { GitHubHttpClientLive } from "@runbooks/platform-node/layers/GitHubHttpClient"
 import { GitLabHttpClientLive } from "@runbooks/platform-node/layers/GitLabHttpClient"
@@ -19,6 +17,7 @@ import { nodeWasmRuntime } from "@runbooks/platform-node/layers/NodeWasmRuntime"
 import { ProcessEnvironmentLive } from "@runbooks/platform-node/layers/ProcessEnvironment"
 import { wasmBoilerplate } from "@runbooks/platform-node/layers/WasmBoilerplate"
 import { appVersion } from "./appVersion.ts" with { type: "macro" }
+import type { AtOnce } from "./atOnce.ts"
 import { runCli } from "./cli.ts"
 import {
   cliCredentialProviders,
@@ -32,34 +31,22 @@ import { vendoredBoilerplate, vendoredWasm } from "./vendoredBoilerplate.ts"
 const env: Record<string, string> = {}
 for (const [name, value] of Object.entries(process.env)) if (value !== undefined) env[name] = value
 
-/** This `runbooks`: whether it is compiled, and so where its plugins are and whether it may use the fakes. */
 const RUNBOOKS: Runbooks = { execPath: process.execPath, main: Bun.main }
 
-/** The vendored boilerplate CLI: beside a compiled `runbooks`, or this repository's. */
 const BOILERPLATE = vendoredBoilerplate(
   RUNBOOKS,
   process.platform,
   path.resolve(import.meta.dir, "../../.."),
 )
 
-/**
- * The GitHub and GitLab clients: the engine's tasks get them, and so does
- * GitAuth's provider under `runbooks mcp`, whose engine builds its own.
- */
 const HOST_CLIENTS = Layer.mergeAll(GitHubHttpClientLive, GitLabHttpClientLive)
 
-// cliCredentialProviders decides it from RUNBOOKS; this only says so.
 if (fakeCredentialsOn(RUNBOOKS, env))
   writeSync(
     2,
     `${FAKE_CREDENTIALS}=1: credential blocks sign in against the fake providers, not AWS or any other.\n`,
   )
 
-/**
- * GitAuth's provider in process, and the others the vendored plugins, each
- * start copied into a folder of its own in the temporary folder
- * (`credentialProviders.ts`).
- */
 const PROVIDERS = cliCredentialProviders({
   runbooks: RUNBOOKS,
   environment: env,
@@ -75,13 +62,10 @@ const CREDENTIAL_PROVIDERS = {
   ),
 }
 
-/** The vendored boilerplate WASM, from the CLI's release, and its worker: a compiled `runbooks`'s, or this repository's. */
 const BOILERPLATE_WASM = vendoredWasm(RUNBOOKS, path.resolve(import.meta.dir, "../../.."))
 
-/** What the next Ctrl-C or SIGTERM does while `runbooks test` or `mcp` waits for one: stop it. */
 let onStop: (() => void) | undefined
 
-/** The first Ctrl-C or SIGTERM while `runbooks test` or `mcp` runs. */
 const interrupted = Effect.callback<void>((resume) => {
   onStop = () => resume(Effect.void)
   return Effect.sync(() => {
@@ -89,19 +73,28 @@ const interrupted = Effect.callback<void>((resume) => {
   })
 })
 
-/**
- * Ctrl-C (SIGINT) and SIGTERM. The first, while `runbooks test` or `mcp`
- * runs, stops it, and a stopped script gets the spawner's grace to end. Any other
- * stops the process at once: as it exits, the spawner kills every process
- * group it has not seen end. The exit code is the one the command gave, if
- * it has ended; otherwise 128 plus the signal's number, as a shell reports
- * a process the signal killed.
- */
+const atOnce: AtOnce = { command: undefined, folders: new Set() }
+
+const stoppedAtOnce = (command: AtOnce["command"]): string =>
+  command === "test" || command === "mcp"
+    ? "Stopped at once: any script still running was killed.\n"
+    : "Stopped at once.\n"
+
 const onSignal = (signal: "SIGINT" | "SIGTERM") => {
   const stop = onStop
   onStop = undefined
   if (stop !== undefined) return stop()
-  writeSync(2, "Stopped at once: any script still running was killed.\n")
+  killUnfinished()
+  try {
+    writeSync(2, stoppedAtOnce(atOnce.command))
+  } catch {}
+  for (const folder of atOnce.folders) {
+    try {
+      rmSync(folder, { recursive: true, force: true, maxRetries: 3 })
+    } catch {
+      // A folder that can't be removed doesn't hold up the exit.
+    }
+  }
   process.exit(
     typeof process.exitCode === "number" ? process.exitCode : 128 + constants.signals[signal],
   )
@@ -117,6 +110,7 @@ process.exitCode = await Effect.runPromise(
     credentialProviders: CREDENTIAL_PROVIDERS,
     env,
     interrupted,
+    atOnce,
     stdio: { input: process.stdin, output: process.stdout },
   }).pipe(
     Effect.provide(

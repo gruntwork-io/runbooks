@@ -3,9 +3,6 @@ import { Schema } from "effect"
 import { Repository, RepositoryInfo } from "@runbooks/core/protocol"
 import { optionText, refText, repositoryName } from "./checkout.tsx"
 
-// What the Repository context's header and dropdown call a repository,
-// from what the engine says it has checked out.
-
 const FOLDER = "/work/3fa85f64/infra"
 const info = (fields: Record<string, unknown>) =>
   Schema.decodeUnknownSync(RepositoryInfo)({
@@ -48,7 +45,6 @@ describe("a repository's name", () => {
     expect(repositoryName(`${FOLDER}/`, undefined)).toEqual({ label: "infra" })
   })
 
-  // The path of an origin written `user@host:path` is not a URL's, so no parser has encoded it: the link to its web page is.
   it("percent-encodes the path of the link for an origin written user@host:path, as a URL's path is", () => {
     expect(repositoryName(FOLDER, "git@github.com:ac\u202Eme/infra.git")).toEqual({
       label: "ac\u202Eme/infra",
@@ -58,11 +54,9 @@ describe("a repository's name", () => {
       label: "ac\u001Bme/in fra?x#y",
       href: "https://github.com/ac%1Bme/in%20fra%3Fx%23y",
     })
-    // The same text in a URL is encoded by the parser, and its link says the same.
     expect(repositoryName(FOLDER, "https://github.com/ac\u202Eme/infra.git").href).toBe(
       "https://github.com/ac%E2%80%AEme/infra",
     )
-    // A host no URL holds has no link, not a link to a broken address.
     expect(repositoryName(FOLDER, "git@gi\u001Bt.com:acme/infra.git")).toEqual({
       label: "acme/infra",
     })
@@ -108,7 +102,6 @@ describe("a repository in the dropdown", () => {
     )
   })
 
-  // The folder, the origin's name and the branch are the author's and the remote's text, and an option holds text only.
   it("marks each invisible character, tab and line break in it, as one line, whether or not what it has checked out is read", () => {
     const odd = Schema.decodeUnknownSync(Repository)({
       block: "repo",

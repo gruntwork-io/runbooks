@@ -6,9 +6,6 @@ import { type CheckFindings, CheckFindings as Findings } from "./results.ts"
 import { ToolListYaml } from "./toolList.ts"
 import { MESSAGES, messageFor, PrerequisitesView } from "./View.tsx"
 
-// What Prerequisites' view draws from its props and status. The view in the
-// window, with the frame's task view below it, is e2e/prerequisites.spec.ts's.
-
 type Props = Parameters<typeof PrerequisitesView>[0]["props"]
 type Markdown = Parameters<typeof PrerequisitesView>[0]["markdown"]
 
@@ -54,7 +51,6 @@ const drawn = (
     />,
   )
 
-/** What a failed check found, as the engine sends it: tofu too old, bash broken, gh missing and glab found. */
 const FOUND = Schema.decodeUnknownSync(Findings)({
   tools: {
     git: { status: "found", path: "/usr/bin/git" },
@@ -69,7 +65,6 @@ const FOUND = Schema.decodeUnknownSync(Findings)({
   },
 })
 
-/** The markup of one tool's or list's item, by its test id. */
 const item = (html: string, id: string) => {
   const start = html.indexOf(`data-testid="${id}"`)
   if (start < 0) throw new Error(`no ${id}`)
@@ -77,14 +72,12 @@ const item = (html: string, id: string) => {
   return html.slice(start, end)
 }
 
-/** An item's own mark, drawn before what it says, not an anyOf tool's: lucide's icon name, and its colour. */
 const markOf = (html: string, id: string) => {
   const own = item(html, id).split('class="min-w-0')[0] ?? ""
   const found = /class="lucide lucide-([a-z]+) [^"]* (text-[a-z-]+)"/.exec(own)
   return found === null ? undefined : `${found[1]} ${found[2]}`
 }
 
-/** The view's text, its tags dropped and the characters React escapes read back. */
 const text = (html: string) =>
   html
     .replace(/<[^>]+>/g, " ")
@@ -119,7 +112,6 @@ describe("Prerequisites' view", () => {
     expect(html).not.toContain("git --version")
   })
 
-  // A script's second line showed after its `#`, as part of the comment.
   it("shows a script's line breaks in the command before it is trusted, so no line hides after a #", () => {
     const script = Schema.decodeUnknownSync(ToolListYaml)({
       tools: [{ name: "sh", versionArgs: ["-c", "echo 1.2.3 # a harmless note\ntouch X"] }],
@@ -138,7 +130,7 @@ describe("Prerequisites' view", () => {
     )
   })
 
-  it("says how the check stands in today's words, or its own, as markdown where the window has a tree", () => {
+  it("says how the check stands in its default words, or its own, as markdown where the window has a tree", () => {
     expect(messageFor(undefined)).toBeUndefined()
     expect(messageFor({ _tag: "Idle" })).toBeUndefined()
     expect(text(drawn({ _tag: "Running" })).startsWith(MESSAGES.runningMessage)).toBe(true)
@@ -176,7 +168,7 @@ describe("Prerequisites' view", () => {
     expect(long).toContain(`${"d".repeat(4_000)}…`)
   })
 
-  it("draws the line in today's colours: info while it runs, then success, warning or destructive", () => {
+  it("draws the line's colour as info while it runs, then success, warning or destructive", () => {
     const tone = (status: BlockStatus) =>
       /<p class="m-0 min-h-lh text-sm font-semibold ([^"]*)"/.exec(drawn(status))?.[1]
     expect(tone({ _tag: "Running" })).toBe("text-info")
@@ -185,7 +177,7 @@ describe("Prerequisites' view", () => {
     expect(tone(FAILED)).toBe("text-destructive")
   })
 
-  it("marks each tool from what the check found, a failed check's too, with today's result lines", () => {
+  it("marks each tool from what the check found, a failed check's too, with a result line each", () => {
     const html = drawn(FAILED, {}, {}, { findings: FOUND })
     expect(
       ["tool-git", "tool-tofu", "tool-bash", "any-of-gh-glab", "tool-gh", "tool-glab"].map((id) =>
@@ -194,9 +186,7 @@ describe("Prerequisites' view", () => {
     ).toEqual([
       "check text-success",
       "x text-destructive",
-      // Optional: a warning.
       "x text-warning",
-      // glab is found, so the list is met, and gh isn't needed.
       "check text-success",
       "minus text-muted-foreground",
       "check text-success",
@@ -229,7 +219,6 @@ describe("Prerequisites' view", () => {
       tools: { ...FOUND.tools, glab: { status: "missing" } },
     })
     const html = drawn(FAILED, {}, {}, { findings: none })
-    // The list is optional: a warning, and so is each tool in it.
     expect(markOf(html, "any-of-gh-glab")).toBe("x text-warning")
     expect(/data-status="([a-z]+)"/.exec(item(html, "any-of-gh-glab"))?.[1]).toBe("unmet")
     expect(markOf(html, "tool-gh")).toBe("x text-warning")
@@ -261,7 +250,6 @@ describe("Prerequisites' view", () => {
     expect(item(html, "tool-gh")).toContain(
       '<div class="text-sm text-foreground invisible" aria-hidden="true" data-testid="install-gh">',
     )
-    // Its line still says what the check found.
     expect(text(item(html, "tool-gh"))).toContain("Found at /opt/bin/gh , but it doesn't run:")
   })
 
@@ -287,7 +275,6 @@ describe("Prerequisites' view", () => {
     const failed = drawn(FAILED, {}, {}, { findings: FOUND })
     expect(install(failed, "tofu")).toBe(hint)
     expect(item(failed, "tool-tofu")).not.toContain('aria-hidden="true" data-testid="install-tofu"')
-    // Before a check and once it found the tool: room kept, hidden.
     expect(install(drawn({ _tag: "Idle" }), "tofu")).toBe(kept)
     const found = Schema.decodeUnknownSync(Findings)({
       tools: { ...FOUND.tools, tofu: { status: "found", path: "/opt/bin/tofu", version: "1.8.0" } },
@@ -295,8 +282,6 @@ describe("Prerequisites' view", () => {
     const passed = drawn({ _tag: "Done", outcome: "warning" }, {}, {}, { findings: found })
     expect(install(passed, "tofu")).toBe(kept)
     expect(item(passed, "tool-tofu")).toContain('aria-hidden="true" data-testid="install-tofu"')
-    // Instruction mode checks nothing: every hint, each tool's mark unchecked, as today's, and no result line,
-    // though a check has found something.
     for (const findings of [undefined, FOUND]) {
       const instructed = drawn(
         FAILED,
@@ -360,7 +345,6 @@ describe("Prerequisites' view", () => {
     expect(item(html, "any-of-gh-glab")).toContain(
       '<div class="text-sm text-muted-foreground"><strong>Either CLI.</strong></div>',
     )
-    // A text with no tree is drawn as written.
     expect(text(drawn(FAILED, {}, {}, { findings: FOUND }))).toContain("Runs the plan.")
   })
 

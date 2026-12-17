@@ -9,24 +9,16 @@ import { installDom } from "../testDom.ts"
 import { makeRunLogStore } from "./runLog.ts"
 import { blocksWithLogs, downloadLogs, logsZip, logsZipName } from "./zip.ts"
 
-// Every block's run log as one zip (zip.ts), as today's palette downloads
-// it (web/src/lib/logs.ts createLogsZipRaw, createLogsZipJson), from the
-// real store (runLog.ts) over a main that answers `GetBlock` from the runs
-// a test holds.
-
 const uninstall = installDom()
 afterAll(uninstall)
 
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
 const block = Schema.decodeSync(BlockId)
 
-/** Each block's run, as the engine holds it: its lines, or why `GetBlock` fails. */
 type Runs = Record<string, ReadonlyArray<string> | { readonly failure: unknown }>
 
-/** When the lines were taken. */
 const LOGGED_AT = DateTime.makeUnsafe("2026-12-03T22:00:14Z")
 
-/** `block`'s view, with its run's log from `offset`, at most `limit` lines. */
 const viewOf = (id: string, texts: ReadonlyArray<string>, offset = 0, limit = texts.length) =>
   Schema.decodeUnknownSync(BlockView)({
     block: id,
@@ -45,7 +37,6 @@ const viewOf = (id: string, texts: ReadonlyArray<string>, offset = 0, limit = te
     },
   })
 
-/** Runs `test` with the store and live views of `runs`, as the window holds them. */
 const withRuns = <A>(
   runs: Runs,
   test: (
@@ -74,7 +65,6 @@ const withRuns = <A>(
       Effect.gen(function* () {
         const engine = yield* makeEngineClient(main.bridge)
         const live = makeLiveStore()
-        // The window's views: each run's last page, or nothing for a failing one's.
         live.set({
           blocks: new Map(
             Object.entries(runs).map(([id, run]) => [
@@ -91,7 +81,6 @@ const withRuns = <A>(
   )
 }
 
-/** Each file in `zip`, by name, with its text. */
 const filesOf = async (zip: ArrayBuffer) => {
   const opened = await JSZip.loadAsync(zip)
   const files: Record<string, string> = {}
@@ -143,7 +132,7 @@ describe("every block's log as one zip", () => {
     expect(Object.keys(await filesOf(zip))).toEqual(["setup.log"])
   })
 
-  it("leaves out a block it is given whose run wrote nothing, as today's", async () => {
+  it("leaves out a block it is given whose run wrote nothing", async () => {
     const { zip, files } = await withRuns({ setup: SETUP, quiet: [] }, (store) =>
       logsZip(store, [block("setup"), block("quiet")], "raw"),
     )
@@ -157,7 +146,7 @@ describe("every block's log as one zip", () => {
     ).toEqual([])
   })
 
-  it("is offered as runbook-logs-<when>.zip, as today's", () => {
+  it("is offered as runbook-logs-<when>.zip", () => {
     expect(logsZipName(new Date("2026-01-04T12:30:00.123Z"))).toBe(
       "runbook-logs-2026-01-04T12-30-00-123Z.zip",
     )
@@ -165,7 +154,6 @@ describe("every block's log as one zip", () => {
 })
 
 describe("downloading every block's log", () => {
-  /** What the page handed the browser to download: each file's name, type and bytes. */
   const downloading = async <A>(run: () => Promise<A>) => {
     const saved: { name: string; type: string; bytes: Promise<ArrayBuffer> }[] = []
     const blobs = new Map<string, Blob>()

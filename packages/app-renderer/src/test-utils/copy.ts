@@ -1,10 +1,3 @@
-/**
- * What a page puts on the clipboard when a copy is fired at an element, for
- * the window's tests: `fire` is Testing Library's `fireEvent.copy` on that
- * element, given the clipboard data the page writes to. `text` is what the
- * page wrote, none when it wrote nothing, and `leftToBrowser` whether the
- * page left the copy to the browser.
- */
 export function copyFired(
   fire: (init: {
     readonly clipboardData: {

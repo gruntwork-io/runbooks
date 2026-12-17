@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { ENGLAND, FAMILY } from "../test-utils/emoji.ts"
 import { assetPath, assetUrl } from "./assetUrl.ts"
 
 const SESSION = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
@@ -46,22 +47,10 @@ describe("assetUrl", () => {
     expect(decodeURIComponent(new URL(url).pathname)).toBe("/a\u200bb.html")
   })
 
-  // A name that holds a family or England's flag is drawn as it is, so it is written as it is; two faces and a joiner
-  // are no sequence, and the joiner is encoded.
   it("writes a joiner or a tag character in a recommended emoji sequence as it is, and any other encoded", () => {
-    const family = String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467)
-    const england = String.fromCodePoint(
-      0x1f3f4,
-      0xe0067,
-      0xe0062,
-      0xe0065,
-      0xe006e,
-      0xe0067,
-      0xe007f,
-    )
     const faces = String.fromCodePoint(0x1f600, 0x200d, 0x1f600)
-    expect(assetUrl(`assets/${family}.png`, SESSION)).toBe(`${ASSETS}/${family}.png`)
-    expect(assetUrl(`assets/${england}.png`, SESSION)).toBe(`${ASSETS}/${england}.png`)
+    expect(assetUrl(`assets/${FAMILY}.png`, SESSION)).toBe(`${ASSETS}/${FAMILY}.png`)
+    expect(assetUrl(`assets/${ENGLAND}.png`, SESSION)).toBe(`${ASSETS}/${ENGLAND}.png`)
     expect(assetUrl(`assets/${faces}.png`, SESSION)).toBe(
       `${ASSETS}/${String.fromCodePoint(0x1f600)}%E2%80%8D${String.fromCodePoint(0x1f600)}.png`,
     )

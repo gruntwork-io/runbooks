@@ -1,5 +1,5 @@
 import { describe, expect, it, spyOn } from "bun:test"
-import { GO_FS, withMemoryCap } from "./wasmLoad.ts"
+import { GO_FS, withMemoryCap, withPosixProcess } from "./wasmLoad.ts"
 
 describe("the file system Go's syscall reads in the boilerplate WASM", () => {
   const refused = Object.keys(GO_FS).filter(
@@ -45,15 +45,36 @@ describe("the file system Go's syscall reads in the boilerplate WASM", () => {
   })
 })
 
+describe("withPosixProcess", () => {
+  const IDS = ["getuid", "getgid", "geteuid", "getegid"] as const
+
+  it("gives a process with none of the POSIX functions an id of -1 and no groups, as Go's own stand-in does", () => {
+    const windows: Record<string, () => unknown> = {}
+    withPosixProcess(windows)
+    for (const id of IDS) expect({ id, answer: windows[id]?.() }).toEqual({ id, answer: -1 })
+    let failure: unknown
+    try {
+      windows["getgroups"]?.()
+    } catch (error) {
+      failure = error
+    }
+    expect(failure).toMatchObject({ code: "ENOSYS" })
+  })
+
+  it("leaves the functions a process has", () => {
+    const posix = { getuid: () => 501, getgid: () => 20, geteuid: () => 502, getegid: () => 21 }
+    const getgroups = () => [20]
+    const process = { ...posix, getgroups }
+    withPosixProcess(process)
+    expect(IDS.map((id) => process[id]())).toEqual([501, 20, 502, 21])
+    expect(process.getgroups).toBe(getgroups)
+  })
+})
+
 describe("withMemoryCap", () => {
   const PAGE = 65_536
-  /** Unsigned LEB128, as a module writes a number. */
   const leb = (value: number): number[] =>
     value < 128 ? [value] : [(value % 128) | 0x80, ...leb(Math.floor(value / 128))]
-  /**
-   * A module with a custom section, its memory's `limits` (a minimum, and a
-   * maximum when given), and the memory exported as `mem`.
-   */
   const moduleWith = (...limits: ReadonlyArray<number>): Uint8Array => {
     const memory = [1, limits.length - 1, ...limits.flatMap(leb)]
     const header = [0x00, 0x61, 0x73, 0x6d, 1, 0, 0, 0]
@@ -61,7 +82,6 @@ describe("withMemoryCap", () => {
     const exported = [7, 7, 1, 3, 0x6d, 0x65, 0x6d, 2, 0]
     return new Uint8Array([...header, ...custom, 5, ...leb(memory.length), ...memory, ...exported])
   }
-  /** The memory of `bytes` instantiated: its pages, and how many more it can grow by. */
   const grows = (bytes: Uint8Array) => {
     const memory = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports["mem"]
     if (!(memory instanceof WebAssembly.Memory)) throw new Error("no memory")

@@ -20,7 +20,6 @@ sessionDatabaseContract("SQLite", async () => {
 })
 
 let root = ""
-/** The data folder the entry point would pass: missing until the database opens. */
 let data = ""
 let file = ""
 
@@ -41,7 +40,6 @@ const run = <A, E>(use: (db: SessionDatabase["Service"]) => Effect.Effect<A, E>)
     }).pipe(Effect.provide(nodeSessionDatabase(data))),
   )
 
-/** As `run`, and every warning the layer and `use` logged: a database that can't be used says why in one. */
 const runWarned = async <A, E>(use: (db: SessionDatabase["Service"]) => Effect.Effect<A, E>) => {
   const warnings: string[] = []
   const logger = Logger.make(({ logLevel, message }) => {
@@ -60,7 +58,6 @@ const modeOf = (at: string) => nodeFs.statSync(at).mode & 0o777
 
 const session: SessionRow = {
   id: "s1",
-  // A session saved before sessions had names is named by its id.
   name: "s1",
   runbook: "/rb/a.mdx",
   createdAt: 1,
@@ -83,7 +80,6 @@ describe("the sessions database file", () => {
       await run((db) =>
         Effect.gen(function* () {
           yield* db.putSession(session)
-          // While it is open, SQLite's write-ahead log sits beside it.
           expect(modeOf(`${file}-wal`)).toBe(0o600)
         }),
       )
@@ -108,7 +104,6 @@ describe("the sessions database file", () => {
     expect(Option.isNone(await run((db) => db.latest("/rb/a.mdx")))).toBe(true)
   })
 
-  /** Runbooks 0.35's sessions.db: its schema at its version 1 (src/domain/session/store.ts), in part. */
   const writeSessionsOf035 = () => {
     nodeFs.mkdirSync(data)
     const earlier = new DatabaseSync(file)
@@ -299,19 +294,10 @@ describe("the sessions database file", () => {
   })
 })
 
-/**
- * How long the other writer holds its lock once it says so. Short of the
- * layer's 1-second busy timeout by enough that its commit lands in time on a
- * loaded machine, and long enough that the open starts while it is held.
- */
+/** Long enough that the open starts while the other writer holds its lock. */
 const HOLD_MILLIS = 75
 
-/**
- * Another process holding `file`'s write lock for `millis`, as a second
- * Runbooks saving would: it runs `inside` in the transaction, then waits.
- * `node:sqlite` blocks its thread while it waits for a lock, so the holder
- * cannot be this process. Resolves once the lock is held.
- */
+/** `node:sqlite` blocks its thread while it waits for a lock, so the holder cannot be this process. */
 async function anotherWriter(at: string, millis: number, inside: string) {
   const child = Bun.spawn(
     [
@@ -337,7 +323,6 @@ async function anotherWriter(at: string, millis: number, inside: string) {
   return child
 }
 
-/** The sessions a plain connection finds in the file. */
 const inFile = (at: string) => {
   const reader = new DatabaseSync(at, { readOnly: true })
   try {
@@ -374,7 +359,6 @@ describe("the sessions database with a second Runbooks", () => {
 
   it("switches a database the other one made to WAL once the other's write ends", async () => {
     nodeFs.mkdirSync(data)
-    // Made, and not yet in WAL mode: the other one is between its migration and its switch.
     const made = new DatabaseSync(file)
     made.exec(
       `PRAGMA application_id = ${SESSIONS_APPLICATION_ID}; ${MIGRATIONS[0]} PRAGMA user_version = 1;`,
@@ -389,10 +373,6 @@ describe("the sessions database with a second Runbooks", () => {
 })
 
 describe("a sessions database that is damaged", () => {
-  /**
-   * This layer's database, holding more sessions than its first pages do,
-   * closed with every page in the file, none left in its write-ahead log.
-   */
   async function made() {
     await run((db) => db.putSession(session))
     const filler = new DatabaseSync(file)

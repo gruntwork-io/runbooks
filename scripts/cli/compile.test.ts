@@ -1,10 +1,3 @@
-/**
- * The compiled `runbooks` (scripts/cli/compile.ts), laid out as a packaged
- * app's resources folder: itself in bin/ beside the boilerplate CLI, the
- * boilerplate WASM in wasm/ and plugins.lock beside bin/. Each test runs it
- * on a block's fixture, in an environment of the test's own. It needs
- * `just fetch-boilerplate`, which `just test-unit` runs first.
- */
 import { afterAll, beforeAll, describe, expect, it } from "bun:test"
 import {
   chmodSync,
@@ -21,7 +14,7 @@ import {
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { Schema } from "effect"
-import { TestReport } from "@runbooks/cli/contract"
+import { CLI_ALIASES, TestReport } from "@runbooks/cli/contract"
 import { Platform } from "@runbooks/core/plugin/transport"
 import { cliFileName, compileCli, main, platformOf } from "./compile.ts"
 
@@ -33,10 +26,8 @@ if (HOST_PLATFORM._tag === "NotBuilt")
   throw new Error(`${HOST_PLATFORM.name} is no platform the app is built for.`)
 const PLATFORM = HOST_PLATFORM.platform
 const BOILERPLATE = process.platform === "win32" ? "boilerplate.exe" : "boilerplate"
-/** Every platform the app is built for. */
 const PLATFORMS = Platform.literals
 
-/** A packaged app's resources folder, in the test's temporary folder. */
 let resources = ""
 let runbooks = ""
 let home = ""
@@ -64,7 +55,6 @@ afterAll(() => {
   if (resources !== "") rmSync(path.dirname(resources), { recursive: true, force: true })
 })
 
-/** Runs the compiled `runbooks` with `args`, from `cwd` (the repository's), in an environment that reads nothing of the person's. */
 function run(args: ReadonlyArray<string>, cwd = ROOT) {
   const result = Bun.spawnSync([runbooks, ...args], {
     cwd,
@@ -81,7 +71,6 @@ function run(args: ReadonlyArray<string>, cwd = ROOT) {
 
 const decodeReport = Schema.decodeUnknownSync(Schema.fromJsonString(TestReport))
 
-/** `runbooks test --output json` on `fixtures`, under blocks/: each test case's name and outcome, and its message when it failed. */
 function tested(...fixtures: ReadonlyArray<string>) {
   const { code, stdout } = run([
     "test",
@@ -145,8 +134,6 @@ describe("the compiled runbooks", () => {
 })
 
 describe("the compiled runbooks in a folder it doesn't trust", () => {
-  // A downloaded runbook's folder, which runbooks-test runs from: Bun's
-  // config there preloads a script, and its .env sets a variable.
   let folder = ""
   let preloaded = ""
   beforeAll(() => {
@@ -249,7 +236,17 @@ describe("compile-test-cli's script", () => {
     })
   })
 
-  // A stand-in for Bun, which records its arguments and exits with the code in its folder's `exit`.
+  it("names the compiled CLI by one of the names the CLI answers to besides its own", () => {
+    expect(
+      PLATFORMS.filter(
+        (platform) =>
+          !(CLI_ALIASES as ReadonlyArray<string>).includes(
+            cliFileName(platform).replace(/\.exe$/, ""),
+          ),
+      ),
+    ).toEqual([])
+  })
+
   let stand = ""
   beforeAll(() => {
     stand = realpathSync(mkdtempSync(path.join(tmpdir(), "compile-test-cli-")))
@@ -263,7 +260,6 @@ describe("compile-test-cli's script", () => {
     if (stand !== "") rmSync(stand, { recursive: true, force: true })
   })
 
-  /** main with the stand-in for Bun, its root the stand-in's folder: its exit code, errors and Bun's arguments. */
   const build = (argv: ReadonlyArray<string>, exitWith = "0") => {
     const err: string[] = []
     writeFileSync(path.join(stand, "exit"), exitWith)

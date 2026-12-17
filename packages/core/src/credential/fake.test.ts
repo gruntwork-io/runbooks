@@ -1,9 +1,3 @@
-/**
- * The fake credential plugin, behind the credential client in memory, as
- * the engine and its tests meet it. The contract suite holds it to what
- * the real plugins do (`credentialProviderContract`); these tests cover
- * what a script controls.
- */
 import { describe, expect, it } from "bun:test"
 import { readFileSync } from "node:fs"
 import path from "node:path"
@@ -63,7 +57,6 @@ const config = (
   settings,
 })
 
-/** Runs `use` on the fake's provider, with the block's state folder made, on the test clock. */
 const withFake = <A, E>(
   use: (provider: CredentialProvider, fs: FileSystemShape) => Effect.Effect<A, E, Scope.Scope>,
   options: {
@@ -250,7 +243,6 @@ describe("the fake credential plugin", () => {
         const early = device.pollUnsafe()
         yield* TestClock.adjust(1)
         const error = yield* Fiber.join(device)
-        // The plugin answered: its process goes on, and still holds the browser sign-in.
         const after = yield* revealedEnv(provider)
         return { browser: browser.map((event) => event._tag), early, error, after }
       }),
@@ -311,7 +303,6 @@ describe("the fake credential plugin", () => {
           CI_FAKE_TOKEN_FILE: "/home/u/.fake/token",
           GONE_FAKE_TOKEN_FILE: "/home/u/.fake/gone",
         },
-        // As `echo` writes it, with a newline.
         files: { "/home/u/.fake/token": "fake-cli-token-0001\n" },
       },
     )
@@ -328,7 +319,6 @@ describe("the fake credential plugin", () => {
       Option.some(["fake-cli@example.com", "tokenFile", "env"]),
       Option.some(["fake-browser@example.com", "env", "env"]),
     ])
-    // A variable that names no file is a mistake, not a source with no login.
     expect(gone).toBe("accessDenied")
   })
 
@@ -397,8 +387,6 @@ describe("the fake credential plugin", () => {
     )
   })
 
-  // The contract (envResult in plugin/credential.schema.json): a credential
-  // that expires within 5 minutes is refreshed before env answers, if it can be.
   it("renews a refreshable credential from 5 minutes before its expiry, and gives another as it is", async () => {
     const lasting: FakeScript = {
       ...FAKE_SCRIPT,
@@ -518,7 +506,6 @@ describe("the fake credential plugin", () => {
     expect(refused.kind).toBe("invalidParams")
     expect(refused.message).toContain("settings.cloud")
     expect(refused.message).not.toContain("moon-base-1")
-    // One the script doesn't list is ignored, as every setting was before scripts listed any.
     await Effect.runPromise(configure({ region: "anything" }))
     const run = (settings: Record<string, string>) =>
       withFake(
@@ -652,18 +639,15 @@ describe("the fake credential plugin", () => {
           }),
         { script, environment },
       )
-    // The machine's choices take the field's place, as the environment gives them.
     expect((await run({ HELD: "dev" }, "missing")).choices).toEqual([
       { value: "dev", label: "Held" },
     ])
     expect((await run({}, "missing")).choices).toEqual([{ value: "", label: "Held" }])
-    // Its refusal comes before the choices' own, which would answer invalidParams for "missing".
     const refused = (await run({ HELD: "dev" }, "missing")).refused
     expect([refused.kind, refused.message]).toEqual([
       "notSignedIn",
       "The machine has no such configuration.",
     ])
-    // A value its machine takes is checked against the machine's choices.
     expect((await run({ HELD: "dev" }, "own")).refused.kind).toBe("invalidParams")
   })
 
@@ -699,7 +683,6 @@ describe("the fake credential plugin", () => {
     )
     for (const name of ["FAKE_REGION", "FAKE_COMPUTE_REGION", "FAKE_REGION_ALIAS"])
       expect(given.values).toContainEqual([name, "us-west-2"])
-    // Present and empty, or left out, gives none of them.
     for (const fields of [{ token: TOKEN, region: "" }, { token: TOKEN }]) {
       const none = await run(fields)
       expect(none.values.map(([name]) => name)).not.toContain("FAKE_REGION")
@@ -736,9 +719,7 @@ describe("the fake credential plugin", () => {
         }),
       { script },
     )
-    // The field beside them is given, as fieldNames says.
     expect(values).toContainEqual(expect.objectContaining({ name: "FAKE_DEFAULT_REGION" }))
-    // Neither secret is under the names fieldNames gave them, and the token is under its own, kept out of the output.
     expect(values.map(({ name }) => name)).not.toContain("FAKE_TOKEN_AGAIN")
     expect(values.map(({ name }) => name)).not.toContain("FAKE_NOTE")
     const holding = values.filter(({ value }) => value === TOKEN || value === NOTE)
@@ -784,7 +765,6 @@ describe("the fake credential plugin", () => {
     expect(
       await principalOf({ clientId: "app1", secret: "", federated: "fake-browser-token-0001" }),
     ).toEqual(["fake-browser@example.com"])
-    // A certificate fills neither token field, and the method signs in as nobody.
     expect(await principalOf({ clientId: "app1", certificate: "/certs/app.pem" })).toBe(
       "accessDenied",
     )
@@ -896,7 +876,6 @@ describe("the fake credential plugin", () => {
 })
 
 describe("the fake's reach and signInTo", () => {
-  /** A script whose second account wants multi-factor authentication until the person signs in to it. */
   const REACHING: FakeScript = {
     ...FAKE_SCRIPT,
     reach: { level: "account", refused: { "222222222222": "needsMfa" } },
@@ -982,7 +961,6 @@ describe("the fake's reach and signInTo", () => {
         }),
       { script: REACHING },
     )
-    // The token method shows the person nothing: the stream ends once the sign-in has.
     expect(result.events).toEqual([])
     expect(result.answers.map(({ id, status }) => [id, status])).toEqual([
       ["222222222222", "reachable"],
@@ -1029,7 +1007,6 @@ describe("the fake's reach and signInTo", () => {
     expect(result.unlisted).toBe("invalidParams")
     expect(result.afterUnlisted[0]?.status).toBe("needsMfa")
     expect(result.servicePrincipal).toBe("invalidParams")
-    // A service principal has no person to sign in again: what refuses it is no access.
     expect(result.afterSp[0]?.status).toBe("noAccess")
   })
 })
@@ -1037,11 +1014,9 @@ describe("the fake's reach and signInTo", () => {
 describe("the fake plugin's answers as the Azure plugin gives them", () => {
   const HOME = "00000000-0000-0000-0000-00000000a0a0"
   const BILLING = "00000000-0000-0000-0000-0000000b1111"
-  /** A tenant's GUID, or its domain. */
   const TENANT_ID =
     "^([0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}|[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+)$"
   const BILLING_SUBSCRIPTION = "00000000-0000-0000-0000-0000000b5b5b"
-  /** Tenants named by GUID: the home one, and billing, which wants the person until they sign in to it. */
   const tenantsScript = (more: Partial<NonNullable<FakeScript["reach"]>> = {}): FakeScript => ({
     ...FAKE_SCRIPT,
     levels: [
@@ -1147,7 +1122,6 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
       ["nothing.example", "noAccess"],
       [unlisted, "noAccess"],
     ])
-    // The same answer as for the GUID, in the same words, with no name.
     const [domain, guid] = answers.map(({ status, name, message }) => ({ status, name, message }))
     expect(domain).toEqual(guid)
     expect(domain?.name).toBeUndefined()
@@ -1314,7 +1288,6 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
         return { within: yield* reachWith(256), past: yield* reachWith(257) }
       }).pipe(Effect.provide(makeTestFileSystem())),
     )
-    // Within the bound the params are taken, and the fake, not signed in, says so.
     expect(asked.within.kind).toBe("notSignedIn")
     expect(asked.past.kind).toBe("invalidParams")
     expect(asked.past.message).toContain("params of reach")
@@ -1390,7 +1363,6 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
 
   describe("for a login whose own tenant wants the person", () => {
     const OWN = "fake-billing-token"
-    /** A login that comes with billing, which wants the person. */
     const OWNED: FakeScript = {
       ...TENANTS,
       logins: [
@@ -1496,7 +1468,6 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
   })
 
   describe("with a sign-in field that names the tenant, as the plugin's Tenant ID does", () => {
-    /** A script whose browser tab has the field. */
     const FIELDED: FakeScript = {
       ...tenantsScript({ field: "tenantId" }),
       methods: [
@@ -1510,7 +1481,6 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
         },
       ],
     }
-    /** What a sign-in answers to the field `typed`, with the block pinning `pin`. */
     const answer = (pin: string, typed: string) =>
       withFake(
         (provider) =>
@@ -1656,7 +1626,6 @@ describe("the engine, against the fake", () => {
     levels: [{ name: "account", label: "Account", chosen: "afterSignIn" }],
     file: false,
   }
-  /** A session of a runbook with a `cloud` block, signed out, and a run that reads it. */
   const withCloud = <A>(use: UseEnvSession<A>, options: { readonly testClock?: boolean } = {}) =>
     withEnvSession(
       {
@@ -1699,9 +1668,6 @@ describe("the engine, against the fake", () => {
     expect(env).toEqual({ PATH: "/usr/bin", CLOUD_TOKEN: TOKEN, CLOUD_ACCOUNT: "111111111111" })
   })
 
-  // The token login lasts an hour and can be refreshed. The engine refreshes
-  // it through env 5 minutes before it expires, which the contract asks env
-  // to answer with a later expiry.
   it("keeps a refreshable login Ready through its last 5 minutes, its expiry moved later", async () => {
     const minute = 60_000
     const at = (minutes: number) => DateTime.makeUnsafe(minutes * minute)
@@ -1724,13 +1690,11 @@ describe("the engine, against the fake", () => {
     )
     expect(seen.signedIn).toMatchObject({ _tag: "Ready", identity: { expiresAt: at(60) } })
     expect(seen.refreshed).toMatchObject({ _tag: "Ready", identity: { expiresAt: at(115) } })
-    // Past the hour the first sign-in gave, the block is still done and a run gets it.
     expect(seen.status).toEqual(DONE)
     expect(Exit.isSuccess(seen.run) && seen.run.value).toEqual(DONE)
   })
 })
 
-/** The fake in memory, with a filesystem of its own for each case, and a HOME in it. */
 const openFake = async (_reach?: unknown, script: FakeScript = FAKE_SCRIPT) => {
   const fs = testFileSystem({}, ["/home/contract"])
   return {
@@ -1746,7 +1710,6 @@ const openFake = async (_reach?: unknown, script: FakeScript = FAKE_SCRIPT) => {
 
 credentialProviderContract("the fake, in memory", { scenarios: FAKE_SCENARIOS, open: openFake })
 
-// A plugin that checks targets at a level and signs in to them, as Azure's does its tenants.
 const REACHING_SCRIPT: FakeScript = {
   ...FAKE_SCRIPT,
   reach: { level: "account", refused: { "222222222222": "needsMfa" }, idPattern: "^[0-9]{12}$" },
@@ -1759,9 +1722,6 @@ credentialProviderContract("the fake, in memory, with a level that checks target
   open: (reach) => openFake(reach, REACHING_SCRIPT),
 })
 
-// A provider whose logins no requirement can fail, as AWS's (it evaluates no
-// requirement kind) and a Google service account's, gives no
-// requirementNotMet scenario, and the rest of its account cases still run.
 const fakeAccount = FAKE_SCENARIOS.account
 if (fakeAccount?.pinMismatch === undefined || fakeAccount.requirementNotMet === undefined)
   throw new Error("The fake's scenarios hold its account cases, pins and requirements too.")
@@ -1778,9 +1738,6 @@ credentialProviderContract("the fake, in memory, with no requirementNotMet scena
   open: openFake,
 })
 
-// A provider whose logins are made at their pins, as GitAuth's (it signs in
-// at the provider and host it is pinned to), gives no pinMismatch scenario,
-// and the rest of its account cases still run.
 credentialProviderContract("the fake, in memory, with no pinMismatch scenario", {
   scenarios: {
     ...FAKE_SCENARIOS,

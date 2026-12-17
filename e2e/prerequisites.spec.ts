@@ -1,22 +1,3 @@
-/**
- * Prerequisites in the window, end to end: its test runbook
- * (blocks/prerequisites/testdata/end-to-end) opened in place. Before it is
- * trusted, the trust prompt names the checks' tag, and each check's view lists
- * its tools and the command it runs to read each version. Then, trusted, it
- * runs in the window as its runbook_test.yml runs it, block by block, with
- * the "Check the tools" button: each block's status, the view's message,
- * each tool's mark and result line, a failed check's too, an install hint
- * only for a tool with a problem, the log and the outputs, the tool list
- * where it was, and "Check again" once a check has ended.
- *
- * As the old web/e2e/prerequisites.spec.ts, one block fails, is checked
- * again and warns, against a stand-in tool on PATH whose version the test
- * changes between the checks, and its view keeps its height and each
- * tool's place at every change between. The view is what the block draws:
- * the frame below it draws the log and the outputs, which grow.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
- */
 import fs from "node:fs"
 import path from "node:path"
 import type { Locator } from "@playwright/test"
@@ -28,7 +9,6 @@ const testdata = (name: string) =>
 const CHECK = { name: "Check the tools", exact: true } as const
 const AGAIN = { name: "Check again", exact: true } as const
 
-/** A tool at version 2 or later, and an optional tool nothing installs, so a check that finds the first warns. */
 const STEADY = `# Steady tools
 
 <Prerequisites id="tools" title="Tools this runbook needs">
@@ -46,27 +26,24 @@ tools:
 </Prerequisites>
 `
 
-/** What the view looks like at one moment: its height, each tool's offset from its top, and its message. */
 interface Layout {
   readonly height: number
+  readonly viewHeight: number
   readonly tools: Readonly<Record<string, number>>
 }
 
-/**
- * Records, from now on, each layout `view` takes that differs from the one
- * before, on every change inside it and every change of its size, and each
- * message its status line shows. Returns a reader of both.
- */
 async function recordLayouts(
-  view: Locator,
+  block: Locator,
 ): Promise<() => Promise<{ layouts: Layout[]; messages: string[] }>> {
-  await view.evaluate((element) => {
+  await block.evaluate((element) => {
     const seen: { layouts: Layout[]; messages: string[] } = { layouts: [], messages: [] }
     Object.assign(globalThis, { prerequisitesSeen: seen })
     const record = () => {
       const box = element.getBoundingClientRect()
+      const view = element.querySelector('ul[aria-label="Tools"]')?.parentElement
       const layout: Layout = {
         height: box.height,
+        viewHeight: view?.getBoundingClientRect().height ?? 0,
         tools: Object.fromEntries(
           Array.from(element.querySelectorAll<HTMLElement>('[data-testid^="tool-"]'), (tool) => [
             tool.dataset["testid"] ?? "",
@@ -88,7 +65,7 @@ async function recordLayouts(
     new ResizeObserver(record).observe(element)
   })
   return () =>
-    view.evaluate(() => {
+    block.evaluate(() => {
       const seen = Reflect.get(globalThis, "prerequisitesSeen") as {
         layouts: Layout[]
         messages: string[]
@@ -104,7 +81,6 @@ test.describe("Prerequisites in the window", () => {
     const { page } = await launch({ args: [testdata("end-to-end")] })
     await expectCleanRunbook(page)
     const prompt = page.getByRole("region", { name: "Trust this runbook" })
-    // One row for the tags that may do the same things, in the order each first appears.
     await expect(prompt.getByRole("listitem")).toHaveText([
       "<Prerequisites> <Command> may run commands and scripts on this computer.",
     ])
@@ -124,7 +100,6 @@ test.describe("Prerequisites in the window", () => {
     await expect(
       page.locator("#runbook-block-broken").locator('[data-testid="tool-runbooks-demo-tool"]'),
     ).toContainText("Reads its version with runbooks-demo-tool --refused")
-    // Nothing is checked yet: no tool is marked, and an install hint waits for a problem.
     await expect(list.locator('[data-status="unchecked"]')).toHaveCount(6)
     await expect(list.locator('[data-testid="install-runbooks-optional-tool"]')).toBeHidden()
   })
@@ -141,11 +116,9 @@ test.describe("Prerequisites in the window", () => {
     await trust(page)
 
     await expect(before).toHaveAttribute("data-status", "Idle")
-    // tools takes its PATH from install, and uses reads tools' outputs.
     await expect(tools.getByText("Waiting for:")).toBeVisible()
     await expect(uses.getByText("Waiting for:")).toBeVisible()
 
-    // Where the view's tools are, from the top of its message's line: the frame's status line above it is not the view's.
     const layout = async () => {
       const line = await before.locator('[aria-live="polite"]').boundingBox()
       const list = await before.getByRole("list", { name: "Tools" }).boundingBox()
@@ -160,23 +133,19 @@ test.describe("Prerequisites in the window", () => {
     await expect(
       before.getByText("Install or update the tools marked below, then check again."),
     ).toBeVisible()
-    // The failed check marks the tool it didn't find, says so, and shows its install hint, as markdown.
     const demo = before.locator('[data-testid="tool-runbooks-demo-tool"]')
     await expect(demo).toHaveAttribute("data-status", "missing")
     await expect(demo).toContainText("Not found on PATH.")
     const hint = before.locator('[data-testid="install-runbooks-demo-tool"]')
     await expect(hint).toBeVisible()
     await expect(hint.locator("code")).toHaveText("install")
-    // The tool list shows what the check found, so the log stays closed until opened, as today's.
     const beforeLog = before.getByRole("button", { name: "View Logs", exact: true })
     await expect(beforeLog).toHaveAttribute("aria-expanded", "false")
     await beforeLog.click()
     await expect(before.getByLabel("Log output", { exact: true })).toHaveText(
       /^\[[\dTZ:-]+\] \[ERROR\] runbooks-demo-tool: not found on PATH\.\n\[[\dTZ:-]+\] \[ERROR\] Tools to install or update: runbooks-demo-tool\.\n$/,
     )
-    // The message's line was there before the run, so the tools stay where they were.
     expect(await layout()).toEqual(listBefore)
-    // A failed check can run again, and its button says so.
     await expect(before.getByRole("button", AGAIN)).toBeVisible()
     await expect(before.getByRole("button", CHECK)).toHaveCount(0)
 
@@ -190,7 +159,6 @@ test.describe("Prerequisites in the window", () => {
     await expect(
       tools.getByText("The optional tool isn't installed. The runbook works without it."),
     ).toBeVisible()
-    // Each tool's line, then the warning, once.
     await tools.getByRole("button", { name: "View Logs", exact: true }).click()
     await expect(tools.getByLabel("Log output", { exact: true })).toHaveText(
       /^\[[\dTZ:-]+\] \[INFO\] +bash [\d.]+ \(needs >= 3\): found at \/.*\n\[[\dTZ:-]+\] \[INFO\] +runbooks-demo-tool 1\.2\.3 \(needs >= 1\.2\): found at \/.*\/bin\/runbooks-demo-tool\n\[[\dTZ:-]+\] \[INFO\] +runbooks-no-such-tool: not found on PATH\. sh is installed instead\.\n\[[\dTZ:-]+\] \[INFO\] +sh: found at \/.*\n\[[\dTZ:-]+\] \[WARN\] +runbooks-optional-tool: not found on PATH\. This tool is optional\.\nThe required tools are installed\. Optional tools to install or update: runbooks-optional-tool\.\n$/,
@@ -208,7 +176,6 @@ test.describe("Prerequisites in the window", () => {
       "runbooks_optional_tool_path",
     ])
     await expect(outputs.locator("dd").nth(4)).toHaveText("1.2.3")
-    // Each tool marked: the anyOf list met by sh, so the tool it didn't find isn't needed.
     const status = (tool: string) => tools.locator(`[data-testid="${tool}"]`)
     await expect(status("tool-runbooks-demo-tool")).toContainText(
       /1\.2\.3 at \/.*\/bin\/runbooks-demo-tool/,
@@ -228,7 +195,6 @@ test.describe("Prerequisites in the window", () => {
     await expect(broken.locator(".block-status")).toHaveText(
       "Failed: Tools to install or update: runbooks-demo-tool.",
     )
-    // The tool that doesn't run, and what it printed, in the view as in the log.
     await expect(broken.locator('[data-testid="tool-runbooks-demo-tool"]')).toHaveAttribute(
       "data-status",
       "broken",
@@ -245,10 +211,9 @@ test.describe("Prerequisites in the window", () => {
     )
   })
 
-  test("keeps its view's height and each tool's place as one block fails, is checked again and warns", async ({
+  test("keeps its block's height and each tool's place as one block fails, is checked again and warns", async ({
     launch,
   }, testInfo) => {
-    // The stand-in, on PATH from launch, answers 1.0.0 until the test changes it.
     const bin = testInfo.outputPath("bin")
     fs.mkdirSync(bin, { recursive: true })
     const standIn = path.join(bin, "runbooks-e2e-stand-in")
@@ -260,9 +225,7 @@ test.describe("Prerequisites in the window", () => {
     const runbookDir = testInfo.outputPath("steady")
     fs.mkdirSync(runbookDir, { recursive: true })
     fs.writeFileSync(path.join(runbookDir, "runbook.mdx"), STEADY)
-    // Each check reads PATH again from the login shell first, which adds
-    // to PATH and keeps the stand-in's folder: a home of the test's own,
-    // whose profile is empty, so the read has nothing of the runner's.
+    // A home of the test's own, whose profile is empty, so the login shell's PATH read has nothing of the runner's.
     const home = testInfo.outputPath("home")
     fs.mkdirSync(home, { recursive: true })
     fs.writeFileSync(path.join(home, ".bash_profile"), "")
@@ -283,7 +246,7 @@ test.describe("Prerequisites in the window", () => {
     const standInTool = view.locator('[data-testid="tool-runbooks-e2e-stand-in"]')
     const optionalTool = view.locator('[data-testid="tool-runbooks-e2e-optional-tool"]')
     const standInHint = view.locator('[data-testid="install-runbooks-e2e-stand-in"]')
-    const seen = await recordLayouts(view)
+    const seen = await recordLayouts(block)
 
     await block.getByRole("button", CHECK).click()
     await expect(block).toHaveAttribute("data-status", "Failed")
@@ -301,7 +264,6 @@ test.describe("Prerequisites in the window", () => {
     await expect(standInHint).toBeHidden()
     await expect(optionalTool).toHaveAttribute("data-status", "missing")
 
-    // The view was watched through both checks, and kept one layout throughout.
     const { layouts, messages } = await seen()
     expect(messages).toEqual(
       expect.arrayContaining([

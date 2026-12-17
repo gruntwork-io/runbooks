@@ -1,15 +1,9 @@
-/* Import Inter font from Google Fonts */
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;600;700&display=swap');
 
-/* Gruntwork Brand Colors and Custom Styles */
-/* Professional, readable theme with Gruntwork branding */
-
-/* Smooth scrolling for in-page links */
 html {
   scroll-behavior: smooth;
 }
 
-/* Respect user preference for reduced motion */
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -17,15 +11,12 @@ html {
 }
 
 :root {
-  /* Typography - Inter font */
   --sl-font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  /* Gruntwork brand colors */
   --sl-hue-accent: 211;
   --sl-color-accent-low: #e6f2ff;
   --sl-color-accent: #0066cc;
   --sl-color-accent-high: #004a99;
   
-  /* Light theme colors - high contrast for readability */
   --sl-color-white: #18181b;
   --sl-color-gray-1: #27272a;
   --sl-color-gray-2: #3f3f46;
@@ -36,64 +27,46 @@ html {
   --sl-color-gray-7: #fafafa;
   --sl-color-black: #ffffff;
   
-  /* Override text colors for better contrast */
   --sl-color-text: #27272a;
   --sl-color-text-accent: #0066cc;
   
-  /* Background colors */
   --sl-color-bg: #ffffff;
   --sl-color-bg-nav: #fafafa;
   --sl-color-bg-sidebar: #fafafa;
   
-  /* Content settings */
   --sl-content-width: 50rem;
   --sl-sidebar-width: 20rem;
   
-  /* Typography */
   --sl-line-height: 1.7;
   --sl-line-height-headings: 1.3;
 }
 
-/* Dark mode colors - proper contrast */
 :root[data-theme='dark'] {
   --sl-color-accent-low: #1e3a5f;
   --sl-color-accent: #3b82f6;
   --sl-color-accent-high: #60a5fa;
   
-  /* Dark theme colors with better border contrast */
   --sl-color-white: #fafafa;
   --sl-color-gray-1: #e4e4e7;
   --sl-color-gray-2: #a1a1aa;
-  --sl-color-gray-3: #909099;  /* Lightened from #71717a — 3.66:1 on --sl-color-bg failed WCAG AA (4.5:1) for footer/edit-link/TOC text; this hits ~4.7:1+ against both --sl-color-bg and --sl-color-gray-7 */
+  --sl-color-gray-3: #909099;  /* WCAG AA (4.5:1) for footer/edit-link/TOC text; this hits ~4.7:1+ against both --sl-color-bg and --sl-color-gray-7 */
   --sl-color-gray-4: #52525b;
-  --sl-color-gray-5: #52525b;  /* Increased from #3f3f46 for better borders */
-  --sl-color-gray-6: #27272a;  /* Reverted from #3f3f46: that lighter value became the Expressive Code
-                                   editor background, and the built-in Night Owl syntax theme's comment/
-                                   keyword/string colors (tuned for a ~#23262f bg) dropped to ~3.8:1 against
-                                   it — below WCAG AA. #27272a is close to the theme's own reference bg and
-                                   restores ~5.4:1+ for those tokens; all other consumers (borders, hover
-                                   backgrounds) still pass comfortably at this value too. */
-  --sl-color-gray-7: #27272a;  /* Adjusted for code blocks */
+  --sl-color-gray-5: #52525b;  /* for better borders */
+  --sl-color-gray-6: #27272a;
+  --sl-color-gray-7: #27272a;  /* for code blocks */
   --sl-color-black: #09090b;
   
-  /* Override text colors for dark mode */
   --sl-color-text: #e4e4e7;
   --sl-color-text-accent: #60a5fa;
   
-  /* Background colors */
   --sl-color-bg: #18181b;
   --sl-color-bg-nav: #1a1a1d;
   --sl-color-bg-sidebar: #1a1a1d;
   
-  /* Improved hairline/border colors for dark mode */
   --sl-color-hairline-light: #52525b;
   --sl-color-hairline: #52525b;
   --sl-color-hairline-shade: #52525b;
 }
-
-/* ============================================
-   HEADER & NAVIGATION
-   ============================================ */
 
 header.header {
   border-bottom: 1px solid var(--sl-color-gray-6);
@@ -105,7 +78,6 @@ header.header {
   box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.5);
 }
 
-/* Site logo styling */
 .site-title {
   transition: opacity 0.2s ease;
 }
@@ -119,10 +91,6 @@ header.header {
   width: auto;
 }
 
-/* ============================================
-   SIDEBAR
-   ============================================ */
-
 .sidebar {
   border-right: 1px solid var(--sl-color-gray-6);
 }
@@ -131,7 +99,6 @@ header.header {
   border-right: 1px solid #52525b;
 }
 
-/* Sidebar links styling */
 .sidebar a {
   border-radius: 0.5rem;
   transition: all 0.15s ease;
@@ -158,18 +125,12 @@ header.header {
   color: var(--sl-color-accent-high);
 }
 
-/* ============================================
-   TYPOGRAPHY & CONTENT
-   ============================================ */
-
-/* Improve body text readability */
 .sl-markdown-content {
   font-size: 1rem;
   line-height: 1.7;
   color: var(--sl-color-text);
 }
 
-/* Headings */
 .sl-markdown-content h1,
 .sl-markdown-content h2,
 .sl-markdown-content h3,
@@ -179,7 +140,6 @@ header.header {
   letter-spacing: -0.015em;
 }
 
-/* Links - Gruntwork blue */
 .sl-markdown-content a {
   color: var(--sl-color-accent);
   text-decoration: none;
@@ -187,7 +147,6 @@ header.header {
   font-weight: 500;
 }
 
-/* Bold links get full bold weight */
 .sl-markdown-content strong a,
 .sl-markdown-content a strong {
   font-weight: 700;
@@ -222,10 +181,6 @@ header.header {
   background-color: rgba(59, 130, 246, 0.15);
   border: 1px solid rgba(59, 130, 246, 0.25);
 }
-
-/* ============================================
-   TABLES
-   ============================================ */
 
 /* Table wrapper for horizontal scrolling on mobile */
 .sl-markdown-content table {
@@ -273,7 +228,6 @@ header.header {
   color: var(--sl-color-white);
 }
 
-/* Better table borders in dark mode */
 :root[data-theme='dark'] .sl-markdown-content table {
   border-color: #52525b;
 }
@@ -285,10 +239,6 @@ header.header {
 :root[data-theme='dark'] .sl-markdown-content thead {
   background-color: #27272a;
 }
-
-/* ============================================
-   CALLOUTS/ADMONITIONS
-   ============================================ */
 
 .starlight-aside {
   border-radius: 0.5rem;
@@ -308,10 +258,6 @@ header.header {
   color: #93c5fd;
 }
 
-/* ============================================
-   TABLE OF CONTENTS
-   ============================================ */
-
 .right-sidebar a {
   color: var(--sl-color-gray-3);
   font-weight: 450;
@@ -321,10 +267,6 @@ header.header {
 .right-sidebar a[aria-current='true'] {
   color: var(--sl-color-accent);
 }
-
-/* ============================================
-   PAGINATION
-   ============================================ */
 
 .pagination-links a {
   border: 1px solid var(--sl-color-gray-6);
@@ -345,10 +287,6 @@ header.header {
   box-shadow: 0 4px 12px rgba(59, 130, 246, 0.15);
 }
 
-/* ============================================
-   SEARCH
-   ============================================ */
-
 button[data-open-modal] {
   border-radius: 0.5rem;
   transition: all 0.15s ease;
@@ -357,10 +295,6 @@ button[data-open-modal] {
 button[data-open-modal]:hover {
   border-color: var(--sl-color-gray-4);
 }
-
-/* ============================================
-   MOBILE RESPONSIVENESS
-   ============================================ */
 
 @media (max-width: 50rem) {
   :root {
@@ -398,7 +332,7 @@ html[data-has-hero] {
   padding-top: 0;
 }
 
-/* Dark hero background — content-width, matching Boilerplate */
+/* Dark hero background, content-width */
 [data-has-hero] .hero {
   background: linear-gradient(135deg, #0f172a 0%, #162038 40%, #1a2e4a 100%);
   margin: 23px calc(-1 * var(--sl-content-pad-x)) 2rem;
@@ -406,7 +340,6 @@ html[data-has-hero] {
   border-radius: 0;
 }
 
-/* Hero text and link colors on dark background */
 [data-has-hero] .hero .copy {
   align-items: flex-start !important;
 }
@@ -427,7 +360,6 @@ html[data-has-hero] {
   font-size: 1.125rem;
 }
 
-/* Hero buttons */
 [data-has-hero] .hero .sl-link-button.primary {
   background: var(--sl-color-accent) !important;
   border-color: var(--sl-color-accent) !important;
@@ -462,13 +394,11 @@ html[data-has-hero] {
   background: rgba(255, 255, 255, 0.08) !important;
 }
 
-/* Hero logo image */
 [data-has-hero] .hero img {
   max-width: 280px;
   height: auto;
 }
 
-/* Mobile hero adjustments */
 @media (max-width: 50rem) {
   [data-has-hero] .hero {
     padding: 2.5rem 1.5rem;
@@ -480,7 +410,6 @@ html[data-has-hero] {
     max-width: 140px;
   }
 
-  /* Keep buttons side-by-side and equal size on mobile */
   [data-has-hero] .hero .actions {
     flex-direction: row !important;
     flex-wrap: nowrap !important;
@@ -495,7 +424,6 @@ html[data-has-hero] {
   }
 }
 
-/* Center splash page body content */
 [data-has-hero] .sl-markdown-content {
   text-align: center;
 }
@@ -515,12 +443,10 @@ html[data-has-hero] {
   max-width: none;
 }
 
-/* Left-align code blocks on splash page */
 [data-has-hero] .sl-markdown-content pre {
   text-align: left;
 }
 
-/* Left-align Steps content on splash page */
 [data-has-hero] .sl-markdown-content .sl-steps {
   text-align: left;
 }
@@ -558,7 +484,6 @@ html[data-has-hero] {
   color: var(--sl-color-gray-3) !important;
 }
 
-/* Block list rows on splash page */
 [data-has-hero] .block-list {
   text-align: left;
   max-width: 42rem;
@@ -659,7 +584,6 @@ html[data-has-hero] {
   text-align: left;
 }
 
-/* Tab styling on splash page */
 [data-has-hero] starlight-tabs [role='tablist'] {
   border-bottom: 1px solid var(--sl-color-gray-6);
 }
@@ -684,16 +608,10 @@ html[data-has-hero] {
   height: auto;
 }
 
-/* ============================================
-   CUSTOM STYLES
-   ============================================ */
-
-/* Remove content margin */
 .main-pane .sl-container {
   margin-inline: 10px;
 }
 
-/* Brand header */
 .header {
   background-color: #160C56;
 

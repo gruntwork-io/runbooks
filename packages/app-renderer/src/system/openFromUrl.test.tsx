@@ -4,8 +4,6 @@ import { makeEngineClient } from "../engine.ts"
 import { type FakeMain, dies, fails, fakeMain } from "../fakeMain.ts"
 import { installDom } from "../testDom.ts"
 
-// The Open from URL dialog (openFromUrl.tsx) in the window (app.tsx), over
-// a main with no runbook open that answers OpenFromUrl as each test says.
 const uninstall = installDom()
 afterAll(uninstall)
 const { App } = await import("../app.tsx")
@@ -25,7 +23,6 @@ afterEach(async () => {
 const STREAMS = new Set(["Events", "WatchSettings", "WatchWindowCommands"])
 const WELCOME = "Open a runbook to get started."
 
-/** A main with no runbook open, which answers OpenFromUrl with `opening`'s answer for its source. */
 const mainOpening = (opening: (source: string) => unknown = () => null) =>
   fakeMain((tag, payload) => {
     if (tag === "ListSessions") return []
@@ -33,7 +30,6 @@ const mainOpening = (opening: (source: string) => unknown = () => null) =>
     return undefined
   }, STREAMS)
 
-/** The window over `main`, once it shows the welcome screen. */
 async function windowOver(main: FakeMain) {
   const user = userEvent.setup()
   const scope = await Effect.runPromise(Scope.make())
@@ -44,7 +40,6 @@ async function windowOver(main: FakeMain) {
   return user
 }
 
-/** Has main send the window `command`, once the window watches for them. */
 async function sendWindow(main: FakeMain, command: string) {
   await waitFor(() =>
     expect(main.asked.some(({ tag }) => tag === "WatchWindowCommands")).toBe(true),
@@ -61,13 +56,11 @@ const dialog = () => screen.queryByRole("dialog", { name: "Open from URL" })
 const field = () => screen.getByRole("textbox", { name: "Runbook URL" })
 const openButton = () => screen.getByRole("button", { name: /^(Open|Cloning\.\.\.)$/ })
 
-/** The sources the window sent main to open, in order. */
 const sources = (main: FakeMain) =>
   main.asked.flatMap(({ tag, payload }) =>
     tag === "OpenFromUrl" ? [(payload as { readonly source: string }).source] : [],
   )
 
-/** The window with the dialog opened by File > Open from URL… (the `openFromUrl` window command). */
 async function opened(main: FakeMain) {
   const user = await windowOver(main)
   await sendWindow(main, "openFromUrl")
@@ -76,7 +69,7 @@ async function opened(main: FakeMain) {
 }
 
 describe("the Open from URL dialog", () => {
-  it("opens on File > Open from URL…, in today's words, its field focused and empty, and Escape closes it", async () => {
+  it("opens on File > Open from URL…, saying what to paste, its field focused and empty, and Escape closes it", async () => {
     const main = mainOpening()
     const user = await opened(main)
     const shown = within(dialog() as HTMLElement)

@@ -1,67 +1,26 @@
-/**
- * GitClone in the window, end to end: its end-to-end, existing-folder,
- * untrusted-folders and adopt test runbooks (blocks/git-clone/testdata) opened in
- * place and trusted through the trust prompt, then run in the window as
- * their runbook_test.yml runs them, with a real git and no network: each
- * repository is made in the session's working folder by the runbook's own
- * Commands. The trust prompt's words for a GitClone; the form and its
- * folded settings; the run button's words for each source, and the
- * buttons after a run; each block's status, log and outputs as the window
- * shows them; a block that names the clone in `repository`; a local
- * checkout; what a clone into a folder already there asks, and each
- * answer; the two folders whose own config no git the block runs may
- * obey; a checkout outside the working folder, adopted by its full
- * path, which this file makes; and Browse… beside the checkout fields,
- * over a folder dialog main is made to answer.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
- */
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
-import type { ElectronApplication, Locator } from "@playwright/test"
-import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
-import { readFromMain, runInMain } from "./main-process.ts"
+import type { Locator } from "@playwright/test"
+import {
+  expect,
+  expectCleanRunbook,
+  filesNamed,
+  test,
+  trust,
+  dialogPicks,
+  dialogShown,
+} from "./fixtures.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "git-clone", "testdata", name)
 
-/**
- * Makes the OS's open dialog, which can't be driven, pick `picked` at each
- * Browse… from now on, and keep what main showed it with (`dialogShown`).
- */
-const dialogPicks = (app: ElectronApplication, picked: string) =>
-  runInMain(
-    app,
-    ({ dialog }, folder) => {
-      const shown: Array<unknown> = []
-      Object.assign(globalThis, { dialogShown: shown })
-      dialog.showOpenDialog = (async (_window: unknown, options: unknown) => {
-        shown.push(options)
-        return { canceled: false, filePaths: [folder] }
-      }) as never
-    },
-    picked,
-  )
-
-/** The options main showed the dialog with, at each Browse… since `dialogPicks`. */
-const dialogShown = (app: ElectronApplication) =>
-  readFromMain(app, () => Reflect.get(globalThis, "dialogShown") as unknown, undefined)
-
-/**
- * The clone's folder, whole: `block`'s clone_path, which the window shows
- * from `session`, as today's, with the whole path on hover.
- */
 async function clonePathOf(block: Locator): Promise<string> {
   const value = block.getByLabel("Outputs", { exact: true }).locator(".block-output-value").first()
   await expect(value).toHaveText(/^session\//)
   return (await value.getAttribute("title")) ?? ""
 }
 
-/**
- * Every output name these GitClones give, in the order the window lists them: GitHub's ids,
- * `org_id` and `repo_id`, only after a lookup, which a clone of git.example.com has none for.
- */
 const OUTPUT_NAMES = ["clone_path", "repo_owner", "repo_name"]
 
 test.describe("GitClone in the window", () => {
@@ -79,13 +38,11 @@ test.describe("GitClone in the window", () => {
     const missing = page.locator("#runbook-block-missing")
 
     const prompt = page.getByRole("region", { name: "Trust this runbook" })
-    // One row for the runbook's four GitClones: no other tag may do just what they may.
     await expect(prompt.getByRole("listitem").filter({ hasText: "<GitClone>" })).toHaveText(
       "<GitClone> may run commands and scripts on this computer, clone and change git repositories, connect over the network and push changes to remote repositories if you choose Create default branch.",
     )
     await trust(page)
 
-    // The form: the source as today's tabs, the URL, then the folded settings.
     const source = clone.getByRole("tablist", { name: "Repository source" })
     await expect(source.getByRole("tab")).toHaveText(["Clone from remote", "Use local checkout"])
     await expect(source.getByRole("tab", { name: "Clone from remote" })).toHaveAttribute(
@@ -100,21 +57,18 @@ test.describe("GitClone in the window", () => {
       "aria-expanded",
       "false",
     )
-    // clone takes origin's variables, so it waits for origin.
     await expect(clone.getByText("Waiting for:")).toBeVisible()
 
     await origin.getByRole("button", { name: "Run", exact: true }).click()
     await expect(origin).toHaveAttribute("data-status", "Done")
     await expect(origin).toHaveAttribute("data-outcome", "success")
 
-    // The button says what the form's source picks, as the person switches it.
     await source.getByRole("tab", { name: "Use local checkout" }).click()
     await clone.getByRole("textbox", { name: "Local Checkout" }).fill("infra")
     await expect(clone.getByRole("button", { name: "Use This Repo", exact: true })).toBeVisible()
     await source.getByRole("tab", { name: "Clone from remote" }).click()
     await expect(clone.getByRole("button", { name: "Use This Repo", exact: true })).toHaveCount(0)
 
-    // The folded settings, opened.
     await clone.getByRole("button", { name: "Additional Settings" }).click()
     await expect(clone.locator(".form-label")).toHaveText([
       "Git URL*",
@@ -124,8 +78,6 @@ test.describe("GitClone in the window", () => {
       "Adopt Checkout",
     ])
 
-    // Under Local Path, where the clone will go, as today's: the repository's name until Local Path
-    // says another folder, the whole path on hover.
     const destination = clone.locator('[data-field-slot="localPath"]')
     await expect(destination).toHaveText("session/infra")
     await expect(destination.locator("code")).toHaveAttribute("title", /^\/.+\/infra$/)
@@ -145,11 +97,9 @@ test.describe("GitClone in the window", () => {
     await expect(clone.getByLabel("Log output", { exact: true })).toContainText(
       "Clone complete: 3 files.",
     )
-    // After a run: today's Clone again takes the run button's place, and there is no Reset.
     await expect(clone.getByRole("button", { name: "Clone again", exact: true })).toBeVisible()
     await expect(clone.getByRole("button", { name: "Clone", exact: true })).toHaveCount(0)
     await expect(clone.getByRole("button", { name: "Reset", exact: true })).toHaveCount(0)
-    // The summary in the form's place, and the outputs folded, as today's.
     await expect(clone.getByRole("status").filter({ hasText: "Clone complete" })).toBeVisible()
     await expect(clone.locator(".form-field")).toHaveCount(0)
     const outputsBar = clone.getByRole("button", { name: "View Outputs (3)" })
@@ -161,7 +111,6 @@ test.describe("GitClone in the window", () => {
     await expect(clone.getByLabel("Outputs", { exact: true }).locator("dt")).toHaveText(
       OUTPUT_NAMES,
     )
-    // The clone's folder from `session`, today's way, its whole on hover.
     await expect(clone.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
       "session/infra",
       "acme",
@@ -174,7 +123,6 @@ test.describe("GitClone in the window", () => {
     await expect(after).toHaveAttribute("data-status", "Done")
     await expect(after).toHaveAttribute("data-outcome", "success")
 
-    // Its prefilled settings start open, as today's do.
     await expect(vpc.getByRole("button", { name: "Additional Settings" })).toHaveAttribute(
       "aria-expanded",
       "true",
@@ -188,16 +136,12 @@ test.describe("GitClone in the window", () => {
     await expect(sparse).toHaveAttribute("data-status", "Done")
     await expect(sparse).toHaveAttribute("data-outcome", "success")
 
-    // The local source asks for the checkout only.
     await expect(checkout.locator(".form-label")).toHaveText(["Local Checkout*"])
     await expect(checkout.getByRole("textbox", { name: "Local Checkout" })).toHaveValue("infra")
-    // Its button says so: today's Use This Repo.
     await expect(checkout.getByRole("button", { name: "Clone", exact: true })).toHaveCount(0)
     await checkout.getByRole("button", { name: "Use This Repo", exact: true }).click()
     await expect(checkout).toHaveAttribute("data-status", "Done")
     await expect(checkout).toHaveAttribute("data-outcome", "success")
-    // Today's panel takes the form's place, as a clone's summary does: what it tracks, its remote
-    // and its folder in the session, with today's Stop using this repo, to bring the form back.
     const panel = checkout.getByRole("status").filter({ hasText: "Using local checkout" })
     await expect(panel.locator("p")).toHaveText([
       "Using local checkout",
@@ -225,12 +169,10 @@ test.describe("GitClone in the window", () => {
     )
     await expect(missing.getByLabel("Outputs", { exact: true })).toHaveCount(0)
 
-    // Clone again brings the clone's form back, as today's does.
     await clone.getByRole("button", { name: "Clone again", exact: true }).click()
     await expect(clone.getByRole("textbox", { name: "Git URL" })).toHaveValue(
       "https://git.example.com/acme/infra.git",
     )
-    // It stops using the checkout and brings its form back, as today's Stop using this repo does.
     await checkout.getByRole("button", { name: "Stop using this repo", exact: true }).click()
     await expect(checkout.getByRole("textbox", { name: "Local Checkout" })).toHaveValue("infra")
     await expect(
@@ -259,7 +201,6 @@ test.describe("GitClone in the window", () => {
     const browse = checkout.getByRole("button", { name: "Browse for Local Checkout" })
     await expect(browse).toHaveText("Browse…")
 
-    // A folder elsewhere goes in whole, and the field says to adopt it.
     const elsewhere = path.join(test.info().outputPath("elsewhere"), "infra")
     await dialogPicks(app, elsewhere)
     await browse.click()
@@ -271,7 +212,6 @@ test.describe("GitClone in the window", () => {
       { title: "Choose a Folder", properties: ["openDirectory"], defaultPath: working },
     ])
 
-    // The clone's folder, picked in the working folder, goes in relative to it, and is used.
     await dialogPicks(app, cloned)
     await browse.click()
     await expect(field).toHaveValue(path.basename(cloned))
@@ -280,7 +220,6 @@ test.describe("GitClone in the window", () => {
     await expect(checkout).toHaveAttribute("data-status", "Done")
     await expect(checkout).toHaveAttribute("data-outcome", "success")
 
-    // Adopt Checkout takes any folder, whole, and its dialog starts where the OS starts it.
     await missing.getByRole("button", { name: "Additional Settings" }).click()
     await dialogPicks(app, elsewhere)
     await missing.getByRole("button", { name: "Browse for Adopt Checkout" }).click()
@@ -315,11 +254,9 @@ test.describe("GitClone in the window", () => {
     const marker = path.join(folder, "marker.txt")
     expect(fs.readFileSync(marker, "utf8")).toBe("kept\n")
 
-    // A second clone into the same folder: the block asks first, and runs nothing.
     await again.getByRole("button", { name: "Clone", exact: true }).click()
     const question = again.getByRole("region", { name: "Local path already exists" })
     await expect(question.locator("strong")).toHaveText("Local path already exists")
-    // The block's heading, the folder in the working folder on a line of its own, then its message.
     await expect(question.locator("p")).toHaveText([
       "Local path already exists",
       "session/infra",
@@ -334,14 +271,12 @@ test.describe("GitClone in the window", () => {
     ])
     await expect(again).toHaveAttribute("data-status", "Idle")
 
-    // Cancel: the folder, and the block, as they were.
     await question.getByRole("button", { name: "Cancel", exact: true }).click()
     await expect(question).toHaveCount(0)
     await expect(again).toHaveAttribute("data-status", "Idle")
     await expect(again.getByRole("button", { name: "Clone", exact: true })).toBeVisible()
     expect(fs.readFileSync(marker, "utf8")).toBe("kept\n")
 
-    // Use existing: the folder as it is, marker and all, with a clone's outputs.
     await again.getByRole("button", { name: "Clone", exact: true }).click()
     await question.getByRole("button", { name: "Use existing", exact: true }).click()
     await expect(again).toHaveAttribute("data-status", "Done")
@@ -357,13 +292,11 @@ test.describe("GitClone in the window", () => {
     expect(await clonePathOf(again)).toBe(folder)
     expect(fs.readFileSync(marker, "utf8")).toBe("kept\n")
 
-    // Clone again brings the form back, as today's does, and leaves the folder as it is.
     await expect(again.getByRole("button", { name: "Clone", exact: true })).toHaveCount(0)
     await again.getByRole("button", { name: "Clone again", exact: true }).click()
     await expect(again).toHaveAttribute("data-status", "Idle")
     expect(fs.readFileSync(marker, "utf8")).toBe("kept\n")
 
-    // Delete & Clone: asked again, as the folder is still there, then a fresh clone, with no marker.
     await again.getByRole("button", { name: "Clone", exact: true }).click()
     await question.getByRole("button", { name: "Delete & Clone", exact: true }).click()
     await expect(again.getByLabel("Log output", { exact: true })).toContainText(
@@ -396,9 +329,7 @@ test.describe("GitClone in the window", () => {
     await expect(planted.getByLabel("Log output", { exact: true })).toContainText(
       ": 1 file, which has no remote.",
     )
-    const ran = fs
-      .readdirSync(userDataDir, { recursive: true, encoding: "utf8" })
-      .filter((file) => path.basename(file) === "fsmonitor-ran")
+    const ran = filesNamed(userDataDir, "fsmonitor-ran")
     expect(ran).toEqual([])
 
     await files.getByRole("button", { name: "Use This Repo", exact: true }).click()
@@ -410,10 +341,6 @@ test.describe("GitClone in the window", () => {
   test("runs adopt: the person adopts a checkout outside the working folder by its full path, which clones its commits and its origin with no network, leaves its changes there, and runs nothing its own config names", async ({
     launch,
   }) => {
-    // The checkout, made here beside the app's data folder, outside the session's working
-    // folder and on its file system: one of acme/infra, with changes not committed, and
-    // config naming a command for each thing git may run from a checkout's config, each of
-    // which would leave a file in `marks`.
     fs.mkdirSync(test.info().outputPath("adopt"), { recursive: true })
     const made = fs.realpathSync(test.info().outputPath("adopt"))
     const mine = path.join(made, "mine")
@@ -465,7 +392,6 @@ test.describe("GitClone in the window", () => {
       const adopt = page.locator("#runbook-block-adopt")
       await trust(page)
 
-      // The field is the last of the folded settings, empty, and the person types the path.
       await adopt.getByRole("button", { name: "Additional Settings" }).click()
       await expect(adopt.locator(".form-label")).toHaveText([
         "Git URL*",
@@ -500,7 +426,6 @@ test.describe("GitClone in the window", () => {
       const clone = await clonePathOf(adopt)
       expect(path.relative(made, clone).startsWith("..")).toBe(true)
 
-      // The checkout's last commit, its origin, its objects packed by git (--no-local), none linked, and not its changes.
       expect(fs.readFileSync(path.join(clone, "main.tf"), "utf8")).toBe("resource {}\n")
       expect(fs.existsSync(path.join(clone, "notes.txt"))).toBe(false)
       expect(fs.readFileSync(path.join(clone, ".git", "config"), "utf8")).toContain(
@@ -513,7 +438,6 @@ test.describe("GitClone in the window", () => {
       expect(objects.length).toBeGreaterThan(0)
       expect(objects.filter((file) => fs.statSync(file).nlink > 1)).toEqual([])
 
-      // Nothing the checkout's config names ran, and its changes are still there.
       expect(fs.readdirSync(marks)).toEqual([])
       expect(fs.readFileSync(path.join(mine, "notes.txt"), "utf8")).toBe("mine\n")
       expect(fs.readFileSync(path.join(mine, "main.tf"), "utf8")).toBe(

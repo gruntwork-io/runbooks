@@ -1,49 +1,3 @@
-/**
- * A task's next run (`ShownView.nextRun`), drawn in its frame above Run, so
- * the person reads what Run runs, as today's Command shows its script and
- * its environment variables before Run (web/src/components/mdx/_shared/
- * components/ScriptBlock.tsx, EnvVars.tsx, ValueChip.tsx):
- *
- * - each variable of the block's `env`, by name, its value in parts: the
- *   author's text as written, and each value it reads as a chip, the value
- *   a run started now gets. A reference that tells no value says why in
- *   words after its chip: a sensitive one is hidden, never its value; one
- *   with no value yet waits for a block, a link that scrolls to it
- *   (`BlockLink`), the block an output is of, or the form whose empty
- *   field holds the run (the status's `EmptyInput`); one with nothing
- *   there is missing; one too much to show is not shown; an output a person
- *   entered a value in place of (`EnterOutputs`) says it was typed, not
- *   given by its block. A variable a run would refuse for its size says so;
- * - each output it reads as the form's chip (`ValueChip`, templateValue.tsx),
- *   as today's EnvVars.tsx drew it with today's ValueChip: clicked, a box in
- *   its place takes a value to run with instead, which the engine keeps and
- *   the block no longer waits for; a password box that starts empty for a
- *   sensitive one, and for one its block hasn't given, which may be a
- *   secret, as the form's is. A chip with a value entered stays that box,
- *   with a reset that reads the output again. A waiting chip opens the box
- *   too, as today's did, where the form's links to the block: the words
- *   after it link to the block. None takes a value while the block runs,
- *   nor in an agent's request to run it;
- * - each script: an inline one's language, lines and text, in today's dark
- *   code box, capped in height so a long script doesn't push Run away; a
- *   file's source view (`sourceView.tsx`), folded as today's is, its
- *   language and lines in its head before it reads the file;
- * - each invisible character in a script (`INVISIBLE_CHARACTER`), counted
- *   above it from the engine's list (`NextRunScript.invisible` and
- *   `invisibleCut`), and marked in its text, where it is, by its code
- *   point (`scriptText.tsx`), every one, past the engine's list too: the
- *   character itself is never drawn, so one that reorders the text around
- *   it (Trojan Source) can't.
- *
- * The frame holds the next run's version in `data-next-run`: what a Run
- * sends, which the e2e tests wait on to change when nothing else drawn does.
- *
- * The script's text is the document's, which the version covers: an inline
- * one is its prop as written (`DocumentBlock.props`), a file's what the
- * session read (`GetScriptFiles`). A `{{ }}` in it is text.
- *
- * Reference states are a closed set: the switch names each one.
- */
 import { AlertTriangle, Link2 } from "lucide-react"
 import { Fragment, type ReactNode, useId } from "react"
 import {
@@ -67,7 +21,6 @@ type Part = Variable["parts"][number]
 type Reference = Extract<Part, { readonly _tag: "Reference" }>
 type Output = Extract<Reference["source"], { readonly _tag: "Output" }>
 
-/** Enters `value` in place of `output`, or reads the output again (`null`). */
 type OnOutput = (output: Pick<Output, "block" | "key">, value: string | null) => void
 
 export function NextRunView({
@@ -77,14 +30,10 @@ export function NextRunView({
   onPage,
   onOutput,
 }: {
-  /** The block as the document has it, whose props hold an inline script as written. */
   readonly block: Configured
   readonly nextRun: NextRun
-  /** The block's status, whose blockers name the form an empty field is in. */
   readonly status: BlockStatus | undefined
-  /** The ids of the blocks the page draws a frame for, which a waiting value's link may scroll to. */
   readonly onPage: ReadonlySet<string>
-  /** Takes a value typed in place of an output; absent where none may be typed. */
   readonly onOutput: OnOutput | undefined
 }) {
   return (
@@ -103,7 +52,6 @@ export function NextRunView({
   )
 }
 
-/** The paths of the script files `nextRun` runs, whose source views it draws. */
 export const filesOf = (nextRun: NextRun | undefined): ReadonlySet<string> =>
   new Set(
     (nextRun?.scripts ?? []).flatMap((script) =>
@@ -111,7 +59,6 @@ export const filesOf = (nextRun: NextRun | undefined): ReadonlySet<string> =>
     ),
   )
 
-/** The block's `env`, filled, as today's "Environment variables" list draws it. */
 function Environment({
   env,
   status,
@@ -132,7 +79,6 @@ function Environment({
       <dl className="next-run-vars">
         {env.map((variable) => (
           <Fragment key={variable.name}>
-            {/* A name the protocol took: letters, digits and _ (`EnvVariable`), so it holds no hidden character. */}
             <dt>{variable.name}</dt>
             <dd>
               {variable.parts.length === 0 ? <span className="next-run-empty">(empty)</span> : null}
@@ -166,14 +112,9 @@ function Environment({
 const BYTES = new Intl.NumberFormat("en-US")
 const COUNT = BYTES
 
-/** What a reference names, as its template does: a field's path, or `block.key`. */
 const labelOf = (source: Reference["source"]): string =>
   source._tag === "Input" ? source.path.join(".") : `${source.block}.${source.key}`
 
-/**
- * An output a next run reads as a chip (`ValueChip`): its look and what
- * it says on hover, from what it reads now.
- */
 function outputChip(source: Output, state: Reference["state"]): Chip {
   const block = markedOneLine(source.block)
   const linked: Chip = {
@@ -191,7 +132,6 @@ function outputChip(source: Output, state: Reference["state"]): Chip {
       return { ...linked, value: state.value }
     case "Hidden":
       return { ...linked, secret: true, description: `The output of ${block}. It is sensitive.` }
-    // What is typed in its place goes in a password box, as the output may be a secret.
     case "Waiting":
       return {
         ...linked,
@@ -218,13 +158,6 @@ function outputChip(source: Output, state: Reference["state"]): Chip {
   }
 }
 
-/**
- * A value the variable reads, as a chip, and what it reads now in words,
- * after a space a screen reader reads, when that is no value. A value not
- * shown for its size says a run gets it, but in a variable too large for
- * a process, which says no run does. An output's chip takes a value in
- * its place (`outputChip`); a field's is typed in its form.
- */
 function ReferenceView({
   reference: { source, state },
   status,
@@ -236,7 +169,6 @@ function ReferenceView({
   readonly status: BlockStatus | undefined
   readonly onPage: ReadonlySet<string>
   readonly onOutput: OnOutput | undefined
-  /** Whether a run gets the variable: none does one too large for a process (`tooLarge`). */
   readonly runGetsIt: boolean
 }) {
   const words = (text: ReactNode) =>
@@ -275,13 +207,11 @@ function ReferenceView({
           )}
         </span>
       </span>
-      {/* The protocol has a value entered only in place of an output (`EnvPart`). */}
       {words(state._tag === "Entered" ? undefined : says(source, state, status, onPage, runGetsIt))}
     </>
   )
 }
 
-/** What an output's reference reads now in words, when that is no value. */
 function outputSays(
   source: Output,
   state: Reference["state"],
@@ -303,7 +233,6 @@ function outputSays(
   )
 }
 
-/** What a reference that reads no value entered reads now in words, when that is no value. */
 function says(
   source: Reference["source"],
   state: Exclude<Reference["state"], { readonly _tag: "Entered" }>,
@@ -329,17 +258,11 @@ function says(
   }
 }
 
-/** Why a value is not shown: its size. A run gets it, but in a variable too large for a process. */
 const skipped = (runGetsIt: boolean): string =>
   runGetsIt
     ? "not shown: too much to show before a run, but a run gets it"
     : "not shown: too much to show before a run"
 
-/**
- * What a value with none yet waits for: the block an output is of, or the
- * form whose empty field the block's status says it waits for. A field the
- * status names no form for waits for a value, with no link.
- */
 function WaitsFor({
   source,
   status,
@@ -371,22 +294,14 @@ function WaitsFor({
   )
 }
 
-/** Whether `json` is an object, whose props a string names. */
 const isObject = (json: unknown): json is { readonly [key: string]: unknown } =>
   typeof json === "object" && json !== null && !Array.isArray(json)
 
-/** The text of the prop `prop` in `block`'s props as written, when it is text. */
 function propText(block: Configured, prop: string): string | undefined {
   const text = isObject(block.props) ? block.props[prop] : undefined
   return typeof text === "string" ? text : undefined
 }
 
-/**
- * One script of the next run: an inline one's text, as today's draws it,
- * its code alone, or a file's language, lines and path, as today's
- * metadata line does, since its text is out of sight. Its source view is
- * at the block's foot (`sourceView.tsx`).
- */
 function ScriptView({ block, script }: { readonly block: Configured; readonly script: Script }) {
   const { source, language, lines } = script
   switch (source._tag) {
@@ -415,16 +330,13 @@ function ScriptView({ block, script }: { readonly block: Configured; readonly sc
   }
 }
 
-/** How many invisible characters the script holds, as a warning over it: none, no note. */
 function InvisibleNote({
   script,
   where,
   text,
 }: {
   readonly script: Script
-  /** Where the marks are: under the note, or in the file's source view. */
   readonly where: "below" | "in its source"
-  /** The script's text, when the window draws it here: a file's is read only once opened. */
   readonly text?: string | undefined
 }) {
   const [first] = script.invisible
@@ -434,7 +346,6 @@ function InvisibleNote({
     total === 1
       ? "The script holds 1 invisible character, which draws as nothing or changes how the text around it reads."
       : `The script holds ${COUNT.format(total)} invisible characters, which draw as nothing or change how the text around them reads.`
-  // More characters than marks can be drawn may still be marked whole: a run of one is one mark.
   const undrawn = total > MAX_MARKS && text !== undefined ? undrawnCharacters(text) : 0
   const upTo =
     total > MAX_MARKS && text === undefined

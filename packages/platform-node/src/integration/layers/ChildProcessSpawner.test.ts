@@ -1,16 +1,14 @@
-/**
- * The spawner against real processes: how a signal reads as an exit code,
- * that a reader slower than its child gets every line, how much it holds
- * for a reader, and that a stopped script's grace can be waited for and
- * ends in time.
- */
 import { heapStats } from "bun:jsc"
 import { describe, expect, it } from "bun:test"
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Effect, Fiber, Option, Stream } from "effect"
-import { collectOutput, ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
+import {
+  collectOutput,
+  MAX_WHOLE_LINE_CHARS,
+  ProcessSpawner,
+} from "@runbooks/core/services/ProcessSpawner"
 import {
   ChildProcessSpawnerLive,
   PENDING_LIMIT,
@@ -21,7 +19,6 @@ import {
 import { MAX_LINE_LENGTH } from "../../layers/lineSplitter.ts"
 import { STOP_WAIT_MS, stopsWithin } from "../../test-utils/stuckCommand.ts"
 
-/** Runs `script` under /bin/sh, reading its output with `each`, and gives its exit code. */
 function run(script: string, each: (line: string) => Effect.Effect<void> = () => Effect.void) {
   return Effect.runPromise(
     Effect.gen(function* () {
@@ -33,7 +30,6 @@ function run(script: string, each: (line: string) => Effect.Effect<void> = () =>
   )
 }
 
-/** Runs `script` under /bin/sh in a scope of its own, and gives the number it prints first. */
 function firstNumber(script: string, wait: "exit" | "first line") {
   return Effect.runPromise(
     Effect.gen(function* () {
@@ -53,8 +49,6 @@ describe("the spawner, on real processes", () => {
   })
 
   it("leaves running a background job that a process which has ended started", async () => {
-    // A port-forward or dev server a script starts and leaves: its scope
-    // closing after the script ends must not stop it.
     const job = await firstNumber("sleep 60 </dev/null >/dev/null 2>&1 & echo $!", "exit")
     const stopped = await stopsWithin([job], 300)
     expect(stopped).toBe(false)
@@ -73,7 +67,6 @@ describe("the spawner, on real processes", () => {
           ])
           yield* Stream.runHead(proc.output)
           const first = yield* Effect.forkChild(proc.kill, { startImmediately: true })
-          // A second caller's kill, while the first's is under way.
           yield* proc.kill
           const killed = existsSync(done)
           yield* Fiber.join(first)
@@ -82,7 +75,6 @@ describe("the spawner, on real processes", () => {
         }).pipe(Effect.scoped, Effect.provide(ChildProcessSpawnerLive)),
       )
       expect(waited).toEqual({ killed: true, after: true })
-      // Nothing is stopping now, so it waits for nothing.
       expect(await Effect.runPromise(stopsEnded.pipe(Effect.timeoutOption("50 millis")))).toEqual(
         expect.objectContaining({ _tag: "Some" }),
       )
@@ -98,9 +90,7 @@ describe("the spawner, on real processes", () => {
   })
 
   it("gives a reader slower than its child every line, in order", async () => {
-    // 40,000 lines of 1,000 characters, 4,000 of each digit, written at once
-    // by `yes`, read with a pause every 500 lines: the reader falls five
-    // times further behind than the spawner holds before it pauses the child.
+    // 40,000 lines of 1,000 characters, read with pauses: the reader falls five times behind what the spawner holds.
     const lengths: number[] = []
     const firsts: string[] = []
     const code = await run(
@@ -119,8 +109,7 @@ describe("the spawner, on real processes", () => {
   }, 30_000)
 
   it("gives a line longer than the limit whole to collectOutput, so JSON on one line parses", async () => {
-    // As system-ca.ts reads the CA store: one JSON line, longer than the limit.
-    // The child builds it: Linux caps one argument at 128K characters.
+    // The child builds the line, since Linux caps one argument at 128K characters.
     const build = (length: number) => ({
       certificates: Array.from({ length }, (_, i) => `cert-${i}-${"x".repeat(50)}`),
     })
@@ -151,7 +140,6 @@ describe("the spawner, on real processes", () => {
     expect(code).toBe(0)
   }, 30_000)
 
-  /** Waits until `file` exists, or `ms` pass, and gives whether it does. */
   const appears = async (file: string, ms: number) => {
     const until = Date.now() + ms
     while (!existsSync(file) && Date.now() < until)
@@ -161,12 +149,6 @@ describe("the spawner, on real processes", () => {
     return existsSync(file)
   }
 
-  /**
-   * Runs `script` under /bin/sh in a fresh folder, given as `$1`: the
-   * reader holds its first line, still reading, while `look` looks at the
-   * folder, then stops reading. Gives what `look` saw, the exit code, and
-   * whether the script got to its end, `$1/end`, with nobody reading.
-   */
   const holding = async <A>(
     script: string,
     look: (mark: (name: string) => string) => Promise<A>,
@@ -191,8 +173,7 @@ describe("the spawner, on real processes", () => {
   }
 
   it(`makes a child wait once its reader has ${PENDING_LIMIT} characters of lines yet to take, each line counting ${RECORD_COST} more, and not before`, async () => {
-    // Lines of 1,000 characters, so 1,064 each: the pipes pause past 7,884
-    // of them. The OS's pipe and Bun's read hold up to about 1 MB more.
+    // Each 1,000-character line counts 1,064: the pipes pause past 7,884 lines, and the OS's pipe and Bun's read hold about 1 MB more.
     const lines = (count: number) => `yes "$(printf "%01000d" 0)" | head -n ${count}`
     const held = await holding(
       [
@@ -209,8 +190,7 @@ describe("the spawner, on real processes", () => {
   }, 30_000)
 
   it(`holds no more than ${PENDING_LIMIT / RECORD_COST} empty lines its reader has yet to take, so a child that prints 4 million waits for it`, async () => {
-    // Past 131,072 empty lines the pipes pause, and the OS's pipe and
-    // Bun's read hold up to about a million more: 4 MB.
+    // Past 131,072 empty lines the pipes pause, and the OS's pipe and Bun's read hold about a million more: 4 MB.
     const held = await holding(`yes '' | head -n 4000000; touch "$1/end"`, (mark) =>
       appears(mark("end"), 2_000),
     )
@@ -224,7 +204,6 @@ describe("the spawner, on real processes", () => {
       const { first, code, grew } = await Effect.runPromise(
         Effect.gen(function* () {
           const spawner = yield* ProcessSpawner
-          // 4 million empty lines on stdout and 4 million in its log file, after its first line.
           const proc = yield* spawner.spawn(
             "/bin/sh",
             ["-c", `echo first; yes '' | head -n 4000000; yes '' | head -n 4000000 >> '${log}'`],
@@ -251,10 +230,6 @@ describe("the spawner, on real processes", () => {
     }
   }, 30_000)
 
-  // A child that ignores SIGTERM and floods its pipes: its reader has
-  // stopped at a bound, or there is none and the flood starts as it is
-  // stopped. What it prints in its grace is dropped, so it costs nothing
-  // to hold and no time that would keep the SIGKILL from coming on time.
   it.each([
     ["it is read to a bound", "exec yes ''", true],
     [
@@ -294,14 +269,10 @@ describe("the spawner, on real processes", () => {
     30_000,
   )
 
-  // #594: once the child ended, what was left of a log file was read in one go.
-  // Nothing held exitCode to every line being in output.
   it("reads a log file the child filled before it ended no further ahead of its reader than the pause allows, and gives the exit code once it is all in output", async () => {
     const folder = mkdtempSync(path.join(os.tmpdir(), "runbooks-spawn-log-"))
     const log = path.join(folder, "log")
     const done = path.join(folder, "done")
-    // 20,000 numbered lines of 1,000 characters, 20 MB, written to the log
-    // after one line on stdout, then the child ends.
     const script = [
       "echo start",
       `awk 'BEGIN { for (i = 1; i <= 20000; i++) printf "%01000d\\n", i }' >> "${log}"`,
@@ -310,7 +281,6 @@ describe("the spawner, on real processes", () => {
     let read = 0
     let taken = 0
     let ahead = 0
-    /** How many lines were in output when exitCode resolved. */
     let readAtExit = 0
     const numbers: number[] = []
     try {
@@ -330,7 +300,6 @@ describe("the spawner, on real processes", () => {
               },
             ],
           })
-          // Waiting while the reader holds `start`, when the pause has stopped the reading.
           const exited = yield* Effect.forkChild(
             Effect.tap(proc.exitCode, () =>
               Effect.sync(() => {
@@ -342,8 +311,6 @@ describe("the spawner, on real processes", () => {
             Effect.gen(function* () {
               taken++
               if (line.source === "file") numbers.push(Number(line.line))
-              // It holds `start` until the log is written and the spawner
-              // has had time to read it, then reads with a pause every 500.
               if (line.line === "start")
                 yield* Effect.promise(async () => {
                   while (!existsSync(done)) await Bun.sleep(20)
@@ -358,8 +325,7 @@ describe("the spawner, on real processes", () => {
       expect(code).toBe(0)
       expect(readAtExit).toBe(20_000)
       expect(numbers).toEqual(Array.from({ length: 20_000 }, (_, i) => i + 1))
-      // 8M characters, where the pipes pause, are 8,389 of these lines; a
-      // read stops at most one 64 KiB chunk, 66 lines, past them.
+      // 8M characters, where the pipes pause, are 8,389 of these lines; a read stops at most 66 lines past them.
       expect(ahead).toBeLessThan(9_000)
     } finally {
       rmSync(folder, { recursive: true, force: true })
@@ -387,15 +353,18 @@ describe("the spawner, on real processes", () => {
     )
     expect(lengths).toEqual([MAX_LINE_LENGTH, MAX_LINE_LENGTH, 10])
   })
+
+  it("gives a line one character over the longest `wholeLines` joins in two pieces, the first as long as that", async () => {
+    const lengths: number[] = []
+    await run(`head -c ${MAX_WHOLE_LINE_CHARS + 1} /dev/zero | tr '\\0' a`, (line) =>
+      Effect.sync(() => lengths.push(line.length)),
+    )
+    expect(lengths).toEqual([MAX_WHOLE_LINE_CHARS, 1])
+  })
 })
 
 const MIB = 1024 * 1024
 
-/**
- * A program that holds 32 MiB more every 25 ms until it holds `ceiling` MiB,
- * as a Go render that builds a large text does, and prints the MiB it holds
- * after each step.
- */
 const GROWS = (ceiling: number) => `
 const held = []
 const timer = setInterval(() => {
@@ -405,7 +374,6 @@ const timer = setInterval(() => {
 }, 25)
 `
 
-/** Runs `GROWS(ceiling)` with `maxMemoryBytes`, and gives how it ended and the most it held when it printed. */
 function grown(ceiling: number, maxMemoryBytes: number) {
   return Effect.runPromise(
     Effect.gen(function* () {

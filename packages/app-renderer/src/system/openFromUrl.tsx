@@ -1,17 +1,3 @@
-/**
- * The Open from URL dialog, as today's
- * (web/src/components/layout/OpenUrlModal.tsx): a field for a runbook's
- * link, which Open or Enter sends main (`OpenFromUrl`). Main clones its
- * repository and opens the runbook in place of the one the window shows,
- * then reloads the page, which shows it. Why it couldn't shows under the
- * field, in main's words (`RemoteSourceError`), until the field changes:
- * a link longer than `OpenFromUrl` takes (`LIMITS.maxRemoteSourceLength`)
- * is not sent, and the dialog says so in its own.
- * Cancel, Escape, a click outside it or focus leaving it closes it, and
- * stops a clone under way, so nothing opens. File > Open from URL… and the
- * palette's row (the `openFromUrl` window command, system/commands.ts) open
- * it (`WindowCommands.openFromUrl`).
- */
 import { Effect, type Fiber } from "effect"
 import { Loader2 } from "lucide-react"
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
@@ -31,7 +17,6 @@ import type { WindowCommands } from "../palette/windowCommands.ts"
 
 const NOT_OPENED = failureLines(", so nothing was opened")
 
-/** Why main opened nothing, as the dialog says it: main's words for a source it couldn't open. */
 const notOpened = (
   error: RemoteSourceError | Forbidden | RpcClientError.RpcClientError,
 ): string => {
@@ -67,7 +52,6 @@ export function OpenFromUrlDialog({
   )
 }
 
-/** The dialog's content, which starts empty each time the dialog opens: Radix mounts it then. */
 function OpenFromUrlForm({
   engine,
   close,
@@ -78,7 +62,6 @@ function OpenFromUrlForm({
   const [url, setUrl] = useState("")
   const [said, setSaid] = useState<string | undefined>(undefined)
   const [cloning, setCloning] = useState(false)
-  // The request under way: closing the dialog unmounts this, which stops it.
   const asking = useRef<Fiber.Fiber<void> | undefined>(undefined)
   useEffect(() => () => asking.current?.interruptUnsafe(), [])
 
@@ -90,8 +73,6 @@ function OpenFromUrlForm({
   const submit = () => {
     const source = url.trim()
     if (source === "" || cloning) return
-    // Checked here, not cut by the field's `maxLength`: a pasted link cut
-    // short would be sent, and fail as some other link, or open one.
     if (source.length > LIMITS.maxRemoteSourceLength) {
       setSaid(
         `A link is at most ${LIMITS.maxRemoteSourceLength} characters; this one has ${source.length}.`,

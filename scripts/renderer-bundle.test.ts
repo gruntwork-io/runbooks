@@ -1,14 +1,5 @@
-/**
- * Can the renderer carry Effect Schema? The window talks to the engine
- * through its client (packages/app-renderer/src/engine.ts), which makes an
- * `RpcClient` of the whole engine protocol, and decodes every event with
- * the protocol's schemas. This bundles exactly that for the browser with
- * Vite and checks that the result needs nothing from Node, never evaluates
- * code (so the app's CSP can drop 'unsafe-eval'), runs, and stays within a
- * size budget.
- */
 import { afterAll, beforeAll, describe, expect, it } from "bun:test"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { gzipSync } from "node:zlib"
@@ -16,25 +7,10 @@ import { build, type Rollup } from "vite"
 
 const ROOT = path.resolve(import.meta.dir, "..")
 const PROTOCOL = path.join(ROOT, "packages/core/src/engine/protocol.ts")
-/** The window's client of the engine, which reaches every command, answer and error of the protocol. */
 const CLIENT = path.join(ROOT, "packages/app-renderer/src/engine.ts")
-/** What the window imports: its client of the engine, the protocol's events, and Schema to decode them with. */
 const ENTRY_ID = "renderer-bundle-entry"
 
-/**
- * Gzipped bytes the bundle may reach, minified, so a change that pulls in
- * much more of Effect fails here: Stream adds about 25 KB. The window's own
- * build doesn't minify, and ships these modules in about 3.6 times the
- * bytes (223,591 unminified), so this measures their share of the window,
- * not what it loads. Measured at 62,046 on 2026-12-07 with Effect 4.1.5 and
- * Vite 8.3.8, with the window's client of the engine in it, and set 5,538
- * bytes above that: the room the event decoder alone had under 48 KiB when
- * it measured 43,627 on 2026-12-01. A bundle keeps every top-level
- * schema of a module it loads, used or not, unless it is marked
- * `@__PURE__`: the protocol imports modules that hold only what the window
- * reads (document/tree.ts, not document/document.ts), and
- * scripts/plugin-types.ts marks each generated schema.
- */
+/** A bundle keeps every top-level schema of a module it loads unless it is marked `@__PURE__`, used or not. */
 const MAX_GZIP_BYTES = 66 * 1024
 
 let dir: string
@@ -88,11 +64,36 @@ describe("the renderer bundle of the window's client of the engine and its event
     expect(chunk.moduleIds).toContain(path.join(ROOT, "packages/app-renderer/src/engine.ts"))
   })
 
+  it("imports effect and the core's protocol only, and loads only modules of effect and the core", () => {
+    const specifiers = [
+      ...readFileSync(CLIENT, "utf8").matchAll(/^(?:import|export)\b[^;]*?\bfrom\s+"([^"]+)"/gmu),
+    ].map(([, specifier]) => specifier!)
+    expect(specifiers.length).toBeGreaterThan(0)
+    expect(
+      specifiers.filter(
+        (specifier) =>
+          specifier !== "effect" &&
+          !specifier.startsWith("effect/") &&
+          specifier !== "@runbooks/core/protocol",
+      ),
+    ).toEqual([])
+    const homes = ["node_modules/effect/", "blocks/core/", "packages/core/src/"].map((home) =>
+      path.join(ROOT, home),
+    )
+    expect(
+      chunk.moduleIds.filter(
+        (id) =>
+          id !== path.join(ROOT, "packages/app-renderer/src/engine.ts") &&
+          !id.startsWith("\0") &&
+          !homes.some((home) => id.startsWith(home)),
+      ),
+    ).toEqual([])
+  })
+
   it("imports nothing, from Node or anywhere else", () => {
     expect(chunk.imports).toEqual([])
     expect(chunk.dynamicImports).toEqual([])
-    // Vite stands an empty module in for each of Node's that a browser
-    // bundle imports, so a Node import shows here, not in `imports`.
+    // Vite stands an empty module in for each Node module a browser bundle imports, so one shows here.
     expect(chunk.moduleIds.filter((id) => id.includes("__vite-browser-external"))).toEqual([])
   })
 
@@ -102,9 +103,7 @@ describe("the renderer bundle of the window's client of the engine and its event
   })
 
   it("runs, and decodes an event as the window will, with eval and Function trapped", async () => {
-    // What a CSP without 'unsafe-eval' does: any attempt to evaluate a string
-    // throws. `eval` is swapped through Reflect because the test replaces it,
-    // never calls it, and no-eval flags any reference to the name.
+    // `eval` is swapped through Reflect: the test never calls it, and no-eval flags any reference by name.
     const realEval: unknown = Reflect.get(globalThis, "eval")
     const realFunction = globalThis.Function
     const refuse = () => {
@@ -144,9 +143,7 @@ describe("the renderer bundle of the window's client of the engine and its event
     ).toBeLessThan(MAX_GZIP_BYTES)
   })
 
-  // The protocol reads a few things from these two, from the small modules
-  // beside them. Each loads far more than the window reads (every parse
-  // schema, buildRunEnv), and the budget alone would absorb either.
+  // Each loads far more than the window reads, and the size budget alone would absorb either.
   it("loads neither document/document.ts nor engine/env.ts", () => {
     const loaded = chunk.moduleIds.filter((id) =>
       /document\/document\.ts$|engine\/env\.ts$/.test(id),

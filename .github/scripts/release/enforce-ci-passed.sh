@@ -2,18 +2,6 @@
 
 set -euo pipefail
 
-# Script to refuse a release commit that CI hasn't passed: CI (test.yml)
-# must have a run for the commit, on a push to main, that concluded success.
-# A rerun of a failed CI run that succeeds counts: a run's conclusion is its
-# latest attempt's.
-#
-# Usage: enforce-ci-passed.sh <commit SHA>
-# Or via environment variable:
-#   COMMIT=abc123... enforce-ci-passed.sh
-# Environment variables:
-#   GH_TOKEN: GitHub token that can read Actions (required)
-#   GITHUB_REPOSITORY: owner/repo, which GitHub Actions sets (required)
-
 readonly CI_WORKFLOW="test.yml"
 
 function main {
@@ -21,7 +9,6 @@ function main {
 	: "${GH_TOKEN:?ERROR: GH_TOKEN is a required environment variable}"
 	: "${GITHUB_REPOSITORY:?ERROR: GITHUB_REPOSITORY is a required environment variable}"
 
-	# Run alone, nothing has checked the commit, and it goes into an API path.
 	[[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { printf '::error::Input commit is %q: expected the full 40-character SHA of a commit.\n' "$commit"; exit 1; }
 
 	local runs
@@ -30,7 +17,6 @@ function main {
 		exit 1
 	fi
 
-	# Each page is an object with its own workflow_runs.
 	if jq -e -s 'any(.[].workflow_runs[]; .conclusion == "success")' <<<"$runs" >/dev/null; then
 		printf 'CI (%s) concluded success on a push to main at %s.\n' "$CI_WORKFLOW" "$commit"
 		return 0

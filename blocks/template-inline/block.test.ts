@@ -1,10 +1,17 @@
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
-import { Effect, Layer, Option, Schema, Stream } from "effect"
-import { BlockId, defineTask, type ViewInput } from "@runbooks/blocks-core/contract"
+import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
+import {
+  BlockId,
+  defineTask,
+  TaskFailed,
+  type TaskReads,
+  type ViewInput,
+} from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { ConfigError } from "@runbooks/core/document/configError"
+import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
 import { FileWriteError, RenderError } from "@runbooks/core/errors"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
@@ -40,18 +47,12 @@ import {
   RenderedFile,
   renderFile,
   templateInline,
+  templateInlineFile,
 } from "./block.ts"
-
-// TemplateInline through the engine, as a client drives it: the real
-// parser, the real session and its previews, over an in-memory file
-// system. The renderer is the one part stood in for (`renderer`): it fills
-// each `{{ .a.b }}` as boilerplate does, and records what it was given.
-// What boilerplate renders of the rest of a template is its own tests'.
 
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
 
-/** A task that publishes `account`, and `token`, which is sensitive: `secret`, or t0ken. */
 const publisher = defineTask({
   name: "Publish",
   since: "0.1.0",
@@ -71,15 +72,12 @@ const publisher = defineTask({
   instruction: () => [],
 })
 
-/** One render the renderer was asked for. */
 interface Rendered {
   readonly template: string
   readonly variables: Record<string, unknown>
-  /** A bounded render's time limit, which the renderer enforces. */
   readonly timeLimitMillis?: number
 }
 
-/** What the value at `.a.b` of `variables` is, as a template inserts it, or undefined. */
 const lookup = (variables: Record<string, unknown>, at: string): string | undefined => {
   let value: unknown = variables
   for (const key of at.split(".")) {
@@ -89,12 +87,6 @@ const lookup = (variables: Record<string, unknown>, at: string): string | undefi
   return typeof value === "string" ? value : JSON.stringify(value)
 }
 
-/**
- * The renderer, stood in for: each `{{ .a.b }}` filled from the variables,
- * as boilerplate does. `{{ slow }}` is a render the renderer stopped at
- * its time limit. `{{ fail }}` fails, quoting each value at the top
- * level, as boilerplate's error may.
- */
 const renderer = () => {
   const calls: Rendered[] = []
   const strict: BoilerplateRendererShape["renderFileStrict"] = (template, variables) =>
@@ -116,11 +108,9 @@ const renderer = () => {
   const shape: BoilerplateRendererShape = {
     renderFile: () => Effect.die("TemplateInline renders strictly"),
     renderFileStrict: strict,
-    // The bounded render, as strict as `strict`, its text cut at `bounds.maxChars`, as the runtime cuts it.
     renderPreview: (template, variables, bounds) =>
       template.includes("{{ huge }}")
-        ? // A render past the limit: the runtime gives a cut of its text, and its whole length.
-          Effect.succeed({
+        ? Effect.succeed({
             text: "y".repeat(Math.min(bounds.maxChars, 100)),
             length: LIMITS.maxRenderedBytes + 1,
           })
@@ -142,51 +132,74 @@ const renderer = () => {
   return { shape, calls }
 }
 
+const mint = defineTask({
+  name: "Mint",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({ marked: Schema.Boolean, value: Schema.optionalKey(Schema.String) }),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: ["process"],
+  outputs: () => ({ key: { sensitive: false } }),
+  run: (p, input) =>
+    Stream.fromEffectDrain(
+      Effect.gen(function* () {
+        const at = input.env["RUNBOOK_OUTPUT"]
+        if (at === undefined)
+          return yield* new TaskFailed({ message: "The run has no outputs file." })
+        const fs = yield* FileSystem
+        yield* fs
+          .appendFile(
+            Redacted.value(at),
+            `${p.marked ? "sensitive:" : ""}key=${p.value ?? "Mint-s3cr3t"}\n`,
+          )
+          .pipe(
+            Effect.mapError(
+              () => new TaskFailed({ message: "The outputs file could not be written." }),
+            ),
+          )
+      }),
+    ),
+  instruction: () => [],
+})
+
 interface Session {
   readonly client: EngineClient
   readonly session: SessionId
   readonly blocks: ReadonlyArray<DocumentBlock>
   readonly fs: FileSystemShape
-  /** The renders of a preview or a run, the renderer's start left out. */
   readonly renders: ReadonlyArray<Rendered>
   readonly trust: Effect.Effect<void, unknown>
   readonly view: (block: string) => Effect.Effect<BlockView, unknown>
-  /** Sets `values` in the form `block` and submits it: a reader reads a form's values as of its latest submit. */
   readonly enter: (
     block: string,
     values: Record<string, FieldValue>,
   ) => Effect.Effect<BlockStatus | undefined, unknown>
   readonly run: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
-  /** The view data of the block at `index` in the document, as the session sends it now, a `Read`'s decoded. */
   readonly viewData: (index: number) => Effect.Effect<Shown | undefined, unknown>
-  /** The view data of the block at `index` once its first read ended. */
   readonly settled: (index: number) => Effect.Effect<Shown | undefined, unknown>
 }
 
-/** The file TemplateInline shows, as its view gets it. */
 type Shown = ViewDataDecoded<RenderedFile>
 
 const decodeFile = Schema.decodeUnknownSync(RenderedFile)
 
 interface Options {
-  /** Whether the person trusts the session once it opens. */
   readonly trust?: boolean
-  /** The file system: a test that makes links gives its own. */
   readonly fs?: FileSystemShape
 }
 
-/** The folders that hold `files`, each path's parents, down from `/rb`. */
 const foldersOf = (files: ReadonlyArray<string>) =>
   files.flatMap((file) => {
     const parts = path.posix.dirname(file).split("/")
     return parts.map((_, i) => parts.slice(0, i + 1).join("/")).filter((f) => f.startsWith("/rb"))
   })
 
-/** A file system holding the runbook, in `/rb`, and the symbolic links `links` names. */
 const fileSystemOf = (runbook: string, links: Record<string, string> = {}) =>
   testFileSystem({ [RUNBOOK]: runbook }, ["/work", ...foldersOf([RUNBOOK])], links)
 
-/** A session of `runbook`, trusted unless `options.trust` is false. */
 const withSession = <A>(
   runbook: string,
   use: (s: Session) => Effect.Effect<A, unknown>,
@@ -243,7 +256,12 @@ const withSession = <A>(
       }).pipe(
         Effect.provide(
           serveEngine({
-            registry: { ...TOY_REGISTRY, TemplateInline: templateInline, Publish: publisher },
+            registry: {
+              ...TOY_REGISTRY,
+              TemplateInline: templateInline,
+              Publish: publisher,
+              Mint: mint,
+            },
             appVersion: "0.31.0",
             workingFolders: "/work",
             stateFolders: "/state",
@@ -262,7 +280,6 @@ const withSession = <A>(
   )
 }
 
-/** The errors of each block that has some: its id, and each error's code and message. */
 const errorsOf = (blocks: ReadonlyArray<DocumentBlock>): ReadonlyArray<unknown> =>
   blocks.flatMap((block) =>
     block._tag === "Misconfigured"
@@ -270,11 +287,9 @@ const errorsOf = (blocks: ReadonlyArray<DocumentBlock>): ReadonlyArray<unknown> 
       : [],
   )
 
-/** A TemplateInline with `props`, and `template` in its code fence. */
 const inline = (props: string, template: string) =>
   `<TemplateInline ${props}>\n\`\`\`yaml\n${template}\n\`\`\`\n</TemplateInline>`
 
-/** The form `app`: a Name, a Port, and a sensitive Password, each with a default. */
 const APP = [
   '<Form id="app">',
   "```yaml",
@@ -420,7 +435,6 @@ describe("a file's path in its folder", () => {
   })
 })
 
-/** The view data of a read that rendered `file`. */
 const read = (file: RenderedFile) => ({ _tag: "Read", data: file }) as const
 
 describe("TemplateInline's rendered file", () => {
@@ -455,16 +469,12 @@ describe("TemplateInline's rendered file", () => {
     )
   })
 
-  // Instruction mode asks for no trust: in a session never trusted, the
-  // display's view draws the template it gets, which must be as written.
   it("gives its view the template as written, never filled, before trust and after, and its file's name filled", async () => {
     const runbook = [PREVIEW, inline('inputsId="app"', "name: {{ .inputs.Name }}")].join("\n\n")
     const [before, after] = await withSession(
       runbook,
       (s) =>
         Effect.gen(function* () {
-          // The props the session sends each block's view filled, in place
-          // of its document's (`ShownView.props`).
           const props = Effect.map(s.client.GetSession({ session: s.session }), (got) =>
             [1, 2].map((index) => got.shown.find((shown) => shown.index === index)?.props),
           )
@@ -480,8 +490,6 @@ describe("TemplateInline's rendered file", () => {
       template: "name: {{ .inputs.Name }}\nport: {{ .Port }}\npassword: {{ .inputs.Password }}",
       outputPath: "edge/app.yaml",
     }
-    // The second reads a value only in its template, so the session sends
-    // none: its view gets its document's props.
     expect(before).toEqual([sent, undefined])
     expect(after).toEqual([sent, undefined])
   })
@@ -593,7 +601,6 @@ describe("TemplateInline's render of its file", () => {
     roots: { runbook: "/rb", working: "/work", generated: "/work/generated" },
     repository: Option.none(),
   }
-  /** `renderFile` of `template` with a renderer that answers `render`, and the bounds each render asked for. */
   const rendered = async (
     template: string,
     render: BoilerplateRendererShape["renderPreview"],
@@ -639,7 +646,6 @@ describe("TemplateInline's render of its file", () => {
     const straddles = "y".repeat(MAX_PREVIEW_CHARS - 1) + "\u{1F600}" + "z"
     const left = { text: "y".repeat(MAX_PREVIEW_CHARS - 1), cut: 3 }
     expect(shownPreview(straddles)).toEqual(left)
-    // As the renderer gives it: cut at the bound, inside the emoji, with the whole length.
     expect(shownPreview(straddles.slice(0, MAX_PREVIEW_CHARS), straddles.length)).toEqual(left)
     expect(shownPreview("short")).toEqual({ text: "short" })
   })
@@ -670,8 +676,6 @@ describe("TemplateInline's render of its file", () => {
     expect(long).toEqual({ _tag: "Failed", file: "f.txt", message: "e".repeat(MAX_PREVIEW_CHARS) })
   })
 
-  // Generate writes what the template gives. What a person or an agent reads of it shows each
-  // character a reader doesn't see, so the file shown is the file written.
   it("marks each invisible character in the text, the file's name and a failure's message, and fits the marks in `MAX_PREVIEW_CHARS`", async () => {
     const [file] = await rendered(
       "t",
@@ -688,14 +692,12 @@ describe("TemplateInline's render of its file", () => {
       Effect.fail(new RenderError({ message: "bad\u0007bell" })),
     )
     expect(failed).toEqual({ _tag: "Failed", file: "f.txt", message: "bad[U+0007]bell" })
-    // A mark that would pass the bound goes, with its character, which the cut counts.
     expect(shownPreview(`${"x".repeat(MAX_PREVIEW_CHARS - 4)}\u200B`)).toEqual({
       text: "x".repeat(MAX_PREVIEW_CHARS - 4),
       cut: 1,
     })
   })
 
-  // Copy raw file puts the file on the clipboard: the marks are no part of it.
   it("gives the file's own text beside the text it shows when the file holds an invisible character, and none when it holds none", async () => {
     const [marked] = await rendered("t", () =>
       Effect.succeed({ text: "a\u200Bb\n", length: 4, millis: 1 }),
@@ -710,7 +712,6 @@ describe("TemplateInline's render of its file", () => {
       Effect.succeed({ text: "a\tb\n", length: 4, millis: 1 }),
     )
     expect(plain).toEqual({ _tag: "Rendered", file: "f.txt", text: "a\tb\n" })
-    // A file cut to show is no file to copy.
     const [cut] = await rendered("t", () =>
       Effect.succeed({ text: "a\u200B".repeat(5), length: 12, millis: 1 }),
     )
@@ -718,7 +719,6 @@ describe("TemplateInline's render of its file", () => {
     expect(cut).not.toHaveProperty("raw")
   })
 
-  // The template it renders is its code fence's text and a line break.
   it("renders a template of `MAX_PREVIEW_CHARS`, its line break counted, and none longer", async () => {
     const at = await rendered("z".repeat(MAX_PREVIEW_CHARS - 1), (template) =>
       Effect.succeed({ text: template.slice(0, 3), length: 3, millis: 1 }),
@@ -770,7 +770,6 @@ describe("TemplateInline's Generate", () => {
   })
 
   it("writes the whole file, longer than its preview shows", async () => {
-    // A runbook can't hold a template that long, so a value fills it out.
     const word = "y".repeat(1000)
     const form = `<Form id="long">\n\`\`\`yaml\n- name: Word\n  type: string\n  default: ${word}\n\`\`\`\n</Form>`
     const uses = Math.ceil(MAX_PREVIEW_CHARS / word.length) + 1
@@ -850,7 +849,6 @@ describe("TemplateInline's Generate", () => {
     )
     expect(changes).toEqual([
       [{ path: expect.stringMatching(/\/generated\/template\.txt$/), change: "modified" }],
-      // Its code fence's text and a line break, as a text file ends.
       "a\n",
     ])
   })
@@ -913,13 +911,11 @@ describe("TemplateInline's Generate", () => {
       },
     })
     expect(written).toBe(false)
-    // Each render of it, the preview's and the run's, within the same limit.
     const limits = renders.map(({ timeLimitMillis }) => timeLimitMillis)
     expect(limits.length).toBeGreaterThan(1)
     expect(limits).toEqual(limits.map(() => LIMITS.previewTimeLimitMillis))
   })
 
-  // Each path a value fills shows it redacted (the next test's).
   it("refuses a path a value fills to leave its folder or go into .git, and one a value leaves empty, writing nothing", async () => {
     const runbook = [
       '<Form id="where">\n```yaml\n- name: Dir\n  type: string\n  default: x\n```\n</Form>',
@@ -949,7 +945,6 @@ describe("TemplateInline's Generate", () => {
           _tag: "PathOutsideRoot",
           root: "generated",
           path: "<redacted>/hooks/post-commit",
-          // The `.git` is the value Dir, so it shows redacted.
           message: expect.stringContaining("a path into no folder named <redacted>"),
         }),
       },
@@ -982,9 +977,6 @@ describe("TemplateInline's Generate", () => {
     ])
   })
 
-  // Row 4u: a cloned repository is no one's review, and a link it holds can
-  // lead the file into its `.git`, where git reads it as config or runs it
-  // as a hook at the next commit.
   it("refuses a file a link in the repository leads into its .git, and writes nothing there", async () => {
     const runbook = [
       '<Clone id="infra" url="https://example.com/infra.git" />',
@@ -1053,13 +1045,11 @@ describe("TemplateInline's Generate", () => {
     expect(written).toBe(false)
   })
 
-  // The path a value fills holds the value: a refusal shows it `<redacted>`,
-  // as the run's values don't say which one is sensitive.
-  it("shows a refused path with each value in it redacted, a sensitive one among them, whichever check refuses it or the write fails", async () => {
+  it("shows a refused path with each value in it redacted, whichever check refuses it or the write fails", async () => {
     const SECRET = "FAKESECRET1234"
     const runbook = [
       '<Clone id="infra" url="https://example.com/infra.git" />',
-      '<Form id="where">\n```yaml\n- name: Dir\n  type: string\n  sensitive: true\n  default: x\n```\n</Form>',
+      '<Form id="where">\n```yaml\n- name: Dir\n  type: string\n  default: x\n```\n</Form>',
       inline(
         'id="gen" inputsId="where" outputPath="{{ .inputs.Dir }}/config" generateFile target="worktree" repository="infra"',
         "a",
@@ -1069,12 +1059,10 @@ describe("TemplateInline's Generate", () => {
     const base = fileSystemOf(runbook, links)
     const fs: FileSystemShape = {
       ...base,
-      // As if out-<secret> were a link out of the repository.
       isContainedInReal: (file, container) =>
         file.includes(`out-${SECRET}`)
           ? Effect.succeed(false)
           : base.isContainedInReal(file, container),
-      // As if ro-<secret> were a folder of the repository no one may write in.
       copyFile: (from, to) =>
         to.includes(`ro-${SECRET}`)
           ? Effect.fail(new FileWriteError({ path: to, cause: "read-only" }))
@@ -1131,13 +1119,11 @@ describe("TemplateInline's Generate", () => {
     expect(said.join("\n")).not.toContain(SECRET)
   })
 
-  // A block's output fills the path as a form's value does, and the refusal
-  // shows it `<redacted>` the same way.
-  it("shows a refused path a sensitive output fills redacted", async () => {
+  it("shows a refused path an output fills redacted", async () => {
     const SECRET = "FAKESECRET1234"
     const runbook = [
-      `<Publish id="account" secret="../${SECRET}" />`,
-      inline('id="gen" outputPath="{{ .outputs.account.token }}/config" generateFile', "a"),
+      `<Mint id="account" marked={false} value="../${SECRET}" />`,
+      inline('id="gen" outputPath="{{ .outputs.account.key }}/config" generateFile', "a"),
     ].join("\n\n")
     const ran = await withSession(runbook, (s) => Effect.andThen(s.run("account"), s.run("gen")))
     expect(ran).toEqual({
@@ -1160,7 +1146,6 @@ describe("TemplateInline's Generate", () => {
     const base = fileSystemOf(runbook)
     const fs: FileSystemShape = {
       ...base,
-      // As if generated/link.txt were a link out of the folder.
       isContainedInReal: (file, container) =>
         file.endsWith("/link.txt")
           ? Effect.succeed(false)
@@ -1181,9 +1166,6 @@ describe("TemplateInline's Generate", () => {
     expect(written).toBe(false)
   })
 
-  // Today's TemplateInline with generateFile wrote on mount and as values
-  // changed (behaviour change `generateButton`), and generateFile="false"
-  // wrote too (`generateFileFalse`).
   it('writes only when run: not when the runbook opens, nor once trusted, nor as a value changes, nor with generateFile="false"', async () => {
     const runbook = [
       APP,
@@ -1209,7 +1191,6 @@ describe("TemplateInline's Generate", () => {
 })
 
 describe("TemplateInline's Update", () => {
-  /** The block's next files once the engine has rendered them, and `done` holds of them. */
   const nextFilesOf = (s: Session, block: string, done: (got: NextFiles) => boolean) =>
     Effect.gen(function* () {
       const at = s.blocks.findIndex(({ id }) => id === block)
@@ -1271,7 +1252,6 @@ describe("TemplateInline's instruction", () => {
     ])
   })
 
-  // Instruction mode asks for no trust: in a session never trusted, no file is drawn above.
   it("gives the template to fill in, and its path as written, when the session reads no view data", async () => {
     const instruction = await withSession(
       [
@@ -1297,5 +1277,372 @@ describe("TemplateInline's instruction", () => {
         code: "name: {{ .inputs.Name }}\npassword: {{ .inputs.Password }}",
       },
     ])
+  })
+})
+
+describe("TemplateInline's outputPath that reads a sensitive value", () => {
+  const KEYS = [
+    '<Form id="keys">',
+    "```yaml",
+    "- name: Token",
+    "  type: string",
+    "  sensitive: true",
+    "  default: Tok-s3cr3t",
+    "- name: Shout",
+    "  type: string",
+    "  default: '{{ .Token | upper }}'",
+    "- name: Plain",
+    "  type: string",
+    "  default: plain",
+    "```",
+    "</Form>",
+  ].join("\n")
+
+  const AT_LOAD: Readonly<
+    Record<string, { readonly path: string; readonly reads?: string; readonly generate?: false }>
+  > = {
+    gen_field: { path: "{{ .inputs.Token }}.yaml", reads: ".inputs.Token" },
+    gen_part: { path: "app-{{ .inputs.Token }}.yaml", reads: ".inputs.Token" },
+    gen_derived_folder: { path: "{{ .inputs.Shout }}/app.yaml", reads: ".inputs.Shout" },
+    gen_output: { path: "{{ .outputs.account.token }}.yaml", reads: ".outputs.account.token" },
+    gen_plain: { path: "{{ .inputs.Plain }}.yaml" },
+    gen_content: { path: "app.yaml" },
+    shown_only: { path: "{{ .inputs.Token }}.yaml", generate: false },
+  }
+
+  const LOAD_RUNBOOK = [
+    KEYS,
+    '<Publish id="account" />',
+    ...Object.entries(AT_LOAD).map(([id, { path: written, generate }]) =>
+      inline(
+        `id="${id}" inputsId="keys" outputPath="${written}"${generate === false ? "" : " generateFile"}`,
+        "token: {{ .inputs.Token }}",
+      ),
+    ),
+  ].join("\n\n")
+
+  it("is a configuration error at load for a generated file's path that reads a sensitive field, a field one derives, or a declared sensitive output, naming the path as written and the value it reads", async () => {
+    const errors = await withSession(LOAD_RUNBOOK, (s) => Effect.succeed(errorsOf(s.blocks)))
+    const found = new Map(errors as ReadonlyArray<[string, ReadonlyArray<[string, string]>]>)
+    expect(
+      Object.entries(AT_LOAD).map(([id, { path: written, reads }]) => {
+        const listed = found.get(id) ?? []
+        return {
+          id,
+          codes: listed.map(([code]) => code),
+          missing:
+            reads === undefined
+              ? []
+              : [written, reads, "sensitive"].filter(
+                  (part) => !listed.some(([, message]) => message.includes(part)),
+                ),
+        }
+      }),
+    ).toEqual(
+      Object.entries(AT_LOAD).map(([id, { reads }]) => ({
+        id,
+        codes: reads === undefined ? [] : ["badProp"],
+        missing: [],
+      })),
+    )
+  })
+
+  const IN_CONDITIONS: Readonly<
+    Record<string, { readonly path: string; readonly reads?: string }>
+  > = {
+    cond_condition: {
+      path: "{{ if .inputs.Token }}a{{ else }}b{{ end }}.yaml",
+      reads: ".inputs.Token",
+    },
+    cond_compare: {
+      path: "{{ if eq .inputs.Token .inputs.Plain }}a{{ else }}b{{ end }}.yaml",
+      reads: ".inputs.Token",
+    },
+    cond_taken_arm: {
+      path: "{{ if .inputs.Plain }}{{ .inputs.Token }}{{ else }}b{{ end }}.yaml",
+      reads: ".inputs.Token",
+    },
+    cond_other_arm: {
+      path: "{{ if .inputs.Plain }}a{{ else }}{{ .inputs.Token }}{{ end }}.yaml",
+      reads: ".inputs.Token",
+    },
+    cond_else_if_arm: {
+      path: "{{ if .inputs.Plain }}a{{ else if .inputs.Plain }}{{ .outputs.account.token }}{{ else }}b{{ end }}.yaml",
+      reads: ".outputs.account.token",
+    },
+    cond_plain: {
+      path: "{{ if .inputs.Plain }}{{ .inputs.Plain }}{{ else }}b{{ end }}.yaml",
+    },
+    cond_plain_compare: {
+      path: "{{ if eq .inputs.Plain .inputs.Plain }}a{{ else }}b{{ end }}.yaml",
+    },
+  }
+
+  it("is a configuration error at load when a condition or any arm of an if in a generated file's path reads a sensitive value, though the arm isn't the one taken, and none for an if that reads plain values only", async () => {
+    const runbook = [
+      KEYS,
+      '<Publish id="account" />',
+      ...Object.entries(IN_CONDITIONS).map(([id, { path: written }]) =>
+        inline(`id="${id}" inputsId="keys" outputPath="${written}" generateFile`, "a"),
+      ),
+    ].join("\n\n")
+    const errors = await withSession(runbook, (s) => Effect.succeed(errorsOf(s.blocks)))
+    const found = new Map(errors as ReadonlyArray<[string, ReadonlyArray<[string, string]>]>)
+    expect(
+      Object.entries(IN_CONDITIONS).map(([id, { reads }]) => {
+        const listed = found.get(id) ?? []
+        return {
+          id,
+          codes: listed.map(([code]) => code),
+          readsIt:
+            reads === undefined ? true : listed.some(([, message]) => message.includes(reads)),
+          sensitive: listed.every(([, message]) => message.includes("sensitive")),
+        }
+      }),
+    ).toEqual(
+      Object.entries(IN_CONDITIONS).map(([id, { reads }]) => ({
+        id,
+        codes: reads === undefined ? [] : ["badProp"],
+        readsIt: true,
+        sensitive: true,
+      })),
+    )
+  })
+
+  it("quotes a path that reads a sensitive value marked and cut, however it is written", async () => {
+    const hidden = `${String.fromCodePoint(0x202e)}a${String.fromCodePoint(0x200b)}b`
+    const messages = await withSession(
+      [
+        KEYS,
+        inline(
+          `id="gen" inputsId="keys" outputPath="${hidden}${"x".repeat(3_000)}/{{ .inputs.Token }}.yaml" generateFile`,
+          "plain",
+        ),
+      ].join("\n\n"),
+      (s) =>
+        Effect.succeed(
+          s.blocks.flatMap((block) =>
+            block._tag === "Misconfigured" ? block.errors.map((error) => error.message) : [],
+          ),
+        ),
+    )
+    expect(messages.some((message) => message.includes(".inputs.Token"))).toBe(true)
+    expect(
+      messages.map((message) => ({
+        long: message.length > 2_000,
+        invisible: INVISIBLE_CHARACTER.test(message),
+        breaks: /[\n\r\t]/.test(message),
+      })),
+    ).toEqual(messages.map(() => ({ long: false, invisible: false, breaks: false })))
+  })
+
+  it("shows a file's path that reads a sensitive value, in a block that writes none, without the value", async () => {
+    const at = LOAD_RUNBOOK.split("\n\n").findIndex((part) => part.includes('id="shown_only"'))
+    const shown = await withSession(LOAD_RUNBOOK, (s) => s.settled(at))
+    expect(shown).toMatchObject({
+      _tag: "Read",
+      data: { _tag: "Rendered", file: "<redacted>.yaml" },
+    })
+    expect(JSON.stringify(shown)).not.toContain("Tok-s3cr3t")
+  })
+
+  it("fails Generate before writing when a script marks the output its path reads sensitive, naming the path and the value it reads, never the value", async () => {
+    const seen = await withSession(
+      [
+        '<Mint id="mint" marked={true} />',
+        inline(
+          'id="gen" outputPath="out/{{ .outputs.mint.key }}.yaml" generateFile',
+          "plain: text",
+        ),
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("mint")
+          const ended = yield* s.run("gen")
+          return {
+            ended,
+            wrote: yield* s.fs.exists(`${generatedOf(s)}/out`),
+            view: JSON.stringify(yield* s.view("gen")),
+          }
+        }),
+    )
+    const message = seen.ended?._tag === "Failed" ? seen.ended.error.message : ""
+    expect({
+      status: seen.ended?._tag,
+      wrote: seen.wrote,
+      missing: ["out/{{ .outputs.mint.key }}.yaml", ".outputs.mint.key", "sensitive"].filter(
+        (part) => !message.includes(part),
+      ),
+      leaks: [message, seen.view].some((text) => text.includes("Mint-s3cr3t")),
+    }).toEqual({ status: "Failed", wrote: false, missing: [], leaks: false })
+  })
+})
+
+describe("TemplateInline's file path, filled at a run", () => {
+  const MAPPED = [
+    '<Form id="m">',
+    "```yaml",
+    "- name: M",
+    "  type: map",
+    "  default:",
+    "    name: ana",
+    "```",
+    "</Form>",
+  ].join("\n")
+
+  const generated = (written: string) =>
+    withSession(
+      [MAPPED, inline(`id="gen" inputsId="m" outputPath="${written}" generateFile`, "t")].join(
+        "\n\n",
+      ),
+      (s) =>
+        Effect.gen(function* () {
+          const ended = yield* s.run("gen")
+          return {
+            ended,
+            wrote: yield* s.fs.exists(generatedOf(s)),
+            files: asTask(yield* s.view("gen")).files,
+          }
+        }),
+    )
+
+  it("refuses a run whose path reads a key a map field lacks, naming the field, and writes nothing", async () => {
+    const { ended, wrote } = await generated("{{ .inputs.M.k }}/f.txt")
+    expect({ ended, wrote }).toEqual({
+      ended: { _tag: "Blocked", by: [{ _tag: "EmptyInput", block: blockId("m"), input: "M.k" }] },
+      wrote: false,
+    })
+  })
+
+  it("writes the path an if takes for a key a map field lacks", async () => {
+    const { ended, files } = await generated("{{ if .inputs.M.k }}yes{{ else }}no{{ end }}/f.txt")
+    expect(ended).toEqual({ _tag: "Done", outcome: "success" })
+    expect(files).toEqual([
+      { path: expect.stringMatching(/\/generated\/no\/f\.txt$/), change: "created" },
+    ])
+  })
+
+  describe("rendered from the reads it is given", () => {
+    const attempt = (outputPath: string, reads: Partial<TaskReads>) => {
+      const fs = fileSystemOf("")
+      return Effect.runPromise(
+        Effect.gen(function* () {
+          const props = { template: "t", outputPath, generateFile: true as const }
+          const given: TaskReads = {
+            values: new Map(),
+            outputs: new Map(),
+            files: new Map(),
+            fileBytes: new Map(),
+            ...reads,
+          }
+          const failure = yield* Effect.flip(
+            templateInlineFile.renderOutput!(props, given, "/work/generated"),
+          )
+          return {
+            message: "message" in failure ? failure.message : "",
+            wrote: yield* fs.exists("/work/generated"),
+          }
+        }).pipe(
+          Effect.provide(Layer.succeed(FileSystem, fs)),
+          Effect.provide(Layer.succeed(BoilerplateRenderer, renderer().shape)),
+        ),
+      )
+    }
+    const pendingName = {
+      values: new Map([["Name", Redacted.make("edge")]]),
+      pending: new Set(["Name"]),
+    }
+    const pendingNoValue = { pending: new Set(["Name"]) }
+    const produced = (outputPath: string, reads: Partial<TaskReads>, at: string) => {
+      const fs = fileSystemOf("")
+      return Effect.runPromise(
+        Effect.gen(function* () {
+          const props = { template: "t", outputPath, generateFile: true as const }
+          yield* templateInlineFile.renderOutput!(
+            props,
+            {
+              values: new Map(),
+              outputs: new Map(),
+              files: new Map(),
+              fileBytes: new Map(),
+              ...reads,
+            },
+            "/work/generated",
+          )
+          return yield* fs.readFile(`/work/generated/${at}`)
+        }).pipe(
+          Effect.provide(Layer.succeed(FileSystem, fs)),
+          Effect.provide(Layer.succeed(BoilerplateRenderer, renderer().shape)),
+        ),
+      )
+    }
+    const owner = {
+      values: new Map([["M", Redacted.make({ name: "ana" })]]),
+    }
+
+    it("fails a path that reads a key a map field lacks, naming the read, with no braces, and writes nothing", async () => {
+      const seen = await attempt("{{ .inputs.M.k }}/f.txt", owner)
+      expect(seen).toEqual({
+        message: "The file's path reads `.inputs.M.k`, which has no value.",
+        wrote: false,
+      })
+    })
+
+    it("fails a path whose if reads a field not done, saying so, not that it has no value, and writes nothing", async () => {
+      const seen = await attempt("{{ if .inputs.Name }}a{{ else }}b{{ end }}/f.txt", pendingName)
+      expect(seen).toEqual({
+        message: "The file's path reads `.inputs.Name`, which is not done.",
+        wrote: false,
+      })
+    })
+
+    it("fails a path that reads a pending field plainly with no value yet, as not done, and writes nothing", async () => {
+      const seen = await attempt("{{ .inputs.Name }}/f.txt", pendingNoValue)
+      expect(seen).toEqual({
+        message: "The file's path reads `.inputs.Name`, which is not done.",
+        wrote: false,
+      })
+    })
+
+    it("fails a path whose if reads a pending field with no value yet, as not done, and writes nothing", async () => {
+      const seen = await attempt("{{ if .inputs.Name }}a{{ else }}b{{ end }}/f.txt", pendingNoValue)
+      expect(seen).toEqual({
+        message: "The file's path reads `.inputs.Name`, which is not done.",
+        wrote: false,
+      })
+    })
+
+    it("writes to the path a plain read of a pending field fills when it holds a value", async () => {
+      const text = await produced("{{ .inputs.Name }}/f.txt", pendingName, "edge/f.txt")
+      expect(text).toBe("t\n")
+    })
+
+    it("fails a path that reads a field neither pending nor held, plainly or in an if, as having no value, and writes nothing", async () => {
+      const plain = await attempt("{{ .inputs.Name }}/f.txt", {})
+      const decided = await attempt("{{ if .inputs.Name }}a{{ else }}b{{ end }}/f.txt", {})
+      const message = "The file's path reads `.inputs.Name`, which has no value."
+      expect([plain, decided]).toEqual([
+        { message, wrote: false },
+        { message, wrote: false },
+      ])
+    })
+
+    it("fails a path whose if reads an output its block hasn't given, as not done", async () => {
+      const seen = await attempt("{{ if .outputs.account.token }}a{{ else }}b{{ end }}/f.txt", {})
+      expect(seen).toEqual({
+        message: "The file's path reads `.outputs.account.token`, which is not done.",
+        wrote: false,
+      })
+    })
+
+    it("says both in one message for a path that reads an absent value and a field not done", async () => {
+      const seen = await attempt(
+        "{{ .inputs.Gone }}/{{ if .inputs.Name }}a{{ else }}b{{ end }}.txt",
+        pendingName,
+      )
+      expect(seen.message).toBe(
+        "The file's path reads `.inputs.Gone`, which has no value and `.inputs.Name`, which is not done.",
+      )
+    })
   })
 })

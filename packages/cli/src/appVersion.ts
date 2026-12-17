@@ -1,9 +1,3 @@
-/**
- * This build's version, the app's: the CLI ships with the app. `main.ts`
- * imports it as a Bun macro, so it is read from the repository's
- * `package.json` when the entry point is transpiled, and a compiled binary
- * carries the string, not the file.
- */
 import { readFileSync } from "node:fs"
 import path from "node:path"
 

@@ -1,35 +1,3 @@
-/**
- * The credential client: a `CredentialProvider` backed by a credential
- * plugin (`plugin/credential.schema.json`), through the transport owner
- * (`PluginProcess`). The engine sees the same provider an in-process one
- * gives it, and never JSON-RPC.
- *
- * The plugin's process:
- * - One per credential block: the engine opens one provider per block, and
- *   a block fixes the plugin and its levels. It starts on the provider's
- *   first call, which the engine makes only once the person trusts the
- *   runbook, so nothing starts before trust.
- * - It lives in a scope of its own inside the one the provider was opened
- *   in, so closing the block's scope, or the session, ends it.
- * - It ends after `signOut`, after a sign-in given up (closing standard
- *   input is the protocol's only cancel), and when the transport ends it.
- *   The next call starts a fresh one, which must describe the same levels,
- *   names and requirements as the first.
- * - It runs with `ProviderConfig.environment`, which the engine builds, and
- *   nothing else of the app's environment.
- *
- * The three secret rules, as the client holds a plugin to them:
- * 1. Only `env` returns secret values, and they are `Redacted` from the
- *    moment they arrive. A value that holds a secret the client knows must
- *    be marked sensitive.
- * 2. A secret the person types goes only into `signIn`'s params.
- * 3. A value marked `file` is a path inside the block's state directory,
- *    which only its owner can read.
- * No identity, target, prompt or error may carry a secret the client knows:
- * one typed into a secret field, one sent in a values source as secret, or
- * one `env` returned as sensitive. A call that breaks a rule fails with
- * `providerFailed`, and the message names what broke it, never the value.
- */
 import path from "node:path"
 import { Effect, Exit, Layer, Option, Redacted, Schema, Scope, Semaphore, Stream } from "effect"
 import {
@@ -74,36 +42,19 @@ import { holdsInvisibleCharacter } from "../document/invisible.ts"
 import { shownTargetName } from "./lifecycle.ts"
 import { isOwnerOnly, modeText } from "./stateDir.ts"
 
-/**
- * How long the app waits for each method's answer, in milliseconds. The
- * owner sends them in `configure` (`callTimeoutsMillis`) and ends the
- * session when one runs out. Each plugin's own timeouts must fit under
- * these: it answers `timedOut` at least a second before its method's
- * limit, so the person sees why, and the session goes on.
- */
+/** Each plugin answers `timedOut` at least a second before its method's limit here. */
 export const CREDENTIAL_LIMITS = {
   configure: 30_000,
   detect: 120_000,
   targets: 120_000,
   select: 120_000,
-  /**
-   * The plugin gives up on the targets it has not heard about 30 seconds
-   * in, and answers each `unknown`, so this is 15 seconds past that.
-   */
   reach: 45_000,
   env: 120_000,
   signOut: 60_000,
-  /** A device code lives about ten minutes, and a person may be slow to start. */
   signIn: 15 * 60_000,
-  /** A person signs in again to one more tenant, on the same terms as signing in. */
   signInTo: 15 * 60_000,
 } as const
 
-/**
- * The longest one provider call can take through the client: its own limit,
- * and starting the plugin again before it. The engine waits longer than
- * this, so a plugin's own `timedOut` reaches the person first.
- */
 export const CREDENTIAL_CALL_BOUNDS = {
   call:
     CREDENTIAL_LIMITS.configure +
@@ -141,7 +92,6 @@ const SignInTo: StreamMethod<Wire.SignInToParams, Wire.SignInPrompt, Wire.SignIn
 const Env = method("env", Schema.Struct({}), Wire.EnvResult)
 const SignOut = method("signOut", Schema.Struct({}), Wire.SignOutResult)
 
-/** The credential kind, as the owner needs it. */
 export const CREDENTIAL_PROTOCOL: PluginProtocol<
   Wire.ErrorKind,
   Wire.ConfigureParams,
@@ -153,20 +103,9 @@ export const CREDENTIAL_PROTOCOL: PluginProtocol<
   methods: [Detect, SignIn, Targets, Select, Reach, SignInTo, Env, SignOut],
 }
 
-/**
- * What a plugin started again must describe as the first did: what the
- * engine took from the first. Its methods may differ: a field's choices
- * follow the person's config files, and a tool installed since makes a
- * method available.
- */
 const fixedPartOf = (info: ProviderInfo) =>
   JSON.stringify({ levels: info.levels, names: info.names, requirements: info.requirements })
 
-/**
- * Every string in `value`, object keys included, as the plugin sent it: a
- * secret scan reads these, not JSON text, where `"`, `\` and control
- * characters are escaped.
- */
 export const stringsIn = (value: unknown): ReadonlyArray<string> => {
   const found: Array<string> = []
   const seen = new Set<object>()
@@ -185,28 +124,17 @@ export const stringsIn = (value: unknown): ReadonlyArray<string> => {
   return found
 }
 
-/** The most ids one `reach` takes, as the wire's `reachParams.ids` allows. */
 export const MAX_REACH_IDS = 100
 
-/** The most secrets one provider remembers to look for; the oldest go first. */
 const MAX_KNOWN_SECRETS = 256
 
 type Session = PluginSession<Wire.ErrorKind, Wire.ConfigureResult>
 
-/** A session, with the scope that ends it and what it described. */
 interface Running {
   readonly session: Session
   readonly scope: Scope.Closeable
 }
 
-/**
- * What a plugin that stopped last wrote to standard error, as a failure
- * quotes it (quoteLines), with the token shapes and registered tokens
- * redactSecrets knows taken out. Empty when it wrote nothing. Where the
- * transport cut it (`cut`), its first line may be part of one, part of a
- * secret too, which no scan can tell: that line is left out. A secret the
- * provider knows is looked for after, in the message and in all it kept.
- */
 const lastWritten = (stderr: string, cut: boolean): string => {
   const written = (cut ? stderr.slice(stderr.indexOf("\n") + 1 || stderr.length) : stderr).trimEnd()
   if (written === "") return ""
@@ -214,35 +142,18 @@ const lastWritten = (stderr: string, cut: boolean): string => {
   return ` It last wrote to standard error:\n${lines.join("\n")}`
 }
 
-/**
- * A protocol version a failure quotes as the plugin offered it: a number of
- * up to four digits. Any other version is text the plugin chose, and the
- * failure says "another protocol version" instead.
- */
 const QUOTED_VERSION = /^\d{1,4}$/u
 
 const KIB = 1024
 const MIB = 1024 * KIB
 
-/** `bytes` as a person reads a size: in MiB from one MiB, in KiB from one KiB, to a tenth. */
 const sizeText = (bytes: number): string => {
   const [unit, size] = bytes >= MIB ? ["MiB", MIB] : bytes >= KIB ? ["KiB", KIB] : ["bytes", 1]
   return `${Number((bytes / size).toFixed(1))} ${unit}`
 }
 
-/**
- * What a person does after a plugin passed a limit: the session ended, so
- * the next call starts the plugin again, and one that passes it again has
- * a bug to report.
- */
 const PAST_A_LIMIT = `so Runbooks stopped it. Try again, and if it happens again, report it at ${ISSUES_URL}.`
 
-/**
- * The message of a transport error: what happened, and for a plugin that
- * stopped, what it last wrote to standard error. No other line the plugin
- * wrote: one that broke the protocol may be anything. The protocol version
- * it offered only as QUOTED_VERSION allows.
- */
 const transportMessage = (plugin: string, error: PluginTransportError): string => {
   const name = `The ${plugin} credential plugin`
   switch (error._tag) {
@@ -280,17 +191,6 @@ const decodeIdentity = Schema.decodeUnknownEffect(Schema.toCodecJson(Identity))
 const decodeInfo = Schema.decodeUnknownEffect(Schema.toCodecJson(ProviderInfo))
 const decodeExpiry = Schema.decodeUnknownEffect(Schema.toCodecJson(Schema.DateTimeUtc))
 
-/**
- * The target an `interactionRequired` names, as the app takes it: its id
- * and level are what the provider is asked about, so one the app would not
- * ask about (past `MAX_REACH_ID` characters, empty, or with a control or
- * invisible character) names nothing, and the error is a refusal as any
- * other. Its name, which a person reads, is marked and cut
- * (`shownTargetName`). The provider's line may be a megabyte, and each
- * client gets what is kept here. `data` is what the error holds beyond its
- * kind, which the transport takes out of it; the wire's type has the kind,
- * so it is put back.
- */
 function interactionOf(data: {
   readonly [field: string]: unknown
 }): NonNullable<CredentialError["interaction"]> | undefined {
@@ -312,10 +212,6 @@ function interactionOf(data: {
   return { level, id, ...(name === undefined ? {} : { name: shownTargetName(name) }) }
 }
 
-/**
- * Opens the provider of the credential block `config` serves, backed by
- * the plugin named `plugin`. It starts nothing: the first call does.
- */
 export const openPluginProvider = (
   plugin: string,
   config: ProviderConfig,
@@ -326,9 +222,7 @@ export const openPluginProvider = (
     const scope = yield* Effect.scope
     const starting = yield* Semaphore.make(1)
     let running: Running | undefined
-    /** What the latest session described: a later one must give the same levels, names and requirements. */
     let described: ProviderInfo | undefined
-    /** Secrets the client knows and looks for: typed into a secret field, sent as secret in detect, or returned sensitive by env. */
     const secrets: Array<Redacted.Redacted<string>> = []
 
     const failed = (message: string) => new CredentialError({ kind: "providerFailed", message })
@@ -340,18 +234,15 @@ export const openPluginProvider = (
       secrets.push(Redacted.make(value))
       if (secrets.length > MAX_KNOWN_SECRETS) secrets.shift()
     }
-    /** Whether any string in `value` holds a secret the client knows. */
     const holdsSecret = (value: unknown) => {
       const strings = stringsIn(value)
       return secrets.some((known) => strings.some((text) => text.includes(Redacted.value(known))))
     }
-    /** Fails when any string in `value` holds a secret the client knows; `what` says where. */
     const noSecretIn = (what: string, value: unknown) =>
       holdsSecret(value)
         ? Effect.fail(failed(`${name} put a secret in ${what}, so the app refused it.`))
         : Effect.void
 
-    /** Ends the running session, if it is still `which`. The next call starts another. */
     const retire = (which: Running | undefined) =>
       Effect.suspend(() => {
         if (which === undefined || running !== which) return Effect.void
@@ -370,11 +261,6 @@ export const openPluginProvider = (
       settings: config.settings,
     })
 
-    /**
-     * The running session, or a new one: the plugin started, configured and
-     * checked. A session whose plugin stopped since the last call is retired
-     * first, so the call goes to a new one, not to the one that stopped.
-     */
     const ensure: Effect.Effect<Running, CredentialError> = starting.withPermit(
       Effect.gen(function* () {
         if (running !== undefined) {
@@ -407,19 +293,15 @@ export const openPluginProvider = (
       }),
     )
 
-    /** A remote error, its kind as the plugin sent it, or `unknown`; a transport error, `providerFailed`. */
     const errorOf = (
       error: PluginTransportError | PluginRemoteError<Wire.ErrorKind>,
     ): CredentialError => {
       if (error._tag !== "PluginRemoteError") {
-        // A plugin that stopped is quoted: what it wrote may hold a secret the client knows.
-        // The quote's line bound may cut one in two, so all it kept is scanned too.
         const message = transportMessage(plugin, error)
         return holdsSecret([message, error._tag === "PluginExited" ? error.stderr : ""])
           ? failed(`${name} failed, and what it said held a secret, so the app does not show it.`)
           : failed(message)
       }
-      // rawKind too: a kind this app does not know is quoted in the message.
       if (holdsSecret([error.message, error.data, error.rawKind]))
         return failed(`${name} put a secret in an error, so the app does not show it.`)
       const message =
@@ -443,10 +325,6 @@ export const openPluginProvider = (
       })
     }
 
-    /**
-     * Runs `use` on a session. A transport error, or a call given up, has
-     * ended the session, so the next call starts another.
-     */
     const withSession = <A>(
       use: (
         session: Session,
@@ -535,7 +413,6 @@ export const openPluginProvider = (
       }
     }
 
-    /** Checks a value marked `file`: an absolute path inside the state directory, owner-only. */
     const checkFile = (value: Wire.EnvValue) =>
       Effect.gen(function* () {
         const where = `${name} named ${value.name} a credential file`
@@ -560,7 +437,6 @@ export const openPluginProvider = (
     const envOf = (wire: Wire.EnvResult) =>
       Effect.gen(function* () {
         const info = described
-        // First, so a plain copy of one in the same answer is refused too.
         for (const value of wire.values) if (value.sensitive) remember(value.value)
         const seen = new Set<string>()
         for (const value of wire.values) {
@@ -611,13 +487,6 @@ export const openPluginProvider = (
         }
       })
 
-    /**
-     * What a call that shows the person prompts gives the engine: each
-     * prompt, then what `ended` makes of the plugin's result, and a plugin's
-     * error as the engine's. Closed before the plugin answered, the call was
-     * given up or broke a rule; either way the session is over, and the next
-     * call starts another.
-     */
     const prompting = <R, E>(
       current: Running,
       stream: Stream.Stream<
@@ -626,7 +495,6 @@ export const openPluginProvider = (
       >,
       ended: (result: R) => Effect.Effect<ReadonlyArray<E>, CredentialError>,
     ): Stream.Stream<SignInPrompt | E, CredentialError> => {
-      /** Whether the plugin answered: with a result, or an error that ends only the call. */
       let answered = false
       return stream.pipe(
         Stream.mapEffect(
@@ -676,7 +544,6 @@ export const openPluginProvider = (
           Effect.gen(function* () {
             const current = yield* ensure
             const offered = described?.methods.find((each) => each.name === chosen)
-            // Rule 2: what the person types into a secret field is a secret from now on.
             for (const field of offered?.fields ?? [])
               if (field.secret && Object.hasOwn(fields, field.name))
                 remember(Redacted.value(fields[field.name] as Redacted.Redacted<string>))
@@ -752,7 +619,6 @@ export const openPluginProvider = (
 
       env: withSession((session) => Effect.flatMap(session.call(Env, {}), envOf)),
 
-      // The plugin deletes what it wrote, then its process ends with the sign-in.
       signOut: Effect.flatMap(ensure, (current) =>
         withSession((session) => session.call(SignOut, {})).pipe(
           Effect.ensuring(retire(current)),
@@ -762,7 +628,6 @@ export const openPluginProvider = (
     } satisfies CredentialProvider
   })
 
-/** `CredentialProviders` whose every provider is a plugin, by its registry name. */
 export const pluginCredentialProviders: Layer.Layer<
   CredentialProviders,
   never,

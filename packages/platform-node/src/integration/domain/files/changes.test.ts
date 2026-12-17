@@ -6,25 +6,21 @@ import * as nodePath from "node:path"
 import { Effect, Layer, Schema } from "effect"
 import { readRepositoryChanges, repositoryChangeSummary } from "@runbooks/core/domain/files/changes"
 import { LIMITS, RepositoryChanges } from "@runbooks/core/protocol"
-import { GitClient } from "@runbooks/core/services/GitClient"
+import { GIT_FILE_BOUNDS, GitClient, type GitClientShape } from "@runbooks/core/services/GitClient"
 import { ProcessSpawner, type SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
+import { REAL_GIT_TEST_TIMEOUT_MS } from "@runbooks/core/test-utils/realProcessTimeout"
 import { ChildProcessSpawnerLive } from "../../../layers/ChildProcessSpawner.ts"
 import { GitCliClientLive } from "../../../layers/GitCliClient.ts"
 import { NodeFileSystemLive } from "../../../layers/NodeFileSystem.ts"
 
-// Real git processes, several per test: more than bun's 5 s default under load.
-setDefaultTimeout(30_000)
+setDefaultTimeout(REAL_GIT_TEST_TIMEOUT_MS)
 
-// A repository's changes read with real git and the real filesystem, for
-// what only they show: porcelain status, a staged rename, an untracked
-// file, a symbolic link to a file outside the repository, a binary file.
-// git runs with a sandboxed HOME, the test's own global config and no
-// system config.
 const ENV_KEYS = ["HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM"]
 const saved = new Map<string, string | undefined>()
 let root = ""
 const at = (...parts: string[]) => nodePath.join(root, ...parts)
-const git = (...args: string[]) => execFileSync("git", args, { cwd: at("repo"), stdio: "pipe" })
+const git = (...args: string[]) =>
+  execFileSync("git", args, { cwd: at("repo"), stdio: "pipe", env: process.env })
 
 const MAIN_TF = 'provider "aws" {\n  region = "us-east-1"\n}\n'
 
@@ -61,10 +57,8 @@ afterEach(() => {
   nodeFs.rmSync(root, { recursive: true, force: true })
 })
 
-/** The arguments of each git the read runs. */
 const spawned: Array<ReadonlyArray<string>> = []
 
-/** Real git, each git noted in `spawned`, and the real filesystem. */
 const realGit = Layer.merge(
   NodeFileSystemLive,
   GitCliClientLive.pipe(
@@ -85,7 +79,6 @@ const realGit = Layer.merge(
   ),
 )
 
-/** The repository's changes, read with real git and the real filesystem. */
 const reading = Effect.suspend(() => readRepositoryChanges(at("repo"))).pipe(
   Effect.provide(realGit),
 )
@@ -161,13 +154,12 @@ describe("reading a repository's changed files with real git", () => {
     expect(shows).toHaveLength(LIMITS.maxRepositoryChanges)
     expect(shows.some((args) => args.some((arg) => arg.endsWith(`:${paths.at(-1)}`)))).toBe(false)
     expect(spawned.filter((args) => args.includes("diff"))).toHaveLength(1)
-    // Each show is one git: the repository's config is read once for them all.
     expect(spawned.length).toBeLessThan(LIMITS.maxRepositoryChanges + 20)
   }, 120_000)
 
   it("reads a modified file whose committed text is more than a mebibyte as too large, with git's counts, not as a git failure", async () => {
-    // Past the 1,048,576 characters of a file's committed text that GitClient's diff holds.
-    const big = `${"x".repeat(1_200_000)}\n`
+    expect(GIT_FILE_BOUNDS.chars).toBe(1_048_576)
+    const big = `${"x".repeat(GIT_FILE_BOUNDS.chars + 1)}\n`
     nodeFs.writeFileSync(at("repo", "big.log"), big)
     git("add", ".")
     git("commit", "-q", "-m", "big")
@@ -200,12 +192,62 @@ describe("reading a repository's changed files with real git", () => {
   })
 })
 
+describe("the index of a repository read with real git", () => {
+  const gitFolderOf = () => {
+    const found = new Map<string, string>()
+    const walk = (folder: string) => {
+      for (const entry of nodeFs.readdirSync(folder, { withFileTypes: true })) {
+        const full = nodePath.join(folder, entry.name)
+        if (entry.isDirectory()) walk(full)
+        else
+          found.set(
+            nodePath.relative(at("repo", ".git"), full),
+            nodeFs.readFileSync(full).toString("hex"),
+          )
+      }
+    }
+    walk(at("repo", ".git"))
+    return found
+  }
+
+  const touched = () => {
+    nodeFs.writeFileSync(at("repo", "main.tf"), MAIN_TF.replace("us-east-1", "eu-west-1"))
+    const later = new Date(Date.now() + 60_000)
+    nodeFs.utimesSync(at("repo", "modules", "vpc.tf"), later, later)
+    nodeFs.utimesSync(at("repo", "old.txt"), later, later)
+  }
+
+  it("is rewritten by a plain git diff, for a file whose time changed with nothing else", () => {
+    touched()
+    const before = gitFolderOf()
+    git("diff", "HEAD", "--numstat")
+    expect(gitFolderOf().get("index")).not.toBe(before.get("index"))
+  })
+
+  it.each([
+    ["diff", (client: GitClientShape) => client.diff(at("repo"))],
+    [
+      "diffCounts",
+      (client: GitClientShape) => client.diffCounts(at("repo"), ["main.tf", "old.txt"]),
+    ],
+    ["status", (client: GitClientShape) => client.status(at("repo"))],
+  ])("is left, with the rest of .git, byte for byte as it was by %s", async (_name, operation) => {
+    touched()
+    const before = gitFolderOf()
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        return yield* operation(yield* GitClient)
+      }).pipe(Effect.provide(realGit)),
+    )
+    expect(gitFolderOf()).toEqual(before)
+  })
+})
+
 describe("summarizing a repository's changes with real git", () => {
   const summarize = (base: string | undefined) =>
     Effect.runPromise(
       Effect.suspend(() => repositoryChangeSummary(at("repo"), base)).pipe(Effect.provide(realGit)),
     )
-  /** A commit of `file` on the branch `work`, which main doesn't have. */
   const commit = (file: string) => {
     nodeFs.writeFileSync(at("repo", file), `${file}\n`)
     git("add", file)
@@ -219,19 +261,20 @@ describe("summarizing a repository's changes with real git", () => {
     nodeFs.writeFileSync(at("repo", "main.tf"), MAIN_TF.replace("us-east-1", "eu-west-1"))
     nodeFs.writeFileSync(at("repo", "new.txt"), "one\ntwo\n")
     nodeFs.rmSync(at("repo", "old.txt"))
-    // A repository of its own, which git lists as one folder, and the run does not commit.
     nodeFs.mkdirSync(at("repo", "vendor", "lib"), { recursive: true })
     nodeFs.writeFileSync(at("repo", "vendor", "lib", "x.txt"), "x\n")
-    execFileSync("git", ["init", "-q"], { cwd: at("repo", "vendor", "lib"), stdio: "pipe" })
+    execFileSync("git", ["init", "-q"], {
+      cwd: at("repo", "vendor", "lib"),
+      stdio: "pipe",
+      env: process.env,
+    })
     expect(await summarize("main")).toEqual({
       files: 3,
       counted: 3,
-      // main.tf +1 -1, new.txt +2, old.txt -1.
       additions: 3,
       deletions: 2,
       nested: ["vendor/lib"],
       nestedCount: 1,
-      // What git add -A takes: the change, the new file and the deletion, in path order.
       listed: [
         { path: "main.tf", change: "modified" },
         { path: "new.txt", change: "created" },
@@ -241,9 +284,6 @@ describe("summarizing a repository's changes with real git", () => {
     })
   })
 
-  // The summary is asked for every 3 seconds. Diffing 500 modified files of
-  // 400 KB in JavaScript took 43 seconds and over a gigabyte for each answer,
-  // where git counts them itself in a fraction of a second.
   it("counts the lines of the tracked files from git's counts, reading no committed text and no file, and as the tab does", async () => {
     const count = 60
     const paths = Array.from({ length: count }, (_, i) => `big${String(i).padStart(2, "0")}.txt`)
@@ -261,7 +301,6 @@ describe("summarizing a repository's changes with real git", () => {
     expect(summary).toMatchObject({
       files: count + 1,
       counted: count + 1,
-      // Each big file changes one line into two: +2 -1. old.txt -1.
       additions: 2 * count,
       deletions: count + 1,
     })
@@ -271,8 +310,6 @@ describe("summarizing a repository's changes with real git", () => {
     expect(tab.files.reduce((total, file) => total + file.deletions, 0)).toBe(summary.deletions)
   }, 120_000)
 
-  // A file git has no counts for yet is counted by its lines, as git counts
-  // a file it adds: 720 KB of 40,000 lines and 18 KB of 1,000 counted 1,000.
   it("counts the lines of untracked files, large ones too, as git counts them once they are added, a binary one with none", async () => {
     nodeFs.writeFileSync(at("repo", "large.log"), "a line of a long log\n".repeat(40_000))
     nodeFs.writeFileSync(at("repo", "small.log"), "a line of a short log\n".repeat(1_000))
@@ -285,14 +322,12 @@ describe("summarizing a repository's changes with real git", () => {
       additions: 40_000 + 1_000 + 1,
       deletions: 1,
     })
-    // What git itself says of the same files, once they are added in intent.
     git("add", "-N", ".")
     const numstat = git("diff", "--numstat", "HEAD").toString()
     expect(numstat).toContain("40000\t0\tlarge.log")
     expect(numstat).toContain("-\t-\tblob.bin")
   })
 
-  // git stores a link as one line, its target, wherever it leads.
   it("counts an untracked link as the one line git adds for it, to a file outside the repository or to none", async () => {
     nodeFs.symlinkSync(at("outside", "secret.txt"), at("repo", "far.link"))
     nodeFs.symlinkSync("missing.txt", at("repo", "dangling.link"))
@@ -304,10 +339,6 @@ describe("summarizing a repository's changes with real git", () => {
     expect(numstat).toContain("1\t0\tdangling.link")
   })
 
-  // git refreshes the index entry of a file whose time changed, and writes
-  // the index back under index.lock: a person's own git, started while
-  // that is held, fails with "Unable to create index.lock". The summary is
-  // asked for every 3 seconds, so a read leaves the index as it found it.
   it("leaves .git/index as it was when a file's time has changed, for the summary and the changes", async () => {
     const index = () => nodeFs.readFileSync(at("repo", ".git", "index"))
     const touched = new Date("2020-01-01T00:00:00Z")
@@ -315,12 +346,10 @@ describe("summarizing a repository's changes with real git", () => {
     nodeFs.writeFileSync(at("repo", "was.txt"), "moved, and edited\n")
     nodeFs.utimesSync(at("repo", "was.txt"), touched, touched)
     const before = index()
-    // main.tf holds what it held, so it is no change; was.txt is one.
     expect(await summarize(undefined)).toMatchObject({ files: 1, additions: 1, deletions: 1 })
     expect(index().equals(before)).toBe(true)
     expect((await read()).files.map(({ path }) => path)).toEqual(["was.txt"])
     expect(index().equals(before)).toBe(true)
-    // git diff of every path refreshes every entry that is stale, unlike one of the paths the read names.
     const everyPath = await Effect.runPromise(
       Effect.gen(function* () {
         const client = yield* GitClient

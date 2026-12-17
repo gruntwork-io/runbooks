@@ -10,7 +10,6 @@ import {
   withTrustReread,
 } from "./forge-failure.ts"
 
-/** A call that fails with `error` each time, counted. */
 const failing = (error: ForgeApiError) => {
   const calls = { count: 0 }
   const call = Effect.suspend(() => {
@@ -20,7 +19,6 @@ const failing = (error: ForgeApiError) => {
   return { calls, call }
 }
 
-/** A store read that answers `notRead`, counted. */
 const reading = (notRead: Option.Option<{ readonly message: string }>) => {
   const reads = { count: 0 }
   const trust: SystemTrustShape = {
@@ -99,9 +97,6 @@ describe("withTrustReread", () => {
   })
 })
 
-// A rate limit read as a bad token wherever GitAuth's
-// check met one. These are the words both its check and the pull request
-// block's request give.
 describe("rateLimitText", () => {
   const TOKEN = "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB"
 
@@ -132,7 +127,6 @@ describe("rateLimitText", () => {
       expect(rateLimitText(other, "GitHub at github.com", "Check again")).toBeUndefined()
   })
 
-  // "Wait" said no more, though the headers said how long.
   it("says about how long to wait when the forge's headers did: under a minute, minutes up to an hour rounded up, then hours", () => {
     const waits = [
       undefined,

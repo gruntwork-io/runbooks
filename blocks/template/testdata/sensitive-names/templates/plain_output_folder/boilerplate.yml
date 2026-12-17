@@ -1,0 +1,5 @@
+variables: []
+dependencies:
+  - name: dep
+    template-url: "{{ templateFolder }}/../dep"
+    output-folder: "out-{{ .Plain }}"

@@ -13,12 +13,6 @@ import { makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
 import { gitCredentialProvider } from "./live.ts"
 import { MinPollSeconds } from "./provider.ts"
 
-// The app's git provider over clients of the test's own: what each host's
-// answer means for the block, and that gh runs with the provider's
-// environment. The real clients over a stand-in are in
-// packages/platform-node/src/integration/credential/git.test.ts.
-
-/** A GitHub client whose validation answers `answer`; the rest is never called. */
 const github = (
   answer: Effect.Effect<{ readonly user: { readonly login: string } }, GitHubApiError>,
 ) => ({ validateToken: () => answer }) as unknown as GitHubClientShape
@@ -40,7 +34,6 @@ const opened = (
   clients: {
     readonly github?: GitHubClientShape
     readonly gitlab?: GitLabClientShape
-    /** What reads the system's trust store again, as the app's main gives it: none, unless given. */
     readonly trust?: SystemTrustShape
   },
   environment: Record<string, string> = {},
@@ -74,17 +67,14 @@ const opened = (
     ),
   )
 
-/** The kind a token sign-in at `provider`'s default host ends with. */
 const signInKind = async (provider: Awaited<ReturnType<typeof opened>>, at: "github" | "gitlab") =>
   Option.match(await signInError(provider, at), {
     onNone: () => "succeeded",
     onSome: (error) => error.kind,
   })
 
-/** The token every sign-in here gives. */
 const TOKEN = "fake-token-0001"
 
-/** The error a token sign-in at `provider`'s default host ends with, if any. */
 const signInError = async (
   provider: Awaited<ReturnType<typeof opened>>,
   at: "github" | "gitlab",
@@ -129,9 +119,7 @@ describe("the app's git provider", () => {
     expect(await signInKind(gitlabRefused, "gitlab")).toBe("accessDenied")
   })
 
-  // A rate limit read as "refused the token", the
-  // sibling of the pull request block's 403. GitHub gives one as a 403
-  // with its rate-limit headers, both forges as a 429 (forgeHttp.ts).
+  // GitHub gives a rate limit as a 403 with its rate-limit headers, both forges as a 429 (forgeHttp.ts).
   it("answers a rate limit as network, saying to wait, never that the host refused the token", async () => {
     const onGitHub = Option.getOrThrow(
       await signInError(
@@ -174,13 +162,11 @@ describe("the app's git provider", () => {
     ])
   })
 
-  /** The app's trust, whose reads of the store find nothing new. */
   const APP_TRUST: SystemTrustShape = {
     reread: Effect.succeedNone,
     caBundleFile: Effect.succeedNone,
   }
 
-  /** The error a GitLab sign-in gives when its check fails on a certificate of `kind`. */
   const failing = async (kind: "tls" | "server-cert", message: string, trust?: SystemTrustShape) =>
     Option.getOrThrow(
       await signInError(
@@ -199,7 +185,6 @@ describe("the app's git provider", () => {
       APP_TRUST,
     )
     expect(untrusted.kind).toBe("tlsError")
-    // The host, what is wrong, where to add the authority, and the step after.
     expect(untrusted.message).toStartWith(
       "GitLab at https://gitlab.com: its certificate isn't signed by an authority Runbooks trusts.",
     )
@@ -253,7 +238,6 @@ describe("the app's git provider", () => {
   })
 
   describe("with the system's trust store read again, as the app's main gives it", () => {
-    /** A GitLab whose certificate is trusted once a read of the store finds its authority. */
     const corporate = (read: () => Option.Option<{ readonly message: string }>) => {
       const counted = { validations: 0, reads: 0 }
       let trusted = false
@@ -375,7 +359,6 @@ describe("the app's git provider", () => {
   })
 
   it("shows no host's answer that echoes the token, redacts other tokens in one, and cuts a long one", async () => {
-    // The clients put the host's answer, as it came, in the error's message.
     const answering = (status: number, kind?: "tls") => (body: (token: string) => string) => ({
       github: {
         validateToken: (token: string) =>
@@ -414,7 +397,6 @@ describe("the app's git provider", () => {
     expect(long?.message.length).toBeLessThan(300)
     expect(long?.message).not.toContain("\n")
     expect(plain?.message).toBe("GitLab at https://gitlab.com: 404 Project Not Found")
-    // The cut never leaves half of a character past U+FFFF.
     const astral = Option.getOrThrow(
       await signInError(
         await opened(answering(404)(() => `${"x".repeat(199)}\u{1f600} and more`)),
@@ -425,7 +407,6 @@ describe("the app's git provider", () => {
   })
 
   it("shows a host's answer without the control characters a terminal acts on", async () => {
-    // OSC 52, which sets a terminal's clipboard, a color, a backspace, DEL and C1's 8-bit CSI.
     const body =
       "refused\r\n\tby\u001b]52;c;ZmFrZS1jbGlwLTAwMDE=\u0007 \u001b[31mred\u001b[0m\b\u007f\u009b2J done"
     const error = Option.getOrThrow(
@@ -445,11 +426,6 @@ describe("the app's git provider", () => {
     expect(error.message).toBe(
       "GitLab at https://gitlab.com: refused by]52;c;ZmFrZS1jbGlwLTAwMDE= [31mred[0m2J done",
     )
-    // A token split by a control, a space, a line break, a zero-width space, a
-    // default-ignorable character a font draws as nothing (the combining
-    // grapheme joiner, the Hangul filler, a variation selector), the emoji
-    // colour selector U+FE0F, which the shared rule passes, or the blank
-    // Braille pattern is still the token.
     for (const separator of [
       "\u0007",
       " ",
@@ -482,7 +458,6 @@ describe("the app's git provider", () => {
         "GitLab at https://gitlab.com: (what it said held a secret the app sent it, so the app does not show it)",
       ])
     }
-    // A format character goes from what is shown: a bidi override would reorder the line.
     const reordered = Option.getOrThrow(
       await signInError(
         await opened({
@@ -497,7 +472,6 @@ describe("the app's git provider", () => {
       ),
     )
     expect(reordered.message).toBe("GitLab at https://gitlab.com: not found here")
-    // And a token that holds one, as fetch quotes a header value it refuses.
     const pasted = "fake-pasted\u0007token-0002"
     const refused = Option.getOrThrow(
       await signInError(
@@ -648,19 +622,14 @@ describe("the app's git provider", () => {
 })
 
 describe("the app's git provider, with glab logged into gitlab.com and a self-hosted instance", () => {
-  /** The instance, as `instanceUrl="https://gitlab.corp.example"` pins it (block.test.ts). */
   const CORP = "https://gitlab.corp.example"
-  /** The token GitLab takes, at CORP only. */
   const CORP_TOKEN = "fake-corp-glab-token-0001"
-  /** glab's gitlab.com token, which GitLab no longer takes. */
   const STALE = "fake-stale-glab-token-0001"
-  /** glab's config.yml, which lists the hosts it is logged into. */
   const GLAB_CONFIG = {
     "/home/person/.config/glab-cli/config.yml":
       "hosts:\n    gitlab.com:\n        api_protocol: https\n    gitlab.corp.example:\n        api_protocol: https\n",
   }
 
-  /** glab, answering `config get token --host H` with `tokens[H]`, and with nothing for another host. */
   const glab = (tokens: Readonly<Record<string, string>>) =>
     makeRecordingSpawner((command, args) => {
       const host = args[4]
@@ -676,7 +645,6 @@ describe("the app's git provider, with glab logged into gitlab.com and a self-ho
       }
     })
 
-  /** The app's provider over `tokens`' glab, and the hosts GitLab was asked to check a token at. */
   const withGlab = async (tokens: Readonly<Record<string, string>>) => {
     const spawner = glab(tokens)
     const checked: Array<string | undefined> = []
@@ -694,7 +662,6 @@ describe("the app's git provider, with glab logged into gitlab.com and a self-ho
       spawner,
       GLAB_CONFIG,
     )
-    /** Each command run, as typed. */
     const asked = () => spawner.calls.map((call) => [call.command, ...call.args].join(" "))
     return { provider, checked, asked }
   }
@@ -747,7 +714,6 @@ describe("the app's git provider, with glab logged into gitlab.com and a self-ho
   })
 
   it("names a pinned instance URL longer than MAX_TARGET_CHARS cut, in its refusal and in checked", async () => {
-    // A name of 251, within DNS's 253: its URL is 259.
     const long = `https://${`${"x".repeat(60)}.`.repeat(4)}example`
     const result = await detectAt((await withGlab({ [long.slice(8)]: STALE })).provider, {
       provider: "gitlab",

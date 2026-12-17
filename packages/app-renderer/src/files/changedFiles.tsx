@@ -1,29 +1,17 @@
-/**
- * The Files panel's Changed files view of a repository, as today's
- * (web/src/components/artifacts/workspace/ChangedFilesView.tsx), from
- * what the engine read (`GetRepositoryChanges`): how many files changed
- * and their lines added and deleted, a tree of the changed files, and each
- * file's card with its diff. Picking a file in the tree opens its card and
- * scrolls to it.
- */
 import { useState } from "react"
 import type { RepositoryChanges } from "@runbooks/core/protocol"
 import { ChangeIcon, changeWord, DiffCard, diffCardId, Proportion } from "./diffCard.tsx"
 import { FileTree } from "./fileTree.tsx"
 import { filesInTreeOrder, rowsOf, type TreeNode, treeOf } from "./tree.ts"
 
-/** Past this many files, every card starts folded, as today's. */
 export const FOLD_CARDS_OVER = 25
 
-/** Past this many files, every folder of the tree starts closed, as today's. */
 export const CLOSE_FOLDERS_OVER = 200
 
-/** "1 changed file", "3 changed files". */
 export const changedText = (count: number): string =>
   `${count} changed ${count === 1 ? "file" : "files"}`
 
 export function ChangedFiles({ changes }: { readonly changes: RepositoryChanges }) {
-  // What the person folded or opened, by path; the rest are as they start.
   const [cards, setCards] = useState<ReadonlyMap<string, boolean>>(new Map())
   const [folders, setFolders] = useState<ReadonlyMap<string, boolean>>(new Map())
   const [selected, setSelected] = useState<string | undefined>(undefined)

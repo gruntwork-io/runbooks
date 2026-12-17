@@ -1,16 +1,10 @@
-/**
- * A script task's spawner, for tests that run one through the engine: a
- * spawned "script" does what its test says. It writes lines to the run
- * files Runbooks named in its environment (`$RUNBOOK_OUTPUT`,
- * `$RUNBOOK_ENV`), prints, and exits, or runs until it is stopped.
- */
 import { Deferred, Effect, Stream } from "effect"
 import { SpawnError } from "../errors/index.ts"
 import { scopedSpawner } from "../services/ProcessSpawner.ts"
 import type { OutputLine, ProcessSpawnerShape } from "../services/ProcessSpawner.ts"
 import type { testFileSystem } from "./TestFileSystem.ts"
+import { KILLED_EXIT_CODE } from "./TestSpawner.ts"
 
-/** One spawn: what it was asked to run, where, with what, and the script file's text. */
 export interface BashSpawn {
   readonly command: string
   readonly args: ReadonlyArray<string>
@@ -20,22 +14,16 @@ export interface BashSpawn {
   readonly killed: () => boolean
 }
 
-/** What a spawned script does. */
+export const writtenScript = (spawn: BashSpawn | undefined) => spawn?.script.split("; ").at(-1)
+
 export interface BashDoes {
   readonly outputs?: ReadonlyArray<string>
   readonly exports?: ReadonlyArray<string>
   readonly prints?: ReadonlyArray<OutputLine>
-  /** Unset, it exits 0; "never", it runs until it is stopped. */
   readonly exit?: number | "never"
-  /** Set, the spawn fails with it, as Node's does. */
   readonly spawnFails?: Error
 }
 
-/**
- * A spawner that stands in for bash, over `files`: it reads the script file
- * it is asked to run, and does what `does` says of it. Each spawn is in
- * `spawns`, in order.
- */
 export const testBash = (
   files: ReturnType<typeof testFileSystem>,
   does: (spawn: BashSpawn) => BashDoes,
@@ -68,14 +56,13 @@ export const testBash = (
       const ended = yield* Deferred.make<number>()
       if (plan.exit !== "never") yield* Deferred.succeed(ended, plan.exit ?? 0)
       return {
-        output: Stream.fromIterable(plan.prints ?? []),
+        output: Stream.suspend(() => Stream.fromIterable(killed ? [] : (plan.prints ?? []))),
         exitCode: Effect.tap(Deferred.await(ended), () => Effect.sync(() => (exited = true))),
         overMemoryLimit: Effect.succeed(false),
-        // As the real spawner: a no-op once the script has ended.
         kill: Effect.suspend(() => {
           if (exited) return Effect.void
           killed = true
-          return Deferred.succeed(ended, 1)
+          return Deferred.succeed(ended, KILLED_EXIT_CODE)
         }),
       }
     }),

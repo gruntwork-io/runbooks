@@ -93,7 +93,6 @@ describe("FoundErrors", () => {
     errors.add(found(6, { index: 3 }))
     const { errors: first, more } = errors.list()
     expect(first.map(({ index }) => index)).toEqual([0, 1])
-    // Block 1 has an error listed and one not: it has the count, as the first not listed is in it.
     expect([...(more?.blocks ?? [])].sort((a, b) => a - b)).toEqual([1, 2, 3])
   })
 
@@ -135,8 +134,6 @@ describe("FoundErrors", () => {
     expect(first.map(({ error }) => error.message)).toEqual(["says 1", "says 2"])
   })
 
-  // 1.28 million reads of a missing output are as many errors added, and ranking each against
-  // those kept took about a microsecond when ranking built a validator for every comparison.
   it("takes a million errors, all but 100 of them past those it lists, in under half a second", () => {
     const pool = Array.from({ length: 1_000 }, (_, index) => found(1 + index))
     const errors = new FoundErrors(RUNBOOK)
@@ -166,7 +163,6 @@ describe("FoundErrors", () => {
     errors.add(found(3))
     expect(listed(errors)).toEqual([1])
     expect(errors.hasErrorIn(4)).toBe(true)
-    // Left out of the list, and still an error in its block.
     expect(errors.hasErrorIn(7)).toBe(true)
     expect(errors.hasErrorIn(5)).toBe(false)
   })

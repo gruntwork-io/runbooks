@@ -13,10 +13,6 @@ import {
   WEB_EMBED_PARTITION,
 } from "./embeds.ts"
 
-// The vetting, the partitions and the hardening, on stand-ins for
-// Electron's session and web contents. e2e/embeds.spec.ts checks them in
-// the app, on real guests.
-
 const HOST = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
 const OTHER = "6ec0bd7f-11c0-43da-975e-2a8ad9ebae0b"
 const LOCAL_PAGE = `runbook-asset://${HOST}/site/index.html`
@@ -59,10 +55,8 @@ describe("embedPartitionFor", () => {
 })
 
 describe("vetAttach", () => {
-  /** The built relay's path, as main gives it. */
   const RELAY = "/app/preload/embed.cjs"
 
-  /** What a tag asks for, as the window's will-attach-webview gets it. */
   const asked = (): { prefs: WebPreferences; params: Record<string, string> } => ({
     prefs: {
       preload: "/tmp/evil.js",
@@ -191,7 +185,6 @@ describe("mayLoad", () => {
     )
     for (const url of ["https://example.com/", "http://127.0.0.1/", "file:///etc/hosts"])
       expect([url, mayLoad(LOCAL_EMBED_PARTITION, main(url), hosts)]).toEqual([url, false])
-    // Another guest starts on its own host.
     expect(
       mayLoad(LOCAL_EMBED_PARTITION, main(`runbook-asset://${OTHER}/index.html`, {}), hosts),
     ).toBe(true)
@@ -224,7 +217,6 @@ describe("mayLoad", () => {
   })
 })
 
-/** A stand-in session that keeps the handlers it is given. */
 function fakeSession() {
   const got: {
     request?: Parameters<EmbedSession["setPermissionRequestHandler"]>[0]

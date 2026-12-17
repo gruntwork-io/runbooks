@@ -1,0 +1,16 @@
+variables:
+  - name: Token
+    type: string
+    default: open-token
+    sensitive: true
+  - name: Kind
+    type: string
+    default: shared_open
+dependencies:
+  - name: lit
+    template-url: "{{ templateFolder }}/../../shared_open"
+    output-folder: open-lit
+    dont-inherit-variables: true
+  - name: dyn
+    template-url: "{{ templateFolder }}/../../{{ .Kind }}"
+    output-folder: open-dyn

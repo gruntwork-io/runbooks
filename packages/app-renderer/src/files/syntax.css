@@ -1,27 +1,30 @@
-/*
- * A Files card's syntax colours (syntax.tsx), on the classes Prism gives
- * each token. Light is today's theme, coy (react-syntax-highlighter's
- * styles/prism/coy.js), on the card's light background as today's. Dark
- * is VS Code's Dark+ (styles/prism/vsc-dark-plus.js), whose background is
- * the nearest of Prism's dark themes to the card's. Each keeps its own
- * groups of tokens, keyed off the app's `.dark` class on <html>
- * (system/colorScheme.ts), as github-markdown.css's colours are.
+/*!
+ * Colours adapted from the coy and vsc-dark-plus themes in https://github.com/react-syntax-highlighter/react-syntax-highlighter
  *
- * Those themes leave some colours under 4.5:1 on the panel or on a
- * changed line's mark. Coy's comment #7d8b99, string #2f9c0a, operator
- * #a67f59, keyword #1990b8 and regex #e90 are 2.1 to 3.5 on the panel;
- * Dark+'s comment #6a9955 and regex #d16969 are 4.4 and 4.2 on the mark.
- * Each is replaced here by a colour of nearly its hue, darker in the light
- * theme and lighter in the dark, that reaches 4.58 on both. The lowest of
- * all is 4.584, the dark regex on a changed line's mark, which
- * syntax.test.ts pins; it asks 4.5 of the rest.
+ * MIT License
  *
- * A token inside another is one span with the classes of both, as is a
- * token and its alias (syntaxTokens.ts); today's highlighter's inline
- * styles let the last class win. Here, rules of equal weight, the later
- * one wins, so each theme's rules run from the tokens that hold others (a
- * string holds an interpolation) to those inside them (punctuation).
+ * Copyright (c) 2019 Conor Hastings
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
  */
+
+/* A token inside another is one span with both classes: each theme's rules go outer to inner. */
 @layer components {
   html:not(.dark) .files-text .token {
     &:is(.comment, .prolog, .doctype, .cdata) {

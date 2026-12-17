@@ -5,7 +5,6 @@ import { parseYaml, yamlData } from "./yamlData.ts"
 
 const read = (text: string) => yamlData(YAML.parseDocument(text))
 
-/** Nine aliases to the node before, six times over: 9^6 copies of `x`. */
 const ALIAS_BOMB = [
   "a: &a [x, x, x, x, x, x, x, x, x]",
   ...["b", "c", "d", "e", "f", "g"].map(

@@ -1,24 +1,3 @@
-/**
- * GitClone's lookup (`TaskBlock.lookup`): what its repository browsers ask,
- * which repositories the account its git credential names can see. The
- * forge is the provider the credential names, `github` or `gitlab`, and
- * its token goes only to the host the credential is for (`host`): a
- * token is found by provider, never by a remote's host name, since a
- * self-hosted instance has any host. The window never gets the token, and
- * the reply holds none.
- *
- * - Source: the forge and host, or that there is none to browse: the block
- *   names no git credential, or one for another provider.
- * - Owners, an owner's repositories, and a repository's refs, in the order
- *   GitLab's client gives (the personal namespace, then each group by path)
- *   and by name for GitHub's, each at most
- *   `MAX_LISTED` (the refs, that many branches and that many tags): the
- *   reply says when a list was cut (`truncated`), and a `search` narrows it
- *   again from the forge's whole list, as the forge's own search does for
- *   GitLab's projects.
- * - A forge's failure is its words, quoted with no token in them, and for
- *   a rate limit or a certificate what to do (`failureText`).
- */
 import { Effect, Option, Redacted } from "effect"
 import { defineLookup, type GitCredentialRef, LookupFailed } from "@runbooks/blocks-core/contract"
 import type { GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
@@ -38,26 +17,17 @@ import {
   type Repository,
 } from "./browse.ts"
 
-/**
- * What the lookup asks for. A block's services are those of every function it
- * declares, which `defineTask` takes from the widest, so the block types its
- * `run` as asking for these too.
- */
 export type LookupServices = GitHubClient | GitLabClient
 
-/** The account a lookup acts as: the forge its credential is for, and the host its token goes to. */
 interface Account {
   readonly forge: Forge
-  /** As the credential gave it, which a forge's client parses strictly. */
   readonly host: string
-  /** The host as `host[:port]`, which the window shows and compares. */
   readonly shown: string
   readonly token: Redacted.Redacted<string>
 }
 
 const NAMES: Readonly<Record<Forge, string>> = { github: "GitHub", gitlab: "GitLab" }
 
-/** The forge `credential` is for, by its provider, or undefined for a provider GitClone has no browser for. */
 const accountOf = (
   credential: GitCredentialRef,
 ): Effect.Effect<Option.Option<Account>, LookupFailed> => {
@@ -78,7 +48,6 @@ const accountOf = (
       )
 }
 
-/** `error`, a forge's failure, in words the person acts on, with no token in them. */
 const failureText = (
   error: GitHubApiError | GitLabApiError,
   { forge, shown, token }: Account,
@@ -94,7 +63,6 @@ const failureText = (
     }),
   )
 
-/** `call` of a forge's client, its failure as the lookup's. */
 const asked = <A>(
   call: Effect.Effect<A, GitHubApiError | GitLabApiError>,
   account: Account,
@@ -110,13 +78,11 @@ const asked = <A>(
 const byPath = (a: { readonly path: string }, b: { readonly path: string }): number =>
   a.path.localeCompare(b.path, undefined, { sensitivity: "base" })
 
-/** `search`, trimmed, or undefined when it holds nothing to search for. */
 const searchOf = (search: string | undefined): string | undefined => {
   const text = search?.trim()
   return text === undefined || text === "" ? undefined : text
 }
 
-/** The first `MAX_LISTED` of `items`, and whether there were more. */
 const cut = <A>(
   items: ReadonlyArray<A>,
 ): { readonly items: Array<A>; readonly truncated: boolean } => ({
@@ -124,7 +90,6 @@ const cut = <A>(
   truncated: items.length > MAX_LISTED,
 })
 
-/** `owner/repo` split at its last `/`: GitLab's owner is a group path of any depth. */
 const splitPath = (path: string): Effect.Effect<readonly [string, string], LookupFailed> => {
   const at = path.lastIndexOf("/")
   return at <= 0 || at === path.length - 1

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { Context, Effect, Exit, Fiber, Layer, Option, Scope, Stream } from "effect"
 import { MAX_SETTINGS_BYTES } from "../services/SettingsFile.ts"
+import { shapeOf } from "../test-utils/schemaShape.ts"
 import {
   type MemorySettingsFile,
   memorySettingsFile,
@@ -10,20 +11,22 @@ import {
   Caller,
   HIDDEN_LIMITS,
   type Origin,
-  type Settings,
+  Settings,
   type SettingsChange,
   type SettingsView,
 } from "./protocol.ts"
-import { DEFAULT_SETTINGS, SettingsStore, type SettingsStoreShape } from "./settings.ts"
+import {
+  DEFAULT_SETTINGS,
+  SETTINGS_VERSION,
+  SettingsStore,
+  type SettingsStoreShape,
+} from "./settings.ts"
 
-/** A settings file's text, as a release with settings version `version` writes it. */
 const fileOf = (settings: Record<string, unknown>, version = 1) =>
   JSON.stringify({ version, settings })
 
-/** What the file holds now, parsed. */
 const savedIn = (file: MemorySettingsFile): unknown => JSON.parse(file.text() ?? "null")
 
-/** Starts the store over `file`, as the engine does when it starts, and runs `use` with it. */
 const withStore = <A, E>(
   file: MemorySettingsFile,
   use: (store: SettingsStoreShape) => Effect.Effect<A, E, Caller>,
@@ -263,11 +266,9 @@ describe("the settings store", () => {
           const seen: SettingsView[] = [...(yield* pull)]
           yield* store.change({ theme: "dark" })
           seen.push(...(yield* pull))
-          // Two changes before the watcher reads again: it gets the latest once.
           yield* store.change({ theme: "light" })
           yield* store.change({ instructionMode: true })
           seen.push(...(yield* pull))
-          // And no more until the next change: it holds one wake, not one for each.
           expect(Option.isNone(yield* Effect.timeoutOption(pull, "50 millis"))).toBe(true)
           return seen.map(({ settings }) => [settings.theme, settings.instructionMode])
         }),
@@ -297,6 +298,65 @@ describe("the settings store", () => {
       }),
     )
     expect(seen.map(({ settings }) => settings.theme)).toEqual(["system"])
+  })
+})
+
+describe("the settings file's settings", () => {
+  const SHAPES: Readonly<Record<number, string>> = { 1: "d8d2599777336cc5" }
+
+  it("match the shape listed for SETTINGS_VERSION: a rename, a removal or a new meaning is listed with a new version, an added setting as an addition an older release keeps", () => {
+    expect(Object.hasOwn(SHAPES, SETTINGS_VERSION)).toBe(true)
+    expect(shapeOf(Settings)).toBe(SHAPES[SETTINGS_VERSION]!)
+  })
+})
+
+describe("the settings files version 1 wrote", () => {
+  const keys = Array.from({ length: 16 }, (_, k) =>
+    `k${String(k).padStart(2, "0")}`.padEnd(64, "x"),
+  )
+  const hidden = Array.from({ length: 16 }, (_, n) => ({
+    runbook: `/${"r".repeat(1018)}${String(n).padStart(5, "0")}`,
+    keys,
+  }))
+  const THEMES = ["light", "dark", "system"]
+
+  const FILES: ReadonlyArray<{ readonly title: string; readonly text: string }> = [
+    {
+      title: "every setting at a value other than its default",
+      text: '{"version":1,"settings":{"theme":"dark","instructionMode":true,"runbookWidth":1200,"askAboutGeneratedFiles":false,"caBundleFile":"/etc/ssl/certs/corp-ca.pem","proxy":"http://proxy.example.com:3128","agentAccess":true,"confirmAgentRuns":false,"hiddenInRunbooks":[{"runbook":"/runbooks/a/runbook.mdx","keys":["welcome","billing"]},{"runbook":"/runbooks/b/runbook.mdx","keys":["x"]}]}}',
+    },
+    ...THEMES.map((theme) => ({
+      title: `the ${theme} theme and every other setting at its default`,
+      text: `{"version":1,"settings":{"theme":"${theme}","instructionMode":false,"runbookWidth":null,"askAboutGeneratedFiles":true,"caBundleFile":null,"proxy":null,"agentAccess":false,"confirmAgentRuns":true,"hiddenInRunbooks":[]}}`,
+    })),
+    {
+      title: "the smallest value each setting takes",
+      text: '{"version":1,"settings":{"theme":"system","instructionMode":true,"runbookWidth":1,"askAboutGeneratedFiles":false,"caBundleFile":"/","proxy":"http://a","agentAccess":true,"confirmAgentRuns":false,"hiddenInRunbooks":[{"runbook":"/","keys":["k"]}]}}',
+    },
+    {
+      title: "the largest value each setting takes",
+      text: `{"version":1,"settings":{"theme":"light","instructionMode":true,"runbookWidth":9007199254740991,"askAboutGeneratedFiles":true,"caBundleFile":"/${"c".repeat(4095)}","proxy":"http://${"p".repeat(2039)}:1","agentAccess":true,"confirmAgentRuns":true,"hiddenInRunbooks":${JSON.stringify(hidden)}}}`,
+    },
+    {
+      title: "a Windows path, an https proxy at an address and keys in another script",
+      text: '{"version":1,"settings":{"theme":"dark","instructionMode":false,"runbookWidth":80,"askAboutGeneratedFiles":true,"caBundleFile":"C:\\\\certs\\\\ca.pem","proxy":"https://10.0.0.1:8443/","agentAccess":false,"confirmAgentRuns":true,"hiddenInRunbooks":[{"runbook":"C:\\\\runbooks\\\\文書\\\\runbook.mdx","keys":["ようこそ","\\ud83d\\ude00"]}]}}',
+    },
+    {
+      title: "a network path and a proxy at an IPv6 address",
+      text: '{"version":1,"settings":{"theme":"light","instructionMode":false,"runbookWidth":null,"askAboutGeneratedFiles":false,"caBundleFile":"\\\\\\\\server\\\\share\\\\ca.pem","proxy":"http://[::1]:3128","agentAccess":false,"confirmAgentRuns":false,"hiddenInRunbooks":[{"runbook":"\\\\\\\\server\\\\share\\\\runbook.mdx","keys":["a"]}]}}',
+    },
+  ]
+
+  for (const { title, text } of FILES)
+    it(`reads ${title} as the settings it holds, with no problem`, async () => {
+      const view = await viewOf(memorySettingsFile(text))
+      expect(view.problems).toEqual([])
+      expect(view.settings).toEqual((JSON.parse(text) as { settings: Settings }).settings)
+    })
+
+  it("hold a value of every setting the schema has", () => {
+    const named = FILES.flatMap(({ text }) => Object.keys(JSON.parse(text).settings as object))
+    expect([...new Set(named)].sort()).toEqual(Object.keys(Settings.fields).sort())
   })
 })
 
@@ -362,8 +422,6 @@ describe("the settings store hiding a key in a runbook", () => {
     expect(kept.length).toBeLessThan(16)
   })
 
-  // The setting keeps 16 runbooks, and 16 keys in each. The counts are written
-  // out here, so a change to either is a change to a test too.
   it("keeps the 16 runbooks hidden in last, and forgets the one hidden in longest ago", async () => {
     const runbook = (n: number) => `/runbooks/r${n}/runbook.mdx`
     const after = await withStore(memorySettingsFile(), (store) =>

@@ -12,11 +12,6 @@ import {
 import { PathTraversalError } from "@runbooks/core/errors"
 import { NodeFileSystemLive } from "../../../layers/NodeFileSystem.ts"
 
-// Deleting a run's folder against the real filesystem, for what only a real
-// symbolic link, made after the run resolved its paths, shows. Layout, under
-// a realpath'd temp root:
-//   outside/a/infra/precious.txt     <- what a swapped link would lead to
-//   work/a/infra/main.tf, .git/HEAD  <- the folder a run deletes
 let root = ""
 const at = (...parts: string[]) => nodePath.join(root, ...parts)
 
@@ -30,7 +25,6 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  // A test may leave a folder it may not write in.
   if (nodeFs.existsSync(at("work", "a", "infra", "ro")))
     nodeFs.chmodSync(at("work", "a", "infra", "ro"), 0o755)
   nodeFs.rmSync(root, { recursive: true, force: true })
@@ -52,7 +46,6 @@ describe("deleting a folder only while it is inside its container", () => {
   })
 
   it("deletes nothing once a folder on its way was swapped for a link that leads out", async () => {
-    // As something did between the run resolving its paths and its delete.
     nodeFs.renameSync(at("work", "a"), at("work", "a-was"))
     nodeFs.symlinkSync(at("outside", "a"), at("work", "a"))
     expect(await run(at("work", "a", "infra"), at("work"))).toEqual(
@@ -78,7 +71,6 @@ describe("deleting a folder only while it is inside its container", () => {
     expect(await run(at("work", "a", "link"), at("work"))).toBe("deleted")
     expect(nodeFs.existsSync(at("work", "b", "link"))).toBe(false)
     expect(nodeFs.readFileSync(at("work", "kept", "file.txt"), "utf8")).toBe("kept")
-    // A link that leads out goes too, as a link: what it leads to stays.
     nodeFs.symlinkSync(at("outside", "a"), at("work", "b", "out"))
     expect(await run(at("work", "a", "out"), at("work"))).toBe("deleted")
     expect(nodeFs.existsSync(at("work", "b", "out"))).toBe(false)
@@ -106,7 +98,6 @@ describe("deleting a folder only while it is inside its container", () => {
     expect(nodeFs.existsSync(at("work", "a-was", "infra", "main.tf"))).toBe(true)
   })
 
-  // Root may write anywhere, so the delete can't stop part of the way for it.
   it.skipIf(process.getuid?.() === 0)(
     "fails with the write's own error when it stops part of the way, which may have deleted some of it",
     async () => {
@@ -130,7 +121,6 @@ const runCheckout = (folder: string, container: string) =>
     ),
   )
 
-/** What git says of `folder`: its top folder, or that it finds no repository there. */
 const gitTop = (folder: string) => {
   try {
     return execFileSync(
@@ -167,7 +157,6 @@ describe("deleting a checkout, its .git first", () => {
     expect(nodeFs.existsSync(at("work", "a", "infra"))).toBe(false)
   })
 
-  // Root may write anywhere, so the delete can't stop part of the way for it.
   it.skipIf(process.getuid?.() === 0)(
     "leaves no checkout git takes when it stops part of the way: its .git went first, whole",
     async () => {
@@ -200,7 +189,6 @@ describe("deleting a checkout, its .git first", () => {
   it("moves a .git that is a file, as a linked worktree's is, and removes a folder that is a link as a link, its target's .git kept", async () => {
     nodeFs.mkdirSync(at("work", "wt"))
     nodeFs.writeFileSync(at("work", "wt", ".git"), `gitdir: ${at("work", "a", "infra", ".git")}\n`)
-    // A folder it can't empty, unless it runs as root, stops the delete after the .git went.
     nodeFs.mkdirSync(at("work", "wt", "ro"))
     nodeFs.writeFileSync(at("work", "wt", "ro", "x.txt"), "x")
     nodeFs.chmodSync(at("work", "wt", "ro"), 0o555)

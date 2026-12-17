@@ -2,16 +2,12 @@ import { describe, expect, it } from "bun:test"
 import { MAX_INLINE_MARKS, MAX_LIST_ITEMS, tooMuchMarkdown } from "./markdownWork.ts"
 import { MAX_NESTING } from "./mdx.ts"
 
-/** What `source` holds more of than a runbook may, with the nesting a runbook may have, as a runbook's MDX is read. */
 const tooMuchMarkdownOf = (source: string) => tooMuchMarkdown(source, MAX_NESTING, "skipped")
 
-/** The same for a text read as plain markdown, as a preview's is. */
 const tooMuchPlainMarkdownOf = (source: string) => tooMuchMarkdown(source, MAX_NESTING, "counted")
 
-/** A runbook of `lines` repeated `count` times, after a heading and a blank line. */
 const repeated = (lines: string, count: number) => `# Deploy\n\n${lines.repeat(count)}`
 
-/** The first line of what `repeated` adds: the third. */
 const FIRST = 3
 
 describe("tooMuchMarkdown", () => {
@@ -34,7 +30,6 @@ describe("tooMuchMarkdown", () => {
   })
 
   describe("a fenced block indented under a list item", () => {
-    /** A numbered step with a script of `count` lines of marks under it, indented by `spaces`. */
     const step = (spaces: number, count: number) => {
       const indent = " ".repeat(spaces)
       return `1. Run it\n${indent}\`\`\`sh\n${`${indent}[[ -f a ]] | b *\n`.repeat(count)}${indent}\`\`\`\n`
@@ -48,7 +43,6 @@ describe("tooMuchMarkdown", () => {
     )
 
     it("ends at a closing fence of any indentation, and the items after it count again", () => {
-      // The step is the first item, so the last of the 5,000 after the fence is the one past the limit.
       const closed = `1. Run it\n    \`\`\`sh\n${"    - a\n".repeat(6_000)}         \`\`\`\n${"- a\n".repeat(MAX_LIST_ITEMS)}`
       expect(tooMuchMarkdownOf(repeated(closed, 1))).toEqual({
         of: "listItems",
@@ -58,11 +52,9 @@ describe("tooMuchMarkdown", () => {
   })
 
   describe("a fenced block whose list item ends before it does", () => {
-    /** Emphasis of `count` repeats, which micromark reads as markdown once the fence has ended. */
     const emphasis = (count: number) => "*a_".repeat(count)
 
     it.each([
-      // What opens the fence, the start of a line the item or quote it is in no longer holds, and of one it does.
       ["a list item", "- a\n  ```\n", "", "  "],
       ["a numbered list item", "1. a\n   ```\n", "", "   "],
       ["a list item in a list item", "- a\n  - b\n    ```\n", "  ", "    "],
@@ -85,23 +77,19 @@ describe("tooMuchMarkdown", () => {
         tooMuchMarkdownOf(repeated(`- a\n  \`\`\`\n${"*a ".repeat(MAX_INLINE_MARKS + 1)}\n`, 1)),
       ).toEqual({
         of: "marks",
-        // The 3,001st `*`, the first of the three characters of its repeat.
         at: { line: FIRST + 2, column: 3 * MAX_INLINE_MARKS + 1 },
       })
     })
 
     it("counts every line from then on, as it cannot tell whether the fence's container ended", () => {
-      // At the top level a fence indented by two holds a line indented by none, and ends at its closing fence.
-      // Counted from the short line, the closing fence opens no fence for the text after it, as it would if the item had ended.
+      // Counted from the short line, the closing fence opens no fence for the text after it.
       const closed = `  \`\`\`\nx\n  \`\`\`\n${emphasis(MAX_INLINE_MARKS)}\n`
       expect(tooMuchMarkdownOf(repeated(closed, 1))).toMatchObject({ of: "marks" })
-      // Fenced code far after it counts too.
       const later = `  \`\`\`\nx\n  \`\`\`\n\`\`\`\n${emphasis(MAX_INLINE_MARKS)}\n\`\`\`\n`
       expect(tooMuchMarkdownOf(repeated(later, 1))).toMatchObject({ of: "marks" })
     })
 
     it("counts the fenced code after the line that ended it, as a fence there is no longer skipped", () => {
-      // The `x` is indented less than the fence under the item, so from there on fenced code counts too.
       // The marks sit in a second fence, which would hide them if fences were still skipped.
       const text = `- a\n  \`\`\`\nx\n\`\`\`\n${emphasis(MAX_INLINE_MARKS)}\n\`\`\`\n`
       expect(tooMuchMarkdownOf(repeated(text, 1))).toMatchObject({ of: "marks" })
@@ -120,7 +108,6 @@ describe("tooMuchMarkdown", () => {
   })
 
   describe("a fenced block in a quote", () => {
-    /** A fenced block in a quote of `count` lines of marks. */
     const quotedCode = (count: number) => `> \`\`\`sh\n${"> * a | [b]\n".repeat(count)}> \`\`\`\n`
 
     it("holds code, whose marks and list-like lines are not counted", () => {
@@ -149,10 +136,8 @@ describe("tooMuchMarkdown", () => {
     })
 
     it("holds the lines of a fence in a quote in a quote, and ends where the inner quote does", () => {
-      // Each line carries both markers, so the list-like lines are code.
       const held = `> > \`\`\`sh\n${"> > - a\n".repeat(MAX_LIST_ITEMS + 1)}> > \`\`\`\n`
       expect(tooMuchMarkdownOf(repeated(held, 1))).toBeUndefined()
-      // A line with one marker is in the outer quote only, however far it is indented: the fence ended before it.
       const ended = `> > \`\`\`sh\n>     b\n${"> > - a\n".repeat(MAX_LIST_ITEMS + 1)}`
       expect(tooMuchMarkdownOf(repeated(ended, 1))).toEqual({
         of: "listItems",
@@ -161,10 +146,8 @@ describe("tooMuchMarkdown", () => {
     })
 
     it("ends only at a closing fence at its own depth: a deeper one is its code", () => {
-      // The quote's `> ```` is code in the fence, and `> * a | [b]` stays in it.
       const deeper = `> \`\`\`sh\n> > \`\`\`\n${"> * a | [b]\n".repeat(4_000)}> \`\`\`\n`
       expect(tooMuchMarkdownOf(repeated(deeper, 1))).toBeUndefined()
-      // Closed, the lines after it count again.
       const after = `${deeper}${"- a\n".repeat(MAX_LIST_ITEMS + 1)}`
       expect(tooMuchMarkdownOf(repeated(after, 1))?.of).toBe("listItems")
     })
@@ -196,7 +179,6 @@ describe("tooMuchMarkdown", () => {
   })
 
   describe("a fenced block", () => {
-    /** One past the list items a runbook may hold. */
     const past = "- a\n".repeat(MAX_LIST_ITEMS + 1)
 
     it.each([
@@ -234,7 +216,6 @@ describe("tooMuchMarkdown", () => {
         expect(tooMuchMarkdownOf(repeated(`${mark}a `, MAX_INLINE_MARKS))).toBeUndefined()
         expect(tooMuchMarkdownOf(repeated(`${mark}a `, MAX_INLINE_MARKS + 1))).toEqual({
           of: "marks",
-          // The 3,001st, the first of the three characters of its repeat.
           at: { line: FIRST, column: 3 * MAX_INLINE_MARKS + 1 },
         })
       },
@@ -260,7 +241,6 @@ describe("tooMuchMarkdown", () => {
   })
 
   describe("the quotes and list items a line opens", () => {
-    /** What a line holds too much of, after a heading and a blank line. */
     const crowded = (line: string) => tooMuchMarkdownOf(repeated(`${line}\n`, 1))
 
     it.each([
@@ -291,12 +271,10 @@ describe("tooMuchMarkdown", () => {
       (_what, marker, levels) => {
         const most = Math.floor(MAX_NESTING / levels)
         const marks = "*a ".repeat(MAX_INLINE_MARKS + 1)
-        // At the limit it is the marks that are too many: the 3,001st `*` after the markers, the first of three characters.
         expect(crowded(`${marker.repeat(most)}${marks}`)).toEqual({
           of: "marks",
           at: { line: FIRST, column: marker.length * most + 3 * MAX_INLINE_MARKS + 1 },
         })
-        // One level past it, the line is refused for its nesting, whatever else it holds.
         expect(crowded(`${marker.repeat(most + 1)}${marks}`)).toEqual({
           of: "nesting",
           at: { line: FIRST, column: marker.length * most + 1 },
@@ -305,13 +283,11 @@ describe("tooMuchMarkdown", () => {
     )
 
     it("counts a quote and a list item each line opens, in any order", () => {
-      // Each `> - ` three levels: 33 of them 99, a quote 100, its list item past the limit.
       expect(crowded(`${"> - ".repeat(33)}>a`)).toBeUndefined()
       expect(crowded(`${"> - ".repeat(34)}a`)).toEqual({
         of: "nesting",
         at: { line: FIRST, column: 4 * 33 + 3 },
       })
-      // A line inside quotes, then a list.
       expect(crowded(`${"> ".repeat(MAX_NESTING - 1)}- a`)).toEqual({
         of: "nesting",
         at: { line: FIRST, column: 2 * (MAX_NESTING - 1) + 1 },
@@ -334,7 +310,6 @@ describe("tooMuchMarkdown", () => {
       expect(tooMuchMarkdownOf(`# Deploy\n\n- a\n${"- - a\n".repeat(MAX_LIST_ITEMS / 2)}`)).toEqual(
         {
           of: "listItems",
-          // The second item of the last line.
           at: { line: FIRST + MAX_LIST_ITEMS / 2, column: 3 },
         },
       )
@@ -382,13 +357,11 @@ describe("tooMuchMarkdown", () => {
   })
 
   describe("fenced code of a text read as plain markdown", () => {
-    /** Emphasis of `count` repeats, and the same behind a fence a plain markdown parser reads as indented code. */
     const emphasis = (count: number) => "*a_".repeat(count)
 
     it.each([
       ["a fence indented by four spaces", `    \`\`\`\n${emphasis(21_000)}`],
       ["a fence in a list item", `- a\n  \`\`\`\n${emphasis(21_000)}`],
-      // The fence line continues the paragraph above it, and so does the line as indented as it.
       [
         "a fence indented by four spaces under a paragraph",
         `x\n    \`\`\`\n    ${emphasis(21_000)}`,
@@ -411,7 +384,6 @@ describe("tooMuchMarkdown", () => {
       expect(tooMuchMarkdownOf(fenced(items))).toBeUndefined()
       expect(tooMuchPlainMarkdownOf(fenced(items))).toEqual({
         of: "listItems",
-        // The 5,001st item, after the opening fence.
         at: { line: FIRST + 1 + MAX_LIST_ITEMS, column: 1 },
       })
       const quotes = `${">".repeat(MAX_NESTING + 1)}\n`

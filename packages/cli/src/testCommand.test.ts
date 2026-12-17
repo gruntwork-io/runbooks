@@ -1,12 +1,6 @@
-/**
- * `runbooks test` end to end: the command line, the engine through the
- * in-process client, and the real Node file system, in a temporary folder
- * per test. The registry is the toy one with `Script`, a task whose props
- * say what its run does: log lines, outputs, a file, an exit code, or never
- * ending.
- */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -25,6 +19,7 @@ import { blocksOf, isAlias, type Registry } from "@runbooks/blocks-core/registry
 import { MAX_ERRORS } from "@runbooks/core/document/configError"
 import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import {
   FAKE_SCRIPT,
   type FakeScript,
@@ -36,18 +31,10 @@ import * as blocks from "@runbooks/blocks"
 import { TestReport } from "./contract.ts"
 import { runCliForTest, tempFolder } from "./test-utils/runCliForTest.ts"
 
-// ---------------------------------------------------------------------------
-// The toy Script task
-// ---------------------------------------------------------------------------
-
-/** What the Script runs record, for the tests to read. Reset before each test. */
 const seen = {
   runs: 0,
-  /** Runs stopped while they ran: cancelled, or ended with the session. */
   interrupted: 0,
-  /** Completes when a `hang` run has started. */
   hanging: Deferred.makeUnsafe<void>(),
-  /** Named signals: `signal` completes one, `waitFor` waits for it. */
   signals: new Map<string, Deferred.Deferred<void>>(),
 }
 
@@ -61,27 +48,18 @@ const signal = (name: string) => {
 
 const ScriptProps = Schema.Struct({
   say: Schema.optionalKey(Schema.Array(Schema.String)),
-  /** `key=value` each. */
   outputs: Schema.optionalKey(Schema.Array(Schema.String)),
-  /** The keys of `outputs` that are sensitive. */
   sensitive: Schema.optionalKey(Schema.Array(Schema.String)),
-  /** A file left in `$GENERATED_FILES`, holding "hello", as a script leaves one. */
   write: Schema.optionalKey(Schema.String),
-  /** A file in the generated folder the run reports it removed. */
   removes: Schema.optionalKey(Schema.String),
   exit: Schema.optionalKey(Schema.Int),
   hang: Schema.optionalKey(Schema.Boolean),
-  /** Hangs, as `hang` does, once this many runs have ended. */
   hangsAfter: Schema.optionalKey(Schema.Int),
   signal: Schema.optionalKey(Schema.String),
   waitFor: Schema.optionalKey(Schema.String),
-  /** How long the run takes before it ends. */
   takesMillis: Schema.optionalKey(Schema.Int),
-  /** The block's own time limit, as a Command's `timeoutMs` gives it. */
   timeLimitMillis: Schema.optionalKey(Schema.Int),
-  /** The GITHUB_TOKEN the run must get, from a block `envFrom` names: it fails with another. */
   tokenIs: Schema.optionalKey(Schema.String),
-  /** Variables of the run's environment each published as an output, its name in lower case. */
   reportsEnv: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 type ScriptProps = typeof ScriptProps.Type
@@ -180,12 +158,6 @@ const script = defineTask({
   instruction: () => [],
 })
 
-/**
- * A task that makes its repository's folder, `path` in the working folder,
- * and asks, as GitClone's clone does, what to do with one already there
- * (`question`): with `delete` it deletes it first. Its `answer` output is
- * the answer the run was told, or `none`.
- */
 const fresh = defineTask({
   name: "Fresh",
   since: "0.1.0",
@@ -231,10 +203,6 @@ const fresh = defineTask({
 
 const REGISTRY: Registry = { ...TOY_REGISTRY, Script: script, Fresh: fresh }
 
-/**
- * The tag of the registry's credential block for `provider`, found by it,
- * as a test outside the block's folder may not name it.
- */
 function credentialTag(provider: string): string {
   const registry: Registry = blocks
   const tag = Object.keys(registry).find((name) => {
@@ -252,24 +220,14 @@ function credentialTag(provider: string): string {
 
 const GIT_TAG = credentialTag("git")
 
-/** GitAuth's testdata: `github` looks only in the APP_ variables. */
 const GIT_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/git-auth/testdata/prefixed")
-
-// ---------------------------------------------------------------------------
-// A runbook in a temporary folder, and the command run over it
-// ---------------------------------------------------------------------------
 
 let folder: ReturnType<typeof tempFolder>
 
-/**
- * The temporary folder this test's runs make their case folders in. Another
- * suite on the machine makes `runbooks-test-*` folders too, so each test
- * gives its runs a folder of their own (`os.tmpdir()` reads `TMPDIR`).
- */
+/** Another suite on the machine makes `runbooks-test-*` folders too, so each test gives its runs its own folder. */
 let runsTemp = ""
 const TMPDIR = process.env["TMPDIR"]
 
-/** `runbooks-test-*` folders the runs made: each test case's. */
 const caseFolders = () => readdirSync(runsTemp).filter((name) => name.startsWith("runbooks-test-"))
 
 beforeEach(() => {
@@ -285,14 +243,12 @@ beforeEach(() => {
 afterEach(() => {
   if (TMPDIR === undefined) delete process.env["TMPDIR"]
   else process.env["TMPDIR"] = TMPDIR
-  // No test case leaves its temporary folder behind.
   const left = caseFolders()
   rmSync(runsTemp, { recursive: true, force: true })
   expect(left).toEqual([])
   folder.remove()
 })
 
-/** Writes `rb/runbook.mdx` and `rb/runbook_test.yml`, or another folder's. */
 function runbook(mdx: string, testYaml: string, name = "rb") {
   const dir = path.join(folder.path, name)
   mkdirSync(dir, { recursive: true })
@@ -350,12 +306,8 @@ tests:
   - name: deploys
 `
 
-// ---------------------------------------------------------------------------
-
 describe("runbooks test", () => {
-  // A not_exists assertion passed wherever stat failed, so a
-  // path it can't read passed as gone. A link to itself can't be followed
-  // (ELOOP), for root too.
+  // A link to itself can't be followed (ELOOP), for root too.
   it("fails each path assertion on a path it can't read, not_exists too, saying why", async () => {
     symlinkSync("loop", path.join(folder.path, "loop"))
     const at = path.join(folder.path, "loop", "inside")
@@ -406,15 +358,11 @@ describe("runbooks test", () => {
     expect(test!.assertions.map((a) => a.passed)).toEqual([true, true])
     expect(test!.steps[2]!.outputs).toEqual({ artifact: { _tag: "Shown", value: "app.tar" } })
     expect(seen.runs).toBe(2)
-    // The runbook's folder holds what it held: the file went to the test case's temporary folder.
     expect(readdirSync(dir).sort()).toEqual(["runbook.mdx", "runbook_test.yml"])
     expect(readdirSync(folder.path)).toEqual(["rb"])
   })
 
-  // durationMillis was the wall clock's difference, so a clock set back
-  // mid-run (an NTP step) made it negative, which the report's schema
-  // refuses; and a step's time limit was a wall-clock deadline, so a clock
-  // set ahead timed the step out at once.
+  // A wall clock set back mid-run (an NTP step) would make a duration negative, which the report's schema refuses.
   it.each([
     ["back", -1_000],
     ["ahead", 3_600_000],
@@ -449,7 +397,6 @@ describe("runbooks test", () => {
             else collect(field)
       }
       collect(json)
-      // The runbook's, its one test case's, and its four steps': each within the test's own time.
       expect(durations).toHaveLength(6)
       expect(durations.filter((millis) => millis < 0 || millis > 60_000)).toEqual([])
       const report = decodeReport(json)
@@ -463,7 +410,7 @@ describe("runbooks test", () => {
     },
   )
 
-  it("matches a pattern as today's CLI does: `$` ends the text, and `\\-` is a hyphen", async () => {
+  it("matches a pattern: `$` ends the text, and `\\-` is a hyphen", async () => {
     runbook(
       BUILD,
       `version: 1
@@ -501,8 +448,6 @@ tests:
     ])
   })
 
-  // `i` and `s` passed
-  // every test. (`g` cannot show: each assertion's pattern is its own, used once.)
   it("matches a pattern with no flags: case counts, and `.` is not a line break", async () => {
     runbook(
       BUILD,
@@ -569,7 +514,7 @@ ${step("{ type: output_equals, block: mint, output: name, value: dev }")}
     expect(stdout).not.toContain("s3cret-token")
   })
 
-  it("counts for files_generated only the files the named block generated, as today's CLI does", async () => {
+  it("counts for files_generated only the files the named block generated", async () => {
     runbook(
       `${BUILD}\n\n<Script id="clean" write="new.txt" removes="old.txt" />`,
       `version: 1
@@ -663,7 +608,6 @@ tests:
     expect(empty.stdout).toContain("Waiting for a value for id in config")
     expect(seen.runs).toBe(0)
 
-    // An input left empty gives no value.
     runbook(
       reads,
       `version: 1\ntests:\n  - name: left-empty\n    inputs:\n      config.id:\n${steps}`,
@@ -805,7 +749,6 @@ tests:
     )
     const { code, stdout } = await runTest(["rb", "--output", "json"])
     const test = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests[0]!
-    // A file refused at its line is reported as a test named "config", with no steps.
     expect([test.name, test.steps.map(({ block, actual }) => `${block}: ${actual}`)]).toEqual([
       "sets",
       ["page: config_error", "page: fail"],
@@ -828,8 +771,6 @@ tests:
     expect(stdout).toContain("✓ setup: success (expected success")
   })
 
-  // The label of each line is the runbook's path, whose folders the runbook's author or the
-  // repository named: a terminal would draw a right-to-left override in one as it is.
   it("writes each hidden character in the runbook's path as a code point in each line --verbose streams", async () => {
     const odd = "in\u202Efra\u200Bx"
     runbook(DEPLOY, DEPLOY_TEST, odd)
@@ -866,7 +807,6 @@ tests:
     const lines = verbose.stderr.split("\n")
     const at = lines.indexOf("rb/runbook.mdx --- Test Inputs: happy ---")
     expect(at).toBeGreaterThanOrEqual(0)
-    // Sorted by field, before the block's own log.
     expect(lines.slice(at + 1)).toEqual([
       `rb/runbook.mdx   config.exact = ${"y".repeat(80)}`,
       `rb/runbook.mdx   config.note = ${"x".repeat(77)}...`,
@@ -920,7 +860,6 @@ tests:
       "rb/runbook.mdx said | [U+001B]]0;title[U+0007]e",
       "rb/runbook.mdx said | \u001b[31mred\u001b[0m",
     ])
-    // Nothing but a color reaches the terminal as a character it would act on.
     expect(stderr.replaceAll("\u001b[31m", "").replaceAll("\u001b[0m", "")).not.toMatch(
       INVISIBLE_CHARACTER,
     )
@@ -947,7 +886,6 @@ tests:
       ].join("\n"),
       path.join("real", "rb"),
     )
-    // The runbook is opened through a link: the token is the folder's real path.
     symlinkSync(path.join(folder.path, "real"), path.join(folder.path, "link"))
     const real = realpathSync(path.join(folder.path, "real", "rb"))
     const { code, stdout } = await runCliForTest(
@@ -983,7 +921,6 @@ tests:
   it("leaves ${RUNBOOKS_TEST_DIR} in an env name as written: only values take it", async () => {
     runbook(
       '# Names\n\n<Script id="where" reportsEnv={["AT_${RUNBOOKS_TEST_DIR}"]} />',
-      // The value's `$${` has the case's env expanded.
       "version: 1\ntests:\n  - name: one\n    env:\n      AT_${RUNBOOKS_TEST_DIR}: $${here}\n",
     )
     const { code, stdout } = await runTest(["rb", "--output", "json"])
@@ -1058,7 +995,6 @@ tests:
     const tests = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
     const tags = "The test's input cfg.tags is invalid: Expected a list."
     const port = "The test's input cfg.port is invalid: Expected a whole number."
-    // zone, required and left empty, is not an input the test set.
     expect(tests.map((t) => [t.name, t.outcome, t.message])).toEqual([
       ["waits", "failed", `show: Expected success, got blocked: Waiting for cfg. ${tags}`],
       [
@@ -1067,7 +1003,6 @@ tests:
         `cfg: Expected success, got fail: Needs input: tags, port, zone. ${tags} ${port}`,
       ],
       ["fuzzed", "failed", `show: Expected success, got blocked: Waiting for cfg. ${tags}`],
-      // A test may set a value its field refuses, to see the form fail.
       ["refused", "passed", undefined],
     ])
     expect(seen.runs).toBe(0)
@@ -1259,13 +1194,10 @@ tests:
     expect(first!.steps.map((s) => [s.block, s.actual])).toEqual([["wait", "cancelled"]])
     expect(first!.steps[0]!.log).toBe("waiting")
     expect(second!.outcome).toBe("skipped")
-    // The run was stopped by the cancel, and nothing after it started.
     expect(seen.interrupted).toBe(1)
     expect(seen.runs).toBe(1)
   })
 
-  // A cancelled rerun of a done block is no longer done, but it keeps that
-  // run's outputs for its readers.
   it("reports a block cancelled on Ctrl-C as cancelled when it ran again after a pass, with the outputs it kept, a sensitive one hidden", async () => {
     runbook(
       '# Again\n\n<Script id="again" hangsAfter={1} outputs={["region=us-east-1", "token=t0ken-SECRET"]} sensitive={["token"]} />\n',
@@ -1321,7 +1253,6 @@ tests:
   it("writes the report to --output-file, or to stdout when it cannot", async () => {
     runbook(BUILD, BUILD_TEST)
     const written = await runTest(["rb", "--output", "junit", "--output-file", "out/report.xml"])
-    // The tests passed: a report that went to stdout instead does not fail them.
     expect(written.code).toBe(0)
     expect(written.stderr).toContain("out/report.xml could not be written")
     expect(written.stdout).toStartWith("<?xml")
@@ -1366,7 +1297,94 @@ tests:
     })
   })
 
-  it("ignores a block's own time limit, as today's runner does: the timeout setting limits every step", async () => {
+  const watched = (read?: { readonly file: string; readonly done: Deferred.Deferred<void> }) => {
+    const reads: string[] = []
+    const folders: string[] = []
+    const layer = Layer.effect(
+      FileSystem,
+      Effect.gen(function* () {
+        const fs = yield* FileSystem
+        return FileSystem.of({
+          ...fs,
+          mkdtemp: (prefix) =>
+            fs.mkdtemp(prefix).pipe(Effect.tap((made) => Effect.sync(() => folders.push(made)))),
+          readFileUpTo: (at, maxBytes) =>
+            Effect.sync(() => reads.push(path.relative(folder.path, at))).pipe(
+              Effect.andThen(
+                read !== undefined && at === read.file
+                  ? Deferred.succeed(read.done, undefined)
+                  : Effect.void,
+              ),
+              Effect.andThen(fs.readFileUpTo(at, maxBytes)),
+            ),
+        })
+      }),
+    ).pipe(Layer.provide(NodeFileSystemLive))
+    return { reads, folders, layer }
+  }
+
+  it("opens only the runbooks with a test case --test names, and reads each other one only for its test cases", async () => {
+    runbook(BUILD, BUILD_TEST, "chosen")
+    runbook(DEPLOY, DEPLOY_TEST, "other")
+    const runWith = async (args: ReadonlyArray<string>) => {
+      const watch = watched()
+      const { code, stdout } = await runCliForTest(
+        ["test", "chosen", "other", ...args, "--output", "json"],
+        { registry: REGISTRY, cwd: folder.path, fileSystem: watch.layer },
+      )
+      const report = decodeReport(JSON.parse(stdout))
+      return {
+        code,
+        tested: report.runbooks.map((r) => path.relative(folder.path, r.path)),
+        failure: report.failure,
+        otherReads: watch.reads.filter((at) => at === path.join("other", "runbook.mdx")).length,
+      }
+    }
+    expect(await runWith([])).toMatchObject({
+      tested: ["chosen/runbook.mdx", "other/runbook.mdx"],
+      otherReads: 3,
+    })
+    expect(await runWith(["--test", "happy"])).toEqual({
+      code: 0,
+      tested: ["chosen/runbook.mdx"],
+      failure: undefined,
+      otherReads: 1,
+    })
+    expect(await runWith(["--test", "nope"])).toEqual({
+      code: 1,
+      tested: [],
+      failure: { _tag: "TestCaseNotFound", name: "nope", runbooks: 2 },
+      otherReads: 1,
+    })
+  })
+
+  it("opens no more runbooks after Ctrl-C while it opens them, runs nothing, removes the folder it opens them in, and reports Cancelled with no runbook", async () => {
+    for (const name of ["a", "b", "c"]) runbook(BUILD, BUILD_TEST, name)
+    const done = Deferred.makeUnsafe<void>()
+    const watch = watched({ file: path.join(folder.path, "a", "runbook.mdx"), done })
+    const { code, stdout, stderr } = await runCliForTest(
+      ["test", "a", "b", "c", "--output", "json"],
+      {
+        registry: REGISTRY,
+        cwd: folder.path,
+        fileSystem: watch.layer,
+        interrupted: Deferred.await(done),
+      },
+    )
+    expect(code).toBe(1)
+    const report = decodeReport(JSON.parse(stdout))
+    expect(report.failure).toEqual({ _tag: "Cancelled" })
+    expect(report.runbooks).toEqual([])
+    expect(stderr).toContain("Press Ctrl-C again to stop at once.")
+    expect(stderr).toContain("Stopped by Ctrl-C or SIGTERM")
+    expect(watch.reads.filter((at) => !at.startsWith(`a${path.sep}`))).toEqual([])
+    expect(seen.runs).toBe(0)
+    const opened = watch.folders.filter((made) => path.basename(made).startsWith("runbooks-open-"))
+    expect(opened).toHaveLength(1)
+    expect(opened.filter((made) => existsSync(made))).toEqual([])
+  })
+
+  it("ignores a block's own time limit: the timeout setting limits every step", async () => {
     runbook(
       '# Slow\n\n<Script id="slow" takesMillis={200} timeLimitMillis={20} />\n',
       "version: 1\ntests:\n  - name: slow\n",
@@ -1378,7 +1396,6 @@ tests:
   })
 
   it("tests runbooks at once with --max-parallel, each with its own engine", async () => {
-    // a waits for b's run, so they pass only when they run at the same time.
     const settings = "settings:\n  timeout: 2s\n"
     runbook(
       '# A\n\n<Script id="a" waitFor="b" />\n',
@@ -1476,7 +1493,6 @@ tests:
         "      CLOUD_TOKEN: fake-key-0001",
       ].join("\n"),
     )
-    // The step reads the block as soon as Confirm is taken; the values come half a second later.
     const late = Layer.effect(
       CredentialProviders,
       Effect.gen(function* () {
@@ -1499,7 +1515,7 @@ tests:
     expect(found!.steps[0]).toMatchObject({ block: "cloud", actual: "success", passed: true })
   })
 
-  it("has a credential block a step gives an env_prefix look in the environment under it first, then as its props say, as today's runner", async () => {
+  it("has a credential block a step gives an env_prefix look in the environment under it first, then as its props say", async () => {
     const cloud: FakeScript = {
       ...FAKE_SCRIPT,
       prefix: "CLOUD",
@@ -1597,8 +1613,6 @@ tests:
     ])
   })
 
-  // The engine quoted 40 characters
-  // of a prop that still held {{ }}, a secret prop's too.
   it("prints nothing of a secret prop that still holds {{ }}, as written or from a plain answer, in the four sign-in blocks", async () => {
     const SECRET = "FAKESECRET1234{{x}}tail"
     const google = credentialTag("google")
@@ -1647,7 +1661,6 @@ tests:
       cwd: folder.path,
     })
     const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
-    // The form's step shows its answer, which no form marks sensitive: the sign-in steps quote none of it.
     expect(`${JSON.stringify(test!.steps.slice(1))}${stderr}`).not.toContain("FAKESECRET")
     expect(
       test!.steps.slice(1).map(({ block, actual, message }) => [block, actual, message]),
@@ -1679,9 +1692,6 @@ tests:
     expect(unprefixed!.steps[0]).toMatchObject({ block: "github", actual: "skip", passed: true })
   })
 
-  // A sign-in block's step looks for a login, whatever it expects, so its
-  // `expect: skip` passes only when it finds none. A skip step asserted
-  // nothing: it passed whatever the block found (#942).
   describe("a sign-in step", () => {
     const cloud: FakeScript = {
       ...FAKE_SCRIPT,
@@ -1833,8 +1843,6 @@ tests:
       ])
     })
 
-    // A plugin's line may be a megabyte: the step says the engine's sentence,
-    // then a page of the provider's words, labelled, each invisible character marked.
     it("fails with a page of the provider's words, labelled and marked, when the login it found lacks what the block requires", async () => {
       runbook(CLOUD, skipThenBlocked("").replace("expect: skip", "expect: success"))
       const words = `\x1b[31m${"x".repeat(1_048_000 - 5)}`
@@ -1872,8 +1880,6 @@ tests:
       )
     })
 
-    // A login's principal is the provider's words, which the engine keeps
-    // whole: a report cuts it to a page and marks each invisible character.
     it("names a found login's principal cut to a page, each invisible character marked, in the JSON and the text report", async () => {
       const principal = `\x1b[2J\u202e${"x".repeat(1_000_000)}`
       const hostile: FakeScript = { ...cloud, logins: [{ ...cloud.logins[0]!, principal }] }
@@ -1896,8 +1902,45 @@ tests:
       expect(text.stdout.length).toBeLessThan(10_000)
     })
 
-    // The credential client takes out only the secrets it was handed: a
-    // value the provider read from the environment gets past it.
+    it("names a found login's source cut to a page, each invisible character marked, in the JSON and the text report", async () => {
+      const escape = String.fromCodePoint(0x1b)
+      const override = String.fromCodePoint(0x202e)
+      const source = `${escape}[2J${override}${"x".repeat(1_000_000)}`
+      runbook(CLOUD, skipThenBlocked("CLOUD_TOKEN: fake-key-0001"))
+      const options = {
+        registry: REGISTRY,
+        cwd: folder.path,
+        credentialProviders: Layer.effect(
+          CredentialProviders,
+          Effect.gen(function* () {
+            const providers = yield* CredentialProviders
+            return CredentialProviders.of({
+              open: (name, config) =>
+                Effect.map(providers.open(name, config), (provider) => ({
+                  ...provider,
+                  detect: (sources, constraints) =>
+                    Effect.map(
+                      provider.detect(sources, constraints),
+                      Option.map((found) => ({ ...found, source })),
+                    ),
+                })),
+            })
+          }),
+        ).pipe(Layer.provide(fakeCredentialProviders({ cloud }))),
+      }
+      const json = await runCliForTest(["test", "rb", "--output", "json"], options)
+      const [step] = decodeReport(JSON.parse(json.stdout)).runbooks[0]!.tests[0]!.steps
+      const note = "… cut here: the provider's text is 1,000,005 characters long."
+      expect(step?.message).toEndWith(
+        `It found a login: fake-key@example.com, from [U+001B][2J[U+202E]${"x".repeat(2_000 - note.length - 5)}${note}. Empty the variables it reads in the test's env, or expect success.`,
+      )
+      const text = await runCliForTest(["test", "rb"], options)
+      expect(text.stdout).toContain("from [U+001B][2J[U+202E]xxx")
+      expect(text.stdout).not.toContain(escape)
+      expect(text.stdout).not.toContain(override)
+      expect(text.stdout.length).toBeLessThan(10_000)
+    })
+
     describe("whose provider's error quotes a value of the block's environment", () => {
       const SECRET = "fake-secret-0042"
       const signsIn = (env: Readonly<Record<string, string>>) =>
@@ -1914,7 +1957,6 @@ tests:
           "    steps:",
           "      - block: cloud",
         ].join("\n")
-      /** What `runbooks test` prints in each format, and to stderr, with `refuse` and `env` the process's. */
       const printed = async (
         refuse: NonNullable<FakeScript["refuse"]>,
         env: Readonly<Record<string, string>> = {},
@@ -1998,7 +2040,6 @@ tests:
             "Expected success, got skip: No login was found to sign in with. accessDenied: The key [REDACTED] is not one the cloud knows.",
         },
         {
-          // The cloud's provider doesn't run with it: runbooks test gives the engine every secret of the case.
           ends: "signed out, quoting a value another sign-in block's variable holds",
           name: "GITHUB_TOKEN, which GitLogin reads and the cloud's provider doesn't get",
           refuse: {
@@ -2026,7 +2067,6 @@ tests:
           runbook(CLOUD, signsIn(testEnv))
           const run = await printed(refuse, processEnv)
           expect(run.message).toBe(message)
-          // Each report prints the step's message, so each one's not quoting the value counts.
           expect(
             Object.entries(run.reports).map(([format, report]) => [
               format,
@@ -2042,7 +2082,6 @@ tests:
           expect(run.stderr).not.toContain(secret)
         })
 
-      // CLOUD_ACCOUNT is a name the block declares: a refused login's message names the account.
       it("redacts a secret's value of 8 characters or more, whole when it holds a shorter one, and prints a shorter one and every other value, the block's account among them", async () => {
         runbook(
           CLOUD,
@@ -2071,18 +2110,13 @@ tests:
       })
     })
 
-    // The engine cut a megabyte to a page before
-    // the test CLI took out GITHUB_TOKEN's value, which the cloud's provider
-    // doesn't run with, so a value the cut fell inside kept its head; and a
-    // run's failure quoted that value whole.
+    // A page cut before GITHUB_TOKEN's value is taken out would keep the head of a value the cut falls inside.
     describe("whose provider's words quote a secret of the test's environment that its provider doesn't run with", () => {
       // No other text the run prints starts as it does: the fake login is fake-key@example.com.
       const OTHER = "zqxw-fake-other-secret-0042"
-      /** Each start of OTHER 4 characters or longer: one in a message is a part of the value left. */
       const heads = Array.from({ length: OTHER.length - 3 }, (_, at) => OTHER.slice(0, at + 4))
       const leaksIn = (text: string) => heads.some((head) => text.includes(head))
       const pad = "b".repeat(1_000_000)
-      /** The cloud's provider, with `change` made to each provider it opens. */
       const changed = (
         change: (
           provider: Effect.Success<ReturnType<CredentialProviders["Service"]["open"]>>,
@@ -2119,7 +2153,6 @@ tests:
             ]),
           ].join("\n"),
         )
-        // Each case's provider refuses with the value at the place its REFUSED_AT names.
         const refusing = changed((provider, config) => {
           const at = config.environment.get("REFUSED_AT")
           const words = `${"a".repeat(Number(at === undefined ? 0 : Redacted.value(at)))}${OTHER}${pad}`
@@ -2160,7 +2193,6 @@ tests:
           ].join("\n"),
         )
         const words = `The cloud refused ${OTHER} ${pad}`
-        // The env the block signs in with, then the run's, which fails.
         let envCalls = 0
         const failing = changed((provider) => ({
           ...provider,
@@ -2196,9 +2228,6 @@ tests:
       })
     })
 
-    // A form's value the test gives changes the block's pinned account, so
-    // the block starts over, with no state for a moment, after the form's
-    // step: its step waits for it to look again, whatever it expects.
     it("whose block starts over waits for it to look again", async () => {
       runbook(
         [
@@ -2237,8 +2266,6 @@ tests:
       expect(code).toBe(0)
     })
 
-    // An external block, which declares push, waits for the sign-in: a test
-    // never runs it, but can check that it waits.
     const PUSH = `${CLOUD}\n\n<Push id="publish" envFrom={["cloud"]} say={["pushing"]} />`
     const blockedPush = (env: string, publishExpects: "blocked" | "ready" = "blocked") =>
       [
@@ -2365,7 +2392,6 @@ tests:
         ["given", "passed", undefined],
       ])
       expect(code).toBe(1)
-      // build, in "built" and "given": never publish.
       expect(seen.runs).toBe(2)
     })
 
@@ -2415,7 +2441,6 @@ tests:
           "        expect: ready",
         ].join("\n"),
       )
-      // As a pull request block's: a form of its own, whose title it needs.
       const titled = toyFormSpec([{ name: "title", type: "string", required: true }])
       const { code, stdout } = await runCliForTest(["test", "rb", "--output", "json"], {
         registry: {
@@ -2530,7 +2555,6 @@ tests:
         ["fine only", "failed", []],
         ["every block", "failed", []],
       ])
-      // The first case to fail lists the errors, and the next says it has the same.
       const [first, next] = runbookReport!.tests
       expect(first!.message).toStartWith("The runbook has 2 configuration errors")
       expect(first!.message).toContain(`\n[Script] Line 7: ${twice!.message}`)
@@ -2544,7 +2568,6 @@ tests:
       expect(text.stdout).toContain("Results: 0 passed, 2 failed")
     })
 
-    // Its one error is the engine's: it opens the session to find that the form has no `missing` field.
     const ENGINE_ONLY = [
       "# Engine",
       '<Script id="fine" say={["fine"]} />',
@@ -2631,9 +2654,6 @@ tests:
       const { code, stdout } = await runTest(["rb"])
       expect(code).toBe(1)
       expect(stdout).toContain(`Results: 0 passed, ${cases} failed`)
-      // The window lists a runbook's first 100 errors and one that counts the rest,
-      // and so does the report: under the runbook's name, and in the first test
-      // case that fails on them. Each later case says it has the same.
       // 406 lines and 27,270 bytes as measured; 250,305 lines and 20.8 MB when each case lists them all.
       expect(stdout.split("\n").length).toBeLessThan(450)
       expect(Buffer.byteLength(stdout)).toBeLessThan(50_000)
@@ -2760,7 +2780,6 @@ tests:
         ["twice", "config_error", true],
       ])
       expect(none!.outcome).toBe("failed")
-      // Only the second case's first step ran the first block.
       expect(seen.runs).toBe(1)
     })
 
@@ -2810,12 +2829,10 @@ tests:
           ["both", "passed"],
         ])
         const [firstOnly, again, secondOnly, both] = runbookReport!.tests
-        // It lists the error of the block it leaves out, and not the one it names.
         expect(firstOnly!.steps).toEqual([])
         expect(firstOnly!.message).toStartWith("The runbook has 1 configuration error")
         expect(firstOnly!.message).toContain(`\n[Script] Line 7: ${second!.message}`)
         expect(firstOnly!.message).not.toContain("Line 5:")
-        // A case that leaves out the same block says it has the same error; one that leaves out another lists it.
         expect(again!.message).toStartWith("The runbook has the same 1 configuration error")
         expect(again!.message).not.toContain("\n")
         expect(secondOnly!.message).toStartWith("The runbook has 1 configuration error")
@@ -2907,7 +2924,6 @@ tests:
         expect(first!.message).toStartWith("The runbook has 2 configuration errors")
         expect(first!.message).toContain("\n[Script] Line 5:")
         expect(first!.message).not.toContain("Line 7:")
-        // Both leave "one", but not the same errors: the second lists its own.
         expect(second!.message).toStartWith("The runbook has 2 configuration errors")
         expect(second!.message).toContain("\n[Script] Line 7:")
         expect(second!.message).not.toContain("Line 5:")
@@ -2971,7 +2987,6 @@ tests:
       }, 60_000)
 
       describe("what its failure says to do", () => {
-        /** The advice a failure gives for each kind of error left: its parts, not its words. */
         const advice = (message: string | undefined) => ({
           step: message?.includes("give the test case a `config_error` step") ?? false,
           id: message?.includes("give it an id") ?? false,
@@ -3130,13 +3145,11 @@ ${steps(ids)}`,
           ["failed", []],
           ["failed", []],
         ])
-        // The cases that name a block carrying the error leave the same one as the case that names none of them.
         const [first, ...later] = tests
         expect(first!.message).toStartWith("The runbook has 5 configuration errors")
         expect(first!.message).toContain("And 5 more errors from here on, not listed one by one.")
         for (const test of later)
           expect(test.message).toStartWith("The runbook has the same 5 configuration errors")
-        // Every block is named in the last, and no step expects that error: it says to fix errors, not to name a block.
         expect(later[1]!.message).toContain(`${MAX_ERRORS} or fewer`)
         expect(later[1]!.message).not.toContain("give the test case a `config_error` step")
         expect(seen.runs).toBe(0)
@@ -3192,9 +3205,7 @@ tests:
     })
   })
 
-  // The test file was looked for with `exists`, false for one
-  // that can't be read, so under /... its runbook dropped out silently: a
-  // false green. A link to itself can't be followed (ELOOP), for root too.
+  // A link to itself can't be followed (ELOOP), for root too.
   it.each([["rb/..."], ["rb"]])(
     "fails the config test of a runbook whose test file can't be read, named as %s",
     async (pattern) => {
@@ -3285,7 +3296,6 @@ tests:
       'inner: Expected success, got hidden: It is inside <When id="for-a">, which shows only when pick.P is "a", and it is "b".',
       "pick: Expected hidden, got shown: It has no showWhenBlock and is inside no block that hides it.",
     ])
-    // check three times, fix once and pick twice: no hidden task, nor one a step expects hidden.
     expect(seen.runs).toBe(6)
   })
 
@@ -3361,7 +3371,6 @@ tests:
   })
 
   it("expects an external block to skip in a test that lists no steps, and never runs it", async () => {
-    // Nothing keeps publish waiting, so it is ready: a step that expected blocked would fail.
     runbook(
       ["# Publish", '<Script id="build" />', '<Push id="publish" dependsOn={["build"]} />'].join(
         "\n\n",
@@ -3388,12 +3397,10 @@ tests:
       "# Forms",
       '<Form id="where">\n```yaml\n- name: path\n  type: string\n  required: true\n```\n</Form>',
       '<Form id="pair">\n```yaml\n- name: a\n  type: string\n  required: true\n- name: b\n  type: string\n  required: true\n```\n</Form>',
-      // Valid as it starts: its step submits it, as any form's.
       '<Form id="region">\n```yaml\n- name: name\n  type: string\n  required: true\n  default: us-east-1\n```\n</Form>',
       '<Script id="after" />',
     ].join("\n\n")
 
-    /** Each step as block, expected, actual, passed. */
     const stepsOf = (stdout: string) =>
       decodeReport(JSON.parse(stdout)).runbooks[0]!.tests[0]!.steps.map((step) => [
         step.block,
@@ -3402,7 +3409,7 @@ tests:
         step.passed,
       ])
 
-    it("is left as it is when it needs input, as today's runner left a DirPicker out", async () => {
+    it("is left as it is when it needs input: its step is reported skipped and passes, and the message names the field", async () => {
       runbook(
         FORMS,
         "version: 1\ntests:\n  - name: every block\n    inputs:\n      pair.a: x\n      pair.b: y\n",
@@ -3455,7 +3462,6 @@ tests:
     expect(seen.runs).toBe(0)
   })
 
-  /** BUILD_TEST with `config.region` drawn as `fuzz` says, and the step checking it as `assertion` says. */
   const fuzzed = (fuzz: string, assertion: string) =>
     BUILD_TEST.replace(
       "      config.region: us-west-2\n",
@@ -3495,7 +3501,6 @@ tests:
     expect(seen.runs).toBe(0)
   })
 
-  /** Two test cases, each drawing `config.region`. */
   const TWO_FUZZED = ["first", "second"]
     .map(
       (name) =>
@@ -3503,7 +3508,6 @@ tests:
     )
     .join("")
 
-  /** The seed the json report names, and the region each test case of each runbook drew. */
   const drawnWith = async (args: ReadonlyArray<string>) => {
     const { code, stdout } = await runTest(["--output", "json", ...args])
     expect(code).toBe(0)
@@ -3522,7 +3526,6 @@ tests:
     expect(first).toEqual({ _tag: "Shown", value: expect.stringMatching(/^\w{12}$/u) })
     expect(second).not.toEqual(first)
     expect(await drawnWith(["rb", "--fuzz-seed", drawn.seed!])).toEqual(drawn)
-    // One test case alone draws what it drew among the others.
     expect(await drawnWith(["rb", "--fuzz-seed", drawn.seed!, "--test", "second"])).toEqual({
       seed: drawn.seed,
       regions: [{ second }],
@@ -3530,7 +3533,6 @@ tests:
     const other = await drawnWith(["rb", "--fuzz-seed", "other"])
     expect(other.seed).toBe("other")
     expect(other.regions[0]!["first"]).not.toEqual(first)
-    // With no seed given, each run draws its own.
     expect((await drawnWith(["rb"])).seed).not.toBe(drawn.seed)
   })
 
@@ -3539,7 +3541,6 @@ tests:
     runbook(BUILD, `version: 1\ntests:\n${TWO_FUZZED}`, "two")
     const { regions } = await drawnWith(["one", "two", "--fuzz-seed", "7"])
     expect(regions[0]!["first"]).not.toEqual(regions[1]!["first"])
-    // Two inputs with the same settings, in one test case.
     runbook(
       '<Form id="config">\n```yaml\n- name: region\n  type: string\n- name: zone\n  type: string\n```\n</Form>',
       "version: 1\ntests:\n  - name: both\n    inputs:\n      config.region:\n        fuzz: { type: string, length: 12 }\n      config.zone:\n        fuzz: { type: string, length: 12 }\n    steps:\n      - block: config\n",
@@ -3568,7 +3569,129 @@ tests:
     const before = readdirSync(folder.path, { recursive: true }).map(String).sort()
     const { code } = await runTest(["rb"])
     expect(code).toBe(0)
-    // The Script wrote out.txt: in the test case's temporary folder, gone now.
     expect(readdirSync(folder.path, { recursive: true }).map(String).sort()).toEqual(before)
+  })
+})
+
+describe("runbooks test, a block spelled with a hyphen in the runbook and an underscore in the test file", () => {
+  const FORMS = [
+    "# Spelled",
+    '<Form id="my-config">\n```yaml\n- name: region\n  type: string\n  required: true\n- name: zone\n  type: string\n```\n</Form>',
+    '<Form id="other-form">\n```yaml\n- name: size\n  type: string\n  required: true\n```\n</Form>',
+    '<Script id="my-build" inputsId="my-config" env={{ REGION: "{{ .inputs.region }}", ZONE: "{{ .inputs.zone }}" }} reportsEnv={["REGION", "ZONE"]} />',
+  ].join("\n\n")
+
+  const reportOf = async (yaml: string, mdx = FORMS) => {
+    runbook(mdx, yaml)
+    const { code, stdout } = await runTest(["rb", "--output", "json"])
+    return { code, test: decodeReport(JSON.parse(stdout)).runbooks[0]!.tests[0]! }
+  }
+
+  it("takes an input, a step and an assertion by either spelling, giving the form's values to the one run that reads them", async () => {
+    const { code, test } = await reportOf(`version: 1
+tests:
+  - name: spelled
+    inputs:
+      my_config.region: us-west-2
+      my-config.zone: b
+    steps:
+      - block: my_build
+        assertions:
+          - { type: output_equals, block: my_build, output: region, value: us-west-2 }
+          - { type: output_equals, block: my-build, output: zone, value: b }
+`)
+    expect([code, test.outcome, test.message]).toEqual([0, "passed", undefined])
+    expect(seen.runs).toBe(1)
+  })
+
+  it("names an input's block, for each value the form refuses, as its first key spelled it", async () => {
+    const { code, test } = await reportOf(`version: 1
+tests:
+  - name: refused
+    inputs:
+      my_config.region: us-west-2
+      my-config.nope: x
+`)
+    expect(code).toBe(1)
+    expect(test.message).toContain("inputs my_config.nope: ")
+    expect(test.message).not.toContain("my-config.nope")
+    expect(seen.runs).toBe(0)
+  })
+
+  it("prints each input of a form once under the spelling its first key used, with --verbose", async () => {
+    runbook(
+      FORMS,
+      "version: 1\ntests:\n  - name: spelled\n    inputs:\n      my_config.region: us-west-2\n      my-config.zone: b\n",
+    )
+    const { stderr } = await runTest(["rb", "--verbose"])
+    const lines = stderr.split("\n")
+    const at = lines.indexOf("rb/runbook.mdx --- Test Inputs: spelled ---")
+    expect(at).toBeGreaterThanOrEqual(0)
+    expect(lines.slice(at + 1, at + 3)).toEqual([
+      "rb/runbook.mdx   my_config.region = us-west-2",
+      "rb/runbook.mdx   my_config.zone = b",
+    ])
+  })
+
+  it("expects a step blocked on a value missing, and fails it when an output spelled the other way is set", async () => {
+    const missing = await reportOf(`version: 1
+tests:
+  - name: blocked
+    steps:
+      - block: my_build
+        expect: blocked
+        missing_outputs: [outputs.my_config.region, outputs.my-config.zone]
+`)
+    expect([missing.code, missing.test.outcome]).toEqual([0, "passed"])
+
+    const both = [
+      FORMS,
+      '<Script id="needs-both" inputsId="my-config" env={{ A: "{{ .inputs.region }}", B: "{{ .outputs.other-form.size }}" }} />',
+    ].join("\n\n")
+    const set = await reportOf(
+      `version: 1
+tests:
+  - name: set
+    inputs:
+      my_config.region: us-west-2
+    steps:
+      - block: my-config
+      - block: needs_both
+        expect: blocked
+        missing_outputs: [outputs.my_config.region]
+`,
+      both,
+    )
+    expect(set.code).toBe(1)
+    expect(set.test.steps[1]?.message).toBe(
+      "Expected these outputs to be missing, but they are set: outputs.my_config.region",
+    )
+    expect(seen.runs).toBe(0)
+  })
+
+  it("runs every block of a test that lists no steps, and checks a form its inputs name by the other spelling", async () => {
+    const run = await reportOf(`version: 1
+tests:
+  - name: every block
+    inputs:
+      my_config.region: us-west-2
+      my-config.zone: b
+`)
+    expect(run.code).toBe(0)
+    expect(run.test.steps.map((step) => [step.block, step.actual, step.passed])).toEqual([
+      ["my-config", "success", true],
+      ["other-form", "skip", true],
+      ["my-build", "success", true],
+    ])
+    expect(seen.runs).toBe(1)
+
+    const named = await reportOf(`version: 1
+tests:
+  - name: every block
+    inputs:
+      my_config.zone: b
+`)
+    expect(named.code).toBe(1)
+    expect(named.test.message).toBe("my-config: Expected success, got fail: Needs input: region")
   })
 })

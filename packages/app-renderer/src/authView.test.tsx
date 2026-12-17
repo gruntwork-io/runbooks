@@ -2,12 +2,18 @@ import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { readFileSync } from "node:fs"
 import { Effect, Redacted, Schema } from "effect"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
-import { BlockView, MAX_TYPED_TARGET, MAX_UNMET_NAME } from "@runbooks/core/protocol"
+import {
+  APPROVED_CREDENTIAL_ACTIONS,
+  BlockView,
+  MAX_FORM_TARGETS,
+  MAX_TYPED_TARGET,
+  MAX_UNMET_NAME,
+  NEVER_WAITING_CREDENTIAL_ACTIONS,
+  providerWords,
+} from "@runbooks/core/protocol"
 import type { PathBrowse, Picked as PathPicked } from "./pickPath.ts"
 import { installDom } from "./testDom.ts"
 
-// The common auth view as a person uses it: each state the engine sends,
-// drawn, and the actions its buttons and fields send, in a jsdom page.
 const uninstall = installDom()
 afterAll(uninstall)
 const {
@@ -24,8 +30,14 @@ const { AuthView } = await import("./authView.tsx")
 afterEach(cleanup)
 
 type State = NonNullable<Extract<BlockView, { readonly class: "credential" }>["credential"]>
+type Taken = ReadonlyArray<
+  NonNullable<Extract<BlockView, { readonly class: "credential" }>["credentialActions"]>[number]
+>
 
-/** A state as it crosses from the engine: decoded from JSON, in a credential block's view. */
+const PAGE_LENGTH = providerWords("x".repeat(1_048_000)).length
+
+const EVERY_ACTION: Taken = [...APPROVED_CREDENTIAL_ACTIONS, ...NEVER_WAITING_CREDENTIAL_ACTIONS]
+
 const state = (json: Record<string, unknown>): State => {
   const view = Schema.decodeUnknownSync(Schema.toCodecJson(BlockView))({
     block: "aws",
@@ -91,7 +103,6 @@ const METHODS = [
   },
 ]
 
-/** Regions to pick from, as a block's look lists them for a field. */
 const PICKER = {
   choices: [
     { value: "us-east-1", label: "US East (N. Virginia)" },
@@ -103,10 +114,8 @@ const PICKER = {
   none: "No default region",
 }
 
-/** The blocks on the page: `aws`, the block drawn, and `keys`, a block it may read. */
 const ON_PAGE = new Set(["aws", "keys"])
 
-/** AWS SSO as the fake AWS provider describes it, with the block's start URL. */
 const SSO = {
   name: "sso",
   label: "AWS SSO",
@@ -117,21 +126,18 @@ const SSO = {
   defaults: { ssoStartUrl: "https://my-org.awsapps.com/start" },
 }
 
-/**
- * The view of block `aws` in the state `json`, each request its buttons and
- * fields send, and `move`, which draws the next state the engine sends. A
- * request whose answer the view shows itself gets what `answer` says of it.
- */
 const lived = (
   json: Record<string, unknown>,
   answer: (request: ViewRequest) => string | undefined = () => undefined,
   pick: (browse: PathBrowse) => Effect.Effect<PathPicked> = () =>
     Effect.succeed({ _tag: "Cancelled" }),
+  takes: Taken = EVERY_ACTION,
 ) => {
   const sent: ViewRequest[] = []
   const view = (next: Record<string, unknown>) => (
     <AuthView
       state={state(next)}
+      takes={takes}
       act={(request) => sent.push(request)}
       ask={(request) =>
         Effect.sync(() => {
@@ -148,10 +154,8 @@ const lived = (
   return { sent, move: (next: Record<string, unknown>) => rerender(view(next)) }
 }
 
-/** The view of `json`, as block `aws`, and each request its buttons and fields send. */
 const drawn = (json: Record<string, unknown>) => lived(json).sent
 
-/** What each action sent, by its tag and what it chose. */
 const actions = (sent: ReadonlyArray<ViewRequest>) =>
   sent.map((request) =>
     request._tag === "ActOnCredential" && request.action._tag === "ChooseTarget"
@@ -162,6 +166,13 @@ const actions = (sent: ReadonlyArray<ViewRequest>) =>
   )
 
 const click = async (name: string) => userEvent.setup().click(screen.getByRole("button", { name }))
+
+const looks = (sent: ReadonlyArray<ViewRequest>) =>
+  sent.flatMap((request) =>
+    request._tag === "ActOnCredential" && request.action._tag === "CheckAgain"
+      ? [request.action.targets ?? "everywhere"]
+      : [],
+  )
 
 describe("the common auth view", () => {
   it("asks to confirm a login it found, and shows who it is, what it selects and when it expires", async () => {
@@ -186,7 +197,7 @@ describe("the common auth view", () => {
     expect(actions(sent)).toEqual(["Confirm", "Decline"])
   })
 
-  it("says it is confirming a login once the person uses it, still showing who it is, and offers Cancel alone", async () => {
+  it("says it is confirming a login once the person uses it, showing who it is, and offers Cancel alone", async () => {
     const { sent, move } = lived({ _tag: "Found", identity: IDENTITY, source: "env" })
     await click("Use this login")
     move({ _tag: "Confirming", identity: IDENTITY, source: "env" })
@@ -211,7 +222,6 @@ describe("the common auth view", () => {
       text: "Found a login in the environment Runbooks started in. Use it?",
       links: 0,
     })
-    // A block on the page is a link that scrolls to it.
     expect(said("keys")).toEqual({
       text: "Found a login in the outputs of keys. Use it?",
       links: 1,
@@ -230,7 +240,6 @@ describe("the common auth view", () => {
       "Local Profile",
       "AWS SSO",
     ])
-    // The block's default method is the tab it opens on.
     expect(screen.getByRole("tab", { selected: true }).textContent).toBe("Local Profile")
     expect(
       Array.from(screen.getByLabelText(/^Profile/).querySelectorAll("option"), (o) => o.value),
@@ -266,6 +275,141 @@ describe("the common auth view", () => {
     if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
       throw new Error(`sent ${JSON.stringify(sent)}`)
     expect(request.action.fields).toEqual({ clientFile: Redacted.make("/home/me/client.json") })
+  })
+
+  describe("a method that is not set up", () => {
+    const field = (name: string, secret = false, choices?: ReadonlyArray<string>) => ({
+      name,
+      label: name,
+      required: false,
+      secret,
+      ...(choices === undefined
+        ? {}
+        : { choices: choices.map((value) => ({ value, label: value })) }),
+    })
+    const method = (
+      name: string,
+      fields: ReadonlyArray<ReturnType<typeof field>>,
+      why?: string,
+    ) => ({
+      name,
+      label: `Method ${name}`,
+      fields,
+      defaults: {},
+      ...(why === undefined
+        ? {}
+        : { unavailable: { _tag: "CredentialError", kind: "notConfigured", message: why } }),
+    })
+    const REGION = field("defaultRegion")
+    const WHY = "It is not set up."
+    const BLOCKS = {
+      "an AWS SSO method": {
+        methods: [
+          method("credentials", [field("accessKeyId"), field("secretAccessKey", true), REGION]),
+          method("sso", [field("ssoStartUrl"), field("ssoRegion"), REGION], WHY),
+        ],
+        notSetUp: "sso",
+        own: ["ssoStartUrl", "ssoRegion"],
+        shared: ["defaultRegion"],
+      },
+      "an Azure service principal method": {
+        methods: [
+          method("cli", [field("tenantId")]),
+          method(
+            "service_principal",
+            [field("clientId"), field("tenantId"), field("clientSecret", true)],
+            WHY,
+          ),
+        ],
+        notSetUp: "service_principal",
+        own: ["clientId", "clientSecret"],
+        shared: ["tenantId"],
+      },
+      "a Google OAuth method": {
+        methods: [
+          method("gcloud", [field("configuration"), REGION]),
+          method(
+            "oauth",
+            [field("clientId"), field("clientSecret", true), field("clientFile"), REGION],
+            WHY,
+          ),
+        ],
+        notSetUp: "oauth",
+        own: ["clientId", "clientSecret", "clientFile"],
+        shared: ["defaultRegion"],
+      },
+    }
+
+    const open = async (block: keyof typeof BLOCKS) => {
+      const { methods, notSetUp } = BLOCKS[block]
+      drawn({ _tag: "SignedOut", methods, defaultMethod: notSetUp })
+      const user = userEvent.setup()
+      await user.click(screen.getByRole("tab", { name: `Method ${notSetUp}` }))
+      return user
+    }
+    const input = (name: string) => screen.getByLabelText(new RegExp(`^${name}`))
+    const note = () => screen.queryByRole("note")?.textContent
+
+    for (const block of Object.keys(BLOCKS) as Array<keyof typeof BLOCKS>)
+      describe(`for ${block}`, () => {
+        it("says why beside the fields, with its button", async () => {
+          await open(block)
+          expect(note()).toBe(WHY)
+          expect(screen.getByRole("button", { name: "Authenticate" })).toBeDefined()
+        })
+
+        for (const name of BLOCKS[block].own)
+          it(`drops the note once ${name} is filled in, and brings it back once it is emptied`, async () => {
+            const user = await open(block)
+            await user.type(input(name), "typed")
+            expect(note()).toBeUndefined()
+            await user.clear(input(name))
+            expect(note()).toBe(WHY)
+          })
+
+        for (const name of BLOCKS[block].shared)
+          it(`keeps the note when only ${name}, which other methods have too, is filled in`, async () => {
+            const user = await open(block)
+            await user.type(input(name), "typed")
+            expect(note()).toBe(WHY)
+          })
+
+        it("keeps the note when what is typed is in another method's own field", async () => {
+          const { methods, notSetUp } = BLOCKS[block]
+          const user = await open(block)
+          const [other] = methods.filter((each) => each.name !== notSetUp)
+          await user.click(screen.getByRole("tab", { name: `Method ${other?.name}` }))
+          const [first] = other?.fields ?? []
+          await user.type(input(first?.name ?? ""), "typed")
+          await user.click(screen.getByRole("tab", { name: `Method ${notSetUp}` }))
+          expect(note()).toBe(WHY)
+        })
+      })
+
+    it("drops the note once a choice in one of its own fields is made", async () => {
+      const user = userEvent.setup()
+      drawn({
+        _tag: "SignedOut",
+        methods: [method("sso", [field("ssoRegion", false, ["a", "b"])], WHY)],
+        defaultMethod: "sso",
+      })
+      await user.selectOptions(input("ssoRegion"), "b")
+      expect(note()).toBeUndefined()
+    })
+
+    it("keeps the note for a method that gives no field, which can't be used", async () => {
+      const github = method("oauth", [], "Sign in with GitHub needs a client.")
+      const token = method("pat", [field("token", true)])
+      const user = userEvent.setup()
+      drawn({ _tag: "SignedOut", methods: [github, token], defaultMethod: "pat" })
+      await user.type(input("token"), "typed")
+      await user.click(screen.getByRole("tab", { name: "Method oauth" }))
+      expect(
+        screen.getByText("Method oauth can't be used: Sign in with GitHub needs a client."),
+      ).toBeDefined()
+      expect(screen.queryByRole("note")).toBeNull()
+      expect(screen.queryByRole("button", { name: "Authenticate" })).toBeNull()
+    })
   })
 
   it("draws a field's choices as the provider gives them: each label as the text of an option, with its value", () => {
@@ -322,9 +466,8 @@ describe("the common auth view", () => {
     expect(document.body.innerHTML).not.toContain("typed-secret-9c2e")
   })
 
-  it("draws a field with a picker as today's region picker: its value beside its name, a search over both, a check by the one picked, and signs in with it", async () => {
+  it("draws a field with a picker as a combobox: its value beside its name, a search over both, a check by the one picked, and signs in with it", async () => {
     const user = userEvent.setup()
-    // As AwsAuth's: the method fills the field, and the picker has no row that empties it.
     const { none: _none, ...withoutNone } = PICKER
     const regions = {
       ...CREDENTIALS,
@@ -334,7 +477,6 @@ describe("the common auth view", () => {
       },
     }
     const sent = drawn({ _tag: "SignedOut", methods: [regions, SSO], defaultMethod: "credentials" })
-    // Its method fills it, so it can't be emptied: not optional, as today's AwsAuth.
     const picker = screen.getByRole("combobox", { name: "Default Region" })
     expect([picker.textContent, picker.getAttribute("aria-expanded")]).toEqual([
       "eu-west-1Europe (Ireland)",
@@ -349,13 +491,11 @@ describe("the common auth view", () => {
       screen
         .getAllByRole("option")
         .map((option) => [option.textContent, option.getAttribute("aria-checked")])
-    // The picker has no row that empties it.
     expect(options()).toEqual([
       ["us-east-1US East (N. Virginia)", "false"],
       ["us-west-2US West (Oregon)", "false"],
       ["eu-west-1Europe (Ireland)", "true"],
     ])
-    // The search matches a name, or a value.
     await user.type(search, "oregon")
     expect(options()).toEqual([["us-west-2US West (Oregon)", "false"]])
     await user.clear(search)
@@ -369,7 +509,6 @@ describe("the common auth view", () => {
     expect(screen.queryByRole("dialog")).toBeNull()
     expect(picker.textContent).toBe("us-west-2US West (Oregon)")
 
-    // The pick stays while the block is drawn, as a typed field's text does.
     await user.click(screen.getByRole("tab", { name: "AWS SSO" }))
     await user.click(screen.getByRole("tab", { name: "Static Credentials" }))
     expect(screen.getByRole("combobox", { name: "Default Region" }).textContent).toBe(
@@ -417,11 +556,9 @@ describe("the common auth view", () => {
       "aU+202EbLU+200Bx",
       "cCU+2066",
     ])
-    // A row is named, for a screen reader, by its value and name as marks.
     expect(
       screen.getAllByRole("option").map((option) => option.getAttribute("aria-label")),
     ).toEqual(["a[U+202E]b L[U+200B]x", "c C[U+2066]"])
-    // Nothing drawn is the character: a hidden input holds the value as it is sent, and its note says it.
     expect(document.body.textContent).not.toMatch(/[\u202E\u200B\u2066]/u)
   })
 
@@ -472,7 +609,6 @@ describe("the common auth view", () => {
     const picker = screen.getByRole("combobox", { name: "Default Region (optional)" })
     expect(picker.textContent).toBe("Select region...")
     await user.click(picker)
-    // Nothing is picked yet: there is nothing to empty.
     expect(screen.queryByRole("option", { name: "No default region" })).toBeNull()
     await user.click(screen.getByRole("option", { name: "us-east-1 US East (N. Virginia)" }))
     await user.click(picker)
@@ -482,7 +618,6 @@ describe("the common auth view", () => {
     const [request] = sent
     if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
       throw new Error(`sent ${JSON.stringify(sent)}`)
-    // Present and empty says "no region from the block"; a field left out says nothing.
     expect(Object.keys(request.action.fields)).toEqual(["defaultRegion"])
     expect(
       Redacted.value(request.action.fields["defaultRegion"] as Redacted.Redacted<string>),
@@ -509,7 +644,6 @@ describe("the common auth view", () => {
   })
 
   describe("a field that lists choices", () => {
-    /** The gcloud Config method, its configuration field listing `choices` as the Google plugin does. */
     const gcloud = (
       choices: ReadonlyArray<{ readonly value: string; readonly label: string }>,
       defaults: Record<string, string> = {},
@@ -527,19 +661,16 @@ describe("the common auth view", () => {
       ],
       defaults,
     })
-    /** What an absent field uses, first; then none; then the rest. */
     const ACTIVE_FIRST = [
       { value: "dev", label: "dev (active)" },
       { value: "", label: "No configuration" },
       { value: "default", label: "default" },
     ]
-    /** No active configuration that exists: none is first. */
     const NONE_FIRST = [
       { value: "", label: "No configuration" },
       { value: "default", label: "default" },
       { value: "dev", label: "dev" },
     ]
-    /** What each sign-in sent in its fields, by name. */
     const signedIn = (sent: ReadonlyArray<ViewRequest>) =>
       sent.flatMap((request) =>
         request._tag === "ActOnCredential" && request.action._tag === "SignIn"
@@ -553,7 +684,6 @@ describe("the common auth view", () => {
           : [],
       )
     const select = () => screen.getByLabelText(/^gcloud configuration/) as HTMLSelectElement
-    /** The row the closed select shows. */
     const closed = () => select().selectedOptions[0]?.textContent
 
     it("shows the choice an untouched field uses, which is its first, and signs in without the field until the person picks a row", async () => {
@@ -563,7 +693,6 @@ describe("the common auth view", () => {
       expect(closed()).toBe("dev (active)")
       await click("Authenticate")
       expect(signedIn(sent)).toEqual([{}])
-      // Picked: said, the first row too, and the empty one present and empty.
       await user.selectOptions(select(), "No configuration")
       expect(closed()).toBe("No configuration")
       await click("Authenticate")
@@ -583,7 +712,6 @@ describe("the common auth view", () => {
     it("signs in with the field present and empty when the provider's row for none is the first, which is what the closed select shows", async () => {
       const user = userEvent.setup()
       const sent = drawn({ _tag: "SignedOut", methods: [gcloud(NONE_FIRST)] })
-      // One row for none, the provider's, not a second one of the form's own.
       expect(Array.from(select().options, (option) => [option.value, option.textContent])).toEqual([
         ["", "No configuration"],
         ["default", "default"],
@@ -591,7 +719,6 @@ describe("the common auth view", () => {
       ])
       expect(select().selectedIndex).toBe(0)
       expect(closed()).toBe("No configuration")
-      // The row is shown picked and can't be picked again, so it is said as shown.
       await click("Authenticate")
       await user.selectOptions(select(), "default")
       await click("Authenticate")
@@ -697,11 +824,9 @@ describe("the common auth view", () => {
     expect(button()).toHaveProperty("disabled", false)
     await user.clear(screen.getByLabelText(/Access Key ID/))
     expect(button()).toHaveProperty("disabled", true)
-    // A required field the block fills in counts as filled.
     cleanup()
     lived({ _tag: "SignedOut", methods: [SSO], defaultMethod: "sso" })
     expect(button()).toHaveProperty("disabled", false)
-    // One field of a oneOf group will do; a method of its own words names its button so.
     cleanup()
     const principal = {
       name: "service_principal",
@@ -763,7 +888,6 @@ describe("the common auth view", () => {
     const panel = screen.getByRole("tabpanel")
     expect(panel.firstElementChild?.textContent).toBe("Signs in with access keys.")
     expect(panel.querySelector("strong")?.textContent).toBe("access keys")
-    // Found a login it was told not to use, or looks nowhere: it says nothing of what it found.
     cleanup()
     lived({ _tag: "SignedOut", methods: [SSO] })
     expect(screen.getByRole("button", { name: "Check again" }).parentElement?.textContent).toBe(
@@ -848,7 +972,6 @@ describe("the common auth view", () => {
   })
 
   describe("a field that takes a path", () => {
-    /** Today's Service Account Key tab: a key to paste or a key file to name, one of the two. */
     const SERVICE_ACCOUNT = {
       name: "service_account",
       label: "Service Account Key",
@@ -887,7 +1010,6 @@ describe("the common auth view", () => {
         "value",
         "/Users/me/Downloads/key.json",
       )
-      // The path counts as the field's value: the method's one-of rule is met.
       expect(screen.getByRole("button", { name: "Authenticate" })).toHaveProperty("disabled", false)
       await click("Authenticate")
       const [request] = sent
@@ -913,7 +1035,6 @@ describe("the common auth view", () => {
       await click("Browse for Key file")
       expect(screen.getByRole("alert").textContent).toBe("The dialog could not be shown.")
       expect(screen.getByLabelText(/^Key file/)).toHaveProperty("value", "/old/key.json")
-      // A later pick clears it.
       answer = { _tag: "Picked", text: "/new/key.json" }
       await click("Browse for Key file")
       expect(screen.queryByRole("alert")).toBeNull()
@@ -940,7 +1061,6 @@ describe("the common auth view", () => {
         "disabled",
         false,
       )
-      // The key, which is secret, and the project have none.
       expect(
         screen.getAllByRole("button", { name: /^Browse/ }).map((button) => button.textContent),
       ).toEqual(["Browse…"])
@@ -960,7 +1080,7 @@ describe("the common auth view", () => {
       expect(classes.split(" ")).toEqual(
         expect.arrayContaining(["bg-info", "text-info-foreground"]),
       )
-      // A hover that lightens the fill, as today's `/90`, reads at 4.14:1 in light.
+      // A hover that lightens the fill reads at 4.14:1 in light.
       expect(classes).not.toMatch(/bg-warning|text-white|hover:bg-info\//)
     }
     const answer = /\.auth-help > div \{\s*@apply ([^;]+);/.exec(
@@ -1001,11 +1121,10 @@ describe("the common auth view", () => {
     )
   })
 
-  it("shows a secret field's text while the person asks, with today's eye button beside it, a toggle that sends nothing", async () => {
+  it("shows a secret field's text while the person asks, with an eye button beside it, a toggle that sends nothing", async () => {
     const user = userEvent.setup()
     const block = lived({ _tag: "SignedOut", methods: [CREDENTIALS] })
     const secret = screen.getByLabelText(/^Secret Access Key/) as HTMLInputElement
-    // A toggle keeps its name, and says whether it is on (WAI-ARIA's button pattern).
     const eye = screen.getByRole("button", { name: "Show Secret Access Key" })
     await user.type(secret, "typed-secret-9c2e")
     expect([secret.type, eye.getAttribute("aria-pressed")]).toEqual(["password", "false"])
@@ -1014,7 +1133,6 @@ describe("the common auth view", () => {
     expect(secret.value).toBe("typed-secret-9c2e")
     await user.click(eye)
     expect([secret.type, eye.getAttribute("aria-pressed")]).toEqual(["password", "false"])
-    // A field that isn't secret has no such button.
     expect(screen.queryByRole("button", { name: /Access Key ID/ })).toBeNull()
     expect(block.sent).toEqual([])
   })
@@ -1096,7 +1214,6 @@ describe("the common auth view", () => {
     expect(screen.getByLabelText(/^Region/)).toHaveProperty("value", "")
     expect(screen.getByLabelText(/^Token/)).toHaveProperty("value", "")
     expect(screen.getByRole("button", { name: "Authenticate" })).toHaveProperty("disabled", true)
-    // Back on the first: what was typed there, though not its secret, which the page doesn't keep.
     await user.click(screen.getByRole("tab", { name: "first" }))
     expect(screen.getByLabelText(/^Region/)).toHaveProperty("value", "eu-west-2")
     expect(block.sent).toEqual([])
@@ -1141,7 +1258,6 @@ describe("the common auth view", () => {
             name: "keys",
             label: "Keys",
             fields: [region, zone],
-            // A text field with a default can still be emptied, and stays optional.
             defaults: { ...defaults, zone: "eu-west-1a" },
             look: {
               help: [],
@@ -1152,12 +1268,10 @@ describe("the common auth view", () => {
       })
       return Array.from(document.querySelectorAll("label"), (label) => label.textContent)
     }
-    // No row empties it, and the method fills it: it is never empty.
     expect(labelsOf({ defaultRegion: "eu-west-1" }, keepsOne)).toEqual([
       "Default Region",
       "Zone (optional)",
     ])
-    // A row empties it, with a default or none.
     expect(labelsOf({ defaultRegion: "eu-west-1" }, PICKER)).toEqual([
       "Default Region (optional)",
       "Zone (optional)",
@@ -1245,8 +1359,37 @@ describe("the common auth view", () => {
     expect(actions(sent)).toEqual(["CheckAgain"])
   })
 
+  it.each([
+    ["signed out", { _tag: "SignedOut", methods: METHODS }, ["SignIn"]],
+    [
+      "lacking what it requires",
+      { _tag: "RequirementNotMet", unmet: [{ kind: "scopes", scopes: ["repo"] }] },
+      ["SignIn", "SignOut"],
+    ],
+    ["expired", { _tag: "Expired", identity: IDENTITY }, ["SignIn", "SignOut"]],
+    [
+      "unable to sign in",
+      {
+        _tag: "Unavailable",
+        error: { _tag: "CredentialError", kind: "toolMissing", message: "Install az." },
+      },
+      [],
+    ],
+  ] as const)(
+    "offers Check again %s only while the engine takes it",
+    async (_, json, without: Taken) => {
+      lived(json, undefined, undefined, without)
+      expect(screen.queryByRole("button", { name: "Check again" })).toBeNull()
+      for (const label of without.includes("SignOut") ? ["Sign out"] : [])
+        expect(screen.getByRole("button", { name: label })).toBeDefined()
+      cleanup()
+      const { sent } = lived(json, undefined, undefined, [...without, "CheckAgain"])
+      await click("Check again")
+      expect(actions(sent)).toEqual(["CheckAgain"])
+    },
+  )
+
   it("reads a field's default, and sends what was typed, under the field's own name, whatever the name", async () => {
-    // Names an object has from its prototype: neither is a default, and each is sent as typed.
     const odd = {
       name: "odd",
       label: "Odd",
@@ -1272,7 +1415,6 @@ describe("the common auth view", () => {
   })
 
   it("draws a field's new default once the engine sends one, and keeps what the person typed over a default", async () => {
-    // A block's props fill from a form: its Submit sends the methods again, with new defaults.
     const block = lived({ _tag: "SignedOut", methods: [CREDENTIALS, SSO], defaultMethod: "sso" })
     await userEvent.setup().type(screen.getByLabelText("SSO Region (optional)"), "eu-north-1")
     block.move({
@@ -1313,7 +1455,6 @@ describe("the common auth view", () => {
       lastError: { _tag: "CredentialError", kind: "accessDenied", message: "The key is wrong." },
     })
     expect(screen.getByRole("alert").textContent).toBe("Not signed in: The key is wrong.")
-    // No default method: the first tab.
     expect(screen.getByRole("tab", { selected: true }).textContent).toBe("Static Credentials")
     await click("Check again")
     expect(actions(sent)).toEqual(["CheckAgain"])
@@ -1336,7 +1477,6 @@ describe("the common auth view", () => {
     expect(said()).toEqual(["Sign in to Fake Fabrikam below."])
     cleanup()
     drawn(wanting({ level: "tenant", id: "T-2", name: "Fake\u202eFabrikam" }))
-    // The window draws a mark's brackets in its style sheet: the mark's text is the code point.
     expect(said()).toEqual(["Sign in to FakeU+202EFabrikam below."])
     expect(document.querySelector("p.block-status mark")?.textContent).toBe("U+202E")
     cleanup()
@@ -1428,6 +1568,29 @@ describe("the common auth view", () => {
     expect(actions(sent)).toEqual(["ChooseTarget role ReadOnly", "ChooseTarget role null"])
   })
 
+  it("says under Choose the level what the level is for, where the state has a hint, and nothing where it has none", () => {
+    const choosing = {
+      _tag: "ChoosingTarget",
+      level: { name: "project", label: "Project", chosen: "afterSignIn" },
+      options: [{ id: "dev", name: "Development" }],
+      chosen: {},
+    }
+    drawn({ ...choosing, hint: "The project is the default project of the runbook's commands." })
+    const picker = screen.getByRole("group", { name: "Choose the Project" })
+    expect(Array.from(picker.querySelectorAll("p"), (p) => p.textContent)).toEqual([
+      "Choose the Project:",
+      "The project is the default project of the runbook's commands.",
+    ])
+    cleanup()
+    drawn(choosing)
+    expect(
+      Array.from(
+        screen.getByRole("group", { name: "Choose the Project" }).querySelectorAll("p"),
+        (p) => p.textContent,
+      ),
+    ).toEqual(["Choose the Project:"])
+  })
+
   describe("at a level with many targets", () => {
     const accounts = (count: number) =>
       Array.from({ length: count }, (_, at) => ({
@@ -1473,16 +1636,17 @@ describe("the common auth view", () => {
       expect(actions(sent)).toEqual(["ChooseTarget account 100000000003"])
     })
 
-    it("draws at most 100 targets, and says how many more match, which a narrower search brings", async () => {
+    it("draws at most one page of targets, and says how many more match, which a narrower search brings", async () => {
       drawn(ACCOUNTS(1_050))
-      expect(names()).toHaveLength(100)
-      expect(screen.getByText("and 950 more: type to find one")).toBeDefined()
+      expect(names()).toHaveLength(MAX_FORM_TARGETS)
+      expect(
+        screen.getByText(`and ${1_050 - MAX_FORM_TARGETS} more: type to find one`),
+      ).toBeDefined()
       const user = userEvent.setup()
       await user.type(
         screen.getByRole("searchbox", { name: "Search the AWS account" }),
         "Account 10",
       )
-      // Account 10, 100 to 109 and 1000 to 1049: 61 match, all drawn.
       expect(names()).toHaveLength(61)
       expect(screen.queryByText(/more: type to find one/)).toBeNull()
     })
@@ -1546,7 +1710,6 @@ describe("the common auth view", () => {
       await click("Change tenant")
       move({ ...CHOOSING, current: TENANTS[0]!.id })
       expect(document.activeElement).toBe(screen.getByRole("group", { name: "Choose the Tenant" }))
-      // Another choice at the same level, or the picker saying why it did not go through, keeps the focus where it is.
       const first = screen.getAllByRole("button")[0] ?? null
       first?.focus()
       move({
@@ -1566,6 +1729,31 @@ describe("the common auth view", () => {
       })
       move({ _tag: "SignedOut", methods: METHODS })
       expect(document.activeElement).toBe(document.body)
+    })
+
+    describe("when the engine shows a target's value as <redacted>", () => {
+      const MASKED = [
+        { id: "<redacted>", name: "Fake <redacted>" },
+        { id: "00000000-0000-0000-0000-0000000fab01", name: "Fake Fabrikam" },
+      ]
+
+      it("marks the option that holds the masked ID as the current one, and no other", () => {
+        drawn({ ...CHOOSING, options: MASKED, current: "<redacted>" })
+        const buttons = Array.from(
+          screen.getByRole("group", { name: "Choose the Tenant" }).querySelectorAll("button"),
+        )
+        expect(buttons.map((b) => b.textContent)).toEqual([
+          "Fake <redacted> (<redacted>) current",
+          "Fake Fabrikam (00000000-0000-0000-0000-0000000fab01)",
+        ])
+        expect(buttons.map((b) => b.getAttribute("aria-current"))).toEqual(["true", null])
+      })
+
+      it("sends the masked ID of the option the person picks, which the engine maps back", async () => {
+        const sent = drawn({ ...CHOOSING, options: MASKED, current: MASKED[1]!.id })
+        await click("Fake <redacted> (<redacted>)")
+        expect(actions(sent)).toEqual(["ChooseTarget tenant <redacted>"])
+      })
     })
 
     it("marks the target the block has among the options, by its name and ID, and None when it has none", async () => {
@@ -1666,7 +1854,6 @@ describe("the common auth view", () => {
       expect(refusal.textContent).toBe(NOT_A_HOST)
       expect(field.getAttribute("aria-invalid")).toBe("true")
       expect(field.getAttribute("aria-describedby")).toBe(refusal.id)
-      // What was typed stays, to correct, and the refusal goes as the person corrects it.
       expect((field as HTMLInputElement).value).toBe("not a host")
       await user.type(field, "{Backspace}")
       expect(screen.queryByRole("alert")).toBeNull()
@@ -1783,7 +1970,6 @@ describe("the common auth view", () => {
       "line two",
     ].join("\n")
     drawn({ _tag: "RequirementNotMet", unmet, message: hostile })
-    // The alert keeps the card's own sentence alone, as the e2e fixtures read it.
     expect(screen.getByRole("alert").textContent).toBe(
       "The login lacks what the block requires: scopes repo.",
     )
@@ -1799,35 +1985,29 @@ describe("the common auth view", () => {
     )
     cleanup()
 
-    // A megabyte, as a plugin's line may be, draws a page of it, 2,000 code units, and says where it stops.
     const note = "… cut here: the provider's text is 1,048,000 characters long."
     drawn({ _tag: "RequirementNotMet", unmet, message: "x".repeat(1_048_000) })
     expect(document.querySelector(".auth-provider-words")?.textContent).toBe(
-      `${"x".repeat(2_000 - note.length)}${note}`,
+      `${"x".repeat(PAGE_LENGTH - note.length)}${note}`,
     )
     cleanup()
 
-    // A character past U+FFFF that the cut falls inside is left out whole, not drawn half.
-    const straddling = `${"x".repeat(2_000 - note.length - 1)}\u{1f600}${"x".repeat(1_048_000)}`
+    const straddling = `${"x".repeat(PAGE_LENGTH - note.length - 1)}\u{1f600}${"x".repeat(1_048_000)}`
     drawn({ _tag: "RequirementNotMet", unmet, message: straddling })
     expect(document.querySelector(".auth-provider-words")?.textContent).toBe(
-      `${"x".repeat(2_000 - note.length - 1)}… cut here: the provider's text is ${(2_000 - note.length + 1_048_000).toLocaleString("en-US")} characters long.`,
+      `${"x".repeat(PAGE_LENGTH - note.length - 1)}… cut here: the provider's text is ${(PAGE_LENGTH - note.length + 1_048_000).toLocaleString("en-US")} characters long.`,
     )
   })
 
   describe("a hostile provider's words, wherever the card draws them", () => {
-    /** Markup, an escape sequence, a bidi override and a line break, as a plugin may send them. */
     const HOSTILE =
       "<b>bold</b> [a link](https://evil.example) \x1b[31mred\x1b[0m \u202eesrever\nline two"
-    /** HOSTILE as the card draws it: the markup as text, each invisible character a mark naming it. */
     const DRAWN =
       "<b>bold</b> [a link](https://evil.example) U+001B[31mredU+001B[0m U+202Eesrever\nline two"
-    /** A megabyte of words, as a plugin's line may hold, and the page of them the card draws. */
     const MEGABYTE = "x".repeat(1_048_000)
-    const PAGE = (note: string) => `${"x".repeat(2_000 - note.length)}${note}`
+    const PAGE = (note: string) => `${"x".repeat(PAGE_LENGTH - note.length)}${note}`
     const NOTE = "… cut here: the provider's text is 1,048,000 characters long."
 
-    /** Expects `element` to draw `text` between the card's own `before` and `after`, with no markup and the marks HOSTILE holds. */
     const expectDrawn = (element: Element | null, before: string, after: string) => {
       expect(element?.querySelectorAll("b, a, img")).toHaveLength(0)
       expect(
@@ -1861,7 +2041,6 @@ describe("the common auth view", () => {
       })
       drawn(choosing(HOSTILE))
       expectDrawn(screen.getByRole("alert"), "Not changed: ", "")
-      // The picker stays, for another choice or Cancel.
       expect(screen.getByRole("group", { name: "Choose the Tenant" })).toBeTruthy()
       cleanup()
       drawn(choosing(MEGABYTE))
@@ -1922,7 +2101,6 @@ describe("the common auth view", () => {
       )
     })
 
-    // The card cut the joined names to a page, so 20 long ones hid the count after them.
     it("draws every name of what a login lacks, so the count of the rest at the end shows", () => {
       const names = Array.from({ length: 20 }, (_, at) => `${at}`.padEnd(MAX_UNMET_NAME, "s"))
       drawn({ _tag: "RequirementNotMet", unmet: [{ kind: "scopes", scopes: names }], unmetMore: 6 })
@@ -1986,6 +2164,7 @@ describe("the common auth view", () => {
     const { container } = render(
       <AuthView
         state={undefined}
+        takes={[]}
         act={() => {}}
         ask={() => Effect.succeed(undefined)}
         pickPath={() => Effect.succeed({ _tag: "Cancelled" })}
@@ -2005,10 +2184,6 @@ describe("the common auth view, signed out again", () => {
     defaultMethod: "credentials",
   }
 
-  /**
-   * The person types a key and its secret, then picks AWS SSO, types over
-   * its start URL and signs in: the engine moves the block to SigningIn.
-   */
   const signIn = async () => {
     const block = lived(SIGNED_OUT)
     const user = userEvent.setup()
@@ -2022,7 +2197,6 @@ describe("the common auth view, signed out again", () => {
     return block
   }
 
-  /** The tab the person chose and the text they typed, in each tab, and no secret. */
   const expectKept = async () => {
     expect(screen.getByRole("tab", { selected: true }).textContent).toBe("AWS SSO")
     expect(screen.getByLabelText(/SSO Start URL/)).toHaveProperty("value", TYPED)
@@ -2072,7 +2246,7 @@ describe("the common auth view, signed out again", () => {
     expect(actions(block.sent)).toEqual(["SignIn", "SignOut"])
   })
 
-  it("opens on the block's default method when the one the person chose is no longer offered", async () => {
+  it("opens on the block's default method when the one the person chose is not offered", async () => {
     const block = lived({ _tag: "SignedOut", methods: METHODS, defaultMethod: "credentials" })
     await userEvent.setup().click(screen.getByRole("tab", { name: "Local Profile" }))
     await click("Check again")
@@ -2102,7 +2276,6 @@ describe("the tenant rows of a signed-in block", () => {
   ]
   const READY = { _tag: "Ready", identity: IDENTITY, source: "env", reach: ROWS }
 
-  /** The rows' text, one per role, in order. */
   const rowsText = () =>
     Array.from(
       screen
@@ -2128,7 +2301,6 @@ describe("the tenant rows of a signed-in block", () => {
     expect(fresh).toContain("t-4")
     expect(fresh).toContain("Checking")
     expect(broken).toContain("Couldn't check")
-    // A block on the page is a link that scrolls to it.
     expect(
       within(screen.getByRole("list", { name: "Tenants this runbook uses" })).getAllByRole("link"),
     ).toHaveLength(1)
@@ -2186,7 +2358,6 @@ describe("the tenant rows of a signed-in block", () => {
       "U+200B",
       "U+202E",
     ])
-    // The button that signs in to it says which tenant, the same way.
     const button = screen.getByRole("button", { name: /^Sign in to/ })
     expect(Array.from(button.querySelectorAll("mark"), (mark) => mark.textContent)).toEqual([
       "U+200B",
@@ -2202,6 +2373,10 @@ describe("the tenant rows of a signed-in block", () => {
     cleanup()
     drawn({ _tag: "Ready", identity: IDENTITY, source: "env" })
     expect(screen.queryByRole("button", { name: "Check again" })).toBeNull()
+    cleanup()
+    lived(READY, undefined, undefined, ["SignOut"])
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull()
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeDefined()
   })
 
   it("shows no list for a block that lists no roles", () => {
@@ -2296,7 +2471,7 @@ describe("a block after a sign-in to one more tenant", () => {
     ...more,
   })
 
-  it("is still Ready when the sign-in ended well: the tenant answers, and offers no sign-in", () => {
+  it("is Ready when the sign-in ended well: the tenant answers, and offers no sign-in", () => {
     drawn({
       _tag: "Ready",
       identity: IDENTITY,
@@ -2338,7 +2513,7 @@ describe("a block after a sign-in to one more tenant", () => {
     ])
   })
 
-  it("is still Ready when the sign-in failed, the row saying why and offering the sign-in again", async () => {
+  it("is Ready when the sign-in failed, the row saying why and offering the sign-in again", async () => {
     const sent = drawn({
       _tag: "Ready",
       identity: IDENTITY,
@@ -2355,7 +2530,6 @@ describe("a block after a sign-in to one more tenant", () => {
 })
 
 describe("the common auth view, at the levels its sign-in form asks", () => {
-  /** A paragraph of markdown, as the engine parses a block's words. */
   const words = (value: string) => ({
     type: "root",
     children: [{ type: "paragraph", children: [{ type: "text", value }] }],
@@ -2374,7 +2548,6 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
   }
   const GITLAB_COM = { id: "https://gitlab.com", name: "gitlab.com" }
   const CORP = { id: "https://gitlab.corp.example", name: "gitlab.corp.example", foundIn: ["glab"] }
-  /** The host the engine marks, as a form starts on it. */
   const marked = <T extends object>(target: T) => ({ ...target, default: true })
   const GITLAB_HOST = {
     level: HOST,
@@ -2388,19 +2561,19 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     },
     options: [marked(GITLAB_COM), CORP],
   }
-  /** GitAuth locked to GitLab, signed out with nothing found, as the engine sends it. */
   const GITLAB = {
     _tag: "SignedOut",
     methods: [PAT],
     defaultMethod: "pat",
     nothingFound: true,
-    nothingFoundHint: "Sign in below, set GITLAB_TOKEN, or run 'glab auth login'.",
+    nothingFoundHint:
+      "Sign in below, set GITLAB_TOKEN, or run 'glab auth login' (install the GitLab CLI first if you don't have it).",
     choices: [GITLAB_HOST],
   }
-  /** GitAuth locked to GitHub: no field of its own for a typed host. */
   const GITHUB = {
     ...GITLAB,
-    nothingFoundHint: "Sign in below, set GITHUB_TOKEN, or run 'gh auth login'.",
+    nothingFoundHint:
+      "Sign in below, set GITHUB_TOKEN, or run 'gh auth login' (install the GitHub CLI first if you don't have it).",
     choices: [
       {
         level: { ...HOST, typed: { label: "Other instance…", placeholder: "github.example.com" } },
@@ -2417,7 +2590,6 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
       document.querySelectorAll('ul[aria-label="Found in"] > li'),
       (badge) => badge.textContent,
     )
-  /** What each SignIn sent: its method, its fields' values, and its targets. */
   const signIns = (sent: ReadonlyArray<ViewRequest>) =>
     sent.flatMap((request) =>
       request._tag === "ActOnCredential" && request.action._tag === "SignIn"
@@ -2437,22 +2609,22 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
         : [],
     )
 
-  it("draws today's host picker above the tabs, with the chosen host's badges, Other instance… and Reload in place of Check again, after the block's hint", async () => {
+  it("draws the host picker above the tabs, with the chosen host's badges, Other instance… and Reload in place of Check again, after the block's hint", async () => {
     const { sent } = lived(GITLAB)
     const select = picker("GitLab host:")
     expect(optionsOf(select)).toEqual(["gitlab.com", "gitlab.corp.example", "Other instance…"])
     expect(badges()).toEqual([])
     await userEvent.setup().selectOptions(select, "gitlab.corp.example")
     expect(badges()).toEqual(["glab"])
+    expect(looks(sent)).toEqual([{ host: "https://gitlab.corp.example" }])
     expect(screen.queryByRole("button", { name: "Check again" })).toBeNull()
     const reload = screen.getByRole("button", { name: "Reload" })
     expect(reload.getAttribute("title")).toBe(
       "Re-read the CLI's config, refresh trust, and re-check credentials",
     )
     expect(document.querySelector(".auth-check-again")?.textContent).toBe(
-      "No existing credentials found. Sign in below, set GITLAB_TOKEN, or run 'glab auth login'.",
+      "No existing credentials found. Sign in below, set GITLAB_TOKEN, or run 'glab auth login' (install the GitLab CLI first if you don't have it).",
     )
-    // Above the hint and the tabs, as today's.
     const tabs = screen.getByRole("tablist")
     expect(select.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeGreaterThan(
       0,
@@ -2464,7 +2636,52 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
       "Leave blank for the GitLab host above.",
     )
     await click("Reload")
-    expect(actions(sent)).toEqual(["CheckAgain"])
+    expect(looks(sent)).toEqual([{ host: "https://gitlab.corp.example" }, "everywhere"])
+  })
+
+  it("looks for a login at a host picked from the list, signed out, and at none for Other instance…, a switch's form, or a block whose engine takes no CheckAgain", async () => {
+    const user = userEvent.setup()
+    const { sent, move } = lived(GITLAB)
+    await user.selectOptions(picker("GitLab host:"), "gitlab.corp.example")
+    move({ _tag: "Detecting" })
+    move(GITLAB)
+    expect((picker("GitLab host:") as HTMLSelectElement).selectedOptions[0]?.textContent).toBe(
+      "gitlab.corp.example",
+    )
+    await user.selectOptions(picker("GitLab host:"), "gitlab.com")
+    await user.selectOptions(picker("GitLab host:"), "Other instance…")
+    expect(looks(sent)).toEqual([
+      { host: "https://gitlab.corp.example" },
+      { host: "https://gitlab.com" },
+    ])
+    cleanup()
+    const off = lived(GITLAB, undefined, undefined, ["SignIn"])
+    await user.selectOptions(picker("GitLab host:"), "gitlab.corp.example")
+    expect(off.sent).toEqual([])
+    cleanup()
+    const switching = lived({
+      _tag: "Switching",
+      identity: IDENTITY,
+      source: "env",
+      methods: [PAT],
+      defaultMethod: "pat",
+      choices: [GITLAB_HOST],
+    })
+    await user.selectOptions(picker("GitLab host:"), "gitlab.corp.example")
+    expect(switching.sent).toEqual([])
+  })
+
+  it("draws the picker with no Reload while the engine takes no CheckAgain, and the hint's row not at all", () => {
+    const { nothingFound: _, nothingFoundHint: __, ...off } = GITLAB
+    lived(off, undefined, undefined, ["SignIn"])
+    expect(optionsOf(picker("GitLab host:"))).toEqual([
+      "gitlab.com",
+      "gitlab.corp.example",
+      "Other instance…",
+    ])
+    expect(screen.queryByRole("button", { name: "Reload" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull()
+    expect(document.querySelector(".auth-check-again")).toBeNull()
   })
 
   it("signs in at the host picked, or at the Instance URL typed in its place, and shows the engine's refusal of a typed one at its field", async () => {
@@ -2532,11 +2749,9 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     await user.type(screen.getByLabelText(/^Token/), "ghp_one")
     expect(screen.getByRole("button", { name: "Authenticate" })).toHaveProperty("disabled", true)
     await user.type(field, " ghe.example.com ")
-    // The token typed before there was a host went with the change: it is typed again for this one.
     expect(screen.getByLabelText(/^Token/)).toHaveProperty("value", "")
     await user.type(screen.getByLabelText(/^Token/), "ghp_one")
     await click("Authenticate")
-    // Back to a listed host: the field goes, and what was typed with it.
     await user.selectOptions(select, "github.com")
     expect(screen.queryByLabelText("GitHub host")).toBeNull()
     await user.type(screen.getByLabelText(/^Token/), "ghp_two")
@@ -2577,7 +2792,6 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     await user.type(screen.getByLabelText(/^Token/), "glpat-one")
     expect(screen.getByRole("button", { name: "Authenticate" })).toHaveProperty("disabled", true)
     await user.selectOptions(select, "gitlab.corp.example")
-    // The token is the host's, and was typed before there was one.
     await user.type(screen.getByLabelText(/^Token/), "glpat-two")
     await click("Authenticate")
     expect(signIns(sent).map(({ targets }) => targets)).toEqual([
@@ -2593,19 +2807,16 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     await user.selectOptions(picker("GitLab host:"), "gitlab.corp.example")
     await user.type(token(), "glpat-FOR-CORP")
     expect(authenticate()).toHaveProperty("disabled", false)
-    // The listing changes with no Detecting between: the host picked is gone.
     block.move({ ...GITLAB, choices: [{ ...GITLAB_HOST, options: [GITLAB_COM] }] })
     const select = picker("GitLab host:") as HTMLSelectElement
     expect(select.value).toBe("")
     expect(badges()).toEqual([])
     expect(token().value).toBe("")
     expect(authenticate()).toHaveProperty("disabled", true)
-    // The person picks a host, and types its token.
     await user.selectOptions(select, "gitlab.com")
     expect(token().value).toBe("")
     await user.type(token(), "glpat-FOR-COM")
     await click("Authenticate")
-    // Picking another host takes the token typed with it.
     block.move(GITLAB)
     await user.selectOptions(picker("GitLab host:"), "gitlab.corp.example")
     await user.type(token(), "glpat-FOR-CORP-AGAIN")
@@ -2681,7 +2892,6 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
       const { sent } = lived(TWO)
       const user = userEvent.setup()
       await user.type(token(), "glpat-one")
-      // The host starts on the one marked; the group on none.
       expect(authenticate()).toHaveProperty("disabled", true)
       await user.selectOptions(picker("Group:"), "Data")
       await user.type(token(), "glpat-two")
@@ -2721,7 +2931,6 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     const token = () => screen.getByLabelText(/^Token/) as HTMLInputElement
     const authenticate = () => screen.getByRole("button", { name: "Authenticate" })
     const field = () => screen.getByLabelText("GitLab Instance URL")
-    /** What each SignIn sent: its token, the target it picked and the host it typed. */
     const sentTo = (sent: ReadonlyArray<ViewRequest>) =>
       signIns(sent).map(({ fields, targets, typed }) => [fields["token"], targets, typed])
 
@@ -2751,7 +2960,6 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
       expect(token().value).toBe("")
       await user.type(token(), "glpat-FOR-TWO")
       await user.clear(field())
-      // No text: the host picked, which the token typed for the URL was not for.
       expect(token().value).toBe("")
       await user.type(token(), "glpat-FOR-COM")
       await click("Authenticate")
@@ -2776,7 +2984,7 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
       const user = userEvent.setup()
       await user.type(field(), "gitlab.one.example")
       await user.type(token(), "glpat-FOR-ONE")
-      // The same length, and no empty box between: one change event, as a paste over a selection sends.
+      // One change event with no empty box between, as a paste over a selection sends.
       fireEvent.change(field(), { target: { value: "gitlab.two.example" } })
       expect(token().value).toBe("")
       expect(authenticate()).toHaveProperty("disabled", true)
@@ -2797,7 +3005,7 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     })
   })
 
-  it("keeps the person's pick through a Reload that still lists it, and after one that dropped it shows no host until they pick again", async () => {
+  it("keeps the person's pick through a Reload that lists it, and after one that dropped it shows no host until they pick again", async () => {
     const block = lived(GITLAB)
     const user = userEvent.setup()
     await user.selectOptions(picker("GitLab host:"), "gitlab.corp.example")
@@ -2808,7 +3016,6 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     expect((picker("GitLab host:") as HTMLSelectElement).selectedOptions[0]?.textContent).toBe(
       "gitlab.corp.example",
     )
-    // glab no longer lists the host picked: today's stale detection went on with it.
     await click("Reload")
     block.move({ _tag: "Detecting" })
     block.move({ ...GITLAB, choices: [{ ...GITLAB_HOST, options: [GITLAB_COM] }] })
@@ -2816,7 +3023,11 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     await user.type(screen.getByLabelText(/^Token/), "glpat-one")
     expect(screen.getByRole("button", { name: "Authenticate" })).toHaveProperty("disabled", true)
     expect(signIns(block.sent)).toEqual([])
-    expect(actions(block.sent)).toEqual(["CheckAgain", "CheckAgain"])
+    expect(looks(block.sent)).toEqual([
+      { host: "https://gitlab.corp.example" },
+      "everywhere",
+      "everywhere",
+    ])
   })
 
   it("says how many targets the listing left out, and where to type one of them", () => {
@@ -2827,14 +3038,12 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     lived({ ...GITLAB, choices: [GITLAB_HOST] })
     expect(noted()).toBeUndefined()
     cleanup()
-    // A level that takes a typed target but has no field of its own offers it in the select.
     lived({
       ...GITLAB,
       choices: [{ ...GITLAB_HOST, look: { label: "GitLab host" }, optionsMore: 1 }],
     })
     expect(noted()).toBe("and 1 more not listed: choose Other instance…")
     cleanup()
-    // One that takes none says only that some were left out.
     lived({
       ...GITLAB,
       choices: [
@@ -2894,7 +3103,6 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     ])
   })
 
-  // The login is made at one host, so another is a new sign-in: the block keeps the one it has until it works.
   describe("when the block is signed in", () => {
     const ME = {
       principal: "alice",
@@ -2926,7 +3134,6 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
       await click("Switch host")
       expect(sent).toEqual([{ _tag: "ActOnCredential", action: { _tag: "Switch", level: "host" } }])
       cleanup()
-      // A block that offers none has none, and Change tenant and Switch host sit before Sign out.
       lived({ _tag: "Ready", identity: ME, source: "env" })
       expect(screen.queryByRole("button", { name: "Switch host" })).toBeNull()
       cleanup()
@@ -3009,7 +3216,6 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
         },
       })
       expect(screen.getByRole("alert").textContent).toBe("Not switched: The host refused it.")
-      // The pick stays, and the token goes: it is typed again for the host.
       expect((picker("GitLab host:") as HTMLSelectElement).selectedOptions[0]?.textContent).toBe(
         "gitlab.corp.example",
       )
@@ -3055,7 +3261,7 @@ describe("the tenant rows of a service principal", () => {
     ])
   })
 
-  it("says nothing of it when every tenant answers, and a user's login still offers the sign-in", () => {
+  it("says nothing of it when every tenant answers, and a user's login offers the sign-in", () => {
     drawn({
       _tag: "Ready",
       identity: SERVICE_PRINCIPAL,
@@ -3072,7 +3278,6 @@ describe("the tenant rows of a service principal", () => {
 
 describe("names and words a provider gives, drawn in the card", () => {
   const HOSTILE = "\u202e\u200b\u0007"
-  /** Fake Fabrikam, with each of the three characters a reader can't see in its name. */
   const TENANT = { id: "00000000-0000-0000-0000-0000000fab01", name: `Fake${HOSTILE}Fabrikam` }
   const IDENTITY_OF = {
     ...IDENTITY,
@@ -3083,10 +3288,8 @@ describe("names and words a provider gives, drawn in the card", () => {
     },
     warnings: [{ message: `Verify${HOSTILE} the roles.` }],
   }
-  /** The marks a hostile text is drawn with: one per character, each naming its code point. */
   const MARKS = ["U+202E", "U+200B", "U+0007"]
 
-  /** Whether the page holds none of the three characters, and `count` marks of each. */
   const marked = (count: number) => {
     const text = document.body.textContent ?? ""
     for (const character of HOSTILE) expect(text).not.toContain(character)
@@ -3096,7 +3299,6 @@ describe("names and words a provider gives, drawn in the card", () => {
 
   it("marks the characters in the principal, the targets and the warnings of a login it found", () => {
     drawn({ _tag: "Found", identity: IDENTITY_OF, source: "env" })
-    // The principal, a tenant, a subscription and a warning: four texts.
     marked(4)
   })
 
@@ -3107,7 +3309,6 @@ describe("names and words a provider gives, drawn in the card", () => {
       source: "env",
       reach: [{ role: "billing", ...TENANT, status: "needsMfa", message: "It wants MFA." }],
     })
-    // The card's four, the row's name and the button's.
     marked(6)
     expect(screen.getByRole("button", { name: /^Sign in to Fake/ })).toBeDefined()
   })
@@ -3121,16 +3322,13 @@ describe("names and words a provider gives, drawn in the card", () => {
       identity: IDENTITY_OF,
       needsSignIn: { ...TENANT, message: "It wants you." },
     })
-    // The card's four, the option's, the sentence's and the button's.
     marked(7)
   })
 
-  /** The value of each attribute and the text of each text node on the page, which a reader or a screen reader takes in. */
   const readable = () => {
     const found: Array<string> = []
     for (const element of document.body.querySelectorAll("*")) {
       for (const name of element.getAttributeNames()) found.push(element.getAttribute(name) ?? "")
-      // Node type 3 is a text node.
       for (const node of element.childNodes)
         if (node.nodeType === 3) found.push(node.textContent ?? "")
     }
@@ -3141,8 +3339,6 @@ describe("names and words a provider gives, drawn in the card", () => {
     const SUBSCRIPTION = IDENTITY_OF.targets.subscription
     const SUBSCRIPTIONS = { name: "subscription", label: "Subscription", chosen: "afterSignIn" }
     const TENANTS = { ...SUBSCRIPTIONS, name: "tenant", label: "Tenant", reach: true }
-    // Each state that draws the identity, with how many texts of the hostile four, the card's,
-    // and of the targets it lists and the sign-in it offers, it draws of each character.
     const states: ReadonlyArray<readonly [string, Record<string, unknown>, number]> = [
       ["Found", { _tag: "Found", identity: IDENTITY_OF, source: "env" }, 4],
       ["Confirming", { _tag: "Confirming", identity: IDENTITY_OF, source: "env" }, 4],
@@ -3181,7 +3377,6 @@ describe("names and words a provider gives, drawn in the card", () => {
         7,
       ],
     ]
-    /** Each of the three characters, with the code point its mark names. */
     const RAW = Array.from(HOSTILE, (character, at) => [character, MARKS[at]] as const)
     const problems: Array<string> = []
     for (const [which, json, count] of states) {
@@ -3189,7 +3384,6 @@ describe("names and words a provider gives, drawn in the card", () => {
       for (const text of readable())
         for (const [character, name] of RAW)
           if (text.includes(character)) {
-            // Said by code point: the failure's own text holds no raw character.
             const shown = RAW.reduce((cut, [raw]) => cut.replaceAll(raw, "?"), text.slice(0, 40))
             problems.push(`${which}: ${name} raw in "${shown}"`)
           }
@@ -3232,7 +3426,6 @@ describe("names and words a provider gives, drawn in the card", () => {
       "Dev[U+202E][U+200B][U+0007] profile",
       "prod",
     ])
-    // What a sign-in sends is the value, which names the profile as the machine does.
     await user.selectOptions(select, "prod")
     await user.selectOptions(select, profile)
     await click("Authenticate")
@@ -3252,9 +3445,7 @@ describe("names and words a provider gives, drawn in the card", () => {
       code: `AB${HOSTILE}\n\tCD`,
       waiting: true,
     })
-    // The page's address, drawn as text, and the code: two texts.
     marked(2)
-    // Each is drawn as one line: its line break and tab are marked too.
     const marks = Array.from(document.querySelectorAll("mark"), (mark) => mark.textContent)
     expect(marks.filter((mark) => mark === "U+000A")).toHaveLength(2)
     expect(marks.filter((mark) => mark === "U+0009")).toHaveLength(2)

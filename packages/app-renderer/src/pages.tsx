@@ -1,40 +1,3 @@
-/**
- * The runbook's pages (`DocumentBlock.page`): the page blocks the document
- * places at the top of the runbook, in order, a misconfigured one too. With
- * two or more, the window shows one at a time, as today's app shows its
- * chapters:
- *
- * - Every page stays drawn while hidden, so its blocks keep what they
- *   hold. Content outside every page shows with each, where it is written.
- * - The page shown is the session's: the first when the window opens the
- *   session, and the same one when the session reloads its runbook, or its
- *   last when the runbook has fewer pages.
- * - The page shown starts with a bar that stays at the top as the runbook
- *   scrolls: Contents, a menu of every page with how many of its progress
- *   steps are done (`step.ts`), a mark when all are, that goes to the page
- *   picked; where the person is ("Chapter 2 of 3 · Deploy"); and buttons to the
- *   previous and next pages. It ends with links to the previous and next.
- * - A page is named by its title, as it shows, or by its noun and number
- *   when it has none: an untitled page is misconfigured, and still a page.
- * - A move by the bar, Contents or the links puts focus on the page shown,
- *   and brings its start into view when it is above. The title bar says
- *   where that is among the runbook's steps (`tellJumped`).
- * - A link to a block's frame (`BlockLink`) or to a fragment in a hidden
- *   page, and an agent's request for approval of a block in one, show that
- *   page, then scroll to what they name. A link to a block's frame focuses
- *   it as well, since the page the link was on is hidden now; on the page
- *   shown, only a waiting chip's does. A fragment link and an agent's
- *   request leave focus where it is. A request the window has not seen is
- *   new, one it finds as it reads the session too.
- *
- * They look as today's chapter bar and pager do (ChapterNav.tsx), drawn
- * with today's Button and DropdownMenu (`@runbooks/ui`).
- *
- * The window names no block: its words for a page are its block's noun.
- * The bar and the links are the window's, drawn in the runbook's box, as a
- * block's frame is; Contents is drawn at the end of the page's body, as the
- * window's own, and is not modal, as the form's popover is not.
- */
 import { ChevronDown, ChevronLeft, ChevronRight, CircleCheck, List } from "lucide-react"
 import {
   type Key,
@@ -62,20 +25,14 @@ import { framedBlocksIn } from "./markdown.tsx"
 import { ScriptText } from "./scriptText.tsx"
 import { progressOf, type Step, stepsAmong } from "./step.ts"
 
-/** A page of the runbook, as the document places it. */
 interface Page {
-  /** Its block's place in the document. */
   readonly index: number
   readonly noun: string
-  /** Its title as written. */
   readonly title: string | undefined
-  /** The ids of the blocks framed in it, its own among them. */
   readonly ids: ReadonlySet<string>
-  /** Its blocks that are progress steps. */
   readonly steps: ReadonlyArray<Step>
 }
 
-/** The runbook's pages, in order. */
 function pagesOf(document: Pick<DocumentView, "tree" | "blocks">): ReadonlyArray<Page> {
   return (document.tree.children ?? []).flatMap((node) => {
     const index = node.type === "block" ? node["index"] : undefined
@@ -95,7 +52,6 @@ function pagesOf(document: Pick<DocumentView, "tree" | "blocks">): ReadonlyArray
   })
 }
 
-/** A page as the bar, Contents and the links show it. */
 interface Entry {
   readonly noun: string
   readonly name: string
@@ -103,31 +59,18 @@ interface Entry {
   readonly total: number
 }
 
-/**
- * The runbook's pages, for a move to one by its number, as the command
- * palette's Go to page makes (`palette/commands.ts`).
- */
 export interface PageMoves {
-  /** The page shown's noun, as "chapter". */
   readonly noun: string
-  /** Each page's name, as the bar shows it, in order. */
   readonly names: ReadonlyArray<string>
-  /** The number of the page shown, from 0. */
   readonly current: number
-  /** The place in `DocumentView.blocks` of the page shown's block. */
   readonly shown: number
-  /** Shows page `page`, as Contents does. */
   readonly goTo: (page: number) => void
 }
 
-/** `noun` as it starts a sentence. */
 const capitalized = (noun: string): string => noun.charAt(0).toUpperCase() + noun.slice(1)
 
-/** How the page shown came to show: absent for the first, as the session opened. */
 type Move =
-  /** By the bar, Contents or a link: focus goes to the page. */
   | { readonly _tag: "Page" }
-  /** To show what `id` names: it is scrolled into view, and focused when `focus` is true, else focus stays. */
   | {
       readonly _tag: "Target"
       readonly id: string
@@ -136,15 +79,10 @@ type Move =
     }
 
 interface At {
-  /** The page shown, as many pages as the runbook had when it was chosen. */
   readonly page: number
   readonly move?: Move
 }
 
-/**
- * Shows the hidden page that holds the element `id` names, if one does
- * (`Pages.show`): `at` takes the page shown.
- */
 function showIn(
   at: (next: At) => void,
   id: string,
@@ -160,13 +98,6 @@ function showIn(
   return true
 }
 
-/**
- * The runbook's pages for the window: `pages`, what a link sees of them,
- * for the page's context; `draw`, for the walk (`Markdown.page`), and
- * `moves`, for the command palette, each absent when the runbook has fewer
- * than two; and `onClick`, for the runbook's box, which shows the page a
- * fragment link goes to.
- */
 export function usePages(document: Pick<DocumentView, "tree" | "blocks">) {
   const pages = pagesOf(document)
   const views = useBlockViews()
@@ -180,12 +111,8 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">) {
   const paged = pages.length > 1
   const current = Math.min(at.page, pages.length - 1)
 
-  // An agent's request the window has not seen shows the page of its block: an approval, or
-  // the question its run met, which the person's answer approves. Each is seen while it is
-  // pending, so a question that went and is asked again shows its page again.
   const requests = [...views.values()].flatMap((view) => {
     const approval = approvalOf(view)
-    // Only a task's run asks a question.
     const question = view.class === "task" ? view.question : undefined
     return [
       ...(approval === undefined
@@ -281,7 +208,6 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">) {
   return { pages: linked, draw: paged ? draw : undefined, moves, onClick }
 }
 
-/** A page: hidden unless it is the one shown, and focused when a move shows it. */
 function PageSection({
   number,
   shown,
@@ -306,7 +232,6 @@ function PageSection({
   )
 }
 
-/** The bar at the start of the page shown: Contents, where the person is, and the previous and next pages. */
 function PageBar({
   entries,
   current,
@@ -365,7 +290,6 @@ function PageBar({
   )
 }
 
-/** Contents: a menu of every page, with how many of its steps are done, that goes to the one picked. */
 function Contents({
   entries,
   current,
@@ -389,7 +313,6 @@ function Contents({
           const done = entry.total > 0 && entry.done === entry.total
           return (
             <DropdownMenuItem
-              // The pages are listed in order, so a place names one.
               key={number}
               className="page-contents-item"
               data-done={done ? "" : undefined}
@@ -417,7 +340,6 @@ function Contents({
   )
 }
 
-/** The links to the previous and next pages, at the end of the page shown. */
 function PageLinks({
   entries,
   current,
@@ -467,7 +389,6 @@ function PageLinks({
   )
 }
 
-/** The nearest ancestor of `element` that scrolls vertically. */
 function scrollParent(element: HTMLElement): HTMLElement | null {
   const view = element.ownerDocument.defaultView
   for (let at = element.parentElement; at !== null; at = at.parentElement) {

@@ -14,7 +14,6 @@ import {
 } from "../errors/index.ts"
 import { isContainedIn } from "../path-validation.ts"
 
-/** A file's content: text, or the bytes written. */
 type Content = string | Uint8Array
 
 export const makeTestFileSystem = (files: Record<string, string> = {}) =>
@@ -27,17 +26,7 @@ const MAX_LINKS_FOLLOWED = 40
  * An in-memory filesystem holding `files`, `folders` as folders, and `links`,
  * each a symbolic link to the path it maps to. A link is followed only as the
  * last part of a path, not as a folder in one, and is neither a file nor a
- * folder in a listing. Past MAX_LINKS_FOLLOWED links (a cycle) a path can't
- * be read, as the OS's ELOOP: `stat`, `realpath` and a read fail with a
- * FileReadError, and `exists` says false. A file or folder created with a mode that lacks the
- * owner's read bit can't be read, as for any user but root.
- *
- * A watch reports that it is `ready` as it starts, then each file written,
- * appended to, copied to or removed after, as chokidar does with
- * `ignoreInitial`: a watched file,
- * or a file in a watched folder no more than `depth` folders below it (0:
- * directly in it; unset: at any depth). Folders themselves are not
- * reported, as chokidar's `addDir` and `unlinkDir` are not.
+ * folder in a listing.
  *
  * Each method reads its files, folders and modes when its Effect or Stream
  * runs, not when it is made, as the Node layer's do: one made once and run
@@ -49,12 +38,10 @@ export const testFileSystem = (
   links: Readonly<Record<string, string>> = {},
 ): FileSystemShape => {
   const dirs = new Set<string>(folders)
-  /** The mode each file or folder was created with, when it named one. */
   const modes = new Map<string, number>()
   const modeOf = (path: string, fallback: number) => Option.some(modes.get(path) ?? fallback)
   const unreadable = (path: string) => ((modes.get(path) ?? 0o400) & 0o400) === 0
 
-  /** The path a link at `path` leads to, or `path`; undefined past MAX_LINKS_FOLLOWED links. */
   const target = (path: string): string | undefined => {
     let at = path
     for (let followed = 0; ; followed++) {
@@ -78,7 +65,6 @@ export const testFileSystem = (
       return Effect.succeed(content)
     })
 
-  /** Each watch running, with what it watches and how to tell it of a change. */
   const watches = new Set<{
     readonly paths: ReadonlyArray<string>
     readonly depth: number | undefined
@@ -100,7 +86,7 @@ export const testFileSystem = (
     Effect.suspend(() =>
       unreadable(path)
         ? Effect.fail(new FileReadError({ path, cause: "permission denied" }))
-        : Effect.succeed(childNames([...Object.keys(files), ...Object.keys(links)], path)),
+        : Effect.succeed(childNames([...Object.keys(files), ...Object.keys(links), ...dirs], path)),
     )
 
   return {
@@ -171,7 +157,6 @@ export const testFileSystem = (
               isDirectory: false,
               mtime: new Date(),
               mode: modeOf(at, 0o644),
-              // Each file is its own, as no hard link is made here.
               identity: Option.some(at),
             })
           : dirs.has(at)
@@ -195,9 +180,6 @@ export const testFileSystem = (
             : Effect.fail(new FileNotFoundError({ path })),
       ),
 
-    // As Node's, one not `recursive` fails when a file, a link or a folder made is there
-    // already (EEXIST); a folder only implied by the files in it isn't counted. A `recursive`
-    // one makes each folder on the way.
     mkdir: (path, options) =>
       Effect.suspend(() => {
         if (options?.recursive !== true && (path in files || path in links || dirs.has(path)))
@@ -225,7 +207,6 @@ export const testFileSystem = (
       Effect.sync(() => {
         const below = (key: string) => key === path || key.startsWith(path + "/")
         const removed = Object.keys(files).filter(below)
-        // Also remove any descendant paths, its folders among them.
         for (const dir of Array.from(dirs).filter(below)) {
           dirs.delete(dir)
           modes.delete(dir)
@@ -234,7 +215,6 @@ export const testFileSystem = (
         for (const key of removed) report("unlink", key)
       }),
 
-    // As Node's: in one step; onto a folder only when it is empty. Its links are fixed, so one stays.
     rename: (from, to) =>
       Effect.suspend((): ReturnType<FileSystemShape["rename"]> => {
         const below = (key: string, root: string) => key === root || key.startsWith(root + "/")
@@ -242,7 +222,6 @@ export const testFileSystem = (
           return Effect.fail(
             new FileWriteError({ path: to, cause: "this file system's links stay" }),
           )
-        // A folder is here as made, or as the folder of a file or folder in it.
         if (![...Object.keys(files), ...Array.from(dirs)].some((key) => below(key, from)))
           return Effect.fail(new FileNotFoundError({ path: from }))
         const full = [...Object.keys(files), ...Array.from(dirs), ...Object.keys(links)].some(
@@ -272,7 +251,6 @@ export const testFileSystem = (
         })
       }),
 
-    // As Node's copyFile does, it copies the file a link at `src` leads to.
     copyFile: (src, dest) =>
       Effect.suspend(() => {
         const at = target(src)
@@ -302,10 +280,7 @@ export const testFileSystem = (
           : Effect.fail(new FileNotFoundError({ path }))
       }),
 
-    // Here a link is followed at every part, as the kernel follows one, its
-    // target there or not, and the target's own parts are walked the same
-    // way. Past MAX_LINKS_FOLLOWED links (a cycle) it fails, as the Node
-    // layer's walk does.
+    // Unlike the other methods, it follows a link at every part, as the kernel does.
     canonicalPath: (path) => {
       const rest = path.split("/")
       const at: string[] = []
@@ -330,7 +305,6 @@ export const testFileSystem = (
       return Effect.succeed(`/${at.join("/")}`)
     },
 
-    // Its links are followed only at the end of a path, so the paths as written are the real ones.
     isContainedInReal: (filePath, container) => Effect.succeed(isContainedIn(filePath, container)),
 
     walk: (dir) =>
@@ -360,11 +334,6 @@ export const testFileSystem = (
         return Stream.fromIterable(entries)
       }),
 
-    // Each file, folder and link under `dir`, and the folders a file is in
-    // though no mkdir made them, a link's bytes the length of the path it
-    // holds, as an lstat sizes a link. `dir` itself is followed when it is a
-    // link, and read with no trailing slash, as Node opens a folder. It reads
-    // them all, its bound aside: a count past a bound is past it all the same.
     folderUse: (dir) =>
       Effect.sync(() => {
         const top = target(dir.replace(/(?<=.)\/+$/, ""))
@@ -386,7 +355,6 @@ export const testFileSystem = (
             bytes += Buffer.byteLength(to)
           }
         for (const at of dirs) if (inside(at)) add(at)
-        // It has no longest path: every path opens.
         return { bytes, entries: entries.size, tooLong: Option.none() }
       }),
 
@@ -415,16 +383,13 @@ function bytesOf(content: Content): Buffer {
   return typeof content === "string" ? Buffer.from(content) : Buffer.from(content)
 }
 
-/** The content as UTF-8 text, a byte that isn't UTF-8 replaced as Node's `readFile` does. */
 function textOf(content: Content): string {
   return typeof content === "string" ? content : Buffer.from(content).toString("utf8")
 }
 
-/** The distinct first path segments under `path`, of `paths`, in insertion order. */
 function childNames(paths: ReadonlyArray<string>, path: string): string[] {
   const names = paths
     .filter((f) => f.startsWith(path + "/"))
-    // split always yields at least one segment.
     .map((f) => f.slice(path.length + 1).split("/")[0]!)
   return [...new Set(names)]
 }

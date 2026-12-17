@@ -1,9 +1,3 @@
-/**
- * The contract every `SessionDatabase` keeps. It runs against the in-memory
- * one (`TestSessionDatabase.test.ts`) and the SQLite one (platform-node's
- * `NodeSessionDatabase.test.ts`), so the fake the engine's tests use cannot
- * drift from the database the app ships.
- */
 import { describe, expect, it } from "bun:test"
 import { Effect, type Layer, Option } from "effect"
 import { SessionDatabaseError } from "../errors/index.ts"
@@ -14,7 +8,6 @@ import {
   type SessionRow,
 } from "../services/SessionDatabase.ts"
 
-/** A database a test has to itself, and how to release it. */
 export interface OpenedDatabase {
   readonly layer: Layer.Layer<SessionDatabase>
   readonly release: () => Promise<void>
@@ -52,7 +45,6 @@ const event = (
   ...over,
 })
 
-/** Each event's block and kind, in order. */
 const placesOf = (events: ReadonlyArray<EventRow>) => events.map((e) => `${e.block}/${e.kind}`)
 
 export function sessionDatabaseContract(name: string, open: () => Promise<OpenedDatabase>): void {
@@ -101,7 +93,6 @@ export function sessionDatabaseContract(name: string, open: () => Promise<Opened
             session("s3", { usedAt: 20, runbook: "/rb/b.mdx", ...from("/work/infra") }),
           )
           yield* db.putSession(session("s4", { usedAt: 40, ...from("/work/other") }))
-          // The most recent of all, launched from no folder.
           yield* db.putSession(session("s5", { usedAt: 50 }))
           return {
             infra: yield* db.lastLaunchedFrom("/work/infra"),
@@ -125,19 +116,15 @@ export function sessionDatabaseContract(name: string, open: () => Promise<Opened
       const found = await withDatabase(
         Effect.gen(function* () {
           const db = yield* SessionDatabase
-          // a.mdx: finished at 20; s2 was last used before it, s3 and s4 since.
           yield* db.putSession(finished("s1", 40, 20))
           yield* db.putSession(session("s2", { usedAt: 10 }))
           yield* db.putSession(session("s3", { usedAt: 20 }))
           yield* db.putSession(session("s4", { usedAt: 30 }))
           yield* db.putSession(session("s5", { usedAt: 50, runbook: "/rb/other.mdx" }))
-          // b.mdx: finished at 10, then at 30; s7 was used between.
           yield* db.putSession(finished("s6", 40, 10, "/rb/b.mdx"))
           yield* db.putSession(session("s7", { usedAt: 20, runbook: "/rb/b.mdx" }))
           yield* db.putSession(finished("s8", 30, 30, "/rb/b.mdx"))
-          // c.mdx: never finished.
           yield* db.putSession(session("s9", { usedAt: 10, runbook: "/rb/c.mdx" }))
-          // d.mdx: s11 was last used as s10 finished.
           yield* db.putSession(finished("s10", 40, 20, "/rb/d.mdx"))
           yield* db.putSession(session("s11", { usedAt: 20, runbook: "/rb/d.mdx" }))
           return {
@@ -155,7 +142,6 @@ export function sessionDatabaseContract(name: string, open: () => Promise<Opened
     })
 
     it("replaces a session's row, and keeps its events", async () => {
-      // A sequence past 32 bits, as a session that did not save its close leaves.
       const trusted = session("s1", {
         usedAt: 50,
         trusted: Option.some(HASH),
@@ -232,7 +218,6 @@ export function sessionDatabaseContract(name: string, open: () => Promise<Opened
             db.putSession(session("s3", { name: "brave-badger" })),
             { onFailure: (error) => error, onSuccess: () => undefined },
           )
-          // Its own name again, and a name no session has any more, are its to take.
           yield* db.putSession(session("s1", { name: "brave-badger", usedAt: 2 }))
           yield* db.putSession(session("s1", { name: "deft-delta", usedAt: 3 }))
           yield* db.putSession(session("s2", { name: "brave-badger", usedAt: 4 }))
@@ -291,7 +276,6 @@ export function sessionDatabaseContract(name: string, open: () => Promise<Opened
           return {
             some: yield* db.namesTaken(["calm-cedar", "deft-delta", "brave-badger", "zesty-zebra"]),
             none: yield* db.namesTaken([]),
-            // Quotes, a percent and an underscore are names to look for, not syntax.
             odd: yield* db.namesTaken(["'", '"', "%", "brave_badger", "name-s1"]),
           }
         }),
@@ -373,7 +357,6 @@ export function sessionDatabaseContract(name: string, open: () => Promise<Opened
           yield* db.putRememberedTrust({ runbook: "/rb/b.mdx", hashes: "b's", at: 3 }, 10)
           const before = yield* db.rememberedTrust("/rb/a.mdx")
           yield* db.forgetTrust("/rb/a.mdx")
-          // Forgetting what is not there does nothing.
           yield* db.forgetTrust("/rb/a.mdx")
           yield* db.forgetTrust("/rb/c.mdx")
           const trustOf = (id: string) =>
@@ -401,7 +384,6 @@ export function sessionDatabaseContract(name: string, open: () => Promise<Opened
     it("remembers and forgets a runbook's trust by its whole path: a runbook whose path a LIKE or GLOB pattern of it would match keeps its own", async () => {
       const forgotten = ["/a/r_b", "/a/100%", "/a/g?b", "/a/g*", "/a/[gh]"]
       const kept = ["/a/rxb", "/a/100x", "/a/r_b2", "/a/gxb", "/a/gxx", "/a/h"]
-      // Those kept are remembered first, so remembering the others after them replaces only their own rows.
       const runbooks = [...kept, ...forgotten]
       const found = await withDatabase(
         Effect.gen(function* () {
@@ -454,7 +436,6 @@ export function sessionDatabaseContract(name: string, open: () => Promise<Opened
             ["/rb/a.mdx", "/rb/b.mdx", "/rb/c.mdx", "/rb/d.mdx"],
             kept,
           )
-          // Chosen again, it is the last chosen.
           yield* remember("/rb/b.mdx", 40)
           yield* remember("/rb/e.mdx", 35)
           const second = yield* Effect.forEach(["/rb/b.mdx", "/rb/d.mdx", "/rb/e.mdx"], kept)

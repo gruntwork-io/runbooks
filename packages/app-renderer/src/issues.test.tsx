@@ -1,21 +1,16 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { DocumentView } from "@runbooks/core/protocol"
-import { installDom } from "./testDom.ts"
+import { installClipboard, installDom } from "./testDom.ts"
 
-// The bar that says a runbook has issues, over a document as the engine
-// sends it, in a jsdom page (testDom.ts) that holds the places the
-// runbook's page shows them: a misconfigured frame's errors and the
-// warnings' list.
 const uninstall = installDom()
 afterAll(uninstall)
-const { act, cleanup, render, screen } = await import("@testing-library/react")
+const { act, cleanup, render, screen, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { IssuesBar } = await import("./issues.tsx")
 const { Markdown } = await import("./markdown.tsx")
 
 afterEach(() => cleanup())
-afterEach(() => Reflect.deleteProperty(navigator, "clipboard"))
 
 const RUNBOOK = "/work/demo/runbook.mdx"
 const SESSION = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
@@ -25,14 +20,17 @@ const span = (line: number) => ({
   end: { line, column: 20 },
 })
 
-const error = (line: number, message: string) => ({
+const error = (
+  line: number,
+  message: string,
+  block?: { readonly tag: string; readonly id: string },
+) => ({
   _tag: "ConfigError",
   code: "badProp",
   message,
-  location: { file: RUNBOOK, span: span(line) },
+  location: { file: RUNBOOK, span: span(line), ...(block === undefined ? {} : { block }) },
 })
 
-/** A misconfigured block, `errors` its configuration errors. */
 const misconfigured = (index: number, id: string, errors: ReadonlyArray<unknown>) => ({
   _tag: "Misconfigured",
   index,
@@ -60,35 +58,36 @@ const documentWith = (fields: Record<string, unknown>) =>
     ...fields,
   })
 
-/** Each element the bar's details link scrolled to, in turn. */
-let scrolled: Array<string> = []
+const bar = (fields: Record<string, unknown>) =>
+  render(<IssuesBar document={documentWith(fields)} runbook={RUNBOOK} />)
 
-/**
- * The bar over `fields`' document, beside the places the page shows its
- * issues: the warnings' list, then each misconfigured frame's errors.
- */
-const bar = (fields: Record<string, unknown>) => {
-  scrolled = []
-  const shown = documentWith(fields)
+const inBlock = (id: string) => ({ tag: "Example", id })
+
+const TWO_ERRORS = [
+  misconfigured(0, "first", [error(3, "<Example> needs the `command` prop.", inBlock("first"))]),
+  misconfigured(1, "second", [error(4, "<Example> needs an `id`.", inBlock("second"))]),
+]
+
+const scrolledOnClick = async (blocks: ReadonlyArray<ReturnType<typeof misconfigured>>) => {
+  const user = userEvent.setup()
+  const shown = documentWith({
+    tree: {
+      type: "root",
+      children: blocks.map((block) => ({ type: "block", index: block.index, children: [] })),
+    },
+    blocks,
+  })
   render(
     <>
       <IssuesBar document={shown} runbook={RUNBOOK} />
-      {shown.warnings.length === 0 ? null : <ul className="warnings" id="warnings" />}
-      {shown.blocks.map((block) => (
-        <section key={block.index} className="block" id={`frame-${block.id}`}>
-          <ul className="block-errors" />
-        </section>
-      ))}
+      <Markdown document={shown} runbook={RUNBOOK} session={SESSION} />
     </>,
   )
-  for (const element of window.document.querySelectorAll(".warnings, .block"))
+  const scrolled: Array<string> = []
+  for (const element of window.document.querySelectorAll("section"))
     Reflect.set(element, "scrollIntoView", () => scrolled.push(element.id))
+  return { user, scrolled }
 }
-
-const TWO_ERRORS = [
-  misconfigured(0, "first", [error(3, "<Example> needs the `command` prop.")]),
-  misconfigured(1, "second", [error(4, "<Example> needs an `id`.")]),
-]
 
 describe("the issues bar", () => {
   it("shows nothing for a runbook with no issues", () => {
@@ -96,75 +95,170 @@ describe("the issues bar", () => {
     expect(screen.queryByText(/This runbook has issues/)).toBeNull()
   })
 
-  it("says how many errors and warnings the runbook has, as today's", () => {
+  it("says how many errors and warnings the runbook has, and announces only that", () => {
     bar({ blocks: TWO_ERRORS, warnings: [warning] })
-    const shown = screen.getByRole("status")
-    expect(shown.textContent).toBe("This runbook has issues:2 errors1 warningCopyShow details")
+    expect(screen.getByRole("status").textContent).toBe("This runbook has issues:2 errors1 warning")
     expect(screen.getByRole("button", { name: "Copy" })).toBeDefined()
   })
 
-  it("counts one of each in the singular, and a warning alone", () => {
+  it("counts one in the singular, and a warning alone", () => {
     bar({ warnings: [warning] })
-    expect(screen.getByRole("status").textContent).toBe(
-      "This runbook has issues:1 warningCopyShow details",
+    expect(screen.getByRole("status").textContent).toBe("This runbook has issues:1 warning")
+  })
+
+  it("lists each message once with its line, errors under Errors and warnings under Warnings", () => {
+    bar({ blocks: TWO_ERRORS, warnings: [warning] })
+    const errors = within(screen.getByRole("list", { name: "Errors" })).getAllByRole("listitem")
+    expect(errors.map((item) => item.textContent)).toEqual([
+      "<Example> needs the `command` prop.line 3",
+      "<Example> needs an `id`.line 4",
+    ])
+    const warnings = within(screen.getByRole("list", { name: "Warnings" })).getAllByRole("listitem")
+    expect(warnings.map((item) => item.textContent)).toEqual([
+      "<Example> has no `colour` prop, so it is ignored.line 2",
+    ])
+  })
+
+  it("lists errors that say the same thing as one message with how many and all their lines", () => {
+    bar({
+      blocks: [
+        misconfigured(0, "a", [error(3, "Same.", inBlock("a")), error(9, "Same.", inBlock("a"))]),
+        misconfigured(1, "b", [error(6, "Same.", inBlock("b"))]),
+      ],
+    })
+    expect(screen.getByRole("status").textContent).toBe("This runbook has issues:3 errors")
+    const [group, ...rest] = within(screen.getByRole("list", { name: "Errors" })).getAllByRole(
+      "listitem",
+    )
+    expect(rest).toEqual([])
+    expect(group?.textContent).toBe("Same.×3line 3line 6line 9")
+  })
+
+  it("names another file's place with the file, and a place in it only once per line", () => {
+    bar({
+      warnings: [
+        {
+          ...warning,
+          location: { file: "/work/demo/vars/dev.yml", span: span(5) },
+        },
+        {
+          ...warning,
+          location: { file: "/work/demo/vars/dev.yml", span: span(5) },
+        },
+        { ...warning, location: { file: RUNBOOK, span: span(2) } },
+      ],
+    })
+    const [group] = within(screen.getByRole("list", { name: "Warnings" })).getAllByRole("listitem")
+    expect(group?.textContent).toBe(
+      "<Example> has no `colour` prop, so it is ignored.×2line 2vars/dev.yml:5",
     )
   })
 
-  it("goes to each issue in page order on Show details, then Next issue, back to the first after the last", async () => {
-    const user = userEvent.setup()
-    bar({ blocks: TWO_ERRORS, warnings: [warning] })
-    await user.click(screen.getByRole("button", { name: "Show details" }))
-    expect(scrolled).toEqual(["warnings"])
-    expect(screen.getByRole("status").textContent).toContain("1 of 3")
-    await user.click(screen.getByRole("button", { name: "Next issue" }))
-    await user.click(screen.getByRole("button", { name: "Next issue" }))
-    await user.click(screen.getByRole("button", { name: "Next issue" }))
-    expect(scrolled).toEqual(["warnings", "frame-first", "frame-second", "warnings"])
-    expect(screen.getByRole("status").textContent).toContain("1 of 3")
+  it("shows the first 5 places of a message and says how many more there are", () => {
+    const places = Array.from({ length: 7 }, (_, i) => error(10 + i, "Same.", inBlock(`b${i}`)))
+    bar({ blocks: places.map((one, i) => misconfigured(i, `b${i}`, [one])) })
+    const [group] = within(screen.getByRole("list", { name: "Errors" })).getAllByRole("listitem")
+    expect(
+      [...(group?.querySelectorAll(".issues-line") ?? [])].map((line) => line.textContent),
+    ).toEqual(["line 10", "line 11", "line 12", "line 13", "line 14"])
+    expect(group?.querySelector(".issues-more")?.textContent).toBe("and 2 more")
   })
 
-  it("goes to each misconfigured block's frame as the window draws it, by its errors", async () => {
+  it("shows all of 5 places with no more to say", () => {
+    const places = Array.from({ length: 5 }, (_, i) => error(10 + i, "Same.", inBlock(`b${i}`)))
+    bar({ blocks: places.map((one, i) => misconfigured(i, `b${i}`, [one])) })
+    expect(screen.getAllByRole("button", { name: /^line / })).toHaveLength(5)
+    expect(screen.queryByText(/and \d+ more/)).toBeNull()
+  })
+
+  it("goes to the frame of a block whose id is written with a hyphen, from its line", async () => {
+    const { user, scrolled } = await scrolledOnClick([
+      misconfigured(0, "self_grants", [error(3, "Bad.", inBlock("self-grants"))]),
+    ])
+    await user.click(screen.getByRole("button", { name: "line 3" }))
+    expect(scrolled).toEqual(["runbook-block-self_grants"])
+  })
+
+  it("goes to each misconfigured block's frame from the line of its error", async () => {
+    const { user, scrolled } = await scrolledOnClick(TWO_ERRORS as never)
+    await user.click(screen.getByRole("button", { name: "line 4" }))
+    await user.click(screen.getByRole("button", { name: "line 3" }))
+    expect(scrolled).toEqual(["runbook-block-second", "runbook-block-first"])
+  })
+
+  it.each([
+    ["cut short", "a-very-long-id-that-was-cut-short\u2026"],
+    ["marked", "[U+202E]x"],
+    ["with a space", "has space"],
+  ])("gives a line no button when its block's id is %s", (_, id) => {
+    bar({ blocks: [misconfigured(0, "real", [error(3, "Bad.", inBlock(id))])] })
+    expect(screen.queryByRole("button", { name: "line 3" })).toBeNull()
+    expect(screen.getByText("line 3")).toBeDefined()
+  })
+
+  it("gives a warning's line no button, since it names no block", () => {
+    bar({ warnings: [warning] })
+    expect(screen.queryByRole("button", { name: "line 2" })).toBeNull()
+    expect(screen.getByText("line 2")).toBeDefined()
+  })
+
+  it("hides the lists and the copy button until the runbook changes, keeping the counts", async () => {
     const user = userEvent.setup()
-    scrolled = []
-    const shown = documentWith({
-      tree: {
-        type: "root",
-        children: [
-          { type: "block", index: 0, children: [] },
-          { type: "block", index: 1, children: [] },
-        ],
-      },
+    const first = documentWith({ blocks: TWO_ERRORS, warnings: [warning] })
+    const { rerender } = render(<IssuesBar document={first} runbook={RUNBOOK} />)
+    const toggle = screen.getByRole("button", { name: "Hide errors and warnings" })
+    expect(toggle.getAttribute("aria-expanded")).toBe("true")
+    await user.click(toggle)
+    expect(screen.queryByRole("list", { name: "Errors" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Copy" })).toBeNull()
+    expect(screen.getByRole("status").textContent).toBe("2 errors1 warning")
+    const hidden = screen.getByRole("button", { name: "Show errors and warnings" })
+    expect(hidden.getAttribute("aria-expanded")).toBe("false")
+
+    rerender(<IssuesBar document={first} runbook={RUNBOOK} />)
+    expect(screen.queryByRole("list", { name: "Errors" })).toBeNull()
+
+    const changed = documentWith({
+      hash: `sha256:${"1".repeat(64)}`,
       blocks: TWO_ERRORS,
+      warnings: [warning],
     })
-    render(
-      <>
-        <IssuesBar document={shown} runbook={RUNBOOK} />
-        <Markdown document={shown} runbook={RUNBOOK} session={SESSION} />
-      </>,
-    )
-    for (const element of window.document.querySelectorAll("section"))
-      Reflect.set(element, "scrollIntoView", () => scrolled.push(element.id))
-    await user.click(screen.getByRole("button", { name: "Show details" }))
-    await user.click(screen.getByRole("button", { name: "Next issue" }))
-    expect(scrolled).toEqual(["runbook-block-first", "runbook-block-second"])
+    rerender(<IssuesBar document={changed} runbook={RUNBOOK} />)
+    expect(screen.getByRole("list", { name: "Errors" })).toBeDefined()
+    expect(screen.getByRole("button", { name: "Copy" })).toBeDefined()
   })
 
-  it("copies each issue as the page shows it, an error with its block's tag", async () => {
+  it("shows the lists again when the toggle is clicked a second time", async () => {
     const user = userEvent.setup()
-    const copied: Array<string> = []
-    // jsdom has no clipboard.
-    Object.defineProperty(navigator, "clipboard", {
-      value: { writeText: async (text: string) => void copied.push(text) },
-      configurable: true,
+    bar({ blocks: TWO_ERRORS })
+    await user.click(screen.getByRole("button", { name: "Hide errors and warnings" }))
+    await user.click(screen.getByRole("button", { name: "Show errors and warnings" }))
+    expect(screen.getByRole("list", { name: "Errors" })).toBeDefined()
+  })
+
+  it("copies each message once, with its count and where, an error and a warning alike", async () => {
+    const user = userEvent.setup()
+    const copied = installClipboard()
+    bar({
+      blocks: [
+        misconfigured(0, "first", [
+          error(3, "<Example> needs the `command` prop.", inBlock("first")),
+          error(8, "<Example> needs the `command` prop.", inBlock("first")),
+        ]),
+        misconfigured(1, "second", [error(4, "<Example> needs an `id`.", inBlock("second"))]),
+      ],
+      warnings: [
+        warning,
+        { ...warning, location: { file: "/work/demo/vars/dev.yml", span: span(5) } },
+      ],
     })
-    bar({ blocks: TWO_ERRORS, warnings: [warning] })
     await user.click(screen.getByRole("button", { name: "Copy" }))
     await act(() => Bun.sleep(0))
     expect(copied).toEqual([
       [
-        "[Example] Line 3: <Example> needs the `command` prop.",
-        "[Example] Line 4: <Example> needs an `id`.",
-        "Line 2: <Example> has no `colour` prop, so it is ignored.",
+        "<Example> needs the `command` prop. (\u00d72): lines 3, 8",
+        "<Example> needs an `id`.: line 4",
+        "<Example> has no `colour` prop, so it is ignored. (\u00d72): line 2, vars/dev.yml line 5",
       ].join("\n"),
     ])
     expect(screen.getByRole("button", { name: "Copied!" })).toBeDefined()
@@ -172,11 +266,7 @@ describe("the issues bar", () => {
 
   it("copies the nearest name an issue found after its message", async () => {
     const user = userEvent.setup()
-    const copied: Array<string> = []
-    Object.defineProperty(navigator, "clipboard", {
-      value: { writeText: async (text: string) => void copied.push(text) },
-      configurable: true,
-    })
+    const copied = installClipboard()
     bar({
       blocks: [
         misconfigured(0, "first", [
@@ -192,8 +282,8 @@ describe("the issues bar", () => {
     await act(() => Bun.sleep(0))
     expect(copied).toEqual([
       [
-        '[Example] Line 3: `inputsId` names a block, and no block has that id. Did you mean "config"?',
-        'Line 2: <Example> has no `colour` prop, so it is ignored. Did you mean "color"?',
+        '`inputsId` names a block, and no block has that id. Did you mean "config"?: line 3',
+        '<Example> has no `colour` prop, so it is ignored. Did you mean "color"?: line 2',
       ].join("\n"),
     ])
   })
@@ -201,13 +291,9 @@ describe("the issues bar", () => {
   it("says why it copied nothing when the clipboard takes nothing, and copies on the next click", async () => {
     const user = userEvent.setup()
     let refuse = true
-    Object.defineProperty(navigator, "clipboard", {
-      value: {
-        writeText: () =>
-          refuse ? Promise.reject(new Error("Clipboard is busy.")) : Promise.resolve(),
-      },
-      configurable: true,
-    })
+    installClipboard(() =>
+      refuse ? Promise.reject(new Error("Clipboard is busy.")) : Promise.resolve(),
+    )
     bar({ blocks: TWO_ERRORS, warnings: [warning] })
     await user.click(screen.getByRole("button", { name: "Copy" }))
     expect(await screen.findByText("Not copied: Clipboard is busy.")).toBeDefined()

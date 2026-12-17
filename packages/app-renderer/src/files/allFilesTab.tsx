@@ -1,10 +1,3 @@
-/**
- * A repository's All files tab, as today's (RepositoryFileBrowser.tsx): a
- * tree of its files, folders closed at first and listed as the person
- * opens them, what git ignores dimmed, and the file picked, read from the
- * engine. Each folder and the file picked are read again as what changed
- * in the repository does (allFiles.ts).
- */
 import { useEffect, useState, useSyncExternalStore } from "react"
 import type { EngineClient, Repository, SessionId } from "@runbooks/core/protocol"
 import {
@@ -20,10 +13,8 @@ import { FileCard } from "./fileCard.tsx"
 import { FileTree } from "./fileTree.tsx"
 import type { TreeNode } from "./tree.ts"
 
-/** What an ignored entry's tree item says of it. */
 const IGNORED = "Ignored by git"
 
-/** The id of the picked file's card, which picking it scrolls to. */
 const PICKED_ID = "repository-file-picked"
 
 export function AllFilesTab({
@@ -35,7 +26,6 @@ export function AllFilesTab({
   readonly engine: EngineClient
   readonly session: SessionId
   readonly repository: Repository
-  /** What changed in the repository, as `changedKey` gives it: the tab reads again as it does. */
   readonly changed: string
 }) {
   const [store] = useState(() => makeAllFilesStore(engine, session, repository.block, changed))
@@ -81,7 +71,6 @@ export function AllFilesTab({
   )
 }
 
-/** What the tab says of the folders open that it couldn't list, or lists only the first entries of. */
 function FolderNotes({ files }: { readonly files: AllFiles }) {
   const open = shownFolders(files.open)
   const shown = Array.from(files.folders).filter(([path]) => open.has(path))
@@ -102,7 +91,6 @@ function FolderNotes({ files }: { readonly files: AllFiles }) {
   )
 }
 
-/** The file picked: its card, or that it is being read, or why it can't be. */
 function Picked({ picked }: { readonly picked: FileRead | undefined }) {
   if (picked === undefined) return <p className="files-note">Select a file to view its contents.</p>
   switch (picked._tag) {
@@ -119,7 +107,6 @@ function Picked({ picked }: { readonly picked: FileRead | undefined }) {
         </p>
       )
     case "Read":
-      // Each file read is a page of its own (syntax.tsx).
       return <FileCard id={PICKED_ID} file={picked.file} colour={{ page: picked }} />
     default: {
       const unhandled: never = picked

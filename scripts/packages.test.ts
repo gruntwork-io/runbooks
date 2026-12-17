@@ -5,7 +5,7 @@ import { PACKAGES, packageOf, type PackageName } from "./packages.ts"
 
 const ROOT = path.resolve(import.meta.dir, "..")
 const BASE = "tsconfig.packages.json"
-/** A cold `bun check` of the renderer's references took 4,318 ms on CI and 5,058 ms in a later run, against bun test's 5,000 ms default. */
+/** A cold `bun check` of the renderer took 4,318 ms on CI, then 5,058 ms, against bun test's 5,000 ms default. */
 const COLD_CHECK_TIMEOUT_MS = 60_000
 
 interface TsConfig {
@@ -65,14 +65,6 @@ describe("the packages", () => {
   })
 })
 
-/**
- * The window reads the core's protocol only, the blocks' view map only, and
- * the UI kit.
- * Each line of a probe file imports one export; the probe compiles as part of
- * app-renderer, with its options and references, from a folder under
- * node_modules/.tmp, where `effect` and `react` resolve as they do for the
- * package.
- */
 describe("app-renderer's imports", () => {
   const IMPORTS = [
     { line: 'export type { EventEnvelope } from "@runbooks/core/protocol"', allowed: true },
@@ -130,21 +122,10 @@ describe("app-renderer's imports", () => {
   )
 })
 
-/**
- * Interfaces written for programs that are not TypeScript, which knip takes
- * as entries: scripts and CI read the CLI's reports, and a plugin binary
- * speaks the transport.
- */
 const CONTRACTS = ["packages/cli/src/contract.ts", "packages/core/src/plugin/transport.ts"]
 
-/**
- * The other files a package declares that knip takes as entries: the fakes,
- * a map the app and the CLI pass on whole (`import * as`), which knip does
- * not follow to each export, and the UI kit, shadcn's components kept whole.
- */
 const OTHER_ENTRIES = ["blocks/fakes.ts", "packages/ui/src/**"]
 
-/** knip.json's entries, each a glob, with knip's `!` (a program's) dropped. */
 const knipEntries = async (): Promise<ReadonlyArray<Bun.Glob>> => {
   const { entry } = (await Bun.file(path.join(ROOT, "knip.json")).json()) as {
     readonly entry: ReadonlyArray<string>
@@ -158,9 +139,6 @@ describe("knip", () => {
     expect(CONTRACTS.filter((file) => !entries.some((glob) => glob.match(file)))).toEqual([])
   })
 
-  // knip reports no entry as unused, nor an unused export of one: a file a
-  // package declares is an entry only when a program starts it, so `knip
-  // --production` reports one that no program reaches.
   it("takes no other file a package declares as an entry, but the fakes and the UI kit", async () => {
     const entries = await knipEntries()
     const allowed = [...CONTRACTS, ...OTHER_ENTRIES].map((glob) => new Bun.Glob(glob))

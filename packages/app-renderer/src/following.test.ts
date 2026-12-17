@@ -1,14 +1,17 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Queue, Schema } from "effect"
-import { BlockId, DocumentView, LIMITS, SessionId, Settings } from "@runbooks/core/protocol"
+import {
+  BlockId,
+  DocumentView,
+  LIMITS,
+  SessionId,
+  Settings,
+  TickKey,
+} from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { dies, type FakeMain, fakeMain, fails } from "./fakeMain.ts"
 import { followingOf } from "./following.ts"
-
-// The window following a session: what it reads of the session's folder as it
-// starts, and what its Browse… and a form's Preview ask of the engine, against
-// a main that answers `GetSessionFolder`, `PickPath` and `PreviewMarkdown` as
-// a test says. Each answer is the JSON main sends.
+import { CAP_SAID, overAsJson } from "./test-utils/valuesCap.ts"
 
 const SESSION = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
 const DRAWN = `sha256:${"1".repeat(64)}`
@@ -35,7 +38,6 @@ const PREVIEW_TREE = {
   children: [{ type: "paragraph", children: [{ type: "text", value: "Adds the VPC module" }] }],
 }
 
-/** A main with a trusted session whose folder is WORKING, and whose dialog picks `picked`. */
 const mainPicking = (picked: unknown, answers: Readonly<Record<string, unknown>> = {}) =>
   fakeMain((tag) => {
     if (tag in answers) return answers[tag]
@@ -63,7 +65,6 @@ const mainPicking = (picked: unknown, answers: Readonly<Record<string, unknown>>
     }
   })
 
-/** Follows the session `main` serves, once it has read its folder, and runs `use` on what it follows. */
 const following = <A>(
   main: FakeMain,
   use: (following: ReturnType<typeof followingOf>) => Effect.Effect<A>,
@@ -166,7 +167,7 @@ describe("entering a value in place of an output a task's env reads", () => {
       "x",
     )
     expect(tooLarge.said).toBe(
-      "It wasn't entered: the values entered in place of this block's outputs would come to more than 1,048,576 characters as JSON, where a quote or a backslash counts as two.",
+      `It wasn't entered: the values entered in place of this block's outputs would come to more than ${CAP_SAID} characters as JSON, where a quote or a backslash counts as two.`,
     )
   })
 
@@ -179,8 +180,7 @@ describe("entering a value in place of an output a task's env reads", () => {
   })
 
   it("sends no value that comes to more than the values cap as JSON, and says so, naming the cap", async () => {
-    // Each quote is two characters as JSON: under the cap as text, over it as JSON.
-    const quotes = '"'.repeat(600_000)
+    const quotes = overAsJson('"')
     const sent = JSON.stringify([{ block: "fetch", key: "title", value: quotes }]).length
     expect([quotes.length < LIMITS.maxValuesChars, sent > LIMITS.maxValuesChars]).toEqual([
       true,
@@ -189,8 +189,73 @@ describe("entering a value in place of an output a task's env reads", () => {
     const { said, asked } = await run({ rejected: [] }, quotes)
     expect(asked).toEqual([])
     expect(said).toBe(
-      `Too long to enter: it comes to ${sent.toLocaleString("en-US")} characters as JSON, more than the 1,048,576 Runbooks takes at once. A quote or a backslash counts as two.`,
+      `Too long to enter: it comes to ${sent.toLocaleString("en-US")} characters as JSON, more than the ${CAP_SAID} Runbooks takes at once. A quote or a backslash counts as two.`,
     )
+  })
+})
+
+describe("marking a block done, as the person", () => {
+  const DEPLOY = Schema.decodeSync(BlockId)("deploy")
+  const mark = async (answer: unknown, done: boolean) => {
+    const main = mainPicking({ _tag: "Cancelled" }, { MarkDone: answer })
+    const said = await following(main, (followed) => followed.markDone(DEPLOY, done))
+    return { said, asked: main.asked.filter(({ tag }) => tag === "MarkDone") }
+  }
+
+  it("sends the block with whether to mark it done or take the mark off, and says nothing when the engine took it", async () => {
+    expect(await mark(null, true)).toEqual({
+      said: undefined,
+      asked: [{ tag: "MarkDone", payload: { session: SESSION, block: "deploy", done: true } }],
+    })
+    expect((await mark(null, false)).asked).toEqual([
+      { tag: "MarkDone", payload: { session: SESSION, block: "deploy", done: false } },
+    ])
+  })
+
+  it("says what failed when the engine refuses the call, or fails: a block it lacks, a session it closed, a command it takes from no window, and a defect", async () => {
+    const said = async (answer: unknown) => (await mark(answer, true)).said
+    expect(await said(fails({ _tag: "UnknownBlock", session: SESSION, block: "deploy" }))).toBe(
+      "The engine has no block deploy in this runbook's session.",
+    )
+    expect(await said(fails({ _tag: "UnknownSession", session: SESSION }))).toBe(
+      "This runbook's session closed.",
+    )
+    expect(
+      await said(
+        fails({ _tag: "Forbidden", command: "MarkDone", origin: "agent", reason: "personOnly" }),
+      ),
+    ).toBe("The engine doesn't take that from this window.")
+    const died = await said(dies({ name: "Error", message: "boom" }))
+    expect(died).toStartWith("The engine failed")
+    expect(died).toContain("boom")
+  })
+})
+
+describe("ticking a task-list item, as the person", () => {
+  const TICK = Schema.decodeSync(TickKey)("0123456789abcdef")
+  const ticking = async (answer: unknown, ticked: boolean) => {
+    const main = mainPicking({ _tag: "Cancelled" }, { TickItem: answer })
+    await following(main, (followed) => followed.tick(TICK, ticked))
+    return main.asked.filter(({ tag }) => tag === "TickItem")
+  }
+
+  it("sends the item's key with whether to tick it or untick it", async () => {
+    expect(await ticking(null, true)).toEqual([
+      { tag: "TickItem", payload: { session: SESSION, tick: TICK, ticked: true } },
+    ])
+    expect(await ticking(null, false)).toEqual([
+      { tag: "TickItem", payload: { session: SESSION, tick: TICK, ticked: false } },
+    ])
+  })
+
+  it("says nothing when the engine refuses it, as for a session that closed or a command it takes from no window", async () => {
+    expect(await ticking(fails({ _tag: "UnknownSession", session: SESSION }), true)).toHaveLength(1)
+    expect(
+      await ticking(
+        fails({ _tag: "Forbidden", command: "TickItem", origin: "agent", reason: "personOnly" }),
+        true,
+      ),
+    ).toHaveLength(1)
   })
 })
 
@@ -203,7 +268,6 @@ describe("entering a form's values", () => {
       Effect.all([
         followed.enter(block, { name: long }),
         followed.enter(block, {}, { name: [{ key: "k", value: long }] }),
-        // A view's values, as a page in an <Iframe> posts its outputs.
         Effect.map(followed.act(block, { _tag: "SetValues", values: { name: long } }), (line) => ({
           said: line,
         })),
@@ -211,7 +275,7 @@ describe("entering a form's values", () => {
     )
     expect(main.asked.filter(({ tag }) => tag === "SetValues")).toEqual([])
     const tooLong = (sent: unknown) =>
-      `Too long to enter: it comes to ${JSON.stringify(sent).length.toLocaleString("en-US")} characters as JSON, more than the 1,048,576 Runbooks takes at once. A quote or a backslash counts as two.`
+      `Too long to enter: it comes to ${JSON.stringify(sent).length.toLocaleString("en-US")} characters as JSON, more than the ${CAP_SAID} Runbooks takes at once. A quote or a backslash counts as two.`
     expect(said.map((entered) => entered.said)).toEqual([
       tooLong({ name: long }),
       tooLong({ name: [{ key: "k", value: long }] }),

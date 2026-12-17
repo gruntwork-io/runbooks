@@ -1,36 +1,12 @@
-/**
- * The run's global setup: before any spec launches the app, it checks that
- * the X server on DISPLAY keeps a connection it is still setting up when its
- * last running client leaves. Without an X server (macOS, Windows, or no
- * DISPLAY), or on a display that isn't local, it checks nothing. When it
- * can't connect (a stale or missing socket file) or the server refuses its
- * connection, it says so and checks nothing.
- *
- * An X server started without `-noreset` resets when its last running client
- * leaves, and the reset closes each connection it has accepted and not yet
- * set up: in xorg-server's dix/dispatch.c, CloseDownClient sets DE_RESET once
- * nClients is 0, a client counts in nClients only once SendConnSetup has run,
- * and Dispatch ends with KillAllClients. xvfb-run starts Xvfb so. With two
- * workers, a launch whose connection is being set up as the other worker's
- * app quits then dies: Chromium logs "Missing X server or $DISPLAY" and "The
- * platform failed to initialize", and `electron.launch` reports "Process
- * failed to launch!".
- */
+/** An X server started without -noreset resets when its last client leaves, closing any connection not yet set up, which kills a launch. */
 import fs from "node:fs"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
 
-/** How long the server may take to answer a setup request. */
 const REPLY_WITHIN = 5_000
 
-/**
- * How long the check waits, once A has left, for a reset to close B before
- * it sets B up. Set up sooner, B could run before the server acts on A
- * leaving, and then no reset follows. A server that keeps B, as CI's Xvfb
- * with -noreset does, costs the run all of it: each Linux run under X
- * starts about 1 s later.
- */
+/** Set up sooner, B could run before the server acts on A leaving, and then no reset follows. */
 const RESET_WITHIN = 1_000
 
 /** The only authorization the check sends: what xvfb-run's `xauth add` writes. */
@@ -42,7 +18,6 @@ const FAMILY_WILD = 65535
 
 type SetUp = "success" | "failed" | "authenticate" | "closed"
 
-/** A connection to the server's socket, or the error code its connect failed with. */
 type Connected = { readonly socket: net.Socket } | { readonly failed: string }
 
 export default async function checkXServer(): Promise<void> {
@@ -58,9 +33,7 @@ export default async function checkXServer(): Promise<void> {
     console.warn(`Did not check the X server on DISPLAY=${display}: ${reason}.`)
   const opened: net.Socket[] = []
   try {
-    // B is queued before A's setup is sent, so the server accepts B no later
-    // than the wait in which it reads A's setup: once A runs, B is accepted
-    // and not set up.
+    // B is queued before A's setup is sent, so the server accepts B no later than it reads A's setup.
     const connectedA = await connect(socketPath)
     if ("failed" in connectedA)
       return skip(`connecting to ${socketPath} failed with ${connectedA.failed}`)
@@ -88,7 +61,6 @@ export default async function checkXServer(): Promise<void> {
   }
 }
 
-/** The MIT-MAGIC-COOKIE-1 data XAUTHORITY (or ~/.Xauthority) holds for display `number` on this host, if any. */
 function cookieFor(number: string): Buffer | undefined {
   const file = process.env.XAUTHORITY ?? path.join(os.homedir(), ".Xauthority")
   if (!fs.existsSync(file)) return undefined
@@ -114,7 +86,6 @@ function cookieFor(number: string): Buffer | undefined {
   return undefined
 }
 
-/** A connection setup request (X11 protocol, little-endian), with `cookie` if given. */
 function setupRequest(cookie: Buffer | undefined): Buffer {
   const name = cookie === undefined ? Buffer.alloc(0) : Buffer.from(COOKIE_NAME)
   const data = cookie ?? Buffer.alloc(0)
@@ -131,7 +102,6 @@ function padded(bytes: Buffer): Buffer {
   return Buffer.concat([bytes, Buffer.alloc((4 - (bytes.length % 4)) % 4)])
 }
 
-/** Connects to `socketPath`: a stale socket file refuses (ECONNREFUSED), a missing one fails with ENOENT. */
 function connect(socketPath: string): Promise<Connected> {
   return new Promise((resolve) => {
     const socket = net.createConnection(socketPath)
@@ -140,15 +110,13 @@ function connect(socketPath: string): Promise<Connected> {
     socket.once("error", onError)
     socket.once("connect", () => {
       socket.off("error", onError)
-      // A write to a connection the server closed fails with EPIPE; its
-      // "close" event, which setUp and closedWithin read, follows.
+      // A write to a connection the server closed fails with EPIPE; its "close" event follows.
       socket.on("error", () => {})
       resolve({ socket })
     })
   })
 }
 
-/** Sends `request` and resolves with the status byte the server answers, or "closed". */
 function setUp(socket: net.Socket, request: Buffer, display: string): Promise<SetUp> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -177,7 +145,6 @@ function setUp(socket: net.Socket, request: Buffer, display: string): Promise<Se
   })
 }
 
-/** Whether the server closes `socket` within `ms`. */
 function closedWithin(socket: net.Socket, ms: number): Promise<boolean> {
   if (socket.closed) return Promise.resolve(true)
   return new Promise((resolve) => {

@@ -8,38 +8,21 @@ import * as nodePath from "node:path"
 import { shellQuote } from "@runbooks/core/domain/exec/blockEnv"
 import { CLONE_MAX_BYTES } from "@runbooks/core/services/GitClient"
 
-// GitClone with a real git, the real file system and the real engine,
-// through the `runbooks test` entry point, as an author runs it: no window
-// and no network. Each run has only PATH from this process's environment
-// (and FORGE, a host a test serves on 127.0.0.1), and a home and a
-// temporary folder of its own, so no git reads the
-// person's own config, and the test sees whether anything wrote to the
-// home. The repositories are made in the run's working folder by the
-// runbook's own Commands.
-
 const MAIN = nodePath.resolve(import.meta.dirname, "../../packages/cli/src/main.ts")
 const testdata = (name: string) => nodePath.join(import.meta.dirname, "testdata", name)
 const folder = nodeFs.realpathSync(
   nodeFs.mkdtempSync(nodeFs.realpathSync(os.tmpdir()) + "/runbooks-git-clone-cli-"),
 )
 afterAll(() => nodeFs.rmSync(folder, { recursive: true, force: true }))
-// As long as a run of `runbooks test` may take.
 setDefaultTimeout(60_000)
 
-/**
- * `runbooks test` on the runbook folder `runbook`, in `home` (a new one when
- * not given), with FORGE set to `forge`, and `flags` after the folder. It
- * doesn't block this process, so a host the test serves answers it.
- */
 const runbooksTest = (
   runbook: string,
   options: {
     home?: string
     forge?: string
     flags?: ReadonlyArray<string>
-    /** Variables added to its environment, each as NAME=value. */
     env?: ReadonlyArray<string>
-    /** A folder put first on its PATH, so a command there runs in place of one of the same name. */
     pathFirst?: string
   } = {},
 ) => {
@@ -69,7 +52,6 @@ const runbooksTest = (
     stdout += chunk.toString()
   })
   child.stderr.on("data", (chunk: Buffer) => (out += chunk.toString()))
-  // `out` is both streams, `stdout` its own: the report, with --verbose's log on standard error.
   return new Promise<{ code: number | null; out: string; stdout: string; home: string }>(
     (resolve) => {
       child.on("close", (code) => resolve({ code, out, stdout, home }))
@@ -77,7 +59,6 @@ const runbooksTest = (
   )
 }
 
-/** A runbook folder holding `files`, under the test's folder. */
 const runbookOf = (name: string, files: Record<string, string>) => {
   const runbook = nodePath.join(folder, name)
   for (const [file, text] of Object.entries(files)) {
@@ -102,8 +83,6 @@ describe("runbooks test, on a runbook of clones", () => {
     expect(out).toContain("✓ delete-and-clone")
     expect(out).toContain("✓ no-choice")
     expect(out).toContain("✓ another-repository")
-    // Use existing's git status, in a checkout whose config names a command for each thing it
-    // could run, runs none of them: each would leave a file in the home folder.
     expect(out).toContain("✓ use-hostile")
     expect(out).toContain("Results: 5 passed, 0 failed")
     expect(code).toBe(0)
@@ -206,11 +185,7 @@ describe("runbooks test, on a runbook of clones", () => {
 
 describe("runbooks test, on a clone past the most Runbooks takes", () => {
   it(`stops a clone whose folder passes ${CLONE_MAX_BYTES / 1024 ** 3} GiB, as git ends or while it runs, and removes the folder`, async () => {
-    // A git that runs the real one, then, for GitClone's clone (`clone --progress`), writes a
-    // sparse file of CLONE_MAX_BYTES + 1 bytes into its folder, which takes no space. Into
-    // infra it then ends; into infra-vpc, the sparse clone, it waits until it is stopped.
-    // It runs the real git by its path, found on this process's PATH before the run's puts
-    // this one first: by name, it could find itself, and run itself without end.
+    // It runs the real git by its path: found by name on PATH, it would find itself and run itself without end.
     const git = shellQuote(
       execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim(),
     )
@@ -264,8 +239,6 @@ describe("runbooks test, on a clone past the most Runbooks takes", () => {
       runbooks: Array<{ tests: Array<{ steps: Array<{ message?: string }> }> }>
     }
     const steps = report.runbooks[0]?.tests[0]?.steps ?? []
-    // Each says what the person can do instead (vpc sets Repo Path already), and names the
-    // clone's folder, in the run's own working folder: <working> here.
     const past = "The clone passed 2 GiB, the most Runbooks takes for one clone."
     const useExisting =
       "yourself, then run the block again and choose Use existing, which uses the folder as it is."
@@ -282,15 +255,10 @@ describe("runbooks test, on a clone past the most Runbooks takes", () => {
 })
 
 describe("runbooks test, on a clone the run's token isn't for", () => {
-  // The run holds a GITHUB_TOKEN for another host, and
-  // the home's git config names a credential helper that answers any host
-  // with the GITHUB_TOKEN in its environment, as `gh auth git-credential`
-  // does for github.com. The clone's host answers 401, so git asks the
-  // helper. The token must not reach that host.
+  // The host answers 401, so git asks the helper, which answers any host with the GITHUB_TOKEN in its environment.
   const TOKEN = "fake-token-for-ghe-only-71f3"
   const TLS = nodePath.resolve(import.meta.dirname, "../../testdata/test-fixtures/tls")
 
-  /** A git host on 127.0.0.1 over TLS that answers every request 401, and keeps each Authorization header. */
   const refusingHost = async () => {
     const authorizations: string[] = []
     const server = https.createServer(
@@ -341,7 +309,6 @@ describe("runbooks test, on a clone the run's token isn't for", () => {
       const sent = host.authorizations
         .filter((header) => header.startsWith("Basic "))
         .map((header) => atob(header.slice("Basic ".length)))
-      // The helper ran, and had no token to answer with.
       expect(sent).toContain("x-access-token:no-token-here")
       expect(sent.filter((credential) => credential.includes(TOKEN))).toEqual([])
       expect(out).not.toContain(TOKEN)
@@ -352,12 +319,6 @@ describe("runbooks test, on a clone the run's token isn't for", () => {
 })
 
 describe("runbooks test, adopting a checkout whose own config is hostile", () => {
-  // The person's checkout, outside the run's working folder, made here with
-  // a real git that reads no config but the checkout's: one of
-  // git.example.com/acme/infra, with changes not committed, and config that
-  // names a command for each thing git may run from a repository's config,
-  // each of which leaves a file in `marks`. The clone reaches no host:
-  // git.example.com doesn't answer.
   const URL = "https://git.example.com/acme/infra.git"
   const git = (cwd: string, ...args: string[]) =>
     execFileSync(
@@ -376,7 +337,6 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
       ],
       { cwd, stdio: "pipe" },
     )
-  /** Every file under `dir`, by its path from there, with its mode and what it holds. */
   const snapshot = (dir: string) =>
     Object.fromEntries(
       nodeFs
@@ -400,8 +360,6 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
   })
 
   it("refuses a partial clone however it says so, and fails a clone that lacks objects with no sign of one, cloning nothing that stays, and running no command its config names to fetch what it lacks", async () => {
-    // A repository on disk that serves partial clones, and a sparse partial clone of it, which
-    // lacks mod/m.txt's object: checking it out would fetch it from its promisor remote.
     const marks = nodePath.join(folder, "partial-marks")
     nodeFs.mkdirSync(marks)
     const served = nodePath.join(folder, "served")
@@ -412,7 +370,6 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
     nodeFs.writeFileSync(nodePath.join(served, "mod", "m.txt"), "m\n")
     git(served, "add", ".")
     git(served, "commit", "-qm", "First commit")
-    /** A sparse partial clone of `served` at `name`, its origin Git URL's, as `say` leaves its config. */
     const partial = (name: string, say: (at: string) => void) => {
       const at = nodePath.join(folder, name)
       git(
@@ -439,7 +396,6 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
       return at
     }
     const packsOf = (at: string) => nodePath.join(at, ".git", "objects", "pack")
-    /** Its packs unmarked: only its config, if anything, says it is a partial clone. */
     const unmarked = (at: string) => {
       for (const file of nodeFs.readdirSync(packsOf(at)))
         if (file.endsWith(".promisor")) nodeFs.rmSync(nodePath.join(packsOf(at), file))
@@ -454,22 +410,18 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
         git(at, "config", "include.path", "promisor")
         unmarked(at)
       }),
-      // The promisor in its worktree's config.
       worktree: partial("partial-worktree", (at) => {
         git(at, "config", "extensions.worktreeConfig", "true")
         git(at, "config", "--worktree", "remote.origin.promisor", "true")
         unmarked(at)
       }),
-      // Only a filter for its remote, which makes that remote a promisor to git all the same: an
-      // unpatched git 2.43.0 ran its uploadpack, an empty filter or `promisor = false` beside it.
+      // An empty filter beside `promisor = false` still makes a promisor to git: unpatched 2.43.0 ran its uploadpack.
       filter: partial("partial-filter", (at) => {
         git(at, "config", "remote.origin.partialclonefilter", "")
         git(at, "config", "remote.origin.promisor", "false")
         unmarked(at)
       }),
-      // No promisor in any config: only the packs it fetched say so.
       packs: partial("partial-packs", () => {}),
-      // No sign at all: it lacks mod/m.txt's object all the same.
       lacking: partial("partial-lacking", unmarked),
     }
     const { out, home } = await runbooksTest(
@@ -516,8 +468,7 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
   })
 
   it("reads a promisor remote's value as git does: each spelling git takes as true is a partial clone, refused before any clone, and each it takes as false adopts, running no command its config names", async () => {
-    // A remote `lazy` whose promisor value is a spelling of true, packs
-    // unmarked. On unpatched git 2.43.0 a clone of it ran remote.lazy.uploadpack.
+    // On unpatched git 2.43.0 a clone of a remote whose promisor value spells true ran remote.lazy.uploadpack.
     const marks = nodePath.join(folder, "spelling-marks")
     nodeFs.mkdirSync(marks)
     const served = nodePath.join(folder, "served-spellings")
@@ -531,7 +482,6 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
     // git reads a boolean as true for true, yes and on in any case, and for any number but 0.
     const truths = ["2", "01", "0x1", "+1", "-1", "100", "TRUE", "On", "1"]
     const falsehoods = ["false", "0", "no", "off", ""]
-    /** A checkout of `served` at `name`, partial or full, its `lazy` remote's promisor `value`. */
     const spelled = (name: string, value: string, partial: boolean) => {
       const at = nodePath.join(folder, name)
       git(
@@ -603,7 +553,6 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
       }>
     }
     const tests = new Map((report.runbooks[0]?.tests ?? []).map((test) => [test.name, test]))
-    /** "refused" as a partial clone, "adopted", or what the run said instead. */
     const verdict = (name: string, at: string) => {
       const test = tests.get(name)
       const message = test?.steps[0]?.message ?? ""
@@ -659,15 +608,13 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
       ["gpg.program", mark("gpg")],
     ]
     for (const [key, value] of hostile) git(mine, "config", key, value)
-    // Changed since its last commit, and not tracked: neither is cloned.
     nodeFs.writeFileSync(nodePath.join(mine, "main.tf"), "resource { changed = true }\n")
     nodeFs.writeFileSync(nodePath.join(mine, "notes.txt"), "mine\n")
     const before = snapshot(mine)
 
     const { code, out, home } = await runbooksTest(
       runbookOf("adopt-hostile", {
-        // Its `writable` makes the clone's files writable: had the clone hard-linked the
-        // checkout's objects, it would change their modes in the checkout too.
+        // `writable` makes the clone's files writable: hard-linked checkout objects would change mode there too.
         "runbook.mdx": nodeFs.readFileSync(nodePath.join(testdata("adopt"), "runbook.mdx"), "utf8"),
         "runbook_test.yml": [
           "version: 1",
@@ -806,7 +753,6 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
           "",
         ].join("\n"),
       }),
-      // Every step's log, the successful ones' too, and every step's message.
       { flags: ["--verbose", "--output", "json"] },
     )
     expect(code).toBe(0)
@@ -819,7 +765,6 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
     expect(report.outcome).toBe("passed")
     const step = (name: string) =>
       report.runbooks[0]?.tests.find((test) => test.name === name)?.steps[0]
-    // The log and the failure name each URL, with its secret left out.
     expect(step("ssh-password")?.log).toContain(
       "Pointing the clone's origin at ssh://git@git.example.com/acme/infra.git, the checkout's remote origin.",
     )
@@ -832,10 +777,8 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
     expect(out).not.toContain(SECRET)
   })
 
-  // Adopt Checkout clones with --no-local. A local clone copies objects/ as it finds it; one
-  // through upload-pack reads objects the refs reach, and writes a pack of its own.
+  // A local clone copies objects/ as it finds it; one through upload-pack packs only the objects the refs reach.
   it("clones a checkout that borrows its objects from another repository and holds a symbolic link among them: the clone borrows nothing, and the link's folder never reaches it", async () => {
-    // A checkout whose objects are another repository's (`objects/info/alternates`).
     const lender = nodePath.join(folder, "lender")
     nodeFs.mkdirSync(lender)
     git(lender, "init", "-q", "-b", "main")
@@ -859,7 +802,6 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
     const { code, out } = await runbooksTest(
       runbookOf("adopt-linked", {
         "runbook.mdx": nodeFs.readFileSync(nodePath.join(testdata("adopt"), "runbook.mdx"), "utf8"),
-        // The link's folder isn't in the clone: its objects are packs git wrote, of what the refs reach.
         "runbook_test.yml": [
           "version: 1",
           "settings:",

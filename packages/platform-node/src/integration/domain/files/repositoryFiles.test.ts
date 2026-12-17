@@ -9,24 +9,19 @@ import {
   readRepositoryFolder,
   readRepositoryInfo,
 } from "@runbooks/core/domain/files/repositoryFiles"
+import { REAL_GIT_TEST_TIMEOUT_MS } from "@runbooks/core/test-utils/realProcessTimeout"
 import { ChildProcessSpawnerLive } from "../../../layers/ChildProcessSpawner.ts"
 import { GitCliClientLive } from "../../../layers/GitCliClient.ts"
 import { NodeFileSystemLive } from "../../../layers/NodeFileSystem.ts"
 
-// Real git processes, several per test: more than bun's 5 s default under load.
-setDefaultTimeout(30_000)
+setDefaultTimeout(REAL_GIT_TEST_TIMEOUT_MS)
 
-// A repository's checkout, folders and files read with real git and the
-// real filesystem, for what only they show: check-ignore's patterns, a
-// tag, a detached HEAD, an origin with a token, links out of the
-// repository. git runs with a sandboxed HOME, the test's own global
-// config and no system config.
 const ENV_KEYS = ["HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM"]
 const saved = new Map<string, string | undefined>()
 let root = ""
 const at = (...parts: string[]) => nodePath.join(root, ...parts)
 const git = (...args: string[]) =>
-  execFileSync("git", args, { cwd: at("repo"), stdio: "pipe" })
+  execFileSync("git", args, { cwd: at("repo"), stdio: "pipe", env: process.env })
     .toString()
     .trim()
 
@@ -103,7 +98,6 @@ describe("reading a repository with real git", () => {
         { name: ".terraform", kind: "folder", ignored: true },
         { name: "README.md", kind: "file" },
         { name: "debug.log", kind: "file", ignored: true },
-        // A link is listed as a file: the engine doesn't follow one to list it.
         { name: "elsewhere", kind: "file" },
         { name: "main.tf", kind: "file" },
         { name: "modules", kind: "folder" },
@@ -126,8 +120,7 @@ describe("reading a repository with real git", () => {
       run(readRepositoryFile(at("repo"), path).pipe(Effect.provide(real)))
     const folder = (path: string) =>
       run(Effect.flip(readRepositoryFolder(at("repo"), path)).pipe(Effect.provide(real)))
-    // `.GIT` is git's own folder where names ignore case (macOS, Windows),
-    // and a name git itself refuses where they don't.
+    // `.GIT` is git's own folder where names ignore case (macOS, Windows), and a name git refuses where they don't.
     for (const path of [".GIT/config", ".Git/config", "gitlink/config", "configlink", "gitlink"]) {
       const read = await file(path)
       expect(read.content, path).toEqual({
@@ -140,7 +133,6 @@ describe("reading a repository with real git", () => {
       expect((await folder(path)).message, path).toBe(
         `${path} is git's own, which the panel doesn't list.`,
       )
-    // The repository's own files still read.
     expect((await file("README.md")).content).toEqual({ _tag: "Text", text: "# Infra\n" })
     expect(
       (await run(readRepositoryFolder(at("repo"), "modules").pipe(Effect.provide(real)))).entries,
@@ -149,17 +141,13 @@ describe("reading a repository with real git", () => {
 
   it("reads nothing of git's own through a link whose name holds a backslash, whatever the runtime's realpath makes of it", async () => {
     git("remote", "add", "origin", "https://x-access-token:ghp_secret@github.com/acme/infra.git")
-    // Bun's realpath on macOS reads `\` as a separator: it fails on these,
-    // or finds another file. The read must refuse them, not reopen the link.
+    // Bun's realpath on macOS reads `\` as a separator: it fails on these, or finds another file.
     nodeFs.symlinkSync(".git/config", at("repo", "a\\b"))
     nodeFs.symlinkSync(".git", at("repo", "e\\f"))
     nodeFs.mkdirSync(at("repo", "k\\l"))
     nodeFs.symlinkSync("../.git/config", at("repo", "k\\l", "m"))
     git("add", "-A")
     git("commit", "-q", "-m", "backslash links")
-    // Each refuses it: as git's own where realpath resolves the name; as
-    // outside where the containment check can't (it fails closed); as gone
-    // where only the read's own realpath can't.
     const refusals = [
       "It is git's own, which the panel doesn't show.",
       "It leads outside the repository.",

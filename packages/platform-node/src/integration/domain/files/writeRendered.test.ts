@@ -7,8 +7,6 @@ import type { TaskEvent } from "@runbooks/blocks-core/contract"
 import { type Naming, writeRendered } from "@runbooks/core/domain/files/writeRendered"
 import { NodeFileSystemLive } from "../../../layers/NodeFileSystem.ts"
 
-// A run that writes a render and removes a file, against the real file
-// system, for what only its index nodes tell: two names of one file.
 let root = ""
 const at = (...parts: string[]) => nodePath.join(root, ...parts)
 
