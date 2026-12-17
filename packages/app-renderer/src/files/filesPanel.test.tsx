@@ -1130,8 +1130,11 @@ describe("scrolling down past the generated files' marks", () => {
       },
     })
     await screen.findByText("2 changed")
-    const panel = screen.getByRole("complementary", { name: "Files" })
-    // jsdom lays nothing out: the panel's top is at 100, and each element ends where `ends` says.
+    const panel = screen
+      .getByRole("complementary", { name: "Files" })
+      .querySelector<HTMLElement>(".files-viewer-scroll")
+    if (panel === null) throw new Error("the Files panel drew no viewer to scroll")
+    // jsdom lays nothing out: the viewer's top is at 100, and each element ends where `ends` says.
     Object.defineProperty(panel, "scrollTop", { value: 0, writable: true, configurable: true })
     panel.getBoundingClientRect = () => DOMRect.fromRect({ y: 100, height: 600 })
     for (const [id, end] of Object.entries(ends)) {

@@ -67,6 +67,11 @@ describe("the Header menu", () => {
       "System",
       "separator",
       "Instruction mode (disabled)",
+      "separator",
+      "Auto-accept (disabled)",
+      "Always use the template'sdefault (disabled)",
+      "Always use mine (disabled)",
+      "Ask me (disabled)",
     ])
   })
 })
