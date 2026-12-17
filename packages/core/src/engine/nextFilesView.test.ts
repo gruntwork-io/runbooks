@@ -3329,7 +3329,7 @@ describe("auto-accept", () => {
       )
     })
 
-    it("forgets a folder's keep once the person takes the template's file there, so their next edit there is no keep after a run elsewhere", async () => {
+    it("forgets a folder's keep once the person takes the template's file there, so their next edit there is no keep after a run elsewhere, and reads as there before the block, whose record now holds only the other folder", async () => {
       await withEngine(
         DEST_TEXT,
         Effect.gen(function* () {
@@ -3350,8 +3350,8 @@ describe("auto-accept", () => {
           expect([
             taken,
             mainIn(back),
-            back.files.find(({ path }) => path === "main.txt")?.edited === undefined,
-          ]).toEqual([["one\n", undefined], [undefined, undefined], false])
+            back.files.find(({ path }) => path === "main.txt")?.edited,
+          ]).toEqual([["one\n", undefined], [undefined, undefined], "wasThere"])
         }),
         { editedFiles: "template" },
       )
