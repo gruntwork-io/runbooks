@@ -1550,9 +1550,9 @@ describe("TemplateInline's file path, filled at a run", () => {
     }
     const pendingName = {
       values: new Map([["Name", Redacted.make("edge")]]),
-      pending: new Set(["Name"]),
+      notDone: new Set(["Name"]),
     }
-    const pendingNoValue = { pending: new Set(["Name"]) }
+    const pendingNoValue = { notDone: new Set(["Name"]) }
     const produced = (outputPath: string, reads: Partial<TaskReads>, at: string) => {
       const fs = fileSystemOf("")
       return Effect.runPromise(
