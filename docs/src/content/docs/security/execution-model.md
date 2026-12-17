@@ -14,6 +14,7 @@ A runbook opens untrusted. Until you click **I trust this runbook** in its trust
 - **Runbooks saves it with the session.** Opening the runbook again restores it only for the same hash. After any change to the runbook or its files, you are asked again.
 - **You can trust a runbook until it changes.** Check **Trust this runbook until it changes** below the button, and Runbooks keeps the runbook's path with the hash of it and of each file its blocks name, in its sessions database. Each session that opens on that path holding that hash is trusted at once: a new one, a reset one, or one an agent opens. Once anything changed, the prompt shows again and names the files that changed, added or removed since, up to 20 of them in a box that scrolls, and counts the rest. Only your click with the box checked keeps it: an agent can't, and neither can the runbook, a reload, or a script's run. Runbooks keeps it for the 100 runbooks you chose last. **Forget trust in this runbook and its saved sessions**, in the command palette, forgets it and the trust of each of the runbook's saved sessions; the open session stays trusted until it closes.
 - **A reload in watch mode keeps it while the session is open,** for the new content. What Runbooks saves stays the hash you trusted, so opening the runbook again later asks again.
+- **View > Reload asks again for a changed runbook.** It reads `runbook.mdx` and every file its blocks name from disk again. If anything changed, the session is untrusted until you trust what it holds now, as when you open a runbook that changed, unless you trusted that content with **Trust this runbook until it changes**. A runbook that didn't change reloads with nothing new, and stays trusted.
 
 ## Opening a runbook never runs its code
 
@@ -99,7 +100,7 @@ Every script Runbooks runs is text it holds. The ways of opening a runbook diffe
 
 ### Opening a runbook
 
-Without `--watch`, Runbooks reads the runbook and its files once, when the runbook opens. A change to `runbook.mdx` afterwards doesn't run until you open the runbook again. A change to a file a block names shows on that block, and runs only once you [reload it](#reloading-a-changed-file) from the block. This is the mode for consumers who want to run exactly what the author wrote.
+Without `--watch`, Runbooks reads the runbook and its files once, when the runbook opens. A change to `runbook.mdx` afterwards doesn't run until you open the runbook again or choose **View > Reload**, which reads `runbook.mdx` and every file its blocks name again, and asks you to [trust](#trust) the runbook again if anything changed. While a block runs, **View > Reload** waits until none does, and the window says which blocks it waits for. A change to a file a block names shows on that block, and runs only once you [reload it](#reloading-a-changed-file) from the block, or reload the whole runbook. This is the mode for consumers who want to run exactly what the author wrote.
 
 ### Watch mode
 
@@ -107,7 +108,7 @@ With [`--watch`](/commands/watch/), each save of `runbook.mdx` reloads it, and r
 
 ### Keeping the files a runbook names
 
-With `--watch --disable-live-file-reload`, each save of `runbook.mdx` still reloads it, so an edited inline `command` runs after the reload. Every file a block names keeps the text Runbooks holds, and a block whose file changed shows a "Script changed" notice, as without `--watch`.
+With `--watch --disable-live-file-reload`, each save of `runbook.mdx` still reloads it, so an edited inline `command` runs after the reload. Every file a block names keeps the text Runbooks holds until you choose **View > Reload**, which reads them again and asks you to trust the runbook again if one changed, and a block whose file changed shows a "Script changed" notice, as without `--watch`.
 
 ### Reloading a changed file
 

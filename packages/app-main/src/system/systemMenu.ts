@@ -3,6 +3,7 @@ import type { BrowserWindow, OpenDialogOptions, OpenDialogReturnValue } from "el
 import { Effect, type Queue } from "effect"
 import type { RpcClientError } from "effect/rpc"
 import { errorMessage } from "@runbooks/core/errors/message"
+import type { Engine } from "@runbooks/core/handlers"
 import {
   DOCS_URL,
   type EngineClient,
@@ -17,6 +18,7 @@ import type { MenuEntry } from "./menu.ts"
 export interface SystemActions {
   readonly openRunbook: () => void
   readonly closeRunbook: () => void
+  readonly reloadRunbook: (page: "cached" | "fresh") => void
   readonly openInBrowser: (url: string) => void
 }
 
@@ -117,8 +119,24 @@ export function systemMenu(platform: NodeJS.Platform, actions: SystemActions): M
         registerAccelerator: false,
       },
     },
-    { menu: "View", section: "reload", item: { role: "reload" } },
-    { menu: "View", section: "reload", item: { role: "forceReload" } },
+    {
+      menu: "View",
+      section: "reload",
+      item: {
+        label: "Reload",
+        accelerator: "CmdOrCtrl+R",
+        click: () => actions.reloadRunbook("cached"),
+      },
+    },
+    {
+      menu: "View",
+      section: "reload",
+      item: {
+        label: "Force Reload",
+        accelerator: "Shift+CmdOrCtrl+R",
+        click: () => actions.reloadRunbook("fresh"),
+      },
+    },
     { menu: "View", section: "reload", item: { role: "toggleDevTools" } },
     { menu: "View", section: "zoom", item: { role: "zoomIn" } },
     { menu: "View", section: "zoom", item: { role: "zoomOut" } },
@@ -157,6 +175,21 @@ export const closeRunbook = (
     Effect.catch((error) =>
       Effect.sync(() => log(`Runbooks could not close the runbook: ${error.message}`)),
     ),
+  )
+
+export const rereadShownRunbook = (
+  client: EngineClient,
+  engine: Pick<Engine["Service"], "reloadRunbook">,
+  { reload, log }: { readonly reload: () => void; readonly log: (line: string) => void },
+): Effect.Effect<void> =>
+  Effect.gen(function* () {
+    const shown = shownSession(yield* client.ListSessions())
+    if (shown !== undefined) yield* engine.reloadRunbook(shown.session, "read", "reread")
+  }).pipe(
+    Effect.catch((error) =>
+      Effect.sync(() => log(`Runbooks could not read the runbook again: ${errorMessage(error)}`)),
+    ),
+    Effect.ensuring(Effect.sync(reload)),
   )
 
 export interface OpenRunbookOptions {
