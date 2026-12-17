@@ -1841,6 +1841,37 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     expect(seen.signIns).toBe(0)
   })
 
+  it("withdraws an agent's sign-in to a tenant the person approves while a run that uses the login runs, and refuses it again as in use", async () => {
+    const signInTo = { _tag: "SignInTo", role: "billing" } as const
+    const seen = await trusted(`${ROWS}\n\n<Hold id="hold" envFrom={["azure"]} />`, (s) =>
+      Effect.gen(function* () {
+        yield* signInAtContoso(s)
+        yield* ran(s, "pick")
+        yield* rowsWhen(s, (rows) => rows[1]?.status === "needsMfa")
+        const target = { session: s.session, block: blockId("azure"), action: signInTo }
+        const asked = yield* s.agent.ActOnCredential(target)
+        if (asked._tag !== "AwaitingApproval") throw new Error(`Not awaiting: ${asked._tag}`)
+        yield* s.client.RunBlock({ session: s.session, block: blockId("hold") })
+        yield* viewWhen(s, "hold", asTask, (view) => view.status._tag === "Running")
+        const approved = yield* Effect.flip(
+          s.client.ResolveApproval({ session: s.session, approval: asked.approval, approve: true }),
+        )
+        const again = yield* s.agent.ActOnCredential(target)
+        const state = (yield* stateOf(s))?._tag
+        yield* s.client.CancelBlock({ session: s.session, block: blockId("hold") })
+        return {
+          approved,
+          again,
+          state,
+          signIns: s.calls().filter((call) => call.method === "signInTo").length,
+        }
+      }),
+    )
+    expect(seen.approved._tag).toBe("UnknownApproval")
+    expect(seen.again).toEqual({ _tag: "InUse", by: [blockId("hold")] })
+    expect([seen.state, seen.signIns]).toEqual(["Ready", 0])
+  })
+
   it("asks every tenant again on Check again, each row keeping its last answer until the new one comes", async () => {
     const seen = await trusted(NEEDS, (s) =>
       Effect.gen(function* () {

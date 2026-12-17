@@ -78,6 +78,7 @@ import {
   EventEnvelope,
   type EventEnvelope as Envelope,
   Forbidden,
+  UnknownApproval,
 } from "./protocol.ts"
 import type { FormValues } from "./session.ts"
 import { SettingsStore } from "./settings.ts"
@@ -4965,6 +4966,46 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
     const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
       Effect.provideService(command, Caller, { origin: "agent" })
 
+    it("withdraws an agent's Switch the person approves while a run that takes the block's login is running, refuses it again as in use, and takes it once the run ends", async () => {
+      const JOB = '<Script id="job" label="job" ends={["never"]} envFrom={["git"]} />'
+      const resolve = (approval: ApprovalId) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const [open] = yield* engine.listSessions
+          if (open === undefined) throw new Error("No session is open.")
+          return yield* engine.resolveApproval({ session: open.session, approval, approve: true })
+        })
+      const awaitingSwitch = (rb: EnvSession) =>
+        Effect.gen(function* () {
+          const asked = yield* asAgent(rb.act("git", { _tag: "Switch", level: "host" }))
+          if (asked._tag !== "AwaitingApproval") throw new Error(`Not awaiting: ${asked._tag}`)
+          return asked.approval
+        })
+      await withCloud(
+        runbookOf(FORM_BLOCK, JOB),
+        { git: holding() },
+        (rb) =>
+          Effect.gen(function* () {
+            const wasReady = yield* readyBlock(rb)
+            const first = yield* awaitingSwitch(rb)
+            yield* rb.start("job")
+            expect(yield* Effect.flip(resolve(first))).toEqual(
+              new UnknownApproval({ approval: first }),
+            )
+            expect(yield* asAgent(rb.act("git", { _tag: "Switch", level: "host" }))).toEqual({
+              _tag: "InUse",
+              by: [blockId("job")],
+            })
+            expect(yield* credentialOf(rb, "git")).toMatchObject({ credential: wasReady })
+            yield* rb.stop("job")
+            yield* resolve(yield* awaitingSwitch(rb))
+            yield* rb.until("git", "Switching")
+          }),
+        { settings: testSettingsStore({ agentAccess: true }) },
+      )
+      expect(argsOf("git", "signOut")).toEqual([])
+    })
+
     it("refuses a SignIn that names no host, from an agent or a person, and the block stays in the switch with its login: Cancel goes back to it, and nothing is signed out", async () => {
       await withCloud(
         runbookOf(FORM_BLOCK, DEPLOY_GIT),
@@ -9805,6 +9846,56 @@ describe("an agent's credential action awaiting approval", () => {
     )
     expect(approvals()).toEqual([])
   })
+
+  it.each([
+    ["ChooseTarget", { _tag: "ChooseTarget", level: "role", id: "ReadOnly" }, "Ready", 1],
+    ["ChangeTarget", { _tag: "ChangeTarget", level: "role" }, "ChoosingTarget", 0],
+  ] as const)(
+    "withdraws an agent's %s the person approves while a run that uses the login runs, refuses it again as in use, and takes it once the run ends",
+    async (_, action, moved, selects) => {
+      const asked: ApprovalId[] = []
+      await withCloud(
+        runbookOf(
+          '<CloudLogin id="cloud" account="111" />',
+          '<Script id="job" label="job" ends={["never"]} envFrom={["cloud"]} />',
+        ),
+        {
+          cloud: cloud({
+            detect: () => found(who("111")),
+            targets: () => Effect.succeed(ROLES),
+            select: (targets) => Effect.succeed(who(targets.account ?? "", targets.role)),
+          }),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            const wasReady = yield* rb.until("cloud", "Ready")
+            asked.push(awaiting(yield* asAgent(rb.act("cloud", action))))
+            yield* rb.start("job")
+            expect(yield* Effect.flip(resolve(asked[0]!, true))).toEqual(
+              new UnknownApproval({ approval: asked[0]! }),
+            )
+            expect(yield* asAgent(rb.act("cloud", action))).toEqual({
+              _tag: "InUse",
+              by: [blockId("job")],
+            })
+            expect((yield* credentialOf(rb, "cloud")).credential).toEqual(wasReady)
+            expect(argsOf("cloud", "select")).toEqual([])
+            yield* rb.stop("job")
+            asked.push(awaiting(yield* asAgent(rb.act("cloud", action))))
+            yield* resolve(asked[1]!, true)
+            yield* rb.until("cloud", moved)
+          }),
+        AGENTS,
+      )
+      expect(approvals()).toEqual([
+        `asked ${action._tag} ${asked[0]}`,
+        `denied ${asked[0]}`,
+        `asked ${action._tag} ${asked[1]}`,
+        `approved ${asked[1]}`,
+      ])
+      expect(argsOf("cloud", "select")).toHaveLength(selects)
+    },
+  )
 })
 
 describe("the actions a block's view lists (credentialActions)", () => {

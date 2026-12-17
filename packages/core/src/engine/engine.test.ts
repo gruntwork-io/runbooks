@@ -4645,6 +4645,125 @@ describe("an agent's run awaiting approval", () => {
     )
   })
 
+  type Commands = Effect.Success<ReturnType<typeof commandsFor>>
+
+  interface Stale {
+    readonly runbook: string
+    readonly scripts: Readonly<Record<string, Script>>
+    readonly before: (rb: Commands) => Effect.Effect<unknown, unknown, Engine | Caller>
+    readonly change: (rb: Commands) => Effect.Effect<unknown, unknown, Engine | Caller>
+    readonly after: (rb: Commands) => Effect.Effect<unknown, unknown, Engine | Caller>
+    readonly reason: Extract<RunResult, { readonly _tag: "Refused" }>["reason"]
+    readonly runs: number
+  }
+
+  const STALE: ReadonlyArray<readonly [string, (record: Script) => Stale]> = [
+    [
+      "the person's own run of the block is running",
+      (record) => {
+        const gate = makeGate()
+        return {
+          runbook: '<Run id="job" command="gated" />',
+          scripts: { gated: gated(gate), record },
+          before: () => Effect.void,
+          change: (rb) => Effect.andThen(rb.run("job"), Deferred.await(gate.taken)),
+          after: (rb) => Effect.andThen(Deferred.succeed(gate.open, undefined), rb.wait("job")),
+          reason: { _tag: "AlreadyRunning" },
+          runs: 0,
+        }
+      },
+    ],
+    [
+      "the block is hidden",
+      (record) => {
+        const fails = { now: false }
+        return {
+          runbook: [
+            '<Run id="check" command="check" />',
+            '<Run id="job" command="record" showWhenBlock={{ id: "check", status: "success" }} />',
+          ].join("\n\n"),
+          scripts: {
+            record,
+            check: () =>
+              fails.now ? Stream.fail(new TaskFailed({ message: "exit 1" })) : Stream.empty,
+          },
+          before: (rb) => Effect.andThen(rb.run("check"), rb.wait("check")),
+          change: (rb) =>
+            Effect.gen(function* () {
+              fails.now = true
+              yield* rb.run("check")
+              yield* rb.wait("check")
+            }),
+          after: () => Effect.void,
+          reason: { _tag: "Hidden" },
+          runs: 0,
+        }
+      },
+    ],
+    [
+      "the block stays done after the person's run",
+      (record) => ({
+        runbook: '<Kept id="job" command="record" />',
+        scripts: { record },
+        before: () => Effect.void,
+        change: (rb) => Effect.andThen(rb.run("job"), rb.wait("job")),
+        after: () => Effect.void,
+        reason: { _tag: "AlreadyDone" },
+        runs: 1,
+      }),
+    ],
+    [
+      "a block it waits for is reset",
+      (record) => ({
+        runbook: [
+          '<Run id="first" command="ok" />',
+          '<Run id="job" command="record" dependsOn={["first"]} />',
+        ].join("\n\n"),
+        scripts: { ok, record },
+        before: (rb) => Effect.andThen(rb.run("first"), rb.wait("first")),
+        change: (rb) => rb.reset("first"),
+        after: () => Effect.void,
+        reason: { _tag: "Blocked", by: [waitingFor("first")] },
+        runs: 0,
+      }),
+    ],
+  ]
+
+  it.each(STALE)(
+    "withdraws an agent's approval once %s, starting nothing, and the agent's next run is refused for it",
+    async (_, made) => {
+      const { script, seen } = recorder()
+      const stale = made(script)
+      await withEngine(
+        stale.runbook,
+        stale.scripts,
+        Effect.gen(function* () {
+          const view = yield* open
+          const rb = yield* commandsFor(view)
+          const resolve = yield* resolving(view)
+          const recording = yield* rb.record
+          yield* rb.trust
+          yield* stale.before(rb)
+          const approval = awaiting(yield* asAgent(rb.run("job")))
+          yield* stale.change(rb)
+          expect(yield* Effect.flip(resolve(approval, true))).toEqual(
+            new UnknownApproval({ approval }),
+          )
+          expect(yield* asAgent(rb.run("job"))).toEqual({ _tag: "Refused", reason: stale.reason })
+          yield* stale.after(rb)
+          yield* rb.close
+          expect([
+            seen.length,
+            approvalsIn(yield* Fiber.join(recording)).filter((e) => "resolved" in e),
+          ]).toEqual([stale.runs, [{ resolved: approval, approved: false }]])
+        }),
+        "person",
+        memorySessionDatabase(),
+        AGENTS,
+      )
+    },
+  )
+
   it("holds no approval in a session it resumes: closing withdrew it, and none is saved", async () => {
     const database = memorySessionDatabase()
     const approval = await withEngine(
