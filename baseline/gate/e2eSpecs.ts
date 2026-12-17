@@ -1585,7 +1585,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
           },
           {
             file: "e2e/template.spec.ts",
-            test: "once generated, a changed input writes its files at once, as auto-accept is on by default",
+            test: "once generated, a changed input writes its files at once, and removes a file the template no longer gives, as auto-accept is on by default",
             asserts:
               'await expect.poll(() => fs.readFileSync(main, "utf8")).toContain(\'Name        = "edge"\')',
           },

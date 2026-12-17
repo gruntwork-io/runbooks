@@ -1562,6 +1562,7 @@ describe("the files a task that renders its output owns, saved", () => {
       savedOwnedOf("/o", five, false, NONE),
       savedOwnedOf("/o", four, false, new Map([keptOf("k")])),
       savedOwnedOf("/o", four, false, new Map(["k", "l", "m"].map(keptOf))),
+      savedOwnedOf("/o", new Map(), false, new Map(["k", "l", "m"].map(keptOf))),
     ]
     expect(
       cases.map((saved) => [
@@ -1574,6 +1575,7 @@ describe("the files a task that renders its output owns, saved", () => {
       [["a", "b", "c", "d"], [], undefined, true],
       [["a", "b", "c", "d"], [], true, true],
       [["a", "b"], ["k"], true, true],
+      [[], ["k", "l"], true, true],
       [[], ["k", "l"], true, true],
     ])
   })
