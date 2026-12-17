@@ -352,7 +352,7 @@ export interface TaskReads {
   readonly sensitive: SensitiveReads
   readonly files: RunbookTexts
   readonly fileBytes: RunbookFiles
-  /** Absent when the folder was not read, because no block in the runbook has `scripts`. That is not the same as `files` being none, which means it was read and gave no copy. */
+  /** Absent when the folder was not read, because no block in the runbook runs a script: none has a `scripts` source for its props. That is not the same as `files` being none, which means it was read and gave no copy. */
   readonly runbookFolder?: RunbookFolder
 }
 

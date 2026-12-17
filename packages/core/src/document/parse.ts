@@ -310,6 +310,7 @@ class Parse {
   private readonly named: NamedFile[] = []
   private readonly further = new Map<number, Further>()
   private readonly scriptFiles = new Map<number, ReadonlySet<string>>()
+  private runsScript = false
   private readonly rolesAt = new Map<number, Span>()
   private readonly envAt = new Map<number, Span>()
   private readonly writtenAt = new Map<number, ReadonlyMap<string, Written>>()
@@ -424,9 +425,7 @@ class Parse {
   }
 
   readsFolder(): boolean {
-    return this.blocks.some(
-      (walked) => walked?.block.class === "task" && walked.block.scripts !== undefined,
-    )
+    return this.runsScript
   }
 
   finish(files: ReadonlyMap<RunbookPath, FileFact>, folder?: RunbookFolderRead): ParseResult {
@@ -1346,6 +1345,7 @@ class Parse {
       block.class === "task" && Result.isSuccess(props)
         ? (block.scripts?.(props.success) ?? [])
         : []
+    if (scripts.length > 0) this.runsScript = true
     const scriptProps = new Set(scripts.flatMap((s) => (s._tag === "Prop" ? [s.prop] : [])))
     this.scriptFiles.set(
       index,
