@@ -2662,6 +2662,16 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const run = runAt(index)
     return run === undefined ? records.get(index)?.wrote : wroteOf(run)
   }
+  const turnSeed = (index: number, seed: Written | undefined, turned: Owning) => {
+    if (seed === undefined || !("seeded" in seed)) return
+    const run = runAt(index)
+    if (run !== undefined) {
+      if (run.written === seed) run.written = turned
+      return
+    }
+    const record = records.get(index)
+    if (record?.wrote?.written === seed) record.wrote = { ...record.wrote, written: turned }
+  }
   const formNowAt = (index: number): Form | undefined => records.get(index)?.form?.now
   let nextRequestOrder = 0
   let withdrawnByReload: ReadonlyArray<PersonRequest> = []
@@ -4720,6 +4730,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             }
             const version = newNextFilesVersion()
             const render: KeptRender = { key: asked.key, version, scope: held, ...read.success }
+            turnSeed(index, asked.written, {
+              output: read.success.output,
+              files: read.success.owned,
+              kept: NOTHING_KEPT,
+            })
             settleRead(index, render)
             now.kept = render
             now.shown = { _tag: "Rendered", version }
@@ -5661,7 +5676,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const writing =
           block.renderOutput === undefined
             ? undefined
-            : yield* renderedFor(block, props, reads, paths, rendering, held, runner)
+            : yield* renderedFor(block, props, reads, paths, rendering, held, runner, run)
         const input = taskInput(
           at,
           reads,
@@ -5722,6 +5737,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     },
     held: Scope.Scope,
     runner: Runner,
+    run: Run,
   ): Effect.Effect<{ readonly rendered: RenderedOutput; readonly written: Written }, TaskError> =>
     Effect.gen(function* () {
       const { accepts } = rendering
@@ -5747,6 +5763,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       const folder = yield* Scope.provide(runner.makeRenderFolder(rendersFolder), held)
       yield* runner.renderOutput(block, props, reads, folder)
       const owned = ownedIn(rendering.written, output)
+      turnSeed(run.slot.index, rendering.written, { output, files: owned, kept: NOTHING_KEPT })
       const read = yield* runner.readNextFiles(
         folder,
         output,
