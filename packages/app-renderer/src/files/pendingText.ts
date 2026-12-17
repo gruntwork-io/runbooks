@@ -160,6 +160,8 @@ export interface Status {
 }
 
 const WHY = {
+  instructionMode: "Instruction mode is on, so nothing is written.",
+  lastRunFailed: "The block's last run failed, so auto-accept doesn't write these changes.",
   autoAcceptOff: "Auto-accept is off, so the template's changes wait for you.",
   agentChange: "An AI agent changed the values this block reads.",
   noPersonChange:
@@ -167,6 +169,8 @@ const WHY = {
 } as const
 
 const WAITS_BECAUSE = {
+  instructionMode: "turn instruction mode off to accept them",
+  lastRunFailed: undefined,
   autoAcceptOff: undefined,
   agentChange: "an agent's change never writes until you accept it",
   noPersonChange: "nothing writes until you accept it",
@@ -200,8 +204,9 @@ export function statusOf(next: NextFiles, choice: EditedFiles): Status {
     why: next.waits === undefined ? undefined : WHY[next.waits],
     count: plural(waiting, "change waits", "changes wait"),
     rest:
-      [because, policyLine(next, choice)].filter((line) => line !== undefined).join(". ") ||
-      undefined,
+      [because, next.waits === "instructionMode" ? undefined : policyLine(next, choice)]
+        .filter((line) => line !== undefined)
+        .join(". ") || undefined,
     heldOnly,
   }
 }
@@ -234,10 +239,13 @@ export function writtenLine(written: Written, next: NextFiles | undefined): stri
 export interface BlockNotice {
   readonly tone: "waits" | "held" | "kept"
   readonly text: string
-  readonly action: "accept" | "pending" | "changed"
+  readonly action?: "accept" | "pending" | "changed"
 }
 
 const WAITS_LINE = {
+  instructionMode: (count: string) =>
+    `Instruction mode is on: ${count}. Nothing is written until it is off.`,
+  lastRunFailed: (count: string) => `The last run failed: ${count}.`,
   autoAcceptOff: (count: string) => `${count}: Auto-accept is off.`,
   agentChange: (count: string) => `An AI agent changed the values: ${count} for you.`,
   noPersonChange: (count: string) => `The values it reads didn't change: ${count} for you.`,
@@ -249,7 +257,7 @@ export function noticeOf(next: NextFiles, choice: EditedFiles): BlockNotice | un
     return {
       tone: "waits",
       text: WAITS_LINE[next.waits](plural(waiting, "change waits", "changes wait")),
-      action: "accept",
+      ...(next.waits === "instructionMode" ? {} : { action: "accept" as const }),
     }
   const status = statusOf(next, choice)
   if (status.heldOnly && status.rest !== undefined)

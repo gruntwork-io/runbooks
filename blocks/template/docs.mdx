@@ -102,6 +102,8 @@ Once the block has generated, it checks again each time a value, or an output it
 
 - With **Auto-accept** on, the default, a change you make writes at once. Under the block, **Wrote 3 files · removed 1** says how many files it wrote and how many it removed, and **Changed files** shows them in the Files panel.
 - With **Auto-accept** off, every change waits. So does one an AI agent made, whatever the setting: an agent's change never writes until you accept it. So does a change when the values the block reads didn't change: a file it wrote changed on disk, the runbook changed, or the session opened again. Under the block, a line says how many changes wait and why, with **Accept all**.
+- After the block's last run failed, a change you make waits for **Accept all**.
+- In instruction mode nothing is written, and **Accept all** isn't offered. The line under the block says so.
 - Turning **Auto-accept** on accepts the changes that wait from your own edits. An agent's change still waits for you.
 
 A change that waits is in the Files panel's **Pending** tab, with the count of its files in the tab's label. The tab lists each block's changes, and each file shows the lines it would add and remove, as the Files panel shows a repository's changes. **Accept** writes one file, and **Accept all** writes every file the block waits to write, applying what the Menu says for a file you changed, below.

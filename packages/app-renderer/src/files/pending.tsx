@@ -4,7 +4,7 @@ import { type ReactNode, useContext, useState } from "react"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
 import { type EditedFiles, markedOneLine, type NextFile } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
-import { FollowingContext, useEditedFiles } from "../following.ts"
+import { FollowingContext, useEditedFiles, useInstructionMode } from "../following.ts"
 import { MoreLinesNote, MoreNextFiles, NextFileBody, NextFileCard } from "../nextFilesView.tsx"
 import { ScriptText } from "../scriptText.tsx"
 import { FolderPath } from "./copy.tsx"
@@ -140,6 +140,7 @@ function PendingGroupView({
   readonly showsKept: boolean
 }) {
   const { said, busy, send } = useSends(block)
+  const instructionMode = useInstructionMode() || next.waits === "instructionMode"
   const [selected, setSelected] = useState<string | undefined>(undefined)
   const [folders, setFolders] = useState<ReadonlyMap<string, boolean>>(new Map())
   const status = statusOf(next, choice)
@@ -174,7 +175,7 @@ function PendingGroupView({
         <div className="pending-why" role="status">
           <Info aria-hidden />
           <span>{status.why}</span>
-          {onlyHeldWait ? null : (
+          {onlyHeldWait || instructionMode ? null : (
             <Button
               type="button"
               size="sm"
@@ -196,7 +197,7 @@ function PendingGroupView({
             </>
           )}
         </p>
-        {offersHeldAll ? (
+        {offersHeldAll && !instructionMode ? (
           <Button
             type="button"
             size="sm"
@@ -367,6 +368,7 @@ function NextFileEntry({
 }) {
   const { block, version, file, shown } = entry
   const { said, busy, send } = useSends(block)
+  const instructionMode = useInstructionMode()
   const treatment = treatmentOf(file, choice)
   const named = { nextFilesVersion: version, files: [file.path] } as const
   const note = noteOf(file, treatment)
@@ -393,14 +395,16 @@ function NextFileEntry({
               Keep my file
             </Button>
           ) : null}
-          <Button
-            type="button"
-            size="sm"
-            disabled={busy}
-            onClick={() => send({ _tag: "AcceptNextFiles", ...named })}
-          >
-            {treatment === "kept" || treatment === "held" ? use : "Accept"}
-          </Button>
+          {instructionMode ? null : (
+            <Button
+              type="button"
+              size="sm"
+              disabled={busy}
+              onClick={() => send({ _tag: "AcceptNextFiles", ...named })}
+            >
+              {treatment === "kept" || treatment === "held" ? use : "Accept"}
+            </Button>
+          )}
         </span>
       </div>
       {said === undefined ? null : (

@@ -165,6 +165,8 @@ The **Pending** tab lists the changes a Template or TemplateInline block would w
 - **Auto-accept** is off in the **Menu**'s **Template changes** section.
 - An AI agent made the change. It waits whatever **Auto-accept** says, until you accept it.
 - The values the block reads didn't change: a file it wrote changed on disk, the runbook changed, or the session opened again.
+- The block's last run failed. A change you make waits for **Accept all**, as the group's line says.
+- Instruction mode is on. Nothing is written, and **Accept all**, **Accept**, **Use the template's file** and **Use the template's for all** aren't offered. **Keep my file** still is.
 - It is for a file you changed, and **For a file you changed** in the same section is **Ask me**. The file is **Held**.
 
 Each block with changes has its own group: the block's title, the folder, and the tree beside the cards. When the changes wait as a whole, a line says why, such as "Auto-accept is off, so the template's changes wait for you.", with **Accept all**, which writes every change the group has. The status line gives the count, such as "3 changes wait", or "2 files held" when only held files wait. Click a file in the tree to jump to its card. A mark by each file says whether the template adds it (**A**), changes it (**M**) or removes it (**D**), and a held file shows **Held** in its place. Under **Ask me**, a file you changed that the block hasn't held yet shows **Will be held**, and **Accept all** holds it for you. The Pending count's tooltip says how many are held and how many are to hold.

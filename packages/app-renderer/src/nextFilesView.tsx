@@ -117,7 +117,7 @@ function NoticeRow({
     <div className="block-written-row" data-tone={tone} role="status">
       <Icon aria-hidden />
       <span>{text}</span>
-      {action === "accept" ? (
+      {action === undefined ? null : action === "accept" ? (
         <Button
           type="button"
           size="sm"

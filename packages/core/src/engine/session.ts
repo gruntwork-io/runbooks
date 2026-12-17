@@ -639,6 +639,7 @@ interface AcceptSettings {
 interface Accepts {
   readonly kept: KeptRender
   readonly left: ReadonlySet<string>
+  readonly keeps: Keeps
   readonly keeping: ReadonlySet<string>
   readonly only?: ReadonlySet<string>
 }
@@ -748,6 +749,7 @@ interface BlockRecord {
   nextFilesStarted: number | undefined
   readsChanged: ReadsChanged | undefined
   held: Keeps
+  keptElsewhere: { readonly output: string; readonly kept: Keeps } | undefined
   shownLogged: ShownView | undefined
   readonly markdownFilled: FilledMarkdown
   nextRun: Versioned | undefined
@@ -815,6 +817,7 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
     nextFilesStarted: had?.nextFilesStarted,
     readsChanged: withoutPerson(kept?.readsChanged),
     held: NOTHING_KEPT,
+    keptElsewhere: undefined,
     shownLogged: undefined,
     markdownFilled: new Map(),
     nextRun: undefined,
@@ -2662,6 +2665,16 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const run = runAt(index)
     return run === undefined ? records.get(index)?.wrote : wroteOf(run)
   }
+  const turnSeed = (index: number, seed: Written | undefined, turned: Owning) => {
+    if (seed === undefined || !("seeded" in seed)) return
+    const run = runAt(index)
+    if (run !== undefined) {
+      if (run.written === seed) run.written = turned
+      return
+    }
+    const record = records.get(index)
+    if (record?.wrote?.written === seed) record.wrote = { ...record.wrote, written: turned }
+  }
   const formNowAt = (index: number): Form | undefined => records.get(index)?.form?.now
   let nextRequestOrder = 0
   let withdrawnByReload: ReadonlyArray<PersonRequest> = []
@@ -3913,8 +3926,15 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const updatesRender = (slot: Slot): boolean =>
     rendersOutput(slot.node) && wroteAt(slot.index) !== undefined
 
+  const keepsOf = (index: number, output: string): Keeps => {
+    const written = wroteAt(index)?.written
+    if (writtenIn(written, output) !== undefined) return keepsIn(written, output)
+    const elsewhere = records.get(index)?.keptElsewhere
+    return elsewhere?.output === output ? elsewhere.kept : NOTHING_KEPT
+  }
+
   const keepingOf = (index: number, render: KeptRender): ReadonlySet<string> =>
-    keptIn(render.read, keepsIn(wroteAt(index)?.written, render.output))
+    keptIn(render.read, keepsOf(index, render.output))
 
   const acceptsOf = (
     index: number,
@@ -3922,11 +3942,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     policy: EditedFiles,
     only?: ReadonlySet<string>,
   ): Accepts => {
-    const keeping = keepingOf(index, render)
+    const keeps = keepsOf(index, render.output)
+    const keeping = keptIn(render.read, keeps)
     return {
       kept: render,
       left:
         only === undefined ? leftBy(render.read, keeping, policy) : leftExcept(render.read, only),
+      keeps,
       keeping,
       ...(only === undefined ? {} : { only }),
     }
@@ -3938,8 +3960,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     adding: ReadonlySet<string> = new Set(),
   ) => {
     const written = wroteAt(index)?.written
-    const had = keepsIn(written, render.output)
+    const blockRecord = recordAt(index)
+    const had = keepsOf(index, render.output)
     const now = keptBy(render.read, had, editedPolicy, adding)
+    if (writtenIn(written, render.output) === undefined) {
+      blockRecord.keptElsewhere = now.size === 0 ? undefined : { output: render.output, kept: now }
+      return
+    }
+    blockRecord.keptElsewhere = undefined
     if (sameKeeps(had, now)) return
     const next: Written = {
       output: render.output,
@@ -3947,7 +3975,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       kept: now,
       ...cutIn(written, render.output),
     }
-    const blockRecord = recordAt(index)
     if (blockRecord.run !== undefined) blockRecord.run.written = next
     else if (blockRecord.wrote !== undefined)
       blockRecord.wrote = { ...blockRecord.wrote, written: next }
@@ -3962,7 +3989,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     }
     const keeping = keepingOf(index, render)
     if (!writesBeyond(render.read, keeping)) {
-      blockRecord.readsChanged = undefined
+      blockRecord.readsChanged = withoutPerson(blockRecord.readsChanged)
       return
     }
     const left = leftBy(render.read, keeping, editedPolicy)
@@ -4720,6 +4747,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             }
             const version = newNextFilesVersion()
             const render: KeptRender = { key: asked.key, version, scope: held, ...read.success }
+            turnSeed(index, asked.written, {
+              output: read.success.output,
+              files: read.success.owned,
+              kept: NOTHING_KEPT,
+            })
             settleRead(index, render)
             now.kept = render
             now.shown = { _tag: "Rendered", version }
@@ -4772,7 +4804,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       Effect.gen(function* () {
         const slot = slotAt.get(index)
         if (closing() || slot === undefined || !autoAccepts(slot, version)) return
-        if (!(yield* options.autoAccept)) return
+        if (!(yield* options.autoAccept) || (yield* options.instructionMode)) return
         const again = yield* keptAgain(slot)
         if (again === undefined || !autoAccepts(slot, again.version)) return
         const policy = yield* options.editedFiles
@@ -4817,6 +4849,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               policy === "template" &&
               holding.size > 0 &&
               records.get(slot.index)?.readsChanged?.by.has("agent") !== true &&
+              runAt(slot.index)?.state._tag === "Done" &&
               !(yield* options.instructionMode) &&
               readyForPerson(slot)
             )
@@ -5661,7 +5694,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const writing =
           block.renderOutput === undefined
             ? undefined
-            : yield* renderedFor(block, props, reads, paths, rendering, held, runner)
+            : yield* renderedFor(block, props, reads, paths, rendering, held, runner, run)
         const input = taskInput(
           at,
           reads,
@@ -5680,7 +5713,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           ).pipe(
             Effect.tap(() =>
               Effect.sync(() => {
-                if (writing !== undefined) run.written = writing.written
+                if (writing === undefined) return
+                run.written = writing.written
+                recordAt(run.slot.index).keptElsewhere = undefined
               }),
             ),
           ),
@@ -5722,6 +5757,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     },
     held: Scope.Scope,
     runner: Runner,
+    run: Run,
   ): Effect.Effect<{ readonly rendered: RenderedOutput; readonly written: Written }, TaskError> =>
     Effect.gen(function* () {
       const { accepts } = rendering
@@ -5738,15 +5774,16 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           written: {
             output: kept.output,
             files: ownedAfter(kept.owned, kept.read, left),
-            kept: keptAfter(keepsIn(rendering.written, kept.output), left),
+            kept: keptAfter(accepts.keeps, left),
             ...(left.size > 0 && kept.cut === true ? { cut: true as const } : {}),
           },
         }
       }
       const output = yield* outputOf(paths)
+      const owned = ownedIn(rendering.written, output)
+      turnSeed(run.slot.index, rendering.written, { output, files: owned, kept: NOTHING_KEPT })
       const folder = yield* Scope.provide(runner.makeRenderFolder(rendersFolder), held)
       yield* runner.renderOutput(block, props, reads, folder)
-      const owned = ownedIn(rendering.written, output)
       const read = yield* runner.readNextFiles(
         folder,
         output,
@@ -6671,6 +6708,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       Effect.gen(function* () {
         const policy = yield* options.editedFiles
         const autoAcceptOn = yield* options.autoAccept
+        const instruction = yield* options.instructionMode
         const slot = slots.find((candidate) => candidate.id === block)
         if (slot === undefined) return yield* new UnknownBlock({ session: id, block })
         const blockRecord = records.get(slot.index)
@@ -6685,16 +6723,17 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             : [],
         )
         const since = blockRecord?.readsChanged
-        const waits =
-          total - keeping.size - holding.size === 0
-            ? undefined
-            : since?.by.has("agent") === true
-              ? ("agentChange" as const)
-              : !autoAcceptOn
-                ? ("autoAcceptOff" as const)
-                : since?.by.has("person") !== true
-                  ? ("noPersonChange" as const)
-                  : undefined
+        const waits = (() => {
+          if (total - keeping.size - holding.size === 0) return undefined
+          if (instruction) return "instructionMode" as const
+          if (since?.by.has("agent") === true) return "agentChange" as const
+          if (!autoAcceptOn) return "autoAcceptOff" as const
+          if (since?.by.has("person") !== true) return "noPersonChange" as const
+          if (autoAcceptable(slot)) return undefined
+          return runAt(slot.index)?.state._tag === "Failed"
+            ? ("lastRunFailed" as const)
+            : ("autoAcceptOff" as const)
+        })()
         return {
           version: kept.version,
           folder: kept.output,
@@ -7035,6 +7074,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               emit(markedDoneChanged(slot))
             }
             blockRecord.viewData = undefined
+            blockRecord.held = NOTHING_KEPT
             if (run === undefined) return
             if (outputsOfRun(run) !== undefined) emit({ _tag: "OutputsWithdrawn", block: slot.id })
             if (Option.exists(slot.runnable, ({ node }) => node.block.renderOutput !== undefined))

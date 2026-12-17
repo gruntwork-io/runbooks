@@ -43,6 +43,7 @@ const blockId = Schema.decodeSync(BlockId)
 const rendersInto: string[] = []
 
 let renderGate: Deferred.Deferred<void> | undefined
+const gatedInto: string[] = []
 
 let failNextRender: string | undefined
 
@@ -68,7 +69,10 @@ const writer = defineTask({
   renderOutput: (p, reads, into) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem
-      if (renderGate !== undefined) yield* Deferred.await(renderGate)
+      if (renderGate !== undefined) {
+        gatedInto.push(into)
+        yield* Deferred.await(renderGate)
+      }
       rendersInto.push(into)
       if (failNextRender !== undefined) {
         const message = failNextRender
@@ -194,6 +198,20 @@ const UPSTREAM_TEXT = [
   '<EnvWriter id="gen" inputsId={["cfg"]} env={{ V: "{{ .outputs.up.v }}" }} />',
 ].join("\n\n")
 
+const WHEN_TEXT = [
+  CONFIG,
+  [
+    '<Publisher id="pick" outputs={{ show: "show" }}>',
+    "```yaml",
+    "- name: show",
+    "  type: string",
+    "  default: shown",
+    "```",
+    "</Publisher>",
+  ].join("\n"),
+  '<When of="pick" key="show" is={["shown"]}>\n\n<Writer id="gen" inputsId={["cfg"]} />\n\n</When>',
+].join("\n\n")
+
 const WITH_FIELD = RUNBOOK_TEXT.replace(
   "- name: extra",
   "- name: more\n  type: string\n  default: m\n- name: extra",
@@ -315,6 +333,7 @@ const commandsFor = (
         ({ block }) => asTask(block),
       ),
       reset: engine.resetBlock(target("gen")),
+      resetIn: (block: string) => engine.resetBlock(target(block)),
       approval: Effect.map(engine.getBlock(target("gen")), (view) => asTask(view).approval),
       resolve: (approval: ApprovalId, approve: boolean) =>
         engine.resolveApproval({ session, approval, approve }),
@@ -337,6 +356,7 @@ const commandsFor = (
       read: (file: string) => fs.readFile(`${output}/${file}`),
       exists: (file: string) => fs.exists(`${output}/${file}`),
       write: (file: string, text: string) => fs.writeFile(`${output}/${file}`, text),
+      remove: (file: string) => fs.rm(`${output}/${file}`),
       getNextFiles: engine.getNextFiles(target("gen")),
       getSession: engine.getSession({ session }),
       close: engine.closeSession({ session }),
@@ -1259,11 +1279,12 @@ describe("a task's next files", () => {
 describe("auto-accept", () => {
   const ON: SettingsChange = { autoAccept: true }
 
-  // A run auto-accept starts begins as the render's step ends, so waiting past it sees it.
+  // Auto-accept decides under the session's lock, so a person's Confirm queued after it returns after that.
   const settled = (rb: Effect.Success<ReturnType<typeof opened>>, not?: NextFilesState) =>
     Effect.gen(function* () {
       yield* rb.rendered(not)
-      yield* Effect.sleep("50 millis")
+      yield* Effect.yieldNow
+      yield* rb.confirm
       yield* rb.wait
       return yield* rb.rendered()
     })
@@ -1274,8 +1295,11 @@ describe("auto-accept", () => {
       Effect.gen(function* () {
         const rb = yield* opened()
         yield* rb.set({ main: "zero" })
-        yield* Effect.sleep("50 millis")
-        expect([yield* rb.exists("main.txt"), yield* rb.runs]).toEqual([false, 0])
+        expect([yield* rb.state, yield* rb.exists("main.txt"), yield* rb.runs]).toEqual([
+          undefined,
+          false,
+          0,
+        ])
         yield* rb.start()
         yield* rb.wait
         yield* rb.rendered()
@@ -1635,19 +1659,7 @@ describe("auto-accept", () => {
 
   it("writes nothing while the block is hidden, nor once a render that started while it showed ends", async () => {
     await withEngine(
-      [
-        CONFIG,
-        [
-          '<Publisher id="pick" outputs={{ show: "show" }}>',
-          "```yaml",
-          "- name: show",
-          "  type: string",
-          "  default: shown",
-          "```",
-          "</Publisher>",
-        ].join("\n"),
-        '<When of="pick" key="show" is={["shown"]}>\n\n<Writer id="gen" inputsId={["cfg"]} />\n\n</When>',
-      ].join("\n\n"),
+      WHEN_TEXT,
       Effect.gen(function* () {
         const rb = yield* opened()
         yield* rb.run("pick")
@@ -1656,14 +1668,18 @@ describe("auto-accept", () => {
         yield* rb.rendered()
         const gate = yield* Deferred.make<void>()
         renderGate = gate
+        const gated = gatedInto.length
         yield* rb.set({ main: "two" })
         expect(yield* rb.state).toEqual({ _tag: "Rendering" })
+        const into = yield* eventually(
+          Effect.sync(() => gatedInto[gated]),
+          (folder) => folder !== undefined,
+        )
         yield* rb.setIn("pick", { show: "hidden" })
         renderGate = undefined
         yield* Deferred.succeed(gate, undefined)
+        yield* eventually(rb.folderExists(into ?? ""), (kept) => !kept)
         yield* rb.set({ extra: "more" })
-        yield* Effect.sleep("200 millis")
-        yield* rb.wait
         expect([
           yield* rb.read("main.txt"),
           yield* rb.exists("extra.txt"),
@@ -1798,7 +1814,7 @@ describe("auto-accept", () => {
         yield* rb.wait
         yield* rb.rendered()
         yield* rb.set({ main: "two" })
-        const shown = yield* rb.rendered(yield* rb.state)
+        const shown = yield* settled(rb, yield* rb.state)
         expect([shown.total, yield* rb.runs]).toEqual([1, 1])
         yield* (yield* SettingsStore).change({ autoAccept: true })
         yield* rb.reload(WITH_FIELD)
@@ -1809,6 +1825,313 @@ describe("auto-accept", () => {
           1,
         ])
       }),
+    )
+  })
+
+  it("writes nothing for a person's change that changed no file, nor at the render showing the block again gives, though it writes a file they removed", async () => {
+    await withEngine(
+      WHEN_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.run("pick")
+        yield* rb.set({ extra: "e" })
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        yield* rb.write("main.txt", "two\n")
+        yield* rb.set({ main: "two" })
+        const same = yield* settled(rb, yield* rb.state)
+        expect([same.total, yield* rb.runs]).toEqual([0, 1])
+        yield* rb.remove("extra.txt")
+        yield* rb.setIn("pick", { show: "hidden" })
+        expect(yield* rb.state).toBeUndefined()
+        yield* rb.setIn("pick", { show: "shown" })
+        const shown = yield* settled(rb)
+        expect([yield* rb.exists("extra.txt"), yield* rb.runs]).toEqual([false, 1])
+        expect(rb.listed(shown)).toEqual([["extra.txt", "created", ["addition e"]]])
+      }),
+      ON,
+    )
+  })
+
+  it("writes nothing at the render showing the block again gives, after the person's Update found the change they made had nothing left to write", async () => {
+    await withEngine(
+      WHEN_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.run("pick")
+        yield* rb.set({ extra: "e" })
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        yield* rb.set({ main: "two" })
+        const shown = yield* rb.rendered(yield* rb.state)
+        expect(shown.total).toBe(1)
+        yield* rb.write("main.txt", "two\n")
+        expect(yield* rb.start(shown.version)).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "NextFilesChanged" },
+        })
+        yield* (yield* SettingsStore).change({ autoAccept: true })
+        yield* rb.remove("extra.txt")
+        yield* rb.setIn("pick", { show: "hidden" })
+        yield* rb.setIn("pick", { show: "shown" })
+        const again = yield* settled(rb)
+        expect([yield* rb.exists("extra.txt"), yield* rb.runs]).toEqual([false, 1])
+        expect(rb.listed(again)).toEqual([["extra.txt", "created", ["addition e"]]])
+      }),
+    )
+  })
+
+  it("writes nothing once the block is made not ready while a render of a person's change runs", async () => {
+    emitted = 0
+    await withEngine(
+      UPSTREAM_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.run("up")
+        yield* rb.waitFor("up")
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        const gate = yield* Deferred.make<void>()
+        renderGate = gate
+        const gated = gatedInto.length
+        yield* rb.set({ main: "two" })
+        const into = yield* eventually(
+          Effect.sync(() => gatedInto[gated]),
+          (folder) => folder !== undefined,
+        )
+        yield* rb.resetIn("up")
+        expect(yield* rb.state).toBeUndefined()
+        renderGate = undefined
+        yield* Deferred.succeed(gate, undefined)
+        yield* eventually(rb.folderExists(into ?? ""), (kept) => !kept)
+        expect([yield* rb.read("main.txt"), yield* rb.runs, yield* rb.state]).toEqual([
+          "one\n",
+          1,
+          undefined,
+        ])
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            renderGate = undefined
+          }),
+        ),
+      ),
+      ON,
+    )
+  })
+
+  const savedWithout = async (
+    machine: Machine,
+    before: (rb: Effect.Success<ReturnType<typeof opened>>) => Effect.Effect<void, unknown, Engine>,
+    change: (run: Record<string, unknown>, output: string) => Record<string, unknown> = (run) =>
+      run,
+  ) => {
+    const output = await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.set({ extra: "e" })
+        yield* rb.start()
+        yield* rb.wait
+        yield* before(rb)
+        return rb.output
+      }),
+      {},
+      machine,
+    )
+    for (const row of machine.database.events()) {
+      const saved = JSON.parse(Option.getOrThrow(testPlaintext(row.payload)))
+      if (row.kind !== "run" || !("owned" in saved)) continue
+      const { owned: _, ...run } = saved
+      machine.database.put({
+        ...row,
+        payload: testCiphertext(JSON.stringify(change(run, output))),
+      })
+    }
+    return output
+  }
+
+  const AS_FAILED = ({ log, files }: Record<string, unknown>) => ({
+    _tag: "Failed",
+    error: { _tag: "TaskFailed", message: "It broke." },
+    log,
+    files,
+  })
+
+  it("lists a file a save without ownership says the block wrote, which the template no longer renders, as removed and edited, after a Done run, a Failed one and a Reset, and not one it renders as it is", async () => {
+    for (const [ended, change] of [
+      ["Done", undefined],
+      ["Failed", AS_FAILED],
+      ["Reset", undefined],
+    ] as const) {
+      const machine = machineOf(RUNBOOK_TEXT)
+      await savedWithout(
+        machine,
+        (rb) => (ended === "Reset" ? Effect.asVoid(rb.reset) : Effect.void),
+        change,
+      )
+      const listed = await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* rb.set({ extra: "" })
+          const next = yield* settled(rb)
+          return [ended, rb.listed(next), next.files.map(({ edited }) => edited), yield* rb.runs]
+        }),
+        ON,
+        machine,
+      )
+      expect(listed).toEqual([ended, [["extra.txt", "deleted", ["deletion e"]]], [true], 0])
+    }
+  })
+
+  it("after a save without ownership, leaves a file the template no longer renders under auto-accept, and an agent's Update over it is refused, until the person's run removes it", async () => {
+    const machine = machineOf(RUNBOOK_TEXT)
+    await savedWithout(machine, () => Effect.void)
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.set({ extra: "" })
+        const held = yield* settled(rb)
+        expect([yield* rb.exists("extra.txt"), yield* rb.runs, held.edited]).toEqual([true, 0, 1])
+        yield* asAgent(rb.confirm)
+        expect(yield* asAgent(rb.start())).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "OutputChanged" },
+        })
+        expect((yield* rb.start(held.version))._tag).toBe("Started")
+        yield* rb.wait
+        expect([yield* rb.exists("extra.txt"), yield* rb.read("main.txt")]).toEqual([
+          false,
+          "one\n",
+        ])
+      }),
+      { ...ON, agentAccess: true, confirmAgentRuns: false },
+      machine,
+    )
+  })
+
+  it("seeds nothing from a saved file outside the output folder, a deleted one, or the output folder itself", async () => {
+    const machine = machineOf(RUNBOOK_TEXT)
+    const outside = "/work/outside.txt"
+    const output = await savedWithout(
+      machine,
+      (rb) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem
+          yield* Effect.orDie(fs.writeFile(outside, "theirs\n"))
+          yield* Effect.orDie(rb.write("gone.txt", "back\n"))
+        }).pipe(Effect.provideService(FileSystem, machine.files)),
+      (run, at) => ({
+        ...run,
+        files: [
+          ...(run.files as ReadonlyArray<unknown>),
+          { path: outside, change: "created" },
+          { path: `${at}/gone.txt`, change: "deleted" },
+          { path: at, change: "created" },
+        ],
+      }),
+    )
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.set({ extra: "" })
+        const next = yield* settled(rb)
+        expect(rb.listed(next).map(([at]) => at)).toEqual(["extra.txt"])
+        yield* rb.start(next.version)
+        yield* rb.wait
+        const fs = yield* FileSystem
+        expect([
+          yield* fs.readFile(outside),
+          yield* rb.read("gone.txt"),
+          yield* rb.exists("extra.txt"),
+          rb.output,
+        ]).toEqual(["theirs\n", "back\n", false, output])
+      }),
+      ON,
+      machine,
+    )
+  })
+
+  it("keeps a save's seed through a failed run, and once a run writes, leaves the zero hash on a file it held, which a session opened again still holds", async () => {
+    const failing = machineOf(RUNBOOK_TEXT)
+    await savedWithout(failing, () => Effect.void)
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        failNextRender = "It broke."
+        yield* rb.start()
+        expect((yield* rb.wait).status._tag).toBe("Failed")
+        yield* rb.set({ extra: "" })
+        const failed = yield* settled(rb)
+        expect([rb.listed(failed).map(([at]) => at), failed.edited]).toEqual([["extra.txt"], 1])
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            failNextRender = undefined
+          }),
+        ),
+      ),
+      ON,
+      failing,
+    )
+    const machine = machineOf(RUNBOOK_TEXT)
+    await savedWithout(machine, () => Effect.void)
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.set({ extra: "", token: "t" })
+        const wrote = yield* settled(rb)
+        expect([
+          yield* rb.read("token.txt"),
+          yield* rb.exists("extra.txt"),
+          yield* rb.runs,
+        ]).toEqual(["t\n", true, 1])
+        expect([rb.listed(wrote).map(([at]) => at), wrote.edited]).toEqual([["extra.txt"], 1])
+      }),
+      ON,
+      machine,
+    )
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.set({ main: "two" })
+        const next = yield* settled(rb)
+        expect([yield* rb.read("main.txt"), yield* rb.exists("extra.txt")]).toEqual(["two\n", true])
+        expect([rb.listed(next).map(([at]) => at), next.edited]).toEqual([["extra.txt"], 1])
+      }),
+      ON,
+      machine,
+    )
+  })
+
+  it("seeds nothing from a save that holds neither ownership nor files", async () => {
+    const machine = machineOf(RUNBOOK_TEXT)
+    await savedWithout(
+      machine,
+      () => Effect.void,
+      (run) => ({ ...run, files: [] }),
+    )
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.set({ main: "two", extra: "" })
+        const next = yield* settled(rb)
+        expect([rb.listed(next).map(([at]) => at), next.files.map(({ edited }) => edited)]).toEqual(
+          [["main.txt"], [true]],
+        )
+      }),
+      ON,
+      machine,
     )
   })
 
