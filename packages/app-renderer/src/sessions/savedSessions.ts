@@ -6,12 +6,12 @@ import type {
   RunbookUnreadable,
   SavedSessionSummary,
   SavedSessions,
+  ScriptCheck,
   SessionId,
   SessionsUnreadable,
   SessionSummary,
 } from "@runbooks/core/protocol"
-import { markedInvisible, markedOneLine } from "@runbooks/core/protocol"
-import { statusOf } from "../byClass.ts"
+import { markedInvisible, markedOneLine, scriptRunningIn } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
 
 export interface RunbookSessions {
@@ -65,10 +65,13 @@ export const listing = (engine: EngineClient): Effect.Effect<SavedSessions | Sai
     catchUnlessInterrupted((cause) => Effect.succeed(said(NOT_LISTED.failed(cause)))),
   )
 
-export const scriptRunning = (engine: EngineClient, session: SessionId): Effect.Effect<boolean> =>
+export const scriptRunning = (
+  engine: EngineClient,
+  session: SessionId,
+): Effect.Effect<ScriptCheck> =>
   engine.GetSession({ session }).pipe(
-    Effect.map(({ blocks }) => blocks.some((block) => statusOf(block)?._tag === "Running")),
-    catchUnlessInterrupted(() => Effect.succeed(false)),
+    Effect.map(({ blocks }): ScriptCheck => (scriptRunningIn(blocks) ? "running" : "none")),
+    catchUnlessInterrupted(() => Effect.succeed<ScriptCheck>("unknown")),
   )
 
 export interface Switched {

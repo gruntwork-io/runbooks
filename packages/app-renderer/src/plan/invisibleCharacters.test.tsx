@@ -6,14 +6,22 @@ import {
   PlanSummary,
   type PlanUnit,
 } from "@runbooks/core/protocol"
+import type { ReactNode } from "react"
+import { PathCopyingContext } from "@runbooks/ui/copy-path"
 import { installClipboard, installDom } from "../testDom.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
-const { cleanup, render, screen, within } = await import("@testing-library/react")
+const { cleanup, fireEvent, render, screen, waitFor, within } =
+  await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { ViewPlan } = await import("./viewPlan.tsx")
 const { nameOf } = await import("../test-utils/domText.ts")
+const { pathCopying } = await import("../system/pathCopying.ts")
+
+const wrapper = ({ children }: { readonly children: ReactNode }) => (
+  <PathCopyingContext value={pathCopying("linux")}>{children}</PathCopyingContext>
+)
 afterEach(cleanup)
 
 beforeEach(() => void installClipboard())
@@ -171,7 +179,9 @@ const hostileFields = (value: unknown, at: string): ReadonlyArray<string> => {
 
 function renderHostile() {
   const user = userEvent.setup()
-  render(<ViewPlan plan={{ summary: hostile() }} logHas={() => true} onShowInLogs={() => {}} />)
+  render(<ViewPlan plan={{ summary: hostile() }} logHas={() => true} onShowInLogs={() => {}} />, {
+    wrapper,
+  })
   return user
 }
 
@@ -235,13 +245,21 @@ describe("a plan whose text hides characters", () => {
     const detail = document.getElementById(rows()[0]!.getAttribute("aria-controls") ?? "")!
     const copy = within(detail).getByRole("button", { name: `Copy unit path ${CHANGED_MARKED}` })
     await user.click(copy)
+    expect(await navigator.clipboard.readText()).toBe("")
+    expect(await screen.findByText(/^Not copied: it holds U\+202E/u)).not.toBeNull()
+    fireEvent.contextMenu(copy)
+    await user.click(screen.getByRole("menuitem", { name: "Copy path as written" }))
     expect(await navigator.clipboard.readText()).toBe(CHANGED)
-    expect(await screen.findByRole("tooltip")).not.toBeNull()
+    await screen.findByText("Copied")
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+    expect(copy.getAttribute("title")).toContain(`As written: ${CHANGED_MARKED}`)
     expect(drawnRaw(document.body)).toEqual([])
     await user.unhover(copy)
     const segment = screen.getAllByRole("button", { name: /^1 to destroy in / })[0]!
     await user.hover(segment)
     await screen.findAllByRole("tooltip")
     expect(drawnRaw(document.body)).toEqual([])
+    await user.unhover(segment)
+    await waitFor(() => expect(screen.queryAllByRole("tooltip")).toEqual([]))
   })
 })

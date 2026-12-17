@@ -30,6 +30,7 @@ import { ConfigError, ConfigWarning, Span } from "../document/configError.ts"
 import {
   CliInstallError,
   MarkdownNotPreviewed,
+  OpenFolderError,
   PickPathError,
   PreviewFailed,
   RemoteSourceError,
@@ -103,6 +104,12 @@ export { fileIn, place } from "../document/place.ts"
 export { groupIssues, type IssueGroup, issueSpots, issueWhere } from "../document/issueGroups.ts"
 
 export { markedInvisible } from "../document/invisible.ts"
+
+export { type ShellPlatform, shellPathFor } from "../domain/exec/blockEnv.ts"
+
+export { recentSessionsOf, runbookNameOf } from "../domain/system/recentSessions.ts"
+
+export { type ScriptCheck, scriptRunningIn, type StopCheck, stopAsk } from "./stopAsk.ts"
 
 export { MAX_MARKS } from "../document/invisible.ts"
 
@@ -1638,6 +1645,11 @@ export class GetSessionFolder extends Rpc.make("GetSessionFolder", {
   error: Schema.Union([UnknownSession, Forbidden]),
 }) {}
 
+export class OpenSessionFolder extends Rpc.make("OpenSessionFolder", {
+  payload: session,
+  error: Schema.Union([UnknownSession, Forbidden, OpenFolderError]),
+}) {}
+
 export class RenameSession extends Rpc.make("RenameSession", {
   payload: { ...session, name: Schema.String },
   success: RenameResult,
@@ -2384,6 +2396,7 @@ export const EngineProtocol = RpcGroup.make(
   DeleteSavedSession,
   LaunchRunbook,
   GetSessionFolder,
+  OpenSessionFolder,
   Events,
   ReadEvents,
   GetBlock,
@@ -2445,6 +2458,7 @@ export const PERSON_ONLY = [
   "DeleteSavedSession",
   "LaunchRunbook",
   "GetSessionFolder",
+  "OpenSessionFolder",
   "ReloadFiles",
   "GetGeneratedFiles",
   "ReviewGeneratedFiles",
@@ -2504,6 +2518,7 @@ export function takenInInstructionMode(request: InstructionModeRequest): boolean
     case "DeleteSavedSession":
     case "LaunchRunbook":
     case "GetSessionFolder":
+    case "OpenSessionFolder":
     case "Events":
     case "ReadEvents":
     case "GetBlock":

@@ -1,10 +1,10 @@
-import { Check, CheckCircle, Copy, FolderOpen, Info } from "lucide-react"
+import { CheckCircle, FolderOpen, Info } from "lucide-react"
 import type { ReactNode } from "react"
 import { type BlockStatus, foldedFindings } from "@runbooks/blocks-core/status"
 import { parseGitRemoteUrl, gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
 import { type FieldView, markedOneLine } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
-import { useCopyToClipboard } from "@runbooks/ui/clipboard"
+import { CopyPath } from "@runbooks/ui/copy-path"
 import type { Lookup } from "@runbooks/ui/lookup"
 import type { Forge } from "./browse.ts"
 import { Destination } from "./Destination.tsx"
@@ -172,9 +172,6 @@ function RunSummary({
   const marked = markedOneLine(found.path)
   const checkout = found.local
   const remote = checkout?.remote === "" ? undefined : checkout?.remote
-  const { result, copy } = useCopyToClipboard()
-  const copied = result?._tag === "Copied"
-  const CopyIcon = copied ? Check : Copy
   return (
     <div
       role="status"
@@ -210,19 +207,14 @@ function RunSummary({
             found.inWorkingFolder === undefined ? found.path : `session/${found.inWorkingFolder}`,
           )}
         </code>
-        <button
-          type="button"
-          aria-label="Copy full path"
-          title={copied ? "Copied!" : `Copy full path: ${marked}`}
-          onClick={() => copy(found.path)}
+        <CopyPath
+          path={found.path}
+          shown={marked}
+          label="Copy full path"
           className="shrink-0 cursor-pointer rounded p-1 text-success-muted-foreground hover:bg-success/10"
-        >
-          <CopyIcon aria-hidden="true" className="size-3.5" />
-        </button>
+          iconClassName="size-3.5"
+        />
       </p>
-      {result?._tag === "NotCopied" ? (
-        <p className="m-0 text-xs text-destructive">{`The clipboard took nothing: ${result.reason}`}</p>
-      ) : null}
     </div>
   )
 }

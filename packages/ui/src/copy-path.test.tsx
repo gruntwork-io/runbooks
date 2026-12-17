@@ -1,0 +1,189 @@
+import { afterAll, afterEach, describe, expect, it, jest } from "bun:test"
+import { installClipboard, installDom } from "./test-dom.ts"
+
+const uninstall = installDom()
+afterAll(uninstall)
+const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
+const { CopyPath, PathCopyingContext } = await import("./copy-path.tsx")
+afterEach(cleanup)
+
+const OVERRIDE = String.fromCodePoint(0x202e)
+
+const quoting = (path: string) =>
+  path.includes(" ")
+    ? ({ _tag: "Word", word: `'${path}'` } as const)
+    : path.includes(OVERRIDE)
+      ? ({ _tag: "Unsafe", reason: "it holds U+202E, an invisible character" } as const)
+      : ({ _tag: "Word", word: path } as const)
+
+const draw = (
+  props: Partial<Parameters<typeof CopyPath>[0]> = {},
+  path = "/work/deploy/runbook.mdx",
+) =>
+  render(
+    <PathCopyingContext value={quoting}>
+      <CopyPath path={path} shown={path} {...props} />
+    </PathCopyingContext>,
+  )
+
+const button = () => screen.getByRole("button")
+
+const press = (name: string) =>
+  act(async () => void fireEvent.click(screen.getByRole("menuitem", { name })))
+
+describe("the kit's path copier", () => {
+  it("copies the path as the shell the window gave reads it, and says Copied", async () => {
+    const written = installClipboard()
+    draw({}, "/work/my deploy/runbook.mdx")
+    await act(async () => void fireEvent.click(button()))
+    expect(written).toEqual(["'/work/my deploy/runbook.mdx'"])
+    expect(screen.getByRole("status").textContent).toBe("Copied")
+    expect(button().querySelector("[data-copied]")).not.toBeNull()
+  })
+
+  it("copies nothing for a path the shell can't take, says why, and points to the menu", async () => {
+    const written = installClipboard()
+    draw({}, `/work/a${OVERRIDE}b`)
+    await act(async () => void fireEvent.click(button()))
+    expect(written).toEqual([])
+    expect(screen.getByRole("status").textContent).toBe(
+      "Not copied: it holds U+202E, an invisible character. Right-click to copy it as written.",
+    )
+    expect(button().getAttribute("title")).toContain("Can't copy for a shell, as it holds U+202E")
+  })
+
+  it("says it can't copy for a shell when the window has not said which shell, rather than guess", async () => {
+    const written = installClipboard()
+    render(<CopyPath path="/work/x" shown="/work/x" />)
+    await act(async () => void fireEvent.click(button()))
+    expect(written).toEqual([])
+    expect(screen.getByRole("status").textContent).toContain(
+      "has not said which shell it copies for",
+    )
+  })
+
+  it("offers the path as written and for a shell in a menu on a right-click, and copies the one chosen", async () => {
+    const written = installClipboard()
+    draw({}, "/work/my deploy/x")
+    fireEvent.contextMenu(button())
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "Copy path as written",
+      "Copy for a shell",
+    ])
+    await press("Copy path as written")
+    expect(written).toEqual(["/work/my deploy/x"])
+    expect(screen.queryByRole("menu")).toBeNull()
+    fireEvent.contextMenu(button())
+    await press("Copy for a shell")
+    expect(written).toEqual(["/work/my deploy/x", "'/work/my deploy/x'"])
+  })
+
+  it("offers the same menu from the keyboard, with the menu key or Shift+F10, and opens nothing for another key", () => {
+    draw()
+    fireEvent.keyDown(button(), { key: "Enter" })
+    expect(screen.queryByRole("menu")).toBeNull()
+    fireEvent.keyDown(button(), { key: "ContextMenu" })
+    expect(screen.getByRole("menu", { name: "Copy path" })).toBeDefined()
+    cleanup()
+    draw()
+    fireEvent.keyDown(button(), { key: "F10", shiftKey: true })
+    expect(screen.getByRole("menu")).toBeDefined()
+    cleanup()
+    draw()
+    fireEvent.keyDown(button(), { key: "F10" })
+    expect(screen.queryByRole("menu")).toBeNull()
+  })
+
+  it("moves between the menu's items with the arrow keys, wrapping at each end, starting on the first", () => {
+    draw()
+    fireEvent.contextMenu(button())
+    const focused = () => document.activeElement?.textContent
+    expect(focused()).toBe("Copy path as written")
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "ArrowDown" })
+    expect(focused()).toBe("Copy for a shell")
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "ArrowDown" })
+    expect(focused()).toBe("Copy path as written")
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "ArrowUp" })
+    expect(focused()).toBe("Copy for a shell")
+  })
+
+  it("closes the menu with Escape and gives the focus back to the button", () => {
+    draw()
+    fireEvent.contextMenu(button())
+    fireEvent.keyDown(document, { key: "Escape" })
+    expect(screen.queryByRole("menu")).toBeNull()
+    expect(document.activeElement).toBe(button())
+  })
+
+  it("closes the menu on a press outside it, on Tab, and when the window loses focus, copying nothing", () => {
+    const written = installClipboard()
+    draw()
+    fireEvent.contextMenu(button())
+    fireEvent.pointerDown(document.body)
+    expect(screen.queryByRole("menu")).toBeNull()
+    fireEvent.contextMenu(button())
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Tab" })
+    expect(screen.queryByRole("menu")).toBeNull()
+    fireEvent.contextMenu(button())
+    fireEvent.blur(window)
+    expect(screen.queryByRole("menu")).toBeNull()
+    expect(written).toEqual([])
+  })
+
+  it("keeps the menu open on a press inside it", () => {
+    draw()
+    fireEvent.contextMenu(button())
+    fireEvent.pointerDown(screen.getAllByRole("menuitem")[0] as HTMLElement)
+    expect(screen.getByRole("menu")).toBeDefined()
+  })
+
+  it("runs the action it is given on a click instead of copying, and still offers the copies on a right-click", async () => {
+    const written = installClipboard()
+    let pressed = 0
+    draw({ onPress: () => void pressed++, label: "Open session directory" }, "/work/my deploy")
+    const open = screen.getByRole("button", { name: "Open session directory" })
+    await act(async () => void fireEvent.click(open))
+    expect([pressed, written]).toEqual([1, []])
+    expect(open.getAttribute("title")).toBe(
+      "Open session directory. Right-click to copy it. As written: /work/my deploy",
+    )
+    fireEvent.contextMenu(open)
+    await press("Copy for a shell")
+    expect([pressed, written]).toEqual([1, ["'/work/my deploy'"]])
+  })
+
+  it("says in its tooltip what a click copies and the path as written, which the caller marks", () => {
+    draw({ shown: "/work/a[U+0009]b" }, "/work/ab")
+    expect(button().getAttribute("title")).toBe("Copy for a shell. As written: /work/a[U+0009]b")
+  })
+
+  it("says why the clipboard took nothing, and stops saying it after six seconds", async () => {
+    installClipboard(() => Promise.reject(new Error("Document is not focused.")))
+    jest.useFakeTimers()
+    try {
+      draw()
+      await act(async () => void fireEvent.click(button()))
+      expect(screen.getByRole("status").textContent).toBe("Not copied: Document is not focused.")
+      act(() => void jest.advanceTimersByTime(5999))
+      expect(screen.queryByRole("status")).not.toBeNull()
+      act(() => void jest.advanceTimersByTime(1))
+      expect(screen.queryByRole("status")).toBeNull()
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  it("shows the check mark for two seconds after a copy", async () => {
+    installClipboard()
+    jest.useFakeTimers()
+    try {
+      draw()
+      await act(async () => void fireEvent.click(button()))
+      expect(button().querySelector("[data-copied]")).not.toBeNull()
+      act(() => void jest.advanceTimersByTime(2000))
+      expect(button().querySelector("[data-copied]")).toBeNull()
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+})

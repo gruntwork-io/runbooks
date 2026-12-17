@@ -12,7 +12,11 @@ import {
   type LaunchNotice,
   markedOneLine,
   type RunbookUnreadable,
+  type SessionBusy,
+  type SessionId,
+  type SessionsUnreadable,
   shownSession,
+  type UnknownSession,
   type WatchMode,
 } from "@runbooks/core/protocol"
 import type { FirstLaunch } from "@runbooks/core/domain/system/firstLaunch"
@@ -95,6 +99,8 @@ export interface Launch {
   readonly inPlace?: boolean
   readonly dropped?: { readonly files: number }
   readonly remote?: string
+  /** A saved session to resume, as Switch Session does, in place of a runbook to open. */
+  readonly session?: { readonly id: SessionId; readonly name: string }
 }
 
 export interface LaunchContext {
@@ -134,7 +140,8 @@ export const makeLaterLaunches = (): Effect.Effect<Queue.Queue<Launch>> =>
 const shownArgument = (argument: string): string =>
   isRemoteSource(argument) ? redactSourceCredentials(argument) : argument
 
-const shownLaunch = ({ argument, launchedFrom }: Launch): string => {
+const shownLaunch = ({ argument, launchedFrom, session }: Launch): string => {
+  if (session !== undefined) return `the session ${session.name}`
   if (argument !== undefined) return shownArgument(argument)
   return launchedFrom === undefined
     ? "the last session"
@@ -182,6 +189,9 @@ type LaunchFailure =
   | LaunchProblem
   | RemoteSourceError
   | RunbookUnreadable
+  | UnknownSession
+  | SessionBusy
+  | SessionsUnreadable
   | Forbidden
   | RpcClientError.RpcClientError
 
@@ -216,6 +226,12 @@ const failureOf = (failure: LaunchFailure): NotOpened => {
       return notOpened(failure.url, failure.message)
     case "RunbookUnreadable":
       return notOpened(failure.path, failure.message)
+    case "UnknownSession":
+      return notOpened("the session", "it is no longer saved.")
+    case "SessionBusy":
+      return notOpened("the session", "it is being opened or closed elsewhere. Try again.")
+    case "SessionsUnreadable":
+      return notOpened("the session", `the saved sessions can't be read: ${failure.message}`)
     case "Forbidden":
       return notOpened(
         "the runbook",
@@ -459,13 +475,25 @@ const openLaunch = (
       (argument !== undefined && isRemoteSource(argument)
         ? redactSourceCredentials(argument)
         : undefined)
-    const result = yield* client.LaunchRunbook({
-      ...(runbook === undefined ? {} : { path: runbook }),
-      ...(runbook !== undefined && remote !== undefined ? { remote } : {}),
-      ...(launchedFrom === undefined ? {} : { launchedFrom }),
-      watch,
-    })
+    const result =
+      launch.session === undefined
+        ? yield* client.LaunchRunbook({
+            ...(runbook === undefined ? {} : { path: runbook }),
+            ...(runbook !== undefined && remote !== undefined ? { remote } : {}),
+            ...(launchedFrom === undefined ? {} : { launchedFrom }),
+            watch,
+          })
+        : yield* client.ResumeSession({
+            session: launch.session.id,
+            ...(replaced === undefined ? {} : { replacing: replaced.session }),
+          })
     if (result._tag === "NothingToResume") return result
+    if (result._tag === "SessionOpen")
+      return say({
+        _tag: "Failed",
+        what: shown,
+        reason: "an agent has it open, so it can't be opened here.",
+      })
     if (result._tag === "Opened") {
       if (replaced !== undefined && replaced.session !== result.session.session)
         yield* client

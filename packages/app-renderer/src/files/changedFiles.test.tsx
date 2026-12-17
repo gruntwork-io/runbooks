@@ -1,13 +1,16 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { markedOneLine, RepositoryChanges } from "@runbooks/core/protocol"
+import { PathCopyingContext } from "@runbooks/ui/copy-path"
 import { installClipboard, installDom, scrolledTo } from "../testDom.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
 const { ChangedFiles } = await import("./changedFiles.tsx")
 const { proportionOf } = await import("./diffCard.tsx")
-const { cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
+const { pathCopying } = await import("../system/pathCopying.ts")
+const { act, cleanup, fireEvent, render, screen, waitFor, within } =
+  await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 
 afterEach(cleanup)
@@ -277,7 +280,11 @@ describe("a repository's changed files", () => {
 
   it("copies a file's path from its card", async () => {
     const copied = installClipboard()
-    render(<ChangedFiles changes={changesOf(EDITED)} />)
+    render(
+      <PathCopyingContext value={pathCopying("linux")}>
+        <ChangedFiles changes={changesOf(EDITED)} />
+      </PathCopyingContext>,
+    )
     await userEvent.click(within(card("main.tf")).getByRole("button", { name: "Copy file path" }))
     expect(copied).toEqual(["main.tf"])
     expect((await within(card("main.tf")).findByRole("status")).textContent).toBe("Copied")
@@ -289,6 +296,24 @@ describe("a repository's changed files", () => {
     expect(icon()).toContain("lucide-check")
     expect(within(card("main.tf")).getByRole("status").classList.contains("sr-only")).toBe(true)
     await waitFor(() => expect(icon()).toContain("lucide-copy"), { timeout: 3_000 })
+  })
+
+  it("copies a file's path as a shell reads it, and as written from the card's right-click menu", async () => {
+    const copied = installClipboard()
+    const spaced = [{ ...EDITED[0], path: "my dir/added.txt" }]
+    render(
+      <PathCopyingContext value={pathCopying("linux")}>
+        <ChangedFiles changes={changesOf(spaced)} />
+      </PathCopyingContext>,
+    )
+    const copy = within(card("my dir/added.txt")).getByRole("button", { name: "Copy file path" })
+    await userEvent.click(copy)
+    expect(copied).toEqual(["'my dir/added.txt'"])
+    fireEvent.contextMenu(copy)
+    await act(async () => {
+      fireEvent.click(screen.getByRole("menuitem", { name: "Copy path as written" }))
+    })
+    expect(copied).toEqual(["'my dir/added.txt'", "my dir/added.txt"])
   })
 })
 

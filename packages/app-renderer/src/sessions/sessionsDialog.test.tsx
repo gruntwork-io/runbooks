@@ -275,6 +275,39 @@ describe("the Sessions dialog", () => {
     expect(asked(main, "ResumeSession")).toEqual([{ session: OTHER, replacing: SHOWN }])
   })
 
+  it("asks, saying Runbooks couldn't check, when it can't tell whether a script runs in the shown session, and switches only once told to", async () => {
+    const user = userEvent.setup()
+    const { main, opened, open } = await sessionsOf({
+      GetSession: () => fails({ _tag: "UnknownSession", session: SHOWN }),
+    })
+    await open()
+    await user.click(row("calm-cedar"))
+    const confirm = await screen.findByRole("alertdialog")
+    expect(confirm.textContent).toContain("Stop a script that may be running?")
+    expect(confirm.textContent).toContain(
+      "Runbooks couldn't check whether a script is running. Switching to calm-cedar stops one that is.",
+    )
+    expect(
+      within(confirm)
+        .getAllByRole("button")
+        .map((each) => each.textContent),
+    ).toEqual(["Keep running", "Stop and switch"])
+    await user.click(within(confirm).getByRole("button", { name: "Keep running" }))
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+    expect(asked(main, "ResumeSession")).toEqual([])
+    expect(opened).toEqual([])
+    expect(row("calm-cedar")).toHaveProperty("disabled", false)
+
+    await user.click(row("calm-cedar"))
+    await user.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Stop and switch",
+      }),
+    )
+    await waitFor(() => expect(opened).toEqual([OTHER]))
+    expect(asked(main, "ResumeSession")).toEqual([{ session: OTHER, replacing: SHOWN }])
+  })
+
   it("stays open over Stop and switch while the engine opens the session, then has the window show it", async () => {
     const user = userEvent.setup()
     let answer: (() => void) | undefined
@@ -730,6 +763,30 @@ describe("Reset Session", () => {
       "A script is still running. Starting the runbook over stops it.",
     )
     await user.click(within(confirm).getByRole("button", { name: "Stop and start over" }))
+    await waitFor(() => expect(opened).toEqual([FRESH]))
+    expect(asked(main, "ResetSession")).toEqual([{ session: SHOWN }])
+  })
+
+  it("asks first, saying Runbooks couldn't check, when it can't tell whether a script runs in it", async () => {
+    const user = userEvent.setup()
+    const { main, opened, requests } = await sessionsOf({
+      GetSession: () => fails({ _tag: "UnknownSession", session: SHOWN }),
+    })
+    act(() => requests.resetSession())
+    const confirm = await screen.findByRole("alertdialog")
+    expect(confirm.textContent).toContain("Stop a script that may be running?")
+    expect(confirm.textContent).toContain(
+      "Runbooks couldn't check whether a script is running. Starting the runbook over stops one that is.",
+    )
+    expect(asked(main, "ResetSession")).toEqual([])
+    await user.click(within(confirm).getByRole("button", { name: "Keep running" }))
+    expect(asked(main, "ResetSession")).toEqual([])
+    act(() => requests.resetSession())
+    await user.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Stop and start over",
+      }),
+    )
     await waitFor(() => expect(opened).toEqual([FRESH]))
     expect(asked(main, "ResetSession")).toEqual([{ session: SHOWN }])
   })

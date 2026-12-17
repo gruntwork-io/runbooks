@@ -24,6 +24,45 @@ export function shellPath(path: string): string {
   return `~/${rest === "" ? "" : shellWord(rest)}`
 }
 
+export type ShellPlatform = "darwin" | "linux" | "win32"
+
+export type ShellPathForm =
+  | { readonly _tag: "Word"; readonly word: string }
+  | { readonly _tag: "Unsafe"; readonly reason: string }
+
+const WINDOWS_BARE = /^[A-Za-z0-9_+:./\\-]+$/
+const POWERSHELL_EXPANDED = /[$`]/
+const CMD_EXPANDED = /[%!]/
+const POWERSHELL_WILDCARD = /[*?[\]]/
+const CURLY_DOUBLE_QUOTES = new RegExp(`[${String.fromCodePoint(0x201c, 0x201d, 0x201e)}]`)
+
+function unsafeInWindowsQuotes(word: string): string | undefined {
+  if (POWERSHELL_EXPANDED.test(word))
+    return "it holds a $ or a backtick, which PowerShell expands inside double quotes"
+  if (CMD_EXPANDED.test(word))
+    return "it holds a % or !, which Command Prompt expands inside double quotes (%VAR%, and !VAR! under delayed expansion)"
+  if (POWERSHELL_WILDCARD.test(word))
+    return "it holds a *, ?, [ or ], which PowerShell reads as a wildcard in a path, even inside double quotes"
+  if (word.includes('"') || CURLY_DOUBLE_QUOTES.test(word))
+    return "it holds a double quote or a curly double quote, which ends the quoted word in Command Prompt or PowerShell"
+  if (word.endsWith("\\"))
+    return "it needs double quotes and ends with a backslash, which a program reads as escaping the closing quote"
+  return undefined
+}
+
+/** On Windows a path of only letters, digits and `_ + : . / \ -` is a bare word; any other is in double quotes unless it holds `$`, a backtick, `%`, `!`, `*`, `?`, `[`, `]`, `"` or a curly double quote, or ends in `\`. */
+export function shellPathFor(platform: ShellPlatform, path: string): ShellPathForm {
+  const reason = unsafeShellWord(path)
+  if (reason !== undefined) return { _tag: "Unsafe", reason }
+  const word = path.startsWith("-") ? `./${path}` : path
+  if (platform !== "win32") return { _tag: "Word", word: shellWord(word) }
+  if (WINDOWS_BARE.test(word)) return { _tag: "Word", word }
+  const unsafe = unsafeInWindowsQuotes(word)
+  return unsafe === undefined
+    ? { _tag: "Word", word: `"${word}"` }
+    : { _tag: "Unsafe", reason: unsafe }
+}
+
 export const MAX_SHELL_WORD = 4096
 
 const ZERO_WIDTH_JOINER = 0x200d

@@ -8,8 +8,8 @@ import {
   type RepositoryFile,
   type ReviewLines,
 } from "@runbooks/core/protocol"
+import { CopyPath } from "@runbooks/ui/copy-path"
 import { ScriptText } from "../scriptText.tsx"
-import { CopyButton } from "./copy.tsx"
 import { summaryText } from "./review.ts"
 import { type Colour, SyntaxText } from "./syntax.tsx"
 import { sizeText } from "./words.ts"
@@ -68,7 +68,12 @@ export function FileCard({
               </span>
             </button>
           )}
-          <CopyButton text={file.path} label="Copy file path" />
+          <CopyPath
+            path={file.path}
+            shown={markedOneLine(file.path)}
+            label="Copy file path"
+            className="files-copy"
+          />
         </span>
         {review === undefined ? null : (
           <span className="files-card-change">

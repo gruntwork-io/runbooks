@@ -1,8 +1,9 @@
 import { CheckIcon, CopyIcon } from "lucide-react"
 import type { ReactNode } from "react"
 import { markedInvisible } from "@runbooks/core/document/invisible"
-import { LIMITS, type ViewDataDecoded } from "@runbooks/core/protocol"
+import { LIMITS, markedOneLine, type ViewDataDecoded } from "@runbooks/core/protocol"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
+import { CopyPath } from "@runbooks/ui/copy-path"
 import { type DisplayProps, MAX_PREVIEW_CHARS, type RenderedFile } from "./block.ts"
 
 type Shown = ViewDataDecoded<RenderedFile>
@@ -82,7 +83,13 @@ function FileBar({ file, text }: { readonly file: string; readonly text: string 
     <div className="-mb-2 flex h-8 items-center justify-between border border-border bg-panel px-2 font-sans text-xs text-panel-muted-foreground">
       <div className="flex min-w-0 items-center gap-2">
         <div className="min-w-0 truncate">{file}</div>
-        <CopyButton label="Copy local path" text={file} iconSize="h-4 w-4" />
+        <CopyPath
+          path={file}
+          shown={markedOneLine(file)}
+          label="Copy local path"
+          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:cursor-pointer hover:bg-accent hover:text-accent-foreground"
+          iconClassName="h-4 w-4"
+        />
       </div>
       {text === undefined ? null : (
         <CopyButton label="Copy raw file" text={text} iconSize="h-3 w-3" />

@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { Deferred, Effect, Fiber, Layer, Queue, type Scope, Stream } from "effect"
+import { Deferred, Effect, Fiber, Layer, Queue, Schema, type Scope, Stream } from "effect"
 import { type Rpc, RpcClient, type RpcMessage, RpcSerialization, type RpcServer } from "effect/rpc"
 import { MAX_RUNBOOK_BYTES } from "@runbooks/core/document/load"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
@@ -12,6 +12,7 @@ import {
   EngineProtocol,
   type LaunchNotice,
   RunbookUnreadable,
+  SessionId,
   type WatchMode,
 } from "@runbooks/core/protocol"
 import type { GitClient } from "@runbooks/core/services/GitClient"
@@ -1001,6 +1002,65 @@ describe("a runbook a later launch names", () => {
     )
     expect(sessions).toEqual([agents, one])
     expect(logged).toEqual([])
+  })
+
+  const resumeSaved = (resume: (saved: SessionId) => Launch) =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const protocol = yield* makeIpcServerProtocol({
+            contents,
+            page: PAGE,
+            log: (line) => logged.push(line),
+          })
+          contents.navigate()
+          const waiting = yield* makeLaterLaunches()
+          const shown: string[] = []
+          const launches = launchesOf({ argument: FIXTURE, startedIn: folder }, waiting, shown)
+          return yield* Effect.gen(function* () {
+            yield* Effect.forkScoped(serveLaunch(protocol, launches))
+            const person = yield* makeInProcessClient("person")
+            const listed = Effect.map(person.ListSessions(), (all) => all.map((s) => s.path))
+            while ((yield* listed).length === 0) yield* Effect.sleep(5)
+            const other = path.join(folder, "other.mdx")
+            writeFileSync(other, "# Other\n")
+            const opened = yield* person.OpenSession({ path: other })
+            if (opened._tag !== "Opened") throw new Error("The runbook did not open.")
+            yield* person.CloseSession({ session: opened.session.session })
+            waitToOpen(waiting, resume(opened.session.session), launches.log)
+            yield* until(() => shown.length === 1 || told.length === 1)
+            yield* settle
+            return { sessions: yield* listed, shown: [...shown] }
+          }).pipe(Effect.provide(launchEngine()))
+        }),
+      ).pipe(Effect.timeout("5 seconds")),
+    )
+
+  it("resumes the saved session a launch names, in place of the runbook shown, which closes", async () => {
+    const { sessions, shown } = await resumeSaved((saved) => ({
+      session: { id: saved, name: "brave-badger" },
+      startedIn: undefined,
+      inPlace: true,
+    }))
+    expect(sessions).toEqual([path.join(folder, "other.mdx")])
+    expect(shown).toEqual(["shown"])
+    expect(logged).toEqual([])
+  })
+
+  it("tells the window a session it names is no longer saved, and keeps the runbook shown", async () => {
+    const { sessions, shown } = await resumeSaved(() => ({
+      session: {
+        id: Schema.decodeSync(SessionId)("0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70"),
+        name: "gone-goose",
+      },
+      startedIn: undefined,
+      inPlace: true,
+    }))
+    expect(sessions).toEqual([path.join(FIXTURE, "runbook.mdx")])
+    expect(shown).toEqual([])
+    expect(told.map(({ type, message, detail }) => [type, message, detail])).toEqual([
+      ["error", "Runbooks could not open the session", "It is no longer saved."],
+    ])
   })
 
   it("keeps the runbook shown when the one to open in its place does not open", async () => {

@@ -2,6 +2,7 @@ import { Effect, Layer, Option, Stream } from "effect"
 import type { Registry } from "@runbooks/blocks-core/registry"
 import { actionOf, AgentListener, NEVER_LISTENING } from "../domain/agentAccess/listener.ts"
 import { CliInstaller } from "../domain/system/cliInstaller.ts"
+import { FolderOpener } from "../domain/system/folderOpener.ts"
 import { PathPicker } from "../domain/system/pathPicker.ts"
 import { TrustedCustomCa, trustedCustomCaView } from "../domain/system/customCa.ts"
 import { FirstLaunch } from "../domain/system/firstLaunch.ts"
@@ -56,7 +57,7 @@ const handlers = EngineProtocol.toLayer(
   Effect.gen(function* () {
     const engine = yield* Engine
     const settings = yield* SettingsStore
-    // Only the app's main provides the agent listener, URL opener, CLI installer, path picker, launch notice and custom CA trust; every other engine takes each one's default.
+    // Only the app's main provides the agent listener, URL opener, CLI installer, path picker, folder opener, launch notice and custom CA trust; every other engine takes each one's default.
     const listener = Option.match(yield* Effect.serviceOption(AgentListener), {
       onNone: () => NEVER_LISTENING,
       onSome: ({ watch }) => watch,
@@ -74,6 +75,10 @@ const handlers = EngineProtocol.toLayer(
     const pathPicker = Option.getOrElse(
       yield* Effect.serviceOption(PathPicker),
       () => PathPicker.none,
+    )
+    const folderOpener = Option.getOrElse(
+      yield* Effect.serviceOption(FolderOpener),
+      () => FolderOpener.none,
     )
     const firstLaunch = Option.getOrElse(
       yield* Effect.serviceOption(FirstLaunch),
@@ -103,6 +108,18 @@ const handlers = EngineProtocol.toLayer(
       ListSavedSessions: engine.listSavedSessions,
       LaunchRunbook: engine.launchRunbook,
       GetSessionFolder: engine.getSessionFolder,
+      OpenSessionFolder: ({ session }) =>
+        Effect.gen(function* () {
+          const { origin } = yield* Caller
+          if (origin !== "person")
+            return yield* new Forbidden({
+              command: "OpenSessionFolder",
+              origin,
+              reason: "personOnly",
+            })
+          const { folder } = yield* engine.getSessionFolder({ session })
+          return yield* folderOpener.open(folder)
+        }),
       ResumeSession: engine.resumeSession,
       ResetSession: engine.resetSession,
       DeleteSavedSession: engine.deleteSavedSession,
