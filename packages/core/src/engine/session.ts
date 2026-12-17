@@ -161,7 +161,7 @@ import {
 } from "../document/valueTemplate.ts"
 import { maskOutput } from "../domain/exec/outputValues.ts"
 import { fitPlan, PlanSummary } from "../domain/plan/summary.ts"
-import { redactSecrets } from "../domain/vcs/redact.ts"
+import { forgetCompiledLists, redactSecrets } from "../domain/vcs/redact.ts"
 import { conditionHolds, enclosingConditions } from "../document/showCondition.ts"
 import {
   type ActResult,
@@ -3851,6 +3851,41 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ? undefined
       : { _tag: "NextRunChanged" }
 
+  const runRefusal = (
+    slot: Slot,
+    origin: Origin,
+    nextRunVersion: NextRunVersion | undefined,
+  ): Refusal | undefined => {
+    if (runAt(slot.index)?.state._tag === "Running") return { _tag: "AlreadyRunning" }
+    if (inOnePass(() => hiddenAt(slot.index))) return { _tag: "Hidden" }
+    if (keptDone(slot, statusOf(slot))) return { _tag: "AlreadyDone" }
+    return (
+      notReady(slot) ??
+      renderingOwn(slot) ??
+      unsubmittedFor(slot, origin) ??
+      reviewFor(slot, origin) ??
+      nextRunChanged(slot, nextRunVersion)
+    )
+  }
+
+  const actRefusal = (
+    slot: Slot,
+    action: CredentialAction,
+    origin: Origin,
+  ): ActResult | undefined => {
+    const untaken = credentials.refusal(slot.index, action, origin)
+    if (untaken !== undefined) return untaken
+    if (movesReadyTarget(action, credentials.stateOf(slot.index))) {
+      const using = usersRunning(slot)
+      if (Arr.isReadonlyArrayNonEmpty(using)) return { _tag: "InUse", by: using }
+    }
+    const unsubmitted =
+      action._tag === "SignIn" || action._tag === "Confirm"
+        ? unsubmittedFor(slot, origin)
+        : undefined
+    return unsubmitted === undefined ? undefined : { _tag: "Refused", reason: unsubmitted }
+  }
+
   const shownChanges = (): ReadonlyArray<EngineEvent> => {
     const changes = document.blocks.flatMap((node): ReadonlyArray<EngineEvent> => {
       const shown = shownOf(node)
@@ -6342,19 +6377,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               return { _tag: "Refused", reason: { _tag: "NotOffered", offered } } as const
             if (answer !== undefined && "ahead" in answer && repliesOnly(slot, answer.choice))
               return { _tag: "Refused", reason: { _tag: "ReplyOnly" } } as const
-            const previous = runAt(slot.index)
-            if (previous?.state._tag === "Running")
-              return { _tag: "Refused", reason: { _tag: "AlreadyRunning" } } as const
-            if (inOnePass(() => hiddenAt(slot.index)))
-              return { _tag: "Refused", reason: { _tag: "Hidden" } } as const
-            if (keptDone(slot, statusOf(slot)))
-              return { _tag: "Refused", reason: { _tag: "AlreadyDone" } } as const
-            const reason =
-              notReady(slot) ??
-              renderingOwn(slot) ??
-              unsubmittedFor(slot, origin) ??
-              reviewFor(slot, origin) ??
-              nextRunChanged(slot, nextRunVersion)
+            const reason = runRefusal(slot, origin, nextRunVersion)
             if (reason !== undefined) return { _tag: "Refused", reason } as const
             const files = yield* nextFilesFor(slot, origin, nextFilesVersion)
             if (files?._tag === "Changed")
@@ -6639,17 +6662,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           if (!credentialSlotAt.has(slot.index))
             return { _tag: "NotAllowed", state: "Misconfigured" } as const
           if (trust._tag === "Untrusted") return { _tag: "NotAllowed", state: "Blocked" } as const
-          const untaken = credentials.refusal(slot.index, action, origin)
-          if (untaken !== undefined) return untaken
-          if (movesReadyTarget(action, credentials.stateOf(slot.index))) {
-            const using = usersRunning(slot)
-            if (Arr.isReadonlyArrayNonEmpty(using)) return { _tag: "InUse", by: using } as const
-          }
-          const unsubmitted =
-            action._tag === "SignIn" || action._tag === "Confirm"
-              ? unsubmittedFor(slot, origin)
-              : undefined
-          if (unsubmitted !== undefined) return { _tag: "Refused", reason: unsubmitted } as const
+          const refused = actRefusal(slot, action, origin)
+          if (refused !== undefined) return refused
           const state = credentials.stateOf(slot.index)
           const approved = asks ? approvedAction(action, state) : undefined
           if (approved === undefined)
@@ -6682,7 +6696,17 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               approve && asked._tag === "run" && asked.nextFilesVersion !== undefined
                 ? yield* nextFilesFor(slot, "person", asked.nextFilesVersion)
                 : undefined
-            if (files?._tag === "Changed") return yield* Effect.asVoid(withdraw(slot))
+            const stale =
+              files?._tag === "Changed" ||
+              (approve &&
+                (asked._tag === "act"
+                  ? actRefusal(slot, asked.action, "agent") !== undefined
+                  : runRefusal(
+                      slot,
+                      "agent",
+                      held.approval.action === "run" ? held.approval.nextRunVersion : undefined,
+                    ) !== undefined))
+            if (stale) return yield* Effect.asVoid(withdraw(slot))
             // Answered and started in one go: an approval cancelled between would start nothing.
             yield* Effect.uninterruptible(
               Effect.gen(function* () {
@@ -6760,6 +6784,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           yield* Scope.close(scope, Exit.void)
           yield* update((emit) => emit({ _tag: "SessionClosed" }))
           closeState = "closed"
+          forgetCompiledLists()
           yield* saver.close(log.end()).pipe(Effect.catch(logStoreError))
         }),
       ),
