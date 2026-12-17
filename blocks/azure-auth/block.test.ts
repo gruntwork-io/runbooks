@@ -304,13 +304,17 @@ describe("AzureAuth's request", () => {
       "ARM_TENANT_ID",
       "ARM_SUBSCRIPTION_ID",
       "ARM_USE_CLI",
+      "ARM_USE_MSI",
       "ARM_ENVIRONMENT",
       "ARM_CLIENT_ID",
       "ARM_CLIENT_SECRET",
       "ARM_CLIENT_CERTIFICATE_PATH",
+      "ARM_CLIENT_CERTIFICATE",
+      "ARM_CLIENT_CERTIFICATE_PASSWORD",
       "AZURE_CLIENT_ID",
       "AZURE_CLIENT_SECRET",
       "AZURE_CLIENT_CERTIFICATE_PATH",
+      "AZURE_CLIENT_CERTIFICATE_PASSWORD",
       "AZURE_AUTH_TYPE",
       "AZURE_PRINCIPAL_NAME",
       "AZURE_PRINCIPAL_OBJECT_ID",
@@ -2455,13 +2459,17 @@ describe("AzureAuth against the fake", () => {
     })
   })
 
-  it("gives a run that names it in envFrom its secret, tenant and subscription, and no run the machine's Azure names", async () => {
+  it("gives a run that names it in envFrom its secret, tenant and subscription, and no run the machine's Azure names, its certificate and managed identity switch among them", async () => {
     const machine = {
       ARM_CLIENT_SECRET: "fake-machine-secret",
       AZURE_CONFIG_DIR: "/home/someone/.azure-fake",
       AZURE_SUBSCRIPTION_ID: "fake-machine-subscription",
       ARM_CLIENT_ID: "fake-machine-client",
       AZURE_CLIENT_CERTIFICATE_PATH: "/home/someone/fake-machine.pem",
+      AZURE_CLIENT_CERTIFICATE_PASSWORD: "fake-machine-certificate-password",
+      ARM_CLIENT_CERTIFICATE: "fake-machine-certificate",
+      ARM_CLIENT_CERTIFICATE_PASSWORD: "fake-machine-certificate-password",
+      ARM_USE_MSI: "true",
     }
     const { given, without, started } = await trusted(
       [
