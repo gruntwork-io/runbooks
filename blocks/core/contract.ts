@@ -456,6 +456,7 @@ export type ResumedCheck =
 
 export interface ResumedRun {
   readonly env: RunEnv
+  /** A repository's `branch` is the one the session last left it on, which a later block may have changed. */
   readonly repository: Option.Option<RepositoryRef>
   readonly findings?: Schema.Json
   readonly namedRepository?: RepositoryRef
