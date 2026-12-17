@@ -185,7 +185,7 @@ export function savedOwnedOf(
     output,
     files: owned,
     ...(keeps.length === 0 ? {} : { kept: keeps }),
-    ...(cut || owned.length < files.size ? { cut: true as const } : {}),
+    ...(cut || owned.length < files.size || keeps.length < kept.size ? { cut: true as const } : {}),
   }
 }
 

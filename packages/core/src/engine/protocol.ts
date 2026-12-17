@@ -1980,7 +1980,15 @@ export const NextFiles = Schema.Struct({
   edited: Schema.optionalKey(LineCount),
   held: Schema.optionalKey(LineCount),
   kept: Schema.optionalKey(LineCount),
-  waits: Schema.optionalKey(Schema.Literals(["agentChange", "autoAcceptOff", "noPersonChange"])),
+  waits: Schema.optionalKey(
+    Schema.Literals([
+      "instructionMode",
+      "agentChange",
+      "autoAcceptOff",
+      "noPersonChange",
+      "lastRunFailed",
+    ]),
+  ),
 }).check(
   Schema.makeFilter((next: NextFilesCounts) =>
     next.total < next.files.length
