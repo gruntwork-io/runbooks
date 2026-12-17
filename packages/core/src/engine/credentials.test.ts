@@ -59,10 +59,17 @@ import { LIMITS as PLUGIN_LIMITS } from "../plugin/transport.ts"
 import type { FileSystem } from "../services/FileSystem.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
+import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
+import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { unchangedSystemTrust } from "../test-utils/TestSystemTrust.ts"
 import { makeRecordingSpawner, type RecordedSpawn } from "../test-utils/TestSpawner.ts"
 import { TOY_PICKER, TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
-import { clearRegisteredSecrets, registerSecret } from "../domain/vcs/redact.ts"
+import {
+  clearRegisteredSecrets,
+  compiledListCount,
+  redactor,
+  registerSecret,
+} from "../domain/vcs/redact.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
 import {
   makeCredentials,
@@ -80,7 +87,7 @@ import {
   Forbidden,
   UnknownApproval,
 } from "./protocol.ts"
-import type { FormValues } from "./session.ts"
+import { type FormValues, SessionWork } from "./session.ts"
 import { SettingsStore } from "./settings.ts"
 import type { MethodLookView } from "../credential/lifecycle.ts"
 import { MAX_BLOCK_MARKDOWN_CHARS } from "../document/markdown.ts"
@@ -10251,5 +10258,102 @@ describe("a credential block in instruction mode", () => {
           yield* rb.until("cloud", "SignedOut")
         }),
     )
+  })
+})
+
+describe("the redactor's lists a session compiles from the values it holds", () => {
+  const OWN = "tok-own-SECRET-0042"
+  const LEAKS = '<CloudLogin id="cloud" />'
+  const leaking = cloud({
+    detect: () => Effect.fail(credentialError("accessDenied", `Refused ${OWN}.`)),
+  })
+
+  it("drops every list when a session closes, and an open session compiles its own again and still masks what it holds", async () => {
+    const counts: number[] = []
+    const shown: string[] = []
+    await withCloud(
+      LEAKS,
+      { cloud: leaking },
+      (rb) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          yield* rb.until("cloud", "SignedOut")
+          shown.push(JSON.stringify(yield* rb.view("cloud")))
+          const other = yield* engine.openSession({ path: RUNBOOK })
+          if (other._tag !== "Opened") throw new Error("The second session did not open.")
+          counts.push(compiledListCount())
+          yield* engine.closeSession({ session: other.session.session })
+          counts.push(compiledListCount())
+          shown.push(JSON.stringify(yield* rb.view("cloud")))
+          counts.push(compiledListCount())
+        }),
+      { processEnvironment: { CLOUD_TOKEN: OWN } },
+    )
+    expect(counts.map((count) => count > 0)).toEqual([true, false, true])
+    expect(shown.map((view) => [view.includes(OWN), view.includes(`Refused [REDACTED].`)])).toEqual(
+      [
+        [false, true],
+        [false, true],
+      ],
+    )
+  })
+
+  it("leaves none once the session of a signed-in block that holds a sensitive value closes, though closing shows its state once more", async () => {
+    const counts: number[] = []
+    await withCloud(
+      runbookOf(
+        '<Form id="config">\n```yaml\n- name: token\n  type: string\n  sensitive: true\n  default: tok-FAKE-1\n```\n</Form>',
+        '<CloudLogin id="cloud" account="111" region="{{ .inputs.token }}" inputsId="config" />',
+      ),
+      { cloud: followingItsRolePin },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          expect(JSON.stringify(yield* rb.view("cloud"))).not.toContain("tok-FAKE-1")
+          counts.push(compiledListCount())
+        }),
+    )
+    counts.push(compiledListCount())
+    expect([counts[0]! > 0, counts[1]]).toEqual([true, 0])
+  })
+
+  it("drops every list when a session fails while it opens", async () => {
+    redactor([OWN])(OWN)
+    const before = compiledListCount()
+    const failed = await Effect.runPromise(
+      Effect.exit(
+        Effect.provideService(
+          Effect.gen(function* () {
+            return yield* (yield* Engine).openSession({ path: RUNBOOK })
+          }),
+          SessionWork,
+          {
+            decided: () => {
+              throw new Error("The session's first status fails.")
+            },
+            read: () => {},
+            reloaded: () => {},
+          },
+        ).pipe(
+          Effect.provide(
+            Engine.layer({
+              registry: TOY_REGISTRY,
+              appVersion: "0.31.0",
+              workingFolders: "/work",
+              stateFolders: "/state",
+              processEnvironment: {},
+            }),
+          ),
+          Effect.provide(testCredentialProviders({ cloud: leaking }, [])),
+          Effect.provide(testSettingsStore({})),
+          Effect.provide(makeTestBoilerplate()),
+          Effect.provide(makeTestGitClient()),
+          Effect.provide(testSessionStore({})),
+          Effect.provide(makeTestFileSystem({ [RUNBOOK]: LEAKS })),
+          Effect.provideService(Caller, { origin: "person" }),
+        ),
+      ),
+    )
+    expect([before > 0, failed._tag, compiledListCount()]).toEqual([true, "Failure", 0])
   })
 })

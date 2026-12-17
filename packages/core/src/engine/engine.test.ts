@@ -4764,6 +4764,95 @@ describe("an agent's run awaiting approval", () => {
     },
   )
 
+  const chainOf = (forms: ReadonlyArray<string>) =>
+    [
+      withFields(`<Form id="${forms[0]}">`, ["- name: f0", "  type: string", "  default: a"]),
+      ...forms
+        .slice(1)
+        .map((form, at) =>
+          withFields(`<Form id="${form}" inputsId="${forms[at]}">`, [
+            `- name: ${at === forms.length - 2 ? "region" : `f${at + 1}`}`,
+            "  type: string",
+            `  default: "{{ .f${at} }}${at === forms.length - 2 ? "-prod" : ""}"`,
+          ]),
+        ),
+      `<Run id="deploy" command="record" inputsId="${forms.at(-1)}" />`,
+    ].join("\n\n")
+
+  const askedThrough = (forms: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      const view = yield* open
+      const rb = yield* commandsFor(view)
+      const resolve = yield* resolving(view)
+      yield* rb.trust
+      for (const form of forms) {
+        yield* asAgent(rb.confirm(form))
+        yield* asAgent(rb.run(form))
+      }
+      return { rb, resolve, approval: awaiting(yield* asAgent(rb.run("deploy"))) }
+    })
+
+  it("starts an agent's run of a block that reads a form whose default reads another, unchanged, on Approve", async () => {
+    const { script, seen } = recorder()
+    await withEngine(
+      chainOf(["base", "config"]),
+      { record: script },
+      Effect.gen(function* () {
+        const { rb, resolve, approval } = yield* askedThrough(["base", "config"])
+        yield* resolve(approval, true)
+        expect(statusOf((yield* rb.wait("deploy")).block)).toEqual({
+          _tag: "Done",
+          outcome: "success",
+        })
+        expect(seen).toEqual([{ region: "a-prod" }])
+      }),
+      "person",
+      memorySessionDatabase(),
+      AGENTS,
+    )
+  })
+
+  it.each([
+    ["two forms away, by the person", ["base", "config"], "person"],
+    ["two forms away, by the agent", ["base", "config"], "agent"],
+    ["three forms away, by the person", ["root", "base", "config"], "person"],
+  ] as const)(
+    "withdraws an agent's approval once a form its form's defaults read changes, %s, starting nothing, and asks the person again for the agent's next run, which reads the new value",
+    async (_, forms, by) => {
+      const { script, seen } = recorder()
+      await withEngine(
+        chainOf(forms),
+        { record: script },
+        Effect.gen(function* () {
+          const { rb, resolve, approval } = yield* askedThrough(forms)
+          const recording = yield* rb.record
+          const edit = rb.set(forms[0], { f0: "b" })
+          yield* by === "agent" ? asAgent(edit) : edit
+          expect((yield* rb.task("deploy")).approval).toBeUndefined()
+          expect((yield* Effect.flip(resolve(approval, true)))._tag).toBe("UnknownApproval")
+          expect(seen).toEqual([])
+          const next = awaiting(yield* asAgent(rb.run("deploy")))
+          yield* resolve(next, true)
+          yield* rb.wait("deploy")
+          yield* rb.close
+          expect([
+            approvalsIn(yield* Fiber.join(recording)).filter((event) => "resolved" in event),
+            seen,
+          ]).toEqual([
+            [
+              { resolved: approval, approved: false },
+              { resolved: next, approved: true },
+            ],
+            [{ region: "b-prod" }],
+          ])
+        }),
+        "person",
+        memorySessionDatabase(),
+        AGENTS,
+      )
+    },
+  )
+
   it("holds no approval in a session it resumes: closing withdrew it, and none is saved", async () => {
     const database = memorySessionDatabase()
     const approval = await withEngine(
