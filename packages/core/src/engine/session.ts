@@ -287,7 +287,9 @@ import { filesOnDiskOf, sameFiles } from "./filesOnDisk.ts"
 import { readersOfOutsideState } from "./outsideState.ts"
 import { trustChangesOf } from "./rememberedTrust.ts"
 import {
+  draftEnv,
   draftNextRun,
+  envExports,
   envOutputs,
   lookupFrom,
   nextRunProblems,
@@ -5725,11 +5727,27 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           viewDrawn: readsViewData(slot.node),
         })
       : credentialInstructionOf(slot)
-    return written?.map((step) => {
+    return (written === undefined ? undefined : withEnvExports(slot, written))?.map((step) => {
       if (step.kind !== "text") return step
       const tree = blockMarkdownTree(step.markdown)
       return tree === undefined ? step : { ...step, tree }
     })
+  }
+
+  const withEnvExports = (slot: Slot, written: Instruction): Instruction => {
+    const env = slot.node.shared.env
+    if (env === undefined || Option.isNone(slot.runnable)) return written
+    const drafted = draftEnv(env, referenceReaderOf(slot))
+    const exported = drafted === undefined ? undefined : envExports(drafted)
+    if (exported === undefined) return written
+    const steps: Instruction = [
+      { kind: "code", language: "bash", code: exported.code },
+      ...exported.notes.map((markdown): Instruction[number] => ({ kind: "text", markdown })),
+    ]
+    const first = written.findIndex((step) => step.kind === "code")
+    return first < 0
+      ? [...written, ...steps]
+      : [...written.slice(0, first), ...steps, ...written.slice(first)]
   }
 
   const labelsFor = (slot: Slot): TaskLabels | undefined => {
