@@ -9,6 +9,8 @@ import { sameAsWritten } from "./sameFile.ts"
 
 export type Owned = ReadonlyMap<string, string>
 
+export const NO_FILE_HASH = "0".repeat(64)
+
 /** What a person's file and the template's render of it were, as a keep is checked against. */
 export interface Sides {
   readonly rendered: string
@@ -156,6 +158,7 @@ const editedOn = (
   if (disk._tag === "Absent") return folderExists && owned.has(at) ? "deleted" : undefined
   const hash = owned.get(at)
   if (hash === undefined) return cut ? "untracked" : "wasThere"
+  if (hash === NO_FILE_HASH) return "untracked"
   return disk._tag === "Read" && hash === disk.hash ? undefined : "changed"
 }
 
