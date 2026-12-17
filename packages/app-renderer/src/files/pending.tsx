@@ -440,7 +440,9 @@ function SidesBody({ file, yours }: { readonly file: NextFile; readonly yours: b
     )
   return (
     <>
-      {yours ? (
+      {file.edited === "deleted" ? (
+        <p className="pending-missing">Yours: no file. You deleted it.</p>
+      ) : yours ? (
         <SideCard
           side="yours"
           lines={sides.yours}

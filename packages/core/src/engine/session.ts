@@ -306,7 +306,7 @@ import { type Held, hold, redacted, reveal, visible } from "./held.ts"
 import type { Linked, LinkLookup, ValueRender } from "./linked.ts"
 import type { Copied, CopyFailed, RunFiles, RunWrote } from "./runFiles.ts"
 import { boundedRead, viewInputOf, viewReadKey } from "./viewData.ts"
-import type { NextFilesRead, Owned } from "../domain/files/nextFiles.ts"
+import { NO_FILE_HASH, type NextFilesRead, type Owned } from "../domain/files/nextFiles.ts"
 import {
   type Keeps,
   keptAfter,
@@ -575,23 +575,47 @@ const wroteOf = (run: Run): Wrote => ({
   written: run.written,
 })
 
-interface Written {
+interface Owning {
   readonly output: string
   readonly files: Owned
   readonly cut?: true
   readonly kept: Keeps
 }
 
+type Written = Owning | { readonly seeded: ReadonlyArray<string> }
+
 const NOTHING_OWNED: Owned = new Map()
 
-const ownedIn = (written: Written | undefined, output: string): Owned =>
-  written?.output === output ? written.files : NOTHING_OWNED
+const insideOutput = (file: string, output: string): string | undefined => {
+  const relative = nodePath.relative(output, file)
+  return relative === "" ||
+    relative === ".." ||
+    relative.startsWith(`..${nodePath.sep}`) ||
+    nodePath.isAbsolute(relative)
+    ? undefined
+    : relative.split(nodePath.sep).join("/")
+}
+
+const ownedIn = (written: Written | undefined, output: string): Owned => {
+  if (written === undefined) return NOTHING_OWNED
+  if ("seeded" in written)
+    return new Map(
+      written.seeded.flatMap((file) => {
+        const at = insideOutput(file, output)
+        return at === undefined ? [] : [[at, NO_FILE_HASH] as const]
+      }),
+    )
+  return written.output === output ? written.files : NOTHING_OWNED
+}
+
+const writtenIn = (written: Written | undefined, output: string) =>
+  written !== undefined && "output" in written && written.output === output ? written : undefined
 
 const keepsIn = (written: Written | undefined, output: string): Keeps =>
-  written?.output === output ? written.kept : NOTHING_KEPT
+  writtenIn(written, output)?.kept ?? NOTHING_KEPT
 
 const wasCut = (written: Written | undefined, output: string): boolean =>
-  written?.output === output && written.cut === true
+  writtenIn(written, output)?.cut === true
 
 const cutIn = (written: Written | undefined, output: string): { readonly cut?: true } =>
   wasCut(written, output) ? { cut: true } : {}
@@ -1944,12 +1968,15 @@ function savedRunOf(run: Run): SavedRun {
   }
 }
 
-const savedWrittenOf = ({ output, files, cut, kept }: Written): SavedOwned =>
+const savedWrittenOf = ({ output, files, cut, kept }: Owning): SavedOwned =>
   savedOwnedOf(output, files, cut === true, kept)
 
-const restoredWritten = (saved: SavedOwned | undefined): Written | undefined =>
+const restoredWritten = (
+  saved: SavedOwned | undefined,
+  files: ReadonlyMap<string, FileChange["change"]>,
+): Written =>
   saved === undefined
-    ? undefined
+    ? { seeded: Array.from(files, ([file, change]) => (change === "deleted" ? [] : [file])).flat() }
     : {
         output: saved.output,
         files: new Map(saved.files),
@@ -1965,15 +1992,16 @@ const savedResetOf = (wrote: Wrote): SavedRun => ({
   ),
 })
 
-const restoredWrote = (saved: SavedRun, owned: SavedOwned | undefined): Wrote | undefined =>
-  saved._tag === "Reset"
-    ? {
-        run: crypto.randomUUID(),
-        files: new Map((saved.files ?? []).map(({ path: file, change }) => [file, change])),
-        filesTruncated: saved.filesTruncated === true,
-        written: restoredWritten(owned),
-      }
-    : undefined
+const restoredWrote = (saved: SavedRun, owned: SavedOwned | undefined): Wrote | undefined => {
+  if (saved._tag !== "Reset") return undefined
+  const files = new Map((saved.files ?? []).map(({ path: file, change }) => [file, change]))
+  return {
+    run: crypto.randomUUID(),
+    files,
+    filesTruncated: saved.filesTruncated === true,
+    written: restoredWritten(owned, files),
+  }
+}
 
 function restoredRun(slot: Slot, saved: SavedRun, owned: SavedOwned | undefined): Run | undefined {
   if (Option.isNone(slot.runnable)) return undefined
@@ -1989,17 +2017,18 @@ function restoredRun(slot: Slot, saved: SavedRun, owned: SavedOwned | undefined)
   ): Run => {
     const log = makeWindow(RUN_LOG, kept.omitted)
     log.push(kept.lines)
+    const files = new Map((touched.files ?? []).map(({ path: file, change }) => [file, change]))
     return {
       id: decodeRunId(crypto.randomUUID()),
       slot,
       log,
       flushed: log.start(),
       state,
-      files: new Map((touched.files ?? []).map(({ path: file, change }) => [file, change])),
+      files,
       filesTruncated: touched.filesTruncated === true,
       findings: restoredFindings(slot, kept.findings),
       plan: restoredPlan(kept.plan),
-      written: restoredWritten(owned),
+      written: restoredWritten(owned, files),
       origin: undefined,
       awaitsCheck:
         state._tag === "Done" &&
@@ -2870,7 +2899,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             (run === undefined ? records.get(slot.index)?.wrote?.written : run.written) ?? null
           if (slot.node.class === "task" && written !== last.written)
             write(
-              written === null
+              written === null || "seeded" in written
                 ? saver.drop(slot.id, "owned")
                 : saver.put(slot.id, { kind: "owned", payload: savedWrittenOf(written) }, files),
               mark({ written }),
@@ -4704,9 +4733,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     })
 
   const readyForPerson = (slot: Slot): boolean =>
-    trust._tag === "Trusted" &&
-    !keptDone(slot, statusOf(slot)) &&
-    (notReady(slot) ?? unsubmittedFor(slot, "person") ?? reviewFor(slot, "person")) === undefined
+    trust._tag === "Trusted" && !keptDone(slot, statusOf(slot))
 
   const autoAcceptable = (slot: Slot): boolean => {
     const since = records.get(slot.index)?.readsChanged

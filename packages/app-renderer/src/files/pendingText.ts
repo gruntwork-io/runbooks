@@ -76,7 +76,7 @@ export const summaryOf = (
   ),
 })
 
-type Kind = "changed" | "wasThere" | "untracked" | "removed" | "unreadable"
+type Kind = "changed" | "deleted" | "wasThere" | "untracked" | "removed" | "unreadable"
 
 const kindOf = (file: NextFile): Kind =>
   file.diff._tag === "Unreadable"
@@ -89,6 +89,10 @@ const HELD_BECAUSE: Readonly<Record<Kind, readonly [one: string, many: string]>>
   changed: [
     "you changed it since the block wrote it",
     "you changed them since the block wrote them",
+  ],
+  deleted: [
+    "you deleted it since the block wrote it",
+    "you deleted them since the block wrote them",
   ],
   wasThere: [
     "it was here before the block first wrote it",
@@ -117,9 +121,14 @@ const policyLine = (next: NextFiles, choice: EditedFiles): string | undefined =>
   const edited = next.files.filter((file) => file.edited !== undefined && !isKept(file))
   if (choice === "mine" || edited.length === 0) return undefined
   const names = nameList(edited, Math.max((next.edited ?? 0) - (next.kept ?? 0), edited.length))
-  const which = edited.every((file) => file.edited === "changed")
-    ? "which you changed"
-    : "that you changed or that were already there"
+  const anyDeleted = edited.some((file) => file.edited === "deleted")
+  const which = edited.every((file) => file.edited === "changed" || file.edited === "deleted")
+    ? anyDeleted
+      ? "which you changed or deleted"
+      : "which you changed"
+    : anyDeleted
+      ? "that you changed or deleted, or that were already there"
+      : "that you changed or that were already there"
   return choice === "ask"
     ? `Accept all holds ${names}, ${which}, and asks you`
     : `Accept all writes the template's files over ${names}, ${which}`
@@ -235,6 +244,7 @@ const linesDiffer = (count: number): string =>
 export function heldNote(file: NextFile): string | undefined {
   if (file.diff._tag === "Unreadable") return undefined
   if (file.change === "deleted") return "You changed it, and the template no longer makes it."
+  if (file.edited === "deleted") return "You deleted it."
   if (file.edited === "wasThere") return "Was here before the block first wrote it."
   if (file.edited === "untracked")
     return "The block lost its record of what it wrote, so it can't tell if you changed this file."
@@ -253,12 +263,16 @@ export const plainNote = (file: NextFile): string =>
 export const overwriteNote = (file: NextFile): string =>
   file.change === "deleted"
     ? "You changed it. Accept removes it."
-    : "You changed it. Accept writes the template's file over it."
+    : file.edited === "deleted"
+      ? "You deleted it. Accept writes the template's file again."
+      : "You changed it. Accept writes the template's file over it."
 
 export const keptNote = (file: NextFile): string =>
   file.change === "deleted"
     ? "Yours stays. The template no longer makes it."
-    : "Yours stays. The template's, not written:"
+    : file.edited === "deleted"
+      ? "Yours stays deleted. The template's, not written:"
+      : "Yours stays. The template's, not written:"
 
 export interface SideLine {
   readonly text: string
