@@ -1124,7 +1124,8 @@ class Parse {
       const value = attributeValue(attribute.value)
       if (value !== undefined) props[attribute.name] = value
     }
-    const children = name === "details" ? this.detailsChildren(node) : this.children(node)
+    const children =
+      name === "details" ? this.detailsChildrenUnwrappingSummary(node) : this.children(node)
     const [only, ...more] = children
     return {
       type: node.type,
@@ -1137,7 +1138,7 @@ class Parse {
     }
   }
 
-  private detailsChildren(node: MdxNode): TreeNode[] {
+  private detailsChildrenUnwrappingSummary(node: MdxNode): TreeNode[] {
     const [first, ...rest] = node.children ?? []
     const [summary, ...after] = first?.type === "paragraph" ? (first.children ?? []) : []
     if (first === undefined || summary?.type !== "mdxJsxTextElement" || summary.name !== "summary")
@@ -1340,7 +1341,8 @@ class Parse {
     const ownRead =
       block.class === "task" && block.scripts !== undefined && Result.isFailure(props) ? {} : input
     const unfilled: ReadonlyArray<string> = block.class === "display" ? (block.asWritten ?? []) : []
-    const filled: ReadonlyArray<string> = block.class === "task" ? (block.filled ?? []) : []
+    const filled: ReadonlyArray<string> =
+      block.class === "task" ? (block.filledByRunbooks ?? []) : []
     const inputs = new Map<string, WrittenInput>()
     const templates: FilledTemplate[] = []
     const read = new Set<string>()

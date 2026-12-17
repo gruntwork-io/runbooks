@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Redacted, Result, Schema } from "effect"
+import { Result, Schema } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import { type FieldValue, type FormSpec, LengthRule } from "@runbooks/blocks-core/form"
 import { INVISIBLE_CHARACTER } from "../document/invisible.ts"
@@ -23,9 +23,8 @@ import {
   savedValuesOf,
   sectionsOf,
   unreviewedOf,
-  valuesOf,
 } from "./form.ts"
-import { hold } from "./held.ts"
+import { hold, reveal } from "./held.ts"
 import { linkedValue } from "./linked.ts"
 import { LIMITS } from "./protocol.ts"
 
@@ -532,7 +531,7 @@ describe("a field the block's view sets", () => {
   it("takes a person's value, the window's on its view's behalf, which needs no review", () => {
     const entered = enter(form(), { region: "eu-west-1", note: "n" }, "person", NONE)
     expect(entered.rejected).toEqual({})
-    expect(valuesOf(entered.form, NONE).get("region")?.pipe(Redacted.value)).toBe("eu-west-1")
+    expect(given(entered.form)["region"]).toBe("eu-west-1")
     expect(
       fieldViews(entered.form, NONE).map((view) => [view.name, view.readOnly, view.reviewed]),
     ).toEqual([
@@ -548,8 +547,8 @@ describe("a field the block's view sets", () => {
     expect(entered.rejected).toEqual({
       region: '"region" is set by the block\'s view in the window, not by an agent.',
     })
-    expect(valuesOf(entered.form, NONE).get("region")?.pipe(Redacted.value)).toBe("eu-west-1")
-    expect(valuesOf(entered.form, NONE).get("note")?.pipe(Redacted.value)).toBe("n")
+    expect(given(entered.form)["region"]).toBe("eu-west-1")
+    expect(given(entered.form)["note"]).toBe("n")
   })
 
   it("is read-only as locked, not as set by the view, when the runbook locks it too", () => {
@@ -568,9 +567,7 @@ describe("a field only the person sets", () => {
   it("takes the person's value in the window's form, which draws it as any other, and needs no agent's review", () => {
     const entered = enter(form(), { checkout: "/home/me/infra", note: "n" }, "person", NONE)
     expect(entered.rejected).toEqual({})
-    expect(valuesOf(entered.form, NONE).get("checkout")?.pipe(Redacted.value)).toBe(
-      "/home/me/infra",
-    )
+    expect(given(entered.form)["checkout"]).toBe("/home/me/infra")
     expect(
       fieldViews(entered.form, NONE).map((view) => [
         view.name,
@@ -591,10 +588,8 @@ describe("a field only the person sets", () => {
     expect(entered.rejected).toEqual({
       checkout: '"checkout" is set by the person, in the window, not by an agent.',
     })
-    expect(valuesOf(entered.form, NONE).get("checkout")?.pipe(Redacted.value)).toBe(
-      "/home/me/infra",
-    )
-    expect(valuesOf(entered.form, NONE).get("note")?.pipe(Redacted.value)).toBe("n")
+    expect(given(entered.form)["checkout"]).toBe("/home/me/infra")
+    expect(given(entered.form)["note"]).toBe("n")
   })
 
   it("is read-only as locked, and no longer the person's alone, when the runbook locks it too", () => {
@@ -630,10 +625,7 @@ describe("the values a reader gets", () => {
       "token",
       "port",
     ])
-    const values = Object.fromEntries(
-      Array.from(valuesOf(form, NONE), ([name, value]) => [name, Redacted.value(value)]),
-    )
-    expect(values).toEqual({ count: "", region: "", token: "", port: "", name: "web" })
+    expect(given(form)).toEqual({ count: "", region: "", token: "", port: "", name: "web" })
   })
 })
 
@@ -808,7 +800,7 @@ const sourcesOf = (
 
 const given = (form: Form, sources: FormSources = NONE) =>
   Object.fromEntries(
-    Array.from(valuesOf(form, sources), ([name, value]) => [name, Redacted.value(value)]),
+    Array.from(heldValuesOf(form, sources), ([name, held]) => [name, reveal(held)]),
   )
 
 const viewOf = (form: Form, name: string, sources: FormSources = NONE) =>

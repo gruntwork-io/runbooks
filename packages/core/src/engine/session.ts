@@ -82,7 +82,7 @@ import {
   viewPropsSchema,
 } from "@runbooks/blocks-core/registry"
 import { type Blocker, BlockStatus, type Outcome } from "@runbooks/blocks-core/status"
-import { withoutValues } from "@runbooks/blocks-core/template"
+import { withoutSensitiveValues } from "@runbooks/blocks-core/template"
 import {
   CredentialAction,
   holdsRun,
@@ -260,7 +260,6 @@ import {
   resumeValues,
   savedValuesOf,
   unreviewedOf,
-  valuesOf,
 } from "./form.ts"
 import {
   type CredentialSlot,
@@ -461,7 +460,7 @@ interface Wait {
   readonly target: number
   readonly blocker: Extract<Blocker, { _tag: "WaitingFor" }>
   readonly outputsOnly: boolean
-  readonly templated: boolean
+  readonly onlyTemplated: boolean
 }
 
 interface Runnable {
@@ -1621,14 +1620,14 @@ function slotsOf(document: RunbookDocument): ReadonlyArray<Slot> {
           target: edge.to,
           blocker: { _tag: "WaitingFor", block: target, capability },
           outputsOnly,
-          templated: fromTemplate,
+          onlyTemplated: fromTemplate,
         })
       else {
         const wait = waits[seen]!
         waits[seen] = {
           ...wait,
           outputsOnly: wait.outputsOnly && outputsOnly,
-          templated: wait.templated && fromTemplate,
+          onlyTemplated: wait.onlyTemplated && fromTemplate,
         }
       }
     }
@@ -3100,19 +3099,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     )
   }
 
-  const enteredInPlace = (slot: Slot, { target, outputsOnly, templated }: Wait): boolean => {
+  const enteredInPlace = (slot: Slot, { target, outputsOnly, onlyTemplated }: Wait): boolean => {
     const read = slot.readsOutputs.find(({ index }) => index === target)
     return (
       outputsOnly &&
       read !== undefined &&
-      Array.from(templated ? outputKeysHeld(slot, read.id) : read.keys).every(
+      Array.from(onlyTemplated ? outputKeysHeld(slot, read.id) : read.keys).every(
         (key) => enteredOf(slot, read.id, key) !== undefined,
       )
     )
   }
 
-  const armTakesNoRead = (slot: Slot, { templated, blocker }: Wait): boolean =>
-    templated && outputKeysHeld(slot, blocker.block).size === 0
+  const armTakesNoRead = (slot: Slot, { onlyTemplated, blocker }: Wait): boolean =>
+    onlyTemplated && outputKeysHeld(slot, blocker.block).size === 0
 
   const blockersOf = (slot: Slot): ReadonlyArray<Blocker> => {
     const waiting = slot.waits
@@ -3283,14 +3282,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     ...inputsReadBy(node, blockIndices).map(({ index }) => index),
     node.index,
   ]
-
-  const valuesFor = (slot: Slot): TaskValues =>
-    new Map(
-      valueSourcesOf(slot.node).flatMap((index) => {
-        const form = readFormAt(index)
-        return form === undefined ? [] : Array.from(valuesOf(form, formSourcesOf(index)))
-      }),
-    )
 
   const inheritsAt = (index: number): boolean => {
     const node = document.blocks[index]
@@ -3785,7 +3776,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     )
     return refused === undefined
       ? undefined
-      : new TaskFailed({ message: withoutValues(refused.message, reads.values, reads.outputs) })
+      : new TaskFailed({ message: withoutSensitiveValues(refused.message, reads) })
   }
 
   const nextRunDraftOf = (node: BlockNode): NextRunDraft | undefined => {
@@ -3991,6 +3982,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   }
 
   const readsFor = (slot: Slot): TaskReads => {
+    const reader = referenceReaderOf(slot)
+    const { values: held, pending } = formValuesOf(slot.node)
+    const values: TaskValues = new Map(
+      Array.from(held, ([name, value]) => [name, Redacted.make(reveal(value))] as const),
+    )
     const outputs: BlockOutputs = new Map(
       slot.readsOutputs.flatMap((read) => {
         const target = slotAt.get(read.index)
@@ -4008,9 +4004,24 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       }),
     )
     return {
-      values: valuesFor(slot),
-      pending: formValuesOf(slot.node).pending,
+      values,
+      notDone: pending,
       outputs,
+      sensitive: {
+        values: new Set(
+          Array.from(held).flatMap(([name, value]) => (value.sensitive ? [name] : [])),
+        ),
+        outputs: new Map(
+          Array.from(outputs, ([block, keys]) => [
+            block,
+            new Set(
+              Array.from(keys.keys()).filter(
+                (key) => reader({ _tag: "Output", block, key }, false).sensitive,
+              ),
+            ),
+          ]),
+        ),
+      },
       files: texts.get(slot.index) ?? NO_FILES,
       fileBytes: fileBytes.get(slot.index) ?? NO_FILE_BYTES,
     }

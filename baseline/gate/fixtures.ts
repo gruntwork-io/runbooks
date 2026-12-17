@@ -20,12 +20,33 @@ const RUN_TIMEOUT_MILLIS = 45 * 60_000
 
 const LOG_TAIL_LINES = 40
 
+const REAL_CREDENTIALS = "RUNBOOKS_REAL_CREDENTIALS"
+const OUTSIDE_CI = "outside CI (`GITHUB_ACTIONS` isn't `true`)"
+
 export const FIXTURE_FOLDERS: ReadonlyArray<string> = FIXTURES.map((file) => path.dirname(file))
 
 export function realEnvironment(
   env: Readonly<Record<string, string | undefined>>,
 ): Record<string, string | undefined> {
   return Object.fromEntries(Object.entries(env).filter(([name]) => name !== FAKE_CREDENTIALS))
+}
+
+export function refusalOutsideCi(
+  env: Readonly<Record<string, string | undefined>>,
+): string | undefined {
+  if (env.GITHUB_ACTIONS === "true" || env[REAL_CREDENTIALS] === "1") return undefined
+  return [
+    `The baseline's fixtures don't run ${OUTSIDE_CI}. They sign in with the real logins on this machine: the sign-in plugins run without the fakes, with your HOME, so they read your own AWS, gh and glab logins.`,
+    "`bun test baseline/step3Fixtures.test.ts` runs each block's fixtures with fake sign-ins.",
+    `\`${REAL_CREDENTIALS}=1 just test-runbooks\` runs them with the real logins on purpose.`,
+  ].join("\n")
+}
+
+export function skippedLineOutsideCi(
+  env: Readonly<Record<string, string | undefined>>,
+): string | undefined {
+  if (refusalOutsideCi(env) === undefined) return undefined
+  return `Skipped the baseline's fixtures: ${OUTSIDE_CI} they sign in with the real logins on this machine. \`${REAL_CREDENTIALS}=1 just test-runbooks\` runs them.`
 }
 
 export function fixturePatches(
@@ -290,8 +311,18 @@ export function main(wanted: ReadonlyArray<string>, options: GateOptions): GateR
   }
 }
 
-if (import.meta.main)
-  process.exitCode = main(process.argv.slice(2), {
-    env: process.env,
-    runCli: runCliFromSource,
-  }).code
+if (import.meta.main) {
+  const args = process.argv.slice(2)
+  const refusal = refusalOutsideCi(process.env)
+  if (args[0] === "--skipped-line") {
+    const line = skippedLineOutsideCi(process.env)
+    if (line !== undefined) console.log(line)
+  } else if (refusal !== undefined) {
+    console.error(refusal)
+    process.exitCode = 1
+  } else if (args[0] !== "--refuse-only")
+    process.exitCode = main(args, {
+      env: process.env,
+      runCli: runCliFromSource,
+    }).code
+}
