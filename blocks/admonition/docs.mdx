@@ -74,7 +74,7 @@ variables:
 />
 `````
 
-Until the form is first submitted, the admonition shows the values it started with, as other blocks get them, and then each change as the user makes it. A list of ids reads each form in turn, a later one's field over an earlier one's. A value that isn't there yet, such as an output of a block that hasn't run, shows as written, and an empty one as empty. The admonition waits for nothing: it shows its text at once and fills it in as the values come. An `{{ if }}` chooses its text, as in [Choosing a prop's text](/authoring/inputs-and-outputs/#choosing-a-props-text).
+Until the form is first submitted, the admonition shows the values it started with, as other blocks get them, and then each change as the user makes it. In instruction mode, which has no **Submit**, it shows each change from the start. A list of ids reads each form in turn, a later one's field over an earlier one's. A value that isn't there yet, such as an output of a block that hasn't run, shows as written, and an empty one as empty. The admonition waits for nothing: it shows its text at once and fills it in as the values come. An `{{ if }}` chooses its text, as in [Choosing a prop's text](/authoring/inputs-and-outputs/#choosing-a-props-text).
 
 A [sensitive](/authoring/boilerplate/#variable-properties) field or output shows `<redacted>` in its place, and `eq` or `ne` in an `{{ if }}` compares `<redacted>`, not the value. A bare `{{ if }}` on it decides as in a `<Template>`, so the text shown tells whether it is `false`, `0` or empty. Earlier versions showed a sensitive field's value.
 

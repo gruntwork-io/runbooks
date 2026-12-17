@@ -2870,7 +2870,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   const signInFormAt = (index: number): Form | undefined => {
     const submit = records.get(index)?.form?.submit
-    return options.formValues === "live" || submit === undefined || submit.state === "never"
+    return instructionMode ||
+      options.formValues === "live" ||
+      submit === undefined ||
+      submit.state === "never"
       ? readFormAt(index)
       : submit.last
   }
@@ -2878,7 +2881,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const formReaderOf = (kind: BlockNode["class"]): ((index: number) => Form | undefined) =>
     kind === "credential" ? signInFormAt : readFormAt
 
-  const readsLive = (index: number): boolean => {
+  const submittedOrLive = (index: number): boolean => {
     const node = slotAt.get(index)?.node
     return (
       options.formValues === "live" ||
@@ -2887,6 +2890,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       submitStateOf(index) !== "never"
     )
   }
+
+  const readsLive = (index: number): boolean => instructionMode || submittedOrLive(index)
 
   const unsubmittedFor = (
     slot: Slot,
@@ -2898,7 +2903,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       case "agent":
         break
     }
-    const form = slot.reads.find(({ index }) => !readsLive(index))
+    const form = slot.reads.find(({ index }) => !submittedOrLive(index))
     return form === undefined
       ? undefined
       : { _tag: "Blocked", by: [{ _tag: "WaitingFor", block: form.id, capability: "values" }] }
@@ -4074,6 +4079,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     }
   }
 
+  const readsAsSubmitted = (slot: Slot): boolean =>
+    instructionMode &&
+    slot.node.class === "form" &&
+    slot.node._tag === "Configured" &&
+    notReady(slot) === undefined
+
   const derivedOutputChanges = (): ReadonlyArray<EngineEvent> => {
     const sentTo = Array.from(valuesSentTo)
     valuesSentTo.clear()
@@ -4090,7 +4101,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     return slots.flatMap((slot): ReadonlyArray<EngineEvent> => {
       const blockRecord = recordAt(slot.index)
       const before = blockRecord.published
-      const outputs = statusOf(slot)?._tag === "Done" ? derivedOutputs(slot) : undefined
+      const outputs =
+        statusOf(slot)?._tag === "Done" || readsAsSubmitted(slot) ? derivedOutputs(slot) : undefined
       if (outputs === undefined) {
         if (before === undefined) return []
         blockRecord.published = undefined
@@ -4189,7 +4201,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     emit: (event: EngineEvent) => void,
   ): ReadonlyArray<readonly [BlockId, Effect.Effect<void>]> =>
     slots.flatMap((slot) => {
-      if (!credentialSlotAt.has(slot.index) || startingOver.has(slot.id)) return []
+      if (instructionMode || !credentialSlotAt.has(slot.index) || startingOver.has(slot.id))
+        return []
       const started = credentials.requestOf(slot.index)
       if (started === undefined) return []
       const now = blockersOf(slot).length > 0 ? undefined : credentialRequestOf(slot)

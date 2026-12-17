@@ -90,12 +90,12 @@ each call to the app, whose settings apply.
 | AwsAuth | SSO, profile, or key UI. Captures credentials. | "Log into AWS in the `<account>` account", with the configured SSO details. No capture. |
 | GoogleAuth | Service account key, Google sign-in, or gcloud config UI. Captures credentials. | "Log into Google Cloud in the `<project>` project", noting the region, gcloud configuration, scopes, and the `gcloud auth application-default login` command. No capture. |
 | GitAuth, GitHubAuth, GitLabAuth | OAuth or token entry. Holds a token. | "Log into GitHub" or "Log into GitLab", noting the scopes the block needs. For GitLab it also names `glab auth login`. No capture. |
-| Inputs | Form you fill, then Submit | Still a form, with no Submit. A form nested in a Command or Check feeds that block's `export` lines as you type. A standalone `<Inputs>` gives other blocks its starting values, since a block reads one only after its first Submit and instruction mode refuses Submit. |
+| Inputs | Form you fill, then Submit | Still a form, with no Submit. What you type in it reaches the steps that read it as you type, before you mark it as done: a form nested in a Command or Check feeds that block's `export` lines, and a standalone `<Inputs>` feeds each block that reads it. |
 | Template | Generate button. Renders boilerplate to disk. | The variable form plus a copyable `boilerplate` invocation. No files written. |
 | TemplateInline | Inline rendered preview | The rendered text as a copy block. No files written. |
 | GitClone | Clone button | A copyable `git clone` command, with a sparse-checkout note for sub-paths. A block that uses a local checkout shows a `cd` to its `prefilledRepoDir` instead. Its `env` shows first as `export` lines: see [Filling in values](#filling-in-values). |
 | GitPullRequest, GitHubPullRequest, GitLabMergeRequest | Create PR or MR button | A copyable `gh pr create` or `glab mr create` command, plus a reminder to commit and push your branch first. Its `env` shows first as `export` lines: see [Filling in values](#filling-in-values). |
-| DirPicker | Cascading directory dropdowns | Its dropdowns, in a session you trusted before, and a box for the path. In any other session it says to type the path. Its `PATH` reaches other blocks only after a Submit, which instruction mode refuses, so a block that reads it shows `<PATH>`. |
+| DirPicker | Cascading directory dropdowns | Its dropdowns, in a session you trusted before, and a box for the path. In any other session it says to type the path. The path you type or pick reaches the blocks that read its `PATH` as you type it, before you mark it as done. |
 | Admonition, Iframe | Callout, embedded page | Unchanged. |
 | ShowWhen | Content shown only while another block's output has a given value | Content always shown, under a line that gives its condition. |
 
@@ -122,12 +122,9 @@ what a run started now would read, or a placeholder until there is one:
 
 Where the values come from:
 
-- **A form nested in the block**, such as the `<Inputs>` inside a Command or
-  Check, gives its values as you type them.
-- **A standalone `<Inputs>`** gives its starting values: its defaults, and
-  `<name>` for a field that has none. A block reads one only after its first
-  Submit, which instruction mode refuses, so what you type there doesn't show,
-  unless you submitted the form before you turned the mode on.
+- **A form**, the `<Inputs>` inside a Command or Check or a standalone one the
+  block reads, gives its values as you type them, and `<name>` for a field that
+  has none yet. So does a `<DirPicker>`'s `PATH`.
 - **An output of an earlier step** shows `<key>` unless that step ran before you
   turned the mode on. Instruction mode runs nothing and has no field to enter one.
   Run the step yourself, then set the variable in your own shell.
@@ -157,8 +154,9 @@ off. The bar along the bottom of the title bar, the count next to the session
 name, and Contents show how many of the steps are done.
 
 An `<Inputs>` form counts as done once you mark it, like any other step. It has
-no **Submit** in instruction mode: [Filling in values](#filling-in-values) says
-what that means for the values it gives.
+no **Submit** in instruction mode: the steps that read it get its values as you
+type them, whether or not you have marked it as done. See
+[Filling in values](#filling-in-values).
 
 The [session](/commands/sessions/) holds your marks. They come back when you
 open the runbook again, and when it reloads in [watch mode](/commands/watch/),

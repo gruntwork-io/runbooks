@@ -40,6 +40,7 @@ import {
   testCredentialProviders,
 } from "../test-utils/TestCredentialProviders.ts"
 import { eventually } from "../test-utils/eventually.ts"
+import { settle } from "../test-utils/settle.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import {
   makeHold,
@@ -48,6 +49,7 @@ import {
 } from "../test-utils/TestSessionDatabase.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
+import { SettingsStore } from "./settings.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { asCredential, asForm, asTask, statusOf } from "../test-utils/views.ts"
@@ -95,6 +97,20 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
   Run: defineTask({
     ...TOY_REGISTRY.Run,
     run: (p, input) => scripts[p.command ?? ""]?.(input) ?? Stream.empty,
+  }),
+  Show: defineTask({
+    ...TOY_REGISTRY.Run,
+    name: "Show",
+    run: () => Stream.empty,
+    instruction: (_p, reads) => [
+      {
+        kind: "text",
+        markdown: Array.from(
+          reads.values,
+          ([name, value]) => `${name}=${templateText(Redacted.value(value))}`,
+        ).join(" "),
+      },
+    ],
   }),
   Script: defineTask({
     name: "Script",
@@ -198,7 +214,7 @@ const providersOf = (
 
 const withEngine = <A, E>(
   runbook: string,
-  program: Effect.Effect<A, E, Engine | Caller | FileSystem>,
+  program: Effect.Effect<A, E, Engine | Caller | FileSystem | SettingsStore>,
   {
     scripts = {},
     providers = providersOf({}),
@@ -484,6 +500,106 @@ describe("a credential block's read of a form's latest Submit, across a reload",
       { providers, scripts: SCRIPTS },
     )
   })
+})
+
+describe("a credential block's read of a form in instruction mode", () => {
+  it("is the form as typed, after a Submit too, as a task's read is; with the mode off, it is the Submit again, while a task reads the submitted form as typed", () => {
+    const providers = providersOf({ cloud: finds })
+    return withEngine(
+      runbookOf(
+        formOf("form", ["region"]),
+        '<CloudLogin id="cloud" account="111" region="{{ .inputs.region }}" inputsId="form" />',
+        '<Show id="show" command="none" inputsId="form" />',
+      ),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const settings = yield* SettingsStore
+        yield* rb.trust
+        const signsIn = Effect.map(rb.block("cloud"), (view) =>
+          asCredential(view).instruction?.map((step) =>
+            step.kind === "text" ? step.markdown : step.kind,
+          ),
+        )
+        const shown = Effect.map(rb.block("show"), (view) => {
+          const [part] = asTask(view).instruction ?? []
+          return part?.kind === "text" ? part.markdown : undefined
+        })
+        yield* rb.set("form", { region: "eu-west-1" })
+        yield* rb.run("form")
+        expect(statusOf((yield* rb.wait("cloud")).block)).toEqual(DONE)
+        expect(yield* signsIn).toEqual(["Signs in to eu-west-1."])
+
+        yield* settings.change({ instructionMode: true })
+        yield* rb.set("form", { region: "ap-south-1" })
+        yield* eventually(signsIn, (steps) => steps?.[0] === "Signs in to ap-south-1.")
+        expect(yield* shown).toBe("region=ap-south-1")
+
+        yield* settings.change({ instructionMode: false })
+        yield* eventually(signsIn, (steps) => steps?.[0] === "Signs in to eu-west-1.")
+        expect(yield* shown).toBe("region=ap-south-1")
+      }),
+      { providers, scripts: SCRIPTS },
+    )
+  })
+
+  const staysSignedIn = (form: string, submits: boolean, signedAs: string) => {
+    const providers = providersOf({ cloud: finds })
+    return withEngine(
+      runbookOf(
+        form,
+        '<CloudLogin id="cloud" account="111" region="{{ .inputs.region }}" inputsId="form" />',
+      ),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const settings = yield* SettingsStore
+        yield* rb.trust
+        const recording = yield* rb.record
+        const signsIn = Effect.map(rb.block("cloud"), (view) =>
+          asCredential(view).instruction?.map((step) =>
+            step.kind === "text" ? step.markdown : step.kind,
+          ),
+        )
+        if (submits) {
+          yield* rb.set("form", { region: signedAs })
+          yield* rb.run("form")
+        }
+        expect(statusOf((yield* rb.wait("cloud")).block)).toEqual(DONE)
+        expect(yield* signsIn).toEqual([`Signs in to ${signedAs}.`])
+        expect(providers.opens).toEqual(["open cloud"])
+
+        yield* settings.change({ instructionMode: true })
+        yield* rb.set("form", { region: "ap-south-1" })
+        yield* eventually(signsIn, (steps) => steps?.[0] === "Signs in to ap-south-1.")
+        yield* settle
+        expect(yield* rb.status("cloud")).toEqual(DONE)
+        expect(providers.opens).toEqual(["open cloud"])
+
+        yield* settings.change({ instructionMode: false })
+        yield* eventually(signsIn, (steps) => steps?.[0] === `Signs in to ${signedAs}.`)
+        yield* settle
+        expect(yield* rb.status("cloud")).toEqual(DONE)
+        expect(providers.opens).toEqual(["open cloud"])
+
+        yield* rb.close
+        const events = yield* Fiber.join(recording)
+        expect(events.filter(({ event }) => event._tag === "CredentialStartedOver")).toEqual([])
+      }),
+      { providers, scripts: SCRIPTS },
+    )
+  }
+
+  it("keeps a block signed in from a submitted form signed in, its provider open, while a value is typed in the mode and once it turns off", () =>
+    staysSignedIn(formOf("form", ["region"]), true, "eu-west-1"))
+
+  it("keeps a block signed in from a form never submitted, at its default, signed in, its provider open, while a value is typed in the mode and once it turns off", () =>
+    staysSignedIn(
+      formOf("form", ["region"]).replace(
+        "- name: region\n  type: string",
+        "- name: region\n  type: string\n  default: eu-north-1",
+      ),
+      false,
+      "eu-north-1",
+    ))
 })
 
 describe("reloading a runbook with two blocks of one id", () => {
