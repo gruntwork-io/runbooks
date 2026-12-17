@@ -1119,7 +1119,35 @@ class Parse {
       const value = attributeValue(attribute.value)
       if (value !== undefined) props[attribute.name] = value
     }
-    return { type: node.type, name, props, children: this.children(node) }
+    const children = name === "details" ? this.detailsChildren(node) : this.children(node)
+    const [only, ...more] = children
+    return {
+      type: node.type,
+      name,
+      props,
+      children:
+        name === "summary" && only?.type === "paragraph" && more.length === 0
+          ? (only.children ?? [])
+          : children,
+    }
+  }
+
+  private detailsChildren(node: MdxNode): TreeNode[] {
+    const [first, ...rest] = node.children ?? []
+    const [summary, ...after] = first?.type === "paragraph" ? (first.children ?? []) : []
+    if (first === undefined || summary?.type !== "mdxJsxTextElement" || summary.name !== "summary")
+      return this.children(node)
+    const [text, ...others] = after
+    const body =
+      text?.type === "text" && typeof text.value === "string"
+        ? [{ ...text, value: text.value.replace(/^\s+/, "") }, ...others]
+        : after
+    const kept = body.filter((part) => part.type !== "text" || part.value !== "")
+    return [
+      ...this.node({ ...summary, type: "mdxJsxFlowElement" }),
+      ...(kept.length === 0 ? [] : this.node({ ...first, children: kept })),
+      ...rest.flatMap((child) => this.node(child)),
+    ]
   }
 
   private block(node: MdxNode, tag: string): TreeNode[] {

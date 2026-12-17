@@ -1115,8 +1115,13 @@ export function makeCredentials(
       }
     } else if (next._tag === "ChoosingTarget") {
       const { toward, ...choosing } = next
+      const hints = credential.request?.levelHints
+      const hint =
+        hints !== undefined && Object.hasOwn(hints, choosing.level.name)
+          ? hints[choosing.level.name]
+          : undefined
       credential.choosing = Option.some(toward)
-      state = choosing
+      state = hint === undefined ? choosing : { ...choosing, hint }
     } else if (next._tag === "Found") {
       const { adopt: _, ...found } = next
       state = found

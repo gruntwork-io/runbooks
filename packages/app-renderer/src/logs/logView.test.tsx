@@ -544,6 +544,72 @@ describe("a task's maximized log", () => {
       expect(title.previousElementSibling?.classList.contains("lucide-square-terminal")).toBe(true)
     }))
 
+  describe("names in its header how the run ended", () => {
+    const CHIP_CASES: ReadonlyArray<readonly [string, unknown, string | undefined]> = [
+      ["a run that succeeded", { _tag: "Done", outcome: "success" }, "Done"],
+      [
+        "a run that ended with warnings and no exit code",
+        { _tag: "Done", outcome: "warning" },
+        "Done, with warnings",
+      ],
+      [
+        "a run that ended with warnings and an exit code",
+        { _tag: "Done", outcome: "warning", exitCode: 3 },
+        "Done, with warnings: exit code 3",
+      ],
+      [
+        "a failed run with an exit code",
+        { _tag: "Failed", error: { _tag: "TaskFailed", message: "no", exitCode: 128 } },
+        "Failed: exit code 128",
+      ],
+      [
+        "a failed run with none",
+        { _tag: "Failed", error: { _tag: "TaskFailed", message: "no" } },
+        "Failed",
+      ],
+      ["a cancelled run", { _tag: "Failed", error: { _tag: "TaskCancelled" } }, "Cancelled"],
+      [
+        "a run that timed out",
+        { _tag: "Failed", error: { _tag: "TaskTimedOut", afterMillis: 1000 } },
+        "Timed out",
+      ],
+      [
+        "a run that a sign-in refused",
+        { _tag: "Failed", error: { _tag: "CredentialError", kind: "expired", message: "no" } },
+        "Failed",
+      ],
+      ["a block that has not run", { _tag: "Idle" }, undefined],
+    ]
+    const chipOf = () => {
+      const title = screen.getByRole("heading", { name: `Logs \u2013 ${BLOCK}` })
+      return within(title.parentElement as HTMLElement).queryByRole("status")
+    }
+
+    for (const [what, status, label] of CHIP_CASES)
+      it(label === undefined ? `shows no chip for ${what}` : `says ${label} for ${what}`, () =>
+        withLog(
+          APPLY,
+          async () => {
+            const user = userEvent.setup()
+            await user.click(button("Maximize logs"))
+            expect(chipOf()?.textContent).toBe(label)
+          },
+          { status },
+        ),
+      )
+
+    it("says Running while the run goes on, whatever the status before it", () =>
+      withLog(
+        APPLY,
+        async () => {
+          const user = userEvent.setup()
+          await user.click(button("Maximize logs"))
+          expect(chipOf()?.textContent).toBe("Running")
+        },
+        { running: true, status: { _tag: "Failed", error: { _tag: "TaskCancelled" } } },
+      ))
+  })
+
   it("searches the maximized log, where Escape closes the search before the log", () =>
     withLog(APPLY, async () => {
       const user = userEvent.setup()

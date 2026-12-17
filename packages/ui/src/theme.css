@@ -67,6 +67,7 @@
   --color-info-muted: var(--info-muted);
   --color-panel: var(--panel, var(--muted));
   --color-panel-selected: var(--panel-selected, var(--surface-neutral-selected));
+  --color-panel-log: var(--panel-log, oklch(0.21 0.034 264.665));
   --color-panel-muted-foreground: var(--panel-muted-foreground);
   --color-panel-success: var(--panel-success);
   --color-panel-destructive: var(--panel-destructive);
@@ -219,14 +220,17 @@
 [data-panel-tone="success"] {
   --panel: var(--surface-success);
   --panel-selected: var(--surface-success-selected);
+  --panel-log: oklch(0.21 0.024 150);
 }
 [data-panel-tone="fail"] {
   --panel: var(--surface-destructive);
   --panel-selected: var(--surface-destructive-selected);
+  --panel-log: oklch(0.21 0.024 25);
 }
 [data-panel-tone="warn"] {
   --panel: var(--surface-warning);
   --panel-selected: var(--surface-warning-selected);
+  --panel-log: oklch(0.21 0.024 70);
 }
 
 @layer base {

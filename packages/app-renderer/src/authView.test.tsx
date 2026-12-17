@@ -277,6 +277,141 @@ describe("the common auth view", () => {
     expect(request.action.fields).toEqual({ clientFile: Redacted.make("/home/me/client.json") })
   })
 
+  describe("a method that is not set up", () => {
+    const field = (name: string, secret = false, choices?: ReadonlyArray<string>) => ({
+      name,
+      label: name,
+      required: false,
+      secret,
+      ...(choices === undefined
+        ? {}
+        : { choices: choices.map((value) => ({ value, label: value })) }),
+    })
+    const method = (
+      name: string,
+      fields: ReadonlyArray<ReturnType<typeof field>>,
+      why?: string,
+    ) => ({
+      name,
+      label: `Method ${name}`,
+      fields,
+      defaults: {},
+      ...(why === undefined
+        ? {}
+        : { unavailable: { _tag: "CredentialError", kind: "notConfigured", message: why } }),
+    })
+    const REGION = field("defaultRegion")
+    const WHY = "It is not set up."
+    const BLOCKS = {
+      "an AWS SSO method": {
+        methods: [
+          method("credentials", [field("accessKeyId"), field("secretAccessKey", true), REGION]),
+          method("sso", [field("ssoStartUrl"), field("ssoRegion"), REGION], WHY),
+        ],
+        notSetUp: "sso",
+        own: ["ssoStartUrl", "ssoRegion"],
+        shared: ["defaultRegion"],
+      },
+      "an Azure service principal method": {
+        methods: [
+          method("cli", [field("tenantId")]),
+          method(
+            "service_principal",
+            [field("clientId"), field("tenantId"), field("clientSecret", true)],
+            WHY,
+          ),
+        ],
+        notSetUp: "service_principal",
+        own: ["clientId", "clientSecret"],
+        shared: ["tenantId"],
+      },
+      "a Google OAuth method": {
+        methods: [
+          method("gcloud", [field("configuration"), REGION]),
+          method(
+            "oauth",
+            [field("clientId"), field("clientSecret", true), field("clientFile"), REGION],
+            WHY,
+          ),
+        ],
+        notSetUp: "oauth",
+        own: ["clientId", "clientSecret", "clientFile"],
+        shared: ["defaultRegion"],
+      },
+    }
+
+    const open = async (block: keyof typeof BLOCKS) => {
+      const { methods, notSetUp } = BLOCKS[block]
+      drawn({ _tag: "SignedOut", methods, defaultMethod: notSetUp })
+      const user = userEvent.setup()
+      await user.click(screen.getByRole("tab", { name: `Method ${notSetUp}` }))
+      return user
+    }
+    const input = (name: string) => screen.getByLabelText(new RegExp(`^${name}`))
+    const note = () => screen.queryByRole("note")?.textContent
+
+    for (const block of Object.keys(BLOCKS) as Array<keyof typeof BLOCKS>)
+      describe(`for ${block}`, () => {
+        it("says why beside the fields, with its button", async () => {
+          await open(block)
+          expect(note()).toBe(WHY)
+          expect(screen.getByRole("button", { name: "Authenticate" })).toBeDefined()
+        })
+
+        for (const name of BLOCKS[block].own)
+          it(`drops the note once ${name} is filled in, and brings it back once it is emptied`, async () => {
+            const user = await open(block)
+            await user.type(input(name), "typed")
+            expect(note()).toBeUndefined()
+            await user.clear(input(name))
+            expect(note()).toBe(WHY)
+          })
+
+        for (const name of BLOCKS[block].shared)
+          it(`keeps the note when only ${name}, which other methods have too, is filled in`, async () => {
+            const user = await open(block)
+            await user.type(input(name), "typed")
+            expect(note()).toBe(WHY)
+          })
+
+        it("keeps the note when what is typed is in another method's own field", async () => {
+          const { methods, notSetUp } = BLOCKS[block]
+          const user = await open(block)
+          const [other] = methods.filter((each) => each.name !== notSetUp)
+          await user.click(screen.getByRole("tab", { name: `Method ${other?.name}` }))
+          const [first] = other?.fields ?? []
+          await user.type(input(first?.name ?? ""), "typed")
+          await user.click(screen.getByRole("tab", { name: `Method ${notSetUp}` }))
+          expect(note()).toBe(WHY)
+        })
+      })
+
+    it("drops the note once a choice in one of its own fields is made", async () => {
+      const user = userEvent.setup()
+      drawn({
+        _tag: "SignedOut",
+        methods: [method("sso", [field("ssoRegion", false, ["a", "b"])], WHY)],
+        defaultMethod: "sso",
+      })
+      await user.selectOptions(input("ssoRegion"), "b")
+      expect(note()).toBeUndefined()
+    })
+
+    it("keeps the note for a method that gives no field, which can't be used", async () => {
+      const github = method("oauth", [], "Sign in with GitHub needs a client.")
+      const token = method("pat", [field("token", true)])
+      const user = userEvent.setup()
+      drawn({ _tag: "SignedOut", methods: [github, token], defaultMethod: "pat" })
+      await user.type(input("token"), "typed")
+      await user.click(screen.getByRole("tab", { name: "Method oauth" }))
+      expect(
+        screen.getByText("Method oauth can't be used: Sign in with GitHub needs a client."),
+      ).toBeDefined()
+      expect(screen.queryByRole("note")).toBeNull()
+      expect(screen.queryByRole("button", { name: "Authenticate" })).toBeNull()
+    })
+  })
+
   it("draws a field's choices as the provider gives them: each label as the text of an option, with its value", () => {
     const CHOICES = [
       { value: "other", label: String.raw`other (active, another account: "ana@example.com")` },
@@ -1431,6 +1566,29 @@ describe("the common auth view", () => {
     await click("Read only (ReadOnly)")
     await click("None")
     expect(actions(sent)).toEqual(["ChooseTarget role ReadOnly", "ChooseTarget role null"])
+  })
+
+  it("says under Choose the level what the level is for, where the state has a hint, and nothing where it has none", () => {
+    const choosing = {
+      _tag: "ChoosingTarget",
+      level: { name: "project", label: "Project", chosen: "afterSignIn" },
+      options: [{ id: "dev", name: "Development" }],
+      chosen: {},
+    }
+    drawn({ ...choosing, hint: "The project is the default project of the runbook's commands." })
+    const picker = screen.getByRole("group", { name: "Choose the Project" })
+    expect(Array.from(picker.querySelectorAll("p"), (p) => p.textContent)).toEqual([
+      "Choose the Project:",
+      "The project is the default project of the runbook's commands.",
+    ])
+    cleanup()
+    drawn(choosing)
+    expect(
+      Array.from(
+        screen.getByRole("group", { name: "Choose the Project" }).querySelectorAll("p"),
+        (p) => p.textContent,
+      ),
+    ).toEqual(["Choose the Project:"])
   })
 
   describe("at a level with many targets", () => {

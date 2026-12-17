@@ -13,6 +13,30 @@
   }
 }
 
+@layer utilities {
+  /* A utility on a select pads only its left (`pl-*`): `px-*` would cover the chevron's room. The chevron is gradient strokes: the window's image policy blocks a `url()` background. */
+  select {
+    @apply appearance-none bg-no-repeat pr-9;
+    background-image:
+      linear-gradient(
+        to top right,
+        transparent calc(50% - 1px),
+        var(--muted-foreground) calc(50% - 0.5px) calc(50% + 0.5px),
+        transparent calc(50% + 1px)
+      ),
+      linear-gradient(
+        to bottom right,
+        transparent calc(50% - 1px),
+        var(--muted-foreground) calc(50% - 0.5px) calc(50% + 0.5px),
+        transparent calc(50% + 1px)
+      );
+    background-position:
+      right 1.25rem center,
+      right 1rem center;
+    background-size: 0.25rem 0.25rem;
+  }
+}
+
 @layer components {
   .app {
     @apply flex h-full flex-col;
@@ -171,6 +195,12 @@
   }
   .failed {
     @apply border-destructive/30 bg-destructive-muted text-destructive;
+  }
+  .markdown-body details:not(.auth-help) {
+    @apply border-l-2 border-border pl-4;
+  }
+  .markdown-body details:not(.auth-help) > summary {
+    @apply font-semibold;
   }
 
   .trust {
@@ -515,7 +545,7 @@
   }
 
   .block .block-log {
-    @apply m-0 max-h-64 overflow-auto rounded-sm border border-border bg-gray-900 p-3 font-mono text-xs whitespace-pre-wrap text-gray-100;
+    @apply m-0 max-h-64 overflow-auto rounded-sm border border-border bg-panel-log p-3 font-mono text-xs whitespace-pre-wrap text-gray-100;
   }
   /* Its gap is padding, not margin, so its tint covers the icon column's rule. */
   .block-foot {
@@ -531,10 +561,10 @@
     @apply mt-0;
   }
   .block .block-logs {
-    @apply rounded-sm border border-border;
+    @apply overflow-hidden rounded-sm border border-border;
   }
   .block .block-logs-bar {
-    @apply flex items-center justify-between gap-2 px-3 py-2 transition-colors hover:bg-accent;
+    @apply flex items-center justify-between gap-2 px-3 py-2 transition-colors hover:bg-panel-selected;
   }
   .block .block-logs .block-log-part {
     @apply border-t border-border px-3 py-1;
@@ -694,10 +724,10 @@
   }
 
   .block-outputs-box {
-    @apply rounded-sm border border-border;
+    @apply overflow-hidden rounded-sm border border-border;
   }
   .block-outputs-bar {
-    @apply flex items-center justify-between px-3 py-2 transition-colors hover:bg-accent;
+    @apply flex items-center justify-between px-3 py-2 transition-colors hover:bg-panel-selected;
   }
   .block-outputs-bar > button:first-child {
     @apply flex flex-1 cursor-pointer items-center gap-2 text-left text-sm text-foreground;
@@ -862,10 +892,10 @@
   }
 
   .source-view {
-    @apply mt-3 rounded-sm border border-border;
+    @apply mt-3 overflow-hidden rounded-sm border border-border;
   }
   .source-view-head {
-    @apply flex flex-wrap items-center gap-2 px-3 py-2 text-sm transition-colors hover:bg-accent;
+    @apply flex flex-wrap items-center gap-2 px-3 py-2 text-sm transition-colors hover:bg-panel-selected;
   }
   .source-view-head button {
     @apply flex min-h-6 flex-1 cursor-pointer items-center gap-2 text-left text-foreground;
@@ -876,7 +906,10 @@
   .source-view-path,
   .source-view-note,
   .source-view-facts {
-    @apply text-xs text-muted-foreground;
+    @apply text-xs text-panel-muted-foreground;
+  }
+  .block .source-view-path code {
+    @apply bg-panel-selected;
   }
   .block .source-view-note,
   .block .source-view-facts {
@@ -1848,6 +1881,9 @@
   .session-notice {
     @apply mb-3 flex items-start gap-3 rounded-md border border-info/40 bg-info-muted px-4 py-3 text-sm;
   }
+  .session-notice > button {
+    @apply self-center;
+  }
   .session-notice > svg {
     @apply mt-0.5 size-4 shrink-0 text-info;
   }
@@ -1881,7 +1917,7 @@
     @apply mt-1 list-disc pl-5;
   }
   .session-notice-dismiss {
-    @apply shrink-0 cursor-pointer rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground;
+    @apply ml-1 shrink-0 cursor-pointer rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground;
   }
   .session-notice-dismiss > svg {
     @apply size-4;

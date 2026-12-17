@@ -558,6 +558,91 @@ describe("parseRunbook", () => {
     expect(JSON.stringify(doc.tree)).not.toContain("position")
   })
 
+  describe("a <details> and its <summary>", () => {
+    const summaryAndRest = (source: string) => {
+      const [details] = parsed(source).tree.children ?? []
+      const [summary, ...rest] = details?.children ?? []
+      return { name: details?.name, summary, rest }
+    }
+    const text = (value: string) => ({ type: "text", value })
+    const paragraph = (value: string) => ({ type: "paragraph", children: [text(value)] })
+
+    it("draws a summary on a line of its own as the summary, the first thing in the details", () => {
+      const { name, summary, rest } = summaryAndRest(
+        "<details>\n<summary>More **here**</summary>\n\nText\n\n</details>\n",
+      )
+      expect(name).toBe("details")
+      expect(summary).toMatchObject({
+        name: "summary",
+        children: [text("More "), { type: "strong" }],
+      })
+      expect(rest).toEqual([paragraph("Text")])
+    })
+
+    it("reads a summary on the line of its details the same way", () => {
+      const own = summaryAndRest("<details>\n<summary>More</summary>\n\nText\n\n</details>\n")
+      const one = summaryAndRest("<details><summary>More</summary>\n\nText\n\n</details>\n")
+      expect(one).toEqual(own)
+    })
+
+    it("keeps the words after a summary on its line as the first paragraph of the content", () => {
+      const { summary, rest } = summaryAndRest(
+        "<details><summary>More</summary> and more\n\nText\n\n</details>\n",
+      )
+      expect(summary).toMatchObject({ name: "summary", children: [text("More")] })
+      expect(rest).toEqual([paragraph("and more"), paragraph("Text")])
+    })
+
+    it("unwraps a summary that holds one paragraph to its inline content, and keeps one that holds more", () => {
+      const one = summaryAndRest(
+        "<details>\n\n<summary>\n\nHeading\n\n</summary>\n\nText\n\n</details>\n",
+      )
+      expect(one.summary).toMatchObject({ name: "summary", children: [text("Heading")] })
+      const two = summaryAndRest(
+        "<details>\n\n<summary>\n\nHeading\n\nSecond\n\n</summary>\n\nText\n\n</details>\n",
+      )
+      expect(two.summary).toMatchObject({
+        name: "summary",
+        children: [paragraph("Heading"), paragraph("Second")],
+      })
+    })
+
+    it("leaves a details with no summary as its content", () => {
+      expect(summaryAndRest("<details>\n\nText\n\n</details>\n")).toMatchObject({
+        summary: paragraph("Text"),
+        rest: [],
+      })
+    })
+
+    it("keeps inline code that holds a one-line details whole, and opens the one-line details after it", () => {
+      const doc = parsed(
+        "text `a\n<details><summary>b</summary> c`\n\n<details><summary>A</summary>\n\nx\n\n</details>\n",
+      )
+      const [prose, details] = doc.tree.children ?? []
+      expect(JSON.stringify(prose)).toContain("a\\n<details><summary>b</summary> c")
+      expect(details).toMatchObject({
+        name: "details",
+        children: [{ name: "summary", children: [text("A")] }, paragraph("x")],
+      })
+    })
+
+    it("names a real unclosed details at its own line when a one-line details inside an expression comes first", () => {
+      const found = errors("{`a\n<details><summary>b</summary>`}\n\n<details>\n\nreal\n")
+      expect(found.map((e) => [e.location.span.start.line, e.message])).toEqual([
+        [4, expect.stringContaining("`<details>`")],
+      ])
+    })
+
+    it("reports a syntax error after a one-line details at its own line, naming its span in the file's lines", () => {
+      const found = errors(
+        '<details><summary>A</summary>\n\nx\n\n</details>\n\nfine\n\n<Note title="x">\n\ntext\n',
+      )
+      expect(found.map((e) => [e.location.span.start.line, e.message])).toEqual([
+        [9, expect.stringContaining("(9:1-9:17)")],
+      ])
+    })
+  })
+
   it("reads the front matter, and keeps the file's line numbers after it", () => {
     const doc = parsed(
       '---\ntitle: Deploy\nrunbooks: ">= 0.30"\n---\n\n<Run id="a" command="ls" />',
