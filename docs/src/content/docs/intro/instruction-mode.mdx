@@ -90,12 +90,12 @@ each call to the app, whose settings apply.
 | AwsAuth | SSO, profile, or key UI. Captures credentials. | "Log into AWS in the `<account>` account", with the configured SSO details. No capture. |
 | GoogleAuth | Service account key, Google sign-in, or gcloud config UI. Captures credentials. | "Log into Google Cloud in the `<project>` project", noting the region, gcloud configuration, scopes, and the `gcloud auth application-default login` command. No capture. |
 | GitAuth, GitHubAuth, GitLabAuth | OAuth or token entry. Holds a token. | "Log into GitHub" or "Log into GitLab", noting the scopes the block needs. For GitLab it also names `glab auth login`. No capture. |
-| Inputs | Form you fill, then Submit | Still a form, with no Submit. Its values are substituted into the displayed commands as you type them. |
+| Inputs | Form you fill, then Submit | Still a form, with no Submit. Its values are substituted into the displayed commands of each step that reads them as you type them, whether it stands alone or sits in a Command or Check, and before you mark it as done. |
 | Template | Generate button. Renders boilerplate to disk. | The variable form plus a copyable `boilerplate` invocation. No files written. |
 | TemplateInline | Inline rendered preview | The rendered text as a copy block. No files written. |
 | GitClone | Clone button | A copyable `git clone` command, with a sparse-checkout note for sub-paths. A block that uses a local checkout shows a `cd` to its `prefilledRepoDir` instead. |
 | GitPullRequest, GitHubPullRequest, GitLabMergeRequest | Create PR or MR button | A copyable `gh pr create` or `glab mr create` command, plus a reminder to commit and push your branch first. |
-| DirPicker | Cascading directory dropdowns | A text field for the directory path. The path you enter is substituted into later commands. |
+| DirPicker | Cascading directory dropdowns | A text field for the directory path. The path you enter is substituted into the displayed commands of each step that reads its `PATH` as you type it, before you mark it as done. |
 | Admonition, Iframe | Callout, embedded page | Unchanged. |
 | ShowWhen | Content shown only while another block's output has a given value | Content always shown, under a line that gives its condition. |
 
@@ -141,7 +141,7 @@ name, and Contents show how many of the steps are done.
 
 An `<Inputs>` form counts as done once you mark it, like any other step. It has
 no **Submit** in instruction mode: its values reach the commands as you type
-them.
+them, whether or not you have marked it as done.
 
 The [session](/commands/sessions/) holds your marks. They come back when you
 open the runbook again, and when it reloads in [watch mode](/commands/watch/),

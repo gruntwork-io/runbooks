@@ -2875,6 +2875,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const node = slotAt.get(index)?.node
     return (
       options.formValues === "live" ||
+      instructionMode ||
       node?.class !== "form" ||
       node.nestedIn !== undefined ||
       submitStateOf(index) !== "never"
@@ -4051,6 +4052,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     }
   }
 
+  const readsAsSubmitted = (slot: Slot): boolean =>
+    instructionMode &&
+    slot.node.class === "form" &&
+    slot.node._tag === "Configured" &&
+    notReady(slot) === undefined
+
   const derivedOutputChanges = (): ReadonlyArray<EngineEvent> => {
     const sentTo = Array.from(valuesSentTo)
     valuesSentTo.clear()
@@ -4067,7 +4074,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     return slots.flatMap((slot): ReadonlyArray<EngineEvent> => {
       const blockRecord = recordAt(slot.index)
       const before = blockRecord.published
-      const outputs = statusOf(slot)?._tag === "Done" ? derivedOutputs(slot) : undefined
+      const outputs =
+        statusOf(slot)?._tag === "Done" || readsAsSubmitted(slot) ? derivedOutputs(slot) : undefined
       if (outputs === undefined) {
         if (before === undefined) return []
         blockRecord.published = undefined
