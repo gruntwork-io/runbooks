@@ -8,6 +8,7 @@ import {
 } from "../../document/invisible.ts"
 import {
   clearRegisteredSecrets,
+  redactor,
   redactSecrets,
   registerSecret,
   SECRET_ENDINGS,
@@ -290,6 +291,162 @@ describe("redactSecrets: the values a caller passes", () => {
   it("replaces a passed value that holds a registered one whole", () => {
     registerSecret("secret-0")
     expect(redactSecrets("token fake-secret-0042", ["fake-secret-0042"])).toBe("token [REDACTED]")
+  })
+})
+
+describe("redactSecrets: a value that is not found as it is written", () => {
+  it("masks a short value with a trailing newline inside a longer text", () => {
+    expect(redactSecrets("said abc1234\nmore text", ["abc1234\n"])).not.toContain("abc1234")
+  })
+
+  it("masks a value ending in half of a surrogate pair where the text holds the whole pair, and one starting with the other half", () => {
+    expect(redactSecrets("said abcdefgh\u{1F600} end", ["abcdefgh\ud83d"])).not.toContain(
+      "abcdefgh",
+    )
+    expect(redactSecrets("said \u{1F600}abcdefgh end", ["\ude00abcdefgh"])).not.toContain(
+      "abcdefgh",
+    )
+  })
+
+  it("masks a value that is short once trimmed only as the whole text, and a value long once trimmed inside a text, with and without its space", () => {
+    const spaced = `a${" ".repeat(7)}`
+    expect(redactSecrets("a banana and a cat", [spaced])).toBe("a banana and a cat")
+    expect(redactSecrets("a", [spaced])).toBe("[REDACTED]")
+    expect(redactSecrets("  A ", [spaced])).toBe("  [REDACTED] ")
+    expect(redactSecrets(`said ${spaced}end`, [spaced])).toBe("said [REDACTED]end")
+
+    const padded = "  abcdefgh  "
+    expect(redactSecrets("x abcdefgh y", [padded])).toBe("x [REDACTED] y")
+    expect(redactSecrets("x  abcdefgh  y", [padded])).toBe("x[REDACTED]y")
+  })
+
+  it("masks a value of astral characters whatever its case", () => {
+    const value = "\u{10400}\u{10401}\u{10402}\u{10403}\u{10404}"
+    const lower = "\u{10428}\u{10429}\u{1042A}\u{1042B}\u{1042C}"
+    expect(redactSecrets(`said ${lower} end`, [value])).toBe("said [REDACTED] end")
+    expect(redactSecrets(`said ${value} end`, [lower])).toBe("said [REDACTED] end")
+  })
+})
+
+describe("redactor", () => {
+  const TOKEN = "fake-value-0001"
+
+  it("masks each text it is given as redactSecrets does, in the mark it is given", () => {
+    const mask = redactor([TOKEN], { mark: "<redacted>" })
+    expect(mask(`one ${TOKEN}`)).toBe("one <redacted>")
+    expect(mask(`two ${TOKEN} ${TOKEN}`)).toBe("two <redacted> <redacted>")
+    expect(mask("three")).toBe("three")
+  })
+
+  it("applies a secret registered after it was made to the next text it is given, and stops once the secrets are cleared", () => {
+    const mask = redactor([TOKEN])
+    expect(mask("said registered-secret-1 end")).toBe("said registered-secret-1 end")
+    registerSecret("registered-secret-1")
+    expect(mask(`${TOKEN} and registered-secret-1`)).toBe("[REDACTED] and [REDACTED]")
+    clearRegisteredSecrets()
+    expect(mask(`${TOKEN} and registered-secret-1`)).toBe("[REDACTED] and registered-secret-1")
+  })
+
+  it("masks the values of each list it is made with, however many lists were made before and whatever the size of one", () => {
+    const lists = Array.from({ length: 40 }, (_, at) => `list-value-${String(at).padStart(4, "0")}`)
+    const masks = lists.map((value) => redactor([value]))
+    for (const [at, value] of lists.entries()) {
+      expect(masks[at]?.(`say ${value}`)).toBe("say [REDACTED]")
+      expect(redactor([value])(`say ${value}`)).toBe("say [REDACTED]")
+    }
+    for (const [at, value] of lists.entries()) {
+      expect(masks[at]?.(`say ${value}`)).toBe("say [REDACTED]")
+      expect(masks[at]?.(`say ${lists[(at + 1) % lists.length]}`)).toBe(
+        `say ${lists[(at + 1) % lists.length]}`,
+      )
+    }
+    const big = `big-${"x".repeat(300_000)}`
+    const mask = redactor([big])
+    expect(mask(`said ${big} end`)).toBe("said [REDACTED] end")
+    expect(redactor([big])(`said ${big} end`)).toBe("said [REDACTED] end")
+    expect(redactor([big])("said something else")).toBe("said something else")
+  })
+
+  it("replaces only the values it is given with valuesOnly, and leaves a token parameter, an Authorization header, a URL's credentials and a registered secret as they are", () => {
+    registerSecret("registered-secret-1")
+    const text = [
+      `held ${TOKEN}`,
+      `ghp_${"a".repeat(36)}`,
+      "token=abcdefghijkl",
+      "Authorization: Bearer abcdefghijkl",
+      "https://x-access-token:abcdefghijkl@example.com/a.git",
+      "registered-secret-1",
+    ].join("\n")
+    const held = redactor([TOKEN], { mark: "<redacted>", valuesOnly: true })(text)
+    expect(held).toBe(text.replace(TOKEN, "<redacted>"))
+    const all = redactor([TOKEN], { mark: "<redacted>" })(text)
+    expect(all).not.toContain("abcdefghijkl")
+    expect(all).not.toContain("registered-secret-1")
+  })
+
+  it("masks again once the secrets are cleared and registered anew, with a list's own values masked throughout", () => {
+    const mask = redactor([TOKEN])
+    registerSecret("registered-secret-1")
+    expect(mask(`${TOKEN} registered-secret-1`)).toBe("[REDACTED] [REDACTED]")
+    clearRegisteredSecrets()
+    expect(mask(`${TOKEN} registered-secret-1`)).toBe("[REDACTED] registered-secret-1")
+    expect(redactor([TOKEN])(`${TOKEN} registered-secret-1`)).toBe("[REDACTED] registered-secret-1")
+    registerSecret("registered-secret-1")
+    expect(mask(`${TOKEN} registered-secret-1`)).toBe("[REDACTED] [REDACTED]")
+    expect(redactor([TOKEN])(`${TOKEN} registered-secret-1`)).toBe("[REDACTED] [REDACTED]")
+  })
+
+  it("masks every registered secret and every list's values, however many secrets are registered", () => {
+    const known = Array.from(
+      { length: 50 },
+      (_, at) => `known-secret-${String(at).padStart(4, "0")}`,
+    )
+    for (const value of known) registerSecret(value)
+    const lists = Array.from({ length: 40 }, (_, at) => `list-value-${String(at).padStart(4, "0")}`)
+    for (const value of lists) {
+      const text = `${value} ${known.at(-1)} ${known[0]}`
+      expect(redactor([value])(text)).toBe("[REDACTED] [REDACTED] [REDACTED]")
+    }
+    for (const value of lists)
+      expect(redactor([value])(`${value} ${known[7]}`)).toBe("[REDACTED] [REDACTED]")
+  })
+
+  it("masks everything redactSecrets does for the same list, the registered secrets, tokens, headers and URL credentials included", () => {
+    registerSecret("registered-secret-1")
+    const text = [
+      `held ${TOKEN} and ${TOKEN.toUpperCase()}`,
+      "registered-secret-1",
+      `ghp_${"a".repeat(36)}`,
+      "token=abcdefghijkl",
+      "Authorization: Bearer abcdefghijkl",
+      "https://x-access-token:abcdefghijkl@example.com/a.git",
+      "https://user:abcdefghijkl@example.com/a.git",
+      "nothing to hide here",
+    ].join("\n")
+    for (const list of [[], [TOKEN], [TOKEN, "  padded-value-0  "], ["short"]])
+      for (const options of [{}, { mark: "<redacted>" }]) {
+        const plain = redactSecrets(text, list, options)
+        expect(redactor(list, options)(text)).toBe(plain)
+        expect(redactor(list, options)(text)).toBe(plain)
+      }
+    expect(redactSecrets(text, [TOKEN])).not.toContain("abcdefghijkl")
+    expect(redactSecrets(text, [TOKEN])).not.toContain("registered-secret-1")
+  })
+
+  it("writes each mark in a text two redactors mask, a held value's and every other secret's", () => {
+    registerSecret("registered-secret-1")
+    const text = `${TOKEN} and registered-secret-1 and token=abcdefghijkl`
+    const held = redactor([TOKEN], { mark: "<redacted>", valuesOnly: true })(text)
+    expect(held).toBe("<redacted> and registered-secret-1 and token=abcdefghijkl")
+    expect(redactSecrets(held, [])).toBe("<redacted> and [REDACTED] and token=[REDACTED]")
+  })
+
+  it("keeps a valuesOnly redactor's lists apart from the other's for the same values", () => {
+    registerSecret("registered-secret-1")
+    const text = `${TOKEN} registered-secret-1`
+    expect(redactor([TOKEN], { valuesOnly: true })(text)).toBe("[REDACTED] registered-secret-1")
+    expect(redactor([TOKEN])(text)).toBe("[REDACTED] [REDACTED]")
+    expect(redactor([TOKEN], { valuesOnly: true })(text)).toBe("[REDACTED] registered-secret-1")
   })
 })
 

@@ -275,10 +275,23 @@ describe("the Sessions dialog", () => {
     expect(asked(main, "ResumeSession")).toEqual([{ session: OTHER, replacing: SHOWN }])
   })
 
-  it("asks, saying Runbooks couldn't check, when it can't tell whether a script runs in the shown session, and switches only once told to", async () => {
+  it("switches without asking when the shown session has already closed, as no script is left to stop", async () => {
     const user = userEvent.setup()
     const { main, opened, open } = await sessionsOf({
       GetSession: () => fails({ _tag: "UnknownSession", session: SHOWN }),
+    })
+    await open()
+    await user.click(row("calm-cedar"))
+    await waitFor(() => expect(opened).toEqual([OTHER]))
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+    expect(asked(main, "ResumeSession")).toEqual([{ session: OTHER, replacing: SHOWN }])
+  })
+
+  it("asks, saying Runbooks couldn't check, when it can't tell whether a script runs in the shown session, and switches only once told to", async () => {
+    const user = userEvent.setup()
+    const { main, opened, open } = await sessionsOf({
+      GetSession: () =>
+        fails({ _tag: "Forbidden", command: "GetSession", origin: "person", reason: "personOnly" }),
     })
     await open()
     await user.click(row("calm-cedar"))
@@ -770,7 +783,8 @@ describe("Reset Session", () => {
   it("asks first, saying Runbooks couldn't check, when it can't tell whether a script runs in it", async () => {
     const user = userEvent.setup()
     const { main, opened, requests } = await sessionsOf({
-      GetSession: () => fails({ _tag: "UnknownSession", session: SHOWN }),
+      GetSession: () =>
+        fails({ _tag: "Forbidden", command: "GetSession", origin: "person", reason: "personOnly" }),
     })
     act(() => requests.resetSession())
     const confirm = await screen.findByRole("alertdialog")

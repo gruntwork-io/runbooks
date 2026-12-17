@@ -88,6 +88,10 @@ describe("scriptRunning", () => {
     expect(await checkedWith(view([IDLE, DONE]))).toBe("none")
   })
 
+  it("says none when the session has already closed", async () => {
+    expect(await checkedWith(fails({ _tag: "UnknownSession", session: SESSION }))).toBe("none")
+  })
+
   it("says running when a block is", async () => {
     expect(await checkedWith(view([IDLE, { _tag: "Running" }]))).toBe("running")
   })
@@ -105,7 +109,6 @@ describe("scriptRunning", () => {
         fails({ _tag: "Forbidden", command: "GetSession", origin: "person", reason: "personOnly" }),
       ),
     ).toBe("unknown")
-    expect(await checkedWith(fails({ _tag: "UnknownSession", session: SESSION }))).toBe("unknown")
     expect(await checkedWith(dies({ name: "Error", message: "The engine broke." }))).toBe("unknown")
   })
 

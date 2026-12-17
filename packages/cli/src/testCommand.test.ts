@@ -3572,3 +3572,126 @@ tests:
     expect(readdirSync(folder.path, { recursive: true }).map(String).sort()).toEqual(before)
   })
 })
+
+describe("runbooks test, a block spelled with a hyphen in the runbook and an underscore in the test file", () => {
+  const FORMS = [
+    "# Spelled",
+    '<Form id="my-config">\n```yaml\n- name: region\n  type: string\n  required: true\n- name: zone\n  type: string\n```\n</Form>',
+    '<Form id="other-form">\n```yaml\n- name: size\n  type: string\n  required: true\n```\n</Form>',
+    '<Script id="my-build" inputsId="my-config" env={{ REGION: "{{ .inputs.region }}", ZONE: "{{ .inputs.zone }}" }} reportsEnv={["REGION", "ZONE"]} />',
+  ].join("\n\n")
+
+  const reportOf = async (yaml: string, mdx = FORMS) => {
+    runbook(mdx, yaml)
+    const { code, stdout } = await runTest(["rb", "--output", "json"])
+    return { code, test: decodeReport(JSON.parse(stdout)).runbooks[0]!.tests[0]! }
+  }
+
+  it("takes an input, a step and an assertion by either spelling, giving the form's values to the one run that reads them", async () => {
+    const { code, test } = await reportOf(`version: 1
+tests:
+  - name: spelled
+    inputs:
+      my_config.region: us-west-2
+      my-config.zone: b
+    steps:
+      - block: my_build
+        assertions:
+          - { type: output_equals, block: my_build, output: region, value: us-west-2 }
+          - { type: output_equals, block: my-build, output: zone, value: b }
+`)
+    expect([code, test.outcome, test.message]).toEqual([0, "passed", undefined])
+    expect(seen.runs).toBe(1)
+  })
+
+  it("names an input's block, for each value the form refuses, as its first key spelled it", async () => {
+    const { code, test } = await reportOf(`version: 1
+tests:
+  - name: refused
+    inputs:
+      my_config.region: us-west-2
+      my-config.nope: x
+`)
+    expect(code).toBe(1)
+    expect(test.message).toContain("inputs my_config.nope: ")
+    expect(test.message).not.toContain("my-config.nope")
+    expect(seen.runs).toBe(0)
+  })
+
+  it("prints each input of a form once under the spelling its first key used, with --verbose", async () => {
+    runbook(
+      FORMS,
+      "version: 1\ntests:\n  - name: spelled\n    inputs:\n      my_config.region: us-west-2\n      my-config.zone: b\n",
+    )
+    const { stderr } = await runTest(["rb", "--verbose"])
+    const lines = stderr.split("\n")
+    const at = lines.indexOf("rb/runbook.mdx --- Test Inputs: spelled ---")
+    expect(at).toBeGreaterThanOrEqual(0)
+    expect(lines.slice(at + 1, at + 3)).toEqual([
+      "rb/runbook.mdx   my_config.region = us-west-2",
+      "rb/runbook.mdx   my_config.zone = b",
+    ])
+  })
+
+  it("expects a step blocked on a value missing, and fails it when an output spelled the other way is set", async () => {
+    const missing = await reportOf(`version: 1
+tests:
+  - name: blocked
+    steps:
+      - block: my_build
+        expect: blocked
+        missing_outputs: [outputs.my_config.region, outputs.my-config.zone]
+`)
+    expect([missing.code, missing.test.outcome]).toEqual([0, "passed"])
+
+    const both = [
+      FORMS,
+      '<Script id="needs-both" inputsId="my-config" env={{ A: "{{ .inputs.region }}", B: "{{ .outputs.other-form.size }}" }} />',
+    ].join("\n\n")
+    const set = await reportOf(
+      `version: 1
+tests:
+  - name: set
+    inputs:
+      my_config.region: us-west-2
+    steps:
+      - block: my-config
+      - block: needs_both
+        expect: blocked
+        missing_outputs: [outputs.my_config.region]
+`,
+      both,
+    )
+    expect(set.code).toBe(1)
+    expect(set.test.steps[1]?.message).toBe(
+      "Expected these outputs to be missing, but they are set: outputs.my_config.region",
+    )
+    expect(seen.runs).toBe(0)
+  })
+
+  it("runs every block of a test that lists no steps, and checks a form its inputs name by the other spelling", async () => {
+    const run = await reportOf(`version: 1
+tests:
+  - name: every block
+    inputs:
+      my_config.region: us-west-2
+      my-config.zone: b
+`)
+    expect(run.code).toBe(0)
+    expect(run.test.steps.map((step) => [step.block, step.actual, step.passed])).toEqual([
+      ["my-config", "success", true],
+      ["other-form", "skip", true],
+      ["my-build", "success", true],
+    ])
+    expect(seen.runs).toBe(1)
+
+    const named = await reportOf(`version: 1
+tests:
+  - name: every block
+    inputs:
+      my_config.zone: b
+`)
+    expect(named.code).toBe(1)
+    expect(named.test.message).toBe("my-config: Expected success, got fail: Needs input: region")
+  })
+})

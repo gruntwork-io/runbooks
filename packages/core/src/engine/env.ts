@@ -12,10 +12,12 @@ import { markedInvisible } from "../document/invisible.ts"
 import {
   ENV_POLICY,
   evaluate,
+  type Lookup,
   type Missing,
   parseTemplate,
   sourcesLookup,
   type ValueSources,
+  writtenOf,
 } from "../document/valueTemplate.ts"
 import { RUN_ENV_LIMITS } from "./envLimits.ts"
 
@@ -161,23 +163,36 @@ const missingProblem = ({ source, written }: Missing): string =>
     ? `\`${written}\` names an output block ${source.block} has not given.`
     : `\`${written}\` names no field of the forms this block reads (its \`inputsId\` forms and its own).`
 
+const waitingProblem = ({ source, written }: Missing): string =>
+  source._tag === "Output"
+    ? `\`${written}\` picks a branch of this text, and block ${source.block} has not given its outputs yet.`
+    : `\`${written}\` picks a branch of this text, and its field is not done: it is still rendering, waits for an output, or has an error.`
+
 export const ownEnv = (
   env: Readonly<Record<string, string>>,
   reads: ValueSources,
 ): Effect.Effect<RunEnv, TaskFailed> => {
   const filled: Record<string, Redacted.Redacted<string>> = {}
   const problems: string[] = []
-  const lookup = sourcesLookup(reads)
+  const read = sourcesLookup(reads)
   for (const [name, template] of Object.entries(env)) {
     const parsed = parseTemplate(template, ENV_POLICY)
     if (Result.isFailure(parsed)) {
       problems.push(`${name} in env: ${parsed.failure.message}`)
       continue
     }
+    const waited: Missing[] = []
+    const lookup: Lookup = (reference, decides) => {
+      const got = read(reference, decides)
+      if (got === "waiting") waited.push({ source: reference, written: writtenOf(reference) })
+      return got
+    }
     const { text, missing } = evaluate(parsed.success, lookup, "use")
     const [absent] = missing
-    if (absent === undefined) filled[name] = Redacted.make(text)
-    else problems.push(`${name} in env: ${missingProblem(absent)}`)
+    const [waiting] = waited
+    if (absent !== undefined) problems.push(`${name} in env: ${missingProblem(absent)}`)
+    if (waiting !== undefined) problems.push(`${name} in env: ${waitingProblem(waiting)}`)
+    if (absent === undefined && waiting === undefined) filled[name] = Redacted.make(text)
   }
   return problems.length === 0
     ? Effect.succeed(filled)

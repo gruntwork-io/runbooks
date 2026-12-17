@@ -98,6 +98,21 @@ describe("a test file's skips", () => {
     ])
   })
 
+  it("reads a step by either spelling of the id: a sign-in block may be skipped, any other block may not", () => {
+    const runbook = [
+      "# Ship",
+      '<GitHubAuth id="gh-auth" title="Sign in to GitHub" />',
+      '<Command id="ship-it" title="Ship" envFrom={["gh-auth"]} command="true" />',
+    ].join("\n\n")
+    expect(check(skipping("gh_auth", "gh-auth"), runbook)).toEqual([])
+    expect(check(skipping("ship_it"), runbook)).toEqual([
+      expect.stringContaining('step 1: expect: skip of <Command> "ship_it"'),
+    ])
+    expect(check(skipping("ship-it"), runbook)).toEqual([
+      expect.stringContaining('step 1: expect: skip of <Command> "ship-it"'),
+    ])
+  })
+
   it("reads a step of an id two blocks have as the first, as the runner runs it", () => {
     const runbook = [
       "# Ship",

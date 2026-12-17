@@ -1,9 +1,9 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { Effect, Predicate, Result } from "effect"
+import { Effect, Option, Predicate, Result, Schema } from "effect"
 import * as registry from "@runbooks/blocks"
-import type { MachineEffect } from "@runbooks/blocks-core/contract"
+import { BlockId, type MachineEffect } from "@runbooks/blocks-core/contract"
 import {
   type AnyBlock,
   blocksOf,
@@ -201,13 +201,23 @@ const endingOf = (expect: ExpectedStatus): Ending => {
   }
 }
 
-const nodeOf = (document: RunbookDocument, id: string): BlockNode | undefined =>
-  document.blocks.find((node) => node.id === id || node.idAsWritten === id)
+const decodeBlockId = Schema.decodeUnknownOption(BlockId)
+
+const nodeOf = (document: RunbookDocument, id: string): BlockNode | undefined => {
+  const wanted = decodeBlockId(id)
+  return Option.isNone(wanted)
+    ? undefined
+    : document.blocks.find((node) => node.id === wanted.value)
+}
 
 function endingsOf(document: RunbookDocument, testCase: TestCase): ReadonlyMap<number, Ending> {
   const endings = new Map<number, Ending>()
   const steps = testCase.steps ?? []
-  const named = new Set(Object.keys(testCase.inputs ?? {}).map((key) => key.split(".")[0]))
+  const named = new Set(
+    Object.keys(testCase.inputs ?? {}).flatMap((key) =>
+      Option.toArray(decodeBlockId(key.split(".")[0])),
+    ),
+  )
   if (steps.length > 0) {
     for (const step of steps) {
       const node = nodeOf(document, step.block)
@@ -218,15 +228,15 @@ function endingsOf(document: RunbookDocument, testCase: TestCase): ReadonlyMap<n
     for (const node of document.blocks) {
       if (node.idAsWritten === undefined || node._tag !== "Configured") continue
       if (kindOf(node.block) === "external") continue
-      if (node.class === "form" && !named.has(node.idAsWritten)) continue
+      if (node.class === "form" && (node.id === undefined || !named.has(node.id))) continue
       endings.set(node.index, "ran")
     }
   }
   for (const node of document.blocks)
     if (
       node.class === "form" &&
-      node.idAsWritten !== undefined &&
-      named.has(node.idAsWritten) &&
+      node.id !== undefined &&
+      named.has(node.id) &&
       !endings.has(node.index)
     )
       endings.set(node.index, "ran")

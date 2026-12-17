@@ -9,6 +9,7 @@ import {
   type ActionSpan,
   actionSpans,
   blankConstants,
+  decidedRead,
   ENV_POLICY,
   type EvaluateMode,
   evaluate,
@@ -648,12 +649,29 @@ describe("what sourcesLookup gives for a read", () => {
     expect(read(output("built", "other"), false)).toBe("missing")
   })
 
-  it("is missing, deciding or not, for a field no form has and for a block absent from the outputs", () => {
+  it("is missing, deciding or not, for a field no form has", () => {
     for (const decides of [false, true]) {
       expect(read(input("gone"), decides)).toBe("missing")
       expect(read(input("gone", "key"), decides)).toBe("missing")
-      expect(read(output("unbuilt", "tag"), decides)).toBe("missing")
     }
+  })
+
+  it("waits for a deciding read of a block absent from the outputs, and is missing for a plain read of it", () => {
+    expect(read(output("unbuilt", "tag"), true)).toBe("waiting")
+    expect(read(output("unbuilt", "tag"), false)).toBe("missing")
+  })
+
+  it("takes else for a key a present block lacks, and waits for a pending field only when deciding", () => {
+    const pending = { ...given, pending: new Set(["name", "tags"]) }
+    const readPending = (reference: ReturnType<typeof input>, decides: boolean) =>
+      sourcesLookup(pending)(reference, decides)
+    expect(read(output("built", "other"), true)).toEqual(EMPTY)
+    expect(read(output("built", "other"), false)).toBe("missing")
+    expect(readPending(input("name"), true)).toBe("waiting")
+    expect(readPending(input("tags", "env"), true)).toBe("waiting")
+    expect(readPending(input("name"), false)).toEqual({ value: "Ada", sensitive: false })
+    expect(readPending(input("tags", "team"), false)).toBe("missing")
+    expect(readPending(input("flag"), true)).toEqual({ value: false, sensitive: false })
   })
 
   it("makes an if on a missing map key take else in a run, and a plain read of it missing", () => {
@@ -665,5 +683,41 @@ describe("what sourcesLookup gives for a read", () => {
     expect(evaluated("{{ if .inputs.gone }}t{{ else }}no-t{{ end }}", given).missing).toHaveLength(
       1,
     )
+  })
+
+  it("makes an if on a block absent from the outputs wait, with no arm taken", () => {
+    const waiting = evaluated("a{{ if .outputs.unbuilt.tag }}t{{ else }}no-t{{ end }}b", given)
+    expect(waiting.waiting).toBe(true)
+    expect(waiting.missing).toEqual([])
+    expect(waiting.text).toBe("ab")
+  })
+})
+
+describe("the rule for a read with no value", () => {
+  const PRESENCES = ["done", "notDone", "none"] as const
+
+  it("gives the value whenever there is one, unless a deciding read of what is not done waits", () => {
+    for (const decides of [false, true]) {
+      expect(decidedRead("v", "done", decides)).toEqual({ _tag: "Value", value: "v" })
+      expect(decidedRead("v", "none", decides)).toEqual({ _tag: "Value", value: "v" })
+      expect(decidedRead(false, "done", decides)).toEqual({ _tag: "Value", value: false })
+      expect(decidedRead("", "done", decides)).toEqual({ _tag: "Value", value: "" })
+    }
+    expect(decidedRead("v", "notDone", false)).toEqual({ _tag: "Value", value: "v" })
+    expect(decidedRead("v", "notDone", true)).toEqual({ _tag: "Waiting" })
+  })
+
+  it("gives, for no value, empty for a deciding read of what is done, waiting for what is not, and missing otherwise", () => {
+    const table = PRESENCES.flatMap((at) =>
+      [false, true].map((decides) => [at, decides, decidedRead(undefined, at, decides)._tag]),
+    )
+    expect(table).toEqual([
+      ["done", false, "Missing"],
+      ["done", true, "Empty"],
+      ["notDone", false, "Missing"],
+      ["notDone", true, "Waiting"],
+      ["none", false, "Missing"],
+      ["none", true, "Missing"],
+    ])
   })
 })

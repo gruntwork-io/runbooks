@@ -240,6 +240,7 @@ Runbooks hands a sensitive output's real value only to what uses it:
 - A Command, Check or Finish whose [`env`](/authoring/blocks/command/#setting-variables-with-env) reads it runs its script with the real value.
 - A [`<Template>`](/authoring/blocks/template/), or a [`<TemplateInline>`](/authoring/blocks/templateinline/) with `generateFile`, writes the real value into the file it generates.
 - A sign-in block's `detectCredentials` block source reads the real value.
+- A sign-in block's prop that reads it, such as `ssoAccountId` of `<AwsAuth>`, signs in with the real value, and the `id` of an `<AzureAuth>` tenant that reads it is the one Runbooks checks. The block's form, its rows and its error messages show `<redacted>` in its place.
 
 Everywhere Runbooks only shows a value, a sensitive one is hidden. That goes for a [sensitive form field](/authoring/boilerplate/#variable-properties) as much as for a sensitive output:
 

@@ -8,7 +8,7 @@ import { type AnyBlock, registryProblems } from "@runbooks/blocks-core/registry"
 import * as registry from "@runbooks/blocks"
 import { configErrors } from "@runbooks/core/test-utils/configErrors"
 import { parseRunbook } from "@runbooks/core/document/parse"
-import { boundTestFile, parseTestFile, targetsOf } from "@runbooks/cli/testFile"
+import { boundTestFile, parseTestFile, targetNamed, targetsOf } from "@runbooks/cli/testFile"
 import { appVersion } from "@runbooks/cli/appVersion"
 import { FIXTURES } from "./baseline.ts"
 import { filesIn, PATCH_DIR, patchFiles } from "./behaviour-changes.ts"
@@ -85,7 +85,7 @@ function undeclaredAssertedOutputs(fixture: string): string[] {
     ])
     .flatMap((assertion) => {
       if (!("output" in assertion)) return []
-      const target = targets.get(assertion.block)
+      const target = targetNamed(targets, assertion.block)
       if (target?.outputs === undefined || !(target.tag in registry)) return []
       return target.outputs.includes(assertion.output)
         ? []

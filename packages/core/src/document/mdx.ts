@@ -60,11 +60,15 @@ export function parseMdx(source: string): Parsed {
   const parsed = parseSource(source)
   if (!("problem" in parsed) || !parsed.problem.reason.startsWith(UNCLOSED_DETAILS)) return parsed
   let spans: ReadonlyArray<OffsetRange> | undefined
+  let unread = false
   const split = splitDetailsOpenings(source, (offset) => {
-    spans ??= textSpans(source)
-    return spans.some(({ start, end }) => start < offset && offset < end)
+    if (!unread) {
+      spans ??= textSpans(source)
+      unread = spans === undefined
+    }
+    return spans?.some(({ start, end }) => start < offset && offset < end) ?? false
   })
-  if (split.breaks.length === 0) return parsed
+  if (unread || split.breaks.length === 0) return parsed
   return placedIn(parseSource(split.source), split.breaks)
 }
 
@@ -145,7 +149,7 @@ function splitDetailsOpenings(
 }
 
 /** Where MDX reads inline code, an expression, an ESM block or an attribute, from its tokens alone, so a tag left open does not fail the read. */
-function textSpans(source: string): ReadonlyArray<OffsetRange> {
+function textSpans(source: string): ReadonlyArray<OffsetRange> | undefined {
   const spans: OffsetRange[] = []
   const none = () => {}
   const keep = (token: {
@@ -154,17 +158,21 @@ function textSpans(source: string): ReadonlyArray<OffsetRange> {
   }) => {
     spans.push({ start: token.start.offset, end: token.end.offset })
   }
-  mdxPipeline(expressionReader(MAX_NESTING))
-    .use(function (this) {
-      this.data().fromMarkdownExtensions = [
-        {
-          enter: Object.fromEntries(TEXT_TOKENS.map((type) => [type, none])),
-          exit: Object.fromEntries(TEXT_TOKENS.map((type) => [type, keep])),
-        },
-      ]
-    })
-    .freeze()
-    .parse(source)
+  try {
+    mdxPipeline(expressionReader(MAX_NESTING))
+      .use(function (this) {
+        this.data().fromMarkdownExtensions = [
+          {
+            enter: Object.fromEntries(TEXT_TOKENS.map((type) => [type, none])),
+            exit: Object.fromEntries(TEXT_TOKENS.map((type) => [type, keep])),
+          },
+        ]
+      })
+      .freeze()
+      .parse(source)
+  } catch {
+    return undefined
+  }
   return spans
 }
 

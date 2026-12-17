@@ -36,10 +36,20 @@ import {
 } from "@runbooks/core/domain/files/renderTimeLimit"
 import { writeRendered } from "@runbooks/core/domain/files/writeRendered"
 import { gitFolderPart } from "@runbooks/core/domain/git/git-folder"
-import { fill, type FillSources, viewFillSources } from "@runbooks/core/document/fill"
 import {
+  fill,
+  filledRead,
+  fillText,
+  type FilledText,
+  type FillSources,
+  NOT_DONE,
+  viewFillSources,
+} from "@runbooks/core/document/fill"
+import {
+  decidedRead,
   fillable,
   references,
+  type Reference,
   SHOWN_POLICY,
   templateOf as filledTemplateOf,
   valueAt,
@@ -240,15 +250,42 @@ export const templateInlinePreview = defineDisplay({
 const failed = (message: string) => new TaskFailed({ message })
 
 const runSources = (reads: TaskReads): FillSources => ({
-  input: ([name, ...keys]) => {
-    const held = name === undefined ? undefined : reads.values.get(name)
-    return held === undefined ? undefined : valueAt(Redacted.value(held), keys)
+  input: ([name, ...keys], decides) => {
+    if (name === undefined) return undefined
+    const held = reads.values.get(name)
+    const pending = reads.pending?.has(name) === true
+    if (held === undefined) return pending ? NOT_DONE : undefined
+    return filledRead(
+      decidedRead(valueAt(Redacted.value(held), keys), pending ? "notDone" : "done", decides),
+      "",
+    )
   },
-  output: (block, key) => {
-    const value = reads.outputs.get(block)?.get(key)
-    return value === undefined ? undefined : Redacted.value(value)
+  output: (block, key, decides) => {
+    const published = reads.outputs.get(block)
+    const value = published?.get(key)
+    return filledRead(
+      decidedRead(
+        value === undefined ? undefined : Redacted.value(value),
+        published === undefined ? "notDone" : "done",
+        decides,
+      ),
+      "",
+    )
   },
 })
+
+const unreadMessage = (
+  { absent, waited }: FilledText,
+  redacted: (text: string) => string,
+): string => {
+  const named = (reads: ReadonlyArray<Reference>) =>
+    reads.map((reference) => inlineCode(redacted(writtenOf(reference)))).join(", ")
+  const parts = [
+    ...(absent.length === 0 ? [] : [`${named(absent)}, which has no value`]),
+    ...(waited.length === 0 ? [] : [`${named(waited)}, which is not done`]),
+  ]
+  return `The file's path reads ${parts.join(" and ")}.`
+}
 
 const writtenNames = (
   p: TaskProps,
@@ -283,8 +320,10 @@ const renderGenerated = Effect.fnUntraced(function* (
 ): Effect.fn.Return<void, TaskError, FileSystem | BoilerplateRenderer> {
   const fs = yield* FileSystem
   const renderer = yield* BoilerplateRenderer
-  const name = fill(p.outputPath ?? DEFAULT_FILE, runSources(reads)).value
+  const filled = fillText(p.outputPath ?? DEFAULT_FILE, runSources(reads), "inputs", "use")
   const redacted = (text: string) => withoutValues(text, reads.values, reads.outputs)
+  if (filled.missing.length > 0) return yield* failed(unreadMessage(filled, redacted))
+  const name = filled.value
   const shown = redacted(name)
   const problem = filePathProblem(name, redacted)
   if (problem !== undefined) {
