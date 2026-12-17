@@ -71,11 +71,12 @@ export function NextFilesView({
       ? shown.next
       : undefined
   const notice = next === undefined ? undefined : noticeOf(next, choice)
+  const line = written === undefined ? "" : writtenLine(written, next)
   const summary =
-    block === undefined || written === undefined || written.files + written.removed === 0 ? null : (
+    block === undefined || line === "" ? null : (
       <div className="block-written-row" role="status">
         <CheckIcon aria-hidden />
-        <span>{writtenLine(written, next)}</span>
+        <span>{line}</span>
         <Button
           type="button"
           variant="link"

@@ -100,7 +100,7 @@ Each file comes out as the `boilerplate` CLI renders the template's file: a file
 
 Once the block has generated, it checks again each time a value, or an output its files read, changes. It renders the template into a folder of its own and compares what it renders with the output folder. Who made the change, and the **Template changes** section of the **Menu**, decide whether the changes are written at once or wait for you:
 
-- With **Auto-accept** on, the default, a change you make writes at once. Under the block, **Wrote 3 files · removed 1** says how many files it wrote and how many it removed, and **Changed files** shows them in the Files panel.
+- With **Auto-accept** on, the default, a change you make writes at once. Under the block, **Wrote 3 files · removed 1** says how many files it wrote and how many it removed, and **Changed files** shows them in the Files panel. A change that wrote nothing, because every file it would write is held or kept, shows only what it held or kept.
 - With **Auto-accept** off, every change waits. So does one an AI agent made, whatever the setting: an agent's change never writes until you accept it. So does a change when the values the block reads didn't change: a file it wrote changed on disk, the runbook changed, or the session opened again. Under the block, a line says how many changes wait and why, with **Accept all**.
 - After the block's last run failed, a change you make waits for **Accept all**.
 - In instruction mode nothing is written, and **Accept all** isn't offered. The line under the block says so.

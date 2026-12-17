@@ -240,17 +240,23 @@ export function writtenLine(written: Written, next: NextFiles | undefined): stri
   const wrote = (count: number) => `${atLeast}${plural(count, "file", "files")}`
   const held = next?.held ?? 0
   const kept = next?.kept ?? 0
-  return [
-    ...(written.files > 0 ? [`Wrote ${wrote(written.files)}`] : []),
-    ...(written.removed === 0
+  const ran =
+    next?.wroteNothing === true
       ? []
       : [
-          written.files > 0
-            ? `removed ${atLeast}${written.removed}`
-            : `Removed ${wrote(written.removed)}`,
-        ]),
+          ...(written.files > 0 ? [`Wrote ${wrote(written.files)}`] : []),
+          ...(written.removed === 0
+            ? []
+            : [
+                written.files > 0
+                  ? `removed ${atLeast}${written.removed}`
+                  : `Removed ${wrote(written.removed)}`,
+              ]),
+        ]
+  return [
+    ...ran,
     ...(held > 0 ? [`${held} held`] : []),
-    ...(kept > 0 ? [`kept ${kept} of yours`] : []),
+    ...(kept > 0 ? [`${ran.length === 0 && held === 0 ? "Kept" : "kept"} ${kept} of yours`] : []),
   ].join(" · ")
 }
 
