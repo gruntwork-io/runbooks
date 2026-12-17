@@ -4201,7 +4201,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     emit: (event: EngineEvent) => void,
   ): ReadonlyArray<readonly [BlockId, Effect.Effect<void>]> =>
     slots.flatMap((slot) => {
-      if (!credentialSlotAt.has(slot.index) || startingOver.has(slot.id)) return []
+      if (instructionMode || !credentialSlotAt.has(slot.index) || startingOver.has(slot.id))
+        return []
       const started = credentials.requestOf(slot.index)
       if (started === undefined) return []
       const now = blockersOf(slot).length > 0 ? undefined : credentialRequestOf(slot)
