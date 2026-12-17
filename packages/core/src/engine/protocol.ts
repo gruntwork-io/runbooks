@@ -1997,6 +1997,12 @@ export const NextFiles = Schema.Struct({
       "lastRunFailed",
     ]),
   ),
+  wroteNothing: Schema.optionalKey(
+    Schema.Literal(true).annotate({
+      description:
+        "Present when a person's change since the block's last run wrote nothing, each file it would write being held or kept: the held and kept counts are then not the last run's.",
+    }),
+  ),
 }).check(
   Schema.makeFilter((next: NextFilesCounts) =>
     next.total < next.files.length
