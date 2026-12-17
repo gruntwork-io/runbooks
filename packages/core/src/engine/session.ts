@@ -6750,7 +6750,12 @@ const openSession = Effect.fnUntraced(function* (
             const held = approve
               ? approvalsAsked().find((candidate) => candidate.approval.approval === approval)
               : undefined
-            return held?.asked._tag === "run" ? recheckTenants(held.slot) : Effect.void
+            return held?.asked._tag === "run"
+              ? Effect.andThen(
+                  rendersEnd(() => readsRendering(held.slot.id)),
+                  recheckTenants(held.slot),
+                )
+              : Effect.void
           }),
         ),
         lock.withPermit(
@@ -6787,16 +6792,7 @@ const openSession = Effect.fnUntraced(function* (
                   const stale =
                     files?._tag === "Changed" ||
                     questionStale ||
-                    (approve &&
-                      (asked._tag === "act"
-                        ? actRefusal(slot, asked.action, "agent") !== undefined
-                        : runRefusal(
-                            slot,
-                            "agent",
-                            held.approval.action === "run"
-                              ? held.approval.nextRunVersion
-                              : undefined,
-                          ) !== undefined))
+                    (approve && asked._tag === "run" && renderingOwn(slot) !== undefined)
                   if (stale) {
                     emit(withdrawn(held))
                     return "withdrawn" as const
