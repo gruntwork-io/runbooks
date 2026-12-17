@@ -106,12 +106,33 @@ const readBytes = (
       fact: { _tag: "OverLimit", limit: "fileBytes", path: shown },
     }
     if (stat.size > RUNBOOK_FILE_LIMITS.fileBytes) return over
-    const read = yield* fs.readFileBuffer(at).pipe(Effect.result)
+    const read = yield* fs
+      .readFileBuffer(at, { upTo: RUNBOOK_FILE_LIMITS.fileBytes + 1 })
+      .pipe(Effect.result)
     if (read._tag === "Failure")
       return { _tag: "NotRead", fact: { _tag: "Unreadable", path: shown } }
     // It may have grown since `stat`.
     if (read.success.length > RUNBOOK_FILE_LIMITS.fileBytes) return over
     return { _tag: "Read", bytes: read.success }
+  })
+
+const linkOrSpecial = (at: string): Effect.Effect<"link" | "special", never, FileSystem> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem
+    const link = yield* fs.isSymbolicLink(at).pipe(Effect.option)
+    return Option.contains(link, true) ? "link" : "special"
+  })
+
+/** Why a read of `at` failed: it has become a link or something that isn't a file, or it can't be read. */
+const failedAs = (
+  at: string,
+): Effect.Effect<"link" | "special" | "unreadable", never, FileSystem> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem
+    const link = yield* fs.isSymbolicLink(at).pipe(Effect.option)
+    if (Option.contains(link, true)) return "link"
+    const stat = yield* fs.stat(at).pipe(Effect.option)
+    return Option.isSome(stat) && !stat.value.isFile ? "special" : "unreadable"
   })
 
 type Refusal = Extract<FileFact, { readonly _tag: "NotAFile" | "Unreadable" | "OverLimit" }>
@@ -194,10 +215,15 @@ const readFolder = (real: string, named: RunbookPath): Effect.Effect<FileFact, n
           const at = path.join(real, relative)
           const stat = yield* fs.stat(at).pipe(Effect.option)
           if (Option.isNone(stat)) return { _tag: "Unreadable", path: shown(relative) }
+          if (!stat.value.isFile) return { _tag: "NotAFile", path: shown(relative) }
           const overFolder: Refusal = { _tag: "OverLimit", limit: "folderBytes", path: named }
           if (bytes + stat.value.size > RUNBOOK_FILE_LIMITS.folderBytes) return overFolder
           const read = yield* readBytes(at, shown(relative), stat.value)
-          if (read._tag !== "Read") return read.fact
+          if (read._tag !== "Read") {
+            if (read.fact._tag !== "Unreadable") return read.fact
+            const why = yield* failedAs(at)
+            return why === "unreadable" ? read.fact : { _tag: "NotAFile", path: shown(relative) }
+          }
           bytes += read.bytes.length
           if (bytes > RUNBOOK_FILE_LIMITS.folderBytes) return overFolder
           files.push({ path: relative, mode: permissionsOf(stat.value), bytes: read.bytes })
@@ -239,8 +265,15 @@ export type RunbookFolderRead =
   | { readonly _tag: "NotWalked"; readonly why: "home" | "root" }
   | { readonly _tag: "Unreadable" }
 
-export const homeFolderOf = (variable: (name: string) => string | undefined): string | undefined =>
-  variable("HOME") || variable("USERPROFILE") || undefined
+export const homeFoldersOf = (
+  variable: (name: string) => string | undefined,
+): ReadonlyArray<string> => [
+  ...new Set(
+    [variable("HOME"), variable("USERPROFILE")].filter(
+      (folder): folder is string => folder !== undefined && folder !== "",
+    ),
+  ),
+]
 
 interface Listed {
   readonly path: string
@@ -250,18 +283,18 @@ interface Listed {
 /** Reads the runbook's own folder for the scripts' copy. The folder-wide limits refuse it before any file is read; an entry that can't be copied is left out with its reason. */
 export const readRunbookFolder = (
   folder: string,
-  options: { readonly homeFolder?: string | undefined },
+  options: { readonly homeFolders?: ReadonlyArray<string> | undefined },
 ): Effect.Effect<RunbookFolderRead, never, FileSystem> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
     const real = yield* fs.realpath(folder).pipe(Effect.option)
     if (Option.isNone(real)) return { _tag: "Unreadable" }
     if (path.dirname(real.value) === real.value) return { _tag: "NotWalked", why: "root" }
-    const home =
-      options.homeFolder === undefined
-        ? Option.none<string>()
-        : yield* fs.realpath(options.homeFolder).pipe(Effect.option)
-    if (Option.contains(home, real.value)) return { _tag: "NotWalked", why: "home" }
+    const homes = yield* Effect.forEach(options.homeFolders ?? [], (home) =>
+      fs.realpath(home).pipe(Effect.option),
+    )
+    if (homes.some((home) => Option.contains(home, real.value)))
+      return { _tag: "NotWalked", why: "home" }
 
     const listed: Listed[] = []
     const leftOut: LeftOut[] = []
@@ -278,16 +311,21 @@ export const readRunbookFolder = (
         },
         other: (relative) =>
           Effect.gen(function* () {
-            const link = yield* fs
-              .isSymbolicLink(path.join(real.value, relative))
-              .pipe(Effect.option)
-            leftOut.push({ path: relative, why: Option.contains(link, true) ? "link" : "special" })
+            leftOut.push({
+              path: relative,
+              why: yield* linkOrSpecial(path.join(real.value, relative)),
+            })
             return undefined
           }),
         file: (relative) =>
           Effect.gen(function* () {
             const stat = yield* fs.stat(path.join(real.value, relative)).pipe(Effect.option)
             if (Option.isNone(stat)) leftOut.push({ path: relative, why: "unreadable" })
+            else if (!stat.value.isFile)
+              leftOut.push({
+                path: relative,
+                why: yield* linkOrSpecial(path.join(real.value, relative)),
+              })
             else if (stat.value.size > RUNBOOK_FILE_LIMITS.fileBytes)
               leftOut.push({ path: relative, why: "fileBytes" })
             else {
@@ -309,7 +347,10 @@ export const readRunbookFolder = (
       if (read._tag === "NotRead") {
         leftOut.push({
           path: relative,
-          why: read.fact._tag === "OverLimit" ? "fileBytes" : "unreadable",
+          why:
+            read.fact._tag === "OverLimit"
+              ? "fileBytes"
+              : yield* failedAs(path.join(real.value, relative)),
         })
         continue
       }

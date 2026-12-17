@@ -27,7 +27,10 @@ const tooLarge = (file: string, size: number): ParseResult => ({
 export const loadRunbook = (
   file: string,
   registry: Registry,
-  options: { readonly appVersion: string; readonly homeFolder?: string | undefined },
+  options: {
+    readonly appVersion: string
+    readonly homeFolders?: ReadonlyArray<string> | undefined
+  },
 ): Effect.Effect<ParseResult, FileNotFoundError | FileReadError, FileSystem> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem

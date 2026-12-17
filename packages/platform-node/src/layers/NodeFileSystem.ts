@@ -76,6 +76,27 @@ export async function readUpTo(filePath: string, maxBytes: number): Promise<File
   }
 }
 
+/** Opened without following a link at the last component and without waiting on a pipe. */
+async function readRegularUpTo(filePath: string, upTo: number): Promise<Buffer> {
+  const handle = await fs.open(
+    filePath,
+    fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0) | (fsConstants.O_NOFOLLOW ?? 0),
+  )
+  try {
+    if (!(await handle.stat()).isFile()) throw new Error(`${filePath} is not a regular file`)
+    const buffer = Buffer.alloc(upTo)
+    let length = 0
+    while (length < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length)
+      if (bytesRead === 0) break
+      length += bytesRead
+    }
+    return buffer.subarray(0, length)
+  } finally {
+    await handle.close()
+  }
+}
+
 const GONE: ReadonlySet<unknown> = new Set(["ENOENT", "ENOTDIR"])
 
 export interface WalkReader {
@@ -252,9 +273,10 @@ const impl: FileSystemShape = {
       catch: (err) => mapReadError(err, filePath),
     }),
 
-  readFileBuffer: (filePath: string) =>
+  readFileBuffer: (filePath: string, bounded?: { readonly upTo: number }) =>
     Effect.tryPromise({
-      try: () => fs.readFile(filePath),
+      try: () =>
+        bounded === undefined ? fs.readFile(filePath) : readRegularUpTo(filePath, bounded.upTo),
       catch: (err) => mapReadError(err, filePath),
     }) as Effect.Effect<Buffer, FileNotFoundError | FileReadError>,
 

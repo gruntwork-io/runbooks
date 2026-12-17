@@ -61,8 +61,10 @@ export interface FileSystemShape {
     path: string,
     maxBytes: number,
   ) => Effect.Effect<FileHead, FileNotFoundError | FileReadError>
+  /** With `bounded`, a link at the path's last component isn't followed, a pipe isn't waited on, a file that isn't a regular file fails with FileReadError, and at most `upTo` bytes are read. */
   readonly readFileBuffer: (
     path: string,
+    bounded?: { readonly upTo: number },
   ) => Effect.Effect<Buffer, FileNotFoundError | FileReadError>
   readonly readFileRange: (
     path: string,

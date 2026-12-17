@@ -38,7 +38,7 @@ import { bugInRunbooks } from "../errors/bug.ts"
 import { prepareStateDir } from "../credential/stateDir.ts"
 import {
   type FileFact,
-  homeFolderOf,
+  homeFoldersOf,
   readRunbookFile,
   readRunbookFolder,
 } from "../document/files.ts"
@@ -631,13 +631,13 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               return yield* new Forbidden({ command, origin, reason: "personOnly" })
           })
 
-        const homeFolder = homeFolderOf((name) => {
+        const homeFolders = homeFoldersOf((name) => {
           const value = base.get(name)
           return value === undefined ? undefined : Redacted.value(value)
         })
 
         const load = (file: string) =>
-          loadRunbook(file, registry, { appVersion, homeFolder }).pipe(
+          loadRunbook(file, registry, { appVersion, homeFolders }).pipe(
             Effect.provideContext(fileSystem),
             Effect.catchTags({
               FileNotFoundError: () => unreadable(file, `There is no file at ${saidPath(file)}.`),
@@ -693,7 +693,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                     filesChanged: (paths) => filesChangedOf(session, paths),
                     folderChanged: () =>
                       session.reloadFolder(
-                        readRunbookFolder(path.dirname(file), { homeFolder }).pipe(
+                        readRunbookFolder(path.dirname(file), { homeFolders }).pipe(
                           Effect.provideContext(fileSystem),
                         ),
                       ),
@@ -1403,7 +1403,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             return yield* found.reloadFiles(
               block,
               hash,
-              readRunbookFolder(path.dirname(found.summary().path), { homeFolder }).pipe(
+              readRunbookFolder(path.dirname(found.summary().path), { homeFolders }).pipe(
                 Effect.provideContext(fileSystem),
               ),
             )
