@@ -555,15 +555,35 @@ const wroteOf = (run: Run): Wrote => ({
   written: run.written,
 })
 
-interface Written {
-  readonly output: string
-  readonly files: Owned
-}
+type Written =
+  | { readonly output: string; readonly files: Owned }
+  | { readonly seeded: ReadonlyArray<string> }
 
 const NOTHING_OWNED: Owned = new Map()
 
-const ownedIn = (written: Written | undefined, output: string): Owned =>
-  written?.output === output ? written.files : NOTHING_OWNED
+const NO_FILE_HASH = "0".repeat(64)
+
+const insideOutput = (file: string, output: string): string | undefined => {
+  const relative = nodePath.relative(output, file)
+  return relative === "" ||
+    relative === ".." ||
+    relative.startsWith(`..${nodePath.sep}`) ||
+    nodePath.isAbsolute(relative)
+    ? undefined
+    : relative.split(nodePath.sep).join("/")
+}
+
+const ownedIn = (written: Written | undefined, output: string): Owned => {
+  if (written === undefined) return NOTHING_OWNED
+  if ("seeded" in written)
+    return new Map(
+      written.seeded.flatMap((file) => {
+        const at = insideOutput(file, output)
+        return at === undefined ? [] : [[at, NO_FILE_HASH] as const]
+      }),
+    )
+  return written.output === output ? written.files : NOTHING_OWNED
+}
 
 interface KeptRender {
   readonly key: string
@@ -1908,11 +1928,16 @@ function savedRunOf(run: Run): SavedRun {
 }
 
 const savedWrittenOf = (written: Written | undefined): { readonly owned?: SavedOwned } =>
-  written === undefined ? {} : { owned: savedOwnedOf(written.output, written.files) }
+  written === undefined || "seeded" in written
+    ? {}
+    : { owned: savedOwnedOf(written.output, written.files) }
 
-const restoredWritten = (saved: SavedOwned | undefined): Written | undefined =>
+const restoredWritten = (
+  saved: SavedOwned | undefined,
+  files: ReadonlyMap<string, FileChange["change"]>,
+): Written =>
   saved === undefined
-    ? undefined
+    ? { seeded: Array.from(files, ([file, change]) => (change === "deleted" ? [] : [file])).flat() }
     : { output: saved.output, files: new Map(saved.files.map(({ path: at, hash }) => [at, hash])) }
 
 const savedResetOf = (wrote: Wrote): SavedRun => ({
@@ -1924,15 +1949,16 @@ const savedResetOf = (wrote: Wrote): SavedRun => ({
   ...savedWrittenOf(wrote.written),
 })
 
-const restoredWrote = (saved: SavedRun): Wrote | undefined =>
-  saved._tag === "Reset"
-    ? {
-        run: crypto.randomUUID(),
-        files: new Map((saved.files ?? []).map(({ path: file, change }) => [file, change])),
-        filesTruncated: saved.filesTruncated === true,
-        written: restoredWritten(saved.owned),
-      }
-    : undefined
+const restoredWrote = (saved: SavedRun): Wrote | undefined => {
+  if (saved._tag !== "Reset") return undefined
+  const files = new Map((saved.files ?? []).map(({ path: file, change }) => [file, change]))
+  return {
+    run: crypto.randomUUID(),
+    files,
+    filesTruncated: saved.filesTruncated === true,
+    written: restoredWritten(saved.owned, files),
+  }
+}
 
 function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
   if (Option.isNone(slot.runnable)) return undefined
@@ -1948,17 +1974,18 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
   ): Run => {
     const log = makeWindow(RUN_LOG, kept.omitted)
     log.push(kept.lines)
+    const files = new Map((touched.files ?? []).map(({ path: file, change }) => [file, change]))
     return {
       id: decodeRunId(crypto.randomUUID()),
       slot,
       log,
       flushed: log.start(),
       state,
-      files: new Map((touched.files ?? []).map(({ path: file, change }) => [file, change])),
+      files,
       filesTruncated: touched.filesTruncated === true,
       findings: restoredFindings(slot, kept.findings),
       plan: restoredPlan(kept.plan),
-      written: restoredWritten(touched.owned),
+      written: restoredWritten(touched.owned, files),
       origin: undefined,
       awaitsCheck:
         state._tag === "Done" &&
@@ -4561,8 +4588,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       since.by.has("person") &&
       !since.by.has("agent") &&
       Option.exists(slot.runnable, ({ node }) => node.block.question === undefined) &&
-      !keptDone(slot, statusOf(slot)) &&
-      (notReady(slot) ?? unsubmittedFor(slot, "person") ?? reviewFor(slot, "person")) === undefined
+      !keptDone(slot, statusOf(slot))
     )
   }
 
