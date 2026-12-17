@@ -7,6 +7,7 @@ import {
   Option,
   Redacted,
   Schema,
+  SchemaGetter,
   Semaphore,
 } from "effect"
 import { type BlockId, TaskError } from "@runbooks/blocks-core/contract"
@@ -20,6 +21,7 @@ import type { SessionDatabaseError } from "../errors/index.ts"
 import { SessionCipher } from "../services/SessionCipher.ts"
 import { type EventRow, SessionDatabase, type SessionRow } from "../services/SessionDatabase.ts"
 import type { Seen } from "../domain/files/review.ts"
+import { field } from "../domain/git/tolerantFields.ts"
 import {
   FileChange,
   GeneratedHash,
@@ -141,10 +143,17 @@ export const SavedOutputs = Schema.Array(
 )
 export type SavedOutputs = typeof SavedOutputs.Type
 
-export const SavedOwned = Schema.Struct({
-  output: Schema.String,
-  files: Schema.Array(Schema.Struct({ path: Schema.String, hash: GeneratedHash })),
-})
+const OwnedFile = Schema.Struct({ path: Schema.String, hash: GeneratedHash })
+
+/** An entry that isn't a path with a SHA-256 hash is dropped: a file the block never wrote, which its next files hold. */
+const OwnedFiles = Schema.Array(Schema.Unknown).pipe(
+  Schema.decodeTo(Schema.Array(OwnedFile), {
+    decode: SchemaGetter.transform((files) => files.filter(Schema.is(OwnedFile))),
+    encode: SchemaGetter.transform((files) => files),
+  }),
+)
+
+export const SavedOwned = Schema.Struct({ output: Schema.String, files: OwnedFiles })
 export type SavedOwned = typeof SavedOwned.Type
 
 export function savedOwnedOf(output: string, files: ReadonlyMap<string, string>): SavedOwned {
@@ -164,10 +173,10 @@ export const SavedRun = Schema.Union([
   Schema.TaggedStruct("ResetAfterSubmit", {}),
   Schema.TaggedStruct("Reset", {
     ...SavedFiles.fields,
-    owned: Schema.optionalKey(SavedOwned),
+    owned: field(SavedOwned),
   }),
   /** What the run's block owned as it started: what the run wrote part way counts as edited. */
-  Schema.TaggedStruct("Running", { owned: Schema.optionalKey(SavedOwned) }),
+  Schema.TaggedStruct("Running", { owned: field(SavedOwned) }),
   Schema.TaggedStruct("Done", {
     outcome: Outcome,
     exitCode: Schema.optionalKey(Schema.Int),
@@ -184,7 +193,7 @@ export const SavedRun = Schema.Union([
     findings: Schema.optionalKey(Schema.Json),
     plan: Schema.optionalKey(Schema.Json),
     ...SavedFiles.fields,
-    owned: Schema.optionalKey(SavedOwned),
+    owned: field(SavedOwned),
   }),
   Schema.TaggedStruct("Failed", {
     error: TaskError,
@@ -193,7 +202,7 @@ export const SavedRun = Schema.Union([
     findings: Schema.optionalKey(Schema.Json),
     plan: Schema.optionalKey(Schema.Json),
     ...SavedFiles.fields,
-    owned: Schema.optionalKey(SavedOwned),
+    owned: field(SavedOwned),
   }),
 ])
 export type SavedRun = typeof SavedRun.Type
