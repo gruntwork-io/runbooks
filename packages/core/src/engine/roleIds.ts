@@ -1,6 +1,7 @@
 import { type BlockId, type ReachRole, reachIdIssue } from "@runbooks/blocks-core/contract"
 import { cutText } from "../cut-text.ts"
-import { fill, type FillSources, referencesIn } from "../document/fill.ts"
+import { fill, type FillSources } from "../document/fill.ts"
+import { references, SHOWN_POLICY, templateOf } from "../document/valueTemplate.ts"
 
 export type RoleId =
   | { readonly _tag: "Own" }
@@ -33,7 +34,8 @@ export function roleIdOf(
   if (filled.missing.length > 0) {
     const blocks = new Set<BlockId>()
     const inputs = new Set<string>()
-    for (const reference of referencesIn(role.id, "inputs")) {
+    for (const { reference, asWritten } of references(templateOf(role.id, SHOWN_POLICY))) {
+      if (asWritten) continue
       if (reference._tag === "Output") {
         if (sources.output(reference.block, reference.key) === undefined)
           blocks.add(reference.block)

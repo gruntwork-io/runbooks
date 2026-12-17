@@ -410,6 +410,122 @@ describe("its environment", () => {
   })
 })
 
+describe("its env, choosing with a condition", () => {
+  const FORM = [
+    '<Form id="config">',
+    "```yaml",
+    "- name: mode",
+    "  type: string",
+    "  default: prod",
+    "- name: useOutput",
+    "  type: bool",
+    "  default: false",
+    "- name: token",
+    "  type: string",
+    "  sensitive: true",
+    "  default: tok-FAKE-1",
+    "```",
+    "</Form>",
+  ].join("\n")
+  const env = {
+    SIZE: '{{ if eq .inputs.mode "prod" }}large{{ else if ne .inputs.mode "" }}small{{ else }}none{{ end }}',
+    FROM: "{{ if .inputs.useOutput }}{{ .outputs.source.k }}{{ else }}typed{{ end }}",
+    SAME: '{{ if eq .inputs.token "tok-FAKE-1" }}same{{ else }}different{{ end }}',
+  }
+  const runbook = [
+    FORM,
+    '<Command id="source" command="source" outputs={["k"]} />',
+    `<Command id="c" inputsId="config" title={${JSON.stringify(env.SAME)}} env={{ ${Object.entries(
+      env,
+    )
+      .map(([name, value]) => `${name}: ${JSON.stringify(value)}`)
+      .join(", ")} }} command="use" />`,
+  ].join("\n\n")
+
+  it("takes the arm its value picks, and compares a sensitive value as it is for the run, where the title shows it <redacted>", async () => {
+    const { ran, title } = await withSession(runbook, (s) =>
+      Effect.gen(function* () {
+        expect(yield* s.run("c")).toEqual(success)
+        const shown = yield* s.client.GetSession({ session: s.session })
+        return {
+          ran: s.spawns[0]!.env,
+          title: shown.blocks.find((block) => block.block === blockId("c"))?.title,
+        }
+      }),
+    )
+    expect(ran).toMatchObject({ SIZE: "large", FROM: "typed", SAME: "same" })
+    expect(title).toBe("different")
+  })
+
+  it("takes another arm once the form is submitted with another value", async () => {
+    const ran = await withSession(runbook, (s) =>
+      Effect.gen(function* () {
+        yield* s.client.SetValues({
+          session: s.session,
+          block: blockId("config"),
+          values: { mode: "dev" },
+        })
+        yield* s.start("config")
+        expect(yield* s.run("c")).toEqual(success)
+        yield* s.client.SetValues({
+          session: s.session,
+          block: blockId("config"),
+          values: { mode: "" },
+        })
+        yield* s.start("config")
+        yield* s.run("c")
+        return s.spawns.map((spawn) => spawn.env["SIZE"])
+      }),
+    )
+    expect(ran).toEqual(["small", "none"])
+  })
+
+  it("waits for the output of the arm it takes, and for none of the other", async () => {
+    await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          expect((yield* s.status("c"))?._tag).toBe("Idle")
+          yield* s.client.SetValues({
+            session: s.session,
+            block: blockId("config"),
+            values: { useOutput: true },
+          })
+          yield* s.start("config")
+          expect(yield* s.status("c")).toEqual({
+            _tag: "Blocked",
+            by: [{ _tag: "WaitingFor", block: blockId("source"), capability: "run" }],
+          })
+          yield* s.run("source")
+          expect(yield* s.run("c")).toEqual(success)
+          expect(s.spawns.at(-1)?.env["FROM"]).toBe("made")
+        }),
+      { does: ({ script }) => (script.endsWith("source") ? { outputs: ["k=made"] } : {}) },
+    )
+  })
+})
+
+describe("an output another block reads that a command doesn't declare", () => {
+  const messageOf = (blocks: ReadonlyArray<string>) =>
+    configErrors(
+      parseRunbook(blocks.join("\n\n"), REGISTRY, { file: RUNBOOK, appVersion: "0.31.0" }),
+    )
+      .filter((error) => error.code === "undeclaredOutput")
+      .map((error) => error.message)
+
+  it("says to add outputs to a command that declares none, and to write the longer list for one that does", () => {
+    const reader = '<Command id="r" command="use" env={{ A: "{{ .outputs.build.tag }}" }} />'
+    expect(messageOf(['<Command id="build" command="make" />', reader])).toEqual([
+      '<Command id="build"> doesn\'t declare `tag`, which other blocks read. It declares no outputs. To declare it, add `outputs={["tag"]}` to <Command id="build">.',
+    ])
+    expect(messageOf(['<Command id="build" command="make" outputs={["path"]} />', reader])).toEqual(
+      [
+        '<Command id="build"> doesn\'t declare `tag`, which other blocks read. It declares: `path`. To declare it, write `outputs={["path", "tag"]}` on <Command id="build">.',
+      ],
+    )
+  })
+})
+
 describe("its script", () => {
   it("runs as written, another tool's {{ }} and all", async () => {
     const script = `docker ps --format '{{.Names}}' && echo '\${{ steps.a.outputs.b }}'`

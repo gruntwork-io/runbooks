@@ -1,6 +1,6 @@
 import { Schema, SchemaGetter } from "effect"
 import type { OutputDecls } from "@runbooks/blocks-core/contract"
-import { holdsReference } from "@runbooks/core/document/fill"
+import { holdsReference } from "@runbooks/core/document/valueTemplate"
 import { said } from "@runbooks/core/domain/boilerplate/said"
 import { namedWord, shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { parseConstraint } from "@runbooks/core/domain/prerequisites/version"

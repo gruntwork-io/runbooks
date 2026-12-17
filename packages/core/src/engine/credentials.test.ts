@@ -1170,6 +1170,27 @@ describe("detecting a credential", () => {
     ])
   })
 
+  it("compares a sensitive value in a credential's prop as the page shows it, <redacted>, never as it is", async () => {
+    const region = JSON.stringify(
+      '{{ if eq .inputs.token "tok-FAKE-1" }}leak{{ else if eq .inputs.token "<redacted>" }}masked{{ else }}other{{ end }}',
+    )
+    await withCloud(
+      runbookOf(
+        '<Form id="config">\n```yaml\n- name: token\n  type: string\n  sensitive: true\n  default: tok-FAKE-1\n```\n</Form>',
+        `<CloudLogin id="cloud" account="111" region={${region}} inputsId="config" />`,
+      ),
+      { cloud: followingItsRolePin },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          const view = yield* credentialOf(rb, "cloud")
+          expect(
+            view.instruction?.map((step) => (step.kind === "text" ? step.markdown : step.kind)),
+          ).toEqual(["Signs in to masked."])
+        }),
+    )
+  })
+
   it("reads a form a person reset as of its latest Submit: an edit not submitted before the reset starts nothing over", async () => {
     await withCloud(
       SIGNS_IN_WITH_FORM,

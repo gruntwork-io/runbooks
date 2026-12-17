@@ -18,6 +18,7 @@ export interface WrittenReference {
   readonly source: EdgeSource
   readonly span: Span
   readonly shown?: true
+  readonly filledIn?: true
   readonly condition?: true
   readonly scope?: string
   readonly inFile?: {
@@ -62,7 +63,8 @@ export function referenceGraph(
 
   const edges: Edge[] = []
   const madeBy: WrittenReference[] = []
-  const seen = new Set<string>()
+  const seen = new Map<string, number>()
+  const unread = new Map<number, Unread>()
   for (const reference of references) {
     const from = blocks[reference.from]
     if (from === undefined) continue
@@ -92,20 +94,27 @@ export function referenceGraph(
       )
       continue
     }
-    if (!fits(reference, from, target, registry, report)) continue
+    if (!fits(reference, from, target, registry, report, unread)) continue
     if (reference.shown) continue
     const key = `${reference.from} ${target.index} ${JSON.stringify(reference.source)}`
-    if (seen.has(key)) continue
-    seen.add(key)
+    const known = seen.get(key)
+    if (known !== undefined) {
+      const { filledIn: _, ...rest } = edges[known]!
+      if (!reference.filledIn) edges[known] = rest
+      continue
+    }
+    seen.set(key, edges.length)
     edges.push({
       from: reference.from,
       to: target.index,
       source: reference.source,
       file: reference.inFile?.location ?? file,
       span: reference.span,
+      ...(reference.filledIn ? { filledIn: true } : {}),
     })
     madeBy.push(reference)
   }
+  reportUndeclared(unread, report)
   reportCycles(blocks, edges, madeBy, report)
   return edges
 }
@@ -140,12 +149,20 @@ function at(reference: WrittenReference, from: GraphBlock) {
   }
 }
 
+interface Unread {
+  readonly target: GraphBlock
+  readonly declared: ReadonlyArray<string>
+  readonly keys: string[]
+  readonly readers: Array<{ readonly reference: WrittenReference; readonly from: GraphBlock }>
+}
+
 function fits(
   reference: WrittenReference,
   from: GraphBlock,
   target: GraphBlock,
   registry: Registry,
   report: Report,
+  unread: Map<number, Unread>,
 ): boolean {
   const { source } = reference
   const { block } = target
@@ -194,18 +211,69 @@ function fits(
     )
     return false
   }
-  report(
-    "undeclaredOutput",
-    () =>
-      `${what(reference, from)}, and ${blockName(target)} doesn't declare \`${saidInCode(source.key)}\`. ${
-        declared.length > 0
-          ? `It declares: ${declared.map((key) => `\`${saidInCode(key)}\``).join(", ")}.`
-          : "It declares no outputs."
-      }`,
-    reference.span,
-    { ...at(reference, from), suggestion: () => nearest(source.key, declared) },
-  )
+  const entry = unread.get(target.index) ?? { target, declared, keys: [], readers: [] }
+  if (!entry.keys.includes(source.key)) entry.keys.push(source.key)
+  entry.readers.push({ reference, from })
+  unread.set(target.index, entry)
   return false
+}
+
+function reportUndeclared(unread: ReadonlyMap<number, Unread>, report: Report): void {
+  for (const { target, declared, keys, readers } of unread.values()) {
+    const message = undeclaredMessage(target, declared, keys)
+    const [only, ...more] = keys
+    for (const { reference, from } of readers) {
+      report("undeclaredOutput", () => message, reference.span, {
+        ...at(reference, from),
+        suggestion: () =>
+          only !== undefined && more.length === 0 ? nearest(only, declared) : undefined,
+      })
+    }
+  }
+}
+
+const MAX_LISTED_OUTPUTS = 10
+const LISTED_CHARS = 450
+const OUTPUT_NAME = /^[A-Za-z_]\w{0,59}$/
+
+function undeclaredMessage(
+  target: GraphBlock,
+  declared: ReadonlyArray<string>,
+  keys: ReadonlyArray<string>,
+): string {
+  return `${blockName(target)} doesn't declare ${listed(keys)}, which other blocks read. ${
+    declared.length > 0 ? `It declares: ${listed(declared)}.` : "It declares no outputs."
+  }${declareIt(target, declared, keys)}`
+}
+
+function listed(keys: ReadonlyArray<string>): string {
+  const shown: string[] = []
+  let chars = 0
+  for (const key of keys) {
+    const item = `\`${saidInCode(key)}\``
+    if (shown.length > 0 && chars + item.length > LISTED_CHARS) break
+    shown.push(item)
+    chars += item.length + 2
+  }
+  const rest = keys.length - shown.length
+  return rest > 0 ? `${shown.join(", ")} and ${rest} more` : shown.join(", ")
+}
+
+function declareIt(
+  target: GraphBlock,
+  declared: ReadonlyArray<string>,
+  keys: ReadonlyArray<string>,
+): string {
+  const prop = target.block.outputsProp?.(target.props)
+  if (prop === undefined) return ""
+  const all = [...declared, ...keys]
+  const them = keys.length === 1 ? "it" : "them"
+  if (all.length > MAX_LISTED_OUTPUTS || !all.every((each) => OUTPUT_NAME.test(each)))
+    return ` To declare ${them}, add the names to \`${prop}\` on ${blockName(target)}.`
+  const list = `${prop}={[${all.map((each) => `"${each}"`).join(", ")}]}`
+  return declared.length > 0
+    ? ` To declare ${them}, write \`${list}\` on ${blockName(target)}.`
+    : ` To declare ${them}, add \`${list}\` to ${blockName(target)}.`
 }
 
 function tagsWhere(registry: Registry, test: (block: AnyBlock) => boolean): ReadonlyArray<string> {
@@ -217,6 +285,14 @@ function tagsWhere(registry: Registry, test: (block: AnyBlock) => boolean): Read
 
 function fills(block: AnyBlock, scope: string): boolean {
   return block.class === "credential" && block.scope === scope
+}
+
+export function referenceCapabilities(
+  block: AnyBlock,
+): ReadonlyArray<readonly [prop: string, capability: Capability]> {
+  return Object.entries(block.references).flatMap(([prop, reference]) =>
+    typeof reference === "string" ? [[prop, reference] as const] : [],
+  )
 }
 
 export function provides(block: AnyBlock, capability: Capability): boolean {

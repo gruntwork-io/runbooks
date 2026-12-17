@@ -1340,6 +1340,68 @@ describe("TemplateInline's outputPath that reads a sensitive value", () => {
     )
   })
 
+  const IN_CONDITIONS: Readonly<
+    Record<string, { readonly path: string; readonly reads?: string }>
+  > = {
+    cond_condition: {
+      path: "{{ if .inputs.Token }}a{{ else }}b{{ end }}.yaml",
+      reads: ".inputs.Token",
+    },
+    cond_compare: {
+      path: "{{ if eq .inputs.Token .inputs.Plain }}a{{ else }}b{{ end }}.yaml",
+      reads: ".inputs.Token",
+    },
+    cond_taken_arm: {
+      path: "{{ if .inputs.Plain }}{{ .inputs.Token }}{{ else }}b{{ end }}.yaml",
+      reads: ".inputs.Token",
+    },
+    cond_other_arm: {
+      path: "{{ if .inputs.Plain }}a{{ else }}{{ .inputs.Token }}{{ end }}.yaml",
+      reads: ".inputs.Token",
+    },
+    cond_else_if_arm: {
+      path: "{{ if .inputs.Plain }}a{{ else if .inputs.Plain }}{{ .outputs.account.token }}{{ else }}b{{ end }}.yaml",
+      reads: ".outputs.account.token",
+    },
+    cond_plain: {
+      path: "{{ if .inputs.Plain }}{{ .inputs.Plain }}{{ else }}b{{ end }}.yaml",
+    },
+    cond_plain_compare: {
+      path: "{{ if eq .inputs.Plain .inputs.Plain }}a{{ else }}b{{ end }}.yaml",
+    },
+  }
+
+  it("is a configuration error at load when a condition or any arm of an if in a generated file's path reads a sensitive value, though the arm isn't the one taken, and none for an if that reads plain values only", async () => {
+    const runbook = [
+      KEYS,
+      '<Publish id="account" />',
+      ...Object.entries(IN_CONDITIONS).map(([id, { path: written }]) =>
+        inline(`id="${id}" inputsId="keys" outputPath="${written}" generateFile`, "a"),
+      ),
+    ].join("\n\n")
+    const errors = await withSession(runbook, (s) => Effect.succeed(errorsOf(s.blocks)))
+    const found = new Map(errors as ReadonlyArray<[string, ReadonlyArray<[string, string]>]>)
+    expect(
+      Object.entries(IN_CONDITIONS).map(([id, { reads }]) => {
+        const listed = found.get(id) ?? []
+        return {
+          id,
+          codes: listed.map(([code]) => code),
+          readsIt:
+            reads === undefined ? true : listed.some(([, message]) => message.includes(reads)),
+          sensitive: listed.every(([, message]) => message.includes("sensitive")),
+        }
+      }),
+    ).toEqual(
+      Object.entries(IN_CONDITIONS).map(([id, { reads }]) => ({
+        id,
+        codes: reads === undefined ? [] : ["badProp"],
+        readsIt: true,
+        sensitive: true,
+      })),
+    )
+  })
+
   it("quotes a path that reads a sensitive value marked and cut, however it is written", async () => {
     const hidden = `${String.fromCodePoint(0x202e)}a${String.fromCodePoint(0x200b)}b`
     const messages = await withSession(

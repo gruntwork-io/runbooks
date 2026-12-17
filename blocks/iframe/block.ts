@@ -2,6 +2,7 @@ import { Effect, Schema, SchemaGetter } from "effect"
 import { defineChooser, defineDisplay, defineForm } from "@runbooks/blocks-core/contract"
 import type { FormSpec } from "@runbooks/blocks-core/form"
 import { assetPath } from "@runbooks/core/document/assetUrl"
+import { holdsBraces } from "@runbooks/core/domain/boilerplate/templateString"
 
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["localhost", "127.0.0.1"])
 
@@ -22,7 +23,7 @@ const FrameSource = Schema.Union([
 export type FrameSource = typeof FrameSource.Type
 
 function srcProblem(src: string): string | undefined {
-  if (src.includes("{{"))
+  if (holdsBraces(src))
     return "it is a URL or a path as written, and can't read a value: write the page's address in full"
   if (src.startsWith(IN_ASSETS))
     return assetPath(src) === undefined
@@ -159,6 +160,7 @@ export const iframePage = defineDisplay({
   children: { kind: "none" },
   references: {},
   runbookFiles: () => [],
+  outputsProp: (p) => (p.src.kind === "assets" ? "outputs" : undefined),
   provides: [],
   effects: [],
   viewValues: (p) => p.src.kind === "assets",
@@ -187,6 +189,7 @@ export const iframeForm = defineForm({
   children: { kind: "none" },
   references: {},
   runbookFiles: () => [],
+  outputsProp: () => "outputs",
   provides: ["values"],
   effects: [],
   outputs: (p) => Object.fromEntries(p.outputs.map((name) => [name, { field: name }])),

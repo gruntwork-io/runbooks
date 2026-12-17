@@ -37,7 +37,14 @@ import {
 import { writeRendered } from "@runbooks/core/domain/files/writeRendered"
 import { gitFolderPart } from "@runbooks/core/domain/git/git-folder"
 import { fill, type FillSources, viewFillSources } from "@runbooks/core/document/fill"
-import { parseValueTemplate, valueAt } from "@runbooks/core/document/valueTemplate"
+import {
+  fillable,
+  references,
+  SHOWN_POLICY,
+  templateOf as filledTemplateOf,
+  valueAt,
+  writtenOf,
+} from "@runbooks/core/document/valueTemplate"
 import { LIMITS } from "@runbooks/core/protocol"
 import { hasUpPart, isAbsoluteAnywhere } from "@runbooks/core/relative-path"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
@@ -69,10 +76,9 @@ const ANY_VALUE: FillSources = { input: () => "x", output: () => "x" }
 
 const OutputPath = Schema.String.check(
   Schema.makeFilter((written: string) => {
-    const filled = fill(written, ANY_VALUE).value
-    if (filled.includes("{{"))
+    if (!fillable(filledTemplateOf(written, SHOWN_POLICY)))
       return "a path that reads values and outputs, such as {{ .inputs.Dir }}/app.yaml, and no other part of a template: Runbooks fills it in, it doesn't render it"
-    const problem = filePathProblem(filled)
+    const problem = filePathProblem(fill(written, ANY_VALUE).value)
     return problem === undefined ? undefined : `${problem}`
   }),
 ).annotate({
@@ -212,7 +218,8 @@ export const renderFile = (
 const viewData = {
   schema: RenderedFile,
   does: "render the file its template shows",
-  templates: (p: DisplayProps | TaskProps) => [p.outputPath ?? DEFAULT_FILE, templateOf(p)],
+  filledTemplates: (p: DisplayProps | TaskProps) => [p.outputPath ?? DEFAULT_FILE],
+  templates: (p: DisplayProps | TaskProps) => [templateOf(p)],
   read: renderFile,
 }
 
@@ -247,15 +254,15 @@ const writtenNames = (
   p: TaskProps,
 ): Result.Result<ReadonlyArray<WrittenName<TaskProps>>, never> => {
   const text = p.outputPath ?? DEFAULT_FILE
-  const parsed = parseValueTemplate(text)
-  const reads = (Result.isFailure(parsed) ? [] : parsed.success).flatMap((part): NameRead[] => {
-    if (part._tag !== "Reference") return []
-    const written = part.written.replace(/^\{\{-?|-?\}\}$/g, "").trim()
-    const { source } = part
-    if (source._tag === "Output") return [{ written, source }]
-    const [name] = source.path
-    return name === undefined ? [] : [{ written, source: { _tag: "Input", name } }]
-  })
+  const reads = references(filledTemplateOf(text, SHOWN_POLICY)).flatMap(
+    ({ reference, asWritten }): NameRead[] => {
+      if (asWritten) return []
+      const written = writtenOf(reference)
+      if (reference._tag === "Output") return [{ written, source: reference }]
+      const [name] = reference.path
+      return name === undefined ? [] : [{ written, source: { _tag: "Input", name } }]
+    },
+  )
   return Result.succeed(reads.length === 0 ? [] : [{ text, prop: "outputPath", reads }])
 }
 
@@ -335,6 +342,7 @@ export const templateInlineFile = defineTask({
   runbookFiles: () => [],
   provides: ["run"],
   effects: ["files"],
+  filled: ["outputPath"],
   outputs: () => ({}),
   paths: (p) => ({
     output:

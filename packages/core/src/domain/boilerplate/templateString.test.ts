@@ -4,7 +4,7 @@ import { isTemplateString, templateExpressionAt } from "./templateString.ts"
 
 const READING = /\{\{.*?\}\}/s
 
-const BRACES_AND_QUOTES = ["{", "}", '"', "`", " ", "\n", "-"]
+const BRACES_AND_SPACE = ["{", "}", " ", "\n", "-"]
 const BRACES = ["{", "}", "\n"]
 
 describe("templateExpressionAt", () => {
@@ -19,11 +19,19 @@ describe("templateExpressionAt", () => {
     expect(templateExpressionAt("")).toBe(-1)
   })
 
-  it('answers as the pattern does for each text of up to 7 characters of `{ } " ` space, a line break and `-`', () => {
-    const differing = [...allStrings(BRACES_AND_QUOTES, 7)].filter(
+  it("answers as the pattern does for each text of up to 7 characters of `{ }` space, a line break and `-`", () => {
+    const differing = [...allStrings(BRACES_AND_SPACE, 7)].filter(
       (text) => templateExpressionAt(text) !== (READING.exec(text)?.index ?? -1),
     )
     expect(differing).toEqual([])
+  })
+
+  it("reads a `}}` inside a quoted string as part of the action, and an action whose quote never ends as none", () => {
+    expect(templateExpressionAt('{{ "}}" }}')).toBe(0)
+    expect(templateExpressionAt("a {{ `}}` }}")).toBe(2)
+    expect(templateExpressionAt('{{ "\\"" }}')).toBe(0)
+    expect(templateExpressionAt('{{ "}}')).toBe(-1)
+    expect(templateExpressionAt("{{ `}}")).toBe(-1)
   })
 
   it("answers as the pattern does for each text of up to 12 characters of `{`, `}` and a line break", () => {
@@ -47,11 +55,17 @@ describe("isTemplateString", () => {
     expect(isTemplateString(undefined)).toBe(false)
   })
 
-  it('answers as the pattern `{{ ... }}` does for each text of up to 7 characters of `{ } " ` space, a line break and `-`', () => {
-    const differing = [...allStrings(BRACES_AND_QUOTES, 7)].filter(
+  it("answers as the pattern `{{ ... }}` does for each text of up to 7 characters of `{ }` space, a line break and `-`", () => {
+    const differing = [...allStrings(BRACES_AND_SPACE, 7)].filter(
       (text) => isTemplateString(text) !== READING.test(text),
     )
     expect(differing).toEqual([])
+  })
+
+  it("is true of a `}}` inside a quoted string that an action holds, and false when its quote never ends", () => {
+    expect(isTemplateString('{{ "}}" }}')).toBe(true)
+    expect(isTemplateString('{{ "}}')).toBe(false)
+    expect(isTemplateString("{{ `}}")).toBe(false)
   })
 
   it("answers as the pattern does for each text of up to 12 characters of `{`, `}` and a line break", () => {
