@@ -559,12 +559,16 @@ const wroteOf = (run: Run): Wrote => ({
 interface Written {
   readonly output: string
   readonly files: Owned
+  readonly cut?: true
 }
 
 const NOTHING_OWNED: Owned = new Map()
 
 const ownedIn = (written: Written | undefined, output: string): Owned =>
   written?.output === output ? written.files : NOTHING_OWNED
+
+const cutIn = (written: Written | undefined, output: string): { readonly cut?: true } =>
+  written?.output === output && written.cut === true ? { cut: true } : {}
 
 interface KeptRender {
   readonly key: string
@@ -573,6 +577,7 @@ interface KeptRender {
   readonly scope: Scope.Closeable
   readonly output: string
   readonly owned: Owned
+  readonly cut?: true
   readonly read: NextFilesRead
 }
 
@@ -1734,6 +1739,7 @@ interface SavedBlock {
   readonly submitted: SubmitState | undefined
   readonly run: RunState | null | undefined
   readonly wrote: Wrote | undefined
+  readonly written: Written | null | undefined
   readonly credential: CredentialState | undefined
   readonly env: CredentialEnv | undefined
   readonly entered: EnteredOutputs | undefined
@@ -1743,6 +1749,7 @@ interface SavedBlock {
 const SAVED_BLOCK_KINDS: ReadonlyArray<SavedKind> = [
   "values",
   "run",
+  "owned",
   "credential",
   "entered",
   "markedDone",
@@ -1753,6 +1760,7 @@ const NOTHING_SAVED: SavedBlock = {
   submitted: undefined,
   run: undefined,
   wrote: undefined,
+  written: undefined,
   credential: undefined,
   env: undefined,
   entered: undefined,
@@ -1867,7 +1875,7 @@ function savedRunOf(run: Run): SavedRun {
   const { state, log } = run
   switch (state._tag) {
     case "Running":
-      return { _tag: "Running", ...savedWrittenOf(run.written) }
+      return { _tag: "Running" }
     case "Done":
       return {
         _tag: "Done",
@@ -1889,7 +1897,6 @@ function savedRunOf(run: Run): SavedRun {
         ...savedFindingsOf(run),
         ...savedPlanOf(run),
         ...savedFilesOfRun(run),
-        ...savedWrittenOf(run.written),
       }
     case "Failed":
       return {
@@ -1903,18 +1910,21 @@ function savedRunOf(run: Run): SavedRun {
         ...savedFindingsOf(run),
         ...savedPlanOf(run),
         ...savedFilesOfRun(run),
-        ...savedWrittenOf(run.written),
       }
   }
 }
 
-const savedWrittenOf = (written: Written | undefined): { readonly owned?: SavedOwned } =>
-  written === undefined ? {} : { owned: savedOwnedOf(written.output, written.files) }
+const savedWrittenOf = ({ output, files, cut }: Written): SavedOwned =>
+  savedOwnedOf(output, files, cut === true)
 
 const restoredWritten = (saved: SavedOwned | undefined): Written | undefined =>
   saved === undefined
     ? undefined
-    : { output: saved.output, files: new Map(saved.files.map(({ path: at, hash }) => [at, hash])) }
+    : {
+        output: saved.output,
+        files: new Map(saved.files),
+        ...(saved.cut === true ? { cut: true as const } : {}),
+      }
 
 const savedResetOf = (wrote: Wrote): SavedRun => ({
   _tag: "Reset",
@@ -1922,20 +1932,19 @@ const savedResetOf = (wrote: Wrote): SavedRun => ({
     Array.from(wrote.files, ([file, change]) => ({ path: file, change })),
     wrote.filesTruncated,
   ),
-  ...savedWrittenOf(wrote.written),
 })
 
-const restoredWrote = (saved: SavedRun): Wrote | undefined =>
+const restoredWrote = (saved: SavedRun, owned: SavedOwned | undefined): Wrote | undefined =>
   saved._tag === "Reset"
     ? {
         run: crypto.randomUUID(),
         files: new Map((saved.files ?? []).map(({ path: file, change }) => [file, change])),
         filesTruncated: saved.filesTruncated === true,
-        written: restoredWritten(saved.owned),
+        written: restoredWritten(owned),
       }
     : undefined
 
-function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
+function restoredRun(slot: Slot, saved: SavedRun, owned: SavedOwned | undefined): Run | undefined {
   if (Option.isNone(slot.runnable)) return undefined
   const restore = (
     state: RunState,
@@ -1945,7 +1954,7 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
       readonly findings?: Schema.Json
       readonly plan?: Schema.Json
     },
-    touched: SavedFiles & { readonly owned?: SavedOwned } = {},
+    touched: SavedFiles = {},
   ): Run => {
     const log = makeWindow(RUN_LOG, kept.omitted)
     log.push(kept.lines)
@@ -1959,7 +1968,7 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
       filesTruncated: touched.filesTruncated === true,
       findings: restoredFindings(slot, kept.findings),
       plan: restoredPlan(kept.plan),
-      written: restoredWritten(touched.owned),
+      written: restoredWritten(owned),
       origin: undefined,
       awaitsCheck:
         state._tag === "Done" &&
@@ -1980,7 +1989,6 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
           kept: Option.none(),
         },
         { omitted: 0, lines: [] },
-        saved,
       )
     case "Done":
       return restore(
@@ -2644,8 +2652,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           break
       }
     if (slot.node.class === "task") {
-      record.run = restoredRun(slot, saved)
-      record.wrote = restoredWrote(saved)
+      const owned = resume?.owned.get(slot.id)
+      record.run = restoredRun(slot, saved, owned)
+      record.wrote = restoredWrote(saved, owned)
     }
   }
 
@@ -2806,6 +2815,15 @@ export const makeSession = Effect.fnUntraced(function* (options: {
                   ? saver.put(slot.id, { kind: "run", payload: savedResetOf(wrote) }, files)
                   : saver.drop(slot.id, "run"),
               mark({ run: state, wrote }),
+            )
+          const written =
+            (run === undefined ? records.get(slot.index)?.wrote?.written : run.written) ?? null
+          if (slot.node.class === "task" && written !== last.written)
+            write(
+              written === null
+                ? saver.drop(slot.id, "owned")
+                : saver.put(slot.id, { kind: "owned", payload: savedWrittenOf(written) }, files),
+              mark({ written }),
             )
           const entered = records.get(slot.index)?.entered
           if (entered !== last.entered)
@@ -4514,7 +4532,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               yield* runner.renderOutput(asked.block, asked.props, asked.reads, folder)
               const owned = ownedIn(asked.written, output)
               const files = yield* runner.readNextFiles(folder, output, owned)
-              return { folder, output, owned, read: files }
+              return { folder, output, owned, ...cutIn(asked.written, output), read: files }
             }),
           )
           yield* update(() => {
@@ -5486,7 +5504,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             files: kept.read.writes.filter(writes),
             removed: kept.read.removed.filter(writes),
           },
-          written: { output: kept.output, files: ownedAfter(kept.owned, kept.read, left) },
+          written: {
+            output: kept.output,
+            files: ownedAfter(kept.owned, kept.read, left),
+            ...(left.size > 0 && kept.cut === true ? { cut: true as const } : {}),
+          },
         }
       }
       const output = yield* outputOf(paths)
