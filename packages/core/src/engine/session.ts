@@ -6844,6 +6844,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           if (total - keeping.size - holding.size === 0) return undefined
           if (instruction) return "instructionMode" as const
           if (since?.by.has("agent") === true) return "agentChange" as const
+          if (runAt(slot.index) === undefined) return "blockReset" as const
           if (!autoAcceptOn) return "autoAcceptOff" as const
           if (since?.by.has("person") !== true) return "noPersonChange" as const
           if (autoAcceptable(slot)) return undefined

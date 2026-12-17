@@ -1984,6 +1984,7 @@ export const NextFiles = Schema.Struct({
     Schema.Literals([
       "instructionMode",
       "agentChange",
+      "blockReset",
       "autoAcceptOff",
       "noPersonChange",
       "lastRunFailed",
