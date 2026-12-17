@@ -17,7 +17,7 @@ import {
   type TaskValues,
 } from "@runbooks/blocks-core/contract"
 import type { FormSpec } from "@runbooks/blocks-core/form"
-import { templateVariables, withoutValues } from "@runbooks/blocks-core/template"
+import { templateVariables, withoutSensitiveValues } from "@runbooks/blocks-core/template"
 import { boilerplateOptionsConfig } from "@runbooks/core/domain/boilerplate/boilerplateOptions"
 import type { FileProblem } from "@runbooks/core/domain/boilerplate/config"
 import {
@@ -206,7 +206,7 @@ const renderTemplate = (
         .pipe(
           Effect.mapError((error) =>
             failed(
-              `The template could not be rendered: ${withoutValues(error.message, reads.values, reads.outputs)}`,
+              `The template could not be rendered: ${withoutSensitiveValues(error.message, reads)}`,
             ),
           ),
           Effect.timeoutOrElse({
@@ -227,7 +227,7 @@ const write = (
         root: (p.target ?? DEFAULT_TARGET) === "worktree" ? "repository" : "generated",
         noun: "template's file",
         renderer: "the template",
-        shown: (path) => withoutValues(path, input.values, input.outputs),
+        shown: (path) => withoutSensitiveValues(path, input),
       })
 
 function instruction(p: TemplateProps, values: TaskValues): Instruction {

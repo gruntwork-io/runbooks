@@ -62,8 +62,12 @@ clean:
     done
     exit 1
 
-# Run all tests
-test: test-unit test-e2e test-runbooks test-docs
+# Run all tests; the baseline's fixtures only in CI or with RUNBOOKS_REAL_CREDENTIALS=1
+test: test-unit test-e2e test-docs
+    #!/usr/bin/env bash
+    set -euo pipefail
+    skipped="$(mise x bun -- bun baseline/gate/fixtures.ts --skipped-line)"
+    if [ -z "$skipped" ]; then just test-runbooks; else echo "$skipped"; fi
 
 [doc("Run the unit tests: every bun test file but docs/'s and Playwright's specs")]
 test-unit: _no-nested-node-modules _bun-install fetch-boilerplate
@@ -73,11 +77,15 @@ test-unit: _no-nested-node-modules _bun-install fetch-boilerplate
 gate-e2e-specs: _bun-install
     mise x bun -- bun baseline/gate/e2eSpecs.ts
 
-[doc("Run the runbook tests under testdata/ through `runbooks test`, as gate-fixtures runs them")]
+[doc("Run the runbook tests under testdata/ through `runbooks test`, as gate-fixtures runs them; only in CI or with RUNBOOKS_REAL_CREDENTIALS=1")]
 test-runbooks: gate-fixtures
 
-# Run the baseline's fixtures through `runbooks test`, signing in for real; with folders, only those
-gate-fixtures *folders: _bun-install fetch-boilerplate fetch-plugins
+# Stop with the gate's refusal outside CI, before gate-fixtures fetches the boilerplate CLI or the plugin binaries
+_refuse-fixtures-outside-ci: _bun-install
+    mise x bun -- bun baseline/gate/fixtures.ts --refuse-only
+
+# Run the baseline's fixtures through `runbooks test`, signing in for real, only in CI or with RUNBOOKS_REAL_CREDENTIALS=1; with folders, only those
+gate-fixtures *folders: _bun-install _refuse-fixtures-outside-ci fetch-boilerplate fetch-plugins
     mise x bun -- bun baseline/gate/fixtures.ts {{folders}}
 
 # Print the block coverage matrix as markdown; exits 1 on a cell nothing covers

@@ -2,16 +2,19 @@ import { Effect, Result, Stream } from "effect"
 import { GitError, OutputTooLarge } from "../../errors/index.ts"
 import { MAX_WHOLE_LINE_CHARS, type OutputLine } from "../../services/ProcessSpawner.ts"
 import { namedWord, shellQuote } from "../exec/blockEnv.ts"
+import { absoluteEntry, isPathName, pathDelimiter } from "./pathEntries.ts"
 import { withGitConfig } from "./url.ts"
 
-/** An older git ignores this config without a word: code that points git at a directory the user hasn't chosen refuses a git older than SAFE_BARE_REPOSITORY_GIT_VERSION before it runs. */
+/** An older git ignores this config without a word: the GitClient layer refuses a git older than MINIMUM_GIT_VERSION before it starts any. */
 const UNTRUSTED_REPO_CONFIG = [
   ["core.fsmonitor", "false"],
   ["safe.bareRepository", "explicit"],
   ["protocol.ext.allow", "never"],
 ] as const
 
-export const SAFE_BARE_REPOSITORY_GIT_VERSION = "2.38"
+export const MINIMUM_GIT_VERSION = "2.38"
+
+export const GIT_VERSION_CHECK = "git --version"
 
 const STALL_SECONDS = 30
 
@@ -46,20 +49,43 @@ const withSshOptions = (command: string) => {
   }
 }
 
-/** The variables git takes a repository from, ahead of the folder it runs in: a copy of git's list (`man git`, "The Git Repository"). */
+/** `git rev-parse --local-env-vars`, less GIT_CONFIG_COUNT, which withGitConfig extends, and with GIT_NAMESPACE and GIT_REFERENCE_BACKEND. */
 const REPOSITORY_VARIABLES = [
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_CONFIG",
+  "GIT_CONFIG_PARAMETERS",
+  "GIT_OBJECT_DIRECTORY",
   "GIT_DIR",
   "GIT_WORK_TREE",
-  "GIT_COMMON_DIR",
+  "GIT_IMPLICIT_WORK_TREE",
+  "GIT_GRAFT_FILE",
   "GIT_INDEX_FILE",
-  "GIT_OBJECT_DIRECTORY",
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_NO_REPLACE_OBJECTS",
+  "GIT_REPLACE_REF_BASE",
+  "GIT_PREFIX",
+  "GIT_SHALLOW_FILE",
+  "GIT_COMMON_DIR",
   "GIT_NAMESPACE",
   "GIT_REFERENCE_BACKEND",
 ] as const
 
+const withAbsolutePath = (env: Record<string, string | undefined>, platform: NodeJS.Platform) => {
+  const names = Object.keys(env).filter((key) => isPathName(key, platform))
+  const name = names.at(-1)
+  for (const other of names.slice(0, -1)) delete env[other]
+  if (name === undefined) return
+  const delimiter = pathDelimiter(platform)
+  const absolute = (env[name] ?? "")
+    .split(delimiter)
+    .map((listed) => absoluteEntry(listed, platform))
+    .filter((entry) => entry !== undefined)
+  if (absolute.length > 0) env[name] = absolute.join(delimiter)
+  else delete env[name]
+}
+
 export const gitSpawnEnv = (
   inherited: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
   sshCommand?: string,
 ): Record<string, string | undefined> => {
   const env: Record<string, string | undefined> = {
@@ -69,6 +95,9 @@ export const gitSpawnEnv = (
     GIT_PROXY_COMMAND: "",
   }
   for (const name of REPOSITORY_VARIABLES) delete env[name]
+  // git runs its own programs from GIT_EXEC_PATH: a value the parent set may not match the git whose version was checked.
+  delete env.GIT_EXEC_PATH
+  withAbsolutePath(env, platform)
   env.GIT_HTTP_LOW_SPEED_LIMIT ||= "1"
   env.GIT_HTTP_LOW_SPEED_TIME ||= String(STALL_SECONDS)
   const { GIT_SSH_COMMAND, GIT_SSH } = env

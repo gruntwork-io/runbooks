@@ -32,7 +32,8 @@ import {
 } from "@runbooks/core/services/ProcessSpawner"
 import { propsOf } from "@runbooks/core/test-utils/blockNode"
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
-import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { TEST_GIT_PATH, testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { isGit } from "@runbooks/core/test-utils/TestSpawner"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import {
@@ -284,13 +285,8 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         ])
       if (rest === "rev-parse --verify --quiet HEAD^{commit}")
         return answer([], repo.commits === false ? 1 : 0)
-      // git prints nothing on a detached HEAD, and before 2.22 it has no --show-current.
+      // git prints nothing on a detached HEAD.
       if (rest === "branch --show-current") {
-        const [major = 0, minor = 0] = (/(\d+)\.(\d+)/.exec(world.version ?? "") ?? [])
-          .slice(1)
-          .map(Number)
-        if (world.version !== undefined && (major < 2 || (major === 2 && minor < 22)))
-          return answer([], 129, ["error: unknown option `show-current'"])
         const branch =
           clone !== undefined
             ? branches.get(folder)
@@ -378,7 +374,7 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
     ProcessSpawner,
     scopedSpawner((command, args, options) =>
       Effect.gen(function* () {
-        if (command !== "git") return yield* Effect.die(new Error(`spawned ${command}, not git`))
+        if (!isGit(command)) return yield* Effect.die(new Error(`spawned ${command}, not git`))
         spawns.push({ args, env: options?.env ?? {}, cwd: options?.cwd })
         const at = options?.cwd === undefined ? undefined : fromWorking(options.cwd)
         if (at !== undefined && world.checkouts?.[at]?.enterable === false)
@@ -701,6 +697,7 @@ describe("GitClone's instruction", () => {
       values: new Map(),
       outputs: new Map(),
       files: new Map(),
+      sensitive: { values: new Set(), outputs: new Map() },
       fileBytes: new Map(),
     })
 
@@ -1226,8 +1223,9 @@ describe("a clone", () => {
       REMOTE,
     )
     expect(ended).toEqual({ _tag: "Done", outcome: "success" })
-    expect(spawns[0]?.cwd).toBe(working)
+    expect(spawns[1]?.cwd).toBe(working)
     expect(spawns.map((g) => g.args)).toEqual([
+      ["--version"],
       LIST_CONFIG,
       ["clone", "--progress", "--", REPO_URL, `${working}/infra`],
       ["-C", `${working}/infra`, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
@@ -1290,7 +1288,8 @@ describe("a clone", () => {
       REMOTE,
     )
     const dest = `${working}/repos/vpc`
-    expect(spawns.map((g) => g.args).slice(1, 5)).toEqual([
+    expect(spawns.map((g) => g.args).slice(0, 2)).toEqual([["--version"], LIST_CONFIG])
+    expect(spawns.map((g) => g.args).slice(2, 5)).toEqual([
       [
         "clone",
         "--progress",
@@ -1302,8 +1301,7 @@ describe("a clone", () => {
         REPO_URL,
         dest,
       ],
-      ["-C", dest, "sparse-checkout", "init", "--cone"],
-      ["-C", dest, "sparse-checkout", "set", "--", "modules/vpc"],
+      ["-C", dest, "sparse-checkout", "set", "--cone", "--", "modules/vpc"],
       ["-C", dest, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
     ])
     expect(spawns.map((g) => g.args)[5]).toEqual(["-C", dest, "checkout"])
@@ -2117,13 +2115,14 @@ describe("a clone", () => {
     const fs = testFileSystem({ "/work/s/infra/old.txt": "old" }, ["/work/s", "/work/s/infra"])
     const git = fakeGit(fs, REMOTE)
     const input: Parameters<typeof runGitClone>[0] = {
-      env: {},
+      env: { PATH: Redacted.make(TEST_GIT_PATH) },
       cwd: "/work/s",
       roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
       paths: { clone: "/work/s/infra" },
       values: new Map([["gitUrl", Redacted.make<FieldValue>(REPO_URL)]]),
       outputs: new Map(),
       files: new Map(),
+      sensitive: { values: new Set(), outputs: new Map() },
       fileBytes: new Map(),
       envSources: new Map(),
       answer: Option.none(),
@@ -2489,13 +2488,14 @@ describe("a clone", () => {
       const fs = testFileSystem({}, ["/work/s", "/work/s/infra"])
       const git = fakeGit(fs, world)
       const input: Parameters<typeof runGitClone>[0] = {
-        env: {},
+        env: { PATH: Redacted.make(TEST_GIT_PATH) },
         cwd: "/work/s",
         roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
         paths: { clone: "/work/s/infra" },
         values: new Map([["gitUrl", Redacted.make<FieldValue>(REPO_URL)]]),
         outputs: new Map(),
         files: new Map(),
+        sensitive: { values: new Set(), outputs: new Map() },
         fileBytes: new Map(),
         envSources: new Map(),
         answer: Option.some("seed"),
@@ -2519,13 +2519,14 @@ describe("a clone", () => {
       checkouts: { infra: { commits: false, remotes: { origin: REPO_URL }, ...checkout } },
     })
     const input: Parameters<typeof runGitClone>[0] = {
-      env: { GITHUB_TOKEN: Redacted.make(TOKEN) },
+      env: { PATH: Redacted.make(TEST_GIT_PATH), GITHUB_TOKEN: Redacted.make(TOKEN) },
       cwd: "/work/s",
       roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
       paths: { clone: "/work/s/infra" },
       values: new Map([["gitUrl", Redacted.make<FieldValue>(REPO_URL)]]),
       outputs: new Map(),
       files: new Map(),
+      sensitive: { values: new Set(), outputs: new Map() },
       fileBytes: new Map(),
       envSources: new Map(),
       answer: Option.some("seed"),
@@ -2919,13 +2920,14 @@ describe("a clone", () => {
     const runIntoFolderThere = (folder: string) => {
       const fs = testFileSystem({ [`${folder}/old.txt`]: "old" }, ["/work/s", folder])
       const input: Parameters<typeof runGitClone>[0] = {
-        env: {},
+        env: { PATH: Redacted.make(TEST_GIT_PATH) },
         cwd: "/work/s",
         roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
         paths: { clone: folder },
         values: new Map([["gitUrl", Redacted.make<FieldValue>(REPO_URL)]]),
         outputs: new Map(),
         files: new Map(),
+        sensitive: { values: new Set(), outputs: new Map() },
         fileBytes: new Map(),
         envSources: new Map(),
         answer: Option.none(),
@@ -3257,16 +3259,6 @@ describe("the branch a GitClone checked out", () => {
     ).toEqual([Option.some("trunk"), Option.some("release/1.2"), Option.none()])
   })
 
-  // `git branch --show-current` came in git 2.22, and a clone asks for no version.
-  it("is none for a clone by a git older than 2.22, which has no --show-current", async () => {
-    const remotes = { [REPO_URL]: { files: ["main.tf"], defaultBranch: "trunk" } }
-    const clone = `<GitClone id="c0" title="Clone" prefilledUrl="${REPO_URL}" prefilledLocalPath="a" />`
-    expect([
-      await branchesOf([clone], { remotes, version: "git version 2.21.0" }),
-      await branchesOf([clone], { remotes, version: "git version 2.22.0" }),
-    ]).toEqual([[Option.none()], [Option.some("trunk")]])
-  })
-
   it("is the branch a local checkout is on, and none on a detached HEAD", async () => {
     expect(
       await branchesOf(
@@ -3459,9 +3451,18 @@ describe("a local checkout", () => {
 
   it("refuses a git older than 2.38, or one whose version it can't read, before any git looks at the folder", async () => {
     for (const [version, message] of [
-      ["git version 2.37.3", "Found Git 2.37.3. Update Git and try again."],
-      ["git version 2.30.0.windows.1", "Found Git 2.30.0. Update Git and try again."],
-      ["git: unknown version", "Runbooks could not read the version of the git it found."],
+      [
+        "git version 2.37.3",
+        "Runbooks needs Git 2.38 or later, and found Git 2.37.3. Update Git and try again.",
+      ],
+      [
+        "git version 2.30.0.windows.1",
+        "Runbooks needs Git 2.38 or later, and found Git 2.30.0. Update Git and try again.",
+      ],
+      [
+        "git: unknown version",
+        "Runbooks needs Git 2.38 or later, and could not read the version of the git it found.",
+      ],
     ] as const) {
       const [ended, spawns] = await withSession(
         LOCAL,
@@ -3473,10 +3474,7 @@ describe("a local checkout", () => {
         { version, checkouts: { "infra-live": {} } },
       )
       expect(ended?._tag, version).toBe("Failed")
-      expect(messageOf(ended), version).toStartWith(
-        "Using a local checkout needs Git 2.38 or later",
-      )
-      expect(messageOf(ended), version).toEndWith(message)
+      expect(messageOf(ended), version).toBe(message)
       expect(spawns, version).toEqual([["--version"]])
     }
   })
@@ -3935,7 +3933,6 @@ describe("adopting a checkout", () => {
       ]),
     ).toEqual([
       ["clone --progress --no-local --origin", ""],
-      [`-C ${folder} sparse-checkout init`, ""],
       [`-C ${folder} sparse-checkout set`, ""],
       [`-C ${folder} rev-parse --verify`, ""],
       [`-C ${folder} checkout`, ""],
@@ -4136,7 +4133,7 @@ describe("adopting a checkout", () => {
     ]
     const ends: Array<readonly [string, string]> = []
     for (const [version] of table) ends.push([version, await adoptsWith(`git version ${version}`)])
-    const found = (version: string) => `Found Git ${/^\d+\.\d+\.\d+/.exec(version)?.[0]}.`
+    const found = (version: string) => `found Git ${/^\d+\.\d+\.\d+/.exec(version)?.[0]}.`
     expect(
       ends.map(([version, end]) => [
         version,
@@ -4144,15 +4141,15 @@ describe("adopting a checkout", () => {
       ]),
     ).toEqual(table.map(([version, takes]) => [version, takes ? "Done" : "refused"]))
     expect(ends.find(([version]) => version === "2.37.9")?.[1]).toBe(
-      "Adopting a checkout needs Git 2.38 or later: older ones ignore the setting that keeps a folder's own config from running commands. Found Git 2.37.9. Update Git and try again.",
+      "Runbooks needs Git 2.38 or later, and found Git 2.37.9. Update Git and try again.",
     )
     for (const [said, exit] of [
       ["git version nonsense", 0],
       ["", 0],
       ["git version 2.54.0", 1],
     ] as const)
-      expect(await adoptsWith(said, exit), `${said} (exit ${exit})`).toContain(
-        "and Runbooks could not read the version of the git it found.",
+      expect(await adoptsWith(said, exit), `${said} (exit ${exit})`).toBe(
+        "Runbooks needs Git 2.38 or later, and could not read the version of the git it found.",
       )
   })
 
@@ -4465,7 +4462,9 @@ describe("the token a clone sends", () => {
     const git = fakeGit(fs, { remotes: { [url]: {} } })
     const { credential } = given
     const input: Parameters<typeof runGitClone>[0] = {
-      env: Object.fromEntries(Object.entries(env).map(([k, v]) => [k, Redacted.make(v)])),
+      env: Object.fromEntries(
+        Object.entries({ PATH: TEST_GIT_PATH, ...env }).map(([k, v]) => [k, Redacted.make(v)]),
+      ),
       cwd: "/work/s",
       roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
       paths: { clone: "/work/s/infra" },
@@ -4475,6 +4474,7 @@ describe("the token a clone sends", () => {
       values: new Map([["gitUrl", Redacted.make<FieldValue>(url)]]),
       outputs: new Map(),
       files: new Map(),
+      sensitive: { values: new Set(), outputs: new Map() },
       fileBytes: new Map(),
       envSources: new Map(
         Object.entries(given.sources ?? {}).map(([name, block]) => [name, blockId(block)]),
@@ -4880,7 +4880,7 @@ describe("the GitHub ids a run looks up", () => {
       const events = await Effect.runPromise(
         Stream.runCollect(
           runGitClone({
-            env: {},
+            env: { PATH: Redacted.make(TEST_GIT_PATH) },
             cwd: "/work/s",
             roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
             paths: { clone: "/work/s/infra" },
@@ -4888,6 +4888,7 @@ describe("the GitHub ids a run looks up", () => {
             values: new Map([["gitUrl", Redacted.make<FieldValue>(REPO_URL)]]),
             outputs: new Map(),
             files: new Map(),
+            sensitive: { values: new Set(), outputs: new Map() },
             fileBytes: new Map(),
             envSources: new Map(),
             answer: Option.none(),
@@ -5146,7 +5147,7 @@ describe("an SSH URL on the host of the git credential the block names", () => {
     const fs = testFileSystem({}, ["/work/s"])
     const git = fakeGit(fs, { cloneError })
     const input: Parameters<typeof runGitClone>[0] = {
-      env: {},
+      env: { PATH: Redacted.make(TEST_GIT_PATH) },
       cwd: "/work/s",
       roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
       paths: { clone: "/work/s/infra" },
@@ -5156,6 +5157,7 @@ describe("an SSH URL on the host of the git credential the block names", () => {
       values: new Map([["gitUrl", Redacted.make<FieldValue>(url)]]),
       outputs: new Map(),
       files: new Map(),
+      sensitive: { values: new Set(), outputs: new Map() },
       fileBytes: new Map(),
       envSources: new Map(),
       answer: Option.none(),
@@ -5413,7 +5415,7 @@ describe("a resumed GitClone's check (checkResumed)", () => {
       notice: {
         heading: "This repository is on feature, not main",
         message:
-          "This session was working on main, and the blocks that follow expect it. Run git checkout main in the repository, or clone again.",
+          "This session left it on main. Run git checkout main in the repository, or clone again.",
       },
     })
     expect(await on("")).toEqual({
@@ -5421,11 +5423,11 @@ describe("a resumed GitClone's check (checkResumed)", () => {
       notice: {
         heading: "This repository is no longer on main",
         message:
-          "This session was working on main, and the blocks that follow expect it. Run git checkout main in the repository, or clone again.",
+          "This session left it on main. Run git checkout main in the repository, or clone again.",
       },
     })
     expect((await on("main", "release 1"))?.notice.message).toBe(
-      "This session was working on release 1, and the blocks that follow expect it. Run git checkout 'release 1' in the repository, or clone again.",
+      "This session left it on release 1. Run git checkout 'release 1' in the repository, or clone again.",
     )
     expect(await on("main", "main")).toBeUndefined()
   })
@@ -5495,7 +5497,10 @@ describe("a clone or a push the host refused access to", () => {
     )
     const input = (answer: Option.Option<"seed">): Parameters<typeof runGitClone>[0] => ({
       env: Object.fromEntries(
-        Object.entries(given.env ?? {}).map(([name, value]) => [name, Redacted.make(value)]),
+        Object.entries({ PATH: TEST_GIT_PATH, ...given.env }).map(([name, value]) => [
+          name,
+          Redacted.make(value),
+        ]),
       ),
       cwd: "/work/s",
       roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
@@ -5511,6 +5516,7 @@ describe("a clone or a push the host refused access to", () => {
           }),
       values: new Map([["gitUrl", Redacted.make<FieldValue>(url)]]),
       outputs: new Map(),
+      sensitive: { values: new Set(), outputs: new Map() },
       files: new Map(),
       fileBytes: new Map(),
       envSources: new Map(),

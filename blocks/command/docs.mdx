@@ -154,7 +154,7 @@ else
 fi
 ```
 
-A script runs with the interpreter its first line names, such as `#!/usr/bin/env python3`, and with bash if it names none. A script for bash or sh runs under bash. This applies to inline scripts too.
+A script runs with the interpreter its first line names, such as `#!/usr/bin/env python3`, and with bash if it names none. Runbooks finds the interpreter by its file name on `PATH`, so `#!/bin/bash` runs the first `bash` on `PATH`, not `/bin/bash`. With `env`, its options only locate the interpreter and Runbooks doesn't honor them: `#!/usr/bin/env -S bash -e` runs `bash -e`, and `-i` or `-u NAME` change nothing, because the script runs with the run's own environment. A script for bash or sh runs under bash. This applies to inline scripts too.
 
 Scripts start in the session's directory, not in the runbook's folder. A block that names a repository with `repository` starts in that repository instead. See [Execution context](#execution-context).
 
@@ -488,7 +488,7 @@ A script gives variables to later blocks by writing `NAME=value` lines to the `$
 ```
 
 - **Only the blocks that name it get them.** A block that names `login` only in `dependsOn` doesn't get `API_TOKEN`. A block passes on only what its own script wrote, not what it got from its own `envFrom` sources.
-- **The format is that of `$RUNBOOK_OUTPUT`.** See [Block outputs](#block-outputs). Runbooks treats every value in `$RUNBOOK_ENV` as sensitive. A line that sets a name Runbooks keeps for itself, or a value that holds a NUL character, fails the run. So does a variable larger than a process can be given: 128 KiB (131,072 bytes) for `NAME=value` in UTF-8, one byte of it for the NUL that ends it.
+- **The format is that of `$RUNBOOK_OUTPUT`.** See [Block outputs](#block-outputs). A value from outside the script, such as a form field, that holds a line break and is written as `NAME=$VALUE` adds a line of its own, which can set another variable: write it as `NAME<<DELIMITER`, as [Block outputs](#block-outputs) shows. Runbooks treats every value in `$RUNBOOK_ENV` as sensitive. A line that sets a name Runbooks keeps for itself, or a value that holds a NUL character, fails the run. So does a variable larger than a process can be given: 128 KiB (131,072 bytes) for `NAME=value` in UTF-8, one byte of it for the NUL that ends it.
 - **Runbooks reads it when the script exits 0 or 2.** A block that names a failed block in `envFrom` waits, as for `dependsOn`.
 - **An auth block gives its credentials.** `envFrom="aws"` gives the script the variables of the AwsAuth block `aws`, read when the run starts. See [AwsAuth](/authoring/blocks/awsauth/), [GoogleAuth](/authoring/blocks/googleauth/), [AzureAuth](/authoring/blocks/azureauth/) and [GitAuth](/authoring/blocks/gitauth/).
 
@@ -648,7 +648,7 @@ Above them, the block shows what a run started now would run:
 
 The variables a block named in `envFrom` gives aren't shown: a run gets them as that block last set them.
 
-In [instruction mode](/intro/instruction-mode/), the block shows none of this but in an AI agent's request to run it: its instruction shows the script to run by hand.
+In [instruction mode](/intro/instruction-mode/), the block shows none of this but in an AI agent's request to run it: its instruction shows the `env` as `export` lines, then the script, to run by hand. See [Filling in values](/intro/instruction-mode/#filling-in-values).
 
 The view follows the forms the block reads. Until a form's first **Submit**, a run gets the form's starting values, and the view shows those. After it, a value you type shows at once.
 
@@ -743,7 +743,16 @@ echo "account_id=$ACCOUNT_ID" >> "$RUNBOOK_OUTPUT"
 - **A declared output must be written.** If the script never writes it, the block that reads it fails when it runs.
 - **Runbooks reads the file when the script exits 0 or 2.** When the script exits with any other code, the block's outputs are withdrawn.
 
-Write one output per line. A name starts with a letter or underscore and contains only letters, digits and underscores. For a value with line breaks, write `name<<EOF`, then the value's lines, then `EOF` on a line of its own. Runbooks fails the run when it can't read a line, and the error names the line. It reads at most 1 MiB and 10,000 lines of the file, and 128 KiB of one value, counted in UTF-8 bytes. See [Producing outputs](/authoring/inputs-and-outputs/#producing-outputs) for the full format.
+Write one output per line. A name starts with a letter or underscore and contains only letters, digits and underscores. For a value with line breaks, write `name<<EOF`, then the value's lines, then `EOF` on a line of its own. A value from outside the script that may hold a line break, such as a form field, a file or another command's output, must not be written as `name=$VALUE`: each line after the first is read as a line of its own, and can set another output or variable, `$RUNBOOK_ENV` included, which reads the same format. Write it with a delimiter that no line of the value equals, one made for each write:
+
+```bash
+d="END_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+{ echo "notes<<$d"; printf '%s\n' "$NOTES"; echo "$d"; } >> "$RUNBOOK_OUTPUT"
+```
+
+Runbooks ends the value at the first line that equals the delimiter once the spaces around it are ignored, so a value mustn't hold the delimiter on a line of its own. A fixed delimiter such as `EOF` could be written into the value by whoever supplies it, which ends the value early and reads the lines after it as lines of their own. A random one can't be guessed.
+
+Runbooks fails the run when it can't read a line, and the error names the line. It reads at most 1 MiB and 10,000 lines of the file, and 128 KiB of one value, counted in UTF-8 bytes. See [Producing outputs](/authoring/inputs-and-outputs/#producing-outputs) for the full format.
 
 After a block runs, its outputs are listed under its log, each name with its value and a copy button (see [Seeing a block's outputs](/authoring/inputs-and-outputs/#seeing-a-blocks-outputs)). To keep a credential off screen there, write `sensitive:` before its name, as in `echo "sensitive:API_TOKEN=$TOKEN" >> "$RUNBOOK_OUTPUT"`: the list then shows `••••••••` in place of the value. See [Sensitive outputs](/authoring/inputs-and-outputs/#sensitive-outputs).
 

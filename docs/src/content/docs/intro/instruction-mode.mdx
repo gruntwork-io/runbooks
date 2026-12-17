@@ -84,43 +84,57 @@ each call to the app, whose settings apply.
 
 | Block | Interactive | Instruction mode |
 |---|---|---|
-| Command, Check | Run button. The app executes the script. | The block's title, or "Run this command:" or "Run this check:" if it has none, with the resolved command in a copy block. A nested `<Inputs>` stays a form above the command. File-backed scripts keep the source viewer. The block's [`env`](/authoring/blocks/command/#setting-variables-with-env) variables appear as `export` lines before the command, or in a copy block of their own before a script. |
-| Finish | Finish button. Runs the optional final check, then celebrates and shows the next steps. | The block's title, "Finish this runbook" unless you set another, with the final check in a copy block, if the block has one, and the next steps, always shown. Ticking **Mark as done** celebrates and [marks the session finished](/commands/sessions/#finishing-a-session). |
-| Prerequisites | Check button. Looks for each tool on PATH and checks its version. | The block's title, or "Make sure these tools are installed:" if it has none, with each tool's version and install hint, and the commands that check them in a copy block. |
+| Command, Check | Run button. The app executes the script. | The block's title, then "Run this command:" ("Run this check:" for a Check, and "Run this script:" or "Run this check script:" when the script is a file named with `path`), with the script as written in a copy block. A nested `<Inputs>` stays a form above them. The block's [`env`](/authoring/blocks/command/#setting-variables-with-env) variables come first, as `export` lines in a copy block of their own before the command or the script: see [Filling in values](#filling-in-values). |
+| Finish | Finish button. Runs the optional final check, then celebrates and shows the next steps. | The block's title, "Finish this runbook" unless you set another, with the final check in a copy block, if the block has one, and the next steps, always shown. Its `env` shows first as `export` lines: see [Filling in values](#filling-in-values). Ticking **Mark as done** celebrates and [marks the session finished](/commands/sessions/#finishing-a-session). |
+| Prerequisites | Check button. Looks for each tool on PATH and checks its version. | The block's title, or "Make sure these tools are installed:" if it has none, with each tool's version and install hint, and the commands that check them in a copy block. Its `env` shows first as `export` lines: see [Filling in values](#filling-in-values). |
 | AwsAuth | SSO, profile, or key UI. Captures credentials. | "Log into AWS in the `<account>` account", with the configured SSO details. No capture. |
 | GoogleAuth | Service account key, Google sign-in, or gcloud config UI. Captures credentials. | "Log into Google Cloud in the `<project>` project", noting the region, gcloud configuration, scopes, and the `gcloud auth application-default login` command. No capture. |
 | GitAuth, GitHubAuth, GitLabAuth | OAuth or token entry. Holds a token. | "Log into GitHub" or "Log into GitLab", noting the scopes the block needs. For GitLab it also names `glab auth login`. No capture. |
-| Inputs | Form you fill, then Submit | Still a form, with no Submit. Its values are substituted into the displayed commands of each step that reads them as you type them, whether it stands alone or sits in a Command or Check, and before you mark it as done. |
+| Inputs | Form you fill, then Submit | Still a form, with no Submit. What you type in it reaches the steps that read it as you type, before you mark it as done: a form nested in a Command or Check feeds that block's `export` lines, and a standalone `<Inputs>` feeds each block that reads it. |
 | Template | Generate button. Renders boilerplate to disk. | The variable form plus a copyable `boilerplate` invocation. No files written. |
 | TemplateInline | Inline rendered preview | The rendered text as a copy block. No files written. |
-| GitClone | Clone button | A copyable `git clone` command, with a sparse-checkout note for sub-paths. A block that uses a local checkout shows a `cd` to its `prefilledRepoDir` instead. |
-| GitPullRequest, GitHubPullRequest, GitLabMergeRequest | Create PR or MR button | A copyable `gh pr create` or `glab mr create` command, plus a reminder to commit and push your branch first. |
-| DirPicker | Cascading directory dropdowns | A text field for the directory path. The path you enter is substituted into the displayed commands of each step that reads its `PATH` as you type it, before you mark it as done. |
+| GitClone | Clone button | A copyable `git clone` command, with a sparse-checkout note for sub-paths. A block that uses a local checkout shows a `cd` to its `prefilledRepoDir` instead. Its `env` shows first as `export` lines: see [Filling in values](#filling-in-values). |
+| GitPullRequest, GitHubPullRequest, GitLabMergeRequest | Create PR or MR button | A copyable `gh pr create` or `glab mr create` command, plus a reminder to commit and push your branch first. Its `env` shows first as `export` lines: see [Filling in values](#filling-in-values). |
+| DirPicker | Cascading directory dropdowns | Its dropdowns, in a session you trusted before, and a box for the path. In any other session it says to type the path. The path you type or pick reaches the blocks that read its `PATH` as you type it, before you mark it as done. |
 | Admonition, Iframe | Callout, embedded page | Unchanged. |
 | ShowWhen | Content shown only while another block's output has a given value | Content always shown, under a line that gives its condition. |
 
 ## Filling in values
 
-Runbooks substitutes every value you supply into the displayed commands. Each
-`{{ .inputs.* }}` or `{{ .outputs.* }}` reference in a command or in its `env`
-`export` lines shows either its value or, until you supply one, a placeholder
-such as `<bucket>`:
+A script shows as written. Runbooks fills in no `{{ }}` in it: a script gets a
+value through the block's `env`, so its values show in the `export` lines above it.
 
-- **`Inputs` form values** are substituted directly into the commands shown,
-  including those from an `<Inputs>` nested inside a Command or Check. An input
-  you haven't filled in yet shows as a `<name>` placeholder. A checkbox always
-  has a value (unchecked is `false`), so it never shows one. An input you've
-  left empty stays empty, so conditionals and defaults in the command work out
-  just as they would when it runs. An input used only in template logic, such
-  as the condition of an `{{ if ... }}`, gets no placeholder. Until you fill it
-  in, that logic is shown as written.
-- **Values produced by an earlier step** (a script's outputs) can't be known by
-  the app, because it runs nothing. When a command needs one, instruction mode
-  shows a small field labeled with the output's name and the step it comes
-  from, for example `account_id` from step `create_account`. Run that earlier
-  step yourself, then paste the value in. The command updates as you type. A
-  [sensitive output](/authoring/inputs-and-outputs/#sensitive-outputs) always
-  gets a field, even if its step already ran, so the command never shows it.
+A block with `env` gets those lines in a copy block of their own, before its
+command, script or first copy block, one `export NAME='value'` for each variable,
+in the order `env` writes them. A Command, Check, Finish, Prerequisites, GitClone
+or GitPullRequest takes `env`. Paste them into bash, then run the script. A `'` in a value
+is written `'\''`. Each `{{ .inputs.* }}` or `{{ .outputs.* }}` in a value shows
+what a run started now would read, or a placeholder until there is one:
+
+- **A value** shows as it is. A number, such as `8080`, shows as `'8080'`.
+- **A value with nothing yet** shows as `<name>`: the field's name for an input,
+  the output's key for an output. The text around it stays, so
+  `pre-{{ .inputs.region }}` shows `export REGION='pre-<region>'` until the field
+  has a value. An `{{ if }}` that can't be decided yet shows the name of the
+  value it waits for.
+- **A [sensitive](/authoring/inputs-and-outputs/#sensitive-outputs) value** shows
+  as `<name>` always, even when it has a value. The line never holds it.
+
+Where the values come from:
+
+- **A form**, the `<Inputs>` inside a Command or Check or a standalone one the
+  block reads, gives its values as you type them, and `<name>` for a field that
+  has none yet. So does a `<DirPicker>`'s `PATH`.
+- **An output of an earlier step** shows `<key>` unless that step ran before you
+  turned the mode on. Instruction mode runs nothing and has no field to enter one.
+  Run the step yourself, then set the variable in your own shell.
+
+A value that holds a line break shows as it is, inside the quotes. One that holds
+an invisible character, such as U+202E, or is over 4,096 characters isn't shown:
+its line shows `<name>` for each value it reads, and a note under the lines says
+why. When the text you wrote in `env` holds an invisible character, or the line
+is still over 4,096 characters with its placeholders, the line shows `<NAME>`,
+the variable's own name.
 
 ## Invisible characters in a command
 
@@ -140,8 +154,9 @@ off. The bar along the bottom of the title bar, the count next to the session
 name, and Contents show how many of the steps are done.
 
 An `<Inputs>` form counts as done once you mark it, like any other step. It has
-no **Submit** in instruction mode: its values reach the commands as you type
-them, whether or not you have marked it as done.
+no **Submit** in instruction mode: the steps that read it get its values as you
+type them, whether or not you have marked it as done. See
+[Filling in values](#filling-in-values).
 
 The [session](/commands/sessions/) holds your marks. They come back when you
 open the runbook again, and when it reloads in [watch mode](/commands/watch/),
@@ -162,10 +177,5 @@ the corner, beside **Open**, which shows the step in full again.
 
 ## Notes
 
-- Commands are resolved with the same template engine the interactive UI uses
-  to preview them. If that engine is unavailable or can't render a command,
-  Runbooks falls back to a simpler resolver and shows a small note. That
-  resolver fills in value references only, so template logic such as
-  conditionals and functions may be shown as written.
 - Instruction mode changes what the app displays. It is not a headless CLI or
   CI runner.

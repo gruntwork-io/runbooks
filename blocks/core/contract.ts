@@ -332,10 +332,16 @@ export type BlockOutputs = ReadonlyMap<BlockId, ReadonlyMap<string, Redacted.Red
 
 export type TaskValues = ReadonlyMap<string, Redacted.Redacted<FieldValue>>
 
+export interface SensitiveReads {
+  readonly values: ReadonlySet<string>
+  readonly outputs: ReadonlyMap<BlockId, ReadonlySet<string>>
+}
+
 export interface TaskReads {
   readonly values: TaskValues
-  readonly pending?: ReadonlySet<string>
+  readonly notDone?: ReadonlySet<string>
   readonly outputs: BlockOutputs
+  readonly sensitive: SensitiveReads
   readonly files: RunbookTexts
   readonly fileBytes: RunbookFiles
 }
@@ -456,6 +462,7 @@ export type ResumedCheck =
 
 export interface ResumedRun {
   readonly env: RunEnv
+  /** A repository's `branch` is the one the session last left it on, which a later block may have changed. */
   readonly repository: Option.Option<RepositoryRef>
   readonly findings?: Schema.Json
   readonly namedRepository?: RepositoryRef
@@ -647,7 +654,7 @@ export interface TaskBlock<
   readonly timeLimit?: (p: P) => number | undefined
   readonly exclusive?: (p: P) => boolean
   readonly freshPath?: true
-  readonly filled?: ReadonlyArray<StringPropOf<P>>
+  readonly filledByRunbooks?: ReadonlyArray<StringPropOf<P>>
   readonly run: (p: P, input: TaskInput<N, C, G>) => Stream.Stream<TaskEvent<K, F>, TaskError, R>
   readonly renderOutput?: "output" extends N
     ? (p: P, reads: TaskReads, into: string) => Effect.Effect<void, TaskError, R>

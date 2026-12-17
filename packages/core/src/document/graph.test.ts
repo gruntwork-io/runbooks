@@ -26,7 +26,7 @@ const DECLARING = {
     provides: ["run"],
     effects: [],
     outputs: () => ({}),
-    filled: ["out"],
+    filledByRunbooks: ["out"],
     run: () => Stream.empty,
     instruction: () => [],
   }),

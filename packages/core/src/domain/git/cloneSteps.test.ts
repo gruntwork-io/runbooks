@@ -22,8 +22,7 @@ describe("buildCloneSteps", () => {
   it("makes a blobless, cone-mode sparse clone of a repo path", () => {
     expect(steps({ repoPath: "modules/vpc" })).toEqual([
       { args: ["clone", "--progress", "--filter=blob:none", "--no-checkout", "--", URL, DEST] },
-      { args: ["-C", DEST, "sparse-checkout", "init", "--cone"] },
-      { args: ["-C", DEST, "sparse-checkout", "set", "--", "modules/vpc"] },
+      { args: ["-C", DEST, "sparse-checkout", "set", "--cone", "--", "modules/vpc"] },
       { args: ["-C", DEST, "checkout"], skipIfNoCommits: true },
     ])
   })
@@ -78,8 +77,7 @@ describe("buildCloneSteps", () => {
           DEST,
         ],
       },
-      { args: ["-C", DEST, "sparse-checkout", "init", "--cone"] },
-      { args: ["-C", DEST, "sparse-checkout", "set", "--", "modules/vpc"] },
+      { args: ["-C", DEST, "sparse-checkout", "set", "--cone", "--", "modules/vpc"] },
       { args: ["-C", DEST, "checkout"], skipIfNoCommits: true },
     ])
   })

@@ -1,5 +1,5 @@
 import { Redacted, Result, Schema } from "effect"
-import { BlockId, type BlockOutputs, type TaskValues } from "@runbooks/blocks-core/contract"
+import { BlockId, type TaskReads } from "@runbooks/blocks-core/contract"
 import { type FieldValue, isTemplateTrue, templateText } from "@runbooks/blocks-core/form"
 import { maskOutput } from "../domain/exec/outputValues.ts"
 
@@ -133,14 +133,24 @@ export interface TemplatePolicy {
   readonly strict: boolean
 }
 
-export const ENV_POLICY: TemplatePolicy = { names: "inputs", conditions: true, strict: true }
-export const SHOWN_POLICY: TemplatePolicy = { names: "inputs", conditions: true, strict: false }
-export const DEFAULT_POLICY: TemplatePolicy = {
+export type LenientPolicy = TemplatePolicy & { readonly strict: false }
+
+export const ENV_POLICY = {
+  names: "inputs",
+  conditions: true,
+  strict: true,
+} as const satisfies TemplatePolicy
+export const SHOWN_POLICY: LenientPolicy = { names: "inputs", conditions: true, strict: false }
+export const DEFAULT_POLICY: LenientPolicy = {
   names: "boilerplate",
   conditions: true,
   strict: false,
 }
-export const ONE_VALUE_POLICY: TemplatePolicy = { names: "inputs", conditions: false, strict: true }
+export const ONE_VALUE_POLICY = {
+  names: "inputs",
+  conditions: false,
+  strict: true,
+} as const satisfies TemplatePolicy
 
 export interface Ref {
   readonly _tag: "Ref"
@@ -380,7 +390,7 @@ export function parseTemplate(
   return Result.succeed({ nodes: root, unclosed })
 }
 
-export const templateOf = (text: string, policy: TemplatePolicy): Template =>
+export const templateOf = (text: string, policy: LenientPolicy): Template =>
   Result.getOrElse(parseTemplate(text, policy), () => ({
     nodes: [{ _tag: "Text", text }],
     unclosed: false,
@@ -450,11 +460,7 @@ const isReference = (operand: Operand): operand is Reference => operand._tag !==
 const operandsOf = (condition: Condition): ReadonlyArray<Operand> =>
   condition._tag === "Set" ? [condition.operand] : [condition.left, condition.right]
 
-export interface ValueSources {
-  readonly values: TaskValues
-  readonly outputs: BlockOutputs
-  readonly pending?: ReadonlySet<string>
-}
+export type ValueSources = Pick<TaskReads, "values" | "outputs" | "notDone">
 
 export function valueAt(
   value: FieldValue | undefined,
@@ -742,7 +748,7 @@ export const sourcesLookup =
     return lookedFrom(
       decidedRead(
         value,
-        field === undefined ? "none" : sources.pending?.has(name!) ? "notDone" : "done",
+        field === undefined ? "none" : sources.notDone?.has(name!) ? "notDone" : "done",
         decides,
       ),
     )

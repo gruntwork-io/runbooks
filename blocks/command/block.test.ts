@@ -875,6 +875,7 @@ describe("in instruction mode", () => {
       values: new Map([["token", Redacted.make<FieldValue>("fake-secret-7f3a")]]),
       outputs: new Map(),
       files: new Map([["a.sh", "#!/usr/bin/env python3\nprint(1)"]]),
+      sensitive: { values: new Set<string>(), outputs: new Map() },
       fileBytes: new Map(),
     }
     expect(command.instruction({ path }, reads)).toEqual([
@@ -884,6 +885,183 @@ describe("in instruction mode", () => {
     expect(command.instruction({ command: "echo hi" }, reads)).toEqual([
       { kind: "text", markdown: "Run this command:" },
       { kind: "code", language: "bash", code: "echo hi" },
+    ])
+  })
+
+  const stepsOf = (view: BlockView) =>
+    asTask(view).instruction?.map((step) =>
+      step.kind === "text" ? { kind: step.kind, markdown: step.markdown } : step,
+    )
+  const exports = (...lines: ReadonlyArray<string>) =>
+    ({ kind: "code", language: "bash", code: lines.join("\n") }) as const
+
+  it("gives its env as export lines, filled in and quoted, in a code step of their own before the command", async () => {
+    const steps = await withSession(
+      [
+        [
+          '<Form id="config">',
+          "```yaml",
+          "- name: region",
+          "  type: string",
+          "  default: us-east-1",
+          "- name: note",
+          "  type: string",
+          `  default: "it's"`,
+          "- name: mode",
+          "  type: string",
+          "  default: prod",
+          "```",
+          "</Form>",
+        ].join("\n"),
+        `<Command id="c" inputsId="config" env={{ REGION: "{{ .inputs.region }}", PORT: 8080, DEBUG: true, NOTE: "{{ .inputs.note }}", PREFIXED: "pre-{{ .inputs.region }}", SIZE: '{{ if eq .inputs.mode "prod" }}large{{ else }}small{{ end }}' }} command={'echo "$REGION"'} />`,
+        '<Command id="plain" command="echo hi" />',
+      ].join("\n\n"),
+      (s) => Effect.all([s.view("c"), s.view("plain")]),
+      { trusted: false },
+    )
+    expect(steps.map(stepsOf)).toEqual([
+      [
+        { kind: "text", markdown: "Run this command:" },
+        exports(
+          "export REGION='us-east-1'",
+          "export PORT='8080'",
+          "export DEBUG='true'",
+          "export NOTE='it'\\''s'",
+          "export PREFIXED='pre-us-east-1'",
+          "export SIZE='large'",
+        ),
+        { kind: "code", language: "bash", code: 'echo "$REGION"' },
+      ],
+      [
+        { kind: "text", markdown: "Run this command:" },
+        { kind: "code", language: "bash", code: "echo hi" },
+      ],
+    ])
+  })
+
+  it("shows <key> for a value it has none of yet, an input not filled in or an output not given, and for a sensitive one, whose value never shows", async () => {
+    const fake = { token: "fake-token-value-91c2", secret: "fake-secret-value-0f3e" }
+    const [before, after, shown] = await withSession(
+      [
+        [
+          '<Form id="config">',
+          "```yaml",
+          "- name: region",
+          "  type: string",
+          "- name: token",
+          "  type: string",
+          "  sensitive: true",
+          "```",
+          "</Form>",
+        ].join("\n"),
+        '<Command id="source" command="source" outputs={["k", "secret"]} />',
+        '<Command id="c" inputsId="config" env={{ REGION: "{{ .inputs.region }}", PREFIXED: "pre-{{ .inputs.region }}", K: "{{ .outputs.source.k }}", TOKEN: "{{ .inputs.token }}", SECRET: "{{ .outputs.source.secret }}" }} command="deploy" />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          const empty = yield* s.view("c")
+          yield* s.client.SetValues({
+            session: s.session,
+            block: blockId("config"),
+            values: { region: "eu-west-1", token: fake.token },
+          })
+          yield* s.start("config")
+          expect(yield* s.run("source")).toEqual(success)
+          const filled = yield* s.view("c")
+          const session = yield* s.client.GetSession({ session: s.session })
+          return [empty, filled, JSON.stringify([filled, session])] as const
+        }),
+      {
+        does: ({ script }) =>
+          script.endsWith("source") ? { outputs: ["k=v1", `sensitive:secret=${fake.secret}`] } : {},
+      },
+    )
+    expect(stepsOf(before)?.[1]).toEqual(
+      exports(
+        "export REGION='<region>'",
+        "export PREFIXED='pre-<region>'",
+        "export K='<k>'",
+        "export TOKEN='<token>'",
+        "export SECRET='<secret>'",
+      ),
+    )
+    expect(stepsOf(after)?.[1]).toEqual(
+      exports(
+        "export REGION='eu-west-1'",
+        "export PREFIXED='pre-eu-west-1'",
+        "export K='v1'",
+        "export TOKEN='<token>'",
+        "export SECRET='<secret>'",
+      ),
+    )
+    expect(shown).not.toContain(fake.token)
+    expect(shown).not.toContain(fake.secret)
+  })
+
+  const INVISIBLE_NOTE =
+    "as it can't be pasted: it holds U+200B, a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show."
+
+  it("keeps a line break in a value inside its quotes, and leaves out a value a terminal can't take, a character a reader doesn't see or one too long, saying why under the exports", async () => {
+    const view = await withSession(
+      `<Command id="c" env={{ MULTI: "a\\nb", HIDDEN: "x\\u200By", LONG: "${"v".repeat(4097)}" }} command="x" />`,
+      (s) => s.view("c"),
+      { trusted: false },
+    )
+    expect(stepsOf(view)).toEqual([
+      { kind: "text", markdown: "Run this command:" },
+      exports("export MULTI='a\nb'", "export HIDDEN='<HIDDEN>'", "export LONG='<LONG>'"),
+      { kind: "text", markdown: `The export of HIDDEN leaves out its value, ${INVISIBLE_NOTE}` },
+      {
+        kind: "text",
+        markdown:
+          "The export of LONG leaves out its value, as it can't be pasted: it is 4097 characters long, over the 4096 a command copied by hand takes.",
+      },
+      { kind: "code", language: "bash", code: "x" },
+    ])
+  })
+
+  it("leaves out an input's value a terminal can't take, keeping the text around it and the input's <key>", async () => {
+    const view = await withSession(
+      [
+        [
+          '<Form id="config">',
+          "```yaml",
+          "- name: region",
+          "  type: string",
+          "```",
+          "</Form>",
+        ].join("\n"),
+        '<Command id="c" inputsId="config" env={{ PREFIXED: "pre-{{ .inputs.region }}" }} command="deploy" />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.client.SetValues({
+            session: s.session,
+            block: blockId("config"),
+            values: { region: `eu${String.fromCodePoint(0x200b)}west` },
+          })
+          yield* s.start("config")
+          return yield* s.view("c")
+        }),
+    )
+    expect(stepsOf(view)).toEqual([
+      { kind: "text", markdown: "Run this command:" },
+      exports("export PREFIXED='pre-<region>'"),
+      { kind: "text", markdown: `The export of PREFIXED leaves out its value, ${INVISIBLE_NOTE}` },
+      { kind: "code", language: "bash", code: "deploy" },
+    ])
+  })
+
+  it("gives its env as a code step of its own before a script file, which keeps its language", async () => {
+    const view = await withSession(
+      '<Command id="c" path="scripts/a.py" env={{ A: "1" }} />',
+      (s) => s.view("c"),
+      { files: { "/rb/scripts/a.py": "#!/usr/bin/env python3\nprint(1)\n" }, trusted: false },
+    )
+    expect(stepsOf(view)).toEqual([
+      { kind: "text", markdown: "Run this script:" },
+      exports("export A='1'"),
+      { kind: "code", language: "python3", code: "#!/usr/bin/env python3\nprint(1)\n" },
     ])
   })
 })
@@ -925,6 +1103,7 @@ describe("its script files, read as the session holds them", () => {
           values: new Map(),
           outputs: new Map(),
           files: new Map([["a.sh", script]]),
+          sensitive: { values: new Set(), outputs: new Map() },
           fileBytes: new Map(),
         },
       )
