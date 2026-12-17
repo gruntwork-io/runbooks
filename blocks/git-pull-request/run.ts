@@ -549,6 +549,16 @@ const pullRequest = (
         }
         return Effect.fail(failed(reasonOf(error, credential.token)))
       }),
+      Effect.tapError(() =>
+        gitClient.getCurrentBranch(repo).pipe(
+          Effect.orElseSucceed(() => ""),
+          Effect.flatMap((current) =>
+            Effect.sync(() => {
+              if (current === branch) emit({ _tag: "CheckedOut", branch })
+            }),
+          ),
+        ),
+      ),
     )
   })
 

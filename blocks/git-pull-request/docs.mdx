@@ -184,9 +184,9 @@ When the branch is there but isn't checked out, for example one an earlier runbo
 
 A [resumed session](/commands/sessions/#resuming-a-session) shows the block as it was, with its outputs, then checks in the background, for a block that opened a request, whether the repository the block names still has the request's branch. With a GitHub or GitLab token in the environment Runbooks started with, it asks the provider whether the request was merged or closed too: the login `gitAuthId` names isn't signed in yet, so its token isn't used. The card asks only when it shows and when **Git Push** is clicked, so one shown before that login signs in stays as it was until **Git Push** is clicked, which asks again.
 
-A run leaves the repository on the request's branch, so a resumed `<GitClone>` of that repository expects it there, not on the branch it cloned.
-
 The block stays done, with its outputs. It says under its description "PR #42 was merged" or "PR #42 was closed", or "The branch of PR #42 isn't in this repository", with what to do: create another PR, or fetch the branch from `origin` and check it out. The message stays until the block runs again or is reset. When the check can't tell, because git or the provider can't be asked, the block says nothing.
+
+A run that checks out the request's branch, even one that then fails, leaves the repository on it, so a resumed `<GitClone>` of that repository expects it there, not on the branch it cloned.
 
 ## Outputs
 
