@@ -88,6 +88,7 @@ test.describe("A task's log", () => {
     fs.rmSync(file)
 
     await expect(page.getByRole("menu")).toBeHidden()
+    await expect(count.getByRole("button", { name: "Download Logs" })).toBeFocused()
     await count.getByRole("button", { name: "Download Logs" }).click()
     await page.getByRole("menuitem", { name: "Structured Logs (.json)" }).click()
     await expect.poll(() => fs.existsSync(file) && fs.readFileSync(file, "utf8")).toMatch(/\]$/)
