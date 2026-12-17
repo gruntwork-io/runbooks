@@ -5489,7 +5489,10 @@ describe("a clone or a push the host refused access to", () => {
     )
     const input = (answer: Option.Option<"seed">): Parameters<typeof runGitClone>[0] => ({
       env: Object.fromEntries(
-        Object.entries(given.env ?? {}).map(([name, value]) => [name, Redacted.make(value)]),
+        Object.entries({ PATH: TEST_GIT_PATH, ...given.env }).map(([name, value]) => [
+          name,
+          Redacted.make(value),
+        ]),
       ),
       cwd: "/work/s",
       roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
