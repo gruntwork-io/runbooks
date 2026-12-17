@@ -409,6 +409,8 @@ With `scopes`, it adds `--scopes=...`, and the block says the command asks Googl
 
 A value that can't be pasted safely leaves its flag out of the command, and is left out of the list too, and the block says why. That's a value with a line break or a control character, which a terminal can run as a key press, or a character the window doesn't show, such as U+202E, or one over 4,096 characters long. The block doesn't sign in.
 
+In instruction mode, which signs nothing in, the instructions show the values of a form `inputsId` names as you type them, even after you submitted it.
+
 ## Testing
 
 `runbooks test` signs GoogleAuth blocks in through the Google credential plugin, as the app does, so a test that signs in needs Google credentials that work. The block looks for them as [Credential detection](#credential-detection) says, in the environment `runbooks test` starts in, with a test's `env` on top. In CI, the job exports them before it runs `runbooks test`. A test step for the block confirms what it finds. With nothing to find, the step is skipped, and the blocks that name the block in `envFrom` are blocked. So a step that expects `skip` checks that the block finds no login: it fails, naming the login, when the block finds one.

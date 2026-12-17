@@ -205,6 +205,8 @@ The card shows when the credentials expire. Five minutes before then, the block 
 
 In instruction mode, the block shows "Log into AWS", with the account `ssoAccountId` names, and the SSO start URL, region and role, so the reader can sign in by hand. It leaves out the SSO start URL and region when `methods` leaves out AWS SSO. A value that can't be pasted safely is left out, and the block says why: one with a line break or a control character, which a terminal can run as a key press, a character the window doesn't show, such as U+202E, or one over 4,096 characters long. It doesn't sign in.
 
+In instruction mode, which signs nothing in, the instructions show the values of a form `inputsId` names as you type them, even after you submitted it.
+
 ## Testing
 
 `runbooks test` signs AwsAuth blocks in through the AWS credential plugin, as the app does, so a test that signs in needs AWS credentials that work. The block looks for them as [Credential detection](#credential-detection) says, in the environment `runbooks test` starts in, with a test's `env` on top. In CI, the job exports them before it runs `runbooks test`. A test step for the block confirms what it finds. With nothing to find, the step is skipped, and the blocks that name the block in `envFrom` are blocked. So a step that expects `skip` checks that the block finds no login: it fails, naming the login, when the block finds one.

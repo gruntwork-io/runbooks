@@ -461,6 +461,8 @@ After Runbooks restarts, a sign-in from a token file signs in from its file agai
 
 In instruction mode, the block shows "Sign in to Azure.", with the tenant `tenantId` names, and the tenant, subscription and required roles, so the reader can sign in by hand. With `cloud="usgovernment"`, it shows `az cloud set --name AzureUSGovernment` first. A value that can't be pasted safely is left out, and the block says why: one with a line break or a control character, which a terminal can run as a key press, a character the window doesn't show, such as U+202E, or one over 4,096 characters long. The block doesn't sign in.
 
+In instruction mode, which signs nothing in, the instructions show the values of a form `inputsId` names as you type them, even after you submitted it.
+
 ## Testing
 
 `runbooks test` signs AzureAuth blocks in through the Azure credential plugin, as the app does, so a test that signs in needs an Azure sign-in that works. The block looks for it as [Credential detection](#credential-detection) says, in the environment `runbooks test` starts in, with a test's `env` on top. In CI, the job exports it before it runs `runbooks test`. A test step for the block confirms what it finds. With nothing to find, the step is skipped, and the blocks that name the block in `envFrom` are blocked. So a step that expects `skip` checks that the block finds no login: it fails, naming the login, when the block finds one.

@@ -2870,7 +2870,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   const signInFormAt = (index: number): Form | undefined => {
     const submit = records.get(index)?.form?.submit
-    return options.formValues === "live" || submit === undefined || submit.state === "never"
+    return instructionMode ||
+      options.formValues === "live" ||
+      submit === undefined ||
+      submit.state === "never"
       ? readFormAt(index)
       : submit.last
   }
@@ -2878,16 +2881,17 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const formReaderOf = (kind: BlockNode["class"]): ((index: number) => Form | undefined) =>
     kind === "credential" ? signInFormAt : readFormAt
 
-  const readsLive = (index: number): boolean => {
+  const submittedOrLive = (index: number): boolean => {
     const node = slotAt.get(index)?.node
     return (
       options.formValues === "live" ||
-      instructionMode ||
       node?.class !== "form" ||
       node.nestedIn !== undefined ||
       submitStateOf(index) !== "never"
     )
   }
+
+  const readsLive = (index: number): boolean => instructionMode || submittedOrLive(index)
 
   const unsubmittedFor = (
     slot: Slot,
@@ -2899,7 +2903,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       case "agent":
         break
     }
-    const form = slot.reads.find(({ index }) => !readsLive(index))
+    const form = slot.reads.find(({ index }) => !submittedOrLive(index))
     return form === undefined
       ? undefined
       : { _tag: "Blocked", by: [{ _tag: "WaitingFor", block: form.id, capability: "values" }] }
