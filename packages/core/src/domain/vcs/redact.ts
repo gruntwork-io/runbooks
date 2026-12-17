@@ -40,6 +40,10 @@ export function forgetCompiledLists(): void {
   compiledLists.clear()
 }
 
+export function compiledListCount(): number {
+  return compiledLists.size
+}
+
 export function clearRegisteredSecrets(): void {
   knownSecrets.clear()
   knownVersion += 1
