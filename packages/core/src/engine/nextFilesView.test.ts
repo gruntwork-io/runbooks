@@ -82,6 +82,11 @@ const writer = defineTask({
       }
       for (let i = 0; i < (p.many ?? 0); i++)
         yield* Effect.orDie(fs.writeFile(`${into}/many/${i}.txt`, "x"))
+      for (const [block, outputs] of reads.outputs)
+        for (const [key, value] of outputs)
+          yield* Effect.orDie(
+            fs.writeFile(`${into}/${block}.${key}.txt`, `${Redacted.value(value)}\n`),
+          )
       if (p.stamp === true)
         yield* Effect.orDie(fs.writeFile(`${into}/stamp.txt`, `${rendersInto.length}\n`))
       if (p.blank !== undefined)
@@ -137,7 +142,33 @@ const unplaced = defineTask({
   instruction: () => [],
 })
 
-const REGISTRY = { ...TOY_REGISTRY, Writer: writer, Unplaced: unplaced }
+let emitted = 0
+
+const emit = defineTask({
+  name: "Emit",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({}),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: [],
+  outputs: () => ({ v: { sensitive: false } }),
+  run: () =>
+    Stream.suspend(() => Stream.make({ _tag: "Output", key: "v", value: `${++emitted}` } as const)),
+  instruction: () => [],
+})
+
+const envWriter = defineTask({ ...writer, name: "EnvWriter", effects: ["files", "process"] })
+
+const REGISTRY = {
+  ...TOY_REGISTRY,
+  Writer: writer,
+  EnvWriter: envWriter,
+  Unplaced: unplaced,
+  Emit: emit,
+}
 
 const form = (open: string, fields: ReadonlyArray<string>) =>
   [open, "```yaml", ...fields, "```", "</Form>"].join("\n")
@@ -156,6 +187,17 @@ const CONFIG = form('<Form id="cfg">', [
 ])
 
 const RUNBOOK_TEXT = [CONFIG, '<Writer id="gen" inputsId={["cfg"]} />'].join("\n\n")
+
+const UPSTREAM_TEXT = [
+  CONFIG,
+  '<Emit id="up" />',
+  '<EnvWriter id="gen" inputsId={["cfg"]} env={{ V: "{{ .outputs.up.v }}" }} />',
+].join("\n\n")
+
+const WITH_FIELD = RUNBOOK_TEXT.replace(
+  "- name: extra",
+  "- name: more\n  type: string\n  default: m\n- name: extra",
+)
 
 interface Machine {
   readonly files: FileSystemShape
@@ -219,10 +261,12 @@ const commandsFor = (
     const fs = yield* FileSystem
     const target = (block: string) => ({ session, block: blockId(block) })
     const output = `/work/${session}/generated`
+    const { blocks } = yield* engine.getDocument({ session })
+    const at = blocks.findIndex((block) => block.id === "gen")
     const state = Effect.map(
       engine.getSession({ session }),
       (view): NextFilesState | undefined =>
-        view.shown.find((shown) => shown.index === 1)?.nextFiles,
+        view.shown.find((shown) => shown.index === at)?.nextFiles,
     )
     const rendered = (not?: NextFilesState) =>
       Effect.andThen(
@@ -249,6 +293,17 @@ const commandsFor = (
         ]),
       set: (values: Readonly<Record<string, string>>) =>
         engine.setValues({ ...target("cfg"), values }),
+      setIn: (block: string, values: Readonly<Record<string, string>>) =>
+        engine.setValues({ ...target(block), values }),
+      run: (block: string) => engine.runBlock(target(block)),
+      waitFor: (block: string) => engine.waitForBlock({ ...target(block), timeoutMillis: 5_000 }),
+      enter: (value: string) =>
+        engine.enterOutputs({
+          ...target("gen"),
+          outputs: [{ block: blockId("up"), key: "v", value }],
+        }),
+      reload: (text: string) =>
+        Effect.andThen(fs.writeFile(RUNBOOK, text), engine.reloadRunbook(session, "read")),
       confirm: engine.confirmValues(target("cfg")),
       start: (nextFilesVersion?: NextFilesVersion) =>
         engine.runBlock({
@@ -1466,6 +1521,287 @@ describe("auto-accept", () => {
       }),
       ON,
       machine,
+    )
+  })
+
+  it("reads the output folder again before it writes, and holds a file a person changed after the render read it", async () => {
+    const machine = machineOf(RUNBOOK_TEXT)
+    let editAfterRead: string | undefined
+    const files: FileSystemShape = {
+      ...machine.files,
+      readFileRange: (at, start, end) =>
+        at !== editAfterRead
+          ? machine.files.readFileRange(at, start, end)
+          : Stream.ensuring(
+              machine.files.readFileRange(at, start, end),
+              Effect.suspend(() => {
+                editAfterRead = undefined
+                return Effect.orDie(machine.files.writeFile(at, "mine\n"))
+              }),
+            ),
+    }
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        editAfterRead = `${rb.output}/main.txt`
+        yield* rb.set({ main: "two", extra: "more" })
+        const held = yield* settled(rb, yield* rb.state)
+        expect(editAfterRead).toBeUndefined()
+        expect([yield* rb.read("main.txt"), yield* rb.read("extra.txt"), yield* rb.runs]).toEqual([
+          "mine\n",
+          "more\n",
+          2,
+        ])
+        expect(rb.listed(held)).toEqual([
+          ["main.txt", "modified", ["deletion mine", "addition two"]],
+        ])
+      }),
+      ON,
+      { ...machine, files },
+    )
+  })
+
+  it("starts a run only when a file besides those it holds would change, one it removes among them", async () => {
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.set({ extra: "e" })
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        yield* rb.write("main.txt", "mine\n")
+        yield* rb.set({ main: "two" })
+        const held = yield* settled(rb, yield* rb.state)
+        expect([yield* rb.read("main.txt"), yield* rb.runs]).toEqual(["mine\n", 1])
+        expect([held.edited, held.total]).toEqual([1, 1])
+        yield* rb.set({ extra: "" })
+        const removed = yield* settled(rb, yield* rb.state)
+        expect([yield* rb.read("main.txt"), yield* rb.exists("extra.txt"), yield* rb.runs]).toEqual(
+          ["mine\n", false, 2],
+        )
+        expect(rb.listed(removed)).toEqual([
+          ["main.txt", "modified", ["deletion mine", "addition two"]],
+        ])
+      }),
+      ON,
+    )
+  })
+
+  it("writes nothing after a failed run", async () => {
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        failNextRender = "It broke."
+        yield* rb.start()
+        const failed = yield* rb.wait
+        yield* rb.set({ main: "two" })
+        const next = yield* settled(rb, yield* rb.state)
+        expect(failed.status._tag).toBe("Failed")
+        expect([yield* rb.read("main.txt"), next.total, yield* rb.runs]).toEqual(["one\n", 1, 2])
+      }),
+      ON,
+    )
+  })
+
+  it("withdraws an agent's waiting approval of the block's run at the person's change, before the render it then writes", async () => {
+    await withEngine(
+      UPSTREAM_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.enter("a")
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        yield* asAgent(rb.confirm)
+        const asked = yield* asAgent(rb.start())
+        if (asked._tag !== "AwaitingApproval")
+          throw new Error(`Expected an approval: ${asked._tag}`)
+        const shown = yield* rb.state
+        const gate = yield* Deferred.make<void>()
+        renderGate = gate
+        yield* rb.enter("b")
+        expect([yield* rb.state, yield* rb.approval, yield* rb.resolved]).toEqual([
+          { _tag: "Rendering" },
+          undefined,
+          [[asked.approval, false]],
+        ])
+        renderGate = undefined
+        yield* Deferred.succeed(gate, undefined)
+        yield* settled(rb, shown)
+        expect([yield* rb.read("up.v.txt"), yield* rb.runs]).toEqual(["b\n", 2])
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            renderGate = undefined
+          }),
+        ),
+      ),
+      { ...ON, agentAccess: true, confirmAgentRuns: true },
+    )
+  })
+
+  it("writes nothing while the block is hidden, nor once a render that started while it showed ends", async () => {
+    await withEngine(
+      [
+        CONFIG,
+        [
+          '<Publisher id="pick" outputs={{ show: "show" }}>',
+          "```yaml",
+          "- name: show",
+          "  type: string",
+          "  default: shown",
+          "```",
+          "</Publisher>",
+        ].join("\n"),
+        '<When of="pick" key="show" is={["shown"]}>\n\n<Writer id="gen" inputsId={["cfg"]} />\n\n</When>',
+      ].join("\n\n"),
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.run("pick")
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        const gate = yield* Deferred.make<void>()
+        renderGate = gate
+        yield* rb.set({ main: "two" })
+        expect(yield* rb.state).toEqual({ _tag: "Rendering" })
+        yield* rb.setIn("pick", { show: "hidden" })
+        renderGate = undefined
+        yield* Deferred.succeed(gate, undefined)
+        yield* rb.set({ extra: "more" })
+        yield* Effect.sleep("200 millis")
+        yield* rb.wait
+        expect([
+          yield* rb.read("main.txt"),
+          yield* rb.exists("extra.txt"),
+          yield* rb.runs,
+          yield* rb.state,
+        ]).toEqual(["one\n", false, 1, undefined])
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            renderGate = undefined
+          }),
+        ),
+      ),
+      ON,
+    )
+  })
+
+  it("writes the change a person's run of a block it reads the outputs of makes", async () => {
+    emitted = 0
+    await withEngine(
+      UPSTREAM_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.run("up")
+        yield* rb.waitFor("up")
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        expect(yield* rb.read("up.v.txt")).toBe("1\n")
+        yield* rb.run("up")
+        yield* rb.waitFor("up")
+        const next = yield* settled(rb, yield* rb.state)
+        expect([yield* rb.read("up.v.txt"), next.total, yield* rb.runs]).toEqual(["2\n", 0, 2])
+      }),
+      ON,
+    )
+  })
+
+  it("writes nothing for an agent's run of a block it reads the outputs of, one the person approved too", async () => {
+    for (const confirmAgentRuns of [false, true]) {
+      emitted = 0
+      await withEngine(
+        UPSTREAM_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* rb.run("up")
+          yield* rb.waitFor("up")
+          yield* rb.start()
+          yield* rb.wait
+          yield* rb.rendered()
+          const asked = yield* asAgent(rb.run("up"))
+          if (asked._tag === "AwaitingApproval") yield* rb.resolve(asked.approval, true)
+          expect(asked._tag).toBe(confirmAgentRuns ? "AwaitingApproval" : "Started")
+          yield* rb.waitFor("up")
+          const next = yield* settled(rb, yield* rb.state)
+          expect([yield* rb.read("up.v.txt"), yield* rb.runs]).toEqual(["1\n", 1])
+          expect(rb.listed(next)).toEqual([["up.v.txt", "modified", ["deletion 1", "addition 2"]]])
+        }),
+        { ...ON, agentAccess: true, confirmAgentRuns },
+      )
+    }
+  })
+
+  it("writes what the person's Submit gives the block, an agent's values among it, and nothing an agent's Submit gives it", async () => {
+    for (const submitter of ["person", "agent"] as const) {
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened(false)
+          yield* rb.trust
+          yield* rb.start()
+          yield* rb.wait
+          yield* rb.rendered()
+          yield* asAgent(rb.set({ main: "agent" }))
+          yield* asAgent(rb.confirm)
+          const submit = rb.run("cfg")
+          yield* submitter === "agent" ? asAgent(submit) : submit
+          const next = yield* settled(rb, yield* rb.state)
+          expect([yield* rb.read("main.txt"), next.total, yield* rb.runs]).toEqual(
+            submitter === "agent" ? ["one\n", 1, 1] : ["agent\n", 0, 2],
+          )
+        }),
+        { ...ON, agentAccess: true, confirmAgentRuns: false },
+      )
+    }
+  })
+
+  it("writes nothing for a change no one made, as a reload that gives a form a new field", async () => {
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        yield* rb.reload(WITH_FIELD)
+        const next = yield* settled(rb, yield* rb.state)
+        expect([yield* rb.exists("more.txt"), yield* rb.runs]).toEqual([false, 1])
+        expect(rb.listed(next)).toEqual([["more.txt", "created", ["addition m"]]])
+      }),
+      ON,
+    )
+  })
+
+  it("writes nothing at a reload after a person's change that changed no file", async () => {
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        yield* rb.write("main.txt", "two\n")
+        yield* rb.set({ main: "two" })
+        const same = yield* settled(rb, yield* rb.state)
+        expect([same.total, yield* rb.runs]).toEqual([0, 1])
+        yield* rb.reload(WITH_FIELD)
+        const next = yield* settled(rb, yield* rb.state)
+        expect([yield* rb.exists("more.txt"), yield* rb.runs]).toEqual([false, 1])
+        expect(rb.listed(next).map(([at]) => at)).toContain("more.txt")
+      }),
+      ON,
     )
   })
 
