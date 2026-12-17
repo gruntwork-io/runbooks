@@ -43,6 +43,7 @@ const blockId = Schema.decodeSync(BlockId)
 const rendersInto: string[] = []
 
 let renderGate: Deferred.Deferred<void> | undefined
+const gatedInto: string[] = []
 
 let failNextRender: string | undefined
 
@@ -68,7 +69,10 @@ const writer = defineTask({
   renderOutput: (p, reads, into) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem
-      if (renderGate !== undefined) yield* Deferred.await(renderGate)
+      if (renderGate !== undefined) {
+        gatedInto.push(into)
+        yield* Deferred.await(renderGate)
+      }
       rendersInto.push(into)
       if (failNextRender !== undefined) {
         const message = failNextRender
@@ -192,6 +196,20 @@ const UPSTREAM_TEXT = [
   CONFIG,
   '<Emit id="up" />',
   '<EnvWriter id="gen" inputsId={["cfg"]} env={{ V: "{{ .outputs.up.v }}" }} />',
+].join("\n\n")
+
+const WHEN_TEXT = [
+  CONFIG,
+  [
+    '<Publisher id="pick" outputs={{ show: "show" }}>',
+    "```yaml",
+    "- name: show",
+    "  type: string",
+    "  default: shown",
+    "```",
+    "</Publisher>",
+  ].join("\n"),
+  '<When of="pick" key="show" is={["shown"]}>\n\n<Writer id="gen" inputsId={["cfg"]} />\n\n</When>',
 ].join("\n\n")
 
 const WITH_FIELD = RUNBOOK_TEXT.replace(
@@ -337,6 +355,7 @@ const commandsFor = (
       read: (file: string) => fs.readFile(`${output}/${file}`),
       exists: (file: string) => fs.exists(`${output}/${file}`),
       write: (file: string, text: string) => fs.writeFile(`${output}/${file}`, text),
+      remove: (file: string) => fs.rm(`${output}/${file}`),
       getNextFiles: engine.getNextFiles(target("gen")),
       getSession: engine.getSession({ session }),
       close: engine.closeSession({ session }),
@@ -1259,11 +1278,12 @@ describe("a task's next files", () => {
 describe("auto-accept", () => {
   const ON: SettingsChange = { autoAccept: true }
 
-  // A run auto-accept starts begins as the render's step ends, so waiting past it sees it.
+  // Auto-accept decides under the session's lock, so a person's Confirm queued after it returns after that.
   const settled = (rb: Effect.Success<ReturnType<typeof opened>>, not?: NextFilesState) =>
     Effect.gen(function* () {
       yield* rb.rendered(not)
-      yield* Effect.sleep("50 millis")
+      yield* Effect.yieldNow
+      yield* rb.confirm
       yield* rb.wait
       return yield* rb.rendered()
     })
@@ -1274,8 +1294,11 @@ describe("auto-accept", () => {
       Effect.gen(function* () {
         const rb = yield* opened()
         yield* rb.set({ main: "zero" })
-        yield* Effect.sleep("50 millis")
-        expect([yield* rb.exists("main.txt"), yield* rb.runs]).toEqual([false, 0])
+        expect([yield* rb.state, yield* rb.exists("main.txt"), yield* rb.runs]).toEqual([
+          undefined,
+          false,
+          0,
+        ])
         yield* rb.start()
         yield* rb.wait
         yield* rb.rendered()
@@ -1635,19 +1658,7 @@ describe("auto-accept", () => {
 
   it("writes nothing while the block is hidden, nor once a render that started while it showed ends", async () => {
     await withEngine(
-      [
-        CONFIG,
-        [
-          '<Publisher id="pick" outputs={{ show: "show" }}>',
-          "```yaml",
-          "- name: show",
-          "  type: string",
-          "  default: shown",
-          "```",
-          "</Publisher>",
-        ].join("\n"),
-        '<When of="pick" key="show" is={["shown"]}>\n\n<Writer id="gen" inputsId={["cfg"]} />\n\n</When>',
-      ].join("\n\n"),
+      WHEN_TEXT,
       Effect.gen(function* () {
         const rb = yield* opened()
         yield* rb.run("pick")
@@ -1656,14 +1667,18 @@ describe("auto-accept", () => {
         yield* rb.rendered()
         const gate = yield* Deferred.make<void>()
         renderGate = gate
+        const gated = gatedInto.length
         yield* rb.set({ main: "two" })
         expect(yield* rb.state).toEqual({ _tag: "Rendering" })
+        const into = yield* eventually(
+          Effect.sync(() => gatedInto[gated]),
+          (folder) => folder !== undefined,
+        )
         yield* rb.setIn("pick", { show: "hidden" })
         renderGate = undefined
         yield* Deferred.succeed(gate, undefined)
+        yield* eventually(rb.folderExists(into ?? ""), (kept) => !kept)
         yield* rb.set({ extra: "more" })
-        yield* Effect.sleep("200 millis")
-        yield* rb.wait
         expect([
           yield* rb.read("main.txt"),
           yield* rb.exists("extra.txt"),
@@ -1798,7 +1813,7 @@ describe("auto-accept", () => {
         yield* rb.wait
         yield* rb.rendered()
         yield* rb.set({ main: "two" })
-        const shown = yield* rb.rendered(yield* rb.state)
+        const shown = yield* settled(rb, yield* rb.state)
         expect([shown.total, yield* rb.runs]).toEqual([1, 1])
         yield* (yield* SettingsStore).change({ autoAccept: true })
         yield* rb.reload(WITH_FIELD)
@@ -1808,6 +1823,61 @@ describe("auto-accept", () => {
           false,
           1,
         ])
+      }),
+    )
+  })
+
+  it("writes nothing for a person's change that changed no file, nor at the render showing the block again gives, though it writes a file they removed", async () => {
+    await withEngine(
+      WHEN_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.run("pick")
+        yield* rb.set({ extra: "e" })
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        yield* rb.write("main.txt", "two\n")
+        yield* rb.set({ main: "two" })
+        const same = yield* settled(rb, yield* rb.state)
+        expect([same.total, yield* rb.runs]).toEqual([0, 1])
+        yield* rb.remove("extra.txt")
+        yield* rb.setIn("pick", { show: "hidden" })
+        expect(yield* rb.state).toBeUndefined()
+        yield* rb.setIn("pick", { show: "shown" })
+        const shown = yield* settled(rb)
+        expect([yield* rb.exists("extra.txt"), yield* rb.runs]).toEqual([false, 1])
+        expect(rb.listed(shown)).toEqual([["extra.txt", "created", ["addition e"]]])
+      }),
+      ON,
+    )
+  })
+
+  it("writes nothing at the render showing the block again gives, after the person's Update found the change they made had nothing left to write", async () => {
+    await withEngine(
+      WHEN_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.run("pick")
+        yield* rb.set({ extra: "e" })
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        yield* rb.set({ main: "two" })
+        const shown = yield* rb.rendered(yield* rb.state)
+        expect(shown.total).toBe(1)
+        yield* rb.write("main.txt", "two\n")
+        expect(yield* rb.start(shown.version)).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "NextFilesChanged" },
+        })
+        yield* (yield* SettingsStore).change({ autoAccept: true })
+        yield* rb.remove("extra.txt")
+        yield* rb.setIn("pick", { show: "hidden" })
+        yield* rb.setIn("pick", { show: "shown" })
+        const again = yield* settled(rb)
+        expect([yield* rb.exists("extra.txt"), yield* rb.runs]).toEqual([false, 1])
+        expect(rb.listed(again)).toEqual([["extra.txt", "created", ["addition e"]]])
       }),
     )
   })
