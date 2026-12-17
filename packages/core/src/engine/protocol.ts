@@ -1207,6 +1207,12 @@ export const RunResult = Schema.Union([
 ])
 export type RunResult = typeof RunResult.Type
 
+export const KeepResult = Schema.Union([
+  Schema.TaggedStruct("Kept", {}),
+  Schema.TaggedStruct("Refused", { reason: Refusal }),
+])
+export type KeepResult = typeof KeepResult.Type
+
 const NotAllowedState = Schema.Literals([
   ...CredentialState.members.map((state) => state.fields._tag.schema.literal),
   "Blocked",
@@ -2198,6 +2204,24 @@ export class RunBlock extends Rpc.make("RunBlock", {
   error: StartError,
 }) {}
 
+const nextFilesNamed = {
+  ...block,
+  nextFilesVersion: NextFilesVersion,
+  files: Schema.NonEmptyArray(OutputPath).check(Schema.isMaxLength(LIMITS.maxRenderedFiles)),
+}
+
+export class AcceptNextFiles extends Rpc.make("AcceptNextFiles", {
+  payload: nextFilesNamed,
+  success: RunResult,
+  error: StartError,
+}) {}
+
+export class KeepNextFiles extends Rpc.make("KeepNextFiles", {
+  payload: nextFilesNamed,
+  success: KeepResult,
+  error: Schema.Union([UnknownSession, UnknownBlock, WrongClass, Forbidden]),
+}) {}
+
 export class CancelBlock extends Rpc.make("CancelBlock", {
   payload: {
     ...block,
@@ -2456,6 +2480,8 @@ export const EngineProtocol = RpcGroup.make(
   TickItem,
   ConfirmValues,
   RunBlock,
+  AcceptNextFiles,
+  KeepNextFiles,
   CancelBlock,
   ResetBlock,
   ReloadFiles,
@@ -2507,6 +2533,8 @@ export const PERSON_ONLY = [
   "GetRepositoryFolder",
   "GetRepositoryFile",
   "GetNextFiles",
+  "AcceptNextFiles",
+  "KeepNextFiles",
   "EnterOutputs",
   "MarkDone",
   "TickItem",
@@ -2536,6 +2564,7 @@ export type InstructionModeRequest =
 export function takenInInstructionMode(request: InstructionModeRequest): boolean {
   switch (request._tag) {
     case "RunBlock":
+    case "AcceptNextFiles":
     case "CancelBlock":
     case "ResetBlock":
     case "ActOnCredential":
@@ -2570,6 +2599,7 @@ export function takenInInstructionMode(request: InstructionModeRequest): boolean
     case "GetRepositoryFolder":
     case "GetRepositoryFile":
     case "GetNextFiles":
+    case "KeepNextFiles":
     case "PreviewMarkdown":
     case "SetValues":
     case "EnterOutputs":

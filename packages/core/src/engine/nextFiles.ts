@@ -76,12 +76,18 @@ const sameSides = (a: Sides | undefined, b: Sides | undefined): boolean =>
 export const keptIn = (read: NextFilesRead, kept: Keeps): ReadonlySet<string> =>
   new Set(read.edited.filter((at) => sameSides(kept.get(at), read.sides.get(at))))
 
-export const keptBy = (read: NextFilesRead, kept: Keeps, policy: EditedFiles): Keeps => {
+export const keptBy = (
+  read: NextFilesRead,
+  kept: Keeps,
+  policy: EditedFiles,
+  adding: ReadonlySet<string> = new Set(),
+): Keeps => {
   const keeping = keptIn(read, kept)
   const now = new Map<string, Sides>()
   for (const at of read.edited) {
     const sides = read.sides.get(at)
-    if (sides !== undefined && (policy === "mine" || keeping.has(at))) now.set(at, sides)
+    if (sides !== undefined && (policy === "mine" || keeping.has(at) || adding.has(at)))
+      now.set(at, sides)
   }
   return now
 }
@@ -98,6 +104,32 @@ export const leftBy = (
   policy: EditedFiles,
 ): ReadonlySet<string> =>
   new Set(read.edited.filter((at) => policy !== "template" || keeping.has(at)))
+
+const waitingWhere = (
+  read: NextFilesRead,
+  keeping: ReadonlySet<string>,
+  wanted: (at: string, sides: Sides) => boolean,
+): Keeps =>
+  new Map(
+    read.edited.flatMap((at) => {
+      const sides = read.sides.get(at)
+      return sides !== undefined && !keeping.has(at) && wanted(at, sides)
+        ? [[at, sides] as const]
+        : []
+    }),
+  )
+
+export const heldBy = (read: NextFilesRead, held: Keeps, keeping: ReadonlySet<string>): Keeps =>
+  waitingWhere(read, keeping, (at, sides) => sameSides(held.get(at), sides))
+
+export const heldLeft = (
+  read: NextFilesRead,
+  left: ReadonlySet<string>,
+  keeping: ReadonlySet<string>,
+): Keeps => waitingWhere(read, keeping, (at) => left.has(at))
+
+export const leftExcept = (read: NextFilesRead, named: ReadonlySet<string>): ReadonlySet<string> =>
+  new Set([...read.writes, ...read.removed].filter((at) => !named.has(at)))
 
 export const writesBeyond = (read: NextFilesRead, left: ReadonlySet<string>): boolean =>
   [...read.writes, ...read.removed].some((at) => !left.has(at))

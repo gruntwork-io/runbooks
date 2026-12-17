@@ -48,6 +48,7 @@ import { SystemTrust } from "../services/SystemTrust.ts"
 import { Trash } from "../services/Trash.ts"
 import {
   AbsolutePath,
+  type AcceptNextFiles,
   type ActOnCredential,
   type CancelBlock,
   Caller,
@@ -66,6 +67,7 @@ import {
   type GetRepositoryInfo,
   type GetScriptFiles,
   type GetNextFiles,
+  type KeepNextFiles,
   type Lookup,
   type GetDocument,
   type GetOutputs,
@@ -180,6 +182,8 @@ export interface EngineShape {
   readonly getBlock: Command<typeof GetBlock>
   readonly getScriptFiles: Command<typeof GetScriptFiles>
   readonly getNextFiles: Command<typeof GetNextFiles, Caller>
+  readonly acceptNextFiles: Command<typeof AcceptNextFiles, Caller>
+  readonly keepNextFiles: Command<typeof KeepNextFiles, Caller>
   readonly getGeneratedFiles: Command<typeof GetGeneratedFiles, Caller>
   readonly reviewGeneratedFiles: Command<typeof ReviewGeneratedFiles, Caller>
   readonly getRepositories: Command<typeof GetRepositories, Caller>
@@ -343,6 +347,13 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           ({ settings: { autoAccept: on, instructionMode } }) => on && !instructionMode,
         )
         const editedFiles = Effect.map(settings.get, (view) => view.settings.editedFiles)
+        const acceptingNow = Effect.map(
+          settings.get,
+          ({ settings: { autoAccept: on, editedFiles: policy } }) => ({
+            autoAccept: on,
+            editedFiles: policy,
+          }),
+        )
         const instructionNow = Effect.map(
           settings.get,
           ({ settings: { instructionMode } }) => instructionMode,
@@ -956,6 +967,26 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           ),
         )
 
+        let acceptingSeen = yield* acceptingNow
+        yield* Effect.forkScoped(
+          Stream.runForEach(
+            settings.watch,
+            ({ settings: { autoAccept: on, editedFiles: policy } }) =>
+              Effect.suspend(() => {
+                const was = acceptingSeen
+                if (on === was.autoAccept && policy === was.editedFiles) return Effect.void
+                acceptingSeen = { autoAccept: on, editedFiles: policy }
+                return Effect.forEach(
+                  openEntries(),
+                  ({ session }) => session.acceptingChanged(was),
+                  {
+                    discard: true,
+                  },
+                )
+              }),
+          ),
+        )
+
         return Engine.of({
           openSession: Effect.fn("Engine.openSession")(function* ({ path: file, watch }) {
             const { origin } = yield* Caller
@@ -1233,6 +1264,26 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           getNextFiles: Effect.fn("Engine.getNextFiles")(function* ({ session, block }) {
             yield* personOnly("GetNextFiles")
             return yield* (yield* lookup(session)).getNextFiles(block)
+          }),
+
+          acceptNextFiles: Effect.fn("Engine.acceptNextFiles")(function* ({
+            session,
+            block,
+            nextFilesVersion,
+            files: named,
+          }) {
+            yield* personOnly("AcceptNextFiles")
+            return yield* (yield* lookup(session)).acceptNextFiles(block, nextFilesVersion, named)
+          }),
+
+          keepNextFiles: Effect.fn("Engine.keepNextFiles")(function* ({
+            session,
+            block,
+            nextFilesVersion,
+            files: named,
+          }) {
+            yield* personOnly("KeepNextFiles")
+            return yield* (yield* lookup(session)).keepNextFiles(block, nextFilesVersion, named)
           }),
 
           getGeneratedFiles: Effect.fn("Engine.getGeneratedFiles")(function* ({ session }) {
