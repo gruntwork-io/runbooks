@@ -133,14 +133,24 @@ export interface TemplatePolicy {
   readonly strict: boolean
 }
 
-export const ENV_POLICY: TemplatePolicy = { names: "inputs", conditions: true, strict: true }
-export const SHOWN_POLICY: TemplatePolicy = { names: "inputs", conditions: true, strict: false }
-export const DEFAULT_POLICY: TemplatePolicy = {
+export type LenientPolicy = TemplatePolicy & { readonly strict: false }
+
+export const ENV_POLICY = {
+  names: "inputs",
+  conditions: true,
+  strict: true,
+} as const satisfies TemplatePolicy
+export const SHOWN_POLICY: LenientPolicy = { names: "inputs", conditions: true, strict: false }
+export const DEFAULT_POLICY: LenientPolicy = {
   names: "boilerplate",
   conditions: true,
   strict: false,
 }
-export const ONE_VALUE_POLICY: TemplatePolicy = { names: "inputs", conditions: false, strict: true }
+export const ONE_VALUE_POLICY = {
+  names: "inputs",
+  conditions: false,
+  strict: true,
+} as const satisfies TemplatePolicy
 
 export interface Ref {
   readonly _tag: "Ref"
@@ -380,7 +390,7 @@ export function parseTemplate(
   return Result.succeed({ nodes: root, unclosed })
 }
 
-export const templateOf = (text: string, policy: TemplatePolicy): Template =>
+export const templateOf = (text: string, policy: LenientPolicy): Template =>
   Result.getOrElse(parseTemplate(text, policy), () => ({
     nodes: [{ _tag: "Text", text }],
     unclosed: false,
