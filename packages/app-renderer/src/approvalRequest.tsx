@@ -56,8 +56,9 @@ export function ApprovalRequest({
       )}
       {run?.nextFilesVersion === undefined ? null : (
         <p>
-          It writes the changes Update shows below. If a file there changes before you approve, it
-          writes nothing, and the block shows the change.
+          It writes the changes the Files panel's Pending tab shows, as the Menu says for a file you
+          changed. If a file there changes before you approve, it writes nothing, and the tab shows
+          the change.
         </p>
       )}
       <div className="block-approval-actions">

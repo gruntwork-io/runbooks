@@ -260,7 +260,7 @@ const withEngine = <A, E>(
         }),
       ),
       Effect.provide(testCredentialProviders({}, [])),
-      Effect.provide(testSettingsStore(settings)),
+      Effect.provide(testSettingsStore({ autoAccept: false, ...settings })),
       Effect.provide(makeTestBoilerplate()),
       Effect.provide(makeTestGitClient()),
       Effect.provide(testSessionStore({ database: machine.database })),

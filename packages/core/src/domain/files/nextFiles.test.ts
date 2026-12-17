@@ -1,7 +1,8 @@
 import { describe, expect, it } from "bun:test"
 import { createHash } from "node:crypto"
 import { Effect, Layer, Option, Schema, Stream } from "effect"
-import { LIMITS, NextFiles, type NextFile } from "../../engine/protocol.ts"
+import { FileReadError } from "../../errors/index.ts"
+import { LIMITS, NEXT_FILE_UNREADABLE, NextFiles, type NextFile } from "../../engine/protocol.ts"
 import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
 import { caseFoldingFileSystem } from "../../test-utils/CaseFoldingFileSystem.ts"
 import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
@@ -448,6 +449,41 @@ describe("a task's next files", () => {
     expect(next.removed).toEqual([])
     // One it can't read there is none the block wrote as it is: only a person writes over it.
     expect(next.edited).toEqual(["folder.tf", "linked.tf"])
+  })
+
+  it("says a file the OS refuses to read is denied permission, as POSIX or Windows says it, and that any other it could not read, never in the OS's words", async () => {
+    const CAUSES: Record<string, unknown> = {
+      "posix.tf": { code: "EACCES" },
+      "windows.tf": { code: "EPERM" },
+      "error.tf": Object.assign(new Error("EACCES: permission denied, open 'error.tf'"), {
+        code: "EACCES",
+      }),
+      "io.tf": { code: "EIO" },
+      "words.tf": "permission denied",
+    }
+    const names = Object.keys(CAUSES)
+    const fs = fileSystem({
+      rendered: Object.fromEntries(names.map((name) => [name, "template\n"])),
+      output: Object.fromEntries(names.map((name) => [name, "yours\n"])),
+    })
+    const next = await readOn({
+      ...fs,
+      readFileRange: (at, start, end) => {
+        const name = at.slice(OUTPUT.length + 1)
+        return name in CAUSES
+          ? Stream.fail(new FileReadError({ path: at, cause: CAUSES[name] }))
+          : fs.readFileRange(at, start, end)
+      },
+    })
+    expect<unknown>(next.files.map(({ path, diff }) => [path, diff])).toEqual(
+      [
+        ["error.tf", NEXT_FILE_UNREADABLE.permissionDenied],
+        ["io.tf", NEXT_FILE_UNREADABLE.notRead],
+        ["posix.tf", NEXT_FILE_UNREADABLE.permissionDenied],
+        ["windows.tf", NEXT_FILE_UNREADABLE.permissionDenied],
+        ["words.tf", NEXT_FILE_UNREADABLE.notRead],
+      ].map(([path, reason]) => [path, { _tag: "Unreadable", reason }]),
+    )
   })
 
   it("writes no link the render gave, so it lists none", async () => {

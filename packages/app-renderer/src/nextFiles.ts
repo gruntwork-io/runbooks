@@ -90,7 +90,7 @@ export function makeNextFilesStore(
   }
 }
 
-const NOT_SHOWN = failureLines(", so what Update would write can't be shown")
+const NOT_SHOWN = failureLines(", so what the template would write can't be shown")
 
 const readNextFiles = (
   engine: EngineClient,

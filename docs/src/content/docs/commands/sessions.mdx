@@ -83,7 +83,7 @@ Credentials that work now can still expire later in the session. When the provid
 
 A resumed \<GitClone\> checks that its repository is still there, and on the branch the session last checked out in it, as [In a resumed session](/authoring/blocks/gitclone/#in-a-resumed-session) says. One that was moved to another branch keeps the block done, with its outputs, and the block says which branch it is on and how to go back.
 
-A resumed \<Template\> or \<TemplateInline\> writes nothing on its own. Its button reads **Update**, and the block lists what Update would change in its folder, a change you made to a generated file since among it, which Update writes over only when you have seen it.
+A resumed \<Template\> or \<TemplateInline\> writes nothing on its own. What it would change in its folder, a change you made to a generated file since among it, waits in the Files panel's **Pending** tab, and the block says how many changes wait. **Accept all** there writes them, and a file you changed is written over, kept or held as **For a file you changed** in the **Menu** says.
 
 A script that was still running when Runbooks quit comes back cancelled if Runbooks stopped it as it closed, or failed, saying "Runbooks stopped before the run ended.", if Runbooks ended without closing.
 

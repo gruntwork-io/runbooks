@@ -145,6 +145,19 @@ describe("the settings store", () => {
     ])
   })
 
+  it("auto-accepts by default, reads auto-accept turned off from a file, and saves it off", async () => {
+    const off = await viewOf(memorySettingsFile(fileOf({ autoAccept: false })))
+    const file = memorySettingsFile()
+    await change(file, { autoAccept: false })
+    expect([
+      DEFAULT_SETTINGS.autoAccept,
+      (await viewOf(memorySettingsFile())).settings.autoAccept,
+      off.settings.autoAccept,
+      off.problems,
+      savedIn(file),
+    ]).toEqual([true, true, false, [], { version: 1, settings: { autoAccept: false } }])
+  })
+
   it("keeps a setting it does not know, names it, and writes it back", async () => {
     const file = memorySettingsFile(fileOf({ theme: "dark", density: "compact" }))
     expect((await viewOf(file)).problems).toEqual([{ _tag: "UnknownSetting", setting: "density" }])

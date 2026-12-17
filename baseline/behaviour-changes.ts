@@ -154,7 +154,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     before:
       "A Template that generated renders again as an input changes, writing its files and removing the ones its earlier run wrote that it no longer gives",
     after:
-      "Generate, then Update with a live diff: once generated, a change shows the files Update would add, change and remove, and only a click on Update writes it",
+      "Generate, then changes: once generated, with Auto-accept on, the default, a person's change writes at once as before, and an AI agent's change, or every change with Auto-accept off, waits in the Files panel's Pending tab until the person accepts it. A file the person edited follows For a file you changed: by default it is written over, as before, or it is kept, or held in Pending for a choice",
   },
   localCheckout: {
     before: "GitClone's local checkout takes any folder, an absolute path included",

@@ -79,7 +79,7 @@ function page(view: BlockView, instructionMode = false, said?: string) {
         instructionMode,
         runbookWidth: null,
         askAboutGeneratedFiles: true,
-        autoAccept: false,
+        autoAccept: true,
         editedFiles: "template",
         caBundleFile: null,
         proxy: null,
