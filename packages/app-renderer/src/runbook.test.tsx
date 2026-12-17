@@ -55,6 +55,7 @@ const settingsWith = (on: boolean) =>
     instructionMode: on,
     runbookWidth: null,
     askAboutGeneratedFiles: true,
+    autoAccept: false,
     caBundleFile: null,
     proxy: null,
     agentAccess: false,

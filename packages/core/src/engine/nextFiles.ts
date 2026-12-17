@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto"
-import path from "node:path"
 import { Redacted, Schema } from "effect"
 import type { TaskError, TaskReads } from "@runbooks/blocks-core/contract"
-import { type FileChange, NextFilesVersion } from "./protocol.ts"
+import type { NextFilesRead, Owned } from "../domain/files/nextFiles.ts"
+import { LIMITS, NextFilesVersion } from "./protocol.ts"
 
 const toVersion = Schema.decodeSync(NextFilesVersion)
 
@@ -22,17 +22,21 @@ export interface RenderOf {
   readonly run: string
 }
 
+const setBySomeone = (reads: TaskReads) => [
+  Array.from(reads.values, ([name, value]) => [name, Redacted.value(value)]),
+  Array.from(reads.outputs, ([id, outputs]) => [
+    id,
+    Array.from(outputs, ([key, value]) => [key, Redacted.value(value)]),
+  ]),
+]
+
 export const renderKey = ({ block, props, reads, paths, repository, run }: RenderOf): string =>
   createHash("sha256")
     .update(
       JSON.stringify([
         block,
         props,
-        Array.from(reads.values, ([name, value]) => [name, Redacted.value(value)]),
-        Array.from(reads.outputs, ([id, outputs]) => [
-          id,
-          Array.from(outputs, ([key, value]) => [key, Redacted.value(value)]),
-        ]),
+        ...setBySomeone(reads),
         Array.from(reads.files),
         paths,
         repository,
@@ -41,23 +45,26 @@ export const renderKey = ({ block, props, reads, paths, repository, run }: Rende
     )
     .digest("hex")
 
-const inside = (output: string, at: string): ReadonlyArray<string> => {
-  const relative = path.relative(output, at)
-  return relative === "" || relative.startsWith("..") || path.isAbsolute(relative)
-    ? []
-    : [relative.split(path.sep).join("/")]
+export const readsKey = (reads: TaskReads): string =>
+  createHash("sha256")
+    .update(JSON.stringify(setBySomeone(reads)))
+    .digest("hex")
+
+const MAX_LEFT_REMOVALS = LIMITS.maxRenderedFiles
+
+export const ownedAfter = (owned: Owned, read: NextFilesRead, left: ReadonlySet<string>): Owned => {
+  const after = new Map<string, string>()
+  for (const [at, hash] of read.rendered) {
+    const had = owned.get(at)
+    if (!left.has(at)) after.set(at, hash)
+    else if (had !== undefined) after.set(at, had)
+  }
+  for (const at of read.removed.filter((gone) => left.has(gone)).slice(0, MAX_LEFT_REMOVALS)) {
+    const had = owned.get(at)
+    if (had !== undefined) after.set(at, had)
+  }
+  return after
 }
-
-export const writtenIn = (
-  output: string,
-  files: ReadonlyMap<string, FileChange["change"]>,
-): ReadonlyArray<string> =>
-  Array.from(files).flatMap(([at, change]) => (change === "deleted" ? [] : inside(output, at)))
-
-export const touchedIn = (
-  output: string,
-  files: ReadonlyMap<string, FileChange["change"]>,
-): ReadonlyArray<string> => Array.from(files.keys()).flatMap((at) => inside(output, at))
 
 export const renderFailure = (error: TaskError): string => {
   switch (error._tag) {

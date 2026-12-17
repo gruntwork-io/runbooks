@@ -41,6 +41,7 @@ const SETTINGS = {
   instructionMode: false,
   runbookWidth: LAYOUT,
   askAboutGeneratedFiles: true,
+  autoAccept: false,
   caBundleFile: null,
   proxy: null,
   agentAccess: false,

@@ -7,6 +7,7 @@ import {
   Option,
   Redacted,
   Schema,
+  SchemaGetter,
   Semaphore,
 } from "effect"
 import { type BlockId, TaskError } from "@runbooks/blocks-core/contract"
@@ -20,6 +21,7 @@ import type { SessionDatabaseError } from "../errors/index.ts"
 import { SessionCipher } from "../services/SessionCipher.ts"
 import { type EventRow, SessionDatabase, type SessionRow } from "../services/SessionDatabase.ts"
 import type { Seen } from "../domain/files/review.ts"
+import { field } from "../domain/git/tolerantFields.ts"
 import {
   FileChange,
   GeneratedHash,
@@ -37,6 +39,7 @@ export const MAX_SAVED_PAYLOAD_CHARS = 1_048_576
 export const MAX_SAVED_LOG_LINES = 500
 export const MAX_SAVED_LOG_CHARS = 65_536
 export const MAX_SAVED_FILES_CHARS = 131_072
+export const MAX_SAVED_OWNED_CHARS = 65_536
 export const MAX_SAVED_REVIEWED_CHARS = 262_144
 export const MAX_SAVED_REVIEWED_TEXT_CHARS = 524_288
 export const MAX_SAVED_PLAN_CHARS = 262_144
@@ -139,16 +142,38 @@ export const SavedOutputs = Schema.Array(
 )
 export type SavedOutputs = typeof SavedOutputs.Type
 
-const SavedWritten = Schema.Struct({ output: Schema.String, digest: Schema.String })
+const OwnedFile = Schema.Struct({ path: Schema.String, hash: GeneratedHash })
+
+const OwnedFiles = Schema.Array(Schema.Unknown).pipe(
+  Schema.decodeTo(Schema.Array(OwnedFile), {
+    decode: SchemaGetter.transform((files) => files.filter(Schema.is(OwnedFile))),
+    encode: SchemaGetter.transform((files) => files),
+  }),
+)
+
+export const SavedOwned = Schema.Struct({ output: Schema.String, files: OwnedFiles })
+export type SavedOwned = typeof SavedOwned.Type
+
+export function savedOwnedOf(output: string, files: ReadonlyMap<string, string>): SavedOwned {
+  const kept: Array<{ path: string; hash: string }> = []
+  let chars = 0
+  for (const [path, hash] of files) {
+    const file = { path, hash }
+    chars += savedChars(file)
+    if (chars > MAX_SAVED_OWNED_CHARS) break
+    kept.push(file)
+  }
+  return { output, files: kept }
+}
 
 export const SavedRun = Schema.Union([
   Schema.TaggedStruct("Submitted", {}),
   Schema.TaggedStruct("ResetAfterSubmit", {}),
   Schema.TaggedStruct("Reset", {
     ...SavedFiles.fields,
-    written: Schema.optionalKey(SavedWritten),
+    owned: field(SavedOwned),
   }),
-  Schema.TaggedStruct("Running", {}),
+  Schema.TaggedStruct("Running", { owned: field(SavedOwned) }),
   Schema.TaggedStruct("Done", {
     outcome: Outcome,
     exitCode: Schema.optionalKey(Schema.Int),
@@ -166,7 +191,7 @@ export const SavedRun = Schema.Union([
     findings: Schema.optionalKey(Schema.Json),
     plan: Schema.optionalKey(Schema.Json),
     ...SavedFiles.fields,
-    written: Schema.optionalKey(SavedWritten),
+    owned: field(SavedOwned),
   }),
   Schema.TaggedStruct("Failed", {
     error: TaskError,
@@ -175,7 +200,7 @@ export const SavedRun = Schema.Union([
     findings: Schema.optionalKey(Schema.Json),
     plan: Schema.optionalKey(Schema.Json),
     ...SavedFiles.fields,
-    written: Schema.optionalKey(SavedWritten),
+    owned: field(SavedOwned),
   }),
 ])
 export type SavedRun = typeof SavedRun.Type

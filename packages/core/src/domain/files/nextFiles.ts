@@ -7,11 +7,15 @@ import { type DiffLine, LIMITS, type NextFile, type NextFileDiff } from "../../e
 import { FileSystem } from "../../services/FileSystem.ts"
 import { sameAsWritten } from "./sameFile.ts"
 
+export type Owned = ReadonlyMap<string, string>
+
 export interface NextFilesRead {
   readonly files: ReadonlyArray<NextFile>
   readonly total: number
+  readonly writes: ReadonlyArray<string>
   readonly removed: ReadonlyArray<string>
-  readonly overwrites: ReadonlyArray<string>
+  readonly edited: ReadonlyArray<string>
+  readonly rendered: Owned
   readonly disk: string
 }
 
@@ -135,33 +139,46 @@ const renderedFiles = (rendered: string) =>
     return found.sort(byCodeUnit)
   })
 
+const editedOn = (owned: Owned, at: string, disk: Side): boolean =>
+  disk._tag !== "Absent" && !(disk._tag === "Read" && owned.get(at) === disk.hash)
+
 export const readNextFiles = (
   rendered: string,
   output: string,
-  previous: ReadonlyArray<string>,
+  owned: Owned,
 ): Effect.Effect<NextFilesRead, TaskFailed, FileSystem> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
     const written = yield* renderedFiles(rendered)
     const given = new Set(written)
+    const previous = Array.from(owned.keys())
     const inOutput = (at: string) => path.join(output, ...at.split("/"))
     const renamed = yield* sameAsWritten(
       fs,
-      [...new Set(previous)].filter((at) => !given.has(at)).map(inOutput),
+      previous.filter((at) => !given.has(at)).map(inOutput),
       written.map(inOutput),
     )
-    const gone = [...new Set(previous)]
+    const gone = previous
       .filter((at) => !given.has(at) && !renamed.has(inOutput(at)))
       .sort(byCodeUnit)
     const files: NextFile[] = []
+    const writes: string[] = []
     const removed: string[] = []
-    const overwrites: string[] = []
+    const edited: string[] = []
+    const hashes = new Map<string, string>()
     const digest = createHash("sha256")
     let total = 0
     let chars = 0
     let lines = 0
-    const list = (at: string, change: NextFile["change"], rendering: Side, disk: Side) => {
+    const list = (
+      at: string,
+      change: NextFile["change"],
+      rendering: Side,
+      disk: Side,
+      changed: boolean,
+    ) => {
       total++
+      if (changed) edited.push(at)
       if (files.length >= LIMITS.maxNextFiles) return
       const read = diffOf(rendering, disk, {
         chars: LIMITS.maxNextFilesChars - chars,
@@ -171,39 +188,40 @@ export const readNextFiles = (
         chars += linesChars(read.diff.lines)
         lines += read.diff.lines.length
       }
-      files.push({ path: at, change, ...read })
+      files.push({ path: at, change, ...read, ...(changed ? { edited: true as const } : {}) })
     }
     const all = [
-      ...written.map((at) => ({ at, writes: true })),
-      ...gone.map((at) => ({ at, writes: false })),
+      ...written.map((at) => ({ at, gives: true })),
+      ...gone.map((at) => ({ at, gives: false })),
     ].sort((a, b) => byCodeUnit(a.at, b.at))
-    for (const { at, writes } of all) {
+    for (const { at, gives } of all) {
       const disk = yield* sideOf(output, inOutput(at))
       digest.update(`${at}\0${noted(disk)}\n`)
-      if (!writes) {
+      if (!gives) {
         if (disk._tag !== "Read") continue
         removed.push(at)
-        overwrites.push(at)
-        list(at, "deleted", { _tag: "Absent" }, disk)
+        list(at, "deleted", { _tag: "Absent" }, disk, editedOn(owned, at, disk))
         continue
       }
       const rendering = yield* sideOf(rendered, path.join(rendered, ...at.split("/")))
+      if (rendering._tag === "Read") hashes.set(at, rendering.hash)
       if (!differs(rendering, disk)) continue
-      if (disk._tag !== "Absent") overwrites.push(at)
-      list(at, disk._tag === "Absent" ? "created" : "modified", rendering, disk)
+      writes.push(at)
+      list(
+        at,
+        disk._tag === "Absent" ? "created" : "modified",
+        rendering,
+        disk,
+        editedOn(owned, at, disk),
+      )
     }
-    return { files, total, removed, overwrites, disk: digest.digest("hex") }
-  })
-
-export const digestFiles = (
-  folder: string,
-  paths: ReadonlyArray<string>,
-): Effect.Effect<string, never, FileSystem> =>
-  Effect.gen(function* () {
-    const digest = createHash("sha256")
-    for (const at of [...new Set(paths)].sort(byCodeUnit)) {
-      const side = yield* sideOf(folder, path.join(folder, ...at.split("/")))
-      digest.update(`${at}\0${noted(side)}\n`)
+    return {
+      files,
+      total,
+      writes,
+      removed,
+      edited,
+      rendered: hashes,
+      disk: digest.digest("hex"),
     }
-    return digest.digest("hex")
   })

@@ -306,8 +306,8 @@ import { type Held, hold, redacted, reveal, visible } from "./held.ts"
 import type { Linked, LinkLookup, ValueRender } from "./linked.ts"
 import type { Copied, CopyFailed, RunFiles, RunWrote } from "./runFiles.ts"
 import { boundedRead, viewInputOf, viewReadKey } from "./viewData.ts"
-import type { NextFilesRead } from "../domain/files/nextFiles.ts"
-import { newNextFilesVersion, renderFailure, renderKey, touchedIn, writtenIn } from "./nextFiles.ts"
+import type { NextFilesRead, Owned } from "../domain/files/nextFiles.ts"
+import { newNextFilesVersion, ownedAfter, readsKey, renderFailure, renderKey } from "./nextFiles.ts"
 import type { RunRoots } from "./roots.ts"
 import {
   fileHashesOf,
@@ -320,12 +320,14 @@ import {
   type Saved,
   savedFilesOf,
   savedLogOf,
+  savedOwnedOf,
   type SavedFiles,
   type SavedEntered,
   type SavedKind,
   type SavedOutputs,
   savedTicksOf,
   type SavedReview,
+  type SavedOwned,
   type SavedRun,
   type SessionSaver,
 } from "./sessionStore.ts"
@@ -404,9 +406,8 @@ export interface Runner {
   readonly readNextFiles: (
     rendered: string,
     output: string,
-    previous: ReadonlyArray<string>,
+    owned: Owned,
   ) => Effect.Effect<NextFilesRead, TaskFailed>
-  readonly digestFiles: (folder: string, paths: ReadonlyArray<string>) => Effect.Effect<string>
   readonly lookup: (
     block: AnyBlock,
     props: unknown,
@@ -539,6 +540,7 @@ interface Run {
   plan: PlanView | undefined
   awaitsCheck: boolean
   written: Written | undefined
+  readonly origin: Origin | undefined
   fromEarlierRun: boolean
 }
 
@@ -556,9 +558,34 @@ const wroteOf = (run: Run): Wrote => ({
   written: run.written,
 })
 
-interface Written {
-  readonly output: string
-  readonly digest: string
+type Written =
+  | { readonly output: string; readonly files: Owned }
+  | { readonly seeded: ReadonlyArray<string> }
+
+const NOTHING_OWNED: Owned = new Map()
+
+const NO_FILE_HASH = "0".repeat(64)
+
+const insideOutput = (file: string, output: string): string | undefined => {
+  const relative = nodePath.relative(output, file)
+  return relative === "" ||
+    relative === ".." ||
+    relative.startsWith(`..${nodePath.sep}`) ||
+    nodePath.isAbsolute(relative)
+    ? undefined
+    : relative.split(nodePath.sep).join("/")
+}
+
+const ownedIn = (written: Written | undefined, output: string): Owned => {
+  if (written === undefined) return NOTHING_OWNED
+  if ("seeded" in written)
+    return new Map(
+      written.seeded.flatMap((file) => {
+        const at = insideOutput(file, output)
+        return at === undefined ? [] : [[at, NO_FILE_HASH] as const]
+      }),
+    )
+  return written.output === output ? written.files : NOTHING_OWNED
 }
 
 interface KeptRender {
@@ -567,8 +594,18 @@ interface KeptRender {
   readonly folder: string
   readonly scope: Scope.Closeable
   readonly output: string
-  readonly previous: ReadonlyArray<string>
+  readonly owned: Owned
   readonly read: NextFilesRead
+}
+
+interface Accepts {
+  readonly kept: KeptRender
+  readonly holds: "nothing" | "edited"
+}
+
+interface ReadsChanged {
+  readonly seen: string
+  readonly by: ReadonlySet<Origin>
 }
 
 interface NextFilesRequest {
@@ -578,7 +615,7 @@ interface NextFilesRequest {
   readonly reads: TaskReads
   readonly at: RunRoots
   readonly named: Readonly<Record<string, RootedPath>>
-  readonly previous: ReadonlyMap<string, FileChange["change"]>
+  readonly written: Written | undefined
 }
 
 interface NextFilesHeld {
@@ -669,6 +706,7 @@ interface BlockRecord {
   viewDataFailuresLogged: LoggedReadFailures | undefined
   nextFiles: NextFilesHeld | undefined
   nextFilesStarted: number | undefined
+  readsChanged: ReadsChanged | undefined
   shownLogged: ShownView | undefined
   readonly markdownFilled: FilledMarkdown
   nextRun: Versioned | undefined
@@ -688,6 +726,11 @@ type Before =
       readonly record: BlockRecord
       readonly stays: boolean
     }
+
+const withoutPerson = (changed: ReadsChanged | undefined): ReadsChanged | undefined =>
+  changed?.by.has("person") === true
+    ? { seen: changed.seen, by: new Set([...changed.by].filter((by) => by !== "person")) }
+    : changed
 
 const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord => {
   const kept = before._tag === "Kept" ? before.record : undefined
@@ -729,6 +772,7 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
     viewDataFailuresLogged: had?.viewDataFailuresLogged,
     nextFiles: undefined,
     nextFilesStarted: had?.nextFilesStarted,
+    readsChanged: withoutPerson(kept?.readsChanged),
     shownLogged: undefined,
     markdownFilled: new Map(),
     nextRun: undefined,
@@ -738,6 +782,11 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
     entered: had?.entered,
     markedDone: had?.markedDone ?? false,
   }
+}
+
+const writesBeyondEdited = ({ writes, removed, edited }: NextFilesRead): boolean => {
+  const held = new Set(edited)
+  return [...writes, ...removed].some((at) => !held.has(at))
 }
 
 const NEW: Before = { _tag: "New" }
@@ -1707,6 +1756,7 @@ interface SavedBlock {
   readonly submitted: SubmitState | undefined
   readonly run: RunState | null | undefined
   readonly wrote: Wrote | undefined
+  readonly written: Written | undefined
   readonly credential: CredentialState | undefined
   readonly env: CredentialEnv | undefined
   readonly entered: EnteredOutputs | undefined
@@ -1726,6 +1776,7 @@ const NOTHING_SAVED: SavedBlock = {
   submitted: undefined,
   run: undefined,
   wrote: undefined,
+  written: undefined,
   credential: undefined,
   env: undefined,
   entered: undefined,
@@ -1840,7 +1891,7 @@ function savedRunOf(run: Run): SavedRun {
   const { state, log } = run
   switch (state._tag) {
     case "Running":
-      return { _tag: "Running" }
+      return { _tag: "Running", ...savedWrittenOf(run.written) }
     case "Done":
       return {
         _tag: "Done",
@@ -1866,7 +1917,7 @@ function savedRunOf(run: Run): SavedRun {
         ...savedFindingsOf(run),
         ...savedPlanOf(run),
         ...savedFilesOfRun(run),
-        ...(run.written === undefined ? {} : { written: run.written }),
+        ...savedWrittenOf(run.written),
       }
     case "Failed":
       return {
@@ -1880,10 +1931,23 @@ function savedRunOf(run: Run): SavedRun {
         ...savedFindingsOf(run),
         ...savedPlanOf(run),
         ...savedFilesOfRun(run),
-        ...(run.written === undefined ? {} : { written: run.written }),
+        ...savedWrittenOf(run.written),
       }
   }
 }
+
+const savedWrittenOf = (written: Written | undefined): { readonly owned?: SavedOwned } =>
+  written === undefined || "seeded" in written
+    ? {}
+    : { owned: savedOwnedOf(written.output, written.files) }
+
+const restoredWritten = (
+  saved: SavedOwned | undefined,
+  files: ReadonlyMap<string, FileChange["change"]>,
+): Written =>
+  saved === undefined
+    ? { seeded: Array.from(files, ([file, change]) => (change === "deleted" ? [] : [file])).flat() }
+    : { output: saved.output, files: new Map(saved.files.map(({ path: at, hash }) => [at, hash])) }
 
 const savedResetOf = (wrote: Wrote): SavedRun => ({
   _tag: "Reset",
@@ -1891,18 +1955,19 @@ const savedResetOf = (wrote: Wrote): SavedRun => ({
     Array.from(wrote.files, ([file, change]) => ({ path: file, change })),
     wrote.filesTruncated,
   ),
-  ...(wrote.written === undefined ? {} : { written: wrote.written }),
+  ...savedWrittenOf(wrote.written),
 })
 
-const restoredWrote = (saved: SavedRun): Wrote | undefined =>
-  saved._tag === "Reset"
-    ? {
-        run: crypto.randomUUID(),
-        files: new Map((saved.files ?? []).map(({ path: file, change }) => [file, change])),
-        filesTruncated: saved.filesTruncated === true,
-        written: saved.written,
-      }
-    : undefined
+const restoredWrote = (saved: SavedRun): Wrote | undefined => {
+  if (saved._tag !== "Reset") return undefined
+  const files = new Map((saved.files ?? []).map(({ path: file, change }) => [file, change]))
+  return {
+    run: crypto.randomUUID(),
+    files,
+    filesTruncated: saved.filesTruncated === true,
+    written: restoredWritten(saved.owned, files),
+  }
+}
 
 function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
   if (Option.isNone(slot.runnable)) return undefined
@@ -1914,21 +1979,23 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
       readonly findings?: Schema.Json
       readonly plan?: Schema.Json
     },
-    touched: SavedFiles & { readonly written?: Written } = {},
+    touched: SavedFiles & { readonly owned?: SavedOwned } = {},
   ): Run => {
     const log = makeWindow(RUN_LOG, kept.omitted)
     log.push(kept.lines)
+    const files = new Map((touched.files ?? []).map(({ path: file, change }) => [file, change]))
     return {
       id: decodeRunId(crypto.randomUUID()),
       slot,
       log,
       flushed: log.start(),
       state,
-      files: new Map((touched.files ?? []).map(({ path: file, change }) => [file, change])),
+      files,
       filesTruncated: touched.filesTruncated === true,
       findings: restoredFindings(slot, kept.findings),
       plan: restoredPlan(kept.plan),
-      written: touched.written,
+      written: restoredWritten(touched.owned, files),
+      origin: undefined,
       awaitsCheck:
         state._tag === "Done" &&
         Option.exists(slot.runnable, ({ node }) => node.block.checkResumed !== undefined),
@@ -1948,6 +2015,7 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
           kept: Option.none(),
         },
         { omitted: 0, lines: [] },
+        saved,
       )
     case "Done":
       return restore(
@@ -2343,6 +2411,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   readonly envPrefixes: ReadonlyMap<BlockId, string>
   readonly servicePrincipalTenants: "check" | "ignore"
   readonly agents: Effect.Effect<{ readonly access: boolean; readonly confirm: boolean }>
+  readonly autoAccept: Effect.Effect<boolean>
   readonly instructionMode: Effect.Effect<boolean>
   readonly watch?: (
     session: Session,
@@ -2553,6 +2622,20 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const wroteAt = (index: number): Wrote | undefined => {
     const run = runAt(index)
     return run === undefined ? records.get(index)?.wrote : wroteOf(run)
+  }
+  const turnSeed = (
+    index: number,
+    seed: Written | undefined,
+    turned: { readonly output: string; readonly files: Owned },
+  ) => {
+    if (seed === undefined || !("seeded" in seed)) return
+    const run = runAt(index)
+    if (run !== undefined) {
+      run.written = turned
+      return
+    }
+    const record = records.get(index)
+    if (record?.wrote !== undefined) record.wrote = { ...record.wrote, written: turned }
   }
   const formNowAt = (index: number): Form | undefined => records.get(index)?.form?.now
   let nextRequestOrder = 0
@@ -2777,14 +2860,18 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           const run = runAt(slot.index)
           const state = run?.state ?? null
           const wrote = run === undefined ? records.get(slot.index)?.wrote : undefined
-          if (slot.node.class === "task" && (state !== last.run || wrote !== last.wrote))
+          const written = run?.written
+          if (
+            slot.node.class === "task" &&
+            (state !== last.run || wrote !== last.wrote || written !== last.written)
+          )
             write(
               run !== undefined
                 ? saver.put(slot.id, { kind: "run", payload: savedRunOf(run) }, files)
                 : wrote !== undefined
                   ? saver.put(slot.id, { kind: "run", payload: savedResetOf(wrote) }, files)
                   : saver.drop(slot.id, "run"),
-              mark({ run: state, wrote }),
+              mark({ run: state, wrote, written }),
             )
           const entered = records.get(slot.index)?.entered
           if (entered !== last.entered)
@@ -3804,18 +3891,25 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const updatesRender = (slot: Slot): boolean =>
     rendersOutput(slot.node) && wroteAt(slot.index) !== undefined
 
+  const spendPersonUnlessWrites = (index: number, read: NextFilesRead | undefined) => {
+    const blockRecord = records.get(index)
+    if (blockRecord !== undefined && (read === undefined || !writesBeyondEdited(read)))
+      blockRecord.readsChanged = withoutPerson(blockRecord.readsChanged)
+  }
+
   const keptAgain = (slot: Slot): Effect.Effect<KeptRender | undefined> =>
     Effect.gen(function* () {
       const kept = records.get(slot.index)?.nextFiles?.kept
       if (kept === undefined || keptVersion(slot) === undefined || trust._tag === "Untrusted")
         return undefined
       const again = yield* Effect.result(
-        trust.runner.readNextFiles(kept.folder, kept.output, kept.previous),
+        trust.runner.readNextFiles(kept.folder, kept.output, kept.owned),
       )
       if (Result.isSuccess(again) && again.success.disk === kept.read.disk) return kept
       return yield* update((): KeptRender | undefined => {
         const held = records.get(slot.index)?.nextFiles
         if (held === undefined || held.kept !== kept) return undefined
+        spendPersonUnlessWrites(slot.index, Result.isFailure(again) ? undefined : again.success)
         if (Result.isFailure(again)) {
           unkeep(slot.index)
           held.shown = { _tag: "Failed", message: renderFailure(again.failure) }
@@ -3850,23 +3944,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       : undefined
   }
 
-  const overwritesChange = (slot: Slot, kept: KeptRender, runner: Runner): Effect.Effect<boolean> =>
-    Effect.gen(function* () {
-      const last = wroteAt(slot.index)
-      const written = last?.written
-      if (last === undefined || written === undefined || last.filesTruncated) return true
-      const touched = new Set(touchedIn(kept.output, last.files))
-      if (kept.read.overwrites.some((at) => !touched.has(at))) return true
-      const now = yield* runner.digestFiles(written.output, touchedIn(written.output, last.files))
-      return now !== written.digest
-    })
-
-  const noteWritten = (run: Run, output: string, rendered: string, runner: Runner) =>
-    run.filesTruncated
-      ? Effect.void
-      : Effect.map(runner.digestFiles(rendered, touchedIn(output, run.files)), (digest) => {
-          run.written = { output, digest }
-        })
+  const overwritesEdit = (kept: KeptRender): boolean => kept.read.edited.length > 0
 
   const takeKept = (index: number): KeptRender | undefined => {
     const held = records.get(index)?.nextFiles
@@ -4442,7 +4520,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       repository: Option.getOrUndefined(at.repository),
       run: wrote.run,
     })
-    return { key, block: task.block, props: task.props, reads, at, named, previous: wrote.files }
+    return { key, block: task.block, props: task.props, reads, at, named, written: wrote.written }
   }
 
   const unkeep = (index: number) => {
@@ -4451,6 +4529,26 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     unkept.push(held.kept.scope)
     held.kept = undefined
   }
+
+  const noteReadsChanged = (by: Origin | undefined) =>
+    inOnePass(() => {
+      for (const node of document.blocks) {
+        const blockRecord = records.get(node.index)
+        if (blockRecord === undefined) continue
+        const slot = slotAt.get(node.index)
+        if (blockRecord.run === undefined || slot === undefined || !rendersOutput(node)) {
+          blockRecord.readsChanged = undefined
+          continue
+        }
+        const seen = readsKey(readsFor(slot))
+        const had = blockRecord.readsChanged
+        if (had?.seen === seen) continue
+        blockRecord.readsChanged =
+          had === undefined
+            ? { seen, by: new Set() }
+            : { seen, by: by === undefined ? had.by : new Set([...had.by, by]) }
+      }
+    })
 
   const nextFilesToRender = (): ReadonlyArray<number> =>
     inOnePass(() => {
@@ -4509,26 +4607,77 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               const paths = yield* runner.resolve(asked.at, asked.named, asked.block.repository)
               const output = yield* outputOf(paths)
               yield* runner.renderOutput(asked.block, asked.props, asked.reads, folder)
-              const previous = writtenIn(output, asked.previous)
-              const files = yield* runner.readNextFiles(folder, output, previous)
-              return { folder, output, previous, read: files }
+              const owned = ownedIn(asked.written, output)
+              const files = yield* runner.readNextFiles(folder, output, owned)
+              return { folder, output, owned, read: files }
             }),
           )
           yield* update(() => {
             const now = records.get(index)?.nextFiles
             if (now?.asked !== asked) return
+            spendPersonUnlessWrites(index, Result.isFailure(read) ? undefined : read.success.read)
             if (Result.isFailure(read)) {
               now.shown = { _tag: "Failed", message: renderFailure(read.failure) }
               return
             }
             const version = newNextFilesVersion()
             now.kept = { key: asked.key, version, scope: held, ...read.success }
+            turnSeed(index, asked.written, {
+              output: read.success.output,
+              files: read.success.owned,
+            })
             now.shown = { _tag: "Rendered", version }
             taken = true
           })
         }).pipe(Effect.onExit(() => (taken ? Effect.void : Scope.close(held, Exit.void))))
+        const shown = records.get(index)?.nextFiles?.shown
+        if (taken && shown?._tag === "Rendered")
+          yield* Effect.forkIn(autoAccept(index, shown.version), scope)
       })
     })
+
+  const autoAccepts = (slot: Slot, version: NextFilesVersion): boolean => {
+    const blockRecord = records.get(slot.index)
+    const shown = blockRecord?.nextFiles?.shown
+    const since = blockRecord?.readsChanged
+    return (
+      shown?._tag === "Rendered" &&
+      shown.version === version &&
+      trust._tag === "Trusted" &&
+      runAt(slot.index)?.state._tag === "Done" &&
+      since !== undefined &&
+      since.by.has("person") &&
+      !since.by.has("agent") &&
+      Option.exists(slot.runnable, ({ node }) => node.block.question === undefined) &&
+      !keptDone(slot, statusOf(slot))
+    )
+  }
+
+  const autoAccept = (index: number, version: NextFilesVersion): Effect.Effect<void> =>
+    lock.withPermit(
+      Effect.gen(function* () {
+        const slot = slotAt.get(index)
+        if (closing() || slot === undefined || !autoAccepts(slot, version)) return
+        if (!(yield* options.autoAccept)) return
+        const again = yield* keptAgain(slot)
+        if (again === undefined || !autoAccepts(slot, again.version)) return
+        if (!writesBeyondEdited(again.read) || Option.isNone(slot.runnable)) return
+        const kept = takeKept(index)
+        if (kept === undefined) return
+        yield* start(
+          slot,
+          slot.runnable.value,
+          undefined,
+          undefined,
+          { kept, holds: "edited" },
+          "person",
+        ).pipe(
+          Effect.onExit((exit) =>
+            Exit.isSuccess(exit) ? Effect.void : Scope.close(kept.scope, Exit.void),
+          ),
+        )
+      }),
+    )
 
   const loggedShown = (): ReadonlyArray<ShownView> =>
     Array.from(records.values())
@@ -4548,10 +4697,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   const update = <A>(
     change: (emit: (event: EngineEvent) => void, at: DateTime.Utc) => A,
-  ): Effect.Effect<A> => Effect.map(updateLogged(change), ({ result }) => result)
+    by?: Origin,
+  ): Effect.Effect<A> => Effect.map(updateLogged(change, by), ({ result }) => result)
 
   const updateLogged = <A>(
     change: (emit: (event: EngineEvent) => void, at: DateTime.Utc) => A,
+    by?: Origin,
   ): Effect.Effect<{ readonly result: A; readonly sequence?: number }> =>
     Effect.clockWith((clock) =>
       Effect.map(options.instructionMode, (on) => {
@@ -4568,6 +4719,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const started = credentials.enter(startWith, emit)
         const asked = credentials.syncRows(emit, !instructionMode)
         const reread = viewDataToRead()
+        noteReadsChanged(by)
         const rerenderFiles = nextFilesToRender()
         events.push(
           ...inOnePass(() => [
@@ -5265,7 +5417,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         if (Option.isSome(kept) && isCurrent(run))
           emit({ _tag: "OutputsPublished", block: run.slot.id, outputs: outputsView(kept.value) })
       }
-    })
+    }, run.origin)
 
   const envSourcesFor = (slot: Slot): Effect.Effect<ReadonlyArray<EnvSource>> =>
     Effect.forEach(slot.node.shared.envFrom ?? [], (block) => {
@@ -5356,8 +5508,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     answer: string | undefined,
     fails: TaskFailed | undefined,
     rendering: {
-      readonly previous: ReadonlyMap<string, FileChange["change"]>
-      readonly kept: KeptRender | undefined
+      readonly written: Written | undefined
+      readonly accepts: Accepts | undefined
     },
     earlierFindings: Schema.Json | undefined,
   ) => {
@@ -5388,10 +5540,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const files = block.effects.includes("process")
           ? yield* Scope.provide(runner.makeRunFiles, held)
           : undefined
-        const rendered =
+        const writing =
           block.renderOutput === undefined
             ? undefined
-            : yield* renderedFor(block, props, reads, paths, rendering, held, runner)
+            : yield* renderedFor(block, props, reads, paths, rendering, held, runner, run)
         const input = taskInput(
           at,
           reads,
@@ -5401,19 +5553,17 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           paths,
           gitCredential,
           answer,
-          rendered,
+          writing?.rendered,
           earlierFindings,
         )
         const ran = yield* Effect.exit(
           Stream.runForEachArray(runner.start(block, props, input, held), (batch) =>
             record(run, runnable, batch),
           ).pipe(
-            Effect.onExit((exit) =>
-              rendered === undefined || Exit.hasInterrupts(exit)
-                ? Effect.void
-                : Effect.flatMap(outputOf(paths), (output) =>
-                    noteWritten(run, output, rendered.folder, runner),
-                  ),
+            Effect.tap(() =>
+              Effect.sync(() => {
+                if (writing !== undefined) run.written = writing.written
+              }),
             ),
           ),
         )
@@ -5449,24 +5599,42 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     reads: TaskReads,
     paths: Readonly<Record<string, string>>,
     rendering: {
-      readonly previous: ReadonlyMap<string, FileChange["change"]>
-      readonly kept: KeptRender | undefined
+      readonly written: Written | undefined
+      readonly accepts: Accepts | undefined
     },
     held: Scope.Scope,
     runner: Runner,
-  ): Effect.Effect<RenderedOutput, TaskError> =>
+    run: Run,
+  ): Effect.Effect<{ readonly rendered: RenderedOutput; readonly written: Written }, TaskError> =>
     Effect.gen(function* () {
-      const { kept } = rendering
-      if (kept !== undefined) return { folder: kept.folder, removed: kept.read.removed }
+      const { accepts } = rendering
+      if (accepts !== undefined) {
+        const { kept } = accepts
+        const left = new Set(accepts.holds === "edited" ? kept.read.edited : [])
+        const writes = (at: string) => !left.has(at)
+        return {
+          rendered: {
+            folder: kept.folder,
+            files: kept.read.writes.filter(writes),
+            removed: kept.read.removed.filter(writes),
+          },
+          written: { output: kept.output, files: ownedAfter(kept.owned, kept.read, left) },
+        }
+      }
       const output = yield* outputOf(paths)
+      const owned = ownedIn(rendering.written, output)
+      turnSeed(run.slot.index, rendering.written, { output, files: owned })
       const folder = yield* Scope.provide(runner.makeRenderFolder(rendersFolder), held)
       yield* runner.renderOutput(block, props, reads, folder)
-      const read = yield* runner.readNextFiles(
-        folder,
-        output,
-        writtenIn(output, rendering.previous),
-      )
-      return { folder, removed: read.removed }
+      const read = yield* runner.readNextFiles(folder, output, owned)
+      return {
+        rendered: {
+          folder,
+          files: [...new Set([...read.rendered.keys(), ...read.writes])],
+          removed: read.removed,
+        },
+        written: { output, files: ownedAfter(owned, read, new Set()) },
+      }
     })
 
   const notClosing = Effect.suspend(() =>
@@ -5517,8 +5685,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     slot: Slot,
     runnable: Runnable,
     answer: string | undefined,
-    fails?: TaskFailed,
-    kept?: KeptRender,
+    fails: TaskFailed | undefined,
+    accepts: Accepts | undefined,
+    origin: Origin,
   ) =>
     Effect.gen(function* () {
       if (trust._tag === "Untrusted")
@@ -5535,8 +5704,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       return yield* Effect.uninterruptible(
         Effect.gen(function* () {
           const runScope = yield* Scope.fork(scope)
-          if (kept !== undefined)
-            yield* Scope.addFinalizer(runScope, Scope.close(kept.scope, Exit.void))
+          if (accepts !== undefined)
+            yield* Scope.addFinalizer(runScope, Scope.close(accepts.kept.scope, Exit.void))
           const run: Run = {
             id: decodeRunId(crypto.randomUUID()),
             slot,
@@ -5547,7 +5716,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             findings: undefined,
             plan: undefined,
             awaitsCheck: false,
-            written: undefined,
+            written: wrote?.written,
+            origin,
             fromEarlierRun: previous?.fromEarlierRun === true,
             state: {
               _tag: "Running",
@@ -5566,6 +5736,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               emit({ _tag: "OutputsWithdrawn", block: slot.id })
             recordAt(slot.index).run = run
             recordAt(slot.index).wrote = undefined
+            recordAt(slot.index).readsChanged = undefined
             clearNotices(slot, emit)
           })
           yield* Effect.forkIn(
@@ -5580,10 +5751,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               runner,
               answer,
               refused,
-              {
-                previous: wrote?.files ?? new Map(),
-                kept,
-              },
+              { written: wrote?.written, accepts },
               previous?.findings,
             ),
             runScope,
@@ -5609,7 +5777,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       yield* update(() => {
         const { form } = recordAt(slot.index)
         if (form !== undefined) form.submit = { state: "submitted", last: form.now }
-      })
+      }, origin)
       return { _tag: "Submitted" } as const
     })
 
@@ -6401,6 +6569,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           folder: kept.output,
           files: kept.read.files,
           total: kept.read.total,
+          ...(kept.read.edited.length === 0 ? {} : { edited: kept.read.edited.length }),
         })
       }),
 
@@ -6455,13 +6624,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             const files = yield* nextFilesFor(slot, origin, nextFilesVersion)
             if (files?._tag === "Changed")
               return { _tag: "Refused", reason: { _tag: "NextFilesChanged" } } as const
-            if (
-              origin === "agent" &&
-              !asks &&
-              files !== undefined &&
-              trust._tag === "Trusted" &&
-              (yield* overwritesChange(slot, files.kept, trust.runner))
-            )
+            if (origin === "agent" && !asks && files !== undefined && overwritesEdit(files.kept))
               return { _tag: "Refused", reason: { _tag: "OutputChanged" } } as const
             const asked = runAsked(slot, runnable, answer, files?.kept.version)
             if (trust._tag === "Trusted") {
@@ -6473,7 +6636,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               ) {
                 const fails = subjectTooLong(met.value.question.subject.length)
                 if (asks) return yield* ask(slot, "run", { ...asked, answer: undefined, fails })
-                return yield* start(slot, runnable, undefined, fails)
+                return yield* start(slot, runnable, undefined, fails, undefined, origin)
               }
               if (
                 answer !== undefined &&
@@ -6507,7 +6670,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               runnable,
               answer?.choice,
               files === undefined ? failedCheck(slot) : undefined,
-              kept,
+              kept === undefined ? undefined : { kept, holds: "nothing" },
+              origin,
             ).pipe(
               Effect.onExit((exit) =>
                 kept === undefined || Exit.isSuccess(exit)
@@ -6546,7 +6710,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
                 rejected: entered.rejected,
                 unreviewed: unreviewedOf(entered.form, sources),
               }
-            })
+            }, origin)
             const form = formNowAt(slot.index)
             const set = [...Object.keys(values), ...Object.keys(parts)].filter(
               (name) => !(name in result.rejected),
@@ -6603,7 +6767,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             blockRecord.entered = next.size === 0 ? undefined : next
             movePlace(slot.index)
             return { rejected }
-          })
+          }, "person")
         }),
       ),
 
@@ -6795,7 +6959,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
                       asked.runnable,
                       asked.answer?.choice,
                       asked.fails,
-                      kept,
+                      kept === undefined ? undefined : { kept, holds: "nothing" },
+                      // Only an agent's run waits for approval (`asksApproval`): approved, it is still the agent's.
+                      "agent",
                     ).pipe(
                       Effect.onExit((exit) =>
                         kept === undefined || Exit.isSuccess(exit)
