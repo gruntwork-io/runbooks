@@ -9,7 +9,7 @@ import { MoreLinesNote, MoreNextFiles, NextFileBody, NextFileCard } from "../nex
 import { ScriptText } from "../scriptText.tsx"
 import { FolderPath } from "./copy.tsx"
 import { FileTree } from "./fileTree.tsx"
-import { PendingContext } from "./pendingStore.ts"
+import { KeptCountContext, PendingContext } from "./pendingStore.ts"
 import {
   type BlockId,
   heldNote,
@@ -47,7 +47,7 @@ export function useKeptWithin(root: string): ReadonlyArray<KeptFile> {
 }
 
 export function useKeptCountWithin(root: string): number {
-  return keptCountWithin(useContext(PendingContext), root)
+  return keptCountWithin(useContext(KeptCountContext), root)
 }
 
 function useSends(block: BlockId) {

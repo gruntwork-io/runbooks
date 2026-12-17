@@ -35,7 +35,7 @@ import {
 import { makeRepositoriesStore, type RepositoriesRead } from "./repositories.ts"
 import { Counted, PendingLabel, RepositoryView, type Tab } from "./repository.tsx"
 import { KeptCards, KeptTree, PendingTab, useKeptCountWithin, useKeptWithin } from "./pending.tsx"
-import { makePendingStore, PendingContext } from "./pendingStore.ts"
+import { KeptCountContext, makePendingStore, PendingContext } from "./pendingStore.ts"
 import { holdsFolder, within } from "./pendingText.ts"
 import {
   FilesRevealContext,
@@ -89,6 +89,11 @@ export function FilesSplit({
   const [pendingStore] = useState(() => makePendingStore(live, nextFiles))
   useEffect(() => pendingStore.start(), [pendingStore])
   const pending = useSyncExternalStore(pendingStore.subscribe, pendingStore.get, pendingStore.get)
+  const keptCounts = useSyncExternalStore(
+    pendingStore.kept.subscribe,
+    pendingStore.kept.get,
+    pendingStore.kept.get,
+  )
   const [reveals] = useState(makeRevealStore)
   const [repositoriesStore] = useState(() => makeRepositoriesStore(engine, session, live))
   useEffect(() => repositoriesStore.start(), [repositoriesStore])
@@ -136,68 +141,70 @@ export function FilesSplit({
 
   return (
     <PendingContext value={pending}>
-      <FilesRevealContext value={reveals}>
-        <div
-          className="files-split"
-          data-files={shown ? "shown" : "hidden"}
-          data-narrow={narrow}
-          data-sized={width === null ? undefined : ""}
-          style={
-            width === null ? undefined : ({ "--runbook-width": `${width}px` } as CSSProperties)
-          }
-        >
-          {children}
-          <Divider
-            className="files-divider"
-            label="Resize the runbook"
-            title="Drag to resize. Double-click to reset."
-            width={width}
-            clamp={clampWidth}
-            keyed={keyedWidth}
-            onLive={(next) => setHeld({ _tag: "Dragged", width: next })}
-            onSave={save}
-          />
-          <FilesPanel
-            engine={engine}
-            session={session}
-            read={read}
-            onReview={store.review}
-            repositories={repositories}
-            onChoose={repositoriesStore.choose}
-            onHide={() => setChosen(false)}
-          />
-          <button
-            type="button"
-            className="files-show"
-            title="Show generated files"
-            aria-label="Show generated files"
-            onClick={() => setChosen(true)}
-          >
-            <Code aria-hidden />
-          </button>
+      <KeptCountContext value={keptCounts}>
+        <FilesRevealContext value={reveals}>
           <div
-            className="files-narrow-toggle"
-            role="group"
-            aria-label="Show the runbook or its files"
-            {...FIND_IGNORE}
+            className="files-split"
+            data-files={shown ? "shown" : "hidden"}
+            data-narrow={narrow}
+            data-sized={width === null ? undefined : ""}
+            style={
+              width === null ? undefined : ({ "--runbook-width": `${width}px` } as CSSProperties)
+            }
           >
+            {children}
+            <Divider
+              className="files-divider"
+              label="Resize the runbook"
+              title="Drag to resize. Double-click to reset."
+              width={width}
+              clamp={clampWidth}
+              keyed={keyedWidth}
+              onLive={(next) => setHeld({ _tag: "Dragged", width: next })}
+              onSave={save}
+            />
+            <FilesPanel
+              engine={engine}
+              session={session}
+              read={read}
+              onReview={store.review}
+              repositories={repositories}
+              onChoose={repositoriesStore.choose}
+              onHide={() => setChosen(false)}
+            />
             <button
               type="button"
-              aria-pressed={narrow === "runbook"}
-              onClick={() => setNarrow("runbook")}
+              className="files-show"
+              title="Show generated files"
+              aria-label="Show generated files"
+              onClick={() => setChosen(true)}
             >
-              Markdown
+              <Code aria-hidden />
             </button>
-            <button
-              type="button"
-              aria-pressed={narrow === "files"}
-              onClick={() => setNarrow("files")}
+            <div
+              className="files-narrow-toggle"
+              role="group"
+              aria-label="Show the runbook or its files"
+              {...FIND_IGNORE}
             >
-              Code
-            </button>
+              <button
+                type="button"
+                aria-pressed={narrow === "runbook"}
+                onClick={() => setNarrow("runbook")}
+              >
+                Markdown
+              </button>
+              <button
+                type="button"
+                aria-pressed={narrow === "files"}
+                onClick={() => setNarrow("files")}
+              >
+                Code
+              </button>
+            </div>
           </div>
-        </div>
-      </FilesRevealContext>
+        </FilesRevealContext>
+      </KeptCountContext>
     </PendingContext>
   )
 }

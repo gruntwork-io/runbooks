@@ -35,9 +35,11 @@ export interface NextFilesRead {
   readonly disk: string
 }
 
+type UnreadableReason = Extract<NextFileDiff, { readonly _tag: "Unreadable" }>["reason"]
+
 type Side =
   | { readonly _tag: "Absent" }
-  | { readonly _tag: "Unreadable"; readonly reason: string }
+  | { readonly _tag: "Unreadable"; readonly reason: UnreadableReason }
   | {
       readonly _tag: "Read"
       readonly hash: string

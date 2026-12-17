@@ -65,8 +65,13 @@ export const keptWithin = (
         }))
   })
 
-export const keptCountWithin = (groups: ReadonlyArray<PendingGroup>, root: string): number =>
-  groups.reduce(
+export interface KeptCount {
+  readonly block: BlockId
+  readonly next: { readonly folder: string; readonly kept?: number }
+}
+
+export const keptCountWithin = (counts: ReadonlyArray<KeptCount>, root: string): number =>
+  counts.reduce(
     (sum, { next }) => (within(root, next.folder) === undefined ? sum : sum + (next.kept ?? 0)),
     0,
   )

@@ -1926,7 +1926,9 @@ export const NextFileDiff = Schema.Union([
   Schema.TaggedStruct("Binary", {}),
   Schema.TaggedStruct("TooLarge", {}),
   Schema.TaggedStruct("Skipped", {}),
-  Schema.TaggedStruct("Unreadable", { reason: Schema.String }),
+  Schema.TaggedStruct("Unreadable", {
+    reason: Schema.Literals(Object.values(NEXT_FILE_UNREADABLE)),
+  }),
 ])
 export type NextFileDiff = typeof NextFileDiff.Type
 
