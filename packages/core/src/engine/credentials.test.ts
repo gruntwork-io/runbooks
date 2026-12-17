@@ -1383,6 +1383,43 @@ describe("detecting a credential", () => {
         }),
     )
   })
+
+  it("masks a sensitive output of the block its keys come from in what its provider says of the login, in its view and its events", async () => {
+    await withCloud(
+      runbookOf(KEYS, '<CloudLogin id="cloud" keysFrom="keys" />'),
+      {
+        cloud: cloud({
+          detect: (sources) =>
+            Effect.suspend(() => {
+              const read = sources.find((source) => source.kind === "values")
+              const key = read?.kind === "values" ? read.values["secretKey"]?.value : undefined
+              return key === undefined
+                ? Effect.succeed(Option.none())
+                : found({ ...who("111"), principal: `user:${Redacted.value(key)}` }, "keys")
+            }),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.run("keys")
+          expect(yield* rb.until("cloud", "Found")).toMatchObject({
+            identity: { principal: "user:<redacted>" },
+          })
+          yield* rb.act("cloud", { _tag: "Confirm" })
+          yield* rb.until("cloud", "Ready")
+          const shown = JSON.stringify(yield* rb.view("cloud"))
+          expect([shown.includes("keys-SECRET"), shown.includes("user:<redacted>")]).toEqual([
+            false,
+            true,
+          ])
+        }),
+    )
+    const events = JSON.stringify(log)
+    expect([events.includes("keys-SECRET"), events.includes("user:<redacted>")]).toEqual([
+      false,
+      true,
+    ])
+  })
 })
 
 describe("confirming a found login", () => {
