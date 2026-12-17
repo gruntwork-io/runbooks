@@ -1943,6 +1943,31 @@ describe("Template's Update", () => {
             (yield* nextFilesOf(s, "vpc", (got) => got.version !== next.version)).files,
           ).toEqual([])
         }),
+      { files: NAMED, settings: { autoAccept: false } },
+    )
+  })
+
+  it("writes the files a changed value gives at once by default, once Generate ran, and shows nothing left to accept", async () => {
+    await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("vpc")
+          const out = (file: string) => `/work/${s.session}/generated/${file}`
+          const first = yield* nextFilesOf(s, "vpc")
+          yield* s.set("vpc", { VpcName: "edge", Environment: "prod" })
+          const after = yield* nextFilesOf(
+            s,
+            "vpc",
+            (got) => got.version !== first.version && got.total === 0,
+          )
+          expect([
+            after.files,
+            yield* s.fs.readFile(out("main.tf")),
+            yield* s.fs.exists(out("dev.tfvars")),
+            yield* s.fs.readFile(out("prod.tfvars")),
+          ]).toEqual([[], 'name = "edge"\n', false, "env\n"])
+        }),
       { files: NAMED },
     )
   })
@@ -1973,7 +1998,10 @@ describe("Template's Update", () => {
           expect((yield* update(s, "vpc", again.version))[0]._tag).toBe("Started")
           expect(yield* s.fs.readFile(main)).toBe('name = "edge"\n')
         }),
-      { files: { ...NAMED, "templates/vpc/{{ .Environment }}.tfvars": "" } },
+      {
+        files: { ...NAMED, "templates/vpc/{{ .Environment }}.tfvars": "" },
+        settings: { autoAccept: false },
+      },
     )
   })
 
@@ -1998,6 +2026,7 @@ describe("Template's Update", () => {
           "templates/vpc/main.tf": 'name = "{{ .VpcName }}"\n',
           "templates/vpc/big.txt": `{{ .VpcName }}${large}`,
         },
+        settings: { autoAccept: false },
       },
     )
   })

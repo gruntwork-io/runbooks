@@ -26,6 +26,7 @@ const V1 = Schema.decodeSync(NextFilesVersion)("1".repeat(32))
 const VPC = Schema.decodeSync(BlockId)("vpc")
 const FOLDER = "/work/s1/generated/vpc"
 const ROOT = "/work/s1/generated"
+const OVERRIDE = String.fromCodePoint(0x202e)
 
 const SETTINGS = Schema.decodeUnknownSync(Settings)({
   theme: "system",
@@ -503,14 +504,14 @@ describe("a file the template changes, in the Pending tab", () => {
   it("marks an invisible character, a tab and a line break in a file's name, as the name of a file the template made may hold them", () => {
     const named = (path: string) => ({ ...PROD, path })
     draw(
-      nextOf([named("evil‮txt.exe"), named("two\nlines.txt"), named("plain.txt")], {
+      nextOf([named(`evil${OVERRIDE}txt.exe`), named("two\nlines.txt"), named("plain.txt")], {
         waits: "autoAcceptOff",
       }),
     )
     expect(
       Array.from(group().querySelectorAll(".pending-file-path"), (path) => path.textContent),
     ).toEqual(["evil[U+202E]txt.exe", "plain.txt", "two[U+000A]lines.txt"])
-    expect(group().textContent).not.toContain("‮")
+    expect(group().textContent).not.toContain(OVERRIDE)
     expect(group().textContent).not.toContain("\n")
   })
 })

@@ -19,7 +19,6 @@ import { type Following, FollowingContext, followingOf } from "./following.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 import { makeLiveStore } from "./live.ts"
 import { NO_NEXT_FILES, type NextFilesShown, type NextFilesStore } from "./nextFiles.ts"
-import { updateOffer } from "./nextFilesView.tsx"
 import { makeReloadingStore } from "./reload.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
@@ -30,6 +29,7 @@ import { installDom } from "./testDom.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { Markdown } = await import("./markdown.tsx")
+const { updateOffer } = await import("./nextFilesView.tsx")
 const { cleanup, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 afterEach(cleanup)
