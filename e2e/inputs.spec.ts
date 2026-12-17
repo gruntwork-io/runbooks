@@ -1,6 +1,14 @@
 import path from "node:path"
 import type { Locator } from "@playwright/test"
-import { expect, expectCleanRunbook, renewing, test, trust, watchPolicy } from "./fixtures.ts"
+import {
+  expect,
+  expectCleanRunbook,
+  refusalsOf,
+  renewing,
+  test,
+  trust,
+  watchPolicyFromStart,
+} from "./fixtures.ts"
 import { secretsIn } from "./secrets.ts"
 
 const testdata = (name: string) =>
@@ -401,14 +409,18 @@ test.describe("Inputs in the window", () => {
   test("all-types: an options list's popover draws in the window, searches, chooses by keyboard, and the CSP refuses nothing", async ({
     launch,
   }) => {
-    const { page } = await launch({ args: [testdata("all-types")] })
+    const { page } = await launch({
+      args: [testdata("all-types")],
+      beforeStart: watchPolicyFromStart,
+    })
+    const refused = refusalsOf(page)
     const form = page.locator("#runbook-block-all_types")
     const choices = form.getByRole("group", { name: "Choices Field" })
     const picker = choices.getByRole("combobox", { name: "Choices Field" })
     const options = page.getByRole("dialog", { name: "Choices Field" })
     const search = options.getByRole("combobox", { name: "Search Choices Field" })
     await trust(page)
-    const refused = await watchPolicy(page)
+    expect(await refused()).toEqual([])
 
     await picker.focus()
     const at = await picker.boundingBox()

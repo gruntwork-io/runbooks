@@ -1493,7 +1493,7 @@ describe("a block's own env, filled for a run", () => {
   })
 
   it("fails the run naming the variable and the field a condition reads that is not done, where a read that is not pending still fills", async () => {
-    const reads = { ...sources({ Label: "x", other: "y" }), pending: new Set(["Label"]) }
+    const reads = { ...sources({ Label: "x", other: "y" }), notDone: new Set(["Label"]) }
     const waiting = await filled({ REGION: "{{ if .inputs.Label }}a{{ else }}b{{ end }}" }, reads)
     const message = Result.isFailure(waiting) ? waiting.failure.message : ""
     expect(message).toContain("REGION in env:")
@@ -1534,7 +1534,7 @@ describe("a block's own env, filled for a run", () => {
         BOTH: "{{ if .inputs.Label }}a{{ end }}{{ .inputs.gone }}",
         FINE: "{{ .inputs.other }}",
       },
-      { ...sources({ Label: "x", other: "y" }), pending: new Set(["Label"]) },
+      { ...sources({ Label: "x", other: "y" }), notDone: new Set(["Label"]) },
     )
     const message = Result.isFailure(result) ? result.failure.message : ""
     expect(message.split("BOTH in env:")).toHaveLength(3)
@@ -1550,7 +1550,7 @@ describe("a block's own env, filled for a run", () => {
         BY_BLOCK: "{{ if .outputs.build.tag }}a{{ else }}b{{ end }}",
         PLAIN: "{{ .inputs.other }}",
       },
-      { ...sources({ Label: "x", other: "y" }), pending: new Set(["Label"]) },
+      { ...sources({ Label: "x", other: "y" }), notDone: new Set(["Label"]) },
     )
     const message = Result.isFailure(result) ? result.failure.message : ""
     expect(message).toMatch(/BY_FIELD in env: .*`\.inputs\.Label`/)

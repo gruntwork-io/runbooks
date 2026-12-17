@@ -459,7 +459,7 @@ interface Wait {
   readonly target: number
   readonly blocker: Extract<Blocker, { _tag: "WaitingFor" }>
   readonly outputsOnly: boolean
-  readonly templated: boolean
+  readonly onlyTemplated: boolean
 }
 
 interface Runnable {
@@ -1591,14 +1591,14 @@ function slotsOf(document: RunbookDocument): ReadonlyArray<Slot> {
           target: edge.to,
           blocker: { _tag: "WaitingFor", block: target, capability },
           outputsOnly,
-          templated: fromTemplate,
+          onlyTemplated: fromTemplate,
         })
       else {
         const wait = waits[seen]!
         waits[seen] = {
           ...wait,
           outputsOnly: wait.outputsOnly && outputsOnly,
-          templated: wait.templated && fromTemplate,
+          onlyTemplated: wait.onlyTemplated && fromTemplate,
         }
       }
     }
@@ -3059,19 +3059,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     )
   }
 
-  const enteredInPlace = (slot: Slot, { target, outputsOnly, templated }: Wait): boolean => {
+  const enteredInPlace = (slot: Slot, { target, outputsOnly, onlyTemplated }: Wait): boolean => {
     const read = slot.readsOutputs.find(({ index }) => index === target)
     return (
       outputsOnly &&
       read !== undefined &&
-      Array.from(templated ? outputKeysHeld(slot, read.id) : read.keys).every(
+      Array.from(onlyTemplated ? outputKeysHeld(slot, read.id) : read.keys).every(
         (key) => enteredOf(slot, read.id, key) !== undefined,
       )
     )
   }
 
-  const armTakesNoRead = (slot: Slot, { templated, blocker }: Wait): boolean =>
-    templated && outputKeysHeld(slot, blocker.block).size === 0
+  const armTakesNoRead = (slot: Slot, { onlyTemplated, blocker }: Wait): boolean =>
+    onlyTemplated && outputKeysHeld(slot, blocker.block).size === 0
 
   const blockersOf = (slot: Slot): ReadonlyArray<Blocker> => {
     const waiting = slot.waits
@@ -3974,7 +3974,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     )
     return {
       values,
-      pending,
+      notDone: pending,
       outputs,
       sensitive: {
         values: new Set(

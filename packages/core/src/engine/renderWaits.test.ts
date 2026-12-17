@@ -204,11 +204,11 @@ describe("the reads a task is given", () => {
           const engine = yield* Engine
           const session = yield* opened
           yield* engine.getBlock({ session, block: blockId("spy") })
-          const during = [...(seenReads.at(-1)?.pending ?? [])]
+          const during = [...(seenReads.at(-1)?.notDone ?? [])]
           yield* Deferred.succeed(gate, undefined)
           yield* afterRender(session)
           yield* engine.getBlock({ session, block: blockId("spy") })
-          return { during, after: [...(seenReads.at(-1)?.pending ?? [])] }
+          return { during, after: [...(seenReads.at(-1)?.notDone ?? [])] }
         }),
       { instructionMode: true },
     )
@@ -306,7 +306,7 @@ describe("the pending names of a task that reads two forms with a field of one n
           yield* engine.getBlock({ session, block: blockId("spy") })
           const last = seenReads.at(-1)
           return {
-            pending: [...(last?.pending ?? [])],
+            pending: [...(last?.notDone ?? [])],
           }
         }),
       { instructionMode: true },
