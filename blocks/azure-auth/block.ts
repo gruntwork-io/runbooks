@@ -359,6 +359,21 @@ export const azureAuth = defineCredential({
   envNames: AZURE_NAMES,
   outputs: () =>
     Object.fromEntries(IDENTITY_OUTPUTS.map((name) => [name, { sensitive: false }] as const)),
+  suggests: () => ({
+    principal: "AZURE_PRINCIPAL_NAME",
+    lists: {
+      tenant: {
+        from: "targets",
+        current: { id: "AZURE_TENANT_ID", name: "AZURE_TENANT_NAME" },
+      },
+      subscription: {
+        from: "targets",
+        under: "tenant",
+        current: { id: "AZURE_SUBSCRIPTION_ID", name: "AZURE_SUBSCRIPTION_NAME" },
+      },
+      location: { from: "choices", under: "subscription" },
+    },
+  }),
   request,
   instruction,
   cosmetic: ["title"],

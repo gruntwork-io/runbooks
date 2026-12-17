@@ -7,6 +7,7 @@ import {
   type ListedOptions,
   optionsOf,
   type Section,
+  suggestOf,
   templateText,
   type Validation,
 } from "@runbooks/blocks-core/form"
@@ -50,6 +51,7 @@ export interface FormSources {
   readonly sensitive?: LinkLookup["sensitive"]
   readonly inherits: boolean
   readonly fromEarlierRun?: (block: BlockId) => boolean
+  readonly suggestedBy?: (provider: string) => BlockId | undefined
 }
 
 interface Entry {
@@ -890,13 +892,29 @@ export const fieldViews = (form: Form, sources: FormSources): ReadonlyArray<Fiel
           ? { parts: linesOf(read) }
           : {}),
       }
-      return typedView(field, checked.options, common)
+      return typedView(field, checked.options, common, suggestViewOf(field, sources))
     })
+
+type SuggestView = NonNullable<Extract<FieldView, { readonly type: "string" }>["suggest"]>
+
+function suggestViewOf(field: Field, sources: FormSources): SuggestView | undefined {
+  const suggest = suggestOf(field)
+  const block = suggest === undefined ? undefined : sources.suggestedBy?.(suggest.provider)
+  return suggest === undefined || block === undefined
+    ? undefined
+    : {
+        block,
+        list: suggest.list,
+        value: suggest.value,
+        ...(suggest.prefill === undefined ? {} : { prefill: suggest.prefill }),
+      }
+}
 
 function typedView<Common extends Omit<FieldView, "type">>(
   field: Field,
   options: ShownOptions | undefined,
   common: Common,
+  suggest: SuggestView | undefined,
 ): FieldView {
   switch (field.type) {
     case "string":
@@ -907,6 +925,7 @@ function typedView<Common extends Omit<FieldView, "type">>(
         ...(field.markdown && { markdown: field.markdown }),
         ...(field.placeholder === undefined ? {} : { placeholder: field.placeholder }),
         ...(field.browse === undefined ? {} : { browse: field.browse }),
+        ...(suggest === undefined ? {} : { suggest }),
       }
     case "int":
     case "float":
@@ -928,6 +947,7 @@ function typedView<Common extends Omit<FieldView, "type">>(
           : {
               items: field.items._tag === "Choices" ? { _tag: "Choices", ...options } : field.items,
             }),
+        ...(suggest === undefined ? {} : { suggest }),
       }
     case "map":
       return {

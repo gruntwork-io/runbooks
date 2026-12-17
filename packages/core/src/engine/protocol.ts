@@ -305,6 +305,15 @@ const fieldViewFields = {
   parts: Schema.optionalKey(Schema.Array(ValueLine)),
 }
 
+const suggestView = Schema.optionalKey(
+  Schema.Struct({
+    block: BlockId,
+    list: Schema.String,
+    value: Schema.Literals(["id", "name"]),
+    prefill: Schema.optionalKey(Schema.Literal("current")),
+  }),
+)
+
 export const FieldView = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("string"),
@@ -313,6 +322,7 @@ export const FieldView = Schema.Union([
     markdown: Schema.optionalKey(Schema.Literal(true)),
     placeholder: Schema.optionalKey(Schema.String),
     browse: Browse,
+    suggest: suggestView,
   }),
   Schema.Struct({ type: Schema.Literals(["int", "float", "bool"]), ...fieldViewFields }),
   Schema.Struct({
@@ -330,6 +340,7 @@ export const FieldView = Schema.Union([
         Schema.TaggedStruct("Tuple", { schema: ElementTypes }),
       ]),
     ),
+    suggest: suggestView,
   }),
   Schema.Struct({
     type: Schema.Literal("map"),
