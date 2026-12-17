@@ -329,6 +329,10 @@ const commandsFor = (
           ...target("gen"),
           ...(nextFilesVersion === undefined ? {} : { nextFilesVersion }),
         }),
+      accept: (nextFilesVersion: NextFilesVersion, files: readonly [string, ...string[]]) =>
+        engine.acceptNextFiles({ ...target("gen"), nextFilesVersion, files }),
+      keep: (nextFilesVersion: NextFilesVersion, files: readonly [string, ...string[]]) =>
+        engine.keepNextFiles({ ...target("gen"), nextFilesVersion, files }),
       wait: Effect.map(
         engine.waitForBlock({ ...target("gen"), timeoutMillis: 5_000 }),
         ({ block }) => asTask(block),
@@ -1278,7 +1282,7 @@ describe("a task's next files", () => {
 })
 
 describe("auto-accept", () => {
-  const ON: SettingsChange = { autoAccept: true }
+  const ON: SettingsChange = { autoAccept: true, editedFiles: "ask" }
 
   // Auto-accept decides under the session's lock, so a person's Confirm queued after it returns after that.
   const settled = (rb: Effect.Success<ReturnType<typeof opened>>, not?: NextFilesState) =>
@@ -1316,7 +1320,7 @@ describe("auto-accept", () => {
     )
   })
 
-  it("holds a file a person changed since the block wrote it, and writes the rest; the person's Accept then writes it over", async () => {
+  it("holds a file a person changed since the block wrote it, and writes the rest; the person's Accept all holds it still, and their Accept of the file writes it over", async () => {
     await withEngine(
       RUNBOOK_TEXT,
       Effect.gen(function* () {
@@ -1333,12 +1337,20 @@ describe("auto-accept", () => {
         expect(rb.listed(held)).toEqual([
           ["main.txt", "modified", ["deletion mine", "addition two"]],
         ])
-        expect([held.files[0]?.edited, held.edited, held.total]).toEqual([true, 1, 1])
+        expect([held.files[0]?.edited, held.edited, held.total]).toEqual(["changed", 1, 1])
         yield* rb.set({ extra: "g" })
         const again = yield* settled(rb, yield* rb.state)
         expect([yield* rb.read("main.txt"), yield* rb.read("extra.txt")]).toEqual(["mine\n", "g\n"])
         expect([again.edited, yield* rb.runs]).toEqual([1, 3])
-        expect((yield* rb.start(again.version))._tag).toBe("Started")
+        yield* rb.start(again.version)
+        yield* rb.wait
+        const still = yield* rb.rendered()
+        expect([yield* rb.read("main.txt"), rb.listed(still), still.held]).toEqual([
+          "mine\n",
+          [["main.txt", "modified", ["deletion mine", "addition two"]]],
+          1,
+        ])
+        expect((yield* rb.accept(still.version, ["main.txt"]))._tag).toBe("Started")
         yield* rb.wait
         expect(yield* rb.read("main.txt")).toBe("two\n")
         const accepted = yield* rb.rendered()
@@ -1351,7 +1363,7 @@ describe("auto-accept", () => {
     )
   })
 
-  it("holds a file the render no longer gives that a person changed, and removes one they didn't", async () => {
+  it("holds a file the render no longer gives that a person changed, and removes one they didn't; Accept all leaves it, and the person's Accept of it removes it", async () => {
     await withEngine(
       [CONFIG, '<Writer id="gen" inputsId={["cfg"]} many={2} />'].join("\n\n"),
       Effect.gen(function* () {
@@ -1368,8 +1380,15 @@ describe("auto-accept", () => {
           "two\n",
         ])
         expect(rb.listed(held)).toEqual([["extra.txt", "deleted", ["deletion mine"]]])
-        expect(held.files[0]?.edited).toBe(true)
+        expect(held.files[0]?.edited).toBe("changed")
         yield* rb.start(held.version)
+        yield* rb.wait
+        const still = yield* rb.rendered()
+        expect([yield* rb.exists("extra.txt"), rb.listed(still)]).toEqual([
+          true,
+          [["extra.txt", "deleted", ["deletion mine"]]],
+        ])
+        yield* rb.accept(still.version, ["extra.txt"])
         yield* rb.wait
         expect(yield* rb.exists("extra.txt")).toBe(false)
       }),
@@ -1490,7 +1509,7 @@ describe("auto-accept", () => {
         expect(rb.listed(after)).toEqual([
           ["extra.txt", "modified", ["deletion theirs", "addition e"]],
         ])
-        expect(after.files[0]?.edited).toBe(true)
+        expect(after.files[0]?.edited).toBe("wasThere")
       }),
       ON,
       machine,
@@ -1810,7 +1829,7 @@ describe("auto-accept", () => {
     )
   })
 
-  it("writes nothing at a reload after a person's change it showed while auto-accept was off, though it is on by then", async () => {
+  it("writes a person's change it showed while auto-accept was off once auto-accept is on, and nothing at a reload after", async () => {
     await withEngine(
       RUNBOOK_TEXT,
       Effect.gen(function* () {
@@ -1822,13 +1841,11 @@ describe("auto-accept", () => {
         const shown = yield* settled(rb, yield* rb.state)
         expect([shown.total, yield* rb.runs]).toEqual([1, 1])
         yield* (yield* SettingsStore).change({ autoAccept: true })
+        const written = yield* settled(rb, yield* rb.state)
+        expect([yield* rb.read("main.txt"), written.total, yield* rb.runs]).toEqual(["two\n", 0, 2])
         yield* rb.reload(WITH_FIELD)
         yield* settled(rb, yield* rb.state)
-        expect([yield* rb.read("main.txt"), yield* rb.exists("more.txt"), yield* rb.runs]).toEqual([
-          "one\n",
-          false,
-          1,
-        ])
+        expect([yield* rb.exists("more.txt"), yield* rb.runs]).toEqual([false, 2])
       }),
     )
   })
@@ -1948,9 +1965,10 @@ describe("auto-accept", () => {
       machine,
     )
     for (const row of machine.database.events()) {
-      const saved = JSON.parse(Option.getOrThrow(testPlaintext(row.payload)))
-      if (row.kind !== "run" || !("owned" in saved)) continue
-      const { owned: _, ...run } = saved
+      if (row.block !== "gen") continue
+      if (row.kind === "owned") machine.database.drop(row)
+      if (row.kind !== "run") continue
+      const run = JSON.parse(Option.getOrThrow(testPlaintext(row.payload)))
       machine.database.put({
         ...row,
         payload: testCiphertext(JSON.stringify(change(run, output))),
@@ -1989,11 +2007,11 @@ describe("auto-accept", () => {
         ON,
         machine,
       )
-      expect(listed).toEqual([ended, [["extra.txt", "deleted", ["deletion e"]]], [true], 0])
+      expect(listed).toEqual([ended, [["extra.txt", "deleted", ["deletion e"]]], ["untracked"], 0])
     }
   })
 
-  it("after a save without ownership, leaves a file the template no longer renders under auto-accept, and an agent's Update over it is refused, until the person's run removes it", async () => {
+  it("after a save without ownership, leaves a file the template no longer renders under auto-accept, and an agent's Update over it is refused, until the person's Accept of it removes it", async () => {
     const machine = machineOf(RUNBOOK_TEXT)
     await savedWithout(machine, () => Effect.void)
     await withEngine(
@@ -2008,7 +2026,7 @@ describe("auto-accept", () => {
           _tag: "Refused",
           reason: { _tag: "OutputChanged" },
         })
-        expect((yield* rb.start(held.version))._tag).toBe("Started")
+        expect((yield* rb.accept(held.version, ["extra.txt"]))._tag).toBe("Started")
         yield* rb.wait
         expect([yield* rb.exists("extra.txt"), yield* rb.read("main.txt")]).toEqual([
           false,
@@ -2048,7 +2066,7 @@ describe("auto-accept", () => {
         yield* rb.set({ extra: "" })
         const next = yield* settled(rb)
         expect(rb.listed(next).map(([at]) => at)).toEqual(["extra.txt"])
-        yield* rb.start(next.version)
+        yield* rb.accept(next.version, ["extra.txt"])
         yield* rb.wait
         const fs = yield* FileSystem
         expect([
@@ -2120,18 +2138,21 @@ describe("auto-accept", () => {
 
   const ZERO = "0".repeat(64)
 
-  const savedGen = (machine: Machine) =>
+  const genRows = (machine: Machine, kind: string) =>
     machine.database
       .events()
       .flatMap((row) =>
-        row.kind === "run" && row.block === "gen"
+        row.kind === kind && row.block === "gen"
           ? [JSON.parse(Option.getOrThrow(testPlaintext(row.payload)))]
           : [],
       )
 
+  const savedGen = (machine: Machine) =>
+    genRows(machine, "run").map((run) => ({ ...run, owned: genRows(machine, "owned")[0] }))
+
   const heldUnderZero = (output: string) => ({
     output,
-    files: ["extra.txt", "main.txt"].map((path) => ({ path, hash: ZERO })),
+    files: ["extra.txt", "main.txt"].map((path) => [path, ZERO]),
   })
 
   type Commands = Effect.Success<ReturnType<typeof opened>>
@@ -2249,7 +2270,7 @@ describe("auto-accept", () => {
         {},
         machine,
       )
-      expect(listed).toEqual([[["extra.txt", "deleted", ["deletion e"]]], [true]])
+      expect(listed).toEqual([[["extra.txt", "deleted", ["deletion e"]]], ["untracked"]])
     },
   )
 
@@ -2298,10 +2319,7 @@ describe("auto-accept", () => {
     const [saved] = savedGen(machine)
     expect([
       saved?.owned?.output,
-      saved?.owned?.files.map(({ path, hash }: { path: string; hash: string }) => [
-        path,
-        hash === ZERO,
-      ]),
+      saved?.owned?.files.map(([path, hash]: [string, string]) => [path, hash === ZERO]),
     ]).toEqual([
       output,
       [
@@ -2364,7 +2382,7 @@ describe("auto-accept", () => {
         yield* rb.set({ main: "two", extra: "" })
         const next = yield* settled(rb)
         expect([rb.listed(next).map(([at]) => at), next.files.map(({ edited }) => edited)]).toEqual(
-          [["main.txt"], [true]],
+          [["main.txt"], ["wasThere"]],
         )
       }),
       ON,
@@ -2386,18 +2404,8 @@ describe("auto-accept", () => {
       ON,
       machine,
     )
-    const saved = machine.database.events().flatMap((row) => {
-      const run = JSON.parse(Option.getOrThrow(testPlaintext(row.payload)))
-      return row.kind === "run" && "owned" in run ? [{ row, run }] : []
-    })
-    for (const { row, run } of saved) {
-      const { owned, ...rest } = run
-      const written = { output: owned.output, digest: "d" }
-      machine.database.put({
-        ...row,
-        payload: testCiphertext(JSON.stringify({ ...rest, written })),
-      })
-    }
+    const saved = machine.database.events().filter(({ kind }) => kind === "owned")
+    for (const row of saved) machine.database.drop(row)
     await withEngine(
       RUNBOOK_TEXT,
       Effect.gen(function* () {
@@ -2412,7 +2420,7 @@ describe("auto-accept", () => {
         expect([saved.length, held.edited, held.files.map(({ edited }) => edited)]).toEqual([
           1,
           2,
-          [true, true],
+          ["untracked", "untracked"],
         ])
       }),
       ON,

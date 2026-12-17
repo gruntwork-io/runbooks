@@ -42,6 +42,7 @@ const SETTINGS = {
   runbookWidth: LAYOUT,
   askAboutGeneratedFiles: true,
   autoAccept: false,
+  editedFiles: "template",
   caBundleFile: null,
   proxy: null,
   agentAccess: false,
