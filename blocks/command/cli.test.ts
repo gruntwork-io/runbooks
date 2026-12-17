@@ -10,17 +10,28 @@ const folder = nodeFs.realpathSync(
 )
 afterAll(() => nodeFs.rmSync(folder, { recursive: true, force: true }))
 
+const writeFiles = (runbook: string, files: Record<string, string>) => {
+  for (const [file, text] of Object.entries(files)) {
+    nodeFs.mkdirSync(nodePath.dirname(nodePath.join(runbook, file)), { recursive: true })
+    nodeFs.writeFileSync(nodePath.join(runbook, file), text)
+  }
+}
+
 const runbooksTest = (
   name: string,
   files: Record<string, string>,
   flags: ReadonlyArray<string> = [],
 ) => {
   const runbook = nodePath.join(folder, name)
-  for (const [file, text] of Object.entries(files)) {
-    nodeFs.mkdirSync(nodePath.dirname(nodePath.join(runbook, file)), { recursive: true })
-    nodeFs.writeFileSync(nodePath.join(runbook, file), text)
-  }
-  const home = nodeFs.mkdtempSync(nodePath.join(folder, "home-"))
+  writeFiles(runbook, files)
+  return runbooksTestIn(runbook, flags)
+}
+
+const runbooksTestIn = (
+  runbook: string,
+  flags: ReadonlyArray<string> = [],
+  home = nodeFs.mkdtempSync(nodePath.join(folder, "home-")),
+) => {
   const tmp = nodeFs.mkdtempSync(nodePath.join(folder, "tmp-"))
   const ran = spawnSync(
     "/bin/bash",
@@ -146,6 +157,147 @@ describe("runbooks test, on a runbook of commands", () => {
     expect(out).toContain("983040 bytes")
     expect(out).toMatch(/m\d \(840098 bytes\)/)
     expect(code).toBe(1)
+  })
+})
+
+describe("runbooks test, on a runbook with files of its own", () => {
+  const ONE_TEST = (block: string, assertions = "") =>
+    `version: 1\ntests:\n  - name: one\n    steps:\n      - block: ${block}\n        expect: success\n${assertions}`
+
+  const snapshot = (root: string, under = ""): ReadonlyArray<string> =>
+    nodeFs
+      .readdirSync(nodePath.join(root, under))
+      .sort()
+      .flatMap((entry) => {
+        const name = nodePath.join(under, entry)
+        const at = nodePath.join(root, name)
+        const stat = nodeFs.lstatSync(at)
+        const mode = (stat.mode & 0o777).toString(8)
+        if (stat.isSymbolicLink()) return [`${name} -> ${nodeFs.readlinkSync(at)}`]
+        if (stat.isDirectory())
+          return [
+            `${name}/ ${mode}`,
+            ...((stat.mode & 0o500) === 0o500 ? snapshot(root, name) : []),
+          ]
+        if (!stat.isFile() || (stat.mode & 0o400) === 0) return [`${name} ${mode} ${stat.size}`]
+        return [`${name} ${mode} ${nodeFs.readFileSync(at).toString("base64")}`]
+      })
+
+  it("copies the folder for each run, leaving out the folders it skips, each link, special file, file over 1 MiB and unreadable one, naming each it leaves out, and leaves the folder as it was", () => {
+    const runbook = nodePath.join(folder, "own-files")
+    const OUTSIDE = "fake-outside-secret-7c1e"
+    writeFiles(folder, { "outside-secret.txt": OUTSIDE })
+    writeFiles(runbook, {
+      "runbook.mdx": '<Command id="probe" path="scripts/probe.sh" outputs={["listing"]} />',
+      "runbook_test.yml": ONE_TEST(
+        "probe",
+        [
+          "        assertions:",
+          "          - type: output_equals",
+          "            block: probe",
+          "            output: listing",
+          "            value: ./runbook.mdx ./runbook_test.yml ./scripts ./scripts/keep.txt ./scripts/lib.sh ./scripts/probe.sh",
+          "",
+        ].join("\n"),
+      ),
+      "scripts/probe.sh": [
+        "#!/usr/bin/env bash",
+        "set -euo pipefail",
+        'cd "$RUNBOOK_SOURCE_FILES"',
+        `! grep -r ${OUTSIDE} .`,
+        `echo "listing=$(find . -mindepth 1 | LC_ALL=C sort | paste -sd' ' -)" >> "$RUNBOOK_OUTPUT"`,
+        "echo scribbled > scripts/lib.sh",
+        "rm scripts/keep.txt",
+        "mkdir added",
+      ].join("\n"),
+      "scripts/lib.sh": "greeting() { echo hello; }\n",
+      "scripts/keep.txt": "kept\n",
+      "scripts/node_modules/x.js": "x\n",
+      ".terraform/providers/p": "p\n",
+      ".terragrunt-cache/c": "c\n",
+      ".git/HEAD": "ref: refs/heads/main\n",
+      "locked.txt": "locked\n",
+      "locked/inside.txt": "inside\n",
+      ...Object.fromEntries(
+        Array.from({ length: 2001 }, (_, i) => [`node_modules/pkg/f${i}.js`, ""]),
+      ),
+    })
+    nodeFs.chmodSync(nodePath.join(runbook, "scripts/probe.sh"), 0o755)
+    nodeFs.writeFileSync(nodePath.join(runbook, "big.bin"), Buffer.alloc(1024 * 1024 + 1))
+    nodeFs.symlinkSync("scripts/lib.sh", nodePath.join(runbook, "link.sh"))
+    nodeFs.symlinkSync("../outside-secret.txt", nodePath.join(runbook, "outside"))
+    expect(spawnSync("mkfifo", [nodePath.join(runbook, "pipe")]).status).toBe(0)
+    nodeFs.chmodSync(nodePath.join(runbook, "locked.txt"), 0o000)
+    nodeFs.chmodSync(nodePath.join(runbook, "locked"), 0o000)
+    try {
+      const before = snapshot(runbook)
+      const { code, out } = runbooksTestIn(runbook)
+      expect(out).toContain("Results: 1 passed, 0 failed")
+      expect(code).toBe(0)
+      expect(out).toContain("runbook.mdx:1:1: warning notCopied:")
+      for (const name of ["link.sh", "outside", "pipe", "big.bin", "locked.txt", "locked"])
+        expect(out).toContain(name)
+      expect(out).not.toContain(OUTSIDE)
+      expect(snapshot(runbook)).toEqual(before)
+    } finally {
+      nodeFs.chmodSync(nodePath.join(runbook, "locked"), 0o755)
+      nodeFs.chmodSync(nodePath.join(runbook, "locked.txt"), 0o644)
+    }
+  }, 60_000)
+
+  const UNSET = '[ -z "${RUNBOOK_SOURCE_FILES+set}" ]'
+
+  it.each([
+    [
+      "over 2,000 files and folders",
+      (runbook: string) =>
+        writeFiles(
+          runbook,
+          Object.fromEntries(Array.from({ length: 2001 }, (_, i) => [`many/f${i}`, ""])),
+        ),
+    ],
+    [
+      "over 8 MiB",
+      (runbook: string) => {
+        for (let i = 0; i < 9; i++)
+          writeFiles(runbook, { [`data/d${i}.bin`]: "x".repeat(1024 * 1024) })
+      },
+    ],
+    [
+      "over 16 folders deep",
+      (runbook: string) =>
+        writeFiles(runbook, {
+          [`${Array.from({ length: 17 }, (_, i) => `d${i}`).join("/")}/f`]: "",
+        }),
+    ],
+  ])(
+    "gives no copy of a folder %s, warns, and runs a script file where it is",
+    (name, fill) => {
+      const runbook = nodePath.join(folder, `over-${name.replaceAll(/\W+/g, "-")}`)
+      writeFiles(runbook, {
+        "runbook.mdx": '<Command id="flat" path="scripts/flat.sh" />',
+        "runbook_test.yml": ONE_TEST("flat"),
+        "scripts/flat.sh": `#!/usr/bin/env bash\n${UNSET}\n`,
+      })
+      fill(runbook)
+      const { code, out } = runbooksTestIn(runbook)
+      expect(out).toContain("runbook.mdx:1:1: warning notCopied:")
+      expect(out).toContain("Results: 1 passed, 0 failed")
+      expect(code).toBe(0)
+    },
+    60_000,
+  )
+
+  it("gives no copy of a runbook in the home folder, and warns", () => {
+    const runbook = nodeFs.mkdtempSync(nodePath.join(folder, "home-runbook-"))
+    writeFiles(runbook, {
+      "runbook.mdx": `<Command id="flat" command='${UNSET}' />`,
+      "runbook_test.yml": ONE_TEST("flat"),
+    })
+    const { code, out } = runbooksTestIn(runbook, [], runbook)
+    expect(out).toContain("runbook.mdx:1:1: warning notCopied:")
+    expect(out).toContain("Results: 1 passed, 0 failed")
+    expect(code).toBe(0)
   })
 })
 

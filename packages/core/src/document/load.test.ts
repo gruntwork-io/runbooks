@@ -7,7 +7,8 @@ import { goRegexRule } from "../domain/boilerplate/goRegex.ts"
 import { FileNotFoundError } from "../errors/index.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { errorsOf } from "../test-utils/blockNode.ts"
-import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
+import { recordFileSystem, type ServiceCall } from "../test-utils/ServiceCalls.ts"
+import { makeTestFileSystem, testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { configErrors } from "../test-utils/configErrors.ts"
 import type { ParseResult, RunbookDocument } from "./document.ts"
@@ -366,6 +367,88 @@ describe("loadRunbook", () => {
       ),
     )
     expect(failure).toBeInstanceOf(FileNotFoundError)
+  })
+})
+
+describe("the runbook's folder, read for its scripts' copy", () => {
+  const loadIn = async (
+    runbook: string,
+    files: Record<string, string>,
+    links: Readonly<Record<string, string>> = {},
+    homeFolder?: string,
+  ) => {
+    const calls: ServiceCall[] = []
+    const fs = recordFileSystem(
+      testFileSystem(
+        { [RUNBOOK]: runbook, ...files },
+        ["/", "/home", "/home/someone", "/rb"],
+        links,
+      ),
+      calls,
+    )
+    const result = await Effect.runPromise(
+      loadRunbook(RUNBOOK, TOY_REGISTRY, { appVersion: "0.31.0", homeFolder }).pipe(
+        Effect.provideService(FileSystem, fs),
+      ),
+    )
+    if (result._tag === "Invalid") throw new Error(result.errors.map((e) => e.message).join("\n"))
+    return {
+      result,
+      calls,
+      warnings: result.document.warnings.map((w) => ({
+        code: w.code,
+        file: w.location.file,
+        line: w.location.span.start.line,
+        message: w.message,
+      })),
+    }
+  }
+
+  it("is read only when a block runs a script, a task that runs none not enough, and then holds each file", async () => {
+    const plain = await loadIn('<Note title="hi" />\n\n<Run id="a" command="echo hi" />\n', {
+      "/rb/lib.sh": "lib",
+    })
+    expect(plain.result.runbookFolder).toBeUndefined()
+    expect(plain.calls.filter((call) => call.method === "readdirWithTypes")).toEqual([])
+    const scripted = await loadIn('<Script id="a" command="echo hi" />\n', { "/rb/lib.sh": "lib" })
+    expect(scripted.result.runbookFolder).toMatchObject({ _tag: "Read", leftOut: [] })
+    const read = scripted.result.runbookFolder
+    expect(read?._tag === "Read" ? [...read.files.keys()].sort() : []).toEqual([
+      "lib.sh",
+      "runbook.mdx",
+    ])
+    expect(scripted.warnings).toEqual([])
+  })
+
+  it("warns at the runbook's first line of each path it leaves out, and still opens the runbook", async () => {
+    const { warnings } = await loadIn(
+      '\n\n<Script id="a" command="echo hi" />\n',
+      { "/rb/lib.sh": "lib" },
+      { "/rb/link.sh": "/rb/lib.sh" },
+    )
+    expect(warnings).toEqual([
+      {
+        code: "notCopied",
+        file: RUNBOOK,
+        line: 1,
+        message: expect.stringContaining("link.sh"),
+      },
+    ])
+  })
+
+  it("warns that a runbook in the home folder gets no copy, and holds none", async () => {
+    const { result, warnings, calls } = await loadIn(
+      '<Script id="a" command="echo hi" />\n',
+      {},
+      { "/home/someone": "/rb" },
+      "/home/someone",
+    )
+    expect(result.runbookFolder).toEqual({ _tag: "NotWalked", why: "home" })
+    expect(warnings.map(({ code, line }) => ({ code, line }))).toEqual([
+      { code: "notCopied", line: 1 },
+    ])
+    expect(warnings[0]?.message).toContain("your home folder")
+    expect(calls.filter((call) => call.method === "readdirWithTypes")).toEqual([])
   })
 })
 

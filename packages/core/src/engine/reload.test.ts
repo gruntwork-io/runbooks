@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import {
   Clock,
   Deferred,
+  Duration,
   Effect,
   Fiber,
   Layer,
@@ -53,7 +54,7 @@ import { SettingsStore } from "./settings.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { asCredential, asForm, asTask, statusOf } from "../test-utils/views.ts"
-import { Engine } from "./engine.ts"
+import { Engine, type LiveEnvironment } from "./engine.ts"
 import { type ReloadBy, type ReloadFilesFrom, SessionWork } from "./session.ts"
 import {
   type BlockView,
@@ -126,6 +127,39 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
     effects: ["process"],
     outputs: () => ({}),
     run: () => Stream.empty,
+    instruction: () => [],
+  }),
+  Copies: defineTask({
+    name: "Copies",
+    since: "0.1.0",
+    class: "task",
+    props: Schema.Struct({
+      command: Schema.optionalKey(Schema.String),
+      path: Schema.optionalKey(RunbookPath),
+    }),
+    children: { kind: "none" },
+    references: {},
+    runbookFiles: (p) => (p.path === undefined ? [] : [p.path]),
+    scripts: (p) =>
+      p.path === undefined
+        ? [{ _tag: "Prop", prop: "command" } as const]
+        : [{ _tag: "File", path: p.path } as const],
+    scriptLanguage: () => "bash",
+    provides: ["run"],
+    effects: ["process"],
+    outputs: () => ({ out: { sensitive: false } }),
+    run: (_p, input) =>
+      Stream.make({
+        _tag: "Output",
+        key: "out",
+        value: Option.match(input.runbookFolder?.files ?? Option.none(), {
+          onNone: () => "(no copy)",
+          onSome: (files) => {
+            const lib = files.get("lib.sh")
+            return lib === undefined ? "(no lib.sh)" : new TextDecoder().decode(lib.bytes)
+          },
+        }),
+      }),
     instruction: () => [],
   }),
   Written: defineTask({
@@ -222,7 +256,11 @@ const withEngine = <A, E>(
     files = {},
     settings = {},
     boilerplate = {},
+    processEnvironment = {},
+    liveEnvironment,
   }: {
+    readonly processEnvironment?: Readonly<Record<string, string>>
+    readonly liveEnvironment?: LiveEnvironment
     readonly scripts?: Readonly<Record<string, Script>>
     readonly providers?: Providers
     readonly database?: MemorySessionDatabase
@@ -239,7 +277,8 @@ const withEngine = <A, E>(
           appVersion: "0.31.0",
           workingFolders: "/work",
           stateFolders: "/state",
-          processEnvironment: {},
+          processEnvironment,
+          ...(liveEnvironment === undefined ? {} : { liveEnvironment }),
         }),
       ),
       Effect.provide(providers.layer),
@@ -2558,6 +2597,112 @@ describe("a block's files on disk", () => {
       { scripts: { ...FILE_SCRIPTS, check: gated(gate) }, files: FILES },
     )
   })
+})
+
+describe("the runbook's folder a script's run reads", () => {
+  const copied = (rb: Effect.Success<typeof opened>) =>
+    Effect.map(rb.run("copy"), ({ block }) => ranWith(asTask(block)))
+  const shown = (value: string) => ({ _tag: "Shown", value }) as const
+
+  it("is the folder as the session read it: an edit on disk reaches no run until a reload reads it, which changes no hash and starts no block over", () =>
+    withEngine(
+      '<Copies id="copy" command="cat lib.sh" />',
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        expect(yield* copied(rb)).toEqual(shown("v1\n"))
+        yield* rb.write("/rb/lib.sh", "v2\n")
+        expect(yield* copied(rb)).toEqual(shown("v1\n"))
+        const recording = yield* rb.record
+        const { sequence } = yield* rb.session
+        const { hash } = yield* rb.document
+        yield* rb.reload
+        expect((yield* rb.document).hash).toEqual(hash)
+        expect((yield* rb.session).trust).toEqual({ trusted: true, hash })
+        expect(yield* rb.status("copy")).toEqual(DONE)
+        expect(yield* copied(rb)).toEqual(shown("v2\n"))
+        yield* rb.close
+        const events = after(yield* Fiber.join(recording), sequence)
+        expect(events).not.toContain("DocumentChanged")
+        expect(events).not.toContain("TrustChanged")
+      }),
+      { files: { "/rb/lib.sh": "v1\n" } },
+    ))
+
+  it("is kept as the session read it by a reload that holds the files back, and read again by the next that reads them", () =>
+    withEngine(
+      '<Copies id="copy" command="cat lib.sh" />',
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        yield* rb.write("/rb/lib.sh", "v2\n")
+        yield* rb.saveHeld('<Copies id="copy" command="cat lib.sh" />\n\nSaved.')
+        yield* rb.trust
+        expect(yield* copied(rb)).toEqual(shown("v1\n"))
+        yield* rb.reload
+        expect(yield* copied(rb)).toEqual(shown("v2\n"))
+      }),
+      { files: { "/rb/lib.sh": "v1\n" } },
+    ))
+
+  it("is read again when the person loads a block's changed file, and not when the watcher only sees it change", () =>
+    withEngine(
+      '<Copies id="copy" path="run.sh" />',
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        expect(yield* copied(rb)).toEqual(shown("v1\n"))
+        yield* rb.write("/rb/lib.sh", "v2\n")
+        yield* rb.write("/rb/run.sh", "cat lib.sh # v2\n")
+        yield* rb.seen("run.sh")
+        expect(yield* copied(rb)).toEqual(shown("v1\n"))
+        const onDisk = (yield* rb.block("copy")).filesOnDisk
+        if (onDisk === undefined) throw new Error("copy shows no files on disk")
+        expect(yield* rb.reloadFiles("copy", onDisk.hash)).toEqual({ _tag: "Reloaded" })
+        expect(yield* copied(rb)).toEqual(shown("v2\n"))
+      }),
+      { files: { "/rb/lib.sh": "v1\n", "/rb/run.sh": "cat lib.sh\n" } },
+    ))
+
+  it("is read with the home folder the process's environment names, never waiting on the live environment, and none for a runbook in it, which warns", async () => {
+    const opensWith = (home: string) =>
+      withEngine(
+        '<Copies id="copy" command="cat lib.sh" />',
+        Effect.gen(function* () {
+          const rb = yield* opened
+          yield* rb.reload
+          return (yield* rb.session).warnings.map(({ code }) => code)
+        }).pipe(
+          Effect.timeoutOrElse({
+            duration: Duration.seconds(2),
+            orElse: () => Effect.succeed(["waited on the live environment"]),
+          }),
+        ),
+        {
+          files: { "/rb/lib.sh": "v1\n" },
+          processEnvironment: { HOME: home },
+          liveEnvironment: { now: Effect.never, freshPath: Effect.succeedNone },
+        },
+      )
+    expect(await opensWith("/rb")).toEqual(["notCopied"])
+    expect(await opensWith("/home/someone")).toEqual([])
+  })
+
+  it("is no copy for a run of a runbook whose folder is over its limits", () =>
+    withEngine(
+      '<Copies id="copy" command="cat lib.sh" />',
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        expect(yield* copied(rb)).toEqual(shown("(no copy)"))
+      }),
+      {
+        files: {
+          "/rb/lib.sh": "v1\n",
+          ...Object.fromEntries(Array.from({ length: 2001 }, (_, i) => [`/rb/many/f${i}`, "f"])),
+        },
+      },
+    ))
 })
 
 describe("a reload that starts every block over", () => {

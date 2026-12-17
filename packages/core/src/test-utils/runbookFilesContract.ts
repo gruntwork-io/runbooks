@@ -3,7 +3,11 @@ import path from "node:path"
 import { Effect, Layer } from "effect"
 import { defineTask } from "@runbooks/blocks-core/contract"
 import { configErrors } from "./configErrors.ts"
-import { RUNBOOK_FILE_LIMITS } from "../document/files.ts"
+import {
+  readRunbookFolder,
+  RUNBOOK_FILE_LIMITS,
+  type RunbookFolderRead,
+} from "../document/files.ts"
 import { loadRunbook } from "../document/load.ts"
 import { FileReadError } from "../errors/index.ts"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
@@ -526,6 +530,245 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
         )
         expect(plain.texts.get("scripts/a.sh")).toBe("\u0000\ufffd")
       })
+    })
+  })
+
+  describe(`a runbook's folder, read for its scripts' copy, ${name}`, () => {
+    const read = async (
+      tree: Tree,
+      home: (folder: string) => string | undefined = () => undefined,
+      at: (folder: string) => string = (folder) => folder,
+    ) => {
+      const { folder, fileSystem } = await subject.lay(tree)
+      const calls: ServiceCall[] = []
+      const result = await Effect.runPromise(
+        readRunbookFolder(at(folder), { homeFolder: home(folder) }).pipe(
+          Effect.provide(Layer.succeed(FileSystem, recordFileSystem(fileSystem, calls))),
+        ),
+      )
+      return { result, calls, folder }
+    }
+
+    const copied = (result: RunbookFolderRead) => {
+      if (result._tag !== "Read") throw new Error(`expected a copy, got ${JSON.stringify(result)}`)
+      return {
+        files: Object.fromEntries(
+          [...result.files].map(([at, file]) => [
+            at,
+            { text: new TextDecoder().decode(file.bytes), mode: file.mode },
+          ]),
+        ),
+        leftOut: result.leftOut,
+      }
+    }
+
+    const readsUnder = (
+      calls: ReadonlyArray<ServiceCall>,
+      folder: string,
+      names: ReadonlyArray<string>,
+    ) =>
+      calls.filter((call) => {
+        const at = call.args[0]
+        return (
+          typeof at === "string" &&
+          path
+            .relative(folder, at)
+            .split(path.sep)
+            .some((part) => names.includes(part))
+        )
+      })
+
+    const bytesRead = (calls: ReadonlyArray<ServiceCall>) =>
+      calls.filter((call) => call.method.startsWith("readFile"))
+
+    it("copies each file with its bytes and permission bits, an owner's execute bit among them", async () => {
+      const { result } = await read({
+        "runbook.mdx": "# Deploy\n",
+        "scripts/run.sh": { kind: "file", content: "echo hi\n", mode: 0o755 },
+        "scripts/lib.sh": { kind: "file", content: "lib\n", mode: 0o644 },
+        "keys/key.pem": { kind: "file", content: "fake-key\n", mode: 0o600 },
+        "empty.txt": "",
+      })
+      expect(copied(result)).toEqual({
+        files: {
+          "empty.txt": { text: "", mode: 0o644 },
+          "keys/key.pem": { text: "fake-key\n", mode: 0o600 },
+          "runbook.mdx": { text: "# Deploy\n", mode: 0o644 },
+          "scripts/lib.sh": { text: "lib\n", mode: 0o644 },
+          "scripts/run.sh": { text: "echo hi\n", mode: 0o755 },
+        },
+        leftOut: [],
+      })
+    })
+
+    it("skips each folder a tool or version control makes, at any depth, uncounted, unlisted and unread", async () => {
+      const SKIPPED = [
+        ".git",
+        ".svn",
+        ".hg",
+        "node_modules",
+        ".terraform",
+        ".terragrunt-cache",
+        ".venv",
+        "__pycache__",
+        ".direnv",
+      ]
+      const { result, calls, folder } = await read({
+        "runbook.mdx": "# Deploy\n",
+        ...manyFiles("node_modules/pkg", RUNBOOK_FILE_LIMITS.entries + 1),
+        ...Object.fromEntries(SKIPPED.map((skipped) => [`${skipped}/x`, "x"])),
+        ...Object.fromEntries(SKIPPED.map((skipped) => [`modules/vpc/${skipped}/y`, "y"])),
+        "modules/vpc/main.tf": "module\n",
+      })
+      expect(Object.keys(copied(result).files).sort()).toEqual([
+        "modules/vpc/main.tf",
+        "runbook.mdx",
+      ])
+      expect(copied(result).leftOut).toEqual([])
+      expect(readsUnder(calls, folder, SKIPPED)).toEqual([])
+    })
+
+    it("leaves out each link, to a file or folder inside or a file outside, naming it, and follows none", async () => {
+      const { result, calls, folder } = await read({
+        "runbook.mdx": "# Deploy\n",
+        "scripts/lib.sh": "lib\n",
+        "lib.sh": { kind: "link", to: "scripts/lib.sh" },
+        more: { kind: "link", to: "scripts" },
+        "../outside.txt": "fake-outside-secret\n",
+        outside: { kind: "link", to: "../outside.txt" },
+      })
+      expect(copied(result)).toEqual({
+        files: {
+          "runbook.mdx": { text: "# Deploy\n", mode: 0o644 },
+          "scripts/lib.sh": { text: "lib\n", mode: 0o644 },
+        },
+        leftOut: [
+          { path: "lib.sh", why: "link" },
+          { path: "more", why: "link" },
+          { path: "outside", why: "link" },
+        ],
+      })
+      expect(
+        calls.filter(
+          (call) =>
+            call.args[0] === path.join(folder, "..", "outside.txt") ||
+            (call.method !== "isSymbolicLink" &&
+              ["lib.sh", "more", "outside"].some(
+                (link) => call.args[0] === path.join(folder, link),
+              )),
+        ),
+      ).toEqual([])
+    })
+
+    it("leaves out a file or folder it can't read, naming it, and copies the rest", async () => {
+      const { result } = await read({
+        "runbook.mdx": "# Deploy\n",
+        "secret.txt": { kind: "file", content: "hidden", mode: 0o000 },
+        "locked/inside.txt": "inside\n",
+        locked: { kind: "folder", mode: 0o000 },
+      })
+      expect(copied(result)).toEqual({
+        files: { "runbook.mdx": { text: "# Deploy\n", mode: 0o644 } },
+        leftOut: [
+          { path: "locked", why: "unreadable" },
+          { path: "secret.txt", why: "unreadable" },
+        ],
+      })
+    })
+
+    it("leaves out a file over 1 MiB unread, naming it, and copies one of 1 MiB", async () => {
+      const { result, calls, folder } = await read({
+        "runbook.mdx": "# Deploy\n",
+        "big.bin": { kind: "file", content: new Uint8Array(RUNBOOK_FILE_LIMITS.fileBytes + 1) },
+        "fits.bin": { kind: "file", content: new Uint8Array(RUNBOOK_FILE_LIMITS.fileBytes) },
+      })
+      const { files, leftOut } = copied(result)
+      expect(Object.keys(files).sort()).toEqual(["fits.bin", "runbook.mdx"])
+      expect(leftOut).toEqual([{ path: "big.bin", why: "fileBytes" }])
+      expect(
+        bytesRead(calls).filter((call) => call.args[0] === path.join(folder, "big.bin")),
+      ).toEqual([])
+    })
+
+    it.each([
+      [
+        "over 2,000 files and folders",
+        "entries",
+        manyFiles("many", RUNBOOK_FILE_LIMITS.entries + 1),
+      ],
+      [
+        "over 8 MiB",
+        "folderBytes",
+        Object.fromEntries(
+          Array.from({ length: 9 }, (_, i) => [
+            `data/d${i}.bin`,
+            { kind: "file", content: new Uint8Array(RUNBOOK_FILE_LIMITS.fileBytes) } as const,
+          ]),
+        ),
+      ],
+      [
+        "over 16 folders deep",
+        "depth",
+        { [`${nested("deep", RUNBOOK_FILE_LIMITS.depth)}/f`]: "f" },
+      ],
+    ] as const)("gives no copy of a folder %s, having read no file", async (_, limit, tree) => {
+      const { result, calls } = await read({ "runbook.mdx": "# Deploy\n", ...tree })
+      expect(result).toMatchObject({ _tag: "OverLimit", limit })
+      expect(bytesRead(calls)).toEqual([])
+    })
+
+    it("counts only the files it copies toward 8 MiB: not a skipped folder's, and not a file over 1 MiB", async () => {
+      const mib = (n: number) => ({ kind: "file", content: new Uint8Array(n) }) as const
+      const { result } = await read({
+        "runbook.mdx": "# Deploy\n",
+        ...Object.fromEntries(
+          Array.from({ length: 7 }, (_, i) => [
+            `data/d${i}.bin`,
+            mib(RUNBOOK_FILE_LIMITS.fileBytes),
+          ]),
+        ),
+        ...Object.fromEntries(
+          Array.from({ length: 9 }, (_, i) => [
+            `node_modules/m${i}.bin`,
+            mib(RUNBOOK_FILE_LIMITS.fileBytes),
+          ]),
+        ),
+        ...Object.fromEntries(
+          Array.from({ length: 8 }, (_, i) => [
+            `big/b${i}.bin`,
+            mib(RUNBOOK_FILE_LIMITS.fileBytes + 1),
+          ]),
+        ),
+      })
+      const { files, leftOut } = copied(result)
+      expect(Object.keys(files)).toHaveLength(8)
+      expect(leftOut).toHaveLength(8)
+      expect(leftOut.every(({ why }) => why === "fileBytes")).toBe(true)
+    })
+
+    it("copies a folder 16 deep, and one of exactly 2,000 files and folders", async () => {
+      const deep = await read({ [`${nested("deep", RUNBOOK_FILE_LIMITS.depth - 1)}/f`]: "f" })
+      expect(Object.keys(copied(deep.result).files)).toHaveLength(1)
+      const many = await read(manyFiles("many", RUNBOOK_FILE_LIMITS.entries - 1))
+      expect(Object.keys(copied(many.result).files)).toHaveLength(RUNBOOK_FILE_LIMITS.entries - 1)
+    })
+
+    it("walks neither the home folder, named through a link too, nor a root, listing nothing", async () => {
+      const home = await read({ "runbook.mdx": "# Deploy\n" }, (folder) => folder)
+      expect(home.result).toEqual({ _tag: "NotWalked", why: "home" })
+      expect(home.calls.filter((call) => call.method === "readdirWithTypes")).toEqual([])
+      const linked = await read(
+        { "runbook.mdx": "# Deploy\n", "../home": { kind: "link", to: "." } },
+        (folder) => path.join(folder, "..", "home"),
+      )
+      expect(linked.result).toEqual({ _tag: "NotWalked", why: "home" })
+      const root = await read(
+        { "runbook.mdx": "# Deploy\n" },
+        () => undefined,
+        () => "/",
+      )
+      expect(root.result).toEqual({ _tag: "NotWalked", why: "root" })
+      expect(root.calls.filter((call) => call.method === "readdirWithTypes")).toEqual([])
     })
   })
 }

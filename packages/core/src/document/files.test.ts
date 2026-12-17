@@ -21,7 +21,7 @@ runbookFilesContract("in memory", {
         entry.kind === "link" ? [[at(relative), at(entry.to)]] : [],
       ),
     )
-    const fileSystem = testFileSystem({}, [], links)
+    const fileSystem = testFileSystem({}, ["/"], links)
     const made = Effect.gen(function* () {
       for (const [relative, entry] of entries) {
         if (entry.kind === "folder") {
