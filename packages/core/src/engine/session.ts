@@ -1999,6 +1999,8 @@ export type RunbookRead = ParseResult | { readonly _tag: "Unreadable"; readonly 
 
 export type ReloadFilesFrom = "read" | "held"
 
+export type ReloadBy = "watcher" | "reread"
+
 export type RunbookReload = ReloadResult | Exclude<ReloadHeld, { readonly _tag: "Running" }>
 
 function keepKeyOf(node: BlockNode): string | undefined {
@@ -2244,10 +2246,15 @@ export interface Session {
   readonly resetBlock: (
     block: BlockId,
   ) => Effect.Effect<void, UnknownSession | UnknownBlock | WrongClass | InstructionModeOn>
-  /** Only the session's watcher calls this; only a person's `reloadFiles` saves the new hash. */
+  /**
+   * The session's watcher calls this, and the person's View > Reload with `by` "reread", which
+   * leaves a changed runbook untrusted unless its trust was remembered. Only a person's
+   * `reloadFiles` saves the new hash.
+   */
   readonly reload: (
     read: RunbookRead,
     files: ReloadFilesFrom,
+    by?: ReloadBy,
   ) => Effect.Effect<RunbookReload, UnknownSession>
   readonly filesChanged: (
     facts: ReadonlyMap<RunbookPath, FileFact>,
@@ -2354,7 +2361,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const disk = new Map<RunbookPath, FileFact>()
   let reloadHold:
     | { readonly _tag: "Refused"; readonly why: Exclude<ReloadHeld, { readonly _tag: "Running" }> }
-    | { readonly _tag: "Waiting"; readonly read: ParsedRunbook; readonly files: ReloadFilesFrom }
+    | {
+        readonly _tag: "Waiting"
+        readonly read: ParsedRunbook
+        readonly files: ReloadFilesFrom
+        readonly by: ReloadBy
+      }
     | undefined
   let heldShown: ReloadHeld | undefined
   let unwatched: Unwatched | undefined
@@ -5798,7 +5810,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   const takeDocument = (
     next: ParsedRunbook,
-    by: "watcher" | "person",
+    by: ReloadBy | "person",
   ): Effect.Effect<ReloadResult> =>
     Effect.uninterruptible(
       Effect.gen(function* () {
@@ -5811,6 +5823,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const [first, ...rest] = runningIds()
         if (first !== undefined) return { _tag: "Running", blocks: [first, ...rest] } as const
         const sizesBefore = storeSizes()
+        const hashChanged = next.document.hash.combined !== document.hash.combined
 
         const read = yield* readBlocks(next.document, next.texts, next.patterns)
         const nextSlots = slotsOf(read.document)
@@ -5883,7 +5896,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           saved = { trust: false, blocks: new Map() }
           for (const block of removed) removedSaved.add(block)
           if (trust._tag === "Trusted")
-            trust = { ...trust, chosen: trust.chosen && by === "person" }
+            trust =
+              by === "reread" && hashChanged
+                ? remembered?.combined === next.document.hash.combined
+                  ? { ...trust, chosen: true }
+                  : { _tag: "Untrusted" }
+                : { ...trust, chosen: trust.chosen && by !== "watcher" }
           const stopped = credentials.reload(nextCredentialSlots, kept)
           store.useBlocks(nextCredentialSlots.map((slot) => slot.id))
           document = read.document
@@ -5943,7 +5961,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         )
   }
 
-  const attempt = (read: RunbookRead, files: ReloadFilesFrom): Effect.Effect<RunbookReload> =>
+  const attempt = (
+    read: RunbookRead,
+    files: ReloadFilesFrom,
+    by: ReloadBy,
+  ): Effect.Effect<RunbookReload> =>
     Effect.gen(function* () {
       reloadHold = read._tag === "Parsed" ? undefined : { _tag: "Refused", why: read }
       if (read._tag !== "Parsed") {
@@ -5959,8 +5981,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
                 Array.from(read.files, ([named, fact]) => [named, heldFiles.get(named) ?? fact]),
               ),
             )
-      const taken = yield* takeDocument(next, "watcher")
-      if (taken._tag === "Running") reloadHold = { _tag: "Waiting", read, files }
+      const taken = yield* takeDocument(next, by)
+      if (taken._tag === "Running") reloadHold = { _tag: "Waiting", read, files, by }
       yield* update((emit) => refreshOnDisk(emit))
       return taken
     })
@@ -5972,7 +5994,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           Effect.suspend(() =>
             closing() || reloadHold?._tag !== "Waiting"
               ? Effect.void
-              : Effect.asVoid(attempt(reloadHold.read, reloadHold.files)),
+              : Effect.asVoid(attempt(reloadHold.read, reloadHold.files, reloadHold.by)),
           ),
         ),
   )
@@ -6219,7 +6241,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         return reply
       }),
 
-    reload: (read, files) =>
+    reload: (read, files, by = "watcher") =>
       lock.withPermit(
         Effect.andThen(
           notClosing,
@@ -6227,7 +6249,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             if (read._tag === "Parsed")
               for (const [named, fact] of read.files)
                 if (heldFiles.has(named)) disk.set(named, fact)
-            return attempt(read, files)
+            return attempt(read, files, by)
           }),
         ),
       ),
