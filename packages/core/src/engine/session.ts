@@ -4549,9 +4549,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       since !== undefined &&
       since.by.has("person") &&
       !since.by.has("agent") &&
-      requestOf(slot.id) === undefined &&
       Option.exists(slot.runnable, ({ node }) => node.block.question === undefined) &&
-      !inOnePass(() => hiddenAt(slot.index)) &&
       !keptDone(slot, statusOf(slot)) &&
       (notReady(slot) ?? unsubmittedFor(slot, "person") ?? reviewFor(slot, "person")) === undefined
     )
