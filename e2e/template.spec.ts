@@ -67,25 +67,42 @@ test.describe("Template in the window", () => {
     },
   )
 
-  test("once generated, a changed input writes its files at once, as auto-accept is on by default", async ({
+  test("once generated, a changed input writes its files at once, and removes a file the template no longer gives, as auto-accept is on by default", async ({
     launch,
     userDataDir,
-  }) => {
-    const { page } = await launch({ args: [GENERATE] })
+  }, testInfo) => {
+    const runbook = testInfo.outputPath("generate")
+    fs.cpSync(GENERATE, runbook, { recursive: true })
+    fs.writeFileSync(
+      path.join(runbook, "templates", "vpc", "{{ .Environment }}.tfvars"),
+      'environment = "{{ .Environment }}"\n',
+    )
+    const { page } = await launch({ args: [runbook] })
     await expectCleanRunbook(page)
     const vpc = page.locator("#runbook-block-vpc")
     await trust(page)
     await vpc.getByRole("button", { name: "Generate" }).click()
     await expect(vpc).toHaveAttribute("data-outcome", "success")
     const wrote = vpc.getByRole("region", { name: "What the block wrote" })
-    await expect(wrote.getByRole("status")).toHaveText(["Wrote 2 filesChanged files"])
+    await expect(wrote.getByRole("status")).toHaveText(["Wrote 3 filesChanged files"])
     await expect(vpc.getByRole("button", { name: "Update" })).toHaveCount(0)
     const [written] = writtenNamed(userDataDir, "main.tf")
     const main = path.join(userDataDir, written!)
+    const generated = path.dirname(main)
 
     await vpc.getByRole("textbox", { name: "Vpc Name" }).fill("edge")
     await expect.poll(() => fs.readFileSync(main, "utf8")).toContain('Name        = "edge"')
     await expect(wrote.getByRole("status")).toHaveText(["Wrote 2 filesChanged files"])
+    await expect(vpc.getByRole("button", { name: "Accept all" })).toHaveCount(0)
+
+    await vpc.getByRole("combobox", { name: "Environment" }).selectOption("prod")
+    await expect
+      .poll(() => fs.readdirSync(generated).sort())
+      .toEqual(["README.md", "main.tf", "prod.tfvars"])
+    expect(fs.readFileSync(path.join(generated, "prod.tfvars"), "utf8")).toBe(
+      'environment = "prod"\n',
+    )
+    await expect(wrote.getByRole("status")).toHaveText(["Wrote 3 files · removed 1Changed files"])
     await expect(vpc.getByRole("button", { name: "Accept all" })).toHaveCount(0)
   })
 
@@ -129,7 +146,7 @@ test.describe("Template in the window", () => {
     await expect(files.getByRole("status")).toHaveText(
       "Nothing waits. Changes a block has not written yet, and files held for you, appear here.",
     )
-    expect(fs.readFileSync(main, "utf8")).toContain('Name        = "edge"')
+    await expect.poll(() => fs.readFileSync(main, "utf8")).toContain('Name        = "edge"')
   })
 
   test("writes nothing when a session it generated in comes back", async ({

@@ -125,10 +125,8 @@ test.describe("the Pending tab of a Template's next files", () => {
     await expect(shown.notice("kept")).toHaveText(
       "Kept 1 file you changed, as Always use mine says.See them",
     )
-    expect([shown.read("README.md"), shown.read("main.tf")]).toEqual([
-      "# edge\n",
-      'name = "mine"\n',
-    ])
+    await expect.poll(() => shown.read("README.md")).toBe("# edge\n")
+    expect(shown.read("main.tf")).toBe('name = "mine"\n')
   })
 
   test("holds a file the person changed that the template no longer makes, under Ask me, until Remove it, as the template does", async ({
