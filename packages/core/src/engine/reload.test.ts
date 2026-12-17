@@ -1911,8 +1911,10 @@ const ranWith = (view: BlockView) => asTask(view).outputs["out"]
 
 describe("a block's files on disk", () => {
   const WITH_KEPT = runbookOf(FILES_RUNBOOK, '<Run id="kept" command="kept" />')
+  const BROKEN = `${WITH_KEPT}\n\n<div title="unclosed"`
+  /** Each reload reads the runbook changed, or, marked "broken", saved with an error. */
   const changedWhileKeptRuns = (
-    ...reloads: ReadonlyArray<readonly [ReloadFilesFrom, ReloadBy]>
+    ...reloads: ReadonlyArray<readonly [ReloadFilesFrom, ReloadBy, "broken"?]>
   ) => {
     const gate = makeGate()
     return withEngine(
@@ -1926,11 +1928,14 @@ describe("a block's files on disk", () => {
         const { sequence } = yield* rb.session
         yield* rb.write("/rb/deploy.sh", "echo deploy\necho again\n")
         yield* rb.write(RUNBOOK, `${WITH_KEPT}\n\nChanged.`)
-        for (const [files, by] of reloads)
-          expect(yield* engine.reloadRunbook(rb.view.session, files, by)).toEqual({
-            _tag: "Running",
-            blocks: [blockId("kept")],
-          })
+        for (const [files, by, broken] of reloads) {
+          yield* rb.write(RUNBOOK, broken === undefined ? `${WITH_KEPT}\n\nChanged.` : BROKEN)
+          expect(yield* engine.reloadRunbook(rb.view.session, files, by)).toMatchObject(
+            broken === undefined
+              ? { _tag: "Running", blocks: [blockId("kept")] }
+              : { _tag: "Invalid" },
+          )
+        }
         yield* Deferred.succeed(gate.open, undefined)
         yield* rb.next("DocumentChanged", sequence)
         const { trust } = yield* rb.session
@@ -1956,6 +1961,98 @@ describe("a block's files on disk", () => {
     expect(await changedWhileKeptRuns(["read", "reread"], ["held", "watcher"])).toEqual(READ)
     expect(await changedWhileKeptRuns(["read", "reread"], ["read", "watcher"])).toEqual(READ)
     expect(await changedWhileKeptRuns(["held", "watcher"], ["read", "reread"])).toEqual(READ)
+  })
+
+  it("keeps a person's View > Reload, held while a block runs, through a watcher's reload of a runbook saved with an error and then fixed: once the run ends it asks for trust again and reads the files the blocks name afresh", async () => {
+    expect(
+      await changedWhileKeptRuns(
+        ["read", "reread"],
+        ["held", "watcher", "broken"],
+        ["held", "watcher"],
+      ),
+    ).toEqual(READ)
+  })
+
+  it("keeps a person's View > Reload held while a block runs until a reload applies, through any run of watcher reloads in the wait, saved with errors or not", async () => {
+    expect(
+      await changedWhileKeptRuns(
+        ["read", "reread"],
+        ["held", "watcher", "broken"],
+        ["held", "watcher", "broken"],
+        ["held", "watcher"],
+        ["read", "watcher", "broken"],
+        ["held", "watcher"],
+        ["held", "watcher"],
+      ),
+    ).toEqual(READ)
+    expect(
+      await changedWhileKeptRuns(
+        ["read", "reread", "broken"],
+        ["held", "watcher"],
+        ["held", "watcher", "broken"],
+        ["held", "watcher"],
+      ),
+    ).toEqual(READ)
+  })
+
+  const rereadThenWatched = (rereadBroken: boolean) =>
+    withEngine(
+      FILES_RUNBOOK,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* opened
+        yield* rb.trust
+        const reload = (files: ReloadFilesFrom, by: ReloadBy) =>
+          engine.reloadRunbook(rb.view.session, files, by)
+        const outcome = Effect.gen(function* () {
+          const { trust } = yield* rb.session
+          yield* rb.trust
+          const deploy = yield* rb.run("deploy")
+          return {
+            trust: trust.trusted ? "kept" : "asked",
+            ran: ranWith(deploy.block),
+            shownOnDisk: deploy.block.filesOnDisk !== undefined,
+          }
+        })
+        yield* rb.write("/rb/deploy.sh", "echo deploy\necho again\n")
+        yield* rb.write(
+          RUNBOOK,
+          rereadBroken
+            ? `${FILES_RUNBOOK}\n\n<div title="unclosed"`
+            : `${FILES_RUNBOOK}\n\nChanged.`,
+        )
+        const reread = (yield* reload("read", "reread"))._tag
+        yield* rb.write(RUNBOOK, `${FILES_RUNBOOK}\n\nChanged.`)
+        const watched = rereadBroken ? (yield* reload("held", "watcher"))._tag : "none"
+        const first = yield* outcome
+        yield* rb.write("/rb/deploy.sh", "echo deploy\necho a third time\n")
+        yield* rb.write(RUNBOOK, `${FILES_RUNBOOK}\n\nChanged twice.`)
+        const later = (yield* reload("held", "watcher"))._tag
+        return { reread, watched, first, later, next: yield* outcome }
+      }),
+      { scripts: FILE_SCRIPTS, files: FILES },
+    )
+
+  it("with no run going, takes a watcher's reload after a person's View > Reload of a runbook saved with an error as the View > Reload, asking for trust and reading the files afresh, and the next watcher's reload as its own", async () => {
+    const KEPT = {
+      trust: "kept",
+      ran: { _tag: "Shown", value: "echo deploy\necho again\n" },
+      shownOnDisk: true,
+    } as const
+    expect(await rereadThenWatched(true)).toEqual({
+      reread: "Invalid",
+      watched: "Reloaded",
+      first: READ,
+      later: "Reloaded",
+      next: KEPT,
+    })
+    expect(await rereadThenWatched(false)).toEqual({
+      reread: "Reloaded",
+      watched: "none",
+      first: READ,
+      later: "Reloaded",
+      next: KEPT,
+    })
   })
 
   it("keeps a watcher's reload held while a block runs as it was: once the run ends it keeps trust, and under --disable-live-file-reload the files the session held", async () => {
