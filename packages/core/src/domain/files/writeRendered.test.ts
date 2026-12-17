@@ -79,7 +79,6 @@ describe("writing a render into a task's output folder", () => {
     ])
     expect(await Effect.runPromise(fs.readFile(`${OUTPUT}/held.tf`))).toBe("mine\n")
     expect(await Effect.runPromise(fs.readFile(`${OUTPUT}/kept.tf`))).toBe("edited\n")
-    // Listing none writes none.
     expect(events(await write(fs, [], []))).toEqual([])
     expect(await Effect.runPromise(fs.readFile(`${OUTPUT}/held.tf`))).toBe("mine\n")
   })

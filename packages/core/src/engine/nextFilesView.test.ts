@@ -1259,11 +1259,7 @@ describe("a task's next files", () => {
 describe("auto-accept", () => {
   const ON: SettingsChange = { autoAccept: true }
 
-  /**
-   * Once `gen` shows next files at a version other than `not`'s, what it
-   * shows when any run auto-accept started has ended: a run it would start
-   * starts as the render's step ends, so a test that waits that long sees it.
-   */
+  // A run auto-accept starts begins as the render's step ends, so waiting past it sees it.
   const settled = (rb: Effect.Success<ReturnType<typeof opened>>, not?: NextFilesState) =>
     Effect.gen(function* () {
       yield* rb.rendered(not)
@@ -1277,7 +1273,6 @@ describe("auto-accept", () => {
       RUNBOOK_TEXT,
       Effect.gen(function* () {
         const rb = yield* opened()
-        // Never before its first run: Generate writes the first files.
         yield* rb.set({ main: "zero" })
         yield* Effect.sleep("50 millis")
         expect([yield* rb.exists("main.txt"), yield* rb.runs]).toEqual([false, 0])
@@ -1308,25 +1303,21 @@ describe("auto-accept", () => {
         yield* rb.write("main.txt", "mine\n")
         yield* rb.set({ main: "two", extra: "f" })
         const held = yield* settled(rb, yield* rb.state)
-        // Written but the file the person changed, which stays as they left it.
         expect([yield* rb.read("main.txt"), yield* rb.read("extra.txt")]).toEqual(["mine\n", "f\n"])
         expect(yield* rb.runs).toBe(2)
         expect(rb.listed(held)).toEqual([
           ["main.txt", "modified", ["deletion mine", "addition two"]],
         ])
         expect([held.files[0]?.edited, held.edited, held.total]).toEqual([true, 1, 1])
-        // Still held at the next change: it is still not as the block wrote it.
         yield* rb.set({ extra: "g" })
         const again = yield* settled(rb, yield* rb.state)
         expect([yield* rb.read("main.txt"), yield* rb.read("extra.txt")]).toEqual(["mine\n", "g\n"])
         expect([again.edited, yield* rb.runs]).toEqual([1, 3])
-        // The person's Accept writes what they saw, the file they changed among it.
         expect((yield* rb.start(again.version))._tag).toBe("Started")
         yield* rb.wait
         expect(yield* rb.read("main.txt")).toBe("two\n")
         const accepted = yield* rb.rendered()
         expect([accepted.total, accepted.edited]).toEqual([0, undefined])
-        // The block wrote it now, so the next change writes it at once.
         yield* rb.set({ main: "three" })
         yield* settled(rb, yield* rb.state)
         expect(yield* rb.read("main.txt")).toBe("three\n")
@@ -1353,7 +1344,6 @@ describe("auto-accept", () => {
         ])
         expect(rb.listed(held)).toEqual([["extra.txt", "deleted", ["deletion mine"]]])
         expect(held.files[0]?.edited).toBe(true)
-        // Accepted, it goes.
         yield* rb.start(held.version)
         yield* rb.wait
         expect(yield* rb.exists("extra.txt")).toBe(false)
@@ -1376,20 +1366,17 @@ describe("auto-accept", () => {
         expect(rb.listed(byAgent)).toEqual([
           ["main.txt", "modified", ["deletion one", "addition agent"]],
         ])
-        // A person's change after it writes nothing either: the agent's would go with it.
         yield* rb.set({ extra: "person" })
         const both = yield* settled(rb, yield* rb.state)
         expect([yield* rb.read("main.txt"), yield* rb.exists("extra.txt"), yield* rb.runs]).toEqual(
           ["one\n", false, 1],
         )
-        // The person's Accept writes both.
         yield* rb.start(both.version)
         yield* rb.wait
         expect([yield* rb.read("main.txt"), yield* rb.read("extra.txt")]).toEqual([
           "agent\n",
           "person\n",
         ])
-        // Accepted, the agent's change is behind it: a person's next change writes at once.
         yield* rb.rendered()
         yield* rb.set({ extra: "later" })
         yield* settled(rb, yield* rb.state)
@@ -1456,10 +1443,8 @@ describe("auto-accept", () => {
         yield* rb.start()
         yield* rb.wait
         yield* rb.rendered()
-        // Changed while auto-accept was off: shown, and not written.
         yield* rb.set({ main: "two" })
         yield* rb.rendered(yield* rb.state)
-        // A file the block held for the person, which a session opened again holds still.
         yield* rb.write("extra.txt", "theirs\n")
       }),
       {},
@@ -1514,7 +1499,6 @@ describe("auto-accept", () => {
           ["main.txt", "modified", ["deletion mine", "addition two"]],
         ])
         expect(next.edited).toBe(1)
-        // The block's own file is its own still: a change writes it, and holds the person's.
         yield* rb.set({ extra: "g" })
         yield* settled(rb, yield* rb.state)
         expect([yield* rb.read("main.txt"), yield* rb.read("extra.txt")]).toEqual(["mine\n", "g\n"])

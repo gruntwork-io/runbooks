@@ -2366,8 +2366,7 @@ describe("a reload that starts every block over", () => {
             yield* rb.run(`written${suffix}`)
             yield* rb.reset(`written${suffix}`)
           }
-          // Run and kept, it notes who changes what it reads (`readsChanged`), which a reload that
-          // starts it over clears.
+          // A kept run notes who changed its reads, which a reload that starts it over clears.
           if (version % 10 === 5) yield* rb.run(`written${suffix}`)
           yield* rb.wait(`cloud${suffix}`)
           yield* rb.enter(`script${suffix}`, `task${suffix}`, "out", `typed ${version}`)
