@@ -998,7 +998,7 @@ describe("the saved state's schemas", () => {
       values: "fd67b3080ea25d3f",
       entered: "5d894f8721d4677c",
       markedDone: "1ff7f89240b7ae65",
-      run: "e84955b1218be873",
+      run: "6baec0844aa343ba",
       credential: "d516b932eca4cddd",
       review: "b7afed120cf31e3f",
       ticks: "18b11b6ff0410685",
@@ -1468,9 +1468,60 @@ describe("the files a task that renders its output owns, saved", () => {
       ],
     })
     expect(Schema.decodeUnknownSync(SavedOwned)(JSON.parse(JSON.stringify(saved)))).toEqual(saved)
-    expect(() =>
-      Schema.decodeUnknownSync(SavedOwned)({ output: "/o", files: [{ path: "a", hash: "x" }] }),
-    ).toThrow()
+    expect(
+      Schema.decodeUnknownSync(SavedOwned)({
+        output: "/work/s1/generated",
+        files: [{ path: "a", hash: "x" }, ...saved.files],
+      }),
+    ).toEqual(saved)
+  })
+
+  it("drop, read back in a run, each entry that isn't a path and a SHA-256 hash, and read an ownership that isn't one as none, keeping the rest of the run", async () => {
+    const run = `"_tag":"Done","outcome":"warning","outputs":[{"key":"k","value":"v","sensitive":false}],"env":{},"repository":null,"log":{"omitted":2,"lines":[{"stream":"stdout","text":"done","at":"1970-01-02T00:00:00.000Z"}]}`
+    const owned = [
+      `{"output":"/o","files":[{"path":"a","hash":"x"},{"path":"b","hash":"${hash("b")}"},7,{"path":3,"hash":"${hash("c")}"},{"path":"d","hash":"${hash("d")}"}]}`,
+      '"/o"',
+      '{"output":5,"files":[]}',
+      '{"output":"/o"}',
+    ]
+    const database = memorySessionDatabase()
+    await withStore(keep(), { database })
+    owned.forEach((json, n) =>
+      database.put(
+        row({ block: `row${n}`, kind: "run", payload: testCiphertext(`{${run},"owned":${json}}`) }),
+      ),
+    )
+    const { result } = await withStore(
+      Effect.flatMap(SessionStore, (store) => Effect.map(store.latest(RUNBOOK), resumable)),
+      { database },
+    )
+    const events = Option.isSome(result) ? result.value.events : []
+    const rest = {
+      _tag: "Done",
+      outcome: "warning",
+      outputs: [{ key: "k", value: "v", sensitive: false }],
+      env: {},
+      repository: null,
+      log: {
+        omitted: 2,
+        lines: [
+          { stream: "stdout", text: "done", at: DateTime.makeUnsafe("1970-01-02T00:00:00.000Z") },
+        ],
+      },
+    }
+    const kept = {
+      output: "/o",
+      files: [
+        { path: "b", hash: hash("b") },
+        { path: "d", hash: hash("d") },
+      ],
+    }
+    expect<unknown>(
+      owned.map((_, n) => events.find(({ block }) => block === `row${n}`)?.content),
+    ).toEqual([
+      { _tag: "Read", saved: { kind: "run", payload: { ...rest, owned: kept } } },
+      ...owned.slice(1).map(() => ({ _tag: "Read", saved: { kind: "run", payload: rest } })),
+    ])
   })
 
   it(`keep the first that come to at most ${MAX_SAVED_OWNED_CHARS} characters of JSON: to a resumed session, the rest are files the block never wrote`, () => {
