@@ -159,7 +159,7 @@ runbooks_test := "runbooks-test" + if os() == "windows" { ".exe" } else { "" }
 
 # Run a packaged app's runbooks-test on fixtures that use its bin and wasm folders
 check-packaged-cli $bin_dir:
-    "$bin_dir/{{runbooks_test}}" test blocks/template/testdata/generate blocks/template-inline/testdata/preview
+    "$bin_dir/{{runbooks_test}}" test blocks/template/testdata/generate blocks/template-inline/testdata/preview blocks/command/testdata/runbook-source-files
     env $(env | sed -n 's/^\(AWS_[A-Za-z0-9_]*\)=.*/-u \1/p') "$bin_dir/{{runbooks_test}}" test --test "nothing to find" blocks/aws-auth/testdata/detect
 
 [positional-arguments]

@@ -171,6 +171,8 @@ const codeOf = (cause: unknown): string | undefined =>
 const folderOf = (relative: string): string =>
   relative.includes("/") ? relative.slice(0, relative.lastIndexOf("/")) : ""
 
+const COPY_WRITES = 16
+
 const writeCopy = (into: string, files: RunbookFiles, except: string | undefined) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
@@ -178,11 +180,16 @@ const writeCopy = (into: string, files: RunbookFiles, except: string | undefined
     for (const relative of except === undefined ? files.keys() : [...files.keys(), except])
       folders.add(joinedPath(into, folderOf(relative)))
     for (const folder of folders) yield* fs.mkdir(folder, { recursive: true })
-    for (const [relative, { bytes, mode }] of files) {
-      if (relative === except) continue
-      const view = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-      yield* fs.writeFile(joinedPath(into, relative), view, { mode })
-    }
+    yield* Effect.forEach(
+      [...files].filter(([relative]) => relative !== except),
+      ([relative, { bytes, mode }]) =>
+        fs.writeFile(
+          joinedPath(into, relative),
+          Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+          { mode },
+        ),
+      { concurrency: COPY_WRITES, discard: true },
+    )
   })
 
 export const runScript = (
