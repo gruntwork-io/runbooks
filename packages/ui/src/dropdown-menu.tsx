@@ -46,7 +46,7 @@ function DropdownMenuTrigger({
   return <DropdownMenuPrimitive.Trigger data-slot="dropdown-menu-trigger" {...props} />
 }
 
-/** Workaround: Radix DropdownMenu 2.2.1's fading menu takes a trigger press as an outside click, lacking Popover's trigger check (https://github.com/radix-ui/primitives/blob/925c88b773bb32aecf1b52a296a1a21ba7a720b9/packages/react/dropdown-menu/src/dropdown-menu.tsx#L198-L203), and the closing menu's focus scope gives the trigger focus on a later tick, which a menu opened again by then takes as focus outside. */
+/** Workaround: Radix DropdownMenu 2.2.1's fading menu takes a trigger press as an outside click, lacking Popover's trigger check (https://github.com/radix-ui/primitives/blob/925c88b773bb32aecf1b52a296a1a21ba7a720b9/packages/react/dropdown-menu/src/dropdown-menu.tsx#L198-L203), and the closing menu's focus scope gives the trigger focus on a later tick (https://github.com/radix-ui/primitives/blob/925c88b773bb32aecf1b52a296a1a21ba7a720b9/packages/react/focus-scope/src/focus-scope.tsx#L191-L202), which a menu opened again by then takes as focus outside. */
 function DropdownMenuContent({
   className,
   sideOffset = 4,
