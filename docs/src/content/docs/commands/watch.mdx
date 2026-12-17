@@ -7,7 +7,7 @@ import { Aside } from '@astrojs/starlight/components';
 Watch mode reloads the runbook in the app each time you save `runbook.mdx`. It is meant for runbook authors.
 
 <Aside type="caution">
-Each reload reads the runbook and every file its blocks name from disk, and the session [stays trusted](/security/execution-model/#trust), so after a reload the app runs the current version of your commands, scripts and templates. Pass `--disable-live-file-reload` to keep running the files as Runbooks first read them: each reload then reads `runbook.mdx` only.
+Each reload reads the runbook, every file its blocks name and the rest of the runbook's folder, the [copy](/authoring/blocks/command/#reading-the-runbooks-files) a script's `$RUNBOOK_SOURCE_FILES` names, from disk, and the session [stays trusted](/security/execution-model/#trust), so after a reload the app runs the current version of your commands, scripts and templates. Pass `--disable-live-file-reload` to keep running the files as Runbooks first read them: each reload then reads `runbook.mdx` only, and the copy keeps the folder as Runbooks first read it.
 
 Only a save of `runbook.mdx` itself reloads. After you change a file a block names, such as a script or a template, the block shows a "Script changed" notice with the diff and keeps running the version Runbooks holds. Click **Reload script** in the notice to run the new version, or save `runbook.mdx`, even unchanged, to read every file again. With `--disable-live-file-reload`, a save of `runbook.mdx` reads no other file, so reload each changed file from its block.
 </Aside>

@@ -180,7 +180,7 @@ Reference files relative to the runbook's folder:
 
 A file or folder a block names must be inside the runbook's folder once `..` parts and symbolic links are followed. One outside it, or one that doesn't exist, is a configuration error. Runbooks reads each one when the runbook opens, and refuses a file over 1 MiB, and a folder holding over 8 MiB, over 2,000 files and folders, or folders over 16 deep. The files a block names may also read at most 1,000 distinct inputs between them (`{{ .inputs.<name> }}`), and the files of all a runbook's blocks at most 10,000, each block counting its own; each block whose files read one more is a configuration error. It leaves out the `.git`, `.svn` and `.hg` folders in a folder a block names. See also [Paths Runbooks refuses](#paths-runbooks-refuses).
 
-These paths are for block props. A script itself starts elsewhere, so it can't use them to find files next to the runbook. See [Where scripts start](#where-scripts-start).
+These paths are for block props. A script itself starts elsewhere, so it finds files next to the runbook through `$RUNBOOK_SOURCE_FILES`. See [Where scripts start](#where-scripts-start).
 
 Asset paths must start with `./assets/`. Runbooks loads them from the runbook's `assets/` folder when they appear in markdown image syntax, including in a block prop that supports inline markdown such as `title` or `description`, or in one of these tag attributes:
 
@@ -214,7 +214,13 @@ A `cd` lasts until its own script ends. The next block starts in the same place 
 
 `verify-workdir` succeeds. To work in another folder, `cd` to it in each script that needs it, or name a repository in the block's `repository`. Earlier versions of Runbooks moved every later script with a `cd`. See [Migrating](/authoring/migrating/).
 
-No environment variable names the runbook's folder, so a script can't call another script that ships with the runbook. Give each script file its own block with `path`. See [Execution context](/authoring/blocks/command/#execution-context) for what else a script runs with.
+`$RUNBOOK_SOURCE_FILES` names a copy of the runbook's folder, made for each run, so a script can read the helper files that ship with the runbook, whether or not a block names them:
+
+```bash
+source "$RUNBOOK_SOURCE_FILES/scripts/lib.sh"
+```
+
+A script file runs from its place in the copy. See [Reading the runbook's files](/authoring/blocks/command/#reading-the-runbooks-files) for what the copy leaves out and the limits it takes, and [Execution context](/authoring/blocks/command/#execution-context) for what else a script runs with.
 
 ### Paths Runbooks refuses
 

@@ -36,7 +36,12 @@ import {
 import { CredentialProviders } from "../credential/provider.ts"
 import { bugInRunbooks } from "../errors/bug.ts"
 import { prepareStateDir } from "../credential/stateDir.ts"
-import { type FileFact, readRunbookFile } from "../document/files.ts"
+import {
+  type FileFact,
+  homeFolderOf,
+  readRunbookFile,
+  readRunbookFolder,
+} from "../document/files.ts"
 import { loadRunbook } from "../document/load.ts"
 import { withinRenderSize } from "../domain/files/renderSize.ts"
 import { RecentSessions } from "../domain/system/recentSessions.ts"
@@ -626,8 +631,13 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               return yield* new Forbidden({ command, origin, reason: "personOnly" })
           })
 
+        const homeFolder = homeFolderOf((name) => {
+          const value = base.get(name)
+          return value === undefined ? undefined : Redacted.value(value)
+        })
+
         const load = (file: string) =>
-          loadRunbook(file, registry, { appVersion }).pipe(
+          loadRunbook(file, registry, { appVersion, homeFolder }).pipe(
             Effect.provideContext(fileSystem),
             Effect.catchTags({
               FileNotFoundError: () => unreadable(file, `There is no file at ${saidPath(file)}.`),
@@ -1381,7 +1391,14 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             const { origin } = yield* Caller
             if (origin !== "person")
               return yield* new Forbidden({ command: "ReloadFiles", origin, reason: "personOnly" })
-            return yield* (yield* lookup(session)).reloadFiles(block, hash)
+            const found = yield* lookup(session)
+            return yield* found.reloadFiles(
+              block,
+              hash,
+              readRunbookFolder(path.dirname(found.summary().path), { homeFolder }).pipe(
+                Effect.provideContext(fileSystem),
+              ),
+            )
           }),
 
           waitForBlock: Effect.fn("Engine.waitForBlock")(function* (payload) {

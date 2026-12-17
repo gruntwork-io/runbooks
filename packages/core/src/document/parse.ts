@@ -60,7 +60,9 @@ import {
   type NotText,
   RUNBOOK_FILE_LIMITS,
   type RunbookFileLimit,
+  type RunbookFolderRead,
 } from "./files.ts"
+import { folderWarnings } from "./folderWarnings.ts"
 import {
   blockName,
   type GraphBlock,
@@ -114,7 +116,11 @@ export function parseRunbook(
 export interface StartedParse {
   readonly files: ReadonlyArray<RunbookPath>
   readonly more: (files: ReadonlyMap<RunbookPath, FileFact>) => ReadonlyArray<RunbookPath>
-  readonly finish: (files: ReadonlyMap<RunbookPath, FileFact>) => ParseResult
+  readonly readsFolder: boolean
+  readonly finish: (
+    files: ReadonlyMap<RunbookPath, FileFact>,
+    folder?: RunbookFolderRead,
+  ) => ParseResult
 }
 
 export function startParse(
@@ -127,8 +133,9 @@ export function startParse(
   const files = withPatternScope(patterns, () => parse.start())
   return {
     files,
+    readsFolder: parse.readsFolder(),
     more: (facts) => withPatternScope(patterns, () => parse.more(facts).unread),
-    finish: (facts) => withPatternScope(patterns, () => parse.finish(facts)),
+    finish: (facts, folder) => withPatternScope(patterns, () => parse.finish(facts, folder)),
   }
 }
 
@@ -416,7 +423,13 @@ class Parse {
     return { named, unread: [...unread] }
   }
 
-  finish(files: ReadonlyMap<RunbookPath, FileFact>): ParseResult {
+  readsFolder(): boolean {
+    return this.blocks.some(
+      (walked) => walked?.block.class === "task" && walked.block.scripts !== undefined,
+    )
+  }
+
+  finish(files: ReadonlyMap<RunbookPath, FileFact>, folder?: RunbookFolderRead): ParseResult {
     if (this.stopped !== undefined) return this.stopped
     while (this.more(files).named > 0);
     const hashes = new Map<RunbookPath, ContentHash>()
@@ -472,6 +485,9 @@ class Parse {
     this.roleSources(blocks, edges)
     this.unknownFields(blocks, texts)
     this.sensitiveNames(blocks, texts)
+    if (folder !== undefined)
+      for (const message of folderWarnings(folder))
+        this.warn("notCopied", message, LINE_ONE, undefined, undefined)
     const order = byPlace(this.options.file)
     const { errors, more } = this.found.list()
     return {
@@ -505,6 +521,7 @@ class Parse {
       fileBytes,
       source: this.source,
       files,
+      runbookFolder: folder,
       patterns: this.patterns,
     }
   }
