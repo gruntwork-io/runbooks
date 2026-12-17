@@ -1,7 +1,7 @@
 import path from "node:path"
 import { Duration, Effect, Option, Stream } from "effect"
 import type { RunbookPath } from "@runbooks/blocks-core/contract"
-import type { FileFact } from "../document/files.ts"
+import { type FileFact, NOT_COPIED, RUNBOOK_FILE_LIMITS } from "../document/files.ts"
 import { MAX_RUNBOOK_BYTES } from "../document/load.ts"
 import type { FileWatchError, FileWatchLimitError } from "../errors/index.ts"
 import { isContainedIn } from "../path-validation.ts"
@@ -14,10 +14,13 @@ export const WATCH_DEBOUNCE = Duration.millis(300)
 export interface Watched {
   readonly runbook: string
   readonly files: () => ReadonlyMap<RunbookPath, FileFact>
+  /** With `folderChanged`, a watch of the runbook's folder while this is true: the session holds a copy of the folder for scripts. */
+  readonly copied?: () => boolean
   readonly source: () => string
   readonly sequence: () => number | undefined
   readonly events: (after: number | undefined) => Stream.Stream<EventEnvelope, UnknownSequence>
   readonly filesChanged: (paths: ReadonlyArray<RunbookPath>) => Effect.Effect<void, UnknownSession>
+  readonly folderChanged?: () => Effect.Effect<void, UnknownSession>
   readonly reload: (from: ReloadFilesFrom) => Effect.Effect<unknown, UnknownSession>
   readonly unwatched: (message: string) => Effect.Effect<void, UnknownSession>
 }
@@ -25,22 +28,34 @@ export interface Watched {
 interface WatchSet {
   readonly shallow: ReadonlyArray<string>
   readonly deep: ReadonlyArray<string>
+  readonly folder: boolean
 }
+
+const isCopied = (at: string, folder: string): boolean =>
+  isContainedIn(at, folder) &&
+  !path
+    .relative(folder, at)
+    .split(path.sep)
+    .some((name) => NOT_COPIED.has(name))
 
 const isFolder = (named: RunbookPath, fact: FileFact): boolean =>
   fact._tag === "Found" && !(fact.texts.length === 1 && fact.texts[0]?.path === named)
 
-const watchSetOf = (runbook: string, files: ReadonlyMap<RunbookPath, FileFact>): WatchSet => {
+const watchSetOf = (
+  runbook: string,
+  files: ReadonlyMap<RunbookPath, FileFact>,
+  folderWatched: boolean,
+): WatchSet => {
   const folder = path.dirname(runbook)
-  const shallow = new Set([folder])
+  const shallow = new Set(folderWatched ? [] : [folder])
   const deep = new Set<string>()
   for (const [named, fact] of files) {
     const at = path.resolve(folder, named)
-    if (!isContainedIn(at, folder)) continue
+    if (!isContainedIn(at, folder) || (folderWatched && isCopied(at, folder))) continue
     if (isFolder(named, fact)) deep.add(at)
     else shallow.add(path.dirname(at))
   }
-  return { shallow: [...shallow].sort(), deep: [...deep].sort() }
+  return { shallow: [...shallow].sort(), deep: [...deep].sort(), folder: folderWatched }
 }
 
 const keyOf = (set: WatchSet) => JSON.stringify(set)
@@ -49,14 +64,25 @@ const touched = (
   event: FileChangeEvent,
   runbook: string,
   files: ReadonlyMap<RunbookPath, FileFact>,
-): { readonly runbook: boolean; readonly paths: ReadonlyArray<RunbookPath> } => {
-  const at = path.resolve(event.path).toLowerCase()
+  folderWatched: boolean,
+): {
+  readonly runbook: boolean
+  readonly paths: ReadonlyArray<RunbookPath>
+  readonly folder: boolean
+} => {
+  const real = path.resolve(event.path)
+  const at = real.toLowerCase()
   const folder = path.dirname(runbook)
   const paths = [...files.keys()].filter((named) => {
     const full = path.resolve(folder, named).toLowerCase()
     return at === full || at.startsWith(`${full}${path.sep}`)
   })
-  return { runbook: at === path.resolve(runbook).toLowerCase(), paths }
+  const runbookAt = at === path.resolve(runbook).toLowerCase()
+  return {
+    runbook: runbookAt,
+    paths,
+    folder: folderWatched && !runbookAt && paths.length === 0 && isCopied(real, folder),
+  }
 }
 
 const unwatchedMessage = (runbook: string, error: FileWatchError | FileWatchLimitError): string => {
@@ -74,15 +100,24 @@ export const watchSession = (
   Effect.gen(function* () {
     const fs = yield* FileSystem
     const reloads = mode === "runbook" || mode === "runbookAndFiles"
-    const batch = { runbook: false, paths: new Set<RunbookPath>() }
+    const batch = { runbook: false, folder: false, paths: new Set<RunbookPath>() }
+    const folderWatched = () =>
+      mode === "runbookAndFiles" &&
+      watched.copied?.() === true &&
+      watched.folderChanged !== undefined
     const take = Effect.suspend(() => {
-      const { runbook } = batch
+      const { runbook, folder } = batch
       const paths = [...batch.paths]
       batch.runbook = false
+      batch.folder = false
       batch.paths.clear()
       return Effect.andThen(
         paths.length === 0 ? Effect.void : watched.filesChanged(paths),
-        runbook ? watched.reload(mode === "runbook" ? "held" : "read") : Effect.void,
+        runbook
+          ? watched.reload(mode === "runbook" ? "held" : "read")
+          : folder
+            ? (watched.folderChanged?.() ?? Effect.void)
+            : Effect.void,
       )
     })
 
@@ -93,34 +128,43 @@ export const watchSession = (
             onSuccess: (head) => head.truncated || head.text !== watched.source(),
           })
         : Effect.succeed(false),
-      (runbook) => ({ runbook, paths: [...watched.files().keys()] }),
+      (runbook) => ({ runbook, paths: [...watched.files().keys()], folder: folderWatched() }),
     )
 
     const watchOnce = Effect.suspend(() => {
       const after = watched.sequence()
-      const set = watchSetOf(watched.runbook, watched.files())
+      const set = watchSetOf(watched.runbook, watched.files(), folderWatched())
       const watches = [
-        fs.watch([...set.shallow], { depth: 0 }),
+        ...(set.shallow.length === 0 ? [] : [fs.watch([...set.shallow], { depth: 0 })]),
         ...(set.deep.length === 0 ? [] : [fs.watch([...set.deep])]),
+        ...(set.folder
+          ? [
+              fs.watch([path.dirname(watched.runbook)], {
+                depth: RUNBOOK_FILE_LIMITS.depth,
+                skipNames: [...NOT_COPIED],
+              }),
+            ]
+          : []),
       ]
       let starting = watches.length
       const seen = Stream.mergeAll(watches, { concurrency: "unbounded" }).pipe(
         Stream.mapEffect((event) =>
           event.type !== "ready"
-            ? Effect.succeed(touched(event, watched.runbook, watched.files()))
+            ? Effect.succeed(touched(event, watched.runbook, watched.files(), set.folder))
             : --starting === 0
               ? changedBeforeReady
-              : Effect.succeed({ runbook: false, paths: [] }),
+              : Effect.succeed({ runbook: false, paths: [], folder: false }),
         ),
-        Stream.filter((news) => (reloads && news.runbook) || news.paths.length > 0),
+        Stream.filter((news) => (reloads && news.runbook) || news.paths.length > 0 || news.folder),
         Stream.tap((news) =>
           Effect.sync(() => {
             if (reloads && news.runbook) batch.runbook = true
+            if (news.folder) batch.folder = true
             for (const named of news.paths) batch.paths.add(named)
           }),
         ),
       )
-      const waiting = batch.runbook || batch.paths.size > 0
+      const waiting = batch.runbook || batch.folder || batch.paths.size > 0
       const saves = (waiting ? Stream.concat(Stream.succeed(undefined), seen) : seen).pipe(
         Stream.debounce(WATCH_DEBOUNCE),
         Stream.as("take" as const),
@@ -131,7 +175,7 @@ export const watchSession = (
         nextSequence = envelope.sequence + 1
         return (
           (dropped || envelope.event._tag === "DocumentChanged") &&
-          keyOf(watchSetOf(watched.runbook, watched.files())) !== keyOf(set)
+          keyOf(watchSetOf(watched.runbook, watched.files(), folderWatched())) !== keyOf(set)
         )
       }).pipe(Stream.as("watchAgain" as const))
       return Stream.merge(saves, renamed).pipe(

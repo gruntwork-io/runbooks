@@ -221,7 +221,8 @@ export const COPY_SKIPPED_DIRS = [
   ".direnv",
 ] as const
 
-const NOT_COPIED: ReadonlySet<string> = new Set([...VCS_DIRS, ...COPY_SKIPPED_DIRS])
+/** The names of the folders a script's copy leaves out, at any depth. */
+export const NOT_COPIED: ReadonlySet<string> = new Set([...VCS_DIRS, ...COPY_SKIPPED_DIRS])
 
 export interface LeftOut {
   readonly path: string

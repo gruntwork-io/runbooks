@@ -681,14 +681,22 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                   session: Session,
                   held: () => ReadonlyMap<RunbookPath, FileFact>,
                   source: () => string,
+                  copied: () => boolean,
                 ) =>
                   watchSession(mode, {
                     runbook: file,
                     files: held,
+                    copied,
                     source,
                     sequence: () => session.view().sequence,
                     events: session.events,
                     filesChanged: (paths) => filesChangedOf(session, paths),
+                    folderChanged: () =>
+                      session.reloadFolder(
+                        readRunbookFolder(path.dirname(file), { homeFolder }).pipe(
+                          Effect.provideContext(fileSystem),
+                        ),
+                      ),
                     reload: (from) => reloadOf(session, from),
                     unwatched: session.unwatched,
                   }).pipe(Effect.provideContext(fileSystem)),

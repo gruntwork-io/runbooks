@@ -42,6 +42,19 @@ export const watchErrorOf = (err: unknown): FileWatchError | FileWatchLimitError
     ? new FileWatchLimitError({ cause: err })
     : new FileWatchError({ cause: err })
 
+/** True for a path with a skipped name below every watched root it is in. */
+const skippedBy =
+  (roots: ReadonlyArray<string>, names: ReadonlySet<string>) =>
+  (at: string): boolean => {
+    const within = roots
+      .map((root) => path.relative(root, at))
+      .filter((relative) => !relative.startsWith("..") && !path.isAbsolute(relative))
+    return (
+      within.length > 0 &&
+      within.every((relative) => relative.split(path.sep).some((name) => names.has(name)))
+    )
+  }
+
 /** Opened with O_NONBLOCK: a named pipe's open would otherwise wait for a writer. */
 export async function readUpTo(filePath: string, maxBytes: number): Promise<FileHead> {
   const handle = await fs.open(filePath, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0))
@@ -386,6 +399,10 @@ const impl: FileSystemShape = {
             watcher = chokidarWatch(paths, {
               ignoreInitial: true,
               ...(options?.depth !== undefined && { depth: options.depth }),
+              ...(options?.skipNames !== undefined && {
+                followSymlinks: false,
+                ignored: skippedBy(paths, new Set(options.skipNames)),
+              }),
             })
 
             const handler = (type: FileChangeEvent["type"]) => (filePath: string) => {

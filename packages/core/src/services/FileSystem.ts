@@ -37,6 +37,8 @@ export type WatchEvent = { readonly type: "ready" } | FileChangeEvent
 
 export interface WatchOptions {
   readonly depth?: number
+  /** Names of entries below a watched path, at any depth, that the watch neither descends into nor reports. With it the watch also doesn't follow symbolic links, so it holds what a copy of the folder holds. */
+  readonly skipNames?: ReadonlyArray<string>
 }
 
 export interface FolderUse {
