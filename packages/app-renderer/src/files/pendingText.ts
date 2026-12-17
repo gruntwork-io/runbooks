@@ -185,6 +185,7 @@ const WHY = {
   lastRunFailed: "The block's last run failed, so auto-accept doesn't write these changes.",
   autoAcceptOff: "Auto-accept is off, so the template's changes wait for you.",
   agentChange: "An AI agent changed the values this block reads.",
+  blockReset: "The block was reset, so its changes wait until you run it or accept them.",
   noPersonChange:
     "The values it reads didn't change: a file it wrote changed on disk, the runbook changed, or the session opened again.",
 } as const
@@ -194,6 +195,7 @@ const WAITS_BECAUSE = {
   lastRunFailed: undefined,
   autoAcceptOff: undefined,
   agentChange: "an agent's change never writes until you accept it",
+  blockReset: undefined,
   noPersonChange: "nothing writes until you accept it",
 } as const
 
@@ -277,6 +279,7 @@ const WAITS_LINE = {
   lastRunFailed: (count: string) => `The last run failed: ${count}.`,
   autoAcceptOff: (count: string) => `${count}: Auto-accept is off.`,
   agentChange: (count: string) => `An AI agent changed the values: ${count} for you.`,
+  blockReset: (count: string) => `The block was reset: ${count}.`,
   noPersonChange: (count: string) => `The values it reads didn't change: ${count} for you.`,
 } as const
 
