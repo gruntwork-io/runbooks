@@ -1,5 +1,5 @@
 import { Redacted, Result, Schema } from "effect"
-import { BlockId, type BlockOutputs, type TaskValues } from "@runbooks/blocks-core/contract"
+import { BlockId, type TaskReads } from "@runbooks/blocks-core/contract"
 import { type FieldValue, isTemplateTrue, templateText } from "@runbooks/blocks-core/form"
 import { maskOutput } from "../domain/exec/outputValues.ts"
 
@@ -460,11 +460,7 @@ const isReference = (operand: Operand): operand is Reference => operand._tag !==
 const operandsOf = (condition: Condition): ReadonlyArray<Operand> =>
   condition._tag === "Set" ? [condition.operand] : [condition.left, condition.right]
 
-export interface ValueSources {
-  readonly values: TaskValues
-  readonly outputs: BlockOutputs
-  readonly notDone?: ReadonlySet<string>
-}
+export type ValueSources = Pick<TaskReads, "values" | "outputs" | "notDone">
 
 export function valueAt(
   value: FieldValue | undefined,
