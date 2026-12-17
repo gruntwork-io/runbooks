@@ -3,10 +3,17 @@ import { EngineProtocol, takenInInstructionMode } from "./protocol.ts"
 
 type Asked = Parameters<typeof takenInInstructionMode>[0]
 
-const REFUSED = ["ActOnCredential", "CancelBlock", "Lookup", "ResetBlock", "RunBlock"]
+const REFUSED = [
+  "AcceptNextFiles",
+  "ActOnCredential",
+  "CancelBlock",
+  "Lookup",
+  "ResetBlock",
+  "RunBlock",
+]
 
 describe("instruction mode's rule", () => {
-  it("refuses a run, a cancel, a reset, a credential action and a lookup, and takes every other request", () => {
+  it("refuses a run, an accept of next files, a cancel, a reset, a credential action and a lookup, and takes every other request", () => {
     const tags = [...EngineProtocol.requests.keys()].filter((tag) => tag !== "ResolveApproval")
     expect(tags.length).toBeGreaterThan(50)
     const refused = tags.filter((tag) => !takenInInstructionMode({ _tag: tag } as Asked))
@@ -32,6 +39,7 @@ describe("instruction mode's rule", () => {
       "ReviewGeneratedFiles",
       "GetBlock",
       "GetNextFiles",
+      "KeepNextFiles",
       "ChangeSettings",
     ] as const)
       expect([_tag, takenInInstructionMode({ _tag })]).toEqual([_tag, true])

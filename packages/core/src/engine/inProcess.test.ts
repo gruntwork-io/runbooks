@@ -81,6 +81,7 @@ import {
   LIMITS,
   type LoginPathState,
   MarkdownNotPreviewed,
+  NextFilesVersion,
   PERSON_ONLY,
   SessionId,
   type SessionView,
@@ -2373,6 +2374,11 @@ describe("the in-process transport's caller", () => {
   })
 })
 
+const namedFiles = {
+  nextFilesVersion: Schema.decodeSync(NextFilesVersion)("0".repeat(32)),
+  files: ["main.txt"] as const,
+}
+
 const everyCommand = (agent: EngineClient, view: SessionView) => {
   const { session } = view
   const block = (id: string) => ({ session, block: blockId(id) })
@@ -2422,6 +2428,8 @@ const everyCommand = (agent: EngineClient, view: SessionView) => {
     }),
     ConfirmValues: agent.ConfirmValues(block("config")),
     RunBlock: agent.RunBlock(block("greet")),
+    AcceptNextFiles: agent.AcceptNextFiles({ ...block("greet"), ...namedFiles }),
+    KeepNextFiles: agent.KeepNextFiles({ ...block("greet"), ...namedFiles }),
     CancelBlock: agent.CancelBlock(block("hang")),
     ResetBlock: agent.ResetBlock(block("greet")),
     ReloadFiles: agent.ReloadFiles({ ...block("greet"), hash: view.trust.hash }),
@@ -3054,6 +3062,8 @@ const UNUSED = {
   TickItem: unused,
   ConfirmValues: unused,
   RunBlock: unused,
+  AcceptNextFiles: unused,
+  KeepNextFiles: unused,
   CancelBlock: unused,
   ResetBlock: unused,
   ReloadFiles: unused,

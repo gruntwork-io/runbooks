@@ -1277,7 +1277,7 @@ describe("a task's next files", () => {
 })
 
 describe("auto-accept", () => {
-  const ON: SettingsChange = { autoAccept: true }
+  const ON: SettingsChange = { autoAccept: true, editedFiles: "ask" }
 
   // Auto-accept decides under the session's lock, so a person's Confirm queued after it returns after that.
   const settled = (rb: Effect.Success<ReturnType<typeof opened>>, not?: NextFilesState) =>
@@ -1332,7 +1332,7 @@ describe("auto-accept", () => {
         expect(rb.listed(held)).toEqual([
           ["main.txt", "modified", ["deletion mine", "addition two"]],
         ])
-        expect([held.files[0]?.edited, held.edited, held.total]).toEqual([true, 1, 1])
+        expect([held.files[0]?.edited, held.edited, held.total]).toEqual(["changed", 1, 1])
         yield* rb.set({ extra: "g" })
         const again = yield* settled(rb, yield* rb.state)
         expect([yield* rb.read("main.txt"), yield* rb.read("extra.txt")]).toEqual(["mine\n", "g\n"])
@@ -1367,7 +1367,7 @@ describe("auto-accept", () => {
           "two\n",
         ])
         expect(rb.listed(held)).toEqual([["extra.txt", "deleted", ["deletion mine"]]])
-        expect(held.files[0]?.edited).toBe(true)
+        expect(held.files[0]?.edited).toBe("changed")
         yield* rb.start(held.version)
         yield* rb.wait
         expect(yield* rb.exists("extra.txt")).toBe(false)
@@ -1489,7 +1489,7 @@ describe("auto-accept", () => {
         expect(rb.listed(after)).toEqual([
           ["extra.txt", "modified", ["deletion theirs", "addition e"]],
         ])
-        expect(after.files[0]?.edited).toBe(true)
+        expect(after.files[0]?.edited).toBe("wasThere")
       }),
       ON,
       machine,
@@ -1984,7 +1984,7 @@ describe("auto-accept", () => {
         ON,
         machine,
       )
-      expect(listed).toEqual([ended, [["extra.txt", "deleted", ["deletion e"]]], [true], 0])
+      expect(listed).toEqual([ended, [["extra.txt", "deleted", ["deletion e"]]], ["untracked"], 0])
     }
   })
 
@@ -2127,7 +2127,7 @@ describe("auto-accept", () => {
         yield* rb.set({ main: "two", extra: "" })
         const next = yield* settled(rb)
         expect([rb.listed(next).map(([at]) => at), next.files.map(({ edited }) => edited)]).toEqual(
-          [["main.txt"], [true]],
+          [["main.txt"], ["wasThere"]],
         )
       }),
       ON,
@@ -2175,7 +2175,7 @@ describe("auto-accept", () => {
         expect([saved.length, held.edited, held.files.map(({ edited }) => edited)]).toEqual([
           1,
           2,
-          [true, true],
+          ["untracked", "untracked"],
         ])
       }),
       ON,

@@ -5,7 +5,7 @@ import { LIMITS, NextFiles, type NextFile } from "../../engine/protocol.ts"
 import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
 import { caseFoldingFileSystem } from "../../test-utils/CaseFoldingFileSystem.ts"
 import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
-import { type NextFilesRead, type Owned, readNextFiles } from "./nextFiles.ts"
+import { NO_FILE_HASH, type NextFilesRead, type Owned, readNextFiles } from "./nextFiles.ts"
 
 const RENDERED = "/tmp/runbooks-next-1"
 const OUTPUT = "/work/s1/generated"
@@ -36,12 +36,13 @@ const owns = (files: Record<string, string>): Owned =>
 
 const NONE: Owned = new Map()
 
-const readOn = (fs: FileSystemShape, owned: Owned = NONE): Promise<NextFilesRead> =>
+const readOn = (fs: FileSystemShape, owned: Owned = NONE, cut = false): Promise<NextFilesRead> =>
   Effect.runPromise(
-    readNextFiles(RENDERED, OUTPUT, owned).pipe(Effect.provide(Layer.succeed(FileSystem, fs))),
+    readNextFiles(RENDERED, OUTPUT, owned, cut).pipe(Effect.provide(Layer.succeed(FileSystem, fs))),
   )
 
-const read = (folders: Folders, owned: Owned = NONE) => readOn(fileSystem(folders), owned)
+const read = (folders: Folders, owned: Owned = NONE, cut = false) =>
+  readOn(fileSystem(folders), owned, cut)
 
 const listed = (next: NextFilesRead) =>
   next.files.map((file) => [file.path, file.change, file.diff._tag])
@@ -100,8 +101,8 @@ describe("a task's next files", () => {
     expect(lines(next.files[2])).toEqual(["addition output {}"])
     expect(next.removed).toEqual(["old.tf"])
     expect(next.writes).toEqual(["main.tf", "vpc/outputs.tf"])
-    expect(next.edited).toEqual([])
-    expect(next.files.some((file) => file.edited === true)).toBe(false)
+    expect([next.edited, next.sides]).toEqual([[], new Map()])
+    expect(next.files.some((file) => file.edited !== undefined)).toBe(false)
     expect(next.rendered).toEqual(
       owns({
         "main.tf": 'region = "eu-west-1"\nname = "vpc"\n',
@@ -185,6 +186,7 @@ describe("a task's next files", () => {
       writes: [],
       removed: [],
       edited: [],
+      sides: new Map(),
       rendered: owns(same),
       disk: next.disk,
     })
@@ -224,14 +226,24 @@ describe("a task's next files", () => {
       "deletion # mine",
       "addition region = eu",
     ])
-    expect([after.edited, after.files[0]?.edited]).toEqual([["main.tf"], true])
+    expect([after.edited, after.files[0]?.edited, after.sides]).toEqual([
+      ["main.tf"],
+      "changed",
+      new Map([
+        ["main.tf", { rendered: sha256("region = eu\n"), disk: sha256("region = us\n# mine\n") }],
+      ]),
+    ])
     expect(decodes(after).edited).toBe(1)
     await Effect.runPromise(fs.writeFile(`${OUTPUT}/main.tf`, "region = us\n"))
     expect((await readOn(fs, owned)).edited).toEqual([])
     await Effect.runPromise(fs.rm(`${OUTPUT}/main.tf`))
     const removed = await readOn(fs, owned)
     expect(listed(removed)).toEqual([["main.tf", "created", "Lines"]])
-    expect([removed.edited, removed.files[0]?.edited]).toEqual([[], undefined])
+    expect([removed.edited, removed.files[0]?.edited, removed.sides]).toEqual([
+      ["main.tf"],
+      "deleted",
+      new Map([["main.tf", { rendered: sha256("region = eu\n"), disk: "absent" }]]),
+    ])
     expect(removed.disk).not.toBe(after.disk)
   })
 
@@ -262,12 +274,76 @@ describe("a task's next files", () => {
       ["theirs.tf", "modified", "Lines"],
     ])
     expect(next.edited).toEqual(["gone.tf", "mine.tf", "theirs.tf"])
-    expect(next.files.map((file) => file.edited === true)).toEqual([true, true, false, false, true])
+    expect(next.files.map((file) => file.edited)).toEqual([
+      "changed",
+      "changed",
+      undefined,
+      undefined,
+      "wasThere",
+    ])
     expect([next.writes, next.removed]).toEqual([
       ["mine.tf", "same.tf", "theirs.tf"],
       ["gone.tf", "old.tf"],
     ])
     expect(decodes(next).edited).toBe(3)
+  })
+
+  it("says why each file there is edited: one the block wrote and a person changed, one there before it, one it holds under the zero hash, and, past a cut ownership, one it doesn't own", async () => {
+    const folders = {
+      rendered: { "mine.tf": "render\n", "theirs.tf": "render\n", "seeded.tf": "render\n" },
+      output: {
+        "mine.tf": "a person's\n",
+        "theirs.tf": "there before\n",
+        "seeded.tf": "written by whom, untold\n",
+      },
+    }
+    const owned = new Map([
+      ["mine.tf", sha256("as written\n")],
+      ["seeded.tf", NO_FILE_HASH],
+    ])
+    const whole = await read(folders, owned)
+    const cut = await read(folders, owned, true)
+    expect(
+      [whole, cut].map((next) => next.files.map(({ path, edited }) => [path, edited])),
+    ).toEqual([
+      [
+        ["mine.tf", "changed"],
+        ["seeded.tf", "untracked"],
+        ["theirs.tf", "wasThere"],
+      ],
+      [
+        ["mine.tf", "changed"],
+        ["seeded.tf", "untracked"],
+        ["theirs.tf", "untracked"],
+      ],
+    ])
+    expect([cut.edited, Array.from(cut.sides.keys()), decodes(cut).edited]).toEqual([
+      ["mine.tf", "seeded.tf", "theirs.tf"],
+      ["mine.tf", "seeded.tf", "theirs.tf"],
+      3,
+    ])
+  })
+
+  it("lists a file the block wrote that is gone from its output folder as deleted, a person's edit, and as a plain create once the whole folder is gone", async () => {
+    const owned = owns({ "a.txt": "a\n", "b.txt": "b\n" })
+    const rendered = { "a.txt": "a\n", "b.txt": "b\n" }
+    const gone = await read({ rendered, output: { "b.txt": "b\n" } }, owned)
+    const folderless = await readOn(testFileSystem(under(RENDERED, rendered), [RENDERED]), owned)
+    expect(
+      [gone, folderless].map((next) => [
+        next.files.map(({ path, change, edited }) => [path, change, edited]),
+        next.edited,
+      ]),
+    ).toEqual([
+      [[["a.txt", "created", "deleted"]], ["a.txt"]],
+      [
+        [
+          ["a.txt", "created", undefined],
+          ["b.txt", "created", undefined],
+        ],
+        [],
+      ],
+    ])
   })
 
   it("compares a file past `maxNextFileBytes` by its hash: one the same is not listed, one that differs is, with no lines", async () => {
@@ -351,7 +427,7 @@ describe("a task's next files", () => {
         additions: 0,
         deletions: 0,
         diff: { _tag: "Unreadable", reason: "It is not a file." },
-        edited: true,
+        edited: "wasThere",
       },
       {
         path: "gone.tf",
@@ -366,7 +442,7 @@ describe("a task's next files", () => {
         additions: 0,
         deletions: 0,
         diff: { _tag: "Unreadable", reason: "It leads outside its folder." },
-        edited: true,
+        edited: "wasThere",
       },
     ])
     expect(next.removed).toEqual([])
