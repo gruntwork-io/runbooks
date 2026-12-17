@@ -2631,11 +2631,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     if (seed === undefined || !("seeded" in seed)) return
     const run = runAt(index)
     if (run !== undefined) {
-      if (run.written === seed) run.written = turned
+      run.written = turned
       return
     }
     const record = records.get(index)
-    if (record?.wrote?.written === seed) record.wrote = { ...record.wrote, written: turned }
+    if (record?.wrote !== undefined) record.wrote = { ...record.wrote, written: turned }
   }
   const formNowAt = (index: number): Form | undefined => records.get(index)?.form?.now
   let nextRequestOrder = 0
