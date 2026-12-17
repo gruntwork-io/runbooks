@@ -1576,7 +1576,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         cites: [
           {
             file: "e2e/template.spec.ts",
-            test: "once generated, a changed input shows what Update would change, writes nothing, and Update writes it",
+            test: "with auto-accept off, a changed input waits: the block says so, the Pending tab shows what it would write, and Accept all writes it",
             asserts: [
               "await expect(mainTf.locator('tr[data-kind=\"addition\"] .files-diff-text')).toHaveText([",
               '/^ *Name *= "edge"$/,',
@@ -1585,8 +1585,9 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
           },
           {
             file: "e2e/template.spec.ts",
-            test: "once generated, a changed input shows what Update would change, writes nothing, and Update writes it",
-            asserts: 'expect(fs.readFileSync(main, "utf8")).toContain(\'Name        = "edge"\')',
+            test: "once generated, a changed input writes its files at once, as auto-accept is on by default",
+            asserts:
+              'await expect.poll(() => fs.readFileSync(main, "utf8")).toContain(\'Name        = "edge"\')',
           },
         ],
       },

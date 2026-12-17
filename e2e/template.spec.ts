@@ -67,7 +67,7 @@ test.describe("Template in the window", () => {
     },
   )
 
-  test("once generated, a changed input shows what Update would change, writes nothing, and Update writes it", async ({
+  test("once generated, a changed input writes its files at once, as auto-accept is on by default", async ({
     launch,
     userDataDir,
   }) => {
@@ -77,20 +77,45 @@ test.describe("Template in the window", () => {
     await trust(page)
     await vpc.getByRole("button", { name: "Generate" }).click()
     await expect(vpc).toHaveAttribute("data-outcome", "success")
-    const note = vpc.locator(".next-files-note")
-    await expect(note).toHaveText(
-      /^Nothing to update: the files in .+ are as it would write them\.$/,
-    )
+    const wrote = vpc.getByRole("region", { name: "What the block wrote" })
+    await expect(wrote.getByRole("status")).toHaveText(["Wrote 2 filesChanged files"])
     await expect(vpc.getByRole("button", { name: "Update" })).toHaveCount(0)
     const [written] = writtenNamed(userDataDir, "main.tf")
     const main = path.join(userDataDir, written!)
 
     await vpc.getByRole("textbox", { name: "Vpc Name" }).fill("edge")
-    const changes = vpc.getByRole("region", { name: "What Update would change" })
-    await expect(changes.locator(".next-files-summary")).toHaveText(
-      /^Update would change 2 files in .+:$/,
+    await expect.poll(() => fs.readFileSync(main, "utf8")).toContain('Name        = "edge"')
+    await expect(wrote.getByRole("status")).toHaveText(["Wrote 2 filesChanged files"])
+    await expect(vpc.getByRole("button", { name: "Accept all" })).toHaveCount(0)
+  })
+
+  test("with auto-accept off, a changed input waits: the block says so, the Pending tab shows what it would write, and Accept all writes it", async ({
+    launch,
+    userDataDir,
+  }) => {
+    const { page } = await launch({ args: [GENERATE] })
+    await expectCleanRunbook(page)
+    const vpc = page.locator("#runbook-block-vpc")
+    await trust(page)
+    await page.getByRole("button", { name: "Menu" }).click()
+    const autoAccept = page.getByRole("menuitemcheckbox", { name: "Auto-accept" })
+    await expect(autoAccept).toBeChecked()
+    await autoAccept.click()
+    await vpc.getByRole("button", { name: "Generate" }).click()
+    await expect(vpc).toHaveAttribute("data-outcome", "success")
+    const [written] = writtenNamed(userDataDir, "main.tf")
+    const main = path.join(userDataDir, written!)
+
+    await vpc.getByRole("textbox", { name: "Vpc Name" }).fill("edge")
+    const waits = vpc.locator('.block-written-row[data-tone="waits"]')
+    await expect(waits).toHaveText("2 changes wait: Auto-accept is off.Accept all")
+    const files = page.getByRole("complementary", { name: "Files" })
+    await files.getByRole("button", { name: /^Pending/ }).click()
+    const pending = files.getByRole("region", { name: /^Pending in / })
+    await expect(pending.locator(".pending-why")).toHaveText(
+      "Auto-accept is off, so the template's changes wait for you.Accept all",
     )
-    const mainTf = changes.getByTestId("next-file-main.tf")
+    const mainTf = pending.getByTestId("pending-file-vpc-main.tf")
     await expect(mainTf.locator('tr[data-kind="addition"] .files-diff-text')).toHaveText([
       /^ *Name *= "edge"$/,
     ])
@@ -99,8 +124,11 @@ test.describe("Template in the window", () => {
     ])
     expect(fs.readFileSync(main, "utf8")).toContain('Name        = "main"')
 
-    await vpc.getByRole("button", { name: "Update" }).click()
-    await expect(note).toHaveText(/^Nothing to update: /)
+    await vpc.getByRole("button", { name: "Accept all" }).click()
+    await expect(waits).toHaveCount(0)
+    await expect(files.getByRole("status")).toHaveText(
+      "Nothing waits. Changes a block has not written yet, and files held for you, appear here.",
+    )
     expect(fs.readFileSync(main, "utf8")).toContain('Name        = "edge"')
   })
 
