@@ -1854,8 +1854,9 @@ describe("GitPullRequest's run", () => {
     ])
     for (const result of [notFound, lookupFailed]) {
       expect(result.failure).toBeUndefined()
+      expect(result.warnings).toHaveLength(1)
       expect(result.events.slice(-2)).toEqual([
-        { _tag: "Warning", message: result.warnings[0] },
+        ...result.warnings.map((message) => ({ _tag: "Warning" as const, message })),
         { _tag: "CheckedOut", branch: "add-vpc" },
       ])
       expect(result.events.filter((event) => event._tag === "CheckedOut")).toHaveLength(1)
