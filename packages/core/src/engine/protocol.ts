@@ -1928,7 +1928,7 @@ export const NextFile = Schema.Struct({
   additions: LineCount,
   deletions: LineCount,
   diff: NextFileDiff,
-  edited: Schema.optionalKey(Schema.Literals(["changed", "wasThere", "untracked"])),
+  edited: Schema.optionalKey(Schema.Literals(["changed", "wasThere", "untracked", "deleted"])),
   state: Schema.optionalKey(Schema.Literals(["held", "kept"])),
 })
 export type NextFile = typeof NextFile.Type

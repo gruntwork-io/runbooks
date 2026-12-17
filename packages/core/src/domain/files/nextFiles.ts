@@ -146,8 +146,14 @@ const renderedFiles = (rendered: string) =>
     return found.sort(byCodeUnit)
   })
 
-const editedOn = (owned: Owned, cut: boolean, at: string, disk: Side): NextFile["edited"] => {
-  if (disk._tag === "Absent") return undefined
+const editedOn = (
+  owned: Owned,
+  cut: boolean,
+  at: string,
+  disk: Side,
+  folderExists: boolean,
+): NextFile["edited"] => {
+  if (disk._tag === "Absent") return folderExists && owned.has(at) ? "deleted" : undefined
   const hash = owned.get(at)
   if (hash === undefined) return cut ? "untracked" : "wasThere"
   return disk._tag === "Read" && hash === disk.hash ? undefined : "changed"
@@ -178,6 +184,7 @@ export const readNextFiles = (
     const removed: string[] = []
     const edited: string[] = []
     const sides = new Map<string, Sides>()
+    const folderExists = yield* fs.exists(output)
     const hashes = new Map<string, string>()
     const digest = createHash("sha256")
     let total = 0
@@ -216,7 +223,7 @@ export const readNextFiles = (
       if (!gives) {
         if (disk._tag !== "Read") continue
         removed.push(at)
-        list(at, "deleted", { _tag: "Absent" }, disk, editedOn(owned, cut, at, disk))
+        list(at, "deleted", { _tag: "Absent" }, disk, editedOn(owned, cut, at, disk, folderExists))
         continue
       }
       const rendering = yield* sideOf(rendered, path.join(rendered, ...at.split("/")))
@@ -228,7 +235,7 @@ export const readNextFiles = (
         disk._tag === "Absent" ? "created" : "modified",
         rendering,
         disk,
-        editedOn(owned, cut, at, disk),
+        editedOn(owned, cut, at, disk, folderExists),
       )
     }
     return {
