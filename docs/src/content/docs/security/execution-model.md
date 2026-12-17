@@ -102,7 +102,7 @@ Every script Runbooks runs is text it holds. The ways of opening a runbook diffe
 
 ### Opening a runbook
 
-Without `--watch`, Runbooks reads the runbook and its files, and the rest of the runbook's folder, once, when the runbook opens. A change to `runbook.mdx` afterwards doesn't run until you open the runbook again or choose **View > Reload**, which reads `runbook.mdx` and every file its blocks name again, and asks you to [trust](#trust) the runbook again if anything changed. While a block runs, **View > Reload** waits until none does, and the window says which blocks it waits for. A change to a file a block names shows on that block, and runs only once you [reload it](#reloading-a-changed-file) from the block, or reload the whole runbook. This is the mode for consumers who want to run exactly what the author wrote.
+Without `--watch`, Runbooks reads the runbook and its files, and the rest of the runbook's folder, once, when the runbook opens. A change to `runbook.mdx` afterwards doesn't run until you open the runbook again or choose **View > Reload**, which reads `runbook.mdx`, every file its blocks name and the rest of the runbook's folder again, and asks you to [trust](#trust) the runbook again if `runbook.mdx` or a file its blocks name changed. While a block runs, **View > Reload** waits until none does, and the window says which blocks it waits for. A change to a file a block names shows on that block, and runs only once you [reload it](#reloading-a-changed-file) from the block, or reload the whole runbook. This is the mode for consumers who want to run exactly what the author wrote.
 
 ### Watch mode
 
