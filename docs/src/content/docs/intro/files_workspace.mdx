@@ -13,6 +13,8 @@ The files workspace is the panel on the right side of the Runbooks window, label
 
 Drag the divider between the runbook and the workspace to change how wide each one is, or focus it and press the left and right arrow keys. The runbook stays at least 400 pixels wide, and the workspace keeps at least 27rem. Runbooks keeps the width in its settings, so it comes back the next time you open the app. Double-click the divider to put back the default widths.
 
+A tree of the files stands left of the viewer in each tab: **Generated files**, **All files**, **Changed files** and **Pending**. It is 225 pixels wide. Drag the divider between the tree and the viewer to change its width from 150 to 400 pixels, or focus the divider and press the left and right arrow keys, and double-click it to put back 225. The viewer keeps at least 160 pixels. The button at the top right of the tree hides it, and the button at the top left of the viewer shows it again. The tree keeps its width, and whether it is hidden, as you switch tabs.
+
 Each file shows its text with its lines numbered. Files in HCL (`.tf`, `.tofu`, `.tfvars`, `.hcl`), JSON, YAML, shell, Markdown, TypeScript, Go and Python are syntax colored, by their file extension. A file shows its text at once and takes its colors a moment later, found away from the window so the window keeps answering. Other files show as plain text, and so do a file of more than 8,192 characters or with a line of more than 1,000 characters (counted in UTF-16 code units, so a character outside the Basic Multilingual Plane, such as an emoji, counts as two), and a file whose colors take more than a second to find. The generated files you have open are colored up to 32,768 characters in all, in the order the workspace lists them. A file that would pass that total shows as plain text, and smaller files after it can still be colored. Folded files don't count toward the total. Coloring them takes at most three seconds in all each time a block writes them; past that, the files left show as plain text.
 
 The workspace starts hidden and opens by itself the first time the runbook generates a file or adds a repository. Hide it with the button at its top right, and bring it back with **Show generated files** at the top right of the runbook. In a window narrower than 1250 pixels, the runbook and the workspace take turns: the **Markdown** and **Code** buttons above them switch between them.
@@ -33,7 +35,7 @@ The [Template](/authoring/blocks/template/) and [TemplateInline](/authoring/bloc
 <Template id="vpc-setup" path="templates/vpc" />
 ```
 
-A Template writes its files when you click **Generate**. Once it has generated, its button reads **Update**: after you change its inputs, the block lists the files Update would add, change and remove, and writes them when you click it.
+A Template writes its files when you click **Generate**. Once it has generated, a change you make to its inputs writes the files again at once, while **Auto-accept** is on in the **Menu**'s **Template changes** section, as it is by default. A change an AI agent makes, and every change with **Auto-accept** off, waits in the [**Pending** tab](#pending-changes) until you accept it. The block says what it wrote, such as **Wrote 3 files**, with a **Changed files** link to them here.
 
 ### Command and Check blocks with $GENERATED_FILES
 
@@ -51,7 +53,7 @@ Files written to `$GENERATED_FILES` appear in the workspace when the script exit
 
 ### Reviewing changed files
 
-The workspace highlights each generated file that changed since you last reviewed it. A Template you have already generated shows what Update would change when you change an input, and writes only when you click **Update**, so the highlights show what Update did to the files.
+The workspace highlights each generated file that changed since you last reviewed it. When a Template you have already generated writes its files again, the highlights show what the block changed in them.
 
 - In the file tree, a file marked **A** was added and a file marked **M** was modified. A dot next to a folder means a file inside it changed.
 - In the code, the file has a colored border and an **Added** or **Modified** label with its count of added and removed lines. The changed lines are highlighted, and a red line marks where lines were removed.
@@ -76,7 +78,7 @@ Runbooks writes generated files to a `generated/` folder inside the runbook's [s
       - outputs.tf
 </FileTree>
 
-The files workspace shows the folder as `session/generated`, with its full path when you hover over it, and the copy button next to it copies the full path, ready to paste into a shell. Below it, a tree lists the folder's files, folders first and each folder closed until you click it, and the workspace shows each file's text. Opening the runbook again resumes the same session, so the files are still there. This holds for a [remote runbook](/commands/open/#remote-sources) too: only its clone is temporary.
+The files workspace shows the folder as `session/generated`, with its full path when you hover over it, and the copy button next to it copies the full path, ready to paste into a shell. At its left, a tree lists the folder's files, folders first and each folder closed until you click it, and the viewer shows each file's text. Opening the runbook again resumes the same session, so the files are still there. This holds for a [remote runbook](/commands/open/#remote-sources) too: only its clone is temporary.
 
 ### What the workspace shows of a file
 
@@ -123,7 +125,7 @@ Below that are the repository's folder, for example `./infra`, with a copy butto
 The **All files** tab shows the repository as it is on disk.
 
 - A tree lists its files and folders, folders first, each folder closed until you click it. Files and folders that git ignores are dimmed.
-- Click a file to show its text below the tree.
+- Click a file to show its text in the viewer.
 
 The workspace reads the open folders and the file you clicked again each time what changed in the repository changes, so an edit shows up here too. An edit only to files git ignores shows up the next time something else changes, or when you switch tabs.
 
@@ -142,6 +144,8 @@ The **Changed files** tab shows what changed in the repository since its last co
 
 A file renamed with `git mv` shows as its old path deleted and its new path added.
 
+A file a Template block kept as you changed it, under **Always use mine**, is listed here too, under **Kept as you changed them** in the tree, each with a grey **Kept** badge, and the tab's summary counts them: "1 kept as you changed it". A card for each shows the template's version, which the block didn't write, under "Yours stays. The template's, not written:". **Use the template's file** on a card writes the template's version and ends the keep. A file you deleted shows "Yours stays deleted."
+
 The workspace reads the changes again after each block runs, and every 3 seconds while the runbook has a repository, so it also shows changes made outside Runbooks, such as in an editor.
 
 #### What the workspace shows of a change
@@ -153,6 +157,23 @@ The workspace lists the first 500 changed files, in path order, and says when th
 If a runbook's `<GitClone>` blocks add more than one repository, a **Repository shown** dropdown at the top of the **Repository** tab takes the place of what the repository has checked out. It lists each repository with its name, its branch, tag or commit, and its folder, and the tab shows the one you pick. Until you pick another, it shows the first one in the runbook that is done, whether by a clone or a [local checkout](/authoring/blocks/gitclone/#using-a-local-checkout).
 
 The dropdown changes only what the workspace shows. Each block works on the repository its `repository` prop names, whichever one the workspace shows: `$REPO_FILES`, `target="worktree"` and a [GitPullRequest](/authoring/blocks/gitpullrequest/) block all follow `repository`, not the dropdown.
+
+## Pending changes
+
+The **Pending** tab lists the changes a Template or TemplateInline block would write and hasn't. It sits beside **Changed files** in the **Repository** tab, and beside the generated files in the **Generated files** tab, and its label shows how many files wait. The count is amber when some are held. A change waits here when:
+
+- **Auto-accept** is off in the **Menu**'s **Template changes** section.
+- An AI agent made the change. It waits whatever **Auto-accept** says, until you accept it.
+- No edit of a value caused it, such as a change that shows when the session opens again or the runbook changes.
+- It is for a file you changed, and **For a file you changed** in the same section is **Ask me**. The file is **Held**.
+
+Each block with changes has its own group: the block's title, the folder, and the tree beside the cards. When the changes wait as a whole, a line says why, such as "Auto-accept is off, so the template's changes wait for you.", with **Accept all**, which writes every change the group has. The status line gives the count, such as "3 changes wait", or "2 files held" when only held files wait. Click a file in the tree to jump to its card. A mark by each file says whether the template adds it (**A**), changes it (**M**) or removes it (**D**), and a held file shows **Held** in its place.
+
+Each card shows the file's lines as a diff, with **Accept** to write that file. For a file the template removes, the card says "The template removes this file.", and **Accept** removes it. A file you changed gets a note, such as "You changed it. Accept writes the template's file over it.", under **Always use the template's**, and under **Always use mine** it is **Kept**, not here. If a file changed since the tab showed it, **Accept** writes nothing, and the tab shows the changes again.
+
+A held card shows your file above the template's, each with its numbered lines, your lines that differ in amber, the template's in green, and how many lines differ. Its buttons are **Keep my file**, which keeps yours and moves it to **Changed files** as **Kept**, and **Use the template's file**, which writes the template's, or, for a file the template no longer renders, **Remove it, as the template does**. A file you deleted shows **Yours: no file** in place of your lines. When two or more files are held, **Use the template's for all** at the group's top writes them all. A file the block can't read shows why, and no lines.
+
+Choosing **Always use the template's** or **Always use mine** in the Menu settles the held files at once: it writes them, or keeps them. Turning **Auto-accept** on accepts the changes that waited from your own edits, and an agent's change still waits.
 
 ## Where Runbooks reads and writes files
 
