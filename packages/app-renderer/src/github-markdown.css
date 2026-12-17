@@ -561,17 +561,6 @@
     color: var(--fgColor-danger);
   }
 
-  .markdown-body .anchor {
-    float: left;
-    padding-right: var(--base-size-4);
-    margin-left: -20px;
-    line-height: 1;
-  }
-
-  .markdown-body .anchor:focus {
-    outline: none;
-  }
-
   .markdown-body p,
   .markdown-body blockquote,
   .markdown-body ul,
@@ -590,35 +579,6 @@
 
   .markdown-body blockquote > :last-child {
     margin-bottom: 0;
-  }
-
-  .markdown-body h1 .octicon-link,
-  .markdown-body h2 .octicon-link,
-  .markdown-body h3 .octicon-link,
-  .markdown-body h4 .octicon-link,
-  .markdown-body h5 .octicon-link,
-  .markdown-body h6 .octicon-link {
-    color: var(--fgColor-default);
-    vertical-align: middle;
-    visibility: hidden;
-  }
-
-  .markdown-body h1:hover .anchor,
-  .markdown-body h2:hover .anchor,
-  .markdown-body h3:hover .anchor,
-  .markdown-body h4:hover .anchor,
-  .markdown-body h5:hover .anchor,
-  .markdown-body h6:hover .anchor {
-    text-decoration: none;
-  }
-
-  .markdown-body h1:hover .anchor .octicon-link,
-  .markdown-body h2:hover .anchor .octicon-link,
-  .markdown-body h3:hover .anchor .octicon-link,
-  .markdown-body h4:hover .anchor .octicon-link,
-  .markdown-body h5:hover .anchor .octicon-link,
-  .markdown-body h6:hover .anchor .octicon-link {
-    visibility: visible;
   }
 
   .markdown-body h1 tt,
@@ -644,15 +604,6 @@
   .markdown-body summary h5,
   .markdown-body summary h6 {
     display: inline-block;
-  }
-
-  .markdown-body summary h1 .anchor,
-  .markdown-body summary h2 .anchor,
-  .markdown-body summary h3 .anchor,
-  .markdown-body summary h4 .anchor,
-  .markdown-body summary h5 .anchor,
-  .markdown-body summary h6 .anchor {
-    margin-left: -40px;
   }
 
   .markdown-body summary h1,
