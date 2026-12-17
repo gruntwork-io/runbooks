@@ -42,6 +42,19 @@ export const watchErrorOf = (err: unknown): FileWatchError | FileWatchLimitError
     ? new FileWatchLimitError({ cause: err })
     : new FileWatchError({ cause: err })
 
+/** True for a path with a skipped name below every watched root it is in. */
+const skippedBy =
+  (roots: ReadonlyArray<string>, names: ReadonlySet<string>) =>
+  (at: string): boolean => {
+    const within = roots
+      .map((root) => path.relative(root, at))
+      .filter((relative) => !relative.startsWith("..") && !path.isAbsolute(relative))
+    return (
+      within.length > 0 &&
+      within.every((relative) => relative.split(path.sep).some((name) => names.has(name)))
+    )
+  }
+
 /** Opened with O_NONBLOCK: a named pipe's open would otherwise wait for a writer. */
 export async function readUpTo(filePath: string, maxBytes: number): Promise<FileHead> {
   const handle = await fs.open(filePath, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0))
@@ -58,6 +71,27 @@ export async function readUpTo(filePath: string, maxBytes: number): Promise<File
       text: buffer.subarray(0, Math.min(length, maxBytes)).toString("utf8"),
       truncated: length > maxBytes,
     }
+  } finally {
+    await handle.close()
+  }
+}
+
+/** Opened without following a link at the last component and without waiting on a pipe. */
+async function readRegularUpTo(filePath: string, upTo: number): Promise<Buffer> {
+  const handle = await fs.open(
+    filePath,
+    fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0) | (fsConstants.O_NOFOLLOW ?? 0),
+  )
+  try {
+    if (!(await handle.stat()).isFile()) throw new Error(`${filePath} is not a regular file`)
+    const buffer = Buffer.allocUnsafe(upTo)
+    let length = 0
+    while (length < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length)
+      if (bytesRead === 0) break
+      length += bytesRead
+    }
+    return Buffer.from(buffer.subarray(0, length))
   } finally {
     await handle.close()
   }
@@ -239,9 +273,10 @@ const impl: FileSystemShape = {
       catch: (err) => mapReadError(err, filePath),
     }),
 
-  readFileBuffer: (filePath: string) =>
+  readFileBuffer: (filePath: string, bounded?: { readonly upTo: number }) =>
     Effect.tryPromise({
-      try: () => fs.readFile(filePath),
+      try: () =>
+        bounded === undefined ? fs.readFile(filePath) : readRegularUpTo(filePath, bounded.upTo),
       catch: (err) => mapReadError(err, filePath),
     }) as Effect.Effect<Buffer, FileNotFoundError | FileReadError>,
 
@@ -386,6 +421,10 @@ const impl: FileSystemShape = {
             watcher = chokidarWatch(paths, {
               ignoreInitial: true,
               ...(options?.depth !== undefined && { depth: options.depth }),
+              ...(options?.skipNames !== undefined && {
+                followSymlinks: false,
+                ignored: skippedBy(paths, new Set(options.skipNames)),
+              }),
             })
 
             const handler = (type: FileChangeEvent["type"]) => (filePath: string) => {

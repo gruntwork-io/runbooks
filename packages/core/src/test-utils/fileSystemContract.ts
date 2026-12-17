@@ -254,7 +254,7 @@ export function fileSystemContract(
       const watching = async (
         fs: FileSystemShape,
         paths: Array<string>,
-        options: { readonly depth?: number },
+        options: { readonly depth?: number; readonly skipNames?: ReadonlyArray<string> },
         steps: ReadonlyArray<
           readonly [change: Effect.Effect<unknown, unknown>, reported: WatchEvent]
         >,
@@ -340,6 +340,49 @@ export function fileSystemContract(
           ])
           expect(reportedPaths(events)).not.toContain(at("other.sh"))
           expect(reportedPaths(events)).not.toContain(at("lib/deep"))
+        },
+        WATCH_TEST_MILLIS,
+      )
+
+      it(
+        "reports nothing under a skipped name at any depth below the watched folder, a folder 16 deep, and a watched folder inside a skipped name",
+        async () => {
+          const { fs, root } = make()
+          const at = (file: string) => path.join(root, "node_modules", "rb", file)
+          const deep = Array.from({ length: 16 }, () => "d").join("/")
+          await Effect.runPromise(
+            Effect.all([
+              fs.mkdir(at("node_modules/pkg"), { recursive: true }),
+              fs.mkdir(at("lib/.git"), { recursive: true }),
+              fs.mkdir(at(`${deep}/d`), { recursive: true }),
+            ]),
+          )
+          const events = await watching(
+            fs,
+            [at("")],
+            { depth: 16, skipNames: ["node_modules", ".git"] },
+            [
+              [
+                Effect.all(
+                  [
+                    fs.writeFile(at("node_modules/pkg/index.js"), "skipped"),
+                    fs.writeFile(at("lib/.git/HEAD"), "skipped"),
+                    fs.writeFile(at(`${deep}/d/too-deep.sh`), "too deep"),
+                    fs.writeFile(at(`${deep}/deepest.sh`), "deep"),
+                  ],
+                  { concurrency: 1 },
+                ),
+                { type: "add", path: at(`${deep}/deepest.sh`) },
+              ],
+              [
+                fs.writeFile(at("lib/helper.sh"), "helper"),
+                { type: "add", path: at("lib/helper.sh") },
+              ],
+            ],
+          )
+          expect(reportedPaths(events)).not.toContain(at("node_modules/pkg/index.js"))
+          expect(reportedPaths(events)).not.toContain(at("lib/.git/HEAD"))
+          expect(reportedPaths(events)).not.toContain(at(`${deep}/d/too-deep.sh`))
         },
         WATCH_TEST_MILLIS,
       )

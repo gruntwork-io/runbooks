@@ -1,5 +1,7 @@
+import { describe, expect, it } from "bun:test"
 import path from "node:path"
 import { Effect } from "effect"
+import { homeFoldersOf } from "./files.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { runbookFilesContract, type Tree, treeEntries } from "../test-utils/runbookFilesContract.ts"
 
@@ -21,7 +23,10 @@ runbookFilesContract("in memory", {
         entry.kind === "link" ? [[at(relative), at(entry.to)]] : [],
       ),
     )
-    const fileSystem = testFileSystem({}, [], links)
+    const specials = entries.flatMap(([relative, entry]) =>
+      entry.kind === "special" ? [at(relative)] : [],
+    )
+    const fileSystem = testFileSystem({}, ["/"], links, specials)
     const made = Effect.gen(function* () {
       for (const [relative, entry] of entries) {
         if (entry.kind === "folder") {
@@ -47,4 +52,19 @@ runbookFilesContract("in memory", {
     })
     return Effect.runPromise(made)
   },
+})
+
+describe("homeFoldersOf", () => {
+  it("holds each of HOME and USERPROFILE that is set and not empty, both when they differ", () => {
+    const of = (environment: Readonly<Record<string, string>>) =>
+      new Set(homeFoldersOf((name) => environment[name]))
+    expect(of({ HOME: "/home/someone", USERPROFILE: "/Users/someone" })).toEqual(
+      new Set(["/home/someone", "/Users/someone"]),
+    )
+    expect(of({ HOME: "/home/someone" })).toEqual(new Set(["/home/someone"]))
+    expect(of({ USERPROFILE: "/Users/someone" })).toEqual(new Set(["/Users/someone"]))
+    expect(of({ HOME: "", USERPROFILE: "/Users/someone" })).toEqual(new Set(["/Users/someone"]))
+    expect(of({ HOME: "", USERPROFILE: "" })).toEqual(new Set())
+    expect(of({})).toEqual(new Set())
+  })
 })

@@ -12,6 +12,7 @@ import {
 } from "effect"
 import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
+import { homeFoldersOf } from "@runbooks/core/document/files"
 import { loadRunbook } from "@runbooks/core/document/load"
 import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import type { GitClient } from "@runbooks/core/services/GitClient"
@@ -99,6 +100,7 @@ const load = <R extends Registry>(file: string, options: TestOptions<R>) =>
   Effect.gen(function* () {
     const parsed = yield* loadRunbook(file, options.registry, {
       appVersion: options.appVersion,
+      homeFolders: homeFoldersOf((name) => options.env[name]),
     }).pipe(
       Effect.catchTags({
         FileNotFoundError: () => Effect.fail<CliFailure>({ _tag: "PathNotFound", path: file }),

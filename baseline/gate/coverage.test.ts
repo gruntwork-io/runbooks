@@ -73,7 +73,8 @@ describe("the block coverage matrix", () => {
   it("names a title its file doesn't hold, a file that isn't there, and a tag that is no block", () => {
     const covers: ReadonlyArray<Interaction> = ["trust"]
     const file = "blocks/command/block.test.ts"
-    const title = "is refused before the session is trusted, having read nothing but the runbook"
+    const title =
+      "is refused before the session is trusted, having written and spawned nothing, and read only inside the runbook's folder, but for the home folder's real path, which it compares the folder with"
     expect(
       ledgerProblems(registry, repoFiles, [
         { tags: ["Command"], covers, file, title: "no such test" },

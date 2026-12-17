@@ -41,6 +41,7 @@ A configuration error stops one block: the runbook opens, and the block shows th
 | [Some test file settings aren't built yet](#some-test-file-settings-arent-built-yet) | Nothing: `runbooks test` fails each test case that uses one |
 | [`envFrom` replaces the `*AuthId` props](#envfrom-replaces-the-authid-props) | A warning |
 | [A script runs as written](#a-script-runs-as-written) | A warning at each `{{ .inputs }}` or `{{ .outputs }}` reference in a script. Nothing for an escape |
+| [A script reads the runbook's files through a copy](#a-script-reads-the-runbooks-files-through-a-copy) | A warning at line 1 of the runbook, when its folder gets no copy or the copy leaves files out |
 | [Variables pass through `$RUNBOOK_ENV`](#variables-pass-through-runbook_env) | Nothing |
 | [A `cd` lasts only for its script](#a-cd-lasts-only-for-its-script) | Nothing |
 | [Credentials reach only the blocks that name them](#credentials-reach-only-the-blocks-that-name-them) | Nothing |
@@ -230,6 +231,16 @@ A `{{ }}` meant for another tool now reaches it as written. Earlier versions nee
 ```bash
 grep -rn '{{`' .
 ```
+
+## A script reads the runbook's files through a copy
+
+Scripts start in the session's working folder, not in the runbook's folder. Now `$RUNBOOK_SOURCE_FILES` names a copy of the runbook's folder, made for each run, so a script can reach the helper files that ship with the runbook again, such as a library its scripts `source`:
+
+```bash
+source "$RUNBOOK_SOURCE_FILES/scripts/lib.sh"
+```
+
+A `path` script runs from its place in the copy, so its `$0` is `$RUNBOOK_SOURCE_FILES/<its path>`, inside the copy and not the file in the folder. What it writes beside itself is gone when the run ends. A folder over 2,000 files and folders, 8 MiB or 16 folders deep, your home folder, and a file system root get no copy, and `$RUNBOOK_SOURCE_FILES` is unset. The copy leaves out links, files over 1 MiB, and some folders, such as `node_modules`. `runbooks validate` and the app warn of each left-out entry when a script file runs or an inline script names `$RUNBOOK_SOURCE_FILES`, and always of a folder that gets no copy. See [Reading the runbook's files](/authoring/blocks/command/#reading-the-runbooks-files).
 
 ## Variables pass through `$RUNBOOK_ENV`
 

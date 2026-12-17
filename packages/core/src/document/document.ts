@@ -15,7 +15,7 @@ import type { PatternScope } from "../domain/boilerplate/goRegex.ts"
 import { ConfigError, ConfigWarning, Span } from "./configError.ts"
 import { ContentHash } from "./contentHash.ts"
 import { envNameProblem } from "./envName.ts"
-import type { FileFact } from "./files.ts"
+import type { FileFact, RunbookFolderRead } from "./files.ts"
 import { TreeNode } from "./tree.ts"
 import { ENV_POLICY, type EvaluateMode, parseTemplate } from "./valueTemplate.ts"
 
@@ -253,6 +253,7 @@ export type ParseResult =
       readonly fileBytes: ReadonlyMap<number, RunbookFiles>
       readonly source: string
       readonly files: ReadonlyMap<RunbookPath, FileFact>
+      readonly runbookFolder: RunbookFolderRead | undefined
       readonly patterns: PatternScope
     }
   | {

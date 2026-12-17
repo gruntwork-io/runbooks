@@ -40,6 +40,7 @@ import type {
   RootedPath,
   Roots,
   RunbookFiles,
+  RunbookFolder,
   RunbookPath,
   RunbookTexts,
   RunEnv,
@@ -114,7 +115,7 @@ import {
 } from "../document/document.ts"
 import type { ContentHash } from "../document/contentHash.ts"
 import type { TreeNode } from "../document/tree.ts"
-import type { FileFact } from "../document/files.ts"
+import type { FileFact, RunbookFolderRead } from "../document/files.ts"
 import {
   type FillSources,
   fill,
@@ -749,9 +750,18 @@ const sameShown = Schema.toEquivalence(ShownView)
 const decodeRunId = Schema.decodeSync(RunId)
 
 const sameFields = Schema.toEquivalence(Schema.Array(FieldView))
+const sameWarnings = Schema.toEquivalence(Schema.Array(ConfigWarning))
 
 const NO_FILES: RunbookTexts = new Map()
 const NO_FILE_BYTES: RunbookFiles = new Map()
+
+const runbookFolderOf = (
+  read: RunbookFolderRead | undefined,
+  path: string,
+): RunbookFolder | undefined =>
+  read === undefined
+    ? undefined
+    : { path, files: read._tag === "Read" ? Option.some(read.files) : Option.none() }
 
 const withEnvPrefix = (request: CredentialRequest, prefix: string | undefined): CredentialRequest =>
   prefix === undefined
@@ -2266,11 +2276,16 @@ export interface Session {
   readonly filesChanged: (
     facts: ReadonlyMap<RunbookPath, FileFact>,
   ) => Effect.Effect<void, UnknownSession>
+  /** Only the session's watcher calls this: it takes a fresh read of the runbook's folder, for the copy scripts get, and reloads nothing else. */
+  readonly reloadFolder: (
+    folder: Effect.Effect<RunbookFolderRead>,
+  ) => Effect.Effect<void, UnknownSession>
   readonly unwatched: (message: string) => Effect.Effect<void, UnknownSession>
   readonly saveReview: (saved: SavedReview) => Effect.Effect<void>
   readonly reloadFiles: (
     block: BlockId,
     hash: ContentHash,
+    folder: Effect.Effect<RunbookFolderRead>,
   ) => Effect.Effect<ReloadFilesResult, UnknownSession | UnknownBlock>
   readonly waitForBlock: (
     block: BlockId,
@@ -2348,6 +2363,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     session: Session,
     files: () => ReadonlyMap<RunbookPath, FileFact>,
     source: () => string,
+    copied: () => boolean,
   ) => Effect.Effect<void>
 }) {
   const { id, roots, baseEnvironment, freshPath, saver, registry, appVersion } = options
@@ -2363,6 +2379,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   let document = opening.document
   let texts = options.runbook.texts
   let fileBytes = options.runbook.fileBytes
+  let folderRead = options.runbook.runbookFolder
+  let runbookFolder = runbookFolderOf(folderRead, roots.runbook)
   let source = options.runbook.source
   let heldFiles = options.runbook.files
   const disk = new Map<RunbookPath, FileFact>()
@@ -4027,6 +4045,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       },
       files: texts.get(slot.index) ?? NO_FILES,
       fileBytes: fileBytes.get(slot.index) ?? NO_FILE_BYTES,
+      ...(runbookFolder === undefined ? {} : { runbookFolder }),
     }
   }
 
@@ -5908,10 +5927,21 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         if (
           next.document.hash.combined === document.hash.combined &&
           sameFiles(next.files, heldFiles)
-        )
+        ) {
+          folderRead = next.runbookFolder
+          runbookFolder = runbookFolderOf(folderRead, roots.runbook)
+          if (!sameWarnings(next.document.warnings, document.warnings))
+            yield* update((emit) => {
+              document = { ...document, warnings: next.document.warnings }
+              documentView = { ...documentView, warnings: next.document.warnings }
+              emit({ _tag: "DocumentChanged", hash: document.hash.combined })
+            })
           return { _tag: "Unchanged" } as const
+        }
         const [first, ...rest] = runningIds()
         if (first !== undefined) return { _tag: "Running", blocks: [first, ...rest] } as const
+        folderRead = next.runbookFolder
+        runbookFolder = runbookFolderOf(folderRead, roots.runbook)
         const sizesBefore = storeSizes()
         const hashChanged = next.document.hash.combined !== document.hash.combined
 
@@ -6042,8 +6072,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const parseHeld = (
     text: string,
     files: ReadonlyMap<RunbookPath, FileFact>,
+    folder: RunbookFolderRead | undefined,
   ): Effect.Effect<ParsedRunbook> => {
-    const next = startParse(text, registry, { file: document.file, appVersion }).finish(files)
+    const started = startParse(text, registry, { file: document.file, appVersion })
+    const next = started.finish(files, started.readsFolder ? folder : undefined)
     return next._tag === "Parsed"
       ? Effect.succeed(next)
       : bugInRunbooks(
@@ -6072,6 +6104,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               new Map(
                 Array.from(read.files, ([named, fact]) => [named, heldFiles.get(named) ?? fact]),
               ),
+              folderRead ?? read.runbookFolder,
             )
       const taken = yield* takeDocument(next, by)
       if (taken._tag === "Running") reloadHold = { _tag: "Waiting", read, files, by }
@@ -6362,6 +6395,31 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         ),
       ),
 
+    reloadFolder: (folder) =>
+      lock.withPermit(
+        Effect.andThen(
+          notClosing,
+          Effect.suspend(() =>
+            folderRead === undefined
+              ? Effect.void
+              : Effect.flatMap(folder, (read) =>
+                  Effect.gen(function* () {
+                    const waiting = reloadHold
+                    if (waiting?._tag === "Waiting")
+                      reloadHold = {
+                        ...waiting,
+                        read: yield* parseHeld(waiting.read.source, waiting.read.files, read),
+                      }
+                    yield* takeDocument(
+                      yield* parseHeld(source, new Map(heldFiles), read),
+                      "watcher",
+                    )
+                  }),
+                ),
+          ),
+        ),
+      ),
+
     unwatched: (message) =>
       lock.withPermit(
         Effect.andThen(
@@ -6379,7 +6437,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         return persist
       }),
 
-    reloadFiles: (block, hash) =>
+    reloadFiles: (block, hash, folder) =>
       lock.withPermit(
         Effect.gen(function* () {
           yield* notClosing
@@ -6390,7 +6448,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             const fact = disk.get(named)
             if (fact !== undefined) files.set(named, fact)
           }
-          const taken = yield* takeDocument(yield* parseHeld(source, files), "person")
+          const taken = yield* takeDocument(
+            yield* parseHeld(source, files, folderRead === undefined ? undefined : yield* folder),
+            "person",
+          )
           return taken._tag === "Unchanged" ? ({ _tag: "NotShown" } as const) : taken
         }),
       ),
@@ -6889,6 +6950,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         session,
         () => heldFiles,
         () => source,
+        () => folderRead?._tag === "Read",
       ),
       scope,
     )

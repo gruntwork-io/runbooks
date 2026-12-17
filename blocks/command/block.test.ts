@@ -1,9 +1,10 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Layer, Redacted, Schema } from "effect"
+import { Effect, Layer, Option, Redacted, Schema } from "effect"
 import { BlockId, RunbookPath } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { configErrors } from "@runbooks/core/test-utils/configErrors"
+import { RUNBOOK_FILE_LIMITS } from "@runbooks/core/document/files"
 import { loadRunbook } from "@runbooks/core/document/load"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
@@ -160,8 +161,12 @@ describe("a command", () => {
       "RUNBOOK_LOG",
       "RUNBOOK_OUTPUT",
       "RUNBOOK_PLAN_DIR",
+      "RUNBOOK_SOURCE_FILES",
       "RUNBOOK_WARN_LOG",
     ])
+    expect(spawn.env["RUNBOOK_SOURCE_FILES"]).toBe(
+      `${spawn.args[0]!.replace(/\/script$/, "")}/source`,
+    )
   })
 
   it("starts in the repository it names, which $REPO_FILES names too", async () => {
@@ -748,21 +753,40 @@ describe("a command that cannot run", () => {
     expect(JSON.stringify(status)).not.toContain("hunter2")
   })
 
-  it("is refused before the session is trusted, having read nothing but the runbook", async () => {
-    const [refusal, calls, providerCalls] = await withSession(
+  it("is refused before the session is trusted, having written and spawned nothing, and read only inside the runbook's folder, but for the home folder's real path, which it compares the folder with", async () => {
+    const [refusal, calls, spawns, providerCalls] = await withSession(
       '<Command id="c" command="echo hi" />',
       (s) =>
         Effect.all([
           Effect.flip(s.start("c")),
           Effect.sync(() => [...s.calls]),
+          Effect.sync(() => [...s.spawns]),
           Effect.sync(() => [...s.providerCalls]),
         ]),
       { trusted: false },
     )
-    expect(refusal).toMatchObject({ _tag: "Refused" })
-    expect(calls).toEqual([
-      { service: "FileSystem", method: "readFileUpTo", args: [RUNBOOK, 256 * 1024] },
+    const READS = new Set([
+      "readFileBuffer",
+      "readFileUpTo",
+      "readdirWithTypes",
+      "realpath",
+      "stat",
     ])
+    const inFolder = (at: unknown) =>
+      at === "/rb" || (typeof at === "string" && at.startsWith("/rb/"))
+    expect(refusal).toMatchObject({ _tag: "Refused" })
+    expect(
+      calls.filter((call) => call.service !== "FileSystem" || !READS.has(call.method)),
+    ).toEqual([])
+    expect(calls.filter((call) => !inFolder(call.args[0]))).toEqual([
+      { service: "FileSystem", method: "realpath", args: ["/home/someone"] },
+    ])
+    expect(calls).toContainEqual({
+      service: "FileSystem",
+      method: "readFileBuffer",
+      args: [RUNBOOK, { upTo: RUNBOOK_FILE_LIMITS.fileBytes + 1 }],
+    })
+    expect(spawns).toEqual([])
     expect(providerCalls).toEqual([])
   })
 })
@@ -1062,6 +1086,71 @@ describe("in instruction mode", () => {
       { kind: "text", markdown: "Run this script:" },
       exports("export A='1'"),
       { kind: "code", language: "python3", code: "#!/usr/bin/env python3\nprint(1)\n" },
+    ])
+  })
+
+  const SOURCE_NOTE = {
+    kind: "text",
+    markdown:
+      "This script reads `$RUNBOOK_SOURCE_FILES`, which a run sets to a copy of the runbook's folder. Run by hand, set it to the folder itself first.",
+  } as const
+
+  const readsIn = (folder: string | undefined) => ({
+    values: new Map(),
+    outputs: new Map(),
+    sensitive: { values: new Set<string>(), outputs: new Map() },
+    files: new Map([["scripts/a.sh", 'source "$RUNBOOK_SOURCE_FILES/lib.sh"']]),
+    fileBytes: new Map(),
+    ...(folder === undefined ? {} : { runbookFolder: { path: folder, files: Option.none() } }),
+  })
+
+  it("says to set $RUNBOOK_SOURCE_FILES to the runbook's folder first, for a script that reads it, and for no other", () => {
+    const path = Schema.decodeSync(RunbookPath)("scripts/a.sh")
+    const reads = readsIn("/home/someone/runbooks/vpc")
+    const set = {
+      kind: "code",
+      language: "bash",
+      code: "export RUNBOOK_SOURCE_FILES='/home/someone/runbooks/vpc'",
+    } as const
+    expect(command.instruction({ command: 'ls "$RUNBOOK_SOURCE_FILES"' }, reads)).toEqual([
+      SOURCE_NOTE,
+      set,
+      { kind: "text", markdown: "Run this command:" },
+      { kind: "code", language: "bash", code: 'ls "$RUNBOOK_SOURCE_FILES"' },
+    ])
+    expect(command.instruction({ path }, reads)).toEqual([
+      SOURCE_NOTE,
+      set,
+      { kind: "text", markdown: "Run this script:" },
+      { kind: "code", language: "bash", code: 'source "$RUNBOOK_SOURCE_FILES/lib.sh"' },
+    ])
+    expect(command.instruction({ command: "echo hi" }, reads)).toEqual([
+      { kind: "text", markdown: "Run this command:" },
+      { kind: "code", language: "bash", code: "echo hi" },
+    ])
+    expect(command.instruction({ path }, readsIn(undefined))).toEqual([
+      { kind: "text", markdown: "Run this script:" },
+      { kind: "code", language: "bash", code: 'source "$RUNBOOK_SOURCE_FILES/lib.sh"' },
+    ])
+  })
+
+  it("leaves out a folder's path a terminal can't take, saying why", () => {
+    const steps = command.instruction(
+      { command: 'ls "$RUNBOOK_SOURCE_FILES"' },
+      readsIn(`/home/someone/run${String.fromCodePoint(0x200b)}books`),
+    )
+    expect(steps.slice(0, 3)).toEqual([
+      SOURCE_NOTE,
+      {
+        kind: "code",
+        language: "bash",
+        code: "export RUNBOOK_SOURCE_FILES='<the folder runbook.mdx is in>'",
+      },
+      {
+        kind: "text",
+        markdown:
+          "The command leaves out the folder's path, as it can't be pasted: it holds U+200B, a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show.",
+      },
     ])
   })
 })

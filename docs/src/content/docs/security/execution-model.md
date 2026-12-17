@@ -47,6 +47,8 @@ An element that holds a block keeps no style and no `title`, so no tooltip shows
 
 When a runbook opens, Runbooks reads `runbook.mdx` and every file its blocks name, such as the script a `<Command>`, `<Check>` or `<Finish>` names with `path` and a `<Template>`'s folder, and holds that text. The hash you trust is of that text. A block runs the text Runbooks holds: Runbooks doesn't read a script file again until a reload takes it, as [below](#when-runbooks-reads-files-again).
 
+The other files in the runbook's folder, those no block names, count as part of what you trusted, because a script can read them. Runbooks copies them when the runbook opens or reloads, and at each save of one in watch mode, for a script's [`$RUNBOOK_SOURCE_FILES`](/authoring/blocks/command/#reading-the-runbooks-files), but they are no part of the hash you trust: **Trust this runbook until it changes** doesn't compare them, and no notice shows when one changes. Trust a runbook only in a folder you would run whole.
+
 Runbooks reads the file once, in its engine. A block in a code block, in inline code or in a `{/* comment */}` is no block, and a runbook that isn't valid MDX, or that contains anything listed in [the section above](#opening-a-runbook-never-runs-its-code), doesn't open.
 
 When you click Run, the window sends the engine the session and the block's ID. It never sends a script, a template value or an environment variable. The engine runs the block only if the session is trusted and the block has nothing left to wait for, and builds the run's environment itself, from what the block names.
@@ -100,15 +102,15 @@ Every script Runbooks runs is text it holds. The ways of opening a runbook diffe
 
 ### Opening a runbook
 
-Without `--watch`, Runbooks reads the runbook and its files once, when the runbook opens. A change to `runbook.mdx` afterwards doesn't run until you open the runbook again or choose **View > Reload**, which reads `runbook.mdx` and every file its blocks name again, and asks you to [trust](#trust) the runbook again if anything changed. While a block runs, **View > Reload** waits until none does, and the window says which blocks it waits for. A change to a file a block names shows on that block, and runs only once you [reload it](#reloading-a-changed-file) from the block, or reload the whole runbook. This is the mode for consumers who want to run exactly what the author wrote.
+Without `--watch`, Runbooks reads the runbook and its files, and the rest of the runbook's folder, once, when the runbook opens. A change to `runbook.mdx` afterwards doesn't run until you open the runbook again or choose **View > Reload**, which reads `runbook.mdx`, every file its blocks name and the rest of the runbook's folder again, and asks you to [trust](#trust) the runbook again if `runbook.mdx` or a file its blocks name changed. While a block runs, **View > Reload** waits until none does, and the window says which blocks it waits for. A change to a file a block names shows on that block, and runs only once you [reload it](#reloading-a-changed-file) from the block, or reload the whole runbook. This is the mode for consumers who want to run exactly what the author wrote.
 
 ### Watch mode
 
-With [`--watch`](/commands/watch/), each save of `runbook.mdx` reloads it, and reads every file its blocks name again. The session stays trusted through the reload, so whatever is on disk at that moment runs, and anything that can write to the runbook's files while you work can change what runs. A save while a **View > Reload** waits for a running block, or after one that found errors, counts as that **View > Reload**, and asks you to trust the runbook again. This is the mode for authors editing their own files. An agent can't open a runbook in watch mode.
+With [`--watch`](/commands/watch/), each save of `runbook.mdx` reloads it, and reads every file its blocks name again, and the rest of the runbook's folder. A save of another file in the folder reads the folder again for the copy scripts get, and reloads nothing: the session's trust and every block's run stay as they were. The session stays trusted through the reload, so whatever is on disk at that moment runs, and anything that can write to the runbook's files while you work can change what runs. A save while a **View > Reload** waits for a running block, or after one that found errors, counts as that **View > Reload**, and asks you to trust the runbook again. This is the mode for authors editing their own files. An agent can't open a runbook in watch mode.
 
 ### Keeping the files a runbook names
 
-With `--watch --disable-live-file-reload`, each save of `runbook.mdx` still reloads it, so an edited inline `command` runs after the reload. Every file a block names keeps the text Runbooks holds until you choose **View > Reload**, which reads them again and asks you to trust the runbook again if one changed, and a block whose file changed shows a "Script changed" notice, as without `--watch`.
+With `--watch --disable-live-file-reload`, each save of `runbook.mdx` still reloads it, so an edited inline `command` runs after the reload. Every file a block names keeps the text Runbooks holds, and so does the rest of the runbook's folder, which a save of a file in it doesn't read again, until you choose **View > Reload**, which reads them again and asks you to trust the runbook again if a file a block names changed. A block whose file changed shows a "Script changed" notice, as without `--watch`.
 
 ### Reloading a changed file
 
@@ -119,12 +121,13 @@ In every mode, Runbooks watches the files that blocks name. When one changes on 
 3. The engine takes the files only if they still have that hash. If they changed again in between, nothing is taken, and the notice shows the newer diff.
 4. Nothing reloads while a block runs. Click again once it has stopped.
 5. The block starts over with the new text, and the session stays trusted. Only a person can reload a block's files: an agent can't.
+6. The click also reads the runbook's folder again, for the copy scripts get. A change to a file no block names shows no notice, and reaches a script only at a reload like this one, at **View > Reload**, or, in watch mode, at its next save.
 
 ## How scripts run
 
 1. The window sends the block's ID. The engine checks that the session is trusted and that the block has nothing to wait for.
 2. It builds the run's environment from the block's `envFrom` and `env`. See [A run's environment](/security/shell-execution-context/#a-runs-environment).
-3. It writes the script, as Runbooks holds it, to a folder of the run's own, with the [logging functions](/authoring/blocks/command/#logging) for a bash or sh script.
+3. It writes the script, as Runbooks holds it, to a folder of the run's own, with the [logging functions](/authoring/blocks/command/#logging) for a bash or sh script. It also writes a fresh copy of the runbook's folder there, as it held it when the runbook opened or last reloaded, and a `$RUNBOOK_SOURCE_FILES` that names it. A script file runs from its place in the copy. The copy leaves out links and large files, and some folders, and a folder over its limits gets none: see [Reading the runbook's files](/authoring/blocks/command/#reading-the-runbooks-files).
 4. It reads the shebang line to pick the interpreter, by file name on `PATH`, defaulting to `bash`. See [Interpreter detection](/security/shell-execution-context/#interpreter-detection).
 5. It runs the interpreter on the file without a terminal and with empty standard input, in the session's directory, or in the repository the block names.
 6. It streams the script's output to the window.

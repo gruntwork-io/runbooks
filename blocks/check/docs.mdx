@@ -218,7 +218,7 @@ Above its **Check** button, the block shows what a run started now would run, as
 
 ### Execution context
 
-Check scripts run the same way as Command scripts. Each run starts fresh: an `export`, `unset` or `cd` in a check doesn't reach later blocks. To pass a variable on, write it to `$RUNBOOK_ENV` and name the block in the later block's `envFrom`. A check starts in the session's directory rather than the runbook's folder, or in the repository its `repository` prop names, and runs without a terminal or any input. See [Execution context](/authoring/blocks/command/#execution-context).
+Check scripts run the same way as Command scripts. Each run starts fresh: an `export`, `unset` or `cd` in a check doesn't reach later blocks. To pass a variable on, write it to `$RUNBOOK_ENV` and name the block in the later block's `envFrom`. A check starts in the session's directory rather than the runbook's folder, or in the repository its `repository` prop names, and runs without a terminal or any input. `$RUNBOOK_SOURCE_FILES` names a copy of the runbook's folder, and a script file runs from its place in it, as in a Command: see [Reading the runbook's files](/authoring/blocks/command/#reading-the-runbooks-files). See [Execution context](/authoring/blocks/command/#execution-context).
 
 ### Examples
 

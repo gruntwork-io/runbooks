@@ -36,7 +36,12 @@ import {
 import { CredentialProviders } from "../credential/provider.ts"
 import { bugInRunbooks } from "../errors/bug.ts"
 import { prepareStateDir } from "../credential/stateDir.ts"
-import { type FileFact, readRunbookFile } from "../document/files.ts"
+import {
+  type FileFact,
+  homeFoldersOf,
+  readRunbookFile,
+  readRunbookFolder,
+} from "../document/files.ts"
 import { loadRunbook } from "../document/load.ts"
 import { withinRenderSize } from "../domain/files/renderSize.ts"
 import { RecentSessions } from "../domain/system/recentSessions.ts"
@@ -626,8 +631,13 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               return yield* new Forbidden({ command, origin, reason: "personOnly" })
           })
 
+        const homeFolders = homeFoldersOf((name) => {
+          const value = base.get(name)
+          return value === undefined ? undefined : Redacted.value(value)
+        })
+
         const load = (file: string) =>
-          loadRunbook(file, registry, { appVersion }).pipe(
+          loadRunbook(file, registry, { appVersion, homeFolders }).pipe(
             Effect.provideContext(fileSystem),
             Effect.catchTags({
               FileNotFoundError: () => unreadable(file, `There is no file at ${saidPath(file)}.`),
@@ -671,14 +681,22 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                   session: Session,
                   held: () => ReadonlyMap<RunbookPath, FileFact>,
                   source: () => string,
+                  copied: () => boolean,
                 ) =>
                   watchSession(mode, {
                     runbook: file,
                     files: held,
+                    copied,
                     source,
                     sequence: () => session.view().sequence,
                     events: session.events,
                     filesChanged: (paths) => filesChangedOf(session, paths),
+                    folderChanged: () =>
+                      session.reloadFolder(
+                        readRunbookFolder(path.dirname(file), { homeFolders }).pipe(
+                          Effect.provideContext(fileSystem),
+                        ),
+                      ),
                     reload: (from) => reloadOf(session, from),
                     unwatched: session.unwatched,
                   }).pipe(Effect.provideContext(fileSystem)),
@@ -1381,7 +1399,14 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             const { origin } = yield* Caller
             if (origin !== "person")
               return yield* new Forbidden({ command: "ReloadFiles", origin, reason: "personOnly" })
-            return yield* (yield* lookup(session)).reloadFiles(block, hash)
+            const found = yield* lookup(session)
+            return yield* found.reloadFiles(
+              block,
+              hash,
+              readRunbookFolder(path.dirname(found.summary().path), { homeFolders }).pipe(
+                Effect.provideContext(fileSystem),
+              ),
+            )
           }),
 
           waitForBlock: Effect.fn("Engine.waitForBlock")(function* (payload) {

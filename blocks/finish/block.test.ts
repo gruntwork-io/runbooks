@@ -51,8 +51,9 @@ const withSession = <A>(
   use: (s: Session) => Effect.Effect<A, unknown>,
   does: (spawn: BashSpawn) => BashDoes = () => ({}),
   providers: Providers = {},
+  links: Readonly<Record<string, string>> = {},
 ): Promise<A> => {
-  const fs = testFileSystem({ [RUNBOOK]: runbook }, ["/rb"])
+  const fs = testFileSystem({ [RUNBOOK]: runbook, "/rb/lib.sh": "lib\n" }, ["/rb"], links)
   const bash = testBash(fs, does)
   return Effect.runPromise(
     Effect.scoped(
@@ -127,6 +128,27 @@ describe("a finish", () => {
     expect(before).toEqual({ _tag: "Idle" })
     expect(after).toEqual({ _tag: "Done", outcome: "success" })
     expect(spawns).toBe(0)
+  })
+
+  it("reads the runbook's folder for its final check's copy only with a final check, and warns of a link there only for a check that names $RUNBOOK_SOURCE_FILES", async () => {
+    const warned = (runbook: string) =>
+      withSession(
+        runbook,
+        (s) =>
+          Effect.map(s.client.GetDocument({ session: s.session }), (document) =>
+            document.warnings.map((warning) => warning.code),
+          ),
+        () => ({}),
+        {},
+        { "/rb/link.sh": "/rb/lib.sh" },
+      )
+    expect(await warned('<Finish title="Finish" id="done" />')).toEqual([])
+    expect(await warned('<Finish title="Finish" id="done" command="./lib.sh" />')).toEqual([])
+    expect(
+      await warned(
+        '<Finish title="Finish" id="done" command=\'bash "$RUNBOOK_SOURCE_FILES/lib.sh"\' />',
+      ),
+    ).toEqual(["notCopied"])
   })
 
   it("without a final check, offers no Finish once done and refuses one, until a reset; with one, it runs again after a pass", async () => {
