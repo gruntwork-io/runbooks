@@ -830,11 +830,21 @@ describe("GitPullRequest's run", () => {
     expect(result.logs.join("\n")).not.toContain(GITHUB)
   })
 
-  it("says it left the repository on the request's branch once the request is open, and says nothing of a branch when its push fails", async () => {
+  it("says it left the repository on the request's branch once the request is open, and once a run fails after making the branch, which stays checked out, and says nothing of a branch when it fails before", async () => {
     const checkedOut = (result: Awaited<ReturnType<typeof run>>) =>
       result.events.filter((event) => event._tag === "CheckedOut")
-    const opened = await run({}, { repo: github() }, { values: { branchName: "add-vpc" } })
-    const refused = await run(
+    const values = { values: { branchName: "add-vpc" } }
+    const refusedBy = (status: number) =>
+      run(
+        {},
+        {
+          repo: github(),
+          github: () => Effect.fail(new GitHubApiError({ status, message: "Bad credentials" })),
+        },
+        values,
+      )
+    const opened = await run({}, { repo: github() }, values)
+    const pushRefused = await run(
       {},
       {
         repo: github(),
@@ -843,12 +853,26 @@ describe("GitPullRequest's run", () => {
             new GitError({ command: "git push", stderr: "remote: denied", exitCode: 128 }),
           ),
       },
-      { values: { branchName: "add-vpc" } },
+      values,
     )
+    const [unauthorized, forbidden] = [await refusedBy(401), await refusedBy(403)]
+    const branchThere = await run(
+      {},
+      { repo: { ...github(), branches: new Set(["main", "add-vpc"]) } },
+      values,
+    )
+
     expect(opened.failure).toBeUndefined()
     expect(checkedOut(opened)).toEqual([{ _tag: "CheckedOut", branch: "add-vpc" }])
-    expect(refused.failure).toBeDefined()
-    expect(checkedOut(refused)).toEqual([])
+    for (const failed of [pushRefused, unauthorized, forbidden]) {
+      expect(failed.failure).toBeDefined()
+      expect(failed.steps).toContain("branch add-vpc")
+      expect(checkedOut(failed)).toEqual([{ _tag: "CheckedOut", branch: "add-vpc" }])
+      expect(failed.events.at(-1)).toEqual({ _tag: "CheckedOut", branch: "add-vpc" })
+    }
+    expect(branchThere.failure).toBeDefined()
+    expect(branchThere.steps).not.toContain("branch add-vpc")
+    expect(checkedOut(branchThere)).toEqual([])
   })
 
   it("sends the GitHub token to github.com when GITHUB_HOST is empty, as when it is not set", async () => {

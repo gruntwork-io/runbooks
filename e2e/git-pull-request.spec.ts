@@ -372,7 +372,7 @@ test.describe("GitPullRequest in the window", () => {
       await expect(notice).toHaveCount(1, { timeout: POLLED })
       await expect(notice).toHaveAccessibleName("This repository is on hotfix, not add-vpc")
       await expect(notice).toContainText(
-        "This session was working on add-vpc, and the blocks that follow expect it. Run git checkout add-vpc in the repository, or clone again.",
+        "This session left it on add-vpc. Run git checkout add-vpc in the repository, or clone again.",
       )
       await third.app.close()
     } finally {

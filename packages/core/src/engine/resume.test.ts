@@ -291,11 +291,22 @@ const switches = defineTask({
   instruction: () => [],
 })
 
+const failsOnBranch = defineTask({
+  ...switches,
+  name: "FailsOnBranch",
+  run: (p) =>
+    Stream.concat(
+      Stream.make({ _tag: "CheckedOut", branch: p.branch } as const),
+      Stream.fail(new TaskFailed({ message: "the push was refused" })),
+    ),
+})
+
 const REGISTRY = {
   ...TOY_REGISTRY,
   Checked: checked,
   Branched: branched,
   Switches: switches,
+  FailsOnBranch: failsOnBranch,
   Unlisted: defineTask({ ...TOY_REGISTRY.Clone, name: "Unlisted", listsRepository: () => false }),
   Echo: echoes,
   Run: run,
@@ -1553,14 +1564,35 @@ describe("resuming a session", () => {
     expect(await branchOnResume(on)).toEqual([Option.some("add-vpc")])
   })
 
+  it("brings back the branch a later block left the repository on before its run failed", async () => {
+    const on = machine(
+      [
+        '<Branched id="repo" url="https://example.com/acme/infra.git" />',
+        '<FailsOnBranch id="pr" repository="repo" branch="add-vpc" />',
+      ].join("\n\n"),
+    )
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("repo")
+        expect(statusOf((yield* rb.run("pr")).block)).toMatchObject({ _tag: "Failed" })
+      }),
+    )
+    expect(await branchOnResume(on)).toEqual([Option.some("add-vpc")])
+  })
+
   it("forgets the branch a later block left the repository on once the block that made it runs again, or is reset and runs again", async () => {
     const again = machine(CLONE_AND_TWO)
     await runIn(again, ["repo", "vpc"])
+    expect(await branchOnResume(again)).toEqual([Option.some("add-vpc")])
     await runIn(again, ["repo"])
     expect(await branchOnResume(again)).toEqual([Option.some("release/1.2")])
 
     const reset = machine(CLONE_AND_TWO)
     await runIn(reset, ["repo", "vpc"])
+    expect(await branchOnResume(reset)).toEqual([Option.some("add-vpc")])
     await start(
       reset,
       Effect.gen(function* () {
