@@ -20,6 +20,7 @@ import { TickKey } from "../document/tree.ts"
 import type { SessionDatabaseError } from "../errors/index.ts"
 import { SessionCipher } from "../services/SessionCipher.ts"
 import { type EventRow, SessionDatabase, type SessionRow } from "../services/SessionDatabase.ts"
+import type { Sides } from "../domain/files/nextFiles.ts"
 import type { Seen } from "../domain/files/review.ts"
 import {
   FileChange,
@@ -141,17 +142,20 @@ export const SavedOutputs = Schema.Array(
 export type SavedOutputs = typeof SavedOutputs.Type
 
 const OwnedPair = Schema.Tuple([Schema.String, GeneratedHash])
+const KeptTriple = Schema.Tuple([Schema.String, Schema.String, Schema.String])
 
-const OwnedPairs = Schema.Array(Schema.Unknown).pipe(
-  Schema.decodeTo(Schema.Array(OwnedPair), {
-    decode: SchemaGetter.transform((files) => files.filter(Schema.is(OwnedPair))),
-    encode: SchemaGetter.transform((files) => files),
-  }),
-)
+const droppingBad = <S extends Schema.Top>(entry: S) =>
+  Schema.Array(Schema.Unknown).pipe(
+    Schema.decodeTo(Schema.Array(entry), {
+      decode: SchemaGetter.transform((entries) => entries.filter(Schema.is(entry))),
+      encode: SchemaGetter.transform((entries) => entries),
+    }),
+  )
 
 export const SavedOwned = Schema.Struct({
   output: Schema.String,
-  files: OwnedPairs,
+  files: droppingBad(OwnedPair),
+  kept: Schema.optionalKey(droppingBad(KeptTriple)),
   cut: Schema.optionalKey(Schema.Literal(true)),
 })
 export type SavedOwned = typeof SavedOwned.Type
@@ -160,16 +164,29 @@ export function savedOwnedOf(
   output: string,
   files: ReadonlyMap<string, string>,
   cut: boolean,
+  kept: ReadonlyMap<string, Sides>,
 ): SavedOwned {
-  const room = MAX_SAVED_PAYLOAD_CHARS - JSON.stringify({ output, files: [], cut: true }).length
-  const kept: Array<[string, string]> = []
+  const room =
+    MAX_SAVED_PAYLOAD_CHARS - JSON.stringify({ output, files: [], kept: [], cut: true }).length
+  const keeps: Array<[string, string, string]> = []
   let chars = 0
+  for (const [at, { rendered, disk }] of kept) {
+    chars += savedChars([at, rendered, disk])
+    if (chars > room) break
+    keeps.push([at, rendered, disk])
+  }
+  const owned: Array<[string, string]> = []
   for (const pair of files) {
     chars += savedChars(pair)
     if (chars > room) break
-    kept.push(pair)
+    owned.push(pair)
   }
-  return { output, files: kept, ...(cut || kept.length < files.size ? { cut: true as const } : {}) }
+  return {
+    output,
+    files: owned,
+    ...(keeps.length === 0 ? {} : { kept: keeps }),
+    ...(cut || owned.length < files.size ? { cut: true as const } : {}),
+  }
 }
 
 export const SavedRun = Schema.Union([

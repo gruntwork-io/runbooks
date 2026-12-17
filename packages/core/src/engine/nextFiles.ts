@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto"
 import { Redacted, Schema } from "effect"
 import type { TaskError, TaskReads } from "@runbooks/blocks-core/contract"
-import type { NextFilesRead, Owned } from "../domain/files/nextFiles.ts"
-import { LIMITS, NextFilesVersion } from "./protocol.ts"
+import type { NextFilesRead, Owned, Sides } from "../domain/files/nextFiles.ts"
+import { type EditedFiles, LIMITS, NextFilesVersion } from "./protocol.ts"
 
 const toVersion = Schema.decodeSync(NextFilesVersion)
 
@@ -65,6 +65,42 @@ export const ownedAfter = (owned: Owned, read: NextFilesRead, left: ReadonlySet<
   }
   return after
 }
+
+export type Keeps = ReadonlyMap<string, Sides>
+
+export const NOTHING_KEPT: Keeps = new Map()
+
+const sameSides = (a: Sides | undefined, b: Sides | undefined): boolean =>
+  a !== undefined && b !== undefined && a.rendered === b.rendered && a.disk === b.disk
+
+export const keptIn = (read: NextFilesRead, kept: Keeps): ReadonlySet<string> =>
+  new Set(read.edited.filter((at) => sameSides(kept.get(at), read.sides.get(at))))
+
+export const keptBy = (read: NextFilesRead, kept: Keeps, policy: EditedFiles): Keeps => {
+  const keeping = keptIn(read, kept)
+  const now = new Map<string, Sides>()
+  for (const at of read.edited) {
+    const sides = read.sides.get(at)
+    if (sides !== undefined && (policy === "mine" || keeping.has(at))) now.set(at, sides)
+  }
+  return now
+}
+
+export const sameKeeps = (a: Keeps, b: Keeps): boolean =>
+  a.size === b.size && Array.from(a).every(([at, sides]) => sameSides(sides, b.get(at)))
+
+export const keptAfter = (kept: Keeps, left: ReadonlySet<string>): Keeps =>
+  new Map(Array.from(kept).filter(([at]) => left.has(at)))
+
+export const leftBy = (
+  read: NextFilesRead,
+  keeping: ReadonlySet<string>,
+  policy: EditedFiles,
+): ReadonlySet<string> =>
+  new Set(read.edited.filter((at) => policy !== "template" || keeping.has(at)))
+
+export const writesBeyond = (read: NextFilesRead, left: ReadonlySet<string>): boolean =>
+  [...read.writes, ...read.removed].some((at) => !left.has(at))
 
 export const renderFailure = (error: TaskError): string => {
   switch (error._tag) {

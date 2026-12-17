@@ -1330,6 +1330,9 @@ const ProxyUrl = Schema.NonEmptyString.check(
   }),
 )
 
+export const EditedFiles = Schema.Literals(["template", "mine", "ask"])
+export type EditedFiles = typeof EditedFiles.Type
+
 /** The engine holds the only copy: a client that keeps its own misses another's changes. */
 export const Settings = Schema.Struct({
   theme: Schema.Literals(["light", "dark", "system"]),
@@ -1337,6 +1340,7 @@ export const Settings = Schema.Struct({
   runbookWidth: Schema.NullOr(Schema.Int.check(Schema.isGreaterThan(0))),
   askAboutGeneratedFiles: Schema.Boolean,
   autoAccept: Schema.Boolean,
+  editedFiles: EditedFiles,
   caBundleFile: Schema.NullOr(AbsolutePath.check(Schema.isMaxLength(4096))),
   proxy: Schema.NullOr(ProxyUrl),
   agentAccess: Schema.Boolean,
@@ -1918,7 +1922,8 @@ export const NextFile = Schema.Struct({
   additions: LineCount,
   deletions: LineCount,
   diff: NextFileDiff,
-  edited: Schema.optionalKey(Schema.Literal(true)),
+  edited: Schema.optionalKey(Schema.Literals(["changed", "wasThere", "untracked"])),
+  state: Schema.optionalKey(Schema.Literals(["held", "kept"])),
 })
 export type NextFile = typeof NextFile.Type
 
@@ -1934,30 +1939,52 @@ const nextFilesChars = (files: ReadonlyArray<NextFile>): number =>
 const nextFilesLines = (files: ReadonlyArray<NextFile>): number =>
   files.reduce((total, { diff }) => (diff._tag === "Lines" ? total + diff.lines.length : total), 0)
 
+interface NextFilesCounts {
+  readonly files: ReadonlyArray<NextFile>
+  readonly total: number
+  readonly edited?: number
+  readonly held?: number
+  readonly kept?: number
+}
+
+const COUNTED = [
+  { name: "edited", listed: (file: NextFile) => file.edited !== undefined },
+  { name: "held", listed: (file: NextFile) => file.state === "held" },
+  { name: "kept", listed: (file: NextFile) => file.state === "kept" },
+] as const
+
+const nextFilesCountProblem = (next: NextFilesCounts): string | undefined => {
+  for (const { name, listed } of COUNTED) {
+    const count = next[name] ?? 0
+    if (count > next.total)
+      return `Expected at most the ${next.total} files it would change ${name}.`
+    if (count < next.files.filter(listed).length)
+      return `Expected a count of ${name} files of at least those listed ${name}.`
+  }
+  return (next.held ?? 0) + (next.kept ?? 0) > (next.edited ?? 0)
+    ? "Expected the held and kept files to be among the edited."
+    : undefined
+}
+
 export const NextFiles = Schema.Struct({
   version: NextFilesVersion,
   folder: AbsolutePath,
   files: Schema.Array(NextFile).check(Schema.isMaxLength(LIMITS.maxNextFiles)),
   total: LineCount,
   edited: Schema.optionalKey(LineCount),
+  held: Schema.optionalKey(LineCount),
+  kept: Schema.optionalKey(LineCount),
+  waits: Schema.optionalKey(Schema.Literals(["agentChange", "autoAcceptOff", "noPersonChange"])),
 }).check(
-  Schema.makeFilter(
-    (next: {
-      readonly files: ReadonlyArray<NextFile>
-      readonly total: number
-      readonly edited?: number
-    }) =>
-      next.total < next.files.length
-        ? `Expected a total of at least the ${next.files.length} files listed.`
-        : (next.edited ?? 0) > next.total
-          ? `Expected at most the ${next.total} files it would change edited.`
-          : (next.edited ?? 0) < next.files.filter((file) => file.edited === true).length
-            ? "Expected a count of edited files of at least those listed edited."
-            : nextFilesLines(next.files) > LIMITS.maxNextFilesLines
-              ? `Expected at most ${LIMITS.maxNextFilesLines} diff lines.`
-              : nextFilesChars(next.files) > LIMITS.maxNextFilesChars
-                ? `Expected at most ${LIMITS.maxNextFilesChars} characters of diff lines.`
-                : undefined,
+  Schema.makeFilter((next: NextFilesCounts) =>
+    next.total < next.files.length
+      ? `Expected a total of at least the ${next.files.length} files listed.`
+      : (nextFilesCountProblem(next) ??
+        (nextFilesLines(next.files) > LIMITS.maxNextFilesLines
+          ? `Expected at most ${LIMITS.maxNextFilesLines} diff lines.`
+          : nextFilesChars(next.files) > LIMITS.maxNextFilesChars
+            ? `Expected at most ${LIMITS.maxNextFilesChars} characters of diff lines.`
+            : undefined)),
   ),
 )
 export type NextFiles = typeof NextFiles.Type

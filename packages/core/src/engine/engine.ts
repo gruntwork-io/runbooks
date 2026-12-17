@@ -342,6 +342,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           settings.get,
           ({ settings: { autoAccept: on, instructionMode } }) => on && !instructionMode,
         )
+        const editedFiles = Effect.map(settings.get, (view) => view.settings.editedFiles)
         const instructionNow = Effect.map(
           settings.get,
           ({ settings: { instructionMode } }) => instructionMode,
@@ -452,8 +453,8 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               ),
               (folder) => Effect.ignore(files.rm(folder, { recursive: true, force: true })),
             ),
-          readNextFiles: (rendered, output, owned) =>
-            Effect.provideContext(readNextFiles(rendered, output, owned), fileSystem),
+          readNextFiles: (rendered, output, owned, cut) =>
+            Effect.provideContext(readNextFiles(rendered, output, owned, cut), fileSystem),
         }
         const entries = new Map<SessionId, SessionEntry>()
         const openOf = (session: SessionId): OpenEntry | undefined => {
@@ -736,6 +737,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             rereadTrust,
             agents,
             autoAccept,
+            editedFiles,
             instructionMode: instructionNow,
             resume: Option.map(saved, (found) => resumeOf(document, found)),
             previousFinished: Option.map(previousFinished, (finished) => ({
