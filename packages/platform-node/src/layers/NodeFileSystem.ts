@@ -84,14 +84,14 @@ async function readRegularUpTo(filePath: string, upTo: number): Promise<Buffer> 
   )
   try {
     if (!(await handle.stat()).isFile()) throw new Error(`${filePath} is not a regular file`)
-    const buffer = Buffer.alloc(upTo)
+    const buffer = Buffer.allocUnsafe(upTo)
     let length = 0
     while (length < buffer.length) {
       const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length)
       if (bytesRead === 0) break
       length += bytesRead
     }
-    return buffer.subarray(0, length)
+    return Buffer.from(buffer.subarray(0, length))
   } finally {
     await handle.close()
   }
