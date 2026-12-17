@@ -40,6 +40,7 @@ import {
   type MemorySessionDatabase,
   memorySessionDatabase,
 } from "../test-utils/TestSessionDatabase.ts"
+import { eventually } from "../test-utils/eventually.ts"
 import { settle } from "../test-utils/settle.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { makeTestFileSystem, testFileSystem } from "../test-utils/TestFileSystem.ts"
@@ -7041,18 +7042,57 @@ describe("instruction mode", () => {
         yield* rb.set("config", { region: "eu-west-1" })
         expect(yield* shown).toEqual(says("region=us-east-1 count=3"))
         yield* settings.change(ON)
-        yield* Effect.sleep("50 millis")
+        yield* eventually(
+          shown,
+          (part) => part?.kind === "text" && part.markdown.includes("eu-west-1"),
+        )
         expect(yield* shown).toEqual(says("region=eu-west-1 count=3"))
         yield* rb.set("config", { region: "ap-south-1" })
         expect(yield* shown).toEqual(says("region=ap-south-1 count=3"))
         yield* settings.change({ instructionMode: false })
-        yield* Effect.sleep("50 millis")
+        yield* eventually(
+          shown,
+          (part) => part?.kind === "text" && part.markdown.includes("us-east-1"),
+        )
         expect(yield* shown).toEqual(says("region=us-east-1 count=3"))
         expect((yield* rb.fields("config"))?.map((field) => field.value)).toEqual([
           { _tag: "Shown", value: "ap-south-1" },
           { _tag: "Shown", value: 3 },
         ])
       }),
+    )
+  })
+
+  it("refuses an agent's run of a task that reads a form typed in the mode and never submitted, as the mode turns off and after", async () => {
+    await withEngine(
+      [CONFIG, '<Show id="show" command="none" inputsId="config" />'].join("\n\n"),
+      {},
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        const settings = yield* SettingsStore
+        yield* rb.trust
+        yield* rb.set("config", { region: "eu-west-1" })
+        const shown = Effect.map(rb.task("show"), (view) => view.instruction?.[0])
+        expect(yield* shown).toMatchObject({ markdown: "region=eu-west-1 count=3" })
+        const unsubmitted = {
+          _tag: "Refused",
+          reason: {
+            _tag: "Blocked",
+            by: [{ _tag: "WaitingFor", block: blockId("config"), capability: "values" }],
+          },
+        } as const
+        yield* settings.change({ instructionMode: false })
+        const atOnce = yield* asAgent(rb.run("show"))
+        yield* eventually(
+          shown,
+          (part) => part?.kind === "text" && part.markdown.includes("us-east-1"),
+        )
+        expect(atOnce).toEqual(unsubmitted)
+        expect(yield* asAgent(rb.run("show"))).toEqual(unsubmitted)
+      }),
+      "person",
+      memorySessionDatabase(),
+      AGENTS_AND_ON,
     )
   })
 
@@ -7084,7 +7124,7 @@ describe("instruction mode", () => {
         expect(yield* shown).toBe("name=")
         yield* rb.set("config", { name: "grace" })
         yield* settings.change({ instructionMode: false })
-        yield* Effect.sleep("50 millis")
+        yield* eventually(rb.status("show"), (status) => status?._tag === "Blocked")
         expect(yield* rb.status("show")).toEqual(waiting)
         expect(yield* shown).toBe("name=")
         expect((yield* rb.form("config")).status).toEqual({ _tag: "Idle" })

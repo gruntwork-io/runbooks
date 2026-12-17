@@ -20,6 +20,7 @@ import type {
 import { RELATIVE_NO_UP_PATTERN } from "@runbooks/core/relative-path"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
+import { eventually } from "@runbooks/core/test-utils/eventually"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
@@ -331,7 +332,7 @@ describe("DirPicker", () => {
           expect(yield* s.shown("reader")).toBe("")
           yield* s.set("target", "dev")
           yield* s.client.ChangeSettings({ changes: { instructionMode: false } })
-          yield* Effect.sleep("50 millis")
+          yield* eventually(s.outputs("target"), (outputs) => Object.keys(outputs).length === 0)
           expect(yield* s.outputs("target")).toEqual({})
           expect(yield* s.shown("reader")).toBe("")
           expect(yield* s.status("reader")).toEqual(waiting)
