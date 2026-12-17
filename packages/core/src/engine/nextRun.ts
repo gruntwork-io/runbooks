@@ -14,6 +14,7 @@ import {
   type Reference,
   references,
 } from "../document/valueTemplate.ts"
+import { exportLines, unsafeShellWord } from "../domain/exec/blockEnv.ts"
 import { variableBytes } from "./env.ts"
 import { RUN_ENV_LIMITS } from "./envLimits.ts"
 import {
@@ -227,9 +228,15 @@ export function draftNextRun(
   const draft = drafted(env, read)
   if (draft === undefined) return undefined
   const view = { document, scripts, env: draft.env }
-  let chars = JSON.stringify({ version: MEASURING_VERSION, ...view }).length
+  const chars = JSON.stringify({ version: MEASURING_VERSION, ...view }).length
   if (chars > LIMITS.maxNextRunChars) return undefined
-  for (const { value, parts, at, entered } of draft.toShow) {
+  showWithin(draft.toShow, chars)
+  return { view, hidden: draft.hidden }
+}
+
+function showWithin(toShow: ReadonlyArray<ToShow>, drawn: number): void {
+  let chars = drawn
+  for (const { value, parts, at, entered } of toShow) {
     const state = stateOf(entered, { _tag: "Shown", value })
     const more = JSON.stringify(state).length - JSON.stringify(stateOf(entered, SKIPPED)).length
     if (chars + more > LIMITS.maxNextRunChars) break
@@ -237,7 +244,58 @@ export function draftNextRun(
     const part = parts[at]
     if (part?._tag === "Reference") parts[at] = { ...part, state }
   }
-  return { view, hidden: draft.hidden }
+}
+
+export function draftEnv(
+  env: Readonly<Record<string, string>>,
+  read: ReadReference,
+): ReadonlyArray<EnvVariable> | undefined {
+  const draft = drafted(env, read)
+  if (draft === undefined) return undefined
+  showWithin(draft.toShow, JSON.stringify({ version: MEASURING_VERSION, env: draft.env }).length)
+  return draft.env
+}
+
+const shownValue = (state: ReferenceState): string | undefined =>
+  state._tag === "Shown"
+    ? state.value
+    : state._tag === "Entered" && state.value._tag === "Shown"
+      ? state.value.value
+      : undefined
+
+const placeholderOf = (source: ReferenceSource): string =>
+  `<${source._tag === "Input" ? source.path[0] : source.key}>`
+
+const exportedValue = (parts: ReadonlyArray<EnvPart>, filled: boolean): string =>
+  parts
+    .map((part) =>
+      part._tag === "Text"
+        ? part.text
+        : ((filled ? shownValue(part.state) : undefined) ?? placeholderOf(part.source)),
+    )
+    .join("")
+
+export interface EnvExports {
+  readonly code: string
+  readonly notes: ReadonlyArray<string>
+}
+
+export function envExports(variables: ReadonlyArray<EnvVariable>): EnvExports | undefined {
+  if (variables.length === 0) return undefined
+  const values: Record<string, string> = {}
+  const notes: string[] = []
+  for (const { name, parts } of variables) {
+    const filled = exportedValue(parts, true)
+    const why = unsafeShellWord(filled, { lines: true })
+    if (why === undefined) {
+      values[name] = filled
+      continue
+    }
+    notes.push(`The export of ${name} leaves out its value, as it can't be pasted: ${why}.`)
+    const bare = exportedValue(parts, false)
+    values[name] = unsafeShellWord(bare, { lines: true }) === undefined ? bare : `<${name}>`
+  }
+  return { code: exportLines(values), notes }
 }
 
 const MEASURING_DOCUMENT = Schema.decodeSync(ContentHash)(`sha256:${"0".repeat(64)}`)

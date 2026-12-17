@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import type { Page, TestInfo } from "@playwright/test"
-import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, INSECURE_SESSION_KEY, test, trust } from "./fixtures.ts"
 import { type Answer, forgeStandIn } from "./forge-stand-in.ts"
 import { filesHolding, secretsIn } from "./secrets.ts"
 
@@ -288,6 +288,93 @@ test.describe("GitPullRequest in the window", () => {
       const customize = pr.getByRole("button", { name: "Customize commit" })
       if ((await customize.getAttribute("aria-expanded")) === "false") await customize.click()
       await expect(pr.getByRole("textbox", { name: "Branch Name" })).toHaveValue("")
+    } finally {
+      await github.close()
+    }
+  })
+
+  test("resumes a session on the request's branch: no notice on the clone, and Git Push adds to the request; once the person checks out another branch, the clone warns, naming the request's branch", async ({
+    launch,
+    userDataDir,
+  }, testInfo) => {
+    const folder = testInfo.outputPath("forge")
+    fs.mkdirSync(folder, { recursive: true })
+    const github = await githubStandIn()
+    try {
+      const origin = path.join(folder, "origin.git")
+      const ssh = path.join(folder, "ssh")
+      fs.writeFileSync(ssh, '#!/bin/sh\nfor last; do :; done\nexec sh -c "git ${last#git-}"\n', {
+        mode: 0o755,
+      })
+      const gitconfig = path.join(folder, "gitconfig")
+      fs.writeFileSync(
+        gitconfig,
+        `[url "ssh://runbooks.test${origin}"]\n\tpushInsteadOf = ${github.web}/acme/infra.git\n`,
+      )
+      const options = {
+        args: [testdata("end-to-end")],
+        env: {
+          ...INSECURE_SESSION_KEY,
+          ORIGIN_REPO: origin,
+          FORGE: github.host,
+          GIT_CONFIG_GLOBAL: gitconfig,
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_SSH_COMMAND: ssh,
+          NODE_EXTRA_CA_CERTS: github.ca,
+        },
+      }
+      const blockIn = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
+      const done = async (page: Page, id: string, button = "Run") => {
+        await blockIn(page, id).getByRole("button", { name: button, exact: true }).click()
+        await expect(blockIn(page, id)).toHaveAttribute("data-status", "Done")
+        await expect(blockIn(page, id)).toHaveAttribute("data-outcome", "success")
+      }
+      const branchNotices = (page: Page) =>
+        blockIn(page, "infra").getByRole("region", { name: /^This repository is / })
+
+      const first = await launch(options)
+      await expectCleanRunbook(first.page)
+      await trust(first.page)
+      await done(first.page, "origin")
+      await blockIn(first.page, "infra")
+        .getByRole("textbox", { name: "Git URL" })
+        .fill(`${github.web}/acme/infra.git`)
+      await done(first.page, "infra", "Clone")
+      await done(first.page, "change")
+      await done(first.page, "github")
+      await done(first.page, "pr", "Create Pull Request")
+      const sessions = path.join(userDataDir, "v1", "sessions", "dirs")
+      const [session, ...more] = fs.readdirSync(sessions)
+      expect(more).toEqual([])
+      const checkout = path.join(sessions, session ?? "", "infra")
+      expect(git(checkout, "branch", "--show-current")).toBe("add-vpc")
+      await first.app.close()
+
+      const second = await launch(options)
+      const pr = blockIn(second.page, "pr")
+      await expect(pr).toHaveAttribute("data-status", "Done")
+      await expect(blockIn(second.page, "infra")).toHaveAttribute("data-status", "Done")
+      await done(second.page, "more")
+      await pr.getByRole("button", { name: "Git Push", exact: true }).click()
+      await expect(pr.locator('[role="status"]', { hasText: "PR #7 updated" })).toBeVisible()
+      await expect(pr).toHaveAttribute("data-outcome", "success")
+      expect(git(origin, "log", "--format=%s", "add-vpc").split("\n")).toEqual([
+        "Changes from runbook",
+        "Changes from runbook",
+        "First commit",
+      ])
+      await expect(branchNotices(second.page)).toHaveCount(0)
+      await second.app.close()
+
+      git(checkout, "checkout", "-q", "-b", "hotfix")
+      const third = await launch(options)
+      const notice = branchNotices(third.page)
+      await expect(notice).toHaveCount(1, { timeout: POLLED })
+      await expect(notice).toHaveAccessibleName("This repository is on hotfix, not add-vpc")
+      await expect(notice).toContainText(
+        "This session left it on add-vpc. Run git checkout add-vpc in the repository, or clone again.",
+      )
+      await third.app.close()
     } finally {
       await github.close()
     }

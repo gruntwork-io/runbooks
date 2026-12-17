@@ -1,5 +1,5 @@
 import { describe, it, expect } from "bun:test"
-import { Effect, Result } from "effect"
+import { Effect, Layer, Result } from "effect"
 import {
   isRemoteSource,
   parseRemoteSource,
@@ -8,7 +8,9 @@ import {
 } from "./remote-source.ts"
 import { GitError } from "./errors/index.ts"
 import type { OutputLine } from "./services/ProcessSpawner.ts"
+import { FileSystem } from "./services/FileSystem.ts"
 import { makeTestEnvironment } from "./test-utils/TestEnvironment.ts"
+import { testFileSystem, withTestGit } from "./test-utils/TestFileSystem.ts"
 import { makeRecordingSpawner, makeTestSpawner } from "./test-utils/TestSpawner.ts"
 import { gitClientOver } from "./test-utils/TestLayer.ts"
 import { REF_LIST_MAX_CHARS } from "./services/GitClient.ts"
@@ -642,18 +644,21 @@ describe("resolveRef", () => {
   const refOutput = (names: string[]) => names.map((n, i) => `${"a".repeat(40)}${i}\t${n}`)
 
   it("runs each git with the app's environment, from Environment, and no prompt", async () => {
-    const spawner = makeRecordingSpawner((_command, args) =>
-      args[0] === "ls-remote"
-        ? {
-            lines: refOutput(["refs/heads/main"]).map((line) => ({ source: "stdout", line })),
-            exitCode: 0,
-          }
-        : { lines: [], exitCode: 1 },
+    const spawner = makeRecordingSpawner(
+      (_command, args) =>
+        args[0] === "ls-remote"
+          ? {
+              lines: refOutput(["refs/heads/main"]).map((line) => ({ source: "stdout", line })),
+              exitCode: 0,
+            }
+          : { lines: [], exitCode: 1 },
+      { answersGitVersion: true },
     )
     const environment = makeTestEnvironment({ PATH: "/test/bin", HOME: "/home/tester" })
+    const files = Layer.succeed(FileSystem, withTestGit(testFileSystem(), ["/test/bin/git"]))
     await Effect.runPromise(
       resolveRef("https://github.com/o/r.git", "main").pipe(
-        Effect.provide(gitClientOver(spawner.layer, { environment })),
+        Effect.provide(gitClientOver(spawner.layer, { environment, files })),
       ),
     )
 
@@ -762,8 +767,10 @@ describe("resolveRef", () => {
     const MAIN: OutputLine = { line: `${SHA}\trefs/heads/main`, source: "stdout" }
     const WARNING: OutputLine = { line: "w".repeat(1_000), source: "stderr" }
     const resolveWith = async (lines: OutputLine[]) => {
-      const spawner = makeRecordingSpawner((_command, args) =>
-        args[0] === "ls-remote" ? { lines, exitCode: 0 } : { lines: [], exitCode: 1 },
+      const spawner = makeRecordingSpawner(
+        (_command, args) =>
+          args[0] === "ls-remote" ? { lines, exitCode: 0 } : { lines: [], exitCode: 1 },
+        { answersGitVersion: true },
       )
       const result = await Effect.runPromise(
         resolveRef(URL, "main/runbooks/x").pipe(

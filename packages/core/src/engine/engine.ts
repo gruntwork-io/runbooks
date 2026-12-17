@@ -136,6 +136,7 @@ import {
   type FormValues,
   makeSession,
   type ParsedRunbook,
+  type ReloadBy,
   type ReloadFilesFrom,
   type Runner,
   type RunbookReload,
@@ -203,10 +204,14 @@ export interface EngineShape {
   readonly actOnCredential: Command<typeof ActOnCredential, Caller>
   readonly resolveApproval: Command<typeof ResolveApproval, Caller>
   readonly watchLoginPath: Stream.Stream<LoginPathState, Forbidden, Caller>
-  /** Not a protocol command: only a session's watcher calls this and `filesChanged`, no client. */
+  /**
+   * Not a protocol command: only a session's watcher and the app's View > Reload call this, and
+   * only the watcher calls `filesChanged`, no client. View > Reload passes `by` "reread".
+   */
   readonly reloadRunbook: (
     session: SessionId,
     from: ReloadFilesFrom,
+    by?: ReloadBy,
   ) => Effect.Effect<RunbookReload, UnknownSession>
   readonly filesChanged: (
     session: SessionId,
@@ -636,14 +641,14 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             }),
           )
 
-        const reloadOf = (session: Session, from: ReloadFilesFrom) =>
+        const reloadOf = (session: Session, from: ReloadFilesFrom, by?: ReloadBy) =>
           Effect.flatMap(
             load(session.summary().path).pipe(
               Effect.catchTag("RunbookUnreadable", ({ message }) =>
                 Effect.succeed({ _tag: "Unreadable", message } as const),
               ),
             ),
-            (read) => session.reload(read, from),
+            (read) => session.reload(read, from, by),
           )
 
         const filesChangedOf = Effect.fnUntraced(function* (
@@ -1427,8 +1432,8 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             ),
           ),
 
-          reloadRunbook: Effect.fn("Engine.reloadRunbook")(function* (session, from) {
-            return yield* reloadOf(yield* lookup(session), from)
+          reloadRunbook: Effect.fn("Engine.reloadRunbook")(function* (session, from, by) {
+            return yield* reloadOf(yield* lookup(session), from, by)
           }),
 
           filesChanged: Effect.fn("Engine.filesChanged")(function* (session, paths) {

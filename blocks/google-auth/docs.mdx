@@ -193,7 +193,9 @@ Its run gets the Google variables the signed-in credentials hold, of these:
 | `CLOUDSDK_COMPUTE_ZONE`, `GOOGLE_ZONE` | The zone, when there is one |
 | `CLOUDSDK_ACTIVE_CONFIG_NAME` | The gcloud configuration, for a **gcloud Config** sign-in that uses one: not set for **No configuration** |
 
-Google's client libraries and the OpenTofu `google` provider read `GOOGLE_APPLICATION_CREDENTIALS`. Its run button waits until the GoogleAuth block is signed in. A block that doesn't name it gets none of these, nor `GOOGLE_CREDENTIALS` or `GCLOUD_PROJECT`, even from the environment Runbooks started in. Runbooks removes only these variables, and no files, so `gcloud` in a script still finds its own login and application default credentials, and a `CLOUDSDK_CONFIG` the environment sets stays.
+Google's client libraries and the OpenTofu `google` provider read `GOOGLE_APPLICATION_CREDENTIALS`. Its run button waits until the GoogleAuth block is signed in. A block that doesn't name it gets none of these, nor `GOOGLE_CREDENTIALS`, `GOOGLE_BACKEND_CREDENTIALS`, `GOOGLE_CLOUD_KEYFILE_JSON`, `GCLOUD_KEYFILE_JSON`, `CLOUDSDK_AUTH_ACCESS_TOKEN_FILE`, `GOOGLE_IMPERSONATE_SERVICE_ACCOUNT`, `GOOGLE_BACKEND_IMPERSONATE_SERVICE_ACCOUNT`, `CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT` or `GCLOUD_PROJECT`, even from the environment Runbooks started in. Runbooks removes only these variables, and no files, so `gcloud` in a script still finds its own login and application default credentials, and a `CLOUDSDK_CONFIG` the environment sets stays.
+
+To impersonate a service account on top of the sign-in, set `GOOGLE_IMPERSONATE_SERVICE_ACCOUNT`, or `CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT` for `gcloud`, in the Command's [`env`](/authoring/blocks/command/#setting-variables-with-env). A variable there overrides the sign-in's and reaches the script, though Runbooks takes these variables out of the environment it started in.
 
 `googleAuthId="gcp"` still works, with a warning: it is `envFrom={["gcp"]}`.
 
@@ -406,6 +408,8 @@ The command runs as copied. With `oauthClientFile`, it adds `--client-id-file` a
 With `scopes`, it adds `--scopes=...`, and the block says the command asks Google for those scopes. Google refuses some scopes to gcloud's own OAuth client, such as Admin SDK scopes, and shows *"This app is blocked"*. So when the block has scopes and no `oauthClientFile`, it also says to add `--client-id-file` with the path of your Desktop client's JSON file (see [Your own OAuth client](#your-own-oauth-client)).
 
 A value that can't be pasted safely leaves its flag out of the command, and is left out of the list too, and the block says why. That's a value with a line break or a control character, which a terminal can run as a key press, or a character the window doesn't show, such as U+202E, or one over 4,096 characters long. The block doesn't sign in.
+
+In instruction mode, which signs nothing in, the instructions show the values of a form `inputsId` names as you type them, even after you submitted it.
 
 ## Testing
 

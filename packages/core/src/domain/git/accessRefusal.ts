@@ -47,7 +47,6 @@ export const accessRefusal = (
     case "dubiousOwnership":
     case "branchExists":
     case "objectsMissing":
-    case "sparseUnsupported":
     case "other":
       return undefined
   }

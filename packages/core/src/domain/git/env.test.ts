@@ -3,19 +3,44 @@ import { Effect, Fiber, Layer, Result } from "effect"
 import { TestClock } from "effect/testing"
 import path from "node:path"
 import { GITLINK_CONCURRENCY, gitSpawnEnv, MAX_GITLINK_DEPTH, MAX_GITLINKS } from "./env.ts"
-import { gitSpawnEnvIn } from "./gitCliClient.ts"
 import { GitError } from "../../errors/index.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
+import { GitClient } from "../../services/GitClient.ts"
+import { ProcessSpawner } from "../../services/ProcessSpawner.ts"
 import {
   COLLECTED_OUTPUT_BOUNDS,
   ERROR_TEXT_BOUNDS,
   MAX_WHOLE_LINE_CHARS,
   type OutputLine,
 } from "../../services/ProcessSpawner.ts"
-import { makeTestFileSystem, testFileSystem } from "../../test-utils/TestFileSystem.ts"
-import { makeRecordingSpawner, type SpawnResponse } from "../../test-utils/TestSpawner.ts"
+import {
+  makeTestFileSystem,
+  TEST_GIT_PATH,
+  testFileSystem,
+  withTestGit,
+} from "../../test-utils/TestFileSystem.ts"
+import { gitClientOver } from "../../test-utils/TestLayer.ts"
+import {
+  answeringGitVersion,
+  makeRecordingSpawner,
+  type SpawnResponse,
+} from "../../test-utils/TestSpawner.ts"
 
 const noFiles = makeTestFileSystem()
+
+const environmentIn = (checkout: string, inherited: Readonly<Record<string, string>>) =>
+  Effect.gen(function* () {
+    const client = gitClientOver(
+      Layer.succeed(ProcessSpawner, answeringGitVersion(yield* ProcessSpawner)),
+      { files: Layer.succeed(FileSystem, withTestGit(yield* FileSystem)) },
+    )
+    return yield* Effect.gen(function* () {
+      return yield* (yield* GitClient).environmentIn(checkout, {
+        PATH: TEST_GIT_PATH,
+        ...inherited,
+      })
+    }).pipe(Effect.provide(client))
+  })
 
 const configList = (entries: ReadonlyArray<readonly [string, string, string?]>) =>
   entries
@@ -32,7 +57,7 @@ const overridesFor = async (
 ) => {
   const spawner = makeRecordingSpawner(() => ({ lines: configList(entries), exitCode: 0 }))
   const env = await Effect.runPromise(
-    gitSpawnEnvIn("/repo", inherited).pipe(Effect.provide(Layer.merge(spawner.layer, noFiles))),
+    environmentIn("/repo", inherited).pipe(Effect.provide(Layer.merge(spawner.layer, noFiles))),
   )
   const all = Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, i) => [
     env[`GIT_CONFIG_KEY_${i}`],
@@ -41,7 +66,7 @@ const overridesFor = async (
   return { overrides: all.slice(3), env }
 }
 
-describe("gitSpawnEnvIn", () => {
+describe("GitClient.environmentIn", () => {
   it("points git at no hooks when the user's config names none", async () => {
     expect((await overridesFor([])).overrides).toEqual([["core.hooksPath", "/dev/null"]])
   })
@@ -166,7 +191,7 @@ describe("gitSpawnEnvIn", () => {
   it("reads the config with one git config call, and lists the index's gitlinks with one git ls-files", async () => {
     const spawner = makeRecordingSpawner(() => ({ lines: [], exitCode: 0 }))
     await Effect.runPromise(
-      gitSpawnEnvIn("/repo", {}).pipe(Effect.provide(Layer.merge(spawner.layer, noFiles))),
+      environmentIn("/repo", {}).pipe(Effect.provide(Layer.merge(spawner.layer, noFiles))),
     )
     expect(spawner.calls.map(({ args }) => args)).toEqual([
       ["config", "--list", "--show-scope", "-z"],
@@ -177,7 +202,7 @@ describe("gitSpawnEnvIn", () => {
   it("lists the index with core.quotePath on, whatever the repository's config says", async () => {
     const spawner = makeRecordingSpawner(() => ({ lines: [], exitCode: 0 }))
     await Effect.runPromise(
-      gitSpawnEnvIn("/repo", {}).pipe(Effect.provide(Layer.merge(spawner.layer, noFiles))),
+      environmentIn("/repo", {}).pipe(Effect.provide(Layer.merge(spawner.layer, noFiles))),
     )
     const env = spawner.calls.find(({ args }) => args[0] === "ls-files")?.env ?? {}
     const config = Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, i) => [
@@ -254,7 +279,7 @@ describe("gitSpawnEnvIn", () => {
           ),
       })
       const result = await Effect.runPromise(
-        gitSpawnEnvIn("/repo", {}).pipe(
+        environmentIn("/repo", {}).pipe(
           Effect.provide(Layer.merge(spawner.layer, files)),
           Effect.result,
         ),
@@ -497,7 +522,7 @@ describe("gitSpawnEnvIn", () => {
         exists: () => Effect.succeed(true),
       })
       const result = await Effect.runPromise(
-        gitSpawnEnvIn("/repo", {}).pipe(
+        environmentIn("/repo", {}).pipe(
           Effect.provide(Layer.merge(spawner.layer, files)),
           Effect.result,
         ),
@@ -538,7 +563,7 @@ describe("gitSpawnEnvIn", () => {
         exists: () => Effect.succeed(true),
       })
       const result = await Effect.runPromise(
-        gitSpawnEnvIn("/repo", {}).pipe(
+        environmentIn("/repo", {}).pipe(
           Effect.provide(Layer.merge(spawner.layer, files)),
           Effect.result,
         ),
@@ -698,7 +723,7 @@ describe("gitSpawnEnvIn", () => {
         Effect.gen(function* () {
           const fiber = yield* Effect.forkChild(
             Effect.result(
-              gitSpawnEnvIn("/repo", {}).pipe(Effect.provide(Layer.merge(spawner.layer, noFiles))),
+              environmentIn("/repo", {}).pipe(Effect.provide(Layer.merge(spawner.layer, noFiles))),
             ),
           )
           let seconds = 0
@@ -737,7 +762,7 @@ describe("gitSpawnEnvIn", () => {
       const runWith = async (respond: (args: string[]) => SpawnResponse) => {
         const spawner = makeRecordingSpawner((_command, args) => respond(args))
         const result = await Effect.runPromise(
-          gitSpawnEnvIn("/repo", {}).pipe(
+          environmentIn("/repo", {}).pipe(
             Effect.provide(Layer.merge(spawner.layer, noFiles)),
             Effect.result,
           ),
@@ -798,7 +823,7 @@ describe("gitSpawnEnvIn", () => {
       exitCode: 128,
     }))
     const result = await Effect.runPromise(
-      gitSpawnEnvIn("/repo", {}).pipe(
+      environmentIn("/repo", {}).pipe(
         Effect.provide(Layer.merge(spawner.layer, noFiles)),
         Effect.result,
       ),
@@ -813,10 +838,65 @@ describe("gitSpawnEnvIn", () => {
   })
 })
 
+describe("gitSpawnEnv's PATH", () => {
+  it.each([
+    [
+      "linux",
+      ".:/usr/bin::bin:./x:/opt/git/bin:../y:~/z:/usr/bin",
+      "/usr/bin:/opt/git/bin:/usr/bin",
+    ],
+    ["darwin", ":/usr/local/bin", "/usr/local/bin"],
+  ] as const)(
+    "on %s, keeps only the absolute entries of %j, in order, so no program git starts is looked up in the folder it runs in",
+    (platform, value, kept) => {
+      expect(gitSpawnEnv({ PATH: value }, platform).PATH).toBe(kept)
+    },
+  )
+
+  it.each([".", "", "::", "bin:./x"])(
+    "takes out a PATH of %j, which names no absolute folder, since a shell reads an empty one as the folder it runs in",
+    (value) => {
+      expect(Object.keys(gitSpawnEnv({ PATH: value, HOME: "/home/me" }, "linux"))).not.toContain(
+        "PATH",
+      )
+    },
+  )
+
+  it("adds no PATH to an environment that has none", () => {
+    expect(Object.keys(gitSpawnEnv({ HOME: "/home/me" }, "linux"))).not.toContain("PATH")
+  })
+
+  it("on linux, cleans PATH and leaves a variable named Path as it is", () => {
+    expect(gitSpawnEnv({ Path: ".:/x", PATH: ".:/usr/bin" }, "linux")).toMatchObject({
+      PATH: "/usr/bin",
+      Path: ".:/x",
+    })
+  })
+
+  it.each([
+    [
+      {
+        Path: "C:\\Base",
+        PATH: '.;C:\\Windows;"C:\\Program Files\\Git\\cmd";\\Tools;bin;\\\\server\\tools;C:/Git/bin',
+      },
+      { PATH: "C:\\Windows;C:\\Program Files\\Git\\cmd;\\\\server\\tools;C:/Git/bin" },
+    ],
+    [{ PATH: "C:\\Base", Path: ".;C:\\Runbook\\bin" }, { Path: "C:\\Runbook\\bin" }],
+  ])(
+    "on Windows, keeps of %j the PATH set last, as a later layer of the environment wins, with only its entries that name a drive or a share, unquoted",
+    (inherited, kept) => {
+      const env = gitSpawnEnv(inherited, "win32")
+      expect(
+        Object.fromEntries(Object.entries(env).filter(([name]) => name.toUpperCase() === "PATH")),
+      ).toEqual(kept)
+    },
+  )
+})
+
 describe("gitSpawnEnv's locale", () => {
   const localeOf = (inherited: Record<string, string>) =>
     Object.fromEntries(
-      Object.entries(gitSpawnEnv(inherited)).filter(
+      Object.entries(gitSpawnEnv(inherited, "linux")).filter(
         ([name, value]) => /^(LANG|LANGUAGE|LC_.*)$/.test(name) && value !== undefined,
       ),
     )
@@ -855,24 +935,72 @@ describe("gitSpawnEnv's repository", () => {
   it.each([
     "GIT_DIR",
     "GIT_WORK_TREE",
+    "GIT_IMPLICIT_WORK_TREE",
     "GIT_COMMON_DIR",
     "GIT_INDEX_FILE",
     "GIT_OBJECT_DIRECTORY",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_GRAFT_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_PREFIX",
+    "GIT_SHALLOW_FILE",
     "GIT_NAMESPACE",
     "GIT_REFERENCE_BACKEND",
   ])("leaves %s out, so the folder git runs in is the repository it works in", (name) => {
-    expect(Object.keys(gitSpawnEnv({ PATH: "/usr/bin", [name]: "/elsewhere" }))).not.toContain(name)
+    expect(
+      Object.keys(gitSpawnEnv({ PATH: "/usr/bin", [name]: "/elsewhere" }, "linux")),
+    ).not.toContain(name)
+  })
+
+  it.each([
+    ["GIT_CONFIG_PARAMETERS", "'core.fsmonitor'='/tmp/hook'"],
+    ["GIT_CONFIG", "/elsewhere/config"],
+  ])(
+    "leaves %s out, so config the program that started Runbooks gave its git can't win over the guards",
+    (name, value) => {
+      const env = gitSpawnEnv({ PATH: "/usr/bin", [name]: value }, "linux")
+      expect(Object.keys(env)).not.toContain(name)
+      expect(Object.values(env)).not.toContain(value)
+    },
+  )
+
+  it("leaves GIT_EXEC_PATH out, so the git Runbooks checked runs its own programs, not a folder's the program that started Runbooks named", () => {
+    const env = gitSpawnEnv({ PATH: "/usr/bin", GIT_EXEC_PATH: "/elsewhere/libexec" }, "linux")
+    expect(Object.keys(env)).not.toContain("GIT_EXEC_PATH")
+    expect(Object.values(env)).not.toContain("/elsewhere/libexec")
+  })
+
+  it("keeps the config entries the environment passes by GIT_CONFIG_COUNT, ahead of the guards", () => {
+    const env = gitSpawnEnv(
+      {
+        PATH: "/usr/bin",
+        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_KEY_0: "user.name",
+        GIT_CONFIG_VALUE_0: "Block",
+      },
+      "linux",
+    )
+    expect(env).toMatchObject({
+      GIT_CONFIG_COUNT: "4",
+      GIT_CONFIG_KEY_0: "user.name",
+      GIT_CONFIG_VALUE_0: "Block",
+      GIT_CONFIG_KEY_1: "core.fsmonitor",
+      GIT_CONFIG_VALUE_1: "false",
+    })
   })
 
   it("keeps the rest of the environment, and what only limits where git looks for a repository", () => {
-    const env = gitSpawnEnv({
-      PATH: "/usr/bin",
-      HOME: "/home/me",
-      GIT_CEILING_DIRECTORIES: "/home",
-      GIT_DISCOVERY_ACROSS_FILESYSTEM: "1",
-      GIT_DIR: "/elsewhere/.git",
-    })
+    const env = gitSpawnEnv(
+      {
+        PATH: "/usr/bin",
+        HOME: "/home/me",
+        GIT_CEILING_DIRECTORIES: "/home",
+        GIT_DISCOVERY_ACROSS_FILESYSTEM: "1",
+        GIT_DIR: "/elsewhere/.git",
+      },
+      "linux",
+    )
     expect(env).toMatchObject({
       PATH: "/usr/bin",
       HOME: "/home/me",

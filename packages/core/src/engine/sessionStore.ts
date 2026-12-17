@@ -184,6 +184,7 @@ export const SavedRun = Schema.Union([
         path: Schema.String,
         remoteUrl: Schema.NullOr(Schema.String),
         branch: Schema.optionalKey(Schema.String),
+        checkedOut: Schema.optionalKey(Schema.String),
       }),
     ),
     log: SavedLog,

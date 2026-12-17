@@ -202,22 +202,22 @@ export const PORTED_AS: Readonly<Record<string, Port>> = {
   "refuses a selected directory that looks like a bare repository, before running git there": {
     file: "packages/platform-node/src/integration/domain/git/env.test.ts",
     name: "does not take a plain directory of repository files for a repository",
-    why: "The old local-repo.ts looked for a bare-looking directory itself only for a git older than 2.38, which ignores safe.bareRepository. GitClone's local checkout refuses such a git before any git looks at the folder (blocks/git-clone/block.test.ts, \"refuses a git older than 2.38, or one whose version it can't read, before any git looks at the folder\"), and the git it runs has gitSpawnEnv's safe.bareRepository=explicit, which this test shows refusing the directory with real git.",
+    why: 'The old local-repo.ts looked for a bare-looking directory itself only for a git older than 2.38, which ignores safe.bareRepository. Runbooks refuses such a git before any other git it runs starts (packages/platform-node/src/layers/GitCliClient.test.ts, "refuses Git %s with the version it found, before any other git runs"), and so before any git looks at a folder GitClone\'s local checkout names (blocks/git-clone/block.test.ts, "refuses a git older than 2.38, or one whose version it can\'t read, before any git looks at the folder"), and the git it runs has gitSpawnEnv\'s safe.bareRepository=explicit, which this test shows refusing the directory with real git.',
   },
   "refuses a subdirectory of a bare-looking directory that git would reach before a .git": {
     file: "packages/platform-node/src/integration/domain/git/env.test.ts",
     name: "does not take a plain directory of repository files above the folder for a repository",
-    why: "As for the selected directory itself: GitClone refuses a git older than 2.38 before any git looks at the folder, and this test shows real git, with gitSpawnEnv's safe.bareRepository=explicit, refusing the bare-looking directory it reaches from a folder below it.",
+    why: "As for the selected directory itself: Runbooks refuses a git older than 2.38 before any other git it runs starts, and this test shows real git, with gitSpawnEnv's safe.bareRepository=explicit, refusing the bare-looking directory it reaches from a folder below it.",
   },
   "refuses a git too old to take config from the environment": {
     file: "blocks/git-clone/block.test.ts",
     name: "refuses a git older than 2.38, or one whose version it can't read, before any git looks at the folder",
-    why: "GitClone's local checkout, the code that now opens a folder a person names, needs Git 2.38 (SAFE_BARE_REPOSITORY_GIT_VERSION), later than 2.31, the first to take config from the environment (GIT_CONFIG_COUNT). This test refuses Git 2.37.3 and 2.30.0 before any git runs in the folder.",
+    why: "Every git Runbooks runs needs Git 2.38 (MINIMUM_GIT_VERSION), later than 2.31, the first to take config from the environment (GIT_CONFIG_COUNT). This test refuses Git 2.37.3 and 2.30.0.windows.1 before any git runs in the folder of GitClone's local checkout, the code that opens a folder a person names, and packages/platform-node/src/layers/GitCliClient.test.ts's \"refuses Git %s with the version it found, before any other git runs\" refuses 2.37.9, 2.37.3 and 2.30.0 before any other git the GitClient layer runs.",
   },
   "refuses a git whose version it can't read": {
     file: "blocks/git-clone/block.test.ts",
     name: "refuses a git older than 2.38, or one whose version it can't read, before any git looks at the folder",
-    why: "GitClone's local checkout, the code that now opens a folder a person names, refuses `git: unknown version` in this test before any git runs in the folder.",
+    why: "GitClone's local checkout, the code that opens a folder a person names, refuses `git: unknown version` in this test before any git runs in the folder, and packages/platform-node/src/layers/GitCliClient.test.ts's \"refuses a git whose version it can't read, or whose --version fails, with what it said, before any other git runs\" refuses one before any other git the GitClient layer runs.",
   },
   "strips entries whose key is a template, at any depth": {
     file: "packages/platform-node/src/integration/layers/boilerplateCli.test.ts",

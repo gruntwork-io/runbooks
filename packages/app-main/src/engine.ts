@@ -14,7 +14,7 @@ import { PathPicker } from "@runbooks/core/domain/system/pathPicker"
 import { RecentSessions } from "@runbooks/core/domain/system/recentSessions"
 import type { RemoteRunbooks } from "@runbooks/core/domain/system/remoteRunbooks"
 import { TrustedCustomCa } from "@runbooks/core/domain/system/customCa"
-import { type LiveEnvironment, serveEngine } from "@runbooks/core/handlers"
+import { type Engine, type LiveEnvironment, serveEngine } from "@runbooks/core/handlers"
 import type { CustomCaView, EngineServed } from "@runbooks/core/protocol"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { GitHubClient } from "@runbooks/core/services/GitHubClient"
@@ -108,7 +108,9 @@ const withTrustedCustomCa = <A, E, R>(
     ? handlers
     : handlers.pipe(Layer.provide(Layer.succeed(TrustedCustomCa, TrustedCustomCa.of({ changes }))))
 
-export const appEngine = (options: AppEngineOptions): Layer.Layer<EngineServed | AgentListener> =>
+export const appEngine = (
+  options: AppEngineOptions,
+): Layer.Layer<EngineServed | AgentListener | Engine> =>
   withTrustedCustomCa(
     serveEngine({
       registry,

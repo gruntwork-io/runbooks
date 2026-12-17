@@ -1,5 +1,15 @@
 import * as path from "node:path"
-import { type Cause, Effect, Layer, Option, Stream } from "effect"
+import {
+  type Cause,
+  Context,
+  Effect,
+  Layer,
+  Option,
+  Ref,
+  type Scope,
+  Semaphore,
+  Stream,
+} from "effect"
 import {
   CLONE_DEADLINE_MS,
   GIT_ANSWER_BOUNDS,
@@ -34,6 +44,7 @@ import {
   type ProcessSpawnerShape,
   quoteLines,
   type SpawnedProcess,
+  type SpawnOptions,
   stdoutWithin,
 } from "../../services/ProcessSpawner.ts"
 import { Environment, type EnvironmentShape } from "../../services/Environment.ts"
@@ -47,6 +58,8 @@ import {
   LIST_INDEX,
   MAX_GITLINK_DEPTH,
   MAX_GITLINKS,
+  GIT_VERSION_CHECK,
+  MINIMUM_GIT_VERSION,
   NAMED_PATH_CHARS,
   QUOTED_PATHS,
   REPO_SCOPES,
@@ -61,20 +74,36 @@ import {
   userValue,
 } from "./env.ts"
 import { namedWord } from "../exec/blockEnv.ts"
+import { quoted } from "../vcs/forge-failure.ts"
 import { redactSecrets } from "../vcs/redact.ts"
-import { type GitFailure, gitFailureOf } from "./failure.ts"
 import { boundText, type CloneBound, passedBound, tooLongText, watchBounds } from "./cloneBounds.ts"
+import { compareVersions, extractVersion, parseVersion } from "../prerequisites/version.ts"
+import { gitOnPath } from "./gitOnPath.ts"
+import { isPathName } from "./pathEntries.ts"
+
+interface GitSpawnerShape {
+  readonly spawn: (
+    args: ReadonlyArray<string>,
+    options: SpawnOptions & { readonly env: Record<string, string | undefined> },
+  ) => Effect.Effect<SpawnedProcess, GitError | SpawnError, Scope.Scope>
+}
+
+class GitSpawner extends Context.Service<GitSpawner, GitSpawnerShape>()("GitSpawner") {}
+
+const spawnsGit = (spawner: ProcessSpawnerShape, program: string): GitSpawnerShape => ({
+  spawn: (args, options) => spawner.spawn(program, [...args], options),
+})
 
 const withGit = <A>(
   env: Record<string, string | undefined>,
   args: ReadonlyArray<string>,
   command: string,
-  cwd: string,
+  cwd: string | undefined,
   read: (proc: SpawnedProcess) => Effect.Effect<A, GitError | Cause.TimeoutError | OutputTooLarge>,
-): Effect.Effect<A, GitError | SpawnError, ProcessSpawner> =>
+): Effect.Effect<A, GitError | SpawnError, GitSpawner> =>
   Effect.gen(function* () {
-    const spawner = yield* ProcessSpawner
-    return yield* read(yield* spawner.spawn("git", [...args], { cwd, env }))
+    const git = yield* GitSpawner
+    return yield* read(yield* git.spawn(args, { cwd, env }))
   }).pipe(
     Effect.scoped,
     Effect.catchTag("TimeoutError", () =>
@@ -90,23 +119,28 @@ const withGit = <A>(
     ),
   )
 
+const collected = (proc: SpawnedProcess) =>
+  Effect.map(collectOutput(proc, CONFIG_READ_TIMEOUT_MS), ({ exitCode, stdout, stderr }) => ({
+    exitCode,
+    stdout: stdout.join("\n"),
+    stderr: stderr.join("\n"),
+  }))
+
 const readGit = (
   inherited: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
   args: ReadonlyArray<string>,
   command: string,
   cwd: string,
-) =>
-  withGit(gitSpawnEnv(inherited), args, command, cwd, (proc) =>
-    Effect.map(collectOutput(proc, CONFIG_READ_TIMEOUT_MS), ({ exitCode, stdout, stderr }) => ({
-      exitCode,
-      stdout: stdout.join("\n"),
-      stderr: stderr.join("\n"),
-    })),
-  )
+) => withGit(gitSpawnEnv(inherited, platform), args, command, cwd, collected)
 
-const listGitlinks = (inherited: Readonly<Record<string, string | undefined>>, folder: string) =>
+const listGitlinks = (
+  inherited: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
+  folder: string,
+) =>
   withGit(
-    withGitConfig(gitSpawnEnv(inherited), QUOTED_PATHS),
+    withGitConfig(gitSpawnEnv(inherited, platform), QUOTED_PATHS),
     LIST_INDEX,
     "git ls-files",
     folder,
@@ -122,22 +156,31 @@ const listGitlinks = (inherited: Readonly<Record<string, string | undefined>>, f
 
 const gitStdout = (
   inherited: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
   args: ReadonlyArray<string>,
   command: string,
   cwd: string,
 ) =>
-  Effect.flatMap(readGit(inherited, args, command, cwd), ({ exitCode, stdout, stderr }) =>
+  Effect.flatMap(readGit(inherited, platform, args, command, cwd), ({ exitCode, stdout, stderr }) =>
     exitCode === 0
       ? Effect.succeed(stdout)
       : Effect.fail(new GitError({ command, stderr, exitCode })),
   )
 
-const readConfig = (inherited: Readonly<Record<string, string | undefined>>, cwd: string) =>
-  Effect.map(gitStdout(inherited, LIST_CONFIG, "git config --list", cwd), parseConfigList)
+const readConfig = (
+  inherited: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
+  cwd: string,
+) =>
+  Effect.map(gitStdout(inherited, platform, LIST_CONFIG, "git config --list", cwd), parseConfigList)
 
-const insideWorkTree = (inherited: Readonly<Record<string, string | undefined>>, cwd: string) =>
+const insideWorkTree = (
+  inherited: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
+  cwd: string,
+) =>
   Effect.map(
-    readGit(inherited, ["rev-parse", "--is-inside-work-tree"], "git rev-parse", cwd),
+    readGit(inherited, platform, ["rev-parse", "--is-inside-work-tree"], "git rev-parse", cwd),
     ({ exitCode, stdout }) => exitCode === 0 && stdout.trim() === "true",
   )
 
@@ -146,6 +189,7 @@ const inFolder = (folder: string, gitlink: string) =>
 
 const populated = (
   inherited: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
   cwd: string,
   gitlink: string,
 ) =>
@@ -154,6 +198,7 @@ const populated = (
     if (!(yield* fs.exists(`${inFolder(cwd, gitlink)}/.git`))) return false
     const { exitCode } = yield* readGit(
       inherited,
+      platform,
       ["rev-parse", "--resolve-git-dir", `${gitlink}/.git`],
       "git rev-parse",
       cwd,
@@ -163,29 +208,31 @@ const populated = (
 
 const readGitlink = (
   inherited: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
   parent: string,
   gitlink: string,
   depth: number,
 ) =>
   Effect.gen(function* () {
-    if (!(yield* populated(inherited, parent, gitlink))) return undefined
+    if (!(yield* populated(inherited, platform, parent, gitlink))) return undefined
     const folder = inFolder(parent, gitlink)
     if (depth > MAX_GITLINK_DEPTH)
       return yield* stoppedReading(
         `Runbooks follows gitlinks at most ${MAX_GITLINK_DEPTH} deep, and ${namedWord(folder, NAMED_PATH_CHARS)} is deeper.`,
       )
-    const config = yield* readConfig(inherited, folder)
-    return { folder, config, gitlinks: yield* listGitlinks(inherited, folder) }
+    const config = yield* readConfig(inherited, platform, folder)
+    return { folder, config, gitlinks: yield* listGitlinks(inherited, platform, folder) }
   })
 
 const readSubmoduleConfig = (
   inherited: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
   cwd: string,
 ) =>
   Effect.gen(function* () {
-    const top = yield* listGitlinks(inherited, cwd).pipe(
+    const top = yield* listGitlinks(inherited, platform, cwd).pipe(
       Effect.catchTag("GitError", (error) =>
-        insideWorkTree(inherited, cwd).pipe(
+        insideWorkTree(inherited, platform, cwd).pipe(
           Effect.mapError(() => error),
           Effect.flatMap((inside) => (inside ? Effect.fail(error) : Effect.succeed([]))),
         ),
@@ -199,7 +246,7 @@ const readSubmoduleConfig = (
       if (seen > MAX_GITLINKS) return yield* pastMaxGitlinks(cwd)
       const read = yield* Effect.forEach(
         level,
-        ({ parent, gitlink }) => readGitlink(inherited, parent, gitlink, depth),
+        ({ parent, gitlink }) => readGitlink(inherited, platform, parent, gitlink, depth),
         { concurrency: GITLINK_CONCURRENCY },
       )
       const entered = read.filter((gitlink) => gitlink !== undefined)
@@ -212,28 +259,33 @@ const readSubmoduleConfig = (
     return entries
   })
 
-export const resolveSshCommand = (
+const sshCommandIn = (
   inherited: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
   cwd: string,
 ) =>
-  readConfig(inherited, cwd).pipe(
+  readConfig(inherited, platform, cwd).pipe(
     Effect.map((entries) => userValue(entries, "core.sshcommand")),
     Effect.orElseSucceed(() => undefined),
   )
 
-export const gitSpawnEnvIn = (
+const envIn = (
   cwd: string,
   inherited: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
 ): Effect.Effect<
   Record<string, string | undefined>,
   GitError | SpawnError,
-  ProcessSpawner | FileSystem
+  GitSpawner | FileSystem
 > =>
   Effect.map(
-    Effect.all([readConfig(inherited, cwd), readSubmoduleConfig(inherited, cwd)]),
+    Effect.all([
+      readConfig(inherited, platform, cwd),
+      readSubmoduleConfig(inherited, platform, cwd),
+    ]),
     ([entries, submodules]) =>
       withGitConfig(
-        gitSpawnEnv(inherited, userValue(entries, "core.sshcommand")),
+        gitSpawnEnv(inherited, platform, userValue(entries, "core.sshcommand")),
         repoCommandOverrides([...entries, ...submodules], inherited.GIT_SSH),
       ),
   )
@@ -241,34 +293,16 @@ export const gitSpawnEnvIn = (
 /** `env` as a GitEnvironment: only the owner builds one. */
 const built = (env: Record<string, string | undefined>) => env as GitEnvironment
 
-const isSparseUnsupported = (failure: GitFailure): boolean => {
-  switch (failure.kind) {
-    case "sparseUnsupported":
-      return true
-    case "stoppedByRunbooks":
-    case "hostKeyNotTrusted":
-    case "stalled":
-    case "unreachable":
-    case "authenticationRefused":
-    case "repositoryNotFound":
-    case "dubiousOwnership":
-    case "branchExists":
-    case "objectsMissing":
-    case "other":
-      return false
-  }
-}
-
 interface Deps {
-  readonly spawner: ProcessSpawnerShape
+  readonly git: GitSpawnerShape
   readonly files: FileSystemShape
   readonly environment: EnvironmentShape
 }
 
 function repoEnv(deps: Deps, cwd: string) {
   return Effect.flatMap(deps.environment.getAll(), (inherited) =>
-    gitSpawnEnvIn(cwd, inherited).pipe(
-      Effect.provideService(ProcessSpawner, deps.spawner),
+    envIn(cwd, inherited, deps.environment.platform).pipe(
+      Effect.provideService(GitSpawner, deps.git),
       Effect.provideService(FileSystem, deps.files),
     ),
   )
@@ -327,7 +361,7 @@ function gitOutput(
   limits: GitLimits = READING,
 ) {
   const run = Effect.gen(function* () {
-    const proc = yield* deps.spawner.spawn("git", args, {
+    const proc = yield* deps.git.spawn(args, {
       cwd,
       stdin,
       env: env ?? (yield* repoEnv(deps, cwd)),
@@ -429,6 +463,9 @@ function readHead(deps: Deps, repoPath: string) {
   })
 }
 
+/** A user's or repository's `true` for this makes git keep the skip-worktree bit of a file on disk outside the cone, and `add` leaves its edit out. */
+const CLEARS_SKIP_WORKTREE = ["-c", "sparse.expectFilesOutsideOfPatterns=false"] as const
+
 const SHOW_CONCURRENCY = 8
 
 /** Windows caps a command line at 32,767 characters, and the rest of it is git's own options. */
@@ -511,76 +548,6 @@ function isSparseCheckout(deps: Deps, repoPath: string) {
   )
 }
 
-const entryAt = (files: FileSystemShape, repoRoot: string, relative: string) => {
-  const at = path.join(repoRoot, relative)
-  return files.isSymbolicLink(at).pipe(
-    Effect.flatMap((link) =>
-      link
-        ? Effect.succeed("other" as const)
-        : Effect.map(files.stat(at), (stat) =>
-            stat.isDirectory ? ("folder" as const) : ("other" as const),
-          ),
-    ),
-    Effect.catchTag("FileNotFoundError", () => Effect.succeed("none" as const)),
-    Effect.mapError(() =>
-      stopped(
-        "git add",
-        `Runbooks stopped staging: it can't read whether ${namedWord(relative, NAMED_PATH_CHARS)}, outside the sparse checkout, is there in ${namedWord(repoRoot, NAMED_PATH_CHARS)}, and either guess commits the wrong thing. Make the folders on its way readable to you, then try again.`,
-      ),
-    ),
-  )
-}
-
-const pathsOnDisk = (files: FileSystemShape, repoRoot: string, paths: readonly string[]) =>
-  Effect.gen(function* () {
-    const dirs = new Map<string, boolean>([[".", true]])
-    const isDir = (dir: string): Effect.Effect<boolean, GitError> =>
-      Effect.gen(function* () {
-        const known = dirs.get(dir)
-        if (known !== undefined) return known
-        const found =
-          (yield* isDir(path.posix.dirname(dir))) &&
-          (yield* entryAt(files, repoRoot, dir)) === "folder"
-        dirs.set(dir, found)
-        return found
-      })
-    const present: string[] = []
-    for (const p of paths) {
-      if ((yield* isDir(path.posix.dirname(p))) && (yield* entryAt(files, repoRoot, p)) !== "none")
-        present.push(p)
-    }
-    return present
-  })
-
-/** Workaround: git 2.34 and 2.35 keep skip-worktree on a file outside the cone; add skips it (https://github.com/git/git/commit/af6a51875a44c0bd16a21329456aadde615a2f46). */
-function clearSkipWorktreeOfPresentFiles(deps: Deps, repoPath: string) {
-  return Effect.gen(function* () {
-    const listed = (yield* runGit(
-      deps,
-      ["ls-files", "-t", "-z"],
-      repoPath,
-      undefined,
-      undefined,
-      LISTING,
-    )).join("\n")
-    const skipped = listed
-      .split("\0")
-      .filter((entry) => entry.startsWith("S "))
-      .map((entry) => entry.slice(2))
-    if (skipped.length === 0) return
-    const present = yield* pathsOnDisk(deps.files, repoPath, skipped)
-    if (present.length === 0) return
-    yield* runGit(
-      deps,
-      ["update-index", "--no-skip-worktree", "-z", "--stdin"],
-      repoPath,
-      present.map((p) => `${p}\0`).join(""),
-      undefined,
-      WRITING,
-    )
-  })
-}
-
 export const CHECK_IGNORE_DEADLINE_MS = 5_000
 
 const stoppedClone = (why: string) =>
@@ -621,6 +588,7 @@ const stoppedListing = (why: string) =>
 const COMMIT_SHA = /^[0-9a-f]{7,64}$/i
 
 function makeGitClient(deps: Deps): GitClientShape {
+  const { platform } = deps.environment
   return {
     cloneSimple: (url: string, dest: string, options?: CloneOptions) =>
       Effect.gen(function* () {
@@ -679,10 +647,10 @@ function makeGitClient(deps: Deps): GitClientShape {
         const sshCommand =
           options.sshCommandFrom === undefined
             ? undefined
-            : yield* resolveSshCommand(inherited, options.sshCommandFrom).pipe(
-                Effect.provideService(ProcessSpawner, deps.spawner),
+            : yield* sshCommandIn(inherited, platform, options.sshCommandFrom).pipe(
+                Effect.provideService(GitSpawner, deps.git),
               )
-        const env = gitSpawnEnv(inherited, sshCommand)
+        const env = gitSpawnEnv(inherited, platform, sshCommand)
         const { auth } = options
         return built(
           auth === undefined ? env : withGitHttpAuth(env, auth.url, auth.token, auth.username),
@@ -690,19 +658,20 @@ function makeGitClient(deps: Deps): GitClientShape {
       }),
 
     environmentIn: (checkout, inherited) =>
-      gitSpawnEnvIn(checkout, inherited).pipe(
-        Effect.provideService(ProcessSpawner, deps.spawner),
+      envIn(checkout, inherited, platform).pipe(
+        Effect.provideService(GitSpawner, deps.git),
         Effect.provideService(FileSystem, deps.files),
         Effect.map(built),
       ),
 
-    start: (args, env) => deps.spawner.spawn("git", [...args], { env }),
+    start: (args, env) => deps.git.spawn(args, { env }),
 
     configValue: (key: string) =>
       Effect.gen(function* () {
         const { folder, inherited } = yield* emptyFolder(deps)
         const { exitCode, stdout, stderr } = yield* readGit(
           inherited,
+          platform,
           ["config", "--get", key],
           "git config --get",
           folder,
@@ -711,24 +680,23 @@ function makeGitClient(deps: Deps): GitClientShape {
         if (exitCode !== 0)
           return yield* new GitError({ command: "git config --get", stderr, exitCode })
         return stdout
-      }).pipe(Effect.scoped, Effect.provideService(ProcessSpawner, deps.spawner)),
+      }).pipe(Effect.scoped, Effect.provideService(GitSpawner, deps.git)),
 
     listRemoteRefs: (url: string, auth?: RemoteAuth) =>
       Effect.gen(function* () {
         const { folder, inherited } = yield* emptyFolder(deps)
-        const sshCommand = yield* resolveSshCommand(inherited, folder).pipe(
-          Effect.provideService(ProcessSpawner, deps.spawner),
+        const sshCommand = yield* sshCommandIn(inherited, platform, folder).pipe(
+          Effect.provideService(GitSpawner, deps.git),
         )
         const env = withGitHttpAuth(
-          gitSpawnEnv(inherited, sshCommand),
+          gitSpawnEnv(inherited, platform, sshCommand),
           url,
           auth?.token,
           auth?.username,
         )
         const { code, stdout, stderr } = yield* Effect.scoped(
           Effect.gen(function* () {
-            const proc = yield* deps.spawner.spawn(
-              "git",
+            const proc = yield* deps.git.spawn(
               ["ls-remote", "--refs", "--heads", "--tags", "--", url],
               { cwd: folder, env },
             )
@@ -984,7 +952,7 @@ function makeGitClient(deps: Deps): GitClientShape {
           stopped("git check-ignore", `Runbooks stopped git check-ignore: ${why}`)
         const most = stdin.length + 1
         return yield* Effect.gen(function* () {
-          const proc = yield* deps.spawner.spawn("git", ["check-ignore", "-z", "--stdin"], {
+          const proc = yield* deps.git.spawn(["check-ignore", "-z", "--stdin"], {
             cwd: repoPath,
             stdin,
             env,
@@ -1019,23 +987,16 @@ function makeGitClient(deps: Deps): GitClientShape {
     stageAll: (repoPath: string, excludePaths: string[] = []) =>
       Effect.gen(function* () {
         const sparse = yield* isSparseCheckout(deps, repoPath)
-        if (sparse) yield* clearSkipWorktreeOfPresentFiles(deps, repoPath)
         const add = sparse ? ["add", "-A", "--sparse"] : ["add", "-A"]
         const excludes = excludePaths.map((p) => `:(exclude)${p.replace(/\/+$/, "")}`)
         const args = excludes.length === 0 ? add : [...add, "--", ".", ...excludes]
-        yield* runGit(deps, args, repoPath, undefined, undefined, WRITING).pipe(
-          Effect.mapError((e) =>
-            sparse && e._tag === "GitError" && isSparseUnsupported(gitFailureOf(e))
-              ? new GitError({
-                  command: e.command,
-                  stderr:
-                    "This checkout is a sparse checkout (cloned with a repo path), and staging the files " +
-                    "written outside it needs `git add --sparse`, from git 2.34 or later. Upgrade git, " +
-                    "or clone the repository without a repo path.",
-                  exitCode: e.exitCode,
-                })
-              : e,
-          ),
+        yield* runGit(
+          deps,
+          [...CLEARS_SKIP_WORKTREE, ...args],
+          repoPath,
+          undefined,
+          undefined,
+          WRITING,
         )
       }),
 
@@ -1063,6 +1024,105 @@ function makeGitClient(deps: Deps): GitClientShape {
   }
 }
 
+const checkGitVersion = (
+  env: Record<string, string | undefined>,
+): Effect.Effect<void, GitError | SpawnError, GitSpawner> =>
+  Effect.gen(function* () {
+    const { exitCode, stdout, stderr } = yield* withGit(
+      env,
+      ["--version"],
+      GIT_VERSION_CHECK,
+      undefined,
+      collected,
+    )
+    const found = exitCode === 0 ? extractVersion(stdout) : null
+    const version = found === null ? null : parseVersion(found)
+    const needs = `Runbooks needs Git ${MINIMUM_GIT_VERSION} or later`
+    if (found === null || version === null) {
+      const said = quoted(
+        exitCode === 0
+          ? ""
+          : (stderr
+              .split("\n")
+              .filter((line) => line.trim() !== "")
+              .at(-1) ?? ""),
+        undefined,
+      )
+      return yield* stopped(
+        GIT_VERSION_CHECK,
+        said === ""
+          ? `${needs}, and could not read the version of the git it found.`
+          : `Runbooks could not read the version of the git it found: ${said}${/[.!?…]$/.test(said) ? "" : "."}`,
+      )
+    }
+    if (compareVersions(version, parseVersion(MINIMUM_GIT_VERSION) ?? []) < 0)
+      return yield* stopped(
+        GIT_VERSION_CHECK,
+        `${needs}, and found Git ${found}. Update Git and try again.`,
+      )
+  })
+
+const pathOf = (
+  env: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
+): string | undefined =>
+  Object.entries(env)
+    .filter(([name]) => isPathName(name, platform))
+    .at(-1)?.[1]
+
+const checkedGit = (spawner: ProcessSpawnerShape, environment: EnvironmentShape) =>
+  Effect.gen(function* () {
+    const files = yield* FileSystem
+    const gitsThatPassed = yield* Ref.make<ReadonlyMap<string | undefined, string>>(new Map())
+    const gates = new Map<string | undefined, Semaphore.Semaphore>()
+    const gateOf = (at: string | undefined) => {
+      const known = gates.get(at)
+      if (known !== undefined) return known
+      const made = Semaphore.makeUnsafe(1)
+      gates.set(at, made)
+      return made
+    }
+    const checkedGitOnPathOf = (at: string | undefined, env: Record<string, string | undefined>) =>
+      gateOf(at).withPermits(1)(
+        Effect.gen(function* () {
+          const known = (yield* Ref.get(gitsThatPassed)).get(at)
+          if (known !== undefined) return known
+          const git = yield* gitOnPath(at, environment.platform).pipe(
+            Effect.provideService(FileSystem, files),
+          )
+          if (git === undefined)
+            return yield* new SpawnError({
+              command: "git",
+              cause: Object.assign(new Error("spawn git ENOENT"), { code: "ENOENT" }),
+            })
+          yield* checkGitVersion(env).pipe(
+            Effect.provideService(GitSpawner, spawnsGit(spawner, git)),
+          )
+          yield* Ref.update(gitsThatPassed, (gits) => new Map(gits).set(at, git))
+          return git
+        }),
+      )
+    return {
+      spawn: (args, options) =>
+        Effect.gen(function* () {
+          const at = pathOf(options.env, environment.platform)
+          const git = yield* checkedGitOnPathOf(at, options.env)
+          return yield* spawnsGit(spawner, git)
+            .spawn(args, options)
+            .pipe(
+              Effect.tapErrorTag("SpawnError", () =>
+                Ref.update(gitsThatPassed, (gits) => {
+                  if (gits.get(at) !== git) return gits
+                  const rest = new Map(gits)
+                  rest.delete(at)
+                  return rest
+                }),
+              ),
+            )
+        }),
+    } satisfies GitSpawnerShape
+  })
+
 export const gitCliClient: Layer.Layer<
   GitClient,
   never,
@@ -1070,10 +1130,12 @@ export const gitCliClient: Layer.Layer<
 > = Layer.effect(
   GitClient,
   Effect.gen(function* () {
+    const spawner = yield* ProcessSpawner
+    const environment = yield* Environment
     return makeGitClient({
-      spawner: yield* ProcessSpawner,
+      git: yield* checkedGit(spawner, environment),
       files: yield* FileSystem,
-      environment: yield* Environment,
+      environment,
     })
   }),
 )
