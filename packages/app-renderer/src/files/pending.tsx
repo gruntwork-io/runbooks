@@ -346,12 +346,16 @@ const treatmentOf = (file: NextFile, choice: EditedFiles): Treatment =>
         ? "plain"
         : "overwrite"
 
-const noteOf = (file: NextFile, treatment: Treatment): string | undefined => {
+const noteOf = (
+  file: NextFile,
+  treatment: Treatment,
+  instructionMode: boolean,
+): string | undefined => {
   switch (treatment) {
     case "kept":
       return keptNote(file)
     case "held":
-      return heldNote(file)
+      return heldNote(file, instructionMode)
     case "overwrite":
       return overwriteNote(file)
     case "plain":
@@ -371,7 +375,7 @@ function NextFileEntry({
   const instructionMode = useInstructionMode()
   const treatment = treatmentOf(file, choice)
   const named = { nextFilesVersion: version, files: [file.path] } as const
-  const note = noteOf(file, treatment)
+  const note = noteOf(file, treatment, instructionMode)
   const use =
     file.change === "deleted" ? "Remove it, as the template does" : "Use the template's file"
   return (

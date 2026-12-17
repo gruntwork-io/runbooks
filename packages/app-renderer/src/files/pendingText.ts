@@ -95,15 +95,13 @@ export const summaryOf = (
   ),
 })
 
-type Kind = "changed" | "deleted" | "wasThere" | "untracked" | "removed" | "unreadable"
+type Edited = "changed" | "deleted" | "wasThere" | "untracked"
 
-const editedKindOf = (file: NextFile): Exclude<Kind, "unreadable"> =>
-  file.change === "deleted" ? "removed" : (file.edited ?? "changed")
+const editedKindOf = (file: NextFile): Edited => file.edited ?? "changed"
 
-const kindOf = (file: NextFile): Kind =>
-  file.diff._tag === "Unreadable" ? "unreadable" : editedKindOf(file)
+const removes = (file: NextFile): boolean => file.change === "deleted"
 
-const HELD_BECAUSE: Readonly<Record<Kind, readonly [one: string, many: string]>> = {
+const HELD_BECAUSE: Readonly<Record<Edited, readonly [one: string, many: string]>> = {
   changed: [
     "you changed it since the block wrote it",
     "you changed them since the block wrote them",
@@ -120,11 +118,28 @@ const HELD_BECAUSE: Readonly<Record<Kind, readonly [one: string, many: string]>>
     "the block lost its record of what it wrote, so it can't tell if you changed it",
     "the block lost its record of what it wrote, so it can't tell if you changed them",
   ],
-  removed: [
-    "you changed it, and the template no longer makes it",
-    "you changed them, and the template no longer makes them",
-  ],
-  unreadable: ["Runbooks can't read it", "Runbooks can't read them"],
+}
+
+const HELD_UNREADABLE = ["Runbooks can't read it", "Runbooks can't read them"] as const
+
+const HELD_REMOVED_CHANGED = [
+  "you changed it, and the template no longer makes it",
+  "you changed them, and the template no longer makes them",
+] as const
+
+const HELD_REMOVED_TAIL = [
+  "and the template no longer makes it",
+  "and the template no longer makes them",
+] as const
+
+const heldBecauseOf = (file: NextFile, many: boolean): string => {
+  const at = many ? 1 : 0
+  if (file.diff._tag === "Unreadable") return HELD_UNREADABLE[at]
+  const kind = editedKindOf(file)
+  if (!removes(file)) return HELD_BECAUSE[kind][at]
+  return kind === "changed"
+    ? HELD_REMOVED_CHANGED[at]
+    : `${HELD_BECAUSE[kind][at]}, ${HELD_REMOVED_TAIL[at]}`
 }
 
 const nameList = (files: ReadonlyArray<NextFile>, count: number): string => {
@@ -187,15 +202,17 @@ export function statusOf(next: NextFiles, choice: EditedFiles): Status {
       heldOnly: false,
     }
   if (heldOnly) {
-    const kinds = new Set(next.files.filter((file) => isHeld(file, choice)).map(kindOf))
-    const [only] = kinds
+    const reasons = new Set(
+      next.files
+        .filter((file) => isHeld(file, choice))
+        .map((file) => heldBecauseOf(file, waiting !== 1)),
+    )
+    const [only] = reasons
     return {
       why: undefined,
       count: `${plural(waiting, "file", "files")} held`,
       rest:
-        kinds.size === 1 && only !== undefined
-          ? HELD_BECAUSE[only][waiting === 1 ? 0 : 1]
-          : "each is not as the block last wrote it",
+        reasons.size === 1 && only !== undefined ? only : "each is not as the block last wrote it",
       heldOnly,
     }
   }
@@ -275,20 +292,28 @@ export function noticeOf(next: NextFiles, choice: EditedFiles): BlockNotice | un
 const linesDiffer = (count: number): string =>
   `${count} ${count === 1 ? "line differs" : "lines differ"}.`
 
-const EDITED_SENTENCE: Readonly<Record<Exclude<Kind, "unreadable">, string>> = {
+const EDITED_SENTENCE: Readonly<Record<Edited, string>> = {
   changed: "You changed it.",
   deleted: "You deleted it.",
   wasThere: "Was here before the block first wrote it.",
   untracked:
     "The block lost its record of what it wrote, so it can't tell if you changed this file.",
-  removed: "You changed it, and the template no longer makes it.",
 }
 
-export function heldNote(file: NextFile): string | undefined {
-  if (file.diff._tag === "Unreadable") return undefined
+const editedSentenceOf = (file: NextFile): string => {
   const kind = editedKindOf(file)
-  if (file.state !== "held") return `${EDITED_SENTENCE[kind]} Accept all holds it for you.`
-  if (kind !== "changed") return EDITED_SENTENCE[kind]
+  if (!removes(file)) return EDITED_SENTENCE[kind]
+  return kind === "changed"
+    ? "You changed it, and the template no longer makes it."
+    : `${EDITED_SENTENCE[kind]} The template no longer makes it.`
+}
+
+export function heldNote(file: NextFile, instructionMode: boolean): string | undefined {
+  if (file.diff._tag === "Unreadable") return undefined
+  const sentence = editedSentenceOf(file)
+  if (file.state !== "held")
+    return instructionMode ? sentence : `${sentence} Accept all holds it for you.`
+  if (removes(file) || editedKindOf(file) !== "changed") return sentence
   const count = Math.max(file.additions, file.deletions)
   return count === 0 ? EDITED_SENTENCE.changed : linesDiffer(count)
 }
@@ -300,21 +325,18 @@ export const plainNote = (file: NextFile): string =>
       ? "The template removes this file."
       : "The template changes this file."
 
-const ACCEPT_SENTENCE: Readonly<Record<Exclude<Kind, "unreadable">, string>> = {
+const ACCEPT_SENTENCE: Readonly<Record<Edited, string>> = {
   changed: "Accept writes the template's file over it.",
   deleted: "Accept writes the template's file again.",
   wasThere: "Accept writes the template's file over it.",
   untracked: "Accept writes the template's file over it.",
-  removed: "Accept removes it.",
 }
 
-export const overwriteNote = (file: NextFile): string => {
-  const kind = editedKindOf(file)
-  return `${EDITED_SENTENCE[kind]} ${ACCEPT_SENTENCE[kind]}`
-}
+export const overwriteNote = (file: NextFile): string =>
+  `${editedSentenceOf(file)} ${removes(file) ? "Accept removes it." : ACCEPT_SENTENCE[editedKindOf(file)]}`
 
 export const keptNote = (file: NextFile): string =>
-  file.change === "deleted"
+  removes(file)
     ? "Yours stays. The template no longer makes it."
     : file.edited === "deleted"
       ? "Yours stays deleted. The template's, not written:"
