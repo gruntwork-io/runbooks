@@ -82,7 +82,7 @@ import {
   viewPropsSchema,
 } from "@runbooks/blocks-core/registry"
 import { type Blocker, BlockStatus, type Outcome } from "@runbooks/blocks-core/status"
-import { withoutValues } from "@runbooks/blocks-core/template"
+import { withoutSensitiveValues } from "@runbooks/blocks-core/template"
 import {
   CredentialAction,
   holdsRun,
@@ -260,7 +260,6 @@ import {
   resumeValues,
   savedValuesOf,
   unreviewedOf,
-  valuesOf,
 } from "./form.ts"
 import {
   type CredentialSlot,
@@ -3244,14 +3243,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     node.index,
   ]
 
-  const valuesFor = (slot: Slot): TaskValues =>
-    new Map(
-      valueSourcesOf(slot.node).flatMap((index) => {
-        const form = readFormAt(index)
-        return form === undefined ? [] : Array.from(valuesOf(form, formSourcesOf(index)))
-      }),
-    )
-
   const inheritsAt = (index: number): boolean => {
     const node = document.blocks[index]
     return node !== undefined && inheritsFields(node)
@@ -3745,7 +3736,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     )
     return refused === undefined
       ? undefined
-      : new TaskFailed({ message: withoutValues(refused.message, reads.values, reads.outputs) })
+      : new TaskFailed({ message: withoutSensitiveValues(refused.message, reads) })
   }
 
   const nextRunDraftOf = (node: BlockNode): NextRunDraft | undefined => {
@@ -3960,6 +3951,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   }
 
   const readsFor = (slot: Slot): TaskReads => {
+    const reader = referenceReaderOf(slot)
+    const { values: held, pending } = formValuesOf(slot.node)
+    const values: TaskValues = new Map(
+      Array.from(held, ([name, value]) => [name, Redacted.make(reveal(value))] as const),
+    )
     const outputs: BlockOutputs = new Map(
       slot.readsOutputs.flatMap((read) => {
         const target = slotAt.get(read.index)
@@ -3977,9 +3973,24 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       }),
     )
     return {
-      values: valuesFor(slot),
-      pending: formValuesOf(slot.node).pending,
+      values,
+      pending,
       outputs,
+      sensitive: {
+        values: new Set(
+          Array.from(held).flatMap(([name, value]) => (value.sensitive ? [name] : [])),
+        ),
+        outputs: new Map(
+          Array.from(outputs, ([block, keys]) => [
+            block,
+            new Set(
+              Array.from(keys.keys()).filter(
+                (key) => reader({ _tag: "Output", block, key }, false).sensitive,
+              ),
+            ),
+          ]),
+        ),
+      },
       files: texts.get(slot.index) ?? NO_FILES,
       fileBytes: fileBytes.get(slot.index) ?? NO_FILE_BYTES,
     }

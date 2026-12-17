@@ -295,7 +295,7 @@ describe("runbooks test, on a runbook with a template", () => {
   })
 
   // Probed: the CLI's error quotes a value in 9 of 15 shapes, as given or as Go quotes it.
-  it("fails with the CLI's reason, with the value it quotes redacted", () => {
+  it("fails with the CLI's reason, with the sensitive value it quotes redacted and a plain one in a path as it is", () => {
     const value = 'pa"ss\\w0rd-s3cr3t'
     const shapes = {
       fail: "{{ fail .Token }}",
@@ -303,7 +303,7 @@ describe("runbooks test, on a runbook with a template", () => {
       snippet: "{{ snippet .Token }}",
     }
     const files: Record<string, string> = {
-      "runbook.mdx": Object.keys(shapes)
+      "runbook.mdx": [...Object.keys(shapes), "kept"]
         .map((id) => `<Template id="${id}" path="templates/${id}" />`)
         .join("\n\n"),
       "runbook_test.yml": [
@@ -317,11 +317,18 @@ describe("runbooks test, on a runbook with a template", () => {
           `      - block: ${id}`,
           "        expect: success",
         ]),
+        "  - name: kept",
+        "    steps:",
+        "      - block: kept",
+        "        expect: success",
         "",
       ].join("\n"),
+      "templates/kept/boilerplate.yml": "variables:\n  - name: Kind\n    default: nocfg\n",
+      "templates/kept/a.txt": "{{ snippet .Kind }}",
     }
     for (const [id, text] of Object.entries(shapes)) {
-      files[`templates/${id}/boilerplate.yml`] = "variables:\n  - name: Token\n"
+      files[`templates/${id}/boilerplate.yml`] =
+        "variables:\n  - name: Token\n    sensitive: true\n"
       files[`templates/${id}/a.txt`] = text
     }
     const { code, out, tmp } = runbooksTest(files, "quoted")
@@ -336,7 +343,12 @@ describe("runbooks test, on a runbook with a template", () => {
         `${RegExp.escape(`${failed("snippet")}open ${tmp}/`)}runbooks-template-\\w+/templates/snippet/<redacted>: no such file or directory\\n`,
       ),
     )
-    expect(out).toContain("Results: 0 passed, 3 failed")
+    expect(out).toMatch(
+      new RegExp(
+        `${RegExp.escape(`Error: kept: Expected success, got fail: The template could not be rendered: boilerplate exited with code 1: ERROR: template: a.txt:1:3: executing "a.txt" at <snippet .Kind>: error calling snippet: open ${tmp}/`)}runbooks-template-\\w+/templates/kept/nocfg: no such file or directory\\n`,
+      ),
+    )
+    expect(out).toContain("Results: 0 passed, 4 failed")
     expect(code).toBe(1)
     for (const part of ["w0rd", "s3cr3t", 'pa"ss', 'pa\\"ss']) expect(out).not.toContain(part)
   })

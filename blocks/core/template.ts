@@ -1,5 +1,5 @@
 import { Predicate, Redacted } from "effect"
-import type { BlockOutputs, TaskValues, ViewInput } from "./contract.ts"
+import type { BlockOutputs, TaskReads, TaskValues, ViewInput } from "./contract.ts"
 import type { FieldValue } from "./form.ts"
 
 export function templateVariables(
@@ -62,10 +62,19 @@ const goQuoted = (text: string): string =>
     return `\\${mark}${code.toString(16).padStart(width, "0")}`
   }).join("")
 
-export function withoutValues(message: string, values: TaskValues, outputs: BlockOutputs): string {
+export function withoutSensitiveValues(
+  message: string,
+  { values, outputs, sensitive }: Pick<TaskReads, "values" | "outputs" | "sensitive">,
+): string {
   const given = [
-    ...Array.from(values.values(), (value) => textsOf(Redacted.value(value))),
-    ...Array.from(outputs.values(), (keys) => Array.from(keys.values(), Redacted.value)),
+    ...Array.from(values, ([name, value]) =>
+      sensitive.values.has(name) ? textsOf(Redacted.value(value)) : [],
+    ),
+    ...Array.from(outputs, ([block, keys]) =>
+      Array.from(keys)
+        .filter(([key]) => sensitive.outputs.get(block)?.has(key) === true)
+        .map(([, value]) => Redacted.value(value)),
+    ),
   ].flat()
   const covered = Array.from({ length: message.length }, () => false)
   for (const text of new Set(given.flatMap((value) => [value, goQuoted(value)])))

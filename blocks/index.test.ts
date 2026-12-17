@@ -88,6 +88,7 @@ const READS_SECRET = {
     new EveryName(secret, ["token"]),
     ["setup"],
   ) as unknown as ReadonlyMap<BlockId, ReadonlyMap<string, Redacted.Redacted<string>>>,
+  sensitive: { values: new Set<string>(), outputs: new Map() },
   fileBytes: new Map(),
 }
 
@@ -253,6 +254,7 @@ function givenFor(block: Holding, p: unknown, files: ReadonlyMap<string, string>
           values: new Map(),
           outputs: new Map(),
           files,
+          sensitive: { values: new Set(), outputs: new Map() },
           fileBytes: new Map(),
         }),
       }
