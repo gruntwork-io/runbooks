@@ -6403,9 +6403,18 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             folderRead === undefined
               ? Effect.void
               : Effect.flatMap(folder, (read) =>
-                  Effect.flatMap(parseHeld(source, new Map(heldFiles), read), (next) =>
-                    Effect.asVoid(takeDocument(next, "watcher")),
-                  ),
+                  Effect.gen(function* () {
+                    const waiting = reloadHold
+                    if (waiting?._tag === "Waiting")
+                      reloadHold = {
+                        ...waiting,
+                        read: yield* parseHeld(waiting.read.source, waiting.read.files, read),
+                      }
+                    yield* takeDocument(
+                      yield* parseHeld(source, new Map(heldFiles), read),
+                      "watcher",
+                    )
+                  }),
                 ),
           ),
         ),
