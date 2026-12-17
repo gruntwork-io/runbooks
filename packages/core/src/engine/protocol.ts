@@ -35,6 +35,7 @@ import {
   PreviewFailed,
   RemoteSourceError,
 } from "../errors/index.ts"
+import { bugInRunbooksError } from "../errors/bug.ts"
 import { ContentHash } from "../document/contentHash.ts"
 import { envNameProblem } from "../document/envName.ts"
 import { TickKey, TreeNode } from "../document/tree.ts"
@@ -1146,6 +1147,23 @@ export const DocumentBlock = everyClass(
   ]).check(Schema.makeFilter(asWrittenProblem)),
 )
 export type DocumentBlock = typeof DocumentBlock.Type
+
+export function waitsForTrust(
+  block: Extract<DocumentBlock, { readonly _tag: "Configured" }>,
+): boolean {
+  switch (block.class) {
+    case "form":
+    case "task":
+    case "credential":
+      return true
+    case "display":
+      return block.viewDataDoes !== undefined
+    default: {
+      const unhandled: never = block
+      throw bugInRunbooksError(`no reading of ${JSON.stringify(unhandled)} for the trust prompt`)
+    }
+  }
+}
 
 export const DocumentView = Schema.Struct({
   hash: ContentHash,
