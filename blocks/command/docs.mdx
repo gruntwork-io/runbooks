@@ -743,11 +743,14 @@ echo "account_id=$ACCOUNT_ID" >> "$RUNBOOK_OUTPUT"
 - **A declared output must be written.** If the script never writes it, the block that reads it fails when it runs.
 - **Runbooks reads the file when the script exits 0 or 2.** When the script exits with any other code, the block's outputs are withdrawn.
 
-Write one output per line. A name starts with a letter or underscore and contains only letters, digits and underscores. For a value with line breaks, write `name<<EOF`, then the value's lines, then `EOF` on a line of its own. A value from outside the script that may hold a line break, such as a form field, a file or another command's output, must not be written as `name=$VALUE`: each line after the first is read as a line of its own, and can set another output or variable, `$RUNBOOK_ENV` included, which reads the same format. Write it with a delimiter that no line of the value equals:
+Write one output per line. A name starts with a letter or underscore and contains only letters, digits and underscores. For a value with line breaks, write `name<<EOF`, then the value's lines, then `EOF` on a line of its own. A value from outside the script that may hold a line break, such as a form field, a file or another command's output, must not be written as `name=$VALUE`: each line after the first is read as a line of its own, and can set another output or variable, `$RUNBOOK_ENV` included, which reads the same format. Write it with a delimiter that no line of the value equals, one made for each write:
 
 ```bash
-{ echo "notes<<END_OF_NOTES"; printf '%s\n' "$NOTES"; echo "END_OF_NOTES"; } >> "$RUNBOOK_OUTPUT"
+d="END_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+{ echo "notes<<$d"; printf '%s\n' "$NOTES"; echo "$d"; } >> "$RUNBOOK_OUTPUT"
 ```
+
+Runbooks ends the value at the first line that equals the delimiter once the spaces around it are ignored, so a value mustn't hold the delimiter on a line of its own. A fixed delimiter such as `EOF` could be written into the value by whoever supplies it, which ends the value early and reads the lines after it as lines of their own. A random one can't be guessed.
 
 Runbooks fails the run when it can't read a line, and the error names the line. It reads at most 1 MiB and 10,000 lines of the file, and 128 KiB of one value, counted in UTF-8 bytes. See [Producing outputs](/authoring/inputs-and-outputs/#producing-outputs) for the full format.
 

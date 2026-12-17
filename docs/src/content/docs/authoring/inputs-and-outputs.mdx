@@ -177,11 +177,14 @@ Runbooks sets `$RUNBOOK_OUTPUT` before the script runs, and reads the file when 
 A line Runbooks can't read, such as `account-id=...` or one without an `=`, fails the run, and the error names the line. A Command, Check or Finish keeps only the outputs its `outputs` prop declares. See [Block outputs](/authoring/blocks/command/#block-outputs) for the limits.
 
 <Aside type="caution">
-`$RUNBOOK_OUTPUT` and `$RUNBOOK_ENV` are read line by line. If a script writes `NAME=$VALUE` and `$VALUE` holds a line break, such as text from a form field, a file or another command, each line after the first is read as a line of its own, and can set another output or variable. Write a value that may hold a line break in the `NAME<<DELIMITER` form, with a delimiter that no line of the value equals:
+`$RUNBOOK_OUTPUT` and `$RUNBOOK_ENV` are read line by line. If a script writes `NAME=$VALUE` and `$VALUE` holds a line break, such as text from a form field, a file or another command, each line after the first is read as a line of its own, and can set another output or variable. Write a value that may hold a line break in the `NAME<<DELIMITER` form, with a delimiter that no line of the value equals, one made for each write:
 
 ```bash
-{ echo "NOTES<<END_OF_NOTES"; printf '%s\n' "$NOTES"; echo "END_OF_NOTES"; } >> "$RUNBOOK_OUTPUT"
+d="END_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+{ echo "NOTES<<$d"; printf '%s\n' "$NOTES"; echo "$d"; } >> "$RUNBOOK_OUTPUT"
 ```
+
+Runbooks ends the value at the first line that equals the delimiter once the spaces around it are ignored, so a value mustn't hold the delimiter on a line of its own. A fixed delimiter such as `EOF` could be written into the value by whoever supplies it, which ends the value early and reads the lines after it as lines of their own. A random one can't be guessed.
 </Aside>
 
 ### Exit codes
