@@ -115,6 +115,7 @@ const TEXT_TOKENS = [
 const FENCE = /^ {0,3}(`{3,}|~{3,})/
 const REASON_SPAN = /\((\d+):(\d+)-(\d+):(\d+)\)/
 
+// MDX closes a `<details>` opened in a paragraph only at that paragraph's end, so a line that opens `<details>` and `<summary>` together is split after `<details>`.
 function splitDetailsOpenings(
   source: string,
   insideText: (offset: number) => boolean,

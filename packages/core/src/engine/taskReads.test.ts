@@ -129,6 +129,70 @@ describe("a run", () => {
     expect(revealedOutputs(outputs)).toEqual({ s: { k: "v", secret: "hidden" } })
   })
 
+  it("is told which values and outputs it reads are sensitive: a field marked so or derived from one, an output declared or marked so by its script, and a value entered in place of a sensitive output or one still waiting, and no plain one", async () => {
+    const files = {
+      [RUNBOOK]: [
+        [
+          '<Form id="config">',
+          "```yaml",
+          "- name: token",
+          "  type: string",
+          "  sensitive: true",
+          `  default: ${SECRET}`,
+          "- name: derived",
+          "  type: string",
+          '  default: "{{ .token }}-x"',
+          "- name: region",
+          "  type: string",
+          "  default: eu-west-1",
+          "- name: zone",
+          "  type: string",
+          '  default: "{{ .region }}a"',
+          "```",
+          "</Form>",
+        ].join("\n"),
+        '<Script id="s" label="s" writesOutput={["sensitive:marked=m", "secret_key=k", "plain=p", "typed=t"]} declares={["marked", "secret_key", "plain", "typed"]} />',
+        '<Script id="later" label="later" declares={["waiting", "secret_later"]} />',
+        '<Run id="r" command="r" path="scripts/a.sh" inputsId={["config"]} env={{ T: "{{ .outputs.s.typed }}", W: "{{ .outputs.later.waiting }}", L: "{{ .outputs.later.secret_later }}" }} />',
+      ].join("\n\n"),
+      [SCRIPT]: "echo {{ .outputs.s.marked }} {{ .outputs.s.secret_key }} {{ .outputs.s.plain }}",
+    }
+    const input = await withSession(files, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.run("s")
+        expect(
+          yield* rb.enter("r", [
+            ["s", "typed", "typed-plain"],
+            ["later", "waiting", "typed-waiting"],
+            ["later", "secret_later", "typed-secret"],
+          ]),
+        ).toEqual({ rejected: [] })
+        expect(yield* rb.run("r")).toEqual(done)
+        return rb.inputOf("r")
+      }),
+    )
+    const sorted = (names: Iterable<string>) => [...names].sort()
+    expect({
+      values: sorted(input?.values.keys() ?? []),
+      outputs: revealedOutputs(input?.outputs),
+    }).toEqual({
+      values: ["derived", "region", "token", "zone"],
+      outputs: {
+        s: { marked: "m", secret_key: "k", plain: "p", typed: "typed-plain" },
+        later: { waiting: "typed-waiting", secret_later: "typed-secret" },
+      },
+    })
+    expect({
+      values: sorted(input?.sensitive.values ?? []),
+      outputs: Object.fromEntries(
+        Array.from(input?.sensitive.outputs ?? [], ([block, keys]) => [block, sorted(keys)]),
+      ),
+    }).toEqual({
+      values: ["derived", "token"],
+      outputs: { s: ["marked", "secret_key"], later: ["secret_later", "waiting"] },
+    })
+  })
+
   it("gets no outputs when its templates name none", async () => {
     const files = {
       [RUNBOOK]: [

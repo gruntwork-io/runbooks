@@ -136,7 +136,6 @@ describe("a task's next files", () => {
       )
       expect(listed(next)).toEqual([["README.txt", "modified", "Lines"]])
       expect([next.removed, next.writes, next.total]).toEqual([[], ["README.txt"], 1])
-      // The block wrote it under other letters, so auto-accept holds it for a person.
       expect(next.edited).toEqual(["README.txt"])
     })
 
@@ -213,7 +212,6 @@ describe("a task's next files", () => {
       rendered: { "main.tf": "region = eu\n" },
       output: { "main.tf": "region = us\n" },
     })
-    // The block's run before wrote it as it is there.
     const owned = owns({ "main.tf": "region = us\n" })
     const before = await readOn(fs, owned)
     expect(await readOn(fs, owned)).toEqual(before)

@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { Redacted, Schema } from "effect"
 import { BlockId, type BlockOutputs, type TaskValues } from "./contract.ts"
 import type { FieldValue } from "./form.ts"
-import { templateVariables, withoutValues } from "./template.ts"
+import { templateVariables, withoutSensitiveValues } from "./template.ts"
 
 const blockId = Schema.decodeSync(BlockId)
 
@@ -28,30 +28,74 @@ describe("what a template reads", () => {
   })
 })
 
-describe("a render's failure without the run's values", () => {
-  const none = valuesOf({})
-  const noOutputs = outputsOf({})
-
-  it("redacts each value and each output as given, a sensitive one or not", () => {
-    expect(
-      withoutValues(
-        "error calling fail: edge and s3cret-t0ken",
-        valuesOf({ Name: "edge" }),
-        outputsOf({ account: { token: "s3cret-t0ken" } }),
+describe("a render's failure without the run's sensitive values", () => {
+  const marked = (
+    values: Record<string, FieldValue>,
+    outputs: Record<string, Record<string, string>> = {},
+    sensitive: {
+      readonly values?: ReadonlyArray<string>
+      readonly outputs?: Record<string, ReadonlyArray<string>>
+    } = {
+      values: Object.keys(values),
+      outputs: Object.fromEntries(
+        Object.entries(outputs).map(([id, keys]) => [id, Object.keys(keys)]),
       ),
-    ).toBe("error calling fail: <redacted> and <redacted>")
+    },
+  ) => ({
+    values: valuesOf(values),
+    outputs: outputsOf(outputs),
+    sensitive: {
+      values: new Set(sensitive.values),
+      outputs: new Map(
+        Object.entries(sensitive.outputs ?? {}).map(([id, keys]) => [blockId(id), new Set(keys)]),
+      ),
+    },
+  })
+
+  it("redacts each sensitive value and output, and keeps each plain one, one of one letter and one inside a path too", () => {
+    expect(
+      withoutSensitiveValues(
+        "open subs/nocfg/boilerplate.yml: s3cret-t0ken, acct-s3cret in us-east-1 refused",
+        marked(
+          { Token: "s3cret-t0ken", Kind: "nocfg", Letter: "e" },
+          { account: { token: "acct-s3cret", region: "us-east-1" } },
+          { values: ["Token"], outputs: { account: ["token"] } },
+        ),
+      ),
+    ).toBe("open subs/nocfg/boilerplate.yml: <redacted>, <redacted> in us-east-1 refused")
+  })
+
+  it("redacts a sensitive value of one character wherever it appears, inside a word too", () => {
+    expect(
+      withoutSensitiveValues(
+        "the pin q is not unique",
+        marked({ Pin: "q" }, {}, { values: ["Pin"] }),
+      ),
+    ).toBe("the pin <redacted> is not uni<redacted>ue")
+  })
+
+  it("keeps an output's mark to its own block and key, apart from a value of the same name", () => {
+    expect(
+      withoutSensitiveValues(
+        "plain-v4lue a-s3cret b-pl4in c-pl4in",
+        marked(
+          { token: "plain-v4lue" },
+          { a: { token: "a-s3cret" }, b: { token: "b-pl4in" }, c: { key: "c-pl4in" } },
+          { values: ["key"], outputs: { a: ["token"], b: ["key"] } },
+        ),
+      ),
+    ).toBe("plain-v4lue <redacted> b-pl4in c-pl4in")
   })
 
   it("redacts a value as Go's strconv.Quote writes it, each rune it escapes escaped", () => {
     const note = "n o\u200bt\u{e0001}e\u001b\u0007\b\f\v\r\t\u{1f600}é w"
     expect(
-      withoutValues(
+      withoutSensitiveValues(
         [
           'strconv.ParseFloat: parsing "pa\\"ss\\\\w0rd": invalid syntax',
           'strconv.Atoi: parsing "n\\u00a0o\\u200bt\\U000e0001e\\x1b\\a\\b\\f\\v\\r\\t\u{1f600}é w": invalid syntax',
         ].join("\n"),
-        valuesOf({ Password: 'pa"ss\\w0rd', Note: note }),
-        noOutputs,
+        marked({ Password: 'pa"ss\\w0rd', Note: note }),
       ),
     ).toBe(
       [
@@ -63,32 +107,42 @@ describe("a render's failure without the run's values", () => {
 
   it("redacts the texts in a number, a bool, a list and a map, a map's keys too", () => {
     expect(
-      withoutValues(
+      withoutSensitiveValues(
         "1234567 false [zone-1a-x] map[owner-k3y:alice-v4l]",
-        valuesOf({
+        marked({
           Count: 1234567,
           Enabled: false,
           Zones: ["zone-1a-x"],
           Tags: { "owner-k3y": "alice-v4l" },
         }),
-        noOutputs,
       ),
     ).toBe("<redacted> <redacted> [<redacted>] map[<redacted>:<redacted>]")
   })
 
   it("redacts all of two values that overlap, or of one that holds another, and a value each time it appears", () => {
     expect(
-      withoutValues(
+      withoutSensitiveValues(
         "edge-vpc-main, s3cret-t0ken, ab-ab-ab, ab-ab",
-        valuesOf({ Name: "edge-vpc", Suffix: "vpc-main", Prefix: "s3cret", Pair: "ab-ab" }),
-        outputsOf({ account: { token: "s3cret-t0ken" } }),
+        marked(
+          { Name: "edge-vpc", Suffix: "vpc-main", Prefix: "s3cret", Pair: "ab-ab" },
+          { account: { token: "s3cret-t0ken" } },
+        ),
       ),
     ).toBe("<redacted>, <redacted>, <redacted>, <redacted>")
   })
 
+  it("redacts a sensitive value inside a plain one, and keeps the plain one's own text", () => {
+    expect(
+      withoutSensitiveValues(
+        "edge-s3cret-vpc",
+        marked({ Name: "edge-s3cret-vpc", Secret: "s3cret" }, {}, { values: ["Secret"] }),
+      ),
+    ).toBe("edge-<redacted>-vpc")
+  })
+
   it("leaves a message with none of them as it is, an empty value redacting nothing", () => {
     const message = 'template: :1:3: executing "" at <.inputs.Nme>: map has no entry for key "Nme"'
-    expect(withoutValues(message, valuesOf({ Empty: "" }), noOutputs)).toBe(message)
-    expect(withoutValues(message, none, noOutputs)).toBe(message)
+    expect(withoutSensitiveValues(message, marked({ Empty: "" }))).toBe(message)
+    expect(withoutSensitiveValues(message, marked({}))).toBe(message)
   })
 })

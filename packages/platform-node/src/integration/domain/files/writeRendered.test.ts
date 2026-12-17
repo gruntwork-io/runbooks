@@ -27,7 +27,6 @@ afterEach(() => {
   nodeFs.rmSync(root, { recursive: true, force: true })
 })
 
-/** Each file the render gave, by its path in its folder: a block's first run writes them all. */
 const rendered = () =>
   nodeFs
     .readdirSync(at("render"), { recursive: true, withFileTypes: true })
