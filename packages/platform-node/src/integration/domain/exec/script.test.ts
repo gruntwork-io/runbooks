@@ -274,6 +274,7 @@ skipIfNoBash("a script runScript runs, on real bash", () => {
       paths: {},
       envSources: new Map(),
       answer: Option.none(),
+      sensitive: { values: new Set(), outputs: new Map() },
     }
   }
 
