@@ -830,6 +830,27 @@ describe("GitPullRequest's run", () => {
     expect(result.logs.join("\n")).not.toContain(GITHUB)
   })
 
+  it("says it left the repository on the request's branch once the request is open, and says nothing of a branch when its push fails", async () => {
+    const checkedOut = (result: Awaited<ReturnType<typeof run>>) =>
+      result.events.filter((event) => event._tag === "CheckedOut")
+    const opened = await run({}, { repo: github() }, { values: { branchName: "add-vpc" } })
+    const refused = await run(
+      {},
+      {
+        repo: github(),
+        push: () =>
+          Effect.fail(
+            new GitError({ command: "git push", stderr: "remote: denied", exitCode: 128 }),
+          ),
+      },
+      { values: { branchName: "add-vpc" } },
+    )
+    expect(opened.failure).toBeUndefined()
+    expect(checkedOut(opened)).toEqual([{ _tag: "CheckedOut", branch: "add-vpc" }])
+    expect(refused.failure).toBeDefined()
+    expect(checkedOut(refused)).toEqual([])
+  })
+
   it("sends the GitHub token to github.com when GITHUB_HOST is empty, as when it is not set", async () => {
     const result = await run(
       {},
