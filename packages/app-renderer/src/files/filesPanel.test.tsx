@@ -7,6 +7,8 @@ import {
   LIMITS,
   MAX_MARKS,
   markedOneLine,
+  type NextFilesState,
+  NextFilesVersion,
   SessionId,
   Settings,
 } from "@runbooks/core/protocol"
@@ -87,6 +89,7 @@ interface Main {
   file?: (path: string) => unknown
   change?: (changes: Record<string, unknown>) => unknown
   review?: (files: unknown) => unknown
+  next?: unknown
   settings?: Record<string, unknown>
   colourer?: Colourer
 }
@@ -106,6 +109,7 @@ const shown = async (given: Main = {}) => {
     }
     if (tag === "GetRepositoryFile") return given.file?.((payload as { path: string }).path)
     if (tag === "ReviewGeneratedFiles") return given.review?.((payload as { files: unknown }).files)
+    if (tag === "GetNextFiles") return given.next
     if (tag === "GetRepositoryInfo") {
       const { block } = payload as { block: string }
       const listed = Array.isArray(given.repositories) ? given.repositories : []
@@ -1091,6 +1095,83 @@ describe("the generated files' review marks", () => {
       "generated-file-config/app.yaml:2",
       "generated-file-README.md",
       "generated-file-config/static.txt",
+    ])
+  })
+})
+
+describe("the Generated files header's count of files kept as the person changed them", () => {
+  const V1 = Schema.decodeSync(NextFilesVersion)("1".repeat(32))
+  const BLOCK = {
+    _tag: "Configured",
+    index: 0,
+    id: "vpc",
+    tag: "Example",
+    block: "Example",
+    class: "task",
+    span: { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } },
+    step: true,
+    effects: ["files"],
+  }
+  const fileOf = (path: string, kept: boolean) => ({
+    path,
+    change: "modified",
+    additions: 1,
+    deletions: 0,
+    diff: { _tag: "Lines", lines: [{ kind: "addition", text: "x" }] },
+    ...(kept ? { edited: "changed", state: "kept" } : {}),
+  })
+  const DOCUMENT = Schema.decodeUnknownSync(DocumentView)({
+    ...Schema.encodeSync(DocumentView)(OPENED),
+    blocks: [BLOCK],
+  })
+  const showing = (nextFiles?: NextFilesState) => ({
+    blocks: new Map(),
+    document: DOCUMENT,
+    shown: new Map([[0, { index: 0, ...(nextFiles === undefined ? {} : { nextFiles }) }]]),
+  })
+  const header = () => screen.getByText("3 files generated").parentElement?.textContent
+
+  it.each([
+    [0, ""],
+    [1, " · 1 kept as you changed it"],
+    [2, " · 2 kept as you changed them"],
+  ])("says, for %i kept, %j, before how many changed", async (kept, said) => {
+    const files = [
+      fileOf("plain.tf", false),
+      ...["a.tf", "b.tf"].slice(0, kept).map((path) => fileOf(path, true)),
+    ]
+    const { live } = await shown({
+      generated: reviewing(),
+      next: {
+        version: V1,
+        folder: `${FOLDER}/vpc`,
+        files,
+        total: files.length,
+        ...(kept === 0 ? {} : { edited: kept, kept }),
+        waits: "autoAcceptOff",
+      },
+    })
+    act(() => live.set(showing({ _tag: "Rendered", version: V1 })))
+    if (kept > 0) await screen.findByText(said.slice(3))
+    await screen.findByText("2 changed")
+    expect(header()).toBe(`3 files generated${said} · 2 changedDismiss all`)
+  })
+
+  it("keeps the count while the block renders again, and drops it once the block is reset", async () => {
+    const files = [fileOf("a.tf", true), fileOf("b.tf", true)]
+    const { live } = await shown({
+      generated: reviewing(),
+      next: { version: V1, folder: FOLDER, files, total: 2, edited: 2, kept: 2 },
+    })
+    act(() => live.set(showing({ _tag: "Rendered", version: V1 })))
+    await screen.findByText("2 kept as you changed them")
+    await screen.findByText("2 changed")
+    act(() => live.set(showing({ _tag: "Rendering" })))
+    const rendering = header()
+    act(() => live.set(showing()))
+    expect([rendering, header()]).toEqual([
+      "3 files generated · 2 kept as you changed them · 2 changedDismiss all",
+      "3 files generated · 2 changedDismiss all",
     ])
   })
 })

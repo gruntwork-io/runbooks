@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
-import { BlockId, NextFiles, NextFilesVersion } from "@runbooks/core/protocol"
+import { BlockId, NEXT_FILE_UNREADABLE, NextFiles, NextFilesVersion } from "@runbooks/core/protocol"
 import {
   heldNote,
   heldTitle,
@@ -65,6 +65,7 @@ const nextOf = (
     readonly edited?: number
     readonly waits?: string
     readonly folder?: string
+    readonly wroteNothing?: true
   } = {},
 ): NextFiles => {
   const files = given.map(fileOf)
@@ -78,6 +79,7 @@ const nextOf = (
     ...counted("held", given.filter(({ state }) => state === "held").length),
     ...counted("kept", given.filter(({ state }) => state === "kept").length),
     ...(counts.waits === undefined ? {} : { waits: counts.waits }),
+    ...(counts.wroteNothing === undefined ? {} : { wroteNothing: true }),
   })
 }
 
@@ -385,6 +387,53 @@ describe("the line that says what the block wrote", () => {
       "Wrote 3 files · 2 held · kept 1 of yours",
     )
   })
+
+  const HELD = { edited: "changed", state: "held" } as const
+  const KEPT = { edited: "changed", state: "kept" } as const
+  const twice = <A>(given: A) => [given, { ...given, path: "b.tf" }]
+
+  it.each([
+    ["held 2, after a change that wrote nothing", 3, twice(HELD), true, "2 held"],
+    ["kept 2, after a change that wrote nothing", 3, twice(KEPT), true, "Kept 2 of yours"],
+    [
+      "held 1 and kept 1, after a change that wrote nothing",
+      3,
+      [HELD, { ...KEPT, path: "b.tf" }],
+      true,
+      "1 held · kept 1 of yours",
+    ],
+    ["held 2, after a run that wrote 1", 1, twice(HELD), undefined, "Wrote 1 file · 2 held"],
+    [
+      "held 2, after a run that wrote 0, Accept all holding each file",
+      0,
+      twice(HELD),
+      undefined,
+      "2 held",
+    ],
+    ["kept 2, after a run that wrote 0", 0, twice(KEPT), undefined, "Kept 2 of yours"],
+    [
+      "kept 2, after a run that wrote 1",
+      1,
+      twice(KEPT),
+      undefined,
+      "Wrote 1 file · kept 2 of yours",
+    ],
+    ["nothing held or kept, after a run that wrote 3", 3, [], undefined, "Wrote 3 files"],
+    ["nothing to say", 0, [], undefined, ""],
+  ] as const)("writes the line for %s", (_, files, given, wroteNothing, line) => {
+    const next = nextOf(given, wroteNothing === undefined ? {} : { wroteNothing })
+    expect(writtenLine({ files, removed: 0, truncated: false }, next)).toBe(line)
+  })
+
+  it("leaves out the last run's count, at least or not, and what it removed, when a change since wrote nothing", () => {
+    const next = nextOf(twice(HELD), { wroteNothing: true })
+    expect(
+      [
+        { files: 3, removed: 0, truncated: true },
+        { files: 0, removed: 2, truncated: false },
+      ].map((written) => writtenLine(written, next)),
+    ).toEqual(["2 held", "2 held"])
+  })
 })
 
 describe("the note beside a file the person changed", () => {
@@ -647,20 +696,30 @@ describe("a held file's two sides", () => {
   })
 })
 
-describe("a reason the OS gives, inside a sentence", () => {
-  it("drops its last full stop, lowers its first letter unless a capital follows, and marks invisible characters", () => {
+describe("why a next file can't be read, inside a sentence", () => {
+  it("has words for each fixed reason the engine gives but the one that says nothing more, and none for any other text, an OS's own included", () => {
     expect(
       [
-        "Permission denied.",
-        "EACCES: permission denied",
-        "Is a directory",
-        `Bad${String.fromCodePoint(0x200b)}name.`,
+        NEXT_FILE_UNREADABLE.permissionDenied,
+        NEXT_FILE_UNREADABLE.notAFile,
+        NEXT_FILE_UNREADABLE.outsideItsFolder,
+        NEXT_FILE_UNREADABLE.notRead,
+        `EACCES: permission denied, open '/x${String.fromCodePoint(0x202e)}fdp.exe'`,
+        "permission denied.",
+        "Permission denied",
+        "constructor",
+        "",
       ].map(reasonPhrase),
     ).toEqual([
       "permission denied",
-      "EACCES: permission denied",
-      "is a directory",
-      "bad[U+200B]name",
+      "it is not a file",
+      "it leads outside its folder",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
     ])
   })
 })

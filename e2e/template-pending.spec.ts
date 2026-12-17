@@ -127,6 +127,36 @@ test.describe("the Pending tab of a Template's next files", () => {
     )
     await expect.poll(() => shown.read("README.md")).toBe("# edge\n")
     expect(shown.read("main.tf")).toBe('name = "mine"\n')
+    await expect(shown.files.locator(".files-kept-count")).toHaveText("1 kept as you changed it")
+  })
+
+  test("says only what it kept when a change would write only files the person changed, never the last run's count", async ({
+    launch,
+    userDataDir,
+  }, testInfo) => {
+    const { page } = await launch({
+      args: [runbookIn(testInfo)],
+      settings: { editedFiles: "mine" },
+    })
+    const shown = await generated(page, userDataDir)
+    await expect(shown.vpc.locator(".block-written-row:not([data-tone])")).toHaveText(
+      "Wrote 3 filesChanged files",
+    )
+    fs.writeFileSync(shown.at("main.tf"), 'name = "mine"\n')
+    fs.writeFileSync(shown.at("README.md"), "# mine\n")
+
+    await shown.vpc.getByRole("textbox", { name: "Name" }).fill("edge")
+    await expect(shown.notice("kept")).toHaveText(
+      "Kept 2 files you changed, as Always use mine says.See them",
+    )
+    await expect(shown.vpc.locator(".block-written-row:not([data-tone])")).toHaveText(
+      "Kept 2 of yoursChanged files",
+    )
+    await expect(shown.files.locator(".files-kept-count")).toHaveText("2 kept as you changed them")
+    expect([shown.read("main.tf"), shown.read("README.md")]).toEqual([
+      'name = "mine"\n',
+      "# mine\n",
+    ])
   })
 
   test("holds a file the person changed that the template no longer makes, under Ask me, until Remove it, as the template does", async ({

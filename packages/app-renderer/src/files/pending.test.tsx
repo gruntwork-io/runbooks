@@ -1,7 +1,13 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
-import { BlockId, NextFiles, NextFilesVersion, Settings } from "@runbooks/core/protocol"
+import {
+  BlockId,
+  NEXT_FILE_UNREADABLE,
+  NextFiles,
+  NextFilesVersion,
+  Settings,
+} from "@runbooks/core/protocol"
 import { type Following, FollowingContext } from "../following.ts"
 import { makeNotKeptStore } from "../hidden.ts"
 import { makeLiveStore } from "../live.ts"
@@ -312,6 +318,23 @@ describe("the Pending tab", () => {
     )
   })
 
+  it.each([
+    ["permission denied", NEXT_FILE_UNREADABLE.permissionDenied, " (permission denied)"],
+    ["not a file", NEXT_FILE_UNREADABLE.notAFile, " (it is not a file)"],
+    ["outside its folder", NEXT_FILE_UNREADABLE.outsideItsFolder, " (it leads outside its folder)"],
+    ["not read", NEXT_FILE_UNREADABLE.notRead, ""],
+  ])("words why a held file can't be read, %s, in words of its own or none", (_, reason, cause) => {
+    draw(
+      nextOf([
+        { ...MAIN_TF, diff: { _tag: "Unreadable", reason }, edited: "changed", state: "held" },
+      ]),
+      { settings: { editedFiles: "ask" } },
+    )
+    expect(entry("main.tf").querySelector(".pending-unreadable")?.textContent).toBe(
+      `Runbooks can't read this file${cause}, so it can't show how it differs.`,
+    )
+  })
+
   it("offers Use the template's for all with two held files, sending every held path, and says why the engine refused it", async () => {
     const user = userEvent.setup()
     const refused = "main.tf isn't among the changes any more: the files changed since you looked."
@@ -499,6 +522,34 @@ describe("a file the template changes, in the Pending tab", () => {
     expect(entry("later.log").querySelector(".files-note")?.textContent).toBe(
       "The view shows at most 20,000 lines and 1.0 MB of diffs at once, so this file's isn't shown.",
     )
+  })
+
+  it("says why it can't show a file's diff in words of its own, or nothing more for a file it could not read", () => {
+    const unreadable = (path: string, reason: string) => ({
+      ...MAIN_TF,
+      path,
+      diff: { _tag: "Unreadable", reason },
+    })
+    const REASONS = Object.values(NEXT_FILE_UNREADABLE)
+    draw(
+      nextOf(
+        REASONS.map((reason, at) => unreadable(`${at}.tf`, reason)),
+        { waits: "autoAcceptOff" },
+      ),
+    )
+    expect(
+      REASONS.map((_, at) => entry(`${at}.tf`).querySelector(".files-note")?.textContent),
+    ).toEqual([
+      "Can't show this file's diff: permission denied.",
+      "Can't show this file's diff: it is not a file.",
+      "Can't show this file's diff: it leads outside its folder.",
+      "Can't show this file's diff.",
+    ])
+  })
+
+  it("names the block's output folder as the Files panel's Generated files names it: in the session's folder", () => {
+    draw(nextOf([PROD], { waits: "autoAcceptOff", folder: ROOT }))
+    expect(within(group()).getByTitle(ROOT).textContent).toBe("session/generated")
   })
 
   it("marks an invisible character, a tab and a line break in a file's name, as the name of a file the template made may hold them", () => {

@@ -75,6 +75,7 @@ import {
   ListSavedSessions,
   MarkdownNotPreviewed,
   NEVER_WAITING_CREDENTIAL_ACTIONS,
+  NEXT_FILE_UNREADABLE,
   NextRun,
   NextRunScript,
   NextRunVersion,
@@ -3754,7 +3755,7 @@ describe("a task's next files, which a window draws before Update", () => {
           change: "modified",
           additions: 0,
           deletions: 0,
-          diff: { _tag: "Unreadable", reason: "It can't be read." },
+          diff: { _tag: "Unreadable", reason: NEXT_FILE_UNREADABLE.notRead },
         },
       ],
       total: 7,
@@ -3767,6 +3768,17 @@ describe("a task's next files, which a window draws before Update", () => {
     expect(() => decode({ ...read, files: [{ ...changed, change: "renamed" }] })).toThrow(
       /at \["files"\]\[0\]\["change"\]/,
     )
+    const unreadable = (reason: string) =>
+      decode({ ...read, files: [{ ...changed, diff: { _tag: "Unreadable", reason } }] })
+    for (const reason of Object.values(NEXT_FILE_UNREADABLE))
+      expect(unreadable(reason).files[0]?.diff).toEqual({ _tag: "Unreadable", reason })
+    for (const reason of [
+      `EACCES: permission denied, open '/x${String.fromCodePoint(0x202e)}fdp.exe'`,
+      "permission denied",
+      "constructor",
+      "",
+    ])
+      expect(() => unreadable(reason), reason).toThrow(/at \["files"\]\[0\]\["diff"\]/)
     for (const outside of ["", "/etc/passwd", "../up", "a/../b", "./a", "a//b", "a/"])
       expect(() => decode({ ...read, files: [{ ...changed, path: outside }] }), outside).toThrow(
         /at \["files"\]\[0\]\["path"\]/,

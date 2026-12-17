@@ -342,6 +342,47 @@ describe("what a task's block says of its files, above its buttons", () => {
     expect(reveals).toEqual([{ block: VPC, tab: "changed" }])
   })
 
+  it.each([
+    ["held", "ask", undefined, "2 held"],
+    ["kept", "mine", undefined, "Kept 2 of yours"],
+    ["held", "ask", true, "2 held"],
+    ["kept", "mine", true, "Kept 2 of yours"],
+  ] as const)(
+    "says only that 2 files were %s under %s, past a run that wrote none or a change that wrote nothing (%j)",
+    (state, editedFiles, wroteNothing, line) => {
+      const files = [MAIN_TF, { ...PROD, change: "modified" }].map((file) => ({
+        ...file,
+        edited: "changed",
+        state,
+      }))
+      const ranEmpty = Schema.decodeUnknownSync(BlockView)({
+        ...Schema.encodeSync(BlockView)(VIEW),
+        files: [],
+      })
+      draw(
+        following(
+          { _tag: "Rendered", version: V1 },
+          storeShowing({
+            _tag: "Read",
+            next: Schema.decodeUnknownSync(NextFiles)({
+              version: V2,
+              folder: FOLDER,
+              files,
+              total: 2,
+              edited: 2,
+              [state]: 2,
+              ...(wroteNothing === undefined ? {} : { wroteNothing }),
+            }),
+          }),
+          [],
+          wroteNothing === undefined ? ranEmpty : WROTE,
+          withSettings({ editedFiles }),
+        ),
+      )
+      expect(said()[0]).toEqual([null, `${line}Changed files`])
+    },
+  )
+
   it("says what a run that only removed files did", () => {
     const removed = Schema.decodeUnknownSync(BlockView)({
       ...Schema.encodeSync(BlockView)(VIEW),
