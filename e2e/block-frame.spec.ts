@@ -88,6 +88,39 @@ test.describe("a block's frame", () => {
     await expect(block.getByRole("button", { name: "Run" })).toHaveCount(0)
   })
 
+  test("shows a Command's env in instruction mode as exports to copy before its command, quoted, with a value a terminal can't take left out and the reason under them", async ({
+    launch,
+  }, testInfo) => {
+    const runbookDir = testInfo.outputPath("env")
+    fs.mkdirSync(runbookDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(runbookDir, "runbook.mdx"),
+      [
+        "# Deploy",
+        "",
+        `<Command id="deploy" env={{ REGION: "us-east-1", NOTE: "it's", HIDDEN: "x\\u200By" }} command='echo "$REGION"' />`,
+        "",
+      ].join("\n"),
+    )
+    const { page } = await launch({ args: [runbookDir], settings: { instructionMode: true } })
+    const block = page.locator("#runbook-block-deploy")
+    await expect(block.getByText("Run this command:")).toBeVisible()
+    const code = block.locator(".block-command")
+    await expect
+      .poll(() => code.evaluateAll((steps) => steps.map((step) => step.textContent)))
+      .toEqual([
+        "export REGION='us-east-1'\nexport NOTE='it'\\''s'\nexport HIDDEN='<HIDDEN>'",
+        'echo "$REGION"',
+      ])
+    for (const step of await code.all()) await expect(step).toHaveCSS("user-select", "all")
+    await expect(
+      block.getByText(
+        "The export of HIDDEN leaves out its value, as it can't be pasted: it holds U+200B, a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show.",
+      ),
+    ).toBeVisible()
+    await expect(block.getByRole("button", { name: "Run" })).toHaveCount(0)
+  })
+
   test("turns instruction mode on from the Menu: no banner while it is off, then the banner and a Command's command to copy in place of its Run", async ({
     launch,
     userDataDir,

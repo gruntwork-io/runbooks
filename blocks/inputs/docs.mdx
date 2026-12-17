@@ -240,6 +240,8 @@ Until the user first clicks **Submit**, other blocks get the values the form sta
 
 Once the form has been submitted, other blocks get each change as the user makes it, without another Submit. They get only valid values: a field whose value fails one of its validations gives them no value, and a block that reads it waits until it's fixed. That lasts for the session, and a resumed session's form gives its values as it did before, except that a field the user never edited starts from the runbook's default as it is now. [Resuming a session](/commands/sessions/#resuming-a-session) says which fields count.
 
+In instruction mode, which has no **Submit**, other blocks get each value as it's typed: see [Filling in values](/intro/instruction-mode/#filling-in-values).
+
 **Undo Submit**, beside Submit once the form is submitted, marks the form as not submitted, so it isn't done until the next Submit. It keeps the values, and other blocks still get each change as the user makes it.
 
 An Inputs block [embedded in a Command or Check](#embedded-in-command-or-check) has no Submit: its parent, and any other block that reads it, always gets the current values. In a [runbook test](/authoring/testing/), the test's `inputs` reach each block that reads them, with no Submit.

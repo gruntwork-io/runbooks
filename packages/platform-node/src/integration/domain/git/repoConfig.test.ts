@@ -6,18 +6,25 @@ import type { AddressInfo } from "node:net"
 import * as os from "node:os"
 import * as path from "node:path"
 import { Effect, Layer, Result } from "effect"
-import { gitSpawnEnvIn } from "@runbooks/core/domain/git/gitCliClient"
 import { GitClient, type GitClientShape } from "@runbooks/core/services/GitClient"
 import { ProcessSpawner, type SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
 import { REAL_GIT_TEST_TIMEOUT_MS } from "@runbooks/core/test-utils/realProcessTimeout"
 import { savedEnv } from "@runbooks/core/test-utils/savedEnv"
 import { ChildProcessSpawnerLive } from "../../../layers/ChildProcessSpawner.ts"
 import { GitCliClientLive } from "../../../layers/GitCliClient.ts"
-import { NodeFileSystemLive } from "../../../layers/NodeFileSystem.ts"
 
 setDefaultTimeout(REAL_GIT_TEST_TIMEOUT_MS)
 
 const client = GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive))
+
+const environmentIn = (
+  cwd: string,
+  inherited: Readonly<Record<string, string | undefined>>,
+  layer = client,
+) =>
+  Effect.gen(function* () {
+    return yield* (yield* GitClient).environmentIn(cwd, inherited)
+  }).pipe(Effect.provide(layer))
 
 const ENV_KEYS = [
   "HOME",
@@ -96,11 +103,7 @@ describe("a checkout's own git config and hooks (real git)", () => {
   }
 
   async function asRunbooks(cwd: string, args: string[]): Promise<void> {
-    const env = await Effect.runPromise(
-      gitSpawnEnvIn(cwd, process.env).pipe(
-        Effect.provide(Layer.merge(ChildProcessSpawnerLive, NodeFileSystemLive)),
-      ),
-    )
+    const env = await Effect.runPromise(environmentIn(cwd, process.env))
     try {
       execFileSync("git", args, { cwd, env, stdio: "pipe" })
     } catch {}
@@ -310,12 +313,7 @@ describe("a checkout's own git config and hooks (real git)", () => {
     const failureOf = (result: Result.Result<unknown, unknown>) =>
       Result.isFailure(result) ? result.failure : "succeeded"
     const unreadable = { _tag: "GitError", stderr: expect.stringContaining("stray\\377name") }
-    const env = await Effect.runPromise(
-      gitSpawnEnvIn(repo, process.env).pipe(
-        Effect.provide(Layer.merge(ChildProcessSpawnerLive, NodeFileSystemLive)),
-        Effect.result,
-      ),
-    )
+    const env = await Effect.runPromise(Effect.result(environmentIn(repo, process.env)))
     expect(failureOf(env)).toMatchObject(unreadable)
     expect(failureOf(await run((git) => git.status(repo)))).toMatchObject(unreadable)
   })
@@ -346,40 +344,42 @@ describe("a checkout's own git config and hooks (real git)", () => {
     const clone = path.join(tmp, "clone")
     plain(tmp, ["clone", "-q", repo, clone])
     const vendored = path.join(clone, "vendored")
-    const gitSpawnEnvInClone = async () => {
+    const environmentInClone = async () => {
       const gits: string[] = []
       const recording = Layer.effect(
         ProcessSpawner,
         Effect.map(ProcessSpawner, (live) => ({
           spawn: (command: string, args: string[], options?: SpawnOptions) => {
-            if (command === "git") gits.push(args[0]!)
+            if (path.basename(command) === "git") gits.push(args[0]!)
             return live.spawn(command, args, options)
           },
         })),
       ).pipe(Layer.provide(ChildProcessSpawnerLive))
       const result = await Effect.runPromise(
-        gitSpawnEnvIn(clone, process.env).pipe(
-          Effect.provide(Layer.merge(recording, NodeFileSystemLive)),
-          Effect.result,
+        Effect.result(
+          environmentIn(clone, process.env, GitCliClientLive.pipe(Layer.provide(recording))),
         ),
       )
       return { result: result._tag, gits }
     }
-    const listOnly = { result: "Success" as const, gits: ["config", "ls-files"] }
-    const revParse = { result: "Success" as const, gits: ["config", "ls-files", "rev-parse"] }
+    const listOnly = { result: "Success" as const, gits: ["--version", "config", "ls-files"] }
+    const revParse = {
+      result: "Success" as const,
+      gits: ["--version", "config", "ls-files", "rev-parse"],
+    }
 
-    expect(await gitSpawnEnvInClone()).toEqual(listOnly)
+    expect(await environmentInClone()).toEqual(listOnly)
     fs.rmdirSync(vendored)
-    expect(await gitSpawnEnvInClone()).toEqual(listOnly)
+    expect(await environmentInClone()).toEqual(listOnly)
 
     fs.mkdirSync(path.join(vendored, ".git"), { recursive: true })
-    expect(await gitSpawnEnvInClone()).toEqual(revParse)
+    expect(await environmentInClone()).toEqual(revParse)
     expect(() => plain(clone, ["status", "--porcelain"])).toThrow(
       "not recognized as a git repository",
     )
     fs.rmdirSync(path.join(vendored, ".git"))
     fs.writeFileSync(path.join(vendored, ".git"), "not a gitdir line\n")
-    expect(await gitSpawnEnvInClone()).toEqual(revParse)
+    expect(await environmentInClone()).toEqual(revParse)
     expect(() => plain(clone, ["status", "--porcelain"])).toThrow("invalid gitfile format")
   })
 

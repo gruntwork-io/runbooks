@@ -42,7 +42,7 @@ It also checks that the Electron binary for your platform is in `node_modules/el
 |----------|--------------|
 | Code the renderer runs: `packages/app-renderer/`, `packages/ui/` or a block's `View.tsx` | The renderer picks up the change through HMR. No restart. |
 | Code the main process runs: `packages/app-main/`, `packages/platform-node/`, `packages/core/` or a block's `block.ts` | The main process keeps the code it started with. `just dev` builds main and the preload scripts once, so stop it and run it again. |
-| The runbook you're testing with | Nothing. The session keeps the text it opened, and **View > Reload** shows that text again. Start the app with `just dev --watch <path>` and each save reloads the runbook, or open it again with **File > Open Runbook…**. |
+| The runbook you're testing with | Nothing. The session keeps the text it opened until you choose **View > Reload**, which reads the runbook from disk again and asks you to trust it again if it changed. Start the app with `just dev --watch <path>` and each save reloads the runbook, or open it again with **File > Open Runbook…**. |
 
 ## Testing
 

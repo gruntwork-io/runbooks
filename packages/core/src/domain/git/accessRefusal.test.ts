@@ -104,7 +104,6 @@ describe("accessRefusal, for a failure that is not about access", () => {
       { kind: "dubiousOwnership" },
       { kind: "branchExists" },
       { kind: "objectsMissing" },
-      { kind: "sparseUnsupported" },
       { kind: "other" },
     ]
     for (const failure of others)
