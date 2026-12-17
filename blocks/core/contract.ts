@@ -904,6 +904,22 @@ export interface RoleNeeds<P> {
   readonly roles: (p: P) => ReadonlyArray<string>
 }
 
+/** A list a credential block's sign-in offers, which a form's field may suggest from. */
+export interface SuggestList {
+  /** "targets": a level the sign-in chooses at. "choices": a list its provider declares in choiceLists, read under its current target. */
+  readonly from: "targets" | "choices"
+  /** The list it is read under: the level above it, or another list. Absent at the top. */
+  readonly under?: string
+  /** The outputs holding the sign-in's current item, which `prefill: current` reads. Absent when the sign-in has none. */
+  readonly current?: { readonly id: string; readonly name?: string }
+}
+
+export interface Suggests {
+  readonly lists: { readonly [list: string]: SuggestList }
+  /** The output naming who signed in, which SUGGEST_PRINCIPAL reads. */
+  readonly principal?: string
+}
+
 export interface CredentialBlock<P> extends BlockBase<P> {
   readonly class: "credential"
   readonly provides: readonly ["env"]
@@ -920,6 +936,8 @@ export interface CredentialBlock<P> extends BlockBase<P> {
     values: ReadonlyMap<string, Redacted.Redacted<string>>,
   ) => Option.Option<Omit<GitCredentialRef, "block">>
   readonly outsideState?: true
+  /** What a form's fields may suggest from this block. Absent: nothing. */
+  readonly suggests?: (p: P) => Suggests
 }
 
 interface AskedServices {
@@ -992,6 +1010,7 @@ export const BEFORE_TRUST = {
   instruction: true,
   request: true,
   gitCredential: true,
+  suggests: true,
   run: false,
   renderOutput: false,
   choose: true,

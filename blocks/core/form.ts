@@ -209,6 +209,24 @@ export const Browse = Schema.optionalKey(
   }),
 )
 
+/** The list name a field gives to suggest who signed in. No credential block may name a list so. */
+export const SUGGEST_PRINCIPAL = "principal"
+
+/** A field's suggestions from a sign-in block, as `x-suggest` declares them. */
+export const Suggest = Schema.Struct({
+  /** The provider whose sign-in block the form's suggestFrom names, such as "aws". */
+  provider: Schema.NonEmptyString,
+  /** A list that block offers (CredentialBlock.suggests), or SUGGEST_PRINCIPAL. */
+  list: Schema.NonEmptyString,
+  /** Template text, rendered under the strict one-value policy: the item of the list above to list under. */
+  parent: Schema.optionalKey(Schema.String),
+  /** Which of an item's two values the field takes: "id" (x-suggest's default) or "name". */
+  value: Schema.Literals(["id", "name"]),
+  /** The field starts with the sign-in's current item. */
+  prefill: Schema.optionalKey(Schema.Literal("current")),
+})
+export type Suggest = typeof Suggest.Type
+
 const fieldFields = {
   name: Schema.NonEmptyString,
   description: Schema.String,
@@ -236,6 +254,7 @@ export const Field = Schema.Union([
     ...fieldFields,
     multiline: Schema.optionalKey(Schema.Literal(true)),
     markdown: Schema.optionalKey(Schema.Never),
+    suggest: Schema.optionalKey(Suggest),
     ...textFields,
   }),
   Schema.Struct({
@@ -244,6 +263,7 @@ export const Field = Schema.Union([
     sensitive: Schema.Literal(false),
     multiline: Schema.Literal(true),
     markdown: Schema.Literal(true),
+    suggest: Schema.optionalKey(Schema.Never),
     ...textFields,
   }),
   Schema.Struct({ type: Schema.Literals(["int", "float", "bool"]), ...fieldFields }),
@@ -252,6 +272,7 @@ export const Field = Schema.Union([
     type: Schema.Literal("list"),
     ...fieldFields,
     items: Schema.optionalKey(ListItems),
+    suggest: Schema.optionalKey(Suggest),
   }),
   Schema.Struct({
     type: Schema.Literal("map"),
@@ -286,6 +307,22 @@ export const optionsOf = (field: Field): Options | undefined => {
     case "int":
     case "float":
     case "bool":
+    case "map":
+      return undefined
+    default:
+      return Function.absurd(field)
+  }
+}
+
+export const suggestOf = (field: Field): Suggest | undefined => {
+  switch (field.type) {
+    case "string":
+    case "list":
+      return field.suggest
+    case "int":
+    case "float":
+    case "bool":
+    case "enum":
     case "map":
       return undefined
     default:
