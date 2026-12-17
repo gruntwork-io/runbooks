@@ -22,9 +22,11 @@ const keptText = (count: number): string =>
 export function ChangedFiles({
   changes,
   kept = NONE_KEPT,
+  keptCount = kept.length,
 }: {
   readonly changes: RepositoryChanges
   readonly kept?: ReadonlyArray<KeptFile>
+  readonly keptCount?: number
 }) {
   const [cards, setCards] = useState<ReadonlyMap<string, boolean>>(new Map())
   const [folders, setFolders] = useState<ReadonlyMap<string, boolean>>(new Map())
@@ -59,7 +61,7 @@ export function ChangedFiles({
     <section className="files-changed files-with-tree" data-testid="filetree-changed">
       <p className="files-changes-summary">
         <span>{changedText(files.length)}</span>
-        {kept.length === 0 ? null : <span>{keptText(kept.length)}</span>}
+        {keptCount === 0 ? null : <span>{keptText(keptCount)}</span>}
         <span className="files-additions">{`+${additions}`}</span>
         <span className="files-deletions">{`-${deletions}`}</span>
         <Proportion additions={additions} deletions={deletions} />

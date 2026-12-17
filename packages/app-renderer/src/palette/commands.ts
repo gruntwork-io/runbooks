@@ -326,6 +326,7 @@ const appearanceCommands: CommandSource = ({ settings, changeSettings }) => [
     icon,
     keywords,
     current: settings?.editedFiles === value,
+    disabled: settings === undefined,
     run: () => changeSettings({ editedFiles: value }),
   })),
 ]

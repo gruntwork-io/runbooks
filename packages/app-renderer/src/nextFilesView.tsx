@@ -48,7 +48,7 @@ export function updateOffer(
   }
 }
 
-const CHECKING = "Checking what Update would change…"
+const CHECKING = "Checking what the template would change…"
 
 export function NextFilesView({
   block,
@@ -71,7 +71,7 @@ export function NextFilesView({
       : undefined
   const notice = next === undefined ? undefined : noticeOf(next, choice)
   const summary =
-    block === undefined || written === undefined || written.files === 0 ? null : (
+    block === undefined || written === undefined || written.files + written.removed === 0 ? null : (
       <div className="block-written-row" role="status">
         <CheckIcon aria-hidden />
         <span>{writtenLine(written, next)}</span>
@@ -158,7 +158,7 @@ function NextFilesNote({
       )
     case "Failed":
       return (
-        <p className="next-files-note">{`Update can't show what it would change: ${state.message}`}</p>
+        <p className="next-files-note">{`Can't show what the template would change: ${state.message}`}</p>
       )
     case "Rendered":
       return <Read shown={shown} summarized={summarized} />

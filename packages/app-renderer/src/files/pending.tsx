@@ -18,6 +18,7 @@ import {
   isKept,
   type KeptFile,
   keptNote,
+  keptCountWithin,
   keptWithin,
   overwriteNote,
   type PendingGroup,
@@ -29,6 +30,7 @@ import {
   statusOf,
   summaryOf,
   waitingCount,
+  willHold,
 } from "./pendingText.ts"
 import { keptGroupId, pendingGroupId } from "./reveal.ts"
 import { filesInTreeOrder, rowsOf, type TreeNode, treeOf } from "./tree.ts"
@@ -42,6 +44,10 @@ export function usePendingSummary(): PendingSummary {
 
 export function useKeptWithin(root: string): ReadonlyArray<KeptFile> {
   return keptWithin(useContext(PendingContext), root)
+}
+
+export function useKeptCountWithin(root: string): number {
+  return keptCountWithin(useContext(PendingContext), root)
 }
 
 function useSends(block: BlockId) {
@@ -230,7 +236,7 @@ function PendingGroupView({
                     waiting.map((file) => [
                       file.path,
                       isHeld(file, choice) ? (
-                        <Tag tone="held">Held</Tag>
+                        <Tag tone="held">{willHold(file, choice) ? "Will be held" : "Held"}</Tag>
                       ) : (
                         <Mark change={file.change} />
                       ),

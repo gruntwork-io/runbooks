@@ -588,7 +588,7 @@ function refused(reason: Refusal): string {
     case "ReplyOnly":
       return "It didn't run: that answer is taken only as a reply to the question that offers it. Run it again."
     case "NextFilesChanged":
-      return "It didn't write anything: a value it reads or a file it writes changed since the changes were shown. Check them as they are now, then update again."
+      return "It didn't write anything: a value it reads or a file it writes changed since the changes were shown. Check them in Pending as they are now, then accept again."
     case "OutputChanged":
       return "It didn't write anything: a file it writes changed since it last wrote it."
     default: {

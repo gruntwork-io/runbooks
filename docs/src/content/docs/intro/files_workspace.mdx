@@ -164,16 +164,16 @@ The **Pending** tab lists the changes a Template or TemplateInline block would w
 
 - **Auto-accept** is off in the **Menu**'s **Template changes** section.
 - An AI agent made the change. It waits whatever **Auto-accept** says, until you accept it.
-- No edit of a value caused it, such as a change that shows when the session opens again or the runbook changes.
+- The values the block reads didn't change: a file it wrote changed on disk, the runbook changed, or the session opened again.
 - It is for a file you changed, and **For a file you changed** in the same section is **Ask me**. The file is **Held**.
 
-Each block with changes has its own group: the block's title, the folder, and the tree beside the cards. When the changes wait as a whole, a line says why, such as "Auto-accept is off, so the template's changes wait for you.", with **Accept all**, which writes every change the group has. The status line gives the count, such as "3 changes wait", or "2 files held" when only held files wait. Click a file in the tree to jump to its card. A mark by each file says whether the template adds it (**A**), changes it (**M**) or removes it (**D**), and a held file shows **Held** in its place.
+Each block with changes has its own group: the block's title, the folder, and the tree beside the cards. When the changes wait as a whole, a line says why, such as "Auto-accept is off, so the template's changes wait for you.", with **Accept all**, which writes every change the group has. The status line gives the count, such as "3 changes wait", or "2 files held" when only held files wait. Click a file in the tree to jump to its card. A mark by each file says whether the template adds it (**A**), changes it (**M**) or removes it (**D**), and a held file shows **Held** in its place. Under **Ask me**, a file you changed that the block hasn't held yet shows **Will be held**, and **Accept all** holds it for you. The Pending count's tooltip says how many are held and how many are to hold.
 
 Each card shows the file's lines as a diff, with **Accept** to write that file. For a file the template removes, the card says "The template removes this file.", and **Accept** removes it. A file you changed gets a note, such as "You changed it. Accept writes the template's file over it.", under **Always use the template's**, and under **Always use mine** it is **Kept**, not here. If a file changed since the tab showed it, **Accept** writes nothing, and the tab shows the changes again.
 
 A held card shows your file above the template's, each with its numbered lines, your lines that differ in amber, the template's in green, and how many lines differ. Its buttons are **Keep my file**, which keeps yours and moves it to **Changed files** as **Kept**, and **Use the template's file**, which writes the template's, or, for a file the template no longer renders, **Remove it, as the template does**. A file you deleted shows **Yours: no file** in place of your lines. When two or more files are held, **Use the template's for all** at the group's top writes them all. A file the block can't read shows why, and no lines.
 
-Choosing **Always use the template's** or **Always use mine** in the Menu settles the held files at once: it writes them, or keeps them. Turning **Auto-accept** on accepts the changes that waited from your own edits, and an agent's change still waits.
+Choosing **Always use the template's** or **Always use mine** in the Menu settles the held files at once: it writes them, or keeps them. Turning **Auto-accept** on accepts the changes that waited from your own edits, and an agent's change still waits. A block's held files stay held while an agent's change waits in that block, until you accept or keep them.
 
 ## Where Runbooks reads and writes files
 

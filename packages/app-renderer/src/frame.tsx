@@ -1560,7 +1560,11 @@ function TaskView({
         written={
           view?.files === undefined
             ? undefined
-            : { files: view.files.length, truncated: view.filesTruncated === true }
+            : {
+                files: view.files.filter(({ change }) => change !== "deleted").length,
+                removed: view.files.filter(({ change }) => change === "deleted").length,
+                truncated: view.filesTruncated === true,
+              }
         }
         state={nextFiles}
         shown={read}

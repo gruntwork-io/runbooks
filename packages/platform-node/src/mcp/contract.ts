@@ -103,7 +103,7 @@ const WORDS: {
       "The person may answer in the window: follow with wait_for_block. Or answer it yourself: run it again with `answer: { choice, subject }`, the key of a choice that isn't personOnly and the subject the block asks about, or withdraw the question with cancel_block.",
     heldQuestion: "",
     overChange:
-      "Only the person writes over a change, once they see it, and they can Update in the window.",
+      "Only the person writes over a change, once they see it, and they can accept it in the window's Pending tab.",
   },
   headless: {
     trust:
@@ -117,7 +117,7 @@ const WORDS: {
     heldQuestion:
       " No window is open to answer a block's question, so don't wait for an answer: give one with run_block, or withdraw the question with cancel_block.",
     overChange:
-      "No window is open for the person to Update in: put the files back as the block wrote them and run it again, or open the runbook in the app.",
+      "No window is open for the person to accept in: put the files back as the block wrote them and run it again, or open the runbook in the app.",
   },
 }
 

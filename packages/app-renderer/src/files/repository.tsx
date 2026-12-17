@@ -4,7 +4,8 @@ import { AllFilesTab } from "./allFilesTab.tsx"
 import { ChangedFiles } from "./changedFiles.tsx"
 import { CheckoutLine, RepositoryChoice } from "./checkout.tsx"
 import { FolderPath } from "./copy.tsx"
-import { PendingTab, useKeptWithin, usePendingSummary } from "./pending.tsx"
+import { PendingTab, useKeptCountWithin, useKeptWithin, usePendingSummary } from "./pending.tsx"
+import { heldTitle } from "./pendingText.ts"
 import type { ChangesRead, InfoRead, RepositoriesRead } from "./repositories.ts"
 
 export type Tab = "all" | "changed" | "pending"
@@ -15,10 +16,12 @@ export function Counted({
   label,
   count,
   tone,
+  title,
 }: {
   readonly label: string
   readonly count: number
   readonly tone?: "held" | undefined
+  readonly title?: string | undefined
 }) {
   return (
     <>
@@ -26,7 +29,7 @@ export function Counted({
       {count > 0 ? (
         <>
           {" "}
-          <span className="files-badge" data-tone={tone}>
+          <span className="files-badge" data-tone={tone} title={title}>
             {count}
           </span>
         </>
@@ -36,8 +39,16 @@ export function Counted({
 }
 
 export function PendingLabel() {
-  const { count, held } = usePendingSummary()
-  return <Counted label="Pending" count={count} tone={held ? "held" : undefined} />
+  const summary = usePendingSummary()
+  const title = heldTitle(summary)
+  return (
+    <Counted
+      label="Pending"
+      count={summary.count}
+      tone={title === undefined ? undefined : "held"}
+      title={title}
+    />
+  )
 }
 
 const changedCount = (changes: ChangesRead) => (changes._tag === "Read" ? changes.changes.total : 0)
@@ -65,6 +76,7 @@ export function RepositoryView({
 }) {
   const { repository, changes } = shown
   const kept = useKeptWithin(repository.folder)
+  const keptCount = useKeptCountWithin(repository.folder)
   return (
     <section className="files-repository files-with-tree" data-testid="filetree-repository">
       {repositories.length > 1 ? (
@@ -106,7 +118,12 @@ export function RepositoryView({
           {changes.message}
         </p>
       ) : (
-        <ChangedFiles key={repository.folder} changes={changes.changes} kept={kept} />
+        <ChangedFiles
+          key={repository.folder}
+          changes={changes.changes}
+          kept={kept}
+          keptCount={keptCount}
+        />
       )}
     </section>
   )
