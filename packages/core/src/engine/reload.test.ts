@@ -54,7 +54,7 @@ import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { asCredential, asForm, asTask, statusOf } from "../test-utils/views.ts"
 import { Engine } from "./engine.ts"
-import { SessionWork } from "./session.ts"
+import { type ReloadBy, type ReloadFilesFrom, SessionWork } from "./session.ts"
 import {
   type BlockView,
   Caller,
@@ -1910,6 +1910,67 @@ const printsBytes =
 const ranWith = (view: BlockView) => asTask(view).outputs["out"]
 
 describe("a block's files on disk", () => {
+  const WITH_KEPT = runbookOf(FILES_RUNBOOK, '<Run id="kept" command="kept" />')
+  const changedWhileKeptRuns = (
+    ...reloads: ReadonlyArray<readonly [ReloadFilesFrom, ReloadBy]>
+  ) => {
+    const gate = makeGate()
+    return withEngine(
+      WITH_KEPT,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* opened
+        yield* rb.trust
+        yield* rb.start("kept")
+        yield* Deferred.await(gate.taken)
+        const { sequence } = yield* rb.session
+        yield* rb.write("/rb/deploy.sh", "echo deploy\necho again\n")
+        yield* rb.write(RUNBOOK, `${WITH_KEPT}\n\nChanged.`)
+        for (const [files, by] of reloads)
+          expect(yield* engine.reloadRunbook(rb.view.session, files, by)).toEqual({
+            _tag: "Running",
+            blocks: [blockId("kept")],
+          })
+        yield* Deferred.succeed(gate.open, undefined)
+        yield* rb.next("DocumentChanged", sequence)
+        const { trust } = yield* rb.session
+        const { hash } = yield* rb.document
+        yield* rb.trust
+        const deploy = yield* rb.run("deploy")
+        return {
+          trust: trust.trusted ? "kept" : trust.hash === hash ? "asked" : "asked of another hash",
+          ran: ranWith(deploy.block),
+          shownOnDisk: deploy.block.filesOnDisk !== undefined,
+        }
+      }),
+      { scripts: { ...FILE_SCRIPTS, kept: gated(gate) }, files: FILES },
+    )
+  }
+  const READ = {
+    trust: "asked",
+    ran: { _tag: "Shown", value: "echo deploy\necho again\n" },
+    shownOnDisk: false,
+  } as const
+
+  it("keeps a person's View > Reload, held while a block runs, through a watcher's reload in the wait: once the run ends it asks for trust again and reads the files the blocks name afresh, under --disable-live-file-reload too", async () => {
+    expect(await changedWhileKeptRuns(["read", "reread"], ["held", "watcher"])).toEqual(READ)
+    expect(await changedWhileKeptRuns(["read", "reread"], ["read", "watcher"])).toEqual(READ)
+    expect(await changedWhileKeptRuns(["held", "watcher"], ["read", "reread"])).toEqual(READ)
+  })
+
+  it("keeps a watcher's reload held while a block runs as it was: once the run ends it keeps trust, and under --disable-live-file-reload the files the session held", async () => {
+    expect(await changedWhileKeptRuns(["held", "watcher"], ["held", "watcher"])).toEqual({
+      trust: "kept",
+      ran: { _tag: "Shown", value: "echo deploy\n" },
+      shownOnDisk: true,
+    })
+    expect(await changedWhileKeptRuns(["read", "watcher"])).toEqual({
+      trust: "kept",
+      ran: { _tag: "Shown", value: "echo deploy\necho again\n" },
+      shownOnDisk: false,
+    })
+  })
+
   it("gives a run the bytes of the file it names and its permission bits, as the session holds them, and the file it reloaded", () =>
     withEngine(
       FILES_RUNBOOK,
