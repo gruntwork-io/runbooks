@@ -41,7 +41,7 @@ log_debug() {
 
 const fileNameOf = (path: string): string => path.slice(path.lastIndexOf("/") + 1)
 
-const ENV_OPTIONS_WITH_ARGUMENT = new Set(["-u", "--unset", "-C", "--chdir"])
+const ENV_OPTIONS_WITH_ARGUMENT = new Set(["-u", "--unset", "-C", "--chdir", "-P", "-a", "--argv0"])
 
 const SPLIT_STRING = "--split-string="
 
@@ -51,9 +51,9 @@ const interpreterAfterEnv = (tokens: readonly string[]): [string, string[]] | un
     if (ENV_OPTIONS_WITH_ARGUMENT.has(token)) i++
     else if (token.startsWith(SPLIT_STRING)) {
       const first = token.slice(SPLIT_STRING.length)
-      if (first !== "") return [first, tokens.slice(i + 1)]
+      if (first !== "") return [fileNameOf(first), tokens.slice(i + 1)]
     } else if (!token.startsWith("-") && !token.includes("=")) {
-      return [token, tokens.slice(i + 1)]
+      return [fileNameOf(token), tokens.slice(i + 1)]
     }
   }
   return undefined

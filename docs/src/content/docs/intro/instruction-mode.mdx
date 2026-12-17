@@ -85,16 +85,16 @@ each call to the app, whose settings apply.
 | Block | Interactive | Instruction mode |
 |---|---|---|
 | Command, Check | Run button. The app executes the script. | The block's title, then "Run this command:" ("Run this check:" for a Check, and "Run this script:" or "Run this check script:" when the script is a file named with `path`), with the script as written in a copy block. A nested `<Inputs>` stays a form above them. The block's [`env`](/authoring/blocks/command/#setting-variables-with-env) variables come first, as `export` lines in a copy block of their own before the command or the script: see [Filling in values](#filling-in-values). |
-| Finish | Finish button. Runs the optional final check, then celebrates and shows the next steps. | The block's title, "Finish this runbook" unless you set another, with the final check in a copy block, if the block has one, and the next steps, always shown. Ticking **Mark as done** celebrates and [marks the session finished](/commands/sessions/#finishing-a-session). |
-| Prerequisites | Check button. Looks for each tool on PATH and checks its version. | The block's title, or "Make sure these tools are installed:" if it has none, with each tool's version and install hint, and the commands that check them in a copy block. |
+| Finish | Finish button. Runs the optional final check, then celebrates and shows the next steps. | The block's title, "Finish this runbook" unless you set another, with the final check in a copy block, if the block has one, and the next steps, always shown. Its `env` shows first as `export` lines: see [Filling in values](#filling-in-values). Ticking **Mark as done** celebrates and [marks the session finished](/commands/sessions/#finishing-a-session). |
+| Prerequisites | Check button. Looks for each tool on PATH and checks its version. | The block's title, or "Make sure these tools are installed:" if it has none, with each tool's version and install hint, and the commands that check them in a copy block. Its `env` shows first as `export` lines: see [Filling in values](#filling-in-values). |
 | AwsAuth | SSO, profile, or key UI. Captures credentials. | "Log into AWS in the `<account>` account", with the configured SSO details. No capture. |
 | GoogleAuth | Service account key, Google sign-in, or gcloud config UI. Captures credentials. | "Log into Google Cloud in the `<project>` project", noting the region, gcloud configuration, scopes, and the `gcloud auth application-default login` command. No capture. |
 | GitAuth, GitHubAuth, GitLabAuth | OAuth or token entry. Holds a token. | "Log into GitHub" or "Log into GitLab", noting the scopes the block needs. For GitLab it also names `glab auth login`. No capture. |
 | Inputs | Form you fill, then Submit | Still a form, with no Submit. A form nested in a Command or Check feeds that block's `export` lines as you type. A standalone `<Inputs>` gives other blocks its starting values, since a block reads one only after its first Submit and instruction mode refuses Submit. |
 | Template | Generate button. Renders boilerplate to disk. | The variable form plus a copyable `boilerplate` invocation. No files written. |
 | TemplateInline | Inline rendered preview | The rendered text as a copy block. No files written. |
-| GitClone | Clone button | A copyable `git clone` command, with a sparse-checkout note for sub-paths. A block that uses a local checkout shows a `cd` to its `prefilledRepoDir` instead. |
-| GitPullRequest, GitHubPullRequest, GitLabMergeRequest | Create PR or MR button | A copyable `gh pr create` or `glab mr create` command, plus a reminder to commit and push your branch first. |
+| GitClone | Clone button | A copyable `git clone` command, with a sparse-checkout note for sub-paths. A block that uses a local checkout shows a `cd` to its `prefilledRepoDir` instead. Its `env` shows first as `export` lines: see [Filling in values](#filling-in-values). |
+| GitPullRequest, GitHubPullRequest, GitLabMergeRequest | Create PR or MR button | A copyable `gh pr create` or `glab mr create` command, plus a reminder to commit and push your branch first. Its `env` shows first as `export` lines: see [Filling in values](#filling-in-values). |
 | DirPicker | Cascading directory dropdowns | Its dropdowns, in a session you trusted before, and a box for the path. In any other session it says to type the path. Its `PATH` reaches other blocks only after a Submit, which instruction mode refuses, so a block that reads it shows `<PATH>`. |
 | Admonition, Iframe | Callout, embedded page | Unchanged. |
 | ShowWhen | Content shown only while another block's output has a given value | Content always shown, under a line that gives its condition. |
@@ -105,8 +105,9 @@ A script shows as written. Runbooks fills in no `{{ }}` in it: a script gets a
 value through the block's `env`, so its values show in the `export` lines above it.
 
 A block with `env` gets those lines in a copy block of their own, before its
-command or script, one `export NAME='value'` for each variable, in the order
-`env` writes them. Paste them into bash, then run the script. A `'` in a value
+command, script or first copy block, one `export NAME='value'` for each variable,
+in the order `env` writes them. A Command, Check, Finish, Prerequisites, GitClone
+or GitPullRequest takes `env`. Paste them into bash, then run the script. A `'` in a value
 is written `'\''`. Each `{{ .inputs.* }}` or `{{ .outputs.* }}` in a value shows
 what a run started now would read, or a placeholder until there is one:
 
@@ -134,7 +135,9 @@ Where the values come from:
 A value that holds a line break shows as it is, inside the quotes. One that holds
 an invisible character, such as U+202E, or is over 4,096 characters isn't shown:
 its line shows `<name>` for each value it reads, and a note under the lines says
-why.
+why. When the text you wrote in `env` holds an invisible character, or the line
+is still over 4,096 characters with its placeholders, the line shows `<NAME>`,
+the variable's own name.
 
 ## Invisible characters in a command
 
