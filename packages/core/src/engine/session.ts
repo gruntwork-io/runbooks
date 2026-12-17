@@ -5780,10 +5780,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         }
       }
       const output = yield* outputOf(paths)
-      const folder = yield* Scope.provide(runner.makeRenderFolder(rendersFolder), held)
-      yield* runner.renderOutput(block, props, reads, folder)
       const owned = ownedIn(rendering.written, output)
       turnSeed(run.slot.index, rendering.written, { output, files: owned, kept: NOTHING_KEPT })
+      const folder = yield* Scope.provide(runner.makeRenderFolder(rendersFolder), held)
+      yield* runner.renderOutput(block, props, reads, folder)
       const read = yield* runner.readNextFiles(
         folder,
         output,
