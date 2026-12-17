@@ -1097,6 +1097,7 @@ describe("in instruction mode", () => {
   const readsIn = (folder: string | undefined) => ({
     values: new Map(),
     outputs: new Map(),
+    sensitive: { values: new Set<string>(), outputs: new Map() },
     files: new Map([["scripts/a.sh", 'source "$RUNBOOK_SOURCE_FILES/lib.sh"']]),
     fileBytes: new Map(),
     ...(folder === undefined ? {} : { runbookFolder: { path: folder, files: Option.none() } }),
