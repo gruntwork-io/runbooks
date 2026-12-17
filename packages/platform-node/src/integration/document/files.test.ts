@@ -1,5 +1,6 @@
 // The unreadable cases need a user other than root, as CI's.
 import { afterAll } from "bun:test"
+import { spawnSync } from "node:child_process"
 import * as nodeFs from "node:fs"
 import * as os from "node:os"
 import * as nodePath from "node:path"
@@ -44,6 +45,9 @@ runbookFilesContract("on disk", {
           break
         case "folder":
           nodeFs.mkdirSync(at, { recursive: true })
+          break
+        case "special":
+          if (spawnSync("mkfifo", [at]).status !== 0) throw new Error(`mkfifo ${at} failed`)
           break
       }
     }

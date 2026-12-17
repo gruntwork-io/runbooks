@@ -4,6 +4,7 @@ import { BlockId, RunbookPath } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { configErrors } from "@runbooks/core/test-utils/configErrors"
+import { RUNBOOK_FILE_LIMITS } from "@runbooks/core/document/files"
 import { loadRunbook } from "@runbooks/core/document/load"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
@@ -783,7 +784,7 @@ describe("a command that cannot run", () => {
     expect(calls).toContainEqual({
       service: "FileSystem",
       method: "readFileBuffer",
-      args: [RUNBOOK],
+      args: [RUNBOOK, { upTo: RUNBOOK_FILE_LIMITS.fileBytes + 1 }],
     })
     expect(spawns).toEqual([])
     expect(providerCalls).toEqual([])

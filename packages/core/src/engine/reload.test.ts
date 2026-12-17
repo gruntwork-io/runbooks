@@ -2609,7 +2609,7 @@ describe("the runbook's folder a script's run reads", () => {
   it("keeps its warnings current: a reload that finds a link added or taken away changes the document's warnings, of the same hash, and leaves trust and runs alone; one that finds them the same says nothing", () => {
     const links: Record<string, string> = {}
     return withEngine(
-      '<Copies id="copy" command="cat lib.sh" />',
+      `<Copies id="copy" command='cat "$RUNBOOK_SOURCE_FILES/lib.sh"' />`,
       Effect.gen(function* () {
         const rb = yield* opened
         yield* rb.trust
@@ -2686,6 +2686,57 @@ describe("the runbook's folder a script's run reads", () => {
       { files: { "/rb/lib.sh": "v1\n" } },
     ))
 
+  it("is kept as the session read it while a person's View > Reload of a changed runbook waits for a running block: a run started in the wait gets the old copy, and the next after the reload applies the new", () => {
+    const gate = makeGate()
+    const before = runbookOf(
+      '<Run id="kept" command="kept" />',
+      '<Copies id="copy" command="cat lib.sh" />',
+    )
+    return withEngine(
+      before,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* opened
+        yield* rb.trust
+        yield* rb.start("kept")
+        yield* Deferred.await(gate.taken)
+        yield* rb.write("/rb/lib.sh", "v2\n")
+        yield* rb.write(RUNBOOK, `${before}\n\nChanged.`)
+        expect(yield* engine.reloadRunbook(rb.view.session, "read", "reread")).toEqual({
+          _tag: "Running",
+          blocks: [blockId("kept")],
+        })
+        const { sequence } = yield* rb.session
+        expect(yield* copied(rb)).toEqual(shown("v1\n"))
+        yield* Deferred.succeed(gate.open, undefined)
+        yield* rb.next("DocumentChanged", sequence)
+        yield* rb.trust
+        expect(yield* copied(rb)).toEqual(shown("v2\n"))
+      }),
+      { scripts: { kept: gated(gate) }, files: { "/rb/lib.sh": "v1\n" } },
+    )
+  })
+
+  it("is read again at once by a reload that finds only the folder changed, while a block runs", () => {
+    const gate = makeGate()
+    return withEngine(
+      runbookOf('<Run id="kept" command="kept" />', '<Copies id="copy" command="cat lib.sh" />'),
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* opened
+        yield* rb.trust
+        yield* rb.start("kept")
+        yield* Deferred.await(gate.taken)
+        yield* rb.write("/rb/lib.sh", "v2\n")
+        yield* engine.reloadRunbook(rb.view.session, "read", "reread")
+        expect(yield* copied(rb)).toEqual(shown("v2\n"))
+        expect(yield* rb.status("kept")).toEqual({ _tag: "Running" })
+        yield* Deferred.succeed(gate.open, undefined)
+      }),
+      { scripts: { kept: gated(gate) }, files: { "/rb/lib.sh": "v1\n" } },
+    )
+  })
+
   it("is read again when the person loads a block's changed file, and not when the watcher only sees it change", () =>
     withEngine(
       '<Copies id="copy" path="run.sh" />',
@@ -2705,8 +2756,8 @@ describe("the runbook's folder a script's run reads", () => {
       { files: { "/rb/lib.sh": "v1\n", "/rb/run.sh": "cat lib.sh\n" } },
     ))
 
-  it("is read with the home folder the process's environment names, never waiting on the live environment, and none for a runbook in it, which warns", async () => {
-    const opensWith = (home: string) =>
+  it("is read with the home folders the process's environment names, HOME's and USERPROFILE's, never waiting on the live environment, and none for a runbook in either, which warns", async () => {
+    const opensWith = (homes: Readonly<Record<string, string>>) =>
       withEngine(
         '<Copies id="copy" command="cat lib.sh" />',
         Effect.gen(function* () {
@@ -2721,12 +2772,16 @@ describe("the runbook's folder a script's run reads", () => {
         ),
         {
           files: { "/rb/lib.sh": "v1\n" },
-          processEnvironment: { HOME: home },
+          processEnvironment: homes,
           liveEnvironment: { now: Effect.never, freshPath: Effect.succeedNone },
         },
       )
-    expect(await opensWith("/rb")).toEqual(["notCopied"])
-    expect(await opensWith("/home/someone")).toEqual([])
+    expect(await opensWith({ HOME: "/rb" })).toEqual(["notCopied"])
+    expect(await opensWith({ HOME: "/home/someone" })).toEqual([])
+    expect(await opensWith({ HOME: "/home/someone", USERPROFILE: "/rb" })).toEqual(["notCopied"])
+    expect(await opensWith({ HOME: "/rb", USERPROFILE: "/home/someone" })).toEqual(["notCopied"])
+    expect(await opensWith({ USERPROFILE: "/rb" })).toEqual(["notCopied"])
+    expect(await opensWith({ HOME: "/home/someone", USERPROFILE: "/home/other" })).toEqual([])
   })
 
   it("is no copy for a run of a runbook whose folder is over its limits", () =>

@@ -375,7 +375,7 @@ describe("the runbook's folder, read for its scripts' copy", () => {
     runbook: string,
     files: Record<string, string>,
     links: Readonly<Record<string, string>> = {},
-    homeFolder?: string,
+    homeFolders: ReadonlyArray<string> = [],
   ) => {
     const calls: ServiceCall[] = []
     const fs = recordFileSystem(
@@ -387,7 +387,7 @@ describe("the runbook's folder, read for its scripts' copy", () => {
       calls,
     )
     const result = await Effect.runPromise(
-      loadRunbook(RUNBOOK, TOY_REGISTRY, { appVersion: "0.31.0", homeFolder }).pipe(
+      loadRunbook(RUNBOOK, TOY_REGISTRY, { appVersion: "0.31.0", homeFolders }).pipe(
         Effect.provideService(FileSystem, fs),
       ),
     )
@@ -433,7 +433,7 @@ describe("the runbook's folder, read for its scripts' copy", () => {
 
   it("warns at the runbook's first line of each path it leaves out, and still opens the runbook", async () => {
     const { warnings } = await loadIn(
-      '\n\n<Script id="a" command="echo hi" />\n',
+      '\n\n<Script id="a" command=\'cat "$RUNBOOK_SOURCE_FILES/lib.sh"\' />\n',
       { "/rb/lib.sh": "lib" },
       { "/rb/link.sh": "/rb/lib.sh" },
     )
@@ -447,12 +447,51 @@ describe("the runbook's folder, read for its scripts' copy", () => {
     ])
   })
 
+  it("warns of what the copy leaves out only for a script that names $RUNBOOK_SOURCE_FILES or a block's script file, and copies the folder the same either way", async () => {
+    const warned = async (...blocks: ReadonlyArray<string>) => {
+      const { result, warnings } = await loadIn(
+        blocks.join("\n\n"),
+        { "/rb/lib.sh": "lib", "/rb/run.sh": "echo hi\n" },
+        { "/rb/link.sh": "/rb/lib.sh" },
+      )
+      expect(result.runbookFolder).toMatchObject({
+        _tag: "Read",
+        leftOut: [{ path: "link.sh", why: "link" }],
+      })
+      return warnings.map(({ code, message }) => ({ code, namesLink: message.includes("link.sh") }))
+    }
+    const LEFT_OUT = [{ code: "notCopied", namesLink: true } as const]
+    expect(await warned('<Script id="a" command="echo hi" />')).toEqual([])
+    expect(await warned('<Script id="a" command="cat lib.sh RUNBOOK_SOURCE" />')).toEqual([])
+    expect(
+      await warned('<Script id="a" command=\'cat "$RUNBOOK_SOURCE_FILES/lib.sh"\' />'),
+    ).toEqual(LEFT_OUT)
+    expect(await warned('<Script id="a" command="cat ${RUNBOOK_SOURCE_FILES}/lib.sh" />')).toEqual(
+      LEFT_OUT,
+    )
+    expect(await warned('<Script id="a" path="run.sh" />')).toEqual(LEFT_OUT)
+    expect(
+      await warned('<Script id="a" command="echo hi" />', '<Script id="b" path="run.sh" />'),
+    ).toEqual(LEFT_OUT)
+  })
+
+  it("warns that a folder over its limits gets no copy, for a script that names neither $RUNBOOK_SOURCE_FILES nor a file", async () => {
+    const { result, warnings } = await loadIn(
+      '<Script id="a" command="echo hi" />\n',
+      Object.fromEntries(Array.from({ length: 2001 }, (_, i) => [`/rb/many/f${i}`, ""])),
+    )
+    expect(result.runbookFolder).toMatchObject({ _tag: "OverLimit", limit: "entries" })
+    expect(warnings.map(({ code, message }) => [code, message.includes("2,000")])).toEqual([
+      ["notCopied", true],
+    ])
+  })
+
   it("warns that a runbook in the home folder gets no copy, and holds none", async () => {
     const { result, warnings, calls } = await loadIn(
       '<Script id="a" command="echo hi" />\n',
       {},
       { "/home/someone": "/rb" },
-      "/home/someone",
+      ["/home/someone"],
     )
     expect(result.runbookFolder).toEqual({ _tag: "NotWalked", why: "home" })
     expect(warnings.map(({ code, line }) => ({ code, line }))).toEqual([

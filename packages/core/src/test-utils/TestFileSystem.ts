@@ -46,7 +46,9 @@ const MAX_LINKS_FOLLOWED = 40
  * An in-memory filesystem holding `files`, `folders` as folders, and `links`,
  * each a symbolic link to the path it maps to. A link is followed only as the
  * last part of a path, not as a folder in one, and is neither a file nor a
- * folder in a listing.
+ * folder in a listing. Each of `specials` is neither a file, a folder nor a
+ * link, as a FIFO is: a read of one never ends, and a bounded read refuses it,
+ * as it refuses a link.
  *
  * Each method reads its files, folders and modes when its Effect or Stream
  * runs, not when it is made, as the Node layer's do: one made once and run
@@ -56,8 +58,10 @@ export const testFileSystem = (
   files: Record<string, Content> = {},
   folders: ReadonlyArray<string> = [],
   links: Readonly<Record<string, string>> = {},
+  specials: ReadonlyArray<string> = [],
 ): FileSystemShape => {
   const dirs = new Set<string>(folders)
+  const special = new Set<string>(specials)
   const modes = new Map<string, number>()
   const modeOf = (path: string, fallback: number) => Option.some(modes.get(path) ?? fallback)
   const unreadable = (path: string) => ((modes.get(path) ?? 0o400) & 0o400) === 0
@@ -78,6 +82,7 @@ export const testFileSystem = (
     Effect.suspend((): Effect.Effect<Content, FileNotFoundError | FileReadError> => {
       const at = target(path)
       if (at === undefined) return tooManyLinks(path)
+      if (special.has(at)) return Effect.never
       const content = files[at]
       if (content === undefined) return Effect.fail(new FileNotFoundError({ path }))
       if (unreadable(at))
@@ -108,7 +113,9 @@ export const testFileSystem = (
     Effect.suspend(() =>
       unreadable(path)
         ? Effect.fail(new FileReadError({ path, cause: "permission denied" }))
-        : Effect.succeed(childNames([...Object.keys(files), ...Object.keys(links), ...dirs], path)),
+        : Effect.succeed(
+            childNames([...Object.keys(files), ...Object.keys(links), ...dirs, ...special], path),
+          ),
     )
 
   return {
@@ -125,7 +132,14 @@ export const testFileSystem = (
         }),
       ),
 
-    readFileBuffer: (path) => read(path).pipe(Effect.map(bytesOf)),
+    readFileBuffer: (path: string, bounded?: { readonly upTo: number }) =>
+      Effect.suspend(() => {
+        if (bounded === undefined) return read(path).pipe(Effect.map(bytesOf))
+        const at = target(path)
+        if (path in links || (at !== undefined && special.has(at)))
+          return Effect.fail(new FileReadError({ path, cause: "not a regular file" }))
+        return read(path).pipe(Effect.map((content) => bytesOf(content).subarray(0, bounded.upTo)))
+      }),
 
     readFileRange: (path, start, end) =>
       Stream.fromEffect(read(path)).pipe(
@@ -135,7 +149,7 @@ export const testFileSystem = (
     exists: (path) =>
       Effect.sync(() => {
         const at = target(path)
-        return at !== undefined && (at in files || dirs.has(at))
+        return at !== undefined && (at in files || dirs.has(at) || special.has(at))
       }),
 
     writeFile: (path, content, options) =>
@@ -162,7 +176,7 @@ export const testFileSystem = (
             const fullPath = path + "/" + name
             const isFile = fullPath in files
             const isLink = fullPath in links
-            return { name, isFile, isDirectory: !isFile && !isLink }
+            return { name, isFile, isDirectory: !isFile && !isLink && !special.has(fullPath) }
           }),
         ),
       ),
@@ -181,23 +195,32 @@ export const testFileSystem = (
               mode: modeOf(at, 0o644),
               identity: Option.some(at),
             })
-          : dirs.has(at)
+          : special.has(at)
             ? Effect.succeed({
                 size: 0,
                 isFile: false,
-                isDirectory: true,
+                isDirectory: false,
                 mtime: new Date(),
-                mode: modeOf(at, 0o755),
+                mode: modeOf(at, 0o644),
                 identity: Option.some(at),
               })
-            : Effect.fail(new FileNotFoundError({ path }))
+            : dirs.has(at)
+              ? Effect.succeed({
+                  size: 0,
+                  isFile: false,
+                  isDirectory: true,
+                  mtime: new Date(),
+                  mode: modeOf(at, 0o755),
+                  identity: Option.some(at),
+                })
+              : Effect.fail(new FileNotFoundError({ path }))
       }),
 
     isSymbolicLink: (path) =>
       Effect.suspend(() =>
         path in links
           ? Effect.succeed(true)
-          : path in files || dirs.has(path)
+          : path in files || dirs.has(path) || special.has(path)
             ? Effect.succeed(false)
             : Effect.fail(new FileNotFoundError({ path })),
       ),
@@ -297,7 +320,7 @@ export const testFileSystem = (
       Effect.suspend((): ReturnType<FileSystemShape["realpath"]> => {
         const at = target(path)
         if (at === undefined) return tooManyLinks(path)
-        return at in files || dirs.has(at)
+        return at in files || dirs.has(at) || special.has(at)
           ? Effect.succeed(at)
           : Effect.fail(new FileNotFoundError({ path }))
       }),

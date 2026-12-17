@@ -31,18 +31,20 @@ const runbooksTestIn = (
   runbook: string,
   flags: ReadonlyArray<string> = [],
   home = nodeFs.mkdtempSync(nodePath.join(folder, "home-")),
+  userProfile = "",
 ) => {
   const tmp = nodeFs.mkdtempSync(nodePath.join(folder, "tmp-"))
   const ran = spawnSync(
     "/bin/bash",
     [
       "-c",
-      'exec env -i PATH="$PATH" HOME="$1" TMPDIR="$4" BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 bun "$2" test "${@:5}" "$3"',
+      'exec env -i PATH="$PATH" HOME="$1" TMPDIR="$4" USERPROFILE="$5" BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 bun "$2" test "${@:6}" "$3"',
       "-",
       home,
       MAIN,
       runbook,
       tmp,
+      userProfile,
       ...flags,
     ],
     { encoding: "utf8", timeout: 60_000 },
@@ -296,6 +298,19 @@ describe("runbooks test, on a runbook with files of its own", () => {
     })
     const { code, out } = runbooksTestIn(runbook, [], runbook)
     expect(out).toContain("runbook.mdx:1:1: warning notCopied:")
+    expect(out).toContain("Results: 1 passed, 0 failed")
+    expect(code).toBe(0)
+  })
+
+  it("gives no copy of a runbook that is USERPROFILE's folder while HOME names another, and warns", () => {
+    const runbook = nodeFs.mkdtempSync(nodePath.join(folder, "profile-runbook-"))
+    writeFiles(runbook, {
+      "runbook.mdx": `<Command id="flat" command='${UNSET}' />`,
+      "runbook_test.yml": ONE_TEST("flat"),
+    })
+    const { code, out } = runbooksTestIn(runbook, [], undefined, runbook)
+    expect(out).toContain("runbook.mdx:1:1: warning notCopied:")
+    expect(out).toContain("your home folder")
     expect(out).toContain("Results: 1 passed, 0 failed")
     expect(code).toBe(0)
   })

@@ -130,7 +130,7 @@ describe("a finish", () => {
     expect(spawns).toBe(0)
   })
 
-  it("reads the runbook's folder for its final check's copy only with a final check: without one, a link there warns of nothing", async () => {
+  it("reads the runbook's folder for its final check's copy only with a final check, and warns of a link there only for a check that names $RUNBOOK_SOURCE_FILES", async () => {
     const warned = (runbook: string) =>
       withSession(
         runbook,
@@ -143,9 +143,12 @@ describe("a finish", () => {
         { "/rb/link.sh": "/rb/lib.sh" },
       )
     expect(await warned('<Finish title="Finish" id="done" />')).toEqual([])
-    expect(await warned('<Finish title="Finish" id="done" command="./lib.sh" />')).toEqual([
-      "notCopied",
-    ])
+    expect(await warned('<Finish title="Finish" id="done" command="./lib.sh" />')).toEqual([])
+    expect(
+      await warned(
+        '<Finish title="Finish" id="done" command=\'bash "$RUNBOOK_SOURCE_FILES/lib.sh"\' />',
+      ),
+    ).toEqual(["notCopied"])
   })
 
   it("without a final check, offers no Finish once done and refuses one, until a reset; with one, it runs again after a pass", async () => {
