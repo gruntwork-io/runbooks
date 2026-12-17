@@ -714,6 +714,7 @@ const run = async (
     ),
     outputs: new Map(),
     files: new Map(),
+    sensitive: { values: new Set(), outputs: new Map() },
     fileBytes: new Map(),
     envSources: new Map(
       Object.entries(options.envSources ?? {}).map(([name, block]) => [name, blockId(block)]),
@@ -828,6 +829,51 @@ describe("GitPullRequest's run", () => {
     )
     expect(result.logs.at(-1)).toBe("Opened pull request #7: https://github.com/acme/infra/pull/7")
     expect(result.logs.join("\n")).not.toContain(GITHUB)
+  })
+
+  it("says it left the repository on the request's branch once the request is open, and once a run fails after making the branch, which stays checked out, and says nothing of a branch when it fails before", async () => {
+    const checkedOut = (result: Awaited<ReturnType<typeof run>>) =>
+      result.events.filter((event) => event._tag === "CheckedOut")
+    const values = { values: { branchName: "add-vpc" } }
+    const refusedBy = (status: number) =>
+      run(
+        {},
+        {
+          repo: github(),
+          github: () => Effect.fail(new GitHubApiError({ status, message: "Bad credentials" })),
+        },
+        values,
+      )
+    const opened = await run({}, { repo: github() }, values)
+    const pushRefused = await run(
+      {},
+      {
+        repo: github(),
+        push: () =>
+          Effect.fail(
+            new GitError({ command: "git push", stderr: "remote: denied", exitCode: 128 }),
+          ),
+      },
+      values,
+    )
+    const [unauthorized, forbidden] = [await refusedBy(401), await refusedBy(403)]
+    const branchThere = await run(
+      {},
+      { repo: { ...github(), branches: new Set(["main", "add-vpc"]) } },
+      values,
+    )
+
+    expect(opened.failure).toBeUndefined()
+    expect(checkedOut(opened)).toEqual([{ _tag: "CheckedOut", branch: "add-vpc" }])
+    for (const failed of [pushRefused, unauthorized, forbidden]) {
+      expect(failed.failure).toBeDefined()
+      expect(failed.steps).toContain("branch add-vpc")
+      expect(checkedOut(failed)).toEqual([{ _tag: "CheckedOut", branch: "add-vpc" }])
+      expect(failed.events.at(-1)).toEqual({ _tag: "CheckedOut", branch: "add-vpc" })
+    }
+    expect(branchThere.failure).toBeDefined()
+    expect(branchThere.steps).not.toContain("branch add-vpc")
+    expect(checkedOut(branchThere)).toEqual([])
   })
 
   it("sends the GitHub token to github.com when GITHUB_HOST is empty, as when it is not set", async () => {
@@ -1815,6 +1861,31 @@ describe("GitPullRequest's run", () => {
       "A pull request for add-vpc already exists, and the commits were pushed to add-vpc. Runbooks could not look it up, so this block has no outputs: Bad Gateway. Run this block again with Branch Name add-vpc to look again. (GitHub said: Validation Failed: A pull request already exists for acme:add-vpc.)",
     ])
     expect(result.outputs).toEqual({})
+  })
+
+  it("says it left the repository on the branch it pushed, after its warning, when the request already open isn't adopted, whether none was found or the lookup failed", async () => {
+    const onBranch = { ...github(), current: "add-vpc", branches: new Set(["main", "add-vpc"]) }
+    const [notFound, lookupFailed] = await Promise.all([
+      run({}, { repo: onBranch, github: alreadyThere }, { values: { branchName: "add-vpc" } }),
+      run(
+        {},
+        {
+          repo: onBranch,
+          github: alreadyThere,
+          open: () => Effect.fail(new GitHubApiError({ status: 502, message: "Bad Gateway" })),
+        },
+        { values: { branchName: "add-vpc" } },
+      ),
+    ])
+    for (const result of [notFound, lookupFailed]) {
+      expect(result.failure).toBeUndefined()
+      expect(result.warnings).toHaveLength(1)
+      expect(result.events.slice(-2)).toEqual([
+        ...result.warnings.map((message) => ({ _tag: "Warning" as const, message })),
+        { _tag: "CheckedOut", branch: "add-vpc" },
+      ])
+      expect(result.events.filter((event) => event._tag === "CheckedOut")).toHaveLength(1)
+    }
   })
 
   describe("when the provider's words echo the token", () => {

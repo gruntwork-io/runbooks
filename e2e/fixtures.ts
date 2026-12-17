@@ -566,15 +566,26 @@ export const dialogShown = (app: ElectronApplication) =>
 export const panelText = (page: Page, text: string | RegExp): Locator =>
   page.getByText(text, { exact: true }).filter({ visible: true })
 
-export async function watchPolicy(page: Page): Promise<() => Promise<string[]>> {
-  await page.evaluate(() => {
-    const refused: string[] = []
-    Object.assign(globalThis, { refusedByPolicy: refused })
-    document.addEventListener("securitypolicyviolation", (event) => {
-      refused.push(`${event.effectiveDirective} ${event.blockedURI}`)
-    })
+function recordRefusals() {
+  const refused: string[] = []
+  Object.assign(globalThis, { refusedByPolicy: refused })
+  document.addEventListener("securitypolicyviolation", (event) => {
+    refused.push(`${event.effectiveDirective} ${event.blockedURI}`)
   })
-  return () => page.evaluate(() => [...(Reflect.get(globalThis, "refusedByPolicy") as string[])])
+}
+
+export const refusalsOf =
+  (page: Page): (() => Promise<string[]>) =>
+  () =>
+    page.evaluate(() => [...(Reflect.get(globalThis, "refusedByPolicy") as string[])])
+
+export async function watchPolicy(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(recordRefusals)
+  return refusalsOf(page)
+}
+
+export async function watchPolicyFromStart(app: ElectronApplication): Promise<void> {
+  await app.context().addInitScript(recordRefusals)
 }
 
 export const filesNamed = (folder: string, name: string): string[] =>

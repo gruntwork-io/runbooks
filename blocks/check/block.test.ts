@@ -314,6 +314,7 @@ describe("in instruction mode", () => {
       values: new Map([["token", Redacted.make<FieldValue>("fake-secret-4c9b")]]),
       outputs: new Map(),
       files: new Map([["checks/disk.sh", "#!/usr/bin/env bash\ndf -h"]]),
+      sensitive: { values: new Set<string>(), outputs: new Map() },
       fileBytes: new Map(),
     }
     expect(check.instruction({ path }, reads)).toEqual([
@@ -323,6 +324,40 @@ describe("in instruction mode", () => {
     expect(check.instruction({ command: "git --version" }, reads)).toEqual([
       { kind: "text", markdown: "Run this check:" },
       { kind: "code", language: "bash", code: "git --version" },
+    ])
+  })
+
+  it("gives its env as export lines in a code step of their own before the check, <key> for an input not filled in", async () => {
+    const steps = await withSession(
+      [
+        [
+          '<Form id="config">',
+          "```yaml",
+          "- name: host",
+          "  type: string",
+          "  default: db.internal",
+          "- name: port",
+          "  type: string",
+          "```",
+          "</Form>",
+        ].join("\n"),
+        `<Check id="c" inputsId="config" env={{ HOST: "{{ .inputs.host }}", PORT: "{{ .inputs.port }}", NOTE: "it's" }} command={'nc -z "$HOST" "$PORT"'} />`,
+      ].join("\n\n"),
+      (s) =>
+        Effect.map(s.client.GetBlock({ session: s.session, block: blockId("c") }), (view) =>
+          asTask(view).instruction?.map((step) =>
+            step.kind === "text" ? { kind: step.kind, markdown: step.markdown } : step,
+          ),
+        ),
+    )
+    expect(steps).toEqual([
+      { kind: "text", markdown: "Run this check:" },
+      {
+        kind: "code",
+        language: "bash",
+        code: "export HOST='db.internal'\nexport PORT='<port>'\nexport NOTE='it'\\''s'",
+      },
+      { kind: "code", language: "bash", code: 'nc -z "$HOST" "$PORT"' },
     ])
   })
 })

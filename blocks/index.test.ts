@@ -88,6 +88,7 @@ const READS_SECRET = {
     new EveryName(secret, ["token"]),
     ["setup"],
   ) as unknown as ReadonlyMap<BlockId, ReadonlyMap<string, Redacted.Redacted<string>>>,
+  sensitive: { values: new Set<string>(), outputs: new Map() },
   fileBytes: new Map(),
 }
 
@@ -253,6 +254,7 @@ function givenFor(block: Holding, p: unknown, files: ReadonlyMap<string, string>
           values: new Map(),
           outputs: new Map(),
           files,
+          sensitive: { values: new Set(), outputs: new Map() },
           fileBytes: new Map(),
         }),
       }
@@ -345,9 +347,13 @@ const NOT_SECRETS: ReadonlySet<string> = new Set([
   "AZURE_EXTENSION_DIR",
   "ARM_USE_CLI",
   "ARM_USE_OIDC",
+  "ARM_USE_MSI", // A switch, true or false, for managed identity.
+  "ARM_USE_AKS_WORKLOAD_IDENTITY", // A switch, true or false, for AKS workload identity.
   "ARM_OIDC_REQUEST_URL",
   "CLOUDSDK_ACTIVE_CONFIG_NAME",
   "GCLOUD_PROJECT",
+  "GOOGLE_IMPERSONATE_SERVICE_ACCOUNT", // A service account's email, which grants nothing alone.
+  "GOOGLE_BACKEND_IMPERSONATE_SERVICE_ACCOUNT", // The gcs backend's account to impersonate, an email.
   "GH_HOST",
   "GITLAB_URI",
   "GL_HOST",

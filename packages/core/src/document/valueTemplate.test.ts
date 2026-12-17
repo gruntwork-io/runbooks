@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, expectTypeOf, it } from "bun:test"
 import { Redacted, Result, Schema } from "effect"
 import { BlockId, type BlockOutputs } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
@@ -9,14 +9,18 @@ import {
   type ActionSpan,
   actionSpans,
   blankConstants,
+  DEFAULT_POLICY,
   decidedRead,
   ENV_POLICY,
   type EvaluateMode,
   evaluate,
   type Looked,
   type Lookup,
+  ONE_VALUE_POLICY,
   parseTemplate,
+  SHOWN_POLICY,
   sourcesLookup,
+  templateOf,
   writtenOf,
   type UnclosedAction,
   type ValueSources,
@@ -99,6 +103,16 @@ describe("a value template", () => {
 
   it("leaves text with no `{{` as written", () => {
     expect(rendered("plain } { text")).toBe("plain } { text")
+  })
+})
+
+describe("the policy templateOf takes", () => {
+  it("is one that isn't strict: the shown and default policies, not the env or the one-value policy, whose refusals its text as written would hide", () => {
+    type Takes = Parameters<typeof templateOf>[1]
+    expectTypeOf(SHOWN_POLICY).toExtend<Takes>()
+    expectTypeOf(DEFAULT_POLICY).toExtend<Takes>()
+    expectTypeOf(ENV_POLICY).not.toExtend<Takes>()
+    expectTypeOf(ONE_VALUE_POLICY).not.toExtend<Takes>()
   })
 })
 
@@ -662,7 +676,7 @@ describe("what sourcesLookup gives for a read", () => {
   })
 
   it("takes else for a key a present block lacks, and waits for a pending field only when deciding", () => {
-    const pending = { ...given, pending: new Set(["name", "tags"]) }
+    const pending = { ...given, notDone: new Set(["name", "tags"]) }
     const readPending = (reference: ReturnType<typeof input>, decides: boolean) =>
       sourcesLookup(pending)(reference, decides)
     expect(read(output("built", "other"), true)).toEqual(EMPTY)

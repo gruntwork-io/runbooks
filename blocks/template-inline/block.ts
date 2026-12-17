@@ -20,7 +20,7 @@ import {
 import {
   templateVariables,
   viewTemplateVariables,
-  withoutValues,
+  withoutSensitiveValues,
 } from "@runbooks/blocks-core/template"
 import { cutText } from "@runbooks/core/cut-text"
 import {
@@ -253,10 +253,10 @@ const runSources = (reads: TaskReads): FillSources => ({
   input: ([name, ...keys], decides) => {
     if (name === undefined) return undefined
     const held = reads.values.get(name)
-    const pending = reads.pending?.has(name) === true
-    if (held === undefined) return pending ? NOT_DONE : undefined
+    const notDone = reads.notDone?.has(name) === true
+    if (held === undefined) return notDone ? NOT_DONE : undefined
     return filledRead(
-      decidedRead(valueAt(Redacted.value(held), keys), pending ? "notDone" : "done", decides),
+      decidedRead(valueAt(Redacted.value(held), keys), notDone ? "notDone" : "done", decides),
       "",
     )
   },
@@ -321,7 +321,7 @@ const renderGenerated = Effect.fnUntraced(function* (
   const fs = yield* FileSystem
   const renderer = yield* BoilerplateRenderer
   const filled = fillText(p.outputPath ?? DEFAULT_FILE, runSources(reads), "inputs", "use")
-  const redacted = (text: string) => withoutValues(text, reads.values, reads.outputs)
+  const redacted = (text: string) => withoutSensitiveValues(text, reads)
   if (filled.missing.length > 0) return yield* failed(unreadMessage(filled, redacted))
   const name = filled.value
   const shown = redacted(name)
@@ -355,7 +355,7 @@ const write = (p: TaskProps, input: TaskInput<"output">) =>
         root: rootOf(p),
         noun: "file",
         renderer: "the template",
-        shown: (path) => withoutValues(path, input.values, input.outputs),
+        shown: (path) => withoutSensitiveValues(path, input),
       })
 
 function instruction(p: TaskProps, _reads: TaskReads, view?: InstructionView): Instruction {
@@ -381,7 +381,7 @@ export const templateInlineFile = defineTask({
   runbookFiles: () => [],
   provides: ["run"],
   effects: ["files"],
-  filled: ["outputPath"],
+  filledByRunbooks: ["outputPath"],
   outputs: () => ({}),
   paths: (p) => ({
     output:

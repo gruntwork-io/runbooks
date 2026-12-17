@@ -82,7 +82,7 @@ import {
   viewPropsSchema,
 } from "@runbooks/blocks-core/registry"
 import { type Blocker, BlockStatus, type Outcome } from "@runbooks/blocks-core/status"
-import { withoutValues } from "@runbooks/blocks-core/template"
+import { withoutSensitiveValues } from "@runbooks/blocks-core/template"
 import {
   CredentialAction,
   holdsRun,
@@ -260,7 +260,6 @@ import {
   resumeValues,
   savedValuesOf,
   unreviewedOf,
-  valuesOf,
 } from "./form.ts"
 import {
   type CredentialSlot,
@@ -288,7 +287,9 @@ import { filesOnDiskOf, sameFiles } from "./filesOnDisk.ts"
 import { readersOfOutsideState } from "./outsideState.ts"
 import { trustChangesOf } from "./rememberedTrust.ts"
 import {
+  draftEnv,
   draftNextRun,
+  envExports,
   envOutputs,
   lookupFrom,
   nextRunProblems,
@@ -460,7 +461,7 @@ interface Wait {
   readonly target: number
   readonly blocker: Extract<Blocker, { _tag: "WaitingFor" }>
   readonly outputsOnly: boolean
-  readonly templated: boolean
+  readonly onlyTemplated: boolean
 }
 
 interface Runnable {
@@ -516,6 +517,7 @@ type RunState =
       readonly outputs: ReadonlyMap<string, Held<string>>
       readonly env: ReadonlyMap<string, Redacted.Redacted<string>>
       readonly repository: Option.Option<RepositoryRef>
+      readonly checkedOut: Option.Option<string>
     }
   | {
       readonly _tag: "Failed"
@@ -1592,14 +1594,14 @@ function slotsOf(document: RunbookDocument): ReadonlyArray<Slot> {
           target: edge.to,
           blocker: { _tag: "WaitingFor", block: target, capability },
           outputsOnly,
-          templated: fromTemplate,
+          onlyTemplated: fromTemplate,
         })
       else {
         const wait = waits[seen]!
         waits[seen] = {
           ...wait,
           outputsOnly: wait.outputsOnly && outputsOnly,
-          templated: wait.templated && fromTemplate,
+          onlyTemplated: wait.onlyTemplated && fromTemplate,
         }
       }
     }
@@ -1854,6 +1856,10 @@ function savedRunOf(run: Run): SavedRun {
             path: ref.path,
             remoteUrl: Option.getOrNull(ref.remoteUrl),
             ...Option.match(ref.branch, { onNone: () => ({}), onSome: (branch) => ({ branch }) }),
+            ...Option.match(state.checkedOut, {
+              onNone: () => ({}),
+              onSome: (checkedOut) => ({ checkedOut }),
+            }),
           }),
         }),
         log: savedLogOf(log.slice(log.start()), log.end()),
@@ -1963,6 +1969,7 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
               ...unlistedIf(slot),
             }),
           ),
+          checkedOut: Option.fromUndefinedOr(saved.repository?.checkedOut),
         },
         {
           ...saved.log,
@@ -3072,19 +3079,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     )
   }
 
-  const enteredInPlace = (slot: Slot, { target, outputsOnly, templated }: Wait): boolean => {
+  const enteredInPlace = (slot: Slot, { target, outputsOnly, onlyTemplated }: Wait): boolean => {
     const read = slot.readsOutputs.find(({ index }) => index === target)
     return (
       outputsOnly &&
       read !== undefined &&
-      Array.from(templated ? outputKeysHeld(slot, read.id) : read.keys).every(
+      Array.from(onlyTemplated ? outputKeysHeld(slot, read.id) : read.keys).every(
         (key) => enteredOf(slot, read.id, key) !== undefined,
       )
     )
   }
 
-  const armTakesNoRead = (slot: Slot, { templated, blocker }: Wait): boolean =>
-    templated && outputKeysHeld(slot, blocker.block).size === 0
+  const armTakesNoRead = (slot: Slot, { onlyTemplated, blocker }: Wait): boolean =>
+    onlyTemplated && outputKeysHeld(slot, blocker.block).size === 0
 
   const blockersOf = (slot: Slot): ReadonlyArray<Blocker> => {
     const waiting = slot.waits
@@ -3245,9 +3252,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     return undefined
   }
 
-  const repositoryFor = (slot: Slot): Option.Option<RepositoryRef> => {
+  const repositoryRunOf = (slot: Slot): Run | undefined => {
     const wait = slot.waits.find(({ blocker }) => blocker.capability === "repository")
-    const state = wait === undefined ? undefined : runAt(wait.target)?.state
+    return wait === undefined ? undefined : runAt(wait.target)
+  }
+
+  const repositoryFor = (slot: Slot): Option.Option<RepositoryRef> => {
+    const state = repositoryRunOf(slot)?.state
     return state?._tag === "Done" ? state.repository : Option.none()
   }
 
@@ -3255,14 +3266,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     ...inputsReadBy(node, blockIndices).map(({ index }) => index),
     node.index,
   ]
-
-  const valuesFor = (slot: Slot): TaskValues =>
-    new Map(
-      valueSourcesOf(slot.node).flatMap((index) => {
-        const form = readFormAt(index)
-        return form === undefined ? [] : Array.from(valuesOf(form, formSourcesOf(index)))
-      }),
-    )
 
   const inheritsAt = (index: number): boolean => {
     const node = document.blocks[index]
@@ -3757,7 +3760,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     )
     return refused === undefined
       ? undefined
-      : new TaskFailed({ message: withoutValues(refused.message, reads.values, reads.outputs) })
+      : new TaskFailed({ message: withoutSensitiveValues(refused.message, reads) })
   }
 
   const nextRunDraftOf = (node: BlockNode): NextRunDraft | undefined => {
@@ -3972,6 +3975,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   }
 
   const readsFor = (slot: Slot): TaskReads => {
+    const reader = referenceReaderOf(slot)
+    const { values: held, pending } = formValuesOf(slot.node)
+    const values: TaskValues = new Map(
+      Array.from(held, ([name, value]) => [name, Redacted.make(reveal(value))] as const),
+    )
     const outputs: BlockOutputs = new Map(
       slot.readsOutputs.flatMap((read) => {
         const target = slotAt.get(read.index)
@@ -3989,9 +3997,24 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       }),
     )
     return {
-      values: valuesFor(slot),
-      pending: formValuesOf(slot.node).pending,
+      values,
+      notDone: pending,
       outputs,
+      sensitive: {
+        values: new Set(
+          Array.from(held).flatMap(([name, value]) => (value.sensitive ? [name] : [])),
+        ),
+        outputs: new Map(
+          Array.from(outputs, ([block, keys]) => [
+            block,
+            new Set(
+              Array.from(keys.keys()).filter(
+                (key) => reader({ _tag: "Output", block, key }, false).sensitive,
+              ),
+            ),
+          ]),
+        ),
+      },
       files: texts.get(slot.index) ?? NO_FILES,
       fileBytes: fileBytes.get(slot.index) ?? NO_FILE_BYTES,
     }
@@ -4706,7 +4729,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       const answer = yield* Effect.exit(
         runner.checkResumed(block, props, {
           env,
-          repository: state.repository,
+          repository: Option.map(state.repository, (ref) => ({
+            ...ref,
+            branch: Option.orElse(state.checkedOut, () => ref.branch),
+          })),
           ...(run.findings === undefined ? {} : { findings: run.findings }),
           ...Option.match(repositoryFor(run.slot), {
             onNone: () => ({}),
@@ -5087,7 +5113,35 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       run.log.push(lines)
     })
 
-  const record = (run: Run, runnable: Runnable, batch: ReadonlyArray<TaskEvent<string, unknown>>) =>
+  const leaveRepositoryOn = (run: Run, branch: string) =>
+    update(() => {
+      const owner = repositoryRunOf(run.slot)
+      if (run.state._tag !== "Running" || owner?.state._tag !== "Done") return
+      if (Option.isSome(owner.state.repository))
+        owner.state = { ...owner.state, checkedOut: Option.some(branch) }
+    })
+
+  const record = (
+    run: Run,
+    runnable: Runnable,
+    batch: ReadonlyArray<TaskEvent<string, unknown>>,
+  ) => {
+    const left = Arr.findLast(batch, (event) =>
+      event._tag === "CheckedOut" ? Option.some(event.branch) : Option.none(),
+    )
+    return Effect.andThen(
+      recordRunning(run, runnable, batch),
+      runnable.node.block.repository === undefined && Option.isSome(left)
+        ? leaveRepositoryOn(run, left.value)
+        : Effect.void,
+    )
+  }
+
+  const recordRunning = (
+    run: Run,
+    runnable: Runnable,
+    batch: ReadonlyArray<TaskEvent<string, unknown>>,
+  ) =>
     updateRunning((emit, at) => {
       const state = run.state
       if (state._tag !== "Running") return
@@ -5119,7 +5173,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             break
           }
           case "CheckedOut":
-            state.branch = Option.some(event.branch)
+            if (runnable.node.block.repository !== undefined)
+              state.branch = Option.some(event.branch)
             break
         }
       }
@@ -5180,6 +5235,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             branch: state.branch,
             ...unlistedIf(run.slot),
           })),
+          checkedOut: Option.none(),
         }
         run.fromEarlierRun = false
         if (isCurrent(run))
@@ -5683,11 +5739,27 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           viewDrawn: readsViewData(slot.node),
         })
       : credentialInstructionOf(slot)
-    return written?.map((step) => {
+    return (written === undefined ? undefined : withEnvExports(slot, written))?.map((step) => {
       if (step.kind !== "text") return step
       const tree = blockMarkdownTree(step.markdown)
       return tree === undefined ? step : { ...step, tree }
     })
+  }
+
+  const withEnvExports = (slot: Slot, written: Instruction): Instruction => {
+    const env = slot.node.shared.env
+    if (env === undefined || Option.isNone(slot.runnable)) return written
+    const drafted = draftEnv(env, referenceReaderOf(slot))
+    const exported = drafted === undefined ? undefined : envExports(drafted)
+    if (exported === undefined) return written
+    const steps: Instruction = [
+      { kind: "code", language: "bash", code: exported.code },
+      ...exported.notes.map((markdown): Instruction[number] => ({ kind: "text", markdown })),
+    ]
+    const first = written.findIndex((step) => step.kind === "code")
+    return first < 0
+      ? [...written, ...steps]
+      : [...written.slice(0, first), ...steps, ...written.slice(first)]
   }
 
   const labelsFor = (slot: Slot): TaskLabels | undefined => {

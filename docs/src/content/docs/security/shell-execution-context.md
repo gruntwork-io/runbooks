@@ -166,6 +166,8 @@ nvm --version
 
 If a script starts with a shebang such as `#!/bin/bash` or `#!/usr/bin/env python3`, Runbooks runs it with that interpreter. Without a shebang it uses `bash`.
 
+Runbooks finds the interpreter by its file name on `PATH`, not at the path the shebang gives: `#!/bin/bash` runs the first `bash` on `PATH`, which on macOS is not always `/bin/bash`, and `#!/opt/tools/bin/python3` runs the first `python3` on `PATH`. With `env`, Runbooks skips its options, `NAME=value` settings and `-u`, `-C`, `-P`, `-a` and their arguments, and runs the next word, by its file name, as the interpreter, with the words after it as its arguments. `#!/usr/bin/env -S bash -e` runs `bash -e`. The options aren't honored, because Runbooks starts the interpreter itself, with the run's environment: `-i` and `-u NAME` change nothing. A shebang of `#!/usr/bin/env` with no interpreter runs `bash`.
+
 | Shebang | Interpreter |
 |---------|-------------|
 | `#!/bin/bash` | Bash |

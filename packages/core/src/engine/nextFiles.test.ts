@@ -11,6 +11,10 @@ const rendering = (value: string, output: string): RenderOf => {
     values: new Map([["token", Redacted.make(value)]]),
     outputs: new Map([[blockId("make"), new Map([["key", Redacted.make(output)]])]]),
     files: new Map(),
+    sensitive: {
+      values: new Set(["token"]),
+      outputs: new Map([[blockId("make"), new Set(["key"])]]),
+    },
     fileBytes: new Map(),
   }
   return { block: "Template t", props: {}, reads, paths: [], repository: undefined, run: "run" }
