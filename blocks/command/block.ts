@@ -55,6 +55,7 @@ export const command = defineTask({
   provides: ["run", "env"],
   effects: ["process"],
   icon: "square-terminal",
+  outputsProp: () => "outputs",
   outputs: declaredOutputs,
   run: runScript,
   instruction: (p, reads) =>

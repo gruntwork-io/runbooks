@@ -1,0 +1,67 @@
+import { describe, expect, it } from "bun:test"
+import { DateTime, Schema } from "effect"
+import { type SavedSessionSummary, SessionId } from "../../engine/protocol.ts"
+import { MAX_RECENT_SESSIONS, recentSessionsOf, runbookNameOf } from "./recentSessions.ts"
+
+describe("runbookNameOf", () => {
+  it("is the folder of a runbook.mdx or runbook.md, whichever separator the path has", () => {
+    for (const [file, name] of [
+      ["/work/deploy/runbook.mdx", "deploy"],
+      ["/work/deploy/runbook.md", "deploy"],
+      ["/work/deploy/RUNBOOK.MDX", "deploy"],
+      ["C:\\work\\network\\runbook.mdx", "network"],
+      ["C:\\work/mixed\\runbook.mdx", "mixed"],
+      ["deploy/runbook.mdx", "deploy"],
+    ] as const)
+      expect([file, runbookNameOf(file)]).toEqual([file, name])
+  })
+
+  it("is the file's own name for any other file", () => {
+    for (const [file, name] of [
+      ["/work/notes.md", "notes.md"],
+      ["/work/deploy/steps.mdx", "steps.mdx"],
+      ["/work/deploy/my-runbook.mdx", "my-runbook.mdx"],
+      ["C:\\work\\guide.mdx", "guide.mdx"],
+    ] as const)
+      expect([file, runbookNameOf(file)]).toEqual([file, name])
+  })
+
+  it("is the file's name when a runbook.mdx has no folder to name it", () => {
+    for (const file of ["runbook.mdx", "/runbook.mdx", "\\runbook.md"])
+      expect([file, runbookNameOf(file)]).toEqual([file, file.replace(/^[\\/]/, "")])
+  })
+})
+
+describe("recentSessionsOf", () => {
+  const session = (n: number, runbookFound = true): SavedSessionSummary => ({
+    session: Schema.decodeSync(SessionId)(`s${n}`),
+    name: `session-${n}`,
+    path: `/work/r${n}/runbook.mdx`,
+    createdAt: DateTime.makeUnsafe("2026-12-01T09:00:00Z"),
+    usedAt: DateTime.makeUnsafe("2026-12-01T10:00:00Z"),
+    open: false,
+    runbookFound,
+  })
+
+  it("keeps the engine's order, which is last used first", () => {
+    expect(recentSessionsOf([session(3), session(1), session(2)]).map(({ name }) => name)).toEqual([
+      "session-3",
+      "session-1",
+      "session-2",
+    ])
+  })
+
+  it("leaves out a session whose runbook is gone, and counts none of them against the limit", () => {
+    const gone = Array.from({ length: 5 }, (_, n) => session(100 + n, false))
+    const found = Array.from({ length: MAX_RECENT_SESSIONS }, (_, n) => session(n))
+    const listed = recentSessionsOf([...gone, ...found])
+    expect(listed).toEqual(found)
+  })
+
+  it("takes the first MAX_RECENT_SESSIONS, and all of a shorter list", () => {
+    const many = Array.from({ length: MAX_RECENT_SESSIONS + 3 }, (_, n) => session(n))
+    expect(recentSessionsOf(many)).toEqual(many.slice(0, MAX_RECENT_SESSIONS))
+    expect(recentSessionsOf(many.slice(0, 2))).toEqual(many.slice(0, 2))
+    expect(recentSessionsOf([])).toEqual([])
+  })
+})

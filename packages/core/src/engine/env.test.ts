@@ -25,12 +25,15 @@ import {
   credentialSource,
   type EnvSource,
   leftOutOfBase,
+  ownEnv,
   providerEnvironment,
   type RunEnvLayers,
   taskSource,
   withLiveEnvironment,
   withReserved,
 } from "./env.ts"
+import type { FieldValue } from "@runbooks/blocks-core/form"
+import type { ValueSources } from "../document/valueTemplate.ts"
 import { LOG_CHANNELS } from "../domain/exec/logChannels.ts"
 import { RUN_ENV_LIMITS } from "./envLimits.ts"
 import { type EventEnvelope, type FileChange, LIMITS } from "./protocol.ts"
@@ -1408,5 +1411,162 @@ describe("the environment's size", () => {
     )
     expect(message).not.toContain(String(ownBytes + m1Bytes + baseBytes))
     expect(message).not.toContain(String(ownBytes))
+  })
+})
+
+describe("a block's own env, filled for a run", () => {
+  const sources = (
+    values: Readonly<Record<string, FieldValue>>,
+    given: Readonly<Record<string, Readonly<Record<string, string>>>> = {},
+  ): ValueSources => ({
+    values: new Map(Object.entries(values).map(([name, item]) => [name, Redacted.make(item)])),
+    outputs: new Map(
+      Object.entries(given).map(([block, keys]) => [
+        blockId(block),
+        new Map(Object.entries(keys).map(([key, text]) => [key, Redacted.make(text)])),
+      ]),
+    ),
+  })
+  const filled = async (env: Readonly<Record<string, string>>, reads: ValueSources) =>
+    Effect.runPromise(Effect.result(ownEnv(env, reads)))
+
+  it("holds each value filled in, redacted, with the arm of each if its condition picks", async () => {
+    const result = await filled(
+      {
+        REGION: "at {{ .inputs.region }}",
+        SIZE: '{{ if eq .inputs.tier "big" }}large{{ else if .inputs.tier }}other{{ else }}none{{ end }}',
+        TAG: "{{ if .inputs.on }}{{ .outputs.build.tag }}{{ else }}none{{ end }}",
+      },
+      sources({ region: "eu", tier: "big", on: true }, { build: { tag: "v1" } }),
+    )
+    if (Result.isFailure(result)) throw new Error(result.failure.message)
+    expect(Object.values(result.success).every(Redacted.isRedacted)).toBe(true)
+    expect(revealed(result.success)).toEqual({ REGION: "at eu", SIZE: "large", TAG: "v1" })
+  })
+
+  it("compares a sensitive value as it is, since a run uses it, and takes else for one that is false or empty", async () => {
+    const result = await filled(
+      {
+        SAME: '{{ if eq .inputs.token "tok-FAKE-1" }}same{{ else }}different{{ end }}',
+        MASKED: '{{ if eq .inputs.token "<redacted>" }}masked{{ else }}as-is{{ end }}',
+        OFF: "{{ if .inputs.off }}on{{ else }}off{{ end }}",
+        BLANK: "{{ if .inputs.blank }}set{{ else }}empty{{ end }}",
+      },
+      sources({ token: "tok-FAKE-1", off: false, blank: "" }),
+    )
+    if (Result.isFailure(result)) throw new Error(result.failure.message)
+    expect(revealed(result.success)).toEqual({
+      SAME: "same",
+      MASKED: "as-is",
+      OFF: "off",
+      BLANK: "empty",
+    })
+  })
+
+  it("fails the run naming the variable and the value the taken arm reads that has none", async () => {
+    const input = await filled({ A: "{{ .inputs.gone }}" }, sources({ v: "x" }))
+    expect(Result.isFailure(input) ? input.failure.message : "").toBe(
+      "A in env: `{{ .inputs.gone }}` names no field of the forms this block reads (its `inputsId` forms and its own).",
+    )
+    const output = await filled({ B: "{{ .outputs.s.other }}" }, sources({}, { s: { k: "y" } }))
+    expect(Result.isFailure(output) ? output.failure.message : "").toBe(
+      "B in env: `{{ .outputs.s.other }}` names an output block s has not given.",
+    )
+    const arm = await filled(
+      { C: "{{ if .inputs.on }}{{ .inputs.gone }}{{ else }}fine{{ end }}" },
+      sources({ on: true }),
+    )
+    expect(Result.isFailure(arm)).toBe(true)
+    const other = await filled(
+      { C: "{{ if .inputs.on }}{{ .inputs.gone }}{{ else }}fine{{ end }}" },
+      sources({ on: false }),
+    )
+    expect(Result.isSuccess(other) && revealed(other.success)).toEqual({ C: "fine" })
+  })
+
+  it("fails the run naming the variable when a condition reads a value no form gives", async () => {
+    const result = await filled(
+      { D: "{{ if .inputs.gone }}a{{ else }}b{{ end }}" },
+      sources({ v: "x" }),
+    )
+    expect(Result.isFailure(result) ? result.failure.message : "").toContain("D in env:")
+  })
+
+  it("fails the run naming the variable and the field a condition reads that is not done, where a read that is not pending still fills", async () => {
+    const reads = { ...sources({ Label: "x", other: "y" }), pending: new Set(["Label"]) }
+    const waiting = await filled({ REGION: "{{ if .inputs.Label }}a{{ else }}b{{ end }}" }, reads)
+    const message = Result.isFailure(waiting) ? waiting.failure.message : ""
+    expect(message).toContain("REGION in env:")
+    expect(message).toContain("`.inputs.Label`")
+    expect(message).toContain("not done")
+    const filling = await filled(
+      {
+        PLAIN: "{{ .inputs.Label }}",
+        OTHER: "{{ if .inputs.other }}y{{ else }}n{{ end }}",
+      },
+      reads,
+    )
+    expect(Result.isSuccess(filling) && revealed(filling.success)).toEqual({
+      PLAIN: "x",
+      OTHER: "y",
+    })
+  })
+
+  it("fails the run naming the block of an output a condition reads that is not published yet", async () => {
+    const result = await filled(
+      { TAG: "{{ if .outputs.build.tag }}a{{ else }}b{{ end }}" },
+      sources({}),
+    )
+    const message = Result.isFailure(result) ? result.failure.message : ""
+    expect(message).toContain("TAG in env:")
+    expect(message).toContain("`.outputs.build.tag`")
+    expect(message).toContain("block build")
+    const published = await filled(
+      { TAG: "{{ if .outputs.build.tag }}a{{ else }}b{{ end }}" },
+      sources({}, { build: { tag: "v1" } }),
+    )
+    expect(Result.isSuccess(published) && revealed(published.success)).toEqual({ TAG: "a" })
+  })
+
+  it("gives two problems for a variable that reads one value that waits and one that is missing, and none for a variable that reads neither", async () => {
+    const result = await filled(
+      {
+        BOTH: "{{ if .inputs.Label }}a{{ end }}{{ .inputs.gone }}",
+        FINE: "{{ .inputs.other }}",
+      },
+      { ...sources({ Label: "x", other: "y" }), pending: new Set(["Label"]) },
+    )
+    const message = Result.isFailure(result) ? result.failure.message : ""
+    expect(message.split("BOTH in env:")).toHaveLength(3)
+    expect(message).toContain("`{{ .inputs.gone }}` names no field")
+    expect(message).toContain("`.inputs.Label` picks a branch")
+    expect(message).not.toContain("FINE")
+  })
+
+  it("names each variable that waits, with the field or the block it waits for, and no variable that doesn't", async () => {
+    const result = await filled(
+      {
+        BY_FIELD: "{{ if .inputs.Label }}a{{ else }}b{{ end }}",
+        BY_BLOCK: "{{ if .outputs.build.tag }}a{{ else }}b{{ end }}",
+        PLAIN: "{{ .inputs.other }}",
+      },
+      { ...sources({ Label: "x", other: "y" }), pending: new Set(["Label"]) },
+    )
+    const message = Result.isFailure(result) ? result.failure.message : ""
+    expect(message).toMatch(/BY_FIELD in env: .*`\.inputs\.Label`/)
+    expect(message).toMatch(/BY_BLOCK in env: .*`\.outputs\.build\.tag`/)
+    expect(message).not.toContain("PLAIN")
+  })
+
+  it("fails the run for a value Runbooks can't fill in, saying where it starts, never quoting it, and joins the problems of each variable", async () => {
+    const result = await filled(
+      { A: "x {{ fake-secret-7f3a | upper }}", B: "{{ if .inputs.v }}y", C: "{{ .inputs.gone }}" },
+      sources({ v: "x" }),
+    )
+    const message = Result.isFailure(result) ? result.failure.message : ""
+    expect(message).toContain("A in env: The `{{ }}` at character 3 is a pipe")
+    expect(message).toContain("B in env: The `{{ }}` at character 1 is an if with no end")
+    expect(message).toContain("C in env: `{{ .inputs.gone }}` names no field")
+    expect(message).not.toContain("fake-secret-7f3a")
   })
 })

@@ -19,6 +19,7 @@ import {
   LIMITS,
   type SessionId,
   type SettingsChange,
+  TickKey,
   ValidationView,
 } from "@runbooks/core/protocol"
 import {
@@ -363,6 +364,9 @@ const SIGNIN = "/rb/signin.mdx"
 
 const SWITCHING = "/rb/switching.mdx"
 
+const TICKING = "/rb/ticking.mdx"
+const TICKING_TEXT = ["# Setup", "", "- [ ] Install tools", "- [x] Log in"].join("\n")
+
 const gitProvider = (): ScriptedProvider => ({
   info: {
     methods: [
@@ -577,6 +581,7 @@ const FILES = () =>
       [EARLIER]: EARLIER_TEXT,
       [SIGNIN]: '<GitLogin id="git" />',
       [SWITCHING]: '<GitLogin id="git" form />',
+      [TICKING]: TICKING_TEXT,
       [REFUSING]: '<CloudLogin id="cloud" scopes={["repo"]} />',
       [CHANGING]: '<CloudLogin id="swap" account="111" />',
       [OFFLINE]: '<CloudLogin id="offline" account="111" />',
@@ -1273,6 +1278,46 @@ describe("the MCP tools", () => {
         key: "inputs.project",
         state: { _tag: "Ready", value: { _tag: "Shown", value: "acme" } },
       })
+    })
+  })
+
+  it("shows an agent the ticks a person makes, in get_session and read_events, and has no tool that ticks, as a tool nor a call", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const { tools } = await mcp.listTools()
+      expect(tools.filter((tool) => /tick/i.test(tool.name))).toEqual([])
+      expect(tools.find((tool) => tool.name === "get_session")?.description).toContain("`ticks`")
+      expect(tools.find((tool) => tool.name === "read_events")?.description).toContain(
+        "TickChanged",
+      )
+      const session = await person((client) => openTrusted(client, TICKING))
+      const { tree } = await person((client) => client.GetDocument({ session }))
+      const keys = Array.from(
+        JSON.stringify(tree).matchAll(/"tick":"([0-9a-f]{16})"/g),
+        ([, key]) => Schema.decodeSync(TickKey)(key!),
+      )
+      expect(keys).toHaveLength(2)
+      expect((await call(mcp, "get_session", { session })).structured?.result).not.toHaveProperty(
+        "ticks",
+      )
+      const refused = await call(mcp, "tick_item", { session, tick: keys[0], ticked: true }).then(
+        () => "answered",
+        (error: Error) => error.message,
+      )
+      expect(refused).toMatch(/tick_item not found/)
+      await person((client) => client.TickItem({ session, tick: keys[0]!, ticked: true }))
+      await person((client) => client.TickItem({ session, tick: keys[1]!, ticked: false }))
+      const view = await call(mcp, "get_session", { session })
+      expect(view.isError).toBe(false)
+      expect(view.structured?.result.ticks).toEqual({ [keys[0]!]: true, [keys[1]!]: false })
+      const read = await call(mcp, "read_events", { session, limit: 1000 })
+      expect(
+        read.structured?.result.events
+          .filter((envelope: { event: { _tag: string } }) => envelope.event._tag === "TickChanged")
+          .map((envelope: { event: object }) => envelope.event),
+      ).toEqual([
+        { _tag: "TickChanged", tick: keys[0], ticked: true },
+        { _tag: "TickChanged", tick: keys[1], ticked: false },
+      ])
     })
   })
 

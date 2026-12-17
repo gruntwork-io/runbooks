@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { isValidElement, type ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { DocumentBlock, type DocumentView, MAX_MARKS } from "@runbooks/core/protocol"
+import { DocumentBlock, type DocumentView, MAX_MARKS, TickKey } from "@runbooks/core/protocol"
 import { copyFired } from "./test-utils/copy.ts"
 import { installClipboard, installDom } from "./testDom.ts"
 
@@ -821,6 +821,84 @@ describe("a block's own words (CodeMarkdown)", () => {
     expect(html(tasks)).toBe(
       '<ul><li class="task"><input type="checkbox" checked=""/>done</li></ul>',
     )
+  })
+})
+
+describe("a task list's ticks", () => {
+  const KEYS = ["a", "b", "c"].map((letter) => Schema.decodeSync(TickKey)(letter.repeat(16)))
+  const items = (...ticked: ReadonlyArray<readonly [string, boolean, TickKey | undefined]>) =>
+    root({
+      type: "list",
+      ordered: false,
+      start: null,
+      spread: false,
+      children: ticked.map(([label, checked, tick]) => ({
+        type: "listItem",
+        spread: false,
+        checked,
+        ...(tick === undefined ? {} : { tick }),
+        children: [p(text(label))],
+      })),
+    })
+  const TREE = items(["one", false, KEYS[0]], ["two", true, KEYS[1]], ["three", false, undefined])
+  const drawn = (
+    ticks: ReadonlyMap<TickKey, boolean>,
+    onTick: (tick: TickKey, ticked: boolean) => void = () => {},
+  ) =>
+    render(
+      <>
+        {drawMarkdown({
+          document: { tree: TREE, blocks: [] },
+          runbook: RUNBOOK,
+          session: SESSION,
+          framed: new Set(),
+          ticks,
+          onTick,
+        })}
+      </>,
+    )
+  const boxes = () => screen.getAllByRole<HTMLInputElement>("checkbox").map((box) => box.checked)
+
+  it("draws an item's box as the runbook writes it, and as the person's tick says where there is one", () => {
+    drawn(new Map())
+    expect(boxes()).toEqual([false, true, false])
+    cleanup()
+    drawn(
+      new Map([
+        [KEYS[0]!, true],
+        [KEYS[1]!, false],
+        [KEYS[2]!, true],
+      ]),
+    )
+    expect(boxes()).toEqual([true, false, false])
+  })
+
+  it("says which item and what box a click gives, and leaves the box to the tick the engine sends back", async () => {
+    const clicked: Array<readonly [TickKey, boolean]> = []
+    drawn(new Map(), (tick, ticked) => clicked.push([tick, ticked]))
+    const user = userEvent.setup()
+    const [one, two] = screen.getAllByRole<HTMLInputElement>("checkbox")
+    await user.click(one!)
+    await user.click(two!)
+    expect(clicked).toEqual([
+      [KEYS[0]!, true],
+      [KEYS[1]!, false],
+    ])
+    expect(boxes()).toEqual([false, true, false])
+  })
+
+  it("says nothing of a click on an item with no key, and draws a code block's items as it always did, not to be ticked", async () => {
+    const clicked: Array<readonly [TickKey, boolean]> = []
+    drawn(new Map(), (tick, ticked) => clicked.push([tick, ticked]))
+    await userEvent.setup().click(screen.getAllByRole("checkbox")[2]!)
+    expect(clicked).toEqual([])
+    cleanup()
+    render(<CodeMarkdown tree={TREE} />)
+    expect(screen.getAllByRole<HTMLInputElement>("checkbox").map((box) => box.disabled)).toEqual([
+      true,
+      true,
+      true,
+    ])
   })
 })
 

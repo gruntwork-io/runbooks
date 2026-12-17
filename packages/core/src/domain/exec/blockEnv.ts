@@ -7,64 +7,6 @@ import {
   startMarkedWithin,
 } from "../../document/invisible.ts"
 
-export type BlockEnv = Readonly<Record<string, string>>
-
-export type ParsedBlockEnv =
-  | { readonly ok: true; readonly env: BlockEnv }
-  | { readonly ok: false; readonly error: string }
-
-// A POSIX env var name: a copy of the identifier regex in document/envName.ts and elsewhere.
-const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
-
-/** The names Runbooks sets for every run: a copy of isReservedEnvName in document/envName.ts. */
-function isRunbookEnvVar(name: string): boolean {
-  return name.startsWith("RUNBOOK_") || name === "GENERATED_FILES" || name === "REPO_FILES"
-}
-
-export function parseBlockEnv(value: unknown): ParsedBlockEnv {
-  if (value === undefined) return { ok: true, env: {} }
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return {
-      ok: false,
-      error:
-        "The env prop must be an object of variable names and values, such as " +
-        'env={{ BUCKET: "{{ .inputs.BucketName }}" }}.',
-    }
-  }
-
-  const entries: Array<[string, string]> = []
-  for (const [name, item] of Object.entries(value)) {
-    if (!ENV_NAME.test(name)) {
-      return {
-        ok: false,
-        error: `"${name}" in env is not a variable name. Use letters, digits and underscores, and don't start with a digit.`,
-      }
-    }
-    if (isRunbookEnvVar(name)) {
-      return {
-        ok: false,
-        error: `${name} in env is a variable Runbooks sets for every script. Pick another name.`,
-      }
-    }
-    if (typeof item === "string") {
-      entries.push([name, item])
-    } else if (typeof item === "number" || typeof item === "boolean") {
-      entries.push([name, String(item)])
-    } else {
-      return {
-        ok: false,
-        error: `${name} in env must be a string, number or boolean.`,
-      }
-    }
-  }
-  return { ok: true, env: Object.fromEntries(entries) }
-}
-
-export function sameBlockEnv(a: BlockEnv, b: BlockEnv): boolean {
-  const names = Object.keys(a)
-  return names.length === Object.keys(b).length && names.every((name) => b[name] === a[name])
-}
-
 export function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`
 }
@@ -80,6 +22,45 @@ export function shellPath(path: string): string {
   if (!path.startsWith("~/")) return shellWord(path)
   const rest = path.slice(2)
   return `~/${rest === "" ? "" : shellWord(rest)}`
+}
+
+export type ShellPlatform = "darwin" | "linux" | "win32"
+
+export type ShellPathForm =
+  | { readonly _tag: "Word"; readonly word: string }
+  | { readonly _tag: "Unsafe"; readonly reason: string }
+
+const WINDOWS_BARE = /^[A-Za-z0-9_+:./\\-]+$/
+const POWERSHELL_EXPANDED = /[$`]/
+const CMD_EXPANDED = /[%!]/
+const POWERSHELL_WILDCARD = /[*?[\]]/
+const CURLY_DOUBLE_QUOTES = new RegExp(`[${String.fromCodePoint(0x201c, 0x201d, 0x201e)}]`)
+
+function unsafeInWindowsQuotes(word: string): string | undefined {
+  if (POWERSHELL_EXPANDED.test(word))
+    return "it holds a $ or a backtick, which PowerShell expands inside double quotes"
+  if (CMD_EXPANDED.test(word))
+    return "it holds a % or !, which Command Prompt expands inside double quotes (%VAR%, and !VAR! under delayed expansion)"
+  if (POWERSHELL_WILDCARD.test(word))
+    return "it holds a *, ?, [ or ], which PowerShell reads as a wildcard in a path, even inside double quotes"
+  if (word.includes('"') || CURLY_DOUBLE_QUOTES.test(word))
+    return "it holds a double quote or a curly double quote, which ends the quoted word in Command Prompt or PowerShell"
+  if (word.endsWith("\\"))
+    return "it needs double quotes and ends with a backslash, which a program reads as escaping the closing quote"
+  return undefined
+}
+
+/** On Windows a path of only letters, digits and `_ + : . / \ -` is a bare word; any other is in double quotes unless it holds `$`, a backtick, `%`, `!`, `*`, `?`, `[`, `]`, `"` or a curly double quote, or ends in `\`. */
+export function shellPathFor(platform: ShellPlatform, path: string): ShellPathForm {
+  const reason = unsafeShellWord(path)
+  if (reason !== undefined) return { _tag: "Unsafe", reason }
+  const word = path.startsWith("-") ? `./${path}` : path
+  if (platform !== "win32") return { _tag: "Word", word: shellWord(word) }
+  if (WINDOWS_BARE.test(word)) return { _tag: "Word", word }
+  const unsafe = unsafeInWindowsQuotes(word)
+  return unsafe === undefined
+    ? { _tag: "Word", word: `"${word}"` }
+    : { _tag: "Unsafe", reason: unsafe }
 }
 
 export const MAX_SHELL_WORD = 4096

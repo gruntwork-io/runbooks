@@ -39,6 +39,7 @@ import { prepareStateDir } from "../credential/stateDir.ts"
 import { type FileFact, readRunbookFile } from "../document/files.ts"
 import { loadRunbook } from "../document/load.ts"
 import { withinRenderSize } from "../domain/files/renderSize.ts"
+import { RecentSessions } from "../domain/system/recentSessions.ts"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { GitClient } from "../services/GitClient.ts"
@@ -96,6 +97,7 @@ import {
   type SetValues,
   type EnterOutputs,
   type MarkDone,
+  type TickItem,
   TrustNotForgotten,
   type TrustSession,
   UnknownSequence,
@@ -190,6 +192,7 @@ export interface EngineShape {
   readonly setValues: Command<typeof SetValues, Caller>
   readonly enterOutputs: Command<typeof EnterOutputs, Caller>
   readonly markDone: Command<typeof MarkDone, Caller>
+  readonly tickItem: Command<typeof TickItem, Caller>
   readonly confirmValues: Command<typeof ConfirmValues, Caller>
   readonly runBlock: Command<typeof RunBlock, Caller>
   readonly cancelBlock: Command<typeof CancelBlock>
@@ -292,6 +295,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         const renderer = yield* BoilerplateRenderer
         const previews = yield* PreviewParser
         const trash = yield* Effect.serviceOption(Trash)
+        const recents = yield* Effect.serviceOption(RecentSessions)
         const dropFolders = (id: SessionId) =>
           Effect.gen(function* () {
             const working = path.join(workingFolders, id)
@@ -789,6 +793,8 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             ? Option.some(held)
             : Option.flatMap(saved, (found) => found.trusted)
           if (Option.isSome(trusted)) yield* session.trust(trusted.value, runner)
+          if (opener === "person" && Option.isSome(recents) && !remoteRunbooks.has(file))
+            yield* recents.value.opened(file)
           return { _tag: "Opened", session: session.view() } as const
         })
 
@@ -1183,6 +1189,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                   if (kept !== undefined)
                     return { _tag: "NotTrashed", message: `The session was kept: ${kept}` } as const
                   yield* store.forget(row.value.id)
+                  if (Option.isSome(recents)) yield* recents.value.removed
                   return { _tag: "Deleted" } as const
                 }),
               (taken) => (taken ? release(session, "Deleting") : Effect.void),
@@ -1328,6 +1335,11 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           markDone: Effect.fn("Engine.markDone")(function* ({ session, block, done }) {
             yield* personOnly("MarkDone")
             return yield* (yield* lookup(session)).markDone(block, done)
+          }),
+
+          tickItem: Effect.fn("Engine.tickItem")(function* ({ session, tick, ticked }) {
+            yield* personOnly("TickItem")
+            return yield* (yield* lookup(session)).tick(tick, ticked)
           }),
 
           confirmValues: Effect.fn("Engine.confirmValues")(function* ({ session, block }) {

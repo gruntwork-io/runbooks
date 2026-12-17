@@ -67,6 +67,7 @@ export const finish = defineTask({
   provides: ["run", "env"],
   effects: ["process"],
   icon: "flag",
+  outputsProp: () => "outputs",
   outputs: declaredOutputs,
   run: (p, input) => (hasFinalCheck(p) ? runScript(p, input) : Stream.empty),
   instruction: (p, reads) =>

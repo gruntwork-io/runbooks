@@ -469,3 +469,28 @@ describe("a next run's version", () => {
     })
   })
 })
+
+describe("a next run's condition on a value with no value", () => {
+  const CONDITION = "{{ if .inputs.tags.env }}t{{ else }}no-t{{ end }}"
+  const asked = (decides: boolean) => {
+    const seen: Array<boolean> = []
+    const draft = draftNextRun(document, SCRIPT, { A: CONDITION }, (_source, deciding) => {
+      seen.push(deciding)
+      return deciding === decides ? value("") : { _tag: "Missing", sensitive: false }
+    })
+    return { draft, seen }
+  }
+
+  it("asks the read whether the value decides, and takes else for the empty value it gives", () => {
+    const { draft, seen } = asked(true)
+    expect(seen).toEqual([true])
+    expect(statesOf(draft!)).toEqual({ A: ["no-t"] })
+  })
+
+  it("shows the read of a field no form has as Missing, and a sensitive one as Hidden", () => {
+    expect(statesOf(drafted({ A: CONDITION }))).toEqual({ A: [{ _tag: "Missing" }] })
+    expect(statesOf(drafted({ A: CONDITION }, { "tags.env": value("", true) }))).toEqual({
+      A: [{ _tag: "Hidden" }],
+    })
+  })
+})

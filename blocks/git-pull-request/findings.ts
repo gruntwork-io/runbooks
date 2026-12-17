@@ -8,5 +8,6 @@ export const PullRequestFindings = Schema.Struct({
   branch: Schema.String,
   alreadyOpen: Schema.Boolean,
   changed: Schema.Boolean,
+  ended: Schema.optionalKey(Schema.Literals(["merged", "closed"])),
 })
 export type PullRequestFindings = typeof PullRequestFindings.Type

@@ -739,6 +739,7 @@ const followingViews = (...views: BlockView[]): Following => {
     act: () => Effect.succeed(undefined),
     enterOutput: () => Effect.succeed(undefined),
     markDone: () => Effect.succeed(undefined),
+    tick: () => Effect.void,
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),
     trust: () => Effect.void,
@@ -3704,6 +3705,7 @@ describe("a task's default view", () => {
             }),
           enterOutput: () => Effect.succeed(undefined),
           markDone: () => Effect.succeed(undefined),
+          tick: () => Effect.void,
           enter: (_, values) =>
             Effect.sync(() => {
               entered.push(values)
@@ -4971,6 +4973,7 @@ describe("a block's frame, following the engine", () => {
           act: () => Effect.never,
           enterOutput: () => Effect.succeed(undefined),
           markDone: () => Effect.succeed(undefined),
+          tick: () => Effect.void,
           enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
           resolve: () => Effect.succeed(undefined),
           trust: () => Effect.void,

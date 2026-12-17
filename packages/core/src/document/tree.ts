@@ -15,6 +15,11 @@ export const TreeNode: Schema.Codec<TreeNode> = Schema.StructWithRest(
   [Schema.Record(Schema.String, Schema.Unknown)],
 )
 
+export const TickKey = Schema.String.check(Schema.isPattern(/^[0-9a-f]{16}$/)).pipe(
+  Schema.brand("TickKey"),
+)
+export type TickKey = typeof TickKey.Type
+
 const Text = Schema.optionalKey(Schema.NullOr(Schema.String))
 const Flag = Schema.optionalKey(Schema.NullOr(Schema.Boolean))
 
@@ -40,7 +45,12 @@ export const MarkdownPart = Schema.Union([
     start: Schema.optionalKey(Schema.NullOr(Schema.Int)),
     spread: Flag,
   }),
-  Schema.Struct({ type: Schema.Literal("listItem"), checked: Flag, spread: Flag }),
+  Schema.Struct({
+    type: Schema.Literal("listItem"),
+    checked: Flag,
+    spread: Flag,
+    tick: Schema.optionalKey(TickKey),
+  }),
   Schema.Struct({ type: Schema.Literals(["text", "inlineCode", "html"]), value: Schema.String }),
   Schema.Struct({ type: Schema.Literal("code"), value: Schema.String, lang: Text }),
   Schema.Struct({ type: Schema.Literal("link"), url: Schema.String, title: Text }),

@@ -7,6 +7,7 @@ import {
   type Settings,
   shownSession,
 } from "@runbooks/core/protocol"
+import { PathCopyingContext } from "@runbooks/ui/copy-path"
 import { FollowingContext, followingOf } from "./following.ts"
 import { makeRunLogStore, RunLogContext } from "./logs/runLog.ts"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
@@ -27,6 +28,7 @@ import { Sessions } from "./sessions/sessionsDialog.tsx"
 import { FirstLaunchNotice, firstLaunchNoticeOf } from "./system/launchNotice.tsx"
 import { OpenFromUrlDialog } from "./system/openFromUrl.tsx"
 import { PathNotice, pathNoticeOf } from "./system/pathNotice.tsx"
+import { hostPlatform, pathCopying } from "./system/pathCopying.ts"
 import { followWindowCommands } from "./system/windowCommands.ts"
 import { RunbookTitle, TitleBar } from "./titleBar.tsx"
 import type { SessionTrust } from "./trustCommands.ts"
@@ -75,6 +77,7 @@ export function App({
   const [shown, setShown] = useState<Shown>({ _tag: "Asking" })
   const [asks, setAsks] = useState(0)
   const requests = commands.sessions
+  const [pathsCopied] = useState(() => pathCopying(hostPlatform()))
   const [pathNotice] = useState(() => pathNoticeOf(engine))
   const [launchNotice] = useState(() => firstLaunchNoticeOf(engine))
   useEffect(() => {
@@ -94,11 +97,12 @@ export function App({
   useEffect(() => commands.follow(), [commands])
   useShortcut("K", () => commands.run("commandPalette"))
   const openFromUrl = () => commands.setOpenFromUrl(true)
+  const onOpened = () => setAsks((n) => n + 1)
   const sessions = (
     <Sessions
       engine={engine}
       current={shown._tag === "Runbook" ? shown.session : undefined}
-      onOpened={() => setAsks((n) => n + 1)}
+      onOpened={onOpened}
       requests={requests}
     />
   )
@@ -110,41 +114,45 @@ export function App({
   )
   return (
     <WindowCommandsContext value={commands}>
-      <div className="app">
-        {shown._tag === "Runbook" ? (
-          <Content
-            engine={engine}
-            shown={shown}
-            commands={commands}
-            sessions={sessions}
-            notice={notice}
-            requests={requests}
-            openFromUrl={openFromUrl}
-            version={version}
-          />
-        ) : (
-          <>
-            <TitleBar commands={commands} />
-            <main className="app-main">
-              {sessions}
-              {notice}
-              <Content
-                engine={engine}
-                shown={shown}
-                commands={commands}
-                sessions={sessions}
-                notice={notice}
-                requests={requests}
-                openFromUrl={openFromUrl}
-                version={version}
-              />
-            </main>
-          </>
-        )}
-        <FindBar />
-        <CommandPalette commands={commands} />
-        <OpenFromUrlDialog engine={engine} commands={commands} />
-      </div>
+      <PathCopyingContext value={pathsCopied}>
+        <div className="app">
+          {shown._tag === "Runbook" ? (
+            <Content
+              engine={engine}
+              shown={shown}
+              commands={commands}
+              sessions={sessions}
+              notice={notice}
+              requests={requests}
+              openFromUrl={openFromUrl}
+              onOpened={onOpened}
+              version={version}
+            />
+          ) : (
+            <>
+              <TitleBar commands={commands} />
+              <main className="app-main">
+                {sessions}
+                {notice}
+                <Content
+                  engine={engine}
+                  shown={shown}
+                  commands={commands}
+                  sessions={sessions}
+                  notice={notice}
+                  requests={requests}
+                  openFromUrl={openFromUrl}
+                  onOpened={onOpened}
+                  version={version}
+                />
+              </main>
+            </>
+          )}
+          <FindBar />
+          <CommandPalette commands={commands} />
+          <OpenFromUrlDialog engine={engine} commands={commands} />
+        </div>
+      </PathCopyingContext>
     </WindowCommandsContext>
   )
 }
@@ -157,6 +165,7 @@ function Content({
   notice,
   requests,
   openFromUrl,
+  onOpened,
   version,
 }: {
   readonly engine: EngineClient
@@ -166,13 +175,16 @@ function Content({
   readonly notice: ReactNode
   readonly requests: SessionRequests
   readonly openFromUrl: () => void
+  readonly onOpened: () => void
   readonly version: string
 }) {
   switch (shown._tag) {
     case "Asking":
       return <p className="asking">Asking the engine.</p>
     case "Welcome":
-      return <Welcome engine={engine} openFromUrl={openFromUrl} version={version} />
+      return (
+        <Welcome engine={engine} openFromUrl={openFromUrl} onOpened={onOpened} version={version} />
+      )
     case "Runbook":
       return (
         <Followed

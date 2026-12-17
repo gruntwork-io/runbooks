@@ -9,7 +9,7 @@ Runbooks keeps a session for every runbook you open. A session is what the runbo
 - A directory of its own. Scripts start there, or in the repository their block names, [\<GitClone\>](/authoring/blocks/gitclone/) blocks clone into it, and [generated files](/intro/files_workspace/#generated-files) are written to it.
 - What each block's last run gave the blocks that name it in `envFrom`: the variables a script wrote to `$RUNBOOK_ENV`, and the credentials a sign-in block signed in with. Nothing else a script sets carries on: an `export` or a `cd` ends with its script, as [Execution context](/authoring/blocks/command/#execution-context) says.
 - The repositories its \<GitClone\> blocks cloned or opened.
-- Its history: what you did in its blocks. The values you typed into forms, each block's last script run with its status, logs and outputs, the repositories you cloned or selected, the pull requests you opened, the accounts you signed in to, and the steps you [marked as done](/intro/instruction-mode/#tracking-your-progress) in instruction mode.
+- Its history: what you did in its blocks. The values you typed into forms, each block's last script run with its status, logs and outputs, the repositories you cloned or selected, the pull requests you opened, the accounts you signed in to, the steps you [marked as done](/intro/instruction-mode/#tracking-your-progress) in instruction mode, and the [task-list items](/authoring/markdown/) you ticked or unticked. A tick counts toward no [progress](/authoring/blocks/#progress), and a runbook with every item ticked isn't finished.
 
 Runbooks saves the session after every change, so quitting the app keeps it.
 
@@ -21,9 +21,9 @@ Every session has a name made of an adjective and a noun, such as `elegant-eleph
 
 A runbook's name is the `title` in its [front matter](/authoring/runbook-structure/#front-matter), if it sets one, and otherwise the name of the folder its `runbook.mdx` is in. A remote runbook at the root of its repository, with no title, is named after the repository. Hover over a title to see the folder's name and the runbook's path. A name with an invisible character in it, a line break or a tab shows each one as a mark that names it, such as `U+200B`, so none can hide or reorder what the name says. The button before the runbook's name copies the full path of its file: for a remote runbook, the file in its temporary clone. A window zoomed in until the page is narrower than 768 pixels shows only the session's part of the title bar, and no **Menu**. To reach the **Menu** again, widen the window or choose **View > Actual Size**.
 
-The copy button before the session's name copies it. The folder button after the name copies the path of the session's directory. It is the session's directory for every runbook, including a remote one, whose temporary clone it does not point to. Each button says when it has copied, and if it couldn't, why not.
+The copy button before the session's name copies it. The folder button after the name opens the session's directory in your file manager. It is the session's directory for every runbook, including a remote one, whose temporary clone it does not point to. If the directory can't be opened, as when it has been deleted or the file manager does not answer within 10 seconds, the button says why. Right-click it, or focus it and press the menu key or **Shift+F10**, to copy the directory's path as a path copy button does. The copy button before the runbook's name copies the runbook's path. Each copy button says when it has copied, and if it couldn't, why not.
 
-Paths on screen are shortened: a path in the session's directory starts with `session/`, as in `session/generated`, and any other path in your home directory starts with `~/`. Hover over one to see it in full. Copy buttons copy the full path, and scripts and other blocks get the full path too.
+Paths on screen are shortened: a path in the session's directory starts with `session/`, as in `session/generated`, and any other path in your home directory starts with `~/`. Hover over one to see it in full. Copy buttons copy the full path, and scripts and other blocks get the full path too. A copy button for a path copies it ready to paste into a shell. On macOS and Linux a path of only letters, digits and `_ @ % + = : , . / -`, not starting with `=`, is copied as it is, and any other path is in single quotes. On Windows a path of only letters, digits and `_ + : . / \ -` is copied as it is, and any other path is in double quotes, so spaces, parentheses and letters such as `é` are kept, unless it has a `$` or a backtick (PowerShell expands them), a `%` or `!` (Command Prompt expands `%VAR%`, and `!VAR!` under delayed expansion), a `*`, `?`, `[` or `]` (PowerShell reads them as a wildcard in a path), a straight or curly double quote, or ends in `\` and has to be quoted, where the backslash escapes the closing quote. Runbooks copies no such path for a shell: the button says why, and **Copy path as written** copies it for you to quote yourself. A path that ends in `\` and needs no quotes, such as `C:\`, is copied as it is. On every system a path that begins with `-` is copied with `./` in front, so a command doesn't read it as a flag, and a path with a control or invisible character, or of more than 4096 characters, isn't copied for a shell. Right-click the button, or focus it and press the menu key or **Shift+F10**, for **Copy path as written** and **Copy for a shell**; hover over it to see the path as written.
 
 Runbooks picks the name when it creates the session, and the session keeps it until you rename it. No two sessions share a name. If a random pick is already taken, Runbooks picks again, and after ten tries it adds a number, as in `elegant-elephant-2`.
 
@@ -68,7 +68,7 @@ The blocks come back as you left them, and so does the runbook's [progress](/aut
 | [\<Template\>](/authoring/blocks/template/) | The values you typed, the values you [entered in place of a linked value's chips](/authoring/boilerplate/#defaults-that-use-other-variables), and whether you had generated its files. | |
 | [\<GitClone\>](/authoring/blocks/gitclone/) | The repository you cloned or selected, with its outputs. | That it is still a git repository on disk. |
 | [\<DirPicker\>](/authoring/blocks/dirpicker/) | The path, with a dropdown selection for each of its directories that is still there. | |
-| [\<GitPullRequest\>](/authoring/blocks/gitpullrequest/), [\<GitHubPullRequest\>](/authoring/blocks/githubpullrequest/) and [\<GitLabMergeRequest\>](/authoring/blocks/gitlabmergerequest/) | The pull or merge request you opened, with its outputs, and the form fields you edited. | |
+| [\<GitPullRequest\>](/authoring/blocks/gitpullrequest/), [\<GitHubPullRequest\>](/authoring/blocks/githubpullrequest/) and [\<GitLabMergeRequest\>](/authoring/blocks/gitlabmergerequest/) | The pull or merge request you opened, with its outputs, and the form fields you edited. | That the repository it names still has the request's branch, and, with a token in the environment Runbooks started with, that the request wasn't merged or closed. Neither starts the block over: it says what it found under itself, as [In a resumed session](/authoring/blocks/gitpullrequest/#in-a-resumed-session) says. |
 | [\<Iframe\>](/authoring/blocks/iframe/) | Not the outputs its page set. Blocks that read them wait until the page sets them again. | |
 | [\<AwsAuth\>](/authoring/blocks/awsauth/) | The account you signed in to. | That its credentials still work. Temporary ones expire. |
 | [\<AzureAuth\>](/authoring/blocks/azureauth/) | The tenant and subscription you signed in to. Its Azure CLI sign-in stays in the block's own folder in `sessions/state` until you sign out or delete the session. | That the Azure CLI sign-in in that folder still signs in, to that tenant and subscription. A federated sign-in from a token file signs in from the file again. |
@@ -117,7 +117,7 @@ If a resumed session's directory has been deleted, Runbooks makes it again, empt
 
 Choose **File > Reset Session**, or **Reset Session** in the app's menu, to start the open runbook over. Its blocks go back to their initial state, and scripts run in an empty directory.
 
-A reset replaces the session with a new one, so the name in the title bar changes. The runbook resumes the new session from then on. If a script is running, Runbooks asks before it starts over, since the reset stops the script.
+A reset replaces the session with a new one, so the name in the title bar changes. The runbook resumes the new session from then on. If a script is running, or Runbooks can't check whether one is, it asks before it starts over, since the reset stops the script.
 
 Nothing is deleted. The session that was replaced keeps its directory, files and history on disk. [Switch to it](#switching-sessions) to pick it up again, or [delete it](#deleting-sessions).
 
@@ -139,9 +139,13 @@ Choose **File > Switch Session…**, or **Switch Session…** in the app's menu,
 
 Click a session to open its runbook in it. Its blocks and directory come back as [Resuming a session](#resuming-a-session) describes. A session whose runbook file has been deleted is listed but can't be opened. So is a session of a remote runbook once Runbooks has quit, since it deletes its clones then. An open session, labelled **Open**, can't be switched to either: it is the one you have open, or one an agent opened.
 
-If a script is running, Runbooks asks before switching, since the switch stops it.
+If a script is running, or Runbooks can't check whether one is, it asks before switching, since the switch stops it.
 
 If the session you click is being opened right now, as when an agent opens its runbook, or the open session is being reset or switched from, Runbooks does nothing and says that session is being opened or closed elsewhere. Try again in a moment.
+
+## Recent sessions
+
+**File > Open Recent** lists the ten sessions you used last, the most recent first, each as its runbook's name and the session's name. Choose one to open it as **Switch Session…** does, in place of the open one, and Runbooks asks first if a script is running, or can't check whether one is, since opening it stops the script. A session whose runbook file has been deleted isn't listed. The welcome screen lists the same sessions under **Recent sessions**. Runbooks also tells the operating system each time you open a runbook, so the Dock menu on macOS and the taskbar's jump list on Windows list it, and choosing it there opens the runbook in its most recent session, as [Opening Runbooks](/authoring/opening-runbooks/) says. They list a `.mdx` file only, since the app is registered for no other, and not a runbook opened from a URL.
 
 ## The session's history
 
@@ -154,6 +158,7 @@ Runbooks saves an entry in the session's history each time you act on a block:
 - A \<GitClone\> block gets a repository, or you start it over.
 - A \<GitPullRequest\> block opens a pull or merge request, or you set it aside to open another.
 - An auth block signs in, or you sign it out.
+- You tick or untick a task-list item. The entry holds each item whose box you changed from the runbook's, under a key made from the item's text and its place in the runbook. Editing an item's text, moving it to another section or renaming that section gives the item another key, so it shows the box the runbook writes. The entry keeps the old key, and the tick returns if you restore the text or the section. Ticking an item back to what the runbook writes removes it from the entry.
 - You [review](/intro/files_workspace/#reviewing-changed-files) generated files, or a file you reviewed is gone. The entry has what you last reviewed of each generated file: a hash of it and, up to 524,288 characters of JSON in total, what it was, so a resumed session highlights the lines a later change made. Past that, a modified file is highlighted without its lines. A file past the first 262,144 characters of JSON of paths and hashes is highlighted as added.
 
 Every limit on this page in characters counts as JavaScript counts a string's length, in UTF-16 code units, not bytes: an emoji counts as two.
@@ -189,7 +194,7 @@ Sessions live in the `v1/sessions` folder of the app's data directory. Earlier v
 
 Runbooks keeps no log of a run on disk: the [log files](/authoring/blocks/command/#log-files) a run writes to are deleted when it ends. What a script prints is kept only in the session's history, encrypted: the newest 500 lines of each block's last run, up to 65,536 characters of text. **Copy logs** on a block copies the log it shows. A file a script writes itself, in the session's directory or elsewhere, stays as the script left it.
 
-The database records each session's name, its runbook, when it started and was last used, a hash of the runbook content you trusted, when you finished its runbook, the directory it was last launched from, and its history: what each block last saved of its values, its run and its sign-in, and the generated files you reviewed. A session's directory is `sessions/dirs/<id>`, named after its id, a UUID that never changes, not after its name. To get the directory of the open session, click the folder button next to its name in the title bar. For any other session, look its id up by its name, from the `v1` folder:
+The database records each session's name, its runbook, when it started and was last used, a hash of the runbook content you trusted, when you finished its runbook, the directory it was last launched from, and its history: what each block last saved of its values, its run and its sign-in, the generated files you reviewed, and the task-list items you ticked. A session's directory is `sessions/dirs/<id>`, named after its id, a UUID that never changes, not after its name. To get the directory of the open session, click the folder button next to its name in the title bar. For any other session, look its id up by its name, from the `v1` folder:
 
 ```bash
 sqlite3 sessions/db/sessions.db "SELECT id FROM sessions WHERE name = 'elegant-elephant'"

@@ -9,7 +9,9 @@ import type { CredentialProviders } from "@runbooks/core/credential/provider"
 import { AgentListener } from "@runbooks/core/domain/agentAccess/listener"
 import { CliInstaller } from "@runbooks/core/domain/system/cliInstaller"
 import { FirstLaunch } from "@runbooks/core/domain/system/firstLaunch"
+import { FolderOpener } from "@runbooks/core/domain/system/folderOpener"
 import { PathPicker } from "@runbooks/core/domain/system/pathPicker"
+import { RecentSessions } from "@runbooks/core/domain/system/recentSessions"
 import type { RemoteRunbooks } from "@runbooks/core/domain/system/remoteRunbooks"
 import { TrustedCustomCa } from "@runbooks/core/domain/system/customCa"
 import { type LiveEnvironment, serveEngine } from "@runbooks/core/handlers"
@@ -64,6 +66,8 @@ export interface AppEngineOptions {
   readonly remoteRunbooks?: Layer.Layer<RemoteRunbooks>
   readonly cliInstaller?: CliInstaller["Service"]
   readonly pathPicker?: PathPicker["Service"]
+  readonly folderOpener?: FolderOpener["Service"]
+  readonly recentSessions?: RecentSessions["Service"]
   readonly firstLaunch?: FirstLaunch["Service"]
 }
 
@@ -160,6 +164,14 @@ export const appEngine = (options: AppEngineOptions): Layer.Layer<EngineServed |
       options.pathPicker === undefined
         ? engine
         : Layer.provide(engine, Layer.succeed(PathPicker, options.pathPicker)),
+    (engine) =>
+      options.folderOpener === undefined
+        ? engine
+        : Layer.provide(engine, Layer.succeed(FolderOpener, options.folderOpener)),
+    (engine) =>
+      options.recentSessions === undefined
+        ? engine
+        : Layer.provide(engine, Layer.succeed(RecentSessions, options.recentSessions)),
     (engine) =>
       options.firstLaunch === undefined
         ? engine

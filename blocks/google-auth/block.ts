@@ -75,7 +75,7 @@ const KEY_STEPS = `1. In the Google Cloud console, open [Service accounts](https
 Organizations created on or after 3 May 2024 block new keys by default.`
 
 const OAUTH_STEPS = `1. Select a project you administer in the Google Cloud [project selector](https://console.cloud.google.com/projectselector2/home/dashboard), or create one.
-2. Turn on the [Cloud Resource Manager API](https://console.developers.google.com/apis/api/cloudresourcemanager.googleapis.com/overview) for it. The block lists your projects through it after you sign in.
+2. Enable the [Cloud Resource Manager API](https://console.developers.google.com/apis/api/cloudresourcemanager.googleapis.com/overview) for it. The block lists your projects through it after you sign in.
 3. Open [Branding](https://console.developers.google.com/auth/branding). Give an **App name** you will recognize, such as \`Runbooks\`, your email as **User support email** and **Contact information**, and **Internal** as **Audience**. Accept the policy and click **Create**.
 4. Open [Clients](https://console.developers.google.com/auth/clients), click **Create client**, choose **Desktop app**, name it, such as \`Runbooks desktop\`, and click **Create**.
 5. Download the JSON file from the dialog that opens. Keep it safe: you cannot download it again.
@@ -335,6 +335,10 @@ export const request = (p: GoogleAuthProps): CredentialRequest => {
       gcloud: filledIn({ configuration: p.gcloudConfiguration, defaultRegion: p.defaultRegion }),
     },
     methodLooks: looksOf(scopes.length === 0 ? DEFAULT_SCOPES : scopes),
+    levelHints: {
+      project:
+        "The project is the default project of the runbook's commands: GOOGLE_CLOUD_PROJECT, CLOUDSDK_CORE_PROJECT and GOOGLE_PROJECT are set to it.",
+    },
   }
 }
 

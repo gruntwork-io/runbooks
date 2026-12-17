@@ -4,16 +4,19 @@ import {
   ChevronRight,
   CircleHelp,
   ExternalLink,
+  GitMerge,
+  GitPullRequestClosed,
   Info,
   Loader2,
 } from "lucide-react"
+import { Option, Schema } from "effect"
 import { Fragment, type ReactNode, useState } from "react"
 import type { ViewPropsOf } from "@runbooks/blocks-core/registry"
 import { type BlockStatus, foldedFindings } from "@runbooks/blocks-core/status"
 import { type FieldView, markedOneLine } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { type Listing, type Lookup, useReply } from "@runbooks/ui/lookup"
-import { ChangesReply, LabelsReply, MAX_LABELS, type PullRequestAsk } from "./asks.ts"
+import { ChangesReply, LabelsReply, MAX_LABELS, type PullRequestAsk, StateReply } from "./asks.ts"
 import { COMMIT_SECTION, type gitPullRequest } from "./block.ts"
 import { fieldsFor, formNoun, NOUN } from "./fields.ts"
 import type { PullRequestFindings } from "./findings.ts"
@@ -33,6 +36,15 @@ const BRANCH_NAME = fieldsFor("PR").branchName
 const REPLACE_BRANCH = fieldsFor("PR").replaceExistingBranch
 
 const BASE_SETTLE_MILLIS = 300
+
+const endedOf = ({ state }: StateReply): "merged" | "closed" | undefined =>
+  state === "merged" || state === "closed" ? state : undefined
+
+const endedBy = (
+  found: PullRequestFindings,
+  known: StateReply | undefined,
+): "merged" | "closed" | undefined =>
+  known === undefined || known.state === undefined ? found.ended : endedOf(known)
 
 const baseOf = (fields: ReadonlyArray<FieldView> | undefined): string | undefined => {
   const field = fields?.find(({ name }) => name === fieldsFor("PR").baseBranch)
@@ -91,7 +103,11 @@ export function GitPullRequestView({
   const [attempt, setAttempt] = useState(0)
   const [open, setOpen] = useState(false)
   const [pushOpen, setPushOpen] = useState(false)
-  const opened = instructionMode ? undefined : foldedFindings(status, findings)
+  const opened = instructionMode
+    ? undefined
+    : status?._tag === "Failed"
+      ? findings
+      : foldedFindings(status, findings)
   const [said, setSaid] = useState<{ readonly url: string; readonly headline: Headline }>()
   const fresh = opened === undefined ? undefined : headlineOf(opened)
   if (
@@ -107,13 +123,28 @@ export function GitPullRequestView({
     status._tag !== "Blocked" &&
     status._tag !== "Misconfigured" &&
     !instructionMode
+  const stateAsk: PullRequestAsk | undefined =
+    asks && opened !== undefined
+      ? { _tag: "State", number: opened.number, branch: opened.branch }
+      : undefined
+  const listedState = useReply(lookup, stateAsk, StateReply)
+  const [checked, setChecked] = useState<{ readonly url: string; readonly reply: StateReply }>()
+  const [checking, setChecking] = useState(false)
+  const known =
+    opened !== undefined && checked?.url === opened.url
+      ? checked.reply
+      : listedState._tag === "Listed"
+        ? listedState.value
+        : undefined
+  const ended = opened === undefined ? undefined : endedBy(opened, known)
+  const pushOffered = ended === undefined && (known === undefined || known.branchLocal)
   const labels = useReply(lookup, asks && opened === undefined ? LABELS : undefined, LabelsReply, {
     attempt,
   })
   const summarized = asks && status._tag !== "Running"
   const base = useSettled(baseOf(fields), BASE_SETTLE_MILLIS)
   const asked =
-    !summarized || !(opened === undefined ? open : pushOpen)
+    !summarized || !(opened === undefined ? open : pushOpen && pushOffered)
       ? undefined
       : changesAsk(opened === undefined ? base : opened.branch)
   const changes = usePolled(lookup, asked, ChangesReply)
@@ -123,13 +154,32 @@ export function GitPullRequestView({
         opened={opened}
         headline={headline}
         running={status?._tag === "Running"}
+        checking={checking}
+        known={known}
         oneLine={oneLine}
         push={() => {
-          act({
-            _tag: "SetValues",
-            values: { [BRANCH_NAME]: opened.branch, [REPLACE_BRANCH]: false },
+          const pushNow = () => {
+            act({
+              _tag: "SetValues",
+              values: { [BRANCH_NAME]: opened.branch, [REPLACE_BRANCH]: false },
+            })
+            act({ _tag: "RunBlock" })
+          }
+          if (stateAsk === undefined) return pushNow()
+          setChecking(true)
+          lookup(stateAsk, (outcome) => {
+            setChecking(false)
+            const reply =
+              outcome._tag === "Replied"
+                ? Schema.decodeUnknownOption(StateReply)(outcome.reply)
+                : Option.none()
+            if (
+              Option.isSome(reply) &&
+              (endedOf(reply.value) !== undefined || !reply.value.branchLocal)
+            )
+              return setChecked({ url: opened.url, reply: reply.value })
+            pushNow()
           })
-          act({ _tag: "RunBlock" })
         }}
         another={() => {
           act({ _tag: "SetValues", values: { [BRANCH_NAME]: "" } })
@@ -403,6 +453,8 @@ function Opened({
   opened,
   headline,
   running,
+  checking,
+  known,
   oneLine,
   push,
   another,
@@ -413,6 +465,8 @@ function Opened({
   readonly opened: PullRequestFindings
   readonly headline: Headline | undefined
   readonly running: boolean
+  readonly checking: boolean
+  readonly known: StateReply | undefined
   readonly oneLine: (text: string) => ReactNode
   readonly push: () => void
   readonly another: () => void
@@ -430,23 +484,33 @@ function Opened({
       {oneLine(opened.branch)}
     </code>
   )
+  const ended = endedBy(opened, known)
+  const branchGone = ended === undefined && known !== undefined && !known.branchLocal
+  const pushOffered = ended === undefined && !branchGone
+  const tone = ended === undefined ? "text-success-muted-foreground" : "text-warning-foreground"
   return (
     <div className="mb-3 flex flex-col gap-3">
       <div
         role="status"
-        className="flex flex-col gap-2 rounded-md border border-success/30 bg-success-muted p-4"
+        className={`flex flex-col gap-2 rounded-md border p-4 ${ended === undefined ? "border-success/30 bg-success-muted" : "border-warning/30 bg-warning-muted"}`}
       >
-        <p className="m-0 flex items-center gap-2 font-medium text-success-muted-foreground">
-          <CheckCircle aria-hidden="true" className="size-5" />
-          {noun.abbrev} {number} {headline ?? "is open"}
+        <p className={`m-0 flex items-center gap-2 font-medium ${tone}`}>
+          {ended === "merged" ? (
+            <GitMerge aria-hidden="true" className="size-5" />
+          ) : ended === "closed" ? (
+            <GitPullRequestClosed aria-hidden="true" className="size-5" />
+          ) : (
+            <CheckCircle aria-hidden="true" className="size-5" />
+          )}
+          {noun.abbrev} {number} {ended === undefined ? (headline ?? "is open") : `was ${ended}`}
         </p>
-        {!opened.alreadyOpen ? null : opened.changed ? (
-          <p className="m-0 text-sm text-success-muted-foreground">
+        {ended !== undefined || !opened.alreadyOpen ? null : opened.changed ? (
+          <p className={`m-0 text-sm ${tone}`}>
             A {noun.lower} from this branch was already open, so the commits were pushed to it
             instead of opening a new one. Its title, description and labels were left as they are.
           </p>
         ) : (
-          <p className="m-0 text-sm text-success-muted-foreground">
+          <p className={`m-0 text-sm ${tone}`}>
             Nothing changed: there were no new changes to commit and no commits to push, so the{" "}
             {noun.lower} is as it was.
           </p>
@@ -462,33 +526,50 @@ function Opened({
             <ExternalLink aria-hidden="true" className="size-3.5 shrink-0" />
           </a>
         ) : (
-          <p className="m-0 text-sm [overflow-wrap:anywhere] text-success-muted-foreground">
-            {oneLine(opened.url)}
-          </p>
+          <p className={`m-0 text-sm [overflow-wrap:anywhere] ${tone}`}>{oneLine(opened.url)}</p>
         )}
-        <p className="m-0 text-xs text-success-muted-foreground">Branch: {branch}</p>
+        <p className={`m-0 text-xs ${tone}`}>Branch: {branch}</p>
       </div>
+      {branchGone ? (
+        <Note>
+          The {branch} branch isn't in the repository, so Git Push can't add to this {noun.lower}.
+        </Note>
+      ) : null}
       <div className="flex items-center gap-3">
-        <Button type="button" variant="outline" size="sm" disabled={running} onClick={push}>
-          {running ? (
-            <>
-              <Loader2 aria-hidden="true" className="animate-spin" />
-              Pushing...
-            </>
-          ) : (
-            "Git Push"
-          )}
-        </Button>
-        <button
-          type="button"
-          disabled={running}
-          onClick={another}
-          className="cursor-pointer text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          or create another {noun.abbrev}
-        </button>
+        {pushOffered ? (
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={running || checking}
+              onClick={push}
+            >
+              {running || checking ? (
+                <>
+                  <Loader2 aria-hidden="true" className="animate-spin" />
+                  {running ? "Pushing..." : "Checking..."}
+                </>
+              ) : (
+                "Git Push"
+              )}
+            </Button>
+            <button
+              type="button"
+              disabled={running || checking}
+              onClick={another}
+              className="cursor-pointer text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              or create another {noun.abbrev}
+            </button>
+          </>
+        ) : (
+          <Button type="button" variant="outline" size="sm" disabled={running} onClick={another}>
+            Create another {noun.abbrev}
+          </Button>
+        )}
       </div>
-      {running ? null : (
+      {running || !pushOffered ? null : (
         <Disclosure label={PUSH_DISCLOSURE} open={open} onToggle={onToggle}>
           <PushSummary changes={changes} noun={noun.lower} branch={branch} oneLine={oneLine} />
         </Disclosure>

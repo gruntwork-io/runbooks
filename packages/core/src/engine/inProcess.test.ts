@@ -86,6 +86,7 @@ import {
   type SessionView,
   type SettingsChange,
   type ShownView,
+  TickKey,
 } from "./protocol.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -2387,6 +2388,7 @@ const everyCommand = (agent: EngineClient, view: SessionView) => {
     ListSavedSessions: agent.ListSavedSessions(),
     LaunchRunbook: agent.LaunchRunbook({}),
     GetSessionFolder: agent.GetSessionFolder({ session }),
+    OpenSessionFolder: agent.OpenSessionFolder({ session }),
     ResumeSession: agent.ResumeSession({ session }),
     ResetSession: agent.ResetSession({ session }),
     DeleteSavedSession: agent.DeleteSavedSession({ session }),
@@ -2413,6 +2415,11 @@ const everyCommand = (agent: EngineClient, view: SessionView) => {
       outputs: [{ block: blockId("config"), key: "region", value: "eu-west-1" }],
     }),
     MarkDone: agent.MarkDone({ ...block("greet"), done: true }),
+    TickItem: agent.TickItem({
+      session,
+      tick: Schema.decodeSync(TickKey)("0123456789abcdef"),
+      ticked: true,
+    }),
     ConfirmValues: agent.ConfirmValues(block("config")),
     RunBlock: agent.RunBlock(block("greet")),
     CancelBlock: agent.CancelBlock(block("hang")),
@@ -2535,6 +2542,7 @@ describe("instruction mode, over the transport", () => {
             ConfirmValues: commands.ConfirmValues,
             EnterOutputs: commands.EnterOutputs,
             MarkDone: commands.MarkDone,
+            TickItem: commands.TickItem,
             ReloadFiles: commands.ReloadFiles,
             ResolveApproval: person.ResolveApproval({
               session: view.session,
@@ -2549,6 +2557,7 @@ describe("instruction mode, over the transport", () => {
             ConfirmValues: "answered",
             EnterOutputs: "answered",
             MarkDone: "answered",
+            TickItem: "answered",
             ReloadFiles: "answered",
             ResolveApproval: "UnknownApproval",
           })
@@ -3021,6 +3030,7 @@ const UNUSED = {
   ListSavedSessions: unused,
   LaunchRunbook: unused,
   GetSessionFolder: unused,
+  OpenSessionFolder: unused,
   ResumeSession: unused,
   ResetSession: unused,
   DeleteSavedSession: unused,
@@ -3041,6 +3051,7 @@ const UNUSED = {
   SetValues: unused,
   EnterOutputs: unused,
   MarkDone: unused,
+  TickItem: unused,
   ConfirmValues: unused,
   RunBlock: unused,
   CancelBlock: unused,

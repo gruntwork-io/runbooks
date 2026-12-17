@@ -9,7 +9,15 @@ import {
   type ActionSpan,
   actionSpans,
   blankConstants,
-  renderValueTemplate,
+  decidedRead,
+  ENV_POLICY,
+  type EvaluateMode,
+  evaluate,
+  type Looked,
+  type Lookup,
+  parseTemplate,
+  sourcesLookup,
+  writtenOf,
   type UnclosedAction,
   type ValueSources,
 } from "./valueTemplate.ts"
@@ -32,16 +40,22 @@ const sources = (
   outputs: given,
 })
 
-const rendered = (template: string, from: ValueSources = sources()): string => {
-  const result = renderValueTemplate(template, from)
-  if (Result.isFailure(result)) throw new Error(result.failure.message)
-  return Redacted.value(result.success)
+const evaluated = (template: string, from: ValueSources = sources()) => {
+  const parsed = parseTemplate(template, ENV_POLICY)
+  if (Result.isFailure(parsed)) throw new Error(parsed.failure.message)
+  return evaluate(parsed.success, sourcesLookup(from), "use")
 }
 
-const refused = (template: string, from: ValueSources = sources()) => {
-  const result = renderValueTemplate(template, from)
-  if (Result.isSuccess(result)) throw new Error(`rendered: ${Redacted.value(result.success)}`)
-  return result.failure
+const rendered = (template: string, from: ValueSources = sources()): string => {
+  const { text, missing } = evaluated(template, from)
+  if (missing.length > 0) throw new Error(`missing: ${missing.map((m) => m.written).join(", ")}`)
+  return text
+}
+
+const refused = (template: string) => {
+  const parsed = parseTemplate(template, ENV_POLICY)
+  if (Result.isSuccess(parsed)) throw new Error("parsed")
+  return parsed.failure
 }
 
 describe("a value template", () => {
@@ -56,11 +70,6 @@ describe("a value template", () => {
         from,
       ),
     ).toBe(`eu-west-1/3/false/["a","b"]/prod/it's $(x)`)
-  })
-
-  it("is held redacted", () => {
-    const result = renderValueTemplate("{{ .inputs.v }}", sources({ v: "x" }))
-    expect(Result.isSuccess(result) && Redacted.isRedacted(result.success)).toBe(true)
   })
 
   it("keeps a string constant's text, drops a comment, and trims beside `{{-` and `-}}`", () => {
@@ -95,14 +104,25 @@ describe("a value template", () => {
 
 describe("a value template refused, where its problem starts", () => {
   it.each([
-    ["a condition", "x {{ if .inputs.v }}y{{ end }}"],
-    ["a pipe", "x {{ .inputs.v | upper }}"],
-    ["a function", 'x {{ eq .inputs.v "y" }}'],
-    ["text for another tool", "x {{.Names}}"],
-  ])("%s", (_, template) => {
-    const problem = refused(template, sources({ v: "y" }))
+    ["a pipe", "x {{ .inputs.v | upper }}", "a pipe"],
+    ["a function", 'x {{ printf "%s" .inputs.v }}', "a function other than `eq` or `ne`"],
+    ["an eq outside an if", 'x {{ eq .inputs.v "y" }}', "an `eq` or `ne` outside an if"],
+    ["text for another tool", "x {{.Names}}", "a name that is not an input or an output"],
+    [
+      "an if on a function",
+      'x {{ if hasKey .outputs.b "k" }}y{{ end }}',
+      "an if whose condition is not a value, or `eq` or `ne` of two values",
+    ],
+    [
+      "a name that is no input or output",
+      "x {{ .nope.v }}",
+      "a name that is not an input or an output",
+    ],
+  ])("%s", (_, template, kind) => {
+    const problem = refused(template)
     expect(problem.at).toBe(2)
-    expect(problem.message).toContain("is not a value Runbooks can insert")
+    expect(problem.message).toContain(`at character 3 is ${kind}`)
+    expect(problem.message).toContain("can't use here")
   })
 
   it("quotes nothing of the action it refuses, which may hold a secret, and says where it starts", () => {
@@ -110,9 +130,10 @@ describe("a value template refused, where its problem starts", () => {
       "x {{ printf \"%s\" `fake-secret-7f3a` 'k' }}",
       "x {{fake-secret-7f3a}}",
       "x {{ fake-secret-7f3a | upper }}",
+      "x {{ if fake-secret-7f3a | upper }}y{{ end }}",
     ]) {
       const { message } = refused(template)
-      expect(message).toStartWith("The `{{ }}` at character 3 is not a value")
+      expect(message).toStartWith("The `{{ }}` at character 3 is ")
       expect(message).not.toContain("fake-secret-7f3a")
     }
   })
@@ -121,33 +142,291 @@ describe("a value template refused, where its problem starts", () => {
     expect(refused("x {{.Names}}").message).toContain('To write `{{` as text, write `{{ "{{" }}`.')
   })
 
-  it("a name an object has but no form gives, such as `constructor`", () => {
-    expect(refused("{{ .inputs.constructor }}", sources({ v: "y" })).message).toContain(
-      "names no field",
+  it("an if with no end, an end or else outside an if, and a second else", () => {
+    expect(refused("a {{ if .inputs.v }}b")).toEqual({
+      at: 2,
+      message: "The `{{ }}` at character 3 is an if with no end.",
+    })
+    expect(refused("a {{ end }}").message).toContain("an end outside an if")
+    expect(refused("a {{ else }}b").message).toContain("an else outside an if")
+    expect(refused("{{ if .inputs.v }}a{{ else }}b{{ else }}c{{ end }}").message).toContain(
+      "an else after an else",
     )
     expect(
-      refused("{{ .inputs.tags.constructor }}", sources({ tags: { env: "prod" } })).message,
-    ).toContain("names no field")
+      refused("{{ if .inputs.v }}a{{ else }}b{{ else if .inputs.v }}c{{ end }}").message,
+    ).toContain("an else if after an else")
+  })
+
+  it("an if inside 100 others", () => {
+    const nested = (depth: number) =>
+      `${"{{ if .inputs.v }}".repeat(depth)}x${"{{ end }}".repeat(depth)}`
+    expect(Result.isSuccess(parseTemplate(nested(100), ENV_POLICY))).toBe(true)
+    const problem = refused(nested(101))
+    expect(problem.message).toContain("an if inside 100 others")
+    expect(problem.at).toBe(100 * "{{ if .inputs.v }}".length)
+  })
+
+  it("a name an object has but no form gives, such as `constructor`, is missing", () => {
+    expect(evaluated("{{ .inputs.constructor }}", sources({ v: "y" })).missing).toHaveLength(1)
+    expect(
+      evaluated("{{ .inputs.tags.constructor }}", sources({ tags: { env: "prod" } })).missing,
+    ).toHaveLength(1)
   })
 
   it("a `{{` never closed, even by a `}}` inside a string constant", () => {
-    expect(refused('x {{ "}}"')).toEqual({ at: 2, message: "A `{{` is not closed with `}}`." })
+    expect(refused('x {{ "}}"')).toEqual({
+      at: 2,
+      message: "The `{{` at character 3 is not closed with `}}`.",
+    })
     expect(refused("x {{ .inputs.v").at).toBe(2)
   })
 
-  it("a field no form the block reads has, or an output its block has not given", () => {
-    expect(refused("x {{ .inputs.missing }}", sources({ v: "y" }))).toEqual({
-      at: 2,
-      message:
-        "`{{ .inputs.missing }}` names no field of the forms this block reads (its `inputsId` forms and its own).",
-    })
+  it("a field no form the block reads has, or an output its block has not given, is missing as written", () => {
+    expect(evaluated("x {{ .inputs.missing }}", sources({ v: "y" })).missing).toEqual([
+      { source: { _tag: "Input", path: ["missing"] }, written: "{{ .inputs.missing }}" },
+    ])
     expect(
-      refused("{{ .inputs.tags.nope }}", sources({ tags: { env: "prod" } })).message,
-    ).toContain("names no field")
-    expect(refused("{{ .outputs.s.other }}", sources({}, outputs({ s: { k: "y" } })))).toEqual({
-      at: 0,
-      message: "`{{ .outputs.s.other }}` names an output block s has not given.",
+      evaluated("{{ .inputs.tags.nope }}", sources({ tags: { env: "prod" } })).missing,
+    ).toHaveLength(1)
+    const [absent] = evaluated(
+      "{{ .outputs.s.other }}",
+      sources({}, outputs({ s: { k: "y" } })),
+    ).missing
+    expect(absent?.written).toBe("{{ .outputs.s.other }}")
+    expect(absent?.source).toMatchObject({ _tag: "Output", key: "other" })
+  })
+})
+
+const asked = (
+  template: string,
+  known: Readonly<Record<string, Looked>>,
+  mode: EvaluateMode = "use",
+) => {
+  const parsed = parseTemplate(template, ENV_POLICY)
+  if (Result.isFailure(parsed)) throw new Error(parsed.failure.message)
+  const reads: Array<readonly [string, boolean]> = []
+  const lookup: Lookup = (reference, decides) => {
+    const written = writtenOf(reference)
+    reads.push([written, decides])
+    return known[written] ?? "missing"
+  }
+  const result = evaluate(parsed.success, lookup, mode)
+  return {
+    ...result,
+    reads,
+    held: result.holds.map(({ reference, decides }) => [writtenOf(reference), decides] as const),
+  }
+}
+
+const plain = (value: FieldValue): Looked => ({ value, sensitive: false })
+const secret = (value: FieldValue): Looked => ({ value, sensitive: true })
+
+describe("a template evaluated in show mode and in use mode", () => {
+  const known = { ".inputs.token": secret("tok-FAKE-1"), ".inputs.name": plain("Ada") }
+
+  it("shows a sensitive value as <redacted> in the text and in a comparison, and uses it as it is", () => {
+    const text = "{{ .inputs.token }}/{{ .inputs.name }}"
+    expect(asked(text, known, "show").text).toBe("<redacted>/Ada")
+    expect(asked(text, known, "use").text).toBe("tok-FAKE-1/Ada")
+    const real = '{{ if eq .inputs.token "tok-FAKE-1" }}leak{{ else }}safe{{ end }}'
+    const masked = '{{ if eq .inputs.token "<redacted>" }}masked{{ else }}other{{ end }}'
+    expect(asked(real, known, "show").text).toBe("safe")
+    expect(asked(real, known, "use").text).toBe("leak")
+    expect(asked(masked, known, "show").text).toBe("masked")
+    expect(asked(masked, known, "use").text).toBe("other")
+  })
+
+  it("compares two values by their text, in each mode, a number and the same digits as text equal", () => {
+    const both = { ".inputs.n": plain(3), ".inputs.t": plain("3") }
+    for (const mode of ["show", "use"] as const) {
+      expect(asked("{{ if eq .inputs.n .inputs.t }}same{{ end }}", both, mode).text).toBe("same")
+      expect(asked('{{ if ne .inputs.n "4" }}differs{{ end }}', both, mode).text).toBe("differs")
+    }
+  })
+
+  it("flags the result sensitive when it read a sensitive value, in either mode", () => {
+    for (const mode of ["show", "use"] as const) {
+      expect(asked("{{ .inputs.token }}", known, mode).sensitive).toBe(true)
+      expect(asked('{{ if eq .inputs.token "x" }}a{{ end }}', known, mode).sensitive).toBe(true)
+      expect(asked("{{ .inputs.name }}", known, mode).sensitive).toBe(false)
+    }
+  })
+
+  it("shows an empty sensitive value as empty, not as <redacted>", () => {
+    expect(asked("[{{ .inputs.token }}]", { ".inputs.token": secret("") }, "show").text).toBe("[]")
+  })
+
+  it("leaves a reference with no value as written in show mode, and empty in use mode, listing it as missing in both texts it reads", () => {
+    const text = "a {{ .inputs.gone }} b"
+    expect(asked(text, {}, "show")).toMatchObject({ text: "a {{ .inputs.gone }} b", missing: [{}] })
+    expect(asked(text, {}, "use")).toMatchObject({ text: "a  b", missing: [{}] })
+  })
+
+  it("lists a missing value a condition reads in use mode only, since a shown text takes it as empty", () => {
+    const text = "{{ if .inputs.gone }}a{{ else }}b{{ end }}"
+    expect(asked(text, {}, "use")).toMatchObject({
+      text: "b",
+      missing: [{ written: ".inputs.gone" }],
     })
+    expect(asked(text, {}, "show")).toMatchObject({ text: "b", missing: [] })
+  })
+})
+
+describe("an if on a value", () => {
+  const branch = (value: FieldValue, sensitive = false) =>
+    asked("{{ if .inputs.v }}set{{ else }}unset{{ end }}", {
+      ".inputs.v": { value, sensitive },
+    }).text
+
+  it.each<readonly [string, FieldValue, string]>([
+    ["false", false, "unset"],
+    ["0", 0, "unset"],
+    ["an empty text", "", "unset"],
+    ["an empty list", [], "unset"],
+    ["an empty map", {}, "unset"],
+    ["true", true, "set"],
+    ["1", 1, "set"],
+    ["-1", -1, "set"],
+    ['the text "false"', "false", "set"],
+    ['the text "0"', "0", "set"],
+    ["a space", " ", "set"],
+    ["a list of one", [""], "set"],
+    ["a map of one", { a: "" }, "set"],
+  ])("takes %s as %s's arm", (_, value, taken) => {
+    expect(branch(value)).toBe(taken)
+    expect(branch(value, true)).toBe(taken)
+  })
+
+  it("decides a constant the same way, and takes ne and eq of text by their text", () => {
+    expect(asked('{{ if "" }}a{{ else }}b{{ end }}', {}).text).toBe("b")
+    expect(asked('{{ if "false" }}a{{ else }}b{{ end }}', {}).text).toBe("a")
+    expect(asked('{{ if eq "a" "a" }}eq{{ end }}{{ if ne "a" "a" }}ne{{ end }}', {}).text).toBe(
+      "eq",
+    )
+  })
+
+  it("asks the lookup for a condition's value with decides, and a text's value without", () => {
+    const { reads } = asked("{{ if .inputs.a }}{{ .inputs.b }}{{ end }}", {
+      ".inputs.a": plain(true),
+      ".inputs.b": plain("x"),
+    })
+    expect(reads).toEqual([
+      [".inputs.a", true],
+      [".inputs.b", false],
+    ])
+  })
+})
+
+describe("what an if holds", () => {
+  const known = {
+    ".inputs.a": plain(true),
+    ".inputs.off": plain(false),
+    ".inputs.b": plain("b"),
+    ".inputs.c": plain("c"),
+    ".outputs.p.k": plain("k"),
+    ".outputs.q.k": plain("q"),
+  }
+  const template = "{{ if .inputs.a }}{{ .inputs.b }}{{ else }}{{ .outputs.p.k }}{{ end }}"
+
+  it("holds the condition and the taken arm's references, and not the other arm's", () => {
+    expect(asked(template, known).held).toEqual([
+      [".inputs.a", true],
+      [".inputs.b", false],
+    ])
+    expect(asked(template, { ...known, ".inputs.a": plain(false) }).held).toEqual([
+      [".inputs.a", true],
+      [".outputs.p.k", false],
+    ])
+  })
+
+  it("never reads the references of the arm it leaves out", () => {
+    const { reads } = asked(template, known)
+    expect(reads.map(([written]) => written)).not.toContain(".outputs.p.k")
+  })
+
+  it("stops at the first else if whose condition is true, reading no later condition", () => {
+    const chain =
+      "{{ if .inputs.off }}1{{ else if .inputs.a }}2{{ else if .outputs.q.k }}3{{ else }}4{{ end }}"
+    const result = asked(chain, known)
+    expect(result.text).toBe("2")
+    expect(result.held).toEqual([
+      [".inputs.off", true],
+      [".inputs.a", true],
+    ])
+  })
+
+  it("reads each condition down to the one that is true, then the else when none is", () => {
+    const chain =
+      "{{ if .inputs.off }}1{{ else if .inputs.off }}2{{ else }}{{ .outputs.q.k }}{{ end }}"
+    expect(asked(chain, known).held).toEqual([
+      [".inputs.off", true],
+      [".outputs.q.k", false],
+    ])
+  })
+
+  it("holds a reference read both as a condition and in the text, once each", () => {
+    expect(asked("{{ if .inputs.a }}{{ .inputs.a }}{{ end }}{{ .inputs.a }}", known).held).toEqual([
+      [".inputs.a", true],
+      [".inputs.a", false],
+    ])
+  })
+
+  it("stops at a condition that waits: no arm is picked, and the references of every arm stay unheld", () => {
+    const waiting = { ...known, ".inputs.a": "waiting" as const }
+    const result = asked(
+      "{{ if .inputs.a }}{{ .inputs.b }}{{ else if .inputs.c }}{{ .inputs.c }}{{ else }}{{ .outputs.p.k }}{{ end }}",
+      waiting,
+    )
+    expect(result.waiting).toBe(true)
+    expect(result.text).toBe("")
+    expect(result.held).toEqual([[".inputs.a", true]])
+    expect(result.reads).toEqual([[".inputs.a", true]])
+  })
+
+  it("stops an else if that waits after a condition that is false, and reads nothing after it in the if", () => {
+    const result = asked(
+      "{{ if .inputs.off }}1{{ else if .inputs.c }}2{{ else }}{{ .outputs.p.k }}{{ end }}",
+      { ...known, ".inputs.c": "waiting" },
+    )
+    expect(result.waiting).toBe(true)
+    expect(result.held).toEqual([
+      [".inputs.off", true],
+      [".inputs.c", true],
+    ])
+  })
+
+  it("goes on past an if that waits, holding what the text after it reads", () => {
+    const result = asked("{{ if .inputs.a }}x{{ end }}{{ .outputs.q.k }}", {
+      ...known,
+      ".inputs.a": "waiting",
+    })
+    expect(result.held).toEqual([
+      [".inputs.a", true],
+      [".outputs.q.k", false],
+    ])
+    expect(result.text).toBe("q")
+  })
+
+  it("holds the references of nested ifs only down the arms taken", () => {
+    const nested =
+      "{{ if .inputs.a }}{{ if .inputs.off }}{{ .inputs.b }}{{ else }}{{ .inputs.c }}{{ end }}{{ else }}{{ .outputs.p.k }}{{ end }}"
+    expect(asked(nested, known).held).toEqual([
+      [".inputs.a", true],
+      [".inputs.off", true],
+      [".inputs.c", false],
+    ])
+  })
+
+  it("holds what an action Runbooks does not read names, as written and not deciding, in a template that is not strict", () => {
+    const parsed = parseTemplate("{{ .inputs.a | upper }}", {
+      names: "inputs",
+      conditions: true,
+      strict: false,
+    })
+    if (Result.isFailure(parsed)) throw new Error(parsed.failure.message)
+    const result = evaluate(parsed.success, () => plain("x"), "show")
+    expect(result.text).toBe("{{ .inputs.a | upper }}")
+    expect(result.holds).toEqual([{ reference: { _tag: "Input", path: ["a"] }, decides: false }])
   })
 })
 
@@ -335,5 +614,110 @@ describe("a template's code with its constants blanked", () => {
 
   it("blanks the rest after a constant left open", () => {
     expect(blankConstants('.a "b .c')).toBe(".a " + " ".repeat(5))
+  })
+})
+
+describe("what sourcesLookup gives for a read", () => {
+  const given = sources(
+    { tags: { env: "prod" }, name: "Ada", flag: false },
+    outputs({ built: { tag: "v1" } }),
+  )
+  const input = (...path: ReadonlyArray<string>) => ({ _tag: "Input", path }) as const
+  const output = (block: string, key: string) =>
+    ({ _tag: "Output", block: blockId(block), blockAsWritten: block, key }) as const
+  const read = (
+    reference: ReturnType<typeof input> | ReturnType<typeof output>,
+    decides: boolean,
+  ) => sourcesLookup(given)(reference, decides)
+  const EMPTY = { value: "", sensitive: false }
+
+  it("is the value of a field, a key of a map field or an output that has one, deciding or not", () => {
+    for (const decides of [false, true]) {
+      expect(read(input("name"), decides)).toEqual({ value: "Ada", sensitive: false })
+      expect(read(input("flag"), decides)).toEqual({ value: false, sensitive: false })
+      expect(read(input("tags", "env"), decides)).toEqual({ value: "prod", sensitive: false })
+      expect(read(output("built", "tag"), decides)).toEqual({ value: "v1", sensitive: false })
+    }
+  })
+
+  it("is empty for a deciding read of a map key a field lacks and of a key a block in the outputs lacks, and missing for a read that doesn't decide", () => {
+    expect(read(input("tags", "team"), true)).toEqual(EMPTY)
+    expect(read(input("name", "deeper"), true)).toEqual(EMPTY)
+    expect(read(output("built", "other"), true)).toEqual(EMPTY)
+    expect(read(input("tags", "team"), false)).toBe("missing")
+    expect(read(input("name", "deeper"), false)).toBe("missing")
+    expect(read(output("built", "other"), false)).toBe("missing")
+  })
+
+  it("is missing, deciding or not, for a field no form has", () => {
+    for (const decides of [false, true]) {
+      expect(read(input("gone"), decides)).toBe("missing")
+      expect(read(input("gone", "key"), decides)).toBe("missing")
+    }
+  })
+
+  it("waits for a deciding read of a block absent from the outputs, and is missing for a plain read of it", () => {
+    expect(read(output("unbuilt", "tag"), true)).toBe("waiting")
+    expect(read(output("unbuilt", "tag"), false)).toBe("missing")
+  })
+
+  it("takes else for a key a present block lacks, and waits for a pending field only when deciding", () => {
+    const pending = { ...given, pending: new Set(["name", "tags"]) }
+    const readPending = (reference: ReturnType<typeof input>, decides: boolean) =>
+      sourcesLookup(pending)(reference, decides)
+    expect(read(output("built", "other"), true)).toEqual(EMPTY)
+    expect(read(output("built", "other"), false)).toBe("missing")
+    expect(readPending(input("name"), true)).toBe("waiting")
+    expect(readPending(input("tags", "env"), true)).toBe("waiting")
+    expect(readPending(input("name"), false)).toEqual({ value: "Ada", sensitive: false })
+    expect(readPending(input("tags", "team"), false)).toBe("missing")
+    expect(readPending(input("flag"), true)).toEqual({ value: false, sensitive: false })
+  })
+
+  it("makes an if on a missing map key take else in a run, and a plain read of it missing", () => {
+    expect(rendered("{{ if .inputs.tags.team }}t{{ else }}no-t{{ end }}", given)).toBe("no-t")
+    expect(rendered('{{ if eq .outputs.built.other "x" }}x{{ else }}not-x{{ end }}', given)).toBe(
+      "not-x",
+    )
+    expect(evaluated("{{ .inputs.tags.team }}", given).missing).toHaveLength(1)
+    expect(evaluated("{{ if .inputs.gone }}t{{ else }}no-t{{ end }}", given).missing).toHaveLength(
+      1,
+    )
+  })
+
+  it("makes an if on a block absent from the outputs wait, with no arm taken", () => {
+    const waiting = evaluated("a{{ if .outputs.unbuilt.tag }}t{{ else }}no-t{{ end }}b", given)
+    expect(waiting.waiting).toBe(true)
+    expect(waiting.missing).toEqual([])
+    expect(waiting.text).toBe("ab")
+  })
+})
+
+describe("the rule for a read with no value", () => {
+  const PRESENCES = ["done", "notDone", "none"] as const
+
+  it("gives the value whenever there is one, unless a deciding read of what is not done waits", () => {
+    for (const decides of [false, true]) {
+      expect(decidedRead("v", "done", decides)).toEqual({ _tag: "Value", value: "v" })
+      expect(decidedRead("v", "none", decides)).toEqual({ _tag: "Value", value: "v" })
+      expect(decidedRead(false, "done", decides)).toEqual({ _tag: "Value", value: false })
+      expect(decidedRead("", "done", decides)).toEqual({ _tag: "Value", value: "" })
+    }
+    expect(decidedRead("v", "notDone", false)).toEqual({ _tag: "Value", value: "v" })
+    expect(decidedRead("v", "notDone", true)).toEqual({ _tag: "Waiting" })
+  })
+
+  it("gives, for no value, empty for a deciding read of what is done, waiting for what is not, and missing otherwise", () => {
+    const table = PRESENCES.flatMap((at) =>
+      [false, true].map((decides) => [at, decides, decidedRead(undefined, at, decides)._tag]),
+    )
+    expect(table).toEqual([
+      ["done", false, "Missing"],
+      ["done", true, "Empty"],
+      ["notDone", false, "Missing"],
+      ["notDone", true, "Waiting"],
+      ["none", false, "Missing"],
+      ["none", true, "Missing"],
+    ])
   })
 })

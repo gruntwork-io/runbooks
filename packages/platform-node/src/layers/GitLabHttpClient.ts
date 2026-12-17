@@ -201,6 +201,8 @@ const MergeRequest = Schema.Struct({
   source_branch: Schema.String,
 })
 
+const MergeRequestStatus = Schema.Struct({ state: Schema.String })
+
 const ListedMergeRequest = Schema.Struct({
   web_url: Schema.String,
   iid: Schema.Number,
@@ -418,6 +420,18 @@ export const makeGitLabHttpClient = (
           number: request.iid,
           branch: request.source_branch,
         }))
+      }),
+
+    pullRequestState: (token, request, host) =>
+      Effect.gen(function* () {
+        const apiBase = yield* apiBaseFor(host)
+        const merge = yield* gitlabJson(
+          `${apiBase}/projects/${projectIdOf(request.owner, request.repo)}/merge_requests/${request.number}`,
+          token,
+          MergeRequestStatus,
+          "a merge request",
+        )
+        return merge.state === "merged" ? "merged" : merge.state === "closed" ? "closed" : "open"
       }),
   }
 }

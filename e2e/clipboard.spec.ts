@@ -85,7 +85,7 @@ test.describe("the window's clipboard", () => {
     await runInMain(app, ({ clipboard }) => clipboard.clear(), undefined)
     const local = shown.getByRole("button", { name: "Copy local path" })
     await local.click()
-    await expect(local).toHaveAttribute("title", "Copied!")
+    await expect(shown.getByText("Copied", { exact: true })).toBeAttached()
     await expect.poll(readClipboard).toBe("api.env")
   })
 })

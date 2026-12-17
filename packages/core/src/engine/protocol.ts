@@ -30,13 +30,14 @@ import { ConfigError, ConfigWarning, Span } from "../document/configError.ts"
 import {
   CliInstallError,
   MarkdownNotPreviewed,
+  OpenFolderError,
   PickPathError,
   PreviewFailed,
   RemoteSourceError,
 } from "../errors/index.ts"
 import { ContentHash } from "../document/contentHash.ts"
 import { envNameProblem } from "../document/envName.ts"
-import { TreeNode } from "../document/tree.ts"
+import { TickKey, TreeNode } from "../document/tree.ts"
 import { INVISIBLE_CHARACTER } from "../document/invisible.ts"
 import { PlanSummary } from "../domain/plan/summary.ts"
 import { RUN_ENV_LIMITS } from "./envLimits.ts"
@@ -47,7 +48,7 @@ export { CliInstallError } from "../errors/index.ts"
 
 export { MarkdownNotPreviewed, PreviewFailed } from "../errors/index.ts"
 
-export { MarkdownPart } from "../document/tree.ts"
+export { MarkdownPart, TickKey } from "../document/tree.ts"
 
 export {
   hasChanges,
@@ -98,9 +99,17 @@ export { codePointName } from "../document/invisible.ts"
 export { markedOneLine } from "../document/invisible.ts"
 
 export { markedOneLineWithin } from "../document/invisible.ts"
-export { blockErrorLine, place } from "../document/place.ts"
+export { fileIn, place } from "../document/place.ts"
+
+export { groupIssues, type IssueGroup, issueSpots, issueWhere } from "../document/issueGroups.ts"
 
 export { markedInvisible } from "../document/invisible.ts"
+
+export { type ShellPlatform, shellPathFor } from "../domain/exec/blockEnv.ts"
+
+export { recentSessionsOf, runbookNameOf } from "../domain/system/recentSessions.ts"
+
+export { type ScriptCheck, scriptRunningIn, type StopCheck, stopAsk } from "./stopAsk.ts"
 
 export { MAX_MARKS } from "../document/invisible.ts"
 
@@ -1003,6 +1012,7 @@ export const SessionView = Schema.Struct({
   unwatched: Schema.optionalKey(Unwatched),
   notSaved: Schema.optionalKey(NotSaved),
   finished: Schema.optionalKey(Finished),
+  ticks: Schema.optionalKey(Schema.Record(TickKey, Schema.Boolean)),
 })
 export type SessionView = typeof SessionView.Type
 
@@ -1511,6 +1521,7 @@ export const EngineEvent = Schema.Union([
     block: BlockId,
     markedDone: Schema.optionalKey(Schema.Literal(true)),
   }),
+  Schema.TaggedStruct("TickChanged", { tick: TickKey, ticked: Schema.Boolean }),
   Schema.TaggedStruct("SessionFinished", { block: BlockId }),
   Schema.TaggedStruct("SessionRenamed", { name: Schema.String }),
   Schema.TaggedStruct("SessionClosed", {}),
@@ -1632,6 +1643,11 @@ export class GetSessionFolder extends Rpc.make("GetSessionFolder", {
   payload: session,
   success: SessionFolder,
   error: Schema.Union([UnknownSession, Forbidden]),
+}) {}
+
+export class OpenSessionFolder extends Rpc.make("OpenSessionFolder", {
+  payload: session,
+  error: Schema.Union([UnknownSession, Forbidden, OpenFolderError]),
 }) {}
 
 export class RenameSession extends Rpc.make("RenameSession", {
@@ -2116,6 +2132,11 @@ export class MarkDone extends Rpc.make("MarkDone", {
   error: Schema.Union([UnknownSession, UnknownBlock, Forbidden]),
 }) {}
 
+export class TickItem extends Rpc.make("TickItem", {
+  payload: { ...session, tick: TickKey, ticked: Schema.Boolean },
+  error: Schema.Union([UnknownSession, Forbidden]),
+}) {}
+
 export class ConfirmValues extends Rpc.make("ConfirmValues", {
   payload: block,
   success: Schema.Array(FieldView),
@@ -2375,6 +2396,7 @@ export const EngineProtocol = RpcGroup.make(
   DeleteSavedSession,
   LaunchRunbook,
   GetSessionFolder,
+  OpenSessionFolder,
   Events,
   ReadEvents,
   GetBlock,
@@ -2392,6 +2414,7 @@ export const EngineProtocol = RpcGroup.make(
   SetValues,
   EnterOutputs,
   MarkDone,
+  TickItem,
   ConfirmValues,
   RunBlock,
   CancelBlock,
@@ -2435,6 +2458,7 @@ export const PERSON_ONLY = [
   "DeleteSavedSession",
   "LaunchRunbook",
   "GetSessionFolder",
+  "OpenSessionFolder",
   "ReloadFiles",
   "GetGeneratedFiles",
   "ReviewGeneratedFiles",
@@ -2446,6 +2470,7 @@ export const PERSON_ONLY = [
   "GetNextFiles",
   "EnterOutputs",
   "MarkDone",
+  "TickItem",
   "Lookup",
   "PreviewMarkdown",
   "ResolveApproval",
@@ -2493,6 +2518,7 @@ export function takenInInstructionMode(request: InstructionModeRequest): boolean
     case "DeleteSavedSession":
     case "LaunchRunbook":
     case "GetSessionFolder":
+    case "OpenSessionFolder":
     case "Events":
     case "ReadEvents":
     case "GetBlock":
@@ -2509,6 +2535,7 @@ export function takenInInstructionMode(request: InstructionModeRequest): boolean
     case "SetValues":
     case "EnterOutputs":
     case "MarkDone":
+    case "TickItem":
     case "ConfirmValues":
     case "ReloadFiles":
     case "WaitForBlock":

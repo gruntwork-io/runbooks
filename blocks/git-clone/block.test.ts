@@ -5479,3 +5479,123 @@ describe("GitClone and the outputs of a resumed script", () => {
     expect(gitClone.outsideState).toBe(true)
   })
 })
+
+describe("a clone or a push the host refused access to", () => {
+  const FORBIDDEN = `fatal: unable to access 'https://github.com/acme/infra/': The requested URL returned error: 403`
+  const BAD_LOGIN =
+    "remote: Invalid username or password.\nfatal: Authentication failed for 'https://github.com/acme/infra/'"
+  const NOT_FOUND =
+    "remote: Repository not found.\nfatal: repository 'https://github.com/acme/infra/' not found"
+  type Given = {
+    readonly env?: Record<string, string>
+    readonly credential?: { readonly provider: string; readonly host: string }
+    readonly url?: string
+  }
+
+  const failed = async (operation: "clone" | "push", stderr: string, given: Given = {}) => {
+    const url = given.url ?? REPO_URL
+    const fs = testFileSystem({}, ["/work/s"])
+    const git = fakeGit(
+      fs,
+      operation === "clone"
+        ? { cloneError: stderr.split("\n") }
+        : { remotes: { [url]: { commits: false } }, pushError: stderr.split("\n") },
+    )
+    const input = (answer: Option.Option<"seed">): Parameters<typeof runGitClone>[0] => ({
+      env: Object.fromEntries(
+        Object.entries(given.env ?? {}).map(([name, value]) => [name, Redacted.make(value)]),
+      ),
+      cwd: "/work/s",
+      roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
+      paths: { clone: "/work/s/infra" },
+      ...(given.credential === undefined
+        ? {}
+        : {
+            gitCredential: {
+              block: blockId("git"),
+              ...given.credential,
+              token: Redacted.make(TOKEN),
+            },
+          }),
+      values: new Map([["gitUrl", Redacted.make<FieldValue>(url)]]),
+      outputs: new Map(),
+      files: new Map(),
+      fileBytes: new Map(),
+      envSources: new Map(),
+      answer,
+    })
+    const exit = (answer: Option.Option<"seed">) =>
+      Effect.runPromiseExit(
+        Stream.runCollect(runGitClone(input(answer))).pipe(
+          Effect.scoped,
+          Effect.provide(withGitClient(fs, git.spawner)),
+        ),
+      )
+    if (operation === "push") await exit(Option.none())
+    const ended = await exit(operation === "push" ? Option.some("seed") : Option.none())
+    const error = Exit.isFailure(ended)
+      ? Option.getOrUndefined(Exit.findErrorOption(ended))
+      : undefined
+    return { message: error?.message, credential: error?.credential }
+  }
+
+  it("says a clone's 403 was answered for a token the block's variable gave, naming the variable, and links no block", async () => {
+    const { message, credential } = await failed("clone", FORBIDDEN, { env: { GH_TOKEN: TOKEN } })
+    expect(message).toContain(
+      "GitHub at github.com answered 403: it accepted the token in GH_TOKEN",
+    )
+    expect(message).toContain("Then run this block again.")
+    expect(message).not.toContain("write access")
+    expect(message).not.toContain(TOKEN)
+    expect(credential).toBeUndefined()
+  })
+
+  it("says a push's 403 the same, with write access among what to check", async () => {
+    const { message, credential } = await failed("push", FORBIDDEN, { env: { GH_TOKEN: TOKEN } })
+    expect(message).toStartWith("git could not push main to https://github.com/acme/infra.git")
+    expect(message).toContain(
+      "GitHub at github.com answered 403: it accepted the token in GH_TOKEN",
+    )
+    expect(message).toContain("such as write access for a push")
+    expect(credential).toBeUndefined()
+  })
+
+  it("links the git credential block it used, as access denied, for a clone and a push each", async () => {
+    for (const operation of ["clone", "push"] as const)
+      for (const stderr of [FORBIDDEN, BAD_LOGIN, NOT_FOUND]) {
+        const { message, credential } = await failed(operation, stderr, {
+          credential: { provider: "github", host: "github.com" },
+        })
+        expect(message, operation).toContain("GitHub at github.com")
+        expect(message).toContain("this block's token")
+        expect(credential, `${operation}: ${stderr}`).toEqual({
+          block: blockId("git"),
+          kind: "accessDenied",
+        })
+      }
+  })
+
+  it("tells a refused login to be replaced, and a repository not found to be reached by an account that has it", async () => {
+    const login = await failed("clone", BAD_LOGIN, { env: { GITHUB_TOKEN: TOKEN } })
+    expect(login.message).toContain(
+      "refused access with this block's token. Give this block a new GITHUB_TOKEN",
+    )
+    const missing = await failed("clone", NOT_FOUND, { env: { GITHUB_TOKEN: TOKEN } })
+    expect(missing.message).toContain("answered that the repository wasn't found")
+    expect(login.credential).toBeUndefined()
+    expect(missing.credential).toBeUndefined()
+  })
+
+  it("adds nothing for a host that was sent no token, for a failure that isn't one of access, or for an SSH URL", async () => {
+    const none = await failed("clone", FORBIDDEN)
+    expect(none.message).not.toContain("answered 403")
+    expect(none.credential).toBeUndefined()
+    const unreachable = await failed(
+      "clone",
+      "fatal: unable to access 'https://github.com/acme/infra/': Could not resolve host: github.com",
+      { env: { GITHUB_TOKEN: TOKEN } },
+    )
+    expect(unreachable.message).not.toContain("answered")
+    expect(unreachable.credential).toBeUndefined()
+  })
+})

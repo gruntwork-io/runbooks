@@ -1,31 +1,67 @@
 import { Redacted, Result, Schema, SchemaIssue } from "effect"
 import type { BlockId, ViewInput } from "@runbooks/blocks-core/contract"
-import { type FieldValue, isTemplateTrue, templateText } from "@runbooks/blocks-core/form"
+import type { FieldValue } from "@runbooks/blocks-core/form"
 import { isTemplateString } from "../domain/boilerplate/templateString.ts"
-import { maskOutput, type OutputValue } from "../domain/exec/outputValues.ts"
+import type { OutputValue } from "../domain/exec/outputValues.ts"
 import type { TreeNode } from "./tree.ts"
 import { drawsAsMarkdown, markdownTree } from "./markdown.ts"
 import {
-  type ActionHolds,
-  type Condition,
-  type Operand,
-  type TemplateAction,
-  templateActions,
+  type Decided,
+  decidedRead,
+  DEFAULT_POLICY,
+  evaluate,
+  type EvaluateMode,
+  holdsReference,
+  type Lookup,
+  type Missing,
+  type Reference,
+  SHOWN_POLICY,
+  templateOf,
   valueAt,
   type ValueNames,
+  writtenOf,
 } from "./valueTemplate.ts"
 
+export const NOT_DONE: unique symbol = Symbol("NOT_DONE")
+
+/** `undefined` is a value that doesn't exist, `NOT_DONE` one that isn't there yet: a field still rendering or with an error, an output not yet published. */
 export interface FillSources {
   readonly input: (
     path: ReadonlyArray<string>,
-  ) => FieldValue | Redacted.Redacted<FieldValue> | undefined
-  readonly output: (block: BlockId, key: string) => OutputValue | undefined
+    decides: boolean,
+  ) => FieldValue | Redacted.Redacted<FieldValue> | typeof NOT_DONE | undefined
+  readonly output: (
+    block: BlockId,
+    key: string,
+    decides: boolean,
+  ) => OutputValue | typeof NOT_DONE | undefined
+}
+
+export const filledRead = <A>(read: Decided<A>, empty: A): A | typeof NOT_DONE | undefined => {
+  switch (read._tag) {
+    case "Value":
+      return read.value
+    case "Empty":
+      return empty
+    case "Waiting":
+      return NOT_DONE
+    case "Missing":
+      return undefined
+  }
 }
 
 export const viewFillSources = (input: Pick<ViewInput, "values" | "outputs">): FillSources => ({
-  input: ([name, ...keys]) =>
-    name === undefined ? undefined : valueAt(input.values.get(name), keys),
-  output: (block, key) => input.outputs.get(block)?.get(key),
+  input: ([name, ...keys], decides) => {
+    if (name === undefined || !input.values.has(name)) return undefined
+    return filledRead(decidedRead(valueAt(input.values.get(name), keys), "done", decides), "")
+  },
+  output: (block, key, decides) => {
+    const published = input.outputs.get(block)
+    return filledRead(
+      decidedRead(published?.get(key), published === undefined ? "none" : "done", decides),
+      "",
+    )
+  },
 })
 
 export interface Filled<A> {
@@ -33,22 +69,84 @@ export interface Filled<A> {
   readonly missing: ReadonlyArray<string>
 }
 
-type Item =
-  | { readonly _tag: "Text"; text: string }
-  | { readonly _tag: "Action"; readonly action: TemplateAction }
+const lookupIn =
+  (sources: FillSources, waited: Map<string, Missing>, mode: EvaluateMode): Lookup =>
+  (reference, decides) => {
+    const value =
+      reference._tag === "Input"
+        ? sources.input(reference.path, decides)
+        : sources.output(reference.block, reference.key, decides)
+    if (value === NOT_DONE) {
+      if (mode === "show") return "missing"
+      const written = writtenOf(reference)
+      waited.set(written, { source: reference, written })
+      return "waiting"
+    }
+    if (value === undefined) return "missing"
+    return Redacted.isRedacted(value)
+      ? { value: Redacted.value(value), sensitive: true }
+      : { value, sensitive: false }
+  }
+
+const shownOf = (
+  text: string,
+  sources: FillSources,
+  names: ValueNames,
+  limit: number,
+  mode: EvaluateMode = "show",
+) => {
+  const waited = new Map<string, Missing>()
+  const evaluated = evaluate(
+    templateOf(text, names === "boilerplate" ? DEFAULT_POLICY : SHOWN_POLICY),
+    lookupIn(sources, waited, mode),
+    mode,
+    limit,
+  )
+  return {
+    ...evaluated,
+    absent: evaluated.missing,
+    waited: [...waited.values()],
+    missing: [...evaluated.missing, ...waited.values()],
+  }
+}
+
+interface ReadsSensitive {
+  readonly sensitive: boolean
+}
+
+export interface FilledText extends Filled<string>, ReadsSensitive {
+  readonly absent: ReadonlyArray<Reference>
+  readonly waited: ReadonlyArray<Reference>
+}
+
+export function fillText(
+  text: string,
+  sources: FillSources,
+  names: ValueNames = "inputs",
+  mode: EvaluateMode = "show",
+): FilledText {
+  const {
+    text: value,
+    missing,
+    absent,
+    waited,
+    sensitive,
+  } = shownOf(text, sources, names, Number.POSITIVE_INFINITY, mode)
+  return {
+    value,
+    missing: missing.map(({ written }) => written),
+    absent: absent.map(({ source }) => source),
+    waited: waited.map(({ source }) => source),
+    sensitive,
+  }
+}
 
 export function fill(
   text: string,
   sources: FillSources,
   names: ValueNames = "inputs",
 ): Filled<string> {
-  const { value, missing } = filledWith(
-    text,
-    sources,
-    (part) => part,
-    names,
-    Number.POSITIVE_INFINITY,
-  )
+  const { value, missing } = fillText(text, sources, names)
   return { value, missing }
 }
 
@@ -58,8 +156,8 @@ export function fillWithin(
   names: ValueNames,
   limit: number,
 ): Filled<string> | undefined {
-  const { value, missing, over } = filledWith(text, sources, (part) => part, names, limit)
-  return over ? undefined : { value, missing }
+  const { text: value, missing, over } = shownOf(text, sources, names, limit)
+  return over ? undefined : { value, missing: missing.map(({ written }) => written) }
 }
 
 export type FilledMarkdown = Map<
@@ -90,7 +188,11 @@ export function fillMarkdown(
     values.set(at, value)
     return at
   }
-  const { value, missing } = filledWith(text, sources, hole, "inputs", Number.POSITIVE_INFINITY)
+  const filled = shownOf(text, sources, "inputs", Number.POSITIVE_INFINITY)
+  const value = filled.pieces
+    .map((piece) => (piece._tag === "Ref" ? hole(piece.text) : piece.text))
+    .join("")
+  const missing = filled.missing.map(({ written }) => written)
   if (short || !drawsAsMarkdown(text)) return { value: undefined, missing }
   const put = (node: TreeNode): TreeNode =>
     Object.fromEntries(
@@ -122,97 +224,20 @@ const HOLE_FIRST = 0xe000
 const HOLE_LAST = 0xf8ff
 const HOLES = /[\ue000-\uf8ff]/g
 
-function filledWith(
-  text: string,
+export function fillJson(
+  value: Schema.Json,
   sources: FillSources,
-  put: (value: string) => string,
-  names: ValueNames,
-  limit: number,
-): Filled<string> & { readonly over: boolean } {
-  const items = itemsOf(text, names)
-  const conditionals = paired(items)
-  trim(items, (holds) => {
-    switch (holds._tag) {
-      case "Comment":
-      case "Constant":
-        return true
-      case "Input":
-      case "Output":
-        return textOf(holds, sources) !== undefined
-      case "If":
-      case "Else":
-      case "End":
-        return conditionals
-      case "Other":
-        return false
-    }
-  })
-
-  let out = ""
-  let over = false
-  const add = (part: string) => {
-    if (out.length + part.length > limit) over = true
-    else out += part
-  }
+  mode: EvaluateMode = "show",
+): Filled<Schema.Json> & ReadsSensitive & { readonly waited: ReadonlyArray<Reference> } {
   const missing: string[] = []
-  const open: Array<{ shows: boolean; outer: boolean; taken: boolean }> = []
-  const shows = () => open.at(-1)?.shows ?? true
-  const branch = (holds: Extract<ActionHolds, { readonly _tag: "If" | "Else" | "End" }>) => {
-    if (holds._tag === "If" && !holds.elseIf) {
-      const outer = shows()
-      const taken = outer && isTrue(holds.condition, sources)
-      open.push({ shows: taken, outer, taken })
-      return
-    }
-    const at = open.at(-1)!
-    if (holds._tag === "End") open.pop()
-    else if (at.taken) at.shows = false
-    else {
-      const taken = at.outer && (holds._tag === "Else" || isTrue(holds.condition, sources))
-      at.shows = taken
-      at.taken = taken
-    }
-  }
-  for (const item of items) {
-    if (item._tag === "Text") {
-      if (shows()) add(item.text)
-      continue
-    }
-    const { holds, written } = item.action
-    switch (holds._tag) {
-      case "If":
-      case "Else":
-      case "End":
-        if (conditionals) branch(holds)
-        else if (shows()) add(written)
-        break
-      case "Comment":
-        break
-      case "Constant":
-        if (shows()) add(holds.text)
-        break
-      case "Input":
-      case "Output": {
-        if (!shows()) break
-        const value = textOf(holds, sources)
-        if (value === undefined) missing.push(written)
-        add(put(value ?? written))
-        break
-      }
-      case "Other":
-        if (shows()) add(written)
-        break
-    }
-  }
-  return { value: out, missing, over }
-}
-
-export function fillJson(value: Schema.Json, sources: FillSources): Filled<Schema.Json> {
-  const missing: string[] = []
+  const waited: Reference[] = []
+  let sensitive = false
   const walk = (at: Schema.Json): Schema.Json => {
     if (typeof at === "string") {
-      const filled = fill(at, sources)
+      const filled = fillText(at, sources, "inputs", mode)
       missing.push(...filled.missing)
+      waited.push(...filled.waited)
+      sensitive ||= filled.sensitive
       return filled.value
     }
     if (Array.isArray(at)) return at.map(walk)
@@ -220,12 +245,14 @@ export function fillJson(value: Schema.Json, sources: FillSources): Filled<Schem
       return Object.fromEntries(Object.entries(at).map(([key, entry]) => [key, walk(entry)]))
     return at
   }
-  return { value: walk(value), missing }
+  const filled = walk(value)
+  return { value: filled, missing, waited, sensitive }
 }
 
 export interface MissingIn {
   readonly prop: string
   readonly written: string
+  readonly waits?: Reference
 }
 
 export interface TemplatedIn {
@@ -237,6 +264,7 @@ export interface FilledProps<P> {
   readonly value: P
   readonly missing: ReadonlyArray<MissingIn>
   readonly templated: ReadonlyArray<TemplatedIn>
+  readonly sensitive?: ReadonlyArray<string>
 }
 
 export interface RefusedProp {
@@ -244,24 +272,40 @@ export interface RefusedProp {
   readonly message: string
 }
 
+export interface EncodedFill {
+  readonly entries: Schema.Json
+  readonly missing: ReadonlyArray<MissingIn>
+  readonly templated: ReadonlyArray<TemplatedIn>
+  readonly sensitive: ReadonlyArray<string>
+}
+
 const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1()
 
-export function fillProps<P>(
+export function fillEncodedProps<P>(
   props: Schema.Codec<P, unknown>,
   value: P,
   sources: FillSources,
   asWritten: ReadonlyArray<string> = [],
-): Result.Result<FilledProps<P>, RefusedProp> {
+  mode: EvaluateMode = "show",
+): Result.Result<EncodedFill, RefusedProp> {
   const encoded = Result.flatMap(Schema.encodeUnknownResult(props)(value), (written) =>
     Schema.decodeUnknownResult(Schema.Json)(written),
   )
   if (Result.isFailure(encoded)) return Result.fail({ prop: "", message: encoded.failure.message })
   const missing: MissingIn[] = []
   const templated: TemplatedIn[] = []
+  const sensitive: string[] = []
   const filled = (at: Schema.Json, prop: string) => {
     if (asWritten.includes(prop)) return at
-    const done = fillJson(at, sources)
-    missing.push(...done.missing.map((written) => ({ prop, written })))
+    const done = fillJson(at, sources, mode)
+    const waits = new Map(done.waited.map((reference) => [writtenOf(reference), reference]))
+    missing.push(
+      ...done.missing.map((written) => {
+        const reference = waits.get(written)
+        return reference === undefined ? { prop, written } : { prop, written, waits: reference }
+      }),
+    )
+    if (done.sensitive) sensitive.push(prop)
     const text = done.missing.length === 0 ? templateIn(done.value) : undefined
     if (text !== undefined) templated.push({ prop, text })
     return done.value
@@ -271,18 +315,66 @@ export function fillProps<P>(
     written !== null && typeof written === "object" && !Array.isArray(written)
       ? Object.fromEntries(Object.entries(written).map(([prop, at]) => [prop, filled(at, prop)]))
       : filled(written, "")
-  return Result.match(Schema.decodeUnknownResult(props)(entries), {
-    onSuccess: (decoded) => Result.succeed({ value: decoded, missing, templated }),
-    onFailure: (error) => {
-      const [first] = formatIssue(error.issue).issues
-      const [head] = first?.path ?? []
-      const prop = typeof head === "object" ? head.key : head
-      return Result.fail({
-        prop: prop === undefined ? "" : String(prop),
-        message: first?.message ?? error.message,
-      })
-    },
-  })
+  return Result.succeed({ entries, missing, templated, sensitive })
+}
+
+const refusedBy = (error: Schema.SchemaError): RefusedProp => {
+  const [first] = formatIssue(error.issue).issues
+  const [head] = first?.path ?? []
+  const prop = typeof head === "object" ? head.key : head
+  return { prop: prop === undefined ? "" : String(prop), message: first?.message ?? error.message }
+}
+
+const SENSITIVE_REFUSED = "the value it reads is not one it takes"
+
+export function fillProps<P>(
+  props: Schema.Codec<P, unknown>,
+  value: P,
+  sources: FillSources,
+  asWritten: ReadonlyArray<string> = [],
+  mode: EvaluateMode = "show",
+): Result.Result<FilledProps<P>, RefusedProp> {
+  return Result.flatMap(
+    fillEncodedProps(props, value, sources, asWritten, mode),
+    ({ entries, missing, templated, sensitive }) =>
+      Result.match(Schema.decodeUnknownResult(props)(entries), {
+        onSuccess: (decoded) =>
+          Result.succeed({
+            value: decoded,
+            missing,
+            templated,
+            ...(sensitive.length === 0 ? {} : { sensitive }),
+          }),
+        onFailure: (error) => {
+          const refused = refusedBy(error)
+          const reads =
+            refused.prop === "" ? sensitive.length > 0 : sensitive.includes(refused.prop)
+          return Result.fail(
+            mode === "use" && reads
+              ? {
+                  prop: refused.prop,
+                  message: refusalWithoutValue(props, value, sources, asWritten, refused.prop),
+                }
+              : refused,
+          )
+        },
+      }),
+  )
+}
+
+function refusalWithoutValue<P>(
+  props: Schema.Codec<P, unknown>,
+  value: P,
+  sources: FillSources,
+  asWritten: ReadonlyArray<string>,
+  prop: string,
+): string {
+  const shown = fillEncodedProps(props, value, sources, asWritten, "show")
+  if (Result.isFailure(shown)) return SENSITIVE_REFUSED
+  const again = Schema.decodeUnknownResult(props)(shown.success.entries)
+  if (Result.isSuccess(again)) return SENSITIVE_REFUSED
+  const refused = refusedBy(again.failure)
+  return refused.prop === prop ? refused.message : SENSITIVE_REFUSED
 }
 
 function templateIn(value: Schema.Json): string | undefined {
@@ -295,17 +387,6 @@ function templateIn(value: Schema.Json): string | undefined {
   return undefined
 }
 
-export function holdsReference(text: string): boolean {
-  for (const action of templateActions(text)) {
-    if (action._tag === "Unclosed") continue
-    const { holds } = action
-    if (holds._tag === "Input" || holds._tag === "Output") return true
-    if (holds._tag === "If" && operandsOf(holds.condition).some((o) => o._tag !== "Constant"))
-      return true
-  }
-  return false
-}
-
 export function jsonHoldsReference(value: Schema.Json): boolean {
   if (typeof value === "string") return holdsReference(value)
   if (Array.isArray(value)) return value.some(jsonHoldsReference)
@@ -313,122 +394,3 @@ export function jsonHoldsReference(value: Schema.Json): boolean {
     return Object.values(value).some(jsonHoldsReference)
   return false
 }
-
-export function unfilledPart(
-  text: string,
-  names: ValueNames,
-): { readonly at: number; readonly why: "unclosed" | "action" | "unpaired" } | undefined {
-  for (const action of templateActions(text, names)) {
-    if (action._tag === "Unclosed") return { at: action.start, why: "unclosed" }
-    if (action.holds._tag === "Other") return { at: action.start, why: "action" }
-  }
-  return paired(itemsOf(text, names)) ? undefined : { at: 0, why: "unpaired" }
-}
-
-export function referencesIn(text: string, names: ValueNames): ReadonlyArray<Reference> {
-  return Array.from(templateActions(text, names)).flatMap((action): ReadonlyArray<Reference> => {
-    if (action._tag === "Unclosed") return []
-    const { holds } = action
-    if (holds._tag === "Input" || holds._tag === "Output") return [holds]
-    if (holds._tag === "If")
-      return operandsOf(holds.condition).flatMap((o) => (o._tag === "Constant" ? [] : [o]))
-    return []
-  })
-}
-
-function itemsOf(text: string, names: ValueNames): Item[] {
-  const items: Item[] = []
-  let at = 0
-  for (const action of templateActions(text, names)) {
-    if (action._tag === "Unclosed") continue
-    items.push({ _tag: "Text", text: text.slice(at, action.start) }, { _tag: "Action", action })
-    at = action.end
-  }
-  items.push({ _tag: "Text", text: text.slice(at) })
-  return items
-}
-
-function paired(items: ReadonlyArray<Item>): boolean {
-  const open: boolean[] = []
-  for (const item of items) {
-    if (item._tag !== "Action") continue
-    const { holds } = item.action
-    switch (holds._tag) {
-      case "If":
-        if (!holds.elseIf) open.push(false)
-        else if (open.length === 0 || open.at(-1)) return false
-        break
-      case "Else":
-        if (open.length === 0 || open.at(-1)) return false
-        open[open.length - 1] = true
-        break
-      case "End":
-        if (open.pop() === undefined) return false
-        break
-      case "Comment":
-      case "Constant":
-      case "Input":
-      case "Output":
-      case "Other":
-        break
-    }
-  }
-  return open.length === 0
-}
-
-function trim(items: Item[], evaluated: (holds: ActionHolds) => boolean): void {
-  for (const [i, item] of items.entries()) {
-    if (item._tag !== "Action" || !evaluated(item.action.holds)) continue
-    const before = items[i - 1]
-    const after = items[i + 1]
-    if (item.action.trimBefore && before?._tag === "Text")
-      before.text = before.text.replace(/[ \t\r\n]+$/, "")
-    if (item.action.trimAfter && after?._tag === "Text")
-      after.text = after.text.replace(/^[ \t\r\n]+/, "")
-  }
-}
-
-export type Reference = Extract<ActionHolds, { readonly _tag: "Input" | "Output" }>
-
-function lookup(
-  reference: Reference,
-  sources: FillSources,
-): FieldValue | Redacted.Redacted<FieldValue> | undefined {
-  return reference._tag === "Input"
-    ? sources.input(reference.path)
-    : sources.output(reference.block, reference.key)
-}
-
-function textOf(reference: Reference, sources: FillSources): string | undefined {
-  const value = lookup(reference, sources)
-  if (value === undefined) return undefined
-  return Redacted.isRedacted(value)
-    ? maskOutput(Redacted.make(templateText(Redacted.value(value))))
-    : templateText(value)
-}
-
-function operandText(operand: Operand, sources: FillSources): string {
-  return operand._tag === "Constant" ? operand.text : (textOf(operand, sources) ?? "")
-}
-
-function operandTrue(operand: Operand, sources: FillSources): boolean {
-  if (operand._tag === "Constant") return isTemplateTrue(operand.text)
-  const value = lookup(operand, sources)
-  if (value === undefined) return false
-  return isTemplateTrue(Redacted.isRedacted(value) ? Redacted.value(value) : value)
-}
-
-function isTrue(condition: Condition, sources: FillSources): boolean {
-  switch (condition._tag) {
-    case "Set":
-      return operandTrue(condition.operand, sources)
-    case "Compare":
-      return (
-        (operandText(condition.left, sources) === operandText(condition.right, sources)) ===
-        condition.equal
-      )
-  }
-}
-
-const operandsOf = (condition: Condition): ReadonlyArray<Operand> =>
-  condition._tag === "Set" ? [condition.operand] : [condition.left, condition.right]

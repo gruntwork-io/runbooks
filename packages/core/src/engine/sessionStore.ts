@@ -15,6 +15,7 @@ import { Outcome } from "@runbooks/blocks-core/status"
 import { Identity } from "../credential/provider.ts"
 import { DocumentHash, type RunbookDocument } from "../document/document.ts"
 import { ContentHash } from "../document/contentHash.ts"
+import { TickKey } from "../document/tree.ts"
 import type { SessionDatabaseError } from "../errors/index.ts"
 import { SessionCipher } from "../services/SessionCipher.ts"
 import { type EventRow, SessionDatabase, type SessionRow } from "../services/SessionDatabase.ts"
@@ -130,6 +131,9 @@ export function savedReviewOf(reviewed: ReadonlyMap<string, Seen>): SavedReview 
 export const reviewedOf = (saved: SavedReview): ReadonlyMap<string, Seen> =>
   new Map(saved.files.map(({ path, ...seen }) => [path, seen]))
 
+export const SavedTicks = Schema.Struct({ ticks: Schema.Record(TickKey, Schema.Boolean) })
+export type SavedTicks = typeof SavedTicks.Type
+
 export const SavedOutputs = Schema.Array(
   Schema.Struct({ key: Schema.String, value: Schema.String, sensitive: Schema.Boolean }),
 )
@@ -213,6 +217,7 @@ export type Saved =
   | { readonly kind: "run"; readonly payload: SavedRun }
   | { readonly kind: "credential"; readonly payload: SavedCredential }
   | { readonly kind: "review"; readonly payload: SavedReview }
+  | { readonly kind: "ticks"; readonly payload: SavedTicks }
 export type SavedKind = Saved["kind"]
 
 const jsonOf = <S extends Schema.Top>(schema: S) =>
@@ -224,6 +229,7 @@ const markedDoneJson = jsonOf(SavedMarkedDone)
 const runJson = jsonOf(SavedRun)
 const credentialJson = jsonOf(SavedCredential)
 const reviewJson = jsonOf(SavedReview)
+const ticksJson = jsonOf(SavedTicks)
 
 function encodePayload(saved: Saved): string {
   switch (saved.kind) {
@@ -239,6 +245,8 @@ function encodePayload(saved: Saved): string {
       return Schema.encodeSync(credentialJson)(saved.payload)
     case "review":
       return Schema.encodeSync(reviewJson)(saved.payload)
+    case "ticks":
+      return Schema.encodeSync(ticksJson)(saved.payload)
   }
 }
 
@@ -271,6 +279,11 @@ function decodePayload(kind: string, json: string): Option.Option<Saved> {
       }))
     case "review":
       return Option.map(Schema.decodeUnknownOption(reviewJson)(json), (payload): Saved => ({
+        kind,
+        payload,
+      }))
+    case "ticks":
+      return Option.map(Schema.decodeUnknownOption(ticksJson)(json), (payload): Saved => ({
         kind,
         payload,
       }))
@@ -327,12 +340,29 @@ export function savedReviewIn(saved: SavedSession): Option.Option<SavedReview> {
   return Option.none()
 }
 
+export function savedTicksIn(saved: SavedSession): ReadonlyMap<TickKey, boolean> {
+  for (const { block, content } of saved.events)
+    if (block === SESSION_STATES && content._tag === "Read" && content.saved.kind === "ticks")
+      return new Map(
+        Object.entries(content.saved.payload.ticks).map(([tick, ticked]) => [
+          Schema.decodeSync(TickKey)(tick),
+          ticked,
+        ]),
+      )
+  return new Map()
+}
+
+export function savedTicksOf(ticks: ReadonlyMap<TickKey, boolean>): SavedTicks {
+  return { ticks: Object.fromEntries(ticks) }
+}
+
 export interface Resume {
   readonly values: ReadonlyMap<BlockId, SavedValues>
   readonly entered: ReadonlyMap<BlockId, SavedEntered>
   readonly markedDone: ReadonlySet<BlockId>
   readonly runs: ReadonlyMap<BlockId, SavedRun>
   readonly credentials: ReadonlyMap<BlockId, SavedCredential>
+  readonly ticks: ReadonlyMap<TickKey, boolean>
   readonly resumed: Resumed
 }
 
@@ -421,6 +451,7 @@ export function resumeOf(document: RunbookDocument, saved: SavedSession): Resume
         else runs.set(block, state.payload)
         break
       case "review":
+      case "ticks":
         break
     }
   }
@@ -454,6 +485,7 @@ export function resumeOf(document: RunbookDocument, saved: SavedSession): Resume
     markedDone,
     runs,
     credentials,
+    ticks: savedTicksIn(saved),
     resumed: {
       lastUsed: DateTime.makeUnsafe(saved.usedAt),
       problems,
@@ -474,6 +506,7 @@ export interface SessionSaver {
   ) => Effect.Effect<void, SessionDatabaseError>
   readonly drop: (block: BlockId, kind: SavedKind) => Effect.Effect<void, SessionDatabaseError>
   readonly review: (saved: SavedReview) => Effect.Effect<void, SessionDatabaseError>
+  readonly ticks: (saved: SavedTicks) => Effect.Effect<void, SessionDatabaseError>
   readonly trust: (hash: ContentHash) => Effect.Effect<void, SessionDatabaseError>
   readonly untrust: Effect.Effect<void, SessionDatabaseError>
   readonly runbookChanged: (hash: ContentHash) => Effect.Effect<void>
@@ -681,6 +714,10 @@ const make = Effect.gen(function* () {
         put,
         drop,
         review: (saved) => put(SESSION_STATES, { kind: "review", payload: saved }, {}),
+        ticks: (saved) =>
+          Object.keys(saved.ticks).length === 0
+            ? drop(SESSION_STATES, "ticks")
+            : put(SESSION_STATES, { kind: "ticks", payload: saved }, {}),
         trust: (hash) => changeRow((saved) => ({ ...saved, trusted: Option.some(hash) })),
         untrust: rowWrites.withPermit(
           Effect.suspend(() => {
@@ -833,6 +870,7 @@ export const NoSavedSessions: Layer.Layer<SessionStore> = Layer.succeed(SessionS
       put: () => Effect.void,
       drop: () => Effect.void,
       review: () => Effect.void,
+      ticks: () => Effect.void,
       trust: () => Effect.void,
       untrust: Effect.void,
       runbookChanged: () => Effect.void,

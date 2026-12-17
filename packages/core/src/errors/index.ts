@@ -117,6 +117,10 @@ export class PickPathError extends Schema.TaggedError<PickPathError>()("PickPath
   message: Schema.String,
 }) {}
 
+export class OpenFolderError extends Schema.TaggedError<OpenFolderError>()("OpenFolderError", {
+  message: Schema.String,
+}) {}
+
 export class MarkdownNotPreviewed extends Schema.TaggedError<MarkdownNotPreviewed>()(
   "MarkdownNotPreviewed",
   { reason: MarkdownRefusal, message: Schema.String },

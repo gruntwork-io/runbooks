@@ -15,6 +15,7 @@ import {
   type PlanUnit,
 } from "@runbooks/core/protocol"
 import { cn } from "@runbooks/ui/cn"
+import { CopyPath } from "@runbooks/ui/copy-path"
 import { ScriptText } from "../scriptText.tsx"
 import { ACTION_FILL, ActionLabel, KEEP_COLORS } from "./actionMarks.tsx"
 import { CopyButton } from "./copyButton.tsx"
@@ -207,7 +208,16 @@ export function UnitDetail({
           )}
         >
           {onShowInLogs && <ShowInLogsButton onClick={onShowInLogs} />}
-          <CopyButton value={unit.name} what="unit path" className={HOVER_ON_PANEL} />
+          <CopyPath
+            path={unit.name}
+            shown={markedOneLine(unit.name)}
+            label={`Copy unit path ${markedOneLine(unit.name)}`}
+            className={cn(
+              "shrink-0 cursor-pointer rounded p-1 text-muted-foreground transition-colors hover:text-foreground",
+              HOVER_ON_PANEL,
+            )}
+            iconClassName="size-3.5"
+          />
         </span>
       </div>
 

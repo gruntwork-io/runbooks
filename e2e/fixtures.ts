@@ -328,7 +328,7 @@ export async function expectCleanRunbook(
   )
   await expect(page.locator("p.failed"), "the Failed view").toHaveText([])
   await expect(
-    page.getByRole("list", { name: "Warnings" }).getByRole("listitem"),
+    page.getByRole("list", { name: "Warnings" }).locator(".issues-message"),
     "Warnings",
   ).toHaveText(warnings)
   await expect(page.locator(".unknown-parts"), "the parts the window can't show").toHaveText([])

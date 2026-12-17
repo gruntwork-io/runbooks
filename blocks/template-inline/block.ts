@@ -36,8 +36,25 @@ import {
 } from "@runbooks/core/domain/files/renderTimeLimit"
 import { writeRendered } from "@runbooks/core/domain/files/writeRendered"
 import { gitFolderPart } from "@runbooks/core/domain/git/git-folder"
-import { fill, type FillSources, viewFillSources } from "@runbooks/core/document/fill"
-import { parseValueTemplate, valueAt } from "@runbooks/core/document/valueTemplate"
+import {
+  fill,
+  filledRead,
+  fillText,
+  type FilledText,
+  type FillSources,
+  NOT_DONE,
+  viewFillSources,
+} from "@runbooks/core/document/fill"
+import {
+  decidedRead,
+  fillable,
+  references,
+  type Reference,
+  SHOWN_POLICY,
+  templateOf as filledTemplateOf,
+  valueAt,
+  writtenOf,
+} from "@runbooks/core/document/valueTemplate"
 import { LIMITS } from "@runbooks/core/protocol"
 import { hasUpPart, isAbsoluteAnywhere } from "@runbooks/core/relative-path"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
@@ -69,10 +86,9 @@ const ANY_VALUE: FillSources = { input: () => "x", output: () => "x" }
 
 const OutputPath = Schema.String.check(
   Schema.makeFilter((written: string) => {
-    const filled = fill(written, ANY_VALUE).value
-    if (filled.includes("{{"))
+    if (!fillable(filledTemplateOf(written, SHOWN_POLICY)))
       return "a path that reads values and outputs, such as {{ .inputs.Dir }}/app.yaml, and no other part of a template: Runbooks fills it in, it doesn't render it"
-    const problem = filePathProblem(filled)
+    const problem = filePathProblem(fill(written, ANY_VALUE).value)
     return problem === undefined ? undefined : `${problem}`
   }),
 ).annotate({
@@ -212,7 +228,8 @@ export const renderFile = (
 const viewData = {
   schema: RenderedFile,
   does: "render the file its template shows",
-  templates: (p: DisplayProps | TaskProps) => [p.outputPath ?? DEFAULT_FILE, templateOf(p)],
+  filledTemplates: (p: DisplayProps | TaskProps) => [p.outputPath ?? DEFAULT_FILE],
+  templates: (p: DisplayProps | TaskProps) => [templateOf(p)],
   read: renderFile,
 }
 
@@ -233,29 +250,56 @@ export const templateInlinePreview = defineDisplay({
 const failed = (message: string) => new TaskFailed({ message })
 
 const runSources = (reads: TaskReads): FillSources => ({
-  input: ([name, ...keys]) => {
-    const held = name === undefined ? undefined : reads.values.get(name)
-    return held === undefined ? undefined : valueAt(Redacted.value(held), keys)
+  input: ([name, ...keys], decides) => {
+    if (name === undefined) return undefined
+    const held = reads.values.get(name)
+    const pending = reads.pending?.has(name) === true
+    if (held === undefined) return pending ? NOT_DONE : undefined
+    return filledRead(
+      decidedRead(valueAt(Redacted.value(held), keys), pending ? "notDone" : "done", decides),
+      "",
+    )
   },
-  output: (block, key) => {
-    const value = reads.outputs.get(block)?.get(key)
-    return value === undefined ? undefined : Redacted.value(value)
+  output: (block, key, decides) => {
+    const published = reads.outputs.get(block)
+    const value = published?.get(key)
+    return filledRead(
+      decidedRead(
+        value === undefined ? undefined : Redacted.value(value),
+        published === undefined ? "notDone" : "done",
+        decides,
+      ),
+      "",
+    )
   },
 })
+
+const unreadMessage = (
+  { absent, waited }: FilledText,
+  redacted: (text: string) => string,
+): string => {
+  const named = (reads: ReadonlyArray<Reference>) =>
+    reads.map((reference) => inlineCode(redacted(writtenOf(reference)))).join(", ")
+  const parts = [
+    ...(absent.length === 0 ? [] : [`${named(absent)}, which has no value`]),
+    ...(waited.length === 0 ? [] : [`${named(waited)}, which is not done`]),
+  ]
+  return `The file's path reads ${parts.join(" and ")}.`
+}
 
 const writtenNames = (
   p: TaskProps,
 ): Result.Result<ReadonlyArray<WrittenName<TaskProps>>, never> => {
   const text = p.outputPath ?? DEFAULT_FILE
-  const parsed = parseValueTemplate(text)
-  const reads = (Result.isFailure(parsed) ? [] : parsed.success).flatMap((part): NameRead[] => {
-    if (part._tag !== "Reference") return []
-    const written = part.written.replace(/^\{\{-?|-?\}\}$/g, "").trim()
-    const { source } = part
-    if (source._tag === "Output") return [{ written, source }]
-    const [name] = source.path
-    return name === undefined ? [] : [{ written, source: { _tag: "Input", name } }]
-  })
+  const reads = references(filledTemplateOf(text, SHOWN_POLICY)).flatMap(
+    ({ reference, asWritten }): NameRead[] => {
+      if (asWritten) return []
+      const written = writtenOf(reference)
+      if (reference._tag === "Output") return [{ written, source: reference }]
+      const [name] = reference.path
+      return name === undefined ? [] : [{ written, source: { _tag: "Input", name } }]
+    },
+  )
   return Result.succeed(reads.length === 0 ? [] : [{ text, prop: "outputPath", reads }])
 }
 
@@ -276,8 +320,10 @@ const renderGenerated = Effect.fnUntraced(function* (
 ): Effect.fn.Return<void, TaskError, FileSystem | BoilerplateRenderer> {
   const fs = yield* FileSystem
   const renderer = yield* BoilerplateRenderer
-  const name = fill(p.outputPath ?? DEFAULT_FILE, runSources(reads)).value
+  const filled = fillText(p.outputPath ?? DEFAULT_FILE, runSources(reads), "inputs", "use")
   const redacted = (text: string) => withoutSensitiveValues(text, reads)
+  if (filled.missing.length > 0) return yield* failed(unreadMessage(filled, redacted))
+  const name = filled.value
   const shown = redacted(name)
   const problem = filePathProblem(name, redacted)
   if (problem !== undefined) {
@@ -335,6 +381,7 @@ export const templateInlineFile = defineTask({
   runbookFiles: () => [],
   provides: ["run"],
   effects: ["files"],
+  filled: ["outputPath"],
   outputs: () => ({}),
   paths: (p) => ({
     output:

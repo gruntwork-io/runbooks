@@ -53,6 +53,8 @@ Task lists:
 - [ ] Another task
 ```
 
+A tick you make on a task-list item is saved with the [session](/commands/sessions/#the-sessions-history), and comes back when you open the session again. Runbooks finds the item by its text, the heading above it and the text of the items it is nested under, so editing an item's text clears its tick, and so does moving it to another section or renaming that heading. Two items with the same text under the same heading keep their ticks in the order they are written. A tick counts toward no [progress](/authoring/blocks/#progress), and an agent can read it but not set it.
+
 ### Links
 
 ```markdown
@@ -193,6 +195,18 @@ MDX reads HTML as JSX, so it follows JSX's rules rather than HTML's:
 - Write comments as `{/* comment */}`. An HTML comment, `<!-- comment -->`, fails to compile.
 
 Because Runbooks never runs JavaScript from your `runbook.mdx`, elements and props that load scripts, load or embed other documents or inject raw HTML are rejected with an error. These include `<script>`, `<iframe>`, `<object>`, `<embed>`, `<meta>`, `<base>`, `<link>`, custom elements such as `<my-widget>`, namespaced elements such as `<svg:script>`, `dangerouslySetInnerHTML`, `srcDoc` and `javascript:` URLs in props, links and images. A `<style>` element is rejected too, because its CSS would restyle the whole app window; use the `style` prop instead, which keeps the properties [below](#styles). See the [execution security model](/security/execution-model/) for the full list.
+
+### Collapsible sections
+
+A `<details>` element is a section the reader opens. Its `<summary>` is its heading, and the rest is its content. Write the `<summary>` on a line of its own, as on GitHub, or on the line of `<details>`. Either way, leave a blank line after the `<summary>`, so the content is read as markdown:
+
+```mdx
+<details><summary>Show the advanced options</summary>
+
+Content, with **markdown** and blocks.
+
+</details>
+```
 
 ### Styles
 

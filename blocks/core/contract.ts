@@ -218,6 +218,7 @@ interface BlockBase<P> {
   readonly runbookFilesFrom?: (p: P, texts: RunbookTexts) => ReadonlyArray<RunbookPath>
   readonly ignoredSettings?: (p: P, texts: RunbookTexts) => ReadonlyArray<IgnoredSetting>
   readonly runbookFileNoun?: string
+  readonly outputsProp?: (p: P) => (keyof P & string) | undefined
 }
 
 const Place = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
@@ -338,6 +339,7 @@ export interface SensitiveReads {
 
 export interface TaskReads {
   readonly values: TaskValues
+  readonly pending?: ReadonlySet<string>
   readonly outputs: BlockOutputs
   readonly sensitive: SensitiveReads
   readonly files: RunbookTexts
@@ -451,6 +453,7 @@ interface TaskInputOwn<N extends string, C extends string> extends TaskReads {
   readonly envSources: ReadonlyMap<string, BlockId>
   readonly answer: Option.Option<C>
   readonly rendered?: RenderedOutput
+  readonly findings?: Schema.Json
 }
 
 export type ResumedCheck =
@@ -460,6 +463,8 @@ export type ResumedCheck =
 export interface ResumedRun {
   readonly env: RunEnv
   readonly repository: Option.Option<RepositoryRef>
+  readonly findings?: Schema.Json
+  readonly namedRepository?: RepositoryRef
 }
 
 export type TaskEvent<K extends string, F = never> =
@@ -506,6 +511,8 @@ export interface ViewData<P, V, R> {
   readonly schema: Schema.Codec<V, Schema.Json>
   readonly does: string
   readonly templates?: (p: P) => ReadonlyArray<string>
+  /** The texts Runbooks fills in itself, which `templates` leaves to Boilerplate. */
+  readonly filledTemplates?: (p: P) => ReadonlyArray<string>
   readonly read: (p: P, input: ViewInput) => Effect.Effect<V, never, R>
 }
 
@@ -646,6 +653,7 @@ export interface TaskBlock<
   readonly timeLimit?: (p: P) => number | undefined
   readonly exclusive?: (p: P) => boolean
   readonly freshPath?: true
+  readonly filled?: ReadonlyArray<StringPropOf<P>>
   readonly run: (p: P, input: TaskInput<N, C, G>) => Stream.Stream<TaskEvent<K, F>, TaskError, R>
   readonly renderOutput?: "output" extends N
     ? (p: P, reads: TaskReads, into: string) => Effect.Effect<void, TaskError, R>
@@ -683,6 +691,7 @@ export interface CredentialRequest {
   readonly offersChange?: boolean
   readonly changeFixedFor?: { readonly [level: string]: ReadonlyArray<string> }
   readonly levelLooks?: { readonly [level: string]: LevelLook }
+  readonly levelHints?: { readonly [level: string]: string }
   readonly nothingFoundHint?: string
 }
 
@@ -961,6 +970,7 @@ export const BEFORE_TRUST = {
   runbookFilesFrom: true,
   ignoredSettings: true,
   outputs: true,
+  outputsProp: true,
   fields: true,
   paths: true,
   writtenNames: true,
@@ -973,6 +983,7 @@ export const BEFORE_TRUST = {
   checkResumed: false,
   ask: false,
   templates: true,
+  filledTemplates: true,
   read: false,
   answer: false,
   viewValues: true,

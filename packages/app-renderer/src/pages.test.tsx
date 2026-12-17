@@ -162,6 +162,7 @@ function page(
     act: () => Effect.succeed(undefined),
     enterOutput: () => Effect.succeed(undefined),
     markDone: () => Effect.succeed(undefined),
+    tick: () => Effect.void,
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),
     trust: () => Effect.void,

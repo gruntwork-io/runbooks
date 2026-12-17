@@ -4,6 +4,8 @@ import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { ConfigError } from "@runbooks/core/document/configError"
 import { MARK_PATTERN, markedOneLine } from "@runbooks/core/document/invisible"
+import { parseRunbook } from "@runbooks/core/document/parse"
+import { configErrors } from "@runbooks/core/test-utils/configErrors"
 import { FileReadError } from "@runbooks/core/errors"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
@@ -928,6 +930,40 @@ describe("DirPicker", () => {
         expect(textOf(filled?.markdown?.pathLabelDescription)).toBe("Deploys prod")
       }),
     )
+  })
+
+  describe("suggests the repository's id, written as the prop that takes it", () => {
+    const suggestionsOf = (runbook: string): ReadonlyArray<string | undefined> => {
+      const parsed = parseRunbook(
+        runbook,
+        { ...TOY_REGISTRY, DirPicker: dirPicker },
+        {
+          file: RUNBOOK,
+          appVersion: "0.31.0",
+        },
+      )
+      const problems = [
+        ...configErrors(parsed),
+        ...(parsed._tag === "Invalid" ? parsed.warnings : parsed.document.warnings),
+      ]
+      return problems.map((problem) => problem.suggestion)
+    }
+    const CLONE = '<Clone id="repo" url="https://example.com/live.git" />'
+
+    it("for a prop of another name that names it, such as `repository`", () => {
+      expect(
+        suggestionsOf(
+          `${CLONE}\n\n<DirPicker title="Pick a folder" id="target" rootDir="." repository="repo" />`,
+        ),
+      ).toEqual(['gitCloneId="repo"'])
+    })
+
+    it("for a prop that names a block that gives no repository, none", () => {
+      const [suggestion] = suggestionsOf(
+        '<Run id="repo" command="true" />\n\n<DirPicker title="Pick a folder" id="target" rootDir="." repository="repo" />',
+      )
+      expect(suggestion).not.toBe('gitCloneId="repo"')
+    })
   })
 
   it("refuses a `gitCloneId` that names no block, or one that makes no repository", async () => {

@@ -94,6 +94,7 @@ function page(view: BlockView, instructionMode = false, said?: string) {
     act: (_, request) => Effect.sync(() => (asked.push(request), undefined)),
     enterOutput: () => Effect.succeed(undefined),
     markDone: () => Effect.succeed(undefined),
+    tick: () => Effect.void,
     enter: (_, values) =>
       Effect.sync(() => {
         asked.push({ _tag: "SetValues", values })

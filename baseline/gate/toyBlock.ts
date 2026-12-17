@@ -9,8 +9,8 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { Schema } from "effect"
-import { BlockClass } from "@runbooks/blocks-core/contract"
+import { Option, Schema } from "effect"
+import { BlockClass, BlockId } from "@runbooks/blocks-core/contract"
 import { isAlias, isChooser, type Registry } from "@runbooks/blocks-core/registry"
 import { appVersion } from "@runbooks/cli/appVersion"
 import { TestReport } from "@runbooks/cli/contract"
@@ -20,6 +20,8 @@ import { parseRunbook } from "@runbooks/core/document/parse"
 import { describeVerdict, testFilesOf, type Verdict, verdictOf, verdictPassed } from "./fixtures.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
+
+const decodeBlockId = Schema.decodeUnknownOption(BlockId)
 
 export const TOYS_FOLDER = path.join(import.meta.dir, "toys")
 
@@ -104,7 +106,10 @@ export function toyBlockIn(
     return {
       givesOutputs: ofIt.some(([, target]) => (target.outputs?.length ?? 0) > 0),
       blocked: testFile.tests.some(({ steps }) =>
-        (steps ?? []).some(({ block, expect }) => ids.has(block) && expect === "blocked"),
+        (steps ?? []).some(({ block, expect }) => {
+          const id = decodeBlockId(block)
+          return Option.isSome(id) && ids.has(id.value) && expect === "blocked"
+        }),
       ),
     }
   })

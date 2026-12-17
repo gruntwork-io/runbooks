@@ -95,6 +95,7 @@ function page(
     act: () => Effect.succeed(undefined),
     enterOutput: () => Effect.succeed(undefined),
     markDone: () => Effect.succeed(undefined),
+    tick: () => Effect.void,
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: (asked, approval, approve) =>
       Effect.suspend(() => {
@@ -199,6 +200,26 @@ describe("an agent's request in its block's frame", () => {
       { block: placed("credential") },
     )
     expect(request()?.textContent).toContain("None")
+  })
+
+  it("names the target an agent's ChooseTarget or SignInTo is for by the masked name and ID the engine sent, with no value of its own", () => {
+    for (const action of ["ChooseTarget", "SignInTo"]) {
+      page(
+        viewOf(
+          {
+            approval: "a-1",
+            action,
+            target: { level: "account", id: "<redacted>", name: "Held <redacted>" },
+          },
+          { class: "credential" },
+        ),
+        { block: placed("credential") },
+      )
+      expect(request()?.querySelector(".block-approval-target dd:last-of-type")?.textContent).toBe(
+        "Held <redacted> (<redacted>)",
+      )
+      cleanup()
+    }
   })
 
   it("says an agent's Update writes the changes the block shows, and nothing once a file there changes", () => {

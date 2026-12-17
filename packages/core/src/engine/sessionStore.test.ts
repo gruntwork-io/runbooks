@@ -30,6 +30,7 @@ import {
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { shapeOf } from "../test-utils/schemaShape.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { TickKey } from "../document/tree.ts"
 import { GeneratedHash, LIMITS, SessionId, SessionsUnreadable } from "./protocol.ts"
 import { MAX_RUN_LOG_CHARS } from "./session.ts"
 import {
@@ -61,8 +62,11 @@ import {
   savedFilesOf,
   savedLogOf,
   SavedReview,
+  SavedTicks,
   savedReviewIn,
   savedReviewOf,
+  savedTicksIn,
+  savedTicksOf,
   type SavedSession,
   reviewedOf,
   SessionStore,
@@ -984,6 +988,7 @@ describe("the saved state's schemas", () => {
     run: SavedRun,
     credential: SavedCredential,
     review: SavedReview,
+    ticks: SavedTicks,
   }
   const SHAPES: Readonly<Record<number, { readonly [kind in SavedKind]: string }>> = {
     2: {
@@ -993,6 +998,7 @@ describe("the saved state's schemas", () => {
       run: "cf624ab7faf0b8e9",
       credential: "d516b932eca4cddd",
       review: "b7afed120cf31e3f",
+      ticks: "18b11b6ff0410685",
     },
   }
 
@@ -1308,6 +1314,17 @@ describe("the rows version 2 saved", () => {
         json: `{"files":[${Array.from({ length: 3000 }, (_, n) => `{"path":"/work/f${n}.tf","hash":"${"b".repeat(64)}"}`).join(",")}]}`,
       },
     ],
+    ticks: [
+      { title: "no ticks", json: '{"ticks":{}}' },
+      {
+        title: "an item ticked and an item unticked",
+        json: '{"ticks":{"0123456789abcdef":true,"fedcba9876543210":false}}',
+      },
+      {
+        title: "three thousand items",
+        json: `{"ticks":{${Array.from({ length: 3000 }, (_, n) => `"${n.toString(16).padStart(16, "0")}":${n % 2 === 0}`).join(",")}}}`,
+      },
+    ],
   }
 
   const savedOf = (kind: SavedKind, { json, run }: Golden): Saved =>
@@ -1424,6 +1441,86 @@ describe("the files a run touched, saved", () => {
       files: four,
       filesTruncated: true,
     })
+  })
+})
+
+describe("the task-list ticks of a session, saved", () => {
+  const key = (letter: string) => Schema.decodeSync(TickKey)(letter.repeat(16))
+  const sessionOf = (events: ReadonlyArray<SavedEvent>): SavedSession => ({
+    id: ID,
+    runbook: RUNBOOK,
+    name: "brave-badger",
+    createdAt: 0,
+    usedAt: 0,
+    finishedAt: Option.none(),
+    launchedFrom: Option.none(),
+    trusted: Option.none(),
+    nextSequence: 0,
+    events,
+  })
+
+  it("are the session's own: under no block, in place of the last, read back with each item's box, and a row of none dropped", async () => {
+    const database = memorySessionDatabase()
+    const first = new Map([[key("a"), true]])
+    const second = new Map([
+      [key("b"), true],
+      [key("c"), false],
+    ])
+    const { result } = await withStore(
+      Effect.gen(function* () {
+        const saver = yield* keep()
+        yield* saver.ticks(savedTicksOf(first))
+        yield* saver.ticks(savedTicksOf(second))
+        return resumable(yield* (yield* SessionStore).latest(RUNBOOK))
+      }),
+      { database },
+    )
+    expect(database.events().map(({ block, kind }) => [block, kind])).toEqual([["", "ticks"]])
+    expect(Option.map(result, savedTicksIn)).toEqual(Option.some(second))
+    await withStore(
+      Effect.flatMap(keep(), (saver) => saver.ticks(savedTicksOf(new Map()))),
+      { database },
+    )
+    expect(database.events()).toEqual([])
+  })
+
+  it("are none read back from a session that saved none, from a newer version, or under a block", () => {
+    const event = (block: string, content: SavedEvent["content"]): SavedEvent => ({
+      block,
+      kind: "ticks",
+      version: SAVED_SESSION_VERSION,
+      runbookHash: hashOf("a"),
+      fileHashes: {},
+      content,
+    })
+    const saved: Saved = { kind: "ticks", payload: { ticks: { [key("a")]: true } } }
+    expect(savedTicksIn(sessionOf([]))).toEqual(new Map())
+    expect(savedTicksIn(sessionOf([event("", { _tag: "Newer" })]))).toEqual(new Map())
+    expect(savedTicksIn(sessionOf([event("", { _tag: "Unreadable" })]))).toEqual(new Map())
+    expect(savedTicksIn(sessionOf([event("form", { _tag: "Read", saved })]))).toEqual(new Map())
+    expect(savedTicksIn(sessionOf([event("", { _tag: "Read", saved })]))).toEqual(
+      new Map([[key("a"), true]]),
+    )
+  })
+
+  it("reads from a row only the entries whose key is one", async () => {
+    const database = memorySessionDatabase()
+    await withStore(keep(), { database })
+    database.put(
+      row({
+        block: "",
+        kind: "ticks",
+        version: 2,
+        payload: testCiphertext(
+          `{"ticks":{"not-a-key":true,"${"d".repeat(16)}":false,"${"E".repeat(16)}":true}}`,
+        ),
+      }),
+    )
+    const { result } = await withStore(
+      Effect.flatMap(SessionStore, (store) => Effect.map(store.latest(RUNBOOK), resumable)),
+      { database },
+    )
+    expect(Option.map(result, savedTicksIn)).toEqual(Option.some(new Map([[key("d"), false]])))
   })
 })
 
@@ -1807,6 +1904,7 @@ describe("resuming a saved session", () => {
         [blockId("check"), FAILED.payload],
       ]),
       credentials: new Map([[blockId("cloud"), LOGIN.payload]]),
+      ticks: new Map(),
       resumed: { lastUsed: DateTime.makeUnsafe(86_400_000), problems: [] },
     })
   })

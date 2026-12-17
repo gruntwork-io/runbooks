@@ -1,4 +1,4 @@
-import { Cause, Effect, Queue, Stream } from "effect"
+import { Cause, Effect, Queue, Schema, Stream } from "effect"
 import {
   type BlockView,
   type DocumentView,
@@ -10,6 +10,7 @@ import {
   type SessionId,
   type SessionView,
   type ShownView,
+  TickKey,
   type TrustState,
   type Unwatched,
 } from "@runbooks/core/protocol"
@@ -20,6 +21,8 @@ import { makeStore, type Store } from "./store.ts"
 
 type BlockId = BlockView["block"]
 
+const toTick = Schema.decodeSync(TickKey)
+
 export interface Live {
   readonly blocks: ReadonlyMap<string, BlockView>
   readonly document?: DocumentView
@@ -29,6 +32,7 @@ export interface Live {
   readonly reloadHeld?: ReloadHeld
   readonly unwatched?: Unwatched
   readonly notSaved?: NotSaved
+  readonly ticks?: ReadonlyMap<TickKey, boolean>
   readonly name?: string
   readonly opened?: Opened
   readonly ended?: string
@@ -46,6 +50,7 @@ interface Stale {
   held: { readonly now: ReloadHeld | undefined } | undefined
   unwatched: Unwatched | undefined
   notSaved: { readonly now: NotSaved | undefined } | undefined
+  readonly ticks: Array<readonly [TickKey, boolean]>
   name: string | undefined
   closed: boolean
 }
@@ -117,6 +122,9 @@ function mark(
       return
     case "SessionRenamed":
       stale.name = event.name
+      return
+    case "TickChanged":
+      stale.ticks.push([event.tick, event.ticked])
       return
     default: {
       const unhandled: never = event
@@ -209,6 +217,7 @@ export const follow = (
   let held: ReloadHeld | undefined
   let unwatched: Unwatched | undefined
   let notSaved: NotSaved | undefined
+  let ticks: ReadonlyMap<TickKey, boolean> = new Map()
   let name: string | undefined
   let openedAs: Opened | undefined
   const take = (view: SessionView) => {
@@ -217,6 +226,9 @@ export const follow = (
     held = view.reloadHeld
     unwatched = view.unwatched
     notSaved = view.notSaved
+    ticks = new Map(
+      Object.entries(view.ticks ?? {}).map(([tick, ticked]) => [toTick(tick), ticked]),
+    )
     name = view.name
   }
   const show = (ended?: string) =>
@@ -229,6 +241,7 @@ export const follow = (
       ...(held === undefined ? {} : { reloadHeld: held }),
       ...(unwatched === undefined ? {} : { unwatched }),
       ...(notSaved === undefined ? {} : { notSaved }),
+      ...(ticks.size === 0 ? {} : { ticks }),
       ...(name === undefined ? {} : { name }),
       ...(openedAs === undefined ? {} : { opened: openedAs }),
       ...(ended === undefined ? {} : { ended }),
@@ -279,6 +292,7 @@ export const follow = (
           held: undefined,
           unwatched: undefined,
           notSaved: undefined,
+          ticks: [],
           name: undefined,
           closed: false,
         }
@@ -318,6 +332,7 @@ export const follow = (
           unwatched = stale.unwatched ?? unwatched
           if (stale.notSaved !== undefined) notSaved = stale.notSaved.now
           name = stale.name ?? name
+          if (stale.ticks.length > 0) ticks = new Map([...ticks, ...stale.ticks])
         }
         instructionMode = mode
         closed ||= stale.closed

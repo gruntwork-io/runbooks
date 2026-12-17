@@ -109,7 +109,7 @@ test.describe("the window's title bar", () => {
         "Walk the document: no-drag",
         "Copy session name: no-drag",
         expect.stringMatching(/^Rename session [a-z-]+: no-drag$/),
-        "Copy session directory: no-drag",
+        "Open session directory: no-drag",
         "0 of 1 step done: no-drag",
         "Menu: no-drag",
       ],
@@ -147,7 +147,7 @@ test.describe("the window's title bar", () => {
     const shown = await boxOf(name)
     expect(shown.x).toBeGreaterThan(logo.x + logo.width)
     expect(shown.x + shown.width).toBeLessThan(menu.x)
-    const folderButton = await boxOf(banner.getByRole("button", { name: "Copy session directory" }))
+    const folderButton = await boxOf(banner.getByRole("button", { name: "Open session directory" }))
     expect(folderButton.x + folderButton.width).toBeLessThan(menu.x)
     expect(await name.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true)
     await expect(name).toHaveAttribute("title", path.basename(folder))
@@ -168,7 +168,7 @@ test.describe("the window's title bar", () => {
     await expect(menuOf(page)).toBeHidden()
     await expect(banner.getByTestId("runbook-name")).toBeHidden()
     await expect(banner.getByTestId("session-name")).toBeVisible()
-    await expect(banner.getByRole("button", { name: "Copy session directory" })).toBeVisible()
+    await expect(banner.getByRole("button", { name: "Open session directory" })).toBeVisible()
   })
 
   test("colors the window by the theme, from launch and at each change", async ({ launch }) => {

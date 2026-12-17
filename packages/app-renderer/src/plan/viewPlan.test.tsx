@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import type { PlanSummary, PlanUnit } from "@runbooks/core/protocol"
 import { fixturePlan, recordedSummaries, type PlanDirFile } from "../test-utils/recordedPlans.ts"
+import type { ReactNode } from "react"
+import { PathCopyingContext } from "@runbooks/ui/copy-path"
 import { installClipboard, installDom } from "../testDom.ts"
 
 const uninstall = installDom()
@@ -12,6 +14,11 @@ const { act, cleanup, fireEvent, render, screen, waitFor, within } =
 const { userEvent } = await import("@testing-library/user-event")
 const { ViewPlan } = await import("./viewPlan.tsx")
 const { classesOf, nameOf, textOf } = await import("../test-utils/domText.ts")
+const { pathCopying } = await import("../system/pathCopying.ts")
+
+const wrapper = ({ children }: { readonly children: ReactNode }) => (
+  <PathCopyingContext value={pathCopying("linux")}>{children}</PathCopyingContext>
+)
 afterEach(cleanup)
 
 beforeEach(() => void installClipboard())
@@ -112,7 +119,7 @@ const propsOf = (plan: PlanSummary, logs: readonly LogEntry[] = LOGS) => ({
 function renderPlan(plan: PlanSummary = stack(), logs: readonly LogEntry[] = LOGS) {
   const props = propsOf(plan, logs)
   const user = userEvent.setup()
-  const view = render(<ViewPlan {...props} />)
+  const view = render(<ViewPlan {...props} />, { wrapper })
   return { ...view, user, onShowInLogs: props.onShowInLogs }
 }
 
@@ -152,7 +159,7 @@ const queryDetail = (name: string) => screen.queryByRole("region", { name })
 async function sayingAfterCopy(ms: number) {
   jest.useFakeTimers()
   try {
-    render(<ViewPlan {...propsOf(stack())} />)
+    render(<ViewPlan {...propsOf(stack())} />, { wrapper })
     fireEvent.click(unitRow("subscriptions/staging"))
     const copy = within(detail("subscriptions/staging")).getByRole("button", {
       name: "Copy unit path subscriptions/staging",
@@ -161,9 +168,9 @@ async function sayingAfterCopy(ms: number) {
       fireEvent.click(copy)
     })
     const says = () =>
-      screen
-        .queryAllByRole("tooltip")
-        .map((t) => t.textContent)
+      within(detail("subscriptions/staging"))
+        .queryAllByRole("status")
+        .map((status) => status.textContent)
         .join("")
     const done = says()
     act(() => {
@@ -3153,15 +3160,32 @@ describe("ViewPlan", () => {
       expect(await navigator.clipboard.readText()).toBe("subscriptions/staging")
     })
 
-    it("says what a copy button copies on hover", async () => {
+    it("says on the unit path's copy button what a click copies and what it is as written", async () => {
       const { user } = renderPlan()
       const unit = await openUnit(user, "subscriptions/staging")
-      await user.hover(
-        within(unit).getByRole("button", { name: "Copy unit path subscriptions/staging" }),
-      )
-      expect(textOf(await screen.findByRole("tooltip"))).toBe(
-        "Copy unit path subscriptions/staging",
-      )
+      expect(
+        within(unit)
+          .getByRole("button", { name: "Copy unit path subscriptions/staging" })
+          .getAttribute("title"),
+      ).toBe("Copy for a shell. As written: subscriptions/staging")
+    })
+
+    it("quotes a unit path for a shell when it holds a space, and copies it as written from the right-click menu", async () => {
+      const spaced: PlanUnit = {
+        name: "my unit",
+        planned: true,
+        counts: { add: 1, change: 0, destroy: 0, replace: 0, import: 0, forget: 0, move: 0 },
+        resources: [{ address: "a.b", action: "create", attributes: [] }],
+        outputs: [],
+      }
+      const { user } = renderPlan({ totals: spaced.counts, units: [spaced] })
+      const unit = await openUnit(user, "my unit")
+      const copy = within(unit).getByRole("button", { name: "Copy unit path my unit" })
+      await user.click(copy)
+      expect(await navigator.clipboard.readText()).toBe("'my unit'")
+      fireEvent.contextMenu(copy)
+      await user.click(screen.getByRole("menuitem", { name: "Copy path as written" }))
+      expect(await navigator.clipboard.readText()).toBe("my unit")
     })
 
     it("says it copied, with a check mark, for a moment after the pointer has left", async () => {
@@ -3189,26 +3213,23 @@ describe("ViewPlan", () => {
         name: "Copy unit path subscriptions/staging",
       })
       await user.click(copy)
-      await user.unhover(copy)
-      expect(textOf(await screen.findByRole("tooltip"))).toBe(
-        "subscriptions/staging was not copied: Document is not focused.",
-      )
+      expect(await screen.findByText("Not copied: Document is not focused.")).toBeDefined()
       expect(classesOf(copy.querySelector("svg"))).not.toContain("text-success")
     })
   })
 
   describe("how long a copy button says what its copy came to", () => {
-    it("says it copied for a second and a half, then says nothing", async () => {
-      const { done, before, at } = await sayingAfterCopy(1500)
-      expect(done).toBe("Copied subscriptions/staging")
-      expect(before).toBe("Copied subscriptions/staging")
+    it("says the unit path copied for two seconds, then says nothing", async () => {
+      const { done, before, at } = await sayingAfterCopy(2000)
+      expect(done).toBe("Copied")
+      expect(before).toBe("Copied")
       expect(at).toBe("")
     })
 
     it("says why the clipboard took nothing for six seconds, then says nothing", async () => {
       installClipboard(() => Promise.reject(new Error("Document is not focused.")))
       const { done, before, at } = await sayingAfterCopy(6000)
-      const says = "subscriptions/staging was not copied: Document is not focused."
+      const says = "Not copied: Document is not focused."
       expect(done).toBe(says)
       expect(before).toBe(says)
       expect(at).toBe("")
