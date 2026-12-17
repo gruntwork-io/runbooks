@@ -90,7 +90,6 @@ const isBranchExists = (failure: GitFailure): boolean => {
     case "repositoryNotFound":
     case "dubiousOwnership":
     case "objectsMissing":
-    case "sparseUnsupported":
     case "other":
       return false
   }
