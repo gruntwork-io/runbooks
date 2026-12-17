@@ -2,6 +2,8 @@ import {
   BookMarked,
   BookOpen,
   Bug,
+  Clock,
+  FileCode,
   Hash,
   ListChecks,
   type LucideIcon,
@@ -11,6 +13,8 @@ import {
   Settings2,
   SquareTerminal,
   Sun,
+  User,
+  Zap,
 } from "lucide-react"
 import {
   DOCS_URL,
@@ -134,6 +138,28 @@ export const THEMES: ReadonlyArray<{
 ]
 
 export const INSTRUCTION_MODE_NAME = "Instruction mode"
+
+export const AUTO_ACCEPT_NAME = "Auto-accept"
+
+export const EDITED_FILES_NAME = "For a file you changed"
+
+export const EDITED_FILES: ReadonlyArray<{
+  readonly value: Settings["editedFiles"]
+  readonly name: string
+  readonly icon: LucideIcon
+  readonly keywords: ReadonlyArray<string>
+  readonly isDefault?: true
+}> = [
+  {
+    value: "template",
+    name: "Always use the template's",
+    icon: FileCode,
+    keywords: ["template", "overwrite", "edited"],
+    isDefault: true,
+  },
+  { value: "mine", name: "Always use mine", icon: User, keywords: ["keep", "edited"] },
+  { value: "ask", name: "Ask me", icon: Clock, keywords: ["hold", "choose", "edited"] },
+]
 
 const capitalized = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1)
 
@@ -282,6 +308,26 @@ const appearanceCommands: CommandSource = ({ settings, changeSettings }) => [
     disabled: settings === undefined,
     run: () => changeSettings({ instructionMode: settings?.instructionMode !== true }),
   },
+  {
+    _tag: "Action",
+    id: "autoAccept",
+    group: "Appearance",
+    label: `${settings?.autoAccept === true ? "Turn off" : "Turn on"} ${AUTO_ACCEPT_NAME}`,
+    icon: Zap,
+    keywords: ["template", "files", "write", "accept"],
+    disabled: settings === undefined,
+    run: () => changeSettings({ autoAccept: settings?.autoAccept !== true }),
+  },
+  ...EDITED_FILES.map(({ value, name, icon, keywords }): Action => ({
+    _tag: "Action",
+    id: `editedFiles${capitalized(value)}`,
+    group: "Appearance",
+    label: `${EDITED_FILES_NAME}: ${name}`,
+    icon,
+    keywords,
+    current: settings?.editedFiles === value,
+    run: () => changeSettings({ editedFiles: value }),
+  })),
 ]
 
 const helpCommands: CommandSource = ({ openInBrowser }) => [
