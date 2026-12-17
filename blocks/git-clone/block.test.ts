@@ -5519,6 +5519,7 @@ describe("a clone or a push the host refused access to", () => {
           }),
       values: new Map([["gitUrl", Redacted.make<FieldValue>(url)]]),
       outputs: new Map(),
+      sensitive: { values: new Set(), outputs: new Map() },
       files: new Map(),
       fileBytes: new Map(),
       envSources: new Map(),

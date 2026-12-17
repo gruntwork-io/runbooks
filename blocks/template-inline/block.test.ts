@@ -1552,6 +1552,7 @@ describe("TemplateInline's file path, filled at a run", () => {
           const given: TaskReads = {
             values: new Map(),
             outputs: new Map(),
+            sensitive: { values: new Set(), outputs: new Map() },
             files: new Map(),
             fileBytes: new Map(),
             ...reads,
@@ -1584,6 +1585,7 @@ describe("TemplateInline's file path, filled at a run", () => {
             {
               values: new Map(),
               outputs: new Map(),
+              sensitive: { values: new Set(), outputs: new Map() },
               files: new Map(),
               fileBytes: new Map(),
               ...reads,
