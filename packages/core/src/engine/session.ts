@@ -2367,7 +2367,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   let heldFiles = options.runbook.files
   const disk = new Map<RunbookPath, FileFact>()
   let reloadHold:
-    | { readonly _tag: "Refused"; readonly why: Exclude<ReloadHeld, { readonly _tag: "Running" }> }
+    | {
+        readonly _tag: "Refused"
+        readonly why: Exclude<ReloadHeld, { readonly _tag: "Running" }>
+        readonly files: ReloadFilesFrom
+        readonly by: ReloadBy
+      }
     | {
         readonly _tag: "Waiting"
         readonly read: ParsedRunbook
@@ -6052,10 +6057,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     byNow: ReloadBy,
   ): Effect.Effect<RunbookReload> =>
     Effect.gen(function* () {
-      const pending = reloadHold?._tag === "Waiting" ? reloadHold : undefined
-      const files = pending?.files === "read" ? "read" : filesNow
-      const by = pending?.by === "reread" ? "reread" : byNow
-      reloadHold = read._tag === "Parsed" ? undefined : { _tag: "Refused", why: read }
+      const files = reloadHold?.files === "read" ? "read" : filesNow
+      const by = reloadHold?.by === "reread" ? "reread" : byNow
+      reloadHold = read._tag === "Parsed" ? undefined : { _tag: "Refused", why: read, files, by }
       if (read._tag !== "Parsed") {
         yield* update(() => undefined)
         return read
