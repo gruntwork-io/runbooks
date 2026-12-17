@@ -142,6 +142,36 @@ test.describe("TemplateInline in the window", () => {
     await expect(generated.getByRole("button", { name: "Generate" })).toHaveCount(0)
   })
 
+  test("in instruction mode, renders each file with the values typed in its form, though the mode offers no Submit", async ({
+    launch,
+  }) => {
+    const first = await launch({ args: [PREVIEW], env: INSECURE_SESSION_KEY })
+    await trust(first.page)
+    await first.app.close()
+
+    const { page } = await launch({
+      args: [PREVIEW],
+      env: INSECURE_SESSION_KEY,
+      settings: { instructionMode: true },
+    })
+    const [shown, generated] = [
+      page.locator(".template-inline").first(),
+      page.locator("#runbook-block-config"),
+    ]
+    await expect(shown.locator(".truncate")).toHaveText("api.env")
+    const service = page.locator("#runbook-block-service")
+    await expect(service.getByRole("button", { name: "Submit" })).toHaveCount(0)
+    await service.getByRole("textbox", { name: "Service Name" }).fill("web")
+    await expect(shown.locator(".truncate")).toHaveText("web.env")
+    await expect(shown.getByLabel("File text", { exact: true })).toContainText("SERVICE_NAME=web")
+    await expect(generated.locator(".truncate")).toHaveText("config/web.yaml")
+    await expect(generated.getByLabel("File text", { exact: true })).toContainText("name: web")
+    await expect(generated.getByLabel("File text", { exact: true })).not.toContainText(
+      "public: true",
+    )
+    await expect(service).not.toHaveAttribute("data-status", "Done")
+  })
+
   test("in instruction mode, a session never trusted gives each block's template as written, and asks for no trust", async ({
     launch,
   }) => {

@@ -22,6 +22,7 @@ import {
   LIMITS,
   type NextFiles,
   type SessionId,
+  type SettingsChange,
   type ViewDataDecoded,
 } from "@runbooks/core/protocol"
 import {
@@ -189,6 +190,7 @@ const decodeFile = Schema.decodeUnknownSync(RenderedFile)
 interface Options {
   readonly trust?: boolean
   readonly fs?: FileSystemShape
+  readonly settings?: SettingsChange
 }
 
 const foldersOf = (files: ReadonlyArray<string>) =>
@@ -269,7 +271,7 @@ const withSession = <A>(
           }),
         ),
         Effect.provide(testCredentialProviders({}, [])),
-        Effect.provide(testSettingsStore()),
+        Effect.provide(testSettingsStore(options.settings)),
         Effect.provide(testSessionStore({ database: memorySessionDatabase() })),
         Effect.provide(makeTestSpawner()),
         Effect.provide(makeTestGitClient()),
@@ -492,6 +494,35 @@ describe("TemplateInline's rendered file", () => {
     }
     expect(before).toEqual([sent, undefined])
     expect(after).toEqual([sent, undefined])
+  })
+
+  it("in instruction mode, renders with each value typed in its form, though the mode refuses the form's Submit", async () => {
+    const shown = await withSession(
+      PREVIEW,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.settled(1)
+          yield* s.client.SetValues({
+            session: s.session,
+            block: blockId("app"),
+            values: { Name: "core" },
+          })
+          for (let tries = 0; tries < 2000; tries++) {
+            const got = yield* s.viewData(1)
+            if (got?._tag === "Read" && got.data.file === "core/app.yaml") return got
+            yield* Effect.sleep("1 millis")
+          }
+          return yield* s.viewData(1)
+        }),
+      { settings: { instructionMode: true } },
+    )
+    expect(shown).toEqual(
+      read({
+        _tag: "Rendered",
+        file: "core/app.yaml",
+        text: "name: core\nport: 8080\npassword: <redacted>\n",
+      }),
+    )
   })
 
   it("renders again as a value it reads changes", async () => {
