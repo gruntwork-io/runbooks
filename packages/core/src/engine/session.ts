@@ -6048,10 +6048,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   const attempt = (
     read: RunbookRead,
-    files: ReloadFilesFrom,
-    by: ReloadBy,
+    filesNow: ReloadFilesFrom,
+    byNow: ReloadBy,
   ): Effect.Effect<RunbookReload> =>
     Effect.gen(function* () {
+      const pending = reloadHold?._tag === "Waiting" ? reloadHold : undefined
+      const files = pending?.files === "read" ? "read" : filesNow
+      const by = pending?.by === "reread" ? "reread" : byNow
       reloadHold = read._tag === "Parsed" ? undefined : { _tag: "Refused", why: read }
       if (read._tag !== "Parsed") {
         yield* update(() => undefined)
