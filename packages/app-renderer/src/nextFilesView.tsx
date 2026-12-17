@@ -9,7 +9,7 @@ import {
   type NextFilesVersion,
 } from "@runbooks/core/protocol"
 import { ChangeIcon, changeWord, DiffTable, Proportion } from "./files/diffCard.tsx"
-import { sizeText } from "./files/words.ts"
+import { plural, sizeText } from "./files/words.ts"
 import type { NextFilesShown } from "./nextFiles.ts"
 
 export type UpdateOffer =
@@ -72,8 +72,6 @@ export function NextFilesView({
   }
 }
 
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
-
 function Read({ shown }: { readonly shown: NextFilesShown | undefined }) {
   if (shown === undefined || shown._tag === "Reading")
     return (
@@ -98,16 +96,28 @@ function Read({ shown }: { readonly shown: NextFilesShown | undefined }) {
       {files.map((file) => (
         <NextFileCard key={file.path} file={file} />
       ))}
-      {more > 0 ? (
-        <p className="next-files-note">
-          {`${plural(more, "more file", "more files")} it would change ${more === 1 ? "isn't" : "aren't"} shown: the view lists at most ${LIMITS.maxNextFiles}.`}
-        </p>
-      ) : null}
+      <MoreNextFiles more={more} />
     </section>
   )
 }
 
-function NextFileCard({ file }: { readonly file: NextFile }) {
+export function MoreNextFiles({ more }: { readonly more: number }) {
+  return more > 0 ? (
+    <p className="next-files-note">
+      {`${plural(more, "more file", "more files")} it would change ${more === 1 ? "isn't" : "aren't"} shown: the view lists at most ${LIMITS.maxNextFiles}.`}
+    </p>
+  ) : null
+}
+
+export function MoreLinesNote({ more }: { readonly more: number }) {
+  return more > 0 ? (
+    <p className="files-note">
+      {`${more.toLocaleString("en-US")} more ${more === 1 ? "line" : "lines"} of this file ${more === 1 ? "isn't" : "aren't"} shown: the view lists at most ${LIMITS.maxNextFileLines.toLocaleString("en-US")} lines of a file.`}
+    </p>
+  ) : null
+}
+
+export function NextFileCard({ file }: { readonly file: NextFile }) {
   const [folded, setFolded] = useState(false)
   return (
     <article className="files-card files-diff" data-testid={`next-file-${file.path}`}>
@@ -136,7 +146,7 @@ function NextFileCard({ file }: { readonly file: NextFile }) {
   )
 }
 
-function NextFileBody({ diff }: { readonly diff: NextFileDiff }) {
+export function NextFileBody({ diff }: { readonly diff: NextFileDiff }) {
   switch (diff._tag) {
     case "Lines":
       return diff.lines.length === 0 ? (
@@ -144,11 +154,7 @@ function NextFileBody({ diff }: { readonly diff: NextFileDiff }) {
       ) : (
         <>
           <DiffTable lines={diff.lines} />
-          {diff.more === undefined || diff.more === 0 ? null : (
-            <p className="files-note">
-              {`${diff.more.toLocaleString("en-US")} more ${diff.more === 1 ? "line" : "lines"} of this file ${diff.more === 1 ? "isn't" : "aren't"} shown: the view lists at most ${LIMITS.maxNextFileLines.toLocaleString("en-US")} lines of a file.`}
-            </p>
-          )}
+          <MoreLinesNote more={diff.more ?? 0} />
         </>
       )
     case "Binary":

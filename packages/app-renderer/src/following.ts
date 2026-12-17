@@ -10,6 +10,7 @@ import type {
   DocumentView,
   EngineClient,
   EnterOutputsResult,
+  KeepResult,
   NextFilesState,
   NotSaved,
   Refusal,
@@ -455,6 +456,26 @@ const ask = (
       }
       case "ActOnCredential":
         return Effect.map(engine.ActOnCredential({ session, block, action: request.action }), acted)
+      case "AcceptNextFiles":
+        return Effect.map(
+          engine.AcceptNextFiles({
+            session,
+            block,
+            nextFilesVersion: request.nextFilesVersion,
+            files: request.files,
+          }),
+          accepted,
+        )
+      case "KeepNextFiles":
+        return Effect.map(
+          engine.KeepNextFiles({
+            session,
+            block,
+            nextFilesVersion: request.nextFilesVersion,
+            files: request.files,
+          }),
+          keptFiles,
+        )
       default: {
         const unhandled: never = request
         throw new Error(`The window can't ask the engine for ${JSON.stringify(unhandled)}.`)
@@ -565,6 +586,29 @@ function refused(reason: Refusal): string {
       return "It didn't write anything: a file it writes changed since it last wrote it."
     default: {
       const unhandled: never = reason
+      throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)
+    }
+  }
+}
+
+function accepted(result: RunResult): string | undefined {
+  if (result._tag === "Refused" && result.reason._tag === "NotOffered")
+    return "It didn't write anything: one of those files isn't among the changes any more. Check them as they are now, then choose again."
+  return ran(result, false)
+}
+
+function keptFiles(result: KeepResult): string | undefined {
+  switch (result._tag) {
+    case "Kept":
+      return undefined
+    case "Refused":
+      return result.reason._tag === "NextFilesChanged"
+        ? "Nothing was kept: a value it reads or a file it writes changed since the changes were shown. Check them as they are now, then choose again."
+        : result.reason._tag === "NotOffered"
+          ? "Nothing was kept: only a file you changed can be kept."
+          : refused(result.reason)
+    default: {
+      const unhandled: never = result
       throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)
     }
   }
