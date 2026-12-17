@@ -650,6 +650,8 @@ interface Accepts {
 interface ReadsChanged {
   readonly seen: string
   readonly by: ReadonlySet<Origin>
+  /** A run settled this change and left files: the render after it wrote nothing new. */
+  readonly ranSince?: true
 }
 
 interface NextFilesRequest {
@@ -752,6 +754,7 @@ interface BlockRecord {
   nextFilesStarted: number | undefined
   readsChanged: ReadsChanged | undefined
   held: Keeps
+  wroteNothing: boolean
   readonly keptElsewhere: Map<string, Keeps>
   shownLogged: ShownView | undefined
   readonly markdownFilled: FilledMarkdown
@@ -820,6 +823,7 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
     nextFilesStarted: had?.nextFilesStarted,
     readsChanged: withoutPerson(kept?.readsChanged),
     held: NOTHING_KEPT,
+    wroteNothing: kept?.wroteNothing ?? false,
     keptElsewhere: kept?.keptElsewhere ?? new Map(),
     shownLogged: undefined,
     markdownFilled: new Map(),
@@ -4016,15 +4020,21 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       return
     }
     const keeping = keepingOf(index, render)
+    const marked = blockRecord.readsChanged
+    const byPerson = marked?.by.has("person") === true && marked.ranSince !== true
     if (!writesBeyond(render.read, keeping)) {
+      if (byPerson && render.read.writes.length + render.read.removed.length > 0)
+        blockRecord.wroteNothing = true
       blockRecord.readsChanged = withoutPerson(blockRecord.readsChanged)
       return
     }
     const left = leftBy(render.read, keeping, editedPolicy)
     if (writesBeyond(render.read, left)) return
     const slot = slotAt.get(index)
-    if (autoAccepting && slot !== undefined && autoAcceptable(slot))
+    if (autoAccepting && slot !== undefined && autoAcceptable(slot)) {
       blockRecord.held = heldLeft(render.read, left, keeping)
+      if (byPerson) blockRecord.wroteNothing = true
+    }
     blockRecord.readsChanged = withoutPerson(blockRecord.readsChanged)
   }
 
@@ -5983,12 +5993,15 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             const blockRecord = recordAt(slot.index)
             blockRecord.run = run
             blockRecord.wrote = undefined
+            blockRecord.wroteNothing = false
             if (accepts !== undefined) blockRecord.held = heldAfterAccept(blockRecord.held, accepts)
             if (
               accepts === undefined ||
               [...accepts.left].every((path) => accepts.keeping.has(path))
             )
               blockRecord.readsChanged = undefined
+            else if (blockRecord.readsChanged !== undefined)
+              blockRecord.readsChanged = { ...blockRecord.readsChanged, ranSince: true }
             clearNotices(slot, emit)
           })
           yield* Effect.forkIn(
@@ -6853,6 +6866,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           ...(holding.size === 0 ? {} : { held: holding.size }),
           ...(keeping.size === 0 ? {} : { kept: keeping.size }),
           ...(waits === undefined ? {} : { waits }),
+          ...(blockRecord?.wroteNothing === true ? { wroteNothing: true as const } : {}),
         }
       }),
 
@@ -7179,6 +7193,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             }
             blockRecord.viewData = undefined
             blockRecord.held = NOTHING_KEPT
+            blockRecord.wroteNothing = false
             if (run === undefined) return
             if (outputsOfRun(run) !== undefined) emit({ _tag: "OutputsWithdrawn", block: slot.id })
             if (Option.exists(slot.runnable, ({ node }) => node.block.renderOutput !== undefined))
