@@ -5923,13 +5923,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   ): Effect.Effect<ReloadResult> =>
     Effect.uninterruptible(
       Effect.gen(function* () {
-        folderRead = next.runbookFolder
-        runbookFolder = runbookFolderOf(folderRead, roots.runbook)
         // A file missing before and outside the folder now hashes the same, and reads differently.
         if (
           next.document.hash.combined === document.hash.combined &&
           sameFiles(next.files, heldFiles)
         ) {
+          folderRead = next.runbookFolder
+          runbookFolder = runbookFolderOf(folderRead, roots.runbook)
           if (!sameWarnings(next.document.warnings, document.warnings))
             yield* update((emit) => {
               document = { ...document, warnings: next.document.warnings }
@@ -5940,6 +5940,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         }
         const [first, ...rest] = runningIds()
         if (first !== undefined) return { _tag: "Running", blocks: [first, ...rest] } as const
+        folderRead = next.runbookFolder
+        runbookFolder = runbookFolderOf(folderRead, roots.runbook)
         const sizesBefore = storeSizes()
         const hashChanged = next.document.hash.combined !== document.hash.combined
 
