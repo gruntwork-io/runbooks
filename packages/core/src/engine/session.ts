@@ -709,6 +709,11 @@ type Before =
       readonly stays: boolean
     }
 
+const withoutPerson = (changed: ReadsChanged | undefined): ReadsChanged | undefined =>
+  changed?.by.has("person") === true
+    ? { seen: changed.seen, by: new Set([...changed.by].filter((by) => by !== "person")) }
+    : changed
+
 const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord => {
   const kept = before._tag === "Kept" ? before.record : undefined
   const had = before._tag === "New" ? undefined : before.record
@@ -749,7 +754,7 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
     viewDataFailuresLogged: had?.viewDataFailuresLogged,
     nextFiles: undefined,
     nextFilesStarted: had?.nextFilesStarted,
-    readsChanged: kept?.readsChanged,
+    readsChanged: withoutPerson(kept?.readsChanged),
     shownLogged: undefined,
     markdownFilled: new Map(),
     nextRun: undefined,
@@ -759,6 +764,11 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
     entered: had?.entered,
     markedDone: had?.markedDone ?? false,
   }
+}
+
+const writesBeyondEdited = ({ writes, removed, edited }: NextFilesRead): boolean => {
+  const held = new Set(edited)
+  return [...writes, ...removed].some((at) => !held.has(at))
 }
 
 const NEW: Before = { _tag: "New" }
@@ -3818,6 +3828,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const updatesRender = (slot: Slot): boolean =>
     rendersOutput(slot.node) && wroteAt(slot.index) !== undefined
 
+  const spendPersonUnlessWrites = (index: number, read: NextFilesRead | undefined) => {
+    const blockRecord = records.get(index)
+    if (blockRecord !== undefined && (read === undefined || !writesBeyondEdited(read)))
+      blockRecord.readsChanged = withoutPerson(blockRecord.readsChanged)
+  }
+
   const keptAgain = (slot: Slot): Effect.Effect<KeptRender | undefined> =>
     Effect.gen(function* () {
       const kept = records.get(slot.index)?.nextFiles?.kept
@@ -3830,6 +3846,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       return yield* update((): KeptRender | undefined => {
         const held = records.get(slot.index)?.nextFiles
         if (held === undefined || held.kept !== kept) return undefined
+        spendPersonUnlessWrites(slot.index, Result.isFailure(again) ? undefined : again.success)
         if (Result.isFailure(again)) {
           unkeep(slot.index)
           held.shown = { _tag: "Failed", message: renderFailure(again.failure) }
@@ -4508,6 +4525,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           yield* update(() => {
             const now = records.get(index)?.nextFiles
             if (now?.asked !== asked) return
+            spendPersonUnlessWrites(index, Result.isFailure(read) ? undefined : read.success.read)
             if (Result.isFailure(read)) {
               now.shown = { _tag: "Failed", message: renderFailure(read.failure) }
               return
@@ -4555,9 +4573,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         if (!(yield* options.autoAccept)) return
         const again = yield* keptAgain(slot)
         if (again === undefined || !autoAccepts(slot, again.version)) return
-        const held = new Set(again.read.edited)
-        const writes = [...again.read.writes, ...again.read.removed].some((at) => !held.has(at))
-        if (!writes || Option.isNone(slot.runnable)) return
+        if (!writesBeyondEdited(again.read) || Option.isNone(slot.runnable)) return
         const kept = takeKept(index)
         if (kept === undefined) return
         // A run that never started never takes the render: its folder goes now.
