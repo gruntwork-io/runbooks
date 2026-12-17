@@ -95,7 +95,12 @@ describe("the kit's menu", () => {
     expect(document.activeElement).not.toBe(trigger())
     fireEvent.pointerDown(trigger(), { button: 0, ctrlKey: false, pointerType: "mouse" })
     expect(expanded()).toBe("true")
-    await act(() => new Promise((settled) => setTimeout(settled, 20)))
+    await act(
+      () =>
+        new Promise((settled) => {
+          setTimeout(settled, 20)
+        }),
+    )
     expect(document.activeElement).toBe(trigger())
     expect(expanded()).toBe("true")
     await user.click(screen.getByRole("menuitem", { name: "Structured" }))
