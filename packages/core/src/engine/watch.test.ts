@@ -979,6 +979,40 @@ describe("a session's watcher", () => {
       expect(result).toEqual({ added: 1, removed: 1 })
     })
 
+    it("keeps a save in the folder made while a reload of the runbook waits for a run: a run in the wait reads it, and so does the next once the reload applies", async () => {
+      const held = gate()
+      const text = runbookOf(COPIES, '<Run id="wait" command="wait" />')
+      const { result } = await withWatch(
+        Effect.gen(function* () {
+          const rb = yield* opened("runbookAndFiles")
+          yield* rb.trust
+          yield* tick(DEBOUNCE)
+          yield* rb.start("wait")
+          yield* Deferred.await(held.taken)
+          yield* rb.write(RUNBOOK, `${text}\n\nChanged.`)
+          yield* tick(DEBOUNCE)
+          const waiting = (yield* rb.session).reloadHeld?._tag
+          yield* rb.write("/rb/lib.sh", "v2\n")
+          yield* tick(DEBOUNCE)
+          const during = ranWith(asTask((yield* rb.run("copy")).block))
+          yield* Deferred.succeed(held.open, undefined)
+          yield* settle
+          yield* tick(DEBOUNCE)
+          const applied = (yield* rb.session).reloadHeld === undefined
+          yield* rb.trust
+          const after = ranWith(asTask((yield* rb.run("copy")).block))
+          return { waiting, during, applied, after }
+        }),
+        { runbook: text, files: COPY_FILES, scripts: { wait: held.script } },
+      )
+      expect(result).toEqual({
+        waiting: "Running",
+        during: { _tag: "Shown", value: "v2\n" },
+        applied: true,
+        after: { _tag: "Shown", value: "v2\n" },
+      })
+    })
+
     it("is not watched in `notice` or `runbook`", async () => {
       for (const watch of ["notice", "runbook"] as const) {
         const { watching } = await withWatch(opened(watch), { runbook: COPIES, files: COPY_FILES })

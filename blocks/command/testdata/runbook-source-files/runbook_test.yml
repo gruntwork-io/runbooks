@@ -17,10 +17,6 @@ tests:
             block: sibling
             output: message
             value: hello from lib.sh
-          - type: output_equals
-            block: sibling
-            output: executable
-            value: "yes"
       - block: scribble
       - block: fresh
         assertions:
@@ -29,3 +25,11 @@ tests:
             output: message
             value: hello from lib.sh
       - block: where
+  - name: keeps a script file's execute bit
+    steps:
+      - block: sibling
+        assertions:
+          - type: output_equals
+            block: sibling
+            output: executable
+            value: "yes"

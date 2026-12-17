@@ -1,10 +1,16 @@
 // The unreadable cases need a user other than root, as CI's.
-import { afterAll } from "bun:test"
+import { afterAll, expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
 import * as nodeFs from "node:fs"
 import * as os from "node:os"
 import * as nodePath from "node:path"
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
+import { RunbookPath } from "@runbooks/blocks-core/contract"
+import {
+  RUNBOOK_FILE_LIMITS,
+  readRunbookFile,
+  readRunbookFolder,
+} from "@runbooks/core/document/files"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import {
   runbookFilesContract,
@@ -59,4 +65,54 @@ runbookFilesContract("on disk", {
     }
     return Promise.resolve({ folder, fileSystem })
   },
+})
+
+test("keeps no more memory behind a file's bytes than the file holds, read alone, in a named folder or in the scripts' copy", async () => {
+  const world = nodeFs.realpathSync(
+    nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), "runbook-files-")),
+  )
+  worlds.push(world)
+  const folder = nodePath.join(world, "rb")
+  const sizes = { "lib/greet.sh": 15, "lib/big.bin": 100_000 }
+  nodeFs.mkdirSync(nodePath.join(folder, "lib"), { recursive: true })
+  for (const [file, size] of Object.entries(sizes))
+    nodeFs.writeFileSync(nodePath.join(folder, file), "x".repeat(size))
+  const read = await Effect.runPromise(
+    Effect.gen(function* () {
+      const bytesOf = (
+        fact: Effect.Success<ReturnType<typeof readRunbookFile>>,
+      ): ReadonlyArray<readonly [string, Uint8Array]> =>
+        fact._tag === "Found" ? fact.texts.map((text) => [text.path, text.bytes]) : []
+      const copy = yield* readRunbookFolder(folder, {})
+      return [
+        [
+          "the layer",
+          yield* fileSystem.readFileBuffer(nodePath.join(folder, "lib/greet.sh"), {
+            upTo: RUNBOOK_FILE_LIMITS.fileBytes + 1,
+          }),
+        ],
+        ...bytesOf(yield* readRunbookFile(folder, Schema.decodeSync(RunbookPath)("lib/greet.sh"))),
+        ...bytesOf(yield* readRunbookFile(folder, Schema.decodeSync(RunbookPath)("lib"))),
+        ...(copy._tag === "Read"
+          ? [...copy.files].map(([file, { bytes }]) => [`the copy's ${file}`, bytes] as const)
+          : []),
+      ] as const
+    }).pipe(Effect.provideService(FileSystem, fileSystem)),
+  )
+  const kept = read.map(
+    ([label, bytes]) =>
+      [
+        label,
+        bytes.byteLength,
+        bytes.buffer.byteLength <= bytes.byteLength + Buffer.poolSize,
+      ] as const,
+  )
+  expect(kept).toEqual([
+    ["the layer", 15, true],
+    ["lib/greet.sh", 15, true],
+    ["lib/big.bin", 100_000, true],
+    ["lib/greet.sh", 15, true],
+    ["the copy's lib/big.bin", 100_000, true],
+    ["the copy's lib/greet.sh", 15, true],
+  ])
 })
