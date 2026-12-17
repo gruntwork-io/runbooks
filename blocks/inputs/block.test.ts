@@ -2,7 +2,12 @@ import { describe, expect, it, spyOn } from "bun:test"
 import path from "node:path"
 import { Effect, Layer, Redacted, Schema, Stream } from "effect"
 import { RE2JS } from "re2js"
-import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
+import {
+  BlockId,
+  defineCredential,
+  defineTask,
+  type Suggests,
+} from "@runbooks/blocks-core/contract"
 import { type FieldValue, MAX_PATTERN_CHARS, templateText } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import {
@@ -101,6 +106,35 @@ interface Session {
   readonly errors: (block: string) => Effect.Effect<Record<string, string>, unknown>
 }
 
+const SUGGESTS: Suggests = {
+  principal: "account",
+  lists: {
+    org: { from: "targets", current: { id: "account", name: "account" } },
+    team: { from: "targets", under: "org", current: { id: "account" } },
+    site: { from: "choices", under: "team" },
+    rack: { from: "choices", under: "site", current: { id: "account" } },
+  },
+}
+
+const SIGN_INS = {
+  SignIn: defineCredential({
+    ...TOY_REGISTRY.CloudLogin,
+    name: "SignIn",
+    suggests: () => SUGGESTS,
+  }),
+  SignInToo: defineCredential({
+    ...TOY_REGISTRY.CloudLogin,
+    name: "SignInToo",
+    suggests: () => SUGGESTS,
+  }),
+  ElsewhereLogin: defineCredential({
+    ...TOY_REGISTRY.CloudLogin,
+    name: "ElsewhereLogin",
+    provider: "elsewhere",
+    suggests: () => ({ lists: { spot: { from: "targets" } } }),
+  }),
+}
+
 const withSession = <A>(
   runbook: string,
   use: (s: Session) => Effect.Effect<A, unknown>,
@@ -169,7 +203,13 @@ const withSession = <A>(
       }).pipe(
         Effect.provide(
           serveEngine({
-            registry: { ...TOY_REGISTRY, Inputs: inputs, Echo: echo, ListRegions: listRegions },
+            registry: {
+              ...TOY_REGISTRY,
+              ...SIGN_INS,
+              Inputs: inputs,
+              Echo: echo,
+              ListRegions: listRegions,
+            },
             appVersion: "0.31.0",
             workingFolders: "/work",
             stateFolders: "/state",
@@ -1204,4 +1244,289 @@ describe("Inputs regex rules match each value once, and within a budget of work"
       }),
     )
   }, 60_000)
+})
+
+describe("Inputs' suggestFrom and its fields' x-suggest, as the parser reads them", () => {
+  const SIGNED_IN = '<SignIn id="signin" />\n\n<ElsewhereLogin id="elsewhere" />\n\n'
+  const FORM_LINE = 5
+  const form = (open: string, ...variables: ReadonlyArray<string>) =>
+    `${SIGNED_IN}${fenced(open, ["variables:", ...variables])}`
+  const found = (runbook: string, files: Record<string, string> = {}) =>
+    withSession(
+      runbook,
+      (s) =>
+        Effect.succeed({
+          errors: s.blocks.flatMap((block) =>
+            block._tag === "Misconfigured" && block.id === "form"
+              ? block.errors.map((e: ConfigError) => ({
+                  code: e.code,
+                  line: e.location.span.start.line,
+                  prop: e.location.prop,
+                  message: e.message,
+                  ...(e.suggestion === undefined ? {} : { suggestion: e.suggestion }),
+                }))
+              : [],
+          ),
+          warnings: s.warnings
+            .filter((w: ConfigWarning) => w.location.block?.id === "form")
+            .map((w: ConfigWarning) => ({
+              code: w.code,
+              line: w.location.span.start.line,
+              prop: w.location.prop,
+              message: w.message,
+            })),
+        }),
+      files,
+    )
+  const subject = (field: string, list: string) =>
+    `the field "${field}" suggests from "${list}" in its \`x-suggest\``
+  const atSuggestFrom = (message: string, suggestion?: string) => ({
+    code: "badProp" as const,
+    line: FORM_LINE,
+    prop: "suggestFrom",
+    message,
+    ...(suggestion === undefined ? {} : { suggestion }),
+  })
+
+  it("takes each list the bound sign-in offers: a parent under a level or a choice list, `prefill: current` with its name where the sign-in has one, and who signed in", async () => {
+    expect(
+      await found(
+        form(
+          '<Inputs id="form" suggestFrom={["signin", "elsewhere"]}>',
+          "  - name: Org",
+          "    x-suggest: { from: cloud/org, value: name, prefill: current }",
+          "  - name: Team",
+          '    x-suggest: { from: cloud/team, parent: "{{ .Org }}", prefill: current }',
+          "  - name: Rack",
+          '    x-suggest: { from: cloud/rack, parent: "{{ .outputs.signin.account }}" }',
+          "  - name: Who",
+          "    x-suggest: { from: cloud/principal, prefill: current }",
+          "  - name: Spot",
+          "    type: list",
+          "    x-suggest: { from: elsewhere/spot }",
+        ),
+      ),
+    ).toEqual({ errors: [], warnings: [] })
+  })
+
+  it("refuses at suggestFrom a list the sign-in doesn't offer, with the nearest, a parent where the list takes none or that reads a sensitive value, and `prefill: current` where the sign-in has no current item or no name of it", async () => {
+    const { errors, warnings } = await found(
+      form(
+        '<Inputs id="form" suggestFrom={["signin", "elsewhere"]}>',
+        "  - name: Secret",
+        "    sensitive: true",
+        "  - name: Copy",
+        '    default: "{{ .Secret }}"',
+        "  - name: Rak",
+        "    x-suggest: { from: cloud/rak }",
+        "  - name: Nobody",
+        "    x-suggest: { from: elsewhere/principal }",
+        "  - name: Org",
+        '    x-suggest: { from: cloud/org, parent: "{{ .Rak }}" }',
+        "  - name: Site",
+        '    x-suggest: { from: cloud/site, parent: "{{ .Rak }}" }',
+        "  - name: Token",
+        '    x-suggest: { from: cloud/rack, parent: "{{ .outputs.signin.token }}" }',
+        "  - name: Copied",
+        '    x-suggest: { from: cloud/rack, parent: "{{ .Copy }}" }',
+        "  - name: Here",
+        "    x-suggest: { from: cloud/site, prefill: current }",
+        "  - name: TeamName",
+        "    x-suggest: { from: cloud/team, value: name, prefill: current }",
+      ),
+    )
+    expect(warnings).toEqual([])
+    expect(errors).toEqual([
+      atSuggestFrom(
+        `${subject("Rak", "cloud/rak")}, but the cloud sign-in block offers no such list. It offers: "cloud/org", "cloud/team", "cloud/site", "cloud/rack", "cloud/principal".`,
+        "cloud/rack",
+      ),
+      atSuggestFrom(
+        `${subject("Nobody", "elsewhere/principal")}, but the elsewhere sign-in block offers no such list. It offers: "elsewhere/spot".`,
+      ),
+      atSuggestFrom(
+        `${subject("Org", "cloud/org")}, with a \`parent\`, but "cloud/org" is a top-level list, which takes none.`,
+      ),
+      atSuggestFrom(
+        `${subject("Site", "cloud/site")}, with a \`parent\`, but "cloud/site" is read under the sign-in's current team, so it takes none.`,
+      ),
+      atSuggestFrom(
+        `${subject("Token", "cloud/rack")}, with a \`parent\` that reads \`{{ .outputs.signin.token }}\`, which is sensitive: a sensitive value can't pick what a list suggests.`,
+      ),
+      atSuggestFrom(
+        `${subject("Copied", "cloud/rack")}, with a \`parent\` that reads \`{{ .Copy }}\`, which is sensitive: a sensitive value can't pick what a list suggests.`,
+      ),
+      atSuggestFrom(
+        `${subject("Here", "cloud/site")}, with \`prefill: current\`, but the sign-in has no current item of "cloud/site" to start the field with.`,
+      ),
+      atSuggestFrom(
+        `${subject("TeamName", "cloud/team")}, with \`prefill: current\` and \`value: name\`, but the sign-in has the current id of "cloud/team" and no name. Write \`value: id\`.`,
+      ),
+    ])
+  })
+
+  it("refuses at suggestFrom an id no block has, with the nearest, a block that isn't a sign-in block, a sign-in block that offers nothing, and two blocks of one provider", async () => {
+    const one = async (open: string, before = "") =>
+      (await found(`${before}${form(open, "  - name: Org", "    x-suggest: { from: cloud/org }")}`))
+        .errors
+    const missing = `\`suggestFrom\` on <Inputs id="form">`
+    expect(await one('<Inputs id="form" suggestFrom="signn">')).toEqual([
+      {
+        code: "missingReference",
+        line: FORM_LINE,
+        prop: "suggestFrom",
+        message: `${missing} names "signn", and no block has that id.`,
+        suggestion: "signin",
+      },
+    ])
+    const after = (more: string) => more.split("\n").length - 1
+    const PLAIN =
+      '<CloudLogin id="plain" />\n\n<Note id="note" type="info" />\n\n<SignInToo id="too" />\n\n'
+    const KINDS = "A form can suggest from: <SignIn>, <SignInToo>, <ElsewhereLogin>."
+    expect(await one('<Inputs id="form" suggestFrom={["note", "plain"]}>', PLAIN)).toEqual([
+      {
+        ...atSuggestFrom(
+          `${missing} names <Note id="note">, which is not a sign-in block. ${KINDS}`,
+        ),
+        line: FORM_LINE + after(PLAIN),
+      },
+      {
+        ...atSuggestFrom(
+          `${missing} names <CloudLogin id="plain">, which offers nothing for a form to suggest. ${KINDS}`,
+        ),
+        line: FORM_LINE + after(PLAIN),
+      },
+    ])
+    expect(await one('<Inputs id="form" suggestFrom={["signin", "too"]}>', PLAIN)).toEqual([
+      {
+        ...atSuggestFrom(
+          `${missing} names <SignIn id="signin"> and <SignInToo id="too">, which both sign in to cloud. Name one block for each provider.`,
+        ),
+        line: FORM_LINE + after(PLAIN),
+      },
+    ])
+  })
+
+  it("warns, as a setting that does nothing, of a field whose provider suggestFrom doesn't bind, at suggestFrom or at the block with none, and of a suggestFrom no field reads", async () => {
+    const unbound = (written: string) =>
+      `${subject("Spot", "elsewhere/spot")}, but ${written}, so the field has no suggestions.`
+    expect(
+      await found(
+        form(
+          '<Inputs id="form" suggestFrom="signin">',
+          "  - name: Org",
+          "    x-suggest: { from: cloud/org }",
+          "  - name: Spot",
+          "    x-suggest: { from: elsewhere/spot }",
+        ),
+      ),
+    ).toEqual({
+      errors: [],
+      warnings: [
+        {
+          code: "ignoredSetting",
+          line: FORM_LINE,
+          prop: "suggestFrom",
+          message: unbound("`suggestFrom` names no elsewhere sign-in block"),
+        },
+      ],
+    })
+    expect(
+      await found(
+        form('<Inputs id="form">', "  - name: Spot", "    x-suggest: { from: elsewhere/spot }"),
+      ),
+    ).toEqual({
+      errors: [],
+      warnings: [
+        {
+          code: "ignoredSetting",
+          line: FORM_LINE,
+          prop: undefined,
+          message: unbound("the block has no `suggestFrom`"),
+        },
+      ],
+    })
+    expect(await found(form('<Inputs id="form" suggestFrom="signin">', "  - name: Plain"))).toEqual(
+      {
+        errors: [],
+        warnings: [
+          {
+            code: "ignoredSetting",
+            line: FORM_LINE,
+            prop: "suggestFrom",
+            message:
+              '`suggestFrom` on <Inputs id="form"> does nothing: none of the block\'s fields has an `x-suggest`. Remove it, or add an `x-suggest` to a field.',
+          },
+        ],
+      },
+    )
+  })
+
+  it("gives a field's own problem in its YAML at its line, in a fence and in a file, and then checks no binding of a form it couldn't read", async () => {
+    const fenceErrors = await found(
+      form(
+        '<Inputs id="form" suggestFrom="signin">',
+        "  - name: Org",
+        "    type: int",
+        "    x-suggest: { from: cloud/nowhere }",
+      ),
+    )
+    expect(fenceErrors.warnings).toEqual([])
+    expect(fenceErrors.errors.map(({ code, line, prop }) => [code, line, prop])).toEqual([
+      ["badChildren", FORM_LINE + 5, "yaml"],
+    ])
+    expect(fenceErrors.errors[0]?.message).toContain(
+      '`x-suggest` is only for a string or list field, and "Org" has the type int',
+    )
+    const fileErrors = await withSession(
+      `${SIGNED_IN}<Inputs id="form" path="vpc" suggestFrom="signin" />`,
+      (s) =>
+        Effect.succeed(
+          s.blocks.flatMap((block) =>
+            block._tag === "Misconfigured"
+              ? block.errors.map((e: ConfigError) => [
+                  e.code,
+                  e.location.file,
+                  e.location.span.start.line,
+                  e.location.prop,
+                ])
+              : [],
+          ),
+        ),
+      {
+        "vpc/boilerplate.yml":
+          "variables:\n  - name: Org\n    x-suggest:\n      from: cloud/org\n      prefil: current\n",
+      },
+    )
+    expect(fileErrors).toEqual([["badProp", "/rb/vpc/boilerplate.yml", 5, "path"]])
+  })
+
+  it("shows a bound field where its suggestions come from, the sign-in block by its id, and a field whose provider isn't bound nothing", async () => {
+    const views = await withSession(
+      form(
+        '<Inputs id="form" suggestFrom="signin">',
+        "  - name: Org",
+        "    x-suggest: { from: cloud/org, value: name, prefill: current }",
+        "  - name: Racks",
+        "    type: list",
+        '    x-suggest: { from: cloud/rack, parent: "{{ .Org }}" }',
+        "  - name: Spot",
+        "    x-suggest: { from: elsewhere/spot }",
+        "  - name: Plain",
+      ),
+      (s) =>
+        Effect.map(s.client.GetBlock({ session: s.session, block: blockId("form") }), (view) =>
+          (asForm(view).fields ?? []).map((field) => [
+            field.name,
+            "suggest" in field ? field.suggest : undefined,
+          ]),
+        ),
+    )
+    expect(views).toEqual([
+      ["Org", { block: blockId("signin"), list: "org", value: "name", prefill: "current" }],
+      ["Racks", { block: blockId("signin"), list: "rack", value: "id" }],
+      ["Spot", undefined],
+      ["Plain", undefined],
+    ])
+  })
 })

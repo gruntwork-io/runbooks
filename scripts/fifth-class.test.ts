@@ -35,6 +35,7 @@ const CHOICES = [
   ["blocks/core/registry.ts", "shownPropsOf"],
   ["blocks/core/registry.ts", "markdownPropsOf"],
   ["blocks/core/registry.ts", "providesOf"],
+  ["blocks/core/registry.ts", "suggestsOf"],
 ] as const
 
 const FIFTH_CLASS_CONTRACT: ReadonlyArray<readonly [string, string, string]> = [
@@ -84,6 +85,8 @@ const FIFTH_CLASS = [...FIFTH_CLASS_CONTRACT, ...FIFTH_CLASS_SHOWN]
 const CHOICE_ERROR = "TS2339"
 
 const MISSING_CASE_ERROR = "TS2366"
+
+const ABSURD_CASE_ERROR = "TS2345"
 
 const BROKEN_IN_A_CHOICE: ReadonlyArray<readonly [string, string, string, string]> = [
   [
@@ -261,7 +264,10 @@ function addFifthClass(edits: ReadonlyArray<readonly [string, string, string]>):
         (error) =>
           edited.has(error.file) &&
           error.code !== CHOICE_ERROR &&
-          !(error.code === MISSING_CASE_ERROR && inChoice(error)),
+          !(
+            (error.code === MISSING_CASE_ERROR || error.code === ABSURD_CASE_ERROR) &&
+            inChoice(error)
+          ),
       ),
       quiet: CLIENTS.filter((client) => !errors.some(({ file }) => file.startsWith(client))),
       unlisted: [

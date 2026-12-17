@@ -4196,3 +4196,23 @@ describe("AzureAuth and the outputs of a resumed script", () => {
     expect(azureAuth.outsideState).toBe(true)
   })
 })
+
+describe("AzureAuth's suggests", () => {
+  it("offers its tenants and each tenant's subscriptions with the current one's id and name, each subscription's locations with none current, and the principal signed in", () => {
+    expect(azureAuth.suggests?.(props({}))).toEqual({
+      principal: "AZURE_PRINCIPAL_NAME",
+      lists: {
+        tenant: {
+          from: "targets",
+          current: { id: "AZURE_TENANT_ID", name: "AZURE_TENANT_NAME" },
+        },
+        subscription: {
+          from: "targets",
+          under: "tenant",
+          current: { id: "AZURE_SUBSCRIPTION_ID", name: "AZURE_SUBSCRIPTION_NAME" },
+        },
+        location: { from: "choices", under: "subscription" },
+      },
+    })
+  })
+})

@@ -1895,3 +1895,9 @@ describe("GitAuth and the outputs of a resumed script", () => {
     expect(gitLabAuth.of).toBe("GitAuth")
   })
 })
+
+describe("GitAuth's suggests", () => {
+  it("are none yet: a form can't suggest from a git sign-in", () => {
+    expect(gitAuth.suggests).toBeUndefined()
+  })
+})
