@@ -1789,6 +1789,29 @@ describe("auto-accept", () => {
     )
   })
 
+  it("writes nothing at a reload after a person's change it showed while auto-accept was off, though it is on by then", async () => {
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        yield* rb.set({ main: "two" })
+        const shown = yield* rb.rendered(yield* rb.state)
+        expect([shown.total, yield* rb.runs]).toEqual([1, 1])
+        yield* (yield* SettingsStore).change({ autoAccept: true })
+        yield* rb.reload(WITH_FIELD)
+        yield* settled(rb, yield* rb.state)
+        expect([yield* rb.read("main.txt"), yield* rb.exists("more.txt"), yield* rb.runs]).toEqual([
+          "one\n",
+          false,
+          1,
+        ])
+      }),
+    )
+  })
+
   it("holds each file a session saved before the block owned its files left in the output", async () => {
     const machine = machineOf(RUNBOOK_TEXT)
     await withEngine(
