@@ -275,26 +275,27 @@ export interface Sides {
 export function sidesOf(lines: ReadonlyArray<DiffLine>): Sides {
   const yours: SideLine[] = []
   const template: SideLine[] = []
-  let lineBreak = false
+  let afterDeletion = false
   for (const { kind, text } of lines) {
     switch (kind) {
       case "deletion":
         yours.push({ text, differs: true, ruleAbove: false, ruleBelow: false })
-        lineBreak = true
+        afterDeletion = true
         break
       case "addition":
-        template.push({ text, differs: true, ruleAbove: lineBreak, ruleBelow: false })
-        lineBreak = false
+        template.push({ text, differs: true, ruleAbove: afterDeletion, ruleBelow: false })
+        afterDeletion = false
         break
       case "context":
         yours.push({ text, differs: false, ruleAbove: false, ruleBelow: false })
-        template.push({ text, differs: false, ruleAbove: lineBreak, ruleBelow: false })
-        lineBreak = false
+        template.push({ text, differs: false, ruleAbove: afterDeletion, ruleBelow: false })
+        afterDeletion = false
         break
     }
   }
   const last = template.at(-1)
-  if (lineBreak && last !== undefined) template[template.length - 1] = { ...last, ruleBelow: true }
+  if (afterDeletion && last !== undefined)
+    template[template.length - 1] = { ...last, ruleBelow: true }
   return { yours, template }
 }
 

@@ -95,7 +95,7 @@ export function NextFilesView({
           )}
         </section>
       )}
-      <NextFilesNote state={state} shown={shown} />
+      <NextFilesNote state={state} shown={shown} summarized={summary !== null} />
     </>
   )
 }
@@ -142,9 +142,11 @@ function NoticeRow({
 function NextFilesNote({
   state,
   shown,
+  summarized,
 }: {
   readonly state: NextFilesState | undefined
   readonly shown: NextFilesShown | undefined
+  readonly summarized: boolean
 }) {
   if (state === undefined) return null
   switch (state._tag) {
@@ -159,7 +161,7 @@ function NextFilesNote({
         <p className="next-files-note">{`Update can't show what it would change: ${state.message}`}</p>
       )
     case "Rendered":
-      return <Read shown={shown} />
+      return <Read shown={shown} summarized={summarized} />
     default: {
       const unhandled: never = state
       throw new Error(`The view has no state ${JSON.stringify(unhandled)}.`)
@@ -167,7 +169,13 @@ function NextFilesNote({
   }
 }
 
-function Read({ shown }: { readonly shown: NextFilesShown | undefined }) {
+function Read({
+  shown,
+  summarized,
+}: {
+  readonly shown: NextFilesShown | undefined
+  readonly summarized: boolean
+}) {
   if (shown === undefined || shown._tag === "Reading")
     return (
       <p className="next-files-note" role="status">
@@ -176,7 +184,7 @@ function Read({ shown }: { readonly shown: NextFilesShown | undefined }) {
     )
   if (shown._tag === "Failed") return <p className="next-files-note">{shown.line}</p>
   const { files, folder } = shown.next
-  return files.length === 0 ? (
+  return files.length === 0 && !summarized ? (
     <p className="next-files-note" role="status">
       {`Nothing to update: the files in ${folder} are as it would write them.`}
     </p>

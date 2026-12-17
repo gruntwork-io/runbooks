@@ -138,6 +138,10 @@ function PendingGroupView({
   const [folders, setFolders] = useState<ReadonlyMap<string, boolean>>(new Map())
   const status = statusOf(next, choice)
   const waiting = next.files.filter((file) => !isKept(file))
+  const held = waiting.filter((file) => isHeld(file, choice))
+  const [firstHeld, ...otherHeld] = held.map(({ path }) => path)
+  const offersHeldAll = firstHeld !== undefined && otherHeld.length > 0
+  const onlyHeldWait = offersHeldAll && held.length === waitingCount(next)
   const kept: ReadonlyArray<KeptFile> = showsKept
     ? next.files
         .filter(isKept)
@@ -164,25 +168,45 @@ function PendingGroupView({
         <div className="pending-why" role="status">
           <Info aria-hidden />
           <span>{status.why}</span>
+          {onlyHeldWait ? null : (
+            <Button
+              type="button"
+              size="sm"
+              disabled={busy}
+              onClick={() => send({ _tag: "RunBlock", nextFilesVersion: next.version })}
+            >
+              Accept all
+            </Button>
+          )}
+        </div>
+      )}
+      <div className="pending-status-row">
+        <p className="pending-status" data-tone={status.heldOnly ? "held" : undefined}>
+          <b>{status.count}</b>
+          {status.rest === undefined ? null : (
+            <>
+              <span aria-hidden> · </span>
+              <span>{status.rest}</span>
+            </>
+          )}
+        </p>
+        {offersHeldAll ? (
           <Button
             type="button"
             size="sm"
             disabled={busy}
-            onClick={() => send({ _tag: "RunBlock", nextFilesVersion: next.version })}
+            onClick={() =>
+              send({
+                _tag: "AcceptNextFiles",
+                nextFilesVersion: next.version,
+                files: [firstHeld, ...otherHeld],
+              })
+            }
           >
-            Accept all
+            Use the template's for all
           </Button>
-        </div>
-      )}
-      <p className="pending-status" data-tone={status.heldOnly ? "held" : undefined}>
-        <b>{status.count}</b>
-        {status.rest === undefined ? null : (
-          <>
-            <span aria-hidden> · </span>
-            <span>{status.rest}</span>
-          </>
-        )}
-      </p>
+        ) : null}
+      </div>
       {said === undefined ? null : (
         <p className="files-note" role="alert">
           {said}

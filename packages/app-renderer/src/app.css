@@ -1900,8 +1900,11 @@
   .pending-why {
     @apply mb-2 flex items-center gap-2 rounded-md bg-info-muted px-2.5 py-1.5 text-sm text-info [&>span]:min-w-0 [&>span]:flex-1 [&>svg]:size-4 [&>svg]:shrink-0;
   }
+  .pending-status-row {
+    @apply mb-1.5 flex items-center gap-2 [&>p]:min-w-0 [&>p]:flex-1;
+  }
   .pending-status {
-    @apply mb-1.5 text-sm text-muted-foreground [&>b]:font-medium [&>b]:text-foreground;
+    @apply m-0 text-sm text-muted-foreground [&>b]:font-medium [&>b]:text-foreground;
   }
   .pending-status[data-tone="held"] > span:last-child {
     @apply text-warning-foreground;
