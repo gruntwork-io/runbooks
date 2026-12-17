@@ -463,7 +463,7 @@ const operandsOf = (condition: Condition): ReadonlyArray<Operand> =>
 export interface ValueSources {
   readonly values: TaskValues
   readonly outputs: BlockOutputs
-  readonly pending?: ReadonlySet<string>
+  readonly notDone?: ReadonlySet<string>
 }
 
 export function valueAt(
@@ -752,7 +752,7 @@ export const sourcesLookup =
     return lookedFrom(
       decidedRead(
         value,
-        field === undefined ? "none" : sources.pending?.has(name!) ? "notDone" : "done",
+        field === undefined ? "none" : sources.notDone?.has(name!) ? "notDone" : "done",
         decides,
       ),
     )

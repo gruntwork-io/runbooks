@@ -253,10 +253,10 @@ const runSources = (reads: TaskReads): FillSources => ({
   input: ([name, ...keys], decides) => {
     if (name === undefined) return undefined
     const held = reads.values.get(name)
-    const pending = reads.pending?.has(name) === true
-    if (held === undefined) return pending ? NOT_DONE : undefined
+    const notDone = reads.notDone?.has(name) === true
+    if (held === undefined) return notDone ? NOT_DONE : undefined
     return filledRead(
-      decidedRead(valueAt(Redacted.value(held), keys), pending ? "notDone" : "done", decides),
+      decidedRead(valueAt(Redacted.value(held), keys), notDone ? "notDone" : "done", decides),
       "",
     )
   },
@@ -381,7 +381,7 @@ export const templateInlineFile = defineTask({
   runbookFiles: () => [],
   provides: ["run"],
   effects: ["files"],
-  filled: ["outputPath"],
+  filledByRunbooks: ["outputPath"],
   outputs: () => ({}),
   paths: (p) => ({
     output:

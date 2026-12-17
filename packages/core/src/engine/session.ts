@@ -3978,7 +3978,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     )
     return {
       values: valuesFor(slot),
-      pending: formValuesOf(slot.node).pending,
+      notDone: formValuesOf(slot.node).pending,
       outputs,
       files: texts.get(slot.index) ?? NO_FILES,
       fileBytes: fileBytes.get(slot.index) ?? NO_FILE_BYTES,
