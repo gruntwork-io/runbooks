@@ -998,6 +998,127 @@ describe("a session's watcher", () => {
     expect(result.added?.files).toMatchObject([{ path: "lib/added.sh", change: "modified" }])
   })
 
+  it("refuses once a runbook broken, or removed, before its watch is ready, though it reads it again", async () => {
+    for (const [text, held] of [
+      ["<Nope />", "Invalid"],
+      [undefined, "Unreadable"],
+    ] as const) {
+      const { result } = await withWatch((watched) =>
+        Effect.gen(function* () {
+          const files = yield* FileSystem
+          watched.startingWatch = () =>
+            text === undefined ? Effect.ignore(files.rm(RUNBOOK)) : files.writeFile(RUNBOOK, text)
+          const rb = yield* opened("runbook")
+          yield* tick(DEBOUNCE)
+          yield* tick(SETTLES_IN)
+          yield* tick(DEBOUNCE)
+          const { reloadHeld } = yield* rb.session
+          yield* rb.close
+          return { held: reloadHeld?._tag, logged: yield* rb.logged }
+        }),
+      )
+      expect(result.held).toBe(held)
+      expect(result.logged.filter((tag) => tag === "ReloadHeldChanged")).toHaveLength(1)
+    }
+  })
+
+  it("says the runbook can't be read when its watch, just ready, didn't report it removed", async () => {
+    const { result } = await withWatch((watched) =>
+      Effect.gen(function* () {
+        const rb = yield* opened("runbook")
+        yield* tick(DEBOUNCE)
+        watched.dropping = true
+        yield* rb.remove(RUNBOOK)
+        yield* settle
+        watched.dropping = false
+        yield* tick(SETTLES_IN)
+        yield* tick(DEBOUNCE)
+        return (yield* rb.session).reloadHeld?._tag
+      }),
+    )
+    expect(result).toBe("Unreadable")
+  })
+
+  it("reloads a runbook missing as its watch became ready, whose return went unreported", async () => {
+    const { result } = await withWatch((watched) =>
+      Effect.gen(function* () {
+        const files = yield* FileSystem
+        watched.startingWatch = () => Effect.ignore(files.rm(RUNBOOK))
+        watched.dropping = true
+        const rb = yield* opened("runbook")
+        yield* tick(DEBOUNCE)
+        const missing = (yield* rb.session).reloadHeld?._tag
+        yield* rb.write(RUNBOOK, `${RUNBOOK_TEXT}\n\nBack.`)
+        yield* tick(SETTLES_IN)
+        yield* tick(DEBOUNCE)
+        const { reloadHeld } = yield* rb.session
+        return {
+          missing,
+          held: reloadHeld?._tag,
+          reloaded: (yield* rb.document).hash !== rb.view.trust.hash,
+        }
+      }),
+    )
+    expect(result).toEqual({ missing: "Unreadable", held: undefined, reloaded: true })
+  })
+
+  it("reloads an unreported save of the runbook after its watch reported a save of a file it names", async () => {
+    const { result } = await withWatch((watched) =>
+      Effect.gen(function* () {
+        const rb = yield* opened("runbookAndFiles")
+        yield* rb.write("/rb/deploy.sh", "echo deploy v2\n")
+        yield* tick(DEBOUNCE)
+        watched.dropping = true
+        yield* rb.write(RUNBOOK, `${RUNBOOK_TEXT}\n\nSaved at once.`)
+        yield* tick(SETTLES_IN)
+        yield* tick(DEBOUNCE)
+        return (yield* rb.document).hash !== rb.view.trust.hash
+      }),
+    )
+    expect(result).toBe(true)
+  })
+
+  it("reloads an unreported save of the runbook after a reload its first watch reported started another", async () => {
+    const { result, watching } = await withWatch((watched) =>
+      Effect.gen(function* () {
+        const rb = yield* opened("runbookAndFiles")
+        yield* rb.write("/rb/lib/added.sh", "echo added\n")
+        yield* rb.write(RUNBOOK, '<Run id="added" path="lib/added.sh" outputs={["out"]} />')
+        yield* tick(DEBOUNCE)
+        yield* tick(DEBOUNCE)
+        const { hash } = yield* rb.document
+        watched.dropping = true
+        yield* rb.write(RUNBOOK, '<Run id="again" path="lib/added.sh" outputs={["out"]} />')
+        yield* tick(SETTLES_IN)
+        yield* tick(DEBOUNCE)
+        return { first: hash !== rb.view.trust.hash, second: (yield* rb.document).hash !== hash }
+      }),
+    )
+    expect(watching.calls.at(-1)?.paths).toEqual(["/rb", "/rb/lib"])
+    expect(result).toEqual({ first: true, second: true })
+  })
+
+  it("counts the second before it reads again from when its last watch is ready", async () => {
+    const scanning = Deferred.makeUnsafe<void>()
+    const { result } = await withWatch((watched) =>
+      Effect.gen(function* () {
+        watched.startingWatch = (paths) =>
+          paths.includes("/rb/templates") ? Deferred.await(scanning) : Effect.void
+        const rb = yield* opened("notice")
+        yield* tick(SETTLES_IN / 2)
+        yield* Deferred.succeed(scanning, undefined)
+        yield* tick(SETTLES_IN / 2)
+        yield* tick(DEBOUNCE)
+        watched.dropping = true
+        yield* rb.write("/rb/deploy.sh", "echo deploy v2\n")
+        yield* tick(SETTLES_IN)
+        yield* tick(DEBOUNCE)
+        return (yield* rb.block("deploy")).filesOnDisk
+      }),
+    )
+    expect(result?.files).toMatchObject([{ path: "deploy.sh", change: "modified" }])
+  })
+
   it("closes its watches when the session closes", async () => {
     const { result, watching } = await withWatch((watched) =>
       Effect.gen(function* () {
