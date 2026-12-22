@@ -126,7 +126,7 @@
   }
 
   .welcome {
-    @apply flex min-h-full max-w-lg flex-col justify-center px-6 pb-36;
+    @apply flex max-w-lg shrink-0 grow flex-col justify-center px-6 pb-36;
   }
   .welcome > h1 {
     @apply mb-10 text-center text-lg font-normal text-muted-foreground;
