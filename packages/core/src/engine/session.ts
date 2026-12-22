@@ -2710,7 +2710,10 @@ const openSession = Effect.fnUntraced(function* (
           ? undefined
           : saver.put(
               slot.id,
-              { kind: "credential", payload: savedLoginOf(slot, state, env) },
+              {
+                kind: "credential",
+                payload: savedLoginOf(slot, state, env, credentials.sourceSecrets(slot.index)),
+              },
               files,
             )
       case "SignedOut":
