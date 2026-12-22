@@ -14,11 +14,11 @@ import {
 } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { fails, fakeMain } from "./fakeMain.ts"
+import { FilesRevealContext, type Reveal, type RevealStore } from "./files/reveal.ts"
 import { type Following, FollowingContext, followingOf } from "./following.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 import { makeLiveStore } from "./live.ts"
 import { NO_NEXT_FILES, type NextFilesShown, type NextFilesStore } from "./nextFiles.ts"
-import { updateOffer } from "./nextFilesView.tsx"
 import { makeReloadingStore } from "./reload.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
@@ -29,6 +29,7 @@ import { installDom } from "./testDom.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { Markdown } = await import("./markdown.tsx")
+const { updateOffer } = await import("./nextFilesView.tsx")
 const { cleanup, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 afterEach(cleanup)
@@ -67,20 +68,6 @@ const PROD = {
   additions: 1,
   deletions: 0,
   diff: { _tag: "Lines", lines: [{ kind: "addition", text: "env" }] },
-}
-const DEV = {
-  path: "dev.tfvars",
-  change: "deleted",
-  additions: 0,
-  deletions: 1,
-  diff: { _tag: "Lines", lines: [{ kind: "deletion", text: "env" }] },
-}
-const BIG = {
-  path: "big.bin",
-  change: "modified",
-  additions: 0,
-  deletions: 0,
-  diff: { _tag: "TooLarge" },
 }
 
 const storeShowing = (
@@ -132,6 +119,7 @@ const following = (
   store: NextFilesStore,
   asked: ViewRequest[] = [],
   view: BlockView = VIEW,
+  settings?: Settings,
 ): Following => {
   const live = makeLiveStore()
   live.set({
@@ -140,7 +128,7 @@ const following = (
   })
   return {
     live,
-    settings: makeSettingsStore(undefined),
+    settings: makeSettingsStore(settings),
     trusting: makeTrustingStore(),
     reloading: makeReloadingStore(),
     scriptFiles: NO_SCRIPT_FILES,
@@ -169,17 +157,27 @@ const following = (
   }
 }
 
-const draw = (value: Following) =>
+const revealsInto = (asked: Reveal[]): RevealStore => ({
+  get: () => asked.at(-1),
+  subscribe: () => () => {},
+  request: (block, tab) => {
+    asked.push({ block, tab })
+  },
+})
+
+const draw = (value: Following, reveals: Reveal[] = []) =>
   render(
     <FollowingContext value={value}>
-      <Markdown
-        document={{
-          tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
-          blocks: [BLOCK],
-        }}
-        runbook={RUNBOOK}
-        session={SESSION}
-      />
+      <FilesRevealContext value={revealsInto(reveals)}>
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [BLOCK],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FilesRevealContext>
     </FollowingContext>,
   )
 
@@ -189,12 +187,11 @@ const frame = () => {
   return found
 }
 
-const rowsOf = (path: string) =>
-  Array.from(
-    frame().querySelectorAll(`[data-testid="next-file-${path}"] tbody tr`),
-    (row) =>
-      `${row.querySelector(".files-diff-prefix")?.textContent ?? ""}${row.querySelector(".files-diff-text")?.textContent ?? ""}`,
-  )
+const said = () =>
+  Array.from(frame().querySelectorAll(".block-written-row"), (row) => [
+    row.getAttribute("data-tone"),
+    row.textContent,
+  ])
 
 const buttonNames = () =>
   Array.from(frame().querySelectorAll(".block-actions button"), (button) => [
@@ -202,51 +199,224 @@ const buttonNames = () =>
     (button as HTMLButtonElement).disabled,
   ])
 
-describe("what Update would write, above a task's buttons", () => {
-  it("lists each file it would add, change and remove, with its lines, and Update names the version shown", async () => {
+describe("what a task's block says of its files, above its buttons", () => {
+  const WROTE = Schema.decodeUnknownSync(BlockView)({
+    ...Schema.encodeSync(BlockView)(VIEW),
+    files: [
+      { path: `${FOLDER}/main.tf`, change: "modified" },
+      { path: `${FOLDER}/prod.tfvars`, change: "created" },
+      { path: `${FOLDER}/dev.tfvars`, change: "deleted" },
+    ],
+  })
+  const withSettings = (changes: Partial<Settings>) => ({ ...SETTINGS, ...changes })
+  const waiting = (waits: string, files: ReadonlyArray<unknown> = [MAIN_TF, PROD]) =>
+    Schema.decodeUnknownSync(NextFiles)({
+      version: V2,
+      folder: FOLDER,
+      files,
+      total: files.length,
+      waits,
+    })
+
+  it("says what the run wrote, and opens Changed files at the block, with no Update while nothing would change", async () => {
+    const user = userEvent.setup()
+    const reveals: Reveal[] = []
+    draw(
+      following(
+        { _tag: "Rendered", version: V1 },
+        storeShowing({ _tag: "Read", next: nextOf(V1, []) }),
+        [],
+        WROTE,
+      ),
+      reveals,
+    )
+    expect(screen.getByRole("region", { name: "What the block wrote" })).toBeDefined()
+    expect(said()).toEqual([[null, "Wrote 2 files · removed 1Changed files"]])
+    expect(frame().querySelector(".next-files-note")).toBeNull()
+    expect(buttonNames()).toEqual([])
+    await user.click(screen.getByRole("button", { name: "Changed files" }))
+    expect(reveals).toEqual([{ block: VPC, tab: "changed" }])
+  })
+
+  it("says why changes wait, lists none of them in the block, and Accept all runs it at the version read", async () => {
     const user = userEvent.setup()
     const asked: ViewRequest[] = []
     const opened: string[] = []
-    const next = nextOf(V2, [DEV, MAIN_TF, PROD])
     draw(
       following(
         { _tag: "Rendered", version: V1 },
-        storeShowing({ _tag: "Read", next }, opened),
+        storeShowing({ _tag: "Read", next: waiting("autoAcceptOff") }, opened),
         asked,
+        WROTE,
+        withSettings({ autoAccept: false }),
       ),
     )
     expect(opened).toEqual([`vpc ${V1}`])
-    expect(screen.getByRole("region", { name: "What Update would change" })).toBeDefined()
-    expect(frame().querySelector(".next-files-summary")?.textContent).toBe(
-      `Update would change 3 files in ${FOLDER}:`,
-    )
-    expect(
-      Array.from(frame().querySelectorAll(".next-files .files-diff-toggle"), (toggle) => [
-        toggle.getAttribute("aria-description"),
-        toggle.textContent,
-      ]),
-    ).toEqual([
-      ["Deleted", "dev.tfvars -1"],
-      ["Modified", "main.tf +1 -1"],
-      ["Added", "prod.tfvars +1"],
+    expect(said()).toEqual([
+      [null, "Wrote 2 files · removed 1Changed files"],
+      ["waits", "2 changes wait: Auto-accept is off.Accept all"],
     ])
-    expect(rowsOf("main.tf")).toEqual(['-name = "main"', '+name = "edge"', ' cidr = "10.0.0.0/16"'])
-    expect(rowsOf("dev.tfvars")).toEqual(["-env"])
-    expect(buttonNames()).toEqual([["Update", false]])
-    await user.click(screen.getByRole("button", { name: "Update" }))
+    expect(frame().querySelector(".files-diff, [data-testid^='next-file-']")).toBeNull()
+    expect(buttonNames()).toEqual([])
+    await user.click(screen.getByRole("button", { name: "Accept all" }))
     expect(asked).toEqual([{ _tag: "RunBlock", nextFilesVersion: V2 }])
   })
 
-  it("folds a file's lines behind its header", async () => {
-    const user = userEvent.setup()
+  it.each([
+    [
+      "agentChange",
+      "An AI agent may have changed something it uses: 1 change waits for you.Accept all",
+    ],
+    ["noPersonChange", "You didn't change its inputs: 1 change waits for you.Accept all"],
+    ["lastRunFailed", "The last run failed: 1 change waits.Accept all"],
+    ["blockReset", "The block was reset: 1 change waits.Accept all"],
+    [
+      "instructionMode",
+      "Instruction mode is on: 1 change waits. Nothing is written until it is off.",
+    ],
+  ])("says a change waits for %s, with Accept all but in instruction mode", (waits, line) => {
     draw(
       following(
         { _tag: "Rendered", version: V1 },
-        storeShowing({ _tag: "Read", next: nextOf(V1, [MAIN_TF]) }),
+        storeShowing({ _tag: "Read", next: waiting(waits, [MAIN_TF]) }),
       ),
     )
-    await user.click(screen.getByRole("button", { name: /^main\.tf/ }))
-    expect(rowsOf("main.tf")).toEqual([])
+    expect(said()).toEqual([["waits", line]])
+  })
+
+  it("sends a block whose files are only held to the Pending tab, saying why it holds them", async () => {
+    const user = userEvent.setup()
+    const reveals: Reveal[] = []
+    const held = { ...MAIN_TF, edited: "changed", state: "held" }
+    draw(
+      following(
+        { _tag: "Rendered", version: V1 },
+        storeShowing({
+          _tag: "Read",
+          next: Schema.decodeUnknownSync(NextFiles)({
+            version: V2,
+            folder: FOLDER,
+            files: [held],
+            total: 1,
+            edited: 1,
+            held: 1,
+          }),
+        }),
+        [],
+        WROTE,
+        withSettings({ editedFiles: "ask" }),
+      ),
+      reveals,
+    )
+    expect(said()).toEqual([
+      [null, "Wrote 2 files · removed 1 · 1 heldChanged files"],
+      ["held", "1 file held: you changed it since the block wrote it.Review in Pending"],
+    ])
+    await user.click(screen.getByRole("button", { name: "Review in Pending" }))
+    expect(reveals).toEqual([{ block: VPC, tab: "pending" }])
+  })
+
+  it("sends a block whose files are only kept to Changed files, saying Always use mine kept them", async () => {
+    const user = userEvent.setup()
+    const reveals: Reveal[] = []
+    const kept = { ...MAIN_TF, edited: "changed", state: "kept" }
+    const next = Schema.decodeUnknownSync(NextFiles)({
+      version: V2,
+      folder: FOLDER,
+      files: [kept],
+      total: 1,
+      edited: 1,
+      kept: 1,
+    })
+    draw(
+      following(
+        { _tag: "Rendered", version: V1 },
+        storeShowing({ _tag: "Read", next }),
+        [],
+        WROTE,
+        withSettings({ editedFiles: "mine" }),
+      ),
+      reveals,
+    )
+    expect(said()).toEqual([
+      [null, "Wrote 2 files · removed 1 · kept 1 of yoursChanged files"],
+      ["kept", "Kept 1 file you changed, as Always use mine says.See them"],
+    ])
+    await user.click(screen.getByRole("button", { name: "See them" }))
+    expect(reveals).toEqual([{ block: VPC, tab: "changed" }])
+  })
+
+  it.each([
+    ["held", "ask", undefined, "2 held"],
+    ["kept", "mine", undefined, "Kept 2 of yours"],
+    ["held", "ask", true, "2 held"],
+    ["kept", "mine", true, "Kept 2 of yours"],
+  ] as const)(
+    "says only that 2 files were %s under %s, past a run that wrote none or a change that wrote nothing (%j)",
+    (state, editedFiles, wroteNothing, line) => {
+      const files = [MAIN_TF, { ...PROD, change: "modified" }].map((file) => ({
+        ...file,
+        edited: "changed",
+        state,
+      }))
+      const ranEmpty = Schema.decodeUnknownSync(BlockView)({
+        ...Schema.encodeSync(BlockView)(VIEW),
+        files: [],
+      })
+      draw(
+        following(
+          { _tag: "Rendered", version: V1 },
+          storeShowing({
+            _tag: "Read",
+            next: Schema.decodeUnknownSync(NextFiles)({
+              version: V2,
+              folder: FOLDER,
+              files,
+              total: 2,
+              edited: 2,
+              [state]: 2,
+              ...(wroteNothing === undefined ? {} : { wroteNothing }),
+            }),
+          }),
+          [],
+          wroteNothing === undefined ? ranEmpty : WROTE,
+          withSettings({ editedFiles }),
+        ),
+      )
+      expect(said()[0]).toEqual([null, `${line}Changed files`])
+    },
+  )
+
+  it("says what a run that only removed files did", () => {
+    const removed = Schema.decodeUnknownSync(BlockView)({
+      ...Schema.encodeSync(BlockView)(VIEW),
+      files: [{ path: `${FOLDER}/dev.tfvars`, change: "deleted" }],
+    })
+    draw(
+      following(
+        { _tag: "Rendered", version: V1 },
+        storeShowing({ _tag: "Read", next: nextOf(V1, []) }),
+        [],
+        removed,
+      ),
+    )
+    expect(said()).toEqual([[null, "Removed 1 fileChanged files"]])
+  })
+
+  it("says at least how many files it wrote when the engine cut their list", () => {
+    const cut = Schema.decodeUnknownSync(BlockView)({
+      ...Schema.encodeSync(BlockView)(WROTE),
+      filesTruncated: true,
+    })
+    draw(
+      following(
+        { _tag: "Rendered", version: V1 },
+        storeShowing({ _tag: "Read", next: nextOf(V1, []) }),
+        [],
+        cut,
+      ),
+    )
+    expect(said()).toEqual([[null, "Wrote at least 2 files · removed at least 1Changed files"]])
   })
 
   it("says there is nothing to update, and offers no Update, when it would change nothing", () => {
@@ -263,7 +433,7 @@ describe("what Update would write, above a task's buttons", () => {
   })
 
   it("holds Update while it renders, or while the window reads the files, or can't", () => {
-    const checking = "Checking what Update would change…"
+    const checking = "Checking what the template would change…"
     for (const [state, shown] of [
       [{ _tag: "Rendering" }, undefined],
       [{ _tag: "Rendered", version: V1 }, { _tag: "Reading" }],
@@ -274,7 +444,7 @@ describe("what Update would write, above a task's buttons", () => {
       expect(buttonNames()).toEqual([["Update", true]])
       cleanup()
     }
-    const line = "This runbook's session closed, so what Update would write can't be shown."
+    const line = "This runbook's session closed, so what the template would write can't be shown."
     draw(following({ _tag: "Rendered", version: V1 }, storeShowing({ _tag: "Failed", line })))
     expect(frame().querySelector(".next-files-note")?.textContent).toBe(line)
     expect(buttonNames()).toEqual([["Update", true]])
@@ -291,73 +461,25 @@ describe("what Update would write, above a task's buttons", () => {
       ),
     )
     expect(frame().querySelector(".next-files-note")?.textContent).toBe(
-      "Update can't show what it would change: The template could not be rendered: no such key",
+      "Can't show what the template would change: The template could not be rendered: no such key",
     )
     await user.click(screen.getByRole("button", { name: "Update" }))
     expect(asked).toEqual([{ _tag: "RunBlock" }])
   })
 
-  it("says how many more files it would change than it lists, and why a file has no lines", () => {
-    draw(
-      following(
-        { _tag: "Rendered", version: V1 },
-        storeShowing({ _tag: "Read", next: nextOf(V1, [BIG, MAIN_TF], 503) }),
-      ),
-    )
-    expect(frame().querySelector(".next-files-summary")?.textContent).toBe(
-      `Update would change 503 files in ${FOLDER}:`,
-    )
-    expect(
-      frame().querySelector('[data-testid="next-file-big.bin"] .files-note')?.textContent,
-    ).toBe("A version of this file is larger than 512.0 KB, too large to diff inline.")
-    expect(frame().querySelector(".next-files > p:last-child")?.textContent).toBe(
-      "501 more files it would change aren't shown: the view lists at most 500.",
-    )
-  })
-
-  it("says how many lines of a file it lists no more of, and why a file whose lines don't fit has none", () => {
-    const cut = {
-      ...MAIN_TF,
-      path: "long.log",
-      diff: { ...MAIN_TF.diff, more: 4_999 },
-    }
-    const skipped = { ...PROD, path: "later.log", diff: { _tag: "Skipped" } }
-    draw(
-      following(
-        { _tag: "Rendered", version: V1 },
-        storeShowing({ _tag: "Read", next: nextOf(V1, [cut, skipped]) }),
-      ),
-    )
-    expect(rowsOf("long.log")).toEqual([
-      '-name = "main"',
-      '+name = "edge"',
-      ' cidr = "10.0.0.0/16"',
-    ])
-    expect(
-      frame().querySelector('[data-testid="next-file-long.log"] .files-note')?.textContent,
-    ).toBe(
-      "4,999 more lines of this file aren't shown: the view lists at most 5,000 lines of a file.",
-    )
-    expect(
-      frame().querySelector('[data-testid="next-file-later.log"] .files-note')?.textContent,
-    ).toBe(
-      "The view shows at most 20,000 lines and 1.0 MB of diffs at once, so this file's isn't shown.",
-    )
-  })
-
-  it("reads Update once a reset has undone the run, since the block still knows what it wrote, and offers it when nothing would change: the block is not done", async () => {
+  it("offers Accept all, not Update, once a reset has undone the run with changes waiting, and Update when nothing would change: the block is not done", async () => {
     const user = userEvent.setup()
     const asked: ViewRequest[] = []
     draw(
       following(
         { _tag: "Rendered", version: V1 },
-        storeShowing({ _tag: "Read", next: nextOf(V2, [MAIN_TF]) }),
+        storeShowing({ _tag: "Read", next: waiting("autoAcceptOff", [MAIN_TF]) }),
         asked,
         RESET_VIEW,
       ),
     )
-    expect(buttonNames()).toEqual([["Update", false]])
-    await user.click(screen.getByRole("button", { name: "Update" }))
+    expect(buttonNames()).toEqual([])
+    await user.click(screen.getByRole("button", { name: "Accept all" }))
     expect(asked).toEqual([{ _tag: "RunBlock", nextFilesVersion: V2 }])
     cleanup()
     const again: ViewRequest[] = []
@@ -376,30 +498,6 @@ describe("what Update would write, above a task's buttons", () => {
     expect(again).toEqual([{ _tag: "RunBlock" }])
   })
 
-  it("marks an invisible character, a tab and a line break in a file's name, as the name of a file the template made may hold them", () => {
-    const named = (path: string) => ({ ...PROD, path })
-    draw(
-      following(
-        { _tag: "Rendered", version: V1 },
-        storeShowing({
-          _tag: "Read",
-          next: nextOf(V1, [
-            named("evil\u202Etxt.exe"),
-            named("two\nlines.txt"),
-            named("plain.txt"),
-          ]),
-        }),
-      ),
-    )
-    expect(
-      Array.from(
-        frame().querySelectorAll(".next-files .files-card-path"),
-        (path) => path.textContent,
-      ),
-    ).toEqual(["evil[U+202E]txt.exe", "two[U+000A]lines.txt", "plain.txt"])
-    expect(frame().textContent).not.toContain("\u202E")
-  })
-
   it("draws nothing, and Generate as it is, for a task that shows no next files", async () => {
     const user = userEvent.setup()
     const asked: ViewRequest[] = []
@@ -413,7 +511,7 @@ describe("what Update would write, above a task's buttons", () => {
 })
 
 describe("what Update offers", () => {
-  it("is a run as it is, waiting, nothing, or Update at the version read", () => {
+  it("is a run as it is, waiting, or nothing: the block's notice accepts what waits", () => {
     const read = (files: ReadonlyArray<unknown>): NextFilesShown => ({
       _tag: "Read",
       next: nextOf(V2, files),
@@ -424,11 +522,16 @@ describe("what Update offers", () => {
     expect(updateOffer({ _tag: "Rendered", version: V1 }, { _tag: "Reading" })).toEqual({
       _tag: "Waiting",
     })
+    expect(updateOffer({ _tag: "Rendered", version: V1 }, { _tag: "Failed", line: "x" })).toEqual({
+      _tag: "Waiting",
+    })
     expect(updateOffer({ _tag: "Rendered", version: V1 }, read([]))).toEqual({ _tag: "Nothing" })
     expect(updateOffer({ _tag: "Rendered", version: V1 }, read([]), false)).toEqual({ _tag: "Run" })
     expect(updateOffer({ _tag: "Rendered", version: V1 }, read([MAIN_TF]))).toEqual({
-      _tag: "Update",
-      version: V2,
+      _tag: "Nothing",
+    })
+    expect(updateOffer({ _tag: "Rendered", version: V1 }, read([MAIN_TF]), false)).toEqual({
+      _tag: "Nothing",
     })
   })
 })
@@ -438,6 +541,8 @@ const SETTINGS = Schema.decodeUnknownSync(Settings)({
   instructionMode: false,
   runbookWidth: null,
   askAboutGeneratedFiles: true,
+  autoAccept: true,
+  editedFiles: "template",
   caBundleFile: null,
   proxy: null,
   agentAccess: false,
@@ -520,7 +625,7 @@ describe("the window reading a task's next files", () => {
         while (follower.nextFiles.get(VPC, V1)?._tag !== "Failed") yield* Queue.take(changes)
         expect(follower.nextFiles.get(VPC, V1)).toEqual({
           _tag: "Failed",
-          line: "This runbook's session closed, so what Update would write can't be shown.",
+          line: "This runbook's session closed, so what the template would write can't be shown.",
         })
       }),
     )

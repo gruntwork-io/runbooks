@@ -184,7 +184,14 @@ export const rereadShownRunbook = (
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
     const shown = shownSession(yield* client.ListSessions())
-    if (shown !== undefined) yield* engine.reloadRunbook(shown.session, "read", "reread")
+    if (shown === undefined) return
+    const reloaded = yield* engine.reloadRunbook(shown.session, "read", "reread")
+    if (reloaded._tag === "Unreadable")
+      log(`Runbooks could not read the runbook again: ${reloaded.message}`)
+    else if (reloaded._tag === "Invalid")
+      log(
+        `Runbooks kept the runbook it had, as the one on disk has errors: ${reloaded.errors.map((error) => error.message).join(" ")}`,
+      )
   }).pipe(
     Effect.catch((error) =>
       Effect.sync(() => log(`Runbooks could not read the runbook again: ${errorMessage(error)}`)),
