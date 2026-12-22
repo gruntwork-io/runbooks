@@ -10,7 +10,7 @@ import {
 } from "@runbooks/blocks-core/contract"
 import { FileReadError, FileWriteError } from "../errors/index.ts"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
-import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
+import { blockOfStateDir, testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { eventually } from "../test-utils/eventually.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import {
@@ -1860,11 +1860,11 @@ describe("auto-accept", () => {
     ].join("\n\n")
 
     const account = () => {
-      const now = { user: "one", signIn: "works" as "works" | "fails" | "hangs" }
+      const now = { user: "one", other: "one", signIn: "works" as "works" | "fails" | "hangs" }
       return {
         now,
         providers: {
-          git: () => ({
+          git: ({ stateDir }: { readonly stateDir: string }) => ({
             info: {
               methods: [{ name: "token", label: "Token", fields: [] }],
               levels: [{ name: "host", label: "Host", chosen: "beforeSignIn" as const }],
@@ -1897,7 +1897,9 @@ describe("auto-accept", () => {
               values: [
                 {
                   name: "user",
-                  value: Redacted.make(now.user),
+                  value: Redacted.make(
+                    blockOfStateDir(stateDir) === "other" ? now.other : now.user,
+                  ),
                   sensitive: false,
                   to: ["output" as const],
                   file: false,
@@ -1924,10 +1926,10 @@ describe("auto-accept", () => {
       targets: { host: "github.com" },
     } as const
 
-    const loginOf = (session: SessionId) =>
+    const loginOf = (session: SessionId, block = "git") =>
       Effect.gen(function* () {
         const engine = yield* Engine
-        const git = { session, block: blockId("git") }
+        const git = { session, block: blockId(block) }
         const until = (tag: string) =>
           eventually(engine.getBlock(git), (view) =>
             JSON.stringify(view).includes(`"_tag":"${tag}"`),
@@ -2085,6 +2087,86 @@ describe("auto-accept", () => {
         )
       },
     )
+
+    it("writes nothing a change nobody made shows after a person's switch of account the block's values hid", async () => {
+      const signedIn = account()
+      const hidden = [
+        LOGIN,
+        '<GitLogin id="other" form />',
+        form('<Form id="base">', [
+          "- name: acct",
+          "  type: string",
+          '  default: "{{ .outputs.git.user }}"',
+        ]),
+        form('<Form id="cfg" inputsId="base">', [
+          "- name: main",
+          "  type: string",
+          "  default: one",
+        ]),
+        '<EnvWriter id="gen" inputsId={["cfg"]} env={{ V: "{{ .outputs.other.user }}" }} />',
+        '<Run id="use" envFrom={["other"]} />',
+      ].join("\n\n")
+      await withLogin(
+        hidden,
+        signedIn,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          const login = yield* loginOf(rb.session)
+          const other = yield* loginOf(rb.session, "other")
+          yield* login.until("SignedOut")
+          yield* login.signIn
+          yield* other.signIn
+          yield* rb.run("base")
+          yield* rb.start()
+          yield* rb.wait
+          yield* rb.rendered()
+          signedIn.now.user = "two"
+          yield* login.act({ _tag: "Switch", level: "host" })
+          yield* login.until("Switching")
+          yield* login.signIn
+          const before = yield* rb.state
+          signedIn.now.other = "changed"
+          yield* rb.run("use")
+          yield* rb.waitFor("use")
+          const next = yield* rb.rendered(before)
+          // Nothing tells when an auto-accept that would be wrong has had its turn.
+          yield* Effect.sleep("200 millis")
+          yield* rb.confirm
+          yield* rb.wait
+          expect([yield* rb.read("other.user.txt"), yield* rb.runs]).toEqual(["one\n", 1])
+          expect(rb.listed(next).map(([path]) => path)).toEqual(["other.user.txt"])
+        }),
+      )
+    })
+
+    it("writes what a person's switch of account changed in a value that has to render", async () => {
+      const signedIn = account()
+      await withEngine(
+        THROUGH_FORM.replace("{{ .outputs.git.user }}", "{{ .outputs.git.user | upper }}"),
+        Effect.gen(function* () {
+          const { rb, login } = yield* written(true)
+          const before = yield* rb.state
+          signedIn.now.user = "two"
+          yield* login.act({ _tag: "Switch", level: "host" })
+          yield* login.until("Switching")
+          yield* login.signIn
+          yield* settled(rb, before)
+          expect([yield* rb.read("acct.txt"), yield* rb.runs]).toEqual(["TWO\n", 2])
+        }),
+        AGENTS,
+        undefined,
+        {
+          providers: signedIn.providers,
+          boilerplate: {
+            renderPreview: () =>
+              Effect.sync(() => {
+                const text = signedIn.now.user.toUpperCase()
+                return { text, length: text.length }
+              }),
+          },
+        },
+      )
+    })
 
     // Each render gives another stamp.txt, so whoever a sign-in is credited to shows as a write.
     const STAMPED = DIRECT.replace("env={{", "stamp={true} env={{")

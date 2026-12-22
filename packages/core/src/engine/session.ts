@@ -2609,7 +2609,12 @@ const openSession = Effect.fnUntraced(function* (
   let heldFiles = options.runbook.files
   const disk = new Map<RunbookPath, FileFact>()
   let reloadHold:
-    | { readonly _tag: "Refused"; readonly why: Exclude<ReloadHeld, { readonly _tag: "Running" }> }
+    | {
+        readonly _tag: "Refused"
+        readonly why: Exclude<ReloadHeld, { readonly _tag: "Running" }>
+        readonly files: ReloadFilesFrom
+        readonly by: ReloadBy
+      }
     | {
         readonly _tag: "Waiting"
         readonly read: ParsedRunbook
@@ -4862,7 +4867,8 @@ const openSession = Effect.fnUntraced(function* (
           blockRecord.readsChanged = undefined
           continue
         }
-        const seen = readsKey(readsFor(slot))
+        const reads = readsFor(slot)
+        const seen = readsKey(reads)
         const had = blockRecord.readsChanged
         const walked = walkReads(slot)
         const sources = readsOf(slot, walked).map((read, i) => {
@@ -4880,7 +4886,9 @@ const openSession = Effect.fnUntraced(function* (
           const before = signIns.get(signIn)
           const actor = records.get(index)?.actedBy?.origin
           const differs = before === undefined ? actor === "agent" : !sameOutputs(before, now)
-          if (actor !== undefined && differs) signedIn.push(actor)
+          // A person's credit is spent by a render, so it takes one that is due.
+          const renders = had?.seen !== seen || (reads.notDone?.size ?? 0) > 0
+          if (actor !== undefined && differs && (actor === "agent" || renders)) signedIn.push(actor)
           signIns.set(signIn, now)
         }
         if (had === undefined) {
@@ -6726,11 +6734,13 @@ const openSession = Effect.fnUntraced(function* (
 
   const attempt = (
     read: RunbookRead,
-    files: ReloadFilesFrom,
-    by: ReloadBy,
+    filesNow: ReloadFilesFrom,
+    byNow: ReloadBy,
   ): Effect.Effect<RunbookReload> =>
     Effect.gen(function* () {
-      reloadHold = read._tag === "Parsed" ? undefined : { _tag: "Refused", why: read }
+      const files = reloadHold?.files === "read" ? "read" : filesNow
+      const by = reloadHold?.by === "reread" ? "reread" : byNow
+      reloadHold = read._tag === "Parsed" ? undefined : { _tag: "Refused", why: read, files, by }
       if (read._tag !== "Parsed") {
         yield* update(() => undefined)
         return read
