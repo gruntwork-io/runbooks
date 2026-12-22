@@ -9,12 +9,21 @@ import { sameAsWritten } from "./sameFile.ts"
 
 export type Owned = ReadonlyMap<string, string>
 
+export const NO_FILE_HASH = "0".repeat(64)
+
+/** What a person's file and the template's render of it were, as a keep is checked against. */
+export interface Sides {
+  readonly rendered: string
+  readonly disk: string
+}
+
 export interface NextFilesRead {
   readonly files: ReadonlyArray<NextFile>
   readonly total: number
   readonly writes: ReadonlyArray<string>
   readonly removed: ReadonlyArray<string>
   readonly edited: ReadonlyArray<string>
+  readonly sides: ReadonlyMap<string, Sides>
   readonly rendered: Owned
   readonly disk: string
 }
@@ -139,13 +148,25 @@ const renderedFiles = (rendered: string) =>
     return found.sort(byCodeUnit)
   })
 
-const editedOn = (owned: Owned, at: string, disk: Side): boolean =>
-  disk._tag !== "Absent" && !(disk._tag === "Read" && owned.get(at) === disk.hash)
+const editedOn = (
+  owned: Owned,
+  cut: boolean,
+  at: string,
+  disk: Side,
+  folderExists: boolean,
+): NextFile["edited"] => {
+  if (disk._tag === "Absent") return folderExists && owned.has(at) ? "deleted" : undefined
+  const hash = owned.get(at)
+  if (hash === undefined) return cut ? "untracked" : "wasThere"
+  if (hash === NO_FILE_HASH) return "untracked"
+  return disk._tag === "Read" && hash === disk.hash ? undefined : "changed"
+}
 
 export const readNextFiles = (
   rendered: string,
   output: string,
   owned: Owned,
+  cut = false,
 ): Effect.Effect<NextFilesRead, TaskFailed, FileSystem> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
@@ -165,6 +186,8 @@ export const readNextFiles = (
     const writes: string[] = []
     const removed: string[] = []
     const edited: string[] = []
+    const sides = new Map<string, Sides>()
+    const folderExists = yield* fs.exists(output)
     const hashes = new Map<string, string>()
     const digest = createHash("sha256")
     let total = 0
@@ -175,10 +198,13 @@ export const readNextFiles = (
       change: NextFile["change"],
       rendering: Side,
       disk: Side,
-      changed: boolean,
+      why: NextFile["edited"],
     ) => {
       total++
-      if (changed) edited.push(at)
+      if (why !== undefined) {
+        edited.push(at)
+        sides.set(at, { rendered: noted(rendering), disk: noted(disk) })
+      }
       if (files.length >= LIMITS.maxNextFiles) return
       const read = diffOf(rendering, disk, {
         chars: LIMITS.maxNextFilesChars - chars,
@@ -188,7 +214,7 @@ export const readNextFiles = (
         chars += linesChars(read.diff.lines)
         lines += read.diff.lines.length
       }
-      files.push({ path: at, change, ...read, ...(changed ? { edited: true as const } : {}) })
+      files.push({ path: at, change, ...read, ...(why === undefined ? {} : { edited: why }) })
     }
     const all = [
       ...written.map((at) => ({ at, gives: true })),
@@ -200,7 +226,7 @@ export const readNextFiles = (
       if (!gives) {
         if (disk._tag !== "Read") continue
         removed.push(at)
-        list(at, "deleted", { _tag: "Absent" }, disk, editedOn(owned, at, disk))
+        list(at, "deleted", { _tag: "Absent" }, disk, editedOn(owned, cut, at, disk, folderExists))
         continue
       }
       const rendering = yield* sideOf(rendered, path.join(rendered, ...at.split("/")))
@@ -212,7 +238,7 @@ export const readNextFiles = (
         disk._tag === "Absent" ? "created" : "modified",
         rendering,
         disk,
-        editedOn(owned, at, disk),
+        editedOn(owned, cut, at, disk, folderExists),
       )
     }
     return {
@@ -221,6 +247,7 @@ export const readNextFiles = (
       writes,
       removed,
       edited,
+      sides,
       rendered: hashes,
       disk: digest.digest("hex"),
     }

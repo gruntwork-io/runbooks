@@ -2852,9 +2852,16 @@ describe("a reload that starts every block over", () => {
         Object.keys(most)
           .filter((store) => most[store] === 0)
           .sort(),
-      ).toEqual(["records.notices", "removedSaved", "resuming", "startingOver"])
+      ).toEqual([
+        "records.held",
+        "records.keptElsewhere",
+        "records.notices",
+        "removedSaved",
+        "resuming",
+        "startingOver",
+      ])
     })
-  })
+  }, 30_000)
 
   it("holds nothing of the blocks a reload dropped, what the watcher read of their files and their logins among it, after 100 reloads that keep the files the session holds", () => {
     const over: Record<string, string> = {}

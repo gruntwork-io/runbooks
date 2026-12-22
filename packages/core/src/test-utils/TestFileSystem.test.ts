@@ -64,6 +64,33 @@ describe("the in-memory file system's watch, as chokidar's", () => {
   })
 })
 
+describe("the in-memory file system's folders that hold a file", () => {
+  it("exist while a file given, written, appended, copied or moved there is in them, and not once it is removed", async () => {
+    const fs = testFileSystem({ "/given/a.txt": "a" })
+    const exists = (folders: ReadonlyArray<string>) =>
+      Effect.all(folders.map((folder) => fs.exists(folder)))
+    const found = await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* fs.writeFile("/written/deep/b.txt", "b")
+        yield* fs.appendFile("/appended/c.txt", "c")
+        yield* fs.copyFile("/given/a.txt", "/copied/a.txt")
+        yield* fs.writeFile("/from/d.txt", "d")
+        yield* fs.rename("/from", "/moved")
+        const FOLDERS = ["/given", "/written", "/written/deep", "/appended", "/copied", "/moved"]
+        const held = yield* exists([...FOLDERS, "/from", "/writ", "/given/a"])
+        yield* fs.rm("/given/a.txt")
+        yield* fs.rm("/written", { recursive: true })
+        yield* fs.rm("/moved/d.txt")
+        return { held, after: yield* exists(["/given", "/written/deep", "/moved", "/copied"]) }
+      }),
+    )
+    expect(found).toEqual({
+      held: [true, true, true, true, true, true, false, false, false],
+      after: [false, false, false, true],
+    })
+  })
+})
+
 describe("the in-memory file system's modes", () => {
   it("cannot list a folder made without the owner's read bit", async () => {
     const fs = testFileSystem()

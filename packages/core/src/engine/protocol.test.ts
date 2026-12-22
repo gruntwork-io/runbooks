@@ -106,6 +106,8 @@ import {
   ResumeSession,
   SavedSessions,
   RunBlock,
+  AcceptNextFiles,
+  KeepNextFiles,
   RunId,
   ReferenceState,
   type EnteredValue,
@@ -228,6 +230,8 @@ const Handlers = EngineProtocol.toLayer({
   MarkDone: unused,
   TickItem: unused,
   ConfirmValues: unused,
+  AcceptNextFiles: unused,
+  KeepNextFiles: unused,
   RunBlock: ({ session: id }) =>
     id === session
       ? Effect.succeed({
@@ -1216,6 +1220,61 @@ describe("engine protocol", () => {
     expect(errors(refused)).toBeInstanceOf(Forbidden)
     expect(errors({ _tag: "UnknownSession", session: "gone" })).toBeInstanceOf(UnknownSession)
     expect(PERSON_ONLY).toContain("ReviewGeneratedFiles")
+  })
+
+  it("takes a person's accept or keep of next files by the version they saw and at least one path inside the output folder, through JSON, for a person only", () => {
+    const version = "0123456789abcdef0123456789abcdef"
+    const named = {
+      session: "s1",
+      block: "gen",
+      nextFilesVersion: version,
+      files: ["a.tf", "sub/b.tf"],
+    }
+    const payloads = [AcceptNextFiles, KeepNextFiles].map((command) =>
+      Schema.decodeUnknownSync(Schema.toCodecJson(command.payloadSchema)),
+    )
+    const refusedAt = (payload: (input: unknown) => unknown, input: unknown) => {
+      try {
+        payload(input)
+        return "taken"
+      } catch (error) {
+        return String(error).match(/at ((?:\[[^\]]*\])+)/)?.[1] ?? String(error)
+      }
+    }
+    const many = Array.from({ length: LIMITS.maxRenderedFiles + 1 }, (_, i) => `f${i}`)
+    for (const payload of payloads) {
+      expect(payload(named)).toEqual({
+        session,
+        block: blockId("gen"),
+        nextFilesVersion: Schema.decodeSync(NextFilesVersion)(version),
+        files: ["a.tf", "sub/b.tf"],
+      })
+      expect(
+        [
+          { files: [] },
+          { files: ["../a.tf"] },
+          { files: ["/abs.tf"] },
+          { files: ["a//b.tf"] },
+          { files: many },
+          { nextFilesVersion: "XYZ" },
+          { nextFilesVersion: version.slice(1) },
+        ].map((over) => refusedAt(payload, { ...named, ...over })),
+      ).toEqual([
+        '["files"][0]',
+        '["files"][0]',
+        '["files"][0]',
+        '["files"][0]',
+        '["files"]',
+        '["nextFilesVersion"]',
+        '["nextFilesVersion"]',
+      ])
+      expect(payload({ ...named, files: many.slice(1) })).toMatchObject({
+        files: { length: LIMITS.maxRenderedFiles },
+      })
+    }
+    const kept = Schema.decodeUnknownSync(Schema.toCodecJson(KeepNextFiles.successSchema))
+    expect(kept({ _tag: "Kept" })).toEqual({ _tag: "Kept" })
+    expect(PERSON_ONLY).toEqual(expect.arrayContaining(["AcceptNextFiles", "KeepNextFiles"]))
   })
 
   it("lists the repositories blocks registered, and a repository's changed files with their lines, through JSON, for a person only", () => {
@@ -2362,6 +2421,7 @@ describe("engine protocol", () => {
         runbookWidth: null,
         askAboutGeneratedFiles: true,
         autoAccept: false,
+        editedFiles: "ask",
         caBundleFile: "/etc/corp/ca.pem",
         proxy: null,
         agentAccess: false,

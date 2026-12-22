@@ -36,6 +36,7 @@ export const DEFAULT_SETTINGS: Settings = {
   runbookWidth: null,
   askAboutGeneratedFiles: true,
   autoAccept: false,
+  editedFiles: "template",
   caBundleFile: null,
   proxy: null,
   agentAccess: false,

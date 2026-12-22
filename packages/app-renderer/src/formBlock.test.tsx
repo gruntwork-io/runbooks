@@ -80,6 +80,7 @@ function page(view: BlockView, instructionMode = false, said?: string) {
         runbookWidth: null,
         askAboutGeneratedFiles: true,
         autoAccept: false,
+        editedFiles: "template",
         caBundleFile: null,
         proxy: null,
         agentAccess: false,
