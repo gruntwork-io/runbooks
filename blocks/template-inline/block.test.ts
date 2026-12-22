@@ -187,6 +187,9 @@ type Shown = ViewDataDecoded<RenderedFile>
 
 const decodeFile = Schema.decodeUnknownSync(RenderedFile)
 
+const previewOf = (text: string, length = text.length) =>
+  shownPreview(text, length, (shown) => shown)
+
 interface Options {
   readonly trust?: boolean
   readonly fs?: FileSystemShape
@@ -471,6 +474,12 @@ describe("TemplateInline's rendered file", () => {
     )
   })
 
+  it("is read by the engine, cut, for a file whose data is too large as JSON", async () => {
+    const template = `\u200B${'"'.repeat(200_000)}`
+    const after = await withSession(inline("", template), (s) => s.settled(0))
+    expect(after).toMatchObject({ _tag: "Read", data: { _tag: "Rendered", cut: 1 } })
+  })
+
   it("gives its view the template as written, never filled, before trust and after, and its file's name filled", async () => {
     const runbook = [PREVIEW, inline('inputsId="app"', "name: {{ .inputs.Name }}")].join("\n\n")
     const [before, after] = await withSession(
@@ -665,6 +674,25 @@ describe("TemplateInline's render of its file", () => {
     expect(file).toEqual({ _tag: "Rendered", file: "f.txt", text: cut, cut: 10 })
   })
 
+  it("cuts a text, and a long file name, so that the engine keeps the data, however the text is written as JSON", async () => {
+    for (const [character, cut] of [
+      ['"', true],
+      ["\n", true],
+      ["\u0007", true],
+      ["\u200B", false],
+    ] as const) {
+      const text = character.repeat(MAX_PREVIEW_CHARS)
+      const [file] = await rendered(
+        "t",
+        () => Effect.succeed({ text, length: text.length, millis: 1 }),
+        "f".repeat(600_000),
+      )
+      expect([character, file._tag, "cut" in file]).toEqual([character, "Rendered", cut])
+      expect(JSON.stringify(file).length).toBeLessThanOrEqual(LIMITS.maxViewDataChars)
+      expect(file.file.length).toBeLessThanOrEqual(4_096)
+    }
+  })
+
   it("shows a text of exactly `MAX_PREVIEW_CHARS` whole, with no cut", async () => {
     const full = "y".repeat(MAX_PREVIEW_CHARS)
     const [file] = await rendered("t", () =>
@@ -676,9 +704,9 @@ describe("TemplateInline's render of its file", () => {
   it("never cuts inside a character: an emoji, two UTF-16 units, that straddles the bound goes whole", () => {
     const straddles = "y".repeat(MAX_PREVIEW_CHARS - 1) + "\u{1F600}" + "z"
     const left = { text: "y".repeat(MAX_PREVIEW_CHARS - 1), cut: 3 }
-    expect(shownPreview(straddles)).toEqual(left)
-    expect(shownPreview(straddles.slice(0, MAX_PREVIEW_CHARS), straddles.length)).toEqual(left)
-    expect(shownPreview("short")).toEqual({ text: "short" })
+    expect(previewOf(straddles)).toEqual(left)
+    expect(previewOf(straddles.slice(0, MAX_PREVIEW_CHARS), straddles.length)).toEqual(left)
+    expect(previewOf("short")).toEqual({ text: "short" })
   })
 
   it("asks the renderer to stop at `previewTimeLimitMillis` and cut at `MAX_PREVIEW_CHARS`, and shows one it stopped as one that took too long", async () => {
@@ -723,7 +751,7 @@ describe("TemplateInline's render of its file", () => {
       Effect.fail(new RenderError({ message: "bad\u0007bell" })),
     )
     expect(failed).toEqual({ _tag: "Failed", file: "f.txt", message: "bad[U+0007]bell" })
-    expect(shownPreview(`${"x".repeat(MAX_PREVIEW_CHARS - 4)}\u200B`)).toEqual({
+    expect(previewOf(`${"x".repeat(MAX_PREVIEW_CHARS - 4)}\u200B`)).toEqual({
       text: "x".repeat(MAX_PREVIEW_CHARS - 4),
       cut: 1,
     })

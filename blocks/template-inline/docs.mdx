@@ -103,12 +103,12 @@ The trust prompt lists its tag: it may render the file its template shows.
 
 An [AI agent](/commands/mcp/) reads the file in `get_block`'s `viewData`, once the session is trusted. Once read, its `data` is one of:
 
-- `{ "_tag": "Rendered", "file": "README.md", "text": "..." }`, with `"cut"`, how many characters it left out, for a file over 262,144 characters.
+- `{ "_tag": "Rendered", "file": "README.md", "text": "..." }`, with `"cut"`, how many characters it left out, for a file over 262,144 characters, or one whose data is over 524,288 characters as JSON.
 - `{ "_tag": "Failed", "file": "README.md", "message": "..." }`: Boilerplate's error.
 - `{ "_tag": "TookTooLong", "file": "README.md" }`.
 - `{ "_tag": "TooLarge", "file": "README.md" }`: a template over 262,144 characters.
 
-`file` is the `outputPath`, filled, or `template.txt` without one. Each character a reader doesn't see, such as one that reverses the text after it, is marked in `text`, `message` and `file` by its code point, as `[U+202E]`, here and in the window, so the file you read is the file **Generate** writes. A mark counts toward the 262,144 characters shown.
+`file` is the `outputPath`, filled, or `template.txt` without one, cut at 4,096 characters. Each character a reader doesn't see, such as one that reverses the text after it, is marked in `text`, `message` and `file` by its code point, as `[U+202E]`, here and in the window, so the file you read is the file **Generate** writes. A mark counts toward the 262,144 characters shown.
 
 ## Generating the file
 
