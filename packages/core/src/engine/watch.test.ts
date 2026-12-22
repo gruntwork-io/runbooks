@@ -528,6 +528,69 @@ describe("a session's watcher", () => {
     expect(watching.calls).toEqual([])
   })
 
+  it.each([
+    ["resumes once the agent closed it", "runbookAndFiles", undefined],
+    ["resumes once the agent closed it", undefined, "notice"],
+    ["resets", "runbook", "notice"],
+  ] as const)(
+    "watches a session of an agent's that a person %s in the engine's mode %p, after the agent asked for %p",
+    async (way, appWatch, asked) => {
+      const { result } = await withWatch(
+        (watched) =>
+          Effect.gen(function* () {
+            const engine = yield* Engine
+            const asAgent = Effect.provideService(Caller, { origin: "agent" })
+            const agents = yield* asAgent(opened(asked))
+            const { session } = agents.view
+            if (way === "resumes once the agent closed it") yield* asAgent(agents.close)
+            const rb =
+              way === "resets"
+                ? yield* followed(yield* engine.resetSession({ session }))
+                : yield* resumed(session)
+            const open = watched.open
+            return { open, saves: yield* afterSaves(rb) }
+          }),
+        appWatch === undefined ? {} : { appWatch },
+      )
+      expect(result).toEqual({
+        open: appWatch === undefined ? 0 : 2,
+        saves: AFTER_SAVES[appWatch ?? "off"],
+      })
+    },
+  )
+
+  it("in `runbookAndFiles`, resumes a session as its files are now, asks for trust in what changed while it was closed, and reloads only on a save after", async () => {
+    const { result } = await withWatch(
+      Effect.gen(function* () {
+        const saved = yield* opened("off")
+        yield* saved.trust
+        yield* saved.close
+        yield* saved.write("/rb/deploy.sh", "echo deploy v2\n")
+        yield* saved.write(RUNBOOK, `${RUNBOOK_TEXT}\n\nSaved while closed.`)
+        const rb = yield* resumed(saved.view.session)
+        yield* tick(DEBOUNCE)
+        const shown = {
+          changed: rb.view.trust.hash !== saved.view.trust.hash,
+          trusted: (yield* rb.session).trust.trusted,
+          reloaded: (yield* rb.document).hash !== rb.view.trust.hash,
+          noticed: (yield* rb.block("deploy")).filesOnDisk !== undefined,
+        }
+        yield* rb.write(RUNBOOK, `${RUNBOOK_TEXT}\n\nSaved while open.`)
+        yield* tick(DEBOUNCE)
+        const { trust } = yield* rb.session
+        return {
+          shown,
+          after: { reloaded: trust.hash !== rb.view.trust.hash, trusted: trust.trusted },
+        }
+      }),
+      { appWatch: "runbookAndFiles" },
+    )
+    expect(result).toEqual({
+      shown: { changed: true, trusted: false, reloaded: false, noticed: false },
+      after: { reloaded: true, trusted: false },
+    })
+  })
+
   it("says a resumed session's folder can't be watched", async () => {
     const { result } = await withWatch(
       Effect.flatMap(TAKEN_UP["resumed with nothing open"]("off"), (rb) => rb.session),
