@@ -1365,6 +1365,8 @@ describe("a task's next files", () => {
   })
 })
 
+const CHOICES: ReadonlyArray<EditedFiles> = ["template", "mine", "ask"]
+
 describe("auto-accept", () => {
   const ON: SettingsChange = { autoAccept: true, editedFiles: "ask" }
 
@@ -1560,6 +1562,7 @@ describe("auto-accept", () => {
     ) =>
       Effect.gen(function* () {
         expect([yield* rb.read("main.txt"), yield* rb.runs]).toEqual([before, 1])
+        expect(held.waits).toBe("agentChange")
         expect(rb.listed(held)).toEqual([
           ["main.txt", "modified", [`deletion ${before.trimEnd()}`, `addition ${after.trimEnd()}`]],
         ])
@@ -1815,6 +1818,7 @@ describe("auto-accept", () => {
             [false, false, 1],
           )
           expect(rb.listed(next).map(([path]) => path)).toEqual(["extra.txt", "main.txt"])
+          expect(next.waits).toBe("agentChange")
           expect((yield* rb.start(next.version))._tag).toBe("Started")
           yield* rb.wait
           expect([yield* written("main.txt"), yield* written("extra.txt")]).toEqual([true, true])
@@ -1995,6 +1999,7 @@ describe("auto-accept", () => {
                 ["one\n", false, 1],
               )
               expect(rb.listed(held).map(([path]) => path)).toEqual(["extra.txt", file].sort())
+              expect(held.waits).toBe("agentChange")
               expect((yield* rb.start(held.version))._tag).toBe("Started")
               yield* rb.wait
               expect(yield* rb.read(file)).toBe("two\n")
@@ -2043,27 +2048,43 @@ describe("auto-accept", () => {
       )
     })
 
-    it("writes what the person's switch of account changed, and keeps a file the person edited", async () => {
-      const signedIn = account()
-      await withLogin(
-        THROUGH_FORM,
-        signedIn,
-        Effect.gen(function* () {
-          const { rb, login } = yield* written(true)
-          yield* rb.write("main.txt", "mine\n")
-          const before = yield* rb.state
-          signedIn.now.user = "two"
-          expect((yield* login.act({ _tag: "Switch", level: "host" }))._tag).toBe("Accepted")
-          yield* login.until("Switching")
-          yield* login.signIn
-          yield* settled(rb, before)
-          expect([yield* rb.read("acct.txt"), yield* rb.read("main.txt")]).toEqual([
-            "two\n",
-            "mine\n",
-          ])
-        }),
-      )
-    })
+    it.each(CHOICES)(
+      "writes what the person's switch of account changed, and by the choice (%s) a file the person edited",
+      async (choice) => {
+        const signedIn = account()
+        await withLogin(
+          THROUGH_FORM,
+          signedIn,
+          Effect.gen(function* () {
+            const { rb, login } = yield* written(true)
+            yield* rb.write("main.txt", "mine\n")
+            const before = yield* rb.state
+            signedIn.now.user = "two"
+            expect((yield* login.act({ _tag: "Switch", level: "host" }))._tag).toBe("Accepted")
+            yield* login.until("Switching")
+            yield* login.signIn
+            const next = yield* settled(rb, before)
+            expect([
+              yield* rb.read("acct.txt"),
+              yield* rb.read("main.txt"),
+              yield* rb.runs,
+            ]).toEqual(["two\n", choice === "template" ? "one\n" : "mine\n", 2])
+            expect([
+              next.files.map(({ path, state }) => [path, state]),
+              next.kept,
+              next.held,
+            ]).toEqual(
+              choice === "template"
+                ? [[], undefined, undefined]
+                : choice === "mine"
+                  ? [[["main.txt", "kept"]], 1, undefined]
+                  : [[["main.txt", "held"]], undefined, 1],
+            )
+          }),
+          { ...AGENTS, editedFiles: choice },
+        )
+      },
+    )
 
     // Each render gives another stamp.txt, so whoever a sign-in is credited to shows as a write.
     const STAMPED = DIRECT.replace("env={{", "stamp={true} env={{")
@@ -3196,8 +3217,6 @@ describe("auto-accept", () => {
   })
 
   describe("a person's edit in the output folder, by the edited-files choice", () => {
-    const CHOICES: ReadonlyArray<EditedFiles> = ["template", "mine", "ask"]
-
     const editedAfterRun = (rb: Commands) =>
       Effect.gen(function* () {
         yield* rb.set({ extra: "e" })
