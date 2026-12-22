@@ -23,6 +23,7 @@ import {
   defineCredential,
   defineTask,
   endWithExitCode,
+  ReachRole,
   TaskCancelled,
   type TaskError,
   type TaskEvent,
@@ -125,6 +126,7 @@ const SCRIPTS: Readonly<Record<string, Stream.Stream<TaskEvent<string>, TaskErro
     { _tag: "Output", key: "url", value: "https://app" },
     { _tag: "Output", key: "names", value: '["us-east-1", "eu-west-1"]' },
   ),
+  tenant: Stream.make({ _tag: "Output", key: "secretTenant", value: "held-tenant-SECRET" }),
   deployThenHang: Stream.suspend(() =>
     laterRuns.deployThenHang++ === 0 ? SCRIPTS.deploy! : Stream.never,
   ),
@@ -4400,6 +4402,113 @@ describe("resuming a credential", () => {
       { providers: { cloud: provider } },
     )
     expect(state).toMatchObject({ identity: { principal: "user:<redacted>" } })
+  })
+
+  const heldLogin = defineCredential({
+    name: "HeldLogin",
+    since: "0.1.0",
+    class: "credential",
+    props: Schema.Struct({ tenants: Schema.Array(ReachRole) }),
+    children: { kind: "none" },
+    references: {},
+    runbookFiles: () => [],
+    provides: ["env"],
+    effects: ["network"],
+    scope: "aws",
+    provider: "cloud",
+    envNames: ["CLOUD_TOKEN", "CLOUD_ACCOUNT"],
+    outputs: () => ({ account: { sensitive: false }, token: { sensitive: true } }),
+    request: () => TOY_REGISTRY.CloudLogin.request({}),
+    instruction: () => [],
+    reach: { prop: "tenants", level: "tenant", env: "TENANT_", roles: (p) => p.tenants },
+  })
+  const WITH_TENANTS = { ...REGISTRY, HeldLogin: heldLogin }
+  const namingTenant = (tenant: string) => (): ScriptedProvider => ({
+    ...cloud(() => true, {
+      ...WHO,
+      principal: `user@${tenant}`,
+      targets: { account: WHO.targets.account!, tenant: { id: "home", name: "Home" } },
+    })(),
+    info: {
+      ...CLOUD_INFO,
+      levels: [
+        { name: "account", label: "Account", chosen: "afterSignIn" },
+        { name: "tenant", label: "Tenant", chosen: "afterSignIn", optional: true, reach: true },
+      ],
+    },
+  })
+  const savedLogins = (on: Machine) =>
+    on.database.events().filter(({ kind }) => kind === "credential")
+
+  it("keeps a tenant id a login was made with masked in a session opened again, its source block reset, and drops it on SignOut", async () => {
+    const on = machine(
+      '<Run id="keys" command="tenant" outputs={["secretTenant"]} />\n\n<HeldLogin id="cloud" tenants={[{ role: "prod", id: "{{ .outputs.keys.secretTenant }}" }]} />',
+    )
+    const providers = { cloud: namingTenant("held-tenant-SECRET") }
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("keys")
+        yield* rb.until("cloud", "Found")
+        yield* rb.act("cloud", { _tag: "Confirm" })
+        yield* rb.until("cloud", "Ready")
+        yield* rb.reset("keys")
+        yield* rb.close
+      }),
+      { providers, registry: WITH_TENANTS },
+    )
+    expect(inClear(on.database, "held-tenant-SECRET")).toBe(false)
+
+    const again = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        const state = yield* rb.until("cloud", "Ready")
+        const person = yield* rb.credential("cloud")
+        const agent = yield* Effect.provideService(rb.credential("cloud"), Caller, {
+          origin: "agent",
+        })
+        yield* rb.act("cloud", { _tag: "SignOut" })
+        yield* rb.until("cloud", "SignedOut")
+        return { state, shown: JSON.stringify([person, agent]), events: yield* rb.close }
+      }),
+      { providers, registry: WITH_TENANTS, settings: { agentAccess: true } },
+    )
+    expect(again.state).toMatchObject({ identity: { principal: "user@<redacted>" } })
+    expect(again.shown).not.toContain("held-tenant-SECRET")
+    expect(JSON.stringify(again.events)).not.toContain("held-tenant-SECRET")
+    expect(inClear(on.database, "held-tenant-SECRET")).toBe(false)
+    expect(savedLogins(on)).toEqual([])
+  })
+
+  it("saves a key a source gave only after the login was Ready, so a session opened again masks it", async () => {
+    const on = machine(
+      '<Run id="keys" command="tenant" outputs={["secretTenant"]} />\n\n<CloudLogin id="cloud" sources={["env", { block: "keys" }]} account="111" role="Admin" />',
+    )
+    const providers = {
+      cloud: cloud(() => true, { ...WHO, principal: "user@held-tenant-SECRET" }),
+    }
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.until("cloud", "Ready")
+        yield* rb.run("keys")
+        yield* rb.reset("keys")
+        yield* rb.close
+      }),
+      { providers },
+    )
+    expect(inClear(on.database, "held-tenant-SECRET")).toBe(false)
+    const state = await start(
+      on,
+      Effect.flatMap(open, (rb) => rb.until("cloud", "Ready")),
+      { providers },
+    )
+    expect(state).toMatchObject({ identity: { principal: "user@<redacted>" } })
   })
 
   it("brings a Ready login back Ready once trusted, its provider finding it in the values it gave", async () => {

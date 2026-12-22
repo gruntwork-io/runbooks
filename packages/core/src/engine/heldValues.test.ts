@@ -195,6 +195,7 @@ const withCloud = <A>(
   options: {
     readonly extra?: Partial<CredentialProvider>
     readonly agents?: boolean
+    readonly formValues?: "live"
   } = {},
 ): Promise<A> => {
   calls = []
@@ -212,6 +213,7 @@ const withCloud = <A>(
           ? testCredentialProviders(scripts, calls)
           : extended(options.extra, scripts),
       blocks: { HeldLogin: tenantLogin },
+      ...(options.formValues === undefined ? {} : { formValues: options.formValues }),
       ...(options.agents === true ? { settings: testSettingsStore({ agentAccess: true }) } : {}),
     },
     (rb) =>
@@ -805,6 +807,199 @@ describe("a tenant role whose id reads a sensitive input (AzureAuth's tenants)",
       { extra },
     )
     noHeldValueIn(JSON.stringify(rows))
+  })
+})
+
+describe("a sensitive value a login was made with, once nothing the block reads holds it", () => {
+  const namedBy = (value: string) => ({
+    cloud: cloud({
+      info: TENANT_INFO,
+      detect: () =>
+        found({
+          ...who("111"),
+          principal: `user@${value}`,
+          targets: { account: { id: "111", name: "111" }, tenant: { id: value, name: value } },
+        }),
+    }),
+  })
+  const tenantAt = (id: string, more = "") =>
+    `<HeldLogin id="tenants" tenants={[{ role: "prod", id: "${id}" }]}${more} />`
+  const fromInput = `${formOf()}\n\n${tenantAt(READS, ' inputsId="config"')}`
+  const fromOutput = `<Script id="keys" label="keys" writesOutput={["secretTenant=${HELD}"]} declares={["secretTenant"]} />\n\n${tenantAt("{{ .outputs.keys.secretTenant }}")}`
+
+  const maskedToBoth = (rb: EnvSession, block: string) =>
+    Effect.gen(function* () {
+      for (const view of [yield* rb.view(block), yield* asAgent(rb.view(block))]) {
+        const read = JSON.stringify(encodeView(view))
+        noHeldValueIn(read)
+        expect(read).toContain(`user@${MASK}`)
+      }
+    })
+  // Before its source ran, the block could not read the value, and the login showed it.
+  const statesSince = (block: string, source?: string) => {
+    const ran = log.find(
+      ({ event }) =>
+        event._tag === "BlockStatusChanged" &&
+        event.block === source &&
+        event.status._tag === "Done",
+    )
+    if (source !== undefined) expect(ran).toBeDefined()
+    return log.filter(
+      ({ event, sequence }) =>
+        event._tag === "CredentialChanged" &&
+        event.block === blockId(block) &&
+        sequence > (ran?.sequence ?? -1),
+    )
+  }
+  const noHeldValueInStates = (states: ReadonlyArray<Envelope>) =>
+    noHeldValueIn(JSON.stringify(encodeLog(states)))
+
+  it.each([
+    ["Ready, then the output it came from reset", fromOutput, "Ready"],
+    ["Ready, then the input it came from changed and submitted", fromInput, "Ready"],
+    ["Found, then the output it came from reset", fromOutput, "Found"],
+  ] as const)("keeps a tenant id masked: %s", async (_name, runbook, tag) => {
+    await withCloud(
+      runbook,
+      namedBy(HELD),
+      (rb) =>
+        Effect.gen(function* () {
+          if (runbook === fromOutput) yield* rb.run("keys")
+          yield* rb.until("tenants", "Found")
+          if (tag === "Ready") {
+            yield* rb.act("tenants", { _tag: "Confirm" })
+            yield* rb.until("tenants", "Ready")
+          }
+          if (runbook === fromOutput) yield* rb.reset("keys")
+          else {
+            yield* rb.set("config", { acct: "acct-NEXT-9876543210" })
+            yield* rb.submit("config")
+          }
+          yield* maskedToBoth(rb, "tenants")
+        }),
+      { agents: true },
+    )
+    const states = statesSince("tenants", runbook === fromOutput ? "keys" : undefined)
+    if (tag === "Ready") expect(states).not.toEqual([])
+    noHeldValueInStates(states)
+  })
+
+  it.each(["Found", "Ready"] as const)(
+    "keeps a key a source gave only after the login was %s elsewhere, and that it names",
+    async (tag) => {
+      const pins = tag === "Ready" ? ' account="111" role="Admin"' : ""
+      await withCloud(
+        `<Script id="keys" label="keys" writesOutput={["secretKey=${HELD}"]} declares={["secretKey"]} />\n\n<CloudLogin id="cloud" sources={["env", { block: "keys" }]}${pins} />`,
+        { cloud: cloud({ detect: () => found({ ...who("111"), principal: `user@${HELD}` }) }) },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("cloud", tag)
+            yield* rb.run("keys")
+            yield* rb.reset("keys")
+            yield* maskedToBoth(rb, "cloud")
+          }),
+        { agents: true },
+      )
+      noHeldValueInStates(statesSince("cloud", "keys"))
+    },
+  )
+
+  it("keeps a setting's old value masked in the login taken again once the input it reads changed", async () => {
+    const runbook = `${formOf()}\n\n<CloudLogin id="cloud" region="${READS}" account="111" role="Admin" inputsId="config" />`
+    await withCloud(
+      runbook,
+      {
+        cloud: cloud({ detect: () => found({ ...who("111"), principal: `user@${HELD}` }) }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          yield* rb.set("config", { acct: "acct-NEXT-9876543210" })
+          yield* rb.submit("config")
+          yield* rb.until("cloud", "Detecting")
+          yield* rb.until("cloud", "Ready")
+          yield* maskedToBoth(rb, "cloud")
+        }),
+      { agents: true },
+    )
+    expect(argsOf("cloud", "open")).toHaveLength(2)
+    noHeldValueInStates(statesSince("cloud"))
+  })
+
+  it("keeps the id a login was made with, and not one typed into its role since that it does not name", async () => {
+    const [typed, last] = ["acct-TYPED-0123456789", "acct-LAST-0123456789"]
+    const provider = cloud({
+      info: TENANT_INFO,
+      detect: (_sources, { pins }) =>
+        found({
+          ...who(pins["account"] ?? ""),
+          targets: {
+            account: { id: pins["account"] ?? "", name: "a" },
+            tenant: { id: "home", name: "Home" },
+          },
+        }),
+      select: (targets) =>
+        Effect.succeed({
+          ...who(targets["account"] ?? ""),
+          targets: {
+            account: { id: targets["account"] ?? "", name: "a" },
+            tenant: { id: "home", name: "Home" },
+          },
+        }),
+      signOut: Effect.fail(
+        credentialError("providerFailed", `Could not forget ${HELD}, ${typed} and ${last}.`),
+      ),
+    })
+    const form = `<Form id="config">\n\`\`\`yaml\n- name: acct\n  type: string\n  sensitive: true\n  default: ${HELD}\n- name: account\n  type: string\n  default: "111"\n\`\`\`\n</Form>`
+    await withCloud(
+      `${form}\n\n<HeldLogin id="tenants" account="{{ .inputs.account }}" tenants={[{ role: "prod", id: "${READS}" }]} inputsId="config" />`,
+      { cloud: provider },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("tenants", "Ready")
+          yield* rb.set("config", { acct: typed })
+          yield* rb.set("config", { acct: last })
+          yield* rb.set("config", { account: "222" })
+          yield* rb.until("tenants", "Detecting")
+          yield* rb.until("tenants", "Ready")
+          yield* rb.act("tenants", { _tag: "SignOut" })
+          expect(yield* rb.until("tenants", "SignedOut")).toMatchObject({
+            lastError: { message: `Could not forget ${MASK}, ${typed} and ${MASK}.` },
+          })
+        }),
+      { formValues: "live" },
+    )
+    expect(argsOf("tenants", "open")).toHaveLength(2)
+  })
+
+  it("keeps no value typed into the form that neither a login nor its provider had", async () => {
+    const [typed, last] = ["acct-TYPED-0123456789", "acct-LAST-0123456789"]
+    const signingIn = cloud({
+      info: TENANT_INFO,
+      signIn: () =>
+        Stream.make(
+          signedIn({
+            ...who("111"),
+            principal: `user@${typed} for ${last}`,
+            targets: { account: { id: "111", name: "111" }, tenant: { id: "home", name: "Home" } },
+          }),
+        ),
+    })
+    await withCloud(
+      `${formOf()}\n\n${tenantAt(READS, ' detect={false} inputsId="config"')}`,
+      { cloud: signingIn },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("tenants", "SignedOut")
+          yield* rb.set("config", { acct: typed })
+          yield* rb.set("config", { acct: last })
+          yield* rb.act("tenants", { _tag: "SignIn", method: "sso", fields: {} })
+          expect(yield* rb.until("tenants", "Ready")).toMatchObject({
+            identity: { principal: `user@${typed} for ${MASK}` },
+          })
+        }),
+      { formValues: "live" },
+    )
   })
 })
 

@@ -1151,6 +1151,11 @@ export function makeCredentials(
     return credential.request
   }
 
+  const readValuesOf = (credential: Credential): ReadonlyArray<string> => [
+    ...host.secretsRead(credential.slot.id),
+    ...(credential.request === undefined ? [] : sensitiveValuesOf(credential.request)),
+  ]
+
   const secretsOf = (credential: Credential): ReadonlyArray<string> => [
     ...secretValues(
       Object.fromEntries(
@@ -1161,8 +1166,7 @@ export function makeCredentials(
       ),
     ),
     ...host.secrets.map((secret) => Redacted.value(secret)),
-    ...host.secretsRead(credential.slot.id),
-    ...(credential.request === undefined ? [] : sensitiveValuesOf(credential.request)),
+    ...readValuesOf(credential),
   ]
 
   const liveSourceSecretsOf = (credential: Credential): ReadonlyArray<string> =>
@@ -1178,23 +1182,47 @@ export function makeCredentials(
     ...liveSourceSecretsOf(credential),
   ]
 
+  const showsAny = (
+    states: ReadonlyArray<CredentialState | undefined>,
+    values: ReadonlyArray<string>,
+  ): boolean =>
+    states.some(
+      (each) =>
+        each !== undefined &&
+        JSON.stringify(shownState(each, values)) !== JSON.stringify(shownState(each, [])),
+    )
+
+  const shownWith = ({
+    state,
+    choices,
+  }: Credential): ReadonlyArray<CredentialState | undefined> => [
+    state,
+    { _tag: "SignedOut", methods: [], choices },
+  ]
+
   const dropSourceSecrets = (credential: Credential) => {
-    const { state, choices } = credential
-    const held: ReadonlyArray<CredentialState> = [
-      ...(state === undefined ? [] : [state]),
-      { _tag: "SignedOut", methods: [], choices },
-    ]
-    const shows = (value: string) =>
-      held.some(
-        (each) =>
-          JSON.stringify(shownState(each, [value])) !== JSON.stringify(shownState(each, [])),
-      )
-    credential.sourceSecrets = new Set(Array.from(credential.sourceSecrets).filter(shows))
+    const states = shownWith(credential)
+    credential.sourceSecrets = new Set(
+      Array.from(credential.sourceSecrets).filter((value) => showsAny(states, [value])),
+    )
+  }
+
+  const keepShownValues = (credential: Credential) => {
+    const { state, sourceSecrets } = credential
+    const unkept = [...readValuesOf(credential), ...liveSourceSecretsOf(credential)].filter(
+      (value) => !sourceSecrets.has(value),
+    )
+    if (unkept.length === 0) return
+    const states = shownWith(credential)
+    if (!showsAny(states, unkept)) return
+    const shown = unkept.filter((value) => showsAny(states, [value]))
+    credential.sourceSecrets = new Set([...sourceSecrets, ...shown])
+    // The session saves a login again only when its state is another object.
+    if (state?._tag === "Ready") credential.state = { ...state }
   }
 
   const heldValuesOf = (credential: Credential): ReadonlyArray<string> => [
-    ...host.secretsRead(credential.slot.id),
-    ...(credential.request === undefined ? [] : sensitiveValuesOf(credential.request)),
+    ...readValuesOf(credential),
     ...sourceSecretsOf(credential),
   ]
 
@@ -1405,7 +1433,10 @@ export function makeCredentials(
     const signedInAnew =
       from?._tag === "SigningIn" &&
       (next._tag === "Ready" || (next._tag === "ChoosingTarget" && next.identity !== undefined))
-    if (signedInAnew || !KEEPS_SOURCE_SECRETS[next._tag]) dropSourceSecrets(credential)
+    if (signedInAnew) dropSourceSecrets(credential)
+    if (from?._tag !== "Ready")
+      credential.sourceSecrets = new Set([...credential.sourceSecrets, ...readValuesOf(credential)])
+    if (!KEEPS_SOURCE_SECRETS[next._tag]) dropSourceSecrets(credential)
     credential.moved.openUnsafe()
     announce(credential, emit)
   }
@@ -1483,8 +1514,10 @@ export function makeCredentials(
 
   const syncRows = (emit: (event: EngineEvent) => void, ask: boolean): ReadonlyArray<Asked> =>
     Array.from(credentials.values()).flatMap((credential): ReadonlyArray<Asked> => {
+      if (credential.state === undefined) return []
+      keepShownValues(credential)
       const { state } = credential
-      if (state?._tag !== "Ready" && state?._tag !== "SigningInTo") return []
+      if (state._tag !== "Ready" && state._tag !== "SigningInTo") return []
       const read = rowsOf(credential, state.identity)
       if (read === undefined) return []
       const rows = read.map(({ row }) => row)
