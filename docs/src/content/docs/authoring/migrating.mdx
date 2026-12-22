@@ -366,15 +366,23 @@ To update, nothing, unless a runbook relied on the earlier reading. Then compare
 
 Saved sessions don't carry over. This version doesn't read the sessions an earlier version saved: the first time it opens a runbook, it starts a new session. You trust the runbook again and fill in its forms, its sign-in blocks start over, and its earlier runs aren't shown.
 
-The first time this version starts, once its window has loaded, it removes the earlier version's saved sessions: the `v0` folder in its user data folder, with each session's folder and sign-in files. A session's folder holds the repositories its blocks cloned, so a commit in one that you haven't pushed is deleted with it. Before you update, push or copy out any work you want to keep from a session's folder. It removes only the `v0` folder, never what a link inside it points to, and writes a line saying so to its standard error, which you see only when you start Runbooks from a terminal: a start from the Dock, Finder or the Start menu shows nothing. It keeps its own sessions in `v1/sessions`, in the same user data folder. See [Where sessions are stored](/commands/sessions/#where-sessions-are-stored).
+This version keeps the earlier version's files, in the `v0` folder of its user data folder. `v0/sessions/dirs/<id>` still holds each session's files, with the repositories its blocks cloned, and `v0/sessions/db/sessions.db` the list of sessions. When there is a session's folder there, a message over the window says once that earlier sessions don't open in this version, and where their folders are. **Open Folder** opens them.
+
+It deletes one folder: `v0/sessions/credentials`, where v0.35.0 kept Azure CLI sign-ins as plain files. Each time it starts and finds that folder, it deletes it, once its window has loaded, and writes a line saying so to its standard error. It deletes nothing if that folder, or one above it up to the user data folder, is a link.
+
+To delete the rest, delete the `v0` folder. The repositories cloned into its sessions' folders go with it, so first push or copy out any work you want to keep from them.
+
+This version keeps its own sessions in `v1/sessions`, in the same user data folder. [Where sessions are stored](/commands/sessions/#where-sessions-are-stored) gives the path of `v1/sessions` on each OS: the earlier version's are at the same path, with `v0` in place of `v1`.
 
 Until it has settings of its own, this version takes the theme, the custom CA certificate and the agent access settings from an earlier version's settings each time it starts. Once it has saved them, or a setting you changed, it doesn't take them again. It keeps them, and every other setting, in `settings.json` in its [user data folder](/commands/mcp/), and never writes the earlier version's settings files. Instruction mode, the width of the runbook pane and the generated-files prompt start from their defaults. The GitHub and GitLab hosts used before aren't kept: a sign-in block doesn't remember hosts. An admonition hidden with **Don't show me this again** shows again.
 
 In [instruction mode](/intro/instruction-mode/#tracking-your-progress), the steps you mark as done are kept for each session now. Earlier versions kept them for each runbook, in the window's local storage, across its sessions and restarts, and this version doesn't read them: a new session of a runbook, such as the one it opens in after you reset the session or finish the runbook, starts with no step marked. An `<Inputs>` form has no **Submit** in instruction mode, so you mark it as done like any other step, and its values still reach the commands and blocks that read them as you type.
 
+Ticks in [Markdown task lists](/authoring/markdown/) made in an earlier version aren't kept either. Earlier versions kept them in the window's local storage, by the runbook's path, or its URL for a remote one, and this version doesn't read them: a task list starts with the boxes as the runbook writes them. A tick you make now is saved with the session.
+
 The trust banner's **Don't show me this again** is now **Trust this runbook until it changes**. Earlier versions stopped asking for a runbook's path, whatever it held later. This version trusts the runbook as it is: a change to it or to any file its blocks name asks again, and says what changed. Choices made in an earlier version aren't kept. See [Trusting a runbook](/authoring/opening-runbooks/#trusting-a-runbook).
 
-Updating to this version is one-way. Going back to an earlier version isn't supported, since its saved sessions are gone, and neither is running an earlier version and this one at once.
+Going back to an earlier version isn't supported, and neither is running an earlier version and this one at once.
 
 ## Watch mode
 
