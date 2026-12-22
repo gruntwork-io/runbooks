@@ -807,23 +807,35 @@ describe("markedKeepingColour", () => {
     )
   })
 
+  it("writes bold text as text on the bright shade of its colour, which many terminals draw it in", () => {
+    for (const codes of ["1;30;100", "100;30;1", "1;37;107", "1;38;5;0;48;5;8", "1;21;30;100"])
+      expect(markedKeepingColour(`${colour(codes)}x`)).toBe(`${shown(codes)}x`)
+    expect(markedKeepingColour(`${colour("30;100")}a${colour("1")}b`)).toBe(
+      `${colour("30;100")}a${shown("1")}b`,
+    )
+    for (const codes of ["1;22;30;100", "1;0;30;100", "1;30;101", "1;90;101", "1;38;5;16;100"])
+      expect(markedKeepingColour(`${colour(codes)}x`)).toBe(`${colour(codes)}x`)
+  })
+
   it("never prints a text concealed or in its background's colour, after any four codes", () => {
-    const codes = ["0", "7", "8", "28", "30", "31", "39", "40", "41", "49", "38;5;1", "48;5;0"]
+    const codes = "0 1 7 8 22 28 30 31 39 40 41 49 90 100 38;5;1 48;5;0".split(" ")
     const sequence = new RegExp(`${"\u001b"}\\[([0-9;]*)m`, "gu")
+    const bright = (shade: string) => (/^[0-7]$/u.test(shade) ? `1${shade}` : shade)
     const drawn = (printed: string) => {
-      let [text, background, concealed] = ["", "", false]
+      let [text, background, concealed, bold] = ["", "", false, false]
       for (const [, code = ""] of printed.matchAll(sequence)) {
-        if (code === "0") [text, background, concealed] = ["", "", false]
+        if (code === "0") [text, background, concealed, bold] = ["", "", false, false]
         else if (code === "8" || code === "28") concealed = code === "8"
-        else if (code === "39" || code === "49") {
-          if (code === "39") text = ""
-          else background = ""
-        } else if (code !== "7") {
-          if (code.startsWith("3")) text = code.slice(-1)
-          else background = code.slice(-1)
-        }
+        else if (code === "1" || code === "22") bold = code === "1"
+        else if (code === "39") text = ""
+        else if (code === "49") background = ""
+        else if (code === "90") text = bright("0")
+        else if (code === "100") background = bright("0")
+        else if (code.startsWith("3")) text = code.slice(-1)
+        else if (code.startsWith("4")) background = code.slice(-1)
       }
-      return !concealed && (text === "" || text !== background)
+      const shades = bold ? [text, bright(text)] : [text]
+      return !concealed && (text === "" || !shades.includes(background))
     }
     const hidden: string[] = []
     let texts = [""]

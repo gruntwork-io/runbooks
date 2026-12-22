@@ -109,6 +109,7 @@ const COLOUR_SEQUENCE = new RegExp(`${ESCAPE}\\[([0-9;]*)m`, "gu")
 interface Colours {
   readonly text: string | undefined
   readonly background: string | undefined
+  readonly bold: boolean
 }
 
 /** Some terminals drop a sequence's codes after these, such as a reset. */
@@ -124,16 +125,22 @@ function extendedColour([first = 0, ...rest]: ReadonlyArray<number>): string {
   return [36, 6, 1].map((step) => CUBE[Math.floor((first - 16) / step) % 6]).join(";")
 }
 
+/** Many terminals draw bold text in the bright shade of its colour, for the first 8 of the palette. */
+const brightOf = (text: string) => (/^[0-7]$/u.test(text) ? String(Number(text) + 8) : text)
+
 /** What a sequence's codes leave. Undefined when they hide the text after them, by conceal (8) or its background's own colour, or when terminals read them differently, so that some may. */
 function coloursAfter(codes: ReadonlyArray<number>, before: Colours): Colours | undefined {
-  let { text, background } = before
+  let { text, background, bold } = before
   if (codes.length > MAX_CODES) return undefined
   for (let at = 0; at < codes.length; at++) {
     const code = codes[at] || 0
     const tens = Math.floor(code / 10)
     const named = code % 10 > 7 ? undefined : String((code % 10) + (tens > 8 ? 8 : 0))
     if (code === 8 || code === 58 || code > 107) return undefined
-    if (code === 0) text = background = undefined
+    if (code === 0) {
+      text = background = undefined
+      bold = false
+    } else if (code === 1 || code === 22) bold = code === 1
     else if (code === 39) text = undefined
     else if (code === 49) background = undefined
     else if (code === 38 || code === 48) {
@@ -146,13 +153,15 @@ function coloursAfter(codes: ReadonlyArray<number>, before: Colours): Colours | 
     } else if (named !== undefined && (tens === 3 || tens === 9)) text = named
     else if (named !== undefined && (tens === 4 || tens === 10)) background = named
   }
-  return text !== undefined && text === background ? undefined : { text, background }
+  const hides =
+    text !== undefined && (text === background || (bold && brightOf(text) === background))
+  return hides ? undefined : { text, background, bold }
 }
 
 export function markedKeepingColour(text: string): string {
   let kept = ""
   let from = 0
-  let colours: Colours = { text: undefined, background: undefined }
+  let colours: Colours = { text: undefined, background: undefined, bold: false }
   for (const found of text.matchAll(COLOUR_SEQUENCE)) {
     const codes = found[1]!.split(";").map((code) => Number.parseInt(code, 10))
     const next = coloursAfter(codes, colours)
