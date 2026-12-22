@@ -114,7 +114,11 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
     name: "Ask",
     since: "0.1.0",
     class: "task",
-    props: Schema.Struct({ command: Schema.String, variables: Schema.Array(ToyField) }),
+    props: Schema.Struct({
+      command: Schema.String,
+      note: Schema.optionalKey(Schema.String),
+      variables: Schema.Array(ToyField),
+    }),
     children: { kind: "yaml", prop: "variables" },
     references: {},
     runbookFiles: () => [],
@@ -4892,6 +4896,22 @@ describe("an agent's run awaiting approval", () => {
       "a-prod-prod",
     ],
     [
+      "one of its props reads the output of a form that reads another",
+      [
+        BASE,
+        reading('<Form id="config" inputsId="base">', "{{ .f0 }}"),
+        withFields(
+          '<Ask id="deploy" command="record" note="{{ .outputs.config.region }}">',
+          ["- name: region", "  type: string", "  default: none"],
+          "</Ask>",
+        ),
+      ],
+      ["base", "config"],
+      ["deploy"],
+      {},
+      "none",
+    ],
+    [
       "it reads a task's form, whose default reads another",
       [
         BASE,
@@ -4915,6 +4935,33 @@ describe("an agent's run awaiting approval", () => {
       { config: { region: "{{ .outputs.base.f0 }}-prod" } },
       "a-prod",
     ],
+    [
+      "the agent typed one in an item of a list",
+      [
+        BASE,
+        withFields('<Form id="config">', ["- name: region", "  type: list", "  default: []"]),
+        '<Run id="deploy" command="record" inputsId="config" />',
+      ],
+      ["base", "config"],
+      [],
+      { config: { region: ["web", "{{ .outputs.base.f0 }}-prod"] } },
+      ["web", "a-prod"],
+    ],
+    [
+      "the agent typed one in the run's own form",
+      [
+        BASE,
+        withFields(
+          '<Ask id="deploy" command="record">',
+          ["- name: region", "  type: string", "  default: none"],
+          "</Ask>",
+        ),
+      ],
+      ["base"],
+      ["deploy"],
+      { deploy: { region: "{{ .outputs.base.f0 }}-prod" } },
+      "a-prod",
+    ],
   ] as const
 
   const askedReading = (
@@ -4927,13 +4974,12 @@ describe("an agent's run awaiting approval", () => {
       const rb = yield* commandsFor(view)
       const resolve = yield* resolving(view)
       yield* rb.trust
-      for (const form of submitted) {
-        const values = typed[form]
-        if (values !== undefined) yield* asAgent(rb.set(form, values))
-        yield* asAgent(rb.confirm(form))
-        yield* asAgent(rb.run(form))
+      for (const block of [...submitted, ...confirmed]) {
+        const values = typed[block]
+        if (values !== undefined) yield* asAgent(rb.set(block, values))
+        yield* asAgent(rb.confirm(block))
+        if (submitted.includes(block)) yield* asAgent(rb.run(block))
       }
-      for (const task of confirmed) yield* asAgent(rb.confirm(task))
       return { rb, resolve, approval: awaiting(yield* asAgent(rb.run("deploy"))) }
     })
 

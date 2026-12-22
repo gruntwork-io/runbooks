@@ -1601,6 +1601,95 @@ describe("a login made from a sensitive output of another block", () => {
     expectNoKeyInEvents()
   })
 
+  const plainFromKeys = (script: Partial<ScriptedProvider>) =>
+    cloud({
+      detect: (sources) =>
+        sources.some((source) => source.kind === "values" && source.from === "keys")
+          ? found(who("111"), "keys")
+          : Effect.succeed(Option.none()),
+      ...script,
+    })
+
+  it("hides an output of the login that holds the key once the source block is reset", async () => {
+    const [account] = cloudEnv("tok-SECRET").values.filter(({ name }) => name === "account")
+    const naming = plainFromKeys({
+      env: Effect.succeed({
+        ...cloudEnv("tok-SECRET"),
+        values: [{ ...account!, value: Redacted.make("acct keys-SECRET") }],
+      }),
+    })
+    await withCloud(runbookOf(KEYS, FROM_KEYS), { cloud: naming }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.run("keys")
+        yield* signedInFromKeys(rb, "Ready")
+        yield* rb.reset("keys")
+        expect((yield* rb.outputs)["cloud"]).toEqual({ account: { _tag: "Hidden" } })
+      }),
+    )
+    expectNoKeyInEvents()
+  })
+
+  it("stays masked in the provider's words after the login's target is changed", async () => {
+    let lists = 0
+    const changing = plainFromKeys({
+      targets: () =>
+        ++lists === 1
+          ? Effect.succeed([{ id: "ReadOnly", name: "ReadOnly" }])
+          : Effect.fail(credentialError("accessDenied", "No list for user keys-SECRET.")),
+      select: (targets) => Effect.succeed(who("111", targets["role"])),
+    })
+    const changeRole = { _tag: "ChangeTarget", level: "role" } as const
+    await withCloud(
+      runbookOf(KEYS, '<CloudLogin id="cloud" keysFrom="keys" account="111" />'),
+      { cloud: changing },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.run("keys")
+          yield* rb.until("cloud", "Ready")
+          yield* rb.reset("keys")
+          yield* rb.act("cloud", changeRole)
+          yield* rb.until("cloud", "ChoosingTarget")
+          yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "ReadOnly" })
+          yield* rb.until("cloud", "Ready")
+          expect(yield* rb.act("cloud", changeRole)).toEqual({
+            _tag: "ListingFailed",
+            level: "role",
+            message: "No list for user <redacted>.",
+          })
+        }),
+    )
+  })
+
+  it("masks the key of each source block it was given, once they are reset", async () => {
+    await withCloud(
+      runbookOf(
+        KEYS,
+        '<Script id="later" label="later" writesOutput={["secretKey=later-SECRET"]} declares={["secretKey"]} />',
+        '<CloudLogin id="cloud" sources={[{ block: "keys" }, { block: "later" }]} />',
+      ),
+      {
+        cloud: cloud({
+          detect: (sources) =>
+            sources.some((source) => source.kind === "values" && source.from === "later")
+              ? found({ ...who("111"), principal: "keys-SECRET, later-SECRET" }, "later")
+              : Effect.succeed(Option.none()),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.run("keys")
+          yield* rb.run("later")
+          yield* rb.until("cloud", "Found")
+          yield* rb.reset("keys")
+          yield* rb.reset("later")
+          expect((yield* credentialOf(rb, "cloud")).credential).toMatchObject({
+            identity: { principal: "<redacted>, <redacted>" },
+          })
+        }),
+    )
+    expectNoKeyInEvents()
+  })
+
   it.each([
     ["SignOut", "Ready"],
     ["Decline", "Found"],
