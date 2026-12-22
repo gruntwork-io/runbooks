@@ -996,7 +996,7 @@ describe("the saved state's schemas", () => {
       entered: "5d894f8721d4677c",
       markedDone: "1ff7f89240b7ae65",
       run: "299742a4ce545fab",
-      credential: "d516b932eca4cddd",
+      credential: "135eab362c0ea5ee",
       review: "b7afed120cf31e3f",
       ticks: "18b11b6ff0410685",
     },

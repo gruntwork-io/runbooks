@@ -243,6 +243,7 @@ import {
   heldValuesOf,
   readValuesOf,
   fieldOutputsOf,
+  blocksReadBy,
   linkedFieldsOf,
   isReadable,
   optionsWaitFor,
@@ -2089,7 +2090,7 @@ interface RunAsked {
   readonly _tag: "run"
   readonly runnable: Runnable
   readonly run: Run | undefined
-  readonly reads: ReadonlyArray<Form | undefined>
+  readonly reads: ReadonlyArray<ReadSource>
   readonly upstream: ReadonlyArray<Upstream>
   readonly answer: Answer | undefined
   readonly nextFilesVersion: NextFilesVersion | undefined
@@ -2136,8 +2137,11 @@ const askingIn = (request: PersonRequest): ReadonlyArray<Asking> => {
   }
 }
 
+type ReadSource = Form | CredentialState | ReadonlyMap<string, Held<string>> | undefined
+
 interface Upstream {
   readonly credential: CredentialState | undefined
+  readonly roleIds: Readonly<Record<string, string>>
   readonly form: Form | undefined
 }
 
@@ -2729,7 +2733,10 @@ const openSession = Effect.fnUntraced(function* (
           ? undefined
           : saver.put(
               slot.id,
-              { kind: "credential", payload: savedLoginOf(slot, state, env) },
+              {
+                kind: "credential",
+                payload: savedLoginOf(slot, state, env, credentials.sourceSecrets(slot.index)),
+              },
               files,
             )
       case "SignedOut":
@@ -4895,16 +4902,30 @@ const openSession = Effect.fnUntraced(function* (
       })
     })
 
-  const formsReadBy = (slot: Slot): ReadonlyArray<Form | undefined> => {
-    const walked = new Set<number>()
-    const walk = (index: number) => {
-      if (walked.has(index)) return
-      walked.add(index)
-      const node = document.blocks[index]
-      if (node !== undefined) for (const from of inputsReadBy(node, blockIndices)) walk(from.index)
+  const readsOf = (slot: Slot): ReadonlyArray<ReadSource> => {
+    const isForm = (index: number) => document.blocks[index]?.class === "form"
+    const places = new Set([
+      ...valueSourcesOf(slot.node),
+      ...slot.readsOutputs.map((from) => from.index).filter(isForm),
+    ])
+    const sources = new Set<number>()
+    for (const place of places) {
+      const node = document.blocks[place]
+      if (node !== undefined)
+        for (const from of inputsReadBy(node, blockIndices)) places.add(from.index)
+      const form = readFormAt(place)
+      if (form === undefined) continue
+      for (const block of blocksReadBy(form)) {
+        const index = blockIndices.get(block)
+        if (index !== undefined) (isForm(index) ? places : sources).add(index)
+      }
     }
-    for (const index of valueSourcesOf(slot.node)) walk(index)
-    return Array.from(walked, (index) => readFormAt(index))
+    return [
+      ...Array.from(places, (index) => readFormAt(index)),
+      ...Array.from(sources, (index) =>
+        credentialSlotAt.has(index) ? credentials.stateOf(index) : outputsOfRun(runAt(index)),
+      ),
+    ]
   }
 
   const upstreamOf = (slot: Slot): ReadonlyArray<Upstream> => {
@@ -4918,6 +4939,7 @@ const openSession = Effect.fnUntraced(function* (
       if (blocker.capability === "git-credential") indices.add(target)
     return Array.from(indices, (index) => ({
       credential: credentialSlotAt.has(index) ? credentials.stateOf(index) : undefined,
+      roleIds: credentialSlotAt.has(index) ? Object.fromEntries(credentials.roleEnv(index)) : {},
       form: readFormAt(index),
     }))
   }
@@ -4935,14 +4957,18 @@ const openSession = Effect.fnUntraced(function* (
   }
 
   const runHolds = (slot: Slot, asked: RunAsked): boolean => {
-    const reads = formsReadBy(slot)
+    const reads = readsOf(slot)
     return (
       runAt(slot.index) === asked.run &&
-      reads.every((form, i) => form === asked.reads[i]) &&
-      upstreamOf(slot).every(
-        (now, i) =>
-          now.credential === asked.upstream[i]?.credential && now.form === asked.upstream[i]?.form,
-      ) &&
+      reads.every((read, i) => read === asked.reads[i]) &&
+      upstreamOf(slot).every((now, i) => {
+        const then = asked.upstream[i]
+        return (
+          now.credential === then?.credential &&
+          now.form === then?.form &&
+          sameRecord(now.roleIds, then?.roleIds ?? {})
+        )
+      }) &&
       notReady(slot) === undefined &&
       !hiddenAt(slot.index)
     )
@@ -4957,7 +4983,7 @@ const openSession = Effect.fnUntraced(function* (
     _tag: "run",
     runnable,
     run: runAt(slot.index),
-    reads: formsReadBy(slot),
+    reads: readsOf(slot),
     upstream: upstreamOf(slot),
     answer,
     nextFilesVersion,

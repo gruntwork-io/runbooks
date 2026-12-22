@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Cause, Clock, Deferred, Effect, Exit, Fiber, Layer, Option, Schema, Stream } from "effect"
+import { TestClock } from "effect/testing"
 import { BlockId, defineTask, PathOutsideRoot, TaskFailed } from "@runbooks/blocks-core/contract"
 import type { Registry } from "@runbooks/blocks-core/registry"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
@@ -1324,13 +1325,18 @@ describe("an agent's run the person approves, its block's question looked at aga
     instruction: () => [],
   })
 
-  const approving = <A>(first: Asked | undefined, use: UseRootsSession<A, unknown>) => {
+  const approving = <A>(
+    first: Asked | undefined,
+    use: UseRootsSession<A, unknown>,
+    runbook = '<Varies id="varies" label="varies" />',
+    others: Registry = {},
+  ) => {
     now.asked = first
     now.gate = undefined
     ran.length = 0
-    return withSession('<Varies id="varies" label="varies" />', (rb) => use(rb), {
+    return withSession(runbook, (rb) => use(rb), {
       confirmAgentRuns: true,
-      blocks: { Varies },
+      blocks: { Varies, ...others },
     })
   }
 
@@ -1417,7 +1423,7 @@ describe("an agent's run the person approves, its block's question looked at aga
     )
   })
 
-  it("starts the run once, as the person's, when the person starts it while the approval looks at the question again, and withdraws the approval", async () => {
+  it("withdraws the approval when the question takes too long to check again, and the person's start, made meanwhile, runs once", async () => {
     await approving(A, (rb) =>
       Effect.gen(function* () {
         yield* asAgent(rb.ask("varies"))
@@ -1429,14 +1435,74 @@ describe("an agent's run the person approves, its block's question looked at aga
         now.gate = gate
         const resolving = yield* Effect.forkChild(rb.resolve(approval, true))
         yield* Deferred.await(gate.taken)
-        expect(yield* rb.ask("varies")).toEqual(asked("a"))
-        const person = yield* Effect.forkChild(rb.ask("varies", "go", "a"))
-        yield* Deferred.succeed(gate.open, undefined)
+        const person = yield* Effect.forkChild(
+          Effect.gen(function* () {
+            expect(yield* rb.ask("varies")).toEqual(asked("a"))
+            return yield* rb.ask("varies", "go", "a")
+          }),
+        )
+        yield* TestClock.adjust("2 seconds")
         yield* Fiber.join(resolving)
         expect((yield* Fiber.join(person))._tag).toBe("Started")
         expect(statusOf((yield* rb.wait("varies")).block)).toEqual(done)
         expect([yield* resolvedOf(rb), ran]).toEqual([[false], [Option.some("go")]])
-      }),
+      }).pipe(Effect.provide(TestClock.layer())),
+    )
+  })
+
+  it("starts nothing when another run ends and hides the block while the approval looks at the question again", async () => {
+    const ends = Deferred.makeUnsafe<void>()
+    const Other = defineTask({
+      name: "Other",
+      since: "0.1.0",
+      class: "task",
+      props: Schema.Struct({ label: Schema.String }),
+      children: { kind: "none" },
+      references: {},
+      runbookFiles: () => [],
+      provides: ["run"],
+      effects: [],
+      outputs: () => ({ shows: { sensitive: false } }),
+      run: () =>
+        Stream.fromEffect(
+          Effect.as(Deferred.await(ends), {
+            _tag: "Output",
+            key: "shows",
+            value: "no",
+          } as const),
+        ),
+      instruction: () => [],
+    })
+    const runbook = [
+      '<Other id="other" label="other" />',
+      '<When of="other" key="shows" is={["yes"]}>',
+      '<Varies id="varies" label="varies" />',
+      "</When>",
+    ].join("\n\n")
+    await approving(
+      A,
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.ask("other")
+          yield* asAgent(rb.ask("varies"))
+          const approval = awaitingOf(yield* asAgent(rb.ask("varies", "go", "a")))
+          const gate: Gate = {
+            taken: yield* Deferred.make<void>(),
+            open: yield* Deferred.make<void>(),
+          }
+          now.gate = gate
+          const resolving = yield* Effect.forkChild(rb.resolve(approval, true))
+          yield* Deferred.await(gate.taken)
+          yield* Deferred.succeed(ends, undefined)
+          yield* rb.wait("other")
+          expect(yield* resolvedOf(rb)).toEqual([false])
+          yield* Deferred.succeed(gate.open, undefined)
+          yield* Fiber.join(resolving)
+          yield* rb.wait("varies")
+          expect([yield* resolvedOf(rb), ran]).toEqual([[false], []])
+        }),
+      runbook,
+      { Other },
     )
   })
 })
