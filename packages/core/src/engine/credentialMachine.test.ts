@@ -79,6 +79,36 @@ describe("credential lifecycle", () => {
     })
   })
 
+  it("is Running while the engine or a sign-in it started works, and Idle while the person decides", () => {
+    const level = { name: "account", label: "Account", chosen: "afterSignIn" as const }
+    const states: ReadonlyArray<CredentialState> = [
+      { _tag: "Detecting" },
+      { _tag: "Confirming", identity, source: "env" },
+      { _tag: "SigningIn", method: "sso", waiting: true },
+      {
+        _tag: "SigningInTo",
+        identity,
+        source: "env",
+        purpose: { _tag: "Role", role: "Admin" },
+        waiting: true,
+      },
+      { _tag: "Found", identity, source: "env" },
+      { _tag: "SignedOut", methods: [] },
+      { _tag: "ChoosingTarget", level, options: [], chosen: {} },
+      { _tag: "Switching", identity, source: "env", methods: [], choices: [] },
+    ]
+    expect(states.map((state) => [state._tag, statusOf(state)._tag])).toEqual([
+      ["Detecting", "Running"],
+      ["Confirming", "Running"],
+      ["SigningIn", "Running"],
+      ["SigningInTo", "Running"],
+      ["Found", "Idle"],
+      ["SignedOut", "Idle"],
+      ["ChoosingTarget", "Idle"],
+      ["Switching", "Idle"],
+    ])
+  })
+
   it("asks to confirm a detected login only when the block pins nothing", () => {
     expect(confirmsDetected({ pins: {} })).toBe(true)
     expect(confirmsDetected({ pins: { account: "123456789012" } })).toBe(false)

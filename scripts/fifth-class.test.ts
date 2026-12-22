@@ -88,6 +88,8 @@ const MISSING_CASE_ERROR = "TS2366"
 
 const NEVER_DEFAULT_ERROR = "TS2322"
 
+const NEVER_DEFAULT = /^ +default: \{\n +const \w+: never = block$/
+
 const BROKEN_IN_A_CHOICE: ReadonlyArray<readonly [string, string, string, string]> = [
   [
     "an unknown name",
@@ -112,6 +114,18 @@ const BROKEN_IN_A_CHOICE: ReadonlyArray<readonly [string, string, string, string
     "packages/core/src/engine/protocol.ts",
     "      return block.viewDataDoes !== undefined\n",
     "      return 5\n",
+  ],
+  [
+    "a wrong value for a name typed never, outside its default",
+    "packages/core/src/engine/protocol.ts",
+    "      return block.viewDataDoes !== undefined\n",
+    "      const none: never = 5\n      return none\n",
+  ],
+  [
+    "a wrong value for its default's name typed never",
+    "packages/core/src/engine/protocol.ts",
+    "      const unhandled: never = block\n      throw bugInRunbooksError(",
+    "      const unhandled: never = block.class\n      throw bugInRunbooksError(",
   ],
   [
     "a misspelt type in its signature",
@@ -266,8 +280,11 @@ function addFifthClass(edits: ReadonlyArray<readonly [string, string, string]>):
     const neverDefault = (error: CheckError) =>
       error.code === NEVER_DEFAULT_ERROR &&
       inChoice(error) &&
-      /: never\b/.test(
-        readFileSync(path.join(dir, error.file), "utf8").split("\n")[error.line - 1] ?? "",
+      NEVER_DEFAULT.test(
+        readFileSync(path.join(dir, error.file), "utf8")
+          .split("\n")
+          .slice(error.line - 2, error.line)
+          .join("\n"),
       )
     const edited = new Set(edits.map(([file]) => file))
     return {

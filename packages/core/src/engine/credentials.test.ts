@@ -7082,6 +7082,57 @@ describe("a login that cannot be used", () => {
     expect(argsOf("cloud", "detect")[0]?.[1]).toEqual({ pins: {}, requirements: unmet })
   })
 
+  describe("when the provider refuses the target chosen", () => {
+    const accountOnly: Identity = {
+      ...who("111"),
+      targets: { account: who("111").targets.account! },
+    }
+    const choosing = (error: CredentialError, ends: CredentialStateTag) =>
+      withCloud(
+        '<CloudLogin id="cloud" account="111" />',
+        {
+          cloud: cloud({
+            detect: () => found(accountOnly),
+            targets: () =>
+              Effect.succeed([
+                { id: "Admin", name: "Admin" },
+                { id: "ReadOnly", name: "ReadOnly" },
+              ]),
+            select: () => Effect.fail(error),
+          }),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("cloud", "ChoosingTarget")
+            yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "ReadOnly" })
+            return yield* rb.until("cloud", ends)
+          }),
+      )
+
+    it("is RequirementNotMet, naming the login, for one that lacks what the block requires", async () => {
+      const unmet = [{ kind: "roles" as const, roles: [{ role: "Contributor" }] }]
+      expect(
+        await choosing(
+          credentialError("requirementNotMet", "Missing Contributor.", { unmet }),
+          "RequirementNotMet",
+        ),
+      ).toEqual({
+        _tag: "RequirementNotMet",
+        identity: accountOnly,
+        unmet,
+        message: "Missing Contributor.",
+      })
+    })
+
+    it("is SignedOut, not Unavailable, for a tool it finds missing only then", async () => {
+      expect(
+        await choosing(credentialError("toolMissing", "Install the cloud CLI."), "SignedOut"),
+      ).toMatchObject({
+        lastError: { kind: "toolMissing", message: "Install the cloud CLI." },
+      })
+    })
+  })
+
   it("says to install the Azure CLI when it's missing", async () => {
     const AZ = { name: "az", installUrl: "https://aka.ms/installazurecli" }
     let opened = 0
