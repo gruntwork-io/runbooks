@@ -30,12 +30,16 @@ Right-click a link to **Open Link** in your browser or **Copy Link**. Right-clic
 Runbooks draws in light or dark colors as your OS does. To choose one, pick **Light** or **Dark** under **Theme** in the **Menu** at the top right of the window, or **System** to follow the OS again. The app keeps the choice in its [settings file](/commands/mcp/).
 :::
 
+:::tip[Template changes]
+The **Template changes** section of the **Menu** sets how a [Template](/authoring/blocks/template/#generate-and-update) block writes its files again after it has generated. **Auto-accept**, on by default, writes a change you make at once. With it off, and for a change an AI agent makes, the changes wait in the Files panel's [**Pending** tab](/intro/files_workspace/#pending-changes). **For a file you changed** says what the block does with a file you edited or deleted since it wrote it: **Always use the template's**, the default, writes over it, **Always use mine** keeps it, and **Ask me** holds it in **Pending** for you to choose. The app keeps both in its [settings file](/commands/mcp/), for every runbook.
+:::
+
 :::tip[Find in page]
 Runbooks can get long. Press **Cmd+F** on macOS, or **Ctrl+F** on Windows and Linux, to search the runbook and any logs or outputs you have expanded. Press **Enter** / **Shift+Enter** (or **Cmd/Ctrl+G** / **Shift+Cmd/Ctrl+G**) to move between matches, and **Esc** to close the find bar. Collapsed sections, such as logs you haven't opened, aren't searched, and neither is the text in form fields. In a runbook split into [chapters](/authoring/blocks/chapter/), only the chapter on screen is searched. When a block's logs have focus, or are maximized, the same keys search just those logs. See [Viewing logs](/authoring/blocks/command/#viewing-logs).
 :::
 
 :::tip[Command palette]
-Press **Cmd+K** on macOS, or **Ctrl+K** on Windows and Linux, to open the command palette, then type to filter. It holds everything in the **Menu** and the application menus: open or close a runbook, show the generated files, download logs, switch the theme or [instruction mode](/intro/instruction-mode/), open the docs, and copy the app's version for a bug report. **Jump to section** lists the runbook's headings, so you can move to any part of a long runbook without scrolling, and typing a heading's name offers it directly. In a runbook split into [chapters](/authoring/blocks/chapter/), **Go to chapter** lists its chapters the same way. Whatever you type, the last row is **Find "…" in page**, which opens the find bar on that text. Press **Backspace** in an empty search to go back to the commands, and **Esc** to close.
+Press **Cmd+K** on macOS, or **Ctrl+K** on Windows and Linux, to open the command palette, then type to filter. It holds everything in the **Menu** and the application menus: open or close a runbook, show the generated files, download logs, switch the theme, [instruction mode](/intro/instruction-mode/), **Auto-accept** or what the block does with a file you changed, open the docs, and copy the app's version for a bug report. **Jump to section** lists the runbook's headings, so you can move to any part of a long runbook without scrolling, and typing a heading's name offers it directly. In a runbook split into [chapters](/authoring/blocks/chapter/), **Go to chapter** lists its chapters the same way. Whatever you type, the last row is **Find "…" in page**, which opens the find bar on that text. Press **Backspace** in an empty search to go back to the commands, and **Esc** to close.
 :::
 
 :::tip[Progress]

@@ -222,14 +222,14 @@ describe("an agent's request in its block's frame", () => {
     }
   })
 
-  it("says an agent's Update writes the changes the block shows, and nothing once a file there changes", () => {
+  it("says an agent's Update writes the changes the Pending tab shows, by the choice for a file the person changed, and nothing once a file there changes", () => {
     page(viewOf({ ...RUN, nextFilesVersion: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }))
     expect(request()?.textContent).toContain(
-      "It writes the changes Update shows below. If a file there changes before you approve, it writes nothing, and the block shows the change.",
+      "It writes the changes the Files panel's Pending tab shows, as the Menu says for a file you changed. If a file there changes before you approve, it writes nothing, and the tab shows the change.",
     )
     cleanup()
     page(viewOf(RUN))
-    expect(request()?.textContent).not.toContain("Update shows")
+    expect(request()?.textContent).not.toContain("Pending tab")
   })
 
   it.each([

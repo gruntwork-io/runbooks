@@ -63,6 +63,25 @@ export const testFileSystem = (
   const dirs = new Set<string>(folders)
   const special = new Set<string>(specials)
   const modes = new Map<string, number>()
+  const heldBy = new Map<string, Set<string>>()
+  const hold = (file: string) => {
+    for (let slash = file.indexOf("/"); slash !== -1; slash = file.indexOf("/", slash + 1)) {
+      const folder = file.slice(0, slash)
+      const held = heldBy.get(folder)
+      if (held === undefined) heldBy.set(folder, new Set([file]))
+      else held.add(file)
+    }
+  }
+  const holdsAFile = (folder: string) => {
+    const held = heldBy.get(folder)
+    if (held === undefined) return false
+    for (const file of held) {
+      if (file in files) return true
+      held.delete(file)
+    }
+    return false
+  }
+  for (const file of Object.keys(files)) hold(file)
   const modeOf = (path: string, fallback: number) => Option.some(modes.get(path) ?? fallback)
   const unreadable = (path: string) => ((modes.get(path) ?? 0o400) & 0o400) === 0
 
@@ -149,7 +168,9 @@ export const testFileSystem = (
     exists: (path) =>
       Effect.sync(() => {
         const at = target(path)
-        return at !== undefined && (at in files || dirs.has(at) || special.has(at))
+        return (
+          at !== undefined && (at in files || dirs.has(at) || special.has(at) || holdsAFile(at))
+        )
       }),
 
     writeFile: (path, content, options) =>
@@ -157,6 +178,7 @@ export const testFileSystem = (
         const type = path in files ? "change" : "add"
         if (!(path in files) && options?.mode !== undefined) modes.set(path, options.mode)
         files[path] = typeof content === "string" ? content : Uint8Array.from(content)
+        hold(path)
         report(type, path)
       }),
 
@@ -164,6 +186,7 @@ export const testFileSystem = (
       Effect.sync(() => {
         const type = path in files ? "change" : "add"
         files[path] = textOf(files[path] ?? "") + content
+        hold(path)
         report(type, path)
       }),
 
@@ -285,6 +308,7 @@ export const testFileSystem = (
         return Effect.sync(() => {
           for (const key of Object.keys(files).filter((file) => below(file, from))) {
             files[moved(key)] = files[key] as Content
+            hold(moved(key))
             delete files[key]
             report("unlink", key)
             report("add", moved(key))
@@ -304,6 +328,7 @@ export const testFileSystem = (
           ? Effect.sync(() => {
               const type = dest in files ? "change" : "add"
               files[dest] = content
+              hold(dest)
               report(type, dest)
             })
           : Effect.fail(new FileWriteError({ path: dest, cause: `source ${src} not found` }))
