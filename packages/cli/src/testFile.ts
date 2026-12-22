@@ -8,7 +8,18 @@ import type { RunbookDocument } from "@runbooks/core/document/document"
 import { nearest } from "@runbooks/core/document/nearest"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
-import { ExpectedStatus } from "./contract.ts"
+
+export const ExpectedStatus = Schema.Literals([
+  "success",
+  "fail",
+  "warn",
+  "blocked",
+  "ready",
+  "skip",
+  "hidden",
+  "config_error",
+])
+export type ExpectedStatus = typeof ExpectedStatus.Type
 
 export const StepKind = Schema.Literals(["display", "form", "task", "credential", "external"])
 export type StepKind = typeof StepKind.Type

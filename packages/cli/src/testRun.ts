@@ -61,7 +61,14 @@ import {
 } from "@runbooks/core/document/invisible"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NoSavedSessions } from "@runbooks/core/sessionStore"
-import type { AssertionReport, ExpectedStatus, StepReport, TestCaseReport } from "./contract.ts"
+import type {
+  AssertionReport,
+  AssertionType,
+  ExpectedStatus,
+  StepActual,
+  StepReport,
+  TestCaseReport,
+} from "./contract.ts"
 import {
   type DocumentErrors,
   documentErrors,
@@ -225,7 +232,7 @@ const answersOf = (fuzzSeed: string, loaded: Loaded, test: TestCase) =>
   })
 
 interface Ended {
-  readonly actual: string
+  readonly actual: StepActual
   readonly message?: string | undefined
   readonly exitCode?: number
   readonly view?: BlockView
@@ -515,7 +522,7 @@ const runBlock = (
   step: Step,
   target: Target | undefined,
   node: BlockNode | undefined,
-) =>
+): Effect.Effect<Ended, Undelivered> =>
   Effect.gen(function* () {
     const expect = step.expect ?? DEFAULT_EXPECT
     const block = toBlockId(step.block)
@@ -914,7 +921,7 @@ const runStep = (
     return yield* report(ended, passed, message, log)
   })
 
-const assertion = (type: string, failure: string | undefined): AssertionResult =>
+const assertion = (type: AssertionType, failure: string | undefined): AssertionResult =>
   failure === undefined ? { type, passed: true } : { type, passed: false, message: failure }
 
 const check = (s: Session, a: Assertion) =>

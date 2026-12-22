@@ -3,7 +3,14 @@ import { readFileSync } from "node:fs"
 import { constants } from "node:os"
 import path from "node:path"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
-import { CliFailure, EXIT, TestReport, ValidateReport } from "./contract.ts"
+import {
+  CliFailure,
+  EXIT,
+  ExpectedStatus,
+  StepActual,
+  TestReport,
+  ValidateReport,
+} from "./contract.ts"
 import { runCliForTest } from "./test-utils/runCliForTest.ts"
 
 const PAGE = path.resolve(
@@ -93,6 +100,20 @@ describe("the command line reference page", () => {
     })
     expect(tags).toHaveLength(CliFailure.members.length)
     expect(firstColumn(section("### Failures")).sort()).toEqual(tags.sort())
+  })
+
+  it("lists each word a step's `expected` and `actual` hold, and no other", () => {
+    const row = (field: string) =>
+      section("#### A step")
+        .split("\n")
+        .find((line) => line.startsWith(`| \`${field}\` |`)) ?? ""
+    const words = (text: string) => [...text.matchAll(/`([^`]+)`/gu)].map(([, word]) => word!)
+    expect(words(row("expected")).slice(1).sort()).toEqual([...ExpectedStatus.literals].sort())
+    const actual: ReadonlyArray<string> = [...ExpectedStatus.literals, ...words(row("actual"))]
+    const fields = ["actual", "expected", "passed"]
+    expect([...new Set(actual)].filter((word) => !fields.includes(word)).sort()).toEqual(
+      [...StepActual.literals].sort(),
+    )
   })
 
   it("says in `runbooks mcp --help` and on the page that --app forwards to every session the app has open", async () => {
