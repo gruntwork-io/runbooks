@@ -55,6 +55,7 @@ export { MarkdownPart, TickKey } from "../document/tree.ts"
 
 export {
   hasChanges,
+  PLAN_ACTIONS,
   PlanSummary,
   type PlanAction,
   type PlanAttributeChange,

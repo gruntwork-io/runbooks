@@ -1,5 +1,6 @@
 import {
   hasChanges,
+  PLAN_ACTIONS,
   type PlanAction,
   type PlanCounts,
   type PlanResourceChange,
@@ -16,18 +17,6 @@ export const ACTION_WORD: Record<PlanAction, string> = {
   move: "Move",
   read: "Read",
 }
-
-/** Most destructive first, as the plan summary sorts resources. */
-const ACTION_ORDER: readonly PlanAction[] = [
-  "delete",
-  "replace",
-  "forget",
-  "update",
-  "create",
-  "import",
-  "move",
-  "read",
-]
 
 type CountKey = keyof PlanCounts
 
@@ -232,7 +221,7 @@ function actionsOf(resource: PlanResourceChange): PlanAction[] {
 
 export function resourceGroups(resources: readonly PlanResourceChange[]): ResourceGroup[] {
   const groups: ResourceGroup[] = []
-  for (const action of ACTION_ORDER) {
+  for (const action of PLAN_ACTIONS) {
     const ofAction = resources.filter((r) => actionsOf(r).includes(action))
     if (ofAction.length === 0) continue
     const families = new Map<string, ResourceItem[]>()
@@ -289,7 +278,7 @@ export interface UnitTab {
 export function unitTabs(unit: PlanUnit): UnitTab[] {
   const groups = resourceGroups(unit.resources)
   const tabs: UnitTab[] = []
-  for (const action of ACTION_ORDER) {
+  for (const action of PLAN_ACTIONS) {
     const group = groups.find((g) => g.action === action)
     const phrase = COUNT_PHRASES.find((p) => p.action === action)
     const planned = phrase ? unit.counts[phrase.key] : 0
