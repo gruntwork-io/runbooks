@@ -1,7 +1,8 @@
 import fs from "node:fs"
 import path from "node:path"
+import type { ElectronApplication } from "@playwright/test"
 import { expect, expectCleanRunbook, test, trust, INSECURE_SESSION_KEY } from "./fixtures.ts"
-import { readFromMain } from "./main-process.ts"
+import { readFromMain, runInMain } from "./main-process.ts"
 
 const RUNBOOK = path.join(import.meta.dirname, "..", "blocks", "inputs", "testdata", "end-to-end")
 
@@ -51,40 +52,67 @@ test.describe("Saved sessions", () => {
     expect(fs.readFileSync(file, "utf8")).toBe(garbage)
   })
 
-  function writeV0Sessions(userDataDir: string): {
-    readonly v0: string
-    readonly beside: string
-  } {
+  function writeV0Sessions(userDataDir: string) {
     const v0 = path.join(userDataDir, "v0")
-    fs.mkdirSync(path.join(v0, "sessions", "dirs", "s-1"), { recursive: true })
-    fs.mkdirSync(path.join(v0, "sessions", "db"), { recursive: true })
-    fs.writeFileSync(path.join(v0, "sessions", "db", "sessions.db"), "sqlite")
-    fs.writeFileSync(path.join(v0, "sessions", "dirs", "s-1", "values.tfvars"), "a = 1\n")
-    const beside = path.join(userDataDir, "v0-backup")
-    fs.mkdirSync(beside)
-    fs.writeFileSync(path.join(beside, "kept.txt"), "kept\n")
-    return { v0, beside }
+    const dirs = path.join(v0, "sessions", "dirs")
+    const credentials = path.join(v0, "sessions", "credentials")
+    const kept = {
+      [path.join(v0, "sessions", "db", "sessions.db")]: "sqlite",
+      [path.join(dirs, "s-1", "values.tfvars")]: "a = 1\n",
+      [path.join(userDataDir, "v0-backup", "kept.txt")]: "kept\n",
+    }
+    const signIn = path.join(credentials, "s-1", "azure", "msal_token_cache.json")
+    for (const [file, content] of Object.entries({ ...kept, [signIn]: "{}" })) {
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, content)
+    }
+    return { dirs, credentials, signIn, kept }
   }
 
-  function expectV0SessionsKept(v0: string): void {
-    expect(fs.readFileSync(path.join(v0, "sessions", "db", "sessions.db"), "utf8")).toBe("sqlite")
-    expect(fs.readFileSync(path.join(v0, "sessions", "dirs", "s-1", "values.tfvars"), "utf8")).toBe(
-      "a = 1\n",
+  function expectKept(kept: Readonly<Record<string, string>>): void {
+    for (const [file, content] of Object.entries(kept))
+      expect(fs.readFileSync(file, "utf8")).toBe(content)
+  }
+
+  async function answerMessageBoxes(app: ElectronApplication): Promise<void> {
+    await runInMain(
+      app,
+      ({ dialog, shell }) => {
+        const shown: unknown[] = []
+        const openedPaths: string[] = []
+        Object.assign(globalThis, { shownBoxes: shown, openedPaths })
+        dialog.showMessageBox = (async (...args: unknown[]) => {
+          shown.push(args.at(-1))
+          return { response: 0, checkboxChecked: false }
+        }) as never
+        shell.openPath = async (folder) => {
+          openedPaths.push(folder)
+          return ""
+        }
+      },
+      undefined,
     )
   }
+
+  const shownBoxes = (app: ElectronApplication) =>
+    readFromMain(app, () => Reflect.get(globalThis, "shownBoxes") as unknown, undefined)
+
+  const openedPaths = (app: ElectronApplication) =>
+    readFromMain(app, () => Reflect.get(globalThis, "openedPaths") as unknown, undefined)
 
   test("leaves the folder 0.35 keeps its sessions in, v0, as it was when the app isn't packaged", async ({
     launch,
     userDataDir,
   }) => {
-    const { v0 } = writeV0Sessions(userDataDir)
+    const { signIn, kept } = writeV0Sessions(userDataDir)
 
-    const { page } = await launch({ args: [RUNBOOK] })
+    const { app, page } = await launch({ args: [RUNBOOK], beforeStart: answerMessageBoxes })
     await expectCleanRunbook(page)
-    // Past the page's first load, which is when a packaged app removes it.
+    // Past the page's first load, which is when a packaged app deletes the sign-ins.
     await page.waitForTimeout(1_000)
 
-    expectV0SessionsKept(v0)
+    expectKept({ ...kept, [signIn]: "{}" })
+    expect(await shownBoxes(app)).toEqual([])
   })
 
   // Electron answers `app.isPackaged` true for an app started from a file when ELECTRON_FORCE_IS_PACKAGED is set.
@@ -92,33 +120,54 @@ test.describe("Saved sessions", () => {
     launch,
     userDataDir,
   }) => {
-    const { v0 } = writeV0Sessions(userDataDir)
+    const { signIn, kept } = writeV0Sessions(userDataDir)
 
     const { app, page } = await launch({
       args: [RUNBOOK],
       env: { ELECTRON_FORCE_IS_PACKAGED: "true" },
+      beforeStart: answerMessageBoxes,
     })
     await expectCleanRunbook(page)
     expect(
       await readFromMain(app, ({ app: electronApp }) => electronApp.isPackaged, undefined),
     ).toBe(true)
-    // Past the page's first load, which is when a packaged app removes it.
+    // Past the page's first load, which is when a packaged app deletes the sign-ins.
     await page.waitForTimeout(1_000)
 
-    expectV0SessionsKept(v0)
+    expectKept({ ...kept, [signIn]: "{}" })
+    expect(await shownBoxes(app)).toEqual([])
   })
 
   test(
-    "removes the folder 0.35 keeps its sessions in, v0, when it starts packaged, and nothing beside it",
+    "keeps the sessions 0.35 saved in v0 when it starts packaged, deletes their sign-ins, and says once where they are",
     { tag: "@packaged-only" },
     async ({ launch, userDataDir }) => {
-      const { v0, beside } = writeV0Sessions(userDataDir)
+      const { dirs, credentials, kept } = writeV0Sessions(userDataDir)
 
-      const { page } = await launch()
-      await expect(page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
+      const first = await launch({
+        atLaunch: async (app) => {
+          await answerMessageBoxes(app)
+          expect(
+            fs.existsSync(credentials),
+            "the dialog was replaced before the app could show one",
+          ).toBe(true)
+        },
+      })
+      await expect(first.page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
 
-      await expect.poll(() => fs.existsSync(v0)).toBe(false)
-      expect(fs.readFileSync(path.join(beside, "kept.txt"), "utf8")).toBe("kept\n")
+      await expect.poll(() => openedPaths(first.app)).toEqual([dirs])
+      expect(await shownBoxes(first.app)).toEqual([
+        expect.objectContaining({ detail: expect.stringContaining(dirs) }),
+      ])
+      expect(fs.existsSync(credentials)).toBe(false)
+      expectKept(kept)
+      await first.app.close()
+
+      const second = await launch({ atLaunch: answerMessageBoxes })
+      await expect(second.page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
+      // Past the page's first load, which is when the message would show.
+      await second.page.waitForTimeout(1_000)
+      expect(await shownBoxes(second.app)).toEqual([])
     },
   )
 })

@@ -53,6 +53,8 @@ export interface LaunchOptions {
   readonly args?: ReadonlyArray<string>
   readonly cwd?: string
   readonly settings?: Readonly<Record<string, unknown>>
+  /** Runs before the first window is awaited. A packaged app may be past its start by then. */
+  readonly atLaunch?: (app: ElectronApplication) => Promise<void>
   readonly beforeStart?: (app: ElectronApplication) => Promise<void>
 }
 
@@ -95,7 +97,7 @@ export const test = base.extend<{
     const open = new Set<ElectronApplication>()
     const logged: LoggedError[] = []
     await use(async (options = {}) => {
-      const { defaultUserData, env, args = [], cwd, settings, beforeStart } = options
+      const { defaultUserData, env, args = [], cwd, settings, atLaunch, beforeStart } = options
       if (beforeStart !== undefined && packagedApp !== undefined)
         throw new Error("A packaged launch has no start gate, so it can't run `beforeStart`.")
       if (settings !== undefined) {
@@ -148,6 +150,7 @@ export const test = base.extend<{
       }
       app.process().stdout?.on("data", keep)
       app.process().stderr?.on("data", keep)
+      await atLaunch?.(app)
       if (packagedApp === undefined) {
         if (beforeStart !== undefined) {
           await readFromMain(

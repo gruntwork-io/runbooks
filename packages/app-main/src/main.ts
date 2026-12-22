@@ -64,6 +64,7 @@ import { allowLogDownloads, pageOrigin } from "./logs/downloads.ts"
 import { APP_PAGE, isPageUrl, pageFile } from "./pageScheme.ts"
 import { grants } from "./clipboardPermission.ts"
 import { notFound } from "./pathGuard.ts"
+import { loadPage } from "./pageLoad.ts"
 import { clonesFolder, removeClones } from "./remoteRunbook.ts"
 import {
   pageAssetType,
@@ -83,7 +84,7 @@ import { askToOpenRunbook, closeRunbook } from "./system/systemMenu.ts"
 import { makeLivePath, populateShellEnv } from "./system/shellEnvironment.ts"
 import { followWindowColors, serveTheme, windowFrame } from "./system/theme.ts"
 import { BUNDLE_FILE, makeMainTrust, serveCustomCa } from "./system/trust.ts"
-import { removeTodaysSessions } from "./system/todaysSessions.ts"
+import { keepEarlierSessions } from "./system/earlierSessions.ts"
 import { startUpdater } from "./system/updater.ts"
 import { appBoilerplate } from "./vendoredBoilerplate.ts"
 import { appTrash, testTrashFolderOn } from "./sessions/trash.ts"
@@ -148,13 +149,19 @@ const removeClonesFolder = removeClones(clones).pipe(
   Effect.provide(NodeFileSystemLive),
 )
 
-const removeTodaysSessionsAfter = (loaded: Effect.Effect<void>) =>
+const keepEarlierSessionsAfter = (
+  loaded: Effect.Effect<boolean>,
+  ask: ReturnType<typeof oneBoxAtATime>["ask"],
+  folderOpener: ReturnType<typeof shellFolderOpener>,
+) =>
   Effect.forkScoped(
-    removeTodaysSessions({
+    keepEarlierSessions({
       userData: app.getPath("userData"),
       isPackaged: app.isPackaged,
       appPath: app.getAppPath(),
       loaded,
+      ask,
+      folderOpener,
       log: (line) => console.warn(line),
     }),
   )
@@ -322,6 +329,7 @@ if (firstInstance)
             : dialog.showMessageBox(appWindow, box).then(({ response }) => response),
         (error) => console.error("The window could not show why a runbook did not open:", error),
       )
+      const folderOpener = shellFolderOpener((folder) => shell.openPath(folder))
       const serveTrust = Effect.gen(function* () {
         yield* serveCustomCa(trust, (line) => console.warn(line))
         const run = yield* FiberSet.makeRuntimePromise<EngineServed | FileSystem>()
@@ -360,10 +368,7 @@ if (firstInstance)
             page,
             log: (line) => console.warn(line),
           })
-          const firstLoad = appWindow.loadURL(page.href).then(
-            () => undefined,
-            (error: unknown) => console.error("The window could not load its page:", error),
-          )
+          const firstLoad = loadPage(appWindow.webContents, page.href, console.error)
           yield* removeClonesFolder
           return yield* Effect.andThen(
             Effect.andThen(
@@ -371,7 +376,11 @@ if (firstInstance)
                 Effect.andThen(
                   Effect.andThen(
                     Effect.andThen(
-                      removeTodaysSessionsAfter(Effect.promise(() => firstLoad)),
+                      keepEarlierSessionsAfter(
+                        Effect.promise(() => firstLoad),
+                        boxes.ask,
+                        folderOpener,
+                      ),
                       serveRunbookAssets,
                     ),
                     serveTheme(nativeTheme),
@@ -440,7 +449,7 @@ if (firstInstance)
                   ),
                   cliInstaller: cli.installer,
                   pathPicker: dialogPathPicker({ window: appWindow, dialog }),
-                  folderOpener: shellFolderOpener((folder) => shell.openPath(folder)),
+                  folderOpener,
                   recentSessions: recentChanges.service,
                   firstLaunch: firstLaunch.service,
                   remoteRunbooks: remoteRunbooksLayer({
