@@ -46,15 +46,21 @@ function DropdownMenuTrigger({
   return <DropdownMenuPrimitive.Trigger data-slot="dropdown-menu-trigger" {...props} />
 }
 
-/** Workaround: Radix DropdownMenu 2.2.1's fading menu takes a trigger press as an outside click, lacking Popover's trigger check (https://github.com/radix-ui/primitives/blob/925c88b773bb32aecf1b52a296a1a21ba7a720b9/packages/react/dropdown-menu/src/dropdown-menu.tsx#L198-L203). */
+/** Workaround: Radix DropdownMenu 2.2.1's fading menu takes a trigger press as an outside click, lacking Popover's trigger check (https://github.com/radix-ui/primitives/blob/925c88b773bb32aecf1b52a296a1a21ba7a720b9/packages/react/dropdown-menu/src/dropdown-menu.tsx#L198-L203), and the closing menu's focus scope gives the trigger focus on a later tick (https://github.com/radix-ui/primitives/blob/925c88b773bb32aecf1b52a296a1a21ba7a720b9/packages/react/focus-scope/src/focus-scope.tsx#L191-L202), which a menu opened again by then takes as focus outside. */
 function DropdownMenuContent({
   className,
   sideOffset = 4,
   ref,
   onPointerDownOutside,
+  onFocusOutside,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
   const content = React.useRef<HTMLDivElement | null>(null)
+  const onTrigger = (target: EventTarget | null): boolean => {
+    const label = content.current?.getAttribute("aria-labelledby")
+    const trigger = label == null ? null : document.getElementById(label)
+    return target instanceof Node && trigger?.contains(target) === true
+  }
   return (
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.Content
@@ -65,10 +71,11 @@ function DropdownMenuContent({
         }}
         onPointerDownOutside={(event) => {
           onPointerDownOutside?.(event)
-          const label = content.current?.getAttribute("aria-labelledby")
-          const trigger = label == null ? null : document.getElementById(label)
-          if (event.target instanceof Node && trigger?.contains(event.target) === true)
-            event.preventDefault()
+          if (onTrigger(event.target)) event.preventDefault()
+        }}
+        onFocusOutside={(event) => {
+          onFocusOutside?.(event)
+          if (onTrigger(event.target)) event.preventDefault()
         }}
         data-slot="dropdown-menu-content"
         sideOffset={sideOffset}

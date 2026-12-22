@@ -1271,3 +1271,172 @@ describe("a question that offers a key its block has no choice for", () => {
       )
   })
 })
+
+describe("an agent's run the person approves, its block's question looked at again then", () => {
+  type Asked = { readonly subject: string; readonly choices: readonly ["go", ...Array<"stay">] }
+  interface Gate {
+    readonly taken: Deferred.Deferred<void>
+    readonly open: Deferred.Deferred<void>
+  }
+  const now: { asked: Asked | undefined | "dies"; gate: Gate | undefined } = {
+    asked: undefined,
+    gate: undefined,
+  }
+  const ran: Array<Option.Option<string>> = []
+  const Varies = defineTask({
+    name: "Varies",
+    since: "0.1.0",
+    class: "task",
+    props: Schema.Struct({ label: Schema.String }),
+    children: { kind: "none" },
+    references: {},
+    runbookFiles: () => [],
+    provides: ["run"],
+    effects: ["files"],
+    outputs: () => ({}),
+    question: {
+      choices: [
+        { key: "go", label: "Go", does: "It goes." },
+        { key: "stay", label: "Stay", does: "It stays." },
+      ],
+      ask: () =>
+        Effect.gen(function* () {
+          const gate = now.gate
+          now.gate = undefined
+          if (gate !== undefined)
+            yield* Effect.andThen(
+              Deferred.succeed(gate.taken, undefined),
+              Deferred.await(gate.open),
+            )
+          const question = now.asked
+          if (question === "dies") return yield* Effect.die(new Error("The check broke."))
+          return question === undefined
+            ? Option.none()
+            : Option.some({ ...question, heading: "Varies", message: "Go?" })
+        }),
+    },
+    run: (_p, input) =>
+      Stream.fromEffectDrain(
+        Effect.sync(() => {
+          ran.push(input.answer)
+        }),
+      ),
+    instruction: () => [],
+  })
+
+  const approving = <A>(first: Asked | undefined, use: UseRootsSession<A, unknown>) => {
+    now.asked = first
+    now.gate = undefined
+    ran.length = 0
+    return withSession('<Varies id="varies" label="varies" />', (rb) => use(rb), {
+      confirmAgentRuns: true,
+      blocks: { Varies },
+    })
+  }
+
+  const awaitingOf = (result: RunResult) => {
+    if (result._tag !== "AwaitingApproval")
+      throw new Error(`Not awaiting: ${JSON.stringify(result)}`)
+    return result.approval
+  }
+
+  const resolvedOf = (rb: RootsSession) =>
+    Effect.map(rb.events, (events) =>
+      events.flatMap(({ event }) => (event._tag === "ApprovalResolved" ? [event.approved] : [])),
+    )
+
+  const A: Asked = { subject: "a", choices: ["go"] }
+
+  it.each([
+    ["a question it now asks, which it asked none of then", undefined, undefined, A, asked("a")],
+    [
+      "a question about another subject",
+      A,
+      ["go", "a"],
+      { subject: "b", choices: ["go"] },
+      asked("b"),
+    ],
+    [
+      "a question that no longer offers the choice",
+      { subject: "a", choices: ["go", "stay"] },
+      ["stay", "a"],
+      A,
+      asked("a"),
+    ],
+    ["no question", A, ["go", "a"], undefined, gone],
+    ["a question it can't check", A, ["go", "a"], "dies", unchecked],
+    [
+      "a question about a subject too long to ask",
+      A,
+      ["go", "a"],
+      { subject: "a".repeat(LIMITS.maxQuestionChars + 1), choices: ["go"] },
+      undefined,
+    ],
+    [
+      "a question about a subject no longer too long",
+      { subject: "a".repeat(LIMITS.maxQuestionChars + 1), choices: ["go"] },
+      undefined,
+      A,
+      asked("a"),
+    ],
+  ] as const)(
+    "withdraws the approval, starting nothing, when the block meets %s",
+    async (_, before, answer, after, next) => {
+      await approving(before, (rb) =>
+        Effect.gen(function* () {
+          if (answer !== undefined) yield* asAgent(rb.ask("varies"))
+          const approval = awaitingOf(
+            yield* asAgent(
+              answer === undefined ? rb.ask("varies") : rb.ask("varies", answer[0], answer[1]),
+            ),
+          )
+          now.asked = after
+          yield* rb.resolve(approval, true)
+          expect([yield* resolvedOf(rb), ran.length]).toEqual([[false], 0])
+          if (next !== undefined)
+            expect(
+              yield* asAgent(
+                answer === undefined ? rb.ask("varies") : rb.ask("varies", answer[0], answer[1]),
+              ),
+            ).toEqual(next)
+          expect(ran).toEqual([])
+        }),
+      )
+    },
+  )
+
+  it("starts the run of an answer sent ahead, the question it now asks offering that choice", async () => {
+    await approving(undefined, (rb) =>
+      Effect.gen(function* () {
+        const approval = awaitingOf(yield* asAgent(rb.ask("varies", "go")))
+        now.asked = A
+        yield* rb.resolve(approval, true)
+        expect(statusOf((yield* rb.wait("varies")).block)).toEqual(done)
+        expect([yield* resolvedOf(rb), ran]).toEqual([[true], [Option.some("go")]])
+      }),
+    )
+  })
+
+  it("starts the run once, as the person's, when the person starts it while the approval looks at the question again, and withdraws the approval", async () => {
+    await approving(A, (rb) =>
+      Effect.gen(function* () {
+        yield* asAgent(rb.ask("varies"))
+        const approval = awaitingOf(yield* asAgent(rb.ask("varies", "go", "a")))
+        const gate: Gate = {
+          taken: yield* Deferred.make<void>(),
+          open: yield* Deferred.make<void>(),
+        }
+        now.gate = gate
+        const resolving = yield* Effect.forkChild(rb.resolve(approval, true))
+        yield* Deferred.await(gate.taken)
+        expect(yield* rb.ask("varies")).toEqual(asked("a"))
+        const person = yield* Effect.forkChild(rb.ask("varies", "go", "a"))
+        yield* Deferred.succeed(gate.open, undefined)
+        yield* Fiber.join(resolving)
+        expect((yield* Fiber.join(person))._tag).toBe("Started")
+        expect(statusOf((yield* rb.wait("varies")).block)).toEqual(done)
+        expect([yield* resolvedOf(rb), ran]).toEqual([[false], [Option.some("go")]])
+      }),
+    )
+  })
+})
