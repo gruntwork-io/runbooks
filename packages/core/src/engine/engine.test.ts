@@ -5065,6 +5065,182 @@ describe("an agent's run awaiting approval", () => {
     )
   })
 
+  const THROUGH_A_TASK = [
+    [
+      "it reads the output of a form whose default reads a task's output",
+      [
+        reading('<Form id="config">', "{{ .outputs.build.tag }}"),
+        reading('<Ask id="deploy" command="record">', "{{ .outputs.config.region }}", "</Ask>"),
+      ],
+      ["config"],
+      "one-prod-prod",
+    ],
+    [
+      "it reads the output of a form that reads the output of one that reads a task",
+      [
+        reading('<Form id="config">', "{{ .outputs.build.tag }}"),
+        reading('<Form id="release">', "{{ .outputs.config.region }}"),
+        reading('<Ask id="deploy" command="record">', "{{ .outputs.release.region }}", "</Ask>"),
+      ],
+      ["config", "release"],
+      "one-prod-prod-prod",
+    ],
+  ] as const
+
+  const askedAfterATask = (blocks: ReadonlyArray<string>, forms: ReadonlyArray<string>) => {
+    const { script, seen } = recorder()
+    let builds = 0
+    const emit: Script = () =>
+      Stream.suspend(() =>
+        Stream.make({
+          _tag: "Output",
+          key: "tag",
+          value: builds++ === 0 ? "one" : "two",
+        } as const),
+      )
+    const against = (
+      after: (
+        asked: Effect.Success<ReturnType<typeof askedReading>>,
+      ) => Effect.Effect<void, unknown, Engine | Caller>,
+    ) =>
+      withEngine(
+        [
+          withFields(
+            '<Valued id="build" command="emit">',
+            ["- name: target", "  type: string", "  default: web"],
+            "</Valued>",
+          ),
+          ...blocks,
+        ].join("\n\n"),
+        { record: script, emit },
+        Effect.gen(function* () {
+          const view = yield* open
+          const rb = yield* commandsFor(view)
+          const resolve = yield* resolving(view)
+          yield* rb.trust
+          yield* rb.confirm("build")
+          yield* rb.run("build")
+          yield* rb.wait("build")
+          for (const form of forms) {
+            yield* asAgent(rb.confirm(form))
+            yield* asAgent(rb.run(form))
+          }
+          yield* asAgent(rb.confirm("deploy"))
+          const approval = awaiting(yield* asAgent(rb.run("deploy")))
+          yield* after({ rb, resolve, approval })
+        }),
+        "person",
+        memorySessionDatabase(),
+        AGENTS,
+      )
+    return { seen, against }
+  }
+
+  it.each(THROUGH_A_TASK)(
+    "starts an agent's run on Approve with the value asked for when the task hasn't run again and %s",
+    async (_, blocks, forms, asked) => {
+      const { seen, against } = askedAfterATask(blocks, forms)
+      await against(({ rb, resolve, approval }) =>
+        Effect.gen(function* () {
+          yield* resolve(approval, true)
+          yield* rb.wait("deploy")
+          expect(seen.map((values) => values["region"])).toEqual([asked])
+        }),
+      )
+    },
+  )
+
+  it.each(THROUGH_A_TASK)(
+    "withdraws an agent's approval once the task runs again, starting nothing, when %s",
+    async (_, blocks, forms) => {
+      const { seen, against } = askedAfterATask(blocks, forms)
+      await against(({ rb, resolve, approval }) =>
+        Effect.gen(function* () {
+          const recording = yield* rb.record
+          yield* rb.run("build")
+          yield* rb.wait("build")
+          yield* Effect.exit(resolve(approval, true))
+          yield* rb.close
+          expect([
+            seen,
+            approvalsIn(yield* Fiber.join(recording)).filter((event) => "resolved" in event),
+          ]).toEqual([[], [{ resolved: approval, approved: false }]])
+        }),
+      )
+    },
+  )
+
+  const askedWhileATaskRuns = (
+    after: (
+      asked: Effect.Success<ReturnType<typeof askedReading>> & {
+        readonly finish: Effect.Effect<unknown, unknown, Engine | Caller>
+      },
+    ) => Effect.Effect<void, unknown, Engine | Caller>,
+  ) => {
+    const { script, seen } = recorder()
+    const gate = Deferred.makeUnsafe<void>()
+    const emit: Script = () =>
+      Stream.unwrap(
+        Effect.as(
+          Deferred.await(gate),
+          Stream.make({ _tag: "Output", key: "tag", value: "one" } as const),
+        ),
+      )
+    return withEngine(
+      [
+        withFields(
+          '<Valued id="build" command="emit">',
+          ["- name: target", "  type: string", "  default: web"],
+          "</Valued>",
+        ),
+        reading('<Form id="config">', "{{ .outputs.build.tag }}"),
+        reading('<Ask id="deploy" command="record">', "{{ .outputs.config.region }}", "</Ask>"),
+      ].join("\n\n"),
+      { record: script, emit },
+      Effect.gen(function* () {
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        const resolve = yield* resolving(view)
+        yield* rb.trust
+        yield* rb.confirm("build")
+        yield* rb.run("build")
+        for (const form of ["config", "deploy"]) yield* asAgent(rb.confirm(form))
+        yield* asAgent(rb.run("config"))
+        const approval = awaiting(yield* asAgent(rb.run("deploy")))
+        const finish = Effect.andThen(Deferred.succeed(gate, undefined), rb.wait("build"))
+        yield* after({ rb, resolve, approval, finish })
+      }),
+      "person",
+      memorySessionDatabase(),
+      AGENTS,
+    ).then(() => seen)
+  }
+
+  it("starts an agent's run on Approve with the value asked for while the task a form it reads from reads is still running", async () => {
+    const seen = await askedWhileATaskRuns(({ rb, resolve, approval }) =>
+      Effect.gen(function* () {
+        yield* resolve(approval, true)
+        yield* rb.wait("deploy")
+      }),
+    )
+    expect(seen.map((values) => values["region"])).toEqual(["-prod"])
+  })
+
+  it("withdraws an agent's approval, asked while a task a form it reads from reads was running, once the task gives its output, starting nothing", async () => {
+    const seen = await askedWhileATaskRuns(({ rb, resolve, approval, finish }) =>
+      Effect.gen(function* () {
+        const recording = yield* rb.record
+        yield* finish
+        yield* Effect.exit(resolve(approval, true))
+        yield* rb.close
+        expect(
+          approvalsIn(yield* Fiber.join(recording)).filter((event) => "resolved" in event),
+        ).toEqual([{ resolved: approval, approved: false }])
+      }),
+    )
+    expect(seen).toEqual([])
+  })
+
   it("holds no approval in a session it resumes: closing withdrew it, and none is saved", async () => {
     const database = memorySessionDatabase()
     const approval = await withEngine(

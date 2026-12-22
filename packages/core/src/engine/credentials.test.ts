@@ -10047,6 +10047,86 @@ describe("the credential store", () => {
   })
 })
 
+describe("an agent's run that reads a sign-in's output through a form", () => {
+  const THROUGH_A_FORM = runbookOf(
+    '<CloudLogin id="cloud" account="111" />',
+    '<Form id="config">\n```yaml\n- name: account\n  type: string\n  default: "{{ .outputs.cloud.account }}"\n```\n</Form>',
+    '<Run id="deploy" command="deploy" env={{ TARGET: "{{ .outputs.config.account }}" }} />',
+  )
+
+  const askedThroughAForm = (
+    after: (
+      rb: EnvSession,
+      resolve: Effect.Effect<boolean, never, Engine | Caller>,
+    ) => ReturnType<UseEnvSession<void>>,
+  ) => {
+    let role = "Admin"
+    return withCloud(
+      THROUGH_A_FORM,
+      {
+        cloud: cloud({
+          detect: () => found(who("111")),
+          targets: () => Effect.succeed([{ id: "ReadOnly", name: "ReadOnly" }]),
+          select: () =>
+            Effect.sync(() => {
+              role = "ReadOnly"
+              return who("111", role)
+            }),
+          env: Effect.sync(() => cloudEnv("tok-SECRET", `acct-${role}`)),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          yield* rb.submit("config")
+          const asked = yield* Effect.provideService(rb.submit("deploy"), Caller, {
+            origin: "agent",
+          })
+          if (asked._tag !== "AwaitingApproval") throw new Error(`Not awaiting: ${asked._tag}`)
+          const resolve = Effect.gen(function* () {
+            const engine = yield* Engine
+            const [open] = yield* engine.listSessions
+            if (open === undefined) throw new Error("No session is open.")
+            return yield* Effect.map(
+              Effect.exit(
+                engine.resolveApproval({
+                  session: open.session,
+                  approval: asked.approval,
+                  approve: true,
+                }),
+              ),
+              Exit.isSuccess,
+            )
+          })
+          yield* after(rb, resolve)
+        }),
+      { settings: testSettingsStore({ agentAccess: true }) },
+    )
+  }
+
+  it("starts on Approve with the value asked for when the sign-in hasn't changed", async () => {
+    await askedThroughAForm((rb, resolve) =>
+      Effect.gen(function* () {
+        expect(yield* resolve).toBe(true)
+        yield* rb.wait("deploy")
+        expect(rb.envOf("deploy")["TARGET"]).toBe("acct-Admin")
+      }),
+    )
+  })
+
+  it("is withdrawn, starting nothing, once the person changes the sign-in's role", async () => {
+    await askedThroughAForm((rb, resolve) =>
+      Effect.gen(function* () {
+        yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "ReadOnly" })
+        yield* rb.until("cloud", "Ready")
+        expect(yield* resolve).toBe(false)
+        expect(rb.printedBy("deploy")).toBeUndefined()
+        expect(yield* rb.status("deploy")).not.toEqual(done)
+      }),
+    )
+  })
+})
+
 describe("an agent's credential action awaiting approval", () => {
   const AGENTS = { settings: testSettingsStore({ agentAccess: true }) }
 
