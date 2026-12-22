@@ -366,7 +366,7 @@ To update, nothing, unless a runbook relied on the earlier reading. Then compare
 
 Saved sessions don't carry over. This version doesn't read the sessions an earlier version saved: the first time it opens a runbook, it starts a new session. You trust the runbook again and fill in its forms, its sign-in blocks start over, and its earlier runs aren't shown.
 
-This version keeps the earlier version's files, in the `v0` folder of its user data folder. `v0/sessions/dirs/<id>` still holds each session's files, with the repositories its blocks cloned, and `v0/sessions/db/sessions.db` the list of sessions. When there is a session's folder there, a message over the window says once that earlier sessions don't open in this version, and where their folders are. **Open Folder** opens them.
+This version keeps the earlier version's files, in the `v0` folder of its user data folder. `v0/sessions/dirs/<id>` still holds each session's files, with the repositories its blocks cloned, and `v0/sessions/db/sessions.db` the list of sessions. When there is a session's folder there, a message over the window says once that earlier sessions don't open in this version, and where their folders are. **Open Folder** opens them. On Windows, install this version over the earlier one: uninstalling the earlier version first deletes the user data folder, `v0` included.
 
 It deletes one folder: `v0/sessions/credentials`, where v0.35.0 kept Azure CLI sign-ins as plain files. Each time it starts and finds that folder, it deletes it, once its window has loaded and is on screen, and writes a line saying so to its standard error. It deletes nothing if that folder, or one above it up to the user data folder, is a link.
 
