@@ -4691,7 +4691,8 @@ const openSession = Effect.fnUntraced(function* (
           blockRecord.readsChanged = undefined
           continue
         }
-        const seen = readsKey(readsFor(slot))
+        const reads = readsFor(slot)
+        const seen = readsKey(reads)
         const had = blockRecord.readsChanged
         const walked = walkReads(slot)
         const sources = readsOf(slot, walked).map((read, i) => {
@@ -4709,7 +4710,9 @@ const openSession = Effect.fnUntraced(function* (
           const before = signIns.get(signIn)
           const actor = records.get(index)?.actedBy?.origin
           const differs = before === undefined ? actor === "agent" : !sameOutputs(before, now)
-          if (actor !== undefined && differs) signedIn.push(actor)
+          // A person's credit is spent by a render, so it takes one that is due.
+          const renders = had?.seen !== seen || (reads.notDone?.size ?? 0) > 0
+          if (actor !== undefined && differs && (actor === "agent" || renders)) signedIn.push(actor)
           signIns.set(signIn, now)
         }
         if (had === undefined) {
