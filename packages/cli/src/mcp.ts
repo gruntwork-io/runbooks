@@ -59,6 +59,7 @@ const engineFor = <R extends Registry>(options: McpOptions<R>, folder: string) =
     stateFolders: path.join(folder, "state"),
     processEnvironment: options.env,
     servicePrincipalTenants: "ignore",
+    agentOpens: "shared",
   }).pipe(
     Layer.provideMerge(DefaultSettings),
     Layer.provide(options.credentialProviders),

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { spawn, spawnSync } from "node:child_process"
 import {
+  appendFileSync,
   chmodSync,
   cpSync,
   existsSync,
@@ -762,6 +763,70 @@ describe("runbooks mcp, a block's view data", () => {
     } finally {
       chmodSync(locked, 0o755)
     }
+  }, 30_000)
+})
+
+describe("runbooks mcp, open_session", () => {
+  const COMMAND_FIXTURE = path.resolve(
+    import.meta.dirname,
+    "../../../blocks/command/testdata/messages",
+  )
+
+  const withNamed = async (
+    check: (call: (name: string, args?: Record<string, unknown>) => Promise<any>) => Promise<void>,
+  ) => {
+    cpSync(COMMAND_FIXTURE, path.join(folder.path, "named"), { recursive: true })
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [MAIN, "mcp", "named"],
+      env: ENV(),
+      cwd: folder.path,
+      stderr: "pipe",
+    })
+    const mcp = new Client({ name: "test", version: "0.0.0" })
+    await mcp.connect(transport)
+    try {
+      await check(
+        async (name, args = {}) =>
+          ((await mcp.callTool({ name, arguments: args })).structuredContent as { result: any })
+            .result,
+      )
+    } finally {
+      await mcp.close()
+    }
+  }
+
+  const sessionsOf = (listed: ReadonlyArray<{ readonly session: string }>) =>
+    listed.map(({ session }) => session)
+
+  it("answers a runbook it was given with its open, trusted session, and opens no other", async () => {
+    await withNamed(async (call) => {
+      const [listed] = await call("list_sessions")
+      const opened = await call("open_session", { path: listed.path })
+      expect(opened.session.session).toBe(listed.session)
+      expect(opened.session.trust.trusted).toBe(true)
+      expect(sessionsOf(await call("list_sessions"))).toEqual([listed.session])
+    })
+  }, 30_000)
+
+  it("gives one untrusted session for another runbook, and another for a given one that changed", async () => {
+    cpSync(OUT_OF_MEMORY_FIXTURE, path.join(folder.path, "other"), { recursive: true })
+    await withNamed(async (call) => {
+      const [listed] = await call("list_sessions")
+      const openTwice = async (file: string) => {
+        const first = (await call("open_session", { path: file })).session
+        const again = (await call("open_session", { path: file })).session
+        expect(first.trust.trusted).toBe(false)
+        expect(again.session).toBe(first.session)
+        return first.session as string
+      }
+      const other = await openTwice(
+        path.join(path.dirname(path.dirname(listed.path)), "other", "runbook.mdx"),
+      )
+      appendFileSync(listed.path, "\nChanged on disk.\n")
+      const changed = await openTwice(listed.path)
+      expect(sessionsOf(await call("list_sessions"))).toEqual([listed.session, other, changed])
+    })
   }, 30_000)
 })
 
