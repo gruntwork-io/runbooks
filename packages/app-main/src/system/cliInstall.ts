@@ -349,7 +349,7 @@ async function uninstallWindows(host: CliHost): Promise<{ ok: true; removed: boo
     await editWindowsPath("remove", installDir, host.env)
   } catch (error) {
     throw new Error(
-      `The 'runbooks' command is removed, but ${installDir} is still in your user PATH: ${errorMessage(error)}. Nothing in your PATH was changed. To take it out yourself, open "Edit environment variables for your account" from the Start menu.`,
+      `The 'runbooks' command is removed, but ${installDir} could not be taken out of your user PATH: ${errorMessage(error)}. Nothing in your PATH was changed. If it is there, you can take it out yourself: open "Edit environment variables for your account" from the Start menu.`,
       { cause: error },
     )
   }

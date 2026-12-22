@@ -710,13 +710,13 @@ describe("the Windows command and the user PATH", () => {
     expect(tree()).toEqual([...onlyTheFolder, nodePath.join(onlyTheFolder[2]!, "runbooks.cmd")])
   })
 
-  it("removes the launcher and says the folder is still in the PATH when it can't be changed", async () => {
+  it("removes the launcher and says the folder could not be taken out when the PATH can't be changed", async () => {
     const { host, folder, launcher } = windowsHost()
     fs.mkdirSync(folder, { recursive: true })
     fs.writeFileSync(launcher, renderWindowsLauncher(execPath, host.env.LOCALAPPDATA))
 
     expect((await rejection(uninstallCli(host))).message).toBe(
-      `The 'runbooks' command is removed, but ${folder} is still in your user PATH: PowerShell could not start. Nothing in your PATH was changed. To take it out yourself, open "Edit environment variables for your account" from the Start menu.`,
+      `The 'runbooks' command is removed, but ${folder} could not be taken out of your user PATH: PowerShell could not start. Nothing in your PATH was changed. If it is there, you can take it out yourself: open "Edit environment variables for your account" from the Start menu.`,
     )
     expect(tree()).toEqual(onlyTheFolder)
   })
