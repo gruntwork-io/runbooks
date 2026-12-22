@@ -4354,6 +4354,78 @@ describe("auto-accept", () => {
       )
     })
 
+    it("says files a person's Accept left waiting, its run having failed, wait for that run", async () => {
+      const machine = machineOf(RUNBOOK_TEXT)
+      let broken = false
+      const { files } = machine
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* rb.start()
+          yield* rb.wait
+          const was = yield* rb.rendered()
+          yield* rb.reload(WITH_FIELD)
+          const shown = yield* rb.rendered(seenAt(was))
+          broken = true
+          expect((yield* rb.accept(shown.version, ["more.txt"]))._tag).toBe("Started")
+          expect((yield* rb.wait).status._tag).toBe("Failed")
+          const after = yield* rb.rendered()
+          expect([after.waits, after.total, yield* rb.exists("more.txt")]).toEqual([
+            "lastRunFailed",
+            1,
+            false,
+          ])
+        }),
+        ON,
+        {
+          database: machine.database,
+          files: {
+            ...files,
+            copyFile: (from, to) =>
+              broken
+                ? Effect.fail(new FileWriteError({ path: to, cause: "broken" }))
+                : files.copyFile(from, to),
+          },
+        },
+      )
+    })
+
+    it("says files a cut-off run left waiting wait for that run, in a session opened again", async () => {
+      const machine = machineOf(RUNBOOK_TEXT)
+      const copying = Deferred.makeUnsafe<void>()
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* rb.start()
+          yield* Deferred.await(copying)
+        }),
+        ON,
+        {
+          database: machine.database,
+          files: {
+            ...machine.files,
+            copyFile: () => Effect.andThen(Deferred.succeed(copying, undefined), Effect.never),
+          },
+        },
+      )
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          const next = yield* rb.rendered()
+          expect([(yield* rb.wait).status._tag, next.waits, next.total]).toEqual([
+            "Failed",
+            "lastRunFailed",
+            1,
+          ])
+        }),
+        ON,
+        machine,
+      )
+    })
+
     it("auto-writes no agent's change hidden behind a value, through a person's change that renders nothing new, nor at the person's next change; the person's Accept all writes it", async () => {
       await withEngine(
         [CONFIG, '<Writer id="gen" inputsId={["cfg"]} when="extra" />'].join("\n\n"),

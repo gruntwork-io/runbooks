@@ -7098,11 +7098,9 @@ const openSession = Effect.fnUntraced(function* (
           if (since?.by.has("agent") === true) return "agentChange" as const
           if (runAt(slot.index) === undefined) return "blockReset" as const
           if (!autoAcceptOn) return "autoAcceptOff" as const
+          if (runAt(slot.index)?.state._tag === "Failed") return "lastRunFailed" as const
           if (since?.by.has("person") !== true) return "noPersonChange" as const
-          if (autoAcceptable(slot)) return undefined
-          return runAt(slot.index)?.state._tag === "Failed"
-            ? ("lastRunFailed" as const)
-            : ("autoAcceptOff" as const)
+          return autoAcceptable(slot) ? undefined : ("autoAcceptOff" as const)
         })()
         return {
           version: kept.version,
