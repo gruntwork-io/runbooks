@@ -265,6 +265,52 @@ describe("redactSecrets: a text redacted before", () => {
     })
     expect(changed).toEqual([])
   })
+
+  it("is the same redacted again, whatever stands around a header's value", () => {
+    const parts = [
+      "authorization",
+      ":",
+      "[",
+      "]",
+      "[REDACTED]",
+      "[redacted]",
+      "[REDACTED",
+      '"',
+      " ",
+      "\n",
+      "Basic ",
+      "fakeopaque0042",
+    ]
+    const changed: string[] = []
+    let texts = ["authorization:"]
+    for (let length = 1; length <= 4; length++) {
+      texts = texts.flatMap((before) => parts.map((part) => before + part))
+      for (const text of texts) {
+        const once = redactSecrets(text)
+        if (redactSecrets(once) !== once) changed.push(text)
+      }
+    }
+    expect(changed).toEqual([])
+  })
+
+  it.each([
+    ["Authorization: [REDACTED fakeopaque0042]", "Authorization: [REDACTED [REDACTED]]"],
+    ["Authorization: [REDACTEDfakeopaque0042]", "Authorization: [[REDACTED]]"],
+    [
+      "Authorization: [REDACTED], token=fakeopaque0042",
+      "Authorization: [REDACTED], token=[REDACTED]",
+    ],
+  ])("takes only a whole [REDACTED] for a hidden value: %s", (text, redacted) => {
+    expect(redactSecrets(text)).toBe(redacted)
+  })
+
+  it("still redacts a header right after one that is redacted already", () => {
+    for (const between of ["", "]", " ", ",", '"', "\n", "\u001b[0m"])
+      for (const value of ["[REDACTED]", "Basic [REDACTED]", "[[REDACTED]]", "[redacted]"])
+        expect(
+          redactSecrets(`Authorization: ${value}${between}Authorization: Bearer fakeopaque0042`),
+        ).toEndWith("Authorization: Bearer [REDACTED]")
+  })
 })
 
 describe("redactSecrets — exact-match registry", () => {

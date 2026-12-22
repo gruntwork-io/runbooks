@@ -784,6 +784,56 @@ describe("markedKeepingColour", () => {
     }
   })
 
+  it("resets both colours at a 0 or an empty code, wherever it stands", () => {
+    for (const reset of ["0", "", "00"])
+      for (const [first, second] of [
+        ["30", "40"],
+        ["40", "30"],
+      ] as const) {
+        const inOne = colour(`${first};${reset};${second}`)
+        const inThree = colour(first) + colour(reset) + colour(second)
+        expect(markedKeepingColour(`${inOne}x`)).toBe(`${inOne}x`)
+        expect(markedKeepingColour(`${inThree}x`)).toBe(`${inThree}x`)
+      }
+  })
+
+  it("holds the colours before a code it wrote as text, and before a line break", () => {
+    for (const refused of ["0;8", "31;58;5;0", "38;5", "0;40;30"])
+      expect(markedKeepingColour(`${colour("30")}a${colour(refused)}b${colour("40")}c`)).toBe(
+        `${colour("30")}a${shown(refused)}b${shown("40")}c`,
+      )
+    expect(markedKeepingColour(`${colour("30")}a\nb${colour("40")}c`)).toBe(
+      `${colour("30")}a\nb${shown("40")}c`,
+    )
+  })
+
+  it("never prints a text concealed or in its background's colour, after any four codes", () => {
+    const codes = ["0", "7", "8", "28", "30", "31", "39", "40", "41", "49", "38;5;1", "48;5;0"]
+    const sequence = new RegExp(`${"\u001b"}\\[([0-9;]*)m`, "gu")
+    const drawn = (printed: string) => {
+      let [text, background, concealed] = ["", "", false]
+      for (const [, code = ""] of printed.matchAll(sequence)) {
+        if (code === "0") [text, background, concealed] = ["", "", false]
+        else if (code === "8" || code === "28") concealed = code === "8"
+        else if (code === "39" || code === "49") {
+          if (code === "39") text = ""
+          else background = ""
+        } else if (code !== "7") {
+          if (code.startsWith("3")) text = code.slice(-1)
+          else background = code.slice(-1)
+        }
+      }
+      return !concealed && (text === "" || text !== background)
+    }
+    const hidden: string[] = []
+    let texts = [""]
+    for (let length = 1; length <= 4; length++) {
+      texts = texts.flatMap((before) => codes.map((code) => before + colour(code)))
+      for (const text of texts) if (!drawn(markedKeepingColour(`${text}x`))) hidden.push(text)
+    }
+    expect(hidden).toEqual([])
+  })
+
   it("takes a code no terminal knows for one that changes no colour", () => {
     for (const unknown of ["56", "89", "98", "99"]) {
       const kept = colour(`30;${unknown}`)
