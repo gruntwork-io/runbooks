@@ -236,6 +236,7 @@ export const SavedCredential = Schema.Struct({
       file: Schema.Boolean,
     }),
   ),
+  sourceSecrets: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 export type SavedCredential = typeof SavedCredential.Type
 
