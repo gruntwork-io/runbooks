@@ -66,6 +66,14 @@ caseFoldingContract(
   volumeFolds(),
 )
 
+it("reads no device or folder as a file's bytes when it reads up to a bound", async () => {
+  const fs = Effect.runSync(Effect.provide(FileSystem, NodeFileSystemLive))
+  for (const at of ["/dev/zero", root]) {
+    const read = await Effect.runPromise(Effect.result(fs.readFileBuffer(at, { upTo: 4 })))
+    expect(Result.isFailure(read) && read.failure._tag).toBe("FileReadError")
+  }
+})
+
 const readUpTo = (path: string, maxBytes: number) =>
   Effect.runPromise(
     Effect.result(

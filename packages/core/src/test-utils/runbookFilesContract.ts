@@ -886,6 +886,44 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
       expect(Object.keys(copied(many.result).files)).toHaveLength(RUNBOOK_FILE_LIMITS.entries - 1)
     })
 
+    it("copies a folder of exactly 8 MiB, and gives no copy of one that grows past it while it is read", async () => {
+      const full = (last: string): Tree =>
+        Object.fromEntries(
+          Array.from({ length: 8 }, (_, i) => [
+            `f${i}`,
+            i === 7 ? last : "x".repeat(RUNBOOK_FILE_LIMITS.fileBytes),
+          ]),
+        )
+      const exact = await read(full("x".repeat(RUNBOOK_FILE_LIMITS.fileBytes)))
+      expect(Object.keys(copied(exact.result).files)).toHaveLength(8)
+      const grown = await read(
+        { ...full("x".repeat(RUNBOOK_FILE_LIMITS.fileBytes - 1)), z: "x" },
+        undefined,
+        undefined,
+        (fs, folder) => ({
+          ...fs,
+          readFileBuffer: (at, bounded) =>
+            at === path.join(folder, "f0")
+              ? Effect.andThen(
+                  Effect.orDie(fs.writeFile(path.join(folder, "z"), "xx")),
+                  fs.readFileBuffer(at, bounded),
+                )
+              : fs.readFileBuffer(at, bounded),
+        }),
+      )
+      expect(grown.result).toMatchObject({ _tag: "OverLimit", limit: "folderBytes" })
+    })
+
+    it("names what it leaves out in the order of the paths, whenever it found each", async () => {
+      const { result } = await read({
+        "runbook.mdx": "# Deploy\n",
+        "a.txt": { kind: "file", content: "hidden", mode: 0o000 },
+        "b/link": { kind: "link", to: "../runbook.mdx" },
+        "b.link": { kind: "link", to: "runbook.mdx" },
+      })
+      expect(copied(result).leftOut.map((left) => left.path)).toEqual(["a.txt", "b.link", "b/link"])
+    })
+
     it("walks neither the home folder, named through a link too, nor a root, listing nothing", async () => {
       const home = await read({ "runbook.mdx": "# Deploy\n" }, (folder) => [folder])
       expect(home.result).toEqual({ _tag: "NotWalked", why: "home" })

@@ -247,6 +247,23 @@ describe("runbooks test, on a runbook with files of its own", () => {
     }
   }, 60_000)
 
+  it("runs a read-only script file, and one in a folder the copy skips, from their places in it", () => {
+    const runbook = nodePath.join(folder, "script-places")
+    writeFiles(runbook, {
+      "runbook.mdx": [
+        '<Command id="read-only" path="./scripts/read-only.sh" />',
+        '<Command id="skipped" path="node_modules/pkg/run.sh" />',
+      ].join("\n\n"),
+      "runbook_test.yml": `${ONE_TEST("read-only").trimEnd()}\n      - block: skipped\n`,
+      "scripts/read-only.sh": '[ "$0" -ef "$RUNBOOK_SOURCE_FILES/scripts/read-only.sh" ]\n',
+      "node_modules/pkg/run.sh": '[ "$0" -ef "$RUNBOOK_SOURCE_FILES/node_modules/pkg/run.sh" ]\n',
+    })
+    nodeFs.chmodSync(nodePath.join(runbook, "scripts/read-only.sh"), 0o444)
+    const { code, out } = runbooksTestIn(runbook)
+    expect(out).toContain("Results: 1 passed, 0 failed")
+    expect(code).toBe(0)
+  })
+
   const UNSET = '[ -z "${RUNBOOK_SOURCE_FILES+set}" ]'
 
   it.each([

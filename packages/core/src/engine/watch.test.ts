@@ -879,6 +879,17 @@ describe("a session's watcher", () => {
       expect(watching.calls).toEqual([FOLDER_WATCH])
     })
 
+    it("is watched beside the folder of a script file in a folder a copy leaves out", async () => {
+      const { watching } = await withWatch(opened("runbookAndFiles"), {
+        runbook: runbookOf(
+          COPIES,
+          '<Run id="deploy" command="deploy" path="node_modules/pkg/deploy.sh" />',
+        ),
+        files: { ...COPY_FILES, "/rb/node_modules/pkg/deploy.sh": "echo deploy\n" },
+      })
+      expect(watching.calls).toEqual([{ paths: ["/rb/node_modules/pkg"], depth: 0 }, FOLDER_WATCH])
+    })
+
     it("is read once as its watch starts, so a save made while it started reaches the next run", async () => {
       const { result } = await withWatch(
         (watched) =>
@@ -1086,6 +1097,60 @@ describe("a session's watcher", () => {
           trusted: true,
           out: { _tag: "Shown", value: "v1\n" },
         })
+    })
+
+    it("starts nothing for an approval given while a save of a helper is being read, and withdraws it", async () => {
+      const { result } = await withWatch(
+        (watched) =>
+          Effect.gen(function* () {
+            const engine = yield* Engine
+            const rb = yield* opened("runbookAndFiles")
+            yield* rb.trust
+            yield* tick(DEBOUNCE)
+            const asked = yield* Effect.provideService(rb.start("copy"), Caller, {
+              origin: "agent",
+            })
+            if (asked._tag !== "AwaitingApproval") throw new Error(JSON.stringify(asked))
+            const until = Deferred.makeUnsafe<void>()
+            watched.slowRead = { path: "/rb/lib.sh", until }
+            yield* rb.write("/rb/lib.sh", "v2\n")
+            yield* tick(DEBOUNCE)
+            const answering = yield* Effect.forkChild(
+              Effect.result(
+                engine.resolveApproval({
+                  session: rb.view.session,
+                  approval: asked.approval,
+                  approve: true,
+                }),
+              ),
+            )
+            yield* settle
+            const waits = asTask(yield* rb.block("copy")).approval?.approval === asked.approval
+            yield* Deferred.succeed(until, undefined)
+            const answered = yield* Fiber.join(answering)
+            yield* settle
+            const { approval, outputs } = asTask(yield* rb.block("copy"))
+            return { waits, answered: answered._tag, approval, outputs }
+          }),
+        { runbook: COPIES, files: COPY_FILES, settings: { agentAccess: true } },
+      )
+      expect(result).toEqual({
+        waits: true,
+        answered: "Failure",
+        approval: undefined,
+        outputs: {},
+      })
+    })
+
+    it("is watched no further than its depth-0 watch while it is over the limits a copy has", async () => {
+      const { watching } = await withWatch(opened("runbookAndFiles"), {
+        runbook: COPIES,
+        files: {
+          ...COPY_FILES,
+          ...Object.fromEntries(Array.from({ length: 2001 }, (_, i) => [`/rb/lib/f${i}`, "f"])),
+        },
+      })
+      expect(watching.calls).toEqual([{ paths: ["/rb"], depth: 0 }])
     })
 
     it("is not watched in `notice` or `runbook`", async () => {

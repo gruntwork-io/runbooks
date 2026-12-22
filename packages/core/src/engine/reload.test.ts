@@ -2909,6 +2909,38 @@ describe("the runbook's folder a script's run reads", () => {
     expect(await opensWith({ HOME: "/home/someone", USERPROFILE: "/home/other" })).toEqual([])
   })
 
+  it("is let go, with its warning, by a reload that holds the files back and takes the last script out", () =>
+    withEngine(
+      '<Copies id="copy" command="cat lib.sh" />',
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const codes = Effect.map(rb.document, ({ warnings }) => warnings.map(({ code }) => code))
+        expect(yield* codes).toEqual(["notCopied"])
+        expect(yield* rb.saveHeld("# No scripts now")).toEqual({ _tag: "Reloaded" })
+        expect(yield* codes).toEqual([])
+      }),
+      { processEnvironment: { HOME: "/rb" } },
+    ))
+
+  it("is no copy of a home folder once the person loads a block's changed file", () =>
+    withEngine(
+      '<Copies id="copy" path="run.sh" />',
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        yield* rb.write("/rb/run.sh", "cat lib.sh # v2\n")
+        yield* rb.seen("run.sh")
+        const onDisk = (yield* rb.block("copy")).filesOnDisk
+        if (onDisk === undefined) throw new Error("copy shows no files on disk")
+        expect(yield* rb.reloadFiles("copy", onDisk.hash)).toEqual({ _tag: "Reloaded" })
+        expect(yield* copied(rb)).toEqual(shown("(no copy)"))
+      }),
+      {
+        files: { "/rb/lib.sh": "v1\n", "/rb/run.sh": "cat lib.sh\n" },
+        processEnvironment: { HOME: "/rb" },
+      },
+    ))
+
   it("is no copy for a run of a runbook whose folder is over its limits", () =>
     withEngine(
       '<Copies id="copy" command="cat lib.sh" />',
@@ -3128,6 +3160,28 @@ describe("the runbook's folder a script's run reads", () => {
       })
       const noCopy = await approvedAfter(change, { files: { ...LIB, ...many(2001) } })
       expect({ noScript, noCopy }).toEqual({ noScript: APPROVED, noCopy: APPROVED })
+    })
+
+    it("goes by where a reload put each block: a script's goes when a helper changes, and one that runs no script stays", async () => {
+      const RUN = '<Run id="kept" command="kept" outputs={["out"]} />'
+      const askedAt = (block: string) =>
+        withEngine(
+          runbookOf(COPY, RUN),
+          Effect.gen(function* () {
+            const rb = yield* opened
+            yield* rb.save(runbookOf(RUN, COPY))
+            yield* rb.trust
+            const approval = yield* asks(rb, block)
+            yield* rb.write("/rb/lib.sh", "v2\n")
+            yield* rb.reload
+            return (yield* rb.task(block)).approval?.approval === approval
+          }),
+          { files: LIB, scripts: SCRIPTS, settings: { agentAccess: true } },
+        )
+      expect({ script: await askedAt("copy"), none: await askedAt("kept") }).toEqual({
+        script: false,
+        none: true,
+      })
     })
 
     it("asks again for the agent's next request, whose run gets the new copy, and leaves a person's runs alone", () =>

@@ -101,9 +101,22 @@ describe("sameCopy", () => {
       sameLength: read({ "a.sh": ["six", 0o644], "b.sh": ["two", 0o755] }),
       longer: read({ "a.sh": ["one!", 0o644], "b.sh": ["two", 0o755] }),
       mode: read({ "a.sh": ["one", 0o755], "b.sh": ["two", 0o755] }),
+      groupMode: read({ "a.sh": ["one", 0o664], "b.sh": ["two", 0o755] }),
     }
     for (const [change, other] of Object.entries(others))
       expect([change, sameCopy(held, other), sameCopy(other, held)]).toEqual([change, false, false])
+  })
+
+  it("compares only a file's own bytes when they are part of a larger buffer", () => {
+    const within = (buffer: string): Read => ({
+      _tag: "Read",
+      files: new Map([
+        ["a.sh", { bytes: new TextEncoder().encode(buffer).subarray(3, 6), mode: 0o644 }],
+      ]),
+      leftOut: [],
+    })
+    expect(sameCopy(within("...one"), within("!!!one"))).toBe(true)
+    expect(sameCopy(within("...one"), within("...two"))).toBe(false)
   })
 
   it("is so of two reads that give no copy, whatever the reasons, and not of one that gives a copy, even an empty one", () => {
