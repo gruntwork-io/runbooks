@@ -101,12 +101,12 @@ describe("why a block's next files wait, and what Accept all does to a file the 
     ],
     [
       "agentChange",
-      "An AI agent changed the values this block reads.",
+      "An AI agent changed something this block uses.",
       "an agent's change never writes until you accept it",
     ],
     [
       "noPersonChange",
-      "The values it reads didn't change: a file it wrote changed on disk, the runbook changed, or the session opened again.",
+      "You didn't change its inputs: a repository or sign-in it uses changed, a file it wrote changed on disk, the runbook changed, or the session opened again.",
       "nothing writes until you accept it",
     ],
     [
@@ -298,8 +298,8 @@ describe("the block's notice under its buttons", () => {
     ["autoAcceptOff", "2 changes wait: Auto-accept is off.", "accept"],
     ["lastRunFailed", "The last run failed: 2 changes wait.", "accept"],
     ["blockReset", "The block was reset: 2 changes wait.", "accept"],
-    ["agentChange", "An AI agent changed the values: 2 changes wait for you.", "accept"],
-    ["noPersonChange", "The values it reads didn't change: 2 changes wait for you.", "accept"],
+    ["agentChange", "An AI agent changed something it uses: 2 changes wait for you.", "accept"],
+    ["noPersonChange", "You didn't change its inputs: 2 changes wait for you.", "accept"],
     [
       "instructionMode",
       "Instruction mode is on: 2 changes wait. Nothing is written until it is off.",

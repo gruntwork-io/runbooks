@@ -184,10 +184,10 @@ const WHY = {
   instructionMode: "Instruction mode is on, so nothing is written.",
   lastRunFailed: "The block's last run failed, so auto-accept doesn't write these changes.",
   autoAcceptOff: "Auto-accept is off, so the template's changes wait for you.",
-  agentChange: "An AI agent changed the values this block reads.",
+  agentChange: "An AI agent changed something this block uses.",
   blockReset: "The block was reset, so its changes wait until you run it or accept them.",
   noPersonChange:
-    "The values it reads didn't change: a file it wrote changed on disk, the runbook changed, or the session opened again.",
+    "You didn't change its inputs: a repository or sign-in it uses changed, a file it wrote changed on disk, the runbook changed, or the session opened again.",
 } as const
 
 const WAITS_BECAUSE = {
@@ -278,9 +278,9 @@ const WAITS_LINE = {
     `Instruction mode is on: ${count}. Nothing is written until it is off.`,
   lastRunFailed: (count: string) => `The last run failed: ${count}.`,
   autoAcceptOff: (count: string) => `${count}: Auto-accept is off.`,
-  agentChange: (count: string) => `An AI agent changed the values: ${count} for you.`,
+  agentChange: (count: string) => `An AI agent changed something it uses: ${count} for you.`,
   blockReset: (count: string) => `The block was reset: ${count}.`,
-  noPersonChange: (count: string) => `The values it reads didn't change: ${count} for you.`,
+  noPersonChange: (count: string) => `You didn't change its inputs: ${count} for you.`,
 } as const
 
 export function noticeOf(next: NextFiles, choice: EditedFiles): BlockNotice | undefined {

@@ -35,7 +35,7 @@ The [Template](/authoring/blocks/template/) and [TemplateInline](/authoring/bloc
 <Template id="vpc-setup" path="templates/vpc" />
 ```
 
-A Template writes its files when you click **Generate**. Once it has generated, a change you make to its inputs writes the files again at once, while **Auto-accept** is on in the **Menu**'s **Template changes** section, as it is by default. A change an AI agent makes, and every change with **Auto-accept** off, waits in the [**Pending** tab](#pending-changes) until you accept it. The block says what it wrote, such as **Wrote 3 files**, with a **Changed files** link to them here. A change that wrote nothing, because every file it would write is held or kept, shows only what it held or kept.
+A Template writes its files when you click **Generate**. Once it has generated, a change you make to its inputs writes the files again at once, while **Auto-accept** is on in the **Menu**'s **Template changes** section, as it is by default. Your own sign-in or switch of account then writes them at once too, when a file reads what it gives. A change an AI agent makes, and every change with **Auto-accept** off, waits in the [**Pending** tab](#pending-changes) until you accept it. Once an agent has changed something the block uses, your later changes wait with it, even when the agent's change alone showed nothing. The block says what it wrote, such as **Wrote 3 files**, with a **Changed files** link to them here. A change that wrote nothing, because every file it would write is held or kept, shows only what it held or kept.
 
 ### Command and Check blocks with $GENERATED_FILES
 
@@ -163,8 +163,8 @@ The dropdown changes only what the workspace shows. Each block works on the repo
 The **Pending** tab lists the changes a Template or TemplateInline block would write and hasn't. It sits beside **Changed files** in the **Repository** tab, and beside the generated files in the **Generated files** tab, and its label shows how many files wait. The count is amber when some are held. A change waits here when:
 
 - **Auto-accept** is off in the **Menu**'s **Template changes** section.
-- An AI agent made the change. It waits whatever **Auto-accept** says, until you accept it.
-- The values the block reads didn't change: a file it wrote changed on disk, the runbook changed, or the session opened again.
+- An AI agent changed something the block uses. The change waits whatever **Auto-accept** says, until you accept it, and your later changes wait with it, even when the agent's change alone showed nothing.
+- You didn't change the block's inputs: a repository or sign-in it uses changed, a file it wrote changed on disk, the runbook changed, or the session opened again.
 - The block's last run failed. A change you make waits for **Accept all**, as the group's line says.
 - The block was reset. A change waits until you run the block or press **Accept all**.
 - Instruction mode is on. Nothing is written, and **Accept all**, **Accept**, **Use the template's file** and **Use the template's for all** aren't offered. **Keep my file** still is.
