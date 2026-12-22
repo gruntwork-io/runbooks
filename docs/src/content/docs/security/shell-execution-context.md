@@ -188,15 +188,13 @@ set -e
 
 ## Demo runbooks
 
-The Runbooks repository has demo runbooks for these features.
+The Runbooks repository has runbooks that use these features. The first and the last are also tests of their blocks, so a few of their blocks check what the others did, and their last block fails on purpose.
 
-[`runbook-execution-model`](https://github.com/gruntwork-io/runbooks/tree/main/testdata/feature-demos/runbook-execution-model) covers passing variables between blocks:
+[Command, end to end](https://github.com/gruntwork-io/runbooks/tree/main/blocks/command/testdata/end-to-end) passes values between blocks:
 
-- Writing variables to `$RUNBOOK_ENV` and reading them through `envFrom`
-- Multiline values (RSA keys, JSON)
-- A Python script reading the variables, and its `os.environ` changes going nowhere
-- A `cd` that doesn't carry over to the next block
+- `setup` writes a variable to `$RUNBOOK_ENV`, which `consume` reads through `envFrom`
+- `setup` writes an output to `$RUNBOOK_OUTPUT`, which `consume` reads through `env`
 
 [`capture-files-from-scripts`](https://github.com/gruntwork-io/runbooks/tree/main/testdata/feature-demos/capture-files-from-scripts) covers using `$GENERATED_FILES` to capture generated files.
 
-[`file-workspace`](https://github.com/gruntwork-io/runbooks/tree/main/testdata/feature-demos/file-workspace) covers cloning a repository with `<GitClone>` and using `$REPO_FILES` to change its files.
+[GitClone, end to end](https://github.com/gruntwork-io/runbooks/tree/main/blocks/git-clone/testdata/end-to-end) clones a repository with `<GitClone>`, with no network, and runs commands in the clone with `repository` and `$REPO_FILES`.

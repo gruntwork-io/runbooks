@@ -113,7 +113,7 @@ bun test --isolate blocks/index.test.ts blocks/views.test.ts
 
 ```bash
 just props-tables                 # writes the table from the schema; exits 1 naming a prop with no description
-bun test scripts/docs             # the page has the table its schema gives
+bun test scripts/docs             # the page has the table its schema gives, and each of its examples opens
 just test-docs                    # spell check, site build and link check; add new words to docs/cspell.json
 ```
 

@@ -19,7 +19,7 @@ The packages are TypeScript projects, not bun workspaces. `scripts/packages.ts` 
 | `packages/ui/` | ui | The UI kit and theme | none |
 | `packages/cli/` | cli | `runbooks test`, `validate`, `mcp` | blocks-core, core, platform-node, blocks |
 
-Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `scripts/` (checks, tools, lint rules in `scripts/oxlint-plugin.ts`), `plugin/` (plugin schemas), `resources/plugins.lock`, `testdata/` (sample runbooks, baseline fixtures) and `docs/` (the docs site, serving each `blocks/<name>/docs.mdx`).
+Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `scripts/` (checks, tools, lint rules in `scripts/oxlint-plugin.ts`), `plugin/` (plugin schemas), `resources/plugins.lock`, `testdata/` (sample runbooks, baseline fixtures) and `docs/` (the docs site, serving each `blocks/<name>/docs.mdx`; the runbooks only its pages show are in `docs/examples/`).
 
 ## Tooling
 
@@ -59,6 +59,7 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 - No test is left focused with `only` (`no-focused-tests`, Playwright's `forbidOnly`).
 - A test step expects `skip` only of a credential block (`scripts/test-files/skips.test.ts`).
 - Each block's docs page holds the props table its schema gives (`scripts/docs/coverage.test.ts`; `just props-tables` writes it).
+- An example in the docs opens with no error but a block or a file it leaves out. A page links to nothing in this repository that isn't there, and shows or links to no runbook that a patch in `baseline/behaviour-changes/` rewrites (`scripts/docs/examples.test.ts`).
 - Comment lines stay under 1% of production code and 0.5% of test code (`just comment-budget` measures them; in Claude Code a hook in `.claude/settings.json` runs `scripts/comment-budget.ts --diff --hook`; CI runs `scripts/source/comment-budget.test.ts`).
 - This file names only paths that exist, recipes the justfile has, and in kebab case only lint rules, lint plugins and packages (`scripts/agents-md.test.ts`).
 
