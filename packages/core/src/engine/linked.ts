@@ -575,7 +575,7 @@ function readReference(
   const { read, value } = reads.field(reference.path)
   if (read === undefined)
     return failed(
-      `reads ${written(reference)}, but no field of this form, or of the forms it reads, is named "${said(name)}"`,
+      `reads ${written(reference.path)}, but no field of this form, or of the forms it reads, is named "${said(name)}"`,
     )
   switch (read._tag) {
     case "Failed":
@@ -585,7 +585,7 @@ function readReference(
       return read
     case "Ready":
       if (value === undefined)
-        return failed(`reads ${written(reference)}, which "${said(name)}" doesn't hold`)
+        return failed(`reads ${written(reference.path)}, which "${said(name)}" doesn't hold`)
       return {
         _tag: "Read",
         sensitive: read.value.sensitive,
@@ -595,10 +595,8 @@ function readReference(
   }
 }
 
-const written = (reference: Reference): string =>
-  reference._tag === "Input"
-    ? `.${said(reference.path.join("."))}`
-    : `.outputs.${said(reference.block)}.${said(reference.key)}`
+const written = (path: ReadonlyArray<string>): string =>
+  `.${path.map((name) => said(name)).join(".")}`
 
 function combine(
   field: Field,

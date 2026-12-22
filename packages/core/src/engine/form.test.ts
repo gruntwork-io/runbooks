@@ -2519,7 +2519,23 @@ describe("a long name in a message about a linked value", () => {
       field(a, { type: "map", default: { k: "v" } }),
       field("x", { default: `{{ .${a}.other }}` }),
     ])
-    expect(errors["x"]).toBe(`The default reads .${cut("a")}, which "${cut("a")}" doesn't hold.`)
+    expect(errors["x"]).toBe(
+      `The default reads .${cut("a")}.other, which "${cut("a")}" doesn't hold.`,
+    )
+  })
+
+  it("cuts each long name of a path by itself, and writes a path of short names whole", () => {
+    const [f, g, h, i, j] = ["f", "g", "h", "i", "j"].map((letter) => letter.repeat(20))
+    const reads = (path: string) =>
+      errorsOf([
+        field(f!, { type: "map", default: { k: "v" } }),
+        field("x", { default: `{{ .${path} }}` }),
+      ])["x"]
+    const short = `${f}.${g}.${h}.${i}.${j}`
+    expect(reads(short)).toBe(`The default reads .${short}, which "${f}" doesn't hold.`)
+    expect(reads(`${f}.${g}.${"h".repeat(100)}.${i}.${j}`)).toBe(
+      `The default reads .${f}.${g}.${cut("h")}.${i}.${j}, which "${f}" doesn't hold.`,
+    )
   })
 
   it("is cut where a default reads an output its block did not give", () => {
