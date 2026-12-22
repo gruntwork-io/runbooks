@@ -2352,6 +2352,134 @@ describe("a login made from a sensitive output of another block", () => {
     )
   })
 
+  it("stays masked in a login its provider named it in, taken again once a setting changed", async () => {
+    const provider = plainFromKeys({
+      detect: (sources) =>
+        sources.some((source) => source.kind === "values" && source.from === "cloud")
+          ? found({ ...who("111"), principal: "user:keys-SECRET" }, "sso")
+          : givenTheKey(sources)
+            ? found(who("111"), "keys")
+            : Effect.succeed(Option.none()),
+      signIn: () => Stream.make(signedIn({ ...who("111"), principal: "user:keys-SECRET" })),
+    })
+    await withCloud(
+      runbookOf(
+        '<Form id="config">\n```yaml\n- name: region\n  type: string\n  default: us-east-1\n```\n</Form>',
+        KEYS,
+        '<CloudLogin id="cloud" keysFrom="keys" region="{{ .inputs.region }}" inputsId="config" />',
+      ),
+      { cloud: provider },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.run("keys")
+          yield* signedInFromKeys(rb, "Ready")
+          yield* rb.reset("keys")
+          yield* rb.act("cloud", signOut)
+          yield* rb.until("cloud", "SignedOut")
+          yield* rb.act("cloud", signInAgain)
+          yield* rb.until("cloud", "Ready")
+          yield* rb.set("config", { region: "eu-west-1" })
+          yield* rb.submit("config")
+          yield* rb.until("cloud", "Detecting")
+          yield* rb.until("cloud", "Ready")
+          yield* expectMasked(rb)
+        }),
+      AGENTS,
+    )
+    expect(argsOf("cloud", "open")).toHaveLength(2)
+    expectNoKeyInEvents()
+  })
+
+  it("stays masked in the choices of a form that outlives the provider that named it", async () => {
+    let opened = 0
+    const provider = (): ScriptedProvider => {
+      const first = opened++ === 0
+      return {
+        ...gitNamingItsKey(refusingSignIn)(),
+        targets: () =>
+          Effect.succeed([
+            { id: "github.com", name: "GitHub of keys-SECRET" },
+            { id: "gitlab.com", name: "GitLab" },
+          ]),
+        detect: () =>
+          first ? Effect.succeed(Option.none()) : found(atHost("octocat", "gitlab.com"), "env"),
+      }
+    }
+    const envThenKeys = defineCredential({
+      ...TOY_REGISTRY.GitLogin,
+      request: (props) => ({
+        ...TOY_REGISTRY.GitLogin.request(props),
+        detect: [
+          { kind: "env" as const, prefix: Option.none() },
+          { kind: "outputs" as const, from: blockId("keys") },
+        ],
+      }),
+    })
+    await withCloud(
+      runbookOf(KEYS, '<GitLogin id="git" form />'),
+      { git: provider },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.run("keys")
+          yield* rb.until("git", "SignedOut")
+          yield* rb.reset("keys")
+          yield* rb.act("git", { _tag: "CheckAgain", targets: { host: "gitlab.com" } })
+          yield* rb.until("git", "Found")
+          yield* rb.act("git", { _tag: "Decline" })
+          expect(yield* rb.until("git", "SignedOut")).toMatchObject({
+            choices: [{ options: [{ name: "GitHub of <redacted>" }, { name: "GitLab" }] }],
+          })
+        }),
+      { blocks: { GitLogin: envThenKeys } },
+    )
+    expectNoKeyInEvents()
+  })
+
+  it("leaves what the source block gave that is not sensitive as its provider says it", async () => {
+    const provider = plainFromKeys({
+      signOut: Effect.fail(
+        credentialError("accessDenied", "Could not forget AKIAKEYS with keys-SECRET."),
+      ),
+    })
+    await withCloud(runbookOf(KEYS, FROM_KEYS), { cloud: provider }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.run("keys")
+        yield* signedInFromKeys(rb, "Ready")
+        yield* rb.reset("keys")
+        yield* rb.act("cloud", signOut)
+        expect(yield* rb.until("cloud", "SignedOut")).toMatchObject({
+          lastError: { message: "Could not forget AKIAKEYS with <redacted>." },
+        })
+      }),
+    )
+  })
+
+  it("is kept, of a source that gave its outputs after the login was Ready, only where the login names it", async () => {
+    const provider = cloud({
+      detect: () => found({ ...who("111"), principal: "user:keys-SECRET" }),
+      signOut: Effect.fail(
+        credentialError("accessDenied", "Could not forget keys-SECRET and spare-SECRET."),
+      ),
+    })
+    await withCloud(
+      runbookOf(
+        '<Script id="keys" label="keys" writesOutput={["secretKey=keys-SECRET", "secretSpare=spare-SECRET"]} declares={["secretKey", "secretSpare"]} />',
+        '<CloudLogin id="cloud" sources={["env", { block: "keys" }]} account="111" role="Admin" />',
+      ),
+      { cloud: provider },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          yield* rb.run("keys")
+          yield* rb.reset("keys")
+          yield* rb.act("cloud", signOut)
+          expect(yield* rb.until("cloud", "SignedOut")).toMatchObject({
+            lastError: { message: "Could not forget <redacted> and spare-SECRET." },
+          })
+        }),
+    )
+  })
+
   it("is kept no longer once Check again restarts a detection that waits on another source", async () => {
     await withCloud(
       runbookOf(
