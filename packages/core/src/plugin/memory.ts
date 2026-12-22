@@ -1,6 +1,6 @@
 import { Deferred, Effect, Exit, Layer, Queue, Redacted, Schema, Scope, Stream } from "effect"
 import { bugInRunbooks } from "../errors/bug.ts"
-import { ConfigureParams, ConfigureResult } from "./generated/base.ts"
+import { ConfigureResult } from "./generated/base.ts"
 import {
   callTimeoutsOf,
   LIMITS,
@@ -41,8 +41,6 @@ export type PluginFactory<R = never> = (env: {
 
 const STREAM_BUFFER = 16
 
-const isConfigureParams = Schema.is(ConfigureParams)
-
 export const memoryPluginProcess = <R>(
   caller: string,
   plugins: { readonly [kindAndName: string]: PluginFactory<R> },
@@ -76,7 +74,7 @@ export const memoryPluginProcess = <R>(
     ),
   )
 
-const start = <K extends string, P, C, R>(
+const start = <K extends string, P extends ConfigureFields, C, R>(
   protocol: PluginProtocol<K, P, C>,
   plugin: string,
   caller: string,
@@ -220,10 +218,6 @@ const start = <K extends string, P, C, R>(
       callTimeoutsMillis: limits,
     }
     const params = yield* encode(protocol.configure, configure(fields))
-    if (!isConfigureParams(params))
-      return yield* bugInRunbooks(
-        `the ${protocol.kind} protocol's configure params drop the owner's fields`,
-      )
     const configured = yield* request(
       protocol.configure.name,
       params,

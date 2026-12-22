@@ -10,6 +10,7 @@ import {
 } from "./generated/base.ts"
 import {
   callTimeoutsOf,
+  type ConfigureFields,
   LIMITS,
   type Method,
   PluginEntry,
@@ -172,10 +173,10 @@ describe("limits", () => {
   })
 
   it("are each method's own, or callTimeoutMillis, by name, configure's own included", () => {
-    const protocol: PluginProtocol<never, unknown, unknown> = {
+    const protocol: PluginProtocol<never, ConfigureFields, unknown> = {
       kind: "credential",
       errorKinds: [],
-      configure: method("configure"),
+      configure: { ...method("configure"), params: ConfigureParams },
       methods: [method("detect", 120_000), method("signOut")],
     }
     expect(callTimeoutsOf(protocol)).toEqual({
@@ -183,6 +184,12 @@ describe("limits", () => {
       detect: 120_000,
       signOut: LIMITS.callTimeoutMillis,
     })
+  })
+
+  it("take only a protocol whose configure has the fields the process's owner fills in", () => {
+    // @ts-expect-error
+    const kind: PluginProtocol<never, { readonly stateDir: string }, unknown>["kind"] = "credential"
+    expect(kind).toBe("credential")
   })
 
   /** How long runbooks-plugins gives a plugin to stop what it started once standard input closes: Azure's `az` group. */

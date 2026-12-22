@@ -28,7 +28,6 @@ import {
   Stream,
 } from "effect"
 import {
-  ConfigureParams,
   ConfigureResult,
   ErrorResponse,
   Notification,
@@ -177,8 +176,6 @@ const hashOf = (file: string): Effect.Effect<string, Error> =>
     return Effect.sync(() => input.destroy())
   })
 
-const isConfigureParams = Schema.is(ConfigureParams)
-
 type Child = ChildProcessByStdio<Writable, Readable, Readable>
 
 interface ChildExit {
@@ -216,7 +213,7 @@ const spawnChild = (
     }
   })
 
-const start = <K extends string, P, C>(
+const start = <K extends string, P extends ConfigureFields, C>(
   config: PluginProcessConfig,
   protocol: PluginProtocol<K, P, C>,
   plugin: string,
@@ -596,10 +593,6 @@ const start = <K extends string, P, C>(
       callTimeoutsMillis: limits,
     }
     const params = yield* encode(protocol.configure, configure(fields))
-    if (!isConfigureParams(params))
-      return yield* bugInRunbooks(
-        `the ${protocol.kind} protocol's configure params drop the owner's fields`,
-      )
     const configured = yield* request(
       protocol.configure.name,
       params,

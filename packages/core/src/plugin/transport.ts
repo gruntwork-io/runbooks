@@ -1,5 +1,6 @@
 import type { Effect, Redacted, Scope, Stream } from "effect"
 import { Context, Schema } from "effect"
+import type { ConfigureParams } from "./generated/base.ts"
 
 /** Must equal the protocol version the plugins speak. */
 export const PROTOCOL_VERSION = "1"
@@ -133,22 +134,21 @@ export type StreamItem<N, R> =
   | { readonly _tag: "Notification"; readonly params: N }
   | { readonly _tag: "Result"; readonly result: R }
 
-export interface ConfigureFields {
-  readonly protocolVersion: string
-  readonly caller: string
-  readonly callTimeoutsMillis: { readonly [method: string]: number }
-}
+export type ConfigureFields = Pick<
+  ConfigureParams,
+  "protocolVersion" | "caller" | "callTimeoutsMillis"
+>
 
 export type MethodLimit = Pick<Method<unknown, unknown>, "name" | "timeoutMillis">
 
-export interface PluginProtocol<K extends string, P, C> {
+export interface PluginProtocol<K extends string, P extends ConfigureFields, C> {
   readonly kind: PluginKind
   readonly errorKinds: ReadonlyArray<K>
   readonly configure: Method<P, C>
   readonly methods: ReadonlyArray<MethodLimit>
 }
 
-export const callTimeoutsOf = <K extends string, P, C>(
+export const callTimeoutsOf = <K extends string, P extends ConfigureFields, C>(
   protocol: PluginProtocol<K, P, C>,
 ): { readonly [method: string]: number } =>
   Object.fromEntries(
@@ -175,7 +175,7 @@ export interface PluginSession<K extends string, C> {
 export class PluginProcess extends Context.Service<
   PluginProcess,
   {
-    readonly open: <K extends string, P, C>(
+    readonly open: <K extends string, P extends ConfigureFields, C>(
       protocol: PluginProtocol<K, P, C>,
       plugin: string,
       env: { readonly [name: string]: Redacted.Redacted<string> },

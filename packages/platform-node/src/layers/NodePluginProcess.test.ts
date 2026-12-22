@@ -30,6 +30,7 @@ import {
 } from "effect"
 import { TestClock } from "effect/testing"
 import {
+  type ConfigureFields,
   LIMITS,
   type Method,
   Platform,
@@ -163,7 +164,7 @@ const stubProtocol = (
   configureTimeoutMillis?: number,
 ): PluginProtocol<
   "invalidParams" | "stubbed" | "timedOut",
-  { readonly stateDir: string },
+  ConfigureFields & { readonly stateDir: string },
   typeof Configured.Type
 > => ({
   kind: "credential",
