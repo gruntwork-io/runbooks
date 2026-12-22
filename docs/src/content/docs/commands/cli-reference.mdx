@@ -23,7 +23,7 @@ Runs the tests in each runbook's `runbook_test.yml`. [Testing runbooks](/authori
 runbooks test [flags] <paths...>
 ```
 
-Each path is a runbook file or a folder. End a folder with `/...` to test every runbook under it.
+Each path is a runbook file or a folder. End a folder with `/...` to test every runbook under it. A runbook with no `runbook_test.yml` next to it isn't tested, and a warning names it.
 
 | Flag | Variable | Default | What it does |
 |------|----------|---------|--------------|
@@ -92,7 +92,7 @@ This CLI, `runbooks-test` in a packaged app's `bin` folder or run from source, h
 | Code | Meaning |
 |------|---------|
 | `0` | It did what was asked: every test passed, every runbook is valid, or the MCP client closed stdin. `--help` and `--version` exit 0 too. |
-| `1` | A test failed or a runbook is invalid. Or the command couldn't do what was asked: no runbook matched, `--test` named no test case, a flag was wrong, `runbooks test` or `runbooks validate` couldn't make its temporary folder, the command doesn't exist (such as `open`), a runbook given to `runbooks mcp` didn't open, runbooks were given with `--app`, or `--user-data-dir` without it. With `--output json`, the report's `failure` says which, but a command that doesn't exist writes no report. A `runbook_test.yml` that can't be loaded is a failed test case named `config`, whose message says why. |
+| `1` | A test failed or a runbook is invalid. Or the command couldn't do what was asked: no runbook matched, or none that did has a test file, `--test` named no test case, a flag was wrong, `runbooks test` or `runbooks validate` couldn't make its temporary folder, the command doesn't exist (such as `open`), a runbook given to `runbooks mcp` didn't open, runbooks were given with `--app`, or `--user-data-dir` without it. With `--output json`, the report's `failure` says which, but a command that doesn't exist writes no report. A `runbook_test.yml` that can't be loaded is a failed test case named `config`, whose message says why. |
 | `2` | `runbooks mcp` closed the connection on a message over 4 MiB, which it refuses, and served no more. The 4 MiB is what it holds unread at once, a message not yet ended and the chunk read after it, so a message just under 4 MiB can reach it. |
 | `130` | A second Ctrl-C ended `runbooks mcp`, or ended `runbooks test` or `runbooks validate` before it wrote its report, so there is no report. This is 128 plus the signal's number, as a shell reports a process that a signal ended. |
 | `143` | A second SIGTERM ended `runbooks mcp`, or ended `runbooks test` or `runbooks validate` before it wrote its report, so there is no report. |
@@ -248,6 +248,7 @@ The app, `runbooks validate`, `runbooks test` and an AI agent get the errors the
 | Failure | Fields | When |
 |---------|--------|------|
 | `NoRunbooks` | `patterns` | No runbook matched the paths given. |
+| `NoTestFiles` | `runbooks` | Runbooks matched the paths given, and none has a `runbook_test.yml` next to it. |
 | `PathNotFound` | `path` | A path names no file or folder. |
 | `Unreadable` | `path`, `message` | A runbook exists but couldn't be read. |
 | `TooManyFiles` | `path`, `limit` | A folder given with `/...` holds more files and folders than the command looks through. |

@@ -3199,9 +3199,51 @@ tests:
     )
     const none = await runTest(["bare", "--output", "json"])
     expect(none.code).toBe(1)
+    expect(none.stderr).toBe(
+      "bare/runbook.mdx has no runbook_test.yml next to it, so it was not tested.",
+    )
     expect(decodeReport(JSON.parse(none.stdout)).failure).toEqual({
+      _tag: "NoTestFiles",
+      runbooks: ["bare/runbook.mdx"],
+    })
+  })
+
+  const untestedRunbook = (name: string) => {
+    mkdirSync(path.join(folder.path, name))
+    writeFileSync(path.join(folder.path, name, "runbook.mdx"), "# Bare\n")
+  }
+
+  it("warns once, with their number, of the runbooks under /... that have no test file", async () => {
+    runbook(BUILD, BUILD_TEST)
+    untestedRunbook("second")
+    untestedRunbook("first")
+    const line =
+      "warning: 2 runbooks have no runbook_test.yml next to them, so they were not tested: first/runbook.mdx, second/runbook.mdx."
+    const under = await runTest(["./..."])
+    expect(under.code).toBe(0)
+    expect(under.stderr).toBe(line)
+    expect((await runTest(["./...", "first"])).stderr).toBe(line)
+  })
+
+  it("names the first ten runbooks that have no test file, and counts the rest", async () => {
+    runbook(BUILD, BUILD_TEST)
+    const names = Array.from({ length: 12 }, (_, i) => `bare${String(i + 1).padStart(2, "0")}`)
+    for (const name of names) untestedRunbook(name)
+    const { code, stderr } = await runTest(["./..."])
+    expect(code).toBe(0)
+    const named = names.slice(0, 10).map((name) => `${name}/runbook.mdx`)
+    expect(stderr).toBe(
+      `warning: 12 runbooks have no runbook_test.yml next to them, so they were not tested: ${named.join(", ")} and 2 more.`,
+    )
+  })
+
+  it("says no runbook was found under a folder that holds none", async () => {
+    mkdirSync(path.join(folder.path, "empty"))
+    const { code, stdout } = await runTest(["empty/...", "--output", "json"])
+    expect(code).toBe(1)
+    expect(decodeReport(JSON.parse(stdout)).failure).toEqual({
       _tag: "NoRunbooks",
-      patterns: ["bare"],
+      patterns: ["empty/..."],
     })
   })
 

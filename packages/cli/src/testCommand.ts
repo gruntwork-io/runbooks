@@ -12,11 +12,12 @@ import {
 } from "effect"
 import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
+import { markedInvisible } from "@runbooks/core/document/invisible"
 import { loadRunbook } from "@runbooks/core/document/load"
 import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import type { GitClient } from "@runbooks/core/services/GitClient"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
-import { describeFailure } from "./cliFailure.ts"
+import { describeFailure, untestedWords } from "./cliFailure.ts"
 import { shownPath } from "./configProblems.ts"
 import type {
   CliFailure,
@@ -26,12 +27,10 @@ import type {
   TestReport,
 } from "./contract.ts"
 import { openingProblems } from "./openingProblems.ts"
-import { findRunbooks } from "./runbookPaths.ts"
+import { findRunbooks, TEST_FILE } from "./runbookPaths.ts"
 import { boundTestFile, isFuzzInput, readTestFile, targetsOf, type TestFile } from "./testFile.ts"
 import { renderTestReport } from "./testReport.ts"
 import { type Loaded, millisSince, runTests } from "./testRun.ts"
-
-const TEST_FILE = "runbook_test.yml"
 
 interface TestOptions<R extends Registry> {
   readonly registry: R
@@ -65,6 +64,7 @@ const runbooksWithTests = (paths: ReadonlyArray<string>, cwd: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
     const found = new Set<string>()
+    const untested = new Set<string>()
     for (const pattern of paths) {
       const files = yield* findRunbooks([pattern], cwd).pipe(
         Effect.catchIf(
@@ -82,14 +82,18 @@ const runbooksWithTests = (paths: ReadonlyArray<string>, cwd: string) =>
           }),
         )
         if (tested) found.add(file)
-        else if (!pattern.endsWith("/..."))
-          yield* Console.error(
-            `warning: ${shownPath(file, cwd)} has no ${TEST_FILE} next to it, so it was not tested.`,
-          )
+        else untested.add(shownPath(file, cwd))
       }
     }
+    const [first, ...rest] = [...untested].sort()
     if (found.size === 0)
-      return yield* Effect.fail<CliFailure>({ _tag: "NoRunbooks", patterns: [...paths] })
+      return yield* Effect.fail<CliFailure>(
+        first === undefined
+          ? { _tag: "NoRunbooks", patterns: [...paths] }
+          : { _tag: "NoTestFiles", runbooks: [first, ...rest] },
+      )
+    if (first !== undefined)
+      yield* Console.error(markedInvisible(`warning: ${untestedWords([first, ...rest])}`))
     return [...found].sort()
   })
 

@@ -422,7 +422,7 @@ tests:
 
 ## Cleanup
 
-Cleanup actions are not built yet. A test case with a `cleanup` list fails, saying so, and runs none of its blocks. Leave cleanup to a step: a `<Command>` at the end of the runbook, or a CI job step after `runbooks test`.
+Cleanup actions are not built yet. A test case with a `cleanup` list fails, saying so, and runs none of its blocks. Leave cleanup to a CI step after `runbooks test` that runs even when the tests failed, such as one with `if: always()` in GitHub Actions. A `<Command>` at the end of the runbook doesn't run when a step before it fails, since a failed step ends its test case.
 
 ## How tests differ from the app
 
@@ -640,7 +640,7 @@ End the path with `/...` to test every runbook under a directory:
 runbooks test ./runbooks/...
 ```
 
-Runbooks are tested one at a time. `--max-parallel N`, or `RUNBOOKS_MAX_PARALLEL`, tests up to N at once, but for those whose test file sets `parallelizable: false`, which are tested alone, after the others. Each runbook's tests still run in order. A `/...` walk doesn't enter `node_modules` or a folder whose name starts with `.`.
+Runbooks are tested one at a time. `--max-parallel N`, or `RUNBOOKS_MAX_PARALLEL`, tests up to N at once, but for those whose test file sets `parallelizable: false`, which are tested alone, after the others. Each runbook's tests still run in order. A `/...` walk doesn't enter `node_modules` or a folder whose name starts with `.`. A runbook with no `runbook_test.yml` next to it isn't tested: one warning on stderr says how many there are and names the first ten.
 
 ### Logs
 

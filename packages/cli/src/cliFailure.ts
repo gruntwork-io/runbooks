@@ -1,10 +1,20 @@
 import { markedInvisible } from "@runbooks/core/document/invisible"
 import type { CliFailure, CommandName } from "./contract.ts"
+import { TEST_FILE } from "./runbookPaths.ts"
 
 const STOPPED: Record<CommandName, string> = {
   test: "Stopped by Ctrl-C or SIGTERM: the running block was cancelled, and nothing after it ran.",
   validate: "Stopped by Ctrl-C or SIGTERM: no more runbooks were checked.",
   mcp: "Stopped by Ctrl-C or SIGTERM.",
+}
+
+const NAMED_AT_MOST = 10
+
+export function untestedWords(runbooks: ReadonlyArray<string>): string {
+  const named = runbooks.slice(0, NAMED_AT_MOST).join(", ")
+  if (runbooks.length === 1) return `${named} has no ${TEST_FILE} next to it, so it was not tested.`
+  const more = runbooks.length - NAMED_AT_MOST
+  return `${runbooks.length} runbooks have no ${TEST_FILE} next to them, so they were not tested: ${named}${more > 0 ? ` and ${more} more` : ""}.`
 }
 
 export function describeFailure(failure: CliFailure, command: CommandName): string {
@@ -15,6 +25,8 @@ function failureWords(failure: CliFailure, command: CommandName): string {
   switch (failure._tag) {
     case "NoRunbooks":
       return `No runbook found in ${failure.patterns.join(", ")}.`
+    case "NoTestFiles":
+      return untestedWords(failure.runbooks)
     case "PathNotFound":
       return `There is no file or folder at ${failure.path}.`
     case "Unreadable":
