@@ -380,13 +380,11 @@ export interface SavedSession {
   readonly events: ReadonlyArray<SavedEvent>
 }
 
-export interface SavedRow {
+export interface SavedRow extends Pick<
+  SessionRow,
+  "name" | "runbook" | "createdAt" | "usedAt" | "finishedAt"
+> {
   readonly id: SessionId
-  readonly name: string
-  readonly runbook: string
-  readonly createdAt: number
-  readonly usedAt: number
-  readonly finishedAt: Option.Option<number>
 }
 
 export type LatestSession =
