@@ -11,7 +11,6 @@
     "{packages,blocks,baseline}/**/*.test.{ts,tsx}",
     "packages/cli/src/main.ts!",
     "packages/app-main/src/{main,preload,embedPreload}.ts!",
-    "packages/cli/src/writeTestFileSchema.ts",
     "packages/cli/src/contract.ts",
     "packages/core/src/plugin/transport.ts",
     "blocks/fakes.ts",

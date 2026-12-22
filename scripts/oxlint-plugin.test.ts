@@ -1466,7 +1466,7 @@ describe(".oxlintrc.json", () => {
     )
   })
 
-  it("keeps the process, by Node's or Bun's API, out of the CLI's code but main.ts and writeTestFileSchema.ts, and its tests, and Electron out of all of it; globalThis.process is not seen", () => {
+  it("keeps the process, by Node's or Bun's API, out of the CLI's code but main.ts, and its tests, and Electron out of all of it; globalThis.process is not seen", () => {
     const code = [
       'import { argv } from "node:process"',
       'import proc from "process"',
@@ -1481,12 +1481,10 @@ describe(".oxlintrc.json", () => {
     const files = {
       "packages/cli/src/x.ts": code,
       "packages/cli/src/main.ts": code,
-      "packages/cli/src/writeTestFileSchema.ts": code,
       "packages/cli/src/x.test.ts": code,
     }
     expect(brief(reported("eslint(no-restricted-imports)", files))).toEqual([
       "eslint(no-restricted-imports) packages/cli/src/main.ts:3",
-      "eslint(no-restricted-imports) packages/cli/src/writeTestFileSchema.ts:3",
       "eslint(no-restricted-imports) packages/cli/src/x.test.ts:3",
       ...[1, 2, 3, 4].map((line) => `eslint(no-restricted-imports) packages/cli/src/x.ts:${line}`),
     ])
@@ -1587,7 +1585,6 @@ describe(".oxlintrc.json", () => {
         imports: [],
       },
       "packages/cli/src/main.ts": { console: CONSOLE, properties: [], imports: [] },
-      "packages/cli/src/writeTestFileSchema.ts": { console: CONSOLE, properties: [], imports: [] },
       "packages/platform-node/src/layers/out.test.ts": {
         console: CONSOLE,
         properties: [],

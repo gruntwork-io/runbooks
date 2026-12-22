@@ -7,7 +7,6 @@ import { OutputView } from "@runbooks/core/protocol"
 import { Assertion, ExpectedStatus } from "./testFile.ts"
 
 export const CLI_NAME = "runbooks"
-export const CLI_ALIASES = ["runbooks-test"] as const
 
 export type CommandName = "test" | "validate" | "mcp"
 

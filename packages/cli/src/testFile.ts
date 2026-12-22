@@ -249,23 +249,18 @@ export const TEST_DIR_TOKEN = "${RUNBOOKS_TEST_DIR}"
 
 const ENV_VALUE_PART = /\$\$\{|\$\{[^}]*\}?|[^$]+|\$/gu
 
-const ENV_VALUE_PATTERN = /^(?:[^$]|\$\$\{|\$\{RUNBOOKS_TEST_DIR\}|\$(?!\{))*$/u
-
 const unknownTokens = (value: string): ReadonlyArray<string> =>
   Array.from(value.matchAll(ENV_VALUE_PART), ([part]) => part).filter(
     (part) => part.startsWith("${") && part !== TEST_DIR_TOKEN,
   )
 
 const EnvValue = Schema.String.check(
-  Schema.makeFilter(
-    (value: string) => {
-      const unknown = unknownTokens(value)
-      return unknown.length === 0
-        ? undefined
-        : `${unknown.join(", ")} can't be used: an env value expands only ${TEST_DIR_TOKEN}, the folder runbook_test.yml is in. Write $\${ for a literal \${.`
-    },
-    { toJsonSchema: () => ({ pattern: ENV_VALUE_PATTERN.source }) },
-  ),
+  Schema.makeFilter((value: string) => {
+    const unknown = unknownTokens(value)
+    return unknown.length === 0
+      ? undefined
+      : `${unknown.join(", ")} can't be used: an env value expands only ${TEST_DIR_TOKEN}, the folder runbook_test.yml is in. Write $\${ for a literal \${.`
+  }),
 )
 
 export const expandEnvValue = (value: string, folder: string): string =>
@@ -290,20 +285,6 @@ export const TestFile = Schema.Struct({
   tests: Schema.Array(TestCase).check(Schema.isMinLength(1)),
 })
 export type TestFile = typeof TestFile.Type
-
-export function testFileJsonSchema(): string {
-  const { schema, definitions } = Schema.toJsonSchemaDocument(TestFile, {
-    onExcessProperty: "error",
-  })
-  const file = {
-    $schema: "https://json-schema.org/draft/2020-12/schema",
-    title: "runbook_test.yml",
-    description: "The tests of the runbook in the same folder, for `runbooks test`.",
-    ...schema,
-    ...(Object.keys(definitions).length === 0 ? {} : { $defs: definitions }),
-  }
-  return `${JSON.stringify(file, null, 2)}\n`
-}
 
 const KNOWN_KEYS: ReadonlyArray<string> = [
   ...new Set(
