@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+import path from "node:path"
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { installDom } from "../testDom.ts"
 import { shownText } from "./ansi.ts"
@@ -7,6 +9,19 @@ afterAll(uninstall)
 const { cleanup, render, screen } = await import("@testing-library/react")
 const { TerminalText } = await import("./terminalText.tsx")
 afterEach(cleanup)
+
+describe("ansi-to-react's default export", () => {
+  it("is still CommonJS, so terminalText.tsx unwraps it: once the package ships ESM, drop the unwrap and this test", () => {
+    const manifest: unknown = JSON.parse(
+      readFileSync(
+        path.resolve(import.meta.dirname, "../../../../node_modules/ansi-to-react/package.json"),
+        "utf8",
+      ),
+    )
+    expect(manifest).toMatchObject({ main: "lib/index.js" })
+    for (const field of ["type", "module", "exports"]) expect(manifest).not.toHaveProperty(field)
+  })
+})
 
 describe("a line of output", () => {
   it("links a URL in coloured output", () => {
