@@ -118,7 +118,7 @@ const WORDS: {
   },
   headless: {
     trust:
-      ", and no window is open to trust one in: only the runbooks `runbooks mcp` was started with are trusted, and one you open stays untrusted.",
+      ", and no window is open to trust one in: only the runbooks `runbooks mcp` was started with are trusted, and any other you open stays untrusted.",
     credentialWaits: ".",
     awaitingApproval:
       "No window is open, so nothing awaits the person's approval: `confirmAgentRuns` is off, and what you ask starts at once.",
@@ -131,7 +131,7 @@ const WORDS: {
       "No window is open for the person to accept in: put the files back as the block wrote them and run it again, or open the runbook in the app.",
     opensOnce: true,
     openAgain:
-      " A runbook that is open already, and unchanged since, is answered with that session, which keeps its trust and its `watch`.",
+      " A runbook that is open already at the same path, as list_sessions gives it, and unchanged since, is answered with that session, finished or not, which keeps its trust and its `watch`.",
   },
 }
 
@@ -259,7 +259,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "read_events",
       title: "Read a session's events",
       description:
-        "The session's events after `after` (get_session's `sequence`, or a page's `next`), at most `limit`. With none yet, waits up to `timeoutMillis` for the next. An event names its block by id, or, for a block that may have none, by its index in get_document's `blocks`. ApprovalResolved says whether what you asked for was approved; `approved: false` means it did not start, whether the person denied it or it was withdrawn. NotSavedChanged, ReloadHeldChanged and Unwatched say what get_session's `notSaved`, `reloadHeld` and `unwatched` are now. QuestionChanged gives a task's `question` as it is now, or none once it went, and NoticesChanged says its `notices` changed: get_block reads them. MarkedDoneChanged gives a block's `markedDone` as it is now, or none once it is cleared. TickChanged gives an item's `tick` and whether it is ticked now. ShownChanged gives a block's `viewData` state as get_session does, without a `Read`'s `data`. Each other event's `_tag` names what changed, and get_session and get_block show it as it is now.",
+        "The session's events after `after` (get_session's `sequence`, or a page's `next`), at most `limit`. With none yet, waits up to `timeoutMillis` for the next. An event names its block by id, or, for a block that may have none, by its index in get_document's `blocks`. ApprovalResolved says whether what you asked for was approved; `approved: false` means it did not start, whether the person denied it or it was withdrawn. NotSavedChanged, ReloadHeldChanged and Unwatched say what get_session's `notSaved`, `reloadHeld` and `unwatched` are now. QuestionChanged gives a task's `question` as it is now, or none once it went, and NoticesChanged says its `notices` changed: get_block reads them. MarkedDoneChanged gives a block's `markedDone` as it is now, or none once it is cleared. TickChanged gives an item's `tick` and whether it is ticked now. ShownChanged gives a block's `viewData` state as get_session does, without a `Read`'s `data`. SessionClosed is the last: the session is gone. A Warning is told only here. Each other event's `_tag` names what changed, and get_session and get_block show it as it is now.",
       hints: READ,
     },
     GetSettings: {

@@ -641,7 +641,7 @@ End the path with `/...` to test every runbook under a directory:
 runbooks test ./runbooks/...
 ```
 
-Runbooks are tested one at a time. `--max-parallel N`, or `RUNBOOKS_MAX_PARALLEL`, tests up to N at once, but for those whose test file sets `parallelizable: false`, which are tested alone, after the others. Each runbook's tests still run in order. A `/...` walk doesn't enter `node_modules` or a folder whose name starts with `.`. A runbook with no `runbook_test.yml` next to it isn't tested: one warning on stderr says how many there are and names the first ten.
+Runbooks are tested one at a time. `--max-parallel N`, or `RUNBOOKS_MAX_PARALLEL`, tests up to N at once, but for those whose test file sets `parallelizable: false`, which are tested alone, after the others. Each runbook's tests still run in order. A `/...` walk doesn't enter `node_modules` or a folder whose name starts with `.`. A runbook with no `runbook_test.yml` next to it isn't tested: a warning on stderr names the first ten and says how many more there are. When none has one, the command fails and says so.
 
 ### Logs
 
