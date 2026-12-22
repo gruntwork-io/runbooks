@@ -22,7 +22,7 @@ import type { PathPicker } from "@runbooks/core/domain/system/pathPicker"
 import { RemoteRunbooks } from "@runbooks/core/domain/system/remoteRunbooks"
 import { CliInstallError, PickPathError, RemoteSourceError } from "@runbooks/core/errors"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import { type EngineClient, LIMITS, type SessionId } from "@runbooks/core/protocol"
+import { type EngineClient, LIMITS, type SessionId, type WatchMode } from "@runbooks/core/protocol"
 import { MAX_SESSION_AGE_MILLIS } from "@runbooks/core/sessionStore"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
 import { Platform } from "@runbooks/core/plugin/transport"
@@ -78,6 +78,7 @@ const stoppedIn = (session: string) =>
 
 interface ClientOptions {
   readonly env?: Readonly<Record<string, string>>
+  readonly watch?: WatchMode
   readonly packaged?: boolean
   readonly cipherKey?: number
   readonly startsAt?: number
@@ -99,6 +100,7 @@ const withClient = <A>(
 ): Promise<A> => {
   const {
     env = {},
+    watch,
     packaged = true,
     cipherKey = 1,
     startsAt,
@@ -129,6 +131,7 @@ const withClient = <A>(
         packaged,
         plugins: { binDir: pluginBin(), lockFile: LOCK, whenMissing: PLUGINS_MISSING },
         sessionCipher: testSessionCipher({ key: cipherKey }),
+        ...(watch !== undefined && { watch }),
         ...(trash !== undefined && {
           trash: appTrash(() => Promise.reject(new Error("Not the test's trash.")), trash),
         }),
@@ -262,6 +265,34 @@ const echoGreeting = (client: EngineClient, session: SessionId, value: string) =
   })
 
 describe("the app's engine", () => {
+  it("watches a session it resumes in the mode it is given", async () => {
+    cpSync(FIXTURE, folder, { recursive: true })
+    const script = path.join(folder, "scripts/consume.sh")
+    const shown = await withClient(
+      (client) =>
+        Effect.gen(function* () {
+          const result = yield* client.OpenSession({ path: path.join(folder, "runbook.mdx") })
+          if (result._tag !== "Opened") throw new Error("The runbook did not open.")
+          const { session } = result.session
+          yield* client.CloseSession({ session })
+          yield* client.ResumeSession({ session })
+          const block = client.GetBlock({ session, block: Schema.decodeSync(BlockId)("consume") })
+          // A save made as a watch starts may go unreported, so it is made again.
+          for (let save = 1; save <= 10; save += 1) {
+            writeFileSync(script, `echo consume ${save}\n`)
+            for (let read = 0; read < 50; read += 1) {
+              const { filesOnDisk } = asTask(yield* block)
+              if (filesOnDisk !== undefined) return filesOnDisk
+              yield* Effect.sleep("20 millis")
+            }
+          }
+          return undefined
+        }),
+      { watch: "notice" },
+    )
+    expect(shown?.files).toMatchObject([{ path: "scripts/consume.sh", change: "modified" }])
+  }, 20_000)
+
   it("renders a value typed with `{{ }}`, and a default's function, with boilerplate's functions and `shell` off, and keeps a typed one that can't render as typed", async () => {
     const typed = [
       "Hello {{ .Name | upper }}",

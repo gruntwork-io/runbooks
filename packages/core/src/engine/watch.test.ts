@@ -40,6 +40,7 @@ import {
   type Origin,
   SessionId,
   type SettingsChange,
+  type SessionView,
   type WatchMode,
 } from "./protocol.ts"
 import { WATCH_DEBOUNCE, type Watched, watchSession } from "./watcher.ts"
@@ -122,7 +123,7 @@ interface Watching {
 }
 
 interface Options {
-  readonly watch?: WatchMode
+  readonly appWatch?: WatchMode
   readonly origin?: Origin
   readonly watchFailsWith?: FileWatchError | FileWatchLimitError
   /** What the watch of the runbook's folder for scripts' copy reports, given what it would. */
@@ -142,6 +143,7 @@ const withWatch = async <A, E>(
     | Effect.Effect<A, E, Engine | Caller | FileSystem>
     | ((watching: Watching) => Effect.Effect<A, E, Engine | Caller | FileSystem>),
   {
+    appWatch,
     watchFailsWith,
     folderWatch,
     onDiskCase = false,
@@ -220,6 +222,7 @@ const withWatch = async <A, E>(
           workingFolders: "/work",
           stateFolders: "/state",
           processEnvironment: {},
+          ...(appWatch === undefined ? {} : { watch: appWatch }),
         }),
       ),
       Effect.provide(testCredentialProviders({}, [])),
@@ -238,23 +241,20 @@ const withWatch = async <A, E>(
 const tick = (millis: number) =>
   Effect.andThen(settle, Effect.andThen(TestClock.adjust(millis), settle))
 
-const opened = (watch: WatchMode | undefined) =>
+const followed = (result: { readonly _tag: string; readonly session?: SessionView }) =>
   Effect.gen(function* () {
     const engine = yield* Engine
     const files = yield* FileSystem
-    const result = yield* engine.openSession({
-      path: RUNBOOK,
-      ...(watch === undefined ? {} : { watch }),
-    })
-    if (result._tag !== "Opened") throw new Error(result.errors.map((e) => e.message).join("\n"))
-    const { session } = result.session
+    const view = result.session
+    if (view === undefined) return yield* Effect.die(new Error(`No session: ${result._tag}`))
+    const { session } = view
     const target = (block: string) => ({ session, block: blockId(block) })
     const recording = yield* Effect.forkChild(Stream.runCollect(engine.events({ session })))
     yield* settle
     return {
-      view: result.session,
-      trust: Effect.flatMap(engine.getSession({ session }), (view) =>
-        engine.trustSession({ session, hash: view.trust.hash }),
+      view,
+      trust: Effect.flatMap(engine.getSession({ session }), (now) =>
+        engine.trustSession({ session, hash: now.trust.hash }),
       ),
       start: (block: string) => engine.runBlock(target(block)),
       run: (block: string) =>
@@ -273,6 +273,75 @@ const opened = (watch: WatchMode | undefined) =>
       ),
     }
   })
+
+const opened = (watch: WatchMode | undefined) =>
+  Effect.gen(function* () {
+    const engine = yield* Engine
+    const result = yield* engine.openSession({
+      path: RUNBOOK,
+      ...(watch === undefined ? {} : { watch }),
+    })
+    if (result._tag !== "Opened") throw new Error(result.errors.map((e) => e.message).join("\n"))
+    return yield* followed(result)
+  })
+
+const resumed = (session: SessionId, replacing?: SessionId) =>
+  Effect.gen(function* () {
+    const engine = yield* Engine
+    return yield* followed(
+      yield* engine.resumeSession({
+        session,
+        ...(replacing === undefined ? {} : { replacing }),
+      }),
+    )
+  })
+
+const afterSaves = (rb: Effect.Success<ReturnType<typeof followed>>) =>
+  Effect.gen(function* () {
+    yield* rb.trust
+    yield* rb.write("/rb/deploy.sh", "echo deploy v2\n")
+    yield* tick(DEBOUNCE)
+    const noticed = (yield* rb.block("deploy")).filesOnDisk !== undefined
+    yield* rb.write(RUNBOOK, `${RUNBOOK_TEXT}\n\nSaved.`)
+    yield* tick(DEBOUNCE)
+    const reloaded = (yield* rb.document).hash !== rb.view.trust.hash
+    yield* rb.trust
+    return { noticed, reloaded, ran: ranWith(asTask((yield* rb.run("deploy")).block)) }
+  })
+
+const AS_OPENED = { _tag: "Shown", value: "echo deploy\n" }
+const AFTER_SAVES = {
+  off: { noticed: false, reloaded: false, ran: AS_OPENED },
+  notice: { noticed: true, reloaded: false, ran: AS_OPENED },
+  runbook: { noticed: true, reloaded: true, ran: AS_OPENED },
+  runbookAndFiles: {
+    noticed: true,
+    reloaded: true,
+    ran: { ...AS_OPENED, value: "echo deploy v2\n" },
+  },
+}
+
+const TAKEN_UP = {
+  "resumed with nothing open": (before: WatchMode) =>
+    Effect.gen(function* () {
+      const saved = yield* opened(before)
+      yield* saved.close
+      return yield* resumed(saved.view.session)
+    }),
+  "resumed in place of another": (before: WatchMode) =>
+    Effect.gen(function* () {
+      const saved = yield* opened("off")
+      const standing = yield* opened(before)
+      yield* saved.close
+      return yield* resumed(saved.view.session, standing.view.session)
+    }),
+  reset: (before: WatchMode) =>
+    Effect.gen(function* () {
+      const engine = yield* Engine
+      const standing = yield* opened(before)
+      return yield* followed(yield* engine.resetSession({ session: standing.view.session }))
+    }),
+}
 
 const ranWith = (view: { readonly outputs: Readonly<Record<string, unknown>> }) =>
   view.outputs["out"]
@@ -375,26 +444,99 @@ describe("a session's watcher", () => {
     ])
   })
 
-  it("watches as the session it replaces did, in a session that resets it or resumes another in its place", async () => {
-    const { result, watching } = await withWatch((watched) =>
+  it.each([
+    ["resumed with nothing open", "notice", "off"],
+    ["resumed with nothing open", "runbook", "off"],
+    ["resumed with nothing open", "runbookAndFiles", "off"],
+    ["resumed in place of another", "runbook", "off"],
+    ["resumed in place of another", "notice", "runbookAndFiles"],
+    ["reset", "runbookAndFiles", "off"],
+    ["reset", "runbook", "notice"],
+    ["resumed with nothing open", undefined, "notice"],
+    ["resumed in place of another", undefined, "runbookAndFiles"],
+    ["reset", undefined, "runbookAndFiles"],
+  ] as const)(
+    "watches a session %s in the engine's mode %p, after one opened in `%s`",
+    async (way, appWatch, before) => {
+      const { result, watching } = await withWatch(
+        (watched) =>
+          Effect.gen(function* () {
+            const rb = yield* TAKEN_UP[way](before)
+            const open = watched.open
+            return { open, saves: yield* afterSaves(rb) }
+          }),
+        appWatch === undefined ? {} : { appWatch },
+      )
+      expect(result.saves).toEqual(AFTER_SAVES[appWatch ?? "off"])
+      expect(result.open).toBe(appWatch === undefined ? 0 : 2)
+      if (appWatch === undefined && before !== "off") expect(watching.calls).toHaveLength(2)
+    },
+  )
+
+  it.each([
+    ["opened by its path", "runbookAndFiles", "notice"],
+    ["launched", "notice", "runbook"],
+    ["launched", undefined, "runbookAndFiles"],
+    ["launched again after it closed", "runbookAndFiles", "notice"],
+  ] as const)(
+    "watches a runbook %s in the mode the request names, in an engine in %p: `%s`",
+    async (way, appWatch, asked) => {
+      const { result } = await withWatch(
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          if (way === "opened by its path") return yield* afterSaves(yield* opened(asked))
+          const launch = { path: RUNBOOK, launchedFrom: "/rb" }
+          if (way === "launched")
+            return yield* afterSaves(
+              yield* followed(yield* engine.launchRunbook({ ...launch, watch: asked })),
+            )
+          const first = yield* followed(yield* engine.launchRunbook(launch))
+          yield* first.close
+          const again = yield* engine.launchRunbook({ launchedFrom: "/rb", watch: asked })
+          return yield* afterSaves(yield* followed(again))
+        }),
+        appWatch === undefined ? {} : { appWatch },
+      )
+      expect(result).toEqual(AFTER_SAVES[asked])
+    },
+  )
+
+  it("keeps the mode of a session already open that is shown again, watching nothing anew", async () => {
+    const { result, watching } = await withWatch(
       Effect.gen(function* () {
-        const engine = yield* Engine
         const rb = yield* opened("notice")
-        const reset = yield* engine.resetSession({ session: rb.view.session })
-        if (reset._tag !== "Opened") throw new Error("The session was not reset.")
-        yield* settle
-        const resumed = yield* engine.resumeSession({
-          session: rb.view.session,
-          replacing: reset.session.session,
-        })
-        if (resumed._tag !== "Opened") throw new Error("The session was not resumed.")
-        yield* settle
-        return { open: watched.open }
+        yield* resumed(rb.view.session)
+        return yield* afterSaves(rb)
       }),
+      { appWatch: "runbookAndFiles" },
     )
-    expect(watching.calls).toHaveLength(6)
-    expect(watching.calls.slice(4)).toEqual(watching.calls.slice(0, 2))
-    expect(result.open).toBe(2)
+    expect(result).toEqual(AFTER_SAVES.notice)
+    expect(watching.calls).toHaveLength(2)
+  })
+
+  it("watches nothing for an agent that opens with no mode, whatever the engine's", async () => {
+    const { result, watching } = await withWatch(
+      Effect.gen(function* () {
+        const rb = yield* opened(undefined)
+        yield* rb.write("/rb/deploy.sh", "echo deploy v2\n")
+        yield* tick(DEBOUNCE)
+        return (yield* rb.block("deploy")).filesOnDisk
+      }),
+      { appWatch: "notice", origin: "agent" },
+    )
+    expect(result).toBeUndefined()
+    expect(watching.calls).toEqual([])
+  })
+
+  it("says a resumed session's folder can't be watched", async () => {
+    const { result } = await withWatch(
+      Effect.flatMap(TAKEN_UP["resumed with nothing open"]("off"), (rb) => rb.session),
+      {
+        appWatch: "notice",
+        watchFailsWith: new FileWatchError({ cause: new Error("EACCES: permission denied") }),
+      },
+    )
+    expect(result.unwatched?.message).toContain("EACCES: permission denied")
   })
 
   it("in `notice`, shows each named file saved once a burst of saves ends, and never reloads", async () => {

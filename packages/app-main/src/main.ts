@@ -178,6 +178,8 @@ if (!firstInstance) app.quit()
 
 const launchContext = { defaultApp: process.defaultApp === true, desktop: desktopFolders() }
 
+const watch = watchModeOf(process.argv)
+
 const laterLaunches = Effect.runSync(makeLaterLaunches())
 
 const fileLaunches = makeFileLaunches(
@@ -408,7 +410,7 @@ if (firstInstance)
             serveLaunch(ipcProtocol, {
               takeFirst: fileLaunches.takeFirst,
               later: laterLaunches,
-              watch: watchModeOf(process.argv),
+              watch,
               clones,
               log: (line) => console.error(line),
               show: () => {
@@ -426,6 +428,7 @@ if (firstInstance)
                   legacySettings: app.getPath("userData"),
                   appVersion: __RUNBOOKS_VERSION__,
                   processEnvironment,
+                  watch,
                   liveEnvironment: {
                     now: Effect.map(
                       Effect.all([trust.runEnvironment, livePath.runEnvironment]),

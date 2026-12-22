@@ -15,7 +15,7 @@ import { RecentSessions } from "@runbooks/core/domain/system/recentSessions"
 import type { RemoteRunbooks } from "@runbooks/core/domain/system/remoteRunbooks"
 import { TrustedCustomCa } from "@runbooks/core/domain/system/customCa"
 import { type Engine, type LiveEnvironment, serveEngine } from "@runbooks/core/handlers"
-import type { CustomCaView, EngineServed } from "@runbooks/core/protocol"
+import type { CustomCaView, EngineServed, WatchMode } from "@runbooks/core/protocol"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import type { GitLabClient } from "@runbooks/core/services/GitLabClient"
@@ -54,6 +54,7 @@ export interface AppEngineOptions {
   readonly appVersion: string
   readonly processEnvironment: Readonly<Record<string, string>>
   readonly liveEnvironment?: LiveEnvironment
+  readonly watch?: WatchMode
   readonly customCa?: Stream.Stream<CustomCaView>
   readonly systemTrust: SystemTrustShape
   readonly packaged: boolean
@@ -121,6 +122,7 @@ export const appEngine = (
       ...(options.liveEnvironment === undefined
         ? {}
         : { liveEnvironment: options.liveEnvironment }),
+      ...(options.watch === undefined ? {} : { watch: options.watch }),
     }),
     options.customCa,
   ).pipe(
