@@ -3237,6 +3237,53 @@ tests:
     )
   })
 
+  it.each([
+    [10, "."],
+    [11, " and 1 more."],
+  ])("ends the names of %i runbooks that have no test file with %p", async (count, end) => {
+    runbook(BUILD, BUILD_TEST)
+    const names = Array.from({ length: count }, (_, i) => `bare${String(i).padStart(2, "0")}`)
+    for (const name of names) untestedRunbook(name)
+    const { stderr } = await runTest(["./..."])
+    expect(stderr).toStartWith(`warning: ${count} runbooks have`)
+    expect(stderr).toEndWith(`bare09/runbook.mdx${end}`)
+  })
+
+  it("fails with every runbook in the report, sorted and once each, when none has a test file", async () => {
+    const names = Array.from({ length: 12 }, (_, i) => `bare${String(i).padStart(2, "0")}`)
+    for (const name of names) untestedRunbook(name)
+    const { code, stdout, stderr } = await runTest([
+      "bare11",
+      "./...",
+      "bare03/runbook.mdx",
+      "--output",
+      "json",
+    ])
+    expect(code).toBe(1)
+    expect(JSON.parse(stdout).failure).toEqual({
+      _tag: "NoTestFiles",
+      runbooks: names.map((name) => `${name}/runbook.mdx`),
+    })
+    expect(stderr).toStartWith("12 runbooks have no runbook_test.yml next to them")
+    expect(stderr).toEndWith("bare09/runbook.mdx and 2 more.")
+  })
+
+  it("marks each character a reader doesn't see in the name of a runbook that has no test file, on one line", async () => {
+    untestedRunbook("bare\u202E\n")
+    const marked = "bare[U+202E][U+000A]/runbook.mdx"
+    const words = `${marked} has no runbook_test.yml next to it, so it was not tested.`
+    const none = await runTest(["./...", "--output", "json"])
+    expect(none.stderr).toBe(words)
+    expect(decodeReport(JSON.parse(none.stdout)).failure).toEqual({
+      _tag: "NoTestFiles",
+      runbooks: [marked],
+    })
+    runbook(BUILD, BUILD_TEST)
+    const some = await runTest(["./...", "--output", "json"])
+    expect(some.stderr).toBe(`warning: ${words}`)
+    expect(decodeReport(JSON.parse(some.stdout)).outcome).toBe("passed")
+  })
+
   it("says no runbook was found under a folder that holds none", async () => {
     mkdirSync(path.join(folder.path, "empty"))
     const { code, stdout } = await runTest(["empty/...", "--output", "json"])

@@ -774,8 +774,9 @@ describe("runbooks mcp, open_session", () => {
 
   const withNamed = async (
     check: (call: (name: string, args?: Record<string, unknown>) => Promise<any>) => Promise<void>,
+    fixture = COMMAND_FIXTURE,
   ) => {
-    cpSync(COMMAND_FIXTURE, path.join(folder.path, "named"), { recursive: true })
+    cpSync(fixture, path.join(folder.path, "named"), { recursive: true })
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [MAIN, "mcp", "named"],
@@ -827,6 +828,42 @@ describe("runbooks mcp, open_session", () => {
       const changed = await openTwice(listed.path)
       expect(sessionsOf(await call("list_sessions"))).toEqual([listed.session, other, changed])
     })
+  }, 30_000)
+
+  it("runs a block in the session it answers with", async () => {
+    await withNamed(async (call) => {
+      const [{ path: file }] = await call("list_sessions")
+      const { session } = (await call("open_session", { path: file })).session
+      const values = { Name: "Ada", Token: "none" }
+      await call("set_inputs", { session, block: "who", values })
+      expect(await call("run_block", { session, block: "who" })).toEqual({ _tag: "Submitted" })
+      expect(await call("run_block", { session, block: "greet" })).toMatchObject({
+        _tag: "Started",
+      })
+      const waited = await call("wait_for_block", { session, block: "greet" })
+      expect(waited.block.status).toEqual({ _tag: "Done", outcome: "success" })
+    })
+  }, 30_000)
+
+  it("gives an untrusted session, which runs nothing, once a script the runbook names changed, and the trusted one again when it is put back", async () => {
+    await withNamed(async (call) => {
+      const [listed] = await call("list_sessions")
+      const openAgain = async () => (await call("open_session", { path: listed.path })).session
+      const script = path.join(path.dirname(listed.path), "scripts/sleeps.sh")
+      const trusted = readFileSync(script)
+      appendFileSync(script, "\necho changed\n")
+      const changed = await openAgain()
+      expect(changed.session).not.toBe(listed.session)
+      expect(changed.trust.trusted).toBe(false)
+      expect(await call("run_block", { session: changed.session, block: "sleeps" })).toEqual({
+        _tag: "Refused",
+        reason: { _tag: "Blocked", by: [{ _tag: "Untrusted" }] },
+      })
+      writeFileSync(script, trusted)
+      const back = await openAgain()
+      expect(back.session).toBe(listed.session)
+      expect(back.trust.trusted).toBe(true)
+    }, STOP_FIXTURE)
   }, 30_000)
 })
 

@@ -1375,6 +1375,78 @@ describe("Engine", () => {
     )
   })
 
+  const withAgentOpening = <A, E>(
+    agentOpens: "shared" | undefined,
+    runbook: string,
+    program: Effect.Effect<A, E, Engine | Caller | SettingsStore>,
+    database = memorySessionDatabase(),
+  ) =>
+    withEngine(runbook, { ok }, program, "person", database, {}, undefined, undefined, agentOpens)
+  const agentOpen = Effect.provideService(open, Caller, { origin: "agent" })
+  const listedIds = Effect.gen(function* () {
+    return (yield* (yield* Engine).listSessions).map(({ session }) => session)
+  })
+
+  it("answers an agent that shares sessions with the trusted one it can run, once it is finished too", async () => {
+    await withAgentOpening(
+      "shared",
+      '<Wrap id="done" command="ok" />',
+      Effect.gen(function* () {
+        const given = yield* commandsFor(yield* open)
+        yield* given.trust
+        yield* given.run("done")
+        yield* given.wait("done")
+        const finished = yield* given.view
+        expect(finished.finished).toBeDefined()
+
+        expect(yield* agentOpen).toEqual(finished)
+        expect(yield* listedIds).toEqual([finished.session])
+      }),
+    )
+  })
+
+  it("answers no agent with a session that is closing", async () => {
+    const database = memorySessionDatabase()
+    const saving = makeHold()
+    await withAgentOpening(
+      "shared",
+      '<Run id="a" command="ok" />',
+      Effect.gen(function* () {
+        const view = yield* open
+        const given = yield* commandsFor(view)
+        yield* given.trust
+        database.holding.set("putSession", saving)
+        const closing = yield* Effect.forkChild(given.close)
+        yield* Deferred.await(saving.reached)
+        database.holding.delete("putSession")
+        const answered = yield* agentOpen
+        yield* Deferred.succeed(saving.release, undefined)
+        yield* Fiber.join(closing)
+
+        expect(answered.session).not.toBe(view.session)
+        expect(answered.trust.trusted).toBe(false)
+        expect(yield* listedIds).toEqual([answered.session])
+      }),
+      database,
+    )
+  })
+
+  it("gives an agent an untrusted session of its own each time, unless told to share", async () => {
+    await withAgentOpening(
+      undefined,
+      '<Run id="a" command="ok" />',
+      Effect.gen(function* () {
+        const view = yield* open
+        yield* (yield* commandsFor(view)).trust
+        const first = yield* agentOpen
+        const second = yield* agentOpen
+        expect([first.trust.trusted, second.trust.trusted]).toEqual([false, false])
+        expect(yield* listedIds).toEqual([view.session, first.session, second.session])
+        expect(new Set(yield* listedIds).size).toBe(3)
+      }),
+    )
+  })
+
   it("never runs a misconfigured block, and still runs the others", async () => {
     const ran: string[] = []
     const record: Script = (input) => Stream.fromEffectDrain(Effect.sync(() => ran.push(input.cwd)))
