@@ -11,7 +11,10 @@ import {
 import { resizeMainWindow, runInMain } from "./main-process.ts"
 
 const LEAST_GAP = 12
+const ROOM_UNDER_VERSION = 144
 const MISSING = "/no-runbook-here"
+/** A scroll to a control stops at a whole pixel, and the control can end within one. */
+const WHOLE_WHEN_ROUNDED = 0.98
 
 async function saveSessions(page: Page, testInfo: TestInfo, count: number): Promise<void> {
   for (let n = 0; n < count; n++) {
@@ -53,7 +56,7 @@ async function zoomTo200(app: ElectronApplication, page: Page) {
 }
 
 const layoutInCssPixels = (page: Page) =>
-  page.evaluate(() => {
+  page.evaluate((roomUnderVersion) => {
     const one = (selector: string) => {
       const element = document.querySelector(selector)
       if (element === null) throw new Error(`Nothing matches ${selector}.`)
@@ -68,7 +71,6 @@ const layoutInCssPixels = (page: Page) =>
         : notice.getBoundingClientRect().bottom + parseFloat(getComputedStyle(notice).marginBottom)
     const below =
       main.getBoundingClientRect().bottom - parseFloat(getComputedStyle(main).paddingBottom)
-    const bottomPadding = parseFloat(getComputedStyle(one(".welcome")).paddingBottom)
     return {
       gap:
         logo -
@@ -77,10 +79,10 @@ const layoutInCssPixels = (page: Page) =>
           notice?.getBoundingClientRect().bottom ?? 0,
         ),
       spaceAbove: logo - above,
-      spaceBelow: below - bottomPadding - one(".welcome-version").getBoundingClientRect().bottom,
+      spaceBelow: below - roomUnderVersion - one(".welcome-version").getBoundingClientRect().bottom,
       overflow: main.scrollHeight - main.clientHeight,
     }
-  })
+  }, ROOM_UNDER_VERSION)
 
 async function expectLogoClear(page: Page) {
   await expect
@@ -174,5 +176,58 @@ test.describe("the start screen", () => {
     await expectLogoClear(page)
     await sizeWindow(app, page, 1024, 600)
     await expectAllReachable(page)
+  })
+
+  test("can all be reached with no saved sessions in the smallest window", async ({ launch }) => {
+    const { app, page } = await launch()
+    await sizeWindow(app, page, 1024, 600)
+    await expectAllReachable(page)
+  })
+
+  test("begins below the last of two notices, and neither covers the other", async ({ launch }) => {
+    const { app, page } = await launch({
+      args: [`/no-runbook-here${"/a-folder-with-a-long-name".repeat(12)}`],
+      env: { SHELL: "" },
+    })
+    await runInMain(
+      app,
+      ({ BrowserWindow }) => void BrowserWindow.getAllWindows()[0]?.emit("focus"),
+      undefined,
+    )
+    const notOpened = page.getByRole("alert")
+    const pathNotRead = page.getByRole("status", { name: "PATH wasn't read again" })
+    for (const [width, height] of [
+      [1280, 900],
+      [1024, 600],
+    ] as const) {
+      await sizeWindow(app, page, width, height)
+      await expect(notOpened).toBeInViewport({ ratio: 1 })
+      await expect(pathNotRead).toBeInViewport({ ratio: 1 })
+      const above = await notOpened.boundingBox()
+      const below = await pathNotRead.boundingBox()
+      if (above === null || below === null) throw new Error("A notice isn't drawn.")
+      expect(above.y + above.height).toBeLessThanOrEqual(below.y)
+      await expectLogoClear(page)
+    }
+  })
+
+  test("shows each control whole as Tab and Shift+Tab reach it", async ({ launch }, testInfo) => {
+    const { app, page } = await launch(options)
+    await saveSessions(page, testInfo, 10)
+    await sizeWindow(app, page, 1024, 600)
+    const controls = page.getByRole("main").getByRole("button")
+    const count = 13
+    await expect(controls).toHaveCount(count)
+    await page.getByRole("banner").getByRole("button", { name: "Menu" }).focus()
+    const forward = Array.from({ length: count }, (_, place) => place)
+    for (const [key, places] of [
+      ["Tab", forward],
+      ["Shift+Tab", forward.toReversed().slice(1)],
+    ] as const)
+      for (const place of places) {
+        await page.keyboard.press(key)
+        await expect(controls.nth(place)).toBeFocused()
+        await expect(controls.nth(place)).toBeInViewport({ ratio: WHOLE_WHEN_ROUNDED })
+      }
   })
 })
