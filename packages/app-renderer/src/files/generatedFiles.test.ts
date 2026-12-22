@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import { Effect, Queue, Schema } from "effect"
 import { BlockView, SessionId } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
@@ -169,6 +169,348 @@ describe("the window following the generated folder", () => {
           expect(main.asked.filter(({ tag }) => tag === "GetGeneratedFiles")).toHaveLength(1)
         }),
       ).pipe(Effect.timeout("2 seconds")),
+    )
+  })
+})
+
+const EVERY = 37
+
+const text = (path: string, body = path) => ({
+  path,
+  size: body.length,
+  content: { _tag: "Text" as const, text: body },
+})
+
+const holding = (...files: ReadonlyArray<unknown>) => ({ folder: FOLDER, files })
+
+const UNREADABLE = {
+  _tag: "GeneratedFolderUnreadable",
+  folder: FOLDER,
+  message: `The generated folder ${FOLDER}, or a folder in it, could not be listed.`,
+}
+
+const timers = () => {
+  const running = new Set<unknown>()
+  let started = 0
+  const set = globalThis.setInterval
+  const clear = globalThis.clearInterval
+  const setting = spyOn(globalThis, "setInterval").mockImplementation(((
+    ...args: Parameters<typeof set>
+  ) => {
+    const timer = set(...args)
+    if (args[1] === EVERY) {
+      running.add(timer)
+      started++
+    }
+    return timer
+  }) as typeof set)
+  const clearing = spyOn(globalThis, "clearInterval").mockImplementation(((
+    timer: Parameters<typeof clear>[0],
+  ) => {
+    running.delete(timer)
+    clear(timer)
+  }) as typeof clear)
+  return {
+    running: () => running.size,
+    started: () => started,
+    restore: () => {
+      setting.mockRestore()
+      clearing.mockRestore()
+    },
+  }
+}
+
+interface Following {
+  readonly store: ReturnType<typeof makeGeneratedStore>
+  readonly live: ReturnType<typeof makeLiveStore>
+  readonly halt: () => void
+  readonly asked: () => number
+}
+
+const following = (
+  answer: (tag: string) => unknown,
+  everyMillis: number,
+  body: (following: Following) => Effect.Effect<void>,
+) => {
+  const main = fakeMain(answer)
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const engine = yield* makeEngineClient(main.bridge)
+        const live = makeLiveStore()
+        const store = makeGeneratedStore(engine, SESSION, live, everyMillis)
+        const halt = yield* Effect.acquireRelease(Effect.sync(store.start), (release) =>
+          Effect.sync(release),
+        )
+        const asked = () => main.asked.filter(({ tag }) => tag === "GetGeneratedFiles").length
+        yield* body({ store, live, halt, asked })
+      }),
+    ).pipe(Effect.timeout("4 seconds")),
+  )
+}
+
+const until = (done: () => boolean) =>
+  Effect.gen(function* () {
+    while (!done()) yield* Effect.sleep("2 millis")
+  })
+
+const several = Effect.sleep("200 millis")
+
+const filesShown = (shown: GeneratedRead) =>
+  shown._tag === "Read" ? shown.generated.files.map(({ path }) => path) : undefined
+
+const writes = (live: ReturnType<typeof makeLiveStore>, status: string) =>
+  live.set({ blocks: blocksOf(view("gen", { status: { _tag: status } })) })
+
+describe("the generated folder read on a timer", () => {
+  it("is read again only while it holds files, and not once the store stops", async () => {
+    const clock = timers()
+    let answer = holding()
+    try {
+      await following(
+        () => answer,
+        EVERY,
+        ({ store, live, halt, asked }) =>
+          Effect.gen(function* () {
+            yield* several
+            expect([asked(), clock.started()]).toEqual([1, 0])
+
+            answer = holding(text("a.txt"))
+            writes(live, "Running")
+            yield* until(() => asked() >= 4)
+            expect([clock.running(), clock.started()]).toEqual([1, 1])
+
+            answer = holding()
+            yield* until(() => filesShown(store.get())?.length === 0)
+            yield* several
+            expect(clock.running()).toBe(0)
+            const idle = asked()
+            yield* several
+            expect(asked()).toBe(idle)
+
+            answer = holding(text("a.txt"))
+            writes(live, "Idle")
+            yield* until(() => asked() >= idle + 3)
+            halt()
+            expect(clock.running()).toBe(0)
+            const stopped = asked()
+            yield* several
+            expect(asked()).toBe(stopped)
+          }),
+      )
+    } finally {
+      clock.restore()
+    }
+  })
+
+  it("is read again after a read that failed, saying whether it showed files before", async () => {
+    let answer: unknown = holding(text("a.txt"))
+    await following(
+      () => answer,
+      EVERY,
+      ({ store, asked }) =>
+        Effect.gen(function* () {
+          yield* until(() => store.get()._tag === "Read")
+          answer = fails(UNREADABLE)
+          yield* until(() => store.get()._tag === "Failed")
+          const failed = store.get()
+          expect(failed).toEqual({ _tag: "Failed", message: UNREADABLE.message, hadFiles: true })
+          const before = asked()
+          yield* until(() => asked() >= before + 3)
+          expect(store.get()).toBe(failed)
+          answer = holding(text("b.txt"))
+          yield* until(() => store.get()._tag === "Read")
+          expect(filesShown(store.get())).toEqual(["b.txt"])
+        }),
+    )
+  })
+
+  it("is read again after a first read that failed, which had no files to say of", async () => {
+    let answer: unknown = fails(UNREADABLE)
+    await following(
+      () => answer,
+      EVERY,
+      ({ store, asked }) =>
+        Effect.gen(function* () {
+          yield* until(() => asked() >= 3)
+          expect(store.get()).toEqual({ _tag: "Failed", message: UNREADABLE.message })
+          answer = holding(text("a.txt"))
+          yield* until(() => filesShown(store.get())?.length === 1)
+        }),
+    )
+  })
+
+  it("has one read out at a time, however long it takes", async () => {
+    const answers: Array<(value: unknown) => void> = []
+    await following(
+      () =>
+        new Promise((resolve) => {
+          answers.push(resolve)
+        }),
+      EVERY,
+      ({ asked }) =>
+        Effect.gen(function* () {
+          yield* until(() => answers.length === 1)
+          answers[0]?.(holding(text("a.txt")))
+          yield* until(() => answers.length === 2)
+          yield* several
+          expect(asked()).toBe(2)
+          answers[1]?.(holding(text("a.txt")))
+          yield* until(() => answers.length === 3)
+          yield* several
+          expect(asked()).toBe(3)
+        }),
+    )
+  })
+
+  it("keeps the newer answer when the timer's earlier read answers after it", async () => {
+    const answers: Array<(value: unknown) => void> = []
+    const marked = { ...text("a.txt"), review: { _tag: "Added" as const } }
+    await following(
+      (tag) =>
+        tag === "ReviewGeneratedFiles"
+          ? null
+          : new Promise((resolve) => {
+              answers.push(resolve)
+            }),
+      EVERY,
+      ({ store }) =>
+        Effect.gen(function* () {
+          yield* until(() => answers.length === 1)
+          answers[0]?.(holding(marked))
+          yield* until(() => answers.length === 2)
+          store.review([{ path: "a.txt" }])
+          yield* until(() => answers.length === 3)
+          answers[2]?.(holding(text("new.txt")))
+          yield* until(() => filesShown(store.get())?.[0] === "new.txt")
+          answers[1]?.(holding(text("old.txt")))
+          yield* settle
+          expect(filesShown(store.get())).toEqual(["new.txt"])
+        }),
+    )
+  })
+})
+
+const HASH = "a".repeat(64)
+
+const LINES = { additions: 1, deletions: 0, changed: [{ from: 1, to: 1 }], removedBefore: [] }
+
+const BASE = holding(
+  { ...text("a.txt"), hash: HASH, review: { _tag: "Modified", lines: LINES } },
+  { path: "b.bin", size: 2, content: { _tag: "Unreadable", reason: "It could not be read." } },
+)
+
+const changing = (at: number, fields: Record<string, unknown>) =>
+  holding(...BASE.files.map((file, i) => (i === at ? { ...(file as object), ...fields } : file)))
+
+describe("an answer beside the one shown", () => {
+  const afterReading = (next: unknown) => {
+    let answer: unknown = BASE
+    let same = false
+    return following(
+      () => answer,
+      60_000,
+      ({ store, asked }) =>
+        Effect.gen(function* () {
+          yield* until(() => store.get()._tag === "Read")
+          const first = store.get()
+          answer = next
+          store.refresh()
+          yield* until(() => asked() === 2)
+          yield* settle
+          same = store.get() === first
+        }),
+    ).then(() => same)
+  }
+
+  it("is the same one when it says the same", async () => {
+    expect(await afterReading(structuredClone(BASE))).toBe(true)
+  })
+
+  it.each([
+    [
+      "a file's text",
+      changing(0, { content: { _tag: "Text", text: "other" }, hash: "b".repeat(64) }),
+    ],
+    ["a file's size", changing(0, { size: 9 })],
+    ["a file's content", changing(0, { content: { _tag: "Binary" } })],
+    ["why a file can't be read", changing(1, { content: { _tag: "Unreadable", reason: "No." } })],
+    ["a review gone", changing(0, { review: undefined })],
+    [
+      "a review's lines",
+      changing(0, { review: { _tag: "Modified", lines: { ...LINES, additions: 2 } } }),
+    ],
+    ["a new file", holding(...BASE.files, text("c.txt"))],
+    ["a deleted file", holding(BASE.files[0])],
+    ["a folder cut short", { ...BASE, truncated: true }],
+    ["another folder", { ...BASE, folder: "/elsewhere" }],
+  ])("is another one for %s", async (_what, next) => {
+    expect(await afterReading(next)).toBe(false)
+  })
+
+  it("shows a file that couldn't be read for one turn, then its text", async () => {
+    let answer: unknown = holding(text("a.txt"))
+    await following(
+      () => answer,
+      EVERY,
+      ({ store }) =>
+        Effect.gen(function* () {
+          const content = () => {
+            const shown = store.get()
+            return shown._tag === "Read" ? shown.generated.files[0]?.content : undefined
+          }
+          yield* until(() => content() !== undefined)
+          answer = holding({
+            path: "a.txt",
+            size: 0,
+            content: { _tag: "Unreadable", reason: "It is no longer there." },
+          })
+          yield* until(() => content()?._tag === "Unreadable")
+          answer = holding(text("a.txt", "new"))
+          yield* until(() => content()?._tag === "Text")
+          expect(content()).toEqual({ _tag: "Text", text: "new" })
+        }),
+    )
+  })
+})
+
+describe("a read answered while a review is out", () => {
+  it("brings back no mark of a file reviewed, but marks one that changed since", async () => {
+    const marked = (hash: string) => ({
+      ...text("a.txt"),
+      hash,
+      review: { _tag: "Added" as const },
+    })
+    let answer = holding(marked(HASH))
+    let reviewed: ((value: unknown) => void) | undefined
+    await following(
+      (tag) =>
+        tag === "ReviewGeneratedFiles"
+          ? new Promise((resolve) => {
+              reviewed = resolve
+            })
+          : answer,
+      EVERY,
+      ({ store, asked }) =>
+        Effect.gen(function* () {
+          const mark = () => {
+            const shown = store.get()
+            return shown._tag === "Read" ? shown.generated.files[0]?.review : undefined
+          }
+          yield* until(() => mark() !== undefined)
+          store.review([{ path: "a.txt", hash: HASH }])
+          const before = asked()
+          yield* until(() => asked() >= before + 3)
+          expect(mark()).toBeUndefined()
+
+          answer = holding(marked("b".repeat(64)))
+          yield* until(() => mark() !== undefined)
+
+          answer = holding(marked(HASH))
+          yield* until(() => mark() === undefined)
+          reviewed?.(null)
+          yield* until(() => mark() !== undefined)
+        }),
     )
   })
 })

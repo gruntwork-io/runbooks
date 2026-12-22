@@ -1,14 +1,37 @@
-import { Effect } from "effect"
-import type { EngineClient, GeneratedFiles, ReviewedFile, SessionId } from "@runbooks/core/protocol"
+import { Effect, Schema } from "effect"
+import {
+  type EngineClient,
+  GeneratedFiles,
+  type ReviewedFile,
+  type SessionId,
+} from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
 import type { LiveStore } from "../live.ts"
-import { makeRereadStore, type RereadStore } from "./reread.ts"
+import { makeRereadStore, POLL_MILLIS, type RereadStore } from "./reread.ts"
 import { unmarked } from "./review.ts"
 
 export type GeneratedRead =
   | { readonly _tag: "Reading" }
   | { readonly _tag: "Read"; readonly generated: GeneratedFiles }
-  | { readonly _tag: "Failed"; readonly message: string }
+  | { readonly _tag: "Failed"; readonly message: string; readonly hadFiles?: true }
+
+export const holdsFiles = (read: GeneratedRead): boolean =>
+  read._tag === "Read"
+    ? read.generated.files.length > 0
+    : read._tag === "Failed" && read.hadFiles === true
+
+const sameGenerated = Schema.toEquivalence(GeneratedFiles)
+
+const sameRead = (shown: GeneratedRead, next: GeneratedRead): boolean => {
+  if (shown._tag === "Read")
+    return next._tag === "Read" && sameGenerated(shown.generated, next.generated)
+  return (
+    shown._tag === "Failed" &&
+    next._tag === "Failed" &&
+    shown.message === next.message &&
+    shown.hadFiles === next.hadFiles
+  )
+}
 
 const NOT_READ = failureLines(", so the panel can't show the generated files")
 
@@ -44,11 +67,22 @@ export const makeGeneratedStore = (
   engine: EngineClient,
   session: SessionId,
   live: LiveStore,
+  everyMillis: number = POLL_MILLIS,
 ): GeneratedStore => {
+  const reviewing = new Set<ReadonlyArray<ReviewedFile>>()
+  const answered = (answer: GeneratedRead): GeneratedRead => {
+    const shown = store.get()
+    let next = answer
+    if (next._tag === "Read")
+      next = { ...next, generated: Array.from(reviewing).reduce(unmarked, next.generated) }
+    else if (next._tag === "Failed" && holdsFiles(shown)) next = { ...next, hadFiles: true }
+    return sameRead(shown, next) ? shown : next
+  }
   const store = makeRereadStore<GeneratedRead>(
     { _tag: "Reading" },
-    readGenerated(engine, session),
+    Effect.map(readGenerated(engine, session), answered),
     live,
+    { everyMillis, when: (last) => last._tag === "Failed" || holdsFiles(last) },
   )
   return {
     get: store.get,
@@ -57,12 +91,19 @@ export const makeGeneratedStore = (
     refresh: store.refresh,
     review: (files) => {
       if (files.length === 0) return
+      reviewing.add(files)
       const read = store.get()
       if (read._tag === "Read") store.set({ ...read, generated: unmarked(read.generated, files) })
       Effect.runFork(
-        engine
-          .ReviewGeneratedFiles({ session, files })
-          .pipe(Effect.ignoreCause, Effect.andThen(Effect.sync(store.refresh))),
+        engine.ReviewGeneratedFiles({ session, files }).pipe(
+          Effect.ignoreCause,
+          Effect.andThen(
+            Effect.sync(() => {
+              reviewing.delete(files)
+              store.refresh()
+            }),
+          ),
+        ),
       )
     },
   }

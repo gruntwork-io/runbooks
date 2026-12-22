@@ -22,7 +22,7 @@ import {
 import { FIND_IGNORE } from "../find/matches.ts"
 import { FollowingContext } from "../following.ts"
 import { usePublished } from "../palette/windowCommands.ts"
-import { type GeneratedRead, makeGeneratedStore } from "./generatedFiles.ts"
+import { type GeneratedRead, holdsFiles, makeGeneratedStore } from "./generatedFiles.ts"
 import {
   descriptionsOf,
   firstChange,
@@ -107,7 +107,7 @@ export function FilesSplit({
   const [held, setHeld] = useState<Held | undefined>(undefined)
   const [chosen, setChosen] = useState<boolean | undefined>(undefined)
   const [narrow, setNarrow] = useState<"runbook" | "files">("runbook")
-  const hasFiles = read._tag === "Read" && read.generated.files.length > 0
+  const hasFiles = holdsFiles(read)
   const hasRepository = repositories._tag === "Read" && repositories.repositories.length > 0
   const shown = chosen ?? (hasFiles || hasRepository)
   const width = shownWidth(saved, held)
@@ -283,7 +283,7 @@ export function FilesPanel({
       )
       ?.scrollIntoView({ block: "start" })
   }, [request, pending, repositories, onChoose])
-  const context: Context = generated === 0 ? "repository" : (chosen ?? "repository")
+  const context: Context = !holdsFiles(read) ? "repository" : (chosen ?? "repository")
   const inRepositoryView =
     context === "repository" && repositories._tag === "Read" && repository !== undefined
   return (
@@ -300,7 +300,7 @@ export function FilesPanel({
             <PanelRightClose aria-hidden />
           </button>
         </header>
-        {repository !== undefined && generated > 0 ? (
+        {repository !== undefined && holdsFiles(read) ? (
           <div className="files-contexts" role="group" aria-label="Files to show">
             <button
               type="button"

@@ -921,6 +921,125 @@ const badges = () =>
     .getAllByRole("treeitem")
     .map((item) => [item.getAttribute("aria-label"), item.querySelector("i")?.textContent ?? null])
 
+describe("the Files panel as the generated folder is read again", () => {
+  const INFRA = { block: "repo", folder: "/work/3fa85f64/infra" }
+  const UNREADABLE = `The generated folder ${FOLDER}, or a folder in it, could not be listed.`
+  const unreadable = () =>
+    fails({ _tag: "GeneratedFolderUnreadable", folder: FOLDER, message: UNREADABLE })
+  const readAgain = async (live: ReturnType<typeof makeLiveStore>, reads: () => number) => {
+    const before = reads()
+    const running = live.get().blocks.size === 0
+    act(() =>
+      live.set({
+        blocks: new Map(
+          running
+            ? [
+                [
+                  "app",
+                  Schema.decodeUnknownSync(BlockView)({
+                    block: "app",
+                    tag: "Example",
+                    class: "task",
+                    status: { _tag: "Running" },
+                    actions: ["run"],
+                    outputs: {},
+                  }),
+                ],
+              ]
+            : [],
+        ),
+      }),
+    )
+    await waitFor(() => expect(reads()).toBe(before + 1))
+    await act(() => Effect.runPromise(Effect.sleep("20 millis")))
+  }
+  const pressed = (name: RegExp) =>
+    screen.getByRole("button", { name }).getAttribute("aria-pressed")
+
+  it("stays open with the error after a read that fails once files showed, until one works", async () => {
+    const given: Main = { generated: { folder: FOLDER, files: TEMPLATE } }
+    const { split, live, reads } = await shown(given)
+    await screen.findByText("3 files generated")
+    given.generated = unreadable()
+    await readAgain(live, reads)
+    await readAgain(live, reads)
+    expect(split.dataset.files).toBe("shown")
+    expect(screen.getByRole("alert").textContent).toBe(UNREADABLE)
+    given.generated = { folder: FOLDER, files: TEMPLATE }
+    await readAgain(live, reads)
+    expect(screen.getByText("3 files generated")).toBeDefined()
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("stays on Generated files with the error, and still switches to the repository", async () => {
+    const given: Main = {
+      generated: { folder: FOLDER, files: TEMPLATE },
+      repositories: [INFRA],
+      changes: { folder: INFRA.folder, files: [], total: 0 },
+    }
+    const { live, reads } = await shown(given)
+    await userEvent.click(await screen.findByRole("button", { name: /^Generated files/ }))
+    given.generated = unreadable()
+    await readAgain(live, reads)
+    expect(screen.getByRole("alert").textContent).toBe(UNREADABLE)
+    expect(pressed(/^Generated files/)).toBe("true")
+    expect(screen.getByRole("button", { name: /^Generated files/ }).textContent).toBe(
+      "Generated files",
+    )
+    await userEvent.click(screen.getByRole("button", { name: "Repository" }))
+    expect(pressed(/^Repository$/)).toBe("true")
+    expect(screen.queryByRole("alert")).toBeNull()
+    await userEvent.click(screen.getByRole("button", { name: /^Generated files/ }))
+    expect(screen.getByRole("alert").textContent).toBe(UNREADABLE)
+    await userEvent.click(screen.getByRole("button", { name: "Repository" }))
+    given.generated = { folder: FOLDER, files: TEMPLATE }
+    await readAgain(live, reads)
+    expect(screen.getByRole("button", { name: /^Generated files/ }).textContent).toBe(
+      "Generated files 3",
+    )
+  })
+
+  it("stays hidden, with no switch to Generated files, when no read ever gave a file", async () => {
+    const { split } = await shown({
+      generated: unreadable(),
+      repositories: [],
+    })
+    await screen.findByRole("alert")
+    expect(split.dataset.files).toBe("hidden")
+    expect(screen.queryByRole("button", { name: /^Generated files/ })).toBeNull()
+  })
+
+  it("changes nothing it shows for an answer that says the same", async () => {
+    const { split, live, reads } = await shown({
+      generated: { folder: FOLDER, files: TEMPLATE },
+    })
+    await screen.findByText("3 files generated")
+    await userEvent.click(screen.getByRole("treeitem", { name: "config" }))
+    const picked = screen.getByRole("treeitem", { name: "app.yaml" })
+    await userEvent.click(picked)
+    picked.focus()
+    const panel = split.querySelector<HTMLElement>(".files-panel")!
+    panel.scrollTop = 40
+    await act(() => Effect.runPromise(Effect.sleep("20 millis")))
+    const changed: MutationRecord[] = []
+    const observer = new MutationObserver((records) => changed.push(...records))
+    observer.observe(panel, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      characterData: true,
+    })
+    await readAgain(live, reads)
+    changed.push(...observer.takeRecords())
+    observer.disconnect()
+    expect(changed).toEqual([])
+    expect(items()).toHaveLength(4)
+    expect(picked.getAttribute("aria-selected")).toBe("true")
+    expect(document.activeElement).toBe(picked)
+    expect(panel.scrollTop).toBe(40)
+  })
+})
+
 describe("the generated files' review marks", () => {
   it("marks each file changed since the person reviewed it, its folders, and how many, until Dismiss all reviews them", async () => {
     const generated = reviewing()
