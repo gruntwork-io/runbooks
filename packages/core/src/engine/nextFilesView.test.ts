@@ -2285,6 +2285,8 @@ describe("auto-accept", () => {
       ["asks for a step that is refused", "refused"],
       ["resets a block", "reset"],
       ["cancels a block", "cancel"],
+      ["sets a value as it already is", "set"],
+      ["confirms a form", "confirm"],
     ] as const)
       it(`waits with what the person's switch of account changed once an agent ${how}`, async () => {
         const signedIn = account()
@@ -2300,6 +2302,8 @@ describe("auto-accept", () => {
                 (yield* asAgent(login.act({ _tag: "ChooseTarget", level: "host", id: "x" })))._tag,
               ).not.toBe("Accepted")
             else if (asks === "reset") yield* asAgent(engine.resetBlock(use))
+            else if (asks === "set") yield* asAgent(rb.set({ main: "one" }))
+            else if (asks === "confirm") yield* asAgent(rb.confirm)
             else yield* asAgent(engine.cancelBlock(use))
             const before = yield* rb.state
             signedIn.now.user = "two"
@@ -2761,6 +2765,31 @@ describe("auto-accept", () => {
           yield* rb.rendered(before)
           expect(yield* unwritten(rb, "acct.txt")).toBe("111\n")
           yield* waitsForAccept(rb, "acct.txt", "111\n", "two\n")
+        }),
+      )
+    })
+
+    it("waits for the person once they make the block read a sign-in that nothing had read, after an agent changed its account", async () => {
+      await withCloud(
+        [CLOUD, CONFIG, ...ACCT("plain"), USE],
+        cloudAccounts(),
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          const cloud = yield* cloudOf(rb.session)
+          yield* cloud.until("SignedOut")
+          yield* cloud.signIn
+          yield* rb.run("mid")
+          yield* rb.start()
+          yield* rb.wait
+          yield* rb.rendered()
+          yield* asAgent(cloud.act(toAccount))
+          yield* cloud.moved
+          yield* rb.setIn("mid", { acct: "{{ .outputs.cloud.account }}" })
+          const before = yield* rb.state
+          yield* rb.run("mid")
+          yield* rb.rendered(before)
+          expect(yield* unwritten(rb, "acct.txt")).toBe("plain\n")
+          yield* waitsForAccept(rb, "acct.txt", "plain\n", "222\n")
         }),
       )
     })
