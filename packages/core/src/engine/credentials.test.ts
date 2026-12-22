@@ -2258,6 +2258,100 @@ describe("a login made from a sensitive output of another block", () => {
     },
   )
 
+  const gitFromEnvThenKeys = defineCredential({
+    ...TOY_REGISTRY.GitLogin,
+    request: (props) => ({
+      ...TOY_REGISTRY.GitLogin.request(props),
+      detect: [
+        { kind: "env" as const, prefix: Option.none() },
+        { kind: "outputs" as const, from: blockId("keys") },
+      ],
+      pins: {},
+      settings: { region: props.host ?? "" },
+    }),
+  })
+
+  /**
+   * Signed out by a SignOut after a Check again that listed nothing. The choices are those of the
+   * provider before it, which alone was given the key: with a saved login it did not take.
+   */
+  const signedOutWithOldChoices = <A>(use: UseEnvSession<A>) => {
+    let lists = 0
+    let unmet = false
+    const provider = (): ScriptedProvider => ({
+      ...gitNamingItsKey(refusingSignIn)(),
+      detect: (sources) => {
+        if (unmet && sources.some((source) => source.kind === "env"))
+          return Effect.fail(credentialError("requirementNotMet", "No repo scope.", { unmet: [] }))
+        return lists === 0 && givenTheKey(sources)
+          ? found(atHost("octocat", "github.com"), "keys")
+          : Effect.succeed(Option.none())
+      },
+      targets: () =>
+        Effect.sync(() => [
+          { id: "github.com", name: ++lists === 2 ? "Hub of keys-SECRET" : "Hub" },
+        ]),
+    })
+    return withCloud(
+      runbookOf(
+        ROTATING_KEYS,
+        '<Form id="config">\n```yaml\n- name: region\n  type: string\n  default: a\n```\n</Form>',
+        '<GitLogin id="git" form host="{{ .inputs.region }}" inputsId="config" />',
+      ),
+      { git: provider },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.submit("config")
+          yield* rb.run("keys")
+          yield* rb.until("git", "Found")
+          yield* rb.act("git", { _tag: "Confirm" })
+          yield* rb.until("git", "Ready")
+          yield* rb.run("keys")
+          yield* rb.set("config", { region: "b" })
+          yield* rb.submit("config")
+          yield* rb.until("git", "SignedOut")
+          unmet = true
+          yield* rb.act("git", { _tag: "CheckAgain" })
+          yield* rb.until("git", "RequirementNotMet")
+          yield* rb.act("git", signOut)
+          yield* rb.until("git", "SignedOut")
+          unmet = false
+          return yield* use(rb)
+        }),
+      { ...AGENTS, blocks: { ...rotatingKeys(), GitLogin: gitFromEnvThenKeys } },
+    )
+  }
+
+  it("stays masked, to a person and an agent, in choices listed by a provider a Check again closed", async () => {
+    await signedOutWithOldChoices((rb) =>
+      Effect.gen(function* () {
+        const person = JSON.stringify(yield* rb.view("git"))
+        const agent = JSON.stringify(
+          yield* Effect.provideService(rb.view("git"), Caller, { origin: "agent" }),
+        )
+        for (const shown of [person, agent])
+          expect([shown.includes("keys-SECRET"), shown.includes("Hub of <redacted>")]).toEqual([
+            false,
+            true,
+          ])
+      }),
+    )
+    expectNoKeyInEvents()
+  })
+
+  it("is kept no longer once the choices that showed it are listed again", async () => {
+    await signedOutWithOldChoices((rb) =>
+      Effect.gen(function* () {
+        yield* rb.act("git", { _tag: "CheckAgain" })
+        yield* rb.until("git", "SignedOut")
+        yield* rb.act("git", signInAtHost)
+        expect(yield* rb.until("git", "SignedOut")).toMatchObject({
+          lastError: { message: "Could not forget keys-SECRET." },
+        })
+      }),
+    )
+  })
+
   it("is kept no longer once Check again restarts a detection that waits on another source", async () => {
     await withCloud(
       runbookOf(
@@ -9251,6 +9345,99 @@ describe("a run that names the block in envFrom", () => {
       expect(movesOf("cloud")).toEqual(["Detecting", "Ready", "Ready"])
     })
 
+    const namingTheKey = { ...who("111"), principal: "user:keys-SECRET" }
+    const FROM_ENV_THEN_KEYS =
+      '<CloudLogin id="cloud" account="111" role="Admin" sources={["env", { block: "keys" }]} />'
+
+    it.each(["env", "the check of the login"] as const)(
+      "signs the block out when the login is lost and a source block gives a key it names while %s is being asked",
+      async (held) => {
+        const asked = Deferred.makeUnsafe<void>()
+        const answer = Deferred.makeUnsafe<void>()
+        const hold = Effect.andThen(Deferred.succeed(asked, undefined), Deferred.await(answer))
+        const lost = Effect.fail(credentialError("notSignedIn", "Sign in first."))
+        let envCalls = 0
+        await withCloud(
+          runbookOf(KEYS, FROM_ENV_THEN_KEYS, DEPLOY),
+          {
+            cloud: cloud({
+              detect: (sources) =>
+                !ownLogin(sources)
+                  ? found(namingTheKey)
+                  : Effect.as(held === "env" ? Effect.void : hold, Option.none()),
+              env: Effect.suspend(() => {
+                if (++envCalls === 1) return Effect.succeed(cloudEnv("tok-SECRET"))
+                return held === "env" ? Effect.andThen(hold, lost) : lost
+              }),
+            }),
+          },
+          (rb) =>
+            Effect.gen(function* () {
+              yield* rb.until("cloud", "Ready")
+              yield* rb.start("deploy")
+              yield* Deferred.await(asked)
+              expect(yield* rb.run("keys")).toEqual(done)
+              yield* Deferred.succeed(answer, undefined)
+              expect(yield* rb.wait("deploy")).toMatchObject({ _tag: "Failed" })
+              expect((yield* credentialOf(rb, "cloud")).credential?._tag).toBe("SignedOut")
+              expect(rb.inputOf("deploy")).toBeUndefined()
+            }),
+        )
+      },
+    )
+
+    it("counts a login found again as newer than the one another run lost, though the provider answers with the identity it gave before", async () => {
+      const same = who("111")
+      let open = () => {}
+      const gate = new Promise<void>((resolve) => {
+        open = resolve
+      })
+      let bothLost = () => {}
+      const lost = new Promise<void>((resolve) => {
+        bothLost = resolve
+      })
+      let envCalls = 0
+      let looks = 0
+      await withCloud(
+        runbookOf(pinned, DEPLOY, AFTER),
+        {
+          cloud: cloud({
+            detect: (sources) => {
+              if (!ownLogin(sources)) return found(same)
+              looks += 1
+              return looks === 1
+                ? Effect.andThen(
+                    Effect.promise(() => lost),
+                    found(same),
+                  )
+                : Effect.as(
+                    Effect.promise(() => gate),
+                    Option.none(),
+                  )
+            },
+            env: Effect.suspend(() => {
+              envCalls += 1
+              if (envCalls === 1) return Effect.succeed(cloudEnv("tok-SECRET"))
+              if (envCalls === 3) bothLost()
+              if (envCalls <= 3)
+                return Effect.fail(credentialError("notSignedIn", "Sign in first."))
+              return Effect.succeed(cloudEnv("tok-AGAIN"))
+            }),
+          }),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("cloud", "Ready")
+            yield* rb.start("deploy")
+            yield* rb.start("after")
+            yield* rb.until("cloud", "Ready")
+            open()
+            expect([yield* rb.wait("deploy"), yield* rb.wait("after")]).toEqual([done, done])
+          }),
+      )
+      expect(movesOf("cloud")).toEqual(["Detecting", "Ready", "Ready"])
+    })
+
     const losingToACheckThatFails = (check: CredentialError, lost: CredentialError) => {
       let envCalls = 0
       return cloud({
@@ -9763,6 +9950,92 @@ describe("a credential that expires", () => {
             identity: { expiresAt: at(3) },
           })
           expect(spawns).toEqual([])
+        }),
+      { testClock: true },
+    )
+  })
+
+  it("lands a refresh though a source block gave a key the login names while env was asked", async () => {
+    const asked = Deferred.makeUnsafe<void>()
+    const answer = Deferred.makeUnsafe<void>()
+    const given = (minutes: number): CredentialEnv => ({
+      ...cloudEnv("tok-SECRET"),
+      expiresAt: Option.some(at(minutes)),
+    })
+    let envs = 0
+    await withCloud(
+      runbookOf(KEYS, '<CloudLogin id="cloud" sources={["env", { block: "keys" }]} />'),
+      {
+        cloud: cloud({
+          detect: () => found({ ...who("111"), principal: "user:keys-SECRET" }),
+          env: Effect.suspend(() => {
+            envs += 1
+            if (envs === 1) return Effect.succeed(given(60))
+            if (envs > 2) return Effect.fail(credentialError("network", "The network is down."))
+            return Deferred.succeed(asked, undefined).pipe(
+              Effect.andThen(Deferred.await(answer)),
+              Effect.as(given(120)),
+            )
+          }),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Found")
+          yield* rb.act("cloud", { _tag: "Confirm" })
+          yield* rb.until("cloud", "Ready")
+          yield* TestClock.adjust(55 * MINUTE)
+          yield* Deferred.await(asked)
+          expect(yield* rb.run("keys")).toEqual(done)
+          yield* Deferred.succeed(answer, undefined)
+          yield* TestClock.adjust(1)
+          expect((yield* credentialOf(rb, "cloud")).credential).toMatchObject({
+            _tag: "Ready",
+            identity: { expiresAt: at(120) },
+          })
+        }),
+      { testClock: true },
+    )
+  })
+
+  it("drops a refresh that answers after a run found the login again", async () => {
+    const asked = Deferred.makeUnsafe<void>()
+    const answer = Deferred.makeUnsafe<void>()
+    const same = who("111")
+    const given = (minutes: number): CredentialEnv => ({
+      ...cloudEnv("tok-SECRET"),
+      expiresAt: Option.some(at(minutes)),
+    })
+    let envs = 0
+    await withCloud(
+      runbookOf(pinned, DEPLOY),
+      {
+        cloud: cloud({
+          detect: () => found(same),
+          env: Effect.suspend(() => {
+            envs += 1
+            if (envs === 1) return Effect.succeed(given(60))
+            if (envs === 2)
+              return Deferred.succeed(asked, undefined).pipe(
+                Effect.andThen(Deferred.await(answer)),
+                Effect.as(given(120)),
+              )
+            if (envs === 3) return Effect.fail(credentialError("notSignedIn", "Sign in first."))
+            return Effect.succeed(cloudEnv("tok-AGAIN"))
+          }),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          yield* TestClock.adjust(55 * MINUTE)
+          yield* Deferred.await(asked)
+          expect(yield* rb.run("deploy")).toEqual(done)
+          yield* Deferred.succeed(answer, undefined)
+          yield* TestClock.adjust(1)
+          expect((yield* credentialOf(rb, "cloud")).credential).not.toMatchObject({
+            identity: { expiresAt: at(120) },
+          })
         }),
       { testClock: true },
     )

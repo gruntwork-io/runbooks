@@ -1433,7 +1433,8 @@ export function makeCredentials(
       host.store.set(credential.slot.id, next.env)
       state = {
         _tag: "Ready",
-        identity: next.identity,
+        // `sameState` knows a login by its identity object, and a provider may answer with one twice.
+        identity: { ...next.identity },
         source: next.source,
         ...changeOffered(credential, next.identity),
         ...switchOffered(credential, next.identity),
@@ -2095,7 +2096,8 @@ export function makeCredentials(
           }),
         })
         yield* host.update((emit) => {
-          if (credential.turn === turn && credential.state === state) move(credential, moved, emit)
+          if (credential.turn === turn && sameState(credential.state, state))
+            move(credential, moved, emit)
         })
       }
     })
@@ -2202,7 +2204,8 @@ export function makeCredentials(
       const outcome = yield* host.update((emit): Option.Option<CredentialEnv> | "gone" => {
         const current = credential.state
         if (credential.turn !== turn || current?._tag !== "Ready") return "gone"
-        if (current !== ready) return Option.fromUndefinedOr(host.store.get(credential.slot.id))
+        if (!sameState(current, ready))
+          return Option.fromUndefinedOr(host.store.get(credential.slot.id))
         if (checked?._tag === "Found") {
           move(credential, checked.ready, emit)
           return Option.some(checked.ready.env)
@@ -3182,6 +3185,11 @@ export function makeCredentials(
   const closeOpened = (credential: Credential) =>
     Effect.suspend(() => {
       const { opened } = credential
+      const choices = shownWith(credential).slice(1)
+      credential.sourceSecrets = new Set([
+        ...credential.sourceSecrets,
+        ...givenTo(credential).filter((value) => showsAny(choices, [value])),
+      ])
       credential.opened = Option.none()
       return Option.isSome(opened) ? Scope.close(opened.value.scope, Exit.void) : Effect.void
     })
