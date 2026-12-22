@@ -852,13 +852,19 @@ tests:
   })
 
   it("writes each hidden character and each escape sequence but a color's in a log line as code points with --verbose, as the report does", async () => {
-    const said = ["a\u202Eb\u200Bc\u{E0041}d", "\u001b]0;title\u0007e", "\u001b[31mred\u001b[0m"]
+    const said = [
+      "a\u202Eb\u200Bc\u{E0041}d",
+      "\u001b]0;title\u0007e",
+      "\u001b[31mred\u001b[0m",
+      "\u001b[8mhid",
+    ]
     runbook(`# Hostile\n\n<Script id="said" say={${JSON.stringify(said)}} />`, DEPLOY_TEST)
     const { stderr } = await runTest(["rb", "--verbose"])
     expect(stderr.split("\n")).toEqual([
       "rb/runbook.mdx said | a[U+202E]b[U+200B]c[U+E0041]d",
       "rb/runbook.mdx said | [U+001B]]0;title[U+0007]e",
       "rb/runbook.mdx said | \u001b[31mred\u001b[0m",
+      "rb/runbook.mdx said | [U+001B][8mhid",
     ])
     expect(stderr.replaceAll("\u001b[31m", "").replaceAll("\u001b[0m", "")).not.toMatch(
       INVISIBLE_CHARACTER,

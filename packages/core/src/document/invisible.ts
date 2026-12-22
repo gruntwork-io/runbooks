@@ -104,13 +104,61 @@ export function markedInvisible(text: string): string {
 
 const ESCAPE = "\u001b"
 
-const COLOUR_SEQUENCE = new RegExp(`${ESCAPE}\\[[0-9;]*m`, "gu")
+const COLOUR_SEQUENCE = new RegExp(`${ESCAPE}\\[([0-9;]*)m`, "gu")
+
+interface Colours {
+  readonly text: string | undefined
+  readonly background: string | undefined
+}
+
+/** Some terminals drop a sequence's codes after these, such as a reset. */
+const MAX_CODES = 16
+
+const CUBE = [0, 95, 135, 175, 215, 255]
+
+/** The colour as its red, green and blue. A terminal's theme picks the first 16 of the palette, so those stay a number. */
+function extendedColour([first = 0, ...rest]: ReadonlyArray<number>): string {
+  if (rest.length > 0 || first < 16) return [first, ...rest].join(";")
+  const grey = first * 10 - 2312
+  if (first > 231) return [grey, grey, grey].join(";")
+  return [36, 6, 1].map((step) => CUBE[Math.floor((first - 16) / step) % 6]).join(";")
+}
+
+/** What a sequence's codes leave. Undefined when they hide the text after them, by conceal (8) or its background's own colour, or when terminals read them differently, so that some may. */
+function coloursAfter(codes: ReadonlyArray<number>, before: Colours): Colours | undefined {
+  let { text, background } = before
+  if (codes.length > MAX_CODES) return undefined
+  for (let at = 0; at < codes.length; at++) {
+    const code = codes[at] || 0
+    const tens = Math.floor(code / 10)
+    const named = code % 10 > 7 ? undefined : String((code % 10) + (tens > 8 ? 8 : 0))
+    if (code === 8 || code === 58 || code > 107) return undefined
+    if (code === 0) text = background = undefined
+    else if (code === 39) text = undefined
+    else if (code === 49) background = undefined
+    else if (code === 38 || code === 48) {
+      const size = { 2: 3, 5: 1 }[codes[at + 1] ?? 0]
+      const values = codes.slice(at + 2, at + 2 + (size ?? 0))
+      if (values.length !== size || !values.every((value) => value <= 255)) return undefined
+      if (code === 38) text = extendedColour(values)
+      else background = extendedColour(values)
+      at += 1 + size
+    } else if (named !== undefined && (tens === 3 || tens === 9)) text = named
+    else if (named !== undefined && (tens === 4 || tens === 10)) background = named
+  }
+  return text !== undefined && text === background ? undefined : { text, background }
+}
 
 export function markedKeepingColour(text: string): string {
   let kept = ""
   let from = 0
+  let colours: Colours = { text: undefined, background: undefined }
   for (const found of text.matchAll(COLOUR_SEQUENCE)) {
+    const codes = found[1]!.split(";").map((code) => Number.parseInt(code, 10))
+    const next = coloursAfter(codes, colours)
+    if (next === undefined) continue
     kept += markedInvisible(text.slice(from, found.index)) + found[0]
+    colours = next
     from = found.index + found[0].length
   }
   return kept + markedInvisible(text.slice(from))

@@ -686,4 +686,108 @@ describe("markedKeepingColour", () => {
     expect(markedKeepingColour("a\u200Bb\tc\nd")).toBe(markedInvisible("a\u200Bb\tc\nd"))
     expect(markedKeepingColour("")).toBe("")
   })
+
+  const colour = (codes: string) => `\u001b[${codes}m`
+  const shown = (codes: string) => `[U+001B][${codes}m`
+
+  it("keeps each code but conceal, an underline's colour, and a colour with no value, which it writes as text", () => {
+    for (let code = 0; code <= 107; code++)
+      for (const codes of [`${code}`, `0${code}`, `1;${code}`, `${code};1`])
+        expect(markedKeepingColour(`${colour(codes)}x`)).toBe(
+          `${[8, 38, 48, 58].includes(code) ? shown(codes) : colour(codes)}x`,
+        )
+  })
+
+  it("writes as text the code that gives a text its background's colour, in one sequence or two, and keeps every other pair", () => {
+    const setting = (named: number, bright: number, extended: number) => [
+      ...Array.from({ length: 8 }, (_, n) => [n, `${named + n}`] as const),
+      ...Array.from({ length: 8 }, (_, n) => [n + 8, `${bright + n}`] as const),
+      ...Array.from({ length: 256 }, (_, n) => [n, `${extended};5;${n}`] as const),
+      ...Array.from({ length: 4 }, (_, n) => [`rgb ${n}`, `${extended};2;0;${n};9`] as const),
+    ]
+    const wrong: string[] = []
+    for (const [text, codes] of setting(30, 90, 38))
+      for (const [background, behind] of setting(40, 100, 48))
+        for (const [first, second] of [
+          [codes, behind],
+          [behind, codes],
+        ] as const) {
+          const kept = text === background ? shown : colour
+          if (markedKeepingColour(colour(`${first};${second}`)) !== kept(`${first};${second}`))
+            wrong.push(`${first};${second}`)
+          if (markedKeepingColour(colour(first) + colour(second)) !== colour(first) + kept(second))
+            wrong.push(`${first}, then ${second}`)
+        }
+    expect(wrong).toEqual([])
+  })
+
+  it("reads an extended colour whole, and forgets a colour that was reset", () => {
+    for (const codes of [
+      "38;5;8",
+      "38;2;8;8;8",
+      "38;5;41;1",
+      "30;0;40",
+      "30;39;40",
+      "40;49;30",
+      "30;40;31",
+    ])
+      expect(markedKeepingColour(`${colour(codes)}x`)).toBe(`${colour(codes)}x`)
+    expect(
+      markedKeepingColour(`${colour("30")}a${colour("40")}b${colour("0")}c${colour("40")}d`),
+    ).toBe(`${colour("30")}a${shown("40")}b${colour("0")}c${colour("40")}d`)
+  })
+
+  it("writes as text a sequence that terminals read differently, since it hides the text in some", () => {
+    const unfinished = ["38;5", "38;2;1;2", "48;2"]
+    const misread = [
+      "38;5;300",
+      "38;5;",
+      "38;2;1;2;256",
+      "38;2;;;",
+      "38;9;30",
+      "48;0",
+      "58;5;0",
+      "108",
+      "4294967304",
+      Array.from({ length: 17 }, () => "1").join(";"),
+    ].flatMap((codes) => [codes, `30;${codes};40`, `${codes};0`])
+    for (const codes of [...unfinished, ...misread])
+      expect(markedKeepingColour(`${colour(codes)}x`)).toBe(`${shown(codes)}x`)
+    const most = Array.from({ length: 16 }, () => "1").join(";")
+    expect(markedKeepingColour(`${colour(most)}x`)).toBe(`${colour(most)}x`)
+  })
+
+  it("takes a palette's colour for the same red, green and blue, and for no other", () => {
+    for (const [index, rgb] of [
+      [16, "0;0;0"],
+      [21, "0;0;255"],
+      [46, "0;255;0"],
+      [67, "95;135;175"],
+      [196, "255;0;0"],
+      [231, "255;255;255"],
+      [232, "8;8;8"],
+      [255, "238;238;238"],
+    ] as const) {
+      const [red, ...others] = rgb.split(";")
+      const near = [Math.abs(Number(red) - 1), ...others].join(";")
+      for (const [one, other] of [
+        [`38;5;${index}`, "48;2;"],
+        [`48;5;${index}`, "38;2;"],
+      ] as const) {
+        expect(markedKeepingColour(colour(`${one};${other}${rgb}`))).toBe(
+          shown(`${one};${other}${rgb}`),
+        )
+        expect(markedKeepingColour(colour(`${one};${other}${near}`))).toBe(
+          colour(`${one};${other}${near}`),
+        )
+      }
+    }
+  })
+
+  it("takes a code no terminal knows for one that changes no colour", () => {
+    for (const unknown of ["56", "89", "98", "99"]) {
+      const kept = colour(`30;${unknown}`)
+      expect(markedKeepingColour(`${kept}a${colour("40")}x`)).toBe(`${kept}a${shown("40")}x`)
+    }
+  })
 })
