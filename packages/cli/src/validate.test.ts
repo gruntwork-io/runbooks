@@ -538,6 +538,35 @@ describe("stopping runbooks validate", () => {
     for (const made of seen.folders) expect(existsSync(made)).toBe(false)
   })
 
+  it("listens for a stop before it first reads the file system", async () => {
+    runbook("good", GOOD)
+    let listening = false
+    const listeningAtStat: boolean[] = []
+    const fileSystem = Layer.effect(
+      FileSystem,
+      Effect.gen(function* () {
+        const real = yield* FileSystem
+        return {
+          ...real,
+          stat: (at: string) =>
+            Effect.suspend(() => {
+              listeningAtStat.push(listening)
+              return real.stat(at)
+            }),
+        }
+      }),
+    ).pipe(Layer.provide(NodeFileSystemLive))
+    await runCliForTest(["validate", "good"], {
+      registry: TOY_REGISTRY,
+      cwd: folder.path,
+      fileSystem,
+      interrupted: Effect.callback<void>(() => {
+        listening = true
+      }),
+    })
+    expect(listeningAtStat[0]).toBe(true)
+  })
+
   it("says what a stop did in the words of the command it stopped", () => {
     expect(describeFailure({ _tag: "Cancelled" }, "validate")).toBe(
       "Stopped by Ctrl-C or SIGTERM: no more runbooks were checked.",

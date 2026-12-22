@@ -4,11 +4,11 @@ import { constants, tmpdir } from "node:os"
 import path from "node:path"
 import { Effect, Layer } from "effect"
 import * as registry from "@runbooks/blocks"
+import { gitCliClient } from "@runbooks/core/domain/git/gitCliClient"
 import {
   ChildProcessSpawnerLive,
   killUnfinished,
 } from "@runbooks/platform-node/layers/ChildProcessSpawner"
-import { GitCliClientLive } from "@runbooks/platform-node/layers/GitCliClient"
 import { GitHubHttpClientLive } from "@runbooks/platform-node/layers/GitHubHttpClient"
 import { GitLabHttpClientLive } from "@runbooks/platform-node/layers/GitLabHttpClient"
 import { NodeCliEnvironmentLive } from "@runbooks/platform-node/layers/NodeCliEnvironment"
@@ -17,7 +17,7 @@ import { nodeWasmRuntime } from "@runbooks/platform-node/layers/NodeWasmRuntime"
 import { ProcessEnvironmentLive } from "@runbooks/platform-node/layers/ProcessEnvironment"
 import { wasmBoilerplate } from "@runbooks/platform-node/layers/WasmBoilerplate"
 import { appVersion } from "./appVersion.ts" with { type: "macro" }
-import type { AtOnce } from "./atOnce.ts"
+import { type AtOnce, recordingFolders } from "./atOnce.ts"
 import { runCli } from "./cli.ts"
 import {
   cliCredentialProviders,
@@ -47,11 +47,16 @@ if (fakeCredentialsOn(RUNBOOKS, env))
     `${FAKE_CREDENTIALS}=1: credential blocks sign in against the fake providers, not AWS or any other.\n`,
   )
 
+const atOnce: AtOnce = { command: undefined, folders: new Set() }
+
+const FILES = recordingFolders(atOnce.folders).pipe(Layer.provide(NodeFileSystemLive))
+
 const PROVIDERS = cliCredentialProviders({
   runbooks: RUNBOOKS,
   environment: env,
   plugins: vendoredPlugins(RUNBOOKS, path.resolve(import.meta.dir, "../../..")),
   runDir: tmpdir(),
+  runFolders: atOnce.folders,
   caller: `runbooks/${appVersion()}`,
   host: { platform: process.platform, arch: process.arch },
 })
@@ -72,8 +77,6 @@ const interrupted = Effect.callback<void>((resume) => {
     onStop = undefined
   })
 })
-
-const atOnce: AtOnce = { command: undefined, folders: new Set() }
 
 const stoppedAtOnce = (command: AtOnce["command"]): string =>
   command === "test" || command === "mcp"
@@ -116,17 +119,15 @@ process.exitCode = await Effect.runPromise(
     Effect.provide(
       Layer.mergeAll(
         NodeCliEnvironmentLive,
-        NodeFileSystemLive,
+        FILES,
         ChildProcessSpawnerLive,
-        GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive)),
+        gitCliClient.pipe(
+          Layer.provide(Layer.mergeAll(FILES, ProcessEnvironmentLive, ChildProcessSpawnerLive)),
+        ),
         HOST_CLIENTS,
         wasmBoilerplate(BOILERPLATE).pipe(
           Layer.provide(
-            Layer.mergeAll(
-              NodeFileSystemLive,
-              ChildProcessSpawnerLive,
-              nodeWasmRuntime(BOILERPLATE_WASM),
-            ),
+            Layer.mergeAll(FILES, ChildProcessSpawnerLive, nodeWasmRuntime(BOILERPLATE_WASM)),
           ),
         ),
       ),

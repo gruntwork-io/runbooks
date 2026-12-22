@@ -195,7 +195,7 @@ const stopOnInterrupt = <R extends Registry>(options: CliOptions<R>, stopping: s
     yield* options.interrupted.pipe(
       Effect.andThen(Console.error(`Stopping: ${stopping}. Press Ctrl-C again to stop at once.`)),
       Effect.andThen(Deferred.succeed(stop, undefined)),
-      Effect.forkScoped,
+      Effect.forkScoped({ startImmediately: true }),
     )
     return stop
   })

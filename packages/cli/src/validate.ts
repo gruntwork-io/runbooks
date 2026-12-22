@@ -5,7 +5,6 @@ import { loadRunbook } from "@runbooks/core/document/load"
 import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { GitClient } from "@runbooks/core/services/GitClient"
-import type { AtOnce } from "./atOnce.ts"
 import { describeFailure } from "./cliFailure.ts"
 import { groupLines, shownPath } from "./configProblems.ts"
 import { type CliFailure, type ValidateArgs, ValidateReport } from "./contract.ts"
@@ -18,7 +17,6 @@ export interface ValidateOptions<R extends Registry> {
   readonly cwd: string
   readonly env: Readonly<Record<string, string>>
   readonly stop: Deferred.Deferred<void>
-  readonly atOnce?: AtOnce
 }
 
 type Services<R extends Registry> =

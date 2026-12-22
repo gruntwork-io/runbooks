@@ -218,7 +218,7 @@ describe("stopping runbooks validate at once", () => {
         "Stopping: checking no more runbooks. Press Ctrl-C again to stop at once.\nStopped at once.\n",
       )
       expect(stdout).toBe("")
-      expect(opened()).toEqual([])
+      expect(readdirSync(tmp)).toEqual([])
     }, 60_000)
 })
 
@@ -392,9 +392,7 @@ describe("stopping runbooks test", () => {
       await Bun.sleep(300)
       r.cli.kill("SIGINT")
       const { code, survivors } = await finish(r)
-      const left = readdirSync(path.join(at, "tmp")).filter((name) =>
-        /^runbooks-(?:test|open)-/u.test(name),
-      )
+      const left = readdirSync(path.join(at, "tmp"))
       expect({ round, code, survivors, left }).toEqual({
         round,
         code: 130,
@@ -420,10 +418,6 @@ describe("stopping runbooks test", () => {
       expect(r.stderr()).toContain("Stopped at once")
       expect(r.stdout()).toBe("")
       expect(ended.code).toBe(code)
-      expect(
-        readdirSync(path.join(folder.path, "tmp")).filter((name) =>
-          /^runbooks-(?:test|open)-/u.test(name),
-        ),
-      ).toEqual([])
+      expect(readdirSync(path.join(folder.path, "tmp"))).toEqual([])
     }, 60_000)
 })

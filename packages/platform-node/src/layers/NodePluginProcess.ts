@@ -6,8 +6,8 @@ import {
   copyFileSync,
   createReadStream,
   existsSync,
-  mkdir,
-  mkdtemp,
+  mkdirSync,
+  mkdtempSync,
   rm,
 } from "node:fs"
 import * as path from "node:path"
@@ -64,6 +64,8 @@ import { bugInRunbooks } from "@runbooks/core/errors/bug"
 export interface PluginProcessConfig {
   readonly binDir: string
   readonly runDir: string
+  /** Each run folder that exists now, for a caller that ends without closing the scope. */
+  readonly runFolders?: Set<string>
   readonly platform: Platform
   readonly plugins: ReadonlyArray<PluginEntry>
   /** The calling app and its version, sent in configure: runbooks/<version>. */
@@ -111,9 +113,9 @@ const verify = (
     })
     if (expected === undefined) return yield* notInstalled
     const spawnFailed = (error: Error) => new PluginSpawnFailed({ plugin, message: error.message })
-    const folder = yield* makeRunFolder(config.runDir).pipe(Effect.mapError(spawnFailed))
+    const folder = yield* makeRunFolder(config).pipe(Effect.mapError(spawnFailed))
     // Added before start's stop, so it runs after it: Windows can't remove a running program.
-    yield* Scope.addFinalizer(scope, removeFolder(folder))
+    yield* Scope.addFinalizer(scope, removeFolder(folder, config.runFolders))
     const copy = path.join(folder, name)
     yield* copyWhole(binary, copy).pipe(
       Effect.mapError(({ stage, error }) =>
@@ -128,19 +130,23 @@ const verify = (
     return copy
   })
 
-const makeRunFolder = (runDir: string): Effect.Effect<string, Error> =>
-  Effect.callback((resume) => {
-    mkdir(runDir, { recursive: true, mode: 0o700 }, (made) => {
-      if (made !== null) return resume(Effect.fail(made))
-      mkdtemp(path.join(runDir, "plugin-"), (error, folder) =>
-        resume(error === null ? Effect.succeed(folder) : Effect.fail(error)),
-      )
-    })
+const makeRunFolder = ({ runDir, runFolders }: PluginProcessConfig): Effect.Effect<string, Error> =>
+  Effect.try({
+    try: () => {
+      mkdirSync(runDir, { recursive: true, mode: 0o700 })
+      const folder = mkdtempSync(path.join(runDir, "plugin-"))
+      runFolders?.add(folder)
+      return folder
+    },
+    catch: (thrown) => (thrown instanceof Error ? thrown : new Error(String(thrown))),
   })
 
-const removeFolder = (folder: string): Effect.Effect<void> =>
+const removeFolder = (folder: string, runFolders: Set<string> | undefined): Effect.Effect<void> =>
   Effect.callback((resume) => {
-    rm(folder, { recursive: true, force: true }, () => resume(Effect.void))
+    rm(folder, { recursive: true, force: true }, (error) => {
+      if (error === null) runFolders?.delete(folder)
+      resume(Effect.void)
+    })
   })
 
 interface CopyFailed {

@@ -3,6 +3,7 @@ import { spawn, spawnSync } from "node:child_process"
 import {
   chmodSync,
   cpSync,
+  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -61,6 +62,13 @@ const PICKER_FIXTURE = path.resolve(
 const LINKS_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/dir-picker/testdata/links")
 
 const GIT_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/git-auth/testdata/prefixed")
+
+const SIGNED_IN_FIXTURE = path.resolve(
+  import.meta.dirname,
+  "../../../blocks/google-auth/testdata/detect",
+)
+
+const STOP_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/command/testdata/stop")
 
 const PRINCIPAL_FIXTURE = path.resolve(
   import.meta.dirname,
@@ -381,6 +389,88 @@ describe("runbooks mcp, headless", () => {
     expect(await exited).toBe(0)
     expect(stderr).not.toContain("Stopped at once")
   }, 60_000)
+
+  for (const [script, env] of [
+    ["ends at the stop", {}],
+    ["ignores the stop", { SLEEPS_IGNORE_STOP: "1" }],
+  ] as const)
+    it(`leaves no script and no sign-in's key when it is stopped as Claude Code stops it, with a script that ${script}`, async () => {
+      const key = "fake-google-key-0001"
+      const tmp = path.join(folder.path, "tmp")
+      const pidsFile = path.join(folder.path, "pids")
+      mkdirSync(tmp)
+      cpSync(SIGNED_IN_FIXTURE, path.join(folder.path, "signed-in"), { recursive: true })
+      cpSync(STOP_FIXTURE, path.join(folder.path, "stop"), { recursive: true })
+      const pids = () =>
+        existsSync(pidsFile)
+          ? readFileSync(pidsFile, "utf8").split("\n").filter(Boolean).map(Number)
+          : []
+      const holdingKey = () =>
+        readdirSync(tmp, { recursive: true, withFileTypes: true })
+          .filter((entry) => entry.isFile())
+          .map((entry) => path.join(entry.parentPath, entry.name))
+          .filter((file) => readFileSync(file, "utf8").includes(key))
+      const kill = (pid: number, signal: NodeJS.Signals) => {
+        try {
+          process.kill(pid, signal)
+        } catch {}
+      }
+      const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [MAIN, "mcp", "signed-in", "stop"],
+        env: {
+          ...ENV(),
+          TMPDIR: tmp,
+          PROD_GOOGLE_CREDENTIALS: key,
+          SLEEPS_PIDS_FILE: pidsFile,
+          ...env,
+        },
+        cwd: folder.path,
+        stderr: "pipe",
+      })
+      const mcp = new Client({ name: "test", version: "0.0.0" })
+      await mcp.connect(transport)
+      let ended = false
+      const end = new Promise<void>((resolve) => {
+        mcp.onclose = () => {
+          ended = true
+          resolve()
+        }
+      })
+      const call = async (name: string, args: Record<string, unknown>) =>
+        ((await mcp.callTool({ name, arguments: args })).structuredContent as { result: any })
+          .result
+      try {
+        const listed = await call("list_sessions", {})
+        const sessionOf = (name: string): string =>
+          listed.find((entry: any) => path.basename(path.dirname(entry.path)) === name).session
+        const prod = { session: sessionOf("signed-in"), block: "prod" }
+        let credential: any
+        for (let waited = 0; credential?._tag !== "Ready" && waited < 500; waited++) {
+          await Bun.sleep(20)
+          credential = (await call("get_block", prod)).credential
+        }
+        expect(credential?._tag).toBe("Ready")
+        const sleeps = { session: sessionOf("stop"), block: "sleeps" }
+        expect((await call("run_block", sleeps))._tag).toBe("Started")
+        for (let waited = 0; pids().length < 3 && waited < 500; waited++) await Bun.sleep(20)
+        expect(pids()).toHaveLength(3)
+        expect(holdingKey()).not.toEqual([])
+
+        const pid = transport.pid!
+        kill(pid, "SIGINT")
+        await Bun.sleep(100)
+        if (!ended) kill(pid, "SIGTERM")
+        await end
+        expect({ left: readdirSync(tmp), holdingKey: holdingKey() }).toEqual({
+          left: [expect.stringMatching(/^runbooks-mcp-/)],
+          holdingKey: [],
+        })
+      } finally {
+        for (const pid of pids()) kill(pid, "SIGKILL")
+        await mcp.close()
+      }
+    }, 60_000)
 })
 
 describe("runbooks mcp, GitAuth", () => {

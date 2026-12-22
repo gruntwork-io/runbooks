@@ -16,7 +16,6 @@ import { loadRunbook } from "@runbooks/core/document/load"
 import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import type { GitClient } from "@runbooks/core/services/GitClient"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
-import type { AtOnce } from "./atOnce.ts"
 import { describeFailure } from "./cliFailure.ts"
 import { shownPath } from "./configProblems.ts"
 import type {
@@ -41,7 +40,6 @@ interface TestOptions<R extends Registry> {
   readonly env: Readonly<Record<string, string>>
   readonly stop: Deferred.Deferred<void>
   readonly credentialProviders: Layer.Layer<CredentialProviders, never, FileSystem>
-  readonly atOnce?: AtOnce
 }
 
 type Services<R extends Registry> =
@@ -212,7 +210,6 @@ export const test = <R extends Registry>(
                       stop: options.stop,
                       fuzzSeed,
                       credentialProviders: options.credentialProviders,
-                      atOnce: options.atOnce,
                     },
                     { ...found, document, testFile: testFile.success },
                     found.tests,
