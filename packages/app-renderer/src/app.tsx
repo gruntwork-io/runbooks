@@ -21,6 +21,7 @@ import {
   type WindowCommands,
   WindowCommandsContext,
 } from "./palette/windowCommands.ts"
+import { type Place, takePlace } from "./place.ts"
 import { Runbook } from "./runbook.tsx"
 import { OpenedNotice } from "./sessions/notices.tsx"
 import type { SessionRequests } from "./sessions/requests.ts"
@@ -42,6 +43,7 @@ type Shown =
       readonly session: SessionSummary
       readonly document: DocumentView
       readonly settings: Settings
+      readonly place?: Place | undefined
     }
   | { readonly _tag: "Failed"; readonly message: string }
 
@@ -82,7 +84,12 @@ export function App({
   const [launchNotice] = useState(() => firstLaunchNoticeOf(engine))
   useEffect(() => {
     const fiber = Effect.runFork(
-      Effect.flatMap(ask(engine), (next) => Effect.sync(() => setShown(next))),
+      Effect.flatMap(ask(engine), (next) =>
+        Effect.sync(() => {
+          const place = takePlace(next._tag === "Runbook" ? next.session.session : undefined)
+          setShown(next._tag === "Runbook" ? { ...next, place } : next)
+        }),
+      ),
     )
     return () => fiber.interruptUnsafe()
   }, [engine, asks])
@@ -199,6 +206,7 @@ function Content({
           session={shown.session}
           document={shown.document}
           settings={shown.settings}
+          place={shown.place}
           commands={commands}
           sessions={sessions}
           notice={notice}
@@ -219,6 +227,7 @@ function Followed({
   session,
   document,
   settings,
+  place,
   commands,
   sessions,
   notice,
@@ -228,6 +237,7 @@ function Followed({
   readonly session: SessionSummary
   readonly document: DocumentView
   readonly settings: Settings
+  readonly place: Place | undefined
   readonly commands: WindowCommands
   readonly sessions: ReactNode
   readonly notice: ReactNode
@@ -254,7 +264,7 @@ function Followed({
             {sessions}
             <OpenedNotice name={session.name} requests={requests} />
             {notice}
-            <Runbook session={session} document={document} />
+            <Runbook session={session} document={document} place={place} />
           </main>
         </FilesSplit>
       </RunLogContext>
