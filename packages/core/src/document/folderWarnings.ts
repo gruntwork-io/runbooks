@@ -1,7 +1,7 @@
 import { namedWord } from "../domain/exec/blockEnv.ts"
 import { saidPath } from "../domain/boilerplate/said.ts"
 import {
-  COPY_SKIPPED_DIRS,
+  COPY_SKIPPED_NAMES,
   type FolderLimit,
   type LeftOut,
   RUNBOOK_FILE_LIMITS,
@@ -14,7 +14,7 @@ const LEFT_OUT_PATH_CHARS = 400
 
 const UNSET = "`$RUNBOOK_SOURCE_FILES` is unset."
 
-const COPIED = `A script gets a copy of a folder of at most ${RUNBOOK_FILE_LIMITS.entries.toLocaleString("en-US")} files and folders, ${RUNBOOK_FILE_LIMITS.folderBytes / MIB} MiB and ${RUNBOOK_FILE_LIMITS.depth} folders deep, without ${COPY_SKIPPED_DIRS.slice(0, -1).join(", ")} or ${COPY_SKIPPED_DIRS.at(-1)}. Move what scripts don't read out of it.`
+const COPIED = `A script gets a copy of a folder of at most ${RUNBOOK_FILE_LIMITS.entries.toLocaleString("en-US")} files and folders, ${RUNBOOK_FILE_LIMITS.folderBytes / MIB} MiB and ${RUNBOOK_FILE_LIMITS.depth} folders deep, without ${COPY_SKIPPED_NAMES.slice(0, -1).join(", ")} or ${COPY_SKIPPED_NAMES.at(-1)}. Move what scripts don't read out of it.`
 
 const LEFT_OUT_WHY: Readonly<
   Record<LeftOut["why"], { readonly one: string; readonly many: string; readonly advice: string }>

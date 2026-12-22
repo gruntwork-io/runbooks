@@ -703,6 +703,18 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
       expect(readsUnder(calls, folder, SKIPPED)).toEqual([])
     })
 
+    it("skips the .DS_Store file Finder writes, at any depth, unlisted and unread", async () => {
+      const { result, calls, folder } = await read({
+        "runbook.mdx": "# Deploy\n",
+        ".DS_Store": "finder\n",
+        "scripts/.DS_Store": "finder\n",
+        "scripts/lib.sh": "lib\n",
+      })
+      expect(Object.keys(copied(result).files).sort()).toEqual(["runbook.mdx", "scripts/lib.sh"])
+      expect(copied(result).leftOut).toEqual([])
+      expect(readsUnder(calls, folder, [".DS_Store"])).toEqual([])
+    })
+
     it("leaves out each link, to a file or folder inside or a file outside, naming it, and follows none", async () => {
       const { result, calls, folder } = await read({
         "runbook.mdx": "# Deploy\n",

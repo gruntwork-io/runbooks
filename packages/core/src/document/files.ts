@@ -238,17 +238,18 @@ const readFolder = (real: string, named: RunbookPath): Effect.Effect<FileFact, n
     }
   })
 
-export const COPY_SKIPPED_DIRS = [
+export const COPY_SKIPPED_NAMES = [
   "node_modules",
   ".terraform",
   ".terragrunt-cache",
   ".venv",
   "__pycache__",
   ".direnv",
+  ".DS_Store",
 ] as const
 
-/** The names of the folders a script's copy leaves out, at any depth. */
-export const NOT_COPIED: ReadonlySet<string> = new Set([...VCS_DIRS, ...COPY_SKIPPED_DIRS])
+/** The names of the folders and files a script's copy leaves out, at any depth. */
+export const NOT_COPIED: ReadonlySet<string> = new Set([...VCS_DIRS, ...COPY_SKIPPED_NAMES])
 
 export interface LeftOut {
   readonly path: string

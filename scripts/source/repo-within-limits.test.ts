@@ -3,7 +3,7 @@ import { readFileSync, statSync } from "node:fs"
 import path from "node:path"
 import { Effect } from "effect"
 import * as registry from "@runbooks/blocks"
-import { COPY_SKIPPED_DIRS, RUNBOOK_FILE_LIMITS } from "@runbooks/core/document/files"
+import { COPY_SKIPPED_NAMES, RUNBOOK_FILE_LIMITS } from "@runbooks/core/document/files"
 import { loadRunbook, MAX_RUNBOOK_BYTES } from "@runbooks/core/document/load"
 import { MAX_BLOCK_MARKDOWN_CHARS } from "@runbooks/core/document/markdown"
 import { MAX_NESTING, parseMdx, type MdxNode } from "@runbooks/core/document/mdx"
@@ -88,7 +88,7 @@ describe("the repository's runbooks and docs pages sit well inside the limits", 
   })
 
   it("hold no runbook whose folder is near the files, folders or bytes a script's copy of it holds", () => {
-    const skipped: ReadonlySet<string> = new Set(COPY_SKIPPED_DIRS)
+    const skipped: ReadonlySet<string> = new Set(COPY_SKIPPED_NAMES)
     const every = tracked(".")
     const folders = RUNBOOKS.map((runbook) => {
       const folder = path.dirname(runbook)

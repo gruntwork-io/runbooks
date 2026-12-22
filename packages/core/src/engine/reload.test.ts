@@ -3101,6 +3101,9 @@ describe("the runbook's folder a script's run reads", () => {
       const skipped = await approvedAfter((rb) =>
         Effect.andThen(rb.write("/rb/node_modules/pkg/index.js", "new\n"), rb.reload),
       )
+      const finder = await approvedAfter((rb) =>
+        Effect.andThen(rb.write("/rb/.DS_Store", "new\n"), rb.reload),
+      )
       const linked = await approvedAfter(
         (rb, links) =>
           Effect.gen(function* () {
@@ -3110,7 +3113,11 @@ describe("the runbook's folder a script's run reads", () => {
           }),
         { runbook: `<Copies id="copy" command='cat "$RUNBOOK_SOURCE_FILES/lib.sh"' />` },
       )
-      expect({ skipped, linked }).toEqual({ skipped: APPROVED, linked: APPROVED })
+      expect({ skipped, finder, linked }).toEqual({
+        skipped: APPROVED,
+        finder: APPROVED,
+        linked: APPROVED,
+      })
     })
 
     it("keeps it for a block that runs no script, and for a folder that gets no copy", async () => {

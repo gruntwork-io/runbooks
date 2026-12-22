@@ -1022,8 +1022,8 @@ describe("a session's watcher", () => {
       })
     })
 
-    it("withdraws an agent's run that waits for approval when a save changes a helper, with no reload and no run, and keeps it when the save changes nothing", async () => {
-      const askedThenSaved = (text: string) =>
+    it("withdraws an agent's run that waits for approval when a save changes a helper, with no reload and no run, and keeps it when the save changes nothing, or only a .DS_Store", async () => {
+      const askedThenSaved = (text: string, file = "/rb/lib.sh") =>
         withWatch(
           Effect.gen(function* () {
             const engine = yield* Engine
@@ -1037,7 +1037,7 @@ describe("a session's watcher", () => {
             const recording = yield* Effect.forkChild(
               Stream.runCollect(engine.events({ session: rb.view.session })),
             )
-            yield* rb.write("/rb/lib.sh", text)
+            yield* rb.write(file, text)
             yield* tick(DEBOUNCE)
             const waits = asTask(yield* rb.block("copy")).approval?.approval === asked.approval
             const answered = yield* Effect.result(
@@ -1073,14 +1073,19 @@ describe("a session's watcher", () => {
         trusted: true,
         out: undefined,
       })
-      expect((await askedThenSaved("v1\n")).result).toEqual({
-        waits: true,
-        answered: "Success",
-        resolved: [true],
-        reloaded: false,
-        trusted: true,
-        out: { _tag: "Shown", value: "v1\n" },
-      })
+      for (const same of [
+        await askedThenSaved("v1\n"),
+        await askedThenSaved("finder\n", "/rb/.DS_Store"),
+        await askedThenSaved("finder\n", "/rb/lib/.DS_Store"),
+      ])
+        expect(same.result).toEqual({
+          waits: true,
+          answered: "Success",
+          resolved: [true],
+          reloaded: false,
+          trusted: true,
+          out: { _tag: "Shown", value: "v1\n" },
+        })
     })
 
     it("is not watched in `notice` or `runbook`", async () => {
