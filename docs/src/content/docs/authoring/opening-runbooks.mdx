@@ -28,7 +28,7 @@ For remote sources, Runbooks clones the repository that holds the runbook and op
 
 ## Trusting a runbook
 
-A runbook opens untrusted. Until the person running it clicks **I trust this runbook**, nothing in it runs: no script, no sign-in, no clone, no template. Its blocks say "Waiting for you to trust this runbook." Markdown and display blocks, such as an `<Admonition>`, show as usual, but for a [`<TemplateInline>`](/authoring/blocks/templateinline/) preview: its template is code, so it renders only after the click. A [`<DirPicker>`](/authoring/blocks/dirpicker/) lists its folders only after it too, since listing reads this computer's disk.
+A runbook opens untrusted. Until the person running it clicks **I trust this runbook**, nothing in it runs: no script, no sign-in, no clone, no template. Its blocks say "Waiting for you to trust this runbook.", except in [instruction mode](/intro/instruction-mode/), where nothing runs and nothing asks for trust. Markdown and display blocks, such as an `<Admonition>`, show as usual, but for a [`<TemplateInline>`](/authoring/blocks/templateinline/) preview: its template is code, so it renders only after the click. A [`<DirPicker>`](/authoring/blocks/dirpicker/) lists its folders only after it too, since listing reads this computer's disk.
 
 The prompt, "Make sure you trust this runbook", lists what its blocks may do:
 
