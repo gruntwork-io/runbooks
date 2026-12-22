@@ -639,17 +639,20 @@ const sameState = (now: CredentialState | undefined, state: CredentialState): bo
 
 const KEEPS_ANSWERS: ReadonlyArray<CredentialStateTag> = ["Ready", "ChoosingTarget", "SigningInTo"]
 
-const KEEPS_SOURCE_SECRETS: ReadonlyArray<CredentialStateTag> = [
-  "Found",
-  "Confirming",
-  "ChoosingTarget",
-  "SigningIn",
-  "SigningInTo",
-  "Switching",
-  "Ready",
-  "Expired",
-  "RequirementNotMet",
-]
+const KEEPS_SOURCE_SECRETS: { readonly [S in CredentialStateTag]: boolean } = {
+  Detecting: false,
+  Found: true,
+  Confirming: true,
+  SignedOut: false,
+  SigningIn: true,
+  ChoosingTarget: true,
+  RequirementNotMet: true,
+  Ready: true,
+  Switching: true,
+  SigningInTo: true,
+  Expired: true,
+  Unavailable: false,
+}
 
 type Fixable = ReachRow & { readonly id: string; readonly status: ReachStatus }
 
@@ -1402,7 +1405,7 @@ export function makeCredentials(
     const signedInAnew =
       from?._tag === "SigningIn" &&
       (next._tag === "Ready" || (next._tag === "ChoosingTarget" && next.identity !== undefined))
-    if (signedInAnew || !KEEPS_SOURCE_SECRETS.includes(next._tag)) dropSourceSecrets(credential)
+    if (signedInAnew || !KEEPS_SOURCE_SECRETS[next._tag]) dropSourceSecrets(credential)
     credential.moved.openUnsafe()
     announce(credential, emit)
   }
