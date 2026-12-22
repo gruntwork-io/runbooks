@@ -1,11 +1,8 @@
 import { Deferred, Effect, FiberSet, Option, Schema, type Scope } from "effect"
 import { RpcClient, RpcClientError, type RpcMessage, RpcSerialization } from "effect/rpc"
-import { type EngineClient, EngineProtocol } from "@runbooks/core/protocol"
+import { type EngineBridge, type EngineClient, EngineProtocol } from "@runbooks/core/protocol"
 
-export interface EngineBridge {
-  readonly send: (message: string) => void
-  readonly onMessage: (listener: (message: string) => void) => () => void
-}
+export type { EngineBridge }
 
 declare global {
   interface Window {

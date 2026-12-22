@@ -43,6 +43,8 @@ import { INVISIBLE_CHARACTER } from "../document/invisible.ts"
 import { PlanSummary } from "../domain/plan/summary.ts"
 import { RUN_ENV_LIMITS } from "./envLimits.ts"
 
+export type { EngineBridge } from "./pageBridge.ts"
+
 export { RemoteSourceError } from "../errors/index.ts"
 
 export { CliInstallError } from "../errors/index.ts"

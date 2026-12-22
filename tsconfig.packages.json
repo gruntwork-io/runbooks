@@ -41,6 +41,7 @@
       "@runbooks/core/errors/*": ["./packages/core/src/errors/*.ts"],
       "@runbooks/core/handlers": ["./packages/core/src/engine/handlers.ts"],
       "@runbooks/core/inProcess": ["./packages/core/src/engine/inProcess.ts"],
+      "@runbooks/core/pageBridge": ["./packages/core/src/engine/pageBridge.ts"],
       "@runbooks/core/path-validation": ["./packages/core/src/path-validation.ts"],
       "@runbooks/core/plugin/*": ["./packages/core/src/plugin/*.ts"],
       "@runbooks/core/relative-path": ["./packages/core/src/relative-path.ts"],
