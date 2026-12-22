@@ -1953,9 +1953,11 @@ const ranWith = (view: BlockView) => asTask(view).outputs["out"]
 describe("a block's files on disk", () => {
   const WITH_KEPT = runbookOf(FILES_RUNBOOK, '<Run id="kept" command="kept" />')
   const BROKEN = `${WITH_KEPT}\n\n<div title="unclosed"`
-  /** Each reload reads the runbook changed, or, marked "broken", saved with an error. */
+  /** Each reload reads the runbook changed, or, marked, saved with an error, deleted or as it was. */
   const changedWhileKeptRuns = (
-    ...reloads: ReadonlyArray<readonly [ReloadFilesFrom, ReloadBy, "broken"?]>
+    ...reloads: ReadonlyArray<
+      readonly [ReloadFilesFrom, ReloadBy, ("broken" | "gone" | "as it was")?]
+    >
   ) => {
     const gate = makeGate()
     return withEngine(
@@ -1969,12 +1971,21 @@ describe("a block's files on disk", () => {
         const { sequence } = yield* rb.session
         yield* rb.write("/rb/deploy.sh", "echo deploy\necho again\n")
         yield* rb.write(RUNBOOK, `${WITH_KEPT}\n\nChanged.`)
-        for (const [files, by, broken] of reloads) {
-          yield* rb.write(RUNBOOK, broken === undefined ? `${WITH_KEPT}\n\nChanged.` : BROKEN)
+        for (const [files, by, saved] of reloads) {
+          const text =
+            saved === "broken"
+              ? BROKEN
+              : saved === "as it was"
+                ? WITH_KEPT
+                : `${WITH_KEPT}\n\nChanged.`
+          yield* rb.write(RUNBOOK, text)
+          if (saved === "gone") yield* rb.remove(RUNBOOK)
           expect(yield* engine.reloadRunbook(rb.view.session, files, by)).toMatchObject(
-            broken === undefined
-              ? { _tag: "Running", blocks: [blockId("kept")] }
-              : { _tag: "Invalid" },
+            saved === "broken"
+              ? { _tag: "Invalid" }
+              : saved === "gone"
+                ? { _tag: "Unreadable" }
+                : { _tag: "Running", blocks: [blockId("kept")] },
           )
         }
         yield* Deferred.succeed(gate.open, undefined)
@@ -2034,6 +2045,120 @@ describe("a block's files on disk", () => {
         ["held", "watcher"],
       ),
     ).toEqual(READ)
+  })
+
+  it("keeps a person's View > Reload held while a block runs through a watcher's reload that finds the runbook deleted, or that held a deleted one itself", async () => {
+    expect(
+      await changedWhileKeptRuns(
+        ["read", "reread"],
+        ["held", "watcher", "gone"],
+        ["held", "watcher"],
+      ),
+    ).toEqual(READ)
+    expect(await changedWhileKeptRuns(["read", "reread", "gone"], ["held", "watcher"])).toEqual(
+      READ,
+    )
+  })
+
+  it("keeps a person's View > Reload held while a block runs when runbook.mdx is saved as it was but a file a block names changed", async () => {
+    expect(
+      await changedWhileKeptRuns(["read", "reread"], ["held", "watcher", "as it was"]),
+    ).toEqual(READ)
+  })
+
+  it("lets a person's View > Reload go once what is on disk is what the session holds again, while a block runs or not: the next watcher's reload keeps trust, and the files the session held", async () => {
+    const backThenChanged = (runs: boolean, first: string) => {
+      const gate = makeGate()
+      return withEngine(
+        WITH_KEPT,
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const rb = yield* opened
+          yield* rb.trust
+          if (runs) {
+            yield* rb.start("kept")
+            yield* Deferred.await(gate.taken)
+          }
+          const { sequence } = yield* rb.session
+          yield* rb.write(RUNBOOK, first)
+          yield* engine.reloadRunbook(rb.view.session, "read", "reread")
+          expect(yield* rb.saveHeld(WITH_KEPT)).toEqual({ _tag: "Unchanged" })
+          yield* rb.write("/rb/deploy.sh", "echo deploy\necho again\n")
+          expect(yield* rb.saveHeld(`${WITH_KEPT}\n\nChanged.`)).toMatchObject({
+            _tag: runs ? "Running" : "Reloaded",
+          })
+          yield* Deferred.succeed(gate.open, undefined)
+          yield* rb.next("DocumentChanged", sequence)
+          const { trust, reloadHeld } = yield* rb.session
+          yield* rb.trust
+          return {
+            trusted: trust.trusted,
+            reloadHeld,
+            ran: ranWith((yield* rb.run("deploy")).block),
+          }
+        }),
+        { scripts: { ...FILE_SCRIPTS, kept: gated(gate) }, files: FILES },
+      )
+    }
+    const KEPT = {
+      trusted: true,
+      reloadHeld: undefined,
+      ran: { _tag: "Shown", value: "echo deploy\n" },
+    } as const
+    expect(await backThenChanged(true, `${WITH_KEPT}\n\nChanged.`)).toEqual(KEPT)
+    expect(await backThenChanged(true, BROKEN)).toEqual(KEPT)
+    expect(await backThenChanged(true, WITH_KEPT)).toEqual(KEPT)
+    expect(await backThenChanged(false, BROKEN)).toEqual(KEPT)
+  })
+
+  it("withdraws what an agent asked to run when a person's View > Reload, held while a block runs and saved over in the wait, applies, and runs nothing until the person trusts the runbook again", () => {
+    const gate = makeGate()
+    const ran: string[] = []
+    return withEngine(
+      WITH_KEPT,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* opened
+        yield* rb.trust
+        yield* rb.start("kept")
+        yield* Deferred.await(gate.taken)
+        const asked = yield* Effect.provideService(rb.start("deploy"), Caller, { origin: "agent" })
+        if (asked._tag !== "AwaitingApproval") throw new Error(JSON.stringify(asked))
+        const { approval } = asked
+        const { sequence } = yield* rb.session
+        yield* rb.write(RUNBOOK, `${WITH_KEPT}\n\nChanged.`)
+        yield* engine.reloadRunbook(rb.view.session, "read", "reread")
+        expect(yield* rb.save(`${WITH_KEPT}\n\nChanged again.`)).toMatchObject({ _tag: "Running" })
+        expect((yield* rb.task("deploy")).approval?.approval).toBe(approval)
+        yield* Deferred.succeed(gate.open, undefined)
+        yield* rb.next("DocumentChanged", sequence)
+        const approved = engine.resolveApproval({
+          session: rb.view.session,
+          approval,
+          approve: true,
+        })
+        expect(yield* Effect.flip(approved)).toEqual(new UnknownApproval({ approval }))
+        expect(yield* rb.start("deploy")).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "Blocked", by: [{ _tag: "Untrusted" }] },
+        })
+        expect(ran).toEqual([])
+        yield* rb.trust
+        yield* rb.run("deploy")
+        expect(ran).toEqual(["deploy"])
+      }),
+      {
+        scripts: {
+          kept: gated(gate),
+          deploy: () => {
+            ran.push("deploy")
+            return Stream.empty
+          },
+        },
+        files: FILES,
+        settings: { agentAccess: true },
+      },
+    )
   })
 
   const rereadThenWatched = (rereadBroken: boolean) =>
