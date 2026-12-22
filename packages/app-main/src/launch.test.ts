@@ -15,6 +15,7 @@ import {
   firstLaunchNotice,
   type Launch,
   launchArgument,
+  type LaunchQuestion,
   launchOf,
   laterLaunch,
   makeFileLaunches,
@@ -514,24 +515,34 @@ describe("oneBoxAtATime", () => {
     detail: "There is no file or folder there.",
   })
   const boxes = (
-    shows: (notice: LaunchNotice) => Promise<unknown> = () => new Promise(() => {}),
+    shows: (box: LaunchNotice | LaunchQuestion) => Promise<number | undefined> = () =>
+      new Promise(() => {}),
   ) => {
-    const shown: LaunchNotice[] = []
-    const closes: Array<() => void> = []
-    const tell = oneBoxAtATime((notice) => {
-      shown.push(notice)
-      return Promise.race([
-        shows(notice),
-        new Promise<void>((close) => {
-          closes.push(close)
-        }),
-      ])
-    })
-    const close = async () => {
-      closes.at(-1)?.()
+    const shown: Array<LaunchNotice | LaunchQuestion> = []
+    const closes: Array<(answer: number | undefined) => void> = []
+    const failures: unknown[] = []
+    let open = 0
+    let most = 0
+    const { tell, ask } = oneBoxAtATime(
+      (box) => {
+        shown.push(box)
+        most = Math.max(most, ++open)
+        return Promise.race([
+          shows(box),
+          new Promise<number | undefined>((close) => {
+            closes.push(close)
+          }),
+        ]).finally(() => {
+          open -= 1
+        })
+      },
+      (error) => void failures.push(error),
+    )
+    const close = async (...answer: [answer?: number | undefined]) => {
+      closes.at(-1)?.(answer.length === 0 ? 0 : answer[0])
       await settle()
     }
-    return { shown, tell, close }
+    return { shown, tell, ask, close, failures, most: () => most }
   }
   const more = (count: number): LaunchNotice => ({
     type: "error",
@@ -562,10 +573,97 @@ describe("oneBoxAtATime", () => {
   })
 
   it("shows the next box once one could not be shown", async () => {
-    const { shown, tell } = boxes(() => Promise.reject(new Error("no window")))
+    const { shown, tell, failures } = boxes(() => Promise.reject(new Error("no window")))
     tell(failed(0))
     await settle()
     tell(failed(1))
+    await settle()
     expect(shown).toEqual([failed(0), failed(1)])
+    expect(failures).toEqual([new Error("no window"), new Error("no window")])
+  })
+
+  const question = (message: string): LaunchQuestion => ({
+    type: "info",
+    message,
+    detail: "…",
+    buttons: ["Open", "Close"],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  })
+
+  it("shows a question at once when no box is up, and gives its caller the button pressed", async () => {
+    const { shown, ask, close } = boxes()
+    const answer = ask(question("one"))
+    expect(shown).toEqual([question("one")])
+    await close(1)
+    expect(await answer).toBe(1)
+  })
+
+  it("keeps a question that comes while a box is up, and shows it once that closes", async () => {
+    const { shown, tell, ask, close, most } = boxes()
+    tell(failed(0))
+    const answer = ask(question("one"))
+    expect(shown).toEqual([failed(0)])
+    await close()
+    expect(shown).toEqual([failed(0), question("one")])
+    await close()
+    expect(await answer).toBe(0)
+    expect(most()).toBe(1)
+  })
+
+  it("shows a waiting question before it says how many failed", async () => {
+    const { shown, tell, ask, close, most } = boxes()
+    tell(failed(0))
+    tell(failed(1))
+    void ask(question("one"))
+    await close()
+    expect(shown).toEqual([failed(0), question("one")])
+    await close()
+    expect(shown).toEqual([failed(0), question("one"), more(1)])
+    expect(most()).toBe(1)
+  })
+
+  it("shows two waiting questions one after the other, each with its own answer", async () => {
+    const { shown, tell, ask, close, most } = boxes()
+    tell(failed(0))
+    const first = ask(question("one"))
+    const second = ask(question("two"))
+    await close()
+    await close(0)
+    await close(1)
+    expect(shown).toEqual([failed(0), question("one"), question("two")])
+    expect([await first, await second]).toEqual([0, 1])
+    expect(most()).toBe(1)
+  })
+
+  it("counts an error that comes while a question is up, and says so once it closes", async () => {
+    const { shown, tell, ask, close, most } = boxes()
+    void ask(question("one"))
+    tell(failed(0))
+    tell({ type: "info", message: "3 files dropped; opened the first", detail: "…" })
+    expect(shown).toEqual([question("one")])
+    await close()
+    expect(shown).toEqual([question("one"), more(1)])
+    expect(most()).toBe(1)
+  })
+
+  it("gives the caller undefined for a question that was not shown", async () => {
+    const { ask, close } = boxes()
+    const answer = ask(question("one"))
+    await close(undefined)
+    expect(await answer).toBeUndefined()
+  })
+
+  it("gives the caller a question's rejection, and shows the boxes that follow it", async () => {
+    const { shown, tell, ask, failures } = boxes((box) =>
+      box.message === "one" ? Promise.reject(new Error("no window")) : new Promise(() => {}),
+    )
+    const rejected = ask(question("one"))
+    tell(failed(0))
+    expect(await rejected.catch((error: unknown) => error)).toEqual(new Error("no window"))
+    await settle()
+    expect(shown).toEqual([question("one"), more(1)])
+    expect(failures).toEqual([])
   })
 })

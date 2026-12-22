@@ -315,6 +315,13 @@ if (firstInstance)
         log: (line: string) => console.error(line),
       }
       const cli = cliActions(cliDialogs)
+      const boxes = oneBoxAtATime(
+        (box) =>
+          appWindow.isDestroyed()
+            ? Promise.resolve(undefined)
+            : dialog.showMessageBox(appWindow, box).then(({ response }) => response),
+        (error) => console.error("The window could not show why a runbook did not open:", error),
+      )
       const serveTrust = Effect.gen(function* () {
         yield* serveCustomCa(trust, (line) => console.warn(line))
         const run = yield* FiberSet.makeRuntimePromise<EngineServed | FileSystem>()
@@ -397,18 +404,7 @@ if (firstInstance)
                 if (!appWindow.isDestroyed()) appWindow.webContents.reload()
               },
               keepFirst: firstLaunch.keep,
-              tell: oneBoxAtATime((notice) =>
-                appWindow.isDestroyed()
-                  ? Promise.resolve()
-                  : dialog
-                      .showMessageBox(appWindow, notice)
-                      .catch((error: unknown) =>
-                        console.error(
-                          "The window could not show why a runbook did not open:",
-                          error,
-                        ),
-                      ),
-              ),
+              tell: boxes.tell,
             }),
           ).pipe(
             Effect.scoped,
