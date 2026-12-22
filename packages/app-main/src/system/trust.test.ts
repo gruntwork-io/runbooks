@@ -220,6 +220,7 @@ describe("the custom CA setting", () => {
         Effect.provide(NodeFileSystemLive),
         Effect.provide(
           appEngine({
+            watch: "off",
             boilerplate: { path: "/app/resources/bin/boilerplate", whenMissing: "Reinstall." },
             previewParserWorker: "/app/main/previewParserWorker.js",
             boilerplateWasm: {
@@ -552,6 +553,7 @@ describe("the OS trust store, read again", () => {
 
   const appEngineWith = (trust: MainTrust, environment: Record<string, string> = {}) =>
     appEngine({
+      watch: "off",
       boilerplate: { path: "/app/resources/bin/boilerplate", whenMissing: "Reinstall." },
       previewParserWorker: "/app/main/previewParserWorker.js",
       boilerplateWasm: {

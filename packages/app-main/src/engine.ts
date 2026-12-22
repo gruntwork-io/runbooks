@@ -54,7 +54,7 @@ export interface AppEngineOptions {
   readonly appVersion: string
   readonly processEnvironment: Readonly<Record<string, string>>
   readonly liveEnvironment?: LiveEnvironment
-  readonly watch?: WatchMode
+  readonly watch: WatchMode
   readonly customCa?: Stream.Stream<CustomCaView>
   readonly systemTrust: SystemTrustShape
   readonly packaged: boolean
@@ -122,7 +122,7 @@ export const appEngine = (
       ...(options.liveEnvironment === undefined
         ? {}
         : { liveEnvironment: options.liveEnvironment }),
-      ...(options.watch === undefined ? {} : { watch: options.watch }),
+      watch: options.watch,
     }),
     options.customCa,
   ).pipe(

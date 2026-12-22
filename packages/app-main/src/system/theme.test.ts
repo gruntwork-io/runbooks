@@ -171,6 +171,7 @@ describe("the app's theme", () => {
         Effect.scoped,
         Effect.provide(
           appEngine({
+            watch: "off",
             systemTrust: unchangedSystemTrust,
             boilerplate: { path: "/app/resources/bin/boilerplate", whenMissing: "Reinstall." },
             previewParserWorker: "/app/main/previewParserWorker.js",

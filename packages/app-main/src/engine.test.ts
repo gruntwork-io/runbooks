@@ -100,7 +100,7 @@ const withClient = <A>(
 ): Promise<A> => {
   const {
     env = {},
-    watch,
+    watch = "off",
     packaged = true,
     cipherKey = 1,
     startsAt,
@@ -131,7 +131,7 @@ const withClient = <A>(
         packaged,
         plugins: { binDir: pluginBin(), lockFile: LOCK, whenMissing: PLUGINS_MISSING },
         sessionCipher: testSessionCipher({ key: cipherKey }),
-        ...(watch !== undefined && { watch }),
+        watch,
         ...(trash !== undefined && {
           trash: appTrash(() => Promise.reject(new Error("Not the test's trash.")), trash),
         }),

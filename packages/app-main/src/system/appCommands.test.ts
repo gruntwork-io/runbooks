@@ -26,6 +26,7 @@ const until = (holds: () => boolean) =>
 
 const engine = () =>
   appEngine({
+    watch: "off",
     systemTrust: unchangedSystemTrust,
     boilerplate: { path: "/app/resources/bin/boilerplate", whenMissing: "Reinstall." },
     previewParserWorker: "/app/main/previewParserWorker.js",
