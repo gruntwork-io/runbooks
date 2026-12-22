@@ -1,15 +1,8 @@
 import { Schema } from "effect"
-import {
-  BlockId,
-  CredentialError,
-  type CredentialRequest,
-  LeftOut,
-  Requirement,
-} from "@runbooks/blocks-core/contract"
+import { BlockId, CredentialError, LeftOut, Requirement } from "@runbooks/blocks-core/contract"
 import { IconName, PathKind } from "@runbooks/blocks-core/form"
-import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { cutText } from "../cut-text.ts"
-import { markedInvisible, markedOneLine, startMarkedWithin } from "../document/invisible.ts"
+import { markedOneLine, startMarkedWithin } from "../document/invisible.ts"
 import { TreeNode } from "../document/tree.ts"
 import { FieldChoices, Identity, Level, Method, ReachStatus, Target } from "./provider.ts"
 
@@ -247,90 +240,3 @@ export const CredentialAction = Schema.Union([
   Schema.TaggedStruct("SignOut", {}),
 ])
 export type CredentialAction = typeof CredentialAction.Type
-
-export const TRANSITIONS: {
-  readonly [S in CredentialStateTag]: ReadonlyArray<CredentialStateTag>
-} = {
-  Detecting: ["Found", "Ready", "ChoosingTarget", "SignedOut", "RequirementNotMet", "Unavailable"],
-  Found: ["Confirming", "SignedOut"],
-  Confirming: ["Ready", "ChoosingTarget", "SignedOut", "Detecting"],
-  SignedOut: ["SigningIn", "ChoosingTarget", "Detecting"],
-  SigningIn: [
-    "SigningIn",
-    "Ready",
-    "ChoosingTarget",
-    "RequirementNotMet",
-    "SignedOut",
-    "Switching",
-    "Unavailable",
-  ],
-  ChoosingTarget: [
-    "ChoosingTarget",
-    "SigningIn",
-    "SigningInTo",
-    "Ready",
-    "RequirementNotMet",
-    "SignedOut",
-  ],
-  RequirementNotMet: ["SigningIn", "Detecting", "SignedOut"],
-  Ready: ["Ready", "Expired", "ChoosingTarget", "SigningInTo", "Switching", "SignedOut"],
-  Switching: ["SigningIn", "Ready", "ChoosingTarget", "SignedOut", "Unavailable"],
-  SigningInTo: ["SigningInTo", "Ready", "ChoosingTarget", "SignedOut"],
-  Expired: ["SigningIn", "Detecting", "SignedOut"],
-  Unavailable: ["Detecting", "SignedOut"],
-}
-
-const encodeError = Schema.encodeSync(CredentialError)
-const decodeError = Schema.decodeSync(CredentialError)
-
-export const withWords = (
-  error: CredentialError,
-  words: Pick<CredentialError, "message"> &
-    Partial<Pick<CredentialError, "unmet" | "unmetMore" | "interaction">>,
-): CredentialError => decodeError({ ...encodeError(error), ...words })
-
-const LACKS = "The signed-in identity does not hold what the block requires."
-
-export function statusOf(state: CredentialState): BlockStatus {
-  switch (state._tag) {
-    case "Detecting":
-    case "Confirming":
-    case "SigningIn":
-    case "SigningInTo":
-      return { _tag: "Running" }
-    case "Found":
-    case "SignedOut":
-    case "ChoosingTarget":
-    case "Switching":
-      return { _tag: "Idle" }
-    case "Ready":
-      return { _tag: "Done", outcome: "success" }
-    case "RequirementNotMet":
-      return {
-        _tag: "Failed",
-        error: new CredentialError({
-          kind: "requirementNotMet",
-          message:
-            state.message === undefined
-              ? LACKS
-              : `${LACKS} The provider said: ${markedInvisible(state.message)}`,
-          unmet: state.unmet,
-          ...(state.unmetMore === undefined ? {} : { unmetMore: state.unmetMore }),
-        }),
-      }
-    case "Expired":
-      return {
-        _tag: "Failed",
-        error: new CredentialError({ kind: "expired", message: "The credential has expired." }),
-      }
-    case "Unavailable":
-      return {
-        _tag: "Failed",
-        error: withWords(state.error, { message: markedInvisible(state.error.message) }),
-      }
-  }
-}
-
-export function confirmsDetected(request: Pick<CredentialRequest, "pins">): boolean {
-  return Object.keys(request.pins).length === 0
-}
