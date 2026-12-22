@@ -648,6 +648,17 @@ describe("oneBoxAtATime", () => {
     expect(most()).toBe(1)
   })
 
+  it("shows a waiting question once the box before it could not be shown", async () => {
+    const { shown, tell, ask } = boxes((box) =>
+      box.type === "error" ? Promise.reject(new Error("no window")) : Promise.resolve(1),
+    )
+    tell(failed(0))
+    const answer = ask(question("one"))
+    await settle()
+    expect(shown).toEqual([failed(0), question("one")])
+    expect(await answer).toBe(1)
+  })
+
   it("gives the caller undefined for a question that was not shown", async () => {
     const { ask, close } = boxes()
     const answer = ask(question("one"))

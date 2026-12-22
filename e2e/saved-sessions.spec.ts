@@ -142,17 +142,16 @@ test.describe("Saved sessions", () => {
     "keeps the sessions 0.35 saved in v0 when it starts packaged, deletes their sign-ins, and says once where they are",
     { tag: "@packaged-only" },
     async ({ launch, userDataDir }) => {
-      const { dirs, credentials, kept } = writeV0Sessions(userDataDir)
+      const { dirs, credentials, signIn, kept } = writeV0Sessions(userDataDir)
+      const answerInTime = async (app: ElectronApplication) => {
+        await answerMessageBoxes(app)
+        expect(
+          fs.existsSync(credentials),
+          "the dialog was replaced before the app could show one",
+        ).toBe(true)
+      }
 
-      const first = await launch({
-        atLaunch: async (app) => {
-          await answerMessageBoxes(app)
-          expect(
-            fs.existsSync(credentials),
-            "the dialog was replaced before the app could show one",
-          ).toBe(true)
-        },
-      })
+      const first = await launch({ atLaunch: answerInTime })
       await expect(first.page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
 
       await expect.poll(() => openedPaths(first.app)).toEqual([dirs])
@@ -163,11 +162,15 @@ test.describe("Saved sessions", () => {
       expectKept(kept)
       await first.app.close()
 
-      const second = await launch({ atLaunch: answerMessageBoxes })
+      fs.mkdirSync(path.dirname(signIn), { recursive: true })
+      fs.writeFileSync(signIn, "{}")
+      const second = await launch({ atLaunch: answerInTime })
       await expect(second.page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
-      // Past the page's first load, which is when the message would show.
+      await expect.poll(() => fs.existsSync(credentials)).toBe(false)
+      // Past the delete, which is when the message would show.
       await second.page.waitForTimeout(1_000)
       expect(await shownBoxes(second.app)).toEqual([])
+      expectKept(kept)
     },
   )
 })

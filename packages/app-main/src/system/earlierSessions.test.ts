@@ -11,6 +11,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs"
@@ -360,6 +361,33 @@ describe("the sessions an earlier version saved", () => {
     expect(asked).toHaveLength(1)
   })
 
+  it.skipIf(process.getuid?.() === 0)(
+    "keeps the sessions and says once where they are while a sign-in folder can't be emptied",
+    async () => {
+      writeEarlier()
+      const before = keptIn()
+      const locked = path.join(credentials(), "s-1", "azure")
+      chmodSync(locked, 0o500)
+
+      try {
+        await start()
+
+        expect(existsSync(path.join(locked, "msal_token_cache.json"))).toBe(true)
+        expect(keptIn()).toEqual(before)
+        expect(asked).toHaveLength(1)
+        expect(log).toHaveLength(1)
+        expect(log[0]).toContain("could not delete the sign-in files")
+      } finally {
+        chmodSync(locked, 0o700)
+      }
+      await start()
+
+      expect(existsSync(credentials())).toBe(false)
+      expect(keptIn()).toEqual(before)
+      expect(asked).toHaveLength(1)
+    },
+  )
+
   describe("the message that says where they are", () => {
     it("names the full path of the sessions' folder, with a button that opens it", async () => {
       writeEarlier()
@@ -377,6 +405,16 @@ describe("the sessions an earlier version saved", () => {
           noLink: true,
         },
       ])
+      expect(opened).toEqual([dirs()])
+    })
+
+    it("writes a character a reader doesn't see in the path as its code point", async () => {
+      userData = path.join(scratch, "run\u202ebooks")
+      writeSessions()
+
+      await start(press(0))
+
+      expect(asked[0]?.detail).toContain(path.join(scratch, "run[U+202E]books", "v0"))
       expect(opened).toEqual([dirs()])
     })
 
@@ -527,6 +565,35 @@ describe("the sessions an earlier version saved", () => {
       expect(opened).toEqual([dirs()])
       expect(log).toHaveLength(1)
       expect(log[0]).toContain(`could not record in ${path.join(userData, "v1")}`)
+    })
+
+    it("shows only once the sign-ins are deleted, so quitting while it is up keeps none", async () => {
+      writeEarlier()
+      const signIns: boolean[] = []
+
+      await start({
+        answer: () => {
+          signIns.push(existsSync(credentials()))
+          return Promise.resolve(1)
+        },
+      })
+
+      expect(signIns).toEqual([false])
+    })
+
+    it("is recorded by the time the folder opens, in a folder only the person can read", async () => {
+      writeSessions()
+      const modes: number[] = []
+      const looking = FolderOpener.of({
+        open: () =>
+          Effect.sync(() => {
+            if (existsSync(record())) modes.push(statSync(path.dirname(record())).mode & 0o777)
+          }),
+      })
+
+      await start({ ...press(0), folderOpener: looking })
+
+      expect(modes).toEqual([0o700])
     })
 
     it("logs why the folder could not be opened", async () => {
