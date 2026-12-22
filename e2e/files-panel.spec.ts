@@ -658,13 +658,14 @@ test("generated files follow changes made to the folder outside the app, and not
   await treeItem(page, "config").click()
   const panel = page.getByRole("complementary", { name: "Files" })
   await panel.evaluate((shown) => {
-    shown.scrollTop = 200
+    const viewer = shown.querySelector(".files-viewer-scroll")
+    if (viewer) viewer.scrollTop = 200
     const file = shown.querySelector('[data-testid="code-file-long.txt"] .files-text')
     if (file) getSelection()?.selectAllChildren(file)
   })
   const still = () =>
     panel.evaluate((shown) => ({
-      scrolled: shown.scrollTop,
+      scrolled: shown.querySelector(".files-viewer-scroll")?.scrollTop,
       selected: getSelection()?.toString().length,
       focused: document.activeElement?.getAttribute("aria-label"),
       open: Array.from(shown.querySelectorAll('[aria-expanded="true"][role="treeitem"]'), (item) =>
@@ -719,7 +720,8 @@ test("a generated file changed, or renamed, outside the app leaves what is selec
   await panel.evaluate((shown) => {
     const file = shown.querySelector('[data-testid="code-file-long.txt"] .files-text')
     if (file) getSelection()?.selectAllChildren(file)
-    shown.scrollTop = 600
+    const viewer = shown.querySelector(".files-viewer-scroll")
+    if (viewer) viewer.scrollTop = 600
   })
   const still = () =>
     panel.evaluate((shown) => ({
@@ -750,4 +752,100 @@ test("a generated file changed, or renamed, outside the app leaves what is selec
   }
   await expect(panelText(page, "4 files generated")).toBeVisible(ON_DISK)
   await expect(panel.getByRole("alert")).toHaveCount(0)
+})
+
+function moveFiles(from: string, to: string): void {
+  fs.mkdirSync(to, { recursive: true })
+  for (const name of fs.readdirSync(from)) fs.renameSync(path.join(from, name), path.join(to, name))
+}
+
+test("generated files keep the open folders, the selected file and the scrolling through a failed read, and through being gone and back", async ({
+  launch,
+}) => {
+  const { page } = await open(launch)
+  await generate(page)
+  await expect(panelText(page, "3 files generated")).toBeVisible({ timeout: 20_000 })
+  const folder = await generatedFolder(page)
+  writeFiles(
+    path.join(folder, "many"),
+    Object.fromEntries(Array.from({ length: 60 }, (_, at) => [`${100 + at}.txt`, `file ${at}\n`])),
+  )
+  fs.writeFileSync(path.join(folder, "long.txt"), linesOf("a line to scroll past", 4_000))
+  await expect(panelText(page, "64 files generated")).toBeVisible(ON_DISK)
+
+  await treeItem(page, "many").click()
+  await treeItem(page, "130.txt").click()
+  const panel = page.getByRole("complementary", { name: "Files" })
+  const place = () =>
+    panel.evaluate((shown) => {
+      const scrolled = (selector: string) =>
+        Math.round(shown.querySelector(selector)?.scrollTop ?? -1)
+      return {
+        viewer: scrolled(".files-generated .files-viewer-scroll"),
+        tree: scrolled(".files-generated .files-tree-scroll"),
+        open: Array.from(
+          shown.querySelectorAll('[aria-expanded="true"][role="treeitem"]'),
+          (item) => item.getAttribute("aria-label"),
+        ),
+        selected: shown.querySelector('[aria-selected="true"]')?.getAttribute("aria-label"),
+      }
+    })
+  await panel.evaluate((shown) => {
+    for (const [selector, top] of [
+      [".files-generated .files-viewer-scroll", 700],
+      [".files-generated .files-tree-scroll", 500],
+    ] as const) {
+      const scroller = shown.querySelector(selector)
+      if (scroller) scroller.scrollTop = top
+    }
+  })
+  const before = await place()
+  expect(before.viewer).toBeGreaterThan(0)
+  expect(before.tree).toBeGreaterThan(0)
+  expect(before).toMatchObject({ open: ["many"], selected: "130.txt" })
+
+  const list = page.getByTestId("filetree-generated")
+  try {
+    fs.chmodSync(folder, 0o000)
+    await expect(panel.getByRole("alert")).toContainText("could not be listed", ON_DISK)
+    await expect(list).toBeHidden()
+  } finally {
+    fs.chmodSync(folder, 0o755)
+  }
+  await expect(panelText(page, "64 files generated")).toBeVisible(ON_DISK)
+  expect(await place()).toEqual(before)
+
+  const away = path.join(tmpDir, "away")
+  moveFiles(folder, away)
+  await expect(page.getByRole("button", { name: "Show generated files" })).toBeVisible(ON_DISK)
+  await expect(list).toBeHidden()
+  moveFiles(away, folder)
+  await expect(panelText(page, "64 files generated")).toBeVisible(ON_DISK)
+  expect(await place()).toEqual(before)
+})
+
+test("a session opened again, which had generated files, goes on reading a folder that holds none", async ({
+  launch,
+}) => {
+  let { app, page } = await open(launch)
+  await run(page, "capture", "Captured")
+  await expect(panelText(page, "1 file generated")).toBeVisible({ timeout: 20_000 })
+  const label = await page
+    .getByRole("button", { name: /^Copy full path/ })
+    .filter({ visible: true })
+    .getAttribute("aria-label")
+  const folder = label?.replace(/^Copy full path: /, "") ?? ""
+  expect(filesOnDisk(folder)).toEqual(["logs/run.log"])
+  await app.close()
+  const away = path.join(tmpDir, "away")
+  moveFiles(folder, away)
+
+  ;({ app, page } = await open(launch, { resumed: true }))
+  await expect(
+    page.getByText("Files generated by blocks and cloned repositories will appear here."),
+  ).toBeAttached({ timeout: 20_000 })
+  await expect(page.getByRole("treeitem")).toHaveCount(0)
+  await page.waitForTimeout(TWO_READS)
+  moveFiles(away, folder)
+  await expect(panelText(page, "1 file generated")).toBeVisible(ON_DISK)
 })

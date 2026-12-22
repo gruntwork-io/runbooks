@@ -6,7 +6,8 @@ import {
   type SessionId,
 } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
-import type { LiveStore } from "../live.ts"
+import type { Live, LiveStore } from "../live.ts"
+import { within } from "./pendingText.ts"
 import { makeRereadStore, POLL_MILLIS, type RereadStore } from "./reread.ts"
 import { unmarked } from "./review.ts"
 
@@ -19,6 +20,13 @@ export const holdsFiles = (read: GeneratedRead): boolean =>
   read._tag === "Read"
     ? read.generated.files.length > 0
     : read._tag === "Failed" && read.hadFiles === true
+
+const wroteInto = (blocks: Live["blocks"], folder: string): boolean =>
+  Array.from(blocks.values()).some(
+    (view) =>
+      view.class === "task" &&
+      view.files?.some(({ path }) => within(folder, path) !== undefined) === true,
+  )
 
 const sameGenerated = Schema.toEquivalence(GeneratedFiles)
 
@@ -70,19 +78,21 @@ export const makeGeneratedStore = (
   everyMillis: number = POLL_MILLIS,
 ): GeneratedStore => {
   const reviewing = new Set<ReadonlyArray<ReviewedFile>>()
+  let hadFiles = false
   const answered = (answer: GeneratedRead): GeneratedRead => {
     const shown = store.get()
     let next = answer
-    if (next._tag === "Read")
+    if (next._tag === "Read") {
+      hadFiles ||= holdsFiles(next) || wroteInto(live.get().blocks, next.generated.folder)
       next = { ...next, generated: Array.from(reviewing).reduce(unmarked, next.generated) }
-    else if (next._tag === "Failed" && holdsFiles(shown)) next = { ...next, hadFiles: true }
+    } else if (next._tag === "Failed" && holdsFiles(shown)) next = { ...next, hadFiles: true }
     return sameRead(shown, next) ? shown : next
   }
   const store = makeRereadStore<GeneratedRead>(
     { _tag: "Reading" },
     Effect.map(readGenerated(engine, session), answered),
     live,
-    { everyMillis, when: (last) => last._tag === "Failed" || holdsFiles(last) },
+    { everyMillis, when: (last) => last._tag === "Failed" || hadFiles },
   )
   return {
     get: store.get,

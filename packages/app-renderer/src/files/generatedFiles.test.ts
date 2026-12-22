@@ -263,7 +263,7 @@ const writes = (live: ReturnType<typeof makeLiveStore>, status: string) =>
   live.set({ blocks: blocksOf(view("gen", { status: { _tag: status } })) })
 
 describe("the generated folder read on a timer", () => {
-  it("is read again only while it holds files, and not once the store stops", async () => {
+  it("is read again once it has held files, also while it holds none, and not once the store stops", async () => {
     const clock = timers()
     let answer = holding()
     try {
@@ -282,20 +282,77 @@ describe("the generated folder read on a timer", () => {
 
             answer = holding()
             yield* until(() => filesShown(store.get())?.length === 0)
-            yield* several
-            expect(clock.running()).toBe(0)
-            const idle = asked()
-            yield* several
-            expect(asked()).toBe(idle)
+            const empty = asked()
+            yield* until(() => asked() >= empty + 3)
+            expect([clock.running(), clock.started()]).toEqual([1, 1])
 
-            answer = holding(text("a.txt"))
-            writes(live, "Idle")
-            yield* until(() => asked() >= idle + 3)
+            answer = holding(text("b.txt"))
+            yield* until(() => filesShown(store.get())?.[0] === "b.txt")
             halt()
             expect(clock.running()).toBe(0)
             const stopped = asked()
             yield* several
             expect(asked()).toBe(stopped)
+          }),
+      )
+    } finally {
+      clock.restore()
+    }
+  })
+
+  const wrote = (path: string, change = "created") =>
+    blocksOf(view("gen", { files: [{ path, change }] }))
+
+  it.each(["created", "deleted"])(
+    "is read again where a block's files say it had some, one %s, though it holds none, as a session opened again",
+    async (change) => {
+      let answer = holding()
+      await following(
+        () => answer,
+        EVERY,
+        ({ store, live, asked }) =>
+          Effect.gen(function* () {
+            yield* several
+            expect(asked()).toBe(1)
+            live.set({ blocks: wrote(`${FOLDER}/a.txt`, change) })
+            yield* until(() => asked() >= 4)
+            answer = holding(text("b.txt"))
+            yield* until(() => filesShown(store.get())?.[0] === "b.txt")
+          }),
+      )
+    },
+  )
+
+  it("is read again where the block's files are known before the first read", async () => {
+    const main = fakeMain(() => holding())
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const engine = yield* makeEngineClient(main.bridge)
+          const live = makeLiveStore()
+          live.set({ blocks: wrote(`${FOLDER}/logs/run.log`) })
+          const store = makeGeneratedStore(engine, SESSION, live, EVERY)
+          yield* Effect.acquireRelease(Effect.sync(store.start), (stop) => Effect.sync(stop))
+          yield* until(() => main.asked.length >= 3)
+        }),
+      ).pipe(Effect.timeout("4 seconds")),
+    )
+  })
+
+  it("has no timer in a session that never had any, whatever its blocks wrote elsewhere", async () => {
+    const clock = timers()
+    try {
+      await following(
+        () => holding(),
+        EVERY,
+        ({ live, asked }) =>
+          Effect.gen(function* () {
+            yield* several
+            live.set({ blocks: wrote("/work/3fa85f64/infra/main.tf") })
+            yield* several
+            live.set({ blocks: wrote(`${FOLDER}-other/a.txt`) })
+            yield* several
+            expect([asked(), clock.started()]).toEqual([3, 0])
           }),
       )
     } finally {
@@ -340,7 +397,7 @@ describe("the generated folder read on a timer", () => {
     )
   })
 
-  it("says it showed files through one failure after another, until a read finds none, which ends the timer", async () => {
+  it("says it showed files through one failure after another, until a read finds none, and goes on reading", async () => {
     const clock = timers()
     let answer: unknown = holding(text("a.txt"))
     try {
@@ -360,11 +417,10 @@ describe("the generated folder read on a timer", () => {
             }
             answer = holding()
             yield* until(() => filesShown(store.get())?.length === 0)
-            expect(clock.running()).toBe(0)
+            expect(clock.running()).toBe(1)
 
             answer = fails(UNREADABLE)
             const before = asked()
-            store.refresh()
             yield* until(() => asked() >= before + 3)
             expect(store.get()).toEqual({ _tag: "Failed", message: UNREADABLE.message })
           }),
