@@ -36,6 +36,32 @@ describe("pageMessageOf", () => {
       expect([data, pageMessageOf(data, DECLARED)]).toEqual([data, undefined])
   })
 
+  it("cuts a long name in each message that quotes one", () => {
+    const long = "n".repeat(600)
+    const cut = `${"n".repeat(59)}…`
+    const errorOf = (data: unknown) => pageMessageOf(data, [long])
+    const set = (value: unknown, name = long) => ({
+      type: "runbooks:set-outputs",
+      outputs: { [name]: value },
+    })
+    expect(errorOf(set("x", `${long}x`))).toEqual({
+      kind: "invalid",
+      error: `The page set output "${cut}", which the block's outputs prop doesn't list.`,
+    })
+    expect(errorOf(set(42))).toEqual({
+      kind: "invalid",
+      error: `The page set output "${cut}" to a number. Outputs must be strings.`,
+    })
+    expect(errorOf(set("x".repeat(MAX_OUTPUT_LENGTH + 1)))).toEqual({
+      kind: "invalid",
+      error: `The page set output "${cut}" to more than 65536 characters.`,
+    })
+    expect(errorOf({ type: `runbooks:${long}` })).toEqual({
+      kind: "invalid",
+      error: `The page sent an unknown message type, "runbooks:${"n".repeat(50)}…".`,
+    })
+  })
+
   it("refuses a message it can't take, whole, and says why", () => {
     const refused = (data: unknown, declared: ReadonlyArray<string> = DECLARED) =>
       pageMessageOf(data, declared)

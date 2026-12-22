@@ -973,6 +973,77 @@ tests:
     expect(seen.runs).toBe(0)
   })
 
+  it("cuts a long field name in the reason a step fails or waits, and in why a test's input isn't taken", async () => {
+    const [missing, listed, unknown, empty] = ["m", "l", "u", "e"].map((letter) =>
+      letter.repeat(200),
+    )
+    const cut = (letter: string) => `${letter.repeat(60)}…`
+    runbook(
+      [
+        `<Form id="cfg">\n\`\`\`yaml\n- name: ${missing}\n  type: string\n  required: true\n- name: ${listed}\n  type: list\n\`\`\`\n</Form>`,
+        `<Form id="opt">\n\`\`\`yaml\n- name: ${empty}\n  type: string\n\`\`\`\n</Form>`,
+        `<Script id="use" inputsId="opt" env={{ ID: "{{ .inputs.${empty} }}" }} />`,
+        '<Push id="publish" />',
+        '<Ask id="ask" />',
+      ].join("\n\n"),
+      [
+        "version: 1",
+        "tests:",
+        "  - name: form",
+        "    steps: [{ block: cfg }]",
+        "  - name: waits",
+        "    steps: [{ block: use }]",
+        "  - name: invalid",
+        `    inputs: { cfg.${listed}: abc }`,
+        "    steps: [{ block: cfg }]",
+        "  - name: unknown",
+        `    inputs: { cfg.${unknown}: x }`,
+        "  - name: ready",
+        "    steps: [{ block: publish, expect: ready }]",
+        "  - name: run",
+        "    steps: [{ block: ask }]",
+        "",
+      ].join("\n"),
+    )
+    const own = {
+      ...script,
+      fields: () =>
+        Effect.succeed(
+          toyFormSpec([{ name: "t".repeat(200), type: "string" as const, required: true }]),
+        ),
+    }
+    const { stdout } = await runCliForTest(["test", "rb", "--output", "json"], {
+      registry: {
+        ...REGISTRY,
+        Push: { ...own, name: "Push", effects: ["process", "push"] },
+        Ask: { ...own, name: "Ask" },
+      },
+      cwd: folder.path,
+    })
+    const messages = Object.fromEntries(
+      decodeReport(JSON.parse(stdout)).runbooks[0]!.tests.map((t) => [t.name, t.message]),
+    )
+    expect(messages["form"]).toContain(`Needs input: ${cut("m")}`)
+    expect(messages["waits"]).toContain(`Waiting for a value for ${cut("e")} in opt`)
+    expect(messages["invalid"]).toContain(`The test's input cfg.${cut("l")} is invalid: `)
+    expect(messages["unknown"]).toStartWith(`inputs cfg.${cut("u")}: `)
+    expect(messages["ready"]).toContain(`Needs input: ${cut("t")}`)
+    expect(messages["run"]).toContain(`Needs input: ${cut("t")}`)
+    for (const message of Object.values(messages)) expect(message).not.toMatch(/([mluet])\1{60}/)
+  })
+
+  it("cuts a long field name in why a form the test doesn't name is left as it is", async () => {
+    runbook(
+      `<Form id="cfg">\n\`\`\`yaml\n- name: ${"m".repeat(200)}\n  type: string\n  required: true\n\`\`\`\n</Form>`,
+      "version: 1\ntests:\n  - name: left\n",
+    )
+    const { stdout } = await runTest(["rb", "--output", "json"])
+    const [step] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests[0]!.steps
+    expect(step!.message).toBe(
+      `Left as it is: the test's inputs don't name it, and it needs ${"m".repeat(60)}…. A block that reads it waits for it.`,
+    )
+  })
+
   it("names each input its field holds invalid, and why, in the step of the form or of a block that waits for it", async () => {
     runbook(
       [
