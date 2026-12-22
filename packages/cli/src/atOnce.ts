@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { Effect, Layer } from "effect"
@@ -12,7 +12,20 @@ export interface AtOnce {
   readonly folders: Set<string>
 }
 
-/** The file system, each temporary folder it makes in `folders` until it removes it. */
+// Bun's rmSync can return with no error and the folder still there, when something else deletes in it too, such as a stop under way.
+export function removeAtOnce(folders: Iterable<string>, withinMillis: number): void {
+  const by = Date.now() + withinMillis
+  let left = [...folders]
+  do {
+    for (const folder of left)
+      try {
+        rmSync(folder, { recursive: true, force: true })
+      } catch {}
+    left = left.filter((folder) => existsSync(folder))
+  } while (left.length > 0 && Date.now() < by)
+}
+
+/** The file system, each temporary folder it makes in `folders` until it is gone. */
 export const recordingFolders = (folders: Set<string>) =>
   Layer.effect(
     FileSystem,
@@ -30,7 +43,11 @@ export const recordingFolders = (folders: Set<string>) =>
             catch: (cause) => new FileWriteError({ path: prefix, cause }),
           }),
         rm: (target, options) =>
-          Effect.tap(files.rm(target, options), () => Effect.sync(() => folders.delete(target))),
+          Effect.tap(files.rm(target, options), () =>
+            Effect.sync(() => {
+              if (!existsSync(target)) folders.delete(target)
+            }),
+          ),
       }),
     ),
   )

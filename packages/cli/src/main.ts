@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { rmSync, writeSync } from "node:fs"
+import { writeSync } from "node:fs"
 import { constants, tmpdir } from "node:os"
 import path from "node:path"
 import { Effect, Layer } from "effect"
@@ -17,7 +17,7 @@ import { nodeWasmRuntime } from "@runbooks/platform-node/layers/NodeWasmRuntime"
 import { ProcessEnvironmentLive } from "@runbooks/platform-node/layers/ProcessEnvironment"
 import { wasmBoilerplate } from "@runbooks/platform-node/layers/WasmBoilerplate"
 import { appVersion } from "./appVersion.ts" with { type: "macro" }
-import { type AtOnce, recordingFolders } from "./atOnce.ts"
+import { type AtOnce, recordingFolders, removeAtOnce } from "./atOnce.ts"
 import { runCli } from "./cli.ts"
 import {
   cliCredentialProviders,
@@ -83,6 +83,8 @@ const stoppedAtOnce = (command: AtOnce["command"]): string =>
     ? "Stopped at once: any script still running was killed.\n"
     : "Stopped at once.\n"
 
+const REMOVING_MILLIS = 1_000
+
 const onSignal = (signal: "SIGINT" | "SIGTERM") => {
   const stop = onStop
   onStop = undefined
@@ -91,13 +93,7 @@ const onSignal = (signal: "SIGINT" | "SIGTERM") => {
   try {
     writeSync(2, stoppedAtOnce(atOnce.command))
   } catch {}
-  for (const folder of atOnce.folders) {
-    try {
-      rmSync(folder, { recursive: true, force: true, maxRetries: 3 })
-    } catch {
-      // A folder that can't be removed doesn't hold up the exit.
-    }
-  }
+  removeAtOnce(atOnce.folders, REMOVING_MILLIS)
   process.exit(
     typeof process.exitCode === "number" ? process.exitCode : 128 + constants.signals[signal],
   )

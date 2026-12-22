@@ -477,6 +477,33 @@ describe("stopping runbooks test at once, in the middle of a step", () => {
 
   const startsWith = (prefix: string) => (name: string) => name.startsWith(prefix)
 
+  it("leaves nothing when the second signal comes while the first stop removes a test case's folder", async () => {
+    for (const round of [1, 2, 3]) {
+      const at = path.join(folder.path, String(round))
+      mkdirSync(at)
+      const run = launch("command/testdata/stop", at, (runbook) =>
+        writeFileSync(
+          path.join(runbook, "scripts/sleeps.sh"),
+          `#!/bin/bash
+for at in $(seq 60); do mkdir -p "many/$at"; (cd "many/$at" && touch $(seq 40)); done
+pwd > "$PIDS_FILE.folder"
+echo $$ > "$PIDS_FILE"
+exec sleep 300
+`,
+        ),
+      )
+      await until("the script", () => run.held().length === 1)
+      const many = path.join(readFileSync(path.join(at, "pids.folder"), "utf8").trim(), "many")
+      const made = readdirSync(many).map((name) => path.join(many, name))
+      expect(made).toHaveLength(60)
+      run.cli.kill("SIGINT")
+      await until("the removal to start", () => !made.every((each) => existsSync(each)))
+      run.cli.kill("SIGINT")
+      await run.exited
+      expect({ round, left: run.folders() }).toEqual({ round, left: [] })
+    }
+  }, 120_000)
+
   it("leaves no variables and no copy of a template when it is stopped while the template renders", async () => {
     const run = launch("template/testdata/generate", folder.path, (runbook) => {
       const loop = "{{ range until 3000 }}"

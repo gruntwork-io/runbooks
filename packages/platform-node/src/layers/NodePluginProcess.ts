@@ -144,7 +144,7 @@ const makeRunFolder = ({ runDir, runFolders }: PluginProcessConfig): Effect.Effe
 const removeFolder = (folder: string, runFolders: Set<string> | undefined): Effect.Effect<void> =>
   Effect.callback((resume) => {
     rm(folder, { recursive: true, force: true }, (error) => {
-      if (error === null) runFolders?.delete(folder)
+      if (error === null && !existsSync(folder)) runFolders?.delete(folder)
       resume(Effect.void)
     })
   })
