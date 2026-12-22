@@ -7,6 +7,7 @@ import {
   TaskFailed,
 } from "@runbooks/blocks-core/contract"
 import { joinedPath } from "../boilerplate/formSpec.ts"
+import { separatorOf } from "./folderInside.ts"
 import { gitFolderPartReal } from "../git/git-folder.ts"
 import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
 import { sameAsWritten } from "./sameFile.ts"
@@ -57,7 +58,7 @@ const checkPlace = (
   })
 
 /** Windows refuses a write over a read-only file with EPERM, where POSIX gives EACCES. */
-const isPermissionDenied = (cause: unknown): boolean =>
+export const isPermissionDenied = (cause: unknown): boolean =>
   Predicate.isObject(cause) && (cause["code"] === "EACCES" || cause["code"] === "EPERM")
 
 const copyOver = (fs: FileSystemShape, from: string, to: string) =>
@@ -74,12 +75,17 @@ const copyOver = (fs: FileSystemShape, from: string, to: string) =>
 const writeFiles = (
   fs: FileSystemShape,
   folder: string,
+  files: ReadonlySet<string>,
   into: string,
   naming: Naming,
 ): Stream.Stream<TaskEvent<never>, TaskError> =>
   fs.walk(folder).pipe(
     Stream.mapError(() => failed(`Runbooks could not read the files ${naming.renderer} rendered.`)),
-    Stream.filter((entry) => !entry.isDirectory),
+    Stream.filter(
+      (entry) =>
+        !entry.isDirectory &&
+        (!entry.isFile || files.has(entry.relativePath.split(separatorOf(folder)).join("/"))),
+    ),
     Stream.mapEffect(
       Effect.fnUntraced(function* (entry): Effect.fn.Return<TaskEvent<never>, TaskError> {
         const name = naming.shown(entry.relativePath)
@@ -146,7 +152,7 @@ export const writeRendered = (
       const fs = yield* FileSystem
       const written: string[] = []
       return Stream.concat(
-        writeFiles(fs, rendered.folder, into, naming).pipe(
+        writeFiles(fs, rendered.folder, new Set(rendered.files), into, naming).pipe(
           Stream.tap((event) =>
             Effect.sync(() => {
               if (event._tag === "File") written.push(event.path)

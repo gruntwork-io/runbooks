@@ -85,6 +85,8 @@ function drawn(
         instructionMode: false,
         runbookWidth: null,
         askAboutGeneratedFiles: true,
+        autoAccept: true,
+        editedFiles: "template",
         caBundleFile: null,
         proxy: null,
         agentAccess: false,

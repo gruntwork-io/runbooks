@@ -1,4 +1,4 @@
-import { ChevronDown, ListChecks, SquareTerminal } from "lucide-react"
+import { ChevronDown, ListChecks, SquareTerminal, Zap } from "lucide-react"
 import { useRef, useSyncExternalStore } from "react"
 import {
   DropdownMenu,
@@ -12,7 +12,15 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@runbooks/ui/dropdown-menu"
-import { type Action, HEADER_MENU_SECTIONS, INSTRUCTION_MODE_NAME, THEMES } from "./commands.ts"
+import {
+  type Action,
+  AUTO_ACCEPT_NAME,
+  EDITED_FILES,
+  EDITED_FILES_NAME,
+  HEADER_MENU_SECTIONS,
+  INSTRUCTION_MODE_NAME,
+  THEMES,
+} from "./commands.ts"
 import { shortcutOf } from "./shortcut.ts"
 import type { WindowCommands } from "./windowCommands.ts"
 
@@ -102,6 +110,35 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
           <ListChecks className="size-4" />
           {INSTRUCTION_MODE_NAME}
         </DropdownMenuCheckboxItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel>Template changes</DropdownMenuLabel>
+        <DropdownMenuCheckboxItem
+          checked={settings?.autoAccept === true}
+          disabled={settings === undefined}
+          onCheckedChange={(checked) => now.changeSettings({ autoAccept: checked })}
+        >
+          <Zap className="size-4" />
+          {AUTO_ACCEPT_NAME}
+        </DropdownMenuCheckboxItem>
+        <DropdownMenuLabel className="pt-2">{EDITED_FILES_NAME}</DropdownMenuLabel>
+        <DropdownMenuRadioGroup
+          aria-label={EDITED_FILES_NAME}
+          value={settings?.editedFiles ?? ""}
+          onValueChange={(value) => {
+            const choice = EDITED_FILES.find((each) => each.value === value)
+            if (choice !== undefined) now.changeSettings({ editedFiles: choice.value })
+          }}
+        >
+          {EDITED_FILES.map(({ value, name, icon: Icon, isDefault }) => (
+            <DropdownMenuRadioItem key={value} value={value} disabled={settings === undefined}>
+              <Icon className="size-4" />
+              {name}
+              {isDefault === true && (
+                <DropdownMenuShortcut className="tracking-normal">default</DropdownMenuShortcut>
+              )}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>
   )

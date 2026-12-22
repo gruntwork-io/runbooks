@@ -720,6 +720,46 @@ describe("a tenant role whose id reads a sensitive input (AzureAuth's tenants)",
       return yield* Effect.die(new Error("the rows were never checked"))
     })
 
+  const askedToDeploy = (
+    after: (rb: EnvSession, approve: ReturnType<typeof confirm>) => ReturnType<UseEnvSession<void>>,
+  ) =>
+    withCloud(
+      runbook,
+      { cloud: provider },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.submit("config")
+          yield* rb.until("tenants", "Found")
+          yield* rb.act("tenants", { _tag: "Confirm" })
+          yield* rb.until("tenants", "Ready")
+          const result = yield* asAgent(rb.submit("deploy"))
+          if (result._tag !== "AwaitingApproval") throw new Error(`Not awaiting: ${result._tag}`)
+          yield* after(rb, confirm(result.approval))
+        }),
+      { extra: { reach: () => Effect.never }, agents: true },
+    )
+
+  it("starts an agent's run on Approve with the role id asked for, though the provider has not checked it", async () => {
+    await askedToDeploy((rb, approve) =>
+      Effect.gen(function* () {
+        yield* approve
+        yield* rb.wait("deploy")
+        expect(rb.envOf("deploy")).toMatchObject({ TENANT_PROD: HELD })
+      }),
+    )
+  })
+
+  it("withdraws an agent's approval, starting nothing, once a sensitive role id changes while the provider has not checked it", async () => {
+    await askedToDeploy((rb, approve) =>
+      Effect.gen(function* () {
+        yield* rb.set("config", { acct: "acct-OTHER-9876543210" })
+        yield* rb.submit("config")
+        expect(Exit.isFailure(yield* Effect.exit(approve))).toBe(true)
+        expect(rb.printedBy("deploy")).toBeUndefined()
+      }),
+    )
+  })
+
   it("checks the tenant with the real id, shows its row masked, and gives a run the real id in its variable", async () => {
     asked.length = 0
     let read = ""

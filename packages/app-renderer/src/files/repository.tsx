@@ -4,23 +4,50 @@ import { AllFilesTab } from "./allFilesTab.tsx"
 import { ChangedFiles } from "./changedFiles.tsx"
 import { CheckoutLine, RepositoryChoice } from "./checkout.tsx"
 import { FolderPath } from "./copy.tsx"
+import { PendingTab, useKeptCountWithin, useKeptWithin, usePendingSummary } from "./pending.tsx"
+import { heldTitle } from "./pendingText.ts"
 import type { ChangesRead, InfoRead, RepositoriesRead } from "./repositories.ts"
 
-export type Tab = "all" | "changed"
+export type Tab = "all" | "changed" | "pending"
 
 export type Shown = NonNullable<Extract<RepositoriesRead, { readonly _tag: "Read" }>["shown"]>
 
-export function Counted({ label, count }: { readonly label: string; readonly count: number }) {
+export function Counted({
+  label,
+  count,
+  tone,
+  title,
+}: {
+  readonly label: string
+  readonly count: number
+  readonly tone?: "held" | undefined
+  readonly title?: string | undefined
+}) {
   return (
     <>
       {label}
       {count > 0 ? (
         <>
           {" "}
-          <span className="files-badge">{count}</span>
+          <span className="files-badge" data-tone={tone} title={title}>
+            {count}
+          </span>
         </>
       ) : null}
     </>
+  )
+}
+
+export function PendingLabel() {
+  const summary = usePendingSummary()
+  const title = heldTitle(summary)
+  return (
+    <Counted
+      label="Pending"
+      count={summary.count}
+      tone={title === undefined ? undefined : "held"}
+      title={title}
+    />
   )
 }
 
@@ -35,6 +62,7 @@ export function RepositoryView({
   tab,
   onTab,
   onChoose,
+  roots,
 }: {
   readonly engine: EngineClient
   readonly session: SessionId
@@ -44,10 +72,13 @@ export function RepositoryView({
   readonly tab: Tab
   readonly onTab: (tab: Tab) => void
   readonly onChoose: (block: Repository["block"]) => void
+  readonly roots: ReadonlyArray<string>
 }) {
   const { repository, changes } = shown
+  const kept = useKeptWithin(repository.folder)
+  const keptCount = useKeptCountWithin(repository.folder)
   return (
-    <section className="files-repository" data-testid="filetree-repository">
+    <section className="files-repository files-with-tree" data-testid="filetree-repository">
       {repositories.length > 1 ? (
         <RepositoryChoice
           repositories={repositories}
@@ -66,8 +97,13 @@ export function RepositoryView({
         <button type="button" aria-pressed={tab === "changed"} onClick={() => onTab("changed")}>
           <Counted label="Changed files" count={changedCount(changes)} />
         </button>
+        <button type="button" aria-pressed={tab === "pending"} onClick={() => onTab("pending")}>
+          <PendingLabel />
+        </button>
       </div>
-      {tab === "all" ? (
+      {tab === "pending" ? (
+        <PendingTab roots={roots} />
+      ) : tab === "all" ? (
         <AllFilesTab
           key={`${repository.block}:${repository.folder}`}
           engine={engine}
@@ -82,7 +118,12 @@ export function RepositoryView({
           {changes.message}
         </p>
       ) : (
-        <ChangedFiles key={repository.folder} changes={changes.changes} />
+        <ChangedFiles
+          key={repository.folder}
+          changes={changes.changes}
+          kept={kept}
+          keptCount={keptCount}
+        />
       )}
     </section>
   )

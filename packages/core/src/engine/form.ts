@@ -777,6 +777,31 @@ export function fieldOutputsOf(form: Form): ReadonlyMap<BlockId, ReadonlySet<str
   return read
 }
 
+/** `fieldOutputsOf`, with what the values typed in the form read. */
+export function readByForm(form: Form): ReadonlyMap<BlockId, ReadonlySet<string>> {
+  const read = new Map(fieldOutputsOf(form))
+  for (const entry of form)
+    if (holdsOf(entry) === "typed")
+      for (const [block, keys] of outputsReadBy(reveal(entry.value!)))
+        read.set(block, new Set([...(read.get(block) ?? []), ...keys]))
+  return read
+}
+
+export const sameEntered = (a: Form, b: Form): boolean =>
+  a.length === b.length &&
+  a.every((entry, i) => {
+    const other = b[i]!
+    return (
+      entry.field.name === other.field.name &&
+      sameValue(revealed(entry) ?? entry.field.default, revealed(other) ?? other.field.default) &&
+      entry.entered.size === other.entered.size &&
+      Array.from(entry.entered).every(([key, held]) => {
+        const part = other.entered.get(key)
+        return part !== undefined && reveal(part) === reveal(held)
+      })
+    )
+  })
+
 export function inputsIn(
   form: Form,
   sources: FormSources,

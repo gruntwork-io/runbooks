@@ -1346,6 +1346,9 @@ const openInProcess =
         Effect.provide(engine),
         Scope.provide(clientScope),
       )
+      const pinned = yield* client.ChangeSettings({ changes: { autoAccept: false } })
+      if (pinned._tag !== "Changed")
+        return Result.fail("The test run could not turn auto-accept off.")
       const opened = yield* client.OpenSession({ path: loaded.file })
       if (opened._tag === "Invalid")
         return Result.fail(opened.errors.map((e) => e.message).join("\n"))

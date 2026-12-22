@@ -83,7 +83,7 @@ Credentials that work now can still expire later in the session. When the provid
 
 A resumed \<GitClone\> checks that its repository is still there, and on the branch the session last checked out in it, as [In a resumed session](/authoring/blocks/gitclone/#in-a-resumed-session) says. One that was moved to another branch keeps the block done, with its outputs, and the block says which branch it is on and how to go back.
 
-A resumed \<Template\> or \<TemplateInline\> writes nothing on its own. Its button reads **Update**, and the block lists what Update would change in its folder, a change you made to a generated file since among it, which Update writes over only when you have seen it.
+A resumed \<Template\> or \<TemplateInline\> writes nothing on its own. What it would change in its folder, a change you made to a generated file since among it, waits in the Files panel's **Pending** tab, and the block says how many changes wait. With **Auto-accept** on, your next change writes them; **Accept all** there writes them too. A file you changed is written over, kept or held as **For a file you changed** in the **Menu** says. An agent's change, and any change after a failed run or a reset, still waits for **Accept**.
 
 A script that was still running when Runbooks quit comes back cancelled if Runbooks stopped it as it closed, or failed, saying "Runbooks stopped before the run ended.", if Runbooks ended without closing.
 
@@ -204,7 +204,7 @@ sqlite3 sessions/db/sessions.db "SELECT id FROM sessions WHERE name = 'elegant-e
 
 ## What is encrypted
 
-The history can hold secrets: a password typed into a form, a value typed in place of a script's output, a script's outputs, sensitive ones too, what it wrote to `$RUNBOOK_ENV`, the end of its log with anything it printed, the text of the generated files you reviewed, and the keys and token an auth block signed in with. Runbooks encrypts the content of every history entry with the operating system's credential store before writing it to the database: Keychain on macOS, DPAPI on Windows, and a secret service such as GNOME Keyring or KWallet on Linux.
+The history can hold secrets: a password typed into a form, a value typed in place of a script's output, a script's outputs, sensitive ones too, what it wrote to `$RUNBOOK_ENV`, the end of its log with anything it printed, the text of the generated files you reviewed, and the keys and token an auth block signed in with, along with the sensitive outputs of the block they were found in. Runbooks encrypts the content of every history entry with the operating system's credential store before writing it to the database: Keychain on macOS, DPAPI on Windows, and a secret service such as GNOME Keyring or KWallet on Linux.
 
 Where it can't encrypt, as on Linux without a secret service, or after you refuse the Keychain's prompt on macOS, Runbooks saves no history entry, and writes a warning to its log. A session resumed there has its blocks as new, and keeps its directory and files.
 
