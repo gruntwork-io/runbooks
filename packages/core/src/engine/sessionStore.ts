@@ -7,6 +7,7 @@ import {
   Option,
   Redacted,
   Schema,
+  SchemaGetter,
   Semaphore,
 } from "effect"
 import { type BlockId, TaskError } from "@runbooks/blocks-core/contract"
@@ -19,6 +20,7 @@ import { TickKey } from "../document/tree.ts"
 import type { SessionDatabaseError } from "../errors/index.ts"
 import { SessionCipher } from "../services/SessionCipher.ts"
 import { type EventRow, SessionDatabase, type SessionRow } from "../services/SessionDatabase.ts"
+import type { Sides } from "../domain/files/nextFiles.ts"
 import type { Seen } from "../domain/files/review.ts"
 import {
   FileChange,
@@ -139,15 +141,67 @@ export const SavedOutputs = Schema.Array(
 )
 export type SavedOutputs = typeof SavedOutputs.Type
 
-const SavedWritten = Schema.Struct({ output: Schema.String, digest: Schema.String })
+const OwnedPair = Schema.Tuple([Schema.String, GeneratedHash])
+const KeptTriple = Schema.Tuple([Schema.String, Schema.String, Schema.String])
+
+const droppingBad = <S extends Schema.Top>(entry: S) =>
+  Schema.Array(Schema.Unknown).pipe(
+    Schema.decodeTo(Schema.Array(entry), {
+      decode: SchemaGetter.transform((entries) => entries.filter(Schema.is(entry))),
+      encode: SchemaGetter.transform((entries) => entries),
+    }),
+  )
+
+export const SavedOwned = Schema.Struct({
+  output: Schema.String,
+  files: droppingBad(OwnedPair),
+  kept: Schema.optionalKey(droppingBad(KeptTriple)),
+  cut: Schema.optionalKey(Schema.Literal(true)),
+  /** An agent's change to what the block reads waits for the person. */
+  agentChange: Schema.optionalKey(Schema.Literal(true)),
+})
+export type SavedOwned = typeof SavedOwned.Type
+
+export function savedOwnedOf(
+  output: string,
+  files: ReadonlyMap<string, string>,
+  cut: boolean,
+  kept: ReadonlyMap<string, Sides>,
+  agentChange = false,
+): SavedOwned {
+  const mark = agentChange ? { agentChange: true as const } : {}
+  const room =
+    MAX_SAVED_PAYLOAD_CHARS -
+    JSON.stringify({ output, files: [], kept: [], cut: true, ...mark }).length
+  const keeps: Array<[string, string, string]> = []
+  let chars = 0
+  for (const [at, { rendered, disk }] of kept) {
+    chars += savedChars([at, rendered, disk])
+    if (chars > room) break
+    keeps.push([at, rendered, disk])
+  }
+  const owned: Array<[string, string]> = []
+  for (const pair of files) {
+    chars += savedChars(pair)
+    if (chars > room) break
+    owned.push(pair)
+  }
+  return {
+    output,
+    files: owned,
+    ...(keeps.length === 0 ? {} : { kept: keeps }),
+    ...(cut || owned.length < files.size || keeps.length < kept.size ? { cut: true as const } : {}),
+    ...mark,
+  }
+}
+
+/** Who changed what an unreadable ownership's block reads is unknown, so it waits. */
+const UNREADABLE_OWNED: SavedOwned = { output: "", files: [], agentChange: true }
 
 export const SavedRun = Schema.Union([
   Schema.TaggedStruct("Submitted", {}),
   Schema.TaggedStruct("ResetAfterSubmit", {}),
-  Schema.TaggedStruct("Reset", {
-    ...SavedFiles.fields,
-    written: Schema.optionalKey(SavedWritten),
-  }),
+  Schema.TaggedStruct("Reset", SavedFiles.fields),
   Schema.TaggedStruct("Running", {}),
   Schema.TaggedStruct("Done", {
     outcome: Outcome,
@@ -166,7 +220,6 @@ export const SavedRun = Schema.Union([
     findings: Schema.optionalKey(Schema.Json),
     plan: Schema.optionalKey(Schema.Json),
     ...SavedFiles.fields,
-    written: Schema.optionalKey(SavedWritten),
   }),
   Schema.TaggedStruct("Failed", {
     error: TaskError,
@@ -175,7 +228,6 @@ export const SavedRun = Schema.Union([
     findings: Schema.optionalKey(Schema.Json),
     plan: Schema.optionalKey(Schema.Json),
     ...SavedFiles.fields,
-    written: Schema.optionalKey(SavedWritten),
   }),
 ])
 export type SavedRun = typeof SavedRun.Type
@@ -217,6 +269,7 @@ export type Saved =
   | { readonly kind: "entered"; readonly payload: SavedEntered }
   | { readonly kind: "markedDone"; readonly payload: SavedMarkedDone }
   | { readonly kind: "run"; readonly payload: SavedRun }
+  | { readonly kind: "owned"; readonly payload: SavedOwned }
   | { readonly kind: "credential"; readonly payload: SavedCredential }
   | { readonly kind: "review"; readonly payload: SavedReview }
   | { readonly kind: "ticks"; readonly payload: SavedTicks }
@@ -229,6 +282,7 @@ const valuesJson = jsonOf(SavedValues)
 const enteredJson = jsonOf(SavedEntered)
 const markedDoneJson = jsonOf(SavedMarkedDone)
 const runJson = jsonOf(SavedRun)
+const ownedJson = jsonOf(SavedOwned)
 const credentialJson = jsonOf(SavedCredential)
 const reviewJson = jsonOf(SavedReview)
 const ticksJson = jsonOf(SavedTicks)
@@ -243,6 +297,8 @@ function encodePayload(saved: Saved): string {
       return Schema.encodeSync(markedDoneJson)(saved.payload)
     case "run":
       return Schema.encodeSync(runJson)(saved.payload)
+    case "owned":
+      return Schema.encodeSync(ownedJson)(saved.payload)
     case "credential":
       return Schema.encodeSync(credentialJson)(saved.payload)
     case "review":
@@ -271,6 +327,11 @@ function decodePayload(kind: string, json: string): Option.Option<Saved> {
       }))
     case "run":
       return Option.map(Schema.decodeUnknownOption(runJson)(json), (payload): Saved => ({
+        kind,
+        payload,
+      }))
+    case "owned":
+      return Option.map(Schema.decodeUnknownOption(ownedJson)(json), (payload): Saved => ({
         kind,
         payload,
       }))
@@ -363,6 +424,7 @@ export interface Resume {
   readonly entered: ReadonlyMap<BlockId, SavedEntered>
   readonly markedDone: ReadonlySet<BlockId>
   readonly runs: ReadonlyMap<BlockId, SavedRun>
+  readonly owned: ReadonlyMap<BlockId, SavedOwned>
   readonly credentials: ReadonlyMap<BlockId, SavedCredential>
   readonly ticks: ReadonlyMap<TickKey, boolean>
   readonly resumed: Resumed
@@ -406,6 +468,7 @@ export function resumeOf(document: RunbookDocument, saved: SavedSession): Resume
   const entered = new Map<BlockId, SavedEntered>()
   const markedDone = new Set<BlockId>()
   const runs = new Map<BlockId, SavedRun>()
+  const owned = new Map<BlockId, SavedOwned>()
   const credentials = new Map<BlockId, SavedCredential>()
   const older = new Map<number, Set<BlockId>>()
   const newer = new Map<number, Set<BlockId>>()
@@ -422,6 +485,14 @@ export function resumeOf(document: RunbookDocument, saved: SavedSession): Resume
       continue
     }
     const { content } = event
+    if (
+      event.kind === "owned" &&
+      (content._tag !== "Read" || event.version < SAVED_SESSION_VERSION)
+    ) {
+      owned.set(block, UNREADABLE_OWNED)
+      if (content._tag === "Newer") add(newer, event.version, block)
+      continue
+    }
     if (content._tag === "Newer") {
       add(newer, event.version, block)
       continue
@@ -451,6 +522,9 @@ export function resumeOf(document: RunbookDocument, saved: SavedSession): Resume
         )
           changed.add(block)
         else runs.set(block, state.payload)
+        break
+      case "owned":
+        owned.set(block, state.payload)
         break
       case "review":
       case "ticks":
@@ -486,6 +560,7 @@ export function resumeOf(document: RunbookDocument, saved: SavedSession): Resume
     entered,
     markedDone,
     runs,
+    owned,
     credentials,
     ticks: savedTicksIn(saved),
     resumed: {

@@ -6,6 +6,7 @@ import {
   type DocumentView,
   MachineEffect,
   type TrustChanges,
+  waitsForTrust,
 } from "@runbooks/core/protocol"
 import { viewDataDoesOf } from "./byClass.ts"
 import {
@@ -50,21 +51,6 @@ function choicesAllow(block: Configured): ReadonlyArray<string> {
     case "form":
     case "credential":
       return []
-    default: {
-      const unhandled: never = block
-      throw new Error(`The trust prompt has no reading of ${JSON.stringify(unhandled)}.`)
-    }
-  }
-}
-
-function waitsForTrust(block: Configured): boolean {
-  switch (block.class) {
-    case "form":
-    case "task":
-    case "credential":
-      return true
-    case "display":
-      return block.viewDataDoes !== undefined
     default: {
       const unhandled: never = block
       throw new Error(`The trust prompt has no reading of ${JSON.stringify(unhandled)}.`)

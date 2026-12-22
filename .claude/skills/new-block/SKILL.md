@@ -136,11 +136,11 @@ A fixture with a credential block in it signs in against the block's fake, which
 Check:
 
 ```bash
-bun packages/cli/src/main.ts validate blocks/<name>/testdata/<case>       # "1 valid, 0 invalid. 0 errors" for a well-formed fixture
-bun packages/cli/src/main.ts validate blocks/<name>/testdata/misconfigured # each error, at its line; exit 1
-RUNBOOKS_FAKE_CREDENTIALS=1 bun packages/cli/src/main.ts test blocks/<name>/testdata/...   # "0 failed"
-bun test --isolate blocks/index.test.ts blocks/views.test.ts              # "0 fail": docs page and fixtures there
-just gate-coverage                                                        # the block's row may still show **no** only where step 7's tests go
+bun packages/cli/src/main.ts validate blocks/<name>/testdata/<case>                      # "1 valid, 0 invalid. 0 errors" for a well-formed fixture
+bun packages/cli/src/main.ts validate blocks/<name>/testdata/misconfigured               # each error, at its line; exit 1
+RUNBOOKS_FAKE_CREDENTIALS=1 bun packages/cli/src/main.ts test blocks/<name>/testdata/... # "0 failed"
+bun test --isolate blocks/index.test.ts blocks/views.test.ts blocks/trustGate.test.ts    # "0 fail": docs page and fixtures there
+just gate-coverage                                                                       # the block's row may still show **no** only where step 7's tests go
 ```
 
 ## 7. Write the unit tests
@@ -165,7 +165,7 @@ A cell no fixture covers (often Reset, Reload or Trust) takes a test named in `b
 Skip this step for any other class.
 
 - Its `provider` is served one of two ways. A plugin from gruntwork-io/runbooks-plugins speaks the credential protocol (`plugin/credential.schema.json`, `plugin/base.schema.json`; the client is `packages/core/src/credential/plugin.ts`): its binary is pinned in `resources/plugins.lock` by `just bump-plugins <version>`, and the block adds `blocks/<name>/fake.ts` and its line in `blocks/fakes.ts`, which a run from source signs in against with `RUNBOOKS_FAKE_CREDENTIALS=1`. An in-process provider adds `blocks/<name>/inProcess.ts` (`InProcessForms` in `packages/core/src/credential/inProcess.ts`) and its line in `blocks/inProcess.ts`.
-- The credential blocks stay consistent: AGENTS.md says a change to one is weighed for all of `blocks/aws-auth/`, `blocks/azure-auth/`, `blocks/google-auth/` and `blocks/git-auth/`. A new one is weighed against all of them: its methods, detection sources, pins, outputs and words match theirs unless the PR says why not. They share the auth view (`packages/app-renderer/src/authView.tsx`) and the lifecycle (`packages/core/src/credential/lifecycle.ts`).
+- The credential blocks stay consistent: AGENTS.md says a change to one is weighed for all of `blocks/aws-auth/`, `blocks/azure-auth/`, `blocks/google-auth/` and `blocks/git-auth/`. A new one is weighed against all of them: its methods, detection sources, pins, outputs and words match theirs unless the PR says why not. They share the auth view (`packages/app-renderer/src/authView.tsx`), the lifecycle (`packages/core/src/credential/lifecycle.ts`) and the engine's state machine for it (`packages/core/src/engine/credentialMachine.ts`).
 
 Check:
 
@@ -213,7 +213,7 @@ Run each from the repository's root, on the committed tree. Each must show what 
 
 ```bash
 just check                        # exit 0: lint, fmt-check, knip and typecheck
-bun test --isolate blocks/<name> blocks/index.test.ts blocks/views.test.ts scripts baseline packages/cli/src
+bun test --isolate blocks/<name> blocks/index.test.ts blocks/views.test.ts blocks/trustGate.test.ts scripts baseline packages/cli/src
                                   # "0 fail" and no "error" line: every test that loads the whole registry (about 6 minutes)
 just gate-coverage                # exit 0; the block's row has no **no**
 just gate-toy-block-count         # exit 0

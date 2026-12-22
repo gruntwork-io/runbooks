@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { Result } from "effect"
 import YAML from "yaml"
-import { parseYaml, yamlData } from "./yamlData.ts"
+import { parseYaml, reasonOf, yamlData } from "./yamlData.ts"
 
 const read = (text: string) => yamlData(YAML.parseDocument(text))
 
@@ -57,17 +57,23 @@ describe("the data a YAML document holds", () => {
 })
 
 describe("YAML that does not parse", () => {
-  it("says its lists and maps nest too deep, at where the library stopped, for flow and block YAML", () => {
-    const depth = 8_000
-    const flow = `a: ${"[".repeat(depth)}x${"]".repeat(depth)}`
-    const block = Array.from({ length: depth }, (_, level) => `${"  ".repeat(level)}k:`).join("\n")
-    for (const text of [flow, `${block} x`]) {
+  const TOO_DEEP = "its lists and maps are nested too deep to read"
+
+  it("says its lists and maps nest too deep, on the line where the library stopped, for flow and block YAML", () => {
+    const depth = 50_000
+    const flow = `ok: 1\na: ${"[".repeat(depth)}x${"]".repeat(depth)}`
+    const block = `- ok\n- ${"- ".repeat(depth)}x`
+    for (const text of [flow, block]) {
       const { problems } = parseYaml(text)
       expect(problems.length).toBeGreaterThan(0)
-      expect(problems.map((problem) => problem.reason)).toEqual(
-        problems.map(() => "its lists and maps are nested too deep to read"),
-      )
-      expect(problems[0]?.line).toBeGreaterThan(0)
+      for (const { line, reason } of problems)
+        expect({ line, reason }).toEqual({ line: 2, reason: TOO_DEEP })
     }
+  })
+
+  it("says the same when the stack ran out while the library read one value, in Bun's words and Node's", () => {
+    for (const message of ["Maximum call stack size exceeded.", "Maximum call stack size exceeded"])
+      expect(reasonOf({ code: "TAG_RESOLVE_FAILED", message })).toBe(TOO_DEEP)
+    expect(parseYaml("a: !a!b x").problems[0]?.reason).toBe("a `!` tag isn't one YAML knows")
   })
 })

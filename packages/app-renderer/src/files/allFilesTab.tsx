@@ -12,6 +12,7 @@ import {
 import { FileCard } from "./fileCard.tsx"
 import { FileTree } from "./fileTree.tsx"
 import type { TreeNode } from "./tree.ts"
+import { TreeSplit } from "./treeSplit.tsx"
 
 const IGNORED = "Ignored by git"
 
@@ -55,19 +56,23 @@ export function AllFilesTab({
   }
   const ignored = ignoredIn(files.folders)
   return (
-    <>
-      <FileTree
-        label="All files"
-        nodes={treeOfFolders(files.folders)}
-        open={files.open}
-        selected={files.picked === undefined ? undefined : pickedPath(files.picked)}
-        onPick={pick}
-        dimmed={ignored}
-        descriptions={new Map(Array.from(ignored, (path) => [path, IGNORED]))}
-      />
+    <TreeSplit
+      heading="All files"
+      tree={
+        <FileTree
+          label="All files"
+          nodes={treeOfFolders(files.folders)}
+          open={files.open}
+          selected={files.picked === undefined ? undefined : pickedPath(files.picked)}
+          onPick={pick}
+          dimmed={ignored}
+          descriptions={new Map(Array.from(ignored, (path) => [path, IGNORED]))}
+        />
+      }
+    >
       <FolderNotes files={files} />
       <Picked picked={files.picked} />
-    </>
+    </TreeSplit>
   )
 }
 

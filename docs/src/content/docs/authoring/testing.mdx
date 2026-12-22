@@ -431,6 +431,7 @@ The runner opens the runbook on the app's engine and runs each block through it,
 - **Trust.** The runner trusts each runbook it tests, as the person who started it.
 - **Working folder.** Each test case gets an engine of its own over a temporary folder, which holds the session's working folder and is removed when the test case ends. No session is saved or resumed.
 - **Inputs.** A test's inputs reach the blocks that read them without a Submit.
+- **Auto-accept.** It is off, so a `<Template>` writes only when a step runs it, whatever the app's setting.
 - **Timeouts.** A block's `timeoutMs` doesn't apply. Every step gets the [`timeout` setting](#settings-object), 5 minutes by default.
 - **Sign-in blocks.** `<AwsAuth>`, `<GoogleAuth>` and `<AzureAuth>` sign in through their credential plugins, as the app does, with the credentials they find. `<GitAuth>` takes a token at face value. A step for one looks for a login whatever it expects, `skip` too. See [Testing sign-in blocks](#testing-sign-in-blocks).
 - **Pull request blocks** never run. See [Testing pull request blocks](#testing-pull-request-blocks).

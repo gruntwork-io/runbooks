@@ -45,7 +45,7 @@ Download the `.AppImage` or `.deb` from the [latest release](https://github.com/
 
 ### Windows
 
-Download the `.exe` installer from the [latest release](https://github.com/gruntwork-io/runbooks/releases).
+Download the `.exe` installer from the [latest release](https://github.com/gruntwork-io/runbooks/releases). Scripts need `bash`: see the [install page](https://runbooks.gruntwork.io/intro/installation/).
 
 ## Building from Source
 
