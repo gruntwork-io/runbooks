@@ -481,6 +481,7 @@ const pullRequest = (
           ),
           { _tag: "Output", key: "PR_ID", value: String(request.number) },
           { _tag: "Output", key: "PR_URL", value: url },
+          { _tag: "CheckedOut", branch },
         ]
       }),
       Effect.catch((error) => {
@@ -502,6 +503,7 @@ const pullRequest = (
               _tag: "Warning",
               message: notAdopted(error, provider, branch, base, fullName, credential.token),
             },
+            { _tag: "CheckedOut", branch },
           ])
         }
         if (error._tag === "GitHubApiError" || error._tag === "GitLabApiError") {
@@ -546,6 +548,16 @@ const pullRequest = (
         }
         return Effect.fail(failed(reasonOf(error, credential.token)))
       }),
+      Effect.tapError(() =>
+        gitClient.getCurrentBranch(repo).pipe(
+          Effect.orElseSucceed(() => ""),
+          Effect.flatMap((current) =>
+            Effect.sync(() => {
+              if (current === branch) emit({ _tag: "CheckedOut", branch })
+            }),
+          ),
+        ),
+      ),
     )
   })
 

@@ -227,6 +227,7 @@ export const SECRET_WORDS: ReadonlySet<string> = new Set([
   "HMAC",
   "JWT",
   "KEY",
+  "KEYFILE",
   "KEYS",
   "PASS",
   "PASSPHRASE",

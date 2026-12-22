@@ -229,8 +229,8 @@ const handlers = EngineProtocol.toLayer(
 export const EngineHandlers: Layer.Layer<EngineServed, never, Engine | SettingsStore | FileSystem> =
   Layer.merge(handlers, agentAccess)
 
-export type { LiveEnvironment } from "./engine.ts"
+export { Engine, type LiveEnvironment } from "./engine.ts"
 export type { PathNotRead } from "./env.ts"
 
 export const serveEngine = <R extends Registry>(options: EngineOptions<R>) =>
-  EngineHandlers.pipe(Layer.provide(Engine.layer(options)))
+  EngineHandlers.pipe(Layer.provideMerge(Engine.layer(options)))

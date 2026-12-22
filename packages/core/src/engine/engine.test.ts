@@ -40,6 +40,7 @@ import {
   type MemorySessionDatabase,
   memorySessionDatabase,
 } from "../test-utils/TestSessionDatabase.ts"
+import { eventually } from "../test-utils/eventually.ts"
 import { settle } from "../test-utils/settle.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { makeTestFileSystem, testFileSystem } from "../test-utils/TestFileSystem.ts"
@@ -7420,6 +7421,136 @@ describe("instruction mode", () => {
           outcome: "success",
         })
       }),
+    )
+  })
+
+  it("gives a form's readers the values typed in it, each change as it is typed, though the mode refuses its Submit", async () => {
+    await withEngine(
+      [CONFIG, '<Show id="show" command="none" inputsId="config" />'].join("\n\n"),
+      {},
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        const shown = Effect.map(rb.task("show"), (view) => view.instruction?.[0])
+        const says = (markdown: string) =>
+          ({ kind: "text", markdown, tree: expect.anything() }) as const
+        expect(yield* shown).toEqual(says("region=us-east-1 count=3"))
+        yield* rb.set("config", { region: "eu-west-1" })
+        expect(yield* shown).toEqual(says("region=eu-west-1 count=3"))
+        yield* rb.set("config", { region: "ap-south-1", count: 5 })
+        expect(yield* shown).toEqual(says("region=ap-south-1 count=5"))
+        expect((yield* rb.form("config")).status).not.toMatchObject({ _tag: "Done" })
+      }),
+      "person",
+      memorySessionDatabase(),
+      ON,
+    )
+  })
+
+  it("gives a form's readers the values typed in it once the mode turns on in an open session, and the values typed before, and its starting values again once it turns off, the form keeping what was typed", async () => {
+    await withEngine(
+      [CONFIG, '<Show id="show" command="none" inputsId="config" />'].join("\n\n"),
+      {},
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        const settings = yield* SettingsStore
+        yield* rb.trust
+        const shown = Effect.map(rb.task("show"), (view) => view.instruction?.[0])
+        const says = (markdown: string) =>
+          ({ kind: "text", markdown, tree: expect.anything() }) as const
+        yield* rb.set("config", { region: "eu-west-1" })
+        expect(yield* shown).toEqual(says("region=us-east-1 count=3"))
+        yield* settings.change(ON)
+        yield* eventually(
+          shown,
+          (part) => part?.kind === "text" && part.markdown.includes("eu-west-1"),
+        )
+        expect(yield* shown).toEqual(says("region=eu-west-1 count=3"))
+        yield* rb.set("config", { region: "ap-south-1" })
+        expect(yield* shown).toEqual(says("region=ap-south-1 count=3"))
+        yield* settings.change({ instructionMode: false })
+        yield* eventually(
+          shown,
+          (part) => part?.kind === "text" && part.markdown.includes("us-east-1"),
+        )
+        expect(yield* shown).toEqual(says("region=us-east-1 count=3"))
+        expect((yield* rb.fields("config"))?.map((field) => field.value)).toEqual([
+          { _tag: "Shown", value: "ap-south-1" },
+          { _tag: "Shown", value: 3 },
+        ])
+      }),
+    )
+  })
+
+  it("refuses an agent's run of a task that reads a form typed in the mode and never submitted, as the mode turns off and after", async () => {
+    await withEngine(
+      [CONFIG, '<Show id="show" command="none" inputsId="config" />'].join("\n\n"),
+      {},
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        const settings = yield* SettingsStore
+        yield* rb.trust
+        yield* rb.set("config", { region: "eu-west-1" })
+        const shown = Effect.map(rb.task("show"), (view) => view.instruction?.[0])
+        expect(yield* shown).toMatchObject({ markdown: "region=eu-west-1 count=3" })
+        const unsubmitted = {
+          _tag: "Refused",
+          reason: {
+            _tag: "Blocked",
+            by: [{ _tag: "WaitingFor", block: blockId("config"), capability: "values" }],
+          },
+        } as const
+        yield* settings.change({ instructionMode: false })
+        const atOnce = yield* asAgent(rb.run("show"))
+        yield* eventually(
+          shown,
+          (part) => part?.kind === "text" && part.markdown.includes("us-east-1"),
+        )
+        expect(atOnce).toEqual(unsubmitted)
+        expect(yield* asAgent(rb.run("show"))).toEqual(unsubmitted)
+      }),
+      "person",
+      memorySessionDatabase(),
+      AGENTS_AND_ON,
+    )
+  })
+
+  it("keeps a reader of a form's values waiting while a required field is empty, a value typed letting it read, and waiting again once the mode turns off with the form unsubmitted", async () => {
+    await withEngine(
+      [
+        withFields('<Form id="config">', ["- name: name", "  type: string", "  required: true"]),
+        '<Show id="show" command="none" inputsId="config" />',
+      ].join("\n\n"),
+      {},
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        const settings = yield* SettingsStore
+        yield* rb.trust
+        const waiting = {
+          _tag: "Blocked",
+          by: [{ _tag: "WaitingFor", block: blockId("config"), capability: "values" }],
+        } as const
+        const shown = Effect.map(rb.task("show"), (view) => {
+          const [part] = view.instruction ?? []
+          return part?.kind === "text" ? part.markdown : undefined
+        })
+        expect(yield* rb.status("show")).toEqual(waiting)
+        yield* rb.set("config", { name: "ada" })
+        expect(yield* rb.status("show")).toEqual({ _tag: "Idle" })
+        expect(yield* shown).toBe("name=ada")
+        yield* rb.set("config", { name: "" })
+        expect(yield* rb.status("show")).toEqual(waiting)
+        expect(yield* shown).toBe("name=")
+        yield* rb.set("config", { name: "grace" })
+        yield* settings.change({ instructionMode: false })
+        yield* eventually(rb.status("show"), (status) => status?._tag === "Blocked")
+        expect(yield* rb.status("show")).toEqual(waiting)
+        expect(yield* shown).toBe("name=")
+        expect((yield* rb.form("config")).status).toEqual({ _tag: "Idle" })
+      }),
+      "person",
+      memorySessionDatabase(),
+      ON,
     )
   })
 

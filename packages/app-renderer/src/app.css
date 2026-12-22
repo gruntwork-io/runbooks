@@ -463,7 +463,7 @@
     @apply text-success;
   }
   .page-links {
-    @apply mt-10 flex gap-3 border-t border-border pt-6;
+    @apply mt-10 mb-10 flex gap-3 border-t border-border pt-6;
   }
   .page-links > * {
     @apply min-w-0 flex-1;

@@ -364,6 +364,7 @@ describe("GoogleAuth's request", () => {
       "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE",
       "GOOGLE_OAUTH_ACCESS_TOKEN",
       "CLOUDSDK_AUTH_ACCESS_TOKEN",
+      "CLOUDSDK_AUTH_ACCESS_TOKEN_FILE",
       "GOOGLE_CLOUD_PROJECT",
       "CLOUDSDK_CORE_PROJECT",
       "GOOGLE_PROJECT",
@@ -376,6 +377,12 @@ describe("GoogleAuth's request", () => {
       "CLOUDSDK_ACTIVE_CONFIG_NAME",
       "GOOGLE_AUTH_TYPE",
       "GOOGLE_CREDENTIALS",
+      "GOOGLE_BACKEND_CREDENTIALS",
+      "GOOGLE_CLOUD_KEYFILE_JSON",
+      "GCLOUD_KEYFILE_JSON",
+      "GOOGLE_IMPERSONATE_SERVICE_ACCOUNT",
+      "GOOGLE_BACKEND_IMPERSONATE_SERVICE_ACCOUNT",
+      "CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT",
       "GCLOUD_PROJECT",
     ])
     const outputs = googleAuth.outputs(props({}))
@@ -1445,9 +1452,19 @@ describe("GoogleAuth against the fake", () => {
     expect((await signIn("")).credential?._tag).toBe("Ready")
   })
 
-  it("gives a run that names it in envFrom its key, the key's file and its project, and no run the machine's Google names", async () => {
+  it("gives a run that names it in envFrom its key, the key's file and its project, and none of the machine's Google names, the key files and accounts to impersonate that Terraform, its gcs backend and gcloud read, and gcloud's token file, among them", async () => {
     const machine = {
       GOOGLE_CREDENTIALS: "fake-machine-key",
+      GOOGLE_CLOUD_KEYFILE_JSON: "fake-machine-keyfile",
+      GCLOUD_KEYFILE_JSON: "/home/someone/fake-machine-keyfile.json",
+      GOOGLE_IMPERSONATE_SERVICE_ACCOUNT:
+        "fake-deployer@fake-machine-project.iam.gserviceaccount.com",
+      GOOGLE_BACKEND_CREDENTIALS: "fake-machine-backend-key",
+      GOOGLE_BACKEND_IMPERSONATE_SERVICE_ACCOUNT:
+        "fake-backend@fake-machine-project.iam.gserviceaccount.com",
+      CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT:
+        "fake-gcloud@fake-machine-project.iam.gserviceaccount.com",
+      CLOUDSDK_AUTH_ACCESS_TOKEN_FILE: "/home/someone/fake-machine-token.txt",
       GOOGLE_APPLICATION_CREDENTIALS: "/home/someone/fake-machine-key.json",
       GCLOUD_PROJECT: "fake-machine-project",
       CLOUDSDK_CORE_PROJECT: "fake-machine-project",

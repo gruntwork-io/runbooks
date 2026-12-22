@@ -493,6 +493,73 @@ describe("trusting a runbook until it changes", () => {
     })
   })
 
+  it("asks again when a person's View > Reload reads the runbook changed, naming what changed since the trust it remembers", async () => {
+    const on = machine()
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const { session } = yield* open
+        yield* trust(session, true)
+        const unchanged = yield* engine.reloadRunbook(session, "read", "reread")
+        const kept = yield* trustOf(session)
+        yield* (yield* FileSystem).writeFile(RUNBOOK, `${FILES[RUNBOOK]}\n\nEdited.`)
+        yield* engine.reloadRunbook(session, "read", "reread")
+        return { unchanged, kept, asked: yield* trustOf(session) }
+      }),
+    )
+    expect(result.unchanged).toEqual({ _tag: "Unchanged" })
+    expect(result.kept).toEqual({ trusted: true, hash: result.kept.hash, remembered: true })
+    expect(result.asked).toEqual({
+      trusted: false,
+      hash: result.asked.hash,
+      changed: named([["runbook.mdx", "changed"]]),
+    })
+    expect(result.asked.hash).not.toEqual(result.kept.hash)
+  })
+
+  it("keeps a session trusted, and says so as remembered, when a person's View > Reload reads the runbook back to the trust it remembers", async () => {
+    const on = machine()
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const files = yield* FileSystem
+        const { session } = yield* open
+        yield* trust(session, true)
+        const remembered = yield* trustOf(session)
+        yield* files.writeFile(RUNBOOK, `${FILES[RUNBOOK]}\n\nEdited.`)
+        yield* engine.reloadRunbook(session, "read")
+        const edited = yield* trustOf(session)
+        yield* files.writeFile(RUNBOOK, FILES[RUNBOOK])
+        yield* engine.reloadRunbook(session, "read", "reread")
+        return { remembered, edited, back: yield* trustOf(session) }
+      }),
+    )
+    expect(result.edited).toEqual({ trusted: true, hash: result.edited.hash })
+    expect(result.back).toEqual(result.remembered)
+    expect(result.back).toEqual({ trusted: true, hash: result.back.hash, remembered: true })
+  })
+
+  it("keeps trust through a watcher's reload of the change a person's View > Reload asks again for", async () => {
+    const reloaded = (by: "watcher" | "reread") =>
+      start(
+        machine(),
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const { session } = yield* open
+          yield* trust(session)
+          yield* (yield* FileSystem).writeFile(RUNBOOK, `${FILES[RUNBOOK]}\n\nEdited.`)
+          yield* engine.reloadRunbook(session, "read", by)
+          return yield* trustOf(session)
+        }),
+      )
+    const watched = (await reloaded("watcher")).result
+    const reread = (await reloaded("reread")).result
+    expect(watched).toEqual({ trusted: true, hash: watched.hash })
+    expect(reread).toEqual({ trusted: false, hash: watched.hash })
+  })
+
   it("keeps a session trusted through a watcher's reload, no longer remembered: the person has not read what it took", async () => {
     const on = machine()
     const { result } = await start(

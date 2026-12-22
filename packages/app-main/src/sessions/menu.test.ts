@@ -11,7 +11,12 @@ import {
   SESSIONS_MENU,
 } from "./menu.ts"
 
-const noActions = { openRunbook: () => {}, closeRunbook: () => {}, openInBrowser: () => {} }
+const noActions = {
+  openRunbook: () => {},
+  closeRunbook: () => {},
+  reloadRunbook: () => {},
+  openInBrowser: () => {},
+}
 
 function fileMenu(send: (command: WindowCommand) => void): MenuItemConstructorOptions[] {
   const template = applicationMenu(
