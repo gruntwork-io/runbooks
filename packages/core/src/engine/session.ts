@@ -244,6 +244,7 @@ import {
   readValuesOf,
   fieldOutputsOf,
   blocksReadBy,
+  sameEntered,
   linkedFieldsOf,
   isReadable,
   optionsWaitFor,
@@ -606,6 +607,8 @@ interface Accepts {
 
 interface ReadsChanged {
   readonly seen: string
+  readonly sources: ReadonlyArray<ReadSource>
+  readonly repository: string | undefined
   readonly by: ReadonlySet<Origin>
 }
 
@@ -730,7 +733,7 @@ type Before =
 
 const withoutPerson = (changed: ReadsChanged | undefined): ReadsChanged | undefined =>
   changed?.by.has("person") === true
-    ? { seen: changed.seen, by: new Set([...changed.by].filter((by) => by !== "person")) }
+    ? { ...changed, by: new Set([...changed.by].filter((by) => by !== "person")) }
     : changed
 
 const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord => {
@@ -1796,6 +1799,13 @@ const sameOutputs = (
     const other = b.get(key)
     return other?.sensitive === output.sensitive && reveal(other) === reveal(output)
   })
+
+const sourceChanged = (had: ReadSource, now: ReadSource): boolean => {
+  if (had === now) return false
+  if (now instanceof Map) return !(had instanceof Map) || !sameOutputs(had, now)
+  if (Array.isArray(now)) return !Array.isArray(had) || !sameEntered(had, now)
+  return had instanceof Map || Array.isArray(had)
+}
 
 function taskErrorOf(cause: Cause.Cause<TaskError>): TaskError {
   const error = Cause.findErrorOption(cause)
@@ -4653,11 +4663,29 @@ const openSession = Effect.fnUntraced(function* (
         }
         const seen = readsKey(readsFor(slot))
         const had = blockRecord.readsChanged
-        if (had?.seen === seen) continue
-        blockRecord.readsChanged =
-          had === undefined
-            ? { seen, by: new Set() }
-            : { seen, by: by === undefined ? had.by : new Set([...had.by, by]) }
+        const sources = readsOf(slot).map((read, i) => {
+          const before = had?.sources[i]
+          return read === undefined && before instanceof Map ? before : read
+        })
+        const ref = Option.getOrUndefined(repositoryFor(slot))
+        const repository = ref === undefined ? had?.repository : JSON.stringify(ref)
+        if (had === undefined) {
+          blockRecord.readsChanged = { seen, sources, repository, by: new Set() }
+          continue
+        }
+        const credited =
+          had.seen !== seen ||
+          (by === "agent" &&
+            (had.repository !== repository ||
+              had.sources.length !== sources.length ||
+              sources.some((read, i) => sourceChanged(had.sources[i], read))))
+        blockRecord.readsChanged = {
+          ...had,
+          seen,
+          sources,
+          repository,
+          by: by === undefined || !credited ? had.by : new Set([...had.by, by]),
+        }
       }
     })
 

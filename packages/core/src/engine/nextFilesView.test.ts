@@ -48,18 +48,20 @@ const gatedInto: string[] = []
 
 let failNextRender: string | undefined
 
+const WRITER_PROPS = {
+  fail: Schema.optionalKey(Schema.String),
+  many: Schema.optionalKey(Schema.Number),
+  stamp: Schema.optionalKey(Schema.Boolean),
+  bytes: Schema.optionalKey(Schema.Number),
+  blank: Schema.optionalKey(Schema.Number),
+  hang: Schema.optionalKey(Schema.Boolean),
+}
+
 const writer = defineTask({
   name: "Writer",
   since: "0.1.0",
   class: "task",
-  props: Schema.Struct({
-    fail: Schema.optionalKey(Schema.String),
-    many: Schema.optionalKey(Schema.Number),
-    stamp: Schema.optionalKey(Schema.Boolean),
-    bytes: Schema.optionalKey(Schema.Number),
-    blank: Schema.optionalKey(Schema.Number),
-    hang: Schema.optionalKey(Schema.Boolean),
-  }),
+  props: Schema.Struct(WRITER_PROPS),
   children: { kind: "none" },
   references: {},
   runbookFiles: () => [],
@@ -167,12 +169,52 @@ const emit = defineTask({
 
 const envWriter = defineTask({ ...writer, name: "EnvWriter", effects: ["files", "process"] })
 
+let given = "same"
+
+const give = defineTask({
+  ...emit,
+  name: "Give",
+  run: () => Stream.suspend(() => Stream.make({ _tag: "Output", key: "v", value: given } as const)),
+})
+
+const cloner = defineTask({
+  name: "Cloner",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({}),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: ["files"],
+  outputs: () => ({}),
+  repository: "repo",
+  paths: (_props, values) => {
+    const where = values.get("where")
+    const value = where === undefined ? undefined : Redacted.value(where)
+    return { repo: { root: "working" as const, path: typeof value === "string" ? value : "a" } }
+  },
+  run: () => Stream.empty,
+  instruction: () => [],
+})
+
+const repoWriter = {
+  ...writer,
+  name: "RepoWriter",
+  props: Schema.Struct({ ...WRITER_PROPS, repository: BlockId }),
+  references: { repository: "repository" as const },
+  paths: () => ({ output: { root: "repository" as const, path: "." } }),
+}
+
 const REGISTRY = {
   ...TOY_REGISTRY,
   Writer: writer,
   EnvWriter: envWriter,
   Unplaced: unplaced,
   Emit: emit,
+  Give: give,
+  Cloner: cloner,
+  RepoWriter: repoWriter,
 }
 
 const form = (open: string, fields: ReadonlyArray<string>) =>
@@ -233,6 +275,10 @@ const withEngine = <A, E>(
   program: Effect.Effect<A, E, Engine | Caller | FileSystem | SettingsStore>,
   settings: SettingsChange = {},
   machine: Machine = machineOf(runbook),
+  stubs: {
+    readonly boilerplate?: Parameters<typeof makeTestBoilerplate>[0]
+    readonly providers?: Parameters<typeof testCredentialProviders>[0]
+  } = {},
 ): Promise<A> =>
   Effect.runPromise(
     program.pipe(
@@ -245,9 +291,9 @@ const withEngine = <A, E>(
           processEnvironment: {},
         }),
       ),
-      Effect.provide(testCredentialProviders({}, [])),
+      Effect.provide(testCredentialProviders(stubs.providers ?? {}, [])),
       Effect.provide(testSettingsStore(settings)),
-      Effect.provide(makeTestBoilerplate()),
+      Effect.provide(makeTestBoilerplate(stubs.boilerplate)),
       Effect.provide(makeTestGitClient()),
       Effect.provide(testSessionStore({ database: machine.database })),
       Effect.provide(Layer.succeed(FileSystem, machine.files)),
@@ -1409,6 +1455,327 @@ describe("auto-accept", () => {
       }),
       { ...ON, agentAccess: true, confirmAgentRuns: false },
     )
+  })
+
+  describe("an agent's change to a form read through another form", () => {
+    const AGENTS: SettingsChange = { ...ON, agentAccess: true, confirmAgentRuns: false }
+    const HIDDEN = "{{ if .flag }}{{ .name }}{{ else }}plain{{ end }}"
+
+    const through = (main: string, ...before: ReadonlyArray<string>) =>
+      [
+        ...before,
+        form('<Form id="base">', [
+          "- name: name",
+          "  type: string",
+          "  default: zero",
+          "- name: flag",
+          "  type: string",
+          '  default: ""',
+        ]),
+        form('<Form id="cfg" inputsId="base">', [
+          "- name: main",
+          "  type: string",
+          `  default: '${main}'`,
+        ]),
+        '<Writer id="gen" inputsId={["cfg"]} />',
+      ].join("\n\n")
+
+    const reading = (output: string, ...before: ReadonlyArray<string>) =>
+      through(HIDDEN, ...before).replace(
+        "- name: flag",
+        `- name: dep\n  type: string\n  default: "{{ .outputs.${output} }}"\n- name: flag`,
+      )
+
+    const written = Effect.gen(function* () {
+      const rb = yield* opened()
+      yield* rb.run("base")
+      yield* rb.start()
+      yield* rb.wait
+      yield* rb.rendered()
+      return rb
+    })
+
+    const waitsForThePerson = (
+      rb: Effect.Success<typeof written>,
+      held: NextFiles,
+      before: string,
+      after: string,
+    ) =>
+      Effect.gen(function* () {
+        expect([yield* rb.read("main.txt"), yield* rb.runs]).toEqual([before, 1])
+        expect(rb.listed(held)).toEqual([
+          ["main.txt", "modified", [`deletion ${before.trimEnd()}`, `addition ${after.trimEnd()}`]],
+        ])
+        expect((yield* rb.start(held.version))._tag).toBe("Started")
+        yield* rb.wait
+        expect(yield* rb.read("main.txt")).toBe(after)
+      })
+
+    it("waits when a template hid the change until the person's next one", async () => {
+      await withEngine(
+        through(HIDDEN),
+        Effect.gen(function* () {
+          const rb = yield* written
+          yield* asAgent(rb.setIn("base", { name: "agent" }))
+          yield* rb.setIn("base", { flag: "on" })
+          const held = yield* settled(rb, yield* rb.state)
+          yield* waitsForThePerson(rb, held, "plain\n", "agent\n")
+        }),
+        AGENTS,
+      )
+    })
+
+    it("waits when the change was made while the value of an earlier one rendered", async () => {
+      let gate: Deferred.Deferred<void> | undefined
+      const reached = Effect.runSync(Deferred.make<void>())
+      await withEngine(
+        through("{{ .name | upper }}"),
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const rb = yield* written
+          const release = yield* Deferred.make<void>()
+          gate = release
+          const theirs = yield* Effect.forkChild(rb.setIn("base", { name: "person" }))
+          yield* Deferred.await(reached)
+          const agents = yield* Effect.forkChild(asAgent(rb.setIn("base", { name: "agent" })))
+          yield* eventually(
+            engine.getBlock({ session: rb.session, block: blockId("base") }),
+            (view) => JSON.stringify(view).includes('"agent"'),
+          )
+          gate = undefined
+          yield* Deferred.succeed(release, undefined)
+          yield* Fiber.join(theirs)
+          yield* Fiber.join(agents)
+          const held = yield* settled(rb, yield* rb.state)
+          yield* waitsForThePerson(rb, held, "ZERO\n", "AGENT\n")
+        }),
+        AGENTS,
+        undefined,
+        {
+          boilerplate: {
+            renderPreview: (_template, variables) =>
+              Effect.gen(function* () {
+                if (gate !== undefined) {
+                  yield* Deferred.succeed(reached, undefined)
+                  yield* Deferred.await(gate)
+                }
+                const text = String(variables["name"]).toUpperCase()
+                return { text, length: text.length }
+              }),
+          },
+        },
+      )
+    })
+
+    it("writes the person's next change after an agent's that changed nothing the block reads", async () => {
+      await withEngine(
+        through(
+          HIDDEN,
+          form('<Form id="other">', ["- name: x", "  type: string", '  default: ""']),
+        ),
+        Effect.gen(function* () {
+          const rb = yield* written
+          yield* asAgent(rb.setIn("other", { x: "agent" }))
+          yield* asAgent(rb.setIn("base", { name: "zero" }))
+          yield* rb.setIn("base", { name: "one" })
+          yield* asAgent(rb.setIn("base", { name: "one" }))
+          yield* rb.setIn("base", { flag: "on" })
+          yield* settled(rb, yield* rb.state)
+          expect([yield* rb.read("main.txt"), yield* rb.runs]).toEqual(["one\n", 2])
+        }),
+        AGENTS,
+      )
+    })
+
+    const rerun = (value: string) =>
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        given = "same"
+        yield* rb.run("up")
+        yield* rb.waitFor("up")
+        yield* rb.run("base")
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        given = value
+        yield* asAgent(rb.run("up"))
+        yield* rb.waitFor("up")
+        yield* rb.setIn("base", { flag: "on" })
+        return { rb, next: yield* settled(rb, yield* rb.state) }
+      })
+
+    it("writes the person's next change after an agent's run that ended with the same outputs", async () => {
+      await withEngine(
+        reading("up.v", '<Give id="up" />'),
+        Effect.gen(function* () {
+          const { rb } = yield* rerun("same")
+          expect([yield* rb.read("main.txt"), yield* rb.runs]).toEqual(["zero\n", 2])
+        }),
+        AGENTS,
+      )
+    })
+
+    it("waits after an agent's run that ended with different outputs, which a template hid", async () => {
+      await withEngine(
+        reading("up.v", '<Give id="up" />'),
+        Effect.gen(function* () {
+          const { rb, next } = yield* rerun("other")
+          yield* waitsForThePerson(rb, next, "plain\n", "zero\n")
+        }),
+        AGENTS,
+      )
+    })
+
+    it("writes the person's next change after an agent had a sign-in read through a form check again", async () => {
+      await withEngine(
+        reading("cloud.account", '<CloudLogin id="cloud" detect={true} />'),
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const rb = yield* opened()
+          const signin = { session: rb.session, block: blockId("cloud") }
+          const until = (tag: string) =>
+            eventually(engine.getBlock(signin), (view) =>
+              JSON.stringify(view).includes(`"_tag":"${tag}"`),
+            )
+          yield* until("Found")
+          yield* engine.actOnCredential({ ...signin, action: { _tag: "Confirm" } })
+          yield* until("Ready")
+          yield* rb.run("base")
+          yield* rb.start()
+          yield* rb.wait
+          yield* rb.rendered()
+          yield* asAgent(engine.actOnCredential({ ...signin, action: { _tag: "CheckAgain" } }))
+          yield* until("Ready")
+          yield* rb.setIn("base", { flag: "on" })
+          yield* settled(rb, yield* rb.state)
+          expect([yield* rb.read("main.txt"), yield* rb.runs]).toEqual(["zero\n", 2])
+        }),
+        AGENTS,
+        undefined,
+        {
+          providers: {
+            cloud: () => ({
+              info: {
+                methods: [{ name: "token", label: "Token", fields: [] }],
+                levels: [],
+                sources: [],
+                requirements: [],
+                names: ["CLOUD_TOKEN", "CLOUD_ACCOUNT"],
+              },
+              detect: () =>
+                Effect.succeed(
+                  Option.some({
+                    identity: {
+                      principal: "octocat",
+                      kind: "user",
+                      method: "token",
+                      targets: { account: { id: "111", name: "acct-111" } },
+                    },
+                    source: "env",
+                  }),
+                ),
+              env: Effect.succeed({
+                values: [
+                  {
+                    name: "account",
+                    value: Redacted.make("111"),
+                    sensitive: false,
+                    to: ["output"],
+                    file: false,
+                  },
+                ],
+                expiresAt: Option.none(),
+              }),
+              select: () => Effect.die("No target to select."),
+            }),
+          },
+        },
+      )
+    })
+
+    it("credits nobody new at a reload, and keeps the agent's change from before it", async () => {
+      const text = through(HIDDEN)
+      const reloads = (by: "agent" | "nobody") =>
+        withEngine(
+          text,
+          Effect.gen(function* () {
+            const engine = yield* Engine
+            const rb = yield* written
+            if (by === "agent") yield* asAgent(rb.setIn("base", { name: "agent" }))
+            yield* rb.reload(
+              `${text.replace("- name: flag", "- name: more\n  type: string\n  default: m\n- name: flag")}\n`,
+            )
+            const { trust } = yield* engine.getSession({ session: rb.session })
+            yield* engine.trustSession({ session: rb.session, hash: trust.hash })
+            yield* rb.run("base")
+            yield* rb.setIn("base", { flag: "on" })
+            const next = yield* settled(rb, yield* rb.state)
+            return [next.total, yield* rb.read("main.txt")]
+          }),
+          AGENTS,
+        )
+      expect(await reloads("nobody")).toEqual([0, "zero\n"])
+      expect(await reloads("agent")).toEqual([1, "plain\n"])
+    })
+  })
+
+  describe("an agent's change of the repository the block writes into", () => {
+    const AGENTS: SettingsChange = { ...ON, agentAccess: true, confirmAgentRuns: false }
+    const CLONED = [
+      CONFIG,
+      form('<Form id="place">', ["- name: where", "  type: string", "  default: a"]),
+      '<Cloner id="clone" inputsId={["place"]} />',
+      '<RepoWriter id="gen" inputsId={["cfg"]} repository="clone" />',
+    ].join("\n\n")
+
+    const movedTo = (where: string) =>
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* opened()
+        yield* rb.run("place")
+        yield* rb.run("clone")
+        yield* rb.waitFor("clone")
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        yield* asAgent(rb.setIn("place", { where }))
+        yield* asAgent(engine.confirmValues({ session: rb.session, block: blockId("place") }))
+        yield* asAgent(rb.run("clone"))
+        yield* rb.waitFor("clone")
+        yield* rb.set({ extra: "person" })
+        const next = yield* settled(rb, where === "a" ? yield* rb.state : undefined)
+        const fs = yield* FileSystem
+        const written = (file: string) => fs.exists(`/work/${rb.session}/${where}/${file}`)
+        return { rb, next, written }
+      })
+
+    it("waits for the person once the agent moved the repository", async () => {
+      await withEngine(
+        CLONED,
+        Effect.gen(function* () {
+          const { rb, next, written } = yield* movedTo("b")
+          expect([yield* written("main.txt"), yield* written("extra.txt"), yield* rb.runs]).toEqual(
+            [false, false, 1],
+          )
+          expect(rb.listed(next).map(([path]) => path)).toEqual(["extra.txt", "main.txt"])
+          expect((yield* rb.start(next.version))._tag).toBe("Started")
+          yield* rb.wait
+          expect([yield* written("main.txt"), yield* written("extra.txt")]).toEqual([true, true])
+        }),
+        AGENTS,
+      )
+    })
+
+    it("writes the person's next change after the agent cloned the same repository again", async () => {
+      await withEngine(
+        CLONED,
+        Effect.gen(function* () {
+          const { rb, written } = yield* movedTo("a")
+          expect([yield* written("extra.txt"), yield* rb.runs]).toEqual([true, 2])
+        }),
+        AGENTS,
+      )
+    })
   })
 
   it("writes nothing while it is off, nor in instruction mode, though a render that started before either ends", async () => {
