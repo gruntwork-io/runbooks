@@ -511,11 +511,11 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             Effect.catchTag("RunbookUnreadable", () => Effect.succeed(undefined)),
           )
           if (read?._tag !== "Parsed") return undefined
-          let answer: readonly [SessionId, OpenEntry] | undefined
           // Listed again: a session may have closed while the file was read.
-          for (const found of answerable(file, source, asker))
-            if (found[1].session.documentHash().combined === read.document.hash.combined)
-              answer = found
+          const matches = answerable(file, source, asker).filter(
+            ([, { session }]) => session.documentHash().combined === read.document.hash.combined,
+          )
+          const answer = asker === "agent" ? matches[0] : matches.at(-1)
           if (answer === undefined) return undefined
           const [id, open] = answer
           if (asker === "agent") return open.session

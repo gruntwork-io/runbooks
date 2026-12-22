@@ -256,6 +256,7 @@ const withEngine = <A, E>(
   settings: SettingsChange = {},
   providers: Layer.Layer<CredentialProviders> = testCredentialProviders({}, []),
   fileSystem: Layer.Layer<FileSystem> = makeTestFileSystem({ [RUNBOOK]: runbook }),
+  agentOpens?: "apart" | "shared",
 ): Promise<A> =>
   Effect.runPromise(
     program.pipe(
@@ -266,6 +267,7 @@ const withEngine = <A, E>(
           workingFolders: "/work",
           stateFolders: "/state",
           processEnvironment: {},
+          ...(agentOpens === undefined ? {} : { agentOpens }),
         }),
       ),
       Effect.provide(providers),
@@ -1339,6 +1341,37 @@ describe("Engine", () => {
         const fourth = (yield* open).session
         expect(yield* listed).toEqual([first, third, fourth])
       }),
+    )
+  })
+
+  it("answers an agent that shares sessions with the first of two its runbook is open in", async () => {
+    await withEngine(
+      '<Run id="a" command="emit" />',
+      {},
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const first = yield* commandsFor(yield* open)
+        const second = (yield* open).session
+        yield* first.trust
+        const answered = yield* engine
+          .openSession({ path: RUNBOOK })
+          .pipe(Effect.provideService(Caller, { origin: "agent" }))
+        if (answered._tag !== "Opened") throw new Error("The agent's open failed.")
+
+        const trusted = yield* first.view
+        expect(answered.session.session).toBe(trusted.session)
+        expect(answered.session.trust.trusted).toBe(true)
+        expect((yield* engine.listSessions).map((s) => s.session)).toEqual([
+          trusted.session,
+          second,
+        ])
+      }),
+      "person",
+      memorySessionDatabase(),
+      {},
+      undefined,
+      undefined,
+      "shared",
     )
   })
 
