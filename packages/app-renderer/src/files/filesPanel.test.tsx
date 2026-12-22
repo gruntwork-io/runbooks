@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, describe, expect, it, spyOn } from "bun:test"
 import { readFileSync } from "node:fs"
 import { Effect, Exit, Schema, Scope } from "effect"
 import {
@@ -1037,6 +1037,80 @@ describe("the Files panel as the generated folder is read again", () => {
     expect(picked.getAttribute("aria-selected")).toBe("true")
     expect(document.activeElement).toBe(picked)
     expect(panel.scrollTop).toBe(40)
+  })
+
+  it("keeps the open folder, the focus, the scrolling and each other file's text as one file changes and another goes", async () => {
+    const given: Main = { generated: { folder: FOLDER, files: TEMPLATE } }
+    const { split, live, reads, reviews } = await shown(given)
+    await screen.findByText("3 files generated")
+    await userEvent.click(screen.getByRole("treeitem", { name: "config" }))
+    await userEvent.click(screen.getByRole("treeitem", { name: "static.txt" }))
+    const focused = screen.getByRole("treeitem", { name: "app.yaml" })
+    focused.focus()
+    const panel = split.querySelector<HTMLElement>(".files-panel")!
+    panel.scrollTop = 40
+    const readme = screen.getByTestId("code-file-README.md").querySelector(".files-text")!
+    getSelection()?.selectAllChildren(readme)
+    const selected = getSelection()?.toString()
+    expect(selected).toContain("This line stays the same.")
+
+    given.generated = {
+      folder: FOLDER,
+      files: [TEMPLATE[0], text("config/app.yaml", "name: beta\n")],
+    }
+    await readAgain(live, reads)
+    expect(items()).toEqual(["config@1", "app.yaml@2", "README.md@1"])
+    expect(
+      screen.getByTestId("code-file-config/app.yaml").querySelector(".files-text")?.textContent,
+    ).toBe("name: beta\n")
+    expect(document.activeElement).toBe(focused)
+    expect(panel.scrollTop).toBe(40)
+    expect(screen.getByTestId("code-file-README.md").querySelector(".files-text")).toBe(readme)
+    expect(getSelection()?.toString()).toBe(selected)
+
+    await userEvent.click(focused)
+    expect(focused.getAttribute("aria-selected")).toBe("true")
+    expect(reviews()).toEqual([])
+  })
+
+  it("follows the folder every 3 seconds behind the repository, and has no timer once the runbook closes", async () => {
+    const every: Array<{ readonly turn: () => void; readonly timer: unknown }> = []
+    const set = globalThis.setInterval
+    const clear = globalThis.clearInterval
+    const setting = spyOn(globalThis, "setInterval").mockImplementation(((
+      ...args: Parameters<typeof set>
+    ) => {
+      const timer = set(...args)
+      if (args[1] === 3000) every.push({ turn: args[0] as () => void, timer })
+      return timer
+    }) as typeof set)
+    const cleared = new Set<unknown>()
+    const clearing = spyOn(globalThis, "clearInterval").mockImplementation(((
+      timer: Parameters<typeof clear>[0],
+    ) => {
+      cleared.add(timer)
+      clear(timer)
+    }) as typeof clear)
+    try {
+      const given: Main = {
+        generated: { folder: FOLDER, files: TEMPLATE },
+        repositories: [INFRA],
+        changes: { folder: INFRA.folder, files: [], total: 0 },
+      }
+      const { reads } = await shown(given)
+      await screen.findByRole("button", { name: "Generated files 3" })
+      expect(pressed(/^Repository$/)).toBe("true")
+      expect(every).toHaveLength(2)
+      given.generated = { folder: FOLDER, files: [...TEMPLATE, text("new.txt", "new\n")] }
+      act(() => every.forEach(({ turn }) => turn()))
+      await screen.findByRole("button", { name: "Generated files 4" })
+      cleanup()
+      expect(every.map(({ timer }) => cleared.has(timer))).toEqual([true, true])
+      expect(reads()).toBe(2)
+    } finally {
+      setting.mockRestore()
+      clearing.mockRestore()
+    }
   })
 })
 

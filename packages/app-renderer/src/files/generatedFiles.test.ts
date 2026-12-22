@@ -340,6 +340,65 @@ describe("the generated folder read on a timer", () => {
     )
   })
 
+  it("says it showed files through one failure after another, until a read finds none, which ends the timer", async () => {
+    const clock = timers()
+    let answer: unknown = holding(text("a.txt"))
+    try {
+      await following(
+        () => answer,
+        EVERY,
+        ({ store, asked }) =>
+          Effect.gen(function* () {
+            yield* until(() => store.get()._tag === "Read")
+            for (const message of [UNREADABLE.message, "Another reason."]) {
+              answer = fails({ ...UNREADABLE, message })
+              yield* until(() => {
+                const shown = store.get()
+                return shown._tag === "Failed" && shown.message === message
+              })
+              expect(store.get()).toEqual({ _tag: "Failed", message, hadFiles: true })
+            }
+            answer = holding()
+            yield* until(() => filesShown(store.get())?.length === 0)
+            expect(clock.running()).toBe(0)
+
+            answer = fails(UNREADABLE)
+            const before = asked()
+            store.refresh()
+            yield* until(() => asked() >= before + 3)
+            expect(store.get()).toEqual({ _tag: "Failed", message: UNREADABLE.message })
+          }),
+      )
+    } finally {
+      clock.restore()
+    }
+  })
+
+  it("has one timer when it is stopped and started again with files shown", async () => {
+    const clock = timers()
+    try {
+      await following(
+        () => holding(text("a.txt")),
+        EVERY,
+        ({ store, halt, asked }) =>
+          Effect.gen(function* () {
+            yield* until(() => clock.running() === 1)
+            halt()
+            expect(clock.running()).toBe(0)
+            const stop = store.start()
+            expect(clock.running()).toBe(1)
+            const before = asked()
+            yield* until(() => asked() >= before + 3)
+            expect(clock.running()).toBe(1)
+            stop()
+            expect(clock.running()).toBe(0)
+          }),
+      )
+    } finally {
+      clock.restore()
+    }
+  })
+
   it("has one read out at a time, however long it takes", async () => {
     const answers: Array<(value: unknown) => void> = []
     await following(
@@ -510,6 +569,73 @@ describe("a read answered while a review is out", () => {
           yield* until(() => mark() === undefined)
           reviewed?.(null)
           yield* until(() => mark() !== undefined)
+        }),
+    )
+  })
+
+  it("keeps the files of each of two reviews unmarked until its own answer", async () => {
+    const added = (path: string) => ({ ...text(path), review: { _tag: "Added" as const } })
+    const answers: Array<(value: unknown) => void> = []
+    await following(
+      (tag) =>
+        tag === "ReviewGeneratedFiles"
+          ? new Promise((resolve) => {
+              answers.push(resolve)
+            })
+          : holding(added("a.txt"), added("b.txt")),
+      EVERY,
+      ({ store, asked }) =>
+        Effect.gen(function* () {
+          const marked = () => {
+            const shown = store.get()
+            return shown._tag === "Read"
+              ? shown.generated.files.flatMap(({ path, review }) => (review ? [path] : []))
+              : undefined
+          }
+          yield* until(() => marked()?.length === 2)
+          store.review([{ path: "a.txt" }])
+          store.review([{ path: "b.txt" }])
+          yield* until(() => answers.length === 2)
+          const before = asked()
+          yield* until(() => asked() >= before + 2)
+          expect(marked()).toEqual([])
+          answers[1]?.(null)
+          yield* until(() => marked()?.length !== 0)
+          expect(marked()).toEqual(["b.txt"])
+          answers[0]?.(fails({ _tag: "UnknownSession", session: SESSION }))
+          yield* until(() => marked()?.length === 2)
+        }),
+    )
+  })
+
+  it("takes no answer of a read asked before the review, which comes after the review's own", async () => {
+    const marked = { ...text("a.txt"), review: { _tag: "Added" as const } }
+    const answers: Array<(value: unknown) => void> = []
+    await following(
+      (tag) =>
+        tag === "ReviewGeneratedFiles"
+          ? null
+          : new Promise((resolve) => {
+              answers.push(resolve)
+            }),
+      EVERY,
+      ({ store }) =>
+        Effect.gen(function* () {
+          yield* until(() => answers.length === 1)
+          answers[0]?.(holding(marked))
+          yield* until(() => answers.length === 2)
+          store.review([{ path: "a.txt" }])
+          const reviewed = store.get()
+          yield* until(() => answers.length === 3)
+          answers[1]?.(holding(marked))
+          yield* settle
+          expect(store.get()).toBe(reviewed)
+          answers[2]?.(holding(text("a.txt", "new")))
+          yield* until(() => store.get() !== reviewed)
+          expect(store.get()).toEqual({
+            _tag: "Read",
+            generated: holding(text("a.txt", "new")),
+          } as GeneratedRead)
         }),
     )
   })
