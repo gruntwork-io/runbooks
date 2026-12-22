@@ -152,6 +152,12 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
     }),
     Ask: ask,
     Inheriting: defineTask({ ...ask, name: "Inheriting", inheritsFields: true }),
+    Valued: defineTask({
+      ...ask,
+      name: "Valued",
+      provides: ["run", "values"],
+      outputs: () => ({ tag: { sensitive: false } }),
+    }),
     Asks: defineTask({
       ...scripted,
       name: "Asks",
@@ -4852,6 +4858,165 @@ describe("an agent's run awaiting approval", () => {
       )
     },
   )
+
+  const BASE = withFields('<Form id="base">', ["- name: f0", "  type: string", "  default: a"])
+  const reading = (openTag: string, value: string, closeTag?: string) =>
+    withFields(
+      openTag,
+      ["- name: region", "  type: string", `  default: "${value}-prod"`],
+      closeTag,
+    )
+  const THROUGH_OUTPUTS = [
+    [
+      "its form's default reads another form's output",
+      [
+        BASE,
+        reading('<Form id="config">', "{{ .outputs.base.f0 }}"),
+        '<Run id="deploy" command="record" inputsId="config" />',
+      ],
+      ["base", "config"],
+      [],
+      {},
+      "a-prod",
+    ],
+    [
+      "it reads the output of a form that reads another",
+      [
+        BASE,
+        reading('<Form id="config" inputsId="base">', "{{ .f0 }}"),
+        reading('<Ask id="deploy" command="record">', "{{ .outputs.config.region }}", "</Ask>"),
+      ],
+      ["base", "config"],
+      ["deploy"],
+      {},
+      "a-prod-prod",
+    ],
+    [
+      "it reads a task's form, whose default reads another",
+      [
+        BASE,
+        reading('<Valued id="config" command="ok" inputsId="base">', "{{ .f0 }}", "</Valued>"),
+        '<Run id="deploy" command="record" inputsId="config" />',
+      ],
+      ["base"],
+      ["config"],
+      {},
+      "a-prod",
+    ],
+    [
+      "the agent typed a template that reads another form's output",
+      [
+        BASE,
+        withFields('<Form id="config">', ["- name: region", "  type: string", "  default: none"]),
+        '<Run id="deploy" command="record" inputsId="config" />',
+      ],
+      ["base", "config"],
+      [],
+      { config: { region: "{{ .outputs.base.f0 }}-prod" } },
+      "a-prod",
+    ],
+  ] as const
+
+  const askedReading = (
+    submitted: ReadonlyArray<string>,
+    confirmed: ReadonlyArray<string>,
+    typed: Readonly<Record<string, Readonly<Record<string, FieldValue>>>>,
+  ) =>
+    Effect.gen(function* () {
+      const view = yield* open
+      const rb = yield* commandsFor(view)
+      const resolve = yield* resolving(view)
+      yield* rb.trust
+      for (const form of submitted) {
+        const values = typed[form]
+        if (values !== undefined) yield* asAgent(rb.set(form, values))
+        yield* asAgent(rb.confirm(form))
+        yield* asAgent(rb.run(form))
+      }
+      for (const task of confirmed) yield* asAgent(rb.confirm(task))
+      return { rb, resolve, approval: awaiting(yield* asAgent(rb.run("deploy"))) }
+    })
+
+  it.each(THROUGH_OUTPUTS)(
+    "starts an agent's run on Approve with the value asked for, unchanged, when %s",
+    async (_, blocks, submitted, confirmed, typed, asked) => {
+      const { script, seen } = recorder()
+      await withEngine(
+        blocks.join("\n\n"),
+        { ok, record: script },
+        Effect.gen(function* () {
+          const { rb, resolve, approval } = yield* askedReading(submitted, confirmed, typed)
+          yield* resolve(approval, true)
+          yield* rb.wait("deploy")
+          expect(seen.map((values) => values["region"])).toEqual([asked])
+        }),
+        "person",
+        memorySessionDatabase(),
+        AGENTS,
+      )
+    },
+  )
+
+  it.each(THROUGH_OUTPUTS)(
+    "withdraws an agent's approval once the first form changes, starting nothing, when %s",
+    async (_, blocks, submitted, confirmed, typed) => {
+      const { script, seen } = recorder()
+      await withEngine(
+        blocks.join("\n\n"),
+        { ok, record: script },
+        Effect.gen(function* () {
+          const { rb, resolve, approval } = yield* askedReading(submitted, confirmed, typed)
+          const recording = yield* rb.record
+          yield* asAgent(rb.set("base", { f0: "b" }))
+          yield* Effect.exit(resolve(approval, true))
+          yield* rb.close
+          expect([
+            seen,
+            approvalsIn(yield* Fiber.join(recording)).filter((event) => "resolved" in event),
+          ]).toEqual([[], [{ resolved: approval, approved: false }]])
+        }),
+        "person",
+        memorySessionDatabase(),
+        AGENTS,
+      )
+    },
+  )
+
+  it("starts an agent's run on Approve when the form of a task it reads through a form's default changes and the task's output doesn't", async () => {
+    const { script, seen } = recorder()
+    const emit: Script = () => Stream.make({ _tag: "Output", key: "tag", value: "v1" } as const)
+    await withEngine(
+      [
+        withFields(
+          '<Valued id="build" command="emit">',
+          ["- name: target", "  type: string", "  default: web"],
+          "</Valued>",
+        ),
+        reading('<Form id="config">', "{{ .outputs.build.tag }}"),
+        '<Run id="deploy" command="record" inputsId="config" />',
+      ].join("\n\n"),
+      { record: script, emit },
+      Effect.gen(function* () {
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        const resolve = yield* resolving(view)
+        yield* rb.trust
+        yield* rb.confirm("build")
+        yield* rb.run("build")
+        yield* rb.wait("build")
+        yield* asAgent(rb.confirm("config"))
+        yield* asAgent(rb.run("config"))
+        const approval = awaiting(yield* asAgent(rb.run("deploy")))
+        yield* rb.set("build", { target: "api" })
+        yield* resolve(approval, true)
+        yield* rb.wait("deploy")
+        expect(seen).toEqual([{ region: "v1-prod" }])
+      }),
+      "person",
+      memorySessionDatabase(),
+      AGENTS,
+    )
+  })
 
   it("holds no approval in a session it resumes: closing withdrew it, and none is saved", async () => {
     const database = memorySessionDatabase()
