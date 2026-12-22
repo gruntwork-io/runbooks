@@ -51,13 +51,13 @@ const TYPED_TARGET =
   "At a ChoosingTarget `level` with `typed`, or a SignIn's `targets` at a level SignedOut's `choices` lists, an agent chooses only an `id` in `options`: only the person types one it does not list, such as a self-hosted instance's host, and an agent's SignIn `typed` is NotOffered."
 
 const changeTarget = (words: { readonly listingAfterApproval: string }) =>
-  `ChangeTarget at a \`level\` after sign-in that the block does not pin takes a Ready block out of Ready: it lists the level's targets, marks the one it has as \`current\`, and waits for a ChooseTarget. Cancel gives the change up, back to the Ready block as it was. It is refused with \`InUse\` while a run that uses the block's login is running, as is a ChooseTarget on a Ready block, and with \`NotOffered\` at a level the block fixes for this login, such as an Azure service principal's tenant. Either answers \`ListingFailed\`, with the provider's words, when the call is answered at once and the level's targets can't be listed: the block stays as it was.${words.listingAfterApproval}`
+  `ChangeTarget at a \`level\` after sign-in that the block does not pin takes a Ready block out of Ready: it lists the level's targets, marks the one it has as \`current\`, and waits for a ChooseTarget. Cancel gives the change up, back to the Ready block as it was. It is refused with \`InUse\` while a run that uses the block's login is running, as are Switch and a ChooseTarget on a Ready block, and with \`NotOffered\` at a level the block fixes for this login, such as an Azure service principal's tenant. Either answers \`ListingFailed\`, with the provider's words, when the call is answered at once and the level's targets can't be listed: the block stays as it was.${words.listingAfterApproval}`
 
 const SWITCH =
-  "Switch at the `level` of a Ready block's `switch` takes the block out of Ready to its sign-in form again: it is Switching, with the login it keeps (`identity`), the sign-in `methods`, and the targets listed at the level (`choices`), the one the login has marked `default`. SignIn then signs in at one of them (`targets`), and must name each level the form asks: a SignIn that names none is NotOffered. The block keeps its login until that sign-in is accepted: one that fails, one the block won't use (a token that expires within five minutes), and Cancel, leave it as it was, and nothing is signed out while it switches. An accepted sign-in replaces the login. It is refused with `InUse` while a run that uses the login is running, with `NotOffered` at a level the block doesn't offer, and with `ListingFailed` when the level's targets can't be listed, and the block stays Ready."
+  "Switch at the `level` of a Ready block's `switch` takes the block out of Ready to its sign-in form again: it is Switching, with the login it keeps (`identity`), the sign-in `methods`, and the targets listed at the level (`choices`), the one the login has marked `default`. SignIn then signs in at one of them (`targets`), and must name each level the form asks: a SignIn that names none is NotOffered. The block keeps its login until that sign-in is accepted: one that fails, one the block won't use (a token that expires within five minutes), and Cancel, leave it as it was, and nothing is signed out while it switches. An accepted sign-in replaces the login. It is refused with `NotOffered` at a level the block doesn't offer, and with `ListingFailed` when the level's targets can't be listed, and the block stays Ready."
 
 const LOOK_AT =
-  "CheckAgain with `targets`, on a SignedOut block whose `choices` list them (an `id` in a level's `options`, at each level it names), looks for a login at those targets alone, as picking a host in GitAuth's form does: the block is Detecting, then Found with what it found there, which Confirm takes into use and Decline gives up, or SignedOut with its form as it was. Elsewhere it is NotAllowed, and a target not listed NotOffered. An empty `targets` looks everywhere, as CheckAgain without it."
+  "CheckAgain with `targets`, on a SignedOut block whose `choices` list them (an `id` in a level's `options`, at each level it names), looks for a login at those targets alone: the block is Detecting, then Found with what it found there, which Confirm takes into use and Decline gives up, or SignedOut with its form as it was. Elsewhere it is NotAllowed, and a target not listed NotOffered. An empty `targets` looks everywhere, as CheckAgain without it."
 
 const TENANT_ROWS =
   "A Ready block that lists roles (`reach`, as AzureAuth's `tenants`) has a row for each: its tenant, and whether the sign-in reaches it. SignInTo takes a role of a row that needs a sign-in or MFA, or that could not be checked: the block signs in to that tenant, the person finishes it in their browser, and every row is checked again. It is refused (InUse) while a run that uses the login is running. A ChoosingTarget with `needsSignIn` names the target the provider wants the person to sign in to before the choice can go on: SignInTo with that `level` and `id` signs in to it, and the choice goes on from there."
@@ -65,7 +65,13 @@ const TENANT_ROWS =
 const RUNS_FOR_REAL =
   "It runs the block's scripts on the person's machine, with their environment and credentials: they can create, change or destroy real resources."
 
-const TAGGED_RESULT = "The result's `_tag` says what happened; the output schema lists each."
+const HIDDEN_UNTIL =
+  "waits on a condition, its own `showWhen` or a ShowWhen block's around it, both in get_document."
+
+const RUN_RESULTS = `The result's \`_tag\` is \`Started\` when a task's run began (get_block shows how it goes), \`Submitted\` for a form, or \`Refused\`, whose \`reason\` says what to do first: \`Blocked\` names what the block waits for (\`by\`), \`NeedsInput\` the \`fields\` to fill with set_inputs, and \`NeedsReview\` the \`unreviewed\` ones of \`form\` to accept with confirm_inputs. A \`Hidden\` block ${HIDDEN_UNTIL}`
+
+const ACT_RESULTS =
+  "`Accepted` means the action was taken: get_block's `credential` shows what came of it. `Refused` means the block waits for others first (`reason.by`)."
 
 const MARKED_DONE =
   "A block the person marked done in instruction mode has `markedDone: true`: they did its step by hand, outside Runbooks, so its status and outputs are as they were. Only the person sets or clears `markedDone`, and a reset of the block clears it."
@@ -89,6 +95,8 @@ const WORDS: {
     readonly question: string
     readonly heldQuestion: string
     readonly overChange: string
+    readonly opensOnce: boolean
+    readonly openAgain: string
   }
 } = {
   window: {
@@ -104,6 +112,9 @@ const WORDS: {
     heldQuestion: "",
     overChange:
       "Only the person writes over a change, once they see it, and they can Update in the window.",
+    opensOnce: false,
+    openAgain:
+      " It is a session of its own even when the runbook is open already: to work in that one, take its id from list_sessions.",
   },
   headless: {
     trust:
@@ -118,6 +129,9 @@ const WORDS: {
       " No window is open to answer a block's question, so don't wait for an answer: give one with run_block, or withdraw the question with cancel_block.",
     overChange:
       "No window is open for the person to Update in: put the files back as the block wrote them and run it again, or open the runbook in the app.",
+    opensOnce: true,
+    openAgain:
+      " A runbook that is open already, and unchanged since, is answered with that session, which keeps its trust and its `watch`.",
   },
 }
 
@@ -134,8 +148,8 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
     OpenSession: {
       name: "open_session",
       title: "Open a runbook",
-      description: `Opens the runbook at an absolute \`path\` in a session, or resumes its saved session, unless a run or the person's mark finished that one: then the session is new, and its \`previousFinished\` says when the last one finished. Nothing in a session runs until the person trusts the runbook as it is now${words.trust} \`watch\` is \`off\` (the default) or \`notice\`: a mode that reloads the runbook keeps its trust, so only the person chooses one. It gives the session as get_session does.`,
-      hints: ENTER,
+      description: `Opens the runbook at an absolute \`path\` in a session, or resumes its saved session, unless a run or the person's mark finished that one: then the session is new, and its \`previousFinished\` says when the last one finished.${words.openAgain} Nothing in a session runs until the person trusts the runbook as it is now${words.trust} \`watch\` is \`off\` (the default) or \`notice\`: a mode that reloads the runbook keeps its trust, so only the person chooses one. It gives the session as get_session does.`,
+      hints: { ...ENTER, idempotentHint: words.opensOnce },
     },
     CloseSession: {
       name: "close_session",
@@ -149,6 +163,8 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       title: "Show a session",
       description:
         "A session: whether it is trusted, its `sequence` (the `after` for read_events), each block in order with its class and the `actions` you may take on it now, and, once a run or the person's mark finished the session, which block's and when (`finished`). A form, task or credential block has its `status`, and a display block none; a task or credential block has the `approval` its run or action awaits. " +
+        "Each action's tool: `run` run_block, `setValues` set_inputs, `confirmValues` confirm_inputs, `cancel` cancel_block, `reset` reset_block, `credential` act_on_block. " +
+        `A \`hidden\` block ${HIDDEN_UNTIL} ` +
         MARKED_DONE +
         " " +
         TICKS +
@@ -201,7 +217,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
     RunBlock: {
       name: "run_block",
       title: "Run a block",
-      description: `Runs a task, or submits a form: the block's main button. ${TAGGED_RESULT} A Refused result's \`reason\` says why, and what to do first. ${words.awaitingApproval} ${QUESTION} ${words.question} ${QUESTION_ANSWER} ${UPDATE} ${words.overChange} ${RUNS_FOR_REAL}`,
+      description: `Runs a task, or submits a form: the block's main button. ${RUNS_FOR_REAL} ${RUN_RESULTS} ${words.awaitingApproval} ${QUESTION} ${words.question} ${QUESTION_ANSWER} ${UPDATE} ${words.overChange}`,
       hints: RUNS,
     },
     CancelBlock: {
@@ -236,14 +252,14 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
     ActOnCredential: {
       name: "act_on_block",
       title: "Act on a sign-in block",
-      description: `Takes an \`action\` on a credential block, one whose get_session \`actions\` hold \`credential\`: the input schema lists each action, get_block's \`credential\` the block's state, and its \`credentialActions\` the actions its state takes: any other is refused NotAllowed, such as CheckAgain on a block that looks in no source (detectCredentials off), but when it is Ready or Unavailable. A listed action can still be refused, such as NotOffered when the block offers no such level, method or target. ${APPROVED_CREDENTIAL_ACTIONS.join(", ")} (ChooseTarget once signed in) use or forget a login${words.credentialWaits} ${changeTarget(words)} ${SWITCH} ${LOOK_AT} ${TYPED_TARGET} ${TENANT_ROWS} ${TAGGED_RESULT} ${words.awaitingApproval} ${RUNS_FOR_REAL}`,
+      description: `Takes an \`action\` on a credential block, one whose get_session \`actions\` hold \`credential\`: the input schema lists each action, get_block's \`credential\` the block's state, and its \`credentialActions\` the actions its state takes: any other is refused NotAllowed. A listed action can still be refused, such as NotOffered when the block offers no such level, method or target. ${APPROVED_CREDENTIAL_ACTIONS.join(", ")} (ChooseTarget once signed in) use or forget a login${words.credentialWaits} ${changeTarget(words)} ${SWITCH} ${LOOK_AT} ${TYPED_TARGET} ${TENANT_ROWS} ${ACT_RESULTS} ${words.awaitingApproval}`,
       hints: RUNS,
     },
     ReadEvents: {
       name: "read_events",
       title: "Read a session's events",
       description:
-        "The session's events after `after` (get_session's `sequence`, or a page's `next`), at most `limit`. With none yet, waits up to `timeoutMillis` for the next. An event names its block by id, or, for a block that may have none, by its index in get_document's `blocks`. ApprovalResolved says whether what you asked for was approved; `approved: false` means it did not start, whether the person denied it or it was withdrawn. NotSavedChanged, ReloadHeldChanged and Unwatched say what get_session's `notSaved`, `reloadHeld` and `unwatched` are now. QuestionChanged gives a task's `question` as it is now, or none once it went, and NoticesChanged says its `notices` changed: get_block reads them. MarkedDoneChanged gives a block's `markedDone` as it is now, or none once it is cleared. TickChanged gives an item's `tick` and whether it is ticked now. ShownChanged gives a block's `viewData` state as get_session does, without a `Read`'s `data`. The output schema lists every event.",
+        "The session's events after `after` (get_session's `sequence`, or a page's `next`), at most `limit`. With none yet, waits up to `timeoutMillis` for the next. An event names its block by id, or, for a block that may have none, by its index in get_document's `blocks`. ApprovalResolved says whether what you asked for was approved; `approved: false` means it did not start, whether the person denied it or it was withdrawn. NotSavedChanged, ReloadHeldChanged and Unwatched say what get_session's `notSaved`, `reloadHeld` and `unwatched` are now. QuestionChanged gives a task's `question` as it is now, or none once it went, and NoticesChanged says its `notices` changed: get_block reads them. MarkedDoneChanged gives a block's `markedDone` as it is now, or none once it is cleared. TickChanged gives an item's `tick` and whether it is ticked now. ShownChanged gives a block's `viewData` state as get_session does, without a `Read`'s `data`. Each other event's `_tag` names what changed, and get_session and get_block show it as it is now.",
       hints: READ,
     },
     GetSettings: {
