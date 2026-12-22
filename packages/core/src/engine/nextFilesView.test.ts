@@ -2782,6 +2782,93 @@ describe("auto-accept", () => {
     })
   })
 
+  describe("whose change a block's files wait for, when no value it reads showed the change", () => {
+    it("writes nothing into a repository the person moved, until they change a value the block reads", async () => {
+      await withEngine(
+        [
+          CONFIG,
+          form('<Form id="place">', ["- name: where", "  type: string", "  default: a"]),
+          '<Cloner id="clone" inputsId={["place"]} />',
+          '<RepoWriter id="gen" inputsId={["cfg"]} repository="clone" />',
+        ].join("\n\n"),
+        Effect.gen(function* () {
+          const fs = yield* FileSystem
+          const rb = yield* opened()
+          const cloned = Effect.andThen(rb.run("clone"), rb.waitFor("clone"))
+          yield* rb.run("place")
+          yield* cloned
+          yield* rb.start()
+          yield* rb.wait
+          yield* rb.rendered()
+          const before = yield* rb.state
+          yield* rb.setIn("place", { where: "b" })
+          yield* cloned
+          const moved = yield* rb.rendered(before)
+          // Nothing tells when an auto-accept that would be wrong has had its turn.
+          yield* Effect.sleep("200 millis")
+          yield* rb.confirm
+          yield* rb.wait
+          const written = fs.exists(`/work/${rb.session}/b/main.txt`)
+          expect([yield* written, yield* rb.runs]).toEqual([false, 1])
+          expect(rb.listed(moved).map(([path]) => path)).toEqual(["main.txt"])
+          yield* rb.set({ extra: "person" })
+          yield* settled(rb, yield* rb.state)
+          expect([yield* written, yield* rb.runs]).toEqual([true, 2])
+        }),
+        ON,
+      )
+    })
+
+    it("waits for the person once an agent changed one part of a field's template", async () => {
+      given = "same"
+      await withEngine(
+        [
+          '<Give id="up" />',
+          form('<Form id="base">', [
+            "- name: dep",
+            "  type: string",
+            '  default: "{{ .outputs.up.v }}-dep"',
+            "- name: flag",
+            "  type: string",
+            '  default: ""',
+          ]),
+          form('<Form id="cfg" inputsId="base">', [
+            "- name: main",
+            "  type: string",
+            "  default: '{{ if .flag }}{{ .dep }}{{ else }}plain{{ end }}'",
+          ]),
+          '<Writer id="gen" inputsId={["cfg"]} />',
+        ].join("\n\n"),
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const rb = yield* opened()
+          yield* rb.run("up")
+          yield* rb.waitFor("up")
+          const enterPart = (value: string) =>
+            engine.setValues({
+              session: rb.session,
+              block: blockId("base"),
+              values: {},
+              parts: { dep: [{ key: "outputs.up.v", value }] },
+            })
+          yield* enterPart("person")
+          yield* rb.run("base")
+          yield* rb.start()
+          yield* rb.wait
+          yield* rb.rendered()
+          expect((yield* asAgent(enterPart("agent"))).rejected).toEqual({})
+          yield* rb.setIn("base", { flag: "on" })
+          const held = yield* settled(rb, yield* rb.state)
+          expect([yield* rb.read("main.txt"), yield* rb.runs]).toEqual(["plain\n", 1])
+          expect(rb.listed(held)).toEqual([
+            ["main.txt", "modified", ["deletion plain", "addition agent-dep"]],
+          ])
+        }),
+        { ...ON, agentAccess: true, confirmAgentRuns: false },
+      )
+    })
+  })
+
   it("writes nothing while it is off, nor in instruction mode, though a render that started before either ends", async () => {
     for (const change of [{ autoAccept: false }, { instructionMode: true }]) {
       await withEngine(
