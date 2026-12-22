@@ -216,8 +216,10 @@ const answersOf = (fuzzSeed: string, loaded: Loaded, test: TestCase) =>
       if (Option.isNone(block))
         return yield* Effect.fail(`inputs ${key}: The runbook has no block with the id "${as}".`)
       const answered = answers.get(block.value) ?? { as, values: {} }
-      answered.values[key.slice(dot + 1)] = value
-      answers.set(block.value, answered)
+      answers.set(block.value, {
+        ...answered,
+        values: { ...answered.values, [key.slice(dot + 1)]: value },
+      })
     }
     return answers
   })

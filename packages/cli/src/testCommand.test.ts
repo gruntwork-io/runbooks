@@ -623,6 +623,32 @@ tests:
     expect(seen.runs).toBe(1)
   })
 
+  it("gives a block the value a test gives a field named __proto__", async () => {
+    runbook(
+      [
+        '<Form id="config">\n```yaml\n- name: __proto__\n  type: string\n```\n</Form>',
+        '<Script id="use" inputsId="config" env={{ ID: "{{ .inputs.__proto__ }}" }} reportsEnv={["ID"]} />',
+      ].join("\n\n"),
+      `version: 1
+tests:
+  - name: given
+    inputs:
+      config.__proto__: i-123
+    steps:
+      - block: use
+    assertions:
+      - type: output_equals
+        block: use
+        output: id
+        value: i-123
+`,
+    )
+    const { code, stderr, stdout } = await runTest(["rb", "--verbose"])
+    expect(stderr).toContain("rb/runbook.mdx   config.__proto__ = i-123")
+    expect(stdout).toContain("Results: 1 passed, 0 failed, 0 skipped")
+    expect(code).toBe(0)
+  })
+
   it("fails a step whose run meets its block's question and doesn't answer it, naming the choices, and runs it as its answer says", async () => {
     const mdx = [
       "# Twice",
