@@ -161,7 +161,7 @@ import {
 } from "../document/valueTemplate.ts"
 import { maskOutput } from "../domain/exec/outputValues.ts"
 import { fitPlan, PlanSummary } from "../domain/plan/summary.ts"
-import { redactSecrets } from "../domain/vcs/redact.ts"
+import { forgetCompiledLists, redactSecrets } from "../domain/vcs/redact.ts"
 import { conditionHolds, enclosingConditions } from "../document/showCondition.ts"
 import {
   type ActResult,
@@ -954,6 +954,66 @@ const pathNotReadNotice = ({ message }: PathNotRead): Notice => ({
 interface Met {
   readonly question: QuestionWords
   readonly choices: Arr.NonEmptyReadonlyArray<Choice<string>>
+}
+
+interface Taken {
+  readonly subject: string
+  readonly choices: ReadonlyArray<string>
+}
+
+type QuestionVerdict =
+  | { readonly _tag: "Clear" }
+  | { readonly _tag: "TooLong"; readonly fails: TaskFailed }
+  | { readonly _tag: "Ask"; readonly met: Met }
+  | { readonly _tag: "NotOffered"; readonly offered: ReadonlyArray<string> }
+  | { readonly _tag: "Unchecked" }
+  | { readonly _tag: "Gone" }
+
+const questionHolds = (asked: RunAsked, verdict: QuestionVerdict): boolean => {
+  switch (verdict._tag) {
+    case "Clear":
+      return asked.fails === undefined
+    case "TooLong":
+      return asked.fails !== undefined
+    case "Ask":
+    case "NotOffered":
+    case "Unchecked":
+    case "Gone":
+      return false
+    default:
+      return Function.absurd(verdict)
+  }
+}
+
+const answers = (taken: Taken | undefined, answer: Answer, met: Option.Option<Met>): boolean =>
+  "ahead" in answer ||
+  (taken?.subject === answer.subject &&
+    Option.exists(met, ({ question }) => question.subject === answer.subject))
+
+const questionVerdict = (
+  looked: Option.Option<Met> | "unchecked",
+  answer: Answer | undefined,
+  taken: Taken | undefined,
+): QuestionVerdict => {
+  const met = looked === "unchecked" ? Option.none<Met>() : looked
+  if (Option.isSome(met) && met.value.question.subject.length > LIMITS.maxQuestionChars)
+    return { _tag: "TooLong", fails: subjectTooLong(met.value.question.subject.length) }
+  if (
+    answer !== undefined &&
+    !("ahead" in answer) &&
+    Option.isSome(met) &&
+    answers(taken, answer, met)
+  ) {
+    const offered = taken?.choices ?? []
+    if (!offered.includes(answer.choice)) return { _tag: "NotOffered", offered }
+    if (!met.value.choices.some(({ key }) => key === answer.choice))
+      return { _tag: "Ask", met: met.value }
+  }
+  if (answer === undefined || !answers(taken, answer, met)) {
+    if (Option.isSome(met)) return { _tag: "Ask", met: met.value }
+    if (answer !== undefined) return { _tag: looked === "unchecked" ? "Unchecked" : "Gone" }
+  }
+  return { _tag: "Clear" }
 }
 
 const choiceView = (choice: Choice<string>): ChoiceView => {
@@ -2442,46 +2502,49 @@ export const SessionWork = Context.Reference<SessionWork>("runbooks/engine/Sessi
   defaultValue: () => ({ decided: () => {}, read: () => {}, reloaded: () => {} }),
 })
 
-export const makeSession = Effect.fnUntraced(function* (options: {
-  readonly id: SessionId
-  readonly name: string
-  readonly runbook: ParsedRunbook
-  readonly appVersion: string
-  readonly roots: Roots
-  readonly baseEnvironment: Effect.Effect<BaseEnvironment>
-  readonly freshPath: Effect.Effect<Option.Option<PathNotRead>>
-  readonly registry: Registry
-  readonly stateFolder: string
-  readonly providerEnvironment: (envNames: ReadonlyArray<string>) => BaseEnvironment
-  readonly providerEnvironmentNow: (
-    envNames: ReadonlyArray<string>,
-  ) => Effect.Effect<BaseEnvironment>
-  readonly secrets: ReadonlyArray<Redacted.Redacted<string>>
-  readonly network: Effect.Effect<ProviderNetwork>
-  readonly rereadTrust: Effect.Effect<void>
-  readonly resume: Option.Option<Resume>
-  readonly previousFinished: Option.Option<PreviousFinished>
-  readonly saver: SessionSaver
-  readonly remembered: Option.Option<DocumentHash>
-  readonly firstSequence: number
-  readonly formValues: FormValues
-  readonly renderValue: (
-    template: string,
-    variables: Readonly<Record<string, unknown>>,
-    timeLimitMillis: number,
-  ) => Effect.Effect<TimedRender>
-  readonly envPrefixes: ReadonlyMap<BlockId, string>
-  readonly servicePrincipalTenants: "check" | "ignore"
-  readonly agents: Effect.Effect<{ readonly access: boolean; readonly confirm: boolean }>
-  readonly autoAccept: Effect.Effect<boolean>
-  readonly instructionMode: Effect.Effect<boolean>
-  readonly editedFiles: Effect.Effect<EditedFiles>
-  readonly watch?: (
-    session: Session,
-    files: () => ReadonlyMap<RunbookPath, FileFact>,
-    source: () => string,
-  ) => Effect.Effect<void>
-}) {
+const openSession = Effect.fnUntraced(function* (
+  options: {
+    readonly id: SessionId
+    readonly name: string
+    readonly runbook: ParsedRunbook
+    readonly appVersion: string
+    readonly roots: Roots
+    readonly baseEnvironment: Effect.Effect<BaseEnvironment>
+    readonly freshPath: Effect.Effect<Option.Option<PathNotRead>>
+    readonly registry: Registry
+    readonly stateFolder: string
+    readonly providerEnvironment: (envNames: ReadonlyArray<string>) => BaseEnvironment
+    readonly providerEnvironmentNow: (
+      envNames: ReadonlyArray<string>,
+    ) => Effect.Effect<BaseEnvironment>
+    readonly secrets: ReadonlyArray<Redacted.Redacted<string>>
+    readonly network: Effect.Effect<ProviderNetwork>
+    readonly rereadTrust: Effect.Effect<void>
+    readonly resume: Option.Option<Resume>
+    readonly previousFinished: Option.Option<PreviousFinished>
+    readonly saver: SessionSaver
+    readonly remembered: Option.Option<DocumentHash>
+    readonly firstSequence: number
+    readonly formValues: FormValues
+    readonly renderValue: (
+      template: string,
+      variables: Readonly<Record<string, unknown>>,
+      timeLimitMillis: number,
+    ) => Effect.Effect<TimedRender>
+    readonly envPrefixes: ReadonlyMap<BlockId, string>
+    readonly servicePrincipalTenants: "check" | "ignore"
+    readonly agents: Effect.Effect<{ readonly access: boolean; readonly confirm: boolean }>
+    readonly autoAccept: Effect.Effect<boolean>
+    readonly instructionMode: Effect.Effect<boolean>
+    readonly editedFiles: Effect.Effect<EditedFiles>
+    readonly watch?: (
+      session: Session,
+      files: () => ReadonlyMap<RunbookPath, FileFact>,
+      source: () => string,
+    ) => Effect.Effect<void>
+  },
+  scope: Scope.Closeable,
+) {
   const { id, roots, baseEnvironment, freshPath, saver, registry, appVersion } = options
   const resume = Option.getOrUndefined(options.resume)
   const previousFinished = Option.getOrUndefined(options.previousFinished)
@@ -2520,7 +2583,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   let enclosing = enclosingConditions(document)
   const credentialSlots = credentialSlotsOf(slots)
   let credentialSlotAt = new Map(credentialSlots.map((slot) => [slot.index, slot]))
-  const scope = yield* Scope.make()
   const viewReads = yield* Scope.provide(FiberMap.make<number>(), scope)
   const startViewRead = yield* FiberMap.runtime(viewReads)()
   const nextRenders = yield* Scope.provide(FiberMap.make<number>(), scope)
@@ -2732,6 +2794,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         return request.asking
     }
   }
+  const takenBy = (asking: Asking | undefined): Taken | undefined =>
+    asking === undefined
+      ? undefined
+      : {
+          subject: asking.question.subject,
+          choices: asking.question.choices.map(({ key }) => key),
+        }
   const settle = (held: Pending | Asking) => {
     const blockRecord = records.get(held.slot.index)
     if (blockRecord !== undefined) blockRecord.request = undefined
@@ -4125,6 +4194,41 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ? undefined
       : { _tag: "NextRunChanged" }
 
+  const runRefusal = (
+    slot: Slot,
+    origin: Origin,
+    nextRunVersion: NextRunVersion | undefined,
+  ): Refusal | undefined => {
+    if (runAt(slot.index)?.state._tag === "Running") return { _tag: "AlreadyRunning" }
+    if (inOnePass(() => hiddenAt(slot.index))) return { _tag: "Hidden" }
+    if (keptDone(slot, statusOf(slot))) return { _tag: "AlreadyDone" }
+    return (
+      notReady(slot) ??
+      renderingOwn(slot) ??
+      unsubmittedFor(slot, origin) ??
+      reviewFor(slot, origin) ??
+      nextRunChanged(slot, nextRunVersion)
+    )
+  }
+
+  const actRefusal = (
+    slot: Slot,
+    action: CredentialAction,
+    origin: Origin,
+  ): ActResult | undefined => {
+    const untaken = credentials.refusal(slot.index, action, origin)
+    if (untaken !== undefined) return untaken
+    if (movesReadyTarget(action, credentials.stateOf(slot.index))) {
+      const using = usersRunning(slot)
+      if (Arr.isReadonlyArrayNonEmpty(using)) return { _tag: "InUse", by: using }
+    }
+    const unsubmitted =
+      action._tag === "SignIn" || action._tag === "Confirm"
+        ? unsubmittedFor(slot, origin)
+        : undefined
+    return unsubmitted === undefined ? undefined : { _tag: "Refused", reason: unsubmitted }
+  }
+
   const shownChanges = (): ReadonlyArray<EngineEvent> => {
     const changes = document.blocks.flatMap((node): ReadonlyArray<EngineEvent> => {
       const shown = shownOf(node)
@@ -5178,8 +5282,17 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       })
     })
 
-  const formsReadBy = (slot: Slot): ReadonlyArray<Form | undefined> =>
-    valueSourcesOf(slot.node).map((index) => readFormAt(index))
+  const formsReadBy = (slot: Slot): ReadonlyArray<Form | undefined> => {
+    const walked = new Set<number>()
+    const walk = (index: number) => {
+      if (walked.has(index)) return
+      walked.add(index)
+      const node = document.blocks[index]
+      if (node !== undefined) for (const from of inputsReadBy(node, blockIndices)) walk(from.index)
+    }
+    for (const index of valueSourcesOf(slot.node)) walk(index)
+    return Array.from(walked, (index) => readFormAt(index))
+  }
 
   const upstreamOf = (slot: Slot): ReadonlyArray<Upstream> => {
     const indices = new Set<number>()
@@ -5333,11 +5446,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         emit({ _tag: "QuestionChanged", block: slot.id, question: shown })
       return { _tag: "Asked", subject: question.subject }
     })
-
-  const answers = (slot: Slot, answer: Answer, met: Option.Option<Met>): boolean =>
-    "ahead" in answer ||
-    (askingOf(slot.id)?.question.subject === answer.subject &&
-      Option.exists(met, ({ question }) => question.subject === answer.subject))
 
   const withdrawn = (held: Pending): EngineEvent => {
     settle(held)
@@ -6910,19 +7018,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               return { _tag: "Refused", reason: { _tag: "NotOffered", offered } } as const
             if (answer !== undefined && "ahead" in answer && repliesOnly(slot, answer.choice))
               return { _tag: "Refused", reason: { _tag: "ReplyOnly" } } as const
-            const previous = runAt(slot.index)
-            if (previous?.state._tag === "Running")
-              return { _tag: "Refused", reason: { _tag: "AlreadyRunning" } } as const
-            if (inOnePass(() => hiddenAt(slot.index)))
-              return { _tag: "Refused", reason: { _tag: "Hidden" } } as const
-            if (keptDone(slot, statusOf(slot)))
-              return { _tag: "Refused", reason: { _tag: "AlreadyDone" } } as const
-            const reason =
-              notReady(slot) ??
-              renderingOwn(slot) ??
-              unsubmittedFor(slot, origin) ??
-              reviewFor(slot, origin) ??
-              nextRunChanged(slot, nextRunVersion)
+            const reason = runRefusal(slot, origin, nextRunVersion)
             if (reason !== undefined) return { _tag: "Refused", reason } as const
             const files = yield* nextFilesFor(slot, origin, nextFilesVersion)
             if (files?._tag === "Changed")
@@ -6940,39 +7036,36 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               return { _tag: "Refused", reason: { _tag: "OutputChanged" } } as const
             const asked = runAsked(slot, runnable, answer, files?.kept.version)
             if (trust._tag === "Trusted") {
-              const looked = yield* questionMet(slot, runnable, trust.runner)
-              const met = looked === "unchecked" ? Option.none<Met>() : looked
-              if (
-                Option.isSome(met) &&
-                met.value.question.subject.length > LIMITS.maxQuestionChars
-              ) {
-                const fails = subjectTooLong(met.value.question.subject.length)
-                if (asks) return yield* ask(slot, "run", { ...asked, answer: undefined, fails })
-                return yield* start(slot, runnable, undefined, fails, undefined, origin)
-              }
-              if (
-                answer !== undefined &&
-                !("ahead" in answer) &&
-                Option.isSome(met) &&
-                answers(slot, answer, met)
-              ) {
-                const shown = askingOf(slot.id)?.question.choices.map(({ key }) => key) ?? []
-                if (!shown.includes(answer.choice))
+              const verdict = questionVerdict(
+                yield* questionMet(slot, runnable, trust.runner),
+                answer,
+                takenBy(askingOf(slot.id)),
+              )
+              switch (verdict._tag) {
+                case "TooLong":
+                  if (asks)
+                    return yield* ask(slot, "run", {
+                      ...asked,
+                      answer: undefined,
+                      fails: verdict.fails,
+                    })
+                  return yield* start(slot, runnable, undefined, verdict.fails, undefined, origin)
+                case "Ask":
+                  return yield* askQuestion(slot, verdict.met, origin, asked)
+                case "NotOffered":
                   return {
                     _tag: "Refused",
-                    reason: { _tag: "NotOffered", offered: shown },
+                    reason: { _tag: "NotOffered", offered: verdict.offered },
                   } as const
-                if (!met.value.choices.some(({ key }) => key === answer.choice))
-                  return yield* askQuestion(slot, met.value, origin, asked)
-              }
-              if (answer === undefined || !answers(slot, answer, met)) {
-                if (Option.isSome(met)) return yield* askQuestion(slot, met.value, origin, asked)
-                if (answer !== undefined && looked === "unchecked")
+                case "Unchecked":
                   return { _tag: "Refused", reason: { _tag: "QuestionUnchecked" } } as const
-                if (answer !== undefined) {
+                case "Gone":
                   yield* withdrawAsking(slot)
                   return { _tag: "Refused", reason: { _tag: "QuestionGone" } } as const
-                }
+                case "Clear":
+                  break
+                default:
+                  Function.absurd(verdict)
               }
             }
             if (asks) return yield* ask(slot, "run", asked)
@@ -7246,17 +7339,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           if (!credentialSlotAt.has(slot.index))
             return { _tag: "NotAllowed", state: "Misconfigured" } as const
           if (trust._tag === "Untrusted") return { _tag: "NotAllowed", state: "Blocked" } as const
-          const untaken = credentials.refusal(slot.index, action, origin)
-          if (untaken !== undefined) return untaken
-          if (movesReadyTarget(action, credentials.stateOf(slot.index))) {
-            const using = usersRunning(slot)
-            if (Arr.isReadonlyArrayNonEmpty(using)) return { _tag: "InUse", by: using } as const
-          }
-          const unsubmitted =
-            action._tag === "SignIn" || action._tag === "Confirm"
-              ? unsubmittedFor(slot, origin)
-              : undefined
-          if (unsubmitted !== undefined) return { _tag: "Refused", reason: unsubmitted } as const
+          const refused = actRefusal(slot, action, origin)
+          if (refused !== undefined) return refused
           const state = credentials.stateOf(slot.index)
           const approved = asks ? approvedAction(action, state) : undefined
           if (approved === undefined)
@@ -7273,7 +7357,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             const held = approve
               ? approvalsAsked().find((candidate) => candidate.approval.approval === approval)
               : undefined
-            return held?.asked._tag === "run" ? recheckTenants(held.slot) : Effect.void
+            return held?.asked._tag === "run"
+              ? Effect.andThen(
+                  rendersEnd(() => readsRendering(held.slot.id)),
+                  recheckTenants(held.slot),
+                )
+              : Effect.void
           }),
         ),
         lock.withPermit(
@@ -7289,15 +7378,37 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               approve && asked._tag === "run" && asked.nextFilesVersion !== undefined
                 ? yield* nextFilesFor(slot, "person", asked.nextFilesVersion)
                 : undefined
-            if (files?._tag === "Changed") return yield* Effect.asVoid(withdraw(slot))
+            const questionStale =
+              approve && asked._tag === "run" && trust._tag === "Trusted"
+                ? !questionHolds(
+                    asked,
+                    questionVerdict(
+                      yield* questionMet(slot, asked.runnable, trust.runner),
+                      asked.answer,
+                      asked.answer === undefined || "ahead" in asked.answer
+                        ? undefined
+                        : { subject: asked.answer.subject, choices: [asked.answer.choice] },
+                    ),
+                  )
+                : false
             // Answered and started in one go: an approval cancelled between would start nothing.
             yield* Effect.uninterruptible(
               Effect.gen(function* () {
-                yield* update((emit) => {
+                const settled = yield* update((emit) => {
+                  if (approvalOf(slot.id) !== held) return "withdrawn" as const
+                  const stale =
+                    files?._tag === "Changed" ||
+                    questionStale ||
+                    (approve && asked._tag === "run" && renderingOwn(slot) !== undefined)
+                  if (stale) {
+                    emit(withdrawn(held))
+                    return "withdrawn" as const
+                  }
                   settle(held)
                   emit({ _tag: "ApprovalResolved", approval, approved: approve })
+                  return "settled" as const
                 })
-                if (!approve) return
+                if (settled === "withdrawn" || !approve) return
                 switch (asked._tag) {
                   case "run": {
                     const policy = yield* options.editedFiles
@@ -7369,6 +7480,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           })
           yield* Scope.close(scope, Exit.void)
           yield* update((emit) => emit({ _tag: "SessionClosed" }))
+          forgetCompiledLists()
           closeState = "closed"
           yield* saver.close(log.end()).pipe(Effect.catch(logStoreError))
         }),
@@ -7400,4 +7512,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       scope,
     )
   return session
+})
+
+export const makeSession = Effect.fnUntraced(function* (
+  options: Parameters<typeof openSession>[0],
+) {
+  const scope = yield* Scope.make()
+  yield* Scope.addFinalizer(scope, Effect.sync(forgetCompiledLists))
+  return yield* openSession(options, scope).pipe(
+    Effect.onError(() => Scope.close(scope, Exit.void)),
+  )
 })
