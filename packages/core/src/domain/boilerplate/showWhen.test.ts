@@ -53,6 +53,14 @@ describe("showsOf", () => {
     expect(hiddenVariables([layout, identity], { Layout: "caf" }).size).toBe(0)
   })
 
+  it("hides a field until its condition on a field named `__proto__` holds", () => {
+    const named: Variable = { name: "__proto__" }
+    const { showWhen } = parseShowWhen({ ["__proto__"]: "b" })
+    const gated: Variable = { name: "Gated", ...(showWhen && { showWhen }) }
+    expect([...hiddenVariables([named, gated], { ["__proto__"]: "a" })]).toEqual(["Gated"])
+    expect(hiddenVariables([named, gated], { ["__proto__"]: "b" }).size).toBe(0)
+  })
+
   it("matches any of a list of values", () => {
     const either = { ...identity, showWhen: { Layout: ["caf", "custom"] } }
     expect(hiddenVariables([layout, either], { Layout: "custom" }).size).toBe(0)

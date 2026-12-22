@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { describe, expect, it } from "bun:test"
 import { Effect, Layer, Logger, Schema } from "effect"
 import { BlockId, RunbookPath } from "@runbooks/blocks-core/contract"
@@ -31,6 +32,7 @@ const blockId = Schema.decodeSync(BlockId)
 const toPath = Schema.decodeSync(RunbookPath)
 const contentHash = Schema.decodeSync(ContentHash)
 const hashOf = (digit: string) => contentHash(`sha256:${digit.repeat(64)}`)
+const sha256Of = (text: string) => `sha256:${createHash("sha256").update(text).digest("hex")}`
 
 const runbookOf = (...scripts: ReadonlyArray<string>) =>
   scripts.map((script) => `<Run id="${script.replace(".sh", "")}" path="${script}" />`).join("\n\n")
@@ -192,6 +194,22 @@ describe("trusting a runbook until it changes", () => {
       hash: result.trust.hash,
       changed: named([["__proto__", "changed"]]),
     })
+  })
+
+  it("remembers one hash over the runbook and its files in path order, which stays the same between releases so that the trust does", async () => {
+    const on = machine()
+    on.files[RUNBOOK] = `<Run id="b" path="b.sh" />\n\n<Run id="p" path="__proto__" />`
+    on.files["/rb/b.sh"] = "echo b\n"
+    on.files["/rb/__proto__"] = "echo proto\n"
+    await start(
+      on,
+      Effect.flatMap(open, (view) => trust(view.session, true)),
+    )
+    const { runbook, files, combined } = JSON.parse(
+      on.database.rememberedTrust()[0]?.hashes ?? "{}",
+    )
+    const inOrder = ["__proto__", "b.sh"].map((name) => [name, files[name]])
+    expect(combined).toBe(sha256Of(JSON.stringify({ runbook, files: inOrder })))
   })
 
   it("says nothing changed once the person trusts it again, and remembers it as it is now only when asked", async () => {
