@@ -263,7 +263,10 @@ describe("what a task's block says of its files, above its buttons", () => {
   })
 
   it.each([
-    ["agentChange", "An AI agent changed something it uses: 1 change waits for you.Accept all"],
+    [
+      "agentChange",
+      "An AI agent may have changed something it uses: 1 change waits for you.Accept all",
+    ],
     ["noPersonChange", "You didn't change its inputs: 1 change waits for you.Accept all"],
     ["lastRunFailed", "The last run failed: 1 change waits.Accept all"],
     ["blockReset", "The block was reset: 1 change waits.Accept all"],
