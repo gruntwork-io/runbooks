@@ -19,6 +19,8 @@ import {
   shellInvocation,
   installUnixLauncher,
   uninstallUnixLauncher,
+  hasCliToUninstall,
+  type CliHost,
 } from "./cliInstall.ts"
 
 const isWindows = process.platform === "win32"
@@ -619,6 +621,55 @@ describe.skipIf(isWindows)("uninstallUnixLauncher", () => {
     )
     expect(fs.lstatSync(link).isSymbolicLink()).toBe(true)
     expect(runner.commands).toEqual([])
+  })
+})
+
+describe("hasCliToUninstall", () => {
+  const target = "/Applications/Runbooks.app/Contents/MacOS/Runbooks"
+  const host = (platform: NodeJS.Platform, env: NodeJS.ProcessEnv = {}): CliHost => ({
+    platform,
+    execPath: target,
+    isPackaged: true,
+    env,
+  })
+
+  it.skipIf(isWindows).each(["darwin", "linux"] as const)(
+    "is true on %s only for a launcher Runbooks wrote, this version's or another's",
+    (platform) => {
+      const launcher = nodePath.join(tmp, "runbooks")
+      const has = (file = launcher) => hasCliToUninstall(host(platform), file)
+      expect(has()).toBe(false)
+      fs.writeFileSync(launcher, renderUnixLauncher(target))
+      expect(has()).toBe(true)
+      fs.writeFileSync(launcher, renderUnixLauncher("/Volumes/Old/Runbooks"))
+      expect(has()).toBe(true)
+      fs.writeFileSync(launcher, `#!/bin/sh\n# ${LAUNCHER_MARKER}\nexec '${target}' "$@"\n`)
+      expect(has()).toBe(true)
+      fs.writeFileSync(launcher, "#!/bin/sh\necho legacy runbooks\n")
+      expect(has()).toBe(false)
+    },
+  )
+
+  it.skipIf(isWindows)("is false, and doesn't throw, for what it can't read as a launcher", () => {
+    const own = nodePath.join(tmp, "own")
+    fs.writeFileSync(own, renderUnixLauncher(target))
+    const at = (name: string) => nodePath.join(tmp, name)
+    fs.mkdirSync(at("folder"))
+    fs.symlinkSync(own, at("link"))
+    fs.symlinkSync(at("gone"), at("dangling"))
+    fs.symlinkSync(at("loop"), at("loop"))
+    for (const file of [at("folder"), at("link"), at("dangling"), at("loop"), at("own/under")])
+      expect([file, hasCliToUninstall(host("darwin"), file)]).toEqual([file, false])
+  })
+
+  it("is whether runbooks.cmd is in the install folder on Windows", () => {
+    const windows = host("win32", { LOCALAPPDATA: tmp })
+    expect(hasCliToUninstall(windows)).toBe(false)
+    const folder = nodePath.join(tmp, "Runbooks", "bin")
+    fs.mkdirSync(folder, { recursive: true })
+    expect(hasCliToUninstall(windows)).toBe(false)
+    fs.writeFileSync(nodePath.join(folder, "runbooks.cmd"), renderWindowsLauncher("C:\\R.exe"))
+    expect(hasCliToUninstall(windows)).toBe(true)
   })
 })
 

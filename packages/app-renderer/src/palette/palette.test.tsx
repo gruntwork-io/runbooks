@@ -851,12 +851,12 @@ const chapter = (index: number, title: string) => ({
   ...part(index, title),
   page: { noun: "chapter" },
 })
-const CHAPTERS = {
+const chaptersTitled = (title: string) => ({
   hash: `sha256:${"2".repeat(64)}`,
   tree: {
     type: "root",
     children: [
-      heading(1, "Chapters"),
+      heading(1, title),
       { type: "block", index: 0, children: [heading(2, "Name the app")] },
       { type: "block", index: 1, children: [heading(2, "Deploy the app")] },
       { type: "block", index: 2, children: [heading(2, "Check the deployment")] },
@@ -864,9 +864,9 @@ const CHAPTERS = {
   },
   blocks: [chapter(0, "Set up"), chapter(1, "Deploy"), chapter(2, "Verify")],
   warnings: [],
-}
+})
 
-async function chaptersWindow() {
+async function chaptersWindow(title = "Chapters") {
   const session = {
     session: "s-1",
     name: "chapters",
@@ -876,7 +876,7 @@ async function chaptersWindow() {
   }
   const main = fakeMain((tag) => {
     if (tag === "ListSessions") return [session]
-    if (tag === "GetDocument") return CHAPTERS
+    if (tag === "GetDocument") return chaptersTitled(title)
     if (tag === "GetSettings") return VIEW
     return undefined
   })
@@ -1080,5 +1080,123 @@ describe("the palette's places in a runbook", () => {
     expect(commands.published.get().navigation?.sections()).toHaveLength(4)
     unmount()
     expect(commands.published.get().navigation).toBeUndefined()
+  })
+})
+
+const highlighted = () =>
+  screen.queryAllByRole("option", { selected: true }).map((option) => option.textContent)
+const fieldNames = () => {
+  const row = screen.getByRole("combobox").getAttribute("aria-activedescendant")
+  return row === null ? undefined : globalThis.document.getElementById(row)?.textContent
+}
+const HEADINGS = Schema.decodeUnknownSync(DocumentView)({
+  hash: `sha256:${"3".repeat(64)}`,
+  tree: {
+    type: "root",
+    children: [heading(1, "Uninstall the app for every shell"), heading(2, "Rollback plan")],
+  },
+  blocks: [],
+  warnings: [],
+})
+
+describe("the rows the palette lists for what is typed", () => {
+  it("leave out a row that only has the letters scattered through it, and end with the find row", async () => {
+    const user = userEvent.setup()
+    await chaptersWindow()
+    await user.keyboard("{Control>}k{/Control}")
+    await focused()
+    await user.keyboard("roll")
+    expect(options()).toEqual(['Find "roll" in page'])
+    expect(highlighted()).toEqual(['Find "roll" in page'])
+  })
+
+  it("start with a heading that has the typed word", async () => {
+    const user = userEvent.setup()
+    const commands = makeWindowCommands(engineOf(welcomeMain()))
+    runbookIn(commands, HEADINGS)
+    await openBy(commands)
+    await user.keyboard("roll")
+    expect(options()).toEqual(["Jump to section › Rollback plan", 'Find "roll" in page'])
+    expect(highlighted()).toEqual(["Jump to section › Rollback plan"])
+  })
+
+  it.each([
+    ["repotr", "Report an issue"],
+    ["opne", "Open Runbook…Ctrl+O"],
+    ["chpater", "Go to chapter…3 chapters"],
+  ])("start with the command meant when two letters are swapped: %s", async (typed, first) => {
+    const user = userEvent.setup()
+    await chaptersWindow("Release the app")
+    await user.keyboard("{Control>}k{/Control}")
+    await focused()
+    await user.keyboard(typed)
+    expect(options()[0]).toBe(first)
+    expect(highlighted()).toEqual([first])
+  })
+
+  it("follow the same rule inside a list, which says so when none match, and Enter then does nothing", async () => {
+    const user = userEvent.setup()
+    const commands = makeWindowCommands(engineOf(welcomeMain()))
+    runbookIn(commands, HEADINGS)
+    await openBy(commands)
+    await user.keyboard("jump{Enter}")
+    expect(options()).toEqual(["Uninstall the app for every shell", "Rollback plan"])
+    expect(highlighted()).toEqual(["Uninstall the app for every shell"])
+    await user.keyboard("roll")
+    expect(options()).toEqual(["Rollback plan"])
+    expect(highlighted()).toEqual(["Rollback plan"])
+    await user.clear(screen.getByRole("combobox"))
+    await user.keyboard("uftl")
+    expect(options()).toEqual([])
+    expect(screen.getByText("No matching sections.")).toBeDefined()
+    await user.keyboard("{Enter}")
+    expect(palette()).not.toBeNull()
+    expect(screen.getByText("No matching sections.")).toBeDefined()
+  })
+
+  it("are none when nothing matches and no runbook is open, and Enter does nothing", async () => {
+    const user = userEvent.setup()
+    const main = welcomeMain()
+    await windowOver(main)
+    await user.keyboard("{Control>}k{/Control}")
+    await focused()
+    await user.keyboard("roll")
+    expect(options()).toEqual([])
+    expect(screen.getByText("No matching commands.")).toBeDefined()
+    const asked = main.asked.length
+    await user.keyboard("{Enter}")
+    expect(palette()).not.toBeNull()
+    expect(main.asked.slice(asked)).toEqual([])
+  })
+})
+
+describe("the palette's highlighted row, when rows change and the text doesn't", () => {
+  it("stays on the same command, or goes to the first row once that command is gone", async () => {
+    const user = userEvent.setup()
+    const main = welcomeMain()
+    const commands = await windowOver(main)
+    const navigation: Navigation = {
+      sections: () => [{ id: "runbook-section-0", level: 1, text: "Intro" }],
+      jump: () => {},
+      pages: { noun: "part", names: ["One", "Two"], current: 0, shown: 0, goTo: () => {} },
+      showHidden: () => false,
+    }
+    await openBy(commands)
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}")
+    expect(highlighted()).toEqual(["Theme: Dark"])
+
+    act(() => commands.publish("navigation", navigation))
+    expect(options()).toContain("Go to part…2 parts")
+    expect(highlighted()).toEqual(["Theme: Dark"])
+    await streamSettings(main, { theme: "dark" })
+    expect(highlighted()).toEqual(["Theme: Darkcurrent"])
+
+    await user.keyboard("{ArrowUp}{ArrowUp}")
+    const [place] = highlighted()
+    expect(rowsOf("Navigate")).toContain(place ?? "")
+    act(() => commands.publish("navigation", undefined))
+    expect(options()).not.toContain(place)
+    expect(highlighted()).toEqual(["Open Runbook…Ctrl+O"])
+    expect(fieldNames()).toBe("Open Runbook…Ctrl+O")
   })
 })

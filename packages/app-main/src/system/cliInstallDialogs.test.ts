@@ -127,6 +127,133 @@ describe("uninstalling the runbooks command", () => {
   })
 })
 
+const QUESTION = {
+  type: "warning",
+  title: "Uninstall the runbooks command?",
+  message: "Uninstall the runbooks command?",
+  detail:
+    "Terminals and AI agents that use the runbooks command can't until you install it again. This app, your runbooks and your sessions stay as they are.",
+  buttons: ["Cancel", "Uninstall"],
+  defaultId: 0,
+  cancelId: 0,
+}
+
+function asking(answer: () => Promise<{ readonly response: number }>) {
+  const window = { name: "the app's window" } as never
+  const boxes: unknown[][] = []
+  const removedFrom: CliHost[] = []
+  const { shown, logged, dialogs } = showing({
+    window,
+    hasCliToUninstall: () => true,
+    uninstallCli: (host) => {
+      removedFrom.push(host)
+      return Promise.resolve({ ok: true, removed: true })
+    },
+  })
+  const asked = {
+    ...dialogs,
+    dialog: {
+      ...dialogs.dialog,
+      showMessageBox: ((...args: unknown[]) => {
+        boxes.push(args)
+        return args.length === 2 ? answer() : Promise.resolve({ response: 0 })
+      }) as never,
+    },
+  }
+  return { window, boxes, removedFrom, errors: shown, logged, dialogs: asked }
+}
+
+describe("the question before the runbooks command is uninstalled", () => {
+  it("belongs to the app's window and has Cancel as its default, which removes nothing and shows nothing more", async () => {
+    const { window, boxes, removedFrom, errors, logged, dialogs } = asking(() =>
+      Promise.resolve({ response: 0 }),
+    )
+    await uninstallCliWithDialog(dialogs)
+    expect(boxes).toEqual([[window, QUESTION]])
+    expect([removedFrom, errors, logged]).toEqual([[], [], []])
+  })
+
+  it("removes the command once on Uninstall, then says so", async () => {
+    const { window, boxes, removedFrom, dialogs } = asking(() => Promise.resolve({ response: 1 }))
+    await uninstallCliWithDialog(dialogs)
+    expect(removedFrom).toEqual([PACKAGED])
+    expect(boxes).toEqual([
+      [window, QUESTION],
+      [
+        {
+          type: "info",
+          title: "CLI Uninstalled",
+          message: "The 'runbooks' command has been removed from your PATH.",
+        },
+      ],
+    ])
+  })
+
+  it("is logged when it can't be shown, and nothing is removed or shown, and the next choice asks again", async () => {
+    const failures: ReadonlyArray<readonly [string, () => Promise<never>]> = [
+      ["no display", () => Promise.reject(new Error("no display"))],
+      [
+        "Object has been destroyed",
+        () => {
+          throw new TypeError("Object has been destroyed")
+        },
+      ],
+    ]
+    for (const [reason, failure] of failures) {
+      const { boxes, removedFrom, errors, logged, dialogs } = asking(failure)
+      const { actions } = cliActions(dialogs)
+      actions.uninstallCli()
+      await Bun.sleep(0)
+      const line = `The CLI uninstall's question could not be shown: ${reason}`
+      expect(logged).toEqual([line])
+      actions.uninstallCli()
+      await Bun.sleep(0)
+      expect(logged).toEqual([line, line])
+      expect(boxes).toHaveLength(2)
+      expect([removedFrom, errors]).toEqual([[], []])
+    }
+  })
+
+  it("holds off another choice while it is open, and while the command is being removed", async () => {
+    let answer: (given: { readonly response: number }) => void = () => {}
+    let removed: () => void = () => {}
+    let removals = 0
+    const { boxes, logged, dialogs } = asking(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve
+        }),
+    )
+    const { actions } = cliActions({
+      ...dialogs,
+      uninstallCli: () => {
+        removals++
+        return new Promise((resolve) => {
+          removed = () => resolve({ ok: true, removed: true })
+        })
+      },
+    })
+    const BUSY = "Main is already running uninstallCli, so uninstallCli was not run."
+    actions.uninstallCli()
+    await Bun.sleep(0)
+    actions.uninstallCli()
+    await Bun.sleep(0)
+    expect([boxes.length, removals, logged]).toEqual([1, 0, [BUSY]])
+
+    answer({ response: 1 })
+    await Bun.sleep(0)
+    actions.uninstallCli()
+    await Bun.sleep(0)
+    expect([boxes.length, removals, logged]).toEqual([1, 1, [BUSY, BUSY]])
+
+    removed()
+    await Bun.sleep(0)
+    actions.uninstallCli()
+    await Bun.sleep(0)
+    expect(boxes.map((args) => args.length)).toEqual([2, 1, 2])
+  })
+})
+
 describe("the CLI actions", () => {
   it("run one at a time: a request while one runs is logged and dropped, so one admin prompt shows", async () => {
     let installs = 0
@@ -258,6 +385,14 @@ describe("the welcome screen's install (InstallCli)", () => {
 })
 
 describe("the CLI menu items", () => {
+  it.each(["darwin", "linux", "win32"] as const)("are named for what they do on %s", (platform) => {
+    const actions = { installCli: () => {}, uninstallCli: () => {} }
+    expect(cliMenu(platform, actions).map(({ item }) => item.label)).toEqual([
+      "Install 'runbooks' command in PATH",
+      "Uninstall 'runbooks' command from PATH…",
+    ])
+  })
+
   it("are in the app menu's cli section on macOS, and Help's elsewhere, running the actions given", () => {
     const ran: string[] = []
     const actions = {
