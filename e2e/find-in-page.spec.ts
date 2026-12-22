@@ -291,6 +291,54 @@ test.describe("Find in page", () => {
     await expect(dialog).toBeHidden()
   })
 
+  test("stays the page's Find where closing it left the focus, in a log too, until the log is clicked", async ({
+    launch,
+  }, testInfo) => {
+    await launchOn(launch, testInfo, LOG_RUNBOOK, "Log search", "logs")
+    await trust(page)
+    const block = page.locator("#runbook-block-print_lines")
+    await block.getByRole("button", { name: "Run", exact: true }).click()
+    await expect(block.locator(".block-status")).toHaveText("Done", { timeout: 30_000 })
+    const log = block.getByRole("region", { name: "Log output" })
+    const input = page.getByRole("textbox", { name: "Find in page" })
+    const logInput = page.getByRole("textbox", { name: "Find in logs" })
+
+    const searchesThePage = async (press: () => Promise<unknown>) => {
+      await press()
+      await expect(input).toBeFocused()
+      await expect(input).toHaveValue("line 190 needle")
+      await expect(logInput).toHaveCount(0)
+      await page.keyboard.press("Escape")
+      await expect(log).toBeFocused()
+    }
+
+    await openFind()
+    await page.keyboard.type("line 190 needle")
+    await expect(page.getByRole("search").getByRole("status")).toHaveText("1 of 1")
+    await page.keyboard.press("Escape")
+    await expect(log).toBeFocused()
+
+    await searchesThePage(() => page.keyboard.press("ControlOrMeta+f"))
+    await searchesThePage(() => command("find-next"))
+    await searchesThePage(() => command("find-previous"))
+    await searchesThePage(() => command("find"))
+
+    await log.click()
+    await page.keyboard.press("ControlOrMeta+f")
+    await expect(logInput).toBeFocused()
+    await expect(input).toHaveCount(0)
+
+    await page.keyboard.press("Escape")
+    await page.getByRole("heading", { name: "Log search", exact: true }).click()
+    await openFind()
+    await page.keyboard.press("Escape")
+    await expect(log).toBeFocused()
+    await log.click()
+    await command("find")
+    await expect(logInput).toBeFocused()
+    await expect(input).toHaveCount(0)
+  })
+
   const currentLogMatchInView = () =>
     page.evaluate(() => {
       const active = CSS.highlights.get("runbooks-log-active") as Set<Range> | undefined

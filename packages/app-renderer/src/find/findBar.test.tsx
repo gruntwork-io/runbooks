@@ -409,6 +409,108 @@ describe("a part of the page with a search of its own", () => {
     expect(logs.taken).toEqual([])
   })
 
+  const logRegion = () => screen.getByRole("region", { name: "Log output" })
+
+  async function closeOnTheLog(): Promise<HTMLElement> {
+    await ask("open")
+    type("logs")
+    fireEvent.keyDown(input(), { key: "Escape" })
+    expect(document.activeElement).toBe(logRegion())
+    return logRegion()
+  }
+
+  it.each(["open", "next", "previous"] as const)(
+    "leaves %s to the find bar while the focus is where closing it left it, on a match in that part",
+    async (action) => {
+      const logs = withLogs()
+      try {
+        renderWithLogs()
+        await closeOnTheLog()
+
+        await ask(action)
+
+        expect(logs.taken).toEqual([])
+        expect(input().value).toBe("logs")
+      } finally {
+        logs.stop()
+      }
+    },
+  )
+
+  it.each(["open", "next", "previous"] as const)(
+    "leaves %s to the find bar after No results, with the focus back in that part",
+    async (action) => {
+      const logs = withLogs()
+      try {
+        renderWithLogs()
+        logRegion().focus()
+        await act(async () => {
+          findInPage()
+        })
+        type("zzz")
+        fireEvent.keyDown(input(), { key: "Escape" })
+        expect(document.activeElement).toBe(logRegion())
+
+        await ask(action)
+
+        expect(logs.taken).toEqual([])
+        expect(input().value).toBe("zzz")
+      } finally {
+        logs.stop()
+      }
+    },
+  )
+
+  it("takes them again once the pointer is pressed in it, though it keeps the focus", async () => {
+    const logs = withLogs()
+    try {
+      renderWithLogs()
+      const log = await closeOnTheLog()
+
+      fireEvent.pointerDown(log)
+      await ask("next")
+
+      expect(document.activeElement).toBe(log)
+      expect(logs.taken).toEqual(["next"])
+    } finally {
+      logs.stop()
+    }
+  })
+
+  it("takes them again once the focus has left it, also after it comes back", async () => {
+    const logs = withLogs()
+    try {
+      renderWithLogs()
+      const log = await closeOnTheLog()
+
+      log.blur()
+      log.focus()
+      await ask("previous")
+
+      expect(logs.taken).toEqual(["previous"])
+    } finally {
+      logs.stop()
+    }
+  })
+
+  it("leaves them to the find bar through a switch to another window and back", async () => {
+    const logs = withLogs()
+    try {
+      renderWithLogs()
+      const log = await closeOnTheLog()
+
+      // A window that loses the focus blurs the element, which the page keeps as its focus.
+      fireEvent.blur(log)
+      fireEvent.focus(log)
+      await ask("open")
+
+      expect(logs.taken).toEqual([])
+      expect(barDrawn()).toBe(true)
+    } finally {
+      logs.stop()
+    }
+  })
+
   it("never gets the palette's find in page, which opens the find bar wherever focus is", async () => {
     const logs = withLogs()
     try {

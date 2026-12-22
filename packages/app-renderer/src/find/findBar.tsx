@@ -3,7 +3,7 @@ import { type MouseEvent, useEffect, useEffectEvent, useRef, useState } from "re
 import { flushSync } from "react-dom"
 import { Button } from "@runbooks/ui/button"
 import { lendFocus } from "../lendFocus.ts"
-import { bindFindShortcuts, type FindCommand, onFindCommand } from "./commands.ts"
+import { bindFindShortcuts, type FindCommand, keepFindOnPage, onFindCommand } from "./commands.ts"
 import { focusMatch, ifStillShown } from "./focusMatch.ts"
 import {
   clearHighlights,
@@ -87,8 +87,9 @@ export function FindBar() {
     const back = returnFocus.current
     dismiss()
     if (!hadFocus) return
-    if (match !== undefined && focusMatch(match)) return
-    if (back?.isConnected) lendFocus(back)
+    const placed =
+      (match !== undefined && focusMatch(match)) || (back?.isConnected === true && lendFocus(back))
+    if (placed) keepFindOnPage()
   }
 
   const openBar = (text: string | undefined) => {

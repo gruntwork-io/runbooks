@@ -1,4 +1,4 @@
-export function onceFocusLeaves(element: HTMLElement, then: () => void): void {
+export function onceFocusLeaves(element: Element, then: () => void): void {
   const blurred = () => {
     // Switching to another window blurs the element, and the page keeps its focus there.
     if (element.ownerDocument.activeElement === element) return
