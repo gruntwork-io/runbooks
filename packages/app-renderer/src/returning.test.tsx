@@ -24,7 +24,7 @@ const { act, cleanup, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { FollowingContext } = await import("./following.ts")
 const { Runbook } = await import("./runbook.tsx")
-const { tellJumped } = await import("./jumps.ts")
+const { onJumped, tellJumped } = await import("./jumps.ts")
 const { keepPlace, takePlace } = await import("./place.ts")
 type Place = NonNullable<ReturnType<typeof takePlace>>
 
@@ -344,6 +344,26 @@ describe("a page loaded again comes back to where it was", () => {
     expect([chapter(), scrollTop, focused()]).toEqual(["Part 2", 0, undefined])
   })
 
+  it("tells what follows the page where it landed, for the step count it announces", () => {
+    const landed: string[] = []
+    const unfollow = onJumped((element) => landed.push(element.id))
+    try {
+      open({ place: inChapter(step("second")) })
+      expect(landed).toEqual(["runbook-block-second"])
+      close()
+      open({ place: inChapter(AT_CHAPTER) })
+      expect(landed).toHaveLength(2)
+    } finally {
+      unfollow()
+    }
+  })
+
+  it("keeps nothing once the runbook has left the page, even with a place still waiting", () => {
+    open({ place: inChapter(step("second")), live: { trust: untrusted } })
+    cleanup()
+    expect(leave()).toBeUndefined()
+  })
+
   it("gives the page's top when it all fits in the view", () => {
     height = 500
     open()
@@ -383,8 +403,14 @@ describe("a page loaded again comes back to where it was", () => {
 })
 
 describe("what changed meanwhile", () => {
-  it("gives the chapter's top for a heading that is gone, or a step moved to another chapter", () => {
-    for (const where of [titled("Gone"), titled("Notes", 2), step("third"), step("first", true)]) {
+  it("gives the chapter's top for a heading or step that is gone, or a step moved to another chapter", () => {
+    for (const where of [
+      titled("Gone"),
+      titled("Notes", 2),
+      step("gone"),
+      step("third"),
+      step("first", true),
+    ]) {
       open({ place: inChapter(where) })
       expect([scrollTop, focused()]).toEqual([CHAPTER, "0"])
       close()

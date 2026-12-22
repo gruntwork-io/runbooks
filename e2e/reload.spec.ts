@@ -102,6 +102,12 @@ const frameOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 const trustPrompt = (page: Page) => page.getByRole("region", { name: "Trust this runbook" })
 const heldNotice = (page: Page) => page.getByRole("region", { name: "Reload held back" })
 
+const runningWait = async (page: Page) => {
+  const wait = frameOf(page, "wait")
+  await wait.getByRole("button", { name: "Run", exact: true }).click()
+  await expect(wait).toHaveAttribute("data-status", "Running")
+}
+
 const nextFrame = (page: Page) =>
   page.evaluate(
     () =>
@@ -350,9 +356,7 @@ test.describe("Reload keeps your place", () => {
 
     await test.step("a reload held by a running step keeps the place until the step ends and the runbook is trusted", async () => {
       await goToChapter(page, "Operate")
-      const wait = frameOf(page, "wait")
-      await wait.getByRole("button", { name: "Run", exact: true }).click()
-      await expect(wait).toHaveAttribute("data-status", "Running")
+      await runningWait(page)
       await scrollTo(page, rollback)
       save(folder, chaptered({ note: "sixth" }))
       await reload(app, page)
@@ -456,6 +460,164 @@ test.describe("Reload keeps your place", () => {
       await openFileEvent(app, path.join(folder, "runbook.mdx"))
       await expect(runbookHeading(page, "Chaptered runbook")).toBeVisible()
       await expect(barOf(page)).toContainText("Chapter 1 of 5")
+    })
+  })
+
+  test("a notice that goes by itself brings the place back, unless the person scrolled past it", async ({
+    launch,
+  }, testInfo) => {
+    const go = testInfo.outputPath("go")
+    const known = chaptered({ note: "known" })
+    const folder = written(testInfo.outputPath("chaptered"), known, go)
+    const { app, page } = await launch({ args: [folder] })
+    await resizeMainWindow(app, 1024, 600)
+    await trustPrompt(page)
+      .getByRole("checkbox", { name: "Trust this runbook until it changes" })
+      .check()
+    await trust(page)
+    const rollback = headingOf(page, "Rollback plan")
+    const verify = frameOf(page, "verify")
+
+    // Back to text trusted until it changes, so no trust notice follows the held one.
+    const heldFromVerify = async (note: string) => {
+      save(folder, chaptered({ note }))
+      await reload(app, page)
+      await trust(page)
+      await goToChapter(page, "Operate")
+      await runningWait(page)
+      await scrollTo(page, verify)
+      save(folder, known)
+      await reload(app, page)
+      await expectHeldAtTop(page, heldNotice(page), "Chapter 4 of 5")
+    }
+    const ended = async () => {
+      fs.writeFileSync(go, "")
+      await expect(heldNotice(page)).toHaveCount(0)
+      await expect(page.getByText("The known draft.")).toBeAttached()
+      await expect(trustPrompt(page)).toHaveCount(0)
+      await nextFrame(page)
+      fs.renameSync(go, `${go}-used`)
+    }
+
+    await test.step("waiting at the top: the step is at the top again once the script ends", async () => {
+      await heldFromVerify("second")
+      await ended()
+      await expectJustUnderTheBar(page, verify)
+      await expect(verify).toBeFocused()
+    })
+
+    await test.step("scrolled past the notice: the page stays where it is, with focus nowhere", async () => {
+      await heldFromVerify("third")
+      await scrollTo(page, rollback)
+      await expect(heldNotice(page)).not.toBeInViewport()
+      const before = await topOf(rollback)
+      await ended()
+      expect(Math.abs((await topOf(rollback)) - before)).toBeLessThanOrEqual(1)
+      await expectNothingFocused(page)
+    })
+  })
+
+  test("a step that is gone, or hidden now, gives the chapter's top", async ({
+    launch,
+  }, testInfo) => {
+    const folder = written(testInfo.outputPath("chaptered"), chaptered())
+    const { app, page } = await open(launch, folder, "Chaptered runbook")
+    const restore = frameOf(page, "restore")
+
+    const hidden = step(
+      "restore",
+      'command="echo restore" showWhenBlock={{ id: "outline", status: "success" }}',
+    )
+    for (const [what, edited] of [
+      ["hidden", hidden],
+      ["gone", "Nothing to restore."],
+    ] as const)
+      await test.step(`the step is ${what}`, async () => {
+        save(folder, chaptered())
+        await reload(app, page)
+        if (await trustPrompt(page).isVisible()) await trust(page)
+        await goToChapter(page, "Operate")
+        await scrollTo(page, restore)
+        save(folder, chaptered({ restore: edited }))
+        await reload(app, page)
+        await expectHeldAtTop(page, trustPrompt(page), "Chapter 4 of 5")
+        await trust(page)
+        await expect(restore).toBeHidden()
+        await expectChapterTop(page, "Chapter 4 of 5")
+      })
+  })
+
+  test("Files over the runbook in a narrow window: a reload comes back to where the runbook was", async ({
+    launch,
+  }, testInfo) => {
+    const folder = written(testInfo.outputPath("chaptered"), chaptered())
+    const { app, page } = await open(launch, folder, "Chaptered runbook")
+    const rollback = await atRollbackPlan(page)
+    await page.locator(".files-narrow-toggle").getByRole("button", { name: "Code" }).click()
+    await expect(paneOf(page)).toBeHidden()
+    await reload(app, page)
+    await expect(barOf(page)).toContainText("Chapter 4 of 5")
+    await expectJustUnderTheBar(page, rollback)
+    await expect(rollback).toBeFocused()
+  })
+
+  test("Enter held down across the reload runs nothing on the step that gets the focus", async ({
+    launch,
+  }, testInfo) => {
+    const folder = written(testInfo.outputPath("chaptered"), chaptered())
+    const { app, page } = await open(launch, folder, "Chaptered runbook")
+    const restore = frameOf(page, "restore")
+    await goToChapter(page, "Operate")
+    await scrollTo(page, restore)
+    await page.keyboard.down("Enter")
+    await reload(app, page)
+    await expect(restore).toBeFocused()
+    for (let repeat = 0; repeat < 5; repeat++) await page.keyboard.down("Enter")
+    await page.keyboard.up("Enter")
+    await nextFrame(page)
+    await expect(restore).toBeFocused()
+    await expect(restore).toHaveAttribute("data-status", "Idle")
+  })
+
+  test("a new session, one switched back to, and the app started again all start at chapter 1", async ({
+    launch,
+  }, testInfo) => {
+    const folder = written(testInfo.outputPath("chaptered"), chaptered())
+    const { app, page } = await open(launch, folder, "Chaptered runbook")
+    const name = page.getByTestId("session-name")
+    const first = await name.innerText()
+
+    await test.step("Reset Session after a reload that came back", async () => {
+      const rollback = await atRollbackPlan(page)
+      await reload(app, page)
+      await expectJustUnderTheBar(page, rollback)
+      await runInMain(
+        app,
+        ({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById("reset-session")?.click(),
+        undefined,
+      )
+      await expect(name).not.toHaveText(first)
+      await expect(barOf(page)).toContainText("Chapter 1 of 5")
+    })
+
+    await test.step("Switch Session, back to the one that was reloaded", async () => {
+      await goToChapter(page, "Operate")
+      await page.getByRole("button", { name: "Menu" }).click()
+      await page.getByRole("menuitem", { name: "Switch Session…" }).click()
+      await page
+        .getByRole("dialog", { name: "Sessions" })
+        .getByRole("button", { name: new RegExp(`^${first}`) })
+        .click()
+      await expect(name).toHaveText(first)
+      await expect(barOf(page)).toContainText("Chapter 1 of 5")
+    })
+
+    await test.step("the app started again", async () => {
+      await goToChapter(page, "Operate")
+      await app.close()
+      const again = await launch({ args: [folder] })
+      await expect(again.page.getByTestId("session-name")).toHaveText(first)
+      await expect(barOf(again.page)).toContainText("Chapter 1 of 5")
     })
   })
 
