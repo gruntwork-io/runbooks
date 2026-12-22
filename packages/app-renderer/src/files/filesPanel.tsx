@@ -3,11 +3,10 @@ import { Effect } from "effect"
 import { flushSync } from "react-dom"
 import {
   type CSSProperties,
-  type KeyboardEvent,
-  type PointerEvent,
   type ReactNode,
   useContext,
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react"
@@ -34,7 +33,17 @@ import {
   scrolledPast,
 } from "./review.ts"
 import { makeRepositoriesStore, type RepositoriesRead } from "./repositories.ts"
-import { Counted, RepositoryView, type Tab } from "./repository.tsx"
+import { Counted, PendingLabel, RepositoryView, type Tab } from "./repository.tsx"
+import { KeptCards, KeptTree, PendingTab, useKeptCountWithin, useKeptWithin } from "./pending.tsx"
+import { KeptCountContext, makePendingStore, PendingContext } from "./pendingStore.ts"
+import { holdsFolder, within } from "./pendingText.ts"
+import {
+  FilesRevealContext,
+  keptGroupId,
+  makeRevealStore,
+  pendingGroupId,
+  type Reveal,
+} from "./reveal.ts"
 import { FolderPath } from "./copy.tsx"
 import { FileCard, lineId } from "./fileCard.tsx"
 import { useUserScrolls } from "./userScrolls.ts"
@@ -42,7 +51,9 @@ import { FOLD_CARDS_OVER } from "./changedFiles.tsx"
 import { FileTree } from "./fileTree.tsx"
 import { colouredFiles } from "./syntax.tsx"
 import { filesInTreeOrder, type TreeNode, treeOf } from "./tree.ts"
-import { clampWidth, DRAG_THRESHOLD, type Held, keyedWidth, shownWidth } from "./width.ts"
+import { Divider } from "./divider.tsx"
+import { TreeLayoutContext, TreeSplit, useTreeLayout } from "./treeSplit.tsx"
+import { clampWidth, type Held, keyedWidth, shownWidth } from "./width.ts"
 
 const WIDE = "(width >= 1250px)"
 
@@ -59,6 +70,9 @@ const isWide = () => wideQuery()?.matches ?? true
 export const countText = (count: number): string =>
   `${count} ${count === 1 ? "file" : "files"} generated`
 
+const keptText = (count: number): string =>
+  `${count} kept as you changed ${count === 1 ? "it" : "them"}`
+
 export function FilesSplit({
   engine,
   session,
@@ -68,10 +82,19 @@ export function FilesSplit({
   readonly session: SessionId
   readonly children: ReactNode
 }) {
-  const { live, settings, keepWidth } = useContext(FollowingContext)
+  const { live, settings, keepWidth, nextFiles } = useContext(FollowingContext)
   const [store] = useState(() => makeGeneratedStore(engine, session, live))
   useEffect(() => store.start(), [store])
   const read = useSyncExternalStore(store.subscribe, store.get, store.get)
+  const [pendingStore] = useState(() => makePendingStore(live, nextFiles))
+  useEffect(() => pendingStore.start(), [pendingStore])
+  const pending = useSyncExternalStore(pendingStore.subscribe, pendingStore.get, pendingStore.get)
+  const keptCounts = useSyncExternalStore(
+    pendingStore.kept.subscribe,
+    pendingStore.kept.get,
+    pendingStore.kept.get,
+  )
+  const [reveals] = useState(makeRevealStore)
   const [repositoriesStore] = useState(() => makeRepositoriesStore(engine, session, live))
   useEffect(() => repositoriesStore.start(), [repositoriesStore])
   const repositories = useSyncExternalStore(
@@ -89,6 +112,13 @@ export function FilesSplit({
   const shown = chosen ?? (hasFiles || hasRepository)
   const width = shownWidth(saved, held)
   const wide = useSyncExternalStore(followWidth, isWide, isWide)
+  const request = useSyncExternalStore(reveals.subscribe, reveals.get, reveals.get)
+  const [revealed, setRevealed] = useState<Reveal | undefined>(undefined)
+  if (request !== undefined && request !== revealed) {
+    setRevealed(request)
+    if (wide) setChosen(true)
+    else setNarrow("files")
+  }
   usePublished("files", {
     shown: wide ? shown : narrow === "files",
     toggle: () => {
@@ -110,131 +140,72 @@ export function FilesSplit({
   }
 
   return (
-    <div
-      className="files-split"
-      data-files={shown ? "shown" : "hidden"}
-      data-narrow={narrow}
-      data-sized={width === null ? undefined : ""}
-      style={width === null ? undefined : ({ "--runbook-width": `${width}px` } as CSSProperties)}
-    >
-      {children}
-      <Divider
-        width={width}
-        onLive={(next) => setHeld({ _tag: "Dragged", width: next })}
-        onSave={save}
-      />
-      <FilesPanel
-        engine={engine}
-        session={session}
-        read={read}
-        onReview={store.review}
-        repositories={repositories}
-        onChoose={repositoriesStore.choose}
-        onHide={() => setChosen(false)}
-      />
-      <button
-        type="button"
-        className="files-show"
-        title="Show generated files"
-        aria-label="Show generated files"
-        onClick={() => setChosen(true)}
-      >
-        <Code aria-hidden />
-      </button>
-      <div
-        className="files-narrow-toggle"
-        role="group"
-        aria-label="Show the runbook or its files"
-        {...FIND_IGNORE}
-      >
-        <button
-          type="button"
-          aria-pressed={narrow === "runbook"}
-          onClick={() => setNarrow("runbook")}
-        >
-          Markdown
-        </button>
-        <button type="button" aria-pressed={narrow === "files"} onClick={() => setNarrow("files")}>
-          Code
-        </button>
-      </div>
-    </div>
-  )
-}
-
-const measured = (divider: HTMLElement) => ({
-  pane: divider.previousElementSibling?.getBoundingClientRect().width ?? 0,
-  split: divider.parentElement?.clientWidth ?? 0,
-})
-
-function Divider({
-  width,
-  onLive,
-  onSave,
-}: {
-  readonly width: number | null
-  readonly onLive: (width: number) => void
-  readonly onSave: (width: number | null) => void
-}) {
-  const [drag, setDrag] = useState<
-    | {
-        readonly x: number
-        readonly pane: number
-        readonly split: number
-        readonly width?: number
-      }
-    | undefined
-  >(undefined)
-  const down = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return
-    event.currentTarget.setPointerCapture(event.pointerId)
-    setDrag({ x: event.clientX, ...measured(event.currentTarget) })
-  }
-  const move = (event: PointerEvent<HTMLDivElement>) => {
-    if (drag === undefined) return
-    const dx = event.clientX - drag.x
-    if (drag.width === undefined && Math.abs(dx) <= DRAG_THRESHOLD) return
-    const dragged = clampWidth(drag.pane + dx, drag.split)
-    setDrag({ ...drag, width: dragged })
-    onLive(dragged)
-  }
-  const up = (event: PointerEvent<HTMLDivElement>) => {
-    if (drag === undefined) return
-    setDrag(undefined)
-    if (event.currentTarget.hasPointerCapture(event.pointerId))
-      event.currentTarget.releasePointerCapture(event.pointerId)
-    if (drag.width !== undefined) onSave(drag.width)
-  }
-  // Workaround: under Xvfb a button-less mouse move drops pointer capture mid-drag, so lostpointercapture doesn't end a drag.
-  const cancel = () => {
-    if (drag === undefined) return
-    setDrag(undefined)
-    if (drag.width !== undefined) onSave(drag.width)
-  }
-  const key = (event: KeyboardEvent<HTMLDivElement>) => {
-    const { pane, split } = measured(event.currentTarget)
-    const next = keyedWidth(event.key, pane, split)
-    if (next === undefined) return
-    event.preventDefault()
-    onSave(next)
-  }
-  return (
-    <div
-      className="files-divider"
-      role="separator"
-      aria-label="Resize the runbook"
-      aria-orientation="vertical"
-      aria-valuenow={width ?? undefined}
-      title="Drag to resize. Double-click to reset."
-      tabIndex={0}
-      data-dragging={drag === undefined ? undefined : ""}
-      onPointerDown={down}
-      onPointerMove={move}
-      onPointerUp={up}
-      onPointerCancel={cancel}
-      onKeyDown={key}
-      onDoubleClick={() => onSave(null)}
-    />
+    <PendingContext value={pending}>
+      <KeptCountContext value={keptCounts}>
+        <FilesRevealContext value={reveals}>
+          <div
+            className="files-split"
+            data-files={shown ? "shown" : "hidden"}
+            data-narrow={narrow}
+            data-sized={width === null ? undefined : ""}
+            style={
+              width === null ? undefined : ({ "--runbook-width": `${width}px` } as CSSProperties)
+            }
+          >
+            {children}
+            <Divider
+              className="files-divider"
+              label="Resize the runbook"
+              title="Drag to resize. Double-click to reset."
+              width={width}
+              clamp={clampWidth}
+              keyed={keyedWidth}
+              onLive={(next) => setHeld({ _tag: "Dragged", width: next })}
+              onSave={save}
+            />
+            <FilesPanel
+              engine={engine}
+              session={session}
+              read={read}
+              onReview={store.review}
+              repositories={repositories}
+              onChoose={repositoriesStore.choose}
+              onHide={() => setChosen(false)}
+            />
+            <button
+              type="button"
+              className="files-show"
+              title="Show generated files"
+              aria-label="Show generated files"
+              onClick={() => setChosen(true)}
+            >
+              <Code aria-hidden />
+            </button>
+            <div
+              className="files-narrow-toggle"
+              role="group"
+              aria-label="Show the runbook or its files"
+              {...FIND_IGNORE}
+            >
+              <button
+                type="button"
+                aria-pressed={narrow === "runbook"}
+                onClick={() => setNarrow("runbook")}
+              >
+                Markdown
+              </button>
+              <button
+                type="button"
+                aria-pressed={narrow === "files"}
+                onClick={() => setNarrow("files")}
+              >
+                Code
+              </button>
+            </div>
+          </div>
+        </FilesRevealContext>
+      </KeptCountContext>
+    </PendingContext>
   )
 }
 
@@ -259,7 +230,7 @@ export function FilesPanel({
 }) {
   const [chosen, setChosen] = useState<Context | undefined>(undefined)
   const [tab, setTab] = useState<Tab>("all")
-  const [scroller, setScroller] = useState<HTMLElement | null>(null)
+  const layout = useTreeLayout()
   const generated = read._tag === "Read" ? read.generated.files.length : 0
   const changed = read._tag === "Read" && read.generated.files.some(({ review }) => review)
   const repository = repositories._tag === "Read" ? repositories.shown : undefined
@@ -272,77 +243,144 @@ export function FilesPanel({
       setChosen("repository")
     }
   }
+  const pending = useContext(PendingContext)
+  const reveals = useContext(FilesRevealContext)
+  const request = useSyncExternalStore(reveals.subscribe, reveals.get, reveals.get)
+  const [revealed, setRevealed] = useState<Reveal | undefined>(undefined)
+  const roots = [
+    ...(repositories._tag === "Read" ? repositories.repositories.map(({ folder }) => folder) : []),
+    ...(read._tag === "Read" ? [read.generated.folder] : []),
+  ]
+  const folderOf = (block: Reveal["block"]) =>
+    pending.find((group) => group.block === block)?.next.folder
+  if (request !== undefined && request !== revealed) {
+    setRevealed(request)
+    const folder = folderOf(request.block)
+    const inRepository =
+      folder === undefined
+        ? repository !== undefined
+        : repositories._tag === "Read" &&
+          repositories.repositories.some((one) => within(one.folder, folder) !== undefined)
+    const inGenerated =
+      folder !== undefined && read._tag === "Read" && holdsFolder([read.generated.folder], folder)
+    const toGenerated = !inRepository && (inGenerated || generated > 0)
+    setChosen(toGenerated ? "generated" : "repository")
+    setTab(request.tab === "pending" ? "pending" : "changed")
+  }
+  const handled = useRef<Reveal | undefined>(undefined)
+  useEffect(() => {
+    if (request === undefined || handled.current === request) return
+    handled.current = request
+    const folder = pending.find((group) => group.block === request.block)?.next.folder
+    const target =
+      folder === undefined || repositories._tag !== "Read"
+        ? undefined
+        : repositories.repositories.find((one) => within(one.folder, folder) !== undefined)
+    if (target !== undefined) onChoose(target.block)
+    document
+      .getElementById(
+        request.tab === "pending" ? pendingGroupId(request.block) : keptGroupId(request.block),
+      )
+      ?.scrollIntoView({ block: "start" })
+  }, [request, pending, repositories, onChoose])
   const context: Context = generated === 0 ? "repository" : (chosen ?? "repository")
+  const inRepositoryView =
+    context === "repository" && repositories._tag === "Read" && repository !== undefined
   return (
-    <aside className="files-panel" aria-label="Files" ref={setScroller}>
-      <header className="files-panel-header">
-        <h2>Files</h2>
-        <button
-          type="button"
-          title="Hide files workspace"
-          aria-label="Hide files workspace"
-          onClick={onHide}
-        >
-          <PanelRightClose aria-hidden />
-        </button>
-      </header>
-      {repository !== undefined && generated > 0 ? (
-        <div className="files-contexts" role="group" aria-label="Files to show">
+    <TreeLayoutContext value={layout}>
+      <aside className="files-panel" aria-label="Files">
+        <header className="files-panel-header">
+          <h2>Files</h2>
           <button
             type="button"
-            aria-pressed={context === "repository"}
-            onClick={() => setChosen("repository")}
+            title="Hide files workspace"
+            aria-label="Hide files workspace"
+            onClick={onHide}
           >
-            Repository
+            <PanelRightClose aria-hidden />
           </button>
-          <button
-            type="button"
-            aria-pressed={context === "generated"}
-            aria-description={changed ? "Files changed since you last reviewed them" : undefined}
-            onClick={() => setChosen("generated")}
-          >
-            <Counted label="Generated files" count={generated} />
-            {changed ? (
-              <span
-                className="files-dot"
-                aria-hidden
-                title="Files changed since you last reviewed them"
-              />
-            ) : null}
-          </button>
-        </div>
-      ) : null}
-      {repositories._tag === "Failed" ? (
-        <p className="files-note" role="alert">
-          {repositories.message}
-        </p>
-      ) : null}
-      {context === "repository" && repositories._tag === "Read" && repository !== undefined ? (
-        <RepositoryView
-          engine={engine}
-          session={session}
-          repositories={repositories.repositories}
-          infos={repositories.infos}
-          onChoose={onChoose}
-          shown={repository}
-          tab={tab}
-          onTab={setTab}
-        />
-      ) : (
-        <FilesRead read={read} onReview={onReview} scroller={scroller} />
-      )}
-    </aside>
+        </header>
+        {repository !== undefined && generated > 0 ? (
+          <div className="files-contexts" role="group" aria-label="Files to show">
+            <button
+              type="button"
+              aria-pressed={context === "repository"}
+              onClick={() => setChosen("repository")}
+            >
+              Repository
+            </button>
+            <button
+              type="button"
+              aria-pressed={context === "generated"}
+              aria-description={changed ? "Files changed since you last reviewed them" : undefined}
+              onClick={() => setChosen("generated")}
+            >
+              <Counted label="Generated files" count={generated} />
+              {changed ? (
+                <span
+                  className="files-dot"
+                  aria-hidden
+                  title="Files changed since you last reviewed them"
+                />
+              ) : null}
+            </button>
+          </div>
+        ) : null}
+        {repositories._tag === "Failed" ? (
+          <p className="files-note" role="alert">
+            {repositories.message}
+          </p>
+        ) : null}
+        {inRepositoryView ? (
+          <RepositoryView
+            engine={engine}
+            session={session}
+            repositories={repositories.repositories}
+            infos={repositories.infos}
+            onChoose={onChoose}
+            shown={repository}
+            tab={tab}
+            onTab={setTab}
+            roots={roots}
+          />
+        ) : (
+          <>
+            {repositories._tag === "Reading" ? null : (
+              <div className="files-tabs" role="group" aria-label="Generated files">
+                <button
+                  type="button"
+                  aria-pressed={tab !== "pending"}
+                  onClick={() => setTab("all")}
+                >
+                  Generated files
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={tab === "pending"}
+                  onClick={() => setTab("pending")}
+                >
+                  <PendingLabel />
+                </button>
+              </div>
+            )}
+            {tab === "pending" && repositories._tag !== "Reading" ? (
+              <PendingTab roots={roots} />
+            ) : (
+              <FilesRead read={read} onReview={onReview} />
+            )}
+          </>
+        )}
+      </aside>
+    </TreeLayoutContext>
   )
 }
 
 function FilesRead({
   read,
   onReview,
-  scroller,
 }: {
   readonly read: GeneratedRead
   readonly onReview: (files: ReadonlyArray<ReviewedFile>) => void
-  readonly scroller: HTMLElement | null
 }) {
   switch (read._tag) {
     case "Reading":
@@ -359,7 +397,7 @@ function FilesRead({
           Files generated by blocks and cloned repositories will appear here.
         </p>
       ) : (
-        <Generated generated={read.generated} onReview={onReview} scroller={scroller} />
+        <Generated generated={read.generated} onReview={onReview} />
       )
     default: {
       const unhandled: never = read
@@ -381,12 +419,13 @@ function Mark({ review }: { readonly review: GeneratedReview | undefined }) {
 function Generated({
   generated,
   onReview,
-  scroller,
 }: {
   readonly generated: GeneratedFiles
   readonly onReview: (files: ReadonlyArray<ReviewedFile>) => void
-  readonly scroller: HTMLElement | null
 }) {
+  const [scroller, setScroller] = useState<HTMLElement | null>(null)
+  const kept = useKeptWithin(generated.folder)
+  const keptCount = useKeptCountWithin(generated.folder)
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
   const [selected, setSelected] = useState<string | undefined>(undefined)
   const [cards, setCards] = useState<ReadonlyMap<string, boolean>>(new Map())
@@ -448,43 +487,59 @@ function Generated({
     to?.scrollIntoView({ block: "start" })
   }
   return (
-    <>
-      <section className="files-generated" data-testid="filetree-generated">
-        <p className="files-count">
-          <span className="files-count-text">{countText(generated.files.length)}</span>
-          {marks.size > 0 ? (
-            <>
-              <span aria-hidden> · </span>
-              <span className="files-changed" title="Changed since you last reviewed them">
-                {`${marks.size} changed`}
-              </span>
-              <button
-                type="button"
-                className="files-dismiss-all"
-                title="Mark every file as reviewed: stop highlighting their changes"
-                onClick={() => review(Array.from(marks.keys()))}
-              >
-                <CheckIcon aria-hidden />
-                Dismiss all
-              </button>
-            </>
-          ) : null}
-        </p>
-        {generated.truncated === true ? (
-          <p className="files-note">
-            {`The folder holds more files: the panel lists the first ${generated.files.length}.`}
-          </p>
+    <section className="files-generated files-with-tree" data-testid="filetree-generated">
+      <p className="files-count">
+        <span className="files-count-text">{countText(generated.files.length)}</span>
+        {keptCount > 0 ? (
+          <>
+            <span aria-hidden> · </span>
+            <span className="files-kept-count">{keptText(keptCount)}</span>
+          </>
         ) : null}
-        <FolderPath folder={generated.folder} within="session" />
-        <FileTree
-          label="Generated files"
-          nodes={tree}
-          open={open}
-          selected={selected}
-          onPick={pick}
-          descriptions={descriptionsOf(marks)}
-          badges={badges}
-        />
+        {marks.size > 0 ? (
+          <>
+            <span aria-hidden> · </span>
+            <span className="files-changed" title="Changed since you last reviewed them">
+              {`${marks.size} changed`}
+            </span>
+            <button
+              type="button"
+              className="files-dismiss-all"
+              title="Mark every file as reviewed: stop highlighting their changes"
+              onClick={() => review(Array.from(marks.keys()))}
+            >
+              <CheckIcon aria-hidden />
+              Dismiss all
+            </button>
+          </>
+        ) : null}
+      </p>
+      {generated.truncated === true ? (
+        <p className="files-note">
+          {`The folder holds more files: the panel lists the first ${generated.files.length}.`}
+        </p>
+      ) : null}
+      <FolderPath folder={generated.folder} within="session" />
+      <TreeSplit
+        heading="Generated files"
+        scrollRef={setScroller}
+        tree={
+          <>
+            <FileTree
+              label="Generated files"
+              nodes={tree}
+              open={open}
+              selected={selected}
+              onPick={pick}
+              descriptions={descriptionsOf(marks)}
+              badges={badges}
+            />
+            {kept.length === 0 ? null : (
+              <KeptTree kept={kept} selected={selected} onSelect={setSelected} />
+            )}
+          </>
+        }
+      >
         {order.map((path) => {
           const file = byPath.get(path)
           return file === undefined ? null : (
@@ -503,9 +558,10 @@ function Generated({
             />
           )
         })}
-      </section>
-      {marks.size > 0 ? <div className="files-review-room" aria-hidden /> : null}
-    </>
+        {kept.length === 0 ? null : <KeptCards kept={kept} />}
+        {marks.size > 0 ? <div className="files-review-room" aria-hidden /> : null}
+      </TreeSplit>
+    </section>
   )
 }
 

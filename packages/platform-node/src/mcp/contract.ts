@@ -78,7 +78,7 @@ const QUESTION_ANSWER =
   "An answer whose `subject` is not what the block asks about now is not taken: the block asks again, or the run is Refused QuestionGone. `ahead: true` in place of `subject` answers ahead, for whatever the run meets, with no question: it skips the question and its checks, so send it only as your own explicit answer to any question the block may ask. Only the person gives a `personOnly` choice: yours is Forbidden. A choice the block, or in a reply the question, doesn't offer is Refused NotOffered."
 
 const UPDATE =
-  "A run of a block that renders files (`nextFiles` in get_session's `shown`) after its first is an Update: it writes the files rendered for the version shown. While `nextFiles` is `Rendering` or `Failed`, it is refused NextFilesChanged: run it again once `nextFiles` is `Rendered`, which a `Failed` one is only after something it reads changes. OutputChanged means nothing was written: a file it would write over or remove changed since the block last wrote it, or the block didn't write it."
+  "A run of a block that renders files (`nextFiles` in get_session's `shown`) after its first is an Update: it writes the files rendered for the version shown. While `nextFiles` is `Rendering` or `Failed`, it is refused NextFilesChanged: run it again once `nextFiles` is `Rendered`, which a `Failed` one is only after something it reads changes. OutputChanged means nothing was written: a file it would write over or remove changed or was deleted since the block last wrote it, or the block didn't write it."
 
 const WORDS: {
   readonly [S in ToolsServed]: {
@@ -103,7 +103,7 @@ const WORDS: {
       "The person may answer in the window: follow with wait_for_block. Or answer it yourself: run it again with `answer: { choice, subject }`, the key of a choice that isn't personOnly and the subject the block asks about, or withdraw the question with cancel_block.",
     heldQuestion: "",
     overChange:
-      "Only the person writes over a change, once they see it, and they can Update in the window.",
+      "Only the person writes over a change, once they see it, and they can accept it in the window's Pending tab.",
   },
   headless: {
     trust:
@@ -117,7 +117,7 @@ const WORDS: {
     heldQuestion:
       " No window is open to answer a block's question, so don't wait for an answer: give one with run_block, or withdraw the question with cancel_block.",
     overChange:
-      "No window is open for the person to Update in: put the files back as the block wrote them and run it again, or open the runbook in the app.",
+      "No window is open for the person to accept in: put the files back as the block wrote them and run it again, or open the runbook in the app.",
   },
 }
 
@@ -250,7 +250,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "get_settings",
       title: "Show settings",
       description:
-        "The app's settings, among them `confirmAgentRuns` (whether your runs await the person's approval) and `instructionMode`. While `instructionMode` is on, blocks show instructions and the app runs nothing: run_block, cancel_block, reset_block and act_on_block are refused with `InstructionModeOn` at once, with no approval asked, and only the person can turn it off. A run already going goes on, and a block already signed in stays signed in. set_inputs, confirm_inputs and the reads still work. A sign-in block not yet detected, role checks and next files wait until it is off. `hiddenInRunbooks` is always an empty list to you: its paths name the runbooks the person opened.",
+        "The app's settings, among them `confirmAgentRuns` (whether your runs await the person's approval), `instructionMode` and `autoAccept` (on by default; once a template's block has run, a person's change to what it reads writes its files at once; a change of yours never does, it waits for the person to accept it; nor does a change of account, which is written with the person's next change or their Accept, and once you have been at work since the session was opened waits for their Accept) and `editedFiles` (what auto-accept and the person's Accept do with a file the person changed or deleted since the block wrote it, or that was there before it wrote one, a whole output folder that is gone not counting: `template` writes the template's file over it, the default, `mine` keeps the person's file, `ask` holds it for the person to choose; your own Update is refused over such a file, unless your runs await the person's approval: then their approval writes as this says). While `instructionMode` is on, blocks show instructions and the app runs nothing: run_block, cancel_block, reset_block and act_on_block are refused with `InstructionModeOn` at once, with no approval asked, and only the person can turn it off. A run already going goes on, and a block already signed in stays signed in. set_inputs, confirm_inputs and the reads still work. A sign-in block not yet detected, role checks and next files wait until it is off. `hiddenInRunbooks` is always an empty list to you: its paths name the runbooks the person opened.",
       hints: READ,
     },
   }

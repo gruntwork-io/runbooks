@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Context, Effect, Exit, Fiber, Layer, Option, Scope, Stream } from "effect"
+import { Context, Effect, Exit, Fiber, Layer, Option, Scope, Stream, Struct } from "effect"
 import { MAX_SETTINGS_BYTES } from "../services/SettingsFile.ts"
 import { shapeOf } from "../test-utils/schemaShape.ts"
 import {
@@ -21,6 +21,8 @@ import {
   SettingsStore,
   type SettingsStoreShape,
 } from "./settings.ts"
+
+const ADDED_TO_VERSION_1 = ["autoAccept", "editedFiles"] as const
 
 const fileOf = (settings: Record<string, unknown>, version = 1) =>
   JSON.stringify({ version, settings })
@@ -114,6 +116,46 @@ describe("the settings store", () => {
       version: 1,
       settings: { theme: "dark", instructionMode: false },
     })
+  })
+
+  it("writes the template's file over an edited one by default, reads each choice for edited files a file holds, and keeps one it does not take as the default, named", async () => {
+    const choices = await Promise.all(
+      ["template", "mine", "ask", "theirs"].map((editedFiles) =>
+        viewOf(memorySettingsFile(fileOf({ editedFiles }))),
+      ),
+    )
+    expect([
+      DEFAULT_SETTINGS.editedFiles,
+      ...choices.map(({ settings, problems }) => [
+        settings.editedFiles,
+        problems.map((problem) => ("setting" in problem ? problem.setting : problem._tag)),
+      ]),
+    ]).toEqual([
+      "template",
+      ["template", []],
+      ["mine", []],
+      ["ask", []],
+      ["template", ["editedFiles"]],
+    ])
+    const file = memorySettingsFile()
+    await change(file, { editedFiles: "ask" })
+    expect([savedIn(file), (await viewOf(file)).settings.editedFiles]).toEqual([
+      { version: 1, settings: { editedFiles: "ask" } },
+      "ask",
+    ])
+  })
+
+  it("auto-accepts by default, reads auto-accept turned off from a file, and saves it off", async () => {
+    const off = await viewOf(memorySettingsFile(fileOf({ autoAccept: false })))
+    const file = memorySettingsFile()
+    await change(file, { autoAccept: false })
+    expect([
+      DEFAULT_SETTINGS.autoAccept,
+      (await viewOf(memorySettingsFile())).settings.autoAccept,
+      off.settings.autoAccept,
+      off.problems,
+      savedIn(file),
+    ]).toEqual([true, true, false, [], { version: 1, settings: { autoAccept: false } }])
   })
 
   it("keeps a setting it does not know, names it, and writes it back", async () => {
@@ -306,7 +348,9 @@ describe("the settings file's settings", () => {
 
   it("match the shape listed for SETTINGS_VERSION: a rename, a removal or a new meaning is listed with a new version, an added setting as an addition an older release keeps", () => {
     expect(Object.hasOwn(SHAPES, SETTINGS_VERSION)).toBe(true)
-    expect(shapeOf(Settings)).toBe(SHAPES[SETTINGS_VERSION]!)
+    expect(shapeOf(Settings.mapFields(Struct.omit(ADDED_TO_VERSION_1)))).toBe(
+      SHAPES[SETTINGS_VERSION]!,
+    )
   })
 })
 
@@ -351,12 +395,17 @@ describe("the settings files version 1 wrote", () => {
     it(`reads ${title} as the settings it holds, with no problem`, async () => {
       const view = await viewOf(memorySettingsFile(text))
       expect(view.problems).toEqual([])
-      expect(view.settings).toEqual((JSON.parse(text) as { settings: Settings }).settings)
+      expect(view.settings).toEqual({
+        ...Struct.pick(DEFAULT_SETTINGS, ADDED_TO_VERSION_1),
+        ...(JSON.parse(text) as { settings: Settings }).settings,
+      })
     })
 
   it("hold a value of every setting the schema has", () => {
     const named = FILES.flatMap(({ text }) => Object.keys(JSON.parse(text).settings as object))
-    expect([...new Set(named)].sort()).toEqual(Object.keys(Settings.fields).sort())
+    expect([...new Set(named), ...ADDED_TO_VERSION_1].sort()).toEqual(
+      Object.keys(Settings.fields).sort(),
+    )
   })
 })
 

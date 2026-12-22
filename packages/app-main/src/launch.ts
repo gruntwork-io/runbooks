@@ -320,31 +320,70 @@ const noticeOf = (launch: Launch, outcome: Outcome): LaunchNotice | undefined =>
   }
 }
 
+export interface LaunchQuestion {
+  readonly type: "info"
+  readonly message: string
+  readonly detail: string
+  readonly buttons: string[]
+  readonly defaultId: number
+  readonly cancelId: number
+  readonly noLink: boolean
+}
+
+/** `show` answers the index of the button pressed, or undefined when it showed no box. */
 export function oneBoxAtATime(
-  show: (notice: LaunchNotice) => Promise<unknown>,
-): (notice: LaunchNotice) => void {
+  show: (box: LaunchNotice | LaunchQuestion) => Promise<number | undefined>,
+  notShown: (error: unknown) => void,
+): {
+  readonly tell: (notice: LaunchNotice) => void
+  readonly ask: (question: LaunchQuestion) => Promise<number | undefined>
+} {
   let up = false
   let missed = 0
+  const waiting: Array<() => void> = []
+  const closed = () => {
+    const question = waiting.shift()
+    if (question !== undefined) return question()
+    up = false
+    if (missed === 0) return
+    const count = missed
+    missed = 0
+    tell({
+      type: "error",
+      message: `${count} more ${count === 1 ? "runbook" : "runbooks"} could not open`,
+      detail: "They came while the last box was up. Runbooks shows one box at a time.",
+    })
+  }
   const tell = (notice: LaunchNotice) => {
     if (up) {
       if (notice.type === "error") missed += 1
       return
     }
     up = true
-    const closed = () => {
-      up = false
-      if (missed === 0) return
-      const count = missed
-      missed = 0
-      tell({
-        type: "error",
-        message: `${count} more ${count === 1 ? "runbook" : "runbooks"} could not open`,
-        detail: "They came while the last box was up. Runbooks shows one box at a time.",
-      })
-    }
-    show(notice).then(closed, closed)
+    show(notice).then(closed, (error: unknown) => {
+      notShown(error)
+      closed()
+    })
   }
-  return tell
+  const ask = (question: LaunchQuestion) =>
+    new Promise<number | undefined>((resolve, reject) => {
+      const put = () => {
+        up = true
+        show(question).then(
+          (answer) => {
+            resolve(answer)
+            closed()
+          },
+          (error: unknown) => {
+            reject(error)
+            closed()
+          },
+        )
+      }
+      if (up) waiting.push(put)
+      else put()
+    })
+  return { tell, ask }
 }
 
 type RemoteServices = VcsCredentials | GitClient | ProcessSpawner | Environment
