@@ -136,11 +136,11 @@ A fixture with a credential block in it signs in against the block's fake, which
 Check:
 
 ```bash
-bun packages/cli/src/main.ts validate blocks/<name>/testdata/<case>       # "1 valid, 0 invalid. 0 errors" for a well-formed fixture
-bun packages/cli/src/main.ts validate blocks/<name>/testdata/misconfigured # each error, at its line; exit 1
-RUNBOOKS_FAKE_CREDENTIALS=1 bun packages/cli/src/main.ts test blocks/<name>/testdata/...   # "0 failed"
-bun test --isolate blocks/index.test.ts blocks/views.test.ts              # "0 fail": docs page and fixtures there
-just gate-coverage                                                        # the block's row may still show **no** only where step 7's tests go
+bun packages/cli/src/main.ts validate blocks/<name>/testdata/<case>                      # "1 valid, 0 invalid. 0 errors" for a well-formed fixture
+bun packages/cli/src/main.ts validate blocks/<name>/testdata/misconfigured               # each error, at its line; exit 1
+RUNBOOKS_FAKE_CREDENTIALS=1 bun packages/cli/src/main.ts test blocks/<name>/testdata/... # "0 failed"
+bun test --isolate blocks/index.test.ts blocks/views.test.ts blocks/trustGate.test.ts    # "0 fail": docs page and fixtures there
+just gate-coverage                                                                       # the block's row may still show **no** only where step 7's tests go
 ```
 
 ## 7. Write the unit tests
@@ -213,7 +213,7 @@ Run each from the repository's root, on the committed tree. Each must show what 
 
 ```bash
 just check                        # exit 0: lint, fmt-check, knip and typecheck
-bun test --isolate blocks/<name> blocks/index.test.ts blocks/views.test.ts scripts baseline packages/cli/src
+bun test --isolate blocks/<name> blocks/index.test.ts blocks/views.test.ts blocks/trustGate.test.ts scripts baseline packages/cli/src
                                   # "0 fail" and no "error" line: every test that loads the whole registry (about 6 minutes)
 just gate-coverage                # exit 0; the block's row has no **no**
 just gate-toy-block-count         # exit 0
