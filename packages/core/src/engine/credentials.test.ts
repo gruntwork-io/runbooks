@@ -1693,19 +1693,144 @@ describe("a login made from a sensitive output of another block", () => {
   it.each([
     ["SignOut", "Ready"],
     ["Decline", "Found"],
+    ["SignOut", "Expired"],
   ] as const)(
-    "is kept no longer once %s ends the login: a later answer that reads as the key shows as it is",
+    "is kept no longer once %s from %s ends the login: a later answer that reads as the key shows as it is",
     async (ending, tag) => {
-      await withCloud(runbookOf(KEYS, FROM_KEYS), { cloud: namingItsKey() }, (rb) =>
+      const provider = namingItsKey()
+      let lapsed = false
+      const lapsing = (config: ProviderConfig): ScriptedProvider => ({
+        ...provider(config),
+        env: Effect.suspend(() =>
+          lapsed
+            ? Effect.fail(credentialError("expired", "The session ended."))
+            : Effect.succeed(cloudEnv("tok-SECRET")),
+        ),
+      })
+      await withCloud(runbookOf(KEYS, FROM_KEYS, DEPLOY), { cloud: lapsing }, (rb) =>
         Effect.gen(function* () {
           yield* rb.run("keys")
-          yield* signedInFromKeys(rb, tag)
+          yield* signedInFromKeys(rb, tag === "Found" ? "Found" : "Ready")
           yield* rb.reset("keys")
+          if (tag === "Expired") {
+            lapsed = true
+            yield* rb.run("deploy")
+            yield* rb.until("cloud", "Expired")
+            lapsed = false
+          }
           yield* rb.act("cloud", { _tag: ending })
           yield* rb.until("cloud", "SignedOut")
           yield* rb.act("cloud", { _tag: "SignIn", method: "sso", fields: {} })
           expect(yield* rb.until("cloud", "Ready")).toMatchObject({
             identity: { principal: "user:keys-SECRET" },
+          })
+        }),
+      )
+    },
+  )
+
+  const inLapsedLogin = <A>(
+    state: "Expired" | "RequirementNotMet",
+    script: Partial<ScriptedProvider>,
+    use: UseEnvSession<A>,
+  ) => {
+    let lapsed = state === "RequirementNotMet"
+    const provider = plainFromKeys({
+      env: Effect.suspend(() =>
+        lapsed
+          ? Effect.fail(
+              credentialError(
+                state === "Expired" ? "expired" : "requirementNotMet",
+                "The login cannot be used.",
+              ),
+            )
+          : Effect.succeed(cloudEnv("tok-SECRET")),
+      ),
+      ...script,
+    })
+    return withCloud(
+      runbookOf(KEYS, '<CloudLogin id="cloud" keysFrom="keys" account="111" />', DEPLOY),
+      { cloud: provider },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.run("keys")
+          if (state === "Expired") {
+            yield* rb.until("cloud", "Ready")
+            lapsed = true
+            yield* rb.run("deploy")
+          }
+          yield* rb.until("cloud", state)
+          yield* rb.reset("keys")
+          lapsed = false
+          return yield* use(rb)
+        }),
+      AGENTS,
+    )
+  }
+
+  const FORGET_FAILS = Effect.fail(
+    credentialError("providerFailed", "Could not forget keys-SECRET."),
+  )
+  const signOut = { _tag: "SignOut" } as const
+  const signInAgain = { _tag: "SignIn", method: "sso", fields: {} } as const
+
+  it.each([
+    ["SignOut", "Expired", signOut],
+    ["SignOut", "RequirementNotMet", signOut],
+    ["SignIn", "Expired", signInAgain],
+    ["SignIn", "RequirementNotMet", signInAgain],
+  ] as const)(
+    "stays masked, to a person and an agent, when %s from %s fails naming the key",
+    async (_name, state, action) => {
+      const failing = {
+        signOut: FORGET_FAILS,
+        signIn: () => Stream.fail(credentialError("accessDenied", "Could not forget keys-SECRET.")),
+      }
+      await inLapsedLogin(state, failing, (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.act("cloud", action)).toEqual({ _tag: "Accepted" })
+          yield* rb.until("cloud", "SignedOut")
+          const person = JSON.stringify(yield* rb.view("cloud"))
+          const agent = JSON.stringify(
+            yield* Effect.provideService(rb.view("cloud"), Caller, { origin: "agent" }),
+          )
+          for (const shown of [person, agent])
+            expect([
+              shown.includes("keys-SECRET"),
+              shown.includes("Could not forget <redacted>."),
+            ]).toEqual([false, true])
+        }),
+      )
+      expectNoKeyInEvents()
+    },
+  )
+
+  it.each([
+    ["", who("111")],
+    [
+      ", its target chosen after",
+      { ...who("111"), targets: { account: { id: "111", name: "acct-111" } } },
+    ],
+  ])(
+    "is kept no longer once a new sign-in from Expired replaces the login%s",
+    async (_name, identity) => {
+      const signingInAgain = {
+        signOut: FORGET_FAILS,
+        signIn: () => Stream.make(signedIn(identity)),
+        targets: () => Effect.succeed([{ id: "ReadOnly", name: "ReadOnly" }]),
+        select: () => Effect.succeed(who("111", "ReadOnly")),
+      }
+      await inLapsedLogin("Expired", signingInAgain, (rb) =>
+        Effect.gen(function* () {
+          yield* rb.act("cloud", signInAgain)
+          if (!("role" in identity.targets)) {
+            yield* rb.until("cloud", "ChoosingTarget")
+            yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "ReadOnly" })
+          }
+          yield* rb.until("cloud", "Ready")
+          yield* rb.act("cloud", signOut)
+          expect(yield* rb.until("cloud", "SignedOut")).toMatchObject({
+            lastError: { message: "Could not forget keys-SECRET." },
           })
         }),
       )
