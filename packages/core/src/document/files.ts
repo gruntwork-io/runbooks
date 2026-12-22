@@ -265,6 +265,28 @@ export type RunbookFolderRead =
   | { readonly _tag: "NotWalked"; readonly why: "home" | "root" }
   | { readonly _tag: "Unreadable" }
 
+export function sameCopy(
+  a: RunbookFolderRead | undefined,
+  b: RunbookFolderRead | undefined,
+): boolean {
+  if (a === b) return true
+  if (a?._tag !== "Read" || b?._tag !== "Read") return a?._tag !== "Read" && b?._tag !== "Read"
+  if (a.files.size !== b.files.size) return false
+  for (const [name, file] of a.files) {
+    const other = b.files.get(name)
+    if (
+      other === undefined ||
+      other.mode !== file.mode ||
+      other.bytes.length !== file.bytes.length ||
+      !Buffer.from(file.bytes.buffer, file.bytes.byteOffset, file.bytes.byteLength).equals(
+        other.bytes,
+      )
+    )
+      return false
+  }
+  return true
+}
+
 export const homeFoldersOf = (
   variable: (name: string) => string | undefined,
 ): ReadonlyArray<string> => [

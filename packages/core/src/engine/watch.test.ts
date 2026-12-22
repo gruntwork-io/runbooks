@@ -33,7 +33,14 @@ import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { asTask } from "../test-utils/views.ts"
 import { Engine } from "./engine.ts"
-import { Caller, type EventEnvelope, type Origin, SessionId, type WatchMode } from "./protocol.ts"
+import {
+  Caller,
+  type EventEnvelope,
+  type Origin,
+  SessionId,
+  type SettingsChange,
+  type WatchMode,
+} from "./protocol.ts"
 import { WATCH_DEBOUNCE, type Watched, watchSession } from "./watcher.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -119,6 +126,7 @@ interface Options {
   readonly runbook?: string
   readonly files?: Readonly<Record<string, string>>
   readonly scripts?: Readonly<Record<string, Script>>
+  readonly settings?: SettingsChange
 }
 
 const withWatch = async <A, E>(
@@ -132,6 +140,7 @@ const withWatch = async <A, E>(
     runbook = RUNBOOK_TEXT,
     files: initial = FILES,
     scripts = {},
+    settings = {},
   }: Options = {},
 ) => {
   const inner = testFileSystem({ [RUNBOOK]: runbook, ...initial }, FOLDERS)
@@ -192,7 +201,7 @@ const withWatch = async <A, E>(
         }),
       ),
       Effect.provide(testCredentialProviders({}, [])),
-      Effect.provide(testSettingsStore()),
+      Effect.provide(testSettingsStore(settings)),
       Effect.provide(makeTestBoilerplate()),
       Effect.provide(makeTestGitClient()),
       Effect.provide(testSessionStore()),
@@ -1010,6 +1019,67 @@ describe("a session's watcher", () => {
         during: { _tag: "Shown", value: "v2\n" },
         applied: true,
         after: { _tag: "Shown", value: "v2\n" },
+      })
+    })
+
+    it("withdraws an agent's run that waits for approval when a save changes a helper, with no reload and no run, and keeps it when the save changes nothing", async () => {
+      const askedThenSaved = (text: string) =>
+        withWatch(
+          Effect.gen(function* () {
+            const engine = yield* Engine
+            const rb = yield* opened("runbookAndFiles")
+            yield* rb.trust
+            yield* tick(DEBOUNCE)
+            const asked = yield* Effect.provideService(rb.start("copy"), Caller, {
+              origin: "agent",
+            })
+            if (asked._tag !== "AwaitingApproval") throw new Error(JSON.stringify(asked))
+            const recording = yield* Effect.forkChild(
+              Stream.runCollect(engine.events({ session: rb.view.session })),
+            )
+            yield* rb.write("/rb/lib.sh", text)
+            yield* tick(DEBOUNCE)
+            const waits = asTask(yield* rb.block("copy")).approval?.approval === asked.approval
+            const answered = yield* Effect.result(
+              engine.resolveApproval({
+                session: rb.view.session,
+                approval: asked.approval,
+                approve: true,
+              }),
+            )
+            yield* settle
+            const { trusted } = (yield* rb.session).trust
+            const out = ranWith(asTask(yield* rb.block("copy")))
+            yield* rb.close
+            const events: ReadonlyArray<EventEnvelope> = yield* Fiber.join(recording)
+            return {
+              waits,
+              answered: answered._tag,
+              resolved: events.flatMap(({ event }) =>
+                event._tag === "ApprovalResolved" ? [event.approved] : [],
+              ),
+              reloaded: events.some(({ event }) => event._tag === "DocumentChanged"),
+              trusted,
+              out,
+            }
+          }),
+          { runbook: COPIES, files: COPY_FILES, settings: { agentAccess: true } },
+        )
+      expect((await askedThenSaved("v2\n")).result).toEqual({
+        waits: false,
+        answered: "Failure",
+        resolved: [false],
+        reloaded: false,
+        trusted: true,
+        out: undefined,
+      })
+      expect((await askedThenSaved("v1\n")).result).toEqual({
+        waits: true,
+        answered: "Success",
+        resolved: [true],
+        reloaded: false,
+        trusted: true,
+        out: { _tag: "Shown", value: "v1\n" },
       })
     })
 

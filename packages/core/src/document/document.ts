@@ -251,6 +251,7 @@ export type ParseResult =
       readonly document: RunbookDocument
       readonly texts: ReadonlyMap<number, RunbookTexts>
       readonly fileBytes: ReadonlyMap<number, RunbookFiles>
+      readonly scriptBlocks: ReadonlySet<number>
       readonly source: string
       readonly files: ReadonlyMap<RunbookPath, FileFact>
       readonly runbookFolder: RunbookFolderRead | undefined
