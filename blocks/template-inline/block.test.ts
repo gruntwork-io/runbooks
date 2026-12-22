@@ -1265,27 +1265,30 @@ describe("TemplateInline's Update", () => {
         "name: {{ .inputs.Name }}\nport: {{ .inputs.Port }}",
       ),
     ].join("\n\n")
-    await withSession(runbook, (s) =>
-      Effect.gen(function* () {
-        const target = { session: s.session, block: blockId("gen") }
-        expect(asTask(yield* s.view("gen")).labels?.again).toBe("Update")
-        yield* s.run("gen")
-        expect((yield* nextFilesOf(s, "gen", () => true)).files).toEqual([])
-        yield* s.enter("app", { Name: "core", Port: 9090 })
-        const next = yield* nextFilesOf(s, "gen", (got) => got.files.length > 0)
-        expect(next.files.map(({ path: file, change }) => [file, change])).toEqual([
-          ["config/core.yaml", "created"],
-          ["config/edge.yaml", "deleted"],
-        ])
-        expect(yield* s.fs.exists(`${generatedOf(s)}/config/core.yaml`)).toBe(false)
-        const answer = yield* s.client.RunBlock({ ...target, nextFilesVersion: next.version })
-        expect(answer._tag).toBe("Started")
-        yield* s.client.WaitForBlock({ ...target, timeoutMillis: 10_000 })
-        expect([
-          yield* s.fs.readFile(`${generatedOf(s)}/config/core.yaml`),
-          yield* s.fs.exists(`${generatedOf(s)}/config/edge.yaml`),
-        ]).toEqual(["name: core\nport: 9090\n", false])
-      }),
+    await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          const target = { session: s.session, block: blockId("gen") }
+          expect(asTask(yield* s.view("gen")).labels?.again).toBe("Update")
+          yield* s.run("gen")
+          expect((yield* nextFilesOf(s, "gen", () => true)).files).toEqual([])
+          yield* s.enter("app", { Name: "core", Port: 9090 })
+          const next = yield* nextFilesOf(s, "gen", (got) => got.files.length > 0)
+          expect(next.files.map(({ path: file, change }) => [file, change])).toEqual([
+            ["config/core.yaml", "created"],
+            ["config/edge.yaml", "deleted"],
+          ])
+          expect(yield* s.fs.exists(`${generatedOf(s)}/config/core.yaml`)).toBe(false)
+          const answer = yield* s.client.RunBlock({ ...target, nextFilesVersion: next.version })
+          expect(answer._tag).toBe("Started")
+          yield* s.client.WaitForBlock({ ...target, timeoutMillis: 10_000 })
+          expect([
+            yield* s.fs.readFile(`${generatedOf(s)}/config/core.yaml`),
+            yield* s.fs.exists(`${generatedOf(s)}/config/edge.yaml`),
+          ]).toEqual(["name: core\nport: 9090\n", false])
+        }),
+      { settings: { autoAccept: false } },
     )
   })
 })

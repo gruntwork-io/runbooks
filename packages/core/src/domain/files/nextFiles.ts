@@ -3,21 +3,43 @@ import path from "node:path"
 import { Effect, Stream } from "effect"
 import { TaskFailed } from "@runbooks/blocks-core/contract"
 import { lineDiffHead } from "./lineDiff.ts"
-import { type DiffLine, LIMITS, type NextFile, type NextFileDiff } from "../../engine/protocol.ts"
+import {
+  type DiffLine,
+  LIMITS,
+  NEXT_FILE_UNREADABLE,
+  type NextFile,
+  type NextFileDiff,
+} from "../../engine/protocol.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { sameAsWritten } from "./sameFile.ts"
+import { isPermissionDenied } from "./writeRendered.ts"
+
+export type Owned = ReadonlyMap<string, string>
+
+export const NO_FILE_HASH = "0".repeat(64)
+
+/** What a person's file and the template's render of it were, as a keep is checked against. */
+export interface Sides {
+  readonly rendered: string
+  readonly disk: string
+}
 
 export interface NextFilesRead {
   readonly files: ReadonlyArray<NextFile>
   readonly total: number
+  readonly writes: ReadonlyArray<string>
   readonly removed: ReadonlyArray<string>
-  readonly overwrites: ReadonlyArray<string>
+  readonly edited: ReadonlyArray<string>
+  readonly sides: ReadonlyMap<string, Sides>
+  readonly rendered: Owned
   readonly disk: string
 }
 
+type UnreadableReason = Extract<NextFileDiff, { readonly _tag: "Unreadable" }>["reason"]
+
 type Side =
   | { readonly _tag: "Absent" }
-  | { readonly _tag: "Unreadable"; readonly reason: string }
+  | { readonly _tag: "Unreadable"; readonly reason: UnreadableReason }
   | {
       readonly _tag: "Read"
       readonly hash: string
@@ -31,9 +53,9 @@ const sideOf = (folder: string, at: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
     const stat = yield* fs.stat(at)
-    if (!stat.isFile) return { _tag: "Unreadable", reason: "It is not a file." } as const
+    if (!stat.isFile) return { _tag: "Unreadable", reason: NEXT_FILE_UNREADABLE.notAFile } as const
     if (!(yield* fs.isContainedInReal(at, folder)))
-      return { _tag: "Unreadable", reason: "It leads outside its folder." } as const
+      return { _tag: "Unreadable", reason: NEXT_FILE_UNREADABLE.outsideItsFolder } as const
     const hash = createHash("sha256")
     const kept: Uint8Array[] = []
     let read = 0
@@ -55,8 +77,13 @@ const sideOf = (folder: string, at: string) =>
   }).pipe(
     Effect.catchTags({
       FileNotFoundError: () => Effect.succeed<Side>({ _tag: "Absent" }),
-      FileReadError: () =>
-        Effect.succeed<Side>({ _tag: "Unreadable", reason: "It could not be read." }),
+      FileReadError: (error) =>
+        Effect.succeed<Side>({
+          _tag: "Unreadable",
+          reason: isPermissionDenied(error.cause)
+            ? NEXT_FILE_UNREADABLE.permissionDenied
+            : NEXT_FILE_UNREADABLE.notRead,
+        }),
     }),
   )
 
@@ -135,33 +162,63 @@ const renderedFiles = (rendered: string) =>
     return found.sort(byCodeUnit)
   })
 
+const editedOn = (
+  owned: Owned,
+  cut: boolean,
+  at: string,
+  disk: Side,
+  folderExists: boolean,
+): NextFile["edited"] => {
+  if (disk._tag === "Absent") return folderExists && owned.has(at) ? "deleted" : undefined
+  const hash = owned.get(at)
+  if (hash === undefined) return cut ? "untracked" : "wasThere"
+  if (hash === NO_FILE_HASH) return "untracked"
+  return disk._tag === "Read" && hash === disk.hash ? undefined : "changed"
+}
+
 export const readNextFiles = (
   rendered: string,
   output: string,
-  previous: ReadonlyArray<string>,
+  owned: Owned,
+  cut = false,
 ): Effect.Effect<NextFilesRead, TaskFailed, FileSystem> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
     const written = yield* renderedFiles(rendered)
     const given = new Set(written)
+    const previous = Array.from(owned.keys())
     const inOutput = (at: string) => path.join(output, ...at.split("/"))
     const renamed = yield* sameAsWritten(
       fs,
-      [...new Set(previous)].filter((at) => !given.has(at)).map(inOutput),
+      previous.filter((at) => !given.has(at)).map(inOutput),
       written.map(inOutput),
     )
-    const gone = [...new Set(previous)]
+    const gone = previous
       .filter((at) => !given.has(at) && !renamed.has(inOutput(at)))
       .sort(byCodeUnit)
     const files: NextFile[] = []
+    const writes: string[] = []
     const removed: string[] = []
-    const overwrites: string[] = []
+    const edited: string[] = []
+    const sides = new Map<string, Sides>()
+    const folderExists = yield* fs.exists(output)
+    const hashes = new Map<string, string>()
     const digest = createHash("sha256")
     let total = 0
     let chars = 0
     let lines = 0
-    const list = (at: string, change: NextFile["change"], rendering: Side, disk: Side) => {
+    const list = (
+      at: string,
+      change: NextFile["change"],
+      rendering: Side,
+      disk: Side,
+      why: NextFile["edited"],
+    ) => {
       total++
+      if (why !== undefined) {
+        edited.push(at)
+        sides.set(at, { rendered: noted(rendering), disk: noted(disk) })
+      }
       if (files.length >= LIMITS.maxNextFiles) return
       const read = diffOf(rendering, disk, {
         chars: LIMITS.maxNextFilesChars - chars,
@@ -171,39 +228,41 @@ export const readNextFiles = (
         chars += linesChars(read.diff.lines)
         lines += read.diff.lines.length
       }
-      files.push({ path: at, change, ...read })
+      files.push({ path: at, change, ...read, ...(why === undefined ? {} : { edited: why }) })
     }
     const all = [
-      ...written.map((at) => ({ at, writes: true })),
-      ...gone.map((at) => ({ at, writes: false })),
+      ...written.map((at) => ({ at, gives: true })),
+      ...gone.map((at) => ({ at, gives: false })),
     ].sort((a, b) => byCodeUnit(a.at, b.at))
-    for (const { at, writes } of all) {
+    for (const { at, gives } of all) {
       const disk = yield* sideOf(output, inOutput(at))
       digest.update(`${at}\0${noted(disk)}\n`)
-      if (!writes) {
+      if (!gives) {
         if (disk._tag !== "Read") continue
         removed.push(at)
-        overwrites.push(at)
-        list(at, "deleted", { _tag: "Absent" }, disk)
+        list(at, "deleted", { _tag: "Absent" }, disk, editedOn(owned, cut, at, disk, folderExists))
         continue
       }
       const rendering = yield* sideOf(rendered, path.join(rendered, ...at.split("/")))
+      if (rendering._tag === "Read") hashes.set(at, rendering.hash)
       if (!differs(rendering, disk)) continue
-      if (disk._tag !== "Absent") overwrites.push(at)
-      list(at, disk._tag === "Absent" ? "created" : "modified", rendering, disk)
+      writes.push(at)
+      list(
+        at,
+        disk._tag === "Absent" ? "created" : "modified",
+        rendering,
+        disk,
+        editedOn(owned, cut, at, disk, folderExists),
+      )
     }
-    return { files, total, removed, overwrites, disk: digest.digest("hex") }
-  })
-
-export const digestFiles = (
-  folder: string,
-  paths: ReadonlyArray<string>,
-): Effect.Effect<string, never, FileSystem> =>
-  Effect.gen(function* () {
-    const digest = createHash("sha256")
-    for (const at of [...new Set(paths)].sort(byCodeUnit)) {
-      const side = yield* sideOf(folder, path.join(folder, ...at.split("/")))
-      digest.update(`${at}\0${noted(side)}\n`)
+    return {
+      files,
+      total,
+      writes,
+      removed,
+      edited,
+      sides,
+      rendered: hashes,
+      disk: digest.digest("hex"),
     }
-    return digest.digest("hex")
   })

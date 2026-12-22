@@ -128,6 +128,8 @@ const handlers = EngineProtocol.toLayer(
       GetBlock: engine.getBlock,
       GetScriptFiles: engine.getScriptFiles,
       GetNextFiles: engine.getNextFiles,
+      AcceptNextFiles: engine.acceptNextFiles,
+      KeepNextFiles: engine.keepNextFiles,
       GetGeneratedFiles: engine.getGeneratedFiles,
       ReviewGeneratedFiles: engine.reviewGeneratedFiles,
       GetRepositories: engine.getRepositories,
