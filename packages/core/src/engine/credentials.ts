@@ -184,6 +184,8 @@ interface Opened {
   readonly info: ProviderInfo
   readonly methods: ReadonlyArray<MethodView>
   readonly scope: Scope.Closeable
+  /** The secrets this provider was given, which its words may repeat for as long as it is open. */
+  readonly given: Set<string>
 }
 
 type Choosing =
@@ -1051,6 +1053,13 @@ const sensitiveOutputValues = (outputs: ReadonlyMap<string, Held<string>>): Read
     held.sensitive && reveal(held) !== "" ? [reveal(held)] : [],
   )
 
+const sensitiveSourceValues = (values: {
+  readonly [name: string]: SourceValue
+}): ReadonlyArray<string> =>
+  Object.values(values).flatMap(({ value, secret }) =>
+    secret && Redacted.value(value) !== "" ? [Redacted.value(value)] : [],
+  )
+
 const CHOICE_GONE = "What you had chosen is gone from the sign-in: choose again."
 
 const SIGNED_IN_ALREADY = "The sign-in to it finished, and the plugin asks for it again."
@@ -1221,10 +1230,24 @@ export function makeCredentials(
     if (state?._tag === "Ready") credential.state = { ...state }
   }
 
+  const givenTo = (credential: Credential): ReadonlyArray<string> =>
+    Option.isSome(credential.opened) ? Array.from(credential.opened.value.given) : []
+
+  const give = (opened: Opened, values: ReadonlyArray<string>) => {
+    for (const value of values) opened.given.add(value)
+  }
+
   const heldValuesOf = (credential: Credential): ReadonlyArray<string> => [
     ...readValuesOf(credential),
     ...sourceSecretsOf(credential),
+    ...givenTo(credential),
   ]
+
+  const savedSecretsOf = (credential: Credential): ReadonlySet<string> =>
+    new Set([
+      ...credential.sourceSecrets,
+      ...givenTo(credential).filter((value) => showsAny([credential.state], [value])),
+    ])
 
   const maskerOf = (credential: Credential) => redactor(heldValuesOf(credential), { mark: MASK })
 
@@ -1541,6 +1564,8 @@ export function makeCredentials(
           ? [{ role, id: realId }]
           : [],
       )
+      if (targets.length > 0 && Option.isSome(credential.opened))
+        give(credential.opened.value, host.secretsRead(credential.slot.id))
       for (const { role, id } of targets) credential.asking.add(askKey(role, id))
       return targets.length === 0 ? [] : [{ index: credential.slot.index, targets }]
     })
@@ -1790,6 +1815,7 @@ export function makeCredentials(
         info,
         methods: methodViews(info, request),
         scope,
+        given: new Set(),
       }
       return opened
     })
@@ -1857,8 +1883,10 @@ export function makeCredentials(
       for (const source of request.detect) {
         const resolved = yield* resolve(credential, turn, source)
         if (Option.isNone(resolved)) continue
-        const { provider } = yield* opening
-        const found = yield* bounded(provider.detect([resolved.value], constraints)).pipe(
+        const opened = yield* opening
+        if (resolved.value.kind === "values")
+          give(opened, sensitiveSourceValues(resolved.value.values))
+        const found = yield* bounded(opened.provider.detect([resolved.value], constraints)).pipe(
           Effect.catchIf(
             (error) => !isUnavailable(error.kind),
             (error) => {
@@ -2129,6 +2157,7 @@ export function makeCredentials(
       Effect.gen(function* () {
         if (!stillTakes(opened, revealRequest(requestOf(credential)), saved.source))
           return Option.none()
+        give(opened, saved.sourceSecrets ?? [])
         const checked = yield* foundAgain(
           credential,
           opened,
@@ -3194,7 +3223,7 @@ export function makeCredentials(
     const { slot, state, call, opened } = credential
     const env = host.store.get(slot.id)
     if (state?._tag === "Ready" && env !== undefined && goesOn)
-      resuming.set(slot.id, savedLoginOf(slot, state, env, credential.sourceSecrets))
+      resuming.set(slot.id, savedLoginOf(slot, state, env, savedSecretsOf(credential)))
     host.store.delete(slot.id)
     credential.turn += 1
     credential.call = undefined
@@ -3522,7 +3551,7 @@ export function makeCredentials(
 
     handle: (index) => ({ env: readEnv(at(index)) }),
 
-    sourceSecrets: (index) => at(index).sourceSecrets,
+    sourceSecrets: (index) => savedSecretsOf(at(index)),
 
     reload: (next, kept) => {
       const before = new Map(Array.from(credentials.values(), (c) => [c.slot.id, c] as const))

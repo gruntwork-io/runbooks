@@ -1707,24 +1707,39 @@ describe("a login made from a sensitive output of another block", () => {
             : Effect.succeed(cloudEnv("tok-SECRET")),
         ),
       })
-      await withCloud(runbookOf(KEYS, FROM_KEYS, DEPLOY), { cloud: lapsing }, (rb) =>
-        Effect.gen(function* () {
-          yield* rb.run("keys")
-          yield* signedInFromKeys(rb, tag === "Found" ? "Found" : "Ready")
-          yield* rb.reset("keys")
-          if (tag === "Expired") {
-            lapsed = true
-            yield* rb.run("deploy")
-            yield* rb.until("cloud", "Expired")
-            lapsed = false
-          }
-          yield* rb.act("cloud", { _tag: ending })
-          yield* rb.until("cloud", "SignedOut")
-          yield* rb.act("cloud", { _tag: "SignIn", method: "sso", fields: {} })
-          expect(yield* rb.until("cloud", "Ready")).toMatchObject({
-            identity: { principal: "user:keys-SECRET" },
-          })
-        }),
+      await withCloud(
+        runbookOf(ROTATING_KEYS, FROM_KEYS, DEPLOY),
+        { cloud: lapsing },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.run("keys")
+            yield* signedInFromKeys(rb, tag === "Found" ? "Found" : "Ready")
+            yield* rb.reset("keys")
+            if (tag === "Expired") {
+              lapsed = true
+              yield* rb.run("deploy")
+              yield* rb.until("cloud", "Expired")
+              lapsed = false
+            }
+            yield* rb.act("cloud", { _tag: ending })
+            yield* rb.until("cloud", "SignedOut")
+            yield* rb.act("cloud", { _tag: "SignIn", method: "sso", fields: {} })
+            expect(yield* rb.until("cloud", "Ready")).toMatchObject({
+              identity: { principal: "user:<redacted>" },
+            })
+            yield* rb.act("cloud", { _tag: "SignOut" })
+            yield* rb.until("cloud", "SignedOut")
+            yield* rb.run("keys")
+            yield* rb.act("cloud", { _tag: "CheckAgain" })
+            yield* rb.until("cloud", "Found")
+            yield* rb.act("cloud", { _tag: "Decline" })
+            yield* rb.until("cloud", "SignedOut")
+            yield* rb.act("cloud", { _tag: "SignIn", method: "sso", fields: {} })
+            expect(yield* rb.until("cloud", "Ready")).toMatchObject({
+              identity: { principal: "user:keys-SECRET" },
+            })
+          }),
+        { blocks: rotatingKeys() },
       )
     },
   )
@@ -1733,6 +1748,7 @@ describe("a login made from a sensitive output of another block", () => {
     state: "Expired" | "RequirementNotMet",
     script: Partial<ScriptedProvider>,
     use: UseEnvSession<A>,
+    source: { readonly runbook: string; readonly blocks?: Registry } = { runbook: KEYS },
   ) => {
     let lapsed = state === "RequirementNotMet"
     const provider = plainFromKeys({
@@ -1749,7 +1765,7 @@ describe("a login made from a sensitive output of another block", () => {
       ...script,
     })
     return withCloud(
-      runbookOf(KEYS, '<CloudLogin id="cloud" keysFrom="keys" account="111" />', DEPLOY),
+      runbookOf(source.runbook, '<CloudLogin id="cloud" keysFrom="keys" account="111" />', DEPLOY),
       { cloud: provider },
       (rb) =>
         Effect.gen(function* () {
@@ -1764,7 +1780,7 @@ describe("a login made from a sensitive output of another block", () => {
           lapsed = false
           return yield* use(rb)
         }),
-      AGENTS,
+      { ...AGENTS, ...(source.blocks === undefined ? {} : { blocks: source.blocks }) },
     )
   }
 
@@ -1820,19 +1836,30 @@ describe("a login made from a sensitive output of another block", () => {
         targets: () => Effect.succeed([{ id: "ReadOnly", name: "ReadOnly" }]),
         select: () => Effect.succeed(who("111", "ReadOnly")),
       }
-      await inLapsedLogin("Expired", signingInAgain, (rb) =>
-        Effect.gen(function* () {
-          yield* rb.act("cloud", signInAgain)
-          if (!("role" in identity.targets)) {
-            yield* rb.until("cloud", "ChoosingTarget")
-            yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "ReadOnly" })
-          }
-          yield* rb.until("cloud", "Ready")
-          yield* rb.act("cloud", signOut)
-          expect(yield* rb.until("cloud", "SignedOut")).toMatchObject({
-            lastError: { message: "Could not forget keys-SECRET." },
-          })
-        }),
+      await inLapsedLogin(
+        "Expired",
+        signingInAgain,
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.act("cloud", signInAgain)
+            if (!("role" in identity.targets)) {
+              yield* rb.until("cloud", "ChoosingTarget")
+              yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "ReadOnly" })
+            }
+            yield* rb.until("cloud", "Ready")
+            yield* rb.act("cloud", signOut)
+            expect(yield* rb.until("cloud", "SignedOut")).toMatchObject({
+              lastError: { message: "Could not forget <redacted>." },
+            })
+            yield* rb.run("keys")
+            yield* rb.act("cloud", { _tag: "CheckAgain" })
+            yield* rb.until("cloud", "Ready")
+            yield* rb.act("cloud", signOut)
+            expect(yield* rb.until("cloud", "SignedOut")).toMatchObject({
+              lastError: { message: "Could not forget keys-SECRET." },
+            })
+          }),
+        { runbook: ROTATING_KEYS, blocks: rotatingKeys() },
       )
     },
   )
@@ -2047,6 +2074,189 @@ describe("a login made from a sensitive output of another block", () => {
     )
     expectNoKeyInEvents()
   })
+
+  const givenTheKey = (sources: ReadonlyArray<ResolvedSource>) =>
+    sources.some(
+      (source) =>
+        source.kind === "values" &&
+        Object.hasOwn(source.values, "secretKey") &&
+        Redacted.value(source.values["secretKey"]!.value) === "keys-SECRET",
+    )
+  const COULD_NOT_FORGET = credentialError("accessDenied", "Could not forget keys-SECRET.")
+  const refusingSignIn = () => Stream.fail(COULD_NOT_FORGET)
+
+  interface EndedLogin {
+    readonly block: "cloud" | "git"
+    readonly signIn: CredentialAction
+    readonly provider: () => Readonly<Record<string, (config: ProviderConfig) => ScriptedProvider>>
+    /** Ends the login, its source block reset, on an act that fails naming the key. */
+    readonly end: (rb: EnvSession) => Effect.Effect<void, unknown, Engine | Caller | SettingsStore>
+  }
+
+  const cloudGiven = (
+    signOutOfIt: ScriptedProvider["signOut"],
+    signIn: NonNullable<ScriptedProvider["signIn"]>,
+  ) => ({
+    cloud: cloud({
+      detect: (sources) =>
+        givenTheKey(sources) ? found(who("111"), "keys") : Effect.succeed(Option.none()),
+      signIn,
+      ...(signOutOfIt === undefined ? {} : { signOut: signOutOfIt }),
+    }),
+  })
+
+  const signInAtHost: CredentialAction = {
+    _tag: "SignIn",
+    method: "token",
+    fields: {},
+    targets: { host: "github.com" },
+  }
+
+  const gitGiven = (finds: boolean) => () => ({
+    git: (): ScriptedProvider => ({
+      ...gitNamingItsKey(refusingSignIn)(),
+      detect: (sources, { pins }) =>
+        finds && pins["host"] === undefined && givenTheKey(sources)
+          ? found(atHost("octocat", "github.com"), "keys")
+          : Effect.succeed(Option.none()),
+    }),
+  })
+
+  const lookAtHostAndFail = (rb: EnvSession) =>
+    Effect.gen(function* () {
+      yield* rb.act("git", { _tag: "CheckAgain", targets: { host: "gitlab.com" } })
+      yield* rb.until("git", "Detecting")
+      yield* rb.until("git", "SignedOut")
+      yield* rb.reset("keys")
+      yield* rb.act("git", signInAtHost)
+      yield* rb.until("git", "SigningIn")
+    })
+
+  const ENDED_LOGINS: ReadonlyArray<readonly [string, EndedLogin]> = [
+    [
+      "Decline, SignIn, Cancel and a sign-out that fails",
+      {
+        block: "cloud",
+        signIn: signInAgain,
+        provider: () => {
+          let signIns = 0
+          return cloudGiven(Effect.fail(COULD_NOT_FORGET), () =>
+            signIns++ === 0 ? Stream.never : refusingSignIn(),
+          )
+        },
+        end: (rb) =>
+          Effect.gen(function* () {
+            yield* rb.run("keys")
+            yield* rb.until("cloud", "Found")
+            yield* rb.reset("keys")
+            yield* rb.act("cloud", { _tag: "Decline" })
+            yield* rb.until("cloud", "SignedOut")
+            yield* rb.act("cloud", signInAgain)
+            yield* rb.until("cloud", "SigningIn")
+            yield* rb.act("cloud", { _tag: "Cancel" })
+          }),
+      },
+    ],
+    [
+      "Decline, a Check again at a host picked that finds nothing and a sign-in that fails",
+      {
+        block: "git",
+        signIn: signInAtHost,
+        provider: gitGiven(true),
+        end: (rb) =>
+          Effect.gen(function* () {
+            yield* rb.run("keys")
+            yield* rb.until("git", "Found")
+            yield* rb.act("git", { _tag: "Decline" })
+            yield* rb.until("git", "SignedOut")
+            yield* lookAtHostAndFail(rb)
+          }),
+      },
+    ],
+    [
+      "a first detection and a Check again at a host picked that find nothing, and a sign-in that fails",
+      {
+        block: "git",
+        signIn: signInAtHost,
+        provider: gitGiven(false),
+        end: (rb) =>
+          Effect.gen(function* () {
+            yield* rb.run("keys")
+            yield* rb.until("git", "SignedOut")
+            yield* lookAtHostAndFail(rb)
+          }),
+      },
+    ],
+    [
+      "SignOut from Ready and a sign-in that fails",
+      {
+        block: "cloud",
+        signIn: signInAgain,
+        provider: () => cloudGiven(Effect.void, refusingSignIn),
+        end: (rb) =>
+          Effect.gen(function* () {
+            yield* rb.run("keys")
+            yield* signedInFromKeys(rb, "Ready")
+            yield* rb.reset("keys")
+            yield* rb.act("cloud", signOut)
+            yield* rb.until("cloud", "SignedOut")
+            yield* rb.act("cloud", signInAgain)
+          }),
+      },
+    ],
+  ]
+
+  const afterEnding = <A>(login: EndedLogin, use: UseEnvSession<A>) =>
+    withCloud(
+      runbookOf(ROTATING_KEYS, login.block === "git" ? '<GitLogin id="git" form />' : FROM_KEYS),
+      login.provider(),
+      (rb) =>
+        Effect.gen(function* () {
+          yield* login.end(rb)
+          yield* rb.until(login.block, "SignedOut")
+          return yield* use(rb)
+        }),
+      { ...AGENTS, blocks: { ...rotatingKeys(), GitLogin: gitFromKeys } },
+    )
+
+  it.each(ENDED_LOGINS)(
+    "stays masked, to a person and an agent, while the provider given it is open: %s",
+    async (_name, login) => {
+      await afterEnding(login, (rb) =>
+        Effect.gen(function* () {
+          const person = JSON.stringify(yield* rb.view(login.block))
+          const agent = JSON.stringify(
+            yield* Effect.provideService(rb.view(login.block), Caller, { origin: "agent" }),
+          )
+          for (const shown of [person, agent])
+            expect([
+              shown.includes("keys-SECRET"),
+              shown.includes("Could not forget <redacted>."),
+            ]).toEqual([false, true])
+        }),
+      )
+      expectNoKeyInEvents()
+    },
+  )
+
+  it.each(ENDED_LOGINS)(
+    "is kept no longer once Check again has opened another provider: %s",
+    async (_name, login) => {
+      await afterEnding(login, (rb) =>
+        Effect.gen(function* () {
+          const opened = argsOf(login.block, "open").length
+          yield* rb.run("keys")
+          yield* rb.act(login.block, { _tag: "CheckAgain" })
+          yield* rb.until(login.block, "SignedOut")
+          expect(argsOf(login.block, "open")).toHaveLength(opened + 1)
+          yield* rb.act(login.block, login.signIn)
+          expect(yield* rb.until(login.block, "SignedOut")).toMatchObject({
+            lastError: { message: "Could not forget keys-SECRET." },
+          })
+        }),
+      )
+    },
+  )
 
   it("is kept no longer once Check again restarts a detection that waits on another source", async () => {
     await withCloud(
