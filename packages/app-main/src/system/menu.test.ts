@@ -578,6 +578,46 @@ describe("the runbook the window shows", () => {
     })
   })
 
+  it("says why it kept the runbook it had when the one on disk has errors or is gone, keeping its trust, and reloads the page each time", async () => {
+    const file = path.join(folder, "first", "runbook.mdx")
+    const read = await withEngine((person) =>
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const opened = yield* person.OpenSession({ path: file })
+        if (opened._tag !== "Opened") throw new Error("did not open")
+        const { session, trust } = opened.session
+        yield* person.TrustSession({ session, hash: trust.hash })
+        let reloaded = 0
+        const logged: string[] = []
+        const reread = rereadShownRunbook(person, engine, {
+          reload: () => void reloaded++,
+          log: (line) => logged.push(line),
+        })
+        writeFileSync(file, '# The first runbook\n\n<div title="unclosed"\n')
+        yield* reread
+        rmSync(file)
+        yield* reread
+        return {
+          reloaded,
+          logged,
+          trust: (yield* person.GetSession({ session })).trust,
+          held: trust.hash,
+        }
+      }),
+    )
+    expect(read).toEqual({
+      reloaded: 2,
+      logged: [
+        expect.stringMatching(
+          /^Runbooks kept the runbook it had, as the one on disk has errors: \S/,
+        ),
+        expect.stringMatching(/^Runbooks could not read the runbook again: \S.*runbook\.mdx/),
+      ],
+      trust: { trusted: true, hash: read.held },
+      held: read.held,
+    })
+  })
+
   it("keeps an unchanged runbook's trust when it reads it again, and reloads the page with none open", async () => {
     const read = await withEngine((person) =>
       Effect.gen(function* () {
