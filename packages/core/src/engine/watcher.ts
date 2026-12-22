@@ -1,5 +1,5 @@
 import path from "node:path"
-import { Duration, Effect, Option, Stream } from "effect"
+import { Deferred, Duration, Effect, Option, Stream } from "effect"
 import type { RunbookPath } from "@runbooks/blocks-core/contract"
 import type { FileFact } from "../document/files.ts"
 import { MAX_RUNBOOK_BYTES } from "../document/load.ts"
@@ -10,6 +10,9 @@ import type { EventEnvelope, UnknownSequence, UnknownSession, WatchMode } from "
 import type { ReloadFilesFrom } from "./session.ts"
 
 export const WATCH_DEBOUNCE = Duration.millis(300)
+
+/** macOS can drop a change made just after its watch says it is ready, so the files are read once more. */
+const WATCH_SETTLES_IN = Duration.seconds(1)
 
 export interface Watched {
   readonly runbook: string
@@ -86,15 +89,13 @@ export const watchSession = (
       )
     })
 
-    const changedBeforeReady = Effect.map(
-      reloads
-        ? Effect.match(fs.readFileUpTo(watched.runbook, MAX_RUNBOOK_BYTES), {
-            onFailure: () => true,
-            onSuccess: (head) => head.truncated || head.text !== watched.source(),
-          })
-        : Effect.succeed(false),
-      (runbook) => ({ runbook, paths: [...watched.files().keys()] }),
-    )
+    /** The runbook's text on disk, or undefined when it can't be read whole. */
+    const textOnDisk = reloads
+      ? Effect.match(fs.readFileUpTo(watched.runbook, MAX_RUNBOOK_BYTES), {
+          onFailure: () => undefined,
+          onSuccess: (head) => (head.truncated ? undefined : head.text),
+        })
+      : Effect.succeed(undefined)
 
     const watchOnce = Effect.suspend(() => {
       const after = watched.sequence()
@@ -104,14 +105,30 @@ export const watchSession = (
         ...(set.deep.length === 0 ? [] : [fs.watch([...set.deep])]),
       ]
       let starting = watches.length
-      const seen = Stream.mergeAll(watches, { concurrency: "unbounded" }).pipe(
-        Stream.mapEffect((event) =>
-          event.type !== "ready"
-            ? Effect.succeed(touched(event, watched.runbook, watched.files()))
-            : --starting === 0
-              ? changedBeforeReady
-              : Effect.succeed({ runbook: false, paths: [] }),
-        ),
+      let runbookReported = false
+      const ready = Deferred.makeUnsafe<string | undefined>()
+      const everyFile = (runbook: boolean) => ({ runbook, paths: [...watched.files().keys()] })
+      const firstLook = Effect.gen(function* () {
+        const text = yield* textOnDisk
+        yield* Deferred.succeed(ready, text)
+        return everyFile(reloads && (text === undefined || text !== watched.source()))
+      })
+      const secondLook = Effect.gen(function* () {
+        const first = yield* Deferred.await(ready)
+        yield* Effect.sleep(WATCH_SETTLES_IN)
+        const text = yield* textOnDisk
+        return everyFile(!runbookReported && text !== first)
+      })
+      const reported = Stream.mergeAll(watches, { concurrency: "unbounded" }).pipe(
+        Stream.mapEffect((event) => {
+          if (event.type === "ready")
+            return --starting === 0 ? firstLook : Effect.succeed({ runbook: false, paths: [] })
+          const news = touched(event, watched.runbook, watched.files())
+          if (news.runbook) runbookReported = true
+          return Effect.succeed(news)
+        }),
+      )
+      const seen = Stream.merge(reported, Stream.fromEffect(secondLook)).pipe(
         Stream.filter((news) => (reloads && news.runbook) || news.paths.length > 0),
         Stream.tap((news) =>
           Effect.sync(() => {

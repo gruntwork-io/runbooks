@@ -59,7 +59,7 @@ async function installReporting(dialogs: CliInstallDialogs): Promise<string | un
     showInfo(dialogs, {
       title: "CLI Installed",
       message: `The 'runbooks' command was installed successfully.`,
-      detail: `You can now run 'runbooks' from any terminal.\nInstalled at: ${result.symlinkPath}`,
+      detail: `You can now run 'runbooks' from any new terminal.\nInstalled at: ${result.symlinkPath}`,
     })
     return undefined
   } catch (error: unknown) {

@@ -3,8 +3,11 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { promisify } from "node:util"
+import { isPathName, pathDelimiter } from "@runbooks/core/domain/git/pathEntries"
+import { errorMessage } from "@runbooks/core/errors/message"
 import unixLauncherTemplate from "./cli-launcher/runbooks.sh" with { type: "text" }
 import windowsLauncherTemplate from "./cli-launcher/runbooks.cmd" with { type: "text" }
+import { editWindowsPath } from "./windowsPath.ts"
 
 const execFile = promisify(execFileCb)
 
@@ -253,6 +256,19 @@ export function hasCliToUninstall(host: CliHost, launcherPath = getLauncherPath(
     : isRunbooksLauncher(probeLauncher(launcherPath))
 }
 
+function isOnWindowsPath(folder: string, env: NodeJS.ProcessEnv): boolean {
+  const plain = (entry: string) =>
+    entry
+      .trim()
+      .replace(/^"(.*)"$/, "$1")
+      .replace(/\\+$/, "")
+      .toLowerCase()
+  return Object.entries(env)
+    .filter(([name]) => isPathName(name, "win32"))
+    .flatMap(([, value]) => value?.split(pathDelimiter("win32")) ?? [])
+    .some((entry) => plain(entry) === plain(folder))
+}
+
 export interface CliInstallStatus {
   installed: boolean
   symlinkPath?: string
@@ -273,7 +289,9 @@ export async function checkCliInstall(host: CliHost): Promise<CliInstallStatus> 
 
   const state = classifyLauncher(probeLauncher(launcherPath), currentLauncherContent(host, target))
   return {
-    installed: state === "installed",
+    installed:
+      state === "installed" &&
+      (platform !== "win32" || isOnWindowsPath(getWindowsInstallDir(host.env), host.env)),
     symlinkPath: launcherPath,
     targetPath: target,
     platform,
@@ -305,47 +323,16 @@ async function installWindows(
   fs.mkdirSync(installDir, { recursive: true })
   fs.writeFileSync(launcherPath, currentLauncherContent(host, target), "utf8")
 
-  await addToWindowsPath(installDir)
+  try {
+    await editWindowsPath("add", installDir, host.env)
+  } catch (error) {
+    throw new Error(
+      `runbooks.cmd was written to ${installDir}, but that folder could not be added to your user PATH: ${errorMessage(error)}. Nothing in your PATH was changed. To add it yourself, open "Edit environment variables for your account" from the Start menu, add ${installDir} to Path, and open a new terminal.`,
+      { cause: error },
+    )
+  }
 
   return { ok: true as const, symlinkPath: launcherPath }
-}
-
-async function addToWindowsPath(dir: string): Promise<void> {
-  const { stdout } = await execFile("reg", ["query", "HKCU\\Environment", "/v", "Path"]).catch(
-    () => ({ stdout: "" }),
-  )
-
-  const match = stdout.match(/Path\s+REG_(?:EXPAND_)?SZ\s+(.*)/i)
-  const currentPath = match ? match[1]!.trim() : ""
-
-  const entries = currentPath.split(";").map((e) => e.toLowerCase())
-  if (entries.includes(dir.toLowerCase())) {
-    return
-  }
-
-  const newPath = currentPath ? `${currentPath};${dir}` : dir
-  await execFile("reg", [
-    "add",
-    "HKCU\\Environment",
-    "/v",
-    "Path",
-    "/t",
-    "REG_EXPAND_SZ",
-    "/d",
-    newPath,
-    "/f",
-  ])
-
-  // Programs Explorer starts see the new PATH only after a WM_SETTINGCHANGE broadcast.
-  try {
-    await execFile("powershell", [
-      "-NoProfile",
-      "-Command",
-      `Add-Type -Namespace Win32 -Name NativeMethods -MemberDefinition '[DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);'; $HWND_BROADCAST = [IntPtr]0xffff; $WM_SETTINGCHANGE = 0x1a; $result = [UIntPtr]::Zero; [Win32.NativeMethods]::SendMessageTimeout($HWND_BROADCAST, $WM_SETTINGCHANGE, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$result)`,
-    ])
-  } catch {
-    // Best effort: the PATH is written; only the broadcast of the change failed.
-  }
 }
 
 export async function uninstallCli(host: CliHost): Promise<{ ok: true; removed: boolean }> {
@@ -365,33 +352,14 @@ async function uninstallWindows(host: CliHost): Promise<{ ok: true; removed: boo
     fs.unlinkSync(launcherPath)
   }
 
-  await removeFromWindowsPath(installDir)
+  try {
+    await editWindowsPath("remove", installDir, host.env)
+  } catch (error) {
+    throw new Error(
+      `The 'runbooks' command is removed, but ${installDir} could not be taken out of your user PATH: ${errorMessage(error)}. Nothing in your PATH was changed. If it is there, you can take it out yourself: open "Edit environment variables for your account" from the Start menu.`,
+      { cause: error },
+    )
+  }
 
   return { ok: true as const, removed }
-}
-
-async function removeFromWindowsPath(dir: string): Promise<void> {
-  const { stdout } = await execFile("reg", ["query", "HKCU\\Environment", "/v", "Path"]).catch(
-    () => ({ stdout: "" }),
-  )
-
-  const match = stdout.match(/Path\s+REG_(?:EXPAND_)?SZ\s+(.*)/i)
-  if (!match) return
-
-  const currentPath = match[1]!.trim()
-  const entries = currentPath.split(";").filter((e) => e.toLowerCase() !== dir.toLowerCase())
-  const newPath = entries.join(";")
-  if (newPath === currentPath) return
-
-  await execFile("reg", [
-    "add",
-    "HKCU\\Environment",
-    "/v",
-    "Path",
-    "/t",
-    "REG_EXPAND_SZ",
-    "/d",
-    newPath,
-    "/f",
-  ])
 }

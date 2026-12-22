@@ -29,6 +29,7 @@ export const TOYS_FOLDER = path.join(import.meta.dir, "toys")
 export const UNIT_TESTS = [
   "blocks/index.test.ts",
   "blocks/views.test.ts",
+  "blocks/trustGate.test.ts",
   "scripts",
   "baseline/baseline.test.ts",
 ] as const

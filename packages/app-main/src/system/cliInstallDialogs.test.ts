@@ -86,7 +86,7 @@ describe("installing the runbooks command", () => {
     })
     await installCliWithDialog(dialogs)
     expect(shown).toEqual([
-      "info: CLI Installed\nThe 'runbooks' command was installed successfully.\nYou can now run 'runbooks' from any terminal.\nInstalled at: /usr/local/bin/runbooks",
+      "info: CLI Installed\nThe 'runbooks' command was installed successfully.\nYou can now run 'runbooks' from any new terminal.\nInstalled at: /usr/local/bin/runbooks",
     ])
   })
 
@@ -285,7 +285,7 @@ describe("the CLI actions", () => {
     finish()
     await Bun.sleep(0)
     expect(shown).toEqual([
-      "info: CLI Installed\nThe 'runbooks' command was installed successfully.\nYou can now run 'runbooks' from any terminal.\nInstalled at: /usr/local/bin/runbooks",
+      "info: CLI Installed\nThe 'runbooks' command was installed successfully.\nYou can now run 'runbooks' from any new terminal.\nInstalled at: /usr/local/bin/runbooks",
     ])
     actions.uninstallCli()
     await Bun.sleep(0)
@@ -318,7 +318,7 @@ describe("the welcome screen's install (InstallCli)", () => {
     })
     await Effect.runPromise(cliActions(fresh.dialogs).installer.install)
     expect(fresh.shown).toEqual([
-      "info: CLI Installed\nThe 'runbooks' command was installed successfully.\nYou can now run 'runbooks' from any terminal.\nInstalled at: /usr/local/bin/runbooks",
+      "info: CLI Installed\nThe 'runbooks' command was installed successfully.\nYou can now run 'runbooks' from any new terminal.\nInstalled at: /usr/local/bin/runbooks",
     ])
     const already = showing({ checkCliInstall: installed() })
     await Effect.runPromise(cliActions(already.dialogs).installer.install)
@@ -377,7 +377,7 @@ describe("the welcome screen's install (InstallCli)", () => {
     await Bun.sleep(0)
     expect(shown).toEqual([
       "info: CLI Uninstalled\nThe 'runbooks' command has been removed from your PATH.\n",
-      "info: CLI Installed\nThe 'runbooks' command was installed successfully.\nYou can now run 'runbooks' from any terminal.\nInstalled at: /usr/local/bin/runbooks",
+      "info: CLI Installed\nThe 'runbooks' command was installed successfully.\nYou can now run 'runbooks' from any new terminal.\nInstalled at: /usr/local/bin/runbooks",
     ])
     actions.uninstallCli()
     expect(uninstalls).toBe(2)

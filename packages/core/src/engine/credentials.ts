@@ -31,7 +31,6 @@ import {
   roleKey,
 } from "@runbooks/blocks-core/contract"
 import {
-  confirmsDetected,
   canSignInWith,
   type CredentialAction,
   EXPIRY_WARNING_MILLIS,
@@ -46,9 +45,7 @@ import {
   type ReachRow,
   shownTargetName,
   signInFixes,
-  TRANSITIONS,
   unmetName,
-  withWords,
 } from "../credential/lifecycle.ts"
 import type {
   Constraints,
@@ -78,6 +75,7 @@ import { CREDENTIAL_CALL_BOUNDS } from "../credential/plugin.ts"
 import { type ShownState, shownState } from "../credential/shownState.ts"
 import { stateDirOf } from "../credential/stateDir.ts"
 import { cutText } from "../cut-text.ts"
+import { confirmsDetected, TRANSITIONS, withWords } from "./credentialMachine.ts"
 import type { CredentialStore } from "./credentialStore.ts"
 import { quoted, type RoleRead } from "./roleIds.ts"
 import type { SavedCredential } from "./sessionStore.ts"
