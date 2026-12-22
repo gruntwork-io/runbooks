@@ -8,6 +8,7 @@ import { installDom } from "../testDom.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { RecentSessionsList } = await import("./recentSessions.tsx")
+const { makeSessionRequests } = await import("./requests.ts")
 const { cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 
@@ -62,7 +63,13 @@ const listOf = (sessions: ReadonlyArray<unknown>, resume?: (payload: unknown) =>
   })
 
 const draw = async (main: FakeMain, onOpened: (session: SessionId) => void = () => {}) => {
-  render(<RecentSessionsList engine={await clientOf(main)} onOpened={onOpened} />)
+  render(
+    <RecentSessionsList
+      engine={await clientOf(main)}
+      requests={makeSessionRequests()}
+      onOpened={onOpened}
+    />,
+  )
 }
 
 const rows = () => screen.queryAllByRole("button").map((button) => button.textContent ?? "")
