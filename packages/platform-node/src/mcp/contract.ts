@@ -152,7 +152,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
         MARKED_DONE +
         " " +
         TICKS +
-        " Present only while it holds: why the session is not being saved (`notSaved`), why it holds back a reload of its runbook (`reloadHeld`), and why it watches nothing (`unwatched`). A task's `question` is the question it asks before its run, which run_block answers and cancel_block withdraws; the warnings under its description, its `notices`, show in get_block. A block that reads data for its view has its `viewData` state here: a `Read` without its `data`, which get_block gives, or why its latest read kept none, such as `TooLarge`, `SessionFull` or `ReadFailed`.",
+        " Present only while it holds: why the session is not being saved (`notSaved`), why it holds back a reload of its runbook (`reloadHeld`), and why it watches nothing, or not every file (`unwatched`). A task's `question` is the question it asks before its run, which run_block answers and cancel_block withdraws; the warnings under its description, its `notices`, show in get_block. A block that reads data for its view has its `viewData` state here: a `Read` without its `data`, which get_block gives, or why its latest read kept none, such as `TooLarge`, `SessionFull` or `ReadFailed`.",
       hints: READ,
     },
     GetDocument: {

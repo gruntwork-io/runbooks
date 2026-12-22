@@ -8,7 +8,15 @@ const MAIN = nodePath.resolve(import.meta.dirname, "../../packages/cli/src/main.
 const folder = nodeFs.realpathSync(
   nodeFs.mkdtempSync(nodeFs.realpathSync(os.tmpdir()) + "/runbooks-command-cli-"),
 )
-afterAll(() => nodeFs.rmSync(folder, { recursive: true, force: true }))
+afterAll(() => {
+  spawnSync("chmod", ["-R", "u+rwx", folder])
+  nodeFs.rmSync(folder, { recursive: true, force: true })
+})
+
+const ignoresCase = (): boolean => {
+  nodeFs.writeFileSync(nodePath.join(folder, "Case-Probe"), "")
+  return nodeFs.existsSync(nodePath.join(folder, "case-probe"))
+}
 
 const writeFiles = (runbook: string, files: Record<string, string>) => {
   for (const [file, text] of Object.entries(files)) {
@@ -49,7 +57,7 @@ const runbooksTestIn = (
     ],
     { encoding: "utf8", timeout: 60_000 },
   )
-  return { code: ran.status, out: ran.stdout + ran.stderr, home }
+  return { code: ran.status, out: ran.stdout + ran.stderr, home, tmp }
 }
 
 const HOSTILE = "it's $(touch pwned) * `touch pwned`"
@@ -305,6 +313,50 @@ describe("runbooks test, on a runbook with files of its own", () => {
       expect(code).toBe(0)
     },
     60_000,
+  )
+
+  it.skipIf(os.userInfo().uid === 0)(
+    "leaves nothing of a run's copy that the script made read-only, and nothing outside it changed",
+    () => {
+      const outside = nodeFs.mkdtempSync(nodePath.join(folder, "outside-"))
+      nodeFs.writeFileSync(nodePath.join(outside, "kept"), "kept", { mode: 0o444 })
+      nodeFs.chmodSync(outside, 0o555)
+      const { code, out, tmp } = runbooksTest("locked", {
+        "runbook.mdx": `<Command id="lock" path="lock.sh" env={{ OUTSIDE: ${JSON.stringify(outside)} }} />`,
+        "runbook_test.yml": ONE_TEST("lock"),
+        "lib/helper.sh": "echo helper\n",
+        "deep/er/helper.sh": "echo helper\n",
+        ".env": "SECRET=1\n",
+        "lock.sh": [
+          'ln -s "$OUTSIDE" "$RUNBOOK_SOURCE_FILES/out"',
+          'chmod -R a-w "$RUNBOOK_SOURCE_FILES"',
+          'chmod 000 "$RUNBOOK_SOURCE_FILES/deep"',
+        ].join("\n"),
+      })
+      expect(out).toContain("Results: 1 passed, 0 failed")
+      expect(code).toBe(0)
+      expect(nodeFs.readdirSync(tmp)).toEqual([])
+      expect(
+        [outside, nodePath.join(outside, "kept")].map((at) => nodeFs.statSync(at).mode & 0o777),
+      ).toEqual([0o555, 0o444])
+      expect(nodeFs.readdirSync(outside)).toEqual(["kept"])
+    },
+  )
+
+  it.skipIf(!ignoresCase())(
+    "runs a read-only script file whose `path` differs in case from its name on disk",
+    () => {
+      const runbook = nodePath.join(folder, "other-case")
+      writeFiles(runbook, {
+        "runbook.mdx": '<Command id="cased" path="scripts/Run.sh" />',
+        "runbook_test.yml": ONE_TEST("cased"),
+        "scripts/run.sh": "exit 0\n",
+      })
+      nodeFs.chmodSync(nodePath.join(runbook, "scripts/run.sh"), 0o444)
+      const { code, out } = runbooksTestIn(runbook)
+      expect(out).toContain("Results: 1 passed, 0 failed")
+      expect(code).toBe(0)
+    },
   )
 
   it("gives no copy of a runbook in the home folder, and warns", () => {

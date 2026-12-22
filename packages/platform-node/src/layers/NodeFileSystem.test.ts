@@ -376,6 +376,85 @@ describe("watch", () => {
   )
 })
 
+describe("watch with skipped names", () => {
+  const BOUND_MILLIS = 2 * WATCH_EVENT_MILLIS
+  it(
+    "reports a watched link to a folder under the link's path, skips the names, and follows no link below it",
+    async () => {
+      const real = nodePath.join(root, "real")
+      const link = nodePath.join(root, "link")
+      const away = nodePath.join(root, "away")
+      nodeFs.mkdirSync(nodePath.join(real, "node_modules"), { recursive: true })
+      nodeFs.mkdirSync(away)
+      nodeFs.writeFileSync(nodePath.join(away, "outside.sh"), "one")
+      nodeFs.symlinkSync(away, nodePath.join(real, "below"))
+      nodeFs.symlinkSync(real, link)
+      const events = await Effect.runPromise(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem
+          const options = { depth: 16, skipNames: ["node_modules"] }
+          return yield* fs.watch([link], options).pipe(
+            Stream.tap((event) =>
+              Effect.sync(() => {
+                if (event.type !== "ready") return
+                nodeFs.writeFileSync(nodePath.join(away, "outside.sh"), "two")
+                nodeFs.writeFileSync(nodePath.join(real, "node_modules/index.js"), "skipped")
+                setTimeout(() => nodeFs.writeFileSync(nodePath.join(real, "helper.sh"), "h"), 500)
+              }),
+            ),
+            Stream.takeUntil((event) => event.type !== "ready" && event.path.endsWith("helper.sh")),
+            Stream.runCollect,
+            Effect.timeout(BOUND_MILLIS),
+          )
+        }).pipe(Effect.provide(NodeFileSystemLive)),
+      )
+      expect(events).toEqual([
+        { type: "ready" },
+        { type: "add", path: nodePath.join(link, "helper.sh") },
+      ])
+    },
+    BOUND_MILLIS + 5_000,
+  )
+})
+
+describe("rm of a tree made read-only", () => {
+  const fs = Effect.runSync(Effect.provide(FileSystem, NodeFileSystemLive))
+  const remove = (at: string, evenReadOnly: boolean) =>
+    Effect.runPromise(
+      Effect.result(
+        fs.rm(at, { recursive: true, force: true, ...(evenReadOnly && { evenReadOnly }) }),
+      ),
+    )
+  const bitsOf = (at: string) => nodeFs.statSync(at).mode & 0o777
+
+  it.skipIf(process.getuid?.() === 0)(
+    "deletes it only with `evenReadOnly`, leaving alone what a link in it leads to",
+    async () => {
+      const tree = nodePath.join(root, "tree")
+      const outside = nodePath.join(root, "outside")
+      for (const folder of [nodePath.join(tree, "a/locked"), nodePath.join(tree, "b"), outside])
+        nodeFs.mkdirSync(folder, { recursive: true })
+      for (const file of ["tree/a/locked/x", "tree/a/y", "tree/b/z", "outside/kept"])
+        nodeFs.writeFileSync(nodePath.join(root, file), "x", { mode: 0o444 })
+      nodeFs.symlinkSync(outside, nodePath.join(tree, "out"))
+      nodeFs.symlinkSync(nodePath.join(outside, "kept"), nodePath.join(tree, "b/file-out"))
+      nodeFs.chmodSync(nodePath.join(tree, "a/locked"), 0o000)
+      for (const folder of [outside, nodePath.join(tree, "a"), nodePath.join(tree, "b"), tree])
+        nodeFs.chmodSync(folder, 0o555)
+      try {
+        expect(Result.isFailure(await remove(tree, false))).toBe(true)
+        expect(nodeFs.existsSync(nodePath.join(tree, "b/z"))).toBe(true)
+        expect(Result.isSuccess(await remove(tree, true))).toBe(true)
+        expect(nodeFs.existsSync(tree)).toBe(false)
+        expect([bitsOf(outside), bitsOf(nodePath.join(outside, "kept"))]).toEqual([0o555, 0o444])
+        expect(nodeFs.readFileSync(nodePath.join(outside, "kept"), "utf8")).toBe("x")
+      } finally {
+        execFileSync("chmod", ["-R", "u+rwx", root])
+      }
+    },
+  )
+})
+
 describe("watchErrorOf", () => {
   const failed = (message: string, code: string) => Object.assign(new Error(message), { code })
 

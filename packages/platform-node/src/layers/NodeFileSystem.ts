@@ -55,6 +55,18 @@ const skippedBy =
     )
   }
 
+/** Each event of a watch on the roots' real paths, at the path under the root as the caller named it. */
+const asNamed =
+  (named: ReadonlyArray<string>, real: ReadonlyArray<string>) =>
+  (at: string): string => {
+    for (const [index, root] of real.entries()) {
+      const relative = path.relative(root, at)
+      if (!relative.startsWith("..") && !path.isAbsolute(relative))
+        return path.join(named[index]!, relative)
+    }
+    return at
+  }
+
 /** Opened with O_NONBLOCK: a named pipe's open would otherwise wait for a writer. */
 export async function readUpTo(filePath: string, maxBytes: number): Promise<FileHead> {
   const handle = await fs.open(filePath, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0))
@@ -98,6 +110,14 @@ async function readRegularUpTo(filePath: string, upTo: number): Promise<Buffer> 
 }
 
 const GONE: ReadonlySet<unknown> = new Set(["ENOENT", "ENOTDIR"])
+
+/** A folder that can't be changed or listed is left as it is, for the delete to say. */
+async function openToOwner(dir: string): Promise<void> {
+  const stat = await fs.lstat(dir).catch(() => undefined)
+  if (stat?.isDirectory() !== true) return
+  await fs.chmod(dir, (stat.mode & 0o7777) | 0o700).catch(() => {})
+  for (const name of await fs.readdir(dir).catch(() => [])) await openToOwner(path.join(dir, name))
+}
 
 export interface WalkReader {
   readonly readdir: (
@@ -360,9 +380,14 @@ const impl: FileSystemShape = {
       catch: (err) => new FileWriteError({ path: dirPath, cause: err }),
     }),
 
-  rm: (filePath: string, options?: { recursive?: boolean; force?: boolean }) =>
+  rm: (filePath: string, options?: Parameters<FileSystemShape["rm"]>[1]) =>
     Effect.tryPromise({
-      try: () => fs.rm(filePath, options),
+      try: () =>
+        fs.rm(filePath, options).catch(async (error: unknown) => {
+          if (options?.evenReadOnly !== true) throw error
+          await openToOwner(filePath)
+          await fs.rm(filePath, options)
+        }),
       catch: (err) => new FileWriteError({ path: filePath, cause: err }),
     }),
 
@@ -414,21 +439,30 @@ const impl: FileSystemShape = {
   watch: (paths: string[], options?: WatchOptions) =>
     Stream.callback<WatchEvent, FileWatchError | FileWatchLimitError>((queue) =>
       Effect.acquireRelease(
-        Effect.sync(() => {
+        Effect.gen(function* () {
+          // With skipped names no link is followed, so a root that is one is watched where it leads.
+          const roots =
+            options?.skipNames === undefined
+              ? paths
+              : yield* neverRejects("the real paths of the folders to watch", () =>
+                  Promise.all(paths.map((root) => fs.realpath(root).catch(() => root))),
+                )
+          const reportedAs =
+            options?.skipNames === undefined ? (at: string) => at : asNamed(paths, roots)
           const fail = (err: unknown) => Queue.failCauseUnsafe(queue, Cause.fail(watchErrorOf(err)))
           let watcher: ReturnType<typeof chokidarWatch> | null = null
           try {
-            watcher = chokidarWatch(paths, {
+            watcher = chokidarWatch(roots, {
               ignoreInitial: true,
               ...(options?.depth !== undefined && { depth: options.depth }),
               ...(options?.skipNames !== undefined && {
                 followSymlinks: false,
-                ignored: skippedBy(paths, new Set(options.skipNames)),
+                ignored: skippedBy(roots, new Set(options.skipNames)),
               }),
             })
 
             const handler = (type: FileChangeEvent["type"]) => (filePath: string) => {
-              Queue.offerUnsafe(queue, { type, path: filePath })
+              Queue.offerUnsafe(queue, { type, path: reportedAs(filePath) })
             }
 
             watcher.on("add", handler("add"))

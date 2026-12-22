@@ -208,7 +208,8 @@ export const runScript = (
 
       const fs = yield* FileSystem
       const folder = yield* Effect.acquireRelease(fs.mkdtemp("runbooks-command-"), (made) =>
-        Effect.ignore(fs.rm(made, { recursive: true, force: true })),
+        // A script can make its copy of the folder read-only.
+        Effect.ignore(fs.rm(made, { recursive: true, force: true, evenReadOnly: true })),
       ).pipe(Effect.mapError(couldNot("make a folder for the script")))
       const copy = Option.getOrUndefined(input.runbookFolder?.files ?? Option.none())
       const sourceFolder = `${folder}/source`
@@ -227,6 +228,11 @@ export const runScript = (
           Effect.mapError(couldNot("copy the runbook's folder")),
         )
       const held = inCopy?.copy.get(inCopy.path)
+      // Where case or Unicode form is ignored, the copy may hold the file read-only under another spelling.
+      if (inCopy !== undefined)
+        yield* fs
+          .rm(scriptFile, { force: true })
+          .pipe(Effect.mapError(couldNot("write the script")))
       yield* Effect.all(
         [
           fs.writeFile(scriptFile, text, held === undefined ? undefined : { mode: held.mode }),

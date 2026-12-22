@@ -5,7 +5,7 @@ import { type FileFact, NOT_COPIED, RUNBOOK_FILE_LIMITS } from "../document/file
 import { MAX_RUNBOOK_BYTES } from "../document/load.ts"
 import type { FileWatchError, FileWatchLimitError } from "../errors/index.ts"
 import { isContainedIn } from "../path-validation.ts"
-import { type FileChangeEvent, FileSystem } from "../services/FileSystem.ts"
+import { type FileChangeEvent, FileSystem, type WatchEvent } from "../services/FileSystem.ts"
 import type { EventEnvelope, UnknownSequence, UnknownSession, WatchMode } from "./protocol.ts"
 import type { ReloadFilesFrom } from "./session.ts"
 
@@ -47,11 +47,11 @@ const watchSetOf = (
   folderWatched: boolean,
 ): WatchSet => {
   const folder = path.dirname(runbook)
-  const shallow = new Set(folderWatched ? [] : [folder])
+  const shallow = new Set([folder])
   const deep = new Set<string>()
   for (const [named, fact] of files) {
     const at = path.resolve(folder, named)
-    if (!isContainedIn(at, folder) || (folderWatched && isCopied(at, folder))) continue
+    if (!isContainedIn(at, folder)) continue
     if (isFolder(named, fact)) deep.add(at)
     else shallow.add(path.dirname(at))
   }
@@ -60,11 +60,12 @@ const watchSetOf = (
 
 const keyOf = (set: WatchSet) => JSON.stringify(set)
 
+/** Each watch answers for its own kind, so a save two watches report counts once, however far apart. */
 const touched = (
   event: FileChangeEvent,
   runbook: string,
   files: ReadonlyMap<RunbookPath, FileFact>,
-  folderWatched: boolean,
+  ofFolder: boolean,
 ): {
   readonly runbook: boolean
   readonly paths: ReadonlyArray<RunbookPath>
@@ -78,10 +79,11 @@ const touched = (
     return at === full || at.startsWith(`${full}${path.sep}`)
   })
   const runbookAt = at === path.resolve(runbook).toLowerCase()
+  if (!ofFolder) return { runbook: runbookAt, paths, folder: false }
   return {
-    runbook: runbookAt,
-    paths,
-    folder: folderWatched && !runbookAt && paths.length === 0 && isCopied(real, folder),
+    runbook: false,
+    paths: [],
+    folder: !runbookAt && paths.length === 0 && isCopied(real, folder),
   }
 }
 
@@ -93,6 +95,17 @@ const unwatchedMessage = (runbook: string, error: FileWatchError | FileWatchLimi
     : `${failed} Open the runbook again to watch it.`
 }
 
+const restUnwatchedMessage = (
+  folder: string,
+  error: FileWatchError | FileWatchLimitError,
+): string => {
+  const reason = error.cause instanceof Error ? error.cause.message : String(error.cause)
+  const failed = `Runbooks could not watch the files in ${folder} that no block names for changes (${reason}), so saving one shows nothing here. Saving the runbook reads them again.`
+  return error._tag === "FileWatchLimitError"
+    ? `${failed} Linux's limit on file watches was reached: raise fs.inotify.max_user_watches, then open the runbook again.`
+    : failed
+}
+
 export const watchSession = (
   mode: Exclude<WatchMode, "off">,
   watched: Watched,
@@ -101,6 +114,7 @@ export const watchSession = (
     const fs = yield* FileSystem
     const reloads = mode === "runbook" || mode === "runbookAndFiles"
     const batch = { runbook: false, folder: false, paths: new Set<RunbookPath>() }
+    let folderFailed = false
     const folderWatched = () =>
       mode === "runbookAndFiles" &&
       watched.copied?.() === true &&
@@ -131,26 +145,47 @@ export const watchSession = (
       (runbook) => ({ runbook, paths: [...watched.files().keys()], folder: folderWatched() }),
     )
 
+    /** Its failure ends no other watch, and it says it is ready all the same: the first look waits for every watch. */
+    const folderWatch = () => {
+      const folder = path.dirname(watched.runbook)
+      let ready = false
+      return fs
+        .watch([folder], { depth: RUNBOOK_FILE_LIMITS.depth, skipNames: [...NOT_COPIED] })
+        .pipe(
+          Stream.tap((event) =>
+            Effect.sync(() => {
+              if (event.type === "ready") ready = true
+            }),
+          ),
+          Stream.catch((error) => {
+            folderFailed = true
+            const message = restUnwatchedMessage(folder, error)
+            const told = Effect.andThen(Effect.logWarning(message), watched.unwatched(message))
+            return Stream.concat(
+              Stream.fromEffectDrain(told),
+              ready ? Stream.empty : Stream.succeed({ type: "ready" as const }),
+            )
+          }),
+        )
+    }
+
     const watchOnce = Effect.suspend(() => {
       const after = watched.sequence()
       const set = watchSetOf(watched.runbook, watched.files(), folderWatched())
+      const tagged = (
+        watch: Stream.Stream<WatchEvent, FileWatchError | FileWatchLimitError | UnknownSession>,
+        ofFolder: boolean,
+      ) => Stream.map(watch, (event) => ({ event, ofFolder }))
       const watches = [
-        ...(set.shallow.length === 0 ? [] : [fs.watch([...set.shallow], { depth: 0 })]),
-        ...(set.deep.length === 0 ? [] : [fs.watch([...set.deep])]),
-        ...(set.folder
-          ? [
-              fs.watch([path.dirname(watched.runbook)], {
-                depth: RUNBOOK_FILE_LIMITS.depth,
-                skipNames: [...NOT_COPIED],
-              }),
-            ]
-          : []),
+        tagged(fs.watch([...set.shallow], { depth: 0 }), false),
+        ...(set.deep.length === 0 ? [] : [tagged(fs.watch([...set.deep]), false)]),
+        ...(set.folder && !folderFailed ? [tagged(folderWatch(), true)] : []),
       ]
       let starting = watches.length
       const seen = Stream.mergeAll(watches, { concurrency: "unbounded" }).pipe(
-        Stream.mapEffect((event) =>
+        Stream.mapEffect(({ event, ofFolder }) =>
           event.type !== "ready"
-            ? Effect.succeed(touched(event, watched.runbook, watched.files(), set.folder))
+            ? Effect.succeed(touched(event, watched.runbook, watched.files(), ofFolder))
             : --starting === 0
               ? changedBeforeReady
               : Effect.succeed({ runbook: false, paths: [], folder: false }),
