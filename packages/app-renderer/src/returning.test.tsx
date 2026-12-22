@@ -126,7 +126,7 @@ let pane: HTMLElement
 let scrollTop = 0
 const scrollable = () => (covered ? 0 : 500)
 const moveTo = (top: number) => {
-  scrollTop = Math.max(0, Math.min(top, height - scrollable()))
+  if (!covered) scrollTop = Math.max(0, Math.min(top, height - scrollable()))
 }
 
 const offsetOf = (element: Element): number =>
@@ -134,6 +134,24 @@ const offsetOf = (element: Element): number =>
 // A held reload's notice pushes what is under it down.
 const pushed = () => (pane.querySelector(".reload-held") === null ? 0 : 200)
 const topOf = (element: Element) => SCROLLER + offsetOf(element) + pushed() - scrollTop
+
+const resized = new Set<() => void>()
+class Resizes {
+  readonly tell: () => void
+  constructor(tell: () => void) {
+    this.tell = tell
+  }
+  observe() {
+    resized.add(this.tell)
+  }
+  unobserve() {}
+  disconnect() {
+    resized.delete(this.tell)
+  }
+}
+const observer = globalThis.ResizeObserver
+Reflect.set(globalThis, "ResizeObserver", Resizes)
+afterAll(() => void Reflect.set(globalThis, "ResizeObserver", observer))
 
 const prototype = window.Element.prototype
 const own = {
@@ -144,6 +162,7 @@ const own = {
 Object.assign(prototype, {
   getBoundingClientRect(this: Element) {
     if (this === pane) return DOMRect.fromRect({ y: SCROLLER, height: scrollable() })
+    if (covered) return DOMRect.fromRect({})
     if (this.matches(".trust, .reload-held"))
       return DOMRect.fromRect({ y: SCROLLER - scrollTop, height: 200 })
     if (this.matches(".page-bar")) {
@@ -158,7 +177,7 @@ Object.assign(prototype, {
     moveTo(offsetOf(this))
   },
   checkVisibility(this: Element) {
-    return this.closest("[hidden]") === null
+    return !covered && this.closest("[hidden]") === null
   },
 })
 afterAll(() => void Object.assign(prototype, own))
@@ -191,7 +210,7 @@ function open({ document = THREE, place, live: fields = { trust: trusted } }: Op
   pane = globalThis.document.createElement("main")
   pane.style.overflowY = "auto"
   Object.defineProperties(pane, {
-    scrollTop: { get: () => scrollTop, set: moveTo },
+    scrollTop: { get: () => (covered ? 0 : scrollTop), set: moveTo },
     clientHeight: { get: scrollable },
     scrollHeight: { get: () => height },
   })
@@ -668,5 +687,173 @@ describe("a notice about the reload comes first", () => {
     keepPlace(inChapter(TOP))
     open({ place, live: { trust: untrusted } })
     expect(leave()).toEqual(place)
+  })
+})
+
+const press = (init: KeyboardEventInit) =>
+  globalThis.document.body.dispatchEvent(
+    new window.KeyboardEvent("keydown", { bubbles: true, ...init }),
+  )
+const wheel = () => pane.dispatchEvent(new window.Event("wheel"))
+const pointer = (on: Element) =>
+  on.dispatchEvent(new window.Event("pointerdown", { bubbles: true }))
+const inRunbook = () => pane.querySelector(".runbook-body")!
+
+describe("moving on one's own after the runbook is redrawn", () => {
+  const redrawn = () => {
+    const change = open()
+    scroll(1300)
+    change({ document: documentOf(...THREE.tree.children!) })
+    scroll(under(800))
+  }
+
+  it.each<[string, () => void]>([
+    ["the wheel", wheel],
+    ["a press in the runbook", () => pointer(inRunbook())],
+    ["a key", () => press({ key: "PageDown" })],
+    ["a key that selects", () => press({ key: "Enter" })],
+    ["a held arrow", () => press({ key: "ArrowDown", repeat: true })],
+  ])("keeps where the person is now after %s", (_, move) => {
+    redrawn()
+    move()
+    expect(leave()?.at).toEqual(titled("Notes"))
+  })
+
+  it.each<[string, KeyboardEventInit]>([
+    ["Command alone", { key: "Meta", metaKey: true }],
+    ["Control alone", { key: "Control", ctrlKey: true }],
+    ["Shift alone", { key: "Shift", shiftKey: true }],
+    ["Command R", { key: "r", metaKey: true }],
+    ["Control R", { key: "r", ctrlKey: true }],
+    ["Command Shift R", { key: "R", metaKey: true, shiftKey: true }],
+    ["Control Shift R", { key: "R", ctrlKey: true, shiftKey: true }],
+    ["R held after Command came up", { key: "r", repeat: true }],
+    ["Enter held from a menu", { key: "Enter", repeat: true }],
+  ])("still keeps the place from before the redraw through %s", (_, key) => {
+    redrawn()
+    press(key)
+    expect(leave()?.at).toEqual(step("second"))
+  })
+
+  it("still keeps the place from before the redraw through a press outside the runbook", () => {
+    redrawn()
+    pointer(globalThis.document.body)
+    expect(leave()?.at).toEqual(step("second"))
+  })
+
+  it("never drops a place waiting under a notice", () => {
+    const change = open({ place: inChapter(step("second")), live: { trust: untrusted } })
+    wheel()
+    pointer(inRunbook())
+    press({ key: "PageDown" })
+    change({ trust: trusted })
+    expect([scrollTop, focused()]).toEqual([under(1200), "runbook-block-second"])
+  })
+})
+
+const cover = () => {
+  covered = true
+  scroll(0, "scroll", "scrollend")
+}
+const uncover = () => {
+  covered = false
+  act(() => resized.forEach((tell) => tell()))
+}
+const field = (html = "<input>") => {
+  inRunbook().insertAdjacentHTML("beforeend", html)
+  const added = inRunbook().lastElementChild as HTMLElement
+  added.focus()
+  return added
+}
+const heldAt = () =>
+  open({ place: inChapter(step("second")), live: { trust: trusted, reloadHeld: HELD } })
+const back = () => expect([scrollTop, focused()]).toEqual([under(1200), "runbook-block-second"])
+
+describe("the runbook covered while a notice is on it", () => {
+  it("goes to the place once on screen again when the notice went meanwhile", () => {
+    const change = heldAt()
+    covered = true
+    change({ reloadHeld: undefined })
+    expect(focused()).toBeUndefined()
+    expect(leave()).toEqual(inChapter(step("second")))
+    uncover()
+    back()
+  })
+
+  it("takes no scroll while covered to mean the notice was scrolled past", () => {
+    const change = heldAt()
+    cover()
+    uncover()
+    change({ reloadHeld: undefined })
+    back()
+  })
+
+  it("stays where the person had scrolled past the notice", () => {
+    const change = heldAt()
+    scroll(under(800))
+    cover()
+    change({ reloadHeld: undefined })
+    uncover()
+    expect([scrollTop, focused()]).toEqual([under(800), undefined])
+  })
+})
+
+describe("a notice that goes while a field has the focus", () => {
+  it.each([
+    ["an input", "<input>"],
+    ["a text area", "<textarea></textarea>"],
+    ["editable text", '<div contenteditable="true" tabindex="0"></div>'],
+  ])("leaves the page where it is, in %s, and after it loses the focus", (_, html) => {
+    const change = heldAt()
+    const typing = field(html)
+    change({ reloadHeld: undefined })
+    expect([scrollTop, globalThis.document.activeElement === typing]).toEqual([0, true])
+    typing.blur()
+    change({ trust: trustOf({ trusted: true, hash: HASH }) })
+    uncover()
+    expect([scrollTop, focused()]).toEqual([0, undefined])
+    expect(leave()?.at).toEqual(TOP)
+  })
+
+  it("is decided once the runbook is back on screen: a field left by then doesn't count", () => {
+    const change = heldAt()
+    const typing = field()
+    covered = true
+    change({ reloadHeld: undefined })
+    typing.blur()
+    uncover()
+    back()
+  })
+
+  it("is decided once the runbook is back on screen: a field focused by then does", () => {
+    const change = heldAt()
+    covered = true
+    change({ reloadHeld: undefined })
+    expect(focused()).toBeUndefined()
+    const typing = field()
+    uncover()
+    typing.blur()
+    uncover()
+    expect([scrollTop, focused()]).toEqual([0, undefined])
+  })
+
+  it("is no reason to stay when there was no notice", () => {
+    const elsewhere = globalThis.document.body.appendChild(
+      globalThis.document.createElement("input"),
+    )
+    elsewhere.focus()
+    open({ place: inChapter(step("second")) })
+    expect(scrollTop).toBe(under(1200))
+    elsewhere.remove()
+  })
+})
+
+describe("two elements with one id", () => {
+  it("takes the first in the page, so one in the introduction hides a step below", () => {
+    height = 2150
+    open()
+    inRunbook().insertAdjacentHTML("afterbegin", '<p id="runbook-block-outside"></p>')
+    scroll(height - 500)
+    expect(leave()?.at).toEqual(titled("Notes", 1, true))
   })
 })

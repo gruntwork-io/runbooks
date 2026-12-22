@@ -18,6 +18,16 @@ const { keepPlace, takePlace } = await import("./place.ts")
 // jsdom loads no app.css, and the place is measured in what scrolls the runbook.
 document.head.insertAdjacentHTML("beforeend", "<style>.app-main { overflow-y: auto }</style>")
 
+// jsdom gives every element no height, as a covered runbook has.
+const { prototype } = window.HTMLElement
+Object.defineProperty(prototype, "clientHeight", {
+  configurable: true,
+  get(this: HTMLElement) {
+    return this.matches(".app-main") ? 500 : 0
+  },
+})
+afterAll(() => void Reflect.deleteProperty(prototype, "clientHeight"))
+
 const scopes: Scope.Closeable[] = []
 afterEach(async () => {
   cleanup()
@@ -133,6 +143,7 @@ describe("the place a page takes as it loads", () => {
     stored("s-1")
     const commands = await windowOn(["s-1", "s-2", "s-1"])
     await onChapter(3)
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-runbook-page")).toBe("2"))
     for (const _ of ["to s-2", "back to s-1"]) {
       await act(() => Bun.sleep(20))
       const before = document.querySelector("article")

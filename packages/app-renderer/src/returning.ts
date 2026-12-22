@@ -1,8 +1,10 @@
 import { type RefObject, useContext, useEffect, useLayoutEffect, useRef } from "react"
 import type { DocumentView } from "@runbooks/core/protocol"
 import { frameId } from "./blockLink.tsx"
+import { FIELDS, SCROLL_KEYS } from "./files/userScrolls.ts"
 import { isDrawn } from "./find/matches.ts"
 import { FollowingContext, useReloadHeld, useTrust } from "./following.ts"
+import { MODIFIERS } from "./heldKey.ts"
 import { onJumped, tellJumped } from "./jumps.ts"
 import { lendFocus } from "./lendFocus.ts"
 import { framedBlocksIn } from "./markdown.tsx"
@@ -36,17 +38,18 @@ const follows = (first: Element, second: Element): boolean =>
   (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
 
 function landmarksOf(
+  article: HTMLElement,
   document: Pick<DocumentView, "tree" | "blocks">,
   sections: Sections,
   moves: PageMoves | undefined,
   section: HTMLElement | null,
 ): ReadonlyArray<Landmark> {
-  const found: Landmark[] = []
+  const wanted = new Map<string, (element: Element) => Landmark["at"]>()
   for (const { id } of stepsAmong(framedBlocksIn(document.tree, document.blocks))) {
-    const element = globalThis.document.getElementById(frameId(id))
-    if (element === null) continue
-    const outside = section !== null && element.closest("[data-runbook-page]") === null
-    found.push({ element, at: { _tag: "Step", id, outside } })
+    wanted.set(frameId(id), (element) => {
+      const outside = section !== null && element.closest("[data-runbook-page]") === null
+      return { _tag: "Step", id, outside }
+    })
   }
   const turns = new Map<string, number>()
   for (const { id, text, page } of sections.list) {
@@ -55,10 +58,16 @@ function landmarksOf(
     const key = JSON.stringify([outside, text])
     const turn = turns.get(key) ?? 0
     turns.set(key, turn + 1)
-    const element = globalThis.document.getElementById(id)
-    if (element !== null) found.push({ element, at: { _tag: "Heading", text, turn, outside } })
+    wanted.set(id, () => ({ _tag: "Heading", text, turn, outside }))
   }
-  return found.sort((one, other) => (follows(one.element, other.element) ? -1 : 1))
+  const found: Landmark[] = []
+  for (const element of article.querySelectorAll<HTMLElement>("[id]")) {
+    const at = wanted.get(element.id)
+    if (at === undefined) continue
+    wanted.delete(element.id)
+    found.push({ element, at: at(element) })
+  }
+  return found
 }
 
 const noticesIn = (article: HTMLElement): ReadonlyArray<Element> => [
@@ -102,6 +111,15 @@ function matches(one: At, other: Landmark["at"], paged: boolean): boolean {
     (!paged || other.outside === one.outside)
   )
 }
+
+// Not what asked for the page to load again: a shortcut's keys, or a key held from a menu.
+function movesOn({ key, repeat, metaKey, ctrlKey }: KeyboardEvent): boolean {
+  if (MODIFIERS.has(key)) return false
+  if (repeat) return SCROLL_KEYS.has(key)
+  return !((metaKey || ctrlKey) && key.toLowerCase() === "r")
+}
+
+const typing = (): boolean => globalThis.document.activeElement?.closest(FIELDS) != null
 
 const focusIsFree = (): boolean => {
   const active = globalThis.document.activeElement
@@ -156,6 +174,7 @@ export function useReturning({
 }): RefObject<HTMLElement | null> {
   const article = useRef<HTMLElement>(null)
   const kept = useRef(place)
+  const noticed = useRef(false)
   const noticeSeen = useRef(true)
   const rested = useRef<Pick<Place, "page" | "at">>(undefined)
   const remembered = useRef<{ readonly place: Place; readonly time: number }>(undefined)
@@ -169,22 +188,33 @@ export function useReturning({
     const scroller = box === null ? null : scrollParent(box)
     if (box === null || scroller === null) return undefined
     const section = box.querySelector<HTMLElement>(".runbook-page:not([hidden])")
-    const landmarks = landmarksOf(document, sections, moves, section)
+    const landmarks = landmarksOf(box, document, sections, moves, section)
     return { article: box, scroller, section, landmarks }
   }
 
-  useLayoutEffect(() => {
+  const comeBack = () => {
     const returning = kept.current
     if (returning === undefined) return
     if (moved) {
       kept.current = undefined
       return
     }
+    const box = article.current
+    if (trust === undefined || box === null) return
+    if (noticesIn(box).length > 0) {
+      noticed.current = true
+      return
+    }
+    if (scrollParent(box)?.clientHeight === 0) return
     const now = shown()
-    if (trust === undefined || now === undefined || noticesIn(now.article).length > 0) return
+    if (now === undefined) return
     kept.current = undefined
-    if (noticeSeen.current) returnTo(now, returning, current)
-  })
+    if (noticeSeen.current && !(noticed.current && typing()))
+      return returnTo(now, returning, current)
+    remembered.current = undefined
+  }
+
+  useLayoutEffect(comeBack)
 
   useEffect(() => {
     const box = article.current
@@ -223,7 +253,16 @@ export function useReturning({
       if (before !== undefined) remembered.current = { place: before, time: performance.now() }
     }
     const unsubscribe = live.subscribe(redrawing)
+    const moveOn = () => {
+      remembered.current = undefined
+    }
+    const pressed = (event: KeyboardEvent) => {
+      if (movesOn(event)) moveOn()
+    }
+    const resized = kept.current === undefined ? undefined : new ResizeObserver(comeBack)
+    resized?.observe(scroller)
     const scrolled = () => {
+      if (scroller.clientHeight === 0) return
       const notices = noticesIn(box)
       if (notices.length > 0) noticeSeen.current = inView(scroller, notices)
     }
@@ -236,12 +275,19 @@ export function useReturning({
       if (event.target instanceof Element && event.target.closest("a[href^='#']") !== null) forget()
     }
     window.addEventListener("pagehide", leaving)
+    window.addEventListener("keydown", pressed, true)
+    scroller.addEventListener("wheel", moveOn, { capture: true, passive: true })
+    scroller.addEventListener("pointerdown", moveOn, true)
     scroller.addEventListener("scroll", scrolled)
     scroller.addEventListener("scrollend", settled)
     box.addEventListener("click", clicked)
     const unfollow = onJumped(forget)
     return () => {
       window.removeEventListener("pagehide", leaving)
+      window.removeEventListener("keydown", pressed, true)
+      scroller.removeEventListener("wheel", moveOn, true)
+      scroller.removeEventListener("pointerdown", moveOn, true)
+      resized?.disconnect()
       scroller.removeEventListener("scroll", scrolled)
       scroller.removeEventListener("scrollend", settled)
       box.removeEventListener("click", clicked)
