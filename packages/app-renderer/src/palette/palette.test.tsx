@@ -1170,6 +1170,46 @@ describe("the rows the palette lists for what is typed", () => {
   })
 })
 
+const PUNCTUATED = Schema.decodeUnknownSync(DocumentView)({
+  hash: `sha256:${"4".repeat(64)}`,
+  tree: { type: "root", children: [heading(1, "Intro"), heading(2, "Build, test, deploy")] },
+  blocks: [],
+  warnings: [],
+})
+const INSTALL = "Install 'runbooks' command in PATH"
+const UNINSTALL = "Uninstall 'runbooks' command from PATH…"
+
+describe("a row that has every typed word, however low it scores", () => {
+  it.each([
+    ["uninstall runbooks command", [UNINSTALL]],
+    ["install runbooks command", [INSTALL, UNINSTALL]],
+    ["Runbooks  COMMAND", [INSTALL, UNINSTALL]],
+    ["runbooks command", [INSTALL, UNINSTALL]],
+  ])("is listed: %s", async (typed, rows) => {
+    const user = userEvent.setup()
+    await windowOver(welcomeMain())
+    await user.keyboard("{Control>}k{/Control}")
+    await focused()
+    await user.keyboard(typed)
+    expect(options()).toEqual(rows)
+  })
+
+  it("is listed among the commands and inside an open list, past the punctuation between the words", async () => {
+    const user = userEvent.setup()
+    const commands = makeWindowCommands(engineOf(welcomeMain()))
+    runbookIn(commands, PUNCTUATED)
+    await openBy(commands)
+    await user.keyboard("build test deploy")
+    expect(options()).toEqual([
+      "Jump to section › Build, test, deploy",
+      'Find "build test deploy" in page',
+    ])
+    await user.clear(screen.getByRole("combobox"))
+    await user.keyboard("jump{Enter}build test deploy")
+    expect(options()).toEqual(["Build, test, deploy"])
+  })
+})
+
 describe("the palette's highlighted row, when rows change and the text doesn't", () => {
   it("stays on the same command, or goes to the first row once that command is gone", async () => {
     const user = userEvent.setup()

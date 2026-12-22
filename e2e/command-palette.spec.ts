@@ -388,6 +388,28 @@ test.describe("Command palette's highlighted row", () => {
     await expect(field).toHaveAttribute("placeholder", "Jump to section…")
   })
 
+  test("is not run by the repeats of the Enter that brought it into view, and is by a new press", async () => {
+    const field = palette(page).getByRole("combobox")
+    const list = palette(page).getByRole("listbox")
+    const box = await list.boundingBox()
+    if (box === null) throw new Error("the list isn't drawn")
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.keyboard.press("Home")
+    const jump = await downToJump()
+    await page.mouse.wheel(0, 2000)
+    await expect.poll(() => highlight(page)).toMatchObject({ inView: false })
+
+    // A key put down again with no release in between is a repeat.
+    for (let held = 0; held < 4; held++) await page.keyboard.down("Enter")
+    await expect.poll(() => highlight(page)).toMatchObject({ inView: true })
+    await expect(jump).toHaveAttribute("aria-selected", "true")
+    await expect(field).toHaveAttribute("placeholder", "Type a command or search…")
+
+    await page.keyboard.up("Enter")
+    await page.keyboard.press("Enter")
+    await expect(field).toHaveAttribute("placeholder", "Jump to section…")
+  })
+
   test("is a list's first one once the list opens with nothing typed, and after each change of its text", async () => {
     await downToJump()
     await page.keyboard.press("Enter")
