@@ -105,7 +105,7 @@ The release workflow (`.github/workflows/release.yml`) makes the installers. For
 
 CI's Packaged E2E Tests job packages the app on Linux and runs the specs tagged `@packaged` and `check-packaged-cli` against it in every CI run that tests: a push to `main`, and a pull request at the tip of its stack. A pull request below the tip passes on the tip's run, whose tree holds it (the Stack tip job, `scripts/stack-tip.ts`).
 
-CI's Windows CLI Tests job compiles the CLI on a Windows runner, as the release does, and runs `check-packaged-cli` and the fixtures' line-ending test (`scripts/source/fixture-line-endings.test.ts`) against it, in the same runs. `.gitattributes` keeps `testdata/` and each block's `testdata/` LF in a Windows checkout, where git would write them with CRLF.
+CI's Windows CLI Tests job compiles the CLI on a Windows runner, as the release does, and runs `check-packaged-cli` and the fixtures' line-ending test (`scripts/source/fixture-line-endings.test.ts`) against it, in the same runs. It also runs the test of the `PATH` edit (`packages/app-main/src/system/windowsPath.test.ts`) against that runner's registry. `.gitattributes` keeps `testdata/` and each block's `testdata/` LF in a Windows checkout, where git would write them with CRLF.
 
 ### Releasing
 

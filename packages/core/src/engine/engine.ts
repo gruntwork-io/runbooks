@@ -48,6 +48,7 @@ import { SystemTrust } from "../services/SystemTrust.ts"
 import { Trash } from "../services/Trash.ts"
 import {
   AbsolutePath,
+  type AcceptNextFiles,
   type ActOnCredential,
   type CancelBlock,
   Caller,
@@ -66,6 +67,7 @@ import {
   type GetRepositoryInfo,
   type GetScriptFiles,
   type GetNextFiles,
+  type KeepNextFiles,
   type Lookup,
   type GetDocument,
   type GetOutputs,
@@ -120,7 +122,7 @@ import {
   readRepositoryInfo,
 } from "../domain/files/repositoryFiles.ts"
 import { readGeneratedFiles } from "../domain/files/generated.ts"
-import { digestFiles, readNextFiles } from "../domain/files/nextFiles.ts"
+import { readNextFiles } from "../domain/files/nextFiles.ts"
 import {
   emptyReview,
   markGenerated,
@@ -181,6 +183,8 @@ export interface EngineShape {
   readonly getBlock: Command<typeof GetBlock>
   readonly getScriptFiles: Command<typeof GetScriptFiles>
   readonly getNextFiles: Command<typeof GetNextFiles, Caller>
+  readonly acceptNextFiles: Command<typeof AcceptNextFiles, Caller>
+  readonly keepNextFiles: Command<typeof KeepNextFiles, Caller>
   readonly getGeneratedFiles: Command<typeof GetGeneratedFiles, Caller>
   readonly reviewGeneratedFiles: Command<typeof ReviewGeneratedFiles, Caller>
   readonly getRepositories: Command<typeof GetRepositories, Caller>
@@ -196,8 +200,8 @@ export interface EngineShape {
   readonly tickItem: Command<typeof TickItem, Caller>
   readonly confirmValues: Command<typeof ConfirmValues, Caller>
   readonly runBlock: Command<typeof RunBlock, Caller>
-  readonly cancelBlock: Command<typeof CancelBlock>
-  readonly resetBlock: Command<typeof ResetBlock>
+  readonly cancelBlock: Command<typeof CancelBlock, Caller>
+  readonly resetBlock: Command<typeof ResetBlock, Caller>
   readonly reloadFiles: Command<typeof ReloadFiles, Caller>
   readonly waitForBlock: Command<typeof WaitForBlock>
   readonly getOutputs: Command<typeof GetOutputs>
@@ -345,6 +349,18 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             confirm: confirmAgentRuns,
           }),
         )
+        const autoAccept = Effect.map(
+          settings.get,
+          ({ settings: { autoAccept: on, instructionMode } }) => on && !instructionMode,
+        )
+        const editedFiles = Effect.map(settings.get, (view) => view.settings.editedFiles)
+        const acceptingNow = Effect.map(
+          settings.get,
+          ({ settings: { autoAccept: on, editedFiles: policy } }) => ({
+            autoAccept: on,
+            editedFiles: policy,
+          }),
+        )
         const instructionNow = Effect.map(
           settings.get,
           ({ settings: { instructionMode } }) => instructionMode,
@@ -455,10 +471,8 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               ),
               (folder) => Effect.ignore(files.rm(folder, { recursive: true, force: true })),
             ),
-          readNextFiles: (rendered, output, previous) =>
-            Effect.provideContext(readNextFiles(rendered, output, previous), fileSystem),
-          digestFiles: (folder, paths) =>
-            Effect.provideContext(digestFiles(folder, paths), fileSystem),
+          readNextFiles: (rendered, output, owned, cut) =>
+            Effect.provideContext(readNextFiles(rendered, output, owned, cut), fileSystem),
         }
         const entries = new Map<SessionId, SessionEntry>()
         const openOf = (session: SessionId): OpenEntry | undefined => {
@@ -623,6 +637,14 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         const lookup = (session: SessionId): Effect.Effect<Session, UnknownSession> =>
           Effect.map(lookupEntry(session), (found) => found.session)
 
+        /** For each command an agent may call that changes a session, which learns who asks. */
+        const askedOf = Effect.fnUntraced(function* (session: SessionId) {
+          const { origin } = yield* Caller
+          const found = yield* lookup(session)
+          found.askedBy(origin)
+          return { origin, found }
+        })
+
         const registered = (session: SessionId, block: BlockId) =>
           Effect.gen(function* () {
             const found = yield* lookup(session)
@@ -751,6 +773,8 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             network,
             rereadTrust,
             agents,
+            autoAccept,
+            editedFiles,
             instructionMode: instructionNow,
             resume: Option.map(saved, (found) => resumeOf(document, found)),
             previousFinished: Option.map(previousFinished, (finished) => ({
@@ -966,6 +990,26 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                 },
               )
             }),
+          ),
+        )
+
+        let acceptingSeen = yield* acceptingNow
+        yield* Effect.forkScoped(
+          Stream.runForEach(
+            settings.watch,
+            ({ settings: { autoAccept: on, editedFiles: policy } }) =>
+              Effect.suspend(() => {
+                const was = acceptingSeen
+                if (on === was.autoAccept && policy === was.editedFiles) return Effect.void
+                acceptingSeen = { autoAccept: on, editedFiles: policy }
+                return Effect.forEach(
+                  openEntries(),
+                  ({ session }) => session.acceptingChanged(was),
+                  {
+                    discard: true,
+                  },
+                )
+              }),
           ),
         )
 
@@ -1252,6 +1296,26 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             return yield* (yield* lookup(session)).getNextFiles(block)
           }),
 
+          acceptNextFiles: Effect.fn("Engine.acceptNextFiles")(function* ({
+            session,
+            block,
+            nextFilesVersion,
+            files: named,
+          }) {
+            yield* personOnly("AcceptNextFiles")
+            return yield* (yield* lookup(session)).acceptNextFiles(block, nextFilesVersion, named)
+          }),
+
+          keepNextFiles: Effect.fn("Engine.keepNextFiles")(function* ({
+            session,
+            block,
+            nextFilesVersion,
+            files: named,
+          }) {
+            yield* personOnly("KeepNextFiles")
+            return yield* (yield* lookup(session)).keepNextFiles(block, nextFilesVersion, named)
+          }),
+
           getGeneratedFiles: Effect.fn("Engine.getGeneratedFiles")(function* ({ session }) {
             yield* personOnly("GetGeneratedFiles")
             const found = yield* lookup(session)
@@ -1343,8 +1407,8 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           }),
 
           setValues: Effect.fn("Engine.setValues")(function* ({ session, block, values, parts }) {
-            const { origin } = yield* Caller
-            return yield* (yield* lookup(session)).setValues(block, values, origin, parts)
+            const { origin, found } = yield* askedOf(session)
+            return yield* found.setValues(block, values, origin, parts)
           }),
 
           enterOutputs: Effect.fn("Engine.enterOutputs")(function* ({ session, block, outputs }) {
@@ -1365,8 +1429,8 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           }),
 
           confirmValues: Effect.fn("Engine.confirmValues")(function* ({ session, block }) {
-            const { origin } = yield* Caller
-            return yield* (yield* lookup(session)).confirmValues(block, origin)
+            const { origin, found } = yield* askedOf(session)
+            return yield* found.confirmValues(block, origin)
           }),
 
           runBlock: Effect.fn("Engine.runBlock")(function* ({
@@ -1376,22 +1440,18 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             answer,
             nextFilesVersion,
           }) {
-            const { origin } = yield* Caller
-            return yield* (yield* lookup(session)).runBlock(
-              block,
-              origin,
-              nextRunVersion,
-              answer,
-              nextFilesVersion,
-            )
+            const { origin, found } = yield* askedOf(session)
+            return yield* found.runBlock(block, origin, nextRunVersion, answer, nextFilesVersion)
           }),
 
           cancelBlock: Effect.fn("Engine.cancelBlock")(function* ({ session, block, subject }) {
-            return yield* (yield* lookup(session)).cancelBlock(block, subject)
+            const { found } = yield* askedOf(session)
+            return yield* found.cancelBlock(block, subject)
           }),
 
           resetBlock: Effect.fn("Engine.resetBlock")(function* ({ session, block }) {
-            return yield* (yield* lookup(session)).resetBlock(block)
+            const { found } = yield* askedOf(session)
+            return yield* found.resetBlock(block)
           }),
 
           reloadFiles: Effect.fn("Engine.reloadFiles")(function* ({ session, block, hash }) {
@@ -1420,8 +1480,8 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             block,
             action,
           }) {
-            const { origin } = yield* Caller
-            return yield* (yield* lookup(session)).actOnCredential(block, action, origin)
+            const { origin, found } = yield* askedOf(session)
+            return yield* found.actOnCredential(block, action, origin)
           }),
 
           resolveApproval: Effect.fn("Engine.resolveApproval")(function* ({

@@ -996,7 +996,9 @@ describe("Engine", () => {
             if (sequence === undefined) throw new Error("The session has logged no event.")
             return sequence
           })
-          const resetWhen = Effect.fnUntraced(function* (ready: Effect.Effect<unknown>) {
+          const resetWhen = Effect.fnUntraced(function* (
+            ready: Effect.Effect<unknown, never, Caller>,
+          ) {
             yield* rb.run("a")
             yield* rb.wait("a")
             yield* rb.run("a")

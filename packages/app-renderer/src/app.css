@@ -557,13 +557,30 @@
   .block .block-log-part {
     @apply m-0 text-sm text-muted-foreground;
   }
-  .block .next-files {
-    @apply mb-3;
+  .block .block-written {
+    @apply mb-3 overflow-hidden rounded-md border border-border bg-background;
   }
-  .block .next-files > .files-card {
-    @apply mb-2;
+  .block .block-written-row {
+    @apply flex items-center gap-2.5 px-3 py-2 text-[13px] leading-[19px] [&>span]:min-w-0 [&>span]:flex-1 [&>svg]:size-4 [&>svg]:shrink-0 [&>button]:shrink-0;
   }
-  .block .next-files-summary,
+  .block .block-written-row:not([data-tone]) > svg {
+    @apply text-success;
+  }
+  .block .block-written-row[data-tone] {
+    @apply items-start [&>svg]:mt-0.5;
+  }
+  .block .block-written-row[data-tone]:not(:first-child) {
+    @apply border-t border-border;
+  }
+  .block .block-written-row[data-tone="waits"] {
+    @apply bg-info-muted text-info;
+  }
+  .block .block-written-row[data-tone="held"] {
+    @apply border-warning/30 bg-warning-muted text-warning-foreground [&>button]:font-semibold [&>button]:text-warning-foreground;
+  }
+  .block .block-written-row[data-tone="kept"] {
+    @apply text-foreground [&>svg]:text-muted-foreground;
+  }
   .block .next-files-note {
     @apply mb-2 text-sm text-muted-foreground;
   }
@@ -1543,6 +1560,8 @@
     @apply m-0 text-base font-semibold text-foreground;
   }
   .files-panel-header > button,
+  .files-tree-heading > button,
+  .files-viewer-bar > button,
   .files-copy {
     @apply inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground [&>svg]:size-4;
   }
@@ -1599,6 +1618,43 @@
   }
   .files-tree > li[data-dimmed] {
     @apply text-muted-foreground [&>svg]:opacity-60;
+  }
+  .files-with-tree {
+    @apply flex min-h-0 flex-1 flex-col;
+  }
+  .files-tree-split {
+    @apply -mx-4 flex min-h-40 flex-1 border-t border-border;
+  }
+  .files-tree-column {
+    @apply flex flex-none flex-col pt-1.5 pl-2;
+  }
+  .files-tree-heading {
+    @apply flex items-center justify-between pb-1 pl-1 text-xs font-semibold text-muted-foreground;
+  }
+  .files-tree-scroll {
+    @apply min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3;
+  }
+  .files-tree-divider {
+    @apply relative w-[9px] flex-none cursor-col-resize touch-none outline-none select-none;
+  }
+  .files-tree-divider::before {
+    @apply absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-border content-[''];
+  }
+  .files-tree-divider:hover::before {
+    @apply w-0.5 bg-primary/40;
+  }
+  .files-tree-divider:focus-visible::before,
+  .files-tree-divider[data-dragging]::before {
+    @apply w-0.5 bg-primary/60;
+  }
+  .files-viewer {
+    @apply flex min-h-0 min-w-0 flex-1 flex-col;
+  }
+  .files-viewer-bar {
+    @apply flex-none pt-1.5 pl-1;
+  }
+  .files-viewer-scroll {
+    @apply min-h-0 flex-1 overflow-y-auto overscroll-contain pt-3 pr-4 pb-3 pl-1;
   }
   .files-card {
     @apply mb-4 overflow-hidden rounded-md border border-border;
@@ -1827,6 +1883,116 @@
   }
   .files-diff-fold button {
     @apply flex w-full cursor-pointer items-center gap-2 bg-info-muted px-3 py-1.5 text-xs font-medium text-info hover:text-foreground [&>svg]:size-4;
+  }
+  .files-badge[data-tone="held"] {
+    @apply bg-warning-muted font-semibold text-warning-foreground;
+  }
+  .pending-groups {
+    @apply flex min-h-0 flex-1 flex-col gap-4;
+  }
+  .pending-group {
+    @apply flex min-h-80 flex-1 flex-col;
+  }
+  .pending-group > h3,
+  .pending-kept > h3 {
+    @apply m-0 mb-1 truncate text-sm font-semibold text-foreground;
+  }
+  .pending-why {
+    @apply mb-2 flex items-center gap-2 rounded-md bg-info-muted px-2.5 py-1.5 text-sm text-info [&>span]:min-w-0 [&>span]:flex-1 [&>svg]:size-4 [&>svg]:shrink-0;
+  }
+  .pending-status-row {
+    @apply mb-1.5 flex items-center gap-2 [&>p]:min-w-0 [&>p]:flex-1;
+  }
+  .pending-status {
+    @apply m-0 text-sm text-muted-foreground [&>b]:font-medium [&>b]:text-foreground;
+  }
+  .pending-status[data-tone="held"] > span:last-child {
+    @apply text-warning-foreground;
+  }
+  .pending-tag {
+    @apply ml-auto shrink-0 rounded-full bg-muted px-2 py-px font-sans text-[11px] font-semibold text-foreground;
+  }
+  .pending-tag[data-tone="held"],
+  .pending-tag[data-tone="yours"] {
+    @apply bg-warning-muted text-warning-foreground;
+  }
+  .pending-tag[data-tone="template"] {
+    @apply bg-success-muted text-success;
+  }
+  .pending-side > header > .pending-tag {
+    @apply ml-0;
+  }
+  .pending-mark {
+    @apply ml-auto shrink-0 font-mono text-xs font-semibold text-warning-foreground;
+  }
+  .pending-mark[data-change="created"] {
+    @apply text-success;
+  }
+  .pending-mark[data-change="deleted"] {
+    @apply text-destructive;
+  }
+  .pending-kept-heading {
+    @apply mt-2 mb-1 pl-1 text-[11px] font-semibold text-muted-foreground;
+  }
+  .pending-kept {
+    @apply mt-2 flex flex-col;
+  }
+  .pending-file {
+    @apply mb-4 flex flex-col gap-2;
+  }
+  .pending-file-row {
+    @apply flex flex-wrap items-center gap-x-2 gap-y-1;
+  }
+  .pending-file-path {
+    @apply font-mono text-xs font-semibold [overflow-wrap:anywhere];
+  }
+  .pending-file-note {
+    @apply text-xs text-muted-foreground;
+  }
+  .pending-file-actions {
+    @apply ml-auto inline-flex gap-2;
+  }
+  .pending-file > .files-card {
+    @apply mb-0;
+  }
+  .pending-side[data-side="yours"] {
+    @apply border-warning;
+  }
+  .pending-side > header {
+    @apply justify-start;
+  }
+  .pending-legend {
+    @apply min-w-0 flex-1 font-sans text-muted-foreground;
+  }
+  .pending-lines {
+    @apply m-0 list-none overflow-x-auto p-0 py-2 font-mono text-xs leading-4;
+  }
+  .pending-lines > li {
+    @apply flex min-w-max border-y-2 border-transparent px-3;
+  }
+  .pending-lines > li[data-differs] {
+    @apply bg-success-muted;
+  }
+  .pending-lines[data-side="yours"] > li[data-differs] {
+    @apply border-l-[3px] border-l-warning bg-warning-muted pl-[9px];
+  }
+  .pending-lines > li[data-rule-above] {
+    @apply border-t-destructive;
+  }
+  .pending-lines > li[data-rule-below] {
+    @apply border-b-destructive;
+  }
+  .pending-number {
+    @apply mr-2 w-8 shrink-0 border-r border-border pr-3 text-right text-[11px] text-muted-foreground select-none;
+  }
+  .pending-text {
+    @apply whitespace-pre;
+  }
+  .pending-missing {
+    @apply rounded-md border border-dashed border-destructive/40 bg-destructive-muted px-3 py-2 text-xs text-destructive;
+  }
+  .pending-unreadable {
+    @apply rounded-md border border-border bg-card px-3 py-2 text-xs text-muted-foreground;
   }
   @media (width < 1250px) {
     .files-split {

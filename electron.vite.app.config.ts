@@ -52,7 +52,7 @@ export default defineConfig({
             "packages/platform-node/src/layers/previewParserWorker.ts",
           ),
         },
-        moduleTypes: { ".sh": "text", ".cmd": "text" },
+        moduleTypes: { ".sh": "text", ".cmd": "text", ".ps1": "text" },
       },
     },
   },

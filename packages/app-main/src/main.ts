@@ -64,6 +64,7 @@ import { allowLogDownloads, pageOrigin } from "./logs/downloads.ts"
 import { APP_PAGE, isPageUrl, pageFile } from "./pageScheme.ts"
 import { grants } from "./clipboardPermission.ts"
 import { notFound } from "./pathGuard.ts"
+import { loadedAndShown, loadPage, showWhenReady } from "./pageLoad.ts"
 import { clonesFolder, removeClones } from "./remoteRunbook.ts"
 import {
   pageAssetType,
@@ -83,7 +84,7 @@ import { askToOpenRunbook, closeRunbook } from "./system/systemMenu.ts"
 import { makeLivePath, populateShellEnv } from "./system/shellEnvironment.ts"
 import { followWindowColors, serveTheme, windowFrame } from "./system/theme.ts"
 import { BUNDLE_FILE, makeMainTrust, serveCustomCa } from "./system/trust.ts"
-import { removeTodaysSessions } from "./system/todaysSessions.ts"
+import { keepEarlierSessions } from "./system/earlierSessions.ts"
 import { startUpdater } from "./system/updater.ts"
 import { appBoilerplate } from "./vendoredBoilerplate.ts"
 import { appTrash, testTrashFolderOn } from "./sessions/trash.ts"
@@ -148,13 +149,19 @@ const removeClonesFolder = removeClones(clones).pipe(
   Effect.provide(NodeFileSystemLive),
 )
 
-const removeTodaysSessionsAfter = (loaded: Effect.Effect<void>) =>
+const keepEarlierSessionsAfter = (
+  loaded: Effect.Effect<boolean>,
+  ask: ReturnType<typeof oneBoxAtATime>["ask"],
+  folderOpener: ReturnType<typeof shellFolderOpener>,
+) =>
   Effect.forkScoped(
-    removeTodaysSessions({
+    keepEarlierSessions({
       userData: app.getPath("userData"),
       isPackaged: app.isPackaged,
       appPath: app.getAppPath(),
       loaded,
+      ask,
+      folderOpener,
       log: (line) => console.warn(line),
     }),
   )
@@ -296,6 +303,7 @@ if (firstInstance)
       })
       openEmbedSessions()
       const appWindow = openWindow(devServer)
+      const shown = showWhenReady(appWindow)
       appWindow.on("focus", livePath.refresh)
       followDropped(appWindow.webContents, page, laterLaunches, (line) => console.error(line))
       startUpdater({
@@ -315,6 +323,14 @@ if (firstInstance)
         log: (line: string) => console.error(line),
       }
       const cli = cliActions(cliDialogs)
+      const boxes = oneBoxAtATime(
+        (box) =>
+          appWindow.isDestroyed()
+            ? Promise.resolve(undefined)
+            : dialog.showMessageBox(appWindow, box).then(({ response }) => response),
+        (error) => console.error("The window could not show why a runbook did not open:", error),
+      )
+      const folderOpener = shellFolderOpener((folder) => shell.openPath(folder))
       const serveTrust = Effect.gen(function* () {
         yield* serveCustomCa(trust, (line) => console.warn(line))
         const run = yield* FiberSet.makeRuntimePromise<EngineServed | FileSystem>()
@@ -353,10 +369,7 @@ if (firstInstance)
             page,
             log: (line) => console.warn(line),
           })
-          const firstLoad = appWindow.loadURL(page.href).then(
-            () => undefined,
-            (error: unknown) => console.error("The window could not load its page:", error),
-          )
+          const firstLoad = loadPage(appWindow.webContents, page.href, console.error)
           yield* removeClonesFolder
           return yield* Effect.andThen(
             Effect.andThen(
@@ -364,7 +377,11 @@ if (firstInstance)
                 Effect.andThen(
                   Effect.andThen(
                     Effect.andThen(
-                      removeTodaysSessionsAfter(Effect.promise(() => firstLoad)),
+                      keepEarlierSessionsAfter(
+                        Effect.promise(() => loadedAndShown(firstLoad, shown)),
+                        boxes.ask,
+                        folderOpener,
+                      ),
                       serveRunbookAssets,
                     ),
                     serveTheme(nativeTheme),
@@ -397,18 +414,7 @@ if (firstInstance)
                 if (!appWindow.isDestroyed()) appWindow.webContents.reload()
               },
               keepFirst: firstLaunch.keep,
-              tell: oneBoxAtATime((notice) =>
-                appWindow.isDestroyed()
-                  ? Promise.resolve()
-                  : dialog
-                      .showMessageBox(appWindow, notice)
-                      .catch((error: unknown) =>
-                        console.error(
-                          "The window could not show why a runbook did not open:",
-                          error,
-                        ),
-                      ),
-              ),
+              tell: boxes.tell,
             }),
           ).pipe(
             Effect.scoped,
@@ -444,7 +450,7 @@ if (firstInstance)
                   ),
                   cliInstaller: cli.installer,
                   pathPicker: dialogPathPicker({ window: appWindow, dialog }),
-                  folderOpener: shellFolderOpener((folder) => shell.openPath(folder)),
+                  folderOpener,
                   recentSessions: recentChanges.service,
                   firstLaunch: firstLaunch.service,
                   remoteRunbooks: remoteRunbooksLayer({
@@ -549,7 +555,6 @@ function openWindow(devServer: URL | undefined): BrowserWindow {
     })
     if (template.length > 0) Menu.buildFromTemplate(template).popup({ window: appWindow })
   })
-  appWindow.once("ready-to-show", () => appWindow.show())
   followWindowColors(appWindow, nativeTheme, process.platform)
   return appWindow
 }

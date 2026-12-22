@@ -249,10 +249,6 @@ async function generate(page: Page): Promise<void> {
   await block(page, "app").getByRole("button", { name: "Generate", exact: true }).click()
 }
 
-async function update(page: Page): Promise<void> {
-  await block(page, "app").getByRole("button", { name: "Update", exact: true }).click()
-}
-
 async function run(page: Page, id: string, successMessage: string): Promise<void> {
   const ran = block(page, id)
   await ran.getByRole("button", { name: "Run" }).click()
@@ -527,7 +523,6 @@ test("generated files changed since the user reviewed them are marked until revi
   await expect(treeItem(page, "config")).toHaveAccessibleDescription("")
 
   await block(page, "app").getByRole("textbox", { name: "Name" }).fill("beta")
-  await update(page)
   await expect(panelText(page, "2 changed")).toBeVisible({ timeout: 20_000 })
   await treeItem(page, "config").click()
   await expect(treeItem(page, "README.md")).toHaveAccessibleDescription(MODIFIED)

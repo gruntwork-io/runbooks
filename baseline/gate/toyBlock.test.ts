@@ -374,13 +374,14 @@ describe("a toy's patch, read", () => {
 })
 
 describe("the toy block gate", () => {
-  it("runs, with the toy in, the seven unit tests known to read every block, its docs page or the frozen tags, each of which exists, and not itself", () => {
+  it("runs, with the toy in, the eight unit tests known to read every block, its docs page or the frozen tags, each of which exists, and not itself", () => {
     const runs = (file: string) =>
       UNIT_TESTS.some((named) => file === named || file.startsWith(`${named}/`))
     expect(
       [
         "blocks/index.test.ts",
         "blocks/views.test.ts",
+        "blocks/trustGate.test.ts",
         "scripts/docs/coverage.test.ts",
         "scripts/docs/site-pages.test.ts",
         "scripts/import-graph.test.ts",
