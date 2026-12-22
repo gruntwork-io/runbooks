@@ -1,5 +1,6 @@
-import { ChevronRight } from "lucide-react"
-import { useState } from "react"
+import { CheckIcon, ChevronRight, Clock, Info } from "lucide-react"
+import { useContext, useState } from "react"
+import type { ViewRequest } from "@runbooks/blocks/viewMap"
 import {
   LIMITS,
   markedOneLine,
@@ -8,15 +9,25 @@ import {
   type NextFilesState,
   type NextFilesVersion,
 } from "@runbooks/core/protocol"
+import { Button } from "@runbooks/ui/button"
+import { useEditedFiles } from "./following.ts"
 import { ChangeIcon, changeWord, DiffTable, Proportion } from "./files/diffCard.tsx"
-import { sizeText } from "./files/words.ts"
+import {
+  type BlockId,
+  type BlockNotice,
+  noticeOf,
+  reasonPhrase,
+  type Written,
+  writtenLine,
+} from "./files/pendingText.ts"
+import { FilesRevealContext } from "./files/reveal.ts"
+import { plural, sizeText } from "./files/words.ts"
 import type { NextFilesShown } from "./nextFiles.ts"
 
 export type UpdateOffer =
   | { readonly _tag: "Run" }
   | { readonly _tag: "Waiting" }
   | { readonly _tag: "Nothing" }
-  | { readonly _tag: "Update"; readonly version: NextFilesVersion }
 
 export function updateOffer(
   state: NextFilesState | undefined,
@@ -30,11 +41,7 @@ export function updateOffer(
     case "Failed":
       return { _tag: "Waiting" }
     case "Read":
-      return shown.next.files.length > 0
-        ? { _tag: "Update", version: shown.next.version }
-        : ended
-          ? { _tag: "Nothing" }
-          : { _tag: "Run" }
+      return shown.next.files.length === 0 && !ended ? { _tag: "Run" } : { _tag: "Nothing" }
     default: {
       const unhandled: never = shown
       throw new Error(`The view has no offer for ${JSON.stringify(unhandled)}.`)
@@ -42,14 +49,106 @@ export function updateOffer(
   }
 }
 
-const CHECKING = "Checking what Update would change…"
+const CHECKING = "Checking what the template would change…"
 
 export function NextFilesView({
+  block,
+  written,
   state,
   shown,
+  act,
+}: {
+  readonly block: BlockId | undefined
+  readonly written: Written | undefined
+  readonly state: NextFilesState | undefined
+  readonly shown: NextFilesShown | undefined
+  readonly act: (request: ViewRequest) => void
+}) {
+  const reveals = useContext(FilesRevealContext)
+  const choice = useEditedFiles()
+  const next =
+    state?._tag === "Rendered" && shown?._tag === "Read" && shown.next.files.length > 0
+      ? shown.next
+      : undefined
+  const notice = next === undefined ? undefined : noticeOf(next, choice)
+  const line = written === undefined ? "" : writtenLine(written, next)
+  const summary =
+    block === undefined || line === "" ? null : (
+      <div className="block-written-row" role="status">
+        <CheckIcon aria-hidden />
+        <span>{line}</span>
+        <Button
+          type="button"
+          variant="link"
+          size="sm"
+          onClick={() => reveals.request(block, "changed")}
+        >
+          Changed files
+        </Button>
+      </div>
+    )
+  return (
+    <>
+      {summary === null && notice === undefined ? null : (
+        <section className="block-written" aria-label="What the block wrote">
+          {summary}
+          {block === undefined || next === undefined || notice === undefined ? null : (
+            <NoticeRow notice={notice} block={block} version={next.version} act={act} />
+          )}
+        </section>
+      )}
+      <NextFilesNote state={state} shown={shown} summarized={summary !== null} />
+    </>
+  )
+}
+
+function NoticeRow({
+  notice: { tone, text, action },
+  block,
+  version,
+  act,
+}: {
+  readonly notice: BlockNotice
+  readonly block: BlockId
+  readonly version: NextFilesVersion
+  readonly act: (request: ViewRequest) => void
+}) {
+  const reveals = useContext(FilesRevealContext)
+  const Icon = tone === "kept" ? Info : Clock
+  return (
+    <div className="block-written-row" data-tone={tone} role="status">
+      <Icon aria-hidden />
+      <span>{text}</span>
+      {action === undefined ? null : action === "accept" ? (
+        <Button
+          type="button"
+          size="sm"
+          onClick={() => act({ _tag: "RunBlock", nextFilesVersion: version })}
+        >
+          Accept all
+        </Button>
+      ) : (
+        <Button
+          type="button"
+          variant="link"
+          size="sm"
+          onClick={() => reveals.request(block, action === "pending" ? "pending" : "changed")}
+        >
+          {action === "pending" ? "Review in Pending" : "See them"}
+        </Button>
+      )}
+    </div>
+  )
+}
+
+function NextFilesNote({
+  state,
+  shown,
+  summarized,
 }: {
   readonly state: NextFilesState | undefined
   readonly shown: NextFilesShown | undefined
+  readonly summarized: boolean
 }) {
   if (state === undefined) return null
   switch (state._tag) {
@@ -61,10 +160,10 @@ export function NextFilesView({
       )
     case "Failed":
       return (
-        <p className="next-files-note">{`Update can't show what it would change: ${state.message}`}</p>
+        <p className="next-files-note">{`Can't show what the template would change: ${state.message}`}</p>
       )
     case "Rendered":
-      return <Read shown={shown} />
+      return <Read shown={shown} summarized={summarized} />
     default: {
       const unhandled: never = state
       throw new Error(`The view has no state ${JSON.stringify(unhandled)}.`)
@@ -72,9 +171,13 @@ export function NextFilesView({
   }
 }
 
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
-
-function Read({ shown }: { readonly shown: NextFilesShown | undefined }) {
+function Read({
+  shown,
+  summarized,
+}: {
+  readonly shown: NextFilesShown | undefined
+  readonly summarized: boolean
+}) {
   if (shown === undefined || shown._tag === "Reading")
     return (
       <p className="next-files-note" role="status">
@@ -82,32 +185,31 @@ function Read({ shown }: { readonly shown: NextFilesShown | undefined }) {
       </p>
     )
   if (shown._tag === "Failed") return <p className="next-files-note">{shown.line}</p>
-  const { files, total, folder } = shown.next
-  if (files.length === 0)
-    return (
-      <p className="next-files-note" role="status">
-        {`Nothing to update: the files in ${folder} are as it would write them.`}
-      </p>
-    )
-  const more = total - files.length
-  return (
-    <section className="next-files" aria-label="What Update would change">
-      <p className="next-files-summary" role="status">
-        {`Update would change ${plural(total, "file", "files")} in ${folder}:`}
-      </p>
-      {files.map((file) => (
-        <NextFileCard key={file.path} file={file} />
-      ))}
-      {more > 0 ? (
-        <p className="next-files-note">
-          {`${plural(more, "more file", "more files")} it would change ${more === 1 ? "isn't" : "aren't"} shown: the view lists at most ${LIMITS.maxNextFiles}.`}
-        </p>
-      ) : null}
-    </section>
-  )
+  const { files, folder } = shown.next
+  return files.length === 0 && !summarized ? (
+    <p className="next-files-note" role="status">
+      {`Nothing to update: the files in ${folder} are as it would write them.`}
+    </p>
+  ) : null
 }
 
-function NextFileCard({ file }: { readonly file: NextFile }) {
+export function MoreNextFiles({ more }: { readonly more: number }) {
+  return more > 0 ? (
+    <p className="next-files-note">
+      {`${plural(more, "more file", "more files")} it would change ${more === 1 ? "isn't" : "aren't"} shown: the view lists at most ${LIMITS.maxNextFiles}.`}
+    </p>
+  ) : null
+}
+
+export function MoreLinesNote({ more }: { readonly more: number }) {
+  return more > 0 ? (
+    <p className="files-note">
+      {`${more.toLocaleString("en-US")} more ${more === 1 ? "line" : "lines"} of this file ${more === 1 ? "isn't" : "aren't"} shown: the view lists at most ${LIMITS.maxNextFileLines.toLocaleString("en-US")} lines of a file.`}
+    </p>
+  ) : null
+}
+
+export function NextFileCard({ file }: { readonly file: NextFile }) {
   const [folded, setFolded] = useState(false)
   return (
     <article className="files-card files-diff" data-testid={`next-file-${file.path}`}>
@@ -136,7 +238,7 @@ function NextFileCard({ file }: { readonly file: NextFile }) {
   )
 }
 
-function NextFileBody({ diff }: { readonly diff: NextFileDiff }) {
+export function NextFileBody({ diff }: { readonly diff: NextFileDiff }) {
   switch (diff._tag) {
     case "Lines":
       return diff.lines.length === 0 ? (
@@ -144,11 +246,7 @@ function NextFileBody({ diff }: { readonly diff: NextFileDiff }) {
       ) : (
         <>
           <DiffTable lines={diff.lines} />
-          {diff.more === undefined || diff.more === 0 ? null : (
-            <p className="files-note">
-              {`${diff.more.toLocaleString("en-US")} more ${diff.more === 1 ? "line" : "lines"} of this file ${diff.more === 1 ? "isn't" : "aren't"} shown: the view lists at most ${LIMITS.maxNextFileLines.toLocaleString("en-US")} lines of a file.`}
-            </p>
-          )}
+          <MoreLinesNote more={diff.more ?? 0} />
         </>
       )
     case "Binary":
@@ -165,8 +263,12 @@ function NextFileBody({ diff }: { readonly diff: NextFileDiff }) {
           {`The view shows at most ${LIMITS.maxNextFilesLines.toLocaleString("en-US")} lines and ${sizeText(LIMITS.maxNextFilesChars)} of diffs at once, so this file's isn't shown.`}
         </p>
       )
-    case "Unreadable":
-      return <p className="files-note">{`Can't show this file's diff: ${diff.reason}`}</p>
+    case "Unreadable": {
+      const cause = reasonPhrase(diff.reason)
+      return (
+        <p className="files-note">{`Can't show this file's diff${cause === undefined ? "" : `: ${cause}`}.`}</p>
+      )
+    }
     default: {
       const unhandled: never = diff
       throw new Error(`The view has no diff for ${JSON.stringify(unhandled)}.`)

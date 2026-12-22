@@ -3,9 +3,16 @@ import path from "node:path"
 import { Effect, Stream } from "effect"
 import { TaskFailed } from "@runbooks/blocks-core/contract"
 import { lineDiffHead } from "./lineDiff.ts"
-import { type DiffLine, LIMITS, type NextFile, type NextFileDiff } from "../../engine/protocol.ts"
+import {
+  type DiffLine,
+  LIMITS,
+  NEXT_FILE_UNREADABLE,
+  type NextFile,
+  type NextFileDiff,
+} from "../../engine/protocol.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { sameAsWritten } from "./sameFile.ts"
+import { isPermissionDenied } from "./writeRendered.ts"
 
 export type Owned = ReadonlyMap<string, string>
 
@@ -28,9 +35,11 @@ export interface NextFilesRead {
   readonly disk: string
 }
 
+type UnreadableReason = Extract<NextFileDiff, { readonly _tag: "Unreadable" }>["reason"]
+
 type Side =
   | { readonly _tag: "Absent" }
-  | { readonly _tag: "Unreadable"; readonly reason: string }
+  | { readonly _tag: "Unreadable"; readonly reason: UnreadableReason }
   | {
       readonly _tag: "Read"
       readonly hash: string
@@ -44,9 +53,9 @@ const sideOf = (folder: string, at: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
     const stat = yield* fs.stat(at)
-    if (!stat.isFile) return { _tag: "Unreadable", reason: "It is not a file." } as const
+    if (!stat.isFile) return { _tag: "Unreadable", reason: NEXT_FILE_UNREADABLE.notAFile } as const
     if (!(yield* fs.isContainedInReal(at, folder)))
-      return { _tag: "Unreadable", reason: "It leads outside its folder." } as const
+      return { _tag: "Unreadable", reason: NEXT_FILE_UNREADABLE.outsideItsFolder } as const
     const hash = createHash("sha256")
     const kept: Uint8Array[] = []
     let read = 0
@@ -68,8 +77,13 @@ const sideOf = (folder: string, at: string) =>
   }).pipe(
     Effect.catchTags({
       FileNotFoundError: () => Effect.succeed<Side>({ _tag: "Absent" }),
-      FileReadError: () =>
-        Effect.succeed<Side>({ _tag: "Unreadable", reason: "It could not be read." }),
+      FileReadError: (error) =>
+        Effect.succeed<Side>({
+          _tag: "Unreadable",
+          reason: isPermissionDenied(error.cause)
+            ? NEXT_FILE_UNREADABLE.permissionDenied
+            : NEXT_FILE_UNREADABLE.notRead,
+        }),
     }),
   )
 

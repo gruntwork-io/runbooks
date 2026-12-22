@@ -327,7 +327,7 @@ const withEngine = <A, E>(
         }),
       ),
       Effect.provide(testCredentialProviders(stubs.providers ?? {}, [])),
-      Effect.provide(testSettingsStore(settings)),
+      Effect.provide(testSettingsStore({ autoAccept: false, ...settings })),
       Effect.provide(makeTestBoilerplate(stubs.boilerplate)),
       Effect.provide(makeTestGitClient()),
       Effect.provide(testSessionStore({ database: machine.database })),
