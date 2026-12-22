@@ -3,6 +3,7 @@ import { Deferred, Effect, Fiber, Layer, Option, Redacted, Schema, Stream } from
 import {
   BlockId,
   CredentialError,
+  ReachRole,
   defineTask,
   type RootedPath,
   TaskFailed,
@@ -207,8 +208,27 @@ const repoWriter = {
   paths: () => ({ output: { root: "repository" as const, path: "." } }),
 }
 
+const reachLogin = {
+  ...TOY_REGISTRY.CloudLogin,
+  name: "ReachLogin",
+  props: Schema.Struct({
+    detect: Schema.optionalKey(Schema.Boolean),
+    offersChange: Schema.optionalKey(Schema.Boolean),
+    tenants: Schema.optionalKey(Schema.Array(ReachRole)),
+  }),
+  references: {},
+  cosmetic: [],
+  reach: {
+    prop: "tenants",
+    level: "account",
+    env: "TENANT_",
+    roles: (p: { readonly tenants?: ReadonlyArray<ReachRole> }) => p.tenants ?? [],
+  },
+} as never
+
 const REGISTRY = {
   ...TOY_REGISTRY,
+  ReachLogin: reachLogin,
   Writer: writer,
   EnvWriter: envWriter,
   Unplaced: unplaced,
@@ -1949,6 +1969,15 @@ describe("auto-accept", () => {
           )
         })
 
+    const unwritten = (rb: Effect.Success<ReturnType<typeof opened>>, file: string) =>
+      Effect.gen(function* () {
+        // Nothing tells when an auto-accept that would be wrong has had its turn.
+        yield* Effect.sleep("200 millis")
+        yield* rb.confirm
+        yield* rb.wait
+        return yield* rb.read(file)
+      })
+
     const writesTheNext = (rb: Effect.Success<ReturnType<typeof opened>>) =>
       Effect.gen(function* () {
         const before = yield* rb.state
@@ -1971,7 +2000,23 @@ describe("auto-accept", () => {
       )
     })
 
-    it("writes what the person's own sign-in changed, after an agent's sign-in that changed nothing", async () => {
+    const waitsForAccept = (
+      rb: Effect.Success<ReturnType<typeof opened>>,
+      file: string,
+      was: string,
+      becomes: string,
+    ) =>
+      Effect.gen(function* () {
+        const before = yield* rb.state
+        yield* rb.set({ extra: "person" })
+        const held = yield* settled(rb, before)
+        expect([yield* rb.read(file), yield* rb.exists("extra.txt")]).toEqual([was, false])
+        expect((yield* rb.start(held.version))._tag).toBe("Started")
+        yield* rb.wait
+        expect(yield* rb.read(file)).toBe(becomes)
+      })
+
+    it("waits with what the person's own sign-in changed, after an agent's sign-in that changed nothing", async () => {
       const signedIn = account()
       await withLogin(
         DIRECT,
@@ -1983,13 +2028,13 @@ describe("auto-accept", () => {
           const signedOut = yield* rb.state
           signedIn.now.user = "two"
           yield* login.signIn
-          yield* settled(rb, signedOut)
-          expect([yield* rb.read("git.user.txt"), yield* rb.runs]).toEqual(["two\n", 2])
+          yield* rb.rendered(signedOut)
+          yield* waitsForAccept(rb, "git.user.txt", "one\n", "two\n")
         }),
       )
     })
 
-    it("writes what the person's switch of account changed, and keeps a file the person edited", async () => {
+    it("writes what the person's switch of account changed with their next change, where no agent asked for anything, and keeps a file they edited", async () => {
       const signedIn = account()
       await withLogin(
         THROUGH_FORM,
@@ -1999,10 +2044,13 @@ describe("auto-accept", () => {
           yield* rb.write("main.txt", "mine\n")
           const before = yield* rb.state
           signedIn.now.user = "two"
-          expect((yield* login.act({ _tag: "Switch", level: "host" }))._tag).toBe("Accepted")
+          yield* login.act({ _tag: "Switch", level: "host" })
           yield* login.until("Switching")
           yield* login.signIn
-          yield* settled(rb, before)
+          yield* rb.run("mid")
+          yield* rb.rendered(before)
+          expect(yield* unwritten(rb, "acct.txt")).toBe("one\n")
+          yield* writesTheNext(rb)
           expect([yield* rb.read("acct.txt"), yield* rb.read("main.txt")]).toEqual([
             "two\n",
             "mine\n",
@@ -2011,83 +2059,486 @@ describe("auto-accept", () => {
       )
     })
 
-    it("writes nothing a change nobody made shows after a person's switch of account the block's values hid", async () => {
+    for (const [how, asks] of [
+      ["asks for a step that is refused", "refused"],
+      ["resets a block", "reset"],
+      ["cancels a block", "cancel"],
+    ] as const)
+      it(`waits with what the person's switch of account changed once an agent ${how}`, async () => {
+        const signedIn = account()
+        await withLogin(
+          DIRECT,
+          signedIn,
+          Effect.gen(function* () {
+            const engine = yield* Engine
+            const { rb, login } = yield* written(false)
+            const use = { session: rb.session, block: blockId("use") }
+            if (asks === "refused")
+              expect(
+                (yield* asAgent(login.act({ _tag: "ChooseTarget", level: "host", id: "x" })))._tag,
+              ).not.toBe("Accepted")
+            else if (asks === "reset") yield* asAgent(engine.resetBlock(use))
+            else yield* asAgent(engine.cancelBlock(use))
+            const before = yield* rb.state
+            signedIn.now.user = "two"
+            yield* login.again
+            yield* rb.rendered(before)
+            yield* waitsForAccept(rb, "git.user.txt", "one\n", "two\n")
+          }),
+        )
+      })
+
+    it("waits for the person once an agent cancels a switch of account that ends at another one", async () => {
       const signedIn = account()
-      const hidden = [
-        LOGIN,
-        '<GitLogin id="other" form />',
-        form('<Form id="base">', [
-          "- name: acct",
-          "  type: string",
-          '  default: "{{ .outputs.git.user }}"',
-        ]),
-        form('<Form id="cfg" inputsId="base">', [
-          "- name: main",
-          "  type: string",
-          "  default: one",
-        ]),
-        '<EnvWriter id="gen" inputsId={["cfg"]} env={{ V: "{{ .outputs.other.user }}" }} />',
-        '<Run id="use" envFrom={["other"]} />',
-      ].join("\n\n")
       await withLogin(
-        hidden,
+        DIRECT,
         signedIn,
         Effect.gen(function* () {
-          const rb = yield* opened()
-          const login = yield* loginOf(rb.session)
-          const other = yield* loginOf(rb.session, "other")
-          yield* login.until("SignedOut")
-          yield* login.signIn
-          yield* other.signIn
-          yield* rb.run("base")
-          yield* rb.start()
-          yield* rb.wait
-          yield* rb.rendered()
-          signedIn.now.user = "two"
+          const { rb, login } = yield* written(false)
           yield* login.act({ _tag: "Switch", level: "host" })
           yield* login.until("Switching")
-          yield* login.signIn
           const before = yield* rb.state
-          signedIn.now.other = "changed"
-          yield* rb.run("use")
-          yield* rb.waitFor("use")
-          const next = yield* rb.rendered(before)
-          // Nothing tells when an auto-accept that would be wrong has had its turn.
-          yield* Effect.sleep("200 millis")
-          yield* rb.confirm
-          yield* rb.wait
-          expect([yield* rb.read("other.user.txt"), yield* rb.runs]).toEqual(["one\n", 1])
-          expect(rb.listed(next).map(([path]) => path)).toEqual(["other.user.txt"])
+          signedIn.now.user = "two"
+          yield* asAgent(login.act({ _tag: "Cancel" }))
+          yield* login.until("Ready")
+          yield* rb.rendered(before)
+          yield* waitsForAccept(rb, "git.user.txt", "one\n", "two\n")
         }),
       )
     })
 
-    it("writes what a person's switch of account changed in a value that has to render", async () => {
-      const signedIn = account()
-      await withEngine(
-        THROUGH_FORM.replace("{{ .outputs.git.user }}", "{{ .outputs.git.user | upper }}"),
+    const cloudAccounts = () => {
+      const now = {
+        token: "one",
+        asksAccount: false,
+        levelReaches: false,
+        listing: undefined as
+          | { readonly reached: Deferred.Deferred<void>; readonly open: Deferred.Deferred<void> }
+          | undefined,
+      }
+      const cloud = (config: { readonly settings: Readonly<Record<string, unknown>> }) => {
+        let current = "111"
+        let pinned: string | undefined
+        const identity = (chosen = true) => ({
+          principal: "octocat",
+          kind: "user" as const,
+          method: "token",
+          targets: chosen ? { account: { id: current, name: current } } : {},
+        })
+        return {
+          info: {
+            methods: [{ name: "token", label: "Token", fields: [] }],
+            levels: [
+              {
+                name: "account",
+                label: "Account",
+                chosen: "afterSignIn" as const,
+                ...(now.levelReaches ? { reach: true as const } : {}),
+              },
+            ],
+            sources: [],
+            requirements: [],
+            names: ["CLOUD_TOKEN", "CLOUD_ACCOUNT", "account", "token"],
+          },
+          detect: (
+            _sources: unknown,
+            { pins }: { readonly pins: Readonly<Record<string, string>> },
+          ) =>
+            Effect.sync(() => {
+              pinned = pins["account"]
+              current = pinned ?? current
+              return Option.some({ identity: identity(), source: "token" })
+            }),
+          signIn: () =>
+            Stream.make({ _tag: "SignedIn" as const, identity: identity(!now.asksAccount) }),
+          targets: () =>
+            Effect.gen(function* () {
+              const held = now.listing
+              if (held !== undefined) {
+                yield* Deferred.succeed(held.reached, undefined)
+                yield* Deferred.await(held.open)
+              }
+              return [
+                { id: "111", name: "111" },
+                { id: "222", name: "222" },
+              ]
+            }),
+          select: (target: Readonly<Record<string, string | null>>) =>
+            Effect.gen(function* () {
+              if (pinned !== undefined && target["account"] !== pinned)
+                return yield* new CredentialError({ kind: "pinMismatch", message: "pinned" })
+              current = String(target["account"])
+              return identity()
+            }),
+          env: Effect.sync(() => {
+            const region = config.settings["defaultRegion"]
+            return {
+              values: [
+                [
+                  "account",
+                  region === undefined ? current : `${current}/${String(region as string)}`,
+                ],
+                ["token", now.token],
+              ].map(([name = "", value = ""]) => ({
+                name,
+                value: Redacted.make(value),
+                sensitive: false,
+                to: ["output" as const],
+                file: false,
+              })),
+              expiresAt: Option.none(),
+            }
+          }),
+        }
+      }
+      return { now, providers: { cloud } }
+    }
+
+    const cloudOf = (session: SessionId) =>
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const cloud = { session, block: blockId("cloud") }
+        const shows = (text: string) =>
+          eventually(engine.getBlock(cloud), (view) => JSON.stringify(view).includes(text))
+        const until = (tag: string) => shows(`"_tag":"${tag}"`)
+        const moved = Effect.andThen(shows('"name":"222"'), until("Ready"))
+        const act = (action: Parameters<typeof engine.actOnCredential>[0]["action"]) =>
+          engine.actOnCredential({ ...cloud, action })
+        const signIn = Effect.andThen(
+          act({ _tag: "SignIn", method: "token", fields: {} }),
+          until("Ready"),
+        )
+        return { act, until, signIn, moved }
+      })
+
+    const withCloud = <A, E>(
+      runbook: ReadonlyArray<string>,
+      signedIn: ReturnType<typeof cloudAccounts>,
+      program: Effect.Effect<A, E, Engine | Caller | FileSystem | SettingsStore>,
+    ) =>
+      withEngine(runbook.join("\n\n"), program, AGENTS, undefined, {
+        providers: signedIn.providers as never,
+      })
+
+    const writtenFromCloud = Effect.gen(function* () {
+      const rb = yield* opened()
+      const cloud = yield* cloudOf(rb.session)
+      yield* cloud.until("SignedOut")
+      yield* cloud.signIn
+      yield* rb.start()
+      yield* rb.wait
+      yield* rb.rendered()
+      return { rb, cloud }
+    })
+
+    const CLOUD = '<CloudLogin id="cloud" detect={false} offersChange />'
+    const reader = (output: string) =>
+      `<EnvWriter id="gen" inputsId={["cfg"]} env={{ V: "{{ .outputs.cloud.${output} }}" }} />`
+    const USE = '<Run id="use" envFrom={["cloud"]} />'
+    const toAccount = { _tag: "ChooseTarget", level: "account", id: "222" } as const
+
+    const refresh = (rb: Effect.Success<ReturnType<typeof opened>>) =>
+      Effect.andThen(rb.run("use"), rb.waitFor("use"))
+
+    it("waits for the person once an agent changes a value a sign-in's props read", async () => {
+      await withCloud(
+        [
+          CONFIG,
+          form('<Form id="place">', ["- name: region", "  type: string", "  default: r1"]),
+          '<CloudLogin id="cloud" detect={false} inputsId={["place"]} region="{{ .inputs.region }}" />',
+          reader("account"),
+        ],
+        cloudAccounts(),
         Effect.gen(function* () {
-          const { rb, login } = yield* written(true)
+          const rb = yield* opened()
+          const cloud = yield* cloudOf(rb.session)
+          yield* rb.run("place")
+          yield* cloud.until("SignedOut")
+          yield* cloud.signIn
+          yield* rb.start()
+          yield* rb.wait
+          yield* rb.rendered()
           const before = yield* rb.state
-          signedIn.now.user = "two"
-          yield* login.act({ _tag: "Switch", level: "host" })
-          yield* login.until("Switching")
+          yield* asAgent(rb.setIn("place", { region: "r2" }))
+          yield* asAgent(rb.run("place"))
+          yield* rb.rendered(before)
+          yield* waitsForAccept(rb, "cloud.account.txt", "111/r1\n", "111/r2\n")
+        }),
+      )
+    })
+
+    it("waits for the person once an agent runs again the block whose output a sign-in's props read", async () => {
+      given = "111"
+      await withCloud(
+        [
+          '<Give id="up" />',
+          '<CloudLogin id="cloud" account="{{ .outputs.up.v }}" />',
+          CONFIG,
+          reader("account"),
+        ],
+        cloudAccounts(),
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          const cloud = yield* cloudOf(rb.session)
+          yield* rb.run("up")
+          yield* rb.waitFor("up")
+          yield* cloud.until("Ready")
+          yield* rb.start()
+          yield* rb.wait
+          yield* rb.rendered()
+          const before = yield* rb.state
+          given = "222"
+          yield* asAgent(rb.run("up"))
+          yield* cloud.moved
+          yield* rb.rendered(before)
+          yield* waitsForAccept(rb, "cloud.account.txt", "111\n", "222\n")
+        }),
+      )
+    })
+
+    it("waits for the person once an agent signs in the block whose output another sign-in's props read", async () => {
+      const git = account()
+      git.now.user = "111"
+      const signedIn = cloudAccounts()
+      await withEngine(
+        [
+          LOGIN,
+          '<CloudLogin id="cloud" account="{{ .outputs.git.user }}" />',
+          CONFIG,
+          reader("account"),
+        ].join("\n\n"),
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          const login = yield* loginOf(rb.session)
+          const cloud = yield* cloudOf(rb.session)
+          yield* login.until("SignedOut")
           yield* login.signIn
-          yield* settled(rb, before)
-          expect([yield* rb.read("acct.txt"), yield* rb.runs]).toEqual(["TWO\n", 2])
+          yield* cloud.until("Ready")
+          yield* rb.start()
+          yield* rb.wait
+          yield* rb.rendered()
+          const before = yield* rb.state
+          git.now.user = "222"
+          yield* login.signOut
+          yield* asAgent(login.signIn)
+          yield* cloud.moved
+          yield* rb.rendered(before)
+          yield* waitsForAccept(rb, "cloud.account.txt", "111\n", "222\n")
         }),
         AGENTS,
         undefined,
-        {
-          providers: signedIn.providers,
-          boilerplate: {
-            renderPreview: () =>
-              Effect.sync(() => {
-                const text = signedIn.now.user.toUpperCase()
-                return { text, length: text.length }
-              }),
-          },
-        },
+        { providers: { ...git.providers, ...signedIn.providers } as never },
+      )
+    })
+
+    it("waits for the person once an agent chooses the account after signing in", async () => {
+      const signedIn = cloudAccounts()
+      await withCloud(
+        [CLOUD, CONFIG, reader("account")],
+        signedIn,
+        Effect.gen(function* () {
+          const { rb, cloud } = yield* writtenFromCloud
+          const before = yield* rb.state
+          signedIn.now.asksAccount = true
+          yield* cloud.act({ _tag: "SignOut" })
+          yield* cloud.until("SignedOut")
+          yield* cloud.act({ _tag: "SignIn", method: "token", fields: {} })
+          yield* cloud.until("ChoosingTarget")
+          expect((yield* asAgent(cloud.act(toAccount)))._tag).toBe("Accepted")
+          yield* cloud.until("Ready")
+          yield* rb.rendered(before)
+          yield* waitsForAccept(rb, "cloud.account.txt", "111\n", "222\n")
+        }),
+      )
+    })
+
+    for (const meanwhile of ["a role's row moves", "the person presses Check again"] as const)
+      it(`waits for the person once ${meanwhile} while an agent's change of account lists`, async () => {
+        const signedIn = cloudAccounts()
+        const reaches = meanwhile === "a role's row moves"
+        signedIn.now.levelReaches = reaches
+        await withCloud(
+          [
+            CONFIG,
+            form('<Form id="ids">', ["- name: tenant", "  type: string", "  default: t1"]),
+            reaches
+              ? '<ReachLogin id="cloud" detect={false} offersChange inputsId={["ids"]} tenants={[{ role: "r", id: "{{ .inputs.tenant }}" }]} />'
+              : CLOUD,
+            reader("account"),
+          ],
+          signedIn,
+          Effect.gen(function* () {
+            const rb = yield* opened()
+            const cloud = yield* cloudOf(rb.session)
+            yield* rb.run("ids")
+            yield* cloud.until("SignedOut")
+            yield* cloud.signIn
+            yield* rb.start()
+            yield* rb.wait
+            yield* rb.rendered()
+            const before = yield* rb.state
+            const listing = {
+              reached: yield* Deferred.make<void>(),
+              open: yield* Deferred.make<void>(),
+            }
+            signedIn.now.listing = listing
+            const theirs = yield* Effect.forkChild(asAgent(cloud.act(toAccount)))
+            yield* Deferred.await(listing.reached)
+            signedIn.now.listing = undefined
+            if (reaches) {
+              yield* rb.setIn("ids", { tenant: "t2" })
+              yield* rb.run("ids")
+            } else expect((yield* cloud.act({ _tag: "CheckAgain" }))._tag).toBe("Accepted")
+            yield* Deferred.succeed(listing.open, undefined)
+            expect((yield* Fiber.join(theirs))._tag).toBe("Accepted")
+            yield* rb.rendered(before)
+            yield* waitsForAccept(rb, "cloud.account.txt", "111\n", "222\n")
+          }),
+        )
+      })
+
+    for (const [whose, personToo] of [
+      ["an agent's Check again", false],
+      ["an agent's Check again and then the person's", true],
+    ] as const)
+      it(`waits for the person with a refresh after ${whose}`, async () => {
+        const signedIn = cloudAccounts()
+        await withCloud(
+          [CLOUD, CONFIG, reader("token"), USE],
+          signedIn,
+          Effect.gen(function* () {
+            const { rb, cloud } = yield* writtenFromCloud
+            yield* asAgent(cloud.act({ _tag: "CheckAgain" }))
+            yield* cloud.until("Ready")
+            if (personToo) yield* cloud.act({ _tag: "CheckAgain" })
+            yield* cloud.until("Ready")
+            const before = yield* rb.state
+            signedIn.now.token = "two"
+            yield* refresh(rb)
+            yield* rb.rendered(before)
+            yield* waitsForAccept(rb, "cloud.token.txt", "one\n", "two\n")
+          }),
+        )
+      })
+
+    for (const change of [
+      "a refresh",
+      "a switch of account",
+      "a refresh after Check again",
+    ] as const)
+      it(`writes what ${change} gave with the person's next change, where no agent asked for anything`, async () => {
+        const signedIn = cloudAccounts()
+        const switched = change === "a switch of account"
+        const file = switched ? "cloud.account.txt" : "cloud.token.txt"
+        await withCloud(
+          [CLOUD, CONFIG, reader(switched ? "account" : "token"), USE],
+          signedIn,
+          Effect.gen(function* () {
+            const { rb, cloud } = yield* writtenFromCloud
+            if (change === "a refresh after Check again") {
+              yield* cloud.act({ _tag: "CheckAgain" })
+              yield* cloud.until("Ready")
+            }
+            const before = yield* rb.state
+            if (switched) yield* cloud.act(toAccount)
+            else {
+              signedIn.now.token = "two"
+              yield* refresh(rb)
+            }
+            yield* rb.rendered(before)
+            expect(yield* unwritten(rb, file)).toBe(switched ? "111\n" : "one\n")
+            yield* writesTheNext(rb)
+            expect(yield* rb.read(file)).toBe(switched ? "222\n" : "two\n")
+          }),
+        )
+      })
+
+    const ACCT = (value: string) => [
+      form('<Form id="mid">', ["- name: acct", "  type: string", `  default: '${value}'`]),
+      '<Writer id="gen" inputsId={["cfg", "mid"]} />',
+    ]
+
+    for (const [shape, readers, through] of [
+      ["read directly", [reader("account")], false],
+      ["read through a form", ACCT("{{ .outputs.cloud.account }}"), true],
+    ] as const)
+      it(`writes the person's next change after a refresh of an output nothing reads, beside one ${shape}, once an agent asked for a step`, async () => {
+        const signedIn = cloudAccounts()
+        await withCloud(
+          [CLOUD, CONFIG, ...readers, USE],
+          signedIn,
+          Effect.gen(function* () {
+            const rb = yield* opened()
+            const cloud = yield* cloudOf(rb.session)
+            yield* cloud.until("SignedOut")
+            yield* cloud.signIn
+            if (through) yield* rb.run("mid")
+            yield* rb.start()
+            yield* rb.wait
+            yield* rb.rendered()
+            yield* asAgent(cloud.act({ _tag: "CheckAgain" }))
+            yield* cloud.until("Ready")
+            signedIn.now.token = "two"
+            yield* refresh(rb)
+            yield* writesTheNext(rb)
+          }),
+        )
+      })
+
+    it("waits for the person once a refresh changed, after an agent's step, an output named in a branch a template doesn't take", async () => {
+      const signedIn = cloudAccounts()
+      await withCloud(
+        [
+          CLOUD,
+          CONFIG,
+          ...ACCT('{{ if eq "a" "b" }}{{ .outputs.cloud.token }}{{ else }}plain{{ end }}'),
+          USE,
+        ],
+        signedIn,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          const cloud = yield* cloudOf(rb.session)
+          yield* cloud.until("SignedOut")
+          yield* cloud.signIn
+          yield* rb.run("mid")
+          yield* rb.start()
+          yield* rb.wait
+          yield* rb.rendered()
+          yield* asAgent(cloud.act({ _tag: "CheckAgain" }))
+          yield* cloud.until("Ready")
+          signedIn.now.token = "two"
+          yield* refresh(rb)
+          const before = yield* rb.state
+          yield* rb.set({ extra: "person" })
+          yield* settled(rb, before)
+          expect(yield* rb.exists("extra.txt")).toBe(false)
+        }),
+      )
+    })
+
+    it("waits for the person once they make the block read an output an agent changed while nothing read it", async () => {
+      const signedIn = cloudAccounts()
+      await withCloud(
+        [CLOUD, CONFIG, ...ACCT("{{ .outputs.cloud.account }}"), USE],
+        signedIn,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          const cloud = yield* cloudOf(rb.session)
+          yield* cloud.until("SignedOut")
+          yield* cloud.signIn
+          yield* rb.run("mid")
+          yield* rb.start()
+          yield* rb.wait
+          yield* rb.rendered()
+          signedIn.now.token = "two"
+          yield* asAgent(refresh(rb))
+          yield* rb.setIn("mid", { acct: "{{ .outputs.cloud.token }}" })
+          const before = yield* rb.state
+          yield* rb.run("mid")
+          yield* rb.rendered(before)
+          expect(yield* unwritten(rb, "acct.txt")).toBe("111\n")
+          yield* waitsForAccept(rb, "acct.txt", "111\n", "two\n")
+        }),
       )
     })
 
@@ -2199,7 +2650,7 @@ describe("auto-accept", () => {
       )
     })
 
-    it("credits nobody with a refresh after an agent's sign-in settled and the person ran the block", async () => {
+    it("waits for the person with a refresh after an agent's sign-in, though the person has run the block since", async () => {
       const signedIn = account()
       await withLogin(
         DIRECT,
@@ -2214,10 +2665,11 @@ describe("auto-accept", () => {
           yield* rb.wait
           yield* rb.rendered()
           signedIn.now.user = "three"
+          const ran = yield* rb.state
           yield* rb.run("use")
           yield* rb.waitFor("use")
-          yield* writesTheNext(rb)
-          expect(yield* rb.read("git.user.txt")).toBe("three\n")
+          yield* rb.rendered(ran)
+          yield* waitsForAccept(rb, "git.user.txt", "two\n", "three\n")
         }),
       )
     })
@@ -2742,7 +3194,9 @@ describe("auto-accept", () => {
 
   const savedWithout = async (
     machine: Machine,
-    before: (rb: Effect.Success<ReturnType<typeof opened>>) => Effect.Effect<void, unknown, Engine>,
+    before: (
+      rb: Effect.Success<ReturnType<typeof opened>>,
+    ) => Effect.Effect<void, unknown, Engine | Caller>,
     change: (run: Record<string, unknown>, output: string) => Record<string, unknown> = (run) =>
       run,
   ) => {

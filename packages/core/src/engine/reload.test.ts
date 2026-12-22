@@ -2852,7 +2852,7 @@ describe("a reload that starts every block over", () => {
         Object.keys(most)
           .filter((store) => most[store] === 0)
           .sort(),
-      ).toEqual(["records.actedBy", "records.notices", "removedSaved", "resuming", "startingOver"])
+      ).toEqual(["records.notices", "removedSaved", "resuming", "startingOver"])
     })
   })
 
