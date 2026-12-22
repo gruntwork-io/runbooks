@@ -1799,6 +1799,113 @@ describe("auto-accept", () => {
     })
   })
 
+  describe("trust lost at a reload, and given again", () => {
+    const AGENTS: SettingsChange = { ...ON, agentAccess: true, confirmAgentRuns: false }
+    // A change `name` alone makes is hidden until `flag` shows it.
+    const HIDDEN = [
+      form('<Form id="base">', [
+        "- name: name",
+        "  type: string",
+        "  default: zero",
+        "- name: flag",
+        "  type: string",
+        '  default: ""',
+      ]),
+      form('<Form id="cfg" inputsId="base">', [
+        "- name: main",
+        "  type: string",
+        "  default: '{{ if .flag }}{{ .name }}{{ else }}plain{{ end }}'",
+      ]),
+      '<Writer id="gen" inputsId={["cfg"]} />',
+    ].join("\n\n")
+
+    const untrusted = (runbook: string) =>
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const fs = yield* FileSystem
+        const rb = yield* opened()
+        if (runbook === HIDDEN) yield* rb.run("base")
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        const lose = Effect.gen(function* () {
+          yield* fs.writeFile(RUNBOOK, `${runbook}\n\nMore words.\n`)
+          yield* engine.reloadRunbook(rb.session, "read", "reread")
+          const { trust } = yield* engine.getSession({ session: rb.session })
+          expect(trust.trusted).toBe(false)
+          return engine.trustSession({ session: rb.session, hash: trust.hash })
+        })
+        return { rb, lose }
+      })
+
+    it("keeps an agent's hidden change waiting for the person", async () => {
+      await withEngine(
+        HIDDEN,
+        Effect.gen(function* () {
+          const { rb, lose } = yield* untrusted(HIDDEN)
+          yield* asAgent(rb.setIn("base", { name: "agent" }))
+          const trust = yield* lose
+          yield* trust
+          yield* rb.rendered()
+          const before = yield* rb.state
+          yield* rb.setIn("base", { flag: "on" })
+          const held = yield* settled(rb, before)
+          expect(yield* rb.read("main.txt")).toBe("plain\n")
+          expect((yield* rb.start(held.version))._tag).toBe("Started")
+          yield* rb.wait
+          expect(yield* rb.read("main.txt")).toBe("agent\n")
+        }),
+        AGENTS,
+      )
+    })
+
+    it("holds an agent's change made while untrusted until the person accepts it", async () => {
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const { rb, lose } = yield* untrusted(RUNBOOK_TEXT)
+          const trust = yield* lose
+          yield* asAgent(rb.set({ main: "agent" }))
+          yield* trust
+          yield* rb.rendered()
+          const before = yield* rb.state
+          yield* rb.set({ extra: "person" })
+          const held = yield* settled(rb, before)
+          expect([yield* rb.read("main.txt"), yield* rb.exists("extra.txt")]).toEqual([
+            "one\n",
+            false,
+          ])
+          expect((yield* rb.start(held.version))._tag).toBe("Started")
+          yield* rb.wait
+          expect(yield* rb.read("main.txt")).toBe("agent\n")
+        }),
+        AGENTS,
+      )
+    })
+
+    it("writes nothing as trust is given for a person's change made while untrusted", async () => {
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const { rb, lose } = yield* untrusted(RUNBOOK_TEXT)
+          const trust = yield* lose
+          yield* rb.set({ main: "person" })
+          yield* trust
+          const next = yield* rb.rendered()
+          // Nothing tells when an auto-accept that would be wrong has had its turn.
+          yield* Effect.sleep("200 millis")
+          yield* rb.confirm
+          yield* rb.wait
+          expect([yield* rb.read("main.txt"), rb.listed(next).map(([path]) => path)]).toEqual([
+            "one\n",
+            ["main.txt"],
+          ])
+        }),
+        AGENTS,
+      )
+    })
+  })
+
   describe("who changed what a sign-in gives", () => {
     const AGENTS: SettingsChange = { ...ON, agentAccess: true, confirmAgentRuns: false }
     const LOGIN = '<GitLogin id="git" form />'

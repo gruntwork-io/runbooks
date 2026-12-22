@@ -4625,12 +4625,14 @@ const openSession = Effect.fnUntraced(function* (
       })
     })
 
-  const rendersOutput = (node: BlockNode): boolean =>
-    trust._tag === "Trusted" &&
+  const declaresRender = (node: BlockNode): boolean =>
     Option.exists(
       slotAt.get(node.index)?.runnable ?? Option.none(),
       ({ node: task }) => task.block.renderOutput !== undefined,
     )
+
+  const rendersOutput = (node: BlockNode): boolean =>
+    trust._tag === "Trusted" && declaresRender(node)
 
   const nextFilesRequestOf = (node: BlockNode): NextFilesRequest | undefined => {
     const slot = slotAt.get(node.index)
@@ -4667,7 +4669,8 @@ const openSession = Effect.fnUntraced(function* (
         const blockRecord = records.get(node.index)
         if (blockRecord === undefined) continue
         const slot = slotAt.get(node.index)
-        if (blockRecord.run === undefined || slot === undefined || !rendersOutput(node)) {
+        // Trusted or not: a record dropped while untrusted would forget an agent's change.
+        if (blockRecord.run === undefined || slot === undefined || !declaresRender(node)) {
           blockRecord.readsChanged = undefined
           continue
         }
@@ -4721,7 +4724,10 @@ const openSession = Effect.fnUntraced(function* (
           by: new Set<Origin>([
             ...had.by,
             ...(signedIn ? (["agent"] as const) : []),
-            ...(by !== undefined && credited ? [by] : []),
+            // An untrusted session shows nobody what trusting it would write.
+            ...(credited && (by === "agent" || (by === "person" && trust._tag === "Trusted"))
+              ? [by]
+              : []),
           ]),
         }
       }
