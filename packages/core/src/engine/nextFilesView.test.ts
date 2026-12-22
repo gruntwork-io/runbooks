@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { Deferred, Effect, Fiber, Layer, Option, Redacted, Schema, Stream } from "effect"
 import {
   BlockId,
+  CredentialError,
   defineTask,
   type RootedPath,
   TaskFailed,
@@ -1774,6 +1775,368 @@ describe("auto-accept", () => {
           expect([yield* written("extra.txt"), yield* rb.runs]).toEqual([true, 2])
         }),
         AGENTS,
+      )
+    })
+  })
+
+  describe("who changed what a sign-in gives", () => {
+    const AGENTS: SettingsChange = { ...ON, agentAccess: true, confirmAgentRuns: false }
+    const LOGIN = '<GitLogin id="git" form />'
+    const DIRECT = [
+      LOGIN,
+      CONFIG,
+      '<EnvWriter id="gen" inputsId={["cfg"]} env={{ V: "{{ .outputs.git.user }}" }} />',
+      '<Run id="use" envFrom={["git"]} />',
+    ].join("\n\n")
+    const THROUGH_FORM = [
+      LOGIN,
+      CONFIG,
+      form('<Form id="mid">', [
+        "- name: acct",
+        "  type: string",
+        '  default: "{{ .outputs.git.user }}"',
+      ]),
+      '<Writer id="gen" inputsId={["cfg", "mid"]} />',
+    ].join("\n\n")
+
+    const account = () => {
+      const now = { user: "one", signIn: "works" as "works" | "fails" | "hangs" }
+      return {
+        now,
+        providers: {
+          git: () => ({
+            info: {
+              methods: [{ name: "token", label: "Token", fields: [] }],
+              levels: [{ name: "host", label: "Host", chosen: "beforeSignIn" as const }],
+              sources: [],
+              requirements: [],
+              names: ["GITHUB_TOKEN", "user"],
+            },
+            targets: () =>
+              Effect.succeed([
+                { id: "github.com", name: "GitHub" },
+                { id: "gitlab.com", name: "GitLab" },
+              ]),
+            signIn: () => {
+              if (now.signIn === "hangs") return Stream.never
+              if (now.signIn === "fails")
+                return Stream.fail(
+                  new CredentialError({ kind: "accessDenied", message: "refused" }),
+                )
+              return Stream.make({
+                _tag: "SignedIn" as const,
+                identity: {
+                  principal: now.user,
+                  kind: "user" as const,
+                  method: "token",
+                  targets: { host: { id: "github.com", name: "GitHub" } },
+                },
+              })
+            },
+            env: Effect.sync(() => ({
+              values: [
+                {
+                  name: "user",
+                  value: Redacted.make(now.user),
+                  sensitive: false,
+                  to: ["output" as const],
+                  file: false,
+                },
+                {
+                  name: "GITHUB_TOKEN",
+                  value: Redacted.make("tok-SECRETSECRET"),
+                  sensitive: true,
+                  to: ["env" as const],
+                  file: false,
+                },
+              ],
+              expiresAt: Option.none(),
+            })),
+          }),
+        },
+      }
+    }
+
+    const signingIn = {
+      _tag: "SignIn",
+      method: "token",
+      fields: {},
+      targets: { host: "github.com" },
+    } as const
+
+    const loginOf = (session: SessionId) =>
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const git = { session, block: blockId("git") }
+        const until = (tag: string) =>
+          eventually(engine.getBlock(git), (view) =>
+            JSON.stringify(view).includes(`"_tag":"${tag}"`),
+          )
+        const act = (action: Parameters<typeof engine.actOnCredential>[0]["action"]) =>
+          engine.actOnCredential({ ...git, action })
+        const signIn = Effect.andThen(act(signingIn), until("Ready"))
+        const signOut = Effect.andThen(act({ _tag: "SignOut" }), until("SignedOut"))
+        return { act, until, signIn, signOut, again: Effect.andThen(signOut, signIn) }
+      })
+
+    const written = (through: boolean) =>
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        const login = yield* loginOf(rb.session)
+        yield* login.until("SignedOut")
+        yield* login.signIn
+        if (through) yield* rb.run("mid")
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        return { rb, login }
+      })
+
+    const withLogin = <A, E>(
+      runbook: string,
+      signedIn: ReturnType<typeof account>,
+      program: Effect.Effect<A, E, Engine | Caller | FileSystem | SettingsStore>,
+      settings: SettingsChange = AGENTS,
+    ) => withEngine(runbook, program, settings, undefined, { providers: signedIn.providers })
+
+    const SHAPES = [
+      ["read directly", DIRECT, false, "git.user.txt"],
+      ["read through a form", THROUGH_FORM, true, "acct.txt"],
+    ] as const
+
+    for (const [shape, text, through, file] of SHAPES)
+      for (const [how, confirmAgentRuns] of [
+        ["signs in to another account", false],
+        ["signs in to another account, with a person's approval,", true],
+      ] as const)
+        it(`waits for the person once an agent ${how} ${shape}`, async () => {
+          const signedIn = account()
+          await withLogin(
+            text,
+            signedIn,
+            Effect.gen(function* () {
+              const { rb, login } = yield* written(through)
+              const before = yield* rb.state
+              const byAgent = (action: Parameters<typeof login.act>[0]) =>
+                Effect.gen(function* () {
+                  const asked = yield* asAgent(login.act(action))
+                  expect(asked._tag).toBe(confirmAgentRuns ? "AwaitingApproval" : "Accepted")
+                  if (asked._tag === "AwaitingApproval") yield* rb.resolve(asked.approval, true)
+                })
+              signedIn.now.user = "two"
+              yield* byAgent({ _tag: "SignOut" })
+              yield* login.until("SignedOut")
+              const signedOut = yield* rb.state
+              yield* byAgent(signingIn)
+              yield* login.until("Ready")
+              if (through) yield* rb.run("mid")
+              const theirs = yield* rb.rendered(signedOut ?? before)
+              expect(theirs.total).toBe(1)
+              const waiting = yield* rb.state
+              yield* rb.set({ extra: "person" })
+              const held = yield* settled(rb, waiting)
+              expect([yield* rb.read(file), yield* rb.exists("extra.txt"), yield* rb.runs]).toEqual(
+                ["one\n", false, 1],
+              )
+              expect(rb.listed(held).map(([path]) => path)).toEqual(["extra.txt", file].sort())
+              expect((yield* rb.start(held.version))._tag).toBe("Started")
+              yield* rb.wait
+              expect(yield* rb.read(file)).toBe("two\n")
+            }),
+            { ...AGENTS, confirmAgentRuns },
+          )
+        })
+
+    const writesTheNext = (rb: Effect.Success<ReturnType<typeof opened>>) =>
+      Effect.gen(function* () {
+        const before = yield* rb.state
+        yield* rb.set({ extra: "person" })
+        yield* settled(rb, before)
+        expect(yield* rb.read("extra.txt")).toBe("person\n")
+      })
+
+    it("writes the person's next change after an agent signed out and in to the same account", async () => {
+      const signedIn = account()
+      await withLogin(
+        DIRECT,
+        signedIn,
+        Effect.gen(function* () {
+          const { rb, login } = yield* written(false)
+          yield* asAgent(login.again)
+          yield* writesTheNext(rb)
+          expect(yield* rb.read("git.user.txt")).toBe("one\n")
+        }),
+      )
+    })
+
+    it("writes what the person's own sign-in changed, after an agent's sign-in that changed nothing", async () => {
+      const signedIn = account()
+      await withLogin(
+        DIRECT,
+        signedIn,
+        Effect.gen(function* () {
+          const { rb, login } = yield* written(false)
+          yield* asAgent(login.again)
+          yield* login.signOut
+          const signedOut = yield* rb.state
+          signedIn.now.user = "two"
+          yield* login.signIn
+          yield* settled(rb, signedOut)
+          expect([yield* rb.read("git.user.txt"), yield* rb.runs]).toEqual(["two\n", 2])
+        }),
+      )
+    })
+
+    it("writes what the person's switch of account changed, and keeps a file the person edited", async () => {
+      const signedIn = account()
+      await withLogin(
+        THROUGH_FORM,
+        signedIn,
+        Effect.gen(function* () {
+          const { rb, login } = yield* written(true)
+          yield* rb.write("main.txt", "mine\n")
+          const before = yield* rb.state
+          signedIn.now.user = "two"
+          expect((yield* login.act({ _tag: "Switch", level: "host" }))._tag).toBe("Accepted")
+          yield* login.until("Switching")
+          yield* login.signIn
+          yield* settled(rb, before)
+          expect([yield* rb.read("acct.txt"), yield* rb.read("main.txt")]).toEqual([
+            "two\n",
+            "mine\n",
+          ])
+        }),
+      )
+    })
+
+    // Each render gives another stamp.txt, so whoever a sign-in is credited to shows as a write.
+    const STAMPED = DIRECT.replace("env={{", "stamp={true} env={{")
+
+    const writesNothingAt = (
+      rb: Effect.Success<ReturnType<typeof opened>>,
+      signIn: Effect.Effect<unknown, unknown, Engine | Caller>,
+      signedOut: NextFilesState | undefined,
+    ) =>
+      Effect.gen(function* () {
+        const before = [yield* rb.read("stamp.txt"), yield* rb.runs]
+        yield* signIn
+        const next = yield* rb.rendered(signedOut)
+        // Nothing tells when an auto-accept that would be wrong has had its turn.
+        yield* Effect.sleep("200 millis")
+        yield* rb.confirm
+        yield* rb.wait
+        expect([yield* rb.read("stamp.txt"), yield* rb.runs]).toEqual(before)
+        expect(rb.listed(next).map(([path]) => path)).toEqual(["stamp.txt"])
+      })
+
+    for (const by of ["person", "agent"] as const)
+      it(`credits nobody when the ${by} signs in again with the same outputs after a reload`, async () => {
+        const signedIn = account()
+        await withLogin(
+          STAMPED,
+          signedIn,
+          Effect.gen(function* () {
+            const engine = yield* Engine
+            const { rb, login } = yield* written(false)
+            yield* rb.reload(
+              `${STAMPED.replace("- name: extra", '- name: more\n  type: string\n  default: ""\n- name: extra')}\n`,
+            )
+            const { trust } = yield* engine.getSession({ session: rb.session })
+            yield* engine.trustSession({ session: rb.session, hash: trust.hash })
+            yield* login.until("Ready")
+            yield* by === "agent" ? asAgent(login.signOut) : login.signOut
+            const signedOut = yield* rb.state
+            yield* writesNothingAt(
+              rb,
+              by === "agent" ? asAgent(login.signIn) : login.signIn,
+              signedOut,
+            )
+            yield* rb.run("cfg")
+            yield* writesTheNext(rb)
+          }),
+        )
+      })
+
+    it("credits nobody when the person signs in again in a session restored signed out", async () => {
+      const signedIn = account()
+      await withLogin(
+        STAMPED,
+        signedIn,
+        Effect.gen(function* () {
+          const { rb, login } = yield* written(false)
+          yield* login.signOut
+          yield* rb.close
+          const restored = yield* opened(false)
+          yield* restored.trust
+          const loginNow = yield* loginOf(restored.session)
+          yield* loginNow.until("SignedOut")
+          yield* writesNothingAt(restored, loginNow.signIn, yield* restored.state)
+        }),
+      )
+    })
+
+    for (const [how, signIn, cancels] of [
+      ["fails", "fails", false],
+      ["is cancelled", "hangs", true],
+    ] as const)
+      it(`writes the person's next change after an agent's sign-in that ${how}`, async () => {
+        const signedIn = account()
+        await withLogin(
+          DIRECT,
+          signedIn,
+          Effect.gen(function* () {
+            const { rb, login } = yield* written(false)
+            yield* login.signOut
+            signedIn.now.signIn = signIn
+            yield* asAgent(login.act(signingIn))
+            if (cancels) {
+              yield* login.until("SigningIn")
+              yield* asAgent(login.act({ _tag: "Cancel" }))
+            }
+            yield* login.until("SignedOut")
+            signedIn.now.signIn = "works"
+            yield* login.signIn
+            yield* writesTheNext(rb)
+          }),
+        )
+      })
+
+    it("writes the person's next change after an agent cancelled a switch of account", async () => {
+      const signedIn = account()
+      await withLogin(
+        DIRECT,
+        signedIn,
+        Effect.gen(function* () {
+          const { rb, login } = yield* written(false)
+          yield* asAgent(login.act({ _tag: "Switch", level: "host" }))
+          yield* login.until("Switching")
+          yield* asAgent(login.act({ _tag: "Cancel" }))
+          yield* login.until("Ready")
+          yield* writesTheNext(rb)
+        }),
+      )
+    })
+
+    it("credits nobody with a refresh after an agent's sign-in settled and the person ran the block", async () => {
+      const signedIn = account()
+      await withLogin(
+        DIRECT,
+        signedIn,
+        Effect.gen(function* () {
+          const { rb, login } = yield* written(false)
+          const before = yield* rb.state
+          signedIn.now.user = "two"
+          yield* asAgent(login.again)
+          const theirs = yield* rb.rendered(before)
+          yield* rb.start(theirs.version)
+          yield* rb.wait
+          yield* rb.rendered()
+          signedIn.now.user = "three"
+          yield* rb.run("use")
+          yield* rb.waitFor("use")
+          yield* writesTheNext(rb)
+          expect(yield* rb.read("git.user.txt")).toBe("three\n")
+        }),
       )
     })
   })
