@@ -34,7 +34,8 @@ import { makeNotKeptStore } from "../hidden.ts"
 // jsdom's platform is not macOS, so the shortcut is Ctrl+K.
 const uninstall = installDom()
 afterAll(uninstall)
-const { act, cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
+const { act, cleanup, fireEvent, render, screen, waitFor, within } =
+  await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { App } = await import("../app.tsx")
 const { findTextRanges } = await import("../find/matches.ts")
@@ -1207,6 +1208,21 @@ describe("a row that has every typed word, however low it scores", () => {
     await user.clear(screen.getByRole("combobox"))
     await user.keyboard("jump{Enter}build test deploy")
     expect(options()).toEqual(["Build, test, deploy"])
+  })
+})
+
+describe("an Enter held down from the start on a row in view", () => {
+  it("runs the row, and its repeats run the first row of the list that opens", async () => {
+    const user = userEvent.setup()
+    const commands = makeWindowCommands(engineOf(welcomeMain()))
+    runbookIn(commands, PUNCTUATED)
+    await openBy(commands)
+    await user.keyboard("jump")
+    const field = screen.getByRole("combobox")
+    fireEvent.keyDown(field, { key: "Enter" })
+    expect(options()).toEqual(["Intro", "Build, test, deploy"])
+    fireEvent.keyDown(field, { key: "Enter", repeat: true })
+    await waitFor(() => expect(palette()).toBeNull())
   })
 })
 
