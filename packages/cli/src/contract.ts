@@ -2,7 +2,7 @@
 import type { Effect } from "effect"
 import { Config, Schema } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
-import { ConfigError, ConfigWarning } from "@runbooks/core/document/configError"
+import { ConfigError, ConfigWarning, MAX_ERRORS } from "@runbooks/core/document/configError"
 import { OutputView } from "@runbooks/core/protocol"
 import { Assertion, ExpectedStatus } from "./testFile.ts"
 
@@ -234,11 +234,13 @@ export const TestCaseReport = Schema.Struct({
 })
 export type TestCaseReport = typeof TestCaseReport.Type
 
+/** One more counts the parser's unlisted errors, and one the engine's. */
+const ReportedErrors = Schema.Array(ConfigError).check(Schema.isMaxLength(MAX_ERRORS + 2))
+
 export const RunbookTestReport = Schema.Struct({
   path: Schema.String,
   durationMillis: Millis,
-  /** At most MAX_ERRORS errors, then one that counts the parser's rest and one the engine's, each only if some are left out. */
-  errors: Schema.Array(ConfigError),
+  errors: ReportedErrors,
   warnings: Schema.Array(ConfigWarning),
   tests: Schema.Array(TestCaseReport),
 })
@@ -268,7 +270,7 @@ export const ValidateReport = Schema.Struct({
   runbooks: Schema.Array(
     Schema.Struct({
       path: Schema.String,
-      errors: Schema.Array(ConfigError),
+      errors: ReportedErrors,
       warnings: Schema.Array(ConfigWarning),
     }),
   ),
