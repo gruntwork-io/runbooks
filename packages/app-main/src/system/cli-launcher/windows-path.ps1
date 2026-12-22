@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { exit 3 }
 try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch { }
 try {
   $folder = $env:RUNBOOKS_PATH_FOLDER
@@ -9,7 +10,9 @@ try {
   if ($key.GetValueNames() -contains 'Path') {
     $kind = $key.GetValueKind('Path')
     if (@('String', 'ExpandString') -notcontains $kind.ToString()) { throw ('Its Path is a ' + $kind.ToString() + ' value, not text.') }
-    $path = $key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    $path = $key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    if ($path -isnot [string]) { throw 'Its Path could not be read.' }
+    if ($path.IndexOf([char]0) -ge 0) { throw 'Its Path holds a NUL character.' }
   }
   $names = { param($entry) [Environment]::ExpandEnvironmentVariables($entry).Trim().Trim([char]34).TrimEnd('\') }
   $entries = $path.Split(';')
@@ -21,6 +24,8 @@ try {
     $new = $new + $folder
   }
   if (-not [string]::Equals($new, $path, [StringComparison]::Ordinal)) {
+    $again = $key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    if (-not [string]::Equals($again, $path, [StringComparison]::Ordinal)) { throw 'Another program changed it at the same moment, so try again.' }
     $key.SetValue('Path', $new, $kind)
     try { [Environment]::SetEnvironmentVariable('RUNBOOKS_PATH_CHANGED', $null, 'User') } catch { }
   }

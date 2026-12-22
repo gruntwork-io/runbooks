@@ -253,6 +253,7 @@ function getLauncherPath(host: CliHost): string {
 function isOnWindowsPath(folder: string, env: NodeJS.ProcessEnv): boolean {
   const plain = (entry: string) =>
     entry
+      .trim()
       .replace(/^"(.*)"$/, "$1")
       .replace(/\\+$/, "")
       .toLowerCase()

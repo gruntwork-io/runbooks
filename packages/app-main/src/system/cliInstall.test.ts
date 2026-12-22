@@ -762,6 +762,7 @@ printf '%s %s %s\\n' "$RUNBOOKS_PATH_ACTION" "$RUNBOOKS_PATH_KEY" "$RUNBOOKS_PAT
     ["as it is", (folder) => ({ PATH: `other;${folder}` })],
     ["in another case", (folder) => ({ PATH: folder.toUpperCase() })],
     ["in quotes", (folder) => ({ PATH: `"${folder}";other` })],
+    ["in quotes with spaces round them", (folder) => ({ PATH: `other; "${folder}" ` })],
     ["with a trailing backslash", (folder) => ({ PATH: `${folder}\\` })],
     ["under the name Path", (folder) => ({ Path: folder })],
   ])("is installed when PATH holds the folder %s", async (_, pathEnv) => {

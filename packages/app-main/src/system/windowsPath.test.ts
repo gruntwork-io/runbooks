@@ -20,6 +20,8 @@ async function reasonFrom(promise: Promise<void>): Promise<string> {
   throw new Error("It did not reject.")
 }
 
+const testKey = () => `Software\\Runbooks-test-${randomUUID()}`
+
 describe("the PATH script", () => {
   it("holds no double quote, which Node and Bun may pass on differently", () => {
     expect(fs.readFileSync(SCRIPT, "utf8")).not.toContain('"')
@@ -32,7 +34,7 @@ describe("the PATH script", () => {
   it("says PowerShell could not start when there is none", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-no-powershell-"))
     try {
-      expect(await reasonFrom(editWindowsPath("add", root, { SystemRoot: root }))).toBe(
+      expect(await reasonFrom(editWindowsPath("add", root, { SystemRoot: root }, testKey()))).toBe(
         "PowerShell could not start",
       )
     } finally {
@@ -87,8 +89,22 @@ printf '%s|' "$@" > "$OUT/args"`,
       "Access to José is denied",
     ],
     ["its exit code when it wrote nothing", "exit 5", "PowerShell ended with exit code 5"],
+    [
+      "a policy, on the script's exit code for it",
+      "exit 3",
+      "A policy on this computer limits PowerShell",
+    ],
   ])("gives %s as the reason", async (_, body, reason) => {
     expect(await reasonFrom(editWindowsPath("add", "C:\\a", standIn(body)))).toBe(reason)
+  })
+
+  it("says PowerShell could not start when execFile throws", async () => {
+    const env = standIn('touch "$OUT/ran"')
+
+    expect(await reasonFrom(editWindowsPath("add", "C:\\a\0", env))).toBe(
+      "PowerShell could not start",
+    )
+    expect(fs.existsSync(path.join(tmp, "ran"))).toBe(false)
   })
 })
 
@@ -97,7 +113,7 @@ const encoded = (text: string) => Buffer.from(text, "utf16le").toString("base64"
 const decoded = (name: string) =>
   `[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($env:${name}))`
 
-function powershell(script: string, values: Record<string, string> = {}): string {
+function runPowershell(script: string, values: Record<string, string> = {}) {
   const env: NodeJS.ProcessEnv = { ...process.env, ...values }
   // PowerShell 7's module path can stop Windows PowerShell loading Add-Type.
   for (const name of Object.keys(env)) {
@@ -110,11 +126,15 @@ function powershell(script: string, values: Record<string, string> = {}): string
     "v1.0",
     "powershell.exe",
   )
-  const result = spawnSync(
+  return spawnSync(
     exe,
     ["-NoProfile", "-NonInteractive", "-Command", `$ErrorActionPreference = 'Stop'\n${script}`],
     { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] },
   )
+}
+
+function powershell(script: string, values: Record<string, string> = {}): string {
+  const result = runPowershell(script, values)
   if (result.status !== 0) {
     throw new Error(
       `PowerShell ended with ${result.status}: ${result.error?.message ?? result.stderr}`,
@@ -202,7 +222,7 @@ describe.skipIf(process.platform !== "win32")("editWindowsPath on the registry",
   const keys: string[] = []
 
   const newKey = () => {
-    const key = `Software\\Runbooks-test-${randomUUID()}`
+    const key = testKey()
     keys.push(key)
     return key
   }
@@ -405,6 +425,45 @@ describe.skipIf(process.platform !== "win32")("editWindowsPath on the registry",
     expect(readPath(key)).toEqual({ kind, value })
     expect(lastWriteTime(key)).toBe(written)
   })
+
+  it.each(["C:\\a\0", "C:\\a\0;C:\\b"])(
+    "fails on a Path with a NUL, %j, and leaves it",
+    async (value) => {
+      const key = keyHolding("ExpandString", value)
+      const written = lastWriteTime(key)
+
+      for (const action of ["add", "remove"] as const) {
+        expect(await reasonFrom(edit(action, key))).toBe("Its Path holds a NUL character")
+      }
+      expect(readPath(key)).toEqual({ kind: "ExpandString", value })
+      expect(lastWriteTime(key)).toBe(written)
+    },
+  )
+
+  it.each([
+    ["add", "C:\\a"],
+    ["remove", "C:\\a;C:\\Runbooks-test\\Runbooks\\bin"],
+  ] as const)(
+    "ends with 3 in constrained language and leaves the value, to %s",
+    (action, value) => {
+      const key = keyHolding("ExpandString", value)
+      const written = lastWriteTime(key)
+
+      const result = runPowershell(
+        `$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'
+${fs.readFileSync(SCRIPT, "utf8")}`,
+        {
+          RUNBOOKS_PATH_ACTION: action,
+          RUNBOOKS_PATH_FOLDER: folder,
+          RUNBOOKS_PATH_KEY: key,
+        },
+      )
+
+      expect(result.status).toBe(3)
+      expect(readPath(key)).toEqual({ kind: "ExpandString", value })
+      expect(lastWriteTime(key)).toBe(written)
+    },
+  )
 
   it("fails on a key that is not there, and does not make it", async () => {
     const key = newKey()
