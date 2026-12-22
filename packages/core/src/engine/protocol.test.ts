@@ -8,11 +8,8 @@ import {
   type ScriptSource,
 } from "@runbooks/blocks-core/contract"
 import { LengthRule, MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
-import {
-  type CredentialAction,
-  type CredentialStateTag,
-  TRANSITIONS,
-} from "../credential/lifecycle.ts"
+import { type CredentialAction, type CredentialStateTag } from "../credential/lifecycle.ts"
+import { TRANSITIONS } from "./credentialMachine.ts"
 import { ConfigError } from "../document/configError.ts"
 import { ContentHash } from "../document/contentHash.ts"
 import { CliInstallError, PickPathError, RemoteSourceError } from "../errors/index.ts"

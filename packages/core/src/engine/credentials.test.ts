@@ -31,8 +31,8 @@ import {
   type CredentialStateTag,
   MAX_PROVIDER_WORDS,
   MAX_UNMET_NAME,
-  TRANSITIONS,
 } from "../credential/lifecycle.ts"
+import { TRANSITIONS } from "./credentialMachine.ts"
 import { FAKE_SCRIPT, type FakeScript, fakeCredentialPlugin } from "../credential/fake.ts"
 import { CREDENTIAL_LIMITS, pluginCredentialProviders } from "../credential/plugin.ts"
 import {
