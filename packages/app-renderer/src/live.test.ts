@@ -119,6 +119,8 @@ const settingsWith = (on: boolean, fields: Record<string, unknown> = {}) =>
     instructionMode: on,
     runbookWidth: null,
     askAboutGeneratedFiles: true,
+    autoAccept: true,
+    editedFiles: "template",
     caBundleFile: null,
     proxy: null,
     agentAccess: false,

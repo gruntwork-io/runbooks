@@ -53,6 +53,8 @@ const SETTINGS = {
   instructionMode: false,
   runbookWidth: null,
   askAboutGeneratedFiles: true,
+  autoAccept: true,
+  editedFiles: "template",
   caBundleFile: null,
   proxy: null,
   agentAccess: false,
@@ -271,7 +273,7 @@ describe("the palette's dialog", () => {
 })
 
 describe("the palette's commands with no runbook open", () => {
-  it("are Open Runbook…, Open from URL…, the theme, instruction mode, the runbooks command and help, by group, and none of the menus' own", async () => {
+  it("are Open Runbook…, Open from URL…, the theme, instruction mode, auto-accept, the choice for a file the person changed, the runbooks command and help, by group, and none of the menus' own", async () => {
     const user = userEvent.setup()
     await windowOver(welcomeMain())
     await user.keyboard("{Control>}k{/Control}")
@@ -283,10 +285,26 @@ describe("the palette's commands with no runbook open", () => {
       "Theme: Dark",
       "Theme: System",
       "Turn on Instruction mode",
+      "Turn on Auto-accept",
+      "For a file you changed: Always use the template's",
+      "For a file you changed: Always use mine",
+      "For a file you changed: Ask me",
       "Install 'runbooks' command in PATH",
       "Uninstall 'runbooks' command from PATH…",
       "Open documentation",
       "Report an issue",
+    ])
+    expect(
+      within(screen.getByRole("dialog", { name: "Command Palette" }))
+        .queryAllByRole("option")
+        .filter((option) => option.getAttribute("aria-disabled") === "true")
+        .map((option) => option.textContent),
+    ).toEqual([
+      "Turn on Instruction mode",
+      "Turn on Auto-accept",
+      "For a file you changed: Always use the template's",
+      "For a file you changed: Always use mine",
+      "For a file you changed: Ask me",
     ])
     expect(screen.getByRole("combobox").getAttribute("placeholder")).toBe(
       "Type a command or search…",
@@ -318,6 +336,37 @@ describe("the palette's commands with no runbook open", () => {
         { changes: { instructionMode: false } },
       ]),
     )
+  })
+
+  it("turn auto-accept off and on, and pick the choice for a file the person changed, through the engine, marking the choice in force", async () => {
+    const user = userEvent.setup()
+    const main = welcomeMain()
+    await windowOver(main)
+    await streamSettings(main)
+    await user.keyboard("{Control>}k{/Control}")
+    expect(options()).toContain("Turn off Auto-accept")
+    expect(rowsOf("Appearance").filter((row) => row?.startsWith("For a file"))).toEqual([
+      "For a file you changed: Always use the template'scurrent",
+      "For a file you changed: Always use mine",
+      "For a file you changed: Ask me",
+    ])
+
+    await user.keyboard("auto-accept{Enter}")
+    await waitFor(() => expect(changes(main)).toEqual([{ changes: { autoAccept: false } }]))
+
+    await user.keyboard("{Control>}k{/Control}")
+    await user.keyboard("ask me{Enter}")
+    await waitFor(() =>
+      expect(changes(main)).toEqual([
+        { changes: { autoAccept: false } },
+        { changes: { editedFiles: "ask" } },
+      ]),
+    )
+
+    await streamSettings(main, { autoAccept: false, editedFiles: "mine" })
+    await user.keyboard("{Control>}k{/Control}")
+    expect(options()).toContain("Turn on Auto-accept")
+    expect(options()).toContain("For a file you changed: Always use minecurrent")
   })
 
   it("log why a settings change failed", async () => {
@@ -571,42 +620,56 @@ describe("the Header menu", () => {
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
   })
 
-  it("changes the theme and instruction mode through the engine, marking the ones in force once the settings are read", async () => {
+  it("changes the theme, instruction mode, auto-accept and the choice for a file the person changed through the engine, marking the ones in force once the settings are read, with auto-accept and Always use the template's the defaults", async () => {
     const user = userEvent.setup()
     const main = welcomeMain()
     await windowOver(main)
     await user.click(screen.getByRole("button", { name: "Menu" }))
     const checked = () =>
-      [
-        ...screen.getAllByRole("menuitemradio"),
-        screen.getByRole("menuitemcheckbox", { name: "Instruction mode" }),
-      ].map((item) => [item.textContent, item.getAttribute("aria-checked")])
+      [...screen.getAllByRole("menuitemradio"), ...screen.getAllByRole("menuitemcheckbox")].map(
+        (item) => [
+          item.textContent,
+          item.getAttribute("aria-checked"),
+          item.getAttribute("aria-disabled") === "true",
+        ],
+      )
     expect(checked()).toEqual([
-      ["Light", "false"],
-      ["Dark", "false"],
-      ["System", "false"],
-      ["Instruction mode", "false"],
+      ["Light", "false", false],
+      ["Dark", "false", false],
+      ["System", "false", false],
+      ["Always use the template'sdefault", "false", true],
+      ["Always use mine", "false", true],
+      ["Ask me", "false", true],
+      ["Instruction mode", "false", true],
+      ["Auto-accept", "false", true],
     ])
-    const mode = () => screen.getByRole("menuitemcheckbox", { name: "Instruction mode" })
-    expect(mode().getAttribute("aria-disabled")).toBe("true")
     await user.keyboard("{Escape}")
 
     await streamSettings(main)
     await user.click(screen.getByRole("button", { name: "Menu" }))
     expect(checked()).toEqual([
-      ["Light", "false"],
-      ["Dark", "false"],
-      ["System", "true"],
-      ["Instruction mode", "false"],
+      ["Light", "false", false],
+      ["Dark", "false", false],
+      ["System", "true", false],
+      ["Always use the template'sdefault", "true", false],
+      ["Always use mine", "false", false],
+      ["Ask me", "false", false],
+      ["Instruction mode", "false", false],
+      ["Auto-accept", "true", false],
     ])
-    expect(mode().hasAttribute("aria-disabled")).toBe(false)
     await user.click(screen.getByRole("menuitemradio", { name: "Dark" }))
     await user.click(screen.getByRole("button", { name: "Menu" }))
     await user.click(screen.getByRole("menuitemcheckbox", { name: "Instruction mode" }))
+    await user.click(screen.getByRole("button", { name: "Menu" }))
+    await user.click(screen.getByRole("menuitemcheckbox", { name: "Auto-accept" }))
+    await user.click(screen.getByRole("button", { name: "Menu" }))
+    await user.click(screen.getByRole("menuitemradio", { name: "Ask me" }))
     await waitFor(() =>
       expect(changes(main)).toEqual([
         { changes: { theme: "dark" } },
         { changes: { instructionMode: true } },
+        { changes: { autoAccept: false } },
+        { changes: { editedFiles: "ask" } },
       ]),
     )
   })
@@ -651,6 +714,7 @@ describe("a package's commands in the Header menu", () => {
       "switchSession…",
       "separator",
       "customCa…",
+      "separator",
       "separator",
       "separator",
     ])

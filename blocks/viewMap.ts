@@ -19,10 +19,12 @@ import {
 import type { BlockClass, NestedMarkdownKey, StringPropOf } from "@runbooks/blocks-core/contract"
 import type { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
 import type {
+  AcceptNextFiles,
   ActOnCredential,
   Answer,
   CancelBlock,
   FieldView,
+  KeepNextFiles,
   ResetBlock,
   RunBlock,
   SetValues,
@@ -39,6 +41,8 @@ type ViewRpc =
   | typeof ResetBlock
   | typeof SetValues
   | typeof ActOnCredential
+  | typeof AcceptNextFiles
+  | typeof KeepNextFiles
 
 type Requested = ViewRpc extends infer R
   ? R extends ViewRpc
