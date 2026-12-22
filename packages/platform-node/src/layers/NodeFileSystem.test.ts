@@ -4,7 +4,7 @@ import * as nodeFs from "node:fs"
 import * as fsPromises from "node:fs/promises"
 import * as os from "node:os"
 import * as nodePath from "node:path"
-import { Effect, Option, Predicate, Result, Stream } from "effect"
+import { Deferred, Effect, Option, Predicate, Result, Stream } from "effect"
 import { passedBound } from "@runbooks/core/domain/git/cloneBounds"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
 import {
@@ -379,39 +379,57 @@ describe("watch", () => {
 describe("watch with skipped names", () => {
   const BOUND_MILLIS = 2 * WATCH_EVENT_MILLIS
   it(
-    "reports a watched link to a folder under the link's path, skips the names, and follows no link below it",
+    "reports a watched link to a folder under the link's path, skips the names, follows no link below it, and takes a name that starts with two dots as any other",
     async () => {
       const real = nodePath.join(root, "real")
       const link = nodePath.join(root, "link")
       const away = nodePath.join(root, "away")
-      nodeFs.mkdirSync(nodePath.join(real, "node_modules"), { recursive: true })
+      for (const skipped of ["node_modules", "..cache/node_modules"])
+        nodeFs.mkdirSync(nodePath.join(real, skipped), { recursive: true })
       nodeFs.mkdirSync(away)
       nodeFs.writeFileSync(nodePath.join(away, "outside.sh"), "one")
       nodeFs.symlinkSync(away, nodePath.join(real, "below"))
       nodeFs.symlinkSync(real, link)
-      const events = await Effect.runPromise(
+      const save = (text: string) => {
+        nodeFs.writeFileSync(nodePath.join(away, "outside.sh"), text)
+        for (const skipped of ["node_modules", "..cache/node_modules"])
+          nodeFs.writeFileSync(nodePath.join(real, skipped, "index.js"), text)
+        for (const kept of ["..env", "helper.sh"])
+          nodeFs.writeFileSync(nodePath.join(real, kept), text)
+      }
+      const reported = new Set<string>()
+      let saves = 0
+      await Effect.runPromise(
         Effect.gen(function* () {
           const fs = yield* FileSystem
-          const options = { depth: 16, skipNames: ["node_modules"] }
-          return yield* fs.watch([link], options).pipe(
-            Stream.tap((event) =>
-              Effect.sync(() => {
-                if (event.type !== "ready") return
-                nodeFs.writeFileSync(nodePath.join(away, "outside.sh"), "two")
-                nodeFs.writeFileSync(nodePath.join(real, "node_modules/index.js"), "skipped")
-                setTimeout(() => nodeFs.writeFileSync(nodePath.join(real, "helper.sh"), "h"), 500)
-              }),
+          const ready = yield* Deferred.make<void>()
+          // macOS can drop a save made just after its watch is ready, so each is made again.
+          yield* Effect.forkChild(
+            Effect.andThen(
+              Deferred.await(ready),
+              Effect.forever(
+                Effect.andThen(
+                  Effect.sync(() => save(`${++saves}`)),
+                  Effect.sleep("1 second"),
+                ),
+              ),
             ),
-            Stream.takeUntil((event) => event.type !== "ready" && event.path.endsWith("helper.sh")),
-            Stream.runCollect,
+          )
+          yield* fs.watch([link], { depth: 16, skipNames: ["node_modules"] }).pipe(
+            Stream.tap((event) =>
+              event.type === "ready"
+                ? Effect.asVoid(Deferred.succeed(ready, undefined))
+                : Effect.sync(() => void reported.add(nodePath.relative(link, event.path))),
+            ),
+            Stream.takeUntil(() => reported.has("..env") && reported.has("helper.sh")),
+            Stream.runDrain,
             Effect.timeout(BOUND_MILLIS),
           )
         }).pipe(Effect.provide(NodeFileSystemLive)),
       )
-      expect(events).toEqual([
-        { type: "ready" },
-        { type: "add", path: nodePath.join(link, "helper.sh") },
-      ])
+      // chokidar can report the link itself once, when the folder it is in changes.
+      reported.delete("below")
+      expect(reported).toEqual(new Set(["..env", "helper.sh"]))
     },
     BOUND_MILLIS + 5_000,
   )

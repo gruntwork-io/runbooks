@@ -42,13 +42,21 @@ export const watchErrorOf = (err: unknown): FileWatchError | FileWatchLimitError
     ? new FileWatchLimitError({ cause: err })
     : new FileWatchError({ cause: err })
 
+/** Where `at` is below `root`, or undefined outside it. */
+const placeIn = (root: string, at: string): string | undefined => {
+  const relative = path.relative(root, at)
+  return relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)
+    ? undefined
+    : relative
+}
+
 /** True for a path with a skipped name below every watched root it is in. */
 const skippedBy =
   (roots: ReadonlyArray<string>, names: ReadonlySet<string>) =>
   (at: string): boolean => {
     const within = roots
-      .map((root) => path.relative(root, at))
-      .filter((relative) => !relative.startsWith("..") && !path.isAbsolute(relative))
+      .map((root) => placeIn(root, at))
+      .filter((relative) => relative !== undefined)
     return (
       within.length > 0 &&
       within.every((relative) => relative.split(path.sep).some((name) => names.has(name)))
@@ -60,9 +68,8 @@ const asNamed =
   (named: ReadonlyArray<string>, real: ReadonlyArray<string>) =>
   (at: string): string => {
     for (const [index, root] of real.entries()) {
-      const relative = path.relative(root, at)
-      if (!relative.startsWith("..") && !path.isAbsolute(relative))
-        return path.join(named[index]!, relative)
+      const relative = placeIn(root, at)
+      if (relative !== undefined) return path.join(named[index]!, relative)
     }
     return at
   }
