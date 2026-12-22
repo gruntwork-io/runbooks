@@ -90,7 +90,7 @@ import { blockMarkdownTree, textTree } from "../document/markdown.ts"
 import type { TreeNode } from "../document/tree.ts"
 import { bugInRunbooks, bugInRunbooksError } from "../errors/bug.ts"
 import { characterCount } from "../services/ProcessSpawner.ts"
-import { type Held, hold, redacted } from "./held.ts"
+import { type Held, hold, redacted, reveal } from "./held.ts"
 import type { ActResult, EngineEvent, Origin } from "./protocol.ts"
 
 const START_MARGIN_MILLIS = 10_000
@@ -223,6 +223,7 @@ interface Credential {
   switchChoices: ReadonlyArray<LevelChoice>
   spare: Array<Opened>
   looking: boolean
+  sourceSecrets: ReadonlySet<string>
 }
 
 const offeredOf = (info: ProviderInfo, request: CredentialRequest): ReadonlyArray<Method> =>
@@ -638,6 +639,21 @@ const sameState = (now: CredentialState | undefined, state: CredentialState): bo
 
 const KEEPS_ANSWERS: ReadonlyArray<CredentialStateTag> = ["Ready", "ChoosingTarget", "SigningInTo"]
 
+const KEEPS_SOURCE_SECRETS: { readonly [S in CredentialStateTag]: boolean } = {
+  Detecting: false,
+  Found: true,
+  Confirming: true,
+  SignedOut: false,
+  SigningIn: true,
+  ChoosingTarget: true,
+  RequirementNotMet: true,
+  Ready: true,
+  Switching: true,
+  SigningInTo: true,
+  Expired: true,
+  Unavailable: false,
+}
+
 type Fixable = ReachRow & { readonly id: string; readonly status: ReachStatus }
 
 type FixableWithRealId = Fixable & { readonly realId: string }
@@ -1000,6 +1016,7 @@ export const savedLoginOf = (
   slot: CredentialSlot,
   state: Ready,
   env: CredentialEnv,
+  sourceSecrets: ReadonlySet<string>,
 ): SavedCredential => ({
   provider: slot.block.provider,
   source: state.source,
@@ -1010,6 +1027,7 @@ export const savedLoginOf = (
       { value: Redacted.value(value), secret: sensitive, to, file },
     ]),
   ),
+  ...(sourceSecrets.size === 0 ? {} : { sourceSecrets: Array.from(sourceSecrets) }),
 })
 
 const savedReady = (saved: SavedCredential): ToReady => ({
@@ -1027,6 +1045,11 @@ const savedReady = (saved: SavedCredential): ToReady => ({
     expiresAt: Option.fromUndefinedOr(saved.identity.expiresAt),
   },
 })
+
+const sensitiveOutputValues = (outputs: ReadonlyMap<string, Held<string>>): ReadonlyArray<string> =>
+  Array.from(outputs.values()).flatMap((held) =>
+    held.sensitive && reveal(held) !== "" ? [reveal(held)] : [],
+  )
 
 const CHOICE_GONE = "What you had chosen is gone from the sign-in: choose again."
 
@@ -1069,6 +1092,7 @@ export interface Credentials {
   ) => Effect.Effect<ActResult>
   readonly taken: (index: number) => ReadonlyArray<CredentialAction["_tag"]>
   readonly handle: (index: number) => CredentialHandle
+  readonly sourceSecrets: (index: number) => ReadonlySet<string>
   readonly outputs: (index: number) => ReadonlyMap<string, Held<string>> | undefined
   readonly reload: (
     next: ReadonlyArray<CredentialSlot>,
@@ -1110,6 +1134,7 @@ export function makeCredentials(
     switchChoices: [],
     spare: [],
     looking: false,
+    sourceSecrets: new Set(),
   })
   const credentials = new Map<number, Credential>(slots.map((slot) => [slot.index, fresh(slot)]))
   const at = (index: number): Credential => {
@@ -1140,9 +1165,37 @@ export function makeCredentials(
     ...(credential.request === undefined ? [] : sensitiveValuesOf(credential.request)),
   ]
 
+  const liveSourceSecretsOf = (credential: Credential): ReadonlyArray<string> =>
+    credential.request === undefined
+      ? []
+      : revealRequest(credential.request).detect.flatMap((source) => {
+          const run = source.kind === "outputs" ? host.sourceRun(source.from) : undefined
+          return run?._tag === "Done" ? sensitiveOutputValues(run.outputs) : []
+        })
+
+  const sourceSecretsOf = (credential: Credential): ReadonlyArray<string> => [
+    ...credential.sourceSecrets,
+    ...liveSourceSecretsOf(credential),
+  ]
+
+  const dropSourceSecrets = (credential: Credential) => {
+    const { state, choices } = credential
+    const held: ReadonlyArray<CredentialState> = [
+      ...(state === undefined ? [] : [state]),
+      { _tag: "SignedOut", methods: [], choices },
+    ]
+    const shows = (value: string) =>
+      held.some(
+        (each) =>
+          JSON.stringify(shownState(each, [value])) !== JSON.stringify(shownState(each, [])),
+      )
+    credential.sourceSecrets = new Set(Array.from(credential.sourceSecrets).filter(shows))
+  }
+
   const heldValuesOf = (credential: Credential): ReadonlyArray<string> => [
     ...host.secretsRead(credential.slot.id),
     ...(credential.request === undefined ? [] : sensitiveValuesOf(credential.request)),
+    ...sourceSecretsOf(credential),
   ]
 
   const maskerOf = (credential: Credential) => redactor(heldValuesOf(credential), { mark: MASK })
@@ -1349,6 +1402,10 @@ export function makeCredentials(
       state = found
     } else state = next
     credential.state = state
+    const signedInAnew =
+      from?._tag === "SigningIn" &&
+      (next._tag === "Ready" || (next._tag === "ChoosingTarget" && next.identity !== undefined))
+    if (signedInAnew || !KEEPS_SOURCE_SECRETS[next._tag]) dropSourceSecrets(credential)
     credential.moved.openUnsafe()
     announce(credential, emit)
   }
@@ -1735,20 +1792,23 @@ export function makeCredentials(
     source: DetectSource,
   ): Effect.Effect<Option.Option<ResolvedSource>> => {
     if (source.kind !== "outputs") return Effect.succeed(Option.some(source))
-    return Effect.map(ended(credential, turn, source.from), (run) =>
-      run._tag === "Failed"
-        ? Option.none()
-        : Option.some({
-            kind: "values",
-            from: source.from,
-            values: Object.fromEntries(
-              Array.from(run.outputs, ([key, held]) => [
-                key,
-                { value: redacted(held), secret: held.sensitive },
-              ]),
-            ),
-          }),
-    )
+    return Effect.map(ended(credential, turn, source.from), (run) => {
+      if (run._tag === "Failed") return Option.none()
+      credential.sourceSecrets = new Set([
+        ...credential.sourceSecrets,
+        ...sensitiveOutputValues(run.outputs),
+      ])
+      return Option.some({
+        kind: "values",
+        from: source.from,
+        values: Object.fromEntries(
+          Array.from(run.outputs, ([key, held]) => [
+            key,
+            { value: redacted(held), secret: held.sensitive },
+          ]),
+        ),
+      })
+    })
   }
 
   const walk = (
@@ -2028,7 +2088,11 @@ export function makeCredentials(
         { value: Redacted.make(value), secret },
       ]),
     )
-    return Effect.flatMap(opening, (opened) =>
+    credential.sourceSecrets = new Set([
+      ...(saved.sourceSecrets ?? []),
+      ...liveSourceSecretsOf(credential),
+    ])
+    const taken = Effect.flatMap(opening, (opened) =>
       Effect.gen(function* () {
         if (!stillTakes(opened, revealRequest(requestOf(credential)), saved.source))
           return Option.none()
@@ -2045,6 +2109,11 @@ export function makeCredentials(
         return isExpiring(kept.env.expiresAt, yield* Clock.currentTimeMillis)
           ? Option.none()
           : Option.some(kept)
+      }),
+    )
+    return Effect.tap(taken, (login) =>
+      Effect.sync(() => {
+        if (Option.isNone(login)) dropSourceSecrets(credential)
       }),
     )
   }
@@ -3073,7 +3142,8 @@ export function makeCredentials(
       yield* host.update((emit) => {
         const waited = credential.waiting !== undefined
         credential.waiting = undefined
-        if (!waited) move(credential, { _tag: "Detecting" }, emit)
+        if (waited) dropSourceSecrets(credential)
+        else move(credential, { _tag: "Detecting" }, emit)
       })
       yield* detect(credential, open, reopen(credential))
       return accepted
@@ -3091,7 +3161,7 @@ export function makeCredentials(
     const { slot, state, call, opened } = credential
     const env = host.store.get(slot.id)
     if (state?._tag === "Ready" && env !== undefined && goesOn)
-      resuming.set(slot.id, savedLoginOf(slot, state, env))
+      resuming.set(slot.id, savedLoginOf(slot, state, env, credential.sourceSecrets))
     host.store.delete(slot.id)
     credential.turn += 1
     credential.call = undefined
@@ -3116,6 +3186,7 @@ export function makeCredentials(
       const { state, opened, turn } = credential
       if (state?._tag !== "Ready" || Option.isNone(opened))
         return Effect.fail(noLongerReady(credential))
+      const scrub = scrubberOf(credential)
       return Effect.gen(function* () {
         const env = yield* bounded(opened.value.provider.env).pipe(
           Effect.catchIf(
@@ -3149,7 +3220,7 @@ export function makeCredentials(
           case "given":
             return env
         }
-      }).pipe(Effect.mapError((error) => shownError(error, scrubberOf(credential))))
+      }).pipe(Effect.mapError((error) => shownError(error, scrub)))
     })
 
   const actOn = (
@@ -3417,6 +3488,8 @@ export function makeCredentials(
       }),
 
     handle: (index) => ({ env: readEnv(at(index)) }),
+
+    sourceSecrets: (index) => at(index).sourceSecrets,
 
     reload: (next, kept) => {
       const before = new Map(Array.from(credentials.values(), (c) => [c.slot.id, c] as const))

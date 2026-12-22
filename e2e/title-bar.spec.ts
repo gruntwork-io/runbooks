@@ -177,6 +177,8 @@ test.describe("the window's title bar", () => {
     await menuOf(page).click()
     await page.getByRole("menuitemradio", { name: "Light" }).click()
     await expect.poll(async () => (await windowOf(app)).background).toBe("#FAF9F5")
+    await expect(page.getByRole("menu")).toBeHidden()
+    await expect(menuOf(page)).toBeFocused()
     await menuOf(page).click()
     await page.getByRole("menuitemradio", { name: "Dark" }).click()
     await expect.poll(async () => (await windowOf(app)).background).toBe("#1F1F1F")
