@@ -1,5 +1,6 @@
-import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, describe, expect, it, spyOn } from "bun:test"
 import { Effect, Exit, Schema, Scope } from "effect"
+import { StrictMode } from "react"
 import { type EngineClient, SessionId } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { fails, fakeMain, type FakeMain } from "../fakeMain.ts"
@@ -9,7 +10,9 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { RecentSessionsList } = await import("./recentSessions.tsx")
 const { makeSessionRequests } = await import("./requests.ts")
-const { cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
+const { Sessions } = await import("./sessionsDialog.tsx")
+const { Welcome } = await import("../welcome.tsx")
+const { act, cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 
 const TEN = 10
@@ -220,5 +223,254 @@ describe("the welcome screen's recent sessions", () => {
     await screen.findByRole("alert")
     await user.click(screen.getByRole("button", { name: /brave-badger/ }))
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull())
+  })
+})
+
+const several = (from: number, to: number) =>
+  Array.from({ length: to - from + 1 }, (_, n) =>
+    saved(from + n, `session-${from + n}`, `/work/r${from + n}/runbook.mdx`),
+  )
+
+const named = (...numbers: number[]) => numbers.map((n) => `session-${n}`)
+
+const recentNames = () =>
+  screen
+    .queryAllByRole("region", { name: "Recent sessions" })
+    .flatMap((list) => within(list).getAllByRole("button"))
+    .map((button) => /\((.*)\)/.exec(button.textContent ?? "")?.[1])
+
+const reads = (main: FakeMain) => main.asked.filter(({ tag }) => tag === "ListSavedSessions").length
+
+const answersArrive = () =>
+  act(async () => {
+    await new Promise((resolve) => {
+      setTimeout(resolve, 10)
+    })
+  })
+
+const later = () => {
+  let answer: (value: unknown) => void = () => {}
+  const promise = new Promise((resolve) => {
+    answer = resolve
+  })
+  return { promise, answer }
+}
+
+describe("a session deleted in the Sessions dialog over the start screen", () => {
+  const dialog = () => screen.getByRole("dialog", { name: "Sessions" })
+  const dialogNames = () =>
+    within(dialog())
+      .queryAllByRole("button", { name: /^Delete session-/ })
+      .map((button) => button.getAttribute("aria-label")?.replace("Delete ", ""))
+
+  const startScreen = async (
+    count: number,
+    deletion: () => unknown = () => ({ _tag: "Deleted" }),
+  ) => {
+    let left = several(1, count)
+    const main = fakeMain((tag, payload) => {
+      if (tag === "ListSavedSessions") return { sessions: left, more: false }
+      if (tag !== "DeleteSavedSession") return undefined
+      return Promise.resolve(deletion()).then((result) => {
+        if ((result as { _tag?: string })._tag === "Deleted")
+          left = left.filter(({ session }) => session !== (payload as { session: string }).session)
+        return result
+      })
+    })
+    const engine = await clientOf(main)
+    const requests = makeSessionRequests()
+    render(
+      <>
+        <Sessions engine={engine} current={undefined} onOpened={() => {}} requests={requests} />
+        <Welcome
+          engine={engine}
+          requests={requests}
+          openFromUrl={() => {}}
+          onOpened={() => {}}
+          version="0.36.0"
+        />
+      </>,
+    )
+    await screen.findByRole("heading", { name: "Recent sessions" })
+    act(() => requests.switchSession())
+    await within(dialog()).findByRole("button", { name: "Delete session-1" })
+    const user = userEvent.setup()
+    const remove = async (n: number) => {
+      await user.click(within(dialog()).getByRole("button", { name: `Delete session-${n}` }))
+      await user.click(within(dialog()).getByRole("button", { name: "Delete" }))
+    }
+    const close = async () => {
+      await user.keyboard("{Escape}")
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    }
+    return { main, remove, close }
+  }
+
+  it("leaves Recent sessions while the dialog is open, and is still gone once it closes", async () => {
+    const { remove, close } = await startScreen(3)
+    await remove(2)
+    await waitFor(() => expect(recentNames()).toEqual(named(1, 3)))
+    expect(dialogNames()).toEqual(named(1, 3))
+    await close()
+    await answersArrive()
+    expect(recentNames()).toEqual(named(1, 3))
+  })
+
+  it("leaves Recent sessions when the dialog closed before the engine had deleted it", async () => {
+    const deletion = later()
+    const { remove, close } = await startScreen(3, () => deletion.promise)
+    await remove(2)
+    await close()
+    expect(recentNames()).toEqual(named(1, 2, 3))
+    deletion.answer({ _tag: "Deleted" })
+    await waitFor(() => expect(recentNames()).toEqual(named(1, 3)))
+  })
+
+  it("leaves ten in Recent sessions, in the order they had, when more than ten are saved", async () => {
+    const { remove } = await startScreen(12)
+    expect(recentNames()).toEqual(named(1, 2, 3, 4, 5, 6, 7, 8, 9, 10))
+    await remove(4)
+    await waitFor(() => expect(recentNames()).toEqual(named(1, 2, 3, 5, 6, 7, 8, 9, 10, 11)))
+  })
+
+  it("takes the Recent sessions heading with it when it was the last, and nothing else of the start screen", async () => {
+    const { remove } = await startScreen(2)
+    const heading = screen.getByRole("heading", { name: "Recent sessions" })
+    const list = heading.closest("section")
+    const page = list?.parentElement
+    const others = () => [...(page?.children ?? [])].filter((part) => part !== list)
+    const before = others().map((part) => part.outerHTML)
+    expect(before.length).toBeGreaterThan(1)
+    await remove(1)
+    await waitFor(() => expect(recentNames()).toEqual(named(2)))
+    await remove(2)
+    await waitFor(() =>
+      expect(screen.queryByRole("heading", { name: "Recent sessions" })).toBeNull(),
+    )
+    await answersArrive()
+    expect([...(page?.children ?? [])].map((part) => part.outerHTML)).toEqual(before)
+  })
+
+  it.each([
+    [
+      "the trash refuses it",
+      { _tag: "NotTrashed", message: "The session was kept: the trash is full." },
+      "The session was kept: the trash is full.",
+    ],
+    [
+      "an agent has it open",
+      { _tag: "SessionOpen" },
+      "session-2 is open, so it can't be deleted. Switch to another session first.",
+    ],
+    [
+      "the saved sessions can't be read",
+      fails({ _tag: "SessionsUnreadable", message: "Locked." }),
+      "The saved sessions could not be read, so session-2 was not deleted: Locked.",
+    ],
+  ])("stays in both lists when %s, and the dialog says why", async (_, result, why) => {
+    const { main, remove } = await startScreen(3, () => result)
+    const before = reads(main)
+    await remove(2)
+    expect((await within(dialog()).findByRole("alert")).textContent).toBe(why)
+    await answersArrive()
+    expect(recentNames()).toEqual(named(1, 2, 3))
+    expect(dialogNames()).toEqual(named(1, 2, 3))
+    expect(reads(main)).toBe(before)
+  })
+})
+
+describe("the recent sessions, told that one was deleted", () => {
+  const readingInTurn = async (strict = false) => {
+    const answers: Array<ReturnType<typeof later>> = []
+    const main = fakeMain((tag) => {
+      if (tag !== "ListSavedSessions") return undefined
+      const read = later()
+      answers.push(read)
+      return read.promise
+    })
+    const requests = makeSessionRequests()
+    const list = (
+      <RecentSessionsList engine={await clientOf(main)} requests={requests} onOpened={() => {}} />
+    )
+    const { unmount } = render(strict ? <StrictMode>{list}</StrictMode> : list)
+    await waitFor(() => expect(answers).toHaveLength(strict ? 2 : 1))
+    const answer = async (read: number, value: unknown) => {
+      answers[read]?.answer(Array.isArray(value) ? { sessions: value, more: false } : value)
+      await answersArrive()
+    }
+    const deleted = (n: number) => act(() => requests.sessionDeleted(id(n)))
+    return { main, answers, answer, deleted, unmount }
+  }
+
+  it("drop it, and show the next in its place, before they are read again", async () => {
+    const { answers, answer, deleted } = await readingInTurn()
+    await answer(0, several(1, 12))
+    deleted(1)
+    expect(recentNames()).toEqual(named(2, 3, 4, 5, 6, 7, 8, 9, 10, 11))
+    await waitFor(() => expect(answers).toHaveLength(2))
+  })
+
+  it("show what is saved now once they are read again", async () => {
+    const { answers, answer, deleted } = await readingInTurn()
+    await answer(0, several(1, 10))
+    deleted(3)
+    expect(recentNames()).toHaveLength(TEN - 1)
+    await waitFor(() => expect(answers).toHaveLength(2))
+    await answer(1, [...several(1, 2), ...several(4, 11)])
+    expect(recentNames()).toEqual(named(1, 2, 4, 5, 6, 7, 8, 9, 10, 11))
+  })
+
+  it("keep the rest, and say nothing, when they can't be read again", async () => {
+    const { answers, answer, deleted } = await readingInTurn()
+    await answer(0, several(1, 3))
+    deleted(1)
+    await waitFor(() => expect(answers).toHaveLength(2))
+    await answer(1, fails({ _tag: "SessionsUnreadable", message: "Locked." }))
+    expect(recentNames()).toEqual(named(2, 3))
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("don't show it again when a read from before the delete answers last", async () => {
+    const { answers, answer, deleted } = await readingInTurn()
+    deleted(1)
+    await waitFor(() => expect(answers).toHaveLength(2))
+    await answer(1, several(2, 3))
+    await answer(0, several(1, 3))
+    expect(recentNames()).toEqual(named(2, 3))
+  })
+
+  it("show neither of two deleted in a row, though the read after the first answers last", async () => {
+    const { answers, answer, deleted } = await readingInTurn()
+    await answer(0, several(1, 4))
+    deleted(1)
+    await waitFor(() => expect(answers).toHaveLength(2))
+    deleted(2)
+    await waitFor(() => expect(answers).toHaveLength(3))
+    await answer(1, several(2, 4))
+    expect(recentNames()).toEqual(named(3, 4))
+    await answer(2, several(3, 4))
+    await answer(1, several(2, 4))
+    expect(recentNames()).toEqual(named(3, 4))
+  })
+
+  it.each([
+    ["once", false],
+    ["twice, as StrictMode mounts them", true],
+  ])("listen no more and log nothing once taken off the page, mounted %s", async (_, strict) => {
+    const logging = (["log", "warn", "error"] as const).map((level) => spyOn(console, level))
+    try {
+      const { main, answers, answer, deleted, unmount } = await readingInTurn(strict)
+      const first = answers.length
+      deleted(1)
+      await waitFor(() => expect(reads(main)).toBe(first + 1))
+      unmount()
+      await waitFor(() => expect(main.interrupted).toHaveLength(first + 1))
+      deleted(2)
+      for (const read of answers.keys()) await answer(read, several(1, 3))
+      expect(reads(main)).toBe(first + 1)
+      expect(logging.flatMap((level) => level.mock.calls)).toEqual([])
+    } finally {
+      for (const level of logging) level.mockRestore()
+    }
   })
 })
