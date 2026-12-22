@@ -999,7 +999,7 @@ describe("the saved state's schemas", () => {
       entered: "5d894f8721d4677c",
       markedDone: "1ff7f89240b7ae65",
       run: "cfc8bf02994a13ea",
-      owned: "d2c4db9ab468226f",
+      owned: "7569392b432bdb06",
       credential: "135eab362c0ea5ee",
       review: "b7afed120cf31e3f",
       ticks: "18b11b6ff0410685",
@@ -1491,9 +1491,11 @@ describe("the files a task that renders its output owns, saved", () => {
     expect([
       savedOwnedOf("/o", owned, false, new Map()),
       savedOwnedOf("/o", new Map(), true, new Map()),
+      savedOwnedOf("", new Map(), false, new Map(), true),
     ]).toEqual([
       { output: "/o", files: Array.from(owned) },
       { output: "/o", files: [], cut: true },
+      { output: "", files: [], agentChange: true },
     ])
   })
 
@@ -1563,6 +1565,7 @@ describe("the files a task that renders its output owns, saved", () => {
       savedOwnedOf("/o", four, false, new Map([keptOf("k")])),
       savedOwnedOf("/o", four, false, new Map(["k", "l", "m"].map(keptOf))),
       savedOwnedOf("/o", new Map(), false, new Map(["k", "l", "m"].map(keptOf))),
+      savedOwnedOf("/o", four, false, NONE, true),
     ]
     expect(
       cases.map((saved) => [
@@ -1577,6 +1580,7 @@ describe("the files a task that renders its output owns, saved", () => {
       [["a", "b"], ["k"], true, true],
       [[], ["k", "l"], true, true],
       [[], ["k", "l"], true, true],
+      [["a", "b", "c"], [], true, true],
     ])
   })
 })
@@ -2149,25 +2153,38 @@ describe("resuming a saved session", () => {
     expect(resume.runs).toEqual(new Map([[blockId("deploy"), DONE.payload]]))
   })
 
-  it("takes a task's saved ownership, and none from an ownership it cannot read, which leaves the block readable", async () => {
+  it("takes a task's saved ownership, and an agent's mark from one it cannot read, which leaves the block readable", async () => {
     const document = await documentOf(RESUMED_RUNBOOK)
     const OWNED: Saved = {
       kind: "owned",
       payload: { output: "/o", files: [["main.tf", "a".repeat(64)]] },
     }
     const read = resumeOf(document, savedSession([readEvent(document, "deploy", OWNED)]))
-    const unreadable = resumeOf(
-      document,
-      savedSession([
-        readEvent(document, "deploy", DONE),
-        { ...readEvent(document, "deploy", OWNED), content: { _tag: "Unreadable" } },
-      ]),
-    )
-    expect([read.owned, unreadable.owned, unreadable.runs, unreadable.resumed.problems]).toEqual([
+    const saved = readEvent(document, "deploy", OWNED)
+    const after = (change: Partial<SavedEvent>) =>
+      resumeOf(
+        document,
+        savedSession([readEvent(document, "deploy", DONE), { ...saved, ...change }]),
+      )
+    const unreadable = after({ content: { _tag: "Unreadable" } })
+    const newer = after({ version: 3, content: { _tag: "Newer" } })
+    const older = after({ version: 1 })
+    const marked = new Map([[blockId("deploy"), { output: "", files: [], agentChange: true }]])
+    expect<unknown>([read.owned, unreadable.owned, newer.owned, older.owned]).toEqual([
       new Map([[blockId("deploy"), OWNED.payload]]),
-      new Map(),
+      marked,
+      marked,
+      marked,
+    ])
+    expect(resumeOf(document, savedSession([readEvent(document, "deploy", DONE)])).owned.size).toBe(
+      0,
+    )
+    expect([unreadable.runs, unreadable.resumed.problems]).toEqual([
       new Map([[blockId("deploy"), DONE.payload]]),
       [],
+    ])
+    expect(newer.resumed.problems).toEqual([
+      { _tag: "NewerVersion", version: 3, blocks: [blockId("deploy")] },
     ])
   })
 
