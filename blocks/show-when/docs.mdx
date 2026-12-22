@@ -7,7 +7,7 @@ The `<ShowWhen>` block shows what's written inside it only while another block's
 ## Basic usage
 
 ```mdx
-<GitAuth id="git-auth" />
+<GitAuth id="git-auth" title="Sign in to Git" />
 
 <ShowWhen output="git_auth.GIT_PROVIDER" equals="github">
 
@@ -146,5 +146,5 @@ A step can name a `<ShowWhen>` by its `id`. It expects `success` when the block 
 - `showWhenBlock` can name any block that runs, and every such block takes it. Earlier versions took it on Command, Check and Finish, naming a Command, Check, Finish or Prerequisites.
 
 :::tip[See it in action]
-The [show-when feature demo](https://github.com/gruntwork-io/runbooks/tree/main/testdata/feature-demos/show-when) shows different steps for each choice of a command's output, and the [show-when-block demo](https://github.com/gruntwork-io/runbooks/tree/main/testdata/feature-demos/show-when-block) a block that shows after another one fails, each with a test for each case.
+The [show-when feature demo](https://github.com/gruntwork-io/runbooks/tree/main/testdata/feature-demos/show-when) shows different steps for each choice of a command's output, and the [after-a-failure runbook](https://github.com/gruntwork-io/runbooks/tree/main/blocks/show-when/testdata/after-a-failure) a block that shows after another one fails, each with a test for each case.
 :::

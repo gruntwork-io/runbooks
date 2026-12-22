@@ -185,7 +185,7 @@ steps:
 
 A block that runs past the `timeout` setting is cancelled and gets the status `timeout`. No `expect` value matches it, so the step fails. For `dependsOn` and `showWhenBlock`, it counts as `fail`.
 
-A block with `showWhenBlock`, or inside a `<ShowWhen>`, runs only while its condition holds, as it only shows then in the app. While it's hidden, a step that expects anything but `hidden` or `skip` fails, and a step that expects `hidden` fails once the block shows. In a test without `steps`, a hidden block passes as `hidden`. The [show-when-block demo runbook](https://github.com/gruntwork-io/runbooks/tree/main/testdata/feature-demos/show-when-block) tests both.
+A block with `showWhenBlock`, or inside a `<ShowWhen>`, runs only while its condition holds, as it only shows then in the app. While it's hidden, a step that expects anything but `hidden` or `skip` fails, and a step that expects `hidden` fails once the block shows. In a test without `steps`, a hidden block passes as `hidden`. The [after-a-failure runbook](https://github.com/gruntwork-io/runbooks/tree/main/blocks/show-when/testdata/after-a-failure) tests both.
 
 #### Block IDs
 

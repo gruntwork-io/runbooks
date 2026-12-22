@@ -13,6 +13,7 @@
   "references": [
     { "path": "../../blocks/core" },
     { "path": "../../packages/core" },
+    { "path": "../../packages/platform-node" },
     { "path": "../../blocks" }
   ],
   "include": ["**/*"]
