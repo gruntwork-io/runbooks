@@ -25,12 +25,15 @@ describe("ignoreHeldKey", () => {
     }
   })
 
-  it.each(["Shift", "Control", "Alt", "Meta", "CapsLock", "Fn"])("goes on after %s", (modifier) => {
-    ignoreHeldKey()
-    expect(press(modifier)).toBe(true)
-    expect(press("Enter", true)).toBe(false)
-    press("a")
-  })
+  it.each(["Shift", "Control", "Alt", "AltGraph", "Meta", "CapsLock", "Fn"])(
+    "goes on after %s",
+    (modifier) => {
+      ignoreHeldKey()
+      expect(press(modifier)).toBe(true)
+      expect(press("Enter", true)).toBe(false)
+      press("a")
+    },
+  )
 
   it("ends at a new press, which goes through with no release seen, also after two calls", () => {
     ignoreHeldKey()
