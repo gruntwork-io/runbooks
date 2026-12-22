@@ -929,6 +929,20 @@ describe("a session's watcher", () => {
     ])
   })
 
+  it("still sees a file saved after the second look", async () => {
+    const { result } = await withWatch(
+      Effect.gen(function* () {
+        const rb = yield* opened("notice")
+        yield* tick(SETTLES_IN)
+        yield* tick(DEBOUNCE)
+        yield* rb.write("/rb/deploy.sh", "echo deploy v2\n")
+        yield* tick(DEBOUNCE)
+        return (yield* rb.block("deploy")).filesOnDisk
+      }),
+    )
+    expect(result?.files).toMatchObject([{ path: "deploy.sh", change: "modified" }])
+  })
+
   it("reads nothing and logs nothing once a session is closed within a second of its watch being ready", async () => {
     const logged: Array<unknown> = []
     const capture = Logger.make<unknown, void>(({ message }) => {
