@@ -1605,6 +1605,39 @@ describe("auto-accept", () => {
       )
     })
 
+    it("still waits when a template hid the change and the session closed at once after it", async () => {
+      const machine = machineOf(through(HIDDEN))
+      await withEngine(
+        through(HIDDEN),
+        Effect.gen(function* () {
+          const rb = yield* written
+          yield* asAgent(rb.setIn("base", { name: "agent" }))
+          yield* rb.close
+        }),
+        AGENTS,
+        machine,
+      )
+      await withEngine(
+        through(HIDDEN),
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          const was = yield* rb.rendered()
+          yield* rb.setIn("base", { flag: "on" })
+          const held = yield* settled(rb, { _tag: "Rendered", version: was.version })
+          expect([held.waits, yield* rb.read("main.txt"), yield* rb.runs]).toEqual([
+            "agentChange",
+            "plain\n",
+            0,
+          ])
+          yield* rb.start(held.version)
+          yield* rb.wait
+          expect(yield* rb.read("main.txt")).toBe("agent\n")
+        }),
+        AGENTS,
+        machine,
+      )
+    })
+
     it("waits when the change was made while the value of an earlier one rendered", async () => {
       let gate: Deferred.Deferred<void> | undefined
       const reached = Effect.runSync(Deferred.make<void>())
@@ -5261,6 +5294,325 @@ describe("auto-accept", () => {
         machine,
       )
       expect<unknown>(seen).toEqual([waits, 0, "one\n"])
+    })
+  })
+
+  describe("an agent's change waiting when the session is closed", () => {
+    const AGENTS: SettingsChange = {
+      autoAccept: true,
+      editedFiles: "template",
+      agentAccess: true,
+      confirmAgentRuns: false,
+    }
+
+    const session = <A, E>(
+      machine: Machine,
+      use: (rb: Commands) => Effect.Effect<A, E, Engine | Caller | FileSystem | SettingsStore>,
+      settings: SettingsChange = AGENTS,
+    ) =>
+      withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          const result = yield* use(rb)
+          yield* rb.close
+          return result
+        }),
+        settings,
+        machine,
+      )
+
+    const generated = (rb: Commands) =>
+      Effect.gen(function* () {
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+      })
+
+    const marks = (machine: Machine) =>
+      genRows(machine, "owned").map(({ agentChange }) => agentChange)
+
+    const changesExtra = (rb: Commands) =>
+      Effect.gen(function* () {
+        const was = yield* rb.rendered()
+        yield* rb.set({ extra: "person" })
+        return yield* settled(rb, { _tag: "Rendered", version: was.version })
+      })
+
+    const waiting = async () => {
+      const machine = machineOf(RUNBOOK_TEXT)
+      await session(machine, (rb) =>
+        Effect.gen(function* () {
+          yield* generated(rb)
+          yield* asAgent(rb.set({ main: "agent" }))
+          yield* rb.rendered()
+        }),
+      )
+      expect(marks(machine)).toEqual([true])
+      return machine
+    }
+
+    it("still waits as the agent's, and the person's change of another field writes nothing of it", async () => {
+      const machine = await waiting()
+      await session(machine, (rb) =>
+        Effect.gen(function* () {
+          const held = yield* changesExtra(rb)
+          expect([held.waits, yield* rb.read("main.txt"), yield* rb.runs]).toEqual([
+            "agentChange",
+            "one\n",
+            0,
+          ])
+          expect(yield* rb.exists("extra.txt")).toBe(false)
+          yield* rb.start(held.version)
+          yield* rb.wait
+          expect([yield* rb.read("main.txt"), yield* rb.read("extra.txt")]).toEqual([
+            "agent\n",
+            "person\n",
+          ])
+        }),
+      )
+    })
+
+    it.each([
+      ["accepted", "Done"],
+      ["run", "Done"],
+      ["run that failed, writing no file", "Failed"],
+    ] as const)("is gone from the row once %s, and after opening again", async (how, ended) => {
+      const machine = await waiting()
+      await session(machine, (rb) =>
+        Effect.gen(function* () {
+          const next = yield* rb.rendered()
+          if (ended === "Failed") failNextRender = "It broke."
+          yield* how === "accepted" ? rb.start(next.version) : rb.start()
+          expect((yield* rb.wait).status._tag).toBe(ended)
+        }),
+      )
+      expect(marks(machine)).toEqual([undefined])
+      await session(machine, (rb) =>
+        Effect.gen(function* () {
+          const was = yield* rb.rendered()
+          yield* rb.set({ extra: "person" })
+          const next = yield* settled(rb, { _tag: "Rendered", version: was.version })
+          expect(next.waits).toBe(ended === "Done" ? undefined : "lastRunFailed")
+        }),
+      )
+    })
+
+    it("is kept for a block that wrote no file yet", async () => {
+      const machine = machineOf(RUNBOOK_TEXT)
+      await session(machine, (rb) =>
+        Effect.gen(function* () {
+          failNextRender = "It broke."
+          yield* rb.start()
+          yield* rb.wait
+          yield* rb.rendered()
+          yield* asAgent(rb.set({ main: "agent" }))
+        }),
+      )
+      expect(genRows(machine, "owned")).toEqual([{ output: "", files: [], agentChange: true }])
+      await session(machine, (rb) =>
+        Effect.gen(function* () {
+          const held = yield* changesExtra(rb)
+          expect([held.waits, yield* rb.exists("main.txt")]).toEqual(["agentChange", false])
+        }),
+      )
+    })
+
+    it("is kept for a block whose ownership is only seeded, which stays seeded", async () => {
+      const machine = machineOf(RUNBOOK_TEXT)
+      await savedWithout(machine, () => Effect.void)
+      await withEngine(
+        RUNBOOK_TEXT,
+        heldOpenRead((rb) => asAgent(rb.set({ main: "agent", extra: "" }))),
+        AGENTS,
+        machine,
+      )
+      expect(genRows(machine, "owned")).toEqual([{ output: "", files: [], agentChange: true }])
+      await session(machine, (rb) =>
+        Effect.gen(function* () {
+          const next = yield* rb.rendered()
+          expect([next.waits, rb.listed(next).map(([at]) => at), next.edited]).toEqual([
+            "agentChange",
+            ["extra.txt", "main.txt"],
+            2,
+          ])
+          expect(yield* rb.read("main.txt")).toBe("one\n")
+        }),
+      )
+    })
+
+    it("is kept for a reset block", async () => {
+      const machine = machineOf(RUNBOOK_TEXT)
+      await session(machine, (rb) =>
+        Effect.gen(function* () {
+          yield* generated(rb)
+          yield* rb.reset
+          yield* asAgent(rb.set({ main: "agent" }))
+          yield* rb.rendered()
+        }),
+      )
+      await session(machine, (rb) =>
+        Effect.gen(function* () {
+          const held = yield* changesExtra(rb)
+          expect([held.waits, yield* rb.read("main.txt"), yield* rb.runs]).toEqual([
+            "agentChange",
+            "one\n",
+            0,
+          ])
+        }),
+      )
+    })
+
+    it("is read as none from a row without it", async () => {
+      const machine = await waiting()
+      for (const row of machine.database.events()) {
+        if (row.block !== "gen" || row.kind !== "owned") continue
+        const { agentChange: _, ...owned } = JSON.parse(
+          Option.getOrThrow(testPlaintext(row.payload)),
+        )
+        machine.database.put({ ...row, payload: testCiphertext(JSON.stringify(owned)) })
+      }
+      await session(machine, (rb) =>
+        Effect.gen(function* () {
+          expect((yield* rb.rendered()).waits).toBe("noPersonChange")
+        }),
+      )
+    })
+
+    it.each([
+      ["damaged", "agentChange", { payload: new Uint8Array([0]) }],
+      ["refused by the schema", "agentChange", { payload: testCiphertext('{"output":1}') }],
+      ["of a newer version", "agentChange", { version: 3 }],
+      ["of an older version", "agentChange", { version: 1 }],
+      ["not there", undefined, undefined],
+    ] as const)("reads a row that is %s as waiting on %s", async (_, waits, change) => {
+      const machine = machineOf(RUNBOOK_TEXT)
+      await session(machine, generated)
+      for (const row of machine.database.events()) {
+        if (row.block !== "gen" || row.kind !== "owned") continue
+        if (change === undefined) machine.database.drop(row)
+        else machine.database.put({ ...row, ...change })
+      }
+      await session(machine, (rb) =>
+        Effect.gen(function* () {
+          const next = yield* changesExtra(rb)
+          expect([next.waits, yield* rb.exists("extra.txt")]).toEqual([waits, waits === undefined])
+        }),
+      )
+    })
+
+    // The database takes `writes` more rows and then nothing, and no file is copied from then on.
+    const stopping = (machine: Machine, writes: number) => {
+      let left = -1
+      const { database, files } = machine
+      return {
+        machine: {
+          database,
+          files: {
+            ...files,
+            copyFile: (from: string, to: string) =>
+              left === 0 ? Effect.never : files.copyFile(from, to),
+          },
+        },
+        stop: Effect.sync(() => {
+          left = writes
+          database.refuseEvent(() => {
+            left -= 1
+            if (left === 0) {
+              database.failing.add("putEvent")
+              database.failing.add("deleteEvent")
+            }
+            return false
+          })
+        }),
+        restart: () => database.failing.clear(),
+      }
+    }
+
+    const savedMain = (machine: Machine) =>
+      machine.database
+        .events()
+        .flatMap((row) =>
+          row.kind === "values" && row.block === "cfg"
+            ? [JSON.parse(Option.getOrThrow(testPlaintext(row.payload))).values.main]
+            : [],
+        )
+
+    it.each([1, 2])(
+      "saves no agent's value unmarked when the database stops after %i rows of the agent's change",
+      async (writes) => {
+        const machine = machineOf(RUNBOOK_TEXT)
+        const crash = stopping(machine, writes)
+        await session(crash.machine, (rb) =>
+          Effect.gen(function* () {
+            yield* generated(rb)
+            yield* crash.stop
+            yield* asAgent(rb.set({ main: "agent" }))
+          }),
+        )
+        crash.restart()
+        expect([marks(machine), JSON.stringify(savedMain(machine)).includes("agent")]).toEqual([
+          [true],
+          writes === 2,
+        ])
+        await session(machine, (rb) =>
+          Effect.gen(function* () {
+            yield* rb.set({ extra: "person" })
+            yield* rb.rendered()
+            yield* rb.confirm
+            expect([yield* rb.read("main.txt"), yield* rb.exists("extra.txt")]).toEqual([
+              "one\n",
+              false,
+            ])
+          }),
+        )
+      },
+    )
+
+    it.each([1, 2, 3, 4])(
+      "reopens no agent's value unwritten and unmarked under a Done run when the database stops after %i rows of the Accept",
+      async (writes) => {
+        const machine = machineOf(RUNBOOK_TEXT)
+        const crash = stopping(machine, writes)
+        await session(crash.machine, (rb) =>
+          Effect.gen(function* () {
+            yield* generated(rb)
+            yield* asAgent(rb.set({ main: "agent", extra: "new" }))
+            const next = yield* rb.rendered()
+            yield* crash.stop
+            yield* rb.start(next.version)
+            yield* writes > 2 ? Effect.asVoid(rb.wait) : Effect.yieldNow
+          }),
+        )
+        crash.restart()
+        const owned: ReadonlyArray<readonly [string, string]> = genRows(machine, "owned")[0].files
+        await session(machine, (rb) =>
+          Effect.gen(function* () {
+            const { status } = asTask(
+              yield* (yield* Engine).getBlock({ session: rb.session, block: blockId("gen") }),
+            )
+            const next = yield* rb.rendered()
+            const unwritten = (yield* rb.read("main.txt")) === "one\n"
+            expect(status._tag === "Done" && unwritten && next.waits !== "agentChange").toBe(false)
+            for (const [path] of owned) expect(yield* rb.exists(path)).toBe(true)
+          }),
+        )
+      },
+    )
+
+    it("saves no mark for a person's change that waits", async () => {
+      const machine = machineOf(RUNBOOK_TEXT)
+      await session(
+        machine,
+        (rb) =>
+          Effect.gen(function* () {
+            yield* generated(rb)
+            yield* rb.set({ main: "two" })
+            expect((yield* rb.rendered()).waits).toBe("autoAcceptOff")
+          }),
+        { ...AGENTS, autoAccept: false },
+      )
+      expect(marks(machine)).toEqual([undefined])
     })
   })
 })

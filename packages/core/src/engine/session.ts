@@ -1877,6 +1877,7 @@ interface SavedBlock {
   readonly run: RunState | null | undefined
   readonly wrote: Wrote | undefined
   readonly written: Written | null | undefined
+  readonly agentChange: boolean | undefined
   readonly credential: CredentialState | undefined
   readonly env: CredentialEnv | undefined
   readonly entered: EnteredOutputs | undefined
@@ -1898,6 +1899,7 @@ const NOTHING_SAVED: SavedBlock = {
   run: undefined,
   wrote: undefined,
   written: undefined,
+  agentChange: undefined,
   credential: undefined,
   env: undefined,
   entered: undefined,
@@ -2055,14 +2057,20 @@ function savedRunOf(run: Run): SavedRun {
   }
 }
 
-const savedWrittenOf = ({ output, files, cut, kept }: Owning): SavedOwned =>
-  savedOwnedOf(output, files, cut === true, kept)
+/** An ownership with no output owns nothing: its row is there for the agent's mark. */
+const savedWrittenOf = (written: Written | null, agentChange: boolean): SavedOwned | undefined => {
+  if (written !== null && "output" in written) {
+    const { output, files, cut, kept } = written
+    return savedOwnedOf(output, files, cut === true, kept, agentChange)
+  }
+  return agentChange ? savedOwnedOf("", NOTHING_OWNED, false, NOTHING_KEPT, agentChange) : undefined
+}
 
 const restoredWritten = (
   saved: SavedOwned | undefined,
   files: ReadonlyMap<string, FileChange["change"]>,
 ): Written =>
-  saved === undefined
+  saved === undefined || saved.output === ""
     ? { seeded: Array.from(files, ([file, change]) => (change === "deleted" ? [] : [file])).flat() }
     : {
         output: saved.output,
@@ -2864,6 +2872,14 @@ const openSession = Effect.fnUntraced(function* (
       const owned = resume?.owned.get(slot.id)
       record.run = restoredRun(slot, saved, owned)
       record.wrote = restoredWrote(saved, owned)
+      if (owned?.agentChange === true)
+        record.readsChanged = {
+          seen: "",
+          sources: [],
+          repository: undefined,
+          signIns: new Map(),
+          by: new Set<Origin>(["agent"]),
+        }
     }
   }
 
@@ -2990,6 +3006,7 @@ const openSession = Effect.fnUntraced(function* (
               if (back !== undefined) record.blocks.delete(back.index)
             },
           )
+        let marks = writes.length
         for (const slot of slots) {
           if (blockIndices.get(slot.id) !== slot.index) continue
           const last = record.blocks.get(slot.index) ?? NOTHING_SAVED
@@ -3030,13 +3047,21 @@ const openSession = Effect.fnUntraced(function* (
             )
           const written =
             (run === undefined ? records.get(slot.index)?.wrote?.written : run.written) ?? null
-          if (slot.node.class === "task" && written !== last.written)
+          const agentChange = records.get(slot.index)?.readsChanged?.by.has("agent") === true
+          if (
+            slot.node.class === "task" &&
+            (written !== last.written || agentChange !== last.agentChange)
+          ) {
+            const owned = savedWrittenOf(written, agentChange)
             write(
-              written === null || "seeded" in written
+              owned === undefined
                 ? saver.drop(slot.id, "owned")
-                : saver.put(slot.id, { kind: "owned", payload: savedWrittenOf(written) }, files),
-              mark({ written }),
+                : saver.put(slot.id, { kind: "owned", payload: owned }, files),
+              mark({ written, agentChange }),
             )
+            // Before any value, so a crash between two writes saves no agent's value unmarked.
+            if (agentChange) writes.splice(marks++, 0, ...writes.splice(-1))
+          }
           const entered = records.get(slot.index)?.entered
           if (entered !== last.entered)
             write(

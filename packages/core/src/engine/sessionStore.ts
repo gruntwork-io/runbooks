@@ -157,6 +157,8 @@ export const SavedOwned = Schema.Struct({
   files: droppingBad(OwnedPair),
   kept: Schema.optionalKey(droppingBad(KeptTriple)),
   cut: Schema.optionalKey(Schema.Literal(true)),
+  /** An agent's change to what the block reads waits for the person. */
+  agentChange: Schema.optionalKey(Schema.Literal(true)),
 })
 export type SavedOwned = typeof SavedOwned.Type
 
@@ -165,9 +167,12 @@ export function savedOwnedOf(
   files: ReadonlyMap<string, string>,
   cut: boolean,
   kept: ReadonlyMap<string, Sides>,
+  agentChange = false,
 ): SavedOwned {
+  const mark = agentChange ? { agentChange: true as const } : {}
   const room =
-    MAX_SAVED_PAYLOAD_CHARS - JSON.stringify({ output, files: [], kept: [], cut: true }).length
+    MAX_SAVED_PAYLOAD_CHARS -
+    JSON.stringify({ output, files: [], kept: [], cut: true, ...mark }).length
   const keeps: Array<[string, string, string]> = []
   let chars = 0
   for (const [at, { rendered, disk }] of kept) {
@@ -186,8 +191,12 @@ export function savedOwnedOf(
     files: owned,
     ...(keeps.length === 0 ? {} : { kept: keeps }),
     ...(cut || owned.length < files.size || keeps.length < kept.size ? { cut: true as const } : {}),
+    ...mark,
   }
 }
+
+/** Who changed what an unreadable ownership's block reads is unknown, so it waits. */
+const UNREADABLE_OWNED: SavedOwned = { output: "", files: [], agentChange: true }
 
 export const SavedRun = Schema.Union([
   Schema.TaggedStruct("Submitted", {}),
@@ -476,12 +485,20 @@ export function resumeOf(document: RunbookDocument, saved: SavedSession): Resume
       continue
     }
     const { content } = event
+    if (
+      event.kind === "owned" &&
+      (content._tag !== "Read" || event.version < SAVED_SESSION_VERSION)
+    ) {
+      owned.set(block, UNREADABLE_OWNED)
+      if (content._tag === "Newer") add(newer, event.version, block)
+      continue
+    }
     if (content._tag === "Newer") {
       add(newer, event.version, block)
       continue
     }
     if (content._tag === "Unreadable") {
-      if (event.kind !== "owned") unreadable.add(block)
+      unreadable.add(block)
       continue
     }
     const { saved: state } = content
