@@ -1948,6 +1948,68 @@ describe("a login made from a sensitive output of another block", () => {
     expectNoKeyInEvents()
   })
 
+  const FAILS_NAMING_THE_KEY: NonNullable<ScriptedProvider["signIn"]> = () =>
+    Stream.fail(credentialError("accessDenied", "No access for user keys-SECRET."))
+  const MASKED_FAILURE = { lastError: { message: "No access for user <redacted>." } }
+
+  it("stays masked in the error of a switch's failed sign-in when the login itself doesn't name it", async () => {
+    const provider = () => ({
+      ...gitNamingItsKey(FAILS_NAMING_THE_KEY)(),
+      detect: () => found(atHost("octocat", "github.com"), "keys"),
+    })
+    await withGit(provider, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.run("keys")
+        yield* rb.until("git", "Found")
+        yield* rb.act("git", { _tag: "Confirm" })
+        yield* rb.until("git", "Ready")
+        yield* rb.reset("keys")
+        yield* switchTo(rb, "gitlab.com")
+        yield* rb.until("git", "SigningIn")
+        expect(yield* rb.until("git", "Switching")).toMatchObject(MASKED_FAILURE)
+      }),
+    )
+    expectNoKeyInEvents()
+  })
+
+  it("stays masked in the error of a sign-in from Expired that asks for its host first", async () => {
+    let lapsed = false
+    const provider = () => ({
+      ...gitNamingItsKey(FAILS_NAMING_THE_KEY)(),
+      detect: () => found(atHost("octocat", "github.com"), "keys"),
+      env: Effect.suspend(() =>
+        lapsed
+          ? Effect.fail(credentialError("expired", "The session ended."))
+          : Effect.succeed(cloudEnv("tok-SECRET")),
+      ),
+    })
+    await withCloud(
+      runbookOf(
+        KEYS,
+        '<GitLogin id="git" />',
+        '<Run id="deploy" command="deploy" envFrom={["git"]} />',
+      ),
+      { git: provider },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.run("keys")
+          yield* rb.until("git", "Found")
+          yield* rb.act("git", { _tag: "Confirm" })
+          yield* rb.until("git", "Ready")
+          yield* rb.reset("keys")
+          lapsed = true
+          yield* rb.run("deploy")
+          yield* rb.until("git", "Expired")
+          yield* rb.act("git", { _tag: "SignIn", method: "token", fields: {} })
+          yield* rb.until("git", "ChoosingTarget")
+          yield* rb.act("git", { _tag: "ChooseTarget", level: "host", id: "gitlab.com" })
+          expect(yield* rb.until("git", "SignedOut")).toMatchObject(MASKED_FAILURE)
+        }),
+      { blocks: { GitLogin: gitFromKeys } },
+    )
+    expectNoKeyInEvents()
+  })
+
   it("stays masked in the error of a run whose provider answers only after SignOut ended the login", async () => {
     const answer = Deferred.makeUnsafe<CredentialEnv, CredentialError>()
     const asked = Deferred.makeUnsafe<void>()
