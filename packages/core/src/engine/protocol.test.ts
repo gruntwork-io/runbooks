@@ -2361,6 +2361,7 @@ describe("engine protocol", () => {
         instructionMode: false,
         runbookWidth: null,
         askAboutGeneratedFiles: true,
+        autoAccept: false,
         caBundleFile: "/etc/corp/ca.pem",
         proxy: null,
         agentAccess: false,

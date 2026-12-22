@@ -1,10 +1,11 @@
 import { describe, expect, it } from "bun:test"
+import { createHash } from "node:crypto"
 import { Effect, Layer, Option, Schema, Stream } from "effect"
 import { LIMITS, NextFiles, type NextFile } from "../../engine/protocol.ts"
 import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
 import { caseFoldingFileSystem } from "../../test-utils/CaseFoldingFileSystem.ts"
 import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
-import { digestFiles, type NextFilesRead, readNextFiles } from "./nextFiles.ts"
+import { type NextFilesRead, type Owned, readNextFiles } from "./nextFiles.ts"
 
 const RENDERED = "/tmp/runbooks-next-1"
 const OUTPUT = "/work/s1/generated"
@@ -28,16 +29,19 @@ const fileSystem = (folders: Folders) =>
     ),
   )
 
-const readOn = (
-  fs: FileSystemShape,
-  previous: ReadonlyArray<string> = [],
-): Promise<NextFilesRead> =>
+const sha256 = (content: string | Uint8Array) => createHash("sha256").update(content).digest("hex")
+
+const owns = (files: Record<string, string>): Owned =>
+  new Map(Object.entries(files).map(([at, content]) => [at, sha256(content)]))
+
+const NONE: Owned = new Map()
+
+const readOn = (fs: FileSystemShape, owned: Owned = NONE): Promise<NextFilesRead> =>
   Effect.runPromise(
-    readNextFiles(RENDERED, OUTPUT, previous).pipe(Effect.provide(Layer.succeed(FileSystem, fs))),
+    readNextFiles(RENDERED, OUTPUT, owned).pipe(Effect.provide(Layer.succeed(FileSystem, fs))),
   )
 
-const read = (folders: Folders, previous: ReadonlyArray<string> = []) =>
-  readOn(fileSystem(folders), previous)
+const read = (folders: Folders, owned: Owned = NONE) => readOn(fileSystem(folders), owned)
 
 const listed = (next: NextFilesRead) =>
   next.files.map((file) => [file.path, file.change, file.diff._tag])
@@ -51,6 +55,7 @@ const decodes = (next: NextFilesRead) =>
     folder: OUTPUT,
     files: next.files,
     total: next.total,
+    ...(next.edited.length === 0 ? {} : { edited: next.edited.length }),
   })
 
 describe("a task's next files", () => {
@@ -69,7 +74,12 @@ describe("a task's next files", () => {
           "theirs.txt": "kept\n",
         },
       },
-      ["main.tf", "README.md", "old.tf", "never-there.tf"],
+      owns({
+        "main.tf": 'region = "us-east-1"\nname = "vpc"\n',
+        "README.md": "# VPC\n",
+        "old.tf": "gone\n",
+        "never-there.tf": "x\n",
+      }),
     )
     expect(listed(next)).toEqual([
       ["main.tf", "modified", "Lines"],
@@ -89,7 +99,16 @@ describe("a task's next files", () => {
     expect(lines(next.files[1])).toEqual(["deletion gone"])
     expect(lines(next.files[2])).toEqual(["addition output {}"])
     expect(next.removed).toEqual(["old.tf"])
-    expect(next.overwrites).toEqual(["main.tf", "old.tf"])
+    expect(next.writes).toEqual(["main.tf", "vpc/outputs.tf"])
+    expect(next.edited).toEqual([])
+    expect(next.files.some((file) => file.edited === true)).toBe(false)
+    expect(next.rendered).toEqual(
+      owns({
+        "main.tf": 'region = "eu-west-1"\nname = "vpc"\n',
+        "vpc/outputs.tf": "output {}\n",
+        "README.md": "# VPC\n",
+      }),
+    )
     expect(next.total).toBe(3)
     expect(decodes(next).files).toEqual(next.files)
   })
@@ -98,31 +117,36 @@ describe("a task's next files", () => {
     const readFolding = (
       rendered: Record<string, string>,
       output: Record<string, string>,
-      previous: ReadonlyArray<string>,
+      owned: Owned,
       folds = true,
     ) => {
       const files = { ...under(RENDERED, rendered), ...under(OUTPUT, output) }
       const folders = [RENDERED, OUTPUT]
       return readOn(
         folds ? caseFoldingFileSystem(files, folders) : testFileSystem(files, folders),
-        previous,
+        owned,
       )
     }
 
-    it("lists a file the render gives under other letters as the one it writes over, not also as one it removes", async () => {
-      const next = await readFolding({ "README.txt": "new\n" }, { "readme.txt": "old\n" }, [
-        "readme.txt",
-      ])
+    it("lists a file the render gives under other letters as the one it writes over, not also as one it removes, and as one the block never wrote", async () => {
+      const next = await readFolding(
+        { "README.txt": "new\n" },
+        { "readme.txt": "old\n" },
+        owns({ "readme.txt": "old\n" }),
+      )
       expect(listed(next)).toEqual([["README.txt", "modified", "Lines"]])
-      expect([next.removed, next.overwrites, next.total]).toEqual([[], ["README.txt"], 1])
+      expect([next.removed, next.writes, next.total]).toEqual([[], ["README.txt"], 1])
+      expect(next.edited).toEqual(["README.txt"])
     })
 
     it("tells a name written decomposed from the one composed, as the one file it is", async () => {
       const composed = "caf\u00e9.txt"
       const decomposed = "cafe\u0301.txt"
-      const next = await readFolding({ [composed]: "new\n" }, { [decomposed]: "old\n" }, [
-        decomposed,
-      ])
+      const next = await readFolding(
+        { [composed]: "new\n" },
+        { [decomposed]: "old\n" },
+        owns({ [decomposed]: "old\n" }),
+      )
       expect(listed(next)).toEqual([[composed, "modified", "Lines"]])
       expect(next.removed).toEqual([])
     })
@@ -131,7 +155,7 @@ describe("a task's next files", () => {
       const apart = await readFolding(
         { "README.txt": "new\n" },
         { "readme.txt": "old\n", "other.txt": "o\n" },
-        ["readme.txt", "other.txt"],
+        owns({ "readme.txt": "old\n", "other.txt": "o\n" }),
         false,
       )
       expect(listed(apart)).toEqual([
@@ -142,7 +166,7 @@ describe("a task's next files", () => {
       const folding = await readFolding(
         { "README.txt": "new\n" },
         { "readme.txt": "old\n", "other.txt": "o\n" },
-        ["readme.txt", "other.txt"],
+        owns({ "readme.txt": "old\n", "other.txt": "o\n" }),
       )
       expect(listed(folding)).toEqual([
         ["README.txt", "modified", "Lines"],
@@ -154,13 +178,24 @@ describe("a task's next files", () => {
 
   it("lists nothing when every file is there as the run would write it and it removes none", async () => {
     const same = { "main.tf": "a\n", "sub/b.txt": "b" }
-    const next = await read({ rendered: same, output: same }, ["main.tf", "sub/b.txt"])
-    expect(next).toEqual({ files: [], total: 0, removed: [], overwrites: [], disk: next.disk })
+    const next = await read({ rendered: same, output: same }, owns(same))
+    expect(next).toEqual({
+      files: [],
+      total: 0,
+      writes: [],
+      removed: [],
+      edited: [],
+      rendered: owns(same),
+      disk: next.disk,
+    })
     expect(decodes(next).files).toEqual([])
   })
 
   it("lists a file as changed whose line endings alone differ, every line context, as the run writes it over", async () => {
-    const next = await read({ rendered: { "a.txt": "x\n" }, output: { "a.txt": "x\r\n" } })
+    const next = await read(
+      { rendered: { "a.txt": "x\n" }, output: { "a.txt": "x\r\n" } },
+      owns({ "a.txt": "x\r\n" }),
+    )
     expect(next.files).toEqual([
       {
         path: "a.txt",
@@ -172,25 +207,67 @@ describe("a task's next files", () => {
     ])
   })
 
-  it("tells a person's edit in the output folder: the read after it lists it, as the run would write over it, and its digest differs", async () => {
+  it("tells a person's edit in the output folder: the read after it lists it as edited, as the run would write over it, and its disk differs", async () => {
     const fs = fileSystem({
       rendered: { "main.tf": "region = eu\n" },
       output: { "main.tf": "region = us\n" },
     })
-    const before = await readOn(fs, ["main.tf"])
-    expect(await readOn(fs, ["main.tf"])).toEqual(before)
+    const owned = owns({ "main.tf": "region = us\n" })
+    const before = await readOn(fs, owned)
+    expect(await readOn(fs, owned)).toEqual(before)
+    expect(before.edited).toEqual([])
     await Effect.runPromise(fs.writeFile(`${OUTPUT}/main.tf`, "region = us\n# mine\n"))
-    const after = await readOn(fs, ["main.tf"])
+    const after = await readOn(fs, owned)
     expect(after.disk).not.toBe(before.disk)
     expect(lines(after.files[0])).toEqual([
       "deletion region = us",
       "deletion # mine",
       "addition region = eu",
     ])
+    expect([after.edited, after.files[0]?.edited]).toEqual([["main.tf"], true])
+    expect(decodes(after).edited).toBe(1)
+    await Effect.runPromise(fs.writeFile(`${OUTPUT}/main.tf`, "region = us\n"))
+    expect((await readOn(fs, owned)).edited).toEqual([])
     await Effect.runPromise(fs.rm(`${OUTPUT}/main.tf`))
-    const removed = await readOn(fs, ["main.tf"])
+    const removed = await readOn(fs, owned)
     expect(listed(removed)).toEqual([["main.tf", "created", "Lines"]])
+    expect([removed.edited, removed.files[0]?.edited]).toEqual([[], undefined])
     expect(removed.disk).not.toBe(after.disk)
+  })
+
+  it("lists as edited each file there the block did not write as it is now: one a person changed, one the render no longer gives that a person changed, and one the block never wrote", async () => {
+    const next = await read(
+      {
+        rendered: { "mine.tf": "render\n", "theirs.tf": "render\n", "same.tf": "render\n" },
+        output: {
+          "mine.tf": "changed by a person\n",
+          "theirs.tf": "there before the block\n",
+          "same.tf": "as written\n",
+          "gone.tf": "changed too\n",
+          "old.tf": "as written\n",
+        },
+      },
+      owns({
+        "mine.tf": "as written\n",
+        "same.tf": "as written\n",
+        "gone.tf": "as written\n",
+        "old.tf": "as written\n",
+      }),
+    )
+    expect(listed(next)).toEqual([
+      ["gone.tf", "deleted", "Lines"],
+      ["mine.tf", "modified", "Lines"],
+      ["old.tf", "deleted", "Lines"],
+      ["same.tf", "modified", "Lines"],
+      ["theirs.tf", "modified", "Lines"],
+    ])
+    expect(next.edited).toEqual(["gone.tf", "mine.tf", "theirs.tf"])
+    expect(next.files.map((file) => file.edited === true)).toEqual([true, true, false, false, true])
+    expect([next.writes, next.removed]).toEqual([
+      ["mine.tf", "same.tf", "theirs.tf"],
+      ["gone.tf", "old.tf"],
+    ])
+    expect(decodes(next).edited).toBe(3)
   })
 
   it("compares a file past `maxNextFileBytes` by its hash: one the same is not listed, one that differs is, with no lines", async () => {
@@ -265,7 +342,7 @@ describe("a task's next files", () => {
         isContainedInReal: (at, folder) =>
           outside.has(at) ? Effect.succeed(false) : fs.isContainedInReal(at, folder),
       },
-      ["away.tf", "old"],
+      owns({ "away.tf": "x", old: "x" }),
     )
     expect(next.files).toEqual([
       {
@@ -274,6 +351,7 @@ describe("a task's next files", () => {
         additions: 0,
         deletions: 0,
         diff: { _tag: "Unreadable", reason: "It is not a file." },
+        edited: true,
       },
       {
         path: "gone.tf",
@@ -288,9 +366,12 @@ describe("a task's next files", () => {
         additions: 0,
         deletions: 0,
         diff: { _tag: "Unreadable", reason: "It leads outside its folder." },
+        edited: true,
       },
     ])
     expect(next.removed).toEqual([])
+    // One it can't read there is none the block wrote as it is: only a person writes over it.
+    expect(next.edited).toEqual(["folder.tf", "linked.tf"])
   })
 
   it("writes no link the render gave, so it lists none", async () => {
@@ -312,30 +393,6 @@ describe("a task's next files", () => {
     expect(listed(next)).toEqual([["a.txt", "created", "Lines"]])
   })
 
-  it("digests files, a render's equal to the output folder's it was written to, until a file there changes, goes or comes", async () => {
-    const fs = fileSystem({
-      rendered: { "main.tf": "a\n", "sub/b.txt": "b" },
-      output: { "main.tf": "a\n", "sub/b.txt": "b" },
-    })
-    const digest = (folder: string, paths: ReadonlyArray<string>) =>
-      Effect.runPromise(
-        digestFiles(folder, paths).pipe(Effect.provide(Layer.succeed(FileSystem, fs))),
-      )
-    const paths = ["sub/b.txt", "main.tf", "gone.tf"]
-    const written = await digest(RENDERED, paths)
-    expect(await digest(OUTPUT, [...paths].reverse())).toBe(written)
-    expect(await digest(OUTPUT, ["main.tf"])).not.toBe(written)
-    await Effect.runPromise(fs.writeFile(`${OUTPUT}/gone.tf`, "mine"))
-    expect(await digest(OUTPUT, paths)).not.toBe(written)
-    await Effect.runPromise(fs.rm(`${OUTPUT}/gone.tf`))
-    expect(await digest(OUTPUT, paths)).toBe(written)
-    await Effect.runPromise(fs.writeFile(`${OUTPUT}/sub/b.txt`, "b2"))
-    expect(await digest(OUTPUT, paths)).not.toBe(written)
-    await Effect.runPromise(fs.writeFile(`${OUTPUT}/sub/b.txt`, "b"))
-    await Effect.runPromise(fs.rm(`${OUTPUT}/main.tf`))
-    expect(await digest(OUTPUT, paths)).not.toBe(written)
-  })
-
   describe("is bounded", () => {
     it("listing the first `maxNextFiles` by path, and counting them all", async () => {
       const rendered = Object.fromEntries(
@@ -348,16 +405,17 @@ describe("a task's next files", () => {
       expect(all.files).toHaveLength(LIMITS.maxNextFiles)
       expect(all.files.at(-1)?.path).toBe(`f${String(LIMITS.maxNextFiles - 1).padStart(4, "0")}`)
       expect(all.total).toBe(LIMITS.maxNextFiles + 2)
-      expect(all.overwrites).toEqual([])
+      expect([all.writes.length, all.edited]).toEqual([LIMITS.maxNextFiles + 2, []])
       const over = await read({
         rendered,
         output: Object.fromEntries(Object.keys(rendered).map((at) => [at, "y"])),
       })
-      expect([over.files.length, over.overwrites.length]).toEqual([
+      expect([over.files.length, over.edited.length]).toEqual([
         LIMITS.maxNextFiles,
         LIMITS.maxNextFiles + 2,
       ])
-      expect(over.overwrites.at(-1)).toBe(`f${String(LIMITS.maxNextFiles + 1).padStart(4, "0")}`)
+      expect(over.edited.at(-1)).toBe(`f${String(LIMITS.maxNextFiles + 1).padStart(4, "0")}`)
+      expect(decodes(over).edited).toBe(LIMITS.maxNextFiles + 2)
       expect(decodes(all).total).toBe(LIMITS.maxNextFiles + 2)
     })
 
@@ -438,7 +496,7 @@ describe("a task's next files", () => {
       )
       const failed = await Effect.runPromise(
         Effect.flip(
-          readNextFiles(RENDERED, OUTPUT, []).pipe(
+          readNextFiles(RENDERED, OUTPUT, NONE).pipe(
             Effect.provide(Layer.succeed(FileSystem, { ...fs, walk: () => many })),
           ),
         ),

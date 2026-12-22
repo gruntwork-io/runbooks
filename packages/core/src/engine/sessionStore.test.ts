@@ -41,6 +41,7 @@ import {
   MAX_SAVED_FILES_CHARS,
   MAX_SAVED_LOG_CHARS,
   MAX_SAVED_LOG_LINES,
+  MAX_SAVED_OWNED_CHARS,
   MAX_SAVED_PAYLOAD_CHARS,
   MAX_SAVED_REVIEWED_CHARS,
   MAX_SAVED_PLAN_CHARS,
@@ -60,6 +61,8 @@ import {
   SavedRun,
   SavedValues,
   savedFilesOf,
+  SavedOwned,
+  savedOwnedOf,
   savedLogOf,
   SavedReview,
   SavedTicks,
@@ -995,7 +998,7 @@ describe("the saved state's schemas", () => {
       values: "fd67b3080ea25d3f",
       entered: "5d894f8721d4677c",
       markedDone: "1ff7f89240b7ae65",
-      run: "299742a4ce545fab",
+      run: "c82da4f8a869a8a7",
       credential: "135eab362c0ea5ee",
       review: "b7afed120cf31e3f",
       ticks: "18b11b6ff0410685",
@@ -1270,7 +1273,6 @@ describe("the rows version 2 saved", () => {
           plan: "p",
           files: [{ path: "/a", change: "modified" }],
           filesTruncated: true,
-          written: { output: "o", digest: "d" },
         },
       },
       {
@@ -1327,8 +1329,13 @@ describe("the rows version 2 saved", () => {
     ],
   }
 
-  const savedOf = (kind: SavedKind, { json, run }: Golden): Saved =>
-    run === undefined ? ({ kind, payload: parsed(json) } as Saved) : { kind: "run", payload: run }
+  const savedOf = (kind: SavedKind, { json, run }: Golden): Saved => {
+    if (run !== undefined) return { kind: "run", payload: run }
+    const payload = parsed(json) as Record<string, unknown>
+    if (kind !== "run") return { kind, payload } as Saved
+    const { written: _, ...owning } = payload
+    return { kind, payload: owning } as Saved
+  }
 
   const readBack = async (kind: SavedKind, rows: ReadonlyArray<Golden>) => {
     const database = memorySessionDatabase()
@@ -1441,6 +1448,89 @@ describe("the files a run touched, saved", () => {
       files: four,
       filesTruncated: true,
     })
+  })
+})
+
+describe("the files a task that renders its output owns, saved", () => {
+  const hash = (letter: string) => letter.repeat(64)
+
+  it("are each file and the hash of what the block wrote, in its order, which a resumed session reads back", () => {
+    const owned = new Map([
+      ["main.tf", hash("a")],
+      ["sub/vars.tf", hash("b")],
+    ])
+    const saved = savedOwnedOf("/work/s1/generated", owned)
+    expect(saved).toEqual({
+      output: "/work/s1/generated",
+      files: [
+        { path: "main.tf", hash: hash("a") },
+        { path: "sub/vars.tf", hash: hash("b") },
+      ],
+    })
+    expect(Schema.decodeUnknownSync(SavedOwned)(JSON.parse(JSON.stringify(saved)))).toEqual(saved)
+    expect(
+      Schema.decodeUnknownSync(SavedOwned)({
+        output: "/work/s1/generated",
+        files: [{ path: "a", hash: "x" }, ...saved.files],
+      }),
+    ).toEqual(saved)
+  })
+
+  it("drop, read back in a run, each entry that isn't a path and a SHA-256 hash, and read an ownership that isn't one as none, keeping the rest of the run", async () => {
+    const run = `"_tag":"Done","outcome":"warning","outputs":[{"key":"k","value":"v","sensitive":false}],"env":{},"repository":null,"log":{"omitted":2,"lines":[{"stream":"stdout","text":"done","at":"1970-01-02T00:00:00.000Z"}]}`
+    const owned = [
+      `{"output":"/o","files":[{"path":"a","hash":"x"},{"path":"b","hash":"${hash("b")}"},7,{"path":3,"hash":"${hash("c")}"},{"path":"d","hash":"${hash("d")}"}]}`,
+      '"/o"',
+      '{"output":5,"files":[]}',
+      '{"output":"/o"}',
+    ]
+    const database = memorySessionDatabase()
+    await withStore(keep(), { database })
+    owned.forEach((json, n) =>
+      database.put(
+        row({ block: `row${n}`, kind: "run", payload: testCiphertext(`{${run},"owned":${json}}`) }),
+      ),
+    )
+    const { result } = await withStore(
+      Effect.flatMap(SessionStore, (store) => Effect.map(store.latest(RUNBOOK), resumable)),
+      { database },
+    )
+    const events = Option.isSome(result) ? result.value.events : []
+    const rest = {
+      _tag: "Done",
+      outcome: "warning",
+      outputs: [{ key: "k", value: "v", sensitive: false }],
+      env: {},
+      repository: null,
+      log: {
+        omitted: 2,
+        lines: [
+          { stream: "stdout", text: "done", at: DateTime.makeUnsafe("1970-01-02T00:00:00.000Z") },
+        ],
+      },
+    }
+    const kept = {
+      output: "/o",
+      files: [
+        { path: "b", hash: hash("b") },
+        { path: "d", hash: hash("d") },
+      ],
+    }
+    expect<unknown>(
+      owned.map((_, n) => events.find(({ block }) => block === `row${n}`)?.content),
+    ).toEqual([
+      { _tag: "Read", saved: { kind: "run", payload: { ...rest, owned: kept } } },
+      ...owned.slice(1).map(() => ({ _tag: "Read", saved: { kind: "run", payload: rest } })),
+    ])
+  })
+
+  it(`keep the first that come to at most ${MAX_SAVED_OWNED_CHARS} characters of JSON: to a resumed session, the rest are files the block never wrote`, () => {
+    const saved = JSON.stringify({ path: "", hash: hash("a") }).length + 1
+    const quarter = (c: string) => [c.repeat(MAX_SAVED_OWNED_CHARS / 4 - saved), hash(c)] as const
+    const four = new Map(["a", "b", "c", "d"].map(quarter))
+    expect(savedOwnedOf("/o", four).files).toHaveLength(4)
+    const five = new Map([...four, ["e", hash("e")]])
+    expect(savedOwnedOf("/o", five).files.map(({ path }) => path)).toEqual(Array.from(four.keys()))
   })
 })
 
