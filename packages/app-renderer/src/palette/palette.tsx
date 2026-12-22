@@ -36,6 +36,9 @@ export function CommandPalette({ commands }: { readonly commands: WindowCommands
       showCloseButton={false}
       shouldFilter={false}
       onKeyDownCapture={(event) => revealBeforeRunning(event, pressRevealed)}
+      onMouseDown={(event) => {
+        if (!(event.target instanceof HTMLInputElement)) event.preventDefault()
+      }}
       {...FIND_IGNORE}
       {...FIND_BAR_WAITS}
     >
@@ -127,8 +130,25 @@ function PaletteBody({ commands }: { readonly commands: WindowCommands }) {
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
 
-  // cmdk can leave no row highlighted, and only its own keys also tell the input which row is.
-  // Sent from the input, so window listeners don't take it for a key that scrolls the page.
+  useEffect(() => {
+    const list = listRef.current
+    const field = inputRef.current
+    if (list === null || field === null) return
+    const attribute = "aria-activedescendant"
+    const name = () => {
+      const row = list.querySelector(HIGHLIGHTED)
+      if (row === null) field.removeAttribute(attribute)
+      // Writing the id it holds would be observed again, without end.
+      else if (field.getAttribute(attribute) !== row.id) field.setAttribute(attribute, row.id)
+    }
+    const drawn = new MutationObserver(name)
+    drawn.observe(list, { subtree: true, childList: true, attributeFilter: ["aria-selected"] })
+    drawn.observe(field, { attributeFilter: [attribute] })
+    name()
+    return () => drawn.disconnect()
+  }, [])
+
+  // cmdk can leave no row highlighted. From the input, window listeners don't read it as scrolling.
   useEffect(() => {
     if (listRef.current?.querySelector(HIGHLIGHTED)) return
     inputRef.current?.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }))
