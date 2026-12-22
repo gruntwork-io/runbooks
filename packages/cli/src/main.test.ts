@@ -421,3 +421,85 @@ describe("stopping runbooks test", () => {
       expect(readdirSync(path.join(folder.path, "tmp"))).toEqual([])
     }, 60_000)
 })
+
+describe("stopping runbooks test at once, in the middle of a step", () => {
+  const TESTDATA = path.resolve(import.meta.dirname, "../../../blocks")
+  const started: Array<{ readonly cli: ChildProcess; readonly held: () => ReadonlyArray<number> }> =
+    []
+
+  afterEach(() => {
+    for (const { cli, held } of started.splice(0))
+      for (const pid of [...held(), ...(cli.exitCode === null ? [cli.pid!] : [])])
+        try {
+          process.kill(pid, "SIGKILL")
+        } catch {}
+  })
+
+  const until = async (what: string, holds: () => boolean) => {
+    const by = Date.now() + 30_000
+    while (!holds()) {
+      if (Date.now() > by) throw new Error(`Gave up after 30 s waiting for ${what}.`)
+      await Bun.sleep(2)
+    }
+  }
+
+  const numbersIn = (file: string): ReadonlyArray<number> =>
+    existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map(Number) : []
+
+  const launch = (fixture: string, at: string, edit: (runbook: string) => void) => {
+    const runbook = path.join(at, "runbook")
+    const home = path.join(at, "home")
+    const tmp = path.join(at, "tmp")
+    const pidsFile = path.join(at, "pids")
+    cpSync(path.join(TESTDATA, fixture), runbook, { recursive: true })
+    edit(runbook)
+    mkdirSync(home)
+    mkdirSync(tmp)
+    let stderr = ""
+    const cli = spawn(process.execPath, [MAIN, "test", runbook], {
+      env: {
+        PATH: process.env["PATH"],
+        HOME: home,
+        TMPDIR: tmp,
+        BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+        PIDS_FILE: pidsFile,
+      },
+      stdio: ["ignore", "ignore", "pipe"],
+    })
+    cli.stderr!.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk))
+    const exited = new Promise<number | null>((resolve) => {
+      cli.on("exit", resolve)
+    })
+    const held = () => numbersIn(pidsFile)
+    started.push({ cli, held })
+    return { cli, tmp, held, exited, stderr: () => stderr, folders: () => readdirSync(tmp) }
+  }
+
+  const startsWith = (prefix: string) => (name: string) => name.startsWith(prefix)
+
+  it("leaves no variables and no copy of a template when it is stopped while the template renders", async () => {
+    const run = launch("template/testdata/generate", folder.path, (runbook) => {
+      const loop = "{{ range until 3000 }}"
+      writeFileSync(
+        path.join(runbook, "templates/vpc/main.tf"),
+        `${loop}${loop}${loop}{{ end }}{{ end }}{{ end }}`,
+      )
+    })
+    const rendering = () =>
+      spawnSync("ps", ["-axww", "-o", "pid=,command="], { encoding: "utf8" })
+        .stdout.split("\n")
+        .find((line) => line.includes("--var-file") && line.includes(run.tmp))
+    await until("the render", () => rendering() !== undefined)
+    // Paused, it can't end at the first stop.
+    const pid = Number.parseInt(rendering()!, 10)
+    process.kill(pid, "SIGSTOP")
+    writeFileSync(path.join(folder.path, "pids"), `${pid}\n`)
+    expect(run.folders().filter(startsWith("boilerplate-vars-"))).toHaveLength(1)
+    expect(run.folders().filter(startsWith("runbooks-template-"))).toHaveLength(1)
+    run.cli.kill("SIGINT")
+    await until("the first stop", () => run.stderr().includes("Stopping:"))
+    run.cli.kill("SIGTERM")
+    expect(await run.exited).toBe(143)
+    expect(run.folders()).toEqual([])
+  }, 60_000)
+})
