@@ -1,8 +1,8 @@
 import { Result, Schema } from "effect"
-import { RunbookPath, type RunbookTexts } from "@runbooks/blocks-core/contract"
-import { readYamlData } from "../../document/yamlData.ts"
-import { readDependencies } from "./config.ts"
+import { RunbookPath, type RunbookTexts, type SourceFolder } from "@runbooks/blocks-core/contract"
+import { parseConfigText, readDependencies } from "./config.ts"
 import { boilerplateFileIn, joinedPath } from "./formSpec.ts"
+import { said } from "./said.ts"
 
 const toPath = Schema.decodeSync(RunbookPath)
 
@@ -13,14 +13,22 @@ export const LOCAL_PART = /^(?:\.\.?|[^.:]*)$/
 
 const CONFIG = "boilerplate.yml"
 
-function templateUrls(config: string): ReadonlyArray<string> {
-  const read = readYamlData(config)
-  if (Result.isFailure(read)) return []
-  const dependencies = readDependencies(read.success)
+function templateUrls(config: string): ReadonlyArray<{
+  readonly url: string
+  readonly name: string
+  readonly line: number
+  readonly column: number
+}> {
+  const parsed = parseConfigText(config)
+  if (Result.isFailure(parsed)) return []
+  const { data, at } = parsed.success
+  const dependencies = readDependencies(data)
   if (Result.isFailure(dependencies)) return []
-  return (dependencies.success.dependencies ?? []).flatMap((entry) => {
-    const url = entry["template-url"]
-    return typeof url === "string" ? [url] : []
+  return (dependencies.success.dependencies ?? []).flatMap((entry, index) => {
+    const { name, "template-url": url } = entry
+    return typeof url === "string" && typeof name === "string"
+      ? [{ url, name, ...at(["dependencies", index, "template-url"]) }]
+      : []
   })
 }
 
@@ -48,7 +56,7 @@ function reachedFolders(
     const folder = visited[at]!
     const config = boilerplateFileIn(texts, folder)
     if (config === undefined) continue
-    for (const url of templateUrls(config.text)) {
+    for (const { url } of templateUrls(config.text)) {
       const dependency = dependencyFolder(url, folder)
       if (dependency === undefined || visited.includes(dependency)) continue
       visited.push(dependency)
@@ -64,6 +72,24 @@ export function dependencyFolders(
   texts: RunbookTexts,
 ): ReadonlyArray<RunbookPath> {
   return reachedFolders(template, texts).named.map((folder) => toPath(folder))
+}
+
+export function dependencySources(
+  template: string,
+  texts: RunbookTexts,
+): ReadonlyArray<SourceFolder> {
+  return reachedFolders(template, texts).visited.flatMap((folder) => {
+    const config = boilerplateFileIn(texts, folder)
+    if (config === undefined) return []
+    return templateUrls(config.text).map(({ url, name, line, column }) => ({
+      folder: url,
+      of: `The dependency "${said(name)}"`,
+      instead: "set `template-url` to its path from this file's folder, such as ../shared",
+      file: config.file,
+      line,
+      column,
+    }))
+  })
 }
 
 export function dependencyConfig(

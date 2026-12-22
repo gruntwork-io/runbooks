@@ -327,6 +327,13 @@ describe("registryProblems", () => {
     expect(registryProblems({ Clone: clone, Shell: shell })).toEqual([])
   })
 
+  it("names a task with an output that holds its repository's folder, and no repository", () => {
+    const lost = { ...shell, name: "Lost", repositoryOutput: "at" }
+    expect(registryProblems({ Lost: lost })).toEqual([
+      "Lost: names an output that holds its repository's folder (repositoryOutput), but makes no repository",
+    ])
+  })
+
   it("takes a task whose run gets the blocks its props name, a required one's as a value", () => {
     const push = defineTask({
       name: "Push",

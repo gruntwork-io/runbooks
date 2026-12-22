@@ -21,6 +21,7 @@ import {
   blocksOf,
   lookupOf,
   type Registry,
+  repositoryOutputOf,
   type Resolved,
   resolveTag,
   rolesPropOf,
@@ -90,6 +91,7 @@ import { REQUIREMENT_KEY, versionProblem } from "./runbooksVersion.ts"
 import { type FormAt, anyFieldSensitive, fieldSensitive, refusedName } from "./writtenNames.ts"
 import {
   distinctOutputs,
+  outputsRead,
   referencesIn,
   rootReads,
   type TemplateReference,
@@ -469,6 +471,7 @@ class Parse {
     if (this.found.refuses()) return this.invalid()
     this.envNameConflicts(blocks, edges)
     this.unnamedGitCredentials(blocks, edges)
+    this.repositorySources(blocks, texts)
     this.roleSources(blocks, edges)
     this.unknownFields(blocks, texts)
     this.sensitiveNames(blocks, texts)
@@ -539,6 +542,39 @@ class Parse {
         }
       }
     }
+  }
+
+  private repositorySources(
+    blocks: ReadonlyArray<Walked>,
+    texts: ReadonlyMap<number, RunbookTexts>,
+  ): void {
+    for (const walked of blocks) {
+      const { block, props, index } = walked
+      if (block.class !== "task" || block.sourceFolders === undefined || props === undefined)
+        continue
+      for (const source of block.sourceFolders(props, texts.get(index) ?? new Map())) {
+        const from = this.repositoryRead(source.folder)
+        if (from === undefined) continue
+        this.error(
+          "badFile",
+          `${source.of} comes from ${saidPath(source.folder)}, ${inRepository(from, source.instead)}`,
+          pointSpan(source.line, source.column),
+          {
+            index,
+            block: whereOf(walked),
+            file: namedFileLocation(this.options.file, source.file),
+          },
+        )
+      }
+    }
+  }
+
+  private repositoryRead(path: string): Walked | undefined {
+    for (const { block, key } of outputsRead(path)) {
+      const from = this.blocks.find((walked) => walked?.id === block)
+      if (from !== undefined && repositoryOutputOf(from.block) === key) return from
+    }
+    return undefined
   }
 
   private unnamedGitCredentials(blocks: ReadonlyArray<Walked>, edges: ReadonlyArray<Edge>): void {
@@ -848,7 +884,13 @@ class Parse {
       ...(where.id === undefined ? {} : { idAsWritten: where.id }),
     })
     const subject = `${prop === undefined ? block : `\`${prop}\` on ${block}`} names ${saidPath(named.path)}`
-    const message = `${subject}${fileProblem(named.path, fact, named.noun)}`
+    const from = fact?._tag === "Missing" ? this.repositoryRead(named.path) : undefined
+    const message =
+      from !== undefined
+        ? `${subject}, ${inRepository(from, `set \`${prop ?? "path"}\` to its path there`)}`
+        : fact?._tag === "Missing" && named.path.includes("{{")
+          ? `${subject}, which holds a \`{{ }}\`. Runbooks reads the files a block names when the runbook opens, before any value is known: name the file as it is.`
+          : `${subject}${fileProblem(named.path, fact, named.noun)}`
     this.error("badFile", message, named.span, {
       index: named.index,
       block: where,
@@ -2317,3 +2359,11 @@ function documentHash(source: string, files: ReadonlyMap<RunbookPath, ContentHas
 }
 
 const sha256 = (text: string) => `sha256:${createHash("sha256").update(text).digest("hex")}`
+
+const whereOf = (walked: Walked): Where => ({
+  tag: walked.tag,
+  ...(walked.idAsWritten === undefined ? {} : { id: walked.idAsWritten }),
+})
+
+const inRepository = (from: Walked, instead: string): string =>
+  `which is in the repository ${blockName(from)} makes. A block may use only the files that are in the runbook's folder when it opens, the ones a person trusts. Copy it into the runbook's folder, and ${instead}.`

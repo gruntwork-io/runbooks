@@ -89,6 +89,24 @@ const publisher = defineTask({
   instruction: () => [],
 })
 
+const cloner = defineTask({
+  name: "Cloner",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({}),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: [],
+  outputs: () => ({ clone_path: { sensitive: false }, repo_name: { sensitive: false } }),
+  paths: () => ({ target: { root: "working", path: "catalog" } }),
+  repository: "target",
+  repositoryOutput: "clone_path",
+  run: () => Stream.empty,
+  instruction: () => [],
+})
+
 const mintRuns = new Map<string, number>()
 
 const mint = defineTask({
@@ -313,6 +331,7 @@ const withSession = <A>(
               Echo: echo,
               Publish: publisher,
               Mint: mint,
+              Cloner: cloner,
             },
             appVersion: "0.31.0",
             workingFolders: "/work",
@@ -2762,4 +2781,83 @@ describe("a Template whose dynamic template-urls could render more folders than 
       open: { errors: [], ended: "Done", renders: true },
     })
   }, 30_000)
+})
+
+describe("a Template that takes files from a repository the page clones", () => {
+  const CLONE = '<Cloner id="clone-catalog" />'
+  const AT = "{{ .outputs.clone_catalog.clone_path }}"
+  const WHY =
+    "which is in the repository <Cloner id=\"clone-catalog\"> makes. A block may use only the files that are in the runbook's folder when it opens, the ones a person trusts. Copy it into the runbook's folder, and"
+
+  const errorsOn = (blocks: string, files: Record<string, string> = {}) =>
+    withSession(
+      `${CLONE}\n\n${blocks}`,
+      (s) =>
+        Effect.succeed(
+          s.blocks.flatMap((block) => (block._tag === "Misconfigured" ? block.errors : [])),
+        ),
+      { files },
+    )
+
+  const dependency = (url: string, more = "") =>
+    `${dependingOn(url)}\n${more}`.replace("name: d0", "name: s")
+
+  const refused = (url: string) =>
+    `The dependency "s" comes from ${url}, ${WHY} set \`template-url\` to its path from this file's folder, such as ../shared.`
+
+  it.each([
+    ["the template's own dependency", "templates/t", `${AT}/shared`, ""],
+    ["one its skip skips", "templates/t", `${AT}/shared`, '    skip: "true"\n'],
+    ["one from {{ templateFolder }}", "templates/t", `{{ templateFolder }}/${AT}`, ""],
+    ["a dependency of a dependency", "templates/shared", `${AT}/shared`, ""],
+  ])("refuses, at its template-url, %s", async (_name, folder, url, more) => {
+    const errors = await errorsOn('<Template id="live" path="templates/t" />', {
+      "templates/t/boilerplate.yml": dependency("../shared"),
+      "templates/shared/boilerplate.yml": "variables: []\n",
+      [`${folder}/boilerplate.yml`]: dependency(url, more),
+    })
+    expect(
+      errors.map((e) => [e.code, e.location.file, e.location.span.start, e.message, e.suggestion]),
+    ).toEqual([
+      ["badFile", `/rb/${folder}/boilerplate.yml`, { line: 4, column: 5 }, refused(url), undefined],
+    ])
+  })
+
+  it.each([
+    ["Template", `<Template id="vpc" path="${AT}/templates/vpc" />`],
+    ["Run", `<Run id="vpc" path="${AT}/templates/vpc" />`],
+  ])("says to copy what the path of a %s names", async (tag, block) => {
+    const errors = await errorsOn(block)
+    expect(errors.map((e) => [e.code, e.message])).toEqual([
+      [
+        "badFile",
+        `\`path\` on <${tag} id="vpc"> names ${AT}/templates/vpc, ${WHY} set \`path\` to its path there.`,
+      ],
+    ])
+  })
+
+  it.each([
+    [
+      "{{ .outputs.clone_catalog.repo_name }}/x.sh",
+      "which holds a `{{ }}`. Runbooks reads the files a block names when the runbook opens, before any value is known: name the file as it is.",
+    ],
+    ["scripts/gone.sh", "which doesn't exist. The path is relative to the runbook's folder."],
+  ])("says of the path %s only what it can know", async (named, why) => {
+    const errors = await errorsOn(`<Run id="named" path="${named}" />`)
+    expect(errors.map((e) => e.message)).toEqual([
+      `\`path\` on <Run id="named"> names ${named}, ${why}`,
+    ])
+  })
+
+  it.each([
+    ["a form's value", "./{{ .Name }}"],
+    ["the repository's name", "../{{ .outputs.clone_catalog.repo_name }}"],
+    ["a Command's output", "{{ .outputs.where.dir }}"],
+  ])("loads a template-url with %s, which may name a folder of the runbook", async (_name, url) => {
+    const errors = await errorsOn(
+      '<Run id="where" command="pwd" outputs={["dir"]} />\n\n<Template id="live" path="templates/t" />',
+      { "templates/t/boilerplate.yml": dependency(url) },
+    )
+    expect(errors).toEqual([])
+  })
 })

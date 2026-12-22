@@ -344,6 +344,7 @@ export const gitClone = defineTask({
   fields: (p) => Effect.succeed(formOf(p)),
   paths: (_p, values) => ({ clone: folderOf(values) }),
   repository: "clone",
+  repositoryOutput: "clone_path",
   listsRepository: (p) => p.showFileTree !== false,
   outsideState: true,
   question: {

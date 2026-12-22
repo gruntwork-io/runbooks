@@ -65,6 +65,7 @@ export type BehaviourChange =
   | "strictBoilerplateConfig"
   | "undeclaredOutputRead"
   | "filesPanelFillsWidth"
+  | "clonedTemplate"
 
 interface Change {
   readonly before: string
@@ -467,6 +468,14 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "The panel takes all the width the runbook leaves it, at least 25rem, with no upper bound, and it shows and hides at once, with no slide",
     unpinned:
       "No baseline fixture or old e2e spec reads the panel's width above 25rem or the length of its slide: the old specs that open it drag the runbook's width, which e2e/resize-runbook.spec.ts covers.",
+  },
+  clonedTemplate: {
+    before:
+      "A Template's dependency, or its path, may be in a repository a GitClone cloned, read when the template renders",
+    after:
+      "It is a configuration error when the runbook opens, naming the clone, which says to copy the files into the runbook's folder",
+    unpinned:
+      "No baseline fixture reads a template from a clone: blocks/template/block.test.ts holds the errors, blocks/template/testdata/cloned runs through `runbooks test`, and e2e/template.spec.ts opens it.",
   },
 }
 

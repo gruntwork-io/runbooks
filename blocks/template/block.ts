@@ -23,6 +23,7 @@ import type { FileProblem } from "@runbooks/core/domain/boilerplate/config"
 import {
   dependencyConfigs,
   dependencyFolders,
+  dependencySources,
 } from "@runbooks/core/domain/boilerplate/dependencies"
 import { nameLookups } from "@runbooks/core/domain/boilerplate/nameLookups"
 import {
@@ -265,6 +266,7 @@ export const template = defineTask({
   references: { repository: "repository" },
   runbookFiles: (p) => [p.path],
   runbookFilesFrom: (p, texts) => dependencyFolders(p.path, texts),
+  sourceFolders: (p, texts) => dependencySources(p.path, texts),
   ignoredSettings: (p, texts) => (texts.has(p.path) ? [] : ignoredInFile(texts, p.path, "path")),
   runbookFileNoun: "template directory",
   provides: ["run", "values"],

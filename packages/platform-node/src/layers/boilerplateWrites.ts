@@ -287,7 +287,7 @@ export const checkWrites = (
           const from = fill(url, fills)
           if (from === undefined)
             return yield* refused(
-              `${of} renders "${redactedUrl(url)}", which Runbooks cannot check before rendering.`,
+              `${of} renders "${redactedUrl(url)}", which Runbooks cannot check before rendering. Keep the dependency in the runbook's folder, and name it by its path, as "../shared" or "{{ templateFolder }}/../shared".`,
             )
           if (!isLocal(from, scope.templateFolder))
             return yield* refused(

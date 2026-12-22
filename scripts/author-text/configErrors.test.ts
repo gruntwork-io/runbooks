@@ -1,8 +1,11 @@
 import { describe, expect, it } from "bun:test"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
+import { Schema } from "effect"
+import { RunbookPath } from "@runbooks/blocks-core/contract"
 import * as registry from "@runbooks/blocks"
 import type { Entry, Registry } from "@runbooks/blocks-core/registry"
+import { ContentHash } from "@runbooks/core/document/contentHash"
 import type { ConfigError, ConfigWarning } from "@runbooks/core/document/configError"
 import type { ParseResult } from "@runbooks/core/document/document"
 import { INVISIBLE_CHARACTER, markedOneLine } from "@runbooks/core/document/invisible"
@@ -250,6 +253,41 @@ describe("deprecated ids", () => {
   for (const test of DEPRECATED_IDS.map(listed)) {
     it(test.name, () => check("deprecated ids", test))
   }
+})
+
+describe("a dependency in a cloned repository", () => {
+  const at = "{{ .outputs.g.clone_path }}"
+  const config = [
+    "dependencies:",
+    `  - name: ${JSON.stringify(marked("n"))}`,
+    `    template-url: ${JSON.stringify(`${at}/${marked("u")}`)}`,
+    '    output-folder: "./out"',
+  ].join("\n")
+  const file = "t/boilerplate.yml"
+  const bytes = new TextEncoder().encode(config)
+  const files = new Map([
+    [
+      Schema.decodeSync(RunbookPath)("t"),
+      {
+        _tag: "Found" as const,
+        hash: Schema.decodeSync(ContentHash)(`sha256:${"0".repeat(64)}`),
+        texts: [{ path: file, text: config, bytes, mode: 0o644 }],
+      },
+    ],
+  ])
+
+  it("quotes its name and url marked and cut", () => {
+    const source = runbook('<GitClone id="g" title="t" />', '<Template id="b" path="t" />')
+    const result = parseRunbook(
+      source,
+      registry,
+      { file: "/rb/runbook.mdx", appVersion: "9.9.9" },
+      files,
+    )
+    const problems = problemsOf(result)
+    expect(problems.map((problem) => problem.code)).toContain("badFile")
+    check("Template", { name: "cloned dependency", problems })
+  })
 })
 
 describe("cases that list no message", () => {
