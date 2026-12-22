@@ -410,6 +410,56 @@ describe("where closing the find bar leaves the focus", () => {
     expect(document.activeElement).toBe(button("Before"))
   })
 
+  const closers = [
+    [
+      "Enter on its button",
+      () => {
+        const close = screen.getByRole("button", { name: "Close find bar" })
+        close.focus()
+        fireEvent.keyDown(close, { key: "Enter" })
+        fireEvent.click(close)
+      },
+    ],
+    ["Escape", () => fireEvent.keyDown(input(), { key: "Escape" })],
+  ] as const
+  const press = (init: KeyboardEventInit) => fireEvent.keyDown(document.activeElement!, init)
+
+  describe.each(closers)("closed with %s", (_name, close) => {
+    it.each([
+      ["the match", "item words"],
+      ["what had the focus", "zzz"],
+    ])("lets no repeat of the held key reach %s", async (_, text) => {
+      renderPlaces()
+      button("Before").focus()
+      await ask("open")
+      type(text)
+      close()
+      expect(document.activeElement).toBe(
+        text === "zzz" ? button("Before") : screen.getByRole("listitem"),
+      )
+
+      const reached: string[] = []
+      const hear = (event: KeyboardEvent) => reached.push(event.key)
+      document.addEventListener("keydown", hear, true)
+      try {
+        for (const key of ["Enter", "Escape", " "]) expect(press({ key, repeat: true })).toBe(false)
+        expect(reached).toEqual([])
+      } finally {
+        document.removeEventListener("keydown", hear, true)
+      }
+      press({ key: "Enter" })
+    })
+  })
+
+  it("stays open on an Escape that is composing text", async () => {
+    renderPlaces()
+    await ask("open")
+    type("item words")
+    fireEvent.keyDown(input(), { key: "Escape", isComposing: true })
+    expect(barDrawn()).toBe(true)
+    expect(document.activeElement).toBe(input())
+  })
+
   it("stays where the person went while it was open", async () => {
     renderPlaces()
     await ask("open")

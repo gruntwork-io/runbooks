@@ -2,6 +2,7 @@ import { ChevronDown, ChevronUp, X } from "lucide-react"
 import { type MouseEvent, useEffect, useEffectEvent, useRef, useState } from "react"
 import { flushSync } from "react-dom"
 import { Button } from "@runbooks/ui/button"
+import { ignoreHeldKey } from "../heldKey.ts"
 import { lendFocus } from "../lendFocus.ts"
 import { bindFindShortcuts, type FindCommand, keepFindOnPage, onFindCommand } from "./commands.ts"
 import { focusMatch, ifStillShown } from "./focusMatch.ts"
@@ -87,6 +88,7 @@ export function FindBar() {
     const back = returnFocus.current
     dismiss()
     if (!hadFocus) return
+    ignoreHeldKey()
     const placed =
       (match !== undefined && focusMatch(match)) || (back?.isConnected === true && lendFocus(back))
     if (placed) keepFindOnPage()
@@ -188,7 +190,7 @@ export function FindBar() {
       className="find-bar"
       {...FIND_IGNORE}
       onKeyDown={(event) => {
-        if (event.key !== "Escape") return
+        if (event.key !== "Escape" || event.nativeEvent.isComposing) return
         event.preventDefault()
         close()
       }}

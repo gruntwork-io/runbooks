@@ -79,6 +79,11 @@ const CODE_RUNBOOK = [
   ...Array.from({ length: 60 }, (_, i) => `Paragraph ${i + 1}.`),
 ].join("\n\n")
 
+const SAY_RUNBOOK = `# Held keys
+
+<Command id="say" title="Say" command="echo ran" />
+`
+
 const FILES_RUNBOOK = `# Files
 
 [Runbook link](#files)
@@ -492,6 +497,54 @@ test.describe("Find in page", () => {
     await closeOn("", "")
     await expect(copy).toBeFocused()
   })
+
+  for (const [key, name] of [
+    ["Enter", "Enter on its button"],
+    [" ", "Space on its button"],
+    ["Escape", "Escape"],
+  ] as const) {
+    test(`a held ${name} closes Find and presses nothing, and a new press does`, async ({
+      launch,
+    }, testInfo) => {
+      await launchOn(launch, testInfo, SAY_RUNBOOK, "Held keys", "held")
+      await trust(page)
+      const block = page.locator("#runbook-block-say")
+      const run = block.getByRole("button", { name: "Run", exact: true })
+      const log = block.getByRole("region", { name: "Log output" })
+      await openFind()
+      await page.keyboard.type("Run")
+      await expect(findStatus()).toHaveText("1 of 1")
+      if (key !== "Escape") {
+        const close = page.getByRole("button", { name: "Close find bar" })
+        for (let i = 0; i < 3; i++) await page.keyboard.press("Tab")
+        await expect(close).toBeFocused()
+      }
+      await page.evaluate(() => {
+        document.addEventListener(
+          "keydown",
+          (event) => {
+            if (event.repeat) document.body.dataset.repeated = event.key
+          },
+          true,
+        )
+      })
+
+      for (let i = 0; i < 3; i++) await page.keyboard.down(key)
+      // Space presses a button on its release, so the bar is still there.
+      if (key !== " ") await expect(run).toBeFocused()
+      await page.keyboard.up(key)
+      await expect(page.getByRole("search")).toHaveCount(0)
+      await expect(run).toBeFocused()
+      // A run that had started would have drawn its log by now.
+      await page.waitForTimeout(1_000)
+      await expect(log).toHaveCount(0)
+      if (key !== " ") await expect(page.locator("body")).not.toHaveAttribute("data-repeated")
+
+      await page.keyboard.press(key === " " ? " " : "Enter")
+      await expect(block.locator(".block-status")).toHaveText("Done", { timeout: 30_000 })
+      await expect(log).toContainText("ran")
+    })
+  }
 
   test("waits behind the command palette, and has the focus again at the same match when it closes", async ({
     launch,

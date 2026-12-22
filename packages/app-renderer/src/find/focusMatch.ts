@@ -53,9 +53,6 @@ function tabFromMatch(block: HTMLElement, match: Range): void {
   onceFocusLeaves(block, () => block.removeEventListener("keydown", onTab))
 }
 
-// Chromium draws no ring for a focus that follows a mouse click, and the ring shows where the match was.
-const SHOW_RING: FocusOptions = { focusVisible: true }
-
 /** Puts the keyboard at the match: on the control that holds it, else the text block around it. */
 export function focusMatch(match: Range): boolean {
   const holder = holderOf(match)
@@ -65,7 +62,7 @@ export function focusMatch(match: Range): boolean {
   let control = holder.closest(CONTROL_SELECTOR)
   while (control !== null) {
     if (control instanceof HTMLElement) {
-      control.focus({ ...SHOW_RING, preventScroll: true })
+      control.focus({ preventScroll: true })
       if (control.ownerDocument.activeElement === control) return true
     }
     refused = control
@@ -75,7 +72,7 @@ export function focusMatch(match: Range): boolean {
   const from = refused === undefined ? holder : refused.parentElement
   let block = from?.closest("pre") ?? from?.closest(BLOCK_SELECTOR)
   while (block instanceof HTMLElement && block !== block.ownerDocument.body) {
-    if (lendFocus(block, SHOW_RING)) {
+    if (lendFocus(block)) {
       tabFromMatch(block, match)
       return true
     }
