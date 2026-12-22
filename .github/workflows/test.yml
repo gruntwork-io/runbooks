@@ -386,6 +386,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: bun test scripts/source/fixture-line-endings.test.ts
 
+      - name: Edit a PATH in the registry
+        if: ${{ !cancelled() }}
+        run: bun test packages/app-main/src/system/windowsPath.test.ts
+
   test-runbooks:
     name: Runbook Tests
     needs: stack-tip

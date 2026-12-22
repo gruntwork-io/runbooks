@@ -45,6 +45,8 @@ Download the latest version of Runbooks from the [GitHub releases page](https://
     Download the installer, `Runbooks-x.y.z-win-x64.exe`, from the latest GitHub release.
 
     Run the installer and follow its prompts. Then launch Runbooks from the Start menu or desktop shortcut.
+
+    Scripts need `bash`: install [Git for Windows](https://gitforwindows.org/) and choose "Use Git and optional Unix tools from the Command Prompt" when it asks about your PATH, which puts Git's `bash` on it. The default choice doesn't. The first `bash` on your PATH must be Git's or MSYS2's: the one Windows installs for WSL can't read the scripts Runbooks writes. Without `bash` you can still read a runbook, fill in its forms and follow it in [instruction mode](/intro/instruction-mode/).
   </TabItem>
 </Tabs>
 
@@ -53,7 +55,7 @@ Download the latest version of Runbooks from the [GitHub releases page](https://
 To open runbooks from a terminal with the [`runbooks` command](/commands/overview/), click **Install command line tool** on the welcome screen. You can also choose **Install 'runbooks' command in PATH** from the **Runbooks** menu on macOS, from the **Help** menu on Linux and Windows, or from the command palette (**Cmd/Ctrl+K**).
 
 - On macOS and Linux, Runbooks writes a small launcher script to `/usr/local/bin/runbooks`. If you can't write to that folder, you're asked for your administrator password.
-- On Windows, Runbooks writes `runbooks.cmd` to `%LOCALAPPDATA%\Runbooks\bin` and adds that folder to your user `PATH`. Open a new terminal to pick up the change.
+- On Windows, Runbooks writes `runbooks.cmd` to `%LOCALAPPDATA%\Runbooks\bin` and adds that folder to your user `PATH`. Open a new terminal to pick up the change. Nothing else in your `PATH` changes. If Runbooks can't change it, it says which folder to add.
 
 Runbooks tells you once the command is installed. If it can't install the command, it says why: under the button on the welcome screen, or in an error dialog when you used the menu or the command palette.
 
