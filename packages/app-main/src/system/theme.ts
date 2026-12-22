@@ -4,8 +4,8 @@ import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { EngineServed } from "@runbooks/core/protocol"
 
 export const WINDOW_COLORS = {
-  light: { color: "#FAF9F5", symbolColor: "#6B7280" },
-  dark: { color: "#1F1F1F", symbolColor: "#9CA3AF" },
+  light: { color: "#FAF9F5", symbolColor: "#636363" },
+  dark: { color: "#121212", symbolColor: "#A1A1A1" },
 } as const
 
 export const TITLE_BAR_HEIGHT = 64
