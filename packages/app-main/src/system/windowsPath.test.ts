@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, setDefaultTimeout } from "bun:test"
+import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test"
 import { spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import * as fs from "node:fs"
@@ -38,6 +38,57 @@ describe("the PATH script", () => {
     } finally {
       fs.rmSync(root, { recursive: true, force: true })
     }
+  })
+})
+
+describe.skipIf(process.platform === "win32")("editWindowsPath with a stand-in PowerShell", () => {
+  let tmp = ""
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-stand-in-powershell-"))
+  })
+  afterEach(() => {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  })
+
+  const standIn = (body: string): NodeJS.ProcessEnv => {
+    fs.writeFileSync(
+      path.join(tmp, "C:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"),
+      `#!/bin/sh\n${body}\n`,
+      { mode: 0o755 },
+    )
+    return { SystemRoot: "C:\\Win", PATH: `${tmp}:/usr/bin:/bin`, KEPT: "kept", OUT: tmp }
+  }
+
+  it("runs the script with the action, the folder and the person's own key in its environment", async () => {
+    const env = standIn(
+      `printf '%s|' "$RUNBOOKS_PATH_ACTION" "$RUNBOOKS_PATH_FOLDER" "$RUNBOOKS_PATH_KEY" "$KEPT" > "$OUT/env"
+printf '%s|' "$@" > "$OUT/args"`,
+    )
+
+    for (const action of ["add", "remove"] as const) {
+      await editWindowsPath(action, "C:\\it's $HOME\\bin", env)
+      expect(fs.readFileSync(path.join(tmp, "env"), "utf8")).toBe(
+        `${action}|C:\\it's $HOME\\bin|Environment|kept|`,
+      )
+      expect(fs.readFileSync(path.join(tmp, "args"), "utf8")).toBe(
+        `-NoProfile|-NonInteractive|-Command|${fs.readFileSync(SCRIPT, "utf8")}|`,
+      )
+    }
+  })
+
+  it("leaves it no open stdin to wait on", async () => {
+    await editWindowsPath("add", "C:\\a", standIn("cat"))
+  }, 5_000)
+
+  it.each([
+    [
+      "what it wrote to stderr",
+      "echo ' Access to José is denied. ' >&2; exit 1",
+      "Access to José is denied",
+    ],
+    ["its exit code when it wrote nothing", "exit 5", "PowerShell ended with exit code 5"],
+  ])("gives %s as the reason", async (_, body, reason) => {
+    expect(await reasonFrom(editWindowsPath("add", "C:\\a", standIn(body)))).toBe(reason)
   })
 })
 
@@ -88,11 +139,11 @@ function createKey(key: string): void {
   })
 }
 
-function writePath(key: string, kind: Kind, value = ""): void {
+function writePath(key: string, kind: Kind, value = "", name = "Path"): void {
   powershell(
     `$key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($env:TEST_KEY)
-$key.SetValue('Path', ${VALUES[kind]}, [Microsoft.Win32.RegistryValueKind]::${kind})`,
-    { TEST_KEY: key, TEST_VALUE: encoded(value) },
+$key.SetValue($env:TEST_NAME, ${VALUES[kind]}, [Microsoft.Win32.RegistryValueKind]::${kind})`,
+    { TEST_KEY: key, TEST_NAME: name, TEST_VALUE: encoded(value) },
   )
 }
 
@@ -228,6 +279,31 @@ describe.skipIf(process.platform !== "win32")("editWindowsPath on the registry",
     expect(readPath(key)?.value).toBe("C:\\a")
   })
 
+  it("keeps the entries of a value named PATH", async () => {
+    const key = newKey()
+    writePath(key, "String", "C:\\a;C:\\b", "PATH")
+    expect(readPath(key)).toEqual({ kind: "String", value: "C:\\a;C:\\b" })
+
+    await edit("add", key)
+    expect(readPath(key)).toEqual({
+      kind: "String",
+      value: "C:\\a;C:\\b;C:\\Runbooks-test\\Runbooks\\bin",
+    })
+  })
+
+  it("takes a folder's quote, dollar and brackets as they are, not as PowerShell's", async () => {
+    const odd = "C:\\Users\\O'Neil $HOME [ab]\\bin"
+    const key = keyHolding("ExpandString", "C:\\Users\\O'Neil $HOME a\\bin")
+
+    await edit("add", key, odd)
+    expect(readPath(key)?.value).toBe(
+      "C:\\Users\\O'Neil $HOME a\\bin;C:\\Users\\O'Neil $HOME [ab]\\bin",
+    )
+
+    await edit("remove", key, odd)
+    expect(readPath(key)?.value).toBe("C:\\Users\\O'Neil $HOME a\\bin")
+  })
+
   it("makes a Path that expands, holding only the folder, when there is none", async () => {
     const key = newKey()
     createKey(key)
@@ -269,6 +345,7 @@ describe.skipIf(process.platform !== "win32")("editWindowsPath on the registry",
     "C:\\a;C:\\Runbooks-test\\Runbooks\\bin;C:\\b",
     "C:\\a;c:\\RUNBOOKS-TEST\\runbooks\\BIN",
     'C:\\a;"C:\\Runbooks-test\\Runbooks\\bin\\"',
+    "C:\\a; C:\\Runbooks-test\\Runbooks\\bin ;C:\\b",
   ])("writes nothing when %s holds the folder already", async (before) => {
     const key = keyHolding("ExpandString", before)
     const written = lastWriteTime(key)
@@ -336,6 +413,12 @@ describe.skipIf(process.platform !== "win32")("editWindowsPath on the registry",
       expect(await reasonFrom(edit(action, key))).toBe(`HKEY_CURRENT_USER\\${key} is not there`)
     }
     expect(keyExists(key)).toBe("False")
+  })
+
+  it("gives a reason outside ASCII as it is", async () => {
+    const key = `${newKey()}-Łódź José`
+
+    expect(await reasonFrom(edit("add", key))).toBe(`HKEY_CURRENT_USER\\${key} is not there`)
   })
 
   it("announces the change without leaving a variable behind", () => {

@@ -721,6 +721,32 @@ describe("the Windows command and the user PATH", () => {
     expect(tree()).toEqual(onlyTheFolder)
   })
 
+  it.skipIf(isWindows)(
+    "has PowerShell add the folder to the person's PATH, then take it out",
+    async () => {
+      fs.writeFileSync(
+        nodePath.join(tmp, "C:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"),
+        `#!/bin/sh
+printf '%s %s %s\\n' "$RUNBOOKS_PATH_ACTION" "$RUNBOOKS_PATH_KEY" "$RUNBOOKS_PATH_FOLDER" >> "$OUT/asked"
+`,
+        { mode: 0o755 },
+      )
+      const { host, folder, launcher } = windowsHost({
+        SystemRoot: "C:\\Win",
+        PATH: `${tmp}:/usr/bin:/bin`,
+        OUT: tmp,
+      })
+      const asked = () => fs.readFileSync(nodePath.join(tmp, "asked"), "utf8")
+
+      expect(await installCli(host)).toEqual({ ok: true, symlinkPath: launcher })
+      expect(asked()).toBe(`add Environment ${folder}\n`)
+
+      expect(await uninstallCli(host)).toEqual({ ok: true, removed: true })
+      expect(asked()).toBe(`add Environment ${folder}\nremove Environment ${folder}\n`)
+      expect(fs.existsSync(launcher)).toBe(false)
+    },
+  )
+
   async function installed(pathEnv: (folder: string) => NodeJS.ProcessEnv, launcher = "current") {
     const { folder, launcher: file } = windowsHost()
     const { host } = windowsHost(pathEnv(folder))
