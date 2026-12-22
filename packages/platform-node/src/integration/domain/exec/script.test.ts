@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process"
 import * as nodeFs from "node:fs"
 import * as nodePath from "node:path"
 import * as os from "node:os"
-import type { RunEnv, TaskInput } from "@runbooks/blocks-core/contract"
+import type { RunbookPath, RunEnv, TaskInput } from "@runbooks/blocks-core/contract"
 import {
   detectInterpreter,
   isBashInterpreter,
@@ -278,14 +278,36 @@ skipIfNoBash("a script runScript runs, on real bash", () => {
     }
   }
 
-  function runLive(script: string, env: Record<string, string> = {}): Promise<Ran> {
+  /** With `file`, the script is that block's `path`, and the run has a copy of the runbook's folder. */
+  function runLive(
+    script: string,
+    env: Record<string, string> = {},
+    file?: { readonly path: string; readonly runbookFolder: string },
+  ): Promise<Ran> {
+    const path = file?.path as RunbookPath
     const cwd = nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), "script-live-test-"))
     const lines = { stdout: [] as string[], stderr: [] as string[] }
     return Effect.runPromise(
-      Stream.runForEach(runScript({ command: script }, inputOf(env, cwd)), (event) =>
-        Effect.sync(() => {
-          if (event._tag === "Log") lines[event.stream].push(event.line)
-        }),
+      Stream.runForEach(
+        runScript(
+          file === undefined ? { command: script } : { path },
+          file === undefined
+            ? inputOf(env, cwd)
+            : {
+                ...inputOf(env, cwd),
+                files: new Map([[path, script]]),
+                runbookFolder: {
+                  path: file.runbookFolder,
+                  files: Option.some(
+                    new Map([["helper.sh", { bytes: new Uint8Array(), mode: 0o644 }]]),
+                  ),
+                },
+              },
+        ),
+        (event) =>
+          Effect.sync(() => {
+            if (event._tag === "Log") lines[event.stream].push(event.line)
+          }),
       ).pipe(
         Effect.as(0),
         Effect.catchTag("TaskFailed", (failed) => Effect.succeed(failed.exitCode ?? -1)),
@@ -299,6 +321,34 @@ skipIfNoBash("a script runScript runs, on real bash", () => {
       ),
     )
   }
+
+  it.each<[string, (outside: string) => string]>([
+    ["a relative climb", (outside) => `${"../".repeat(30)}${outside.slice(1)}`],
+    ["an absolute path", (outside) => outside],
+  ])("writes nothing outside its own folder for a `path` that is %s", async (_what, path) => {
+    const root = nodeFs.realpathSync(nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), "script-out-")))
+    const runbookFolder = nodePath.join(root, "runbook")
+    const outside = nodePath.join(root, "outside.sh")
+    nodeFs.mkdirSync(runbookFolder)
+    nodeFs.writeFileSync(outside, "kept\n")
+    nodeFs.chmodSync(outside, 0o754)
+    try {
+      const result = await runLive(
+        'echo "$0"; echo "$RUNBOOK_SOURCE_FILES"',
+        {},
+        { path: path(outside), runbookFolder },
+      )
+      const [ran, source] = result.stdout.split("\n") as [string, string]
+      const temp = nodePath.dirname(source)
+      expect(result.exitCode).toBe(0)
+      expect([ran, nodePath.basename(source)]).toEqual([`${temp}/script`, "source"])
+      expect(nodeFs.readFileSync(outside, "utf8")).toBe("kept\n")
+      expect(nodeFs.statSync(outside).mode & 0o777).toBe(0o754)
+      expect(nodeFs.existsSync(temp)).toBe(false)
+    } finally {
+      nodeFs.rmSync(root, { recursive: true, force: true })
+    }
+  })
 
   it("runs a #!/bin/sh script's EXIT trap and its subshell's, as sh does", async () => {
     const result = await runLive(

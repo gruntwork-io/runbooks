@@ -272,6 +272,90 @@ describe("runbooks test, on a runbook with files of its own", () => {
     expect(code).toBe(0)
   })
 
+  const besideHelper = (at: string) =>
+    [
+      "#!/usr/bin/env bash",
+      "set -eu",
+      '. "$(dirname "$0")/helpers.sh"',
+      "helper",
+      `[ "$0" = "$RUNBOOK_SOURCE_FILES/${at}" ]`,
+      '[ -x "$0" ]',
+    ].join("\n")
+
+  /** A runbook in `<D>/outer/rb` whose one block runs `path`, a script with a helper beside it. */
+  const oneScriptRunbook = (path: (rb: string, d: string) => string, at = "scripts/run.sh") => {
+    const d = nodeFs.mkdtempSync(nodePath.join(folder, "place-"))
+    const rb = nodePath.join(d, "outer", "rb")
+    writeFiles(rb, {
+      "runbook.mdx": `<Command id="c" path="${path(rb, d)}" />`,
+      "runbook_test.yml": ONE_TEST("c"),
+      "scripts/run.sh": besideHelper(at),
+      "scripts/helpers.sh": "helper() { :; }\n",
+    })
+    nodeFs.chmodSync(nodePath.join(rb, "scripts/run.sh"), 0o755)
+    return { d, rb }
+  }
+
+  const expectRunFromItsPlace = (rb: string, opened = rb) => {
+    const before = snapshot(rb)
+    const { code, out, tmp } = runbooksTestIn(opened)
+    expect(out).toContain("Results: 1 passed, 0 failed")
+    expect(code).toBe(0)
+    expect(snapshot(rb)).toEqual(before)
+    expect(nodeFs.readdirSync(tmp)).toEqual([])
+  }
+
+  it.each<[string, (rb: string) => string]>([
+    [
+      "climbs past the root and back in",
+      (rb) => `${"../".repeat(30)}${rb.slice(1)}/scripts/run.sh`,
+    ],
+    ["climbs two folders up and back in", () => "../../outer/rb/scripts/run.sh"],
+    ["climbs out of the folder and back in", () => "../rb/scripts/run.sh"],
+    ["is absolute", (rb) => `${rb}/scripts/run.sh`],
+    ["has a `..` that stays inside", () => "./scripts/../scripts/run.sh"],
+    ["is plain", () => "scripts/run.sh"],
+  ])("runs a script file from its place in the copy when its `path` %s", (_what, path) => {
+    expectRunFromItsPlace(oneScriptRunbook(path).rb)
+  })
+
+  it.each<[string, boolean, (rb: string, d: string) => string]>([
+    [
+      "through a link, with an absolute `path` to its real place",
+      true,
+      (rb) => `${rb}/scripts/run.sh`,
+    ],
+    [
+      "by its real place, with an absolute `path` through a link",
+      false,
+      (_rb, d) => `${d}/link/scripts/run.sh`,
+    ],
+  ])("refuses a runbook opened %s", (_what, throughLink, path) => {
+    const { d, rb } = oneScriptRunbook(path)
+    const link = nodePath.join(d, "link")
+    nodeFs.symlinkSync(rb, link)
+    const before = snapshot(rb)
+    const { code, out, tmp } = runbooksTestIn(throughLink ? link : rb)
+    expect(out).toContain("is outside the runbook's folder")
+    expect(code).not.toBe(0)
+    expect(snapshot(rb)).toEqual(before)
+    expect(nodeFs.readdirSync(tmp)).toEqual([])
+  })
+
+  it.each([
+    ["a linked folder", "linked", "scripts", "linked/run.sh"],
+    ["a linked script file", "scripts/alias.sh", "run.sh", "scripts/alias.sh"],
+  ])("runs a script file through %s inside the folder", (_what, link, target, path) => {
+    const { rb } = oneScriptRunbook(() => path, path)
+    // The copy leaves out links: the script gets no mode from it, and a linked folder no helper.
+    const kept = besideHelper(path)
+      .split("\n")
+      .filter((line) => line !== '[ -x "$0" ]' && (link !== "linked" || !line.includes("helper")))
+    nodeFs.writeFileSync(nodePath.join(rb, "scripts/run.sh"), kept.join("\n"))
+    nodeFs.symlinkSync(target, nodePath.join(rb, link))
+    expectRunFromItsPlace(rb)
+  })
+
   const UNSET = '[ -z "${RUNBOOK_SOURCE_FILES+set}" ]'
 
   it.each([

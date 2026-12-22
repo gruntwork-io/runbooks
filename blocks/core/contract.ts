@@ -341,7 +341,7 @@ export interface SensitiveReads {
 export interface RunbookFolder {
   /** Its path, as the runbook was opened: a script run by hand reads the folder here. */
   readonly path: string
-  /** Its files by their paths from the folder, as Runbooks read them when the runbook opened or last reloaded; none when the folder was read but passed a limit, was the home folder or a file system root, or could not be listed. */
+  /** Its files by their paths from the folder, as Runbooks last read it; none when the folder was read but passed a limit, was the home folder or a file system root, or could not be listed. */
   readonly files: Option.Option<RunbookFiles>
 }
 

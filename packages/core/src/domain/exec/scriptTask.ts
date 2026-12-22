@@ -1,3 +1,4 @@
+import path from "node:path"
 import { Effect, Option, Redacted, Schema, Stream } from "effect"
 import {
   BlockId,
@@ -16,6 +17,7 @@ import {
   type TaskReads,
 } from "@runbooks/blocks-core/contract"
 import { LIMITS } from "../../engine/protocol.ts"
+import { isContainedIn } from "../../path-validation.ts"
 import { joinedPath } from "../boilerplate/formSpec.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { type CutLine, linesCut, ProcessSpawner } from "../../services/ProcessSpawner.ts"
@@ -171,6 +173,14 @@ const codeOf = (cause: unknown): string | undefined =>
 const folderOf = (relative: string): string =>
   relative.includes("/") ? relative.slice(0, relative.lastIndexOf("/")) : ""
 
+/** A file's place in the runbook's folder, `/` separated, if it is strictly inside it. */
+const placeIn = (runbook: string, file: string): string | undefined => {
+  const at = path.resolve(runbook, file)
+  return at !== path.resolve(runbook) && isContainedIn(at, runbook)
+    ? path.relative(runbook, at).split(path.sep).join("/")
+    : undefined
+}
+
 const COPY_WRITES = 16
 
 const writeCopy = (into: string, files: RunbookFiles, except: string | undefined) =>
@@ -211,12 +221,11 @@ export const runScript = (
         // A script can make its copy of the folder read-only.
         Effect.ignore(fs.rm(made, { recursive: true, force: true, evenReadOnly: true })),
       ).pipe(Effect.mapError(couldNot("make a folder for the script")))
-      const copy = Option.getOrUndefined(input.runbookFolder?.files ?? Option.none())
+      const runbook = input.runbookFolder
+      const copy = Option.getOrUndefined(runbook?.files ?? Option.none())
       const sourceFolder = `${folder}/source`
-      const inCopy =
-        copy === undefined || p.path === undefined
-          ? undefined
-          : { copy, path: joinedPath("", p.path) }
+      const place = runbook && p.path !== undefined ? placeIn(runbook.path, p.path) : undefined
+      const inCopy = copy === undefined || place === undefined ? undefined : { copy, path: place }
       const scriptFile =
         inCopy === undefined ? `${folder}/script` : `${sourceFolder}/${inCopy.path}`
       const logs = logChannelFiles(folder, LOG_CHANNELS)
