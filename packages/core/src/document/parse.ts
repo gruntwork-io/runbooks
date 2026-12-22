@@ -1883,12 +1883,25 @@ class Parse {
   }
 
   private onlyProvider(capability: Capability, except: number, prop: string): string | undefined {
-    const providers = this.blocks.filter(
-      (walked) =>
-        walked !== undefined && walked.index !== except && provides(walked.block, capability),
-    )
-    const [only, ...more] = providers
+    const [only, ...more] = this.suggested(capability, except)
     return more.length === 0 ? idSuggestion(prop, only?.idAsWritten) : undefined
+  }
+
+  private suggested(capability: Capability, except: number): ReadonlyArray<Walked> {
+    const providers = this.blocks.flatMap((walked) =>
+      walked !== undefined && walked.index !== except && provides(walked.block, capability)
+        ? [walked]
+        : [],
+    )
+    if (capability !== "repository") return providers
+    const listed = providers.filter(
+      ({ block, props }) =>
+        block.class !== "task" ||
+        block.listsRepository === undefined ||
+        props === undefined ||
+        block.listsRepository(props),
+    )
+    return listed.length > 0 ? listed : providers
   }
 
   private propNaming(
@@ -1902,9 +1915,12 @@ class Parse {
       ? this.blocks.find((walked) => walked?.id === id.value && walked.index !== except)
       : undefined
     if (named === undefined) return undefined
-    const props = referenceCapabilities(block).filter(
-      ([prop, capability]) => !written.has(prop) && provides(named.block, capability),
-    )
+    const props = referenceCapabilities(block).filter(([prop, capability]) => {
+      if (written.has(prop) || !provides(named.block, capability)) return false
+      if (capability !== "repository" || block.class !== "task") return true
+      const [first, ...others] = this.suggested(capability, except)
+      return first === named && others.length === 0
+    })
     const [only, ...more] = props
     return only !== undefined && more.length === 0
       ? idSuggestion(only[0], named.idAsWritten)

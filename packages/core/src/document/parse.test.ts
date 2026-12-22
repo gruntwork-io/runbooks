@@ -854,7 +854,24 @@ describe("parseRunbook", () => {
         run: () => Stream.empty,
         instruction: () => [],
       })
-      const FOLDERS = { ...SCOPED, Needs, Optional }
+      const Fetch = defineTask({
+        name: "Fetch",
+        since: "0.1.0",
+        class: "task",
+        props: Schema.Struct({ hidden: Schema.optionalKey(Schema.Boolean) }),
+        children: { kind: "none" },
+        references: {},
+        runbookFiles: () => [],
+        provides: ["run"],
+        effects: [],
+        outputs: () => ({}),
+        paths: () => ({ target: { root: "working", path: "repo" } }),
+        repository: "target",
+        listsRepository: (p) => p.hidden !== true,
+        run: () => Stream.empty,
+        instruction: () => [],
+      })
+      const FOLDERS = { ...SCOPED, Needs, Optional, Fetch }
       const checked = (source: string) => {
         const result = parseRunbook(source, FOLDERS, {
           file: "demo/runbook.mdx",
@@ -898,6 +915,47 @@ describe("parseRunbook", () => {
         expect(rest).toEqual([])
         expect(warning).toMatchObject({ code: "unknownProp" })
         expect(warning?.suggestion).toBe('repository="infra"')
+      })
+
+      const HELPER = '<Fetch id="clone-catalog" hidden={true} />'
+      const LISTED = '<Fetch id="clone-repo" />'
+
+      it.each([
+        [
+          "a helper, named beside a listed clone",
+          [HELPER, LISTED],
+          "clone-catalog",
+          null,
+          "clone-repo",
+        ],
+        [
+          "the listed clone, beside a helper",
+          [HELPER, LISTED],
+          "clone-repo",
+          "clone-repo",
+          "clone-repo",
+        ],
+        ["one of two listed clones", [LISTED, '<Fetch id="other" />'], "clone-repo", null, null],
+        ["the one clone", [LISTED], "clone-repo", "clone-repo", "clone-repo"],
+        ["the one clone, a helper", [HELPER], "clone-catalog", "clone-catalog", "clone-catalog"],
+      ])(
+        "suggests to a task the repository the page leaves one choice of: %s",
+        (_page, clones, written, warned, refused) => {
+          const found = checked(
+            [...clones, `<Needs id="n" gitCloneId="${written}" />`].join("\n\n"),
+          )
+          const suggestion = (named: string | null) =>
+            named === null ? undefined : `repository="${named}"`
+          expect(found.warnings.map((warning) => warning.suggestion)).toEqual([suggestion(warned)])
+          expect(found.errors.map((error) => error.suggestion)).toEqual([suggestion(refused)])
+        },
+      )
+
+      it("suggests a form any repository, a helper too", () => {
+        const { warnings } = checked(
+          `${HELPER}\n\n${LISTED}\n\n<Picker id="p" gitCloneId="clone-catalog" />`,
+        )
+        expect(warnings.map((warning) => warning.suggestion)).toEqual(['from="clone-catalog"'])
       })
 
       it("keeps the nearest known name for an unknown prop whose block gives no repository, or whose prop is written already", () => {
