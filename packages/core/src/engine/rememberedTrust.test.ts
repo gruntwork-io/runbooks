@@ -175,6 +175,25 @@ describe("trusting a runbook until it changes", () => {
     })
   })
 
+  it("names a script file named `__proto__` once it changed", async () => {
+    const on = machine()
+    on.files[RUNBOOK] = `<Run id="p" path="__proto__" />`
+    on.files["/rb/__proto__"] = "echo proto\n"
+    await start(
+      on,
+      Effect.flatMap(open, (view) => trust(view.session, true)),
+    )
+    const [row] = on.database.rememberedTrust()
+    expect(Object.keys(JSON.parse(row?.hashes ?? "{}").files)).toEqual(["__proto__"])
+    on.files["/rb/__proto__"] = "echo proto v2\n"
+    const { result } = await start(on, open)
+    expect(result.trust).toEqual({
+      trusted: false,
+      hash: result.trust.hash,
+      changed: named([["__proto__", "changed"]]),
+    })
+  })
+
   it("says nothing changed once the person trusts it again, and remembers it as it is now only when asked", async () => {
     const on = machine()
     await start(

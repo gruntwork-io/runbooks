@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { Redacted, Schema } from "effect"
 import { BlockId, type BlockOutputs, type TaskValues } from "./contract.ts"
 import type { FieldValue } from "./form.ts"
-import { templateVariables, withoutSensitiveValues } from "./template.ts"
+import { templateVariables, viewTemplateVariables, withoutSensitiveValues } from "./template.ts"
 
 const blockId = Schema.decodeSync(BlockId)
 
@@ -144,5 +144,25 @@ describe("a render's failure without the run's sensitive values", () => {
     const message = 'template: :1:3: executing "" at <.inputs.Nme>: map has no entry for key "Nme"'
     expect(withoutSensitiveValues(message, marked({ Empty: "" }))).toBe(message)
     expect(withoutSensitiveValues(message, marked({}))).toBe(message)
+  })
+})
+
+describe("a field or block named `__proto__`", () => {
+  it("is a key of what a run's template and a view's template read", () => {
+    const run = templateVariables(
+      valuesOf({ ["__proto__"]: "a value" }),
+      outputsOf({ ["__proto__"]: { title: "Fix" } }),
+    )
+    const view = viewTemplateVariables({
+      values: new Map([["__proto__", "a value"]]),
+      outputs: new Map([[blockId("__proto__"), new Map([["title", "Fix"]])]]),
+    })
+    for (const variables of [run, view]) {
+      expect(Object.keys(variables)).toEqual(["__proto__", "inputs", "outputs"])
+      expect(Object.entries(variables["inputs"] as object)).toEqual([["__proto__", "a value"]])
+      expect(Object.entries(variables["outputs"] as object)).toEqual([
+        ["__proto__", { title: "Fix" }],
+      ])
+    }
   })
 })

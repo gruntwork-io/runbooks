@@ -24,6 +24,11 @@ describe("parseShowWhen", () => {
     })
   })
 
+  it("keeps a condition on a variable named `__proto__`", () => {
+    const { showWhen } = parseShowWhen({ ["__proto__"]: ["b"] })
+    expect(Object.entries(showWhen ?? {})).toEqual([["__proto__", ["b"]]])
+  })
+
   it("has no conditions when there are none", () => {
     expect(parseShowWhen(undefined)).toEqual({})
     expect(parseShowWhen(null)).toEqual({})

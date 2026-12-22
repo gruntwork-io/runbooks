@@ -42,6 +42,16 @@ describe("the check of what a template writes, reading its boilerplate.yml", () 
     expect(Result.isSuccess(result)).toBe(true)
   })
 
+  it("passes a file named by a variable called `__proto__` that has a default", async () => {
+    const template = path.join(root, "template")
+    mkdirSync(template)
+    writeFileSync(path.join(template, "{{ .__proto__ }}.txt"), "x")
+    const result = await checked(
+      ["variables:", "  - name: __proto__", "    type: string", "    default: named"].join("\n"),
+    )
+    expect(Result.isSuccess(result)).toBe(true)
+  })
+
   it("refuses a config whose alias names a node that holds it, naming the file", async () => {
     const result = await checked(
       [

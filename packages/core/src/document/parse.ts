@@ -2293,11 +2293,9 @@ function overLimit(limit: RunbookFileLimit): string {
 function documentHash(source: string, files: ReadonlyMap<RunbookPath, ContentHash>): DocumentHash {
   const runbook = toHash(sha256(source))
   const entries = [...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-  const record: Record<RunbookPath, ContentHash> = {}
-  for (const [file, hash] of entries) record[file] = hash
   return {
     runbook,
-    files: record,
+    files: Object.fromEntries(entries),
     combined: toHash(sha256(JSON.stringify({ runbook, files: entries }))),
   }
 }
