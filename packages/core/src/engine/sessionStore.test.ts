@@ -1000,7 +1000,7 @@ describe("the saved state's schemas", () => {
       markedDone: "1ff7f89240b7ae65",
       run: "cfc8bf02994a13ea",
       owned: "d2c4db9ab468226f",
-      credential: "d516b932eca4cddd",
+      credential: "135eab362c0ea5ee",
       review: "b7afed120cf31e3f",
       ticks: "18b11b6ff0410685",
     },
