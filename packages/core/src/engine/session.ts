@@ -84,12 +84,7 @@ import {
 } from "@runbooks/blocks-core/registry"
 import { type Blocker, BlockStatus, type Outcome } from "@runbooks/blocks-core/status"
 import { withoutSensitiveValues } from "@runbooks/blocks-core/template"
-import {
-  CredentialAction,
-  holdsRun,
-  statusOf as credentialStatus,
-  targetText,
-} from "../credential/lifecycle.ts"
+import { CredentialAction, holdsRun, targetText } from "../credential/lifecycle.ts"
 import {
   holdContaining,
   holdDifferences,
@@ -275,6 +270,7 @@ import {
   type SourceRun,
 } from "./credentials.ts"
 import { type RoleRead, roleIdOf } from "./roleIds.ts"
+import { statusOf as credentialStatus } from "./credentialMachine.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
 import {
   type BaseEnvironment,
