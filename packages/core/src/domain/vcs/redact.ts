@@ -56,7 +56,7 @@ const ESC = "\u001B"
 const URL_CREDENTIAL_PATTERN = /(?:x-access-token|oauth2):[^@\s]+@/g
 const URL_PASSWORD_PATTERN = /(?<=\b[A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s/?#@:]*:[^\s/?#@]+@/g
 const AUTHORIZATION_PATTERN = new RegExp(
-  String.raw`((?:proxy-)?authorization["']?\s*[:=]\s*(?:\[\s*)?["']?(?:[A-Za-z][\w-]*[ \t]+)?)[^\s"',;\]${ESC}]+`,
+  String.raw`((?:proxy-)?authorization["']?\s*[:=]\s*(?:\[\s*(?!REDACTED\]))?["']?(?:[A-Za-z][\w-]*[ \t]+)?)(?:\[REDACTED\]|[^\s"',;\]${ESC}]+)`,
   "gi",
 )
 const TOKEN_PARAMETER_PATTERN = new RegExp(
