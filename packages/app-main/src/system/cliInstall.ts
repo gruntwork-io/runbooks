@@ -247,6 +247,12 @@ function getLauncherPath(host: CliHost): string {
     : UNIX_LAUNCHER_PATH
 }
 
+export function hasCliToUninstall(host: CliHost, launcherPath = getLauncherPath(host)): boolean {
+  return host.platform === "win32"
+    ? fs.existsSync(launcherPath)
+    : isRunbooksLauncher(probeLauncher(launcherPath))
+}
+
 export interface CliInstallStatus {
   installed: boolean
   symlinkPath?: string

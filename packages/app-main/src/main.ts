@@ -312,6 +312,7 @@ if (firstInstance)
           env: process.env,
         },
         dialog,
+        window: appWindow,
         log: (line: string) => console.error(line),
       }
       const cli = cliActions(cliDialogs)

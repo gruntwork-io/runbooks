@@ -283,7 +283,7 @@ describe("the palette's commands with no runbook open", () => {
       "Theme: System",
       "Turn on Instruction mode",
       "Install 'runbooks' command in PATH",
-      "Uninstall 'runbooks' command from PATH",
+      "Uninstall 'runbooks' command from PATH…",
       "Open documentation",
       "Report an issue",
     ])

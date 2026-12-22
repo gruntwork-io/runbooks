@@ -32,7 +32,8 @@ function showing(given: Partial<CliInstallDialogs> = {}) {
     host: PACKAGED,
     dialog: {
       showErrorBox: (title, content) => void shown.push(`error: ${title}\n${content}`),
-      showMessageBox: ((options: MessageBoxOptions) => {
+      showMessageBox: ((...args: unknown[]) => {
+        const options = args.at(-1) as MessageBoxOptions
         shown.push(
           `${options.type}: ${[options.title, options.message, options.detail].join("\n")}`,
         )
@@ -40,6 +41,8 @@ function showing(given: Partial<CliInstallDialogs> = {}) {
       }) as never,
     },
     log: (line) => logged.push(line),
+    window: {} as never,
+    hasCliToUninstall: () => false,
     ...given,
   }
   return { shown, logged, dialogs }
