@@ -59,10 +59,17 @@ import { LIMITS as PLUGIN_LIMITS } from "../plugin/transport.ts"
 import type { FileSystem } from "../services/FileSystem.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
+import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
+import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { unchangedSystemTrust } from "../test-utils/TestSystemTrust.ts"
 import { makeRecordingSpawner, type RecordedSpawn } from "../test-utils/TestSpawner.ts"
 import { TOY_PICKER, TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
-import { clearRegisteredSecrets, registerSecret } from "../domain/vcs/redact.ts"
+import {
+  clearRegisteredSecrets,
+  compiledListCount,
+  redactor,
+  registerSecret,
+} from "../domain/vcs/redact.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
 import {
   makeCredentials,
@@ -78,8 +85,9 @@ import {
   EventEnvelope,
   type EventEnvelope as Envelope,
   Forbidden,
+  UnknownApproval,
 } from "./protocol.ts"
-import type { FormValues } from "./session.ts"
+import { type FormValues, SessionWork } from "./session.ts"
 import { SettingsStore } from "./settings.ts"
 import type { MethodLookView } from "../credential/lifecycle.ts"
 import { MAX_BLOCK_MARKDOWN_CHARS } from "../document/markdown.ts"
@@ -1374,6 +1382,43 @@ describe("detecting a credential", () => {
           expect(yield* rb.until("cloud", "Found")).toMatchObject({ source: "keys" })
         }),
     )
+  })
+
+  it("masks a sensitive output of the block its keys come from in what its provider says of the login, in its view and its events", async () => {
+    await withCloud(
+      runbookOf(KEYS, '<CloudLogin id="cloud" keysFrom="keys" />'),
+      {
+        cloud: cloud({
+          detect: (sources) =>
+            Effect.suspend(() => {
+              const read = sources.find((source) => source.kind === "values")
+              const key = read?.kind === "values" ? read.values["secretKey"]?.value : undefined
+              return key === undefined
+                ? Effect.succeed(Option.none())
+                : found({ ...who("111"), principal: `user:${Redacted.value(key)}` }, "keys")
+            }),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.run("keys")
+          expect(yield* rb.until("cloud", "Found")).toMatchObject({
+            identity: { principal: "user:<redacted>" },
+          })
+          yield* rb.act("cloud", { _tag: "Confirm" })
+          yield* rb.until("cloud", "Ready")
+          const shown = JSON.stringify(yield* rb.view("cloud"))
+          expect([shown.includes("keys-SECRET"), shown.includes("user:<redacted>")]).toEqual([
+            false,
+            true,
+          ])
+        }),
+    )
+    const events = JSON.stringify(log)
+    expect([events.includes("keys-SECRET"), events.includes("user:<redacted>")]).toEqual([
+      false,
+      true,
+    ])
   })
 })
 
@@ -4964,6 +5009,46 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
 
     const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
       Effect.provideService(command, Caller, { origin: "agent" })
+
+    it("withdraws an agent's Switch the person approves while a run that takes the block's login is running, refuses it again as in use, and takes it once the run ends", async () => {
+      const JOB = '<Script id="job" label="job" ends={["never"]} envFrom={["git"]} />'
+      const resolve = (approval: ApprovalId) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const [open] = yield* engine.listSessions
+          if (open === undefined) throw new Error("No session is open.")
+          return yield* engine.resolveApproval({ session: open.session, approval, approve: true })
+        })
+      const awaitingSwitch = (rb: EnvSession) =>
+        Effect.gen(function* () {
+          const asked = yield* asAgent(rb.act("git", { _tag: "Switch", level: "host" }))
+          if (asked._tag !== "AwaitingApproval") throw new Error(`Not awaiting: ${asked._tag}`)
+          return asked.approval
+        })
+      await withCloud(
+        runbookOf(FORM_BLOCK, JOB),
+        { git: holding() },
+        (rb) =>
+          Effect.gen(function* () {
+            const wasReady = yield* readyBlock(rb)
+            const first = yield* awaitingSwitch(rb)
+            yield* rb.start("job")
+            expect(yield* Effect.flip(resolve(first))).toEqual(
+              new UnknownApproval({ approval: first }),
+            )
+            expect(yield* asAgent(rb.act("git", { _tag: "Switch", level: "host" }))).toEqual({
+              _tag: "InUse",
+              by: [blockId("job")],
+            })
+            expect(yield* credentialOf(rb, "git")).toMatchObject({ credential: wasReady })
+            yield* rb.stop("job")
+            yield* resolve(yield* awaitingSwitch(rb))
+            yield* rb.until("git", "Switching")
+          }),
+        { settings: testSettingsStore({ agentAccess: true }) },
+      )
+      expect(argsOf("git", "signOut")).toEqual([])
+    })
 
     it("refuses a SignIn that names no host, from an agent or a person, and the block stays in the switch with its login: Cancel goes back to it, and nothing is signed out", async () => {
       await withCloud(
@@ -9805,6 +9890,56 @@ describe("an agent's credential action awaiting approval", () => {
     )
     expect(approvals()).toEqual([])
   })
+
+  it.each([
+    ["ChooseTarget", { _tag: "ChooseTarget", level: "role", id: "ReadOnly" }, "Ready", 1],
+    ["ChangeTarget", { _tag: "ChangeTarget", level: "role" }, "ChoosingTarget", 0],
+  ] as const)(
+    "withdraws an agent's %s the person approves while a run that uses the login runs, refuses it again as in use, and takes it once the run ends",
+    async (_, action, moved, selects) => {
+      const asked: ApprovalId[] = []
+      await withCloud(
+        runbookOf(
+          '<CloudLogin id="cloud" account="111" />',
+          '<Script id="job" label="job" ends={["never"]} envFrom={["cloud"]} />',
+        ),
+        {
+          cloud: cloud({
+            detect: () => found(who("111")),
+            targets: () => Effect.succeed(ROLES),
+            select: (targets) => Effect.succeed(who(targets.account ?? "", targets.role)),
+          }),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            const wasReady = yield* rb.until("cloud", "Ready")
+            asked.push(awaiting(yield* asAgent(rb.act("cloud", action))))
+            yield* rb.start("job")
+            expect(yield* Effect.flip(resolve(asked[0]!, true))).toEqual(
+              new UnknownApproval({ approval: asked[0]! }),
+            )
+            expect(yield* asAgent(rb.act("cloud", action))).toEqual({
+              _tag: "InUse",
+              by: [blockId("job")],
+            })
+            expect((yield* credentialOf(rb, "cloud")).credential).toEqual(wasReady)
+            expect(argsOf("cloud", "select")).toEqual([])
+            yield* rb.stop("job")
+            asked.push(awaiting(yield* asAgent(rb.act("cloud", action))))
+            yield* resolve(asked[1]!, true)
+            yield* rb.until("cloud", moved)
+          }),
+        AGENTS,
+      )
+      expect(approvals()).toEqual([
+        `asked ${action._tag} ${asked[0]}`,
+        `denied ${asked[0]}`,
+        `asked ${action._tag} ${asked[1]}`,
+        `approved ${asked[1]}`,
+      ])
+      expect(argsOf("cloud", "select")).toHaveLength(selects)
+    },
+  )
 })
 
 describe("the actions a block's view lists (credentialActions)", () => {
@@ -10160,5 +10295,102 @@ describe("a credential block in instruction mode", () => {
           yield* rb.until("cloud", "SignedOut")
         }),
     )
+  })
+})
+
+describe("the redactor's lists a session compiles from the values it holds", () => {
+  const OWN = "tok-own-SECRET-0042"
+  const LEAKS = '<CloudLogin id="cloud" />'
+  const leaking = cloud({
+    detect: () => Effect.fail(credentialError("accessDenied", `Refused ${OWN}.`)),
+  })
+
+  it("drops every list when a session closes, and an open session compiles its own again and still masks what it holds", async () => {
+    const counts: number[] = []
+    const shown: string[] = []
+    await withCloud(
+      LEAKS,
+      { cloud: leaking },
+      (rb) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          yield* rb.until("cloud", "SignedOut")
+          shown.push(JSON.stringify(yield* rb.view("cloud")))
+          const other = yield* engine.openSession({ path: RUNBOOK })
+          if (other._tag !== "Opened") throw new Error("The second session did not open.")
+          counts.push(compiledListCount())
+          yield* engine.closeSession({ session: other.session.session })
+          counts.push(compiledListCount())
+          shown.push(JSON.stringify(yield* rb.view("cloud")))
+          counts.push(compiledListCount())
+        }),
+      { processEnvironment: { CLOUD_TOKEN: OWN } },
+    )
+    expect(counts.map((count) => count > 0)).toEqual([true, false, true])
+    expect(shown.map((view) => [view.includes(OWN), view.includes(`Refused [REDACTED].`)])).toEqual(
+      [
+        [false, true],
+        [false, true],
+      ],
+    )
+  })
+
+  it("leaves none once the session of a signed-in block that holds a sensitive value closes, though closing shows its state once more", async () => {
+    const counts: number[] = []
+    await withCloud(
+      runbookOf(
+        '<Form id="config">\n```yaml\n- name: token\n  type: string\n  sensitive: true\n  default: tok-FAKE-1\n```\n</Form>',
+        '<CloudLogin id="cloud" account="111" region="{{ .inputs.token }}" inputsId="config" />',
+      ),
+      { cloud: followingItsRolePin },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          expect(JSON.stringify(yield* rb.view("cloud"))).not.toContain("tok-FAKE-1")
+          counts.push(compiledListCount())
+        }),
+    )
+    counts.push(compiledListCount())
+    expect([counts[0]! > 0, counts[1]]).toEqual([true, 0])
+  })
+
+  it("drops every list when a session fails while it opens", async () => {
+    redactor([OWN])(OWN)
+    const before = compiledListCount()
+    const failed = await Effect.runPromise(
+      Effect.exit(
+        Effect.provideService(
+          Effect.gen(function* () {
+            return yield* (yield* Engine).openSession({ path: RUNBOOK })
+          }),
+          SessionWork,
+          {
+            decided: () => {
+              throw new Error("The session's first status fails.")
+            },
+            read: () => {},
+            reloaded: () => {},
+          },
+        ).pipe(
+          Effect.provide(
+            Engine.layer({
+              registry: TOY_REGISTRY,
+              appVersion: "0.31.0",
+              workingFolders: "/work",
+              stateFolders: "/state",
+              processEnvironment: {},
+            }),
+          ),
+          Effect.provide(testCredentialProviders({ cloud: leaking }, [])),
+          Effect.provide(testSettingsStore({})),
+          Effect.provide(makeTestBoilerplate()),
+          Effect.provide(makeTestGitClient()),
+          Effect.provide(testSessionStore({})),
+          Effect.provide(makeTestFileSystem({ [RUNBOOK]: LEAKS })),
+          Effect.provideService(Caller, { origin: "person" }),
+        ),
+      ),
+    )
+    expect([before > 0, failed._tag, compiledListCount()]).toEqual([true, "Failure", 0])
   })
 })
