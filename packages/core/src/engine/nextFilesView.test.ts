@@ -2653,6 +2653,46 @@ describe("auto-accept", () => {
       )
     })
 
+    for (const [when, beforeFirstRun] of [
+      ["before the block's first run", true],
+      ["before the person runs the block again", false],
+    ] as const)
+      it(`waits for the person once they make the block read an output an agent changed, while nothing read it, ${when}`, async () => {
+        const signedIn = cloudAccounts()
+        await withCloud(
+          [CLOUD, CONFIG, ...ACCT("{{ .outputs.cloud.account }}"), USE],
+          signedIn,
+          Effect.gen(function* () {
+            const rb = yield* opened()
+            const cloud = yield* cloudOf(rb.session)
+            yield* cloud.until("SignedOut")
+            yield* cloud.signIn
+            yield* rb.run("mid")
+            const agentChanges = Effect.suspend(() => {
+              signedIn.now.token = "two"
+              return asAgent(refresh(rb))
+            })
+            const personRuns = Effect.gen(function* () {
+              yield* rb.start()
+              yield* rb.wait
+              yield* rb.rendered()
+            })
+            if (beforeFirstRun) yield* agentChanges
+            yield* personRuns
+            if (!beforeFirstRun) {
+              yield* agentChanges
+              yield* personRuns
+            }
+            yield* rb.setIn("mid", { acct: "{{ .outputs.cloud.token }}" })
+            const before = yield* rb.state
+            yield* rb.run("mid")
+            yield* rb.rendered(before)
+            expect(yield* unwritten(rb, "acct.txt")).toBe("111\n")
+            yield* waitsForAccept(rb, "acct.txt", "111\n", "two\n")
+          }),
+        )
+      })
+
     it("waits for the person once they make the block read a sign-in that nothing had read, after an agent changed its account", async () => {
       await withCloud(
         [CLOUD, CONFIG, ...ACCT("plain"), USE],

@@ -4696,8 +4696,8 @@ const openSession = Effect.fnUntraced(function* (
           )
           // Nothing tells who moved a sign-in, so after an agent's step its change waits.
           if (agentAsked && (before === undefined || moved.length > 0)) signedIn = true
-          // A name nothing reads keeps its earlier value, to count once something does.
-          const known = new Map(before ?? now)
+          // Only values that were read are known, so a name's first read counts as moved.
+          const known = new Map(before)
           for (const name of moved) {
             const given = now.get(name)
             if (given === undefined) known.delete(name)
@@ -5137,7 +5137,6 @@ const openSession = Effect.fnUntraced(function* (
     const names = new Map<number, Set<string>>()
     const named = (index: number, keys: ReadonlySet<string>) =>
       names.set(index, new Set([...(names.get(index) ?? []), ...keys]))
-    for (const { index, keys } of slot.readsOutputs) named(index, keys)
     for (const place of places) {
       for (const { index, keys } of slotAt.get(place)?.readsOutputs ?? []) named(index, keys)
       const node = document.blocks[place]
