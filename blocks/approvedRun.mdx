@@ -1,0 +1,16 @@
+<DirPicker id="dir" title="Pick the folder" rootDir="envs" />
+
+<Inputs id="config">
+```yaml
+variables:
+  - name: folder
+    type: string
+    default: "{{ .outputs.dir.PATH }}"
+```
+</Inputs>
+
+<TemplateInline id="write" inputsId="config" outputPath="env.txt" generateFile>
+```text
+folder: {{ .inputs.folder }}
+```
+</TemplateInline>

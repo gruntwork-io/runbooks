@@ -777,6 +777,14 @@ export function fieldOutputsOf(form: Form): ReadonlyMap<BlockId, ReadonlySet<str
   return read
 }
 
+export const blocksReadBy = (form: Form): ReadonlySet<BlockId> =>
+  new Set([
+    ...fieldOutputsOf(form).keys(),
+    ...form.flatMap((entry) =>
+      holdsOf(entry) === "typed" ? [...outputsReadBy(reveal(entry.value!)).keys()] : [],
+    ),
+  ])
+
 export function inputsIn(
   form: Form,
   sources: FormSources,
