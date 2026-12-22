@@ -368,7 +368,7 @@ Saved sessions don't carry over. This version doesn't read the sessions an earli
 
 This version keeps the earlier version's files, in the `v0` folder of its user data folder. `v0/sessions/dirs/<id>` still holds each session's files, with the repositories its blocks cloned, and `v0/sessions/db/sessions.db` the list of sessions. When there is a session's folder there, a message over the window says once that earlier sessions don't open in this version, and where their folders are. **Open Folder** opens them.
 
-It deletes one folder: `v0/sessions/credentials`, where v0.35.0 kept Azure CLI sign-ins as plain files. Each time it starts and finds that folder, it deletes it, once its window has loaded, and writes a line saying so to its standard error. It deletes nothing if that folder, or one above it up to the user data folder, is a link.
+It deletes one folder: `v0/sessions/credentials`, where v0.35.0 kept Azure CLI sign-ins as plain files. Each time it starts and finds that folder, it deletes it, once its window has loaded and is on screen, and writes a line saying so to its standard error. It deletes nothing if that folder, or one above it up to the user data folder, is a link.
 
 To delete the rest, delete the `v0` folder. The repositories cloned into its sessions' folders go with it, so first push or copy out any work you want to keep from them.
 

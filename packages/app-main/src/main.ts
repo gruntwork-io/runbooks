@@ -64,7 +64,7 @@ import { allowLogDownloads, pageOrigin } from "./logs/downloads.ts"
 import { APP_PAGE, isPageUrl, pageFile } from "./pageScheme.ts"
 import { grants } from "./clipboardPermission.ts"
 import { notFound } from "./pathGuard.ts"
-import { loadPage } from "./pageLoad.ts"
+import { loadedAndShown, loadPage, showWhenReady } from "./pageLoad.ts"
 import { clonesFolder, removeClones } from "./remoteRunbook.ts"
 import {
   pageAssetType,
@@ -303,6 +303,7 @@ if (firstInstance)
       })
       openEmbedSessions()
       const appWindow = openWindow(devServer)
+      const shown = showWhenReady(appWindow)
       appWindow.on("focus", livePath.refresh)
       followDropped(appWindow.webContents, page, laterLaunches, (line) => console.error(line))
       startUpdater({
@@ -377,7 +378,7 @@ if (firstInstance)
                   Effect.andThen(
                     Effect.andThen(
                       keepEarlierSessionsAfter(
-                        Effect.promise(() => firstLoad),
+                        Effect.promise(() => loadedAndShown(firstLoad, shown)),
                         boxes.ask,
                         folderOpener,
                       ),
@@ -554,7 +555,6 @@ function openWindow(devServer: URL | undefined): BrowserWindow {
     })
     if (template.length > 0) Menu.buildFromTemplate(template).popup({ window: appWindow })
   })
-  appWindow.once("ready-to-show", () => appWindow.show())
   followWindowColors(appWindow, nativeTheme, process.platform)
   return appWindow
 }

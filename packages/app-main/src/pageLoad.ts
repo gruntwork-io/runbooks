@@ -28,3 +28,27 @@ export function loadPage(
     },
   )
 }
+
+export interface ShownWindow {
+  once(event: "ready-to-show", listener: () => void): unknown
+  show(): void
+}
+
+export function showWhenReady(window: ShownWindow): Promise<void> {
+  return new Promise((resolve) => {
+    window.once("ready-to-show", () => {
+      window.show()
+      resolve()
+    })
+  })
+}
+
+/** A failed load answers without waiting for the window. */
+export async function loadedAndShown(
+  loaded: Promise<boolean>,
+  shown: Promise<void>,
+): Promise<boolean> {
+  if (!(await loaded)) return false
+  await shown
+  return true
+}
