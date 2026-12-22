@@ -131,22 +131,16 @@ function itemsOf(
   dependency: BoilerplateDependency,
   values: Values,
 ): ReadonlyArray<string | undefined> | string {
-  const list = dependency.for_each
-  const reference = dependency.for_each_reference
+  const reference = dependency.for_each_reference ?? ""
   const items =
-    list !== undefined && list !== null
-      ? list
-      : reference !== undefined && values !== undefined && Object.hasOwn(values, reference)
+    reference === ""
+      ? (dependency.for_each ?? [])
+      : values !== undefined && Object.hasOwn(values, reference)
         ? values[reference]
-        : reference === undefined
-          ? [undefined]
-          : undefined
-  if (
-    !Array.isArray(items) ||
-    !items.every((item) => item === undefined || typeof item === "string")
-  )
+        : undefined
+  if (!Array.isArray(items) || !items.every((item) => typeof item === "string"))
     return "its for_each items are not a list of text Runbooks can read before rendering"
-  return items as ReadonlyArray<string | undefined>
+  return items.length === 0 ? [undefined] : items
 }
 
 const checkEmpty = (

@@ -65,9 +65,8 @@ const eachOf = (
   dependency: BoilerplateDependency,
   outer: Stands | undefined,
 ): Stands | undefined => {
-  if (dependency.for_each !== undefined && dependency.for_each !== null) return undefined
-  const reference = dependency.for_each_reference
-  if (reference === undefined) return outer
+  const reference = dependency.for_each_reference ?? ""
+  if (reference === "") return (dependency.for_each ?? []).length > 0 ? undefined : outer
   const stands = standsFor([reference], outer)
   return stands && { ...stands, from: reference }
 }

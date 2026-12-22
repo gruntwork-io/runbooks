@@ -408,6 +408,32 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
     )
 
     it.each(["for_each", "for_each_reference"] as const)(
+      "refuses an output-folder outside, of a dependency whose %s list is empty: Boilerplate renders it once",
+      async (by) => {
+        const { files, variables } = forEach(by, [])
+        files["boilerplate.yml"] = files["boilerplate.yml"].replace(
+          '"{{ .__each__ }}"',
+          '"../escaped"',
+        )
+        const { root, out, result } = await render(files, variables)
+        expect(Result.isFailure(result) ? result.failure.message : "rendered").toContain(
+          "outside the output folder",
+        )
+        expect([existsSync(out), existsSync(path.join(root, "escaped"))]).toEqual([false, false])
+      },
+    )
+
+    it("checks the items of for_each_reference when a dependency has both, as Boilerplate renders them", async () => {
+      const { files, variables } = forEach("for_each_reference", ["../escaped"])
+      files["boilerplate.yml"] += '\n    for_each: ["inside"]'
+      const { root, out, result } = await render(files, variables)
+      expect(Result.isFailure(result) ? result.failure.message : "rendered").toContain(
+        "outside the output folder",
+      )
+      expect([existsSync(out), existsSync(path.join(root, "escaped"))]).toEqual([false, false])
+    })
+
+    it.each(["for_each", "for_each_reference"] as const)(
       "renders the dependency once for each item %s gives, in the folder it names",
       async (by) => {
         const { files, variables } = forEach(by, ["x", "y"])
