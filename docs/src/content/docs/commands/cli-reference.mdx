@@ -248,7 +248,7 @@ The app, `runbooks validate`, `runbooks test` and an AI agent get the errors the
 | Failure | Fields | When |
 |---------|--------|------|
 | `NoRunbooks` | `patterns` | No runbook matched the paths given. |
-| `NoTestFiles` | `runbooks` | Runbooks matched the paths given, and none has a `runbook_test.yml` next to it. |
+| `NoTestFiles` | `runbooks` | Runbooks matched the paths given, and none has a `runbook_test.yml` next to it. `runbooks` holds their paths, as `path` does for a runbook that was tested. |
 | `PathNotFound` | `path` | A path names no file or folder. |
 | `Unreadable` | `path`, `message` | A runbook exists but couldn't be read. |
 | `TooManyFiles` | `path`, `limit` | A folder given with `/...` holds more files and folders than the command looks through. |

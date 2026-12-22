@@ -3204,7 +3204,7 @@ tests:
     )
     expect(decodeReport(JSON.parse(none.stdout)).failure).toEqual({
       _tag: "NoTestFiles",
-      runbooks: ["bare/runbook.mdx"],
+      runbooks: [path.join(folder.path, "bare/runbook.mdx")],
     })
   })
 
@@ -3262,7 +3262,7 @@ tests:
     expect(code).toBe(1)
     expect(JSON.parse(stdout).failure).toEqual({
       _tag: "NoTestFiles",
-      runbooks: names.map((name) => `${name}/runbook.mdx`),
+      runbooks: names.map((name) => path.join(folder.path, name, "runbook.mdx")),
     })
     expect(stderr).toStartWith("12 runbooks have no runbook_test.yml next to them")
     expect(stderr).toEndWith("bare09/runbook.mdx and 2 more.")
@@ -3276,12 +3276,24 @@ tests:
     expect(none.stderr).toBe(words)
     expect(decodeReport(JSON.parse(none.stdout)).failure).toEqual({
       _tag: "NoTestFiles",
-      runbooks: [marked],
+      runbooks: [path.join(folder.path, "bare\u202E\n", "runbook.mdx")],
     })
     runbook(BUILD, BUILD_TEST)
     const some = await runTest(["./...", "--output", "json"])
     expect(some.stderr).toBe(`warning: ${words}`)
     expect(decodeReport(JSON.parse(some.stdout)).outcome).toBe("passed")
+  })
+
+  it("counts and reports apart two folders whose names look alike once marked", async () => {
+    for (const name of ["bare", "u\u202Ex", "u[U+202E]x"]) untestedRunbook(name)
+    const { stdout, stderr } = await runTest(["./...", "--output", "json"])
+    expect(stderr).toStartWith("3 runbooks have no runbook_test.yml next to them")
+    expect(JSON.parse(stdout).failure).toEqual({
+      _tag: "NoTestFiles",
+      runbooks: ["bare", "u[U+202E]x", "u\u202Ex"].map((name) =>
+        path.join(folder.path, name, "runbook.mdx"),
+      ),
+    })
   })
 
   it("says no runbook was found under a folder that holds none", async () => {

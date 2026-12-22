@@ -568,13 +568,15 @@ describe("stopping runbooks validate", () => {
   })
 
   it("says what a stop did in the words of the command it stopped", () => {
-    expect(describeFailure({ _tag: "Cancelled" }, "validate")).toBe(
+    expect(describeFailure({ _tag: "Cancelled" }, "validate", "/work")).toBe(
       "Stopped by Ctrl-C or SIGTERM: no more runbooks were checked.",
     )
-    expect(describeFailure({ _tag: "Cancelled" }, "test")).toBe(
+    expect(describeFailure({ _tag: "Cancelled" }, "test", "/work")).toBe(
       "Stopped by Ctrl-C or SIGTERM: the running block was cancelled, and nothing after it ran.",
     )
-    expect(describeFailure({ _tag: "Cancelled" }, "mcp")).toBe("Stopped by Ctrl-C or SIGTERM.")
+    expect(describeFailure({ _tag: "Cancelled" }, "mcp", "/work")).toBe(
+      "Stopped by Ctrl-C or SIGTERM.",
+    )
   })
 })
 

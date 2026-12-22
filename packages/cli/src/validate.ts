@@ -100,7 +100,8 @@ export const validate = <R extends Registry>(
       runbooks: checked.map(({ runbook }) => runbook),
       ...(failure === undefined ? {} : { failure }),
     }
-    if (failure !== undefined) yield* Console.error(describeFailure(failure, "validate"))
+    if (failure !== undefined)
+      yield* Console.error(describeFailure(failure, "validate", options.cwd))
     switch (args.output) {
       case "json":
         yield* Console.log(JSON.stringify(encode(report), null, 2))

@@ -12,7 +12,6 @@ import {
 } from "effect"
 import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
-import { markedInvisible } from "@runbooks/core/document/invisible"
 import { loadRunbook } from "@runbooks/core/document/load"
 import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import type { GitClient } from "@runbooks/core/services/GitClient"
@@ -82,7 +81,7 @@ const runbooksWithTests = (paths: ReadonlyArray<string>, cwd: string) =>
           }),
         )
         if (tested) found.add(file)
-        else untested.add(shownPath(file, cwd))
+        else untested.add(file)
       }
     }
     const [first, ...rest] = [...untested].sort()
@@ -93,7 +92,7 @@ const runbooksWithTests = (paths: ReadonlyArray<string>, cwd: string) =>
           : { _tag: "NoTestFiles", runbooks: [first, ...rest] },
       )
     if (first !== undefined)
-      yield* Console.error(markedInvisible(`warning: ${untestedWords([first, ...rest])}`))
+      yield* Console.error(`warning: ${untestedWords([first, ...rest], cwd)}`)
     return [...found].sort()
   })
 
@@ -259,7 +258,7 @@ export const test = <R extends Registry>(
       ...(fuzzed ? { fuzzSeed } : {}),
       ...(failure === undefined ? {} : { failure }),
     }
-    if (failure !== undefined) yield* Console.error(describeFailure(failure, "test"))
+    if (failure !== undefined) yield* Console.error(describeFailure(failure, "test", options.cwd))
     const rendered = renderTestReport(report, args.output, {
       cwd: options.cwd,
       verbose: args.verbose,
