@@ -233,6 +233,22 @@ describe("the sessions an earlier version saved", () => {
       ])
     })
 
+    it("deletes nothing when the user data folder is a link and its path ends in a slash", async () => {
+      writeEarlier()
+      const moved = path.join(scratch, "moved")
+      renameSync(userData, moved)
+      symlinkSync(moved, userData, "dir")
+      const before = contentsOf(moved)
+
+      await start({ userData: `${userData}${path.sep}` })
+
+      expect(contentsOf(moved)).toEqual(expect.objectContaining(before))
+      expect(lstatSync(userData).isSymbolicLink()).toBe(true)
+      expect(log).toEqual([
+        `Runbooks left an earlier version's sign-in files alone: ${userData} is a link.`,
+      ])
+    })
+
     it("removes a link inside a sign-in folder, not what it leads to", async () => {
       writeEarlier()
       const outside = path.join(scratch, "outside")

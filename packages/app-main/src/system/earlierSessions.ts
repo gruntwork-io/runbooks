@@ -67,7 +67,7 @@ const deleteSignIns = ({ userData, log }: Options) => {
   const credentials = path.join(sessions, "credentials")
   const decided = Effect.gen(function* () {
     const fs = yield* FileSystem
-    for (const level of [userData, earlier, sessions, credentials]) {
+    for (const level of [path.resolve(userData), earlier, sessions, credentials]) {
       if (yield* fs.isSymbolicLink(level)) return { _tag: "Refused", level, why: "ALink" } as const
       if (!(yield* fs.stat(level)).isDirectory)
         return { _tag: "Refused", level, why: "NotAFolder" } as const
