@@ -297,14 +297,12 @@ const impl: FileSystemShape = {
     }),
 
   exists: (filePath: string) =>
-    Effect.tryPromise({
-      try: () =>
-        fs.access(filePath).then(
-          () => true,
-          () => false,
-        ),
-      catch: () => false as never,
-    }),
+    neverRejects("the check that a path exists", () =>
+      fs.access(filePath).then(
+        () => true,
+        () => false,
+      ),
+    ),
 
   writeFile: (filePath: string, content: string | Buffer, options?: CreateOptions) =>
     Effect.tryPromise({

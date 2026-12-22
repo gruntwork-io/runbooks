@@ -303,10 +303,7 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
         ),
       )
 
-      const exitCode: Effect.Effect<number> = Effect.tryPromise({
-        try: () => exitPromise,
-        catch: () => new SpawnError({ command, cause: new Error("Process failed") }),
-      }) as unknown as Effect.Effect<number>
+      const exitCode = neverRejects("the wait for a process to exit", () => exitPromise)
 
       let stop: Promise<void> | undefined
       const startStop = (): Promise<void> => {
