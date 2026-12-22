@@ -90,7 +90,7 @@ import { blockMarkdownTree, textTree } from "../document/markdown.ts"
 import type { TreeNode } from "../document/tree.ts"
 import { bugInRunbooks, bugInRunbooksError } from "../errors/bug.ts"
 import { characterCount } from "../services/ProcessSpawner.ts"
-import { type Held, hold, redacted } from "./held.ts"
+import { type Held, hold, redacted, reveal } from "./held.ts"
 import type { ActResult, EngineEvent, Origin } from "./protocol.ts"
 
 const START_MARGIN_MILLIS = 10_000
@@ -1140,9 +1140,22 @@ export function makeCredentials(
     ...(credential.request === undefined ? [] : sensitiveValuesOf(credential.request)),
   ]
 
+  const sourceSecretsOf = (credential: Credential): ReadonlyArray<string> =>
+    credential.request === undefined
+      ? []
+      : revealRequest(credential.request).detect.flatMap((source) => {
+          const run = source.kind === "outputs" ? host.sourceRun(source.from) : undefined
+          return run?._tag !== "Done"
+            ? []
+            : Array.from(run.outputs.values()).flatMap((held) =>
+                held.sensitive && reveal(held) !== "" ? [reveal(held)] : [],
+              )
+        })
+
   const heldValuesOf = (credential: Credential): ReadonlyArray<string> => [
     ...host.secretsRead(credential.slot.id),
     ...(credential.request === undefined ? [] : sensitiveValuesOf(credential.request)),
+    ...sourceSecretsOf(credential),
   ]
 
   const maskerOf = (credential: Credential) => redactor(heldValuesOf(credential), { mark: MASK })
