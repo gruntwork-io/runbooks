@@ -4511,6 +4511,32 @@ describe("resuming a credential", () => {
     expect(state).toMatchObject({ identity: { principal: "user@<redacted>" } })
   })
 
+  it("leaves an agent's waiting approval when a login keeps another value masked", async () => {
+    const on = machine(
+      '<Run id="keys" command="tenant" outputs={["secretTenant"]} />\n\n<CloudLogin id="cloud" sources={["env", { block: "keys" }]} account="111" role="Admin" />',
+    )
+    const providers = {
+      cloud: cloud(() => true, { ...WHO, principal: "user@held-tenant-SECRET" }),
+    }
+    const approval = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.until("cloud", "Ready")
+        const asked = yield* Effect.provideService(rb.act("cloud", { _tag: "SignOut" }), Caller, {
+          origin: "agent",
+        })
+        yield* rb.run("keys")
+        const view = yield* rb.credential("cloud")
+        yield* rb.close
+        return [asked._tag, view.approval?.action]
+      }),
+      { providers, settings: { agentAccess: true } },
+    )
+    expect(approval).toEqual(["AwaitingApproval", "SignOut"])
+  })
+
   const FROM_TENANT_KEY = (more = "") =>
     `<Run id="keys" command="tenant" outputs={["secretTenant"]} />\n\n<CloudLogin id="cloud" keysFrom="keys" account="111"${more} />`
   const signingInWith = (script: Partial<ScriptedProvider>) => (): ScriptedProvider => ({

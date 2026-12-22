@@ -504,3 +504,43 @@ describe("shownState", () => {
     expect(result.identity.warnings?.[0]?.message).toContain(MASK)
   })
 })
+
+describe("shownState of ids that mask alike", () => {
+  const LOUD = SECRET.toUpperCase()
+  const choosing = (ids: ReadonlyArray<string>, current?: string): CredentialState => ({
+    _tag: "ChoosingTarget",
+    level,
+    options: ids.map((id) => target(id, id)),
+    chosen: {},
+    ...(current === undefined ? {} : { current }),
+  })
+  const view = (state: CredentialState, places = new Map<string, number>()) => {
+    const result = as(shownState(state, [SECRET], places), "ChoosingTarget")
+    return { ids: result.options.map(({ id }) => id), current: result.current, result }
+  }
+
+  it("numbers them, gives a name that is the id the same text, and shows current as its option", () => {
+    const { ids, current, result } = view(choosing([SECRET, "plain", LOUD], LOUD))
+    expect(ids).toEqual([`${MASK} (1)`, "plain", `${MASK} (2)`])
+    expect(result.options.map(({ name }) => name)).toEqual(ids)
+    expect(current).toBe(`${MASK} (2)`)
+  })
+
+  it("leaves one alone, and one listed twice, unnumbered", () => {
+    expect(view(choosing([SECRET, "plain"], SECRET)).ids).toEqual([MASK, "plain"])
+    expect(view(choosing([SECRET, SECRET])).ids).toEqual([MASK, MASK])
+  })
+
+  it("numbers a current that is not listed apart from the option that masks like it", () => {
+    const { ids, current } = view(choosing([LOUD], SECRET))
+    expect(ids).toEqual([MASK])
+    expect(current).toBe(`${MASK} (1)`)
+    expect(view(choosing(["plain"], SECRET)).current).toBe(MASK)
+  })
+
+  it("keeps each number with its value in a later view, whatever the order", () => {
+    const places = new Map<string, number>()
+    expect(view(choosing([SECRET, LOUD]), places).ids).toEqual([`${MASK} (1)`, `${MASK} (2)`])
+    expect(view(choosing([LOUD, SECRET]), places).ids).toEqual([`${MASK} (2)`, `${MASK} (1)`])
+  })
+})

@@ -15,14 +15,71 @@ type Hide = (text: string) => string
 const encodeError = Schema.encodeSync(CredentialError)
 const decodeError = Schema.decodeSync(CredentialError)
 
-const targetOf = (hide: Hide, target: Target): Target => ({
+/** Each masked id's number, kept for good, so that a number never comes to stand for another id. */
+export type Places = Map<string, number>
+
+const numbered = (text: string, id: string, places: Places): string => {
+  const place = places.get(id) ?? places.size + 1
+  places.set(id, place)
+  return `${text} (${place})`
+}
+
+/** Different ids that mask alike are numbered, so that a pick names one. */
+export const shownIds = (
+  hide: Hide,
+  places: Places,
+  ids: ReadonlyArray<string>,
+): ReadonlyArray<string> => {
+  const shown = ids.map(hide)
+  const first = new Map<string, string>()
+  const alike = new Set<string>()
+  for (const [at, text] of shown.entries()) {
+    const id = ids[at] ?? ""
+    const other = first.get(text)
+    if (other === undefined) first.set(text, id)
+    else if (other !== id) alike.add(text)
+  }
+  return shown.map((text, at) => {
+    const id = ids[at] ?? ""
+    return text !== id && alike.has(text) ? numbered(text, id, places) : text
+  })
+}
+
+/** A current or default: shown as its id in the list, and if unlisted never as one of the others. */
+export const shownBeside = (
+  hide: Hide,
+  places: Places,
+  ids: ReadonlyArray<string>,
+  id: string,
+): string => {
+  const shown = shownIds(hide, places, ids)
+  const at = ids.indexOf(id)
+  if (at >= 0) return shown[at] ?? MASK
+  const text = hide(id)
+  return text !== id && shown.includes(text) ? numbered(text, id, places) : text
+}
+
+const targetOf = (hide: Hide, target: Target, id = hide(target.id)): Target => ({
   ...target,
-  id: hide(target.id),
-  name: hide(target.name),
+  id,
+  name: target.name === target.id ? id : hide(target.name),
   ...(target.foundIn === undefined
     ? {}
     : { foundIn: target.foundIn.map((where) => cutText(hide(where), MAX_FOUND_IN_CHARS)) }),
 })
+
+const optionsOf = (
+  hide: Hide,
+  places: Places,
+  options: ReadonlyArray<Target>,
+): ReadonlyArray<Target> => {
+  const ids = shownIds(
+    hide,
+    places,
+    options.map(({ id }) => id),
+  )
+  return options.map((option, at) => targetOf(hide, option, ids[at]))
+}
 
 const optionalTargetOf = (hide: Hide, target: Target | null) =>
   target === null ? null : targetOf(hide, target)
@@ -86,16 +143,20 @@ const errorOf = (hide: Hide, error: CredentialError): CredentialError => {
   })
 }
 
-const fieldOf = (hide: Hide, field: MethodField): MethodField =>
-  field.secret || field.choices === undefined
-    ? field
-    : {
-        ...field,
-        choices: field.choices.map(({ value, label }) => ({
-          value: hide(value),
-          label: hide(label),
-        })),
-      }
+const choiceValuesOf = (field: MethodField | undefined): ReadonlyArray<string> =>
+  field === undefined || field.secret ? [] : (field.choices ?? []).map(({ value }) => value)
+
+const fieldOf = (hide: Hide, places: Places, field: MethodField): MethodField => {
+  if (field.secret || field.choices === undefined) return field
+  const values = shownIds(hide, places, choiceValuesOf(field))
+  return {
+    ...field,
+    choices: field.choices.map(({ label }, at) => ({
+      value: values[at] ?? MASK,
+      label: hide(label),
+    })),
+  }
+}
 
 const methodsOf = <
   M extends {
@@ -105,22 +166,27 @@ const methodsOf = <
   },
 >(
   hide: Hide,
+  places: Places,
   methods: ReadonlyArray<M>,
 ): ReadonlyArray<M> =>
   methods.map((method) => ({
     ...method,
-    fields: method.fields.map((field) => fieldOf(hide, field)),
+    fields: method.fields.map((field) => fieldOf(hide, places, field)),
     defaults: Object.fromEntries(
-      Object.entries(method.defaults).map(([name, value]) => [name, hide(value)]),
+      Object.entries(method.defaults).map(([name, value]) => {
+        const field = method.fields.find((each) => each.name === name)
+        return [name, shownBeside(hide, places, choiceValuesOf(field), value)]
+      }),
     ),
     ...(method.unavailable === undefined ? {} : { unavailable: errorOf(hide, method.unavailable) }),
   }))
 
-const choicesOf = (hide: Hide, choices: ReadonlyArray<LevelChoice>): ReadonlyArray<LevelChoice> =>
-  choices.map((choice) => ({
-    ...choice,
-    options: choice.options.map((option) => targetOf(hide, option)),
-  }))
+const choicesOf = (
+  hide: Hide,
+  places: Places,
+  choices: ReadonlyArray<LevelChoice>,
+): ReadonlyArray<LevelChoice> =>
+  choices.map((choice) => ({ ...choice, options: optionsOf(hide, places, choice.options) }))
 
 const rowsOf = (hide: Hide, rows: ReadonlyArray<ReachRow>): ReadonlyArray<ReachRow> =>
   rows.map((row) => ({
@@ -130,7 +196,7 @@ const rowsOf = (hide: Hide, rows: ReadonlyArray<ReachRow>): ReadonlyArray<ReachR
     ...(row.message === undefined ? {} : { message: hide(row.message) }),
   }))
 
-const hiding = (hide: Hide, state: CredentialState): CredentialState => {
+const hiding = (hide: Hide, places: Places, state: CredentialState): CredentialState => {
   switch (state._tag) {
     case "Detecting":
     case "SigningIn":
@@ -141,8 +207,8 @@ const hiding = (hide: Hide, state: CredentialState): CredentialState => {
     case "SignedOut":
       return {
         ...state,
-        methods: methodsOf(hide, state.methods),
-        ...(state.choices === undefined ? {} : { choices: choicesOf(hide, state.choices) }),
+        methods: methodsOf(hide, places, state.methods),
+        ...(state.choices === undefined ? {} : { choices: choicesOf(hide, places, state.choices) }),
         ...(state.lastError === undefined ? {} : { lastError: errorOf(hide, state.lastError) }),
       }
     case "ChoosingTarget":
@@ -154,10 +220,17 @@ const hiding = (hide: Hide, state: CredentialState): CredentialState => {
             optionalTargetOf(hide, target),
           ]),
         ),
-        options: state.options.map((option) => targetOf(hide, option)),
+        options: optionsOf(hide, places, state.options),
         ...(state.current === undefined || state.current === null
           ? {}
-          : { current: hide(state.current) }),
+          : {
+              current: shownBeside(
+                hide,
+                places,
+                state.options.map(({ id }) => id),
+                state.current,
+              ),
+            }),
         ...(state.identity === undefined ? {} : { identity: identityOf(hide, state.identity) }),
         ...(state.note === undefined ? {} : { note: hide(state.note) }),
         ...(state.needsSignIn === undefined
@@ -193,8 +266,8 @@ const hiding = (hide: Hide, state: CredentialState): CredentialState => {
         ...state,
         identity: identityOf(hide, state.identity),
         source: hide(state.source),
-        methods: methodsOf(hide, state.methods),
-        choices: choicesOf(hide, state.choices),
+        methods: methodsOf(hide, places, state.methods),
+        choices: choicesOf(hide, places, state.choices),
         ...(state.lastError === undefined ? {} : { lastError: errorOf(hide, state.lastError) }),
       }
     case "SigningInTo":
@@ -220,5 +293,8 @@ const hiding = (hide: Hide, state: CredentialState): CredentialState => {
 }
 
 /** Masked ids a client sends back are mapped to the real ones by `unmaskedAction` in the engine. */
-export const shownState = (state: CredentialState, values: ReadonlyArray<string>): ShownState =>
-  hiding(redactor(values, { mark: MASK }), state) as ShownState
+export const shownState = (
+  state: CredentialState,
+  values: ReadonlyArray<string>,
+  places: Places = new Map(),
+): ShownState => hiding(redactor(values, { mark: MASK }), places, state) as ShownState
