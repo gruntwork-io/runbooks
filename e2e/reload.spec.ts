@@ -651,6 +651,46 @@ test.describe("Reload keeps your place", () => {
     await expect(restore).toHaveAttribute("data-status", "Idle")
   })
 
+  test("Enter held down on the trust button goes to the place and runs nothing, though the generated files went and came back", async ({
+    launch,
+  }, testInfo) => {
+    const restore = step("restore", 'command="echo made > $GENERATED_FILES/made.txt"')
+    const folder = written(testInfo.outputPath("chaptered"), chaptered({ restore }))
+    const { app, page } = await open(launch, folder, "Chaptered runbook")
+    await resizeMainWindow(app, 1440, 800)
+    const verify = frameOf(page, "verify")
+    await goToChapter(page, "Operate")
+    await frameOf(page, "restore").getByRole("button", { name: "Run", exact: true }).click()
+    const files = page.getByRole("complementary", { name: "Files" })
+    await expect(files.getByText("1 file generated", { exact: true })).toBeVisible()
+    const label = await files
+      .getByRole("button", { name: /^Copy full path/ })
+      .getAttribute("aria-label")
+    const generated = label?.replace(/^Copy full path: /, "") ?? ""
+    expect(fs.readdirSync(generated)).toEqual(["made.txt"])
+    await scrollTo(page, verify)
+
+    save(folder, chaptered({ note: "second", restore }))
+    await reload(app, page)
+    await expectHeldAtTop(page, trustPrompt(page), "Chapter 4 of 5")
+    await expect(files).toBeVisible()
+    const away = testInfo.outputPath("made.txt")
+    fs.renameSync(path.join(generated, "made.txt"), away)
+    await expect(files).toBeHidden()
+    fs.renameSync(away, path.join(generated, "made.txt"))
+    await expect(files).toBeVisible()
+    await expectHeldAtTop(page, trustPrompt(page), "Chapter 4 of 5")
+
+    await page.getByRole("button", { name: "I trust this runbook" }).focus()
+    await page.keyboard.down("Enter")
+    await expect(trustPrompt(page)).toHaveCount(0)
+    await expect(verify).toBeFocused()
+    for (let repeat = 0; repeat < 5; repeat++) await page.keyboard.down("Enter")
+    await page.keyboard.up("Enter")
+    await expectJustUnderTheBar(page, verify)
+    await expect(verify).toHaveAttribute("data-status", "Idle")
+  })
+
   test("a new session, one switched back to, and the app started again all start at chapter 1", async ({
     launch,
   }, testInfo) => {
