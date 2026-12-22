@@ -88,7 +88,13 @@ describe("the view map's type", () => {
 
   it("lets a view ask only for what the engine takes from a view", () => {
     expectTypeOf<ViewRequest["_tag"]>().toEqualTypeOf<
-      "RunBlock" | "CancelBlock" | "ResetBlock" | "SetValues" | "ActOnCredential"
+      | "RunBlock"
+      | "CancelBlock"
+      | "ResetBlock"
+      | "SetValues"
+      | "ActOnCredential"
+      | "AcceptNextFiles"
+      | "KeepNextFiles"
     >()
     expectTypeOf<{ _tag: "RunBlock" }>().toExtend<ViewRequest>()
     expectTypeOf<{ _tag: "SetValues" }>().not.toExtend<ViewRequest>()

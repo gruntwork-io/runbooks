@@ -1393,8 +1393,6 @@ function runButtonFor(
       return [{ ...button, off: true }]
     case "Nothing":
       return []
-    case "Update":
-      return [{ ...button, request: { _tag: "RunBlock", nextFilesVersion: offer.version } }]
     default: {
       const unhandled: never = offer
       throw new Error(`The task view has no button for ${JSON.stringify(unhandled)}.`)
@@ -1557,7 +1555,21 @@ function TaskView({
   const offer = updateOffer(nextFiles, read, hasEnded(view))
   return (
     <>
-      <NextFilesView state={nextFiles} shown={read} />
+      <NextFilesView
+        block={view?.block}
+        written={
+          view?.files === undefined
+            ? undefined
+            : {
+                files: view.files.filter(({ change }) => change !== "deleted").length,
+                removed: view.files.filter(({ change }) => change === "deleted").length,
+                truncated: view.filesTruncated === true,
+              }
+        }
+        state={nextFiles}
+        shown={read}
+        act={act}
+      />
       {blockers}
       {view === undefined ? null : view.question === undefined ? (
         <Actions

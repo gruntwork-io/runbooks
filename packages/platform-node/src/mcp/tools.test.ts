@@ -767,9 +767,9 @@ describe("the MCP tools", () => {
       /`ahead: true`[^]*only as your own explicit answer to any question the block may ask/,
     )
     expect(run).toContain("OutputChanged means nothing was written")
-    expect(run).toMatch(/No window is open for the person to Update in: put the files back/)
+    expect(run).toMatch(/No window is open for the person to accept in: put the files back/)
     expect(window.of("run_block")).toContain("OutputChanged means nothing was written")
-    expect(window.of("run_block")).toMatch(/they can Update in the window/)
+    expect(window.of("run_block")).toMatch(/they can accept it in the window's Pending tab/)
     expect(window.of("run_block")).not.toMatch(/put the files back/)
     for (const said of [headless, window])
       expect(said.of("run_block")).toMatch(
