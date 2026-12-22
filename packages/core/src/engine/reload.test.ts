@@ -2570,6 +2570,7 @@ describe("a reload that starts every block over", () => {
           .filter((store) => most[store] === 0)
           .sort(),
       ).toEqual([
+        "records.actedBy",
         "records.held",
         "records.keptElsewhere",
         "records.notices",

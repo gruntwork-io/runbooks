@@ -785,6 +785,21 @@ export const blocksReadBy = (form: Form): ReadonlySet<BlockId> =>
     ),
   ])
 
+export const sameEntered = (a: Form, b: Form): boolean =>
+  a.length === b.length &&
+  a.every((entry, i) => {
+    const other = b[i]!
+    return (
+      entry.field.name === other.field.name &&
+      sameValue(revealed(entry) ?? entry.field.default, revealed(other) ?? other.field.default) &&
+      entry.entered.size === other.entered.size &&
+      Array.from(entry.entered).every(([key, held]) => {
+        const part = other.entered.get(key)
+        return part !== undefined && reveal(part) === reveal(held)
+      })
+    )
+  })
+
 export function inputsIn(
   form: Form,
   sources: FormSources,

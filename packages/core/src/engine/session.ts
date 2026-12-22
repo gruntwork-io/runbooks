@@ -246,6 +246,7 @@ import {
   readValuesOf,
   fieldOutputsOf,
   blocksReadBy,
+  sameEntered,
   linkedFieldsOf,
   isReadable,
   optionsWaitFor,
@@ -650,9 +651,39 @@ interface Accepts {
 
 interface ReadsChanged {
   readonly seen: string
+  readonly sources: ReadonlyArray<ReadSource>
+  readonly repository: string | undefined
+  readonly signIns: ReadonlyMap<BlockId, ReadonlyMap<string, Held<string>>>
   readonly by: ReadonlySet<Origin>
   /** A run settled this change and left files: the render after it wrote nothing new. */
   readonly ranSince?: true
+}
+
+interface ActedBy {
+  readonly origin: Origin
+  readonly from: CredentialState | undefined
+  readonly moved: boolean
+}
+
+const atRest = ({ _tag: tag }: CredentialState): boolean => {
+  switch (tag) {
+    case "Ready":
+    case "SignedOut":
+    case "Expired":
+    case "RequirementNotMet":
+    case "Unavailable":
+      return true
+    case "Detecting":
+    case "Found":
+    case "Confirming":
+    case "SigningIn":
+    case "ChoosingTarget":
+    case "Switching":
+    case "SigningInTo":
+      return false
+    default:
+      return tag satisfies never
+  }
 }
 
 interface NextFilesRequest {
@@ -757,6 +788,7 @@ interface BlockRecord {
   held: Keeps
   wroteNothing: boolean
   readonly keptElsewhere: Map<string, Keeps>
+  actedBy: ActedBy | undefined
   shownLogged: ShownView | undefined
   readonly markdownFilled: FilledMarkdown
   nextRun: Versioned | undefined
@@ -779,7 +811,7 @@ type Before =
 
 const withoutPerson = (changed: ReadsChanged | undefined): ReadsChanged | undefined =>
   changed?.by.has("person") === true
-    ? { seen: changed.seen, by: new Set([...changed.by].filter((by) => by !== "person")) }
+    ? { ...changed, by: new Set([...changed.by].filter((by) => by !== "person")) }
     : changed
 
 const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord => {
@@ -826,6 +858,7 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
     held: NOTHING_KEPT,
     wroteNothing: kept?.wroteNothing ?? false,
     keptElsewhere: kept?.keptElsewhere ?? new Map(),
+    actedBy: kept?.actedBy,
     shownLogged: undefined,
     markdownFilled: new Map(),
     nextRun: undefined,
@@ -1843,6 +1876,13 @@ const sameOutputs = (
     const other = b.get(key)
     return other?.sensitive === output.sensitive && reveal(other) === reveal(output)
   })
+
+const sourceChanged = (had: ReadSource, now: ReadSource): boolean => {
+  if (had === now) return false
+  if (now instanceof Map) return !(had instanceof Map) || !sameOutputs(had, now)
+  if (Array.isArray(now)) return !Array.isArray(had) || !sameEntered(had, now)
+  return had instanceof Map || Array.isArray(had)
+}
 
 function taskErrorOf(cause: Cause.Cause<TaskError>): TaskError {
   const error = Cause.findErrorOption(cause)
@@ -4824,13 +4864,55 @@ const openSession = Effect.fnUntraced(function* (
         }
         const seen = readsKey(readsFor(slot))
         const had = blockRecord.readsChanged
-        if (had?.seen === seen) continue
-        blockRecord.readsChanged =
-          had === undefined
-            ? { seen, by: new Set() }
-            : { seen, by: by === undefined ? had.by : new Set([...had.by, by]) }
+        const walked = walkReads(slot)
+        const sources = readsOf(slot, walked).map((read, i) => {
+          const before = had?.sources[i]
+          return read === undefined && before instanceof Map ? before : read
+        })
+        const ref = Option.getOrUndefined(repositoryFor(slot))
+        const repository = ref === undefined ? had?.repository : JSON.stringify(ref)
+        const signIns = new Map(had?.signIns)
+        const signedIn: Origin[] = []
+        for (const index of signInsReadBy(slot, walked)) {
+          const signIn = slotAt.get(index)?.id
+          const now = credentials.outputs(index)
+          if (signIn === undefined || now === undefined) continue
+          const before = signIns.get(signIn)
+          const actor = records.get(index)?.actedBy?.origin
+          const differs = before === undefined ? actor === "agent" : !sameOutputs(before, now)
+          if (actor !== undefined && differs) signedIn.push(actor)
+          signIns.set(signIn, now)
+        }
+        if (had === undefined) {
+          blockRecord.readsChanged = { seen, sources, repository, signIns, by: new Set() }
+          continue
+        }
+        const credited =
+          had.seen !== seen ||
+          (by === "agent" &&
+            (had.repository !== repository ||
+              had.sources.length !== sources.length ||
+              sources.some((read, i) => sourceChanged(had.sources[i], read))))
+        blockRecord.readsChanged = {
+          ...(had.seen === seen ? had : {}),
+          seen,
+          sources,
+          repository,
+          signIns,
+          by: new Set([...had.by, ...signedIn, ...(by !== undefined && credited ? [by] : [])]),
+        }
       }
+      for (const { index } of credentialSlotAt.values()) forgetSettled(index)
     })
+
+  const forgetSettled = (index: number) => {
+    const record = records.get(index)
+    const acted = record?.actedBy
+    const state = credentials.stateOf(index)
+    if (record === undefined || acted === undefined || state === undefined) return
+    const moved = acted.moved || state !== acted.from
+    record.actedBy = moved && atRest(state) ? undefined : { ...acted, moved }
+  }
 
   const nextFilesToRender = (): ReadonlyArray<number> =>
     inOnePass(() => {
@@ -5289,7 +5371,7 @@ const openSession = Effect.fnUntraced(function* (
       })
     })
 
-  const readsOf = (slot: Slot): ReadonlyArray<ReadSource> => {
+  const walkReads = (slot: Slot) => {
     const isForm = (index: number) => document.blocks[index]?.class === "form"
     const places = new Set([
       ...valueSourcesOf(slot.node),
@@ -5307,6 +5389,13 @@ const openSession = Effect.fnUntraced(function* (
         if (index !== undefined) (isForm(index) ? places : sources).add(index)
       }
     }
+    return { places, sources }
+  }
+
+  const readsOf = (
+    slot: Slot,
+    { places, sources } = walkReads(slot),
+  ): ReadonlyArray<ReadSource> => {
     return [
       ...Array.from(places, (index) => readFormAt(index)),
       ...Array.from(sources, (index) =>
@@ -5314,6 +5403,23 @@ const openSession = Effect.fnUntraced(function* (
       ),
     ]
   }
+
+  const signInsReadBy = (slot: Slot, { sources }: ReturnType<typeof walkReads>) =>
+    Array.from(new Set([...slot.readsOutputs.map((from) => from.index), ...sources])).filter(
+      (index) => credentialSlotAt.has(index),
+    )
+
+  const actAs = (index: number, action: CredentialAction, open: OpenProvider, origin: Origin) =>
+    Effect.suspend(() => {
+      const record = recordAt(index)
+      const earlier = record.actedBy
+      record.actedBy = { origin, from: credentials.stateOf(index), moved: false }
+      return Effect.tap(credentials.act(index, action, open, origin), (result) =>
+        Effect.sync(() => {
+          if (result._tag !== "Accepted") record.actedBy = earlier
+        }),
+      )
+    })
 
   const upstreamOf = (slot: Slot): ReadonlyArray<Upstream> => {
     const indices = new Set<number>()
@@ -7370,7 +7476,7 @@ const openSession = Effect.fnUntraced(function* (
           const state = credentials.stateOf(slot.index)
           const approved = asks ? approvedAction(action, state) : undefined
           if (approved === undefined)
-            return yield* credentials.act(slot.index, action, trust.runner.openProvider, origin)
+            return yield* actAs(slot.index, action, trust.runner.openProvider, origin)
           return yield* ask(slot, approved, { _tag: "act", action, state })
         }),
       ),
@@ -7459,12 +7565,7 @@ const openSession = Effect.fnUntraced(function* (
                   case "act":
                     if (trust._tag === "Untrusted")
                       return yield* bugInRunbooks("an approval held in an untrusted session")
-                    yield* credentials.act(
-                      slot.index,
-                      asked.action,
-                      trust.runner.openProvider,
-                      "agent",
-                    )
+                    yield* actAs(slot.index, asked.action, trust.runner.openProvider, "agent")
                     return
                 }
               }),
