@@ -1381,6 +1381,51 @@ describe("the field of the palette", () => {
     expect(screen.getByRole("combobox").getAttribute("aria-activedescendant")).toBeNull()
   })
 
+  it("names no row while the list is empty, and the right one once it fills again", async () => {
+    const user = userEvent.setup()
+    const commands = await windowOver(welcomeMain())
+    const navigation: Navigation = {
+      sections: () => [],
+      jump: () => {},
+      pages: { noun: "part", names: ["One", "Two"], current: 0, shown: 0, goTo: () => {} },
+      showHidden: () => false,
+    }
+    const publish = (published: Navigation | undefined) =>
+      act(() => commands.publish("navigation", published))
+    const namesNone = () => {
+      expect(options()).toEqual([])
+      expect(screen.getByRole("combobox").hasAttribute("aria-activedescendant")).toBe(false)
+    }
+    publish(navigation)
+    await openBy(commands)
+    await user.click(screen.getByRole("option", { name: /Go to part…/ }))
+    await user.keyboard("two")
+    expect(fieldNames()).toBe("2. Two")
+    for (let times = 0; times < 2; times++) {
+      publish(undefined)
+      await waitFor(namesNone)
+      publish(navigation)
+      await waitFor(() => expect(fieldNames()).toBe("2. Two"))
+      await user.keyboard("q")
+      namesNone()
+      await user.keyboard("{Backspace}")
+      expect(fieldNames()).toBe("2. Two")
+    }
+  })
+
+  it("is left alone once the palette has closed", async () => {
+    const commands = await windowOver(welcomeMain())
+    await openBy(commands)
+    const field = screen.getByRole("combobox")
+    act(() => commands.setPalette(false))
+    await waitFor(() => expect(field.isConnected).toBe(false))
+    field.setAttribute("aria-activedescendant", "another-row")
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0)
+    })
+    expect(field.getAttribute("aria-activedescendant")).toBe("another-row")
+  })
+
   it("keeps the focus on a press anywhere else in the palette, and leaves a press on itself alone", async () => {
     const commands = makeWindowCommands(engineOf(welcomeMain()))
     runbookIn(commands, HEADINGS)

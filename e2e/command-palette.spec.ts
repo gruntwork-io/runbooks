@@ -353,6 +353,11 @@ async function boxOf(locator: Locator) {
   return box
 }
 
+async function boxAtRestOf(locator: Locator) {
+  await locator.hover()
+  return boxOf(locator)
+}
+
 test.describe("Command palette's highlighted row", () => {
   const SECTIONS = [
     "# Highlighted row",
@@ -481,6 +486,121 @@ test.describe("Command palette's highlighted row", () => {
     await expectNamed(page, "the pointer over the fourth row")
   })
 
+  test("is named by the field after every other key that moves it, and after text put in at once", async () => {
+    const last = (await palette(page).locator(ENABLED).count()) - 1
+    const moves: ReadonlyArray<readonly [string, number]> = [
+      ["Control+n", 1],
+      ["Control+j", 2],
+      ["Control+p", 1],
+      ["ArrowUp", 0],
+      ["ArrowUp", 0],
+      ["Meta+ArrowDown", last],
+      ["ArrowDown", last],
+      ["Meta+ArrowUp", 0],
+    ]
+    for (const [key, place] of moves) {
+      await pressNamed(page, key)
+      expect((await highlight(page)).place, key).toBe(place)
+    }
+    await pressNamed(page, "Alt+ArrowDown")
+    expect((await highlight(page)).place).toBeGreaterThan(1)
+    for (const key of ["PageDown", "PageUp", "Tab", "Shift+Tab", "ArrowLeft"])
+      await pressNamed(page, key)
+
+    const field = palette(page).getByRole("combobox")
+    for (const text of ["Part 12", "ほ"]) {
+      await field.selectText()
+      await page.keyboard.insertText(text)
+      await expect(field).toHaveValue(text)
+      await expectNamed(page, `put in ${text}`)
+    }
+  })
+
+  test("leaves the field the focus on any other press in the palette, which runs nothing, and closes on one outside", async () => {
+    await runInMain(
+      app,
+      ({ Menu }) => {
+        Menu.prototype.popup = () => {}
+      },
+      undefined,
+    )
+    await page.keyboard.press("Escape")
+    await expect(palette(page)).toBeHidden()
+    const menu = page.getByRole("button", { name: "Menu" })
+    await menu.focus()
+    await openPalette(page)
+
+    const field = palette(page).getByRole("combobox")
+    const jump = palette(page).getByRole("option", { name: /^Jump to section…/ })
+    const stillTyping = async (after: string) => {
+      await page.keyboard.type("j")
+      await expect(field, after).toHaveValue("j")
+      await expect(field, after).toBeFocused()
+      await expect(field, after).toHaveAttribute("placeholder", "Type a command or search…")
+      await page.keyboard.press("Backspace")
+      await expect(field, after).toHaveValue("")
+      await jump.scrollIntoViewIfNeeded()
+    }
+    await stillTyping("opened")
+    for (const button of ["right", "middle"] as const) {
+      await jump.click({ button })
+      await stillTyping(`a ${button} click on a row`)
+    }
+    const offTheRow = [await boxOf(field), { x: 4, y: 4, width: 0, height: 0 }]
+    for (const to of offTheRow) {
+      const row = await boxOf(jump)
+      await page.mouse.move(row.x + 40, row.y + row.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 4 })
+      await page.mouse.up()
+      await stillTyping("a press on a row, let go off it")
+    }
+    const list = await boxOf(palette(page).getByRole("listbox"))
+    await page.mouse.click(list.x + 2, list.y + 2)
+    await stillTyping("a click beside the rows")
+    await palette(page).locator('[data-slot="command-input-wrapper"] > svg').click()
+    await stillTyping("a click on the field's icon")
+
+    await page.mouse.click(4, 4)
+    await expect(palette(page)).toBeHidden()
+    await expect(menu).toBeFocused()
+  })
+
+  test("lets the field's text be selected by a drag, a triple click and a shift-click", async () => {
+    const field = palette(page).getByRole("combobox")
+    const text = "mode dark"
+    await page.keyboard.type(text)
+    const box = await boxAtRestOf(field)
+    const y = box.height / 2
+    const [start, end] = [
+      { x: 1, y },
+      { x: box.width - 10, y },
+    ]
+    const selected = () =>
+      field.evaluate((input: HTMLInputElement) =>
+        input.value.slice(input.selectionStart ?? 0, input.selectionEnd ?? 0),
+      )
+
+    await page.mouse.move(box.x + end.x, box.y + y)
+    await page.mouse.down()
+    await page.mouse.move(box.x + start.x, box.y + y, { steps: 5 })
+    await page.mouse.up()
+    expect(await selected(), "a drag").toBe(text)
+
+    await page.keyboard.press("ArrowRight")
+    expect(await selected()).toBe("")
+    await field.click({ position: start, clickCount: 3 })
+    expect(await selected(), "a triple click").toBe(text)
+
+    await page.keyboard.press("ArrowRight")
+    await field.click({ position: start })
+    expect(await selected()).toBe("")
+    await field.click({ position: end, modifiers: ["Shift"] })
+    expect(await selected(), "a shift-click").toBe(text)
+    await page.keyboard.type("theme")
+    await expect(field).toHaveValue("theme")
+  })
+
   test("leaves the field the focus on a click on a heading or the keys", async () => {
     const field = palette(page).getByRole("combobox")
     await palette(page).locator("[cmdk-group-heading]").first().click()
@@ -521,7 +641,7 @@ test.describe("Command palette's highlighted row", () => {
     await expect(page.locator("body")).toHaveAttribute("data-menu-prevented", "false")
     await expect
       .poll(() => readFromMain(app, () => Reflect.get(globalThis, "poppedUp"), undefined))
-      .toContain("paste")
+      .toContain("cut")
     await expect(field).toBeFocused()
   })
 
@@ -540,7 +660,8 @@ test.describe("Command palette's highlighted row", () => {
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
     await page.mouse.wheel(0, 1)
     await expect.poll(scrolled).toBeGreaterThan(0)
-    await page.mouse.move(edge, box.y + 8)
+    const belowArrowButton = 30
+    await page.mouse.move(edge, box.y + belowArrowButton)
     await page.mouse.down()
     await page.mouse.move(edge, box.y + box.height - 2, { steps: 10 })
     await page.mouse.up()
@@ -577,6 +698,21 @@ test.describe("Command palette's field, over a runbook in chapters", () => {
     await expect(field).toHaveAttribute("placeholder", "Type a command or search…")
   })
 
+  test("names no row while a list is empty, on a click on its words too, and the right one once it fills", async () => {
+    const field = palette(page).getByRole("combobox")
+    await goToChapter().click()
+    await expect(field).toHaveAttribute("placeholder", "Go to chapter…")
+    for (let times = 0; times < 2; times++) {
+      await page.keyboard.type("zz")
+      await palette(page).getByText("No matching chapters.").click()
+      await expect(field).toBeFocused()
+      expect(await naming(page)).toEqual({ named: "", row: "" })
+      await page.keyboard.press("Backspace")
+      expect(await naming(page)).toEqual({ named: "", row: "" })
+      await pressNamed(page, "Backspace", "filled again")
+    }
+  })
+
   test("takes what is typed after a click opens a list", async () => {
     const field = palette(page).getByRole("combobox")
     await goToChapter().click()
@@ -606,5 +742,12 @@ test.describe("Command palette's field with no runbook open", () => {
     }
     await expect(palette(page).getByText("No matching commands.")).toBeVisible()
     expect(await naming(page)).toEqual({ named: "", row: "" })
+    expect(await field.getAttribute("aria-activedescendant")).toBeNull()
+    for (const left of ["zzq", "zz", "z"]) {
+      await page.keyboard.press("Backspace")
+      await expect(field).toHaveValue(left)
+      expect(await naming(page), left).toEqual({ named: "", row: "" })
+    }
+    await pressNamed(page, "Backspace", "nothing typed again")
   })
 })
