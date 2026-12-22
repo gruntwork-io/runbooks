@@ -219,6 +219,15 @@ describe("the lines a file changed by, between one marking and the next", () => 
     expect(linesOf(next, 1)).toBe(linesOf(first, 1)!)
   })
 
+  it("are each file's own where two hold the same text now and held different ones when reviewed", () => {
+    const state = reviewedAll([text("a.txt", "x\n"), text("b.txt", "x\ny\n")])
+    const same = [text("a.txt", "x\ny\nz\n"), text("b.txt", "x\ny\nz\n")]
+    const shown = mark(state, same)
+    expect(linesOf(shown, 0)?.changed).toEqual([{ from: 2, to: 3 }])
+    expect(linesOf(shown, 1)?.changed).toEqual([{ from: 3, to: 3 }])
+    expect(linesOf(mark(shown.state, same), 1)).toBe(linesOf(shown, 1)!)
+  })
+
   it("are shown for a file whose text was not read, once it is, with the same hash", () => {
     const skipped: GeneratedFile = {
       path: "a.txt",
