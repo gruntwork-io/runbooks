@@ -1237,6 +1237,18 @@ export function makeCredentials(
     for (const value of values) opened.given.add(value)
   }
 
+  /** The way out for an open provider: the choices it listed can stay after its `given` is gone. */
+  const replaceOpened = (credential: Credential, next: Option.Option<Opened>) => {
+    const { opened } = credential
+    const choices = shownWith(credential).slice(1)
+    credential.sourceSecrets = new Set([
+      ...credential.sourceSecrets,
+      ...givenTo(credential).filter((value) => showsAny(choices, [value])),
+    ])
+    credential.opened = next
+    return opened
+  }
+
   const heldValuesOf = (credential: Credential): ReadonlyArray<string> => [
     ...readValuesOf(credential),
     ...sourceSecretsOf(credential),
@@ -1426,8 +1438,8 @@ export function makeCredentials(
     const adopt = next._tag === "Ready" || next._tag === "Found" ? next.adopt : undefined
     if (adopt !== undefined) {
       credential.spare = credential.spare.filter((spare) => spare !== adopt)
-      if (Option.isSome(credential.opened)) credential.spare.push(credential.opened.value)
-      credential.opened = Option.some(adopt)
+      const left = replaceOpened(credential, Option.some(adopt))
+      if (Option.isSome(left)) credential.spare.push(left.value)
     }
     if (next._tag === "Ready") {
       host.store.set(credential.slot.id, next.env)
@@ -3184,13 +3196,7 @@ export function makeCredentials(
 
   const closeOpened = (credential: Credential) =>
     Effect.suspend(() => {
-      const { opened } = credential
-      const choices = shownWith(credential).slice(1)
-      credential.sourceSecrets = new Set([
-        ...credential.sourceSecrets,
-        ...givenTo(credential).filter((value) => showsAny(choices, [value])),
-      ])
-      credential.opened = Option.none()
+      const opened = replaceOpened(credential, Option.none())
       return Option.isSome(opened) ? Scope.close(opened.value.scope, Exit.void) : Effect.void
     })
 
@@ -3228,14 +3234,14 @@ export function makeCredentials(
     )
 
   const retire = (credential: Credential, goesOn: boolean): Effect.Effect<void> => {
-    const { slot, state, call, opened } = credential
+    const { slot, state, call } = credential
     const env = host.store.get(slot.id)
     if (state?._tag === "Ready" && env !== undefined && goesOn)
       resuming.set(slot.id, savedLoginOf(slot, state, env, savedSecretsOf(credential)))
     host.store.delete(slot.id)
     credential.turn += 1
     credential.call = undefined
-    credential.opened = Option.none()
+    const opened = replaceOpened(credential, Option.none())
     return Effect.andThen(
       call === undefined ? Effect.void : Fiber.interrupt(call),
       Option.match(opened, {

@@ -2272,17 +2272,27 @@ describe("a login made from a sensitive output of another block", () => {
   })
 
   /**
-   * Signed out by a SignOut after a Check again that listed nothing. The choices are those of the
-   * provider before it, which alone was given the key: with a saved login it did not take.
+   * Signed out, the choices naming a key that only the open provider still holds: it was given with
+   * a saved login that provider did not take, and listed them afterwards.
    */
-  const signedOutWithOldChoices = <A>(use: UseEnvSession<A>) => {
+  const signedOutWithGivenKeyInChoices = <A>(
+    use: (
+      rb: EnvSession,
+      provider: { unmet: boolean; signsIn: boolean },
+    ) => ReturnType<UseEnvSession<A>>,
+  ) => {
     let lists = 0
-    let unmet = false
+    const told = { unmet: false, signsIn: false }
     const provider = (): ScriptedProvider => ({
-      ...gitNamingItsKey(refusingSignIn)(),
-      detect: (sources) => {
-        if (unmet && sources.some((source) => source.kind === "env"))
+      ...gitNamingItsKey((_method, _fields, { pins }) =>
+        told.signsIn
+          ? Stream.make(signedIn(atHost("octocat", pins["host"] ?? "")))
+          : Stream.fail(COULD_NOT_FORGET),
+      )(),
+      detect: (sources, { pins }) => {
+        if (told.unmet && sources.some((source) => source.kind === "env"))
           return Effect.fail(credentialError("requirementNotMet", "No repo scope.", { unmet: [] }))
+        if (pins["host"] !== undefined) return found(atHost("octocat", pins["host"]), "env")
         return lists === 0 && givenTheKey(sources)
           ? found(atHost("octocat", "github.com"), "keys")
           : Effect.succeed(Option.none())
@@ -2290,6 +2300,7 @@ describe("a login made from a sensitive output of another block", () => {
       targets: () =>
         Effect.sync(() => [
           { id: "github.com", name: ++lists === 2 ? "Hub of keys-SECRET" : "Hub" },
+          { id: "gitlab.com", name: "Lab" },
         ]),
     })
     return withCloud(
@@ -2310,32 +2321,41 @@ describe("a login made from a sensitive output of another block", () => {
           yield* rb.set("config", { region: "b" })
           yield* rb.submit("config")
           yield* rb.until("git", "SignedOut")
-          unmet = true
-          yield* rb.act("git", { _tag: "CheckAgain" })
-          yield* rb.until("git", "RequirementNotMet")
-          yield* rb.act("git", signOut)
-          yield* rb.until("git", "SignedOut")
-          unmet = false
-          return yield* use(rb)
+          return yield* use(rb, told)
         }),
       { ...AGENTS, blocks: { ...rotatingKeys(), GitLogin: gitFromEnvThenKeys } },
     )
   }
 
-  it("stays masked, to a person and an agent, in choices listed by a provider a Check again closed", async () => {
-    await signedOutWithOldChoices((rb) =>
+  /** Signed out by a SignOut after a Check again that listed nothing. */
+  const signedOutWithOldChoices = <A>(use: UseEnvSession<A>) =>
+    signedOutWithGivenKeyInChoices<A>((rb, provider) =>
       Effect.gen(function* () {
-        const person = JSON.stringify(yield* rb.view("git"))
-        const agent = JSON.stringify(
-          yield* Effect.provideService(rb.view("git"), Caller, { origin: "agent" }),
-        )
-        for (const shown of [person, agent])
-          expect([shown.includes("keys-SECRET"), shown.includes("Hub of <redacted>")]).toEqual([
-            false,
-            true,
-          ])
+        provider.unmet = true
+        yield* rb.act("git", { _tag: "CheckAgain" })
+        yield* rb.until("git", "RequirementNotMet")
+        yield* rb.act("git", signOut)
+        yield* rb.until("git", "SignedOut")
+        provider.unmet = false
+        return yield* use(rb)
       }),
     )
+
+  const expectChoiceMasked = (rb: EnvSession) =>
+    Effect.gen(function* () {
+      const person = JSON.stringify(yield* rb.view("git"))
+      const agent = JSON.stringify(
+        yield* Effect.provideService(rb.view("git"), Caller, { origin: "agent" }),
+      )
+      for (const shown of [person, agent])
+        expect([shown.includes("keys-SECRET"), shown.includes("Hub of <redacted>")]).toEqual([
+          false,
+          true,
+        ])
+    })
+
+  it("stays masked, to a person and an agent, in choices listed by a provider a Check again closed", async () => {
+    await signedOutWithOldChoices(expectChoiceMasked)
     expectNoKeyInEvents()
   })
 
@@ -2351,6 +2371,73 @@ describe("a login made from a sensitive output of another block", () => {
       }),
     )
   })
+
+  const REPLACED = {
+    "a switch": (rb: EnvSession) =>
+      Effect.gen(function* () {
+        yield* rb.act("git", signInAtHost)
+        yield* rb.until("git", "Ready")
+        yield* switchTo(rb, "gitlab.com")
+        yield* rb.until("git", "Ready")
+        yield* rb.act("git", signOut)
+      }),
+    "a look at a host picked, its login declined": (rb: EnvSession) =>
+      Effect.gen(function* () {
+        yield* rb.act("git", { _tag: "CheckAgain", targets: { host: "gitlab.com" } })
+        yield* rb.until("git", "Found")
+        yield* rb.act("git", { _tag: "Decline" })
+      }),
+    "a look at a host picked, its login confirmed and signed out": (rb: EnvSession) =>
+      Effect.gen(function* () {
+        yield* rb.act("git", { _tag: "CheckAgain", targets: { host: "gitlab.com" } })
+        yield* rb.until("git", "Found")
+        yield* rb.act("git", { _tag: "Confirm" })
+        yield* rb.until("git", "Ready")
+        yield* rb.act("git", signOut)
+      }),
+  }
+
+  const REPLACEMENTS = [
+    "a switch",
+    "a look at a host picked, its login declined",
+    "a look at a host picked, its login confirmed and signed out",
+  ] as const
+
+  const afterReplacing = <A>(replaced: keyof typeof REPLACED, use: UseEnvSession<A>) =>
+    signedOutWithGivenKeyInChoices<A>((rb, provider) =>
+      Effect.gen(function* () {
+        provider.signsIn = true
+        yield* REPLACED[replaced](rb)
+        yield* rb.until("git", "SignedOut")
+        provider.signsIn = false
+        expect(argsOf("git", "open")).toHaveLength(3)
+        return yield* use(rb)
+      }),
+    )
+
+  it.each(REPLACEMENTS)(
+    "stays masked, to a person and an agent, in choices listed by a provider replaced by %s",
+    async (replaced) => {
+      await afterReplacing(replaced, expectChoiceMasked)
+      expectNoKeyInEvents()
+    },
+  )
+
+  it.each(REPLACEMENTS)(
+    "is kept no longer once the choices are listed again after %s",
+    async (replaced) => {
+      await afterReplacing(replaced, (rb) =>
+        Effect.gen(function* () {
+          yield* rb.act("git", { _tag: "CheckAgain" })
+          yield* rb.until("git", "SignedOut")
+          yield* rb.act("git", signInAtHost)
+          expect(yield* rb.until("git", "SignedOut")).toMatchObject({
+            lastError: { message: "Could not forget keys-SECRET." },
+          })
+        }),
+      )
+    },
+  )
 
   it("stays masked in a login its provider named it in, taken again once a setting changed", async () => {
     const provider = plainFromKeys({
