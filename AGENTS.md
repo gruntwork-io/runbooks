@@ -103,7 +103,7 @@ Maximize real code paths and mock only at true boundaries. Service fakes and con
 
 ## The baseline
 
-`baseline/` and the fixtures in `testdata/` freeze what 0.35 and earlier did (22 tags and their props, e2e specs, security tests), checked by `baseline/gate/`. A change to one is a behaviour change recorded in `baseline/behaviour-changes.ts`, not a way to pass a check; a new fixture goes in its block's `testdata/` (`baseline/baseline.test.ts`).
+`baseline/` and the fixtures in `testdata/` freeze what 0.35 and earlier did (22 tags and their props, e2e specs, security tests), checked by `baseline/gate/`. A change to one is a behaviour change recorded in `baseline/behaviour-changes.ts`, not a way to pass a check, and a prop it removes is named in its record's `removes`; a new fixture goes in its block's `testdata/` (`baseline/baseline.test.ts`).
 
 ## Bug fixes
 

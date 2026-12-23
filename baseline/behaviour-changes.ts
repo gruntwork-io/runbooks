@@ -71,6 +71,7 @@ interface Change {
   readonly before: string
   readonly after: string
   readonly unpinned?: string
+  readonly removes?: ReadonlyArray<`${string}.${string}`>
 }
 
 export const CHANGES: Record<BehaviourChange, Change> = {

@@ -5,6 +5,7 @@ import { ExpectedStatus } from "@runbooks/cli/contract"
 import { Assertion } from "@runbooks/cli/testFile"
 import { BASELINE_MCP_TOOLS } from "@runbooks/core/protocol"
 import { TOOLS } from "@runbooks/platform-node/mcp/contract"
+import { CHANGES } from "./behaviour-changes.ts"
 import { E2E_SPECS, FIXTURES, PROPS_FILE, RUNBOOK_TEST_YML, STEP_0_E2E_SPECS } from "./baseline.ts"
 import { documentedProps } from "./props.ts"
 
@@ -28,7 +29,7 @@ describe("the frozen baseline, against the tree", () => {
     expect(new Set([...E2E_SPECS, ...STEP_0_E2E_SPECS]).size).toBe(27)
   })
 
-  it("freezes 22 tags, and the docs list every frozen tag with every frozen prop; a tag they add drops nothing", () => {
+  it("freezes 22 tags, and the docs list every frozen tag with every frozen prop but those a recorded change removes; a tag they add drops nothing", () => {
     const frozen = JSON.parse(read(PROPS_FILE)) as Record<string, string[]>
     const documented = documentedProps()
     expect(Object.keys(frozen)).toHaveLength(22)
@@ -36,7 +37,8 @@ describe("the frozen baseline, against the tree", () => {
     const dropped = Object.entries(frozen).flatMap(([tag, props]) =>
       props.filter((p) => !documented[tag]?.includes(p)).map((p) => `${tag}.${p}`),
     )
-    expect(dropped).toEqual([])
+    const removed = Object.values(CHANGES).flatMap(({ removes }) => removes ?? [])
+    expect(sorted(dropped)).toEqual(sorted(removed))
   })
 
   it("freezes runbook_test.yml's expect values and assertion types, which the rebuilt CLI parses, each", () => {
