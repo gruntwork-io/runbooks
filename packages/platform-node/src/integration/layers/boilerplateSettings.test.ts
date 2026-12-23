@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import os from "node:os"
 import path from "node:path"
 import { Effect, Result } from "effect"
+import { boilerplateOptionsConfig } from "@runbooks/core/domain/boilerplate/boilerplateOptions"
 import { readBoilerplateFile } from "@runbooks/core/domain/boilerplate/formSpec"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { checkWrites } from "../../layers/boilerplateWrites.ts"
@@ -39,7 +40,7 @@ const checked = async (at: string) => {
   return Result.isSuccess(result) ? undefined : result.failure.message
 }
 
-const rendered = (at: string) => {
+const rendered = (at: string, vars: ReadonlyArray<string> = []) => {
   if (!existsSync(BINARY)) throw new Error(`${BINARY} is missing: run \`just fetch-boilerplate\`.`)
   const home = mkdtempSync(path.join(folder, "home-"))
   const ran = spawnSync(
@@ -53,6 +54,7 @@ const rendered = (at: string) => {
       "--disable-dependency-prompt",
       "--no-hooks",
       "--no-shell",
+      ...vars.flatMap((written) => ["--var", written]),
     ],
     { encoding: "utf8", timeout: 30_000, env: { PATH: process.env["PATH"], HOME: home } },
   )
@@ -815,5 +817,45 @@ describe("a variable's settings Boilerplate reads differently in a dependency's 
           cli: valid,
           check: valid,
         })
+      })
+})
+
+const OPTIONS = [
+  ["[010, 020]", ["8", "16"], "10"],
+  ["[1_0, 0b11]", ["10", "3"], "1_0"],
+  ["[0x1F, 0o17]", ["31", "15"], "0x1F"],
+  ["[0X1F, -010]", ["31", "-8"], "-10"],
+  ["[1_000.5, 1e3]", ["1000.5", "1000"], "1_000.5"],
+  ["[1e400, 9007199254740993]", ["1e400", "9007199254740993"], "9007199254740992"],
+] as const
+
+describe("an enum's unquoted options, as the form offers them", () => {
+  const LABELLED = [
+    "- name: L",
+    "  type: enum",
+    "  options: [{value: a, label: A}]",
+    "  default: a",
+  ]
+
+  for (const [written, offered, refused] of OPTIONS)
+    for (const rewritten of [false, true])
+      it(`${written}${rewritten ? ", in a file Runbooks rewrites" : ""}: the form offers what the CLI takes`, () => {
+        const config = [
+          "variables:",
+          "  - name: Value",
+          "    type: enum",
+          `    options: ${written}`,
+          ...(rewritten ? LABELLED.map((line) => `  ${line}`) : []),
+          "",
+        ].join("\n")
+        const [field] = Result.getOrThrow(readBoilerplateFile("boilerplate.yml", config)).spec
+          .fields
+        expect(field).toHaveProperty("options.values", offered)
+        const dir = template({
+          "boilerplate.yml": rewritten ? (boilerplateOptionsConfig(config) ?? "") : config,
+          "out.txt": "{{ .Value }}",
+        })
+        const takes = (value: string) => rendered(dir, [`Value=${JSON.stringify(value)}`])
+        expect([...offered, refused].map(takes)).toEqual([...offered.map(() => true), false])
       })
 })

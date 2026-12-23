@@ -137,3 +137,22 @@ describe("an unquoted value in a boilerplate.yml", () => {
     expect(rewritten).not.toContain("options")
   })
 })
+
+describe("an enum's options as Boilerplate reads them", () => {
+  it("reads each unquoted value, in lists, in maps and in their keys", () => {
+    const read = readConfigFile(
+      [
+        "variables:",
+        "  - name: A",
+        "    type: enum",
+        "    options:",
+        '      - [010, "010", 1_000.5, 1e400, 2001-12-14, .inf]',
+        "      - { 0b11: { k: 0x1F }, 1_0: 09 }",
+      ].join("\n"),
+    )
+    expect(Result.getOrThrow(read).variables?.[0]).toHaveProperty("options", [
+      [8, "010", 1000.5, "1e400", "2001-12-14", Infinity],
+      { 3: { k: 31 }, 10: 9 },
+    ])
+  })
+})

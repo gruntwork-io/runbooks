@@ -71,14 +71,14 @@ const isNumber = (source: string): boolean => {
   return wholeNumber(plain) !== undefined || (FLOAT.test(plain) && Number.isFinite(Number(plain)))
 }
 
-const reread = (node: unknown, numberOrDate: (source: string) => unknown): void => {
+const reread = (node: unknown, as: (source: string, value: unknown) => unknown): void => {
   if (!isScalar(node) || node.type !== "PLAIN" || node.tag !== undefined) return
   const { source, value } = node
   if (source === undefined) return
-  if (isNumber(source) || isDate(source)) node.value = numberOrDate(source)
-  // A number to YAML 1.2 alone is text to go-yaml. `.inf` and `.nan` are numbers to both.
-  else if (typeof value === "number")
-    node.value = Number.isFinite(value) || /\d/.test(source) ? source : new Unquoted(source)
+  const unbounded = typeof value === "number" && !Number.isFinite(value) && !/\d/.test(source)
+  if (unbounded || isNumber(source) || isDate(source)) node.value = as(source, value)
+  // A number to YAML 1.2 alone is text to go-yaml.
+  else if (typeof value === "number") node.value = source
 }
 
 const asText = (node: unknown): void => {
@@ -89,12 +89,29 @@ const asText = (node: unknown): void => {
 const asInteger = (node: unknown): void =>
   reread(node, (source) => integerIn(source) ?? new Unquoted(source))
 
+const asValue = (node: unknown): void => {
+  if (isSeq(node)) return node.items.forEach(asValue)
+  if (isMap(node))
+    return node.items.forEach(({ key, value }) => {
+      asValue(key)
+      asValue(value)
+    })
+  reread(node, (source, value) => {
+    if (isDate(source)) return source
+    const plain = source.replaceAll("_", "")
+    const whole = wholeNumber(plain)
+    if (whole === undefined) return FLOAT.test(plain) ? Number(plain) : value
+    return Number.isSafeInteger(Number(whole)) ? Number(whole) : String(whole)
+  })
+}
+
 type Reading = (node: unknown) => void
 
 const VARIABLE: Readonly<Record<string, Reading>> = {
   name: asText,
   description: asText,
   order: asInteger,
+  options: asValue,
 }
 
 const eachOf =
