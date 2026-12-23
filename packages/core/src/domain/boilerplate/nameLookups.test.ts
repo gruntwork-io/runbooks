@@ -13,4 +13,10 @@ describe("a name filled in before rendering", () => {
     expect(filled("{{ .A }}/{{ .B.txt")).toBeUndefined()
     expect(filled("{{ .Braces }}.txt")).toBeUndefined()
   })
+
+  it("is none with a trim marker, which drops the white space beside it, or a third brace", () => {
+    for (const text of [".. {{- .A }}/f", "{{ .A -}} /f", "{{{ .A }}", "{{{{ .A }}"])
+      expect(filled(text)).toBeUndefined()
+    expect(filled("{{ .A }}}")).toBe("a}")
+  })
 })

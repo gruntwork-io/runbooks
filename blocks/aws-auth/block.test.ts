@@ -206,6 +206,12 @@ describe("AwsAuth's request", () => {
     ])
   })
 
+  it("pins an account ID that starts with zeros, digit for digit", () => {
+    expect(request(props({ ssoAccountId: "000123456789", ssoRoleName: "Admin" })).pins).toEqual(
+      givenOf({ account: "000123456789", role: "Admin" }),
+    )
+  })
+
   it("refuses two block sources", () => {
     const refused = (p: object) =>
       Schema.decodeUnknownResult(awsAuth.props)({ ...TITLE, ...p })._tag
