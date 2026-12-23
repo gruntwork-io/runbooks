@@ -40,11 +40,7 @@ function killShellGroup(pid: number | undefined, shell?: Pick<ChildProcess, "kil
   try {
     process.kill(-pid, "SIGKILL")
   } catch {
-    try {
-      shell?.kill("SIGKILL")
-    } catch {
-      /* kill throws only for a signal the system refuses. */
-    }
+    shell?.kill("SIGKILL")
     return
   }
   setTimeout(() => {

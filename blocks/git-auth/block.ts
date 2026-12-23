@@ -30,7 +30,12 @@ import {
   parseTemplate,
 } from "@runbooks/core/document/valueTemplate"
 import { holdsBraces, isTemplateString } from "@runbooks/core/domain/boilerplate/templateString"
-import { namedWord, shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
+import {
+  isSafeShellWord,
+  namedWord,
+  shellWord,
+  unsafeShellWord,
+} from "@runbooks/core/domain/exec/blockEnv"
 import { ENV_PREFIX_PATTERN } from "@runbooks/core/domain/env-prefix"
 import {
   DEFAULT_GITHUB_HOST,
@@ -132,7 +137,8 @@ const tokenVariables = (provider: GitProvider, host: string | undefined): string
 
 const loginCommand = (provider: GitProvider, host: string | undefined): string => {
   const own = ownHost(provider, host)
-  return `${provider === "github" ? "gh" : "glab"} auth login${own === undefined ? "" : ` --hostname ${own}`}`
+  const at = own !== undefined && isSafeShellWord(own) ? ` --hostname ${shellWord(own)}` : ""
+  return `${provider === "github" ? "gh" : "glab"} auth login${at}`
 }
 
 const autoQuestion = (provider: GitProvider, host: string | undefined, reload = false) => {
@@ -721,7 +727,7 @@ export const instruction = (p: GitAuthProps): ReadonlyArray<InstructionStep> => 
             kind: "code" as const,
             language: "bash",
             code:
-              glabHost === undefined || at === ""
+              glabHost === undefined || at === "" || !isSafeShellWord(glabHost)
                 ? "glab auth login"
                 : `glab auth login --hostname ${shellWord(glabHost)}`,
           },

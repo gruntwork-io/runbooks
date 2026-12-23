@@ -5,9 +5,8 @@ import { join } from "node:path"
 import { FileReadError } from "../../errors/index.ts"
 import { FileSystem, type FileSystemShape, type WalkEntry } from "../../services/FileSystem.ts"
 import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
-import { readPlanDir } from "./planDir.ts"
+import { HELD_PLAN_CHARS, readPlanDir } from "./planDir.ts"
 import {
-  HELD_PLAN_CHARS,
   mergeFileSummaries,
   summarizeFile,
   summarizePlanDir,

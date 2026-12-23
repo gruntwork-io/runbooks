@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { Effect, Layer, Option, Redacted, Stream } from "effect"
 import { MAX_TARGET_CHARS } from "@runbooks/blocks-core/contract"
 import type { ProviderConfig } from "../../credential/provider.ts"
-import { GitHubApiError, GitLabApiError } from "../../errors/index.ts"
+import { GitHubApiError, GitLabApiError, RetryAfterMillis } from "../../errors/index.ts"
 import { Environment } from "../../services/Environment.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { GitHubClient, type GitHubClientShape } from "../../services/GitHubClient.ts"
@@ -130,7 +130,7 @@ describe("the app's git provider", () => {
                 status: 403,
                 message: '{"message":"API rate limit exceeded for user ID 1."}',
                 rateLimited: true,
-                retryAfterMillis: 12 * 60_000,
+                retryAfterMillis: RetryAfterMillis.make(12 * 60_000),
               }),
             ),
           ),
@@ -359,10 +359,16 @@ describe("the app's git provider", () => {
   })
 
   it("shows no host's answer that echoes the token, redacts other tokens in one, and cuts a long one", async () => {
-    const answering = (status: number, kind?: "tls") => (body: (token: string) => string) => ({
+    const answering = (status: number) => (body: (token: string) => string) => ({
       github: {
         validateToken: (token: string) =>
-          Effect.fail(new GitHubApiError({ status, message: body(token), ...(kind && { kind }) })),
+          Effect.fail(
+            new GitHubApiError(
+              status === 0
+                ? { status: 0, message: body(token), kind: "tls" }
+                : { status, message: body(token) },
+            ),
+          ),
       } as unknown as GitHubClientShape,
       gitlab: {
         validateToken: (token: string) =>
@@ -371,7 +377,7 @@ describe("the app's git provider", () => {
     })
     const echo = (token: string) => `{"message":"no such token: ${token}"}`
     const messages: Array<string> = []
-    for (const answer of [answering(400), answering(404), answering(502), answering(0, "tls")])
+    for (const answer of [answering(400), answering(404), answering(502), answering(0)])
       for (const at of ["github", "gitlab"] as const) {
         const error = await signInError(await opened(answer(echo)), at)
         messages.push(Option.getOrThrow(error).message)

@@ -39,7 +39,7 @@ const extensionOf = (path: string): string => {
 const MAX_COLOURED_CHARS = 8_192
 const MAX_COLOURED_LINE = 1_000
 
-const MAX_COLOURED_IN_ALL = 32_768
+const MAX_COLOURED_IN_ALL = 4 * MAX_COLOURED_CHARS
 
 function linesWithin(text: string, max: number): boolean {
   let start = 0

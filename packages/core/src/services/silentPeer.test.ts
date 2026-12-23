@@ -146,14 +146,12 @@ const GIT_METHODS: { readonly [M in keyof GitClientShape]: GivesUp | StartsNone 
   push: givesUp(git((c) => c.push(REPO, "origin", "main"))),
   deleteBranch: givesUp(git((c) => c.deleteBranch(REPO, "topic"))),
   getCurrentBranch: givesUp(git((c) => c.getCurrentBranch(REPO))),
-  getRepoRoot: givesUp(git((c) => c.getRepoRoot(REPO))),
   getRemoteUrl: givesUp(git((c) => c.getRemoteUrl(REPO))),
   hasLocalBranch: givesUp(git((c) => c.hasLocalBranch(REPO, "topic"))),
   getInfo: givesUp(git((c) => c.getInfo(REPO))),
   diff: givesUp(git((c) => c.diff(REPO))),
   diffCounts: givesUp(git((c) => c.diffCounts(REPO, ["a"]))),
   status: givesUp(git((c) => c.status(REPO))),
-  hasCommits: givesUp(git((c) => c.hasCommits(REPO))),
   hasCommitsNotIn: givesUp(git((c) => c.hasCommitsNotIn(REPO, "main"))),
   countCommitsNotIn: givesUp(git((c) => c.countCommitsNotIn(REPO, "main"))),
   hasCommitsNotOnRemote: givesUp(git((c) => c.hasCommitsNotOnRemote(REPO, "origin"))),
@@ -324,6 +322,8 @@ describe("a call that gives up on a process that never answers", () => {
   })
 })
 
+const UI_TEST_PAGE = "packages/ui/src/test-utils/test-dom.ts"
+
 const programFiles = (): ReadonlyArray<string> =>
   ["packages", "blocks"].flatMap((top) =>
     readdirSync(resolve(REPO_ROOT, top), { recursive: true, encoding: "utf8" })
@@ -332,7 +332,8 @@ const programFiles = (): ReadonlyArray<string> =>
         (file) =>
           /\.tsx?$/.test(file) &&
           !/\.test\.tsx?$|\.d\.ts$/.test(file) &&
-          !/(^|\/)(node_modules|test-utils|integration|fixtures|testdata)\//.test(file),
+          (file === UI_TEST_PAGE ||
+            !/(^|\/)(node_modules|test-utils|integration|fixtures|testdata)\//.test(file)),
       ),
   )
 
@@ -365,7 +366,7 @@ describe("each spawn site", () => {
   it("bars only the two files that define the spawner", () => {
     for (const file of SPAWNER_FILES)
       expect(spawnsThroughSpawner(readFileSync(resolve(REPO_ROOT, file), "utf8")), file).toBe(true)
-    expect(programFiles()).toEqual(expect.arrayContaining([...SPAWNER_FILES]))
+    expect(programFiles()).toEqual(expect.arrayContaining([...SPAWNER_FILES, UI_TEST_PAGE]))
   })
 
   const sites = programFiles().filter(

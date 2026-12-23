@@ -3,6 +3,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { Effect } from "effect"
+import * as registry from "@runbooks/blocks"
 import { parseTestFile } from "@runbooks/cli/testFile"
 import { configErrors } from "@runbooks/core/test-utils/configErrors"
 import { parseRunbook } from "@runbooks/core/document/parse"
@@ -10,7 +11,6 @@ import { version as RUNBOOKS_VERSION } from "../package.json" with { type: "json
 import { FIXTURES } from "./baseline.ts"
 import { CHANGES, filesIn, PATCH_DIR, PATCHES, patchFiles } from "./behaviour-changes.ts"
 import { E2E_COUNTERPARTS, itemsOf } from "./gate/e2eSpecs.ts"
-import { BLOCKS } from "./standIns.ts"
 
 const ROOT = path.resolve(import.meta.dir, "..")
 const work = mkdtempSync(path.join(tmpdir(), "behaviour-changes-"))
@@ -90,7 +90,7 @@ describe("the behaviour changes, against the tree", () => {
     expect(status).toBe(0)
     const unnamed = RUNBOOKS.flatMap((runbook) => {
       const file = path.join(dir, runbook)
-      const parsed = parseRunbook(readFileSync(file, "utf8"), BLOCKS, {
+      const parsed = parseRunbook(readFileSync(file, "utf8"), registry, {
         file,
         appVersion: RUNBOOKS_VERSION,
       })
@@ -115,7 +115,7 @@ describe("the behaviour changes, against the tree", () => {
   it("leaves a block without its title or repository, as the tree holds the runbooks, only in those waiting on their patches", () => {
     const misconfigured = RUNBOOKS.filter((runbook) => {
       const file = path.join(ROOT, runbook)
-      const parsed = parseRunbook(readFileSync(file, "utf8"), BLOCKS, {
+      const parsed = parseRunbook(readFileSync(file, "utf8"), registry, {
         file,
         appVersion: RUNBOOKS_VERSION,
       })

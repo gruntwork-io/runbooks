@@ -118,6 +118,9 @@ describe("GitAuth's request", () => {
     expect(hint({ host: "github.example.com" })).toBe(
       "Sign in below, set GITHUB_TOKEN, or run 'gh auth login --hostname github.example.com' (install the GitHub CLI first if you don't have it).",
     )
+    expect(hint({ instanceUrl: "https://[::1]:8443" })).toContain(
+      "run 'glab auth login --hostname '[::1]:8443''",
+    )
     expect(hint({ provider: "gitlab" })).toBe(
       "Sign in below, set GITLAB_TOKEN or GITHUB_TOKEN, or run 'glab auth login' or 'gh auth login' (install the GitLab CLI or the GitHub CLI first if you don't have it).",
     )
@@ -206,6 +209,8 @@ describe("GitAuth's request", () => {
     )
     expect(ownAuto?.answer).toContain("Run `glab auth login --hostname gitlab.example.com`")
     expect(ownAuto?.answer).toContain("and `GITLAB_HOST` to `gitlab.example.com`.")
+    const [, ipv6] = pat({ instanceUrl: "https://[::1]:8443" })?.help ?? []
+    expect(ipv6?.answer).toContain("Run `glab auth login --hostname '[::1]:8443'`")
     expect(asked({ hideProviderSelect: true })).toEqual({
       token: {
         placeholder: "github_pat_... or ghp_...",

@@ -44,7 +44,7 @@ export const installSystemTrust = (
     return { defaults: defaults.length, system: system.length, extra: extraPems.length }
   })
 
-/** A read past COLD_READ_TIMEOUT_MS or MAX_COLD_READ_OUTPUT is asked to end, then killed after the spawner's grace (STOP_GRACE_MS in platform-node's ChildProcessSpawner). */
+/** A read past COLD_READ_TIMEOUT_MS or MAX_COLD_READ_OUTPUT is asked to end, then killed after STOP_GRACE_MS. */
 const COLD_READ_TIMEOUT_MS = 10_000
 
 export const MAX_COLD_READ_OUTPUT = 8 * 1024 * 1024

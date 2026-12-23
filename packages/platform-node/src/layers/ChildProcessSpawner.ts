@@ -8,8 +8,12 @@ import {
   type WriteStream,
 } from "node:fs"
 import { constants } from "node:os"
-import { Cause, Effect, Layer, Stream } from "effect"
-import { ProcessSpawner, scopedSpawner } from "@runbooks/core/services/ProcessSpawner"
+import { Cause, Effect, Latch, Layer, Stream } from "effect"
+import {
+  ProcessSpawner,
+  scopedSpawner,
+  STOP_GRACE_MS,
+} from "@runbooks/core/services/ProcessSpawner"
 import type {
   SpawnedProcess,
   OutputLine,
@@ -29,8 +33,6 @@ export const RECORD_COST = 64
 
 const exitCodeOfSignal = (signal: NodeJS.Signals | null): number =>
   signal === null ? 1 : 128 + (constants.signals[signal] ?? 0)
-
-export const STOP_GRACE_MS = 5000
 
 const STOPPED_GROUP_POLL_MS = 10
 
@@ -55,6 +57,7 @@ export const TAIL_CHUNK_BYTES = 64 * 1024
 export interface FileTail {
   readonly read: () => void
   readonly finish: () => boolean
+  readonly close: () => void
 }
 
 /** Synchronous reads, so a pipe's data handler records log lines written before its data first. */
@@ -94,11 +97,8 @@ export function openFileTail(
     if (!finished) readOn()
   }
 
-  const finish = () => {
-    if (finished) return true
-    if (!readOn()) return false
+  const close = () => {
     finished = true
-    lines.end()
     if (fd !== null) {
       try {
         closeSync(fd)
@@ -107,10 +107,17 @@ export function openFileTail(
       }
       fd = null
     }
+  }
+
+  const finish = () => {
+    if (finished) return true
+    if (!readOn()) return false
+    lines.end()
+    close()
     return true
   }
 
-  return { read, finish }
+  return { read, finish, close }
 }
 
 const start: StartProcess = (command: string, args: string[], options?: SpawnOptions) =>
@@ -153,17 +160,14 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
           process.kill(-pid, signal)
         } catch {
           // Windows has no process groups, and the group may be gone: signal the direct child.
-          try {
-            proc.kill(signal)
-          } catch {
-            /* kill throws only for a signal the system refuses. */
-          }
+          proc.kill(signal)
         }
       }
 
       const collectedLines: Array<OutputLine | undefined> = []
       let cursor = 0
       let streamClosed = false
+      const readable = Latch.makeUnsafe(false)
       let exited = false
       let killed = false
       const groupLeft = (): boolean => {
@@ -205,6 +209,7 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
           paused = true
           for (const pipe of pipes) pipe.pause()
         }
+        readable.openUnsafe()
       }
       const taken = (line: OutputLine) => {
         pending -= line.line.length + RECORD_COST
@@ -257,10 +262,15 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
       })
       const drain = () => {
         if (closedWith === undefined || streamClosed) return
-        for (const tail of tails) if (!tail.finish()) return
+        for (const tail of tails) {
+          // A stopped script's log may hold far more than the loop can read in one go.
+          if (discarding) tail.close()
+          else if (!tail.finish()) return
+        }
         streamClosed = true
         logFile?.end()
         resolveExit(closedWith)
+        readable.openUnsafe()
       }
       const closed = (code: number) => {
         if (closedWith !== undefined) return
@@ -291,7 +301,11 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
           if (streamClosed) {
             return yield* Cause.done()
           }
-          yield* Effect.sleep("50 millis")
+          readable.closeUnsafe()
+          yield* readable.await
+          // The latch opens inside a data handler, which this resumes in: without a turn of the
+          // event loop, output that never pauses starves timers, signals and backpressure.
+          yield* Effect.yieldNow
         }
       })
       const output: Stream.Stream<OutputLine> = Stream.fromEffectRepeat(pullLine).pipe(
@@ -303,10 +317,7 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
         ),
       )
 
-      const exitCode: Effect.Effect<number> = Effect.tryPromise({
-        try: () => exitPromise,
-        catch: () => new SpawnError({ command, cause: new Error("Process failed") }),
-      }) as unknown as Effect.Effect<number>
+      const exitCode = neverRejects("the wait for a process to exit", () => exitPromise)
 
       let stop: Promise<void> | undefined
       const startStop = (): Promise<void> => {

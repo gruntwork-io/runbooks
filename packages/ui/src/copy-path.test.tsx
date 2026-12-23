@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, it, jest } from "bun:test"
-import { installClipboard, installDom } from "./test-dom.ts"
+import { installClipboard, installDom } from "./test-utils/test-dom.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)

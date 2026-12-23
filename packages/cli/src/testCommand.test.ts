@@ -28,7 +28,7 @@ import {
 import { CredentialProviders } from "@runbooks/core/credential/provider"
 import { TOY_REGISTRY, toyFormSpec } from "@runbooks/core/test-utils/toyRegistry"
 import * as blocks from "@runbooks/blocks"
-import { TestReport } from "./contract.ts"
+import { EXIT, TestReport } from "./contract.ts"
 import { runCliForTest, tempFolder } from "./test-utils/runCliForTest.ts"
 
 const seen = {
@@ -3138,6 +3138,29 @@ tests:
           const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
           expect(test!.message).toStartWith("The runbook has 1 configuration error")
           expect(advice(test!.message)).toEqual({ step: false, id: true, fewer: false })
+        })
+
+        it("still prints its report, as text and as JSON, when both the parser and the opening found more errors than a report lists", async () => {
+          const over = Array.from({ length: MAX_ERRORS + 1 }, (_, index) => index)
+          runbook(
+            [
+              '<Form id="config">\n```yaml\n- name: region\n  type: string\n```\n</Form>',
+              ...over.map((index) => `<Script id="p${index}" exit="x" />`),
+              ...over.map(
+                (index) =>
+                  `<Script id="o${index}" inputsId="config" env={{ X: "{{ .inputs.region.k }}" }} />`,
+              ),
+            ].join("\n\n"),
+            "version: 1\ntests: [{ name: a }]\n",
+          )
+          const json = await runTest(["rb", "--output", "json"])
+          expect(json.code).toBe(EXIT.failure)
+          const [report] = decodeReport(JSON.parse(json.stdout)).runbooks
+          expect(report!.errors).toHaveLength(MAX_ERRORS + 2)
+          expect(report!.errors.flatMap(({ rest }) => rest ?? [])).toEqual([1, MAX_ERRORS + 1])
+          const text = await runTest(["rb"])
+          expect(text.code).toBe(EXIT.failure)
+          expect(text.stdout).toContain("0 passed, 1 failed")
         })
 
         it("advises fewer errors, and no step, when only the error that counts the rest is left, though every block is named", async () => {

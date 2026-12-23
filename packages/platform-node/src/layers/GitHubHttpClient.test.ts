@@ -636,7 +636,7 @@ describe("GitHubHttpClient pull requests", () => {
           : "opened",
       )
     }
-    expect(waits).toEqual([
+    expect<unknown>(waits).toEqual([
       [true, 120_000],
       [true, 30 * 60_000],
       [true, 600_000],

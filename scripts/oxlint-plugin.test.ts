@@ -906,12 +906,18 @@ describe("die-outside-bug-in-runbooks", () => {
       "packages/core/src/errors/bug.ts": code,
       "packages/core/src/engine/a.test.ts": code,
       "packages/core/src/test-utils/a.ts": code,
+      "packages/platform-node/src/test-utils/a.ts": code,
+      "packages/platform-node/src/test-utils/pluginStub.ts": code,
       "packages/platform-node/src/integration/a.ts": code,
       "packages/app-main/src/a.ts": code,
       "packages/cli/src/a.ts": code,
     }).filter((f) => f.rule === "die-outside-bug-in-runbooks")
     expect(brief(found)).toEqual(
-      ["packages/core/src/engine/a.ts", "packages/platform-node/src/layers/a.ts"].flatMap((file) =>
+      [
+        "packages/core/src/engine/a.ts",
+        "packages/platform-node/src/layers/a.ts",
+        "packages/platform-node/src/test-utils/pluginStub.ts",
+      ].flatMap((file) =>
         [2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 17, 18, 19, 20].map(
           (line) => `die-outside-bug-in-runbooks ${file}:${line}`,
         ),
@@ -1089,10 +1095,16 @@ describe("invisible-class-outside-owner", () => {
       "blocks/command/x.ts": code,
       "packages/core/src/x.test.ts": code,
       "packages/core/src/test-utils/secretLeaks.ts": code,
+      "packages/ui/src/test-utils/x.ts": code,
+      "packages/ui/src/test-utils/test-dom.ts": code,
       ...Object.fromEntries(owners.map((owner) => [owner, code])),
     }).filter((f) => f.rule === "invisible-class-outside-owner")
     expect(brief(found)).toEqual(
-      ["blocks/command/x.ts", "packages/core/src/x.ts"].flatMap((file) =>
+      [
+        "blocks/command/x.ts",
+        "packages/core/src/x.ts",
+        "packages/ui/src/test-utils/test-dom.ts",
+      ].flatMap((file) =>
         flagged.map((_, at) => `invisible-class-outside-owner ${file}:${at + 1}`),
       ),
     )
@@ -1466,7 +1478,7 @@ describe(".oxlintrc.json", () => {
     )
   })
 
-  it("keeps the process, by Node's or Bun's API, out of the CLI's code but main.ts and writeTestFileSchema.ts, and its tests, and Electron out of all of it; globalThis.process is not seen", () => {
+  it("keeps the process, by Node's or Bun's API, out of the CLI's code but main.ts, and its tests, and Electron out of all of it; globalThis.process is not seen", () => {
     const code = [
       'import { argv } from "node:process"',
       'import proc from "process"',
@@ -1481,12 +1493,10 @@ describe(".oxlintrc.json", () => {
     const files = {
       "packages/cli/src/x.ts": code,
       "packages/cli/src/main.ts": code,
-      "packages/cli/src/writeTestFileSchema.ts": code,
       "packages/cli/src/x.test.ts": code,
     }
     expect(brief(reported("eslint(no-restricted-imports)", files))).toEqual([
       "eslint(no-restricted-imports) packages/cli/src/main.ts:3",
-      "eslint(no-restricted-imports) packages/cli/src/writeTestFileSchema.ts:3",
       "eslint(no-restricted-imports) packages/cli/src/x.test.ts:3",
       ...[1, 2, 3, 4].map((line) => `eslint(no-restricted-imports) packages/cli/src/x.ts:${line}`),
     ])
@@ -1561,22 +1571,22 @@ describe(".oxlintrc.json", () => {
         imports: CONSOLE_IMPORTED,
       },
       "packages/cli/src/out.ts": { console: CONSOLE, properties: STDOUT, imports: IMPORTED },
-      "packages/platform-node/src/fixtures/out.ts": {
+      "packages/platform-node/src/test-utils/out.ts": {
         console: CONSOLE,
         properties: [...STDOUT, ...EFFECT_CONSOLE],
         imports: CONSOLE_IMPORTED,
       },
-      "packages/platform-node/src/fixtures/previewParserUnderNode.ts": {
+      "packages/platform-node/src/test-utils/previewParserUnderNode.ts": {
         console: [],
         properties: [...STDOUT, ...EFFECT_CONSOLE],
         imports: CONSOLE_IMPORTED,
       },
-      "packages/platform-node/src/fixtures/credentialFake.ts": {
+      "packages/platform-node/src/test-utils/credentialFake.ts": {
         console: CONSOLE,
         properties: [],
         imports: [],
       },
-      "packages/platform-node/src/fixtures/pluginStub.ts": {
+      "packages/platform-node/src/test-utils/pluginStub.ts": {
         console: CONSOLE,
         properties: [],
         imports: [],
@@ -1587,7 +1597,6 @@ describe(".oxlintrc.json", () => {
         imports: [],
       },
       "packages/cli/src/main.ts": { console: CONSOLE, properties: [], imports: [] },
-      "packages/cli/src/writeTestFileSchema.ts": { console: CONSOLE, properties: [], imports: [] },
       "packages/platform-node/src/layers/out.test.ts": {
         console: CONSOLE,
         properties: [],
@@ -1630,7 +1639,7 @@ describe(".oxlintrc.json", () => {
         ...refused,
         "packages/app-renderer/src/testDom.ts",
         "packages/app-renderer/src/x.test.tsx",
-        "packages/ui/src/test-dom.test.ts",
+        "packages/ui/src/test-utils/test-dom.test.ts",
       ].map((file) => [file, code]),
     )
     expect(brief(reported("eslint(no-restricted-imports)", files))).toEqual(
@@ -1643,13 +1652,13 @@ describe(".oxlintrc.json", () => {
   it("keeps the test DOM out of the window and the kit by a relative path too, and not out of their tests or the window's testDom.ts", () => {
     const window = [
       'import a from "../testDom.ts"',
-      'import b from "./test-dom.ts"',
-      'import c from "../../../ui/src/test-dom.ts"',
+      'import b from "./test-utils/test-dom.ts"',
+      'import c from "../../../ui/src/test-utils/test-dom.ts"',
       'export { d } from "../testDom"',
       "export const e = [a, b, c]",
     ].join("\n")
     const kit = [
-      'import a from "./test-dom.ts"',
+      'import a from "./test-utils/test-dom.ts"',
       'import b from "./testDom"',
       "export const c = [a, b]",
     ].join("\n")

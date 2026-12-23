@@ -4,7 +4,7 @@ import {
   markedKeepingColour,
   markedOneLine,
 } from "@runbooks/core/document/invisible"
-import { shellWord } from "@runbooks/core/domain/exec/blockEnv"
+import { isSafeShellWord, shellQuote, shellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { Schema } from "effect"
 import { describeFailure } from "./cliFailure.ts"
 import { problemLines, shownPath } from "./configProblems.ts"
@@ -85,7 +85,7 @@ function text(report: TestReport, cwd: string, verbose: boolean): string {
 
 /** effect's parser reads a value that starts with - as a flag, so that seed goes after =. */
 function fuzzSeedFlag(seed: string): string {
-  const word = shellWord(seed)
+  const word = isSafeShellWord(seed) ? shellWord(seed) : shellQuote(seed)
   return seed.startsWith("-") ? `--fuzz-seed=${word}` : `--fuzz-seed ${word}`
 }
 

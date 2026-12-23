@@ -2,6 +2,7 @@
 import { existsSync, readFileSync } from "node:fs"
 import { builtinModules } from "node:module"
 import path from "node:path"
+import { CHECKED_TEST_SUPPORT } from "./checked-test-support.ts"
 import { PACKAGES, packageOf, type PackageName } from "./packages.ts"
 
 const REPO = path.resolve(import.meta.dirname, "..")
@@ -684,6 +685,8 @@ const keyName = (key: Node | undefined, computed: boolean | undefined): string |
   computed === true ? plainText(key) : nameOf(key)
 const SAYS_BUG: ReadonlySet<PackageName> = new Set(["core", "platform-node"])
 const TEST_SUPPORT = /^packages\/[\w-]+\/src\/(?:test-utils|integration)\//
+const isTestSupport = (file: string): boolean =>
+  TEST_SUPPORT.test(file) && !CHECKED_TEST_SUPPORT.has(file)
 
 function effectNames(program: Node): { effects: Set<string>; packages: Set<string> } {
   const effects = new Set(["Effect"])
@@ -718,7 +721,7 @@ const dieOutsideBugInRunbooks = {
     const { file } = fileOf(context)
     const pkg = packageOf(file)
     if (pkg === undefined || !SAYS_BUG.has(pkg) || !/\.tsx?$/.test(file)) return {}
-    if (isTest(file) || TEST_SUPPORT.test(file) || file === BUG_OWNER) return {}
+    if (isTest(file) || isTestSupport(file) || file === BUG_OWNER) return {}
     const report = (node: Node | undefined, name: string | undefined) => {
       if (node !== undefined && name !== undefined && DEFECTS.has(name))
         context.report({ node, messageId: "die", data: { name, owner: BUG_OWNER } })
@@ -946,7 +949,7 @@ const invisibleClassOutsideOwner = {
   },
   create(context: Context) {
     const { file } = fileOf(context)
-    if (packageOf(file) === undefined || isTest(file) || TEST_SUPPORT.test(file)) return {}
+    if (packageOf(file) === undefined || isTest(file) || isTestSupport(file)) return {}
     if (INVISIBLE_OWNERS.has(file)) return {}
     const report = (node: Node) => context.report({ node, messageId: "named" })
     const constructed = (node: Node) => {

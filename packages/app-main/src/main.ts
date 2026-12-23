@@ -23,6 +23,7 @@ import { coldReadSystemPems } from "@runbooks/core/domain/tls/system-ca"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { EngineServed } from "@runbooks/core/protocol"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
+import { STOP_GRACE_MS } from "@runbooks/core/services/ProcessSpawner"
 import {
   ChildProcessSpawnerLive,
   stopsEnded,
@@ -247,8 +248,7 @@ app.on("select-client-certificate", (event, _contents, _url, _certificates, call
 
 app.on("window-all-closed", () => app.quit())
 
-/** Longer than the spawner's script grace, STOP_GRACE_MS (5 seconds), which a quit waits out. */
-const QUIT_DEADLINE = "10 seconds"
+const QUIT_DEADLINE = 2 * STOP_GRACE_MS
 
 let engine: Fiber.Fiber<void> | undefined
 let quitting: "no" | "stopping the engine" | "stopped" = "no"

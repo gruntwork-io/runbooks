@@ -1,3 +1,4 @@
+import { Option, Schema } from "effect"
 import type { PlanAction, PlanAttributeChange, PlanResourceChange } from "@runbooks/core/protocol"
 import { naturalCompare, splitAddress, type AddressParts } from "./planView.ts"
 
@@ -52,15 +53,15 @@ function line(pad: number, sign: Sign, tokens: Token[]): PlanLine {
 const comment = (pad: number, text: string): PlanLine =>
   line(pad, NONE, [{ text, kind: "comment" }])
 
-type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
+type Json = Schema.MutableJson
 type Key = string | number
 
+const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.MutableJson))
+const decodeJsonString = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String))
+
 function parse(text: string): { ok: true; value: Json } | { ok: false; text: string } {
-  try {
-    return { ok: true, value: JSON.parse(text) as Json }
-  } catch {
-    return { ok: false, text }
-  }
+  const decoded = decodeJson(text)
+  return Option.isSome(decoded) ? { ok: true, value: decoded.value } : { ok: false, text }
 }
 
 const isContainer = (value: Json): value is Json[] | { [key: string]: Json } =>
@@ -101,11 +102,7 @@ const entriesOf = (value: Json[] | { [key: string]: Json }): [Key, Json][] =>
         .map((k) => [k, value[k] ?? null])
 
 function unquote(inner: string): string {
-  try {
-    return JSON.parse(`"${inner}"`) as string
-  } catch {
-    return inner
-  }
+  return Option.getOrElse(decodeJsonString(`"${inner}"`), () => inner)
 }
 
 function parsePath(path: string): Key[] {

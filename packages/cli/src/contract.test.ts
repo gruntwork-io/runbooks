@@ -14,7 +14,8 @@ import {
 } from "effect"
 import { CliError, Command } from "effect/cli"
 import { ChildProcessSpawner } from "effect/process"
-import { makeCli, TestReport, ValidateReport } from "./contract.ts"
+import { MAX_ERRORS } from "@runbooks/core/document/configError"
+import { makeCli, StepReport, TestReport, ValidateReport } from "./contract.ts"
 
 type Call = { readonly command: string; readonly args: unknown }
 
@@ -247,5 +248,48 @@ describe("--output json", () => {
     expect(() =>
       Schema.decodeUnknownSync(ValidateReport)({ version: 2, outcome: "valid", runbooks: [] }),
     ).toThrow()
+  })
+
+  it("reads a step whose `actual` a later version added", () => {
+    const step = {
+      block: "a",
+      expected: "success",
+      actual: "queued",
+      passed: false,
+      durationMillis: 0,
+      outputs: {},
+      assertions: [],
+    }
+    expect(Schema.decodeUnknownSync(StepReport)(step).actual).toBe("queued")
+  })
+
+  it("holds no more errors of a runbook than it lists, one for the rest and one for the engine's", () => {
+    const at = { line: 1, column: 1 }
+    const error = {
+      _tag: "ConfigError",
+      code: "badProp",
+      message: "No title.",
+      location: { file: "runbook.mdx", span: { start: at, end: at } },
+    }
+    const taken = (count: number) => {
+      const errors = Array.from({ length: count }, () => error)
+      const runbook = { path: "runbook.mdx", errors, warnings: [] }
+      const summary = { runbooks: 1, passed: 0, failed: 1, skipped: 0, warnings: 0 }
+      return [
+        Schema.decodeUnknownResult(TestReport)({
+          version: 1,
+          outcome: "failed",
+          runbooks: [{ ...runbook, durationMillis: 0, tests: [] }],
+          summary,
+        }),
+        Schema.decodeUnknownResult(ValidateReport)({
+          version: 1,
+          outcome: "invalid",
+          runbooks: [runbook],
+        }),
+      ].map(({ _tag }) => _tag)
+    }
+    expect(taken(MAX_ERRORS + 2)).toEqual(["Success", "Success"])
+    expect(taken(MAX_ERRORS + 3)).toEqual(["Failure", "Failure"])
   })
 })

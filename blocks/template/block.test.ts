@@ -188,7 +188,6 @@ const renderer = (
 ) => {
   const calls: Rendered[] = []
   const shape: BoilerplateRendererShape = {
-    renderFile: (text) => Effect.succeed(text),
     renderFileStrict: (text) => Effect.succeed(text),
     renderPreview: () => Effect.die("Template previews no file"),
     renderTemplate: (templateDir, outputDir, variables, readRoot) =>

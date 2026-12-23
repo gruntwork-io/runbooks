@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { Cause, Effect, Exit, Schema, Stream } from "effect"
 import {
   callTimeoutsOf,
+  type ConfigureFields,
   LIMITS,
   type Method,
   type PluginProtocol,
@@ -71,7 +72,7 @@ type ContractKind = "invalidParams" | "stubbed" | "timedOut"
 
 export const CONTRACT_PROTOCOL: PluginProtocol<
   ContractKind,
-  { readonly protocolVersion: string; readonly caller: string },
+  ConfigureFields,
   typeof Configured.Type
 > = {
   kind: "credential",

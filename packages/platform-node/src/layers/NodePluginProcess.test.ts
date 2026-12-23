@@ -30,6 +30,7 @@ import {
 } from "effect"
 import { TestClock } from "effect/testing"
 import {
+  type ConfigureFields,
   LIMITS,
   type Method,
   Platform,
@@ -50,7 +51,7 @@ import { binaryName, nodePluginProcess } from "./NodePluginProcess.ts"
 const sha256Of = (bytes: string | Uint8Array): Sha256 =>
   Schema.decodeUnknownSync(Sha256)(new Bun.CryptoHasher("sha256").update(bytes).digest("hex"))
 
-const STUB = path.join(import.meta.dirname, "..", "fixtures", "pluginStub.ts")
+const STUB = path.join(import.meta.dirname, "..", "test-utils", "pluginStub.ts")
 const STUB_SHA256 = sha256Of(readFileSync(STUB))
 
 const PLATFORM = Schema.decodeUnknownSync(Platform)(
@@ -163,7 +164,7 @@ const stubProtocol = (
   configureTimeoutMillis?: number,
 ): PluginProtocol<
   "invalidParams" | "stubbed" | "timedOut",
-  { readonly stateDir: string },
+  ConfigureFields & { readonly stateDir: string },
   typeof Configured.Type
 > => ({
   kind: "credential",

@@ -2,16 +2,19 @@ import { Predicate, Schema } from "effect"
 import { cutText } from "../../cut-text.ts"
 import { nestsTooDeeply, TOO_DEEP } from "./jsonLimits.ts"
 
-export const PlanAction = Schema.Literals([
-  "create",
-  "update",
+/** Most destructive first, the order the summary sorts resources in and the window lists them. */
+export const PLAN_ACTIONS = [
   "delete",
   "replace",
-  "import",
   "forget",
+  "update",
+  "create",
+  "import",
   "move",
   "read",
-])
+] as const
+
+export const PlanAction = Schema.Literals(PLAN_ACTIONS)
 export type PlanAction = typeof PlanAction.Type
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
@@ -149,17 +152,6 @@ function actionOf(actions: unknown): PlanAction | null {
   if (set.has("forget")) return "forget"
   if (set.has("read")) return "read"
   return null
-}
-
-const ACTION_ORDER: Record<PlanAction, number> = {
-  delete: 0,
-  replace: 1,
-  forget: 2,
-  update: 3,
-  create: 4,
-  import: 5,
-  move: 6,
-  read: 7,
 }
 
 function marked(mask: unknown, path: readonly (string | number)[]): boolean {
@@ -561,7 +553,8 @@ export function summarizePlan(name: string, plan: { readonly [key: string]: unkn
     .filter((r): r is PlanResourceChange => r !== null)
     .sort(
       (a, b) =>
-        ACTION_ORDER[a.action] - ACTION_ORDER[b.action] || a.address.localeCompare(b.address),
+        PLAN_ACTIONS.indexOf(a.action) - PLAN_ACTIONS.indexOf(b.action) ||
+        a.address.localeCompare(b.address),
     )
 
   const outputs = Object.entries(objectAt(plan, "output_changes"))
@@ -625,11 +618,6 @@ function reportEntries(items: () => Iterable<unknown>): Iterable<ReportEntry> | 
   }
 }
 
-export function parseRunReport(value: unknown): ReportEntry[] | null {
-  const entries = Array.isArray(value) ? reportEntries(() => value) : null
-  return entries === null ? null : [...entries]
-}
-
 export interface PlanDirFile {
   readonly relativePath: string
   readonly content:
@@ -674,9 +662,6 @@ interface Sized {
 }
 
 const sized = (unit: PlanUnit): Sized => ({ unit, size: JSON.stringify(unit).length })
-
-/** Four times `LIMITS.maxPlanChars`. */
-export const HELD_PLAN_CHARS = 4 * 1024 * 1024
 
 export interface FileMerge {
   readonly add: (part: FileSummary) => void
