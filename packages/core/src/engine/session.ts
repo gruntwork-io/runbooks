@@ -3141,6 +3141,7 @@ const openSession = Effect.fnUntraced(function* (
   let savedTicks: ReadonlyMap<TickKey, boolean> = resume?.ticks ?? new Map()
   let ticks = savedTicks
   let savedOverview: SavedOverview = resume?.overview ?? {}
+  const cameBackCounted = savedOverview.progress !== undefined
   let savedRunbook = document.hash.runbook
   let sessionName = options.name
   let savedName = sessionName
@@ -3428,7 +3429,9 @@ const openSession = Effect.fnUntraced(function* (
         }
       }
       const overview = overviewNow()
-      if (!sameOverview(overview, savedOverview))
+      // Until trust, a task that ran doesn't count as done.
+      const waitsForTrust = trust._tag === "Untrusted" && !instructionMode
+      if (!(waitsForTrust && cameBackCounted) && !sameOverview(overview, savedOverview))
         writeState(saver.overview(overview), () => {
           savedOverview = overview
         })

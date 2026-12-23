@@ -8144,3 +8144,305 @@ describe("a saved sign-in, in a session the app cannot encrypt", () => {
     ).toEqual(KEPT_AFTER_CHANGE)
   })
 })
+
+describe("what a list of saved sessions shows of each", () => {
+  const entitled = (title: string, body: string) =>
+    `---\ntitle: ${JSON.stringify(title)}\n---\n\n${body}`
+  const STEPS = `${FORM}\n\n<Run id="deploy" title="Deploy the service" command="deploy" />\n\n<Run id="other" title="Tell the team" command="deploy" />`
+  const TITLED = entitled("Launch a new service", STEPS)
+
+  const listed = (details: boolean) =>
+    Effect.flatMap(Engine, (engine) =>
+      Effect.map(engine.listSavedSessions(details ? { details } : {}), ({ sessions }) =>
+        sessions.map(({ title, progress }) => ({
+          ...(title === undefined ? {} : { title }),
+          ...(progress === undefined ? {} : { progress }),
+        })),
+      ),
+    )
+  const overviews = (on: Machine) => on.database.events().filter((row) => row.kind === "overview")
+  const nextStepsWritten = (on: Machine) => {
+    const written: unknown[] = []
+    on.database.refuseEvent((row) => {
+      if (row.kind === "overview")
+        written.push(JSON.parse(Option.getOrThrow(testPlaintext(row.payload))).progress.next)
+      return false
+    })
+    return written
+  }
+  const progressOf = (done: number, total: number, next?: string) => ({
+    done,
+    total,
+    cantRun: 0,
+    ...(next === undefined ? {} : { next }),
+  })
+  const opened = Effect.gen(function* () {
+    const rb = yield* open
+    yield* rb.trust
+    yield* settle
+    return rb
+  })
+  const closedList = (on: Machine) => start(on, listed(true))
+
+  it("is the runbook's title, how many steps are done, and the next one, saved with the session", async () => {
+    const on = machine(TITLED)
+    const atFirst = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const before = yield* listed(false)
+        yield* rb.set("form", { region: "eu-west-1" })
+        yield* rb.run("form")
+        yield* rb.run("deploy")
+        yield* settle
+        return { before, after: yield* listed(false) }
+      }),
+    )
+    const title = "Launch a new service"
+    expect(atFirst.before).toEqual([{ title, progress: progressOf(0, 3, "form") }])
+    expect(atFirst.after).toEqual([{ title, progress: progressOf(2, 3, "Tell the team") }])
+    expect(overviews(on).map((row) => row.block)).toEqual([""])
+    expect(inClear(on.database, "Launch")).toBe(false)
+    expect(await closedList(on)).toEqual(atFirst.after)
+    expect(await start(on, listed(false))).toEqual([{}])
+  })
+
+  it("is written again only when it has changed", async () => {
+    const on = machine(TITLED)
+    const written = nextStepsWritten(on)
+    await start(on, opened)
+    const beforeAndAfterTrust = [undefined, "form"]
+    expect(written).toEqual(beforeAndAfterTrust)
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.set("form", { region: "eu-west-1" })
+        yield* settle
+        expect(written).toEqual(beforeAndAfterTrust)
+        yield* rb.run("form")
+        yield* settle
+        expect(written).toEqual([...beforeAndAfterTrust, "Deploy the service"])
+      }),
+    )
+  })
+
+  it("keeps the count it had while the session waits for trust again", async () => {
+    const on = machine(TITLED)
+    await start(on, fillAndDeploy)
+    const kept = [{ title: "Launch a new service", progress: progressOf(2, 3, "Tell the team") }]
+    expect(await closedList(on)).toEqual(kept)
+
+    const written = nextStepsWritten(on)
+    on.files[RUNBOOK] = `${TITLED}\n\nMore words.`
+    const untrusted = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* settle
+        return { trusted: rb.view.trust.trusted, live: yield* listed(false) }
+      }),
+    )
+    expect(untrusted.trusted).toBe(false)
+    expect(untrusted.live[0]?.progress?.done).toBeLessThan(2)
+    expect(written).toEqual([])
+    expect(await closedList(on)).toEqual(kept)
+
+    const trusted = await start(on, Effect.andThen(opened, listed(false)))
+    expect(written).toEqual(["form"])
+    expect(await closedList(on)).toEqual(trusted)
+  })
+
+  it("counts a step marked done in instruction mode", async () => {
+    const on = machine(TITLED)
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.mark("deploy", true)
+        yield* settle
+      }),
+      { settings: { instructionMode: true } },
+    )
+    expect(await closedList(on)).toEqual([
+      { title: "Launch a new service", progress: progressOf(1, 3, "form") },
+    ])
+  })
+
+  it("has no title for a runbook that gives none or a blank one, and no progress for one with no step", async () => {
+    const bare = machine(STEPS)
+    await start(bare, opened)
+    expect(await closedList(bare)).toEqual([{ progress: progressOf(0, 3, "form") }])
+
+    const words = machine(entitled("Read me", "Only words."))
+    await start(words, opened)
+    expect(await closedList(words)).toEqual([{ title: "Read me" }])
+
+    const nothing = machine(entitled("   ", "Only words."))
+    await start(nothing, opened)
+    expect(await closedList(nothing)).toEqual([{}])
+    expect(overviews(nothing)).toEqual([])
+  })
+
+  it("names the next step as the window shows it, with a sensitive value masked, and follows a change of value", async () => {
+    const on = machine(
+      `${FORM}\n\n<Run id="use" title="Deploy to {{ .inputs.region }} with {{ .inputs.token }}" command="deploy" inputsId="form" />`,
+    )
+    const shown = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const submit = (region: string) =>
+          Effect.gen(function* () {
+            yield* rb.set("form", { region, token: "form-SECRET" })
+            yield* rb.run("form")
+            yield* settle
+            return (yield* listed(false))[0]?.progress?.next
+          })
+        return [yield* submit("eu-west-1"), yield* submit("us-east-2")]
+      }),
+    )
+    expect(shown[0]).toStartWith("Deploy to eu-west-1 with ")
+    expect(shown[1]).toStartWith("Deploy to us-east-2 with ")
+    expect(shown.join()).not.toContain("form-SECRET")
+    for (const row of overviews(on))
+      expect(Option.getOrThrow(testPlaintext(row.payload))).not.toContain("form-SECRET")
+    expect((await closedList(on))[0]?.progress?.next).toBe(shown[1])
+  })
+
+  const emoji = String.fromCodePoint(0x1f600)
+  it.each([
+    ["200 characters whole", "x".repeat(200), "x".repeat(200)],
+    ["201 cut to 200 and an ellipsis", "x".repeat(201), `${"x".repeat(200)}\u2026`],
+    [
+      "a character in two halves whole or not at all",
+      `${"x".repeat(199)}${emoji}`,
+      `${"x".repeat(199)}\u2026`,
+    ],
+  ])("keeps a title of %s", async (_, written, kept) => {
+    const on = machine(
+      entitled(written, `<Run id="deploy" title=${JSON.stringify(written)} command="deploy" />`),
+    )
+    await start(on, opened)
+    expect(await closedList(on)).toEqual([{ title: kept, progress: progressOf(0, 1, kept) }])
+  })
+
+  it("has neither for a session saved without them, until it is opened again, and leaves a row of a kind it doesn't know", async () => {
+    const on = machine(TITLED)
+    await start(on, fillAndDeploy)
+    const [overview] = overviews(on)
+    if (overview === undefined) throw new Error("No overview was saved.")
+    await start(
+      on,
+      Effect.gen(function* () {
+        const db = yield* SessionDatabase
+        yield* db.deleteEvent(overview.session, "", "overview")
+      }).pipe(Effect.provide(on.database.layer)),
+    )
+    on.database.put({ ...overview, kind: "somethingLater" })
+    expect(await closedList(on)).toEqual([{}])
+
+    const resumed = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        return rb.view.resumed
+      }),
+    )
+    expect(resumed?.problems).toEqual([])
+    expect((await closedList(on))[0]?.title).toBe("Launch a new service")
+    expect(on.database.events().map((row) => row.kind)).toContain("somethingLater")
+  })
+
+  it.each([
+    ["holds no overview", testCiphertext('{"progress":"most of it"}')],
+    ["can't be decrypted", testCiphertext('{"title":"Elsewhere"}', 2)],
+  ])(
+    "leaves out one that %s, says nothing of it on resume, and writes it anew",
+    async (_, payload) => {
+      const on = machine(TITLED)
+      await start(on, opened)
+      const [overview] = overviews(on)
+      if (overview === undefined) throw new Error("No overview was saved.")
+      on.database.put({ ...overview, payload })
+      expect(await closedList(on)).toEqual([{}])
+      const resumed = await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* opened
+          return rb.view.resumed
+        }),
+      )
+      expect(resumed?.problems).toEqual([])
+      expect((await closedList(on))[0]?.title).toBe("Launch a new service")
+    },
+  )
+
+  it("decrypts nothing for a list without details, and one row of each session for one with them", async () => {
+    const on = machine(TITLED)
+    await start(on, fillAndDeploy)
+    await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* open
+        yield* engine.closeSession({ session: rb.view.session })
+      }),
+    )
+    let decrypted = 0
+    const cipher = { onDecrypt: () => void decrypted++ }
+    await start(on, listed(false), { cipher })
+    expect(decrypted).toBe(0)
+    const found = await start(on, listed(true), { cipher })
+    expect(decrypted).toBe(found.length)
+    expect(found.map(({ title }) => title)).toEqual(found.map(() => "Launch a new service"))
+  })
+
+  it("still lists the sessions when their overviews can't be read from the database", async () => {
+    const on = machine(TITLED)
+    await start(on, opened)
+    on.database.failing.add("eventsOf")
+    expect(await closedList(on)).toEqual([{}])
+  })
+
+  it("is left by a session the app can't encrypt until something changes, and written by the next that can", async () => {
+    const on = machine(TITLED)
+    await start(on, fillAndDeploy)
+    const locked = { cipher: { available: false } }
+    await start(on, opened, locked)
+    expect(overviews(on)).toHaveLength(1)
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.run("other")
+        yield* settle
+        expect((yield* listed(false))[0]?.progress?.done).toBe(3)
+      }),
+      locked,
+    )
+    expect(overviews(on)).toEqual([])
+    expect(await closedList(on)).toEqual([{}])
+    await start(on, opened)
+    expect((await closedList(on))[0]?.progress?.total).toBe(3)
+  })
+
+  it("is deleted when the app stops encrypting as it is written", async () => {
+    const on = machine(entitled("Launch a new service", DEPLOY))
+    let available = true
+    await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* opened
+        expect(overviews(on)).toHaveLength(1)
+        available = false
+        on.files[RUNBOOK] = entitled("Launch it", DEPLOY)
+        expect(yield* engine.reloadRunbook(rb.view.session, "read")).toEqual({ _tag: "Reloaded" })
+        yield* settle
+      }),
+      { cipher: { available: () => available } },
+    )
+    expect(overviews(on)).toEqual([])
+  })
+})
