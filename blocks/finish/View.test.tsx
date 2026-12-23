@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import { BlockStatus } from "@runbooks/blocks-core/status"
-import { celebrates, FinishView, passedIn } from "./View.tsx"
+import { FinishView, passedIn } from "./View.tsx"
 
 type Props = Parameters<typeof FinishView>[0]["props"]
 type Markdown = Parameters<typeof FinishView>[0]["markdown"]
@@ -48,20 +48,11 @@ describe("Finish's view", () => {
   })
 })
 
-describe("when Finish's view celebrates", () => {
+describe("passedIn", () => {
   it("knows a status passed only once it has one: done with a pass", () => {
     expect(passedIn(undefined)).toBeUndefined()
     expect(passedIn(PASSED)).toBe(true)
     expect(passedIn({ _tag: "Done", outcome: "warning" })).toBe(false)
     expect(passedIn({ _tag: "Running" })).toBe(false)
-  })
-
-  it("celebrates going from a status that did not pass to one that does, and for nothing else: not for the first status it draws, a pass among them", () => {
-    expect(celebrates(false, true)).toBe(true)
-    expect(celebrates(undefined, true)).toBe(false)
-    expect(celebrates(true, true)).toBe(false)
-    expect(celebrates(false, false)).toBe(false)
-    expect(celebrates(true, false)).toBe(false)
-    expect(celebrates(false, undefined)).toBe(false)
   })
 })

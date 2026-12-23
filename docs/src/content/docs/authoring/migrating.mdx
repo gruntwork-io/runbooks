@@ -568,7 +568,8 @@ See [Prerequisites](/authoring/blocks/prerequisites/).
 - It needs `title`.
 - Setting both `command` and `path` is a configuration error. Earlier versions ran `command`.
 - As in earlier versions, an `<Inputs>` in its next steps is a block of its own: the final check doesn't read it, and **Finish** doesn't wait for it.
-- A `<Finish>` with `autoCollapse` folds as it finishes, without the celebration. Earlier versions ignored `autoCollapse` on a Finish.
+- A `<Finish>` with `autoCollapse` folds as it finishes. Earlier versions ignored `autoCollapse` on a Finish.
+- The confetti bursts once in a session. Earlier versions showed it each time the final check passed.
 - Once a `<Finish>` with no final check is done, it keeps **Finish** disabled and shows a **Reset** beside it. Earlier versions showed **Finish** disabled, with no **Reset**.
 
 See [Finish](/authoring/blocks/finish/).

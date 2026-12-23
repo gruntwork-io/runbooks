@@ -534,7 +534,9 @@ describe("stopping runbooks validate", () => {
     const report = decodeReport(run.stdout)
     expect(report.outcome).toBe("invalid")
     expect(report.failure).toEqual({ _tag: "Cancelled" })
-    expect(report.runbooks).toEqual([{ path: a!, errors: [], warnings: [] }])
+    expect(report.runbooks).toEqual([
+      { path: a!, errorCount: 0, warningCount: 0, errors: [], warnings: [] },
+    ])
     expect(seen.reads).not.toContain(b!)
     expect(seen.reads).not.toContain(c!)
     expect(seen.folders).toHaveLength(1)

@@ -65,7 +65,7 @@ export {
 } from "../domain/plan/summary.ts"
 
 export { BlockId, MachineEffect } from "@runbooks/blocks-core/contract"
-export { BlockStatus, foldedFindings } from "@runbooks/blocks-core/status"
+export { BlockStatus, finishesSessionWith, foldedFindings } from "@runbooks/blocks-core/status"
 export { PathKind } from "@runbooks/blocks-core/form"
 
 export { assetUrl } from "../document/assetUrl.ts"
@@ -105,7 +105,13 @@ export { markedOneLine } from "../document/invisible.ts"
 export { markedOneLineWithin } from "../document/invisible.ts"
 export { fileIn, place } from "../document/place.ts"
 
-export { groupIssues, type IssueGroup, issueSpots, issueWhere } from "../document/issueGroups.ts"
+export {
+  groupIssues,
+  type IssueGroup,
+  issueSpots,
+  issueWhere,
+  tallyProblems,
+} from "../document/issueGroups.ts"
 
 export { markedInvisible } from "../document/invisible.ts"
 

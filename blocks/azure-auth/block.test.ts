@@ -721,6 +721,38 @@ describe("a task's azureTenants, checked against the AzureAuth in its envFrom", 
     expect(errors[1]?.message).toContain("lists no tenants")
   })
 
+  it("checks the roles of a step, or of an AzureAuth, with another prop wrong", () => {
+    const errors = errorsIn(
+      AZURE,
+      PICK,
+      '<AzureAuth id="broken" title="t" tenants={[{ role: "billing" }]} detectCredentials={5} />',
+      '<Needy id="step" envFrom={["azure"]} azureTenants="billng" note={5} />',
+      '<Needy id="user" envFrom={["broken"]} azureTenants="other" />',
+    )
+    expect(errors.map(({ code, line, prop }) => [code, line, prop])).toEqual([
+      ["badProp", 5, "detectCredentials"],
+      ["unknownRole", 7, "azureTenants"],
+      ["badProp", 7, "note"],
+      ["unknownRole", 9, "azureTenants"],
+    ])
+  })
+
+  it("says nothing of roles it cannot read: an AzureAuth's wrong tenants, a step's wrong azureTenants, and an envFrom beside a wrong shared prop", () => {
+    const errors = errorsIn(
+      AZURE,
+      PICK,
+      '<AzureAuth id="broken" title="t" tenants="billing" />',
+      '<Needy id="user" envFrom={["broken"]} azureTenants="billing" />',
+      '<Needy id="step" azureTenants={[5]} />',
+      '<Needy id="unread" envFrom={["azure"]} env={5} azureTenants="billing" />',
+    )
+    expect(errors.map(({ code, line, prop }) => [code, line, prop])).toEqual([
+      ["badProp", 5, "tenants"],
+      ["badProp", 9, "azureTenants"],
+      ["badProp", 11, "env"],
+    ])
+  })
+
   it("checks what tenants reads, and no loop comes of a role's id reading a step that uses the sign-in", () => {
     const errors = errorsIn(
       '<AzureAuth id="azure" title="t" tenants={[{ role: "billing", id: "{{ .outputs.later.Id }}" }, { role: "other", id: "{{ .outputs.nobody.Id }}" }]} />',
@@ -2099,7 +2131,7 @@ const needy = defineTask({
   name: "Needy",
   since: "0.1.0",
   class: "task",
-  props: Schema.Struct({ ...azureTenantsProp }),
+  props: Schema.Struct({ ...azureTenantsProp, note: Schema.optionalKey(Schema.String) }),
   children: { kind: "none" },
   references: {},
   runbookFiles: () => [],

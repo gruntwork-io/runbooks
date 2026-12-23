@@ -2,7 +2,8 @@
 // character a reader doesn't see as it is. It is not a package: it opens each
 // block's fixtures in the window, the engine and the registry together, which
 // no package may (the window imports the protocol and the views only), and
-// compiles the window's files it imports as its own.
+// compiles the window's files it imports as its own. Its problem counts test
+// compares the window's count with the CLI's.
 {
   "extends": "../../tsconfig.packages.json",
   "compilerOptions": {
@@ -17,7 +18,8 @@
     { "path": "../../blocks/core" },
     { "path": "../../packages/core" },
     { "path": "../../blocks" },
-    { "path": "../../packages/ui" }
+    { "path": "../../packages/ui" },
+    { "path": "../../packages/cli" }
   ],
   "include": ["**/*"]
 }

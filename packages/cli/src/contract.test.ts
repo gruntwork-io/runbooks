@@ -285,7 +285,7 @@ describe("--output json", () => {
         Schema.decodeUnknownResult(ValidateReport)({
           version: 1,
           outcome: "invalid",
-          runbooks: [runbook],
+          runbooks: [{ ...runbook, errorCount: count, warningCount: 0 }],
         }),
       ].map(({ _tag }) => _tag)
     }

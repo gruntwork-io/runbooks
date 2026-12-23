@@ -67,6 +67,7 @@ export type BehaviourChange =
   | "filesPanelFillsWidth"
   | "clonedTemplate"
   | "dirPickerRepository"
+  | "celebratesOnce"
 
 interface Change {
   readonly before: string
@@ -484,6 +485,12 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after: "It names it in repository, as every other block that works in a repository does",
     unpinned: "No baseline fixture or old e2e spec has a DirPicker with gitCloneId.",
     removes: ["DirPicker.gitCloneId"],
+  },
+  celebratesOnce: {
+    before: "Confetti each time a Finish block goes from not finished to finished, a re-run too",
+    after: "Confetti once a session, the first time a Finish block passes",
+    unpinned:
+      "No baseline fixture runs a passed Finish again. packages/app-renderer/src/live.test.ts tests the new behaviour.",
   },
 }
 

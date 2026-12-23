@@ -51,7 +51,9 @@ import {
   type NodeFields,
   type WrittenInput,
   type ParseResult,
+  type ReadableProps,
   SharedProps,
+  valueSources,
 } from "./document.ts"
 import { ContentHash } from "./contentHash.ts"
 import { envNameProblem } from "./envName.ts"
@@ -76,6 +78,7 @@ import {
   type WrittenReference,
 } from "./graph.ts"
 import { said, saidInCode } from "../domain/boilerplate/said.ts"
+import { namedWord } from "../domain/exec/blockEnv.ts"
 import { bugInRunbooksError } from "../errors/bug.ts"
 import { refusals } from "./literalOnly.ts"
 import {
@@ -264,6 +267,8 @@ const toHash = Schema.decodeSync(ContentHash)
 const idSuggestion = (prop: string, id: string | undefined): string | undefined =>
   id === undefined || said(id) !== id ? undefined : `${prop}="${id}"`
 
+const saidList = (names: ReadonlyArray<string>): string => namedWord(names.join(", "), 400)
+
 const lineIn = (text: string, offset: number): number => text.slice(0, offset).split("\n").length
 
 const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1()
@@ -298,7 +303,7 @@ interface Further {
   done: boolean
 }
 
-type Walked = Omit<NodeFields, "files"> & GraphBlock
+type Walked = Omit<NodeFields, "files"> & GraphBlock & { readonly readable?: ReadableProps }
 
 interface Sensitivity {
   readonly formOf: (walked: Walked) => FormAt
@@ -536,6 +541,7 @@ class Parse {
                 .sort(order),
               ...(more?.blocks.has(walked.index) === true ? [more.error] : []),
             ],
+            !this.unreadFiles.has(walked.index),
           ),
         ),
         edges,
@@ -589,10 +595,10 @@ class Parse {
     texts: ReadonlyMap<number, RunbookTexts>,
   ): void {
     for (const walked of blocks) {
-      const { block, props, index } = walked
-      if (block.class !== "task" || block.sourceFolders === undefined || props === undefined)
+      const { block, readable, index } = walked
+      if (block.class !== "task" || block.sourceFolders === undefined || readable === undefined)
         continue
-      for (const source of block.sourceFolders(props, texts.get(index) ?? new Map())) {
+      for (const source of block.sourceFolders(readable.props, texts.get(index) ?? new Map())) {
         const from = this.repositoryRead(source.folder)
         const why =
           from === undefined
@@ -717,10 +723,10 @@ class Parse {
   private roleSources(blocks: ReadonlyArray<Walked>, edges: ReadonlyArray<Edge>): void {
     const byIndex = new Map(blocks.map((node) => [node.index, node]))
     for (const reader of blocks) {
-      const { block, props } = reader
-      if (block.class !== "task" || block.reaches === undefined || props === undefined) continue
+      const { block, readable } = reader
+      if (block.class !== "task" || block.reaches === undefined || readable === undefined) continue
       const needs = block.reaches
-      const wanted = needs.roles(props)
+      const wanted = needs.roles(readable.props)
       if (wanted.length === 0) continue
       const span = this.rolesAt.get(reader.index) ?? reader.span
       const where = {
@@ -748,6 +754,20 @@ class Parse {
           : []
       })
       const [source, ...more] = sources
+      // A shared prop that is wrong leaves `envFrom` unread, so no edge says what it names.
+      const unread =
+        reader.shared.envFrom === undefined &&
+        this.envFromIds
+          .get(reader.index)
+          ?.some((id) =>
+            blocks.some(
+              (other) =>
+                other.id === id &&
+                other.block.class === "credential" &&
+                other.block.scope === needs.scope,
+            ),
+          ) === true
+      if (source === undefined && unread) continue
       if (source === undefined || more.length > 0) {
         const kinds = [
           ...new Set(
@@ -765,7 +785,7 @@ class Parse {
         this.error(
           "noRoleSource",
           source === undefined
-            ? `${blockName(reader)} names roles in \`${needs.prop}\` (${wanted.join(", ")}), but its \`envFrom\` names no ${kinds} block to list them. Name one in \`envFrom\`.`
+            ? `${blockName(reader)} names roles in \`${needs.prop}\` (${saidList(wanted)}), but its \`envFrom\` names no ${kinds} block to list them. Name one in \`envFrom\`.`
             : `${blockName(reader)} names roles in \`${needs.prop}\`, which belong to one block, but its \`envFrom\` names ${sources.map(({ node }) => blockName(node)).join(" and ")}. Name one of them in \`envFrom\`.`,
           span,
           where,
@@ -773,17 +793,17 @@ class Parse {
         continue
       }
       const { node, reach } = source
-      if (node.props === undefined) continue
-      const listed = reach.roles(node.props).map(({ role }) => role)
+      if (node.readable === undefined || node.readable.without.has(reach.prop)) continue
+      const listed = reach.roles(node.readable.props).map(({ role }) => role)
       for (const role of wanted) {
         if (listed.some((name) => roleKey(name) === roleKey(role))) continue
         const suggestion = nearest(role, listed)
         this.error(
           "unknownRole",
-          `${blockName(reader)} names the role "${role}" in \`${needs.prop}\`, which ${blockName(node)} ${
+          `${blockName(reader)} names the role "${said(role)}" in \`${needs.prop}\`, which ${blockName(node)} ${
             listed.length === 0
               ? `lists no ${reach.prop}. Add the role to its \`${reach.prop}\`.`
-              : `does not list. It lists: ${listed.join(", ")}.`
+              : `does not list. It lists: ${saidList(listed)}.`
           }`,
           span,
           { ...where, ...(suggestion === undefined ? {} : { suggestion }) },
@@ -792,7 +812,6 @@ class Parse {
     }
   }
 
-  /** Reads the forms in the order the engine's `valueSourcesOf` does. */
   private unknownFields(
     blocks: ReadonlyArray<Walked>,
     texts: ReadonlyMap<number, RunbookTexts>,
@@ -814,8 +833,7 @@ class Parse {
         ),
       )
       if (at === undefined || reads.length === 0) continue
-      const sources = [...(reader.shared.inputsId ?? []).map((id) => byId.get(id)), reader]
-      const fields = sources.map(fieldsOf)
+      const fields = valueSources(reader, reader, (id) => byId.get(id)).map(fieldsOf)
       if (fields.includes(undefined)) continue
       const forms = [...new Set(fields)].filter((names) => names !== undefined)
       const where = {
@@ -1150,7 +1168,8 @@ class Parse {
 
   private ignoredSettings(walked: Walked, texts: RunbookTexts | undefined): void {
     const settingsOf = walked.block.ignoredSettings
-    if (settingsOf === undefined || walked.props === undefined) return
+    const { readable } = walked
+    if (settingsOf === undefined || readable === undefined) return
     const where = {
       tag: walked.tag,
       ...(walked.idAsWritten === undefined ? {} : { id: walked.idAsWritten }),
@@ -1158,7 +1177,7 @@ class Parse {
     const children = walked.block.children
     const childrenProp = children.kind === "yaml" ? children.prop : undefined
     const yaml = this.yamlRead.get(walked.index)
-    for (const setting of settingsOf(walked.props, texts ?? new Map())) {
+    for (const setting of settingsOf(readable.props, texts ?? new Map())) {
       if (setting._tag === "InFile") {
         this.warn(
           "ignoredSetting",
@@ -1186,7 +1205,10 @@ class Parse {
     }
   }
 
+  private readonly unreadFiles = new Set<number>()
+
   private badFile(named: NamedFile, fact: BadFileFact | undefined): void {
+    this.unreadFiles.add(named.index)
     const { where, prop } = named
     const block = blockName({
       tag: where.tag,
@@ -1652,9 +1674,14 @@ class Parse {
         skip,
         resolved,
       )
-    } else {
+    }
+    const readable: ReadableProps | undefined = Result.isSuccess(props)
+      ? { props: props.success, without: new Set() }
+      : withoutWrongProps(block, input, props.failure.issue)
+    if (readable !== undefined) {
+      const known = readable.props as Readonly<Record<string, unknown>>
       const noun = block.runbookFileNoun === undefined ? {} : { noun: block.runbookFileNoun }
-      for (const file of blockFiles(block, props.success)) {
+      for (const file of blockFiles(block, readable.props)) {
         const prop = [...written].find(([, value]) => value.value === file)?.[0]
         const at = prop === undefined ? undefined : written.get(prop)
         this.named.push({
@@ -1669,13 +1696,13 @@ class Parse {
       const furtherOf = block.runbookFilesFrom
       if (furtherOf !== undefined)
         this.further.set(index, {
-          name: (texts) => furtherOf(props.success, texts),
+          name: (texts) => furtherOf(readable.props, texts),
           at: { index, where, span, ...noun },
           asked: 0,
           done: false,
         })
       for (const [prop, entry] of Object.entries(block.references)) {
-        const named = entry === undefined ? undefined : namedBy(entry, props.success[prop])
+        const named = entry === undefined ? undefined : namedBy(entry, known[prop])
         if (named === undefined) continue
         const alias = prop === credentialProp && !written.has(prop) ? credentialAlias : undefined
         const as = alias === undefined ? prop : GIT_AUTH_ID_ALIAS
@@ -1684,8 +1711,8 @@ class Parse {
     }
     const showWhen = this.showWhen(index, block, props, decodedShared, written, span)
     const scripts =
-      block.class === "task" && Result.isSuccess(props)
-        ? (block.scripts?.(props.success) ?? [])
+      block.class === "task" && readable !== undefined
+        ? (block.scripts?.(readable.props) ?? [])
         : []
     if (scripts.length > 0) this.scriptBlocks.add(index)
     if (scripts.some((s) => s._tag === "File")) this.scriptReadsCopy = true
@@ -1701,7 +1728,11 @@ class Parse {
     if (block.class === "task" && block.writtenNames !== undefined)
       this.writtenAt.set(index, written)
     const ownRead =
-      block.class === "task" && block.scripts !== undefined && Result.isFailure(props) ? {} : input
+      block.class === "task" && block.scripts !== undefined
+        ? readable === undefined
+          ? {}
+          : withoutWrongScripts(block.scripts, readable, input)
+        : input
     const unfilled: ReadonlyArray<string> = block.class === "display" ? (block.asWritten ?? []) : []
     const filled: ReadonlyArray<string> =
       block.class === "task" ? (block.filledByRunbooks ?? []) : []
@@ -1758,7 +1789,7 @@ class Parse {
       }
     }
 
-    if (block.class === "task" && block.reaches !== undefined && Result.isSuccess(props))
+    if (block.class === "task" && block.reaches !== undefined && readable !== undefined)
       this.rolesAt.set(index, written.get(block.reaches.prop)?.span ?? span)
     this.blocks[index] = {
       index,
@@ -1766,6 +1797,7 @@ class Parse {
       block,
       ...(id ? { id: id.id, idAsWritten: id.asWritten } : {}),
       props: Result.isSuccess(props) ? props.success : undefined,
+      ...(readable === undefined ? {} : { readable }),
       shared: decodedShared,
       inputs: [...inputs.values()],
       templates,
@@ -2260,11 +2292,11 @@ class Parse {
     )
     if (capability !== "repository") return providers
     const listed = providers.filter(
-      ({ block, props }) =>
+      ({ block, readable }) =>
         block.class !== "task" ||
         block.listsRepository === undefined ||
-        props === undefined ||
-        block.listsRepository(props),
+        readable === undefined ||
+        block.listsRepository(readable.props),
     )
     return listed.length > 0 ? listed : providers
   }
@@ -2320,14 +2352,66 @@ class Parse {
 }
 
 function nodeOf(
-  { block, props, ...fields }: Walked,
+  { block, props, readable, ...fields }: Walked,
   files: ReadonlyArray<RunbookPath>,
   [first, ...rest]: ReadonlyArray<ConfigError>,
+  filesRead: boolean,
 ): BlockNode {
   const placed = { ...fields, ...bound(block), files }
   return first === undefined
     ? { ...placed, _tag: "Configured", props }
-    : { ...placed, _tag: "Misconfigured", errors: [first, ...rest] }
+    : {
+        ...placed,
+        _tag: "Misconfigured",
+        errors: [first, ...rest],
+        ...(readable === undefined || !filesRead ? {} : { readable }),
+      }
+}
+
+function withoutWrongProps(
+  block: AnyBlock,
+  input: Readonly<Record<string, unknown>>,
+  issue: SchemaIssue.Issue,
+): ReadableProps | undefined {
+  const wrong = new Set(
+    formatIssue(issue).issues.map(({ path: [head] = [] }) =>
+      String(typeof head === "object" ? head.key : (head ?? "")),
+    ),
+  )
+  const kept = Object.fromEntries(Object.entries(input).filter(([prop]) => !wrong.has(prop)))
+  const read = Schema.decodeUnknownResult(withoutCrossChecks(block.props))(kept)
+  return Result.isSuccess(read) ? { props: read.success, without: wrong } : undefined
+}
+
+function withoutWrongScripts(
+  scripts: (props: unknown) => ReadonlyArray<{ readonly _tag: string; readonly prop?: string }>,
+  { props, without }: ReadableProps,
+  input: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, unknown>> {
+  const known = props as Readonly<Record<string, unknown>>
+  // A left-out prop is a script if the block names it one once it holds a string.
+  const isScript = (prop: string): boolean =>
+    scripts({ ...known, [prop]: "" }).some((s) => s._tag === "Prop" && s.prop === prop)
+  return Object.fromEntries(
+    Object.entries(input).filter(([prop]) => !without.has(prop) || !isScript(prop)),
+  )
+}
+
+const withoutCrossChecks = (props: AnyBlock["props"]): AnyBlock["props"] => {
+  const { ast } = props
+  return SchemaAST.isObjects(ast) && ast.checks !== undefined
+    ? Schema.make(
+        new SchemaAST.Objects(
+          ast.propertySignatures,
+          ast.indexSignatures,
+          ast.annotations,
+          undefined,
+          ast.encoding,
+          ast.context,
+          ast.encodingChecks,
+        ),
+      )
+    : props
 }
 
 function bound(block: AnyBlock): BoundBlock {

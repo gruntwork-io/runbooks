@@ -3298,6 +3298,19 @@ describe("a Template that takes files from outside the runbook's folder", () => 
   })
 
   it.each([
+    ["into a clone", `${AT}/shared`],
+    ["on the web", "github.com/org/repo"],
+  ])("lists a template-url %s beside a wrong prop", async (_name, url) => {
+    const errors = await errorsOn('<Template id="live" path="templates/t" target="elsewhere" />', {
+      "templates/t/boilerplate.yml": dependency(url),
+    })
+    expect(errors.map((e) => [e.code, e.location.file])).toEqual([
+      ["badProp", RUNBOOK],
+      ["badFile", "/rb/templates/t/boilerplate.yml"],
+    ])
+  })
+
+  it.each([
     [
       "on the web",
       "git::https://bot:Kx7aq2ZpkW9mR3tY@github.com/org/repo//t?sshkey=c2VjcmV0S2V5",

@@ -33,6 +33,7 @@ const RULES = [
   "no-focused-tests",
   "clipboard-outside-owner",
   "invisible-class-outside-owner",
+  "celebrate-outside-owner",
 ]
 
 interface Finding {
@@ -479,6 +480,53 @@ describe("plugin-binary-outside-owner", () => {
     expect(output).toContain(
       "packages/core/src/plugin/transport.ts declares no `export const PluginKind = Schema.Literals([...])`",
     )
+  })
+})
+
+describe("celebrate-outside-owner", () => {
+  it("reports an import, an export or an import() of the confetti in a block's view or another file of the window", () => {
+    const found = lint({
+      "blocks/finish/View.tsx":
+        'import { celebrate } from "@runbooks/ui/celebrate"\nexport const a = celebrate\n',
+      "packages/app-renderer/src/frame.tsx": 'export { celebrate } from "@runbooks/ui/celebrate"\n',
+      "packages/app-renderer/src/later.ts":
+        'export const a = () => import("@runbooks/ui/celebrate")\n',
+    })
+    expect(brief(found)).toEqual([
+      "celebrate-outside-owner blocks/finish/View.tsx:1",
+      "celebrate-outside-owner packages/app-renderer/src/frame.tsx:1",
+      "celebrate-outside-owner packages/app-renderer/src/later.ts:1",
+    ])
+    expect(found[0]?.message).toStartWith(
+      "Only packages/app-renderer/src/live.ts imports @runbooks/ui/celebrate.",
+    )
+  })
+
+  it("reports an import of canvas-confetti outside the kit, in the event reader too", () => {
+    const fires = 'import confetti from "canvas-confetti"\nexport const a = confetti\n'
+    const found = lint({
+      "packages/app-renderer/src/frame.tsx": fires,
+      "packages/app-renderer/src/live.ts": fires,
+      "packages/ui/src/celebrate.ts": fires,
+    })
+    expect(brief(found)).toEqual([
+      "celebrate-outside-owner packages/app-renderer/src/frame.tsx:1",
+      "celebrate-outside-owner packages/app-renderer/src/live.ts:1",
+    ])
+    expect(found[0]?.message).toStartWith("Only packages/ui imports canvas-confetti.")
+    expect(found[0]?.message).toContain("@runbooks/ui/celebrate")
+  })
+
+  it("leaves the event reader, the kit, tests and files outside the packages alone", () => {
+    const celebrates =
+      'import { celebrate } from "@runbooks/ui/celebrate"\nexport const a = celebrate\n'
+    const found = lint({
+      "packages/app-renderer/src/live.ts": celebrates,
+      "packages/app-renderer/src/live.test.ts": celebrates,
+      "packages/ui/src/celebrate.ts": "export const celebrate = () => {}\n",
+      "scripts/x.ts": celebrates,
+    })
+    expect(brief(found).filter((line) => line.startsWith("celebrate-outside-owner"))).toEqual([])
   })
 })
 

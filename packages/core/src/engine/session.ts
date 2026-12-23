@@ -82,7 +82,12 @@ import {
   viewDataOf,
   viewPropsSchema,
 } from "@runbooks/blocks-core/registry"
-import { type Blocker, BlockStatus, type Outcome } from "@runbooks/blocks-core/status"
+import {
+  type Blocker,
+  BlockStatus,
+  finishesSessionWith,
+  type Outcome,
+} from "@runbooks/blocks-core/status"
 import { withoutSensitiveValues } from "@runbooks/blocks-core/template"
 import { CredentialAction, holdsRun, targetText } from "../credential/lifecycle.ts"
 import {
@@ -103,8 +108,10 @@ import {
   type BlockNode,
   type ConfiguredNode,
   type DocumentHash,
+  type MisconfiguredNode,
   type ParseResult,
   type RunbookDocument,
+  valueSources,
   withError,
   type WrittenInput,
 } from "../document/document.ts"
@@ -1105,7 +1112,11 @@ const readBlocks = Effect.fnUntraced(function* (
 ) {
   const read = yield* Effect.forEach(document.blocks, (node): Effect.Effect<BlockRead> => {
     const none: BlockRead = { node, form: Option.none(), props: Option.none(), problems: [] }
-    if (node._tag === "Misconfigured") return Effect.succeed(none)
+    if (node._tag === "Misconfigured")
+      return Effect.map(
+        stillReadForm(document, node, texts.get(node.index) ?? NO_FILES, patterns),
+        (problems) => ({ ...none, problems }),
+      )
     const { props } = node
     switch (node.class) {
       case "credential":
@@ -1164,6 +1175,31 @@ const readBlocks = Effect.fnUntraced(function* (
     ),
   }
 })
+
+const stillReadForm = (
+  document: RunbookDocument,
+  node: MisconfiguredNode,
+  texts: RunbookTexts,
+  patterns: PatternScope,
+): Effect.Effect<ReadonlyArray<FoundError>> => {
+  const { block, readable } = node
+  const fields = block.class === "form" || block.class === "task" ? block.fields : undefined
+  if (readable === undefined || fields === undefined) return Effect.succeed([])
+  return Effect.map(
+    readForm(
+      document,
+      node,
+      withPatternScope(patterns, () => fields(readable.props, texts)),
+    ),
+    ({ problems }) =>
+      readable.without.size === 0
+        ? problems
+        : problems.filter(
+            ({ location: { file, prop } }) =>
+              file !== document.file || (prop !== undefined && !readable.without.has(prop)),
+          ),
+  )
+}
 
 const readForm = (
   document: RunbookDocument,
@@ -3571,10 +3607,10 @@ const openSession = Effect.fnUntraced(function* (
     return state?._tag === "Done" ? state.repository : Option.none()
   }
 
-  const valueSourcesOf = (node: BlockNode): ReadonlyArray<number> => [
-    ...inputsReadBy(node, blockIndices).map(({ index }) => index),
-    node.index,
-  ]
+  const valueSourcesOf = (node: BlockNode): ReadonlyArray<number> =>
+    valueSources(node, node.index, (named) => blockIndices.get(named)).filter(
+      (index) => index !== undefined,
+    )
 
   const inheritsAt = (index: number): boolean => {
     const node = document.blocks[index]
@@ -5781,7 +5817,7 @@ const openSession = Effect.fnUntraced(function* (
     const decl = Object.hasOwn(runnable.outputs, key) ? runnable.outputs[key] : undefined
     if (decl === undefined)
       lines.push(
-        logLine(at, "stderr", `Output "${key}" was dropped: the block does not declare it.`),
+        logLine(at, "stderr", `Output "${said(key)}" was dropped: the block does not declare it.`),
       )
     else state.outputs.set(key, hold(decl.sensitive || marked, value))
   }
@@ -5905,10 +5941,11 @@ const openSession = Effect.fnUntraced(function* (
       if (state._tag !== "Running") return
       flush(run, emit)
       if (Exit.isSuccess(exit)) {
-        if (!state.warned) finishBy(run.slot, at)
+        const outcome = state.warned ? "warning" : "success"
+        if (finishesSessionWith(outcome)) finishBy(run.slot, at)
         run.state = {
           _tag: "Done",
-          outcome: state.warned ? "warning" : "success",
+          outcome,
           ...(state.exitCode === undefined ? {} : { exitCode: state.exitCode }),
           outputs: state.outputs,
           env: state.env,

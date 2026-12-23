@@ -858,7 +858,10 @@ describe("parseRunbook", () => {
         name: "Fetch",
         since: "0.1.0",
         class: "task",
-        props: Schema.Struct({ hidden: Schema.optionalKey(Schema.Boolean) }),
+        props: Schema.Struct({
+          hidden: Schema.optionalKey(Schema.Boolean),
+          depth: Schema.optionalKey(Schema.Number),
+        }),
         children: { kind: "none" },
         references: {},
         runbookFiles: () => [],
@@ -972,6 +975,16 @@ describe("parseRunbook", () => {
           expect(found.errors.map((error) => error.suggestion)).toEqual([suggestion(refused)])
         },
       )
+
+      it("counts a helper with another prop wrong as a helper still, and suggests the listed clone", () => {
+        const found = checked(
+          `<Fetch id="clone-catalog" hidden={true} depth="one" />\n\n${LISTED}\n\n<Needs id="n" />`,
+        )
+        expect(found.errors.map((error) => [error.location.prop, error.suggestion])).toEqual([
+          ["depth", undefined],
+          ["repository", 'repository="clone-repo"'],
+        ])
+      })
 
       it("takes a clone with a mistake in its props for no helper, so two clones leave no suggestion", () => {
         const found = checked(
@@ -1760,6 +1773,27 @@ describe("parseRunbook", () => {
       ])
     })
 
+    it("reads no reference in a script of the wrong type, and still reads one in another prop", () => {
+      const result = withScripts(
+        [
+          `<Sh id="a" command={["echo {{ .outputs.gone.k }} {{ .inputs.zz }}"]} />`,
+          `<Sh id="b" command={["echo {{ .outputs.gone.k }}"]} shell="{{ .outputs.shell.k }}" />`,
+          `<Sh id="c" command={5} shell={["{{ .outputs.other.k }}"]} />`,
+        ].join("\n\n"),
+      )
+      expect(
+        configErrors(result).map((e) => [e.code, e.location.block?.id, e.location.prop]),
+      ).toEqual([
+        ["badProp", "a", "command"],
+        ["badProp", "b", "command"],
+        ["missingReference", "b", "shell"],
+        ["badProp", "c", "command"],
+        ["badProp", "c", "shell"],
+        ["missingReference", "c", "shell"],
+      ])
+      expect(warningsOf(result)).toEqual([])
+    })
+
     it("reads no `{{ }}` in a script file as a reference, though the same file read by another block is", () => {
       const result = withScripts(
         [
@@ -2030,9 +2064,11 @@ describe("parseRunbook", () => {
         withScripts(`<Sh id="b" command='echo ${references.join(" ")}' />`),
       )
       expect(warnings).toHaveLength(MAX_WARNINGS + 1)
-      expect(warnings.at(-1)?.message).toBe(
-        "And 2 more references in scripts from here on, not listed one by one.",
-      )
+      expect(warnings.at(-1)).toMatchObject({
+        message: "And 2 more references in scripts from here on, not listed one by one.",
+        rest: 2,
+      })
+      expect(warnings.slice(0, -1).filter((warning) => "rest" in warning)).toEqual([])
     })
 
     it("builds no more warnings for a script file of 62,500 references than it lists, and counts the rest", () => {
@@ -2046,6 +2082,7 @@ describe("parseRunbook", () => {
       expect(warnings.at(-1)?.message).toBe(
         `And ${references - MAX_WARNINGS} more references in scripts from here on, not listed one by one.`,
       )
+      expect(warnings.at(-1)?.rest).toBe(references - MAX_WARNINGS)
     })
 
     it("reads a script file once, however many blocks name it, and counts each block's references", () => {

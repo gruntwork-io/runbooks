@@ -490,6 +490,15 @@ describe("Inputs", () => {
     })
   })
 
+  it("warns of a setting the file holds that does nothing, beside a wrong prop", async () => {
+    const warnings = await withSession(
+      '<Inputs id="config" path="vpc" prefilledVariables={5} />',
+      (s) => Effect.succeed(s.warnings.map(({ code, location }) => [code, location.file])),
+      { "vpc/boilerplate.yml": "variables:\n  - name: a\n    x-schema-instance-label: Tag\n" },
+    )
+    expect(warnings).toEqual([["ignoredSetting", "/rb/vpc/boilerplate.yml"]])
+  })
+
   it("lists a file's first ignored settings, and then one warning that counts the rest", async () => {
     const over = 50
     const yaml = [
@@ -1322,6 +1331,21 @@ describe("Inputs' suggestFrom and its fields' x-suggest, as the parser reads the
     prop: "suggestFrom",
     message,
     ...(suggestion === undefined ? {} : { suggestion }),
+  })
+
+  it("lists a suggestFrom that names no block beside a wrong prop, and says nothing of the fields it did not check", async () => {
+    const { errors, warnings } = await found(
+      form(
+        '<Inputs id="form" suggestFrom={["gone"]} prefilledVariables={5}>',
+        "  - name: Rak",
+        "    x-suggest: { from: cloud/rak }",
+      ),
+    )
+    expect(errors.map((error) => [error.code, error.prop])).toEqual([
+      ["missingReference", "suggestFrom"],
+      ["badProp", "prefilledVariables"],
+    ])
+    expect(warnings).toEqual([])
   })
 
   it("takes each list the bound sign-in offers: a parent under a level or a choice list, `prefill: current` with its name where the sign-in has one, and who signed in", async () => {
