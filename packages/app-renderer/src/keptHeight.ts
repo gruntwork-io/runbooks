@@ -1,6 +1,7 @@
 import { type RefObject, useLayoutEffect, useRef } from "react"
 import { isDrawn } from "./find/matches.ts"
 import { type Anchor, trackLastUsed } from "./lastUsed.ts"
+import { resumeLanding } from "./scrolling.ts"
 import { trackTopText } from "./topText.ts"
 
 const LIMIT_MILLIS = 10_000
@@ -88,6 +89,7 @@ export function useKeptAcross(split: RefObject<HTMLElement | null>, files: Colum
       if (anchor !== undefined && before !== undefined)
         scroller.scrollTop += heightOf(anchor) - before
       scrolled()
+      resumeLanding(scroller)
     }
     return () => {
       scroller.removeEventListener("scroll", scrolled)

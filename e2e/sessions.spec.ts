@@ -1855,6 +1855,100 @@ test.describe("Saved sessions", () => {
     }
   })
 
+  const offItsPlace = (page: Page, id: string) =>
+    blockOf(page, id).evaluate(
+      (step) =>
+        new Promise<number>((done) => {
+          let top = step.getBoundingClientRect().top
+          let still = 0
+          const look = () => {
+            const now = step.getBoundingClientRect().top
+            still = now === top ? still + 1 : 0
+            top = now
+            if (still < 30) return void requestAnimationFrame(look)
+            step.scrollIntoView({ block: "center", behavior: "instant" })
+            done(Math.abs(step.getBoundingClientRect().top - top))
+          }
+          requestAnimationFrame(look)
+        }),
+    )
+
+  for (const after of [200, 400])
+    test(`lands on the step in its usual place when the notice goes ${after} ms after trust`, async ({
+      launch,
+    }) => {
+      const { folder } = await fourStepsDone(launch)
+      fs.writeFileSync(path.join(folder, "build.sh"), "#!/bin/bash\necho rebuilt\n")
+      const { app, page } = await launcher(launch)(terminalDir("project"))
+      try {
+        await expect(trustPrompt(page)).toBeVisible({ timeout: 60_000 })
+        // A click made by the page is no press on the page, so the notice goes as after a run.
+        await page.evaluate((ms) => {
+          const column = document.querySelector(".runbook-column")!
+          const seen = new MutationObserver(() => {
+            const dismiss = column.querySelector<HTMLElement>(".session-notice-dismiss")
+            if (column.querySelector(".runbook > .trust") !== null || dismiss === null) return
+            seen.disconnect()
+            setTimeout(() => dismiss.click(), ms)
+          })
+          seen.observe(column, { childList: true, subtree: true })
+        }, after)
+        await trust(page)
+        await expect(noticeOf(page)).toHaveCount(0)
+        expect(await offItsPlace(page, "build")).toBeLessThanOrEqual(2)
+      } finally {
+        await app.close()
+      }
+    })
+
+  test("lands on the step in its usual place when the notice grows during Next step", async ({
+    launch,
+  }) => {
+    await fourStepsDone(launch)
+    const { app, page } = await launcher(launch)(terminalDir("project"))
+    try {
+      await atStaging(page)
+      await page.locator(".app-main").evaluate((pane) => (pane.scrollTop = 0))
+      const next = page.getByRole("banner").getByRole("button", { name: /next step/i })
+      await next.evaluate((button) => {
+        const grow = () => {
+          const notice = document.querySelector<HTMLElement>(".session-notice")!
+          notice.style.paddingBlock = "3rem"
+          document.body.dataset["grown"] = ""
+        }
+        button.addEventListener("click", () => setTimeout(grow, 150), { once: true })
+      })
+      await next.click()
+      await expect(page.locator("body[data-grown]")).toHaveCount(1)
+      expect(await offItsPlace(page, "staging")).toBeLessThanOrEqual(2)
+    } finally {
+      await app.close()
+    }
+  })
+
+  test("lands on the step in its usual place when Files opens during Next step", async ({
+    launch,
+  }) => {
+    await fourStepsDone(launch)
+    const { app, page } = await launcher(launch)(terminalDir("project"))
+    try {
+      await atStaging(page)
+      await noticeOf(page).getByRole("button", { name: "Dismiss" }).click()
+      await expect(noticeOf(page)).toHaveCount(0)
+      await page.locator(".app-main").evaluate((pane) => (pane.scrollTop = 0))
+      const next = page.getByRole("banner").getByRole("button", { name: /next step/i })
+      await next.evaluate((button) => {
+        const open = () => document.querySelector<HTMLElement>(".header-files")!.click()
+        button.addEventListener("click", () => setTimeout(open, 150), { once: true })
+      })
+      await next.click()
+      await expect(page.locator(".header-files")).toHaveAttribute("data-shown", "")
+      expect(await offItsPlace(page, "staging")).toBeLessThanOrEqual(2)
+    } finally {
+      await app.close()
+    }
+  })
+
   test("goes nowhere once trusted if another chapter was opened while it waited", async ({
     launch,
   }) => {

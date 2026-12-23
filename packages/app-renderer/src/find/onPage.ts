@@ -1,6 +1,6 @@
 import { foldedAround } from "../introduction.tsx"
 import { tellFound } from "../jumps.ts"
-import { placeAtOnce } from "../scrolling.ts"
+import { dropLanding, placeAtOnce } from "../scrolling.ts"
 import type { Finding, Searched } from "./finder.ts"
 import {
   findMatches,
@@ -132,6 +132,7 @@ export function searchPage() {
     if (!covered && filesCover()) coverRunbook(false)
     if (chapter !== null && chapter !== shownChapter()) showChapter(chapter, false)
     const page = runbookPage()
+    dropLanding()
     if (page !== null && !filesCover()) {
       if (scrollTop > 0 && line?.range.startContainer.isConnected === true)
         page.scrollTop += line.range.getBoundingClientRect().top - line.y
