@@ -36,6 +36,9 @@ import {
   resolveRemoteRunbook,
 } from "./remoteRunbook.ts"
 
+const GITHUB_NOTE = "(install the GitHub CLI first if you don't have it)"
+const GITLAB_NOTE = "(install the GitLab CLI first if you don't have it)"
+
 describe("authHintForHost", () => {
   it.each([
     ["github.com", "GITHUB_TOKEN", "gh auth login"],
@@ -43,7 +46,8 @@ describe("authHintForHost", () => {
     ["GitHub.com", "GITHUB_TOKEN", "gh auth login"],
     ["GitLab.com", "GITLAB_TOKEN", "glab auth login"],
   ])("%s → %s / %s", (host, envRemedy, cliCmd) => {
-    expect(authHintForHost(host)).toEqual({ envRemedy, cliCmd })
+    const installNote = cliCmd.startsWith("glab") ? GITLAB_NOTE : GITHUB_NOTE
+    expect(authHintForHost(host)).toEqual({ envRemedy, cliCmd, installNote })
   })
 
   it("returns undefined (empty hints) for unknown hosts", () => {
@@ -54,6 +58,7 @@ describe("authHintForHost", () => {
     expect(authHintForHost("gitlab.corp.example")).toEqual({
       envRemedy: "GITLAB_TOKEN and GITLAB_HOST=gitlab.corp.example",
       cliCmd: "glab auth login --hostname gitlab.corp.example",
+      installNote: GITLAB_NOTE,
     })
   })
 })
@@ -104,7 +109,7 @@ describe("a runbook opened from a URL whose glab login has expired", () => {
     )
     expect(tokensSent).toEqual([undefined])
     expect(error.message).toBe(
-      "authentication required for gitlab.com/group/proj: set GITLAB_TOKEN, or run: glab auth login",
+      "authentication required for gitlab.com/group/proj: set GITLAB_TOKEN, or run: glab auth login (install the GitLab CLI first if you don't have it)",
     )
     expect(spawner.calls.map((call) => call.args.join(" "))).toEqual([
       "auth status --hostname gitlab.com",
@@ -153,9 +158,9 @@ describe("the host in the command an auth hint names", () => {
     }
   }
 
-  it("quotes a host a shell would read, in the variable and the command, which ends the hint", () => {
+  it("quotes a host a shell would read, in the variable and the command", () => {
     expect(hintFor("https://gitlab.evil.com;id/o/r.git", { hadToken: false })).toBe(
-      "authentication required for gitlab.evil.com;id/o/r: set GITLAB_TOKEN and GITLAB_HOST='gitlab.evil.com;id', or run: glab auth login --hostname 'gitlab.evil.com;id'",
+      "authentication required for gitlab.evil.com;id/o/r: set GITLAB_TOKEN and GITLAB_HOST='gitlab.evil.com;id', or run: glab auth login --hostname 'gitlab.evil.com;id' (install the GitLab CLI first if you don't have it)",
     )
     expect(
       hintFor("https://ghe.example$(id)/o/r.git", { hadToken: true, provider: "github" }),
@@ -169,6 +174,7 @@ describe("the host in the command an auth hint names", () => {
     expect(authHintForHost("ghes.example.com", "github")).toEqual({
       envRemedy: "GH_ENTERPRISE_TOKEN and GH_HOST=ghes.example.com",
       cliCmd: "gh auth login --hostname ghes.example.com",
+      installNote: GITHUB_NOTE,
     })
   })
 
@@ -191,7 +197,8 @@ describe("the host in the command an auth hint names", () => {
           ],
         ] as const
         for (const [hint, host] of cases) {
-          const command = hint.split(/, or (?:re-)?run: /)[1] ?? ""
+          const tail = hint.split(/, or (?:re-)?run: /)[1] ?? ""
+          const command = tail.replace(GITHUB_NOTE, "").replace(GITLAB_NOTE, "")
           expect({ host, ...run(shell, command) }).toEqual({
             host,
             args: ["auth", "login", "--hostname", host],
@@ -213,7 +220,7 @@ describe("classifyCloneError", () => {
     })
     expect(result.kind).toBe("auth")
     expect(result.hint).toBe(
-      "authentication required for github.com/org/repo: set GITHUB_TOKEN, or run: gh auth login",
+      "authentication required for github.com/org/repo: set GITHUB_TOKEN, or run: gh auth login (install the GitHub CLI first if you don't have it)",
     )
   })
 
@@ -239,7 +246,7 @@ describe("classifyCloneError", () => {
       hadToken: false,
     })
     expect(result.hint).toBe(
-      "authentication required for gitlab.com/group/proj: set GITLAB_TOKEN, or run: glab auth login",
+      "authentication required for gitlab.com/group/proj: set GITLAB_TOKEN, or run: glab auth login (install the GitLab CLI first if you don't have it)",
     )
   })
 
@@ -252,7 +259,7 @@ describe("classifyCloneError", () => {
       hadToken: false,
     })
     expect(result.hint).toBe(
-      "authentication required for gitlab.corp.example/group/proj: set GITLAB_TOKEN and GITLAB_HOST=gitlab.corp.example, or run: glab auth login --hostname gitlab.corp.example",
+      "authentication required for gitlab.corp.example/group/proj: set GITLAB_TOKEN and GITLAB_HOST=gitlab.corp.example, or run: glab auth login --hostname gitlab.corp.example (install the GitLab CLI first if you don't have it)",
     )
   })
 
@@ -281,7 +288,7 @@ describe("classifyCloneError", () => {
     expect(result.kind).toBe("auth")
     // git can't tell a private repository from none: the hint says both.
     expect(result.hint).toBe(
-      "authentication required for github.com/o/r: set GITHUB_TOKEN, check that the repository exists, or run: gh auth login",
+      "authentication required for github.com/o/r: set GITHUB_TOKEN, check that the repository exists, or run: gh auth login (install the GitHub CLI first if you don't have it)",
     )
   })
 
@@ -441,10 +448,12 @@ describe("authHintForHost: GitHub enterprise hosts", () => {
     expect(authHintForHost("ghes.example.com", "github")).toEqual({
       envRemedy: "GH_ENTERPRISE_TOKEN and GH_HOST=ghes.example.com",
       cliCmd: "gh auth login --hostname ghes.example.com",
+      installNote: GITHUB_NOTE,
     })
     expect(authHintForHost("GHES.example.com:8443", "github")).toEqual({
       envRemedy: "GH_ENTERPRISE_TOKEN and GH_HOST=ghes.example.com:8443",
       cliCmd: "gh auth login --hostname ghes.example.com:8443",
+      installNote: GITHUB_NOTE,
     })
   })
 
@@ -456,6 +465,7 @@ describe("authHintForHost: GitHub enterprise hosts", () => {
     const expected = {
       envRemedy: "GITHUB_TOKEN and GH_HOST=acme.ghe.com",
       cliCmd: "gh auth login --hostname acme.ghe.com",
+      installNote: GITHUB_NOTE,
     }
     expect(authHintForHost("acme.ghe.com")).toEqual(expected)
     expect(authHintForHost("acme.ghe.com", "github")).toEqual(expected)
@@ -465,6 +475,7 @@ describe("authHintForHost: GitHub enterprise hosts", () => {
     expect(authHintForHost("github.com", "github")).toEqual({
       envRemedy: "GITHUB_TOKEN",
       cliCmd: "gh auth login",
+      installNote: GITHUB_NOTE,
     })
   })
 
@@ -472,6 +483,7 @@ describe("authHintForHost: GitHub enterprise hosts", () => {
     expect(authHintForHost("git.corp.net", "gitlab")).toEqual({
       envRemedy: "GITLAB_TOKEN and GITLAB_HOST=git.corp.net",
       cliCmd: "glab auth login --hostname git.corp.net",
+      installNote: GITLAB_NOTE,
     })
   })
 })
@@ -490,7 +502,7 @@ describe("classifyCloneError: threads provider", () => {
     })
     expect(result).toEqual({
       kind: "auth",
-      hint: "authentication required for ghes.example.com/o/r: set GH_ENTERPRISE_TOKEN and GH_HOST=ghes.example.com, or run: gh auth login --hostname ghes.example.com",
+      hint: "authentication required for ghes.example.com/o/r: set GH_ENTERPRISE_TOKEN and GH_HOST=ghes.example.com, or run: gh auth login --hostname ghes.example.com (install the GitHub CLI first if you don't have it)",
     })
   })
 
@@ -531,7 +543,7 @@ describe("classifyCloneError: threads provider", () => {
       provider: "github",
     })
     expect(result.hint).toBe(
-      "authentication required for acme.ghe.com/o/r: set GITHUB_TOKEN and GH_HOST=acme.ghe.com, or run: gh auth login --hostname acme.ghe.com",
+      "authentication required for acme.ghe.com/o/r: set GITHUB_TOKEN and GH_HOST=acme.ghe.com, or run: gh auth login --hostname acme.ghe.com (install the GitHub CLI first if you don't have it)",
     )
   })
 })

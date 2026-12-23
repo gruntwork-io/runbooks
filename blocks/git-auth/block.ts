@@ -65,6 +65,7 @@ import {
   NOT_A_HOST,
   oauthClientIdFor,
   oauthClientIdSetting,
+  installCliNote,
   PROVIDER_LABELS,
   SETTINGS,
   TOKEN_FIELD,
@@ -164,8 +165,7 @@ const nothingFoundHintOf = (p: GitAuthProps): string => {
   const offered = providersOf(p)
   const host = offered.length === 1 ? pinnedHost(p) : undefined
   const logins = offered.map((provider) => `'${loginCommand(provider, host)}'`)
-  const clis = offered.map((provider) => `the ${PROVIDER_LABELS[provider]} CLI`)
-  return `Sign in below, set ${eitherOf(offered.map((provider) => TOKEN_VARIABLES[provider]))}, or run ${eitherOf(logins)} (install ${eitherOf(clis)} first if you don't have it).`
+  return `Sign in below, set ${eitherOf(offered.map((provider) => TOKEN_VARIABLES[provider]))}, or run ${eitherOf(logins)} ${installCliNote(offered)}.`
 }
 
 const INSTANCE_URL_FIELD: NonNullable<LevelLook["typed"]> = {
