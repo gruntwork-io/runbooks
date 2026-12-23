@@ -2,7 +2,7 @@ const JUMPED = "runbooks:jumped"
 
 const landedBy = new WeakMap<
   Event,
-  { readonly landed: Element; readonly before: string | undefined }
+  { readonly landed: Element; readonly before: string | undefined; readonly quiet: boolean }
 >()
 
 const WAITING = "runbooks:waiting"
@@ -64,19 +64,21 @@ export function onSaid(handle: (words: string) => void): () => void {
   return () => window.removeEventListener(SAID, listener)
 }
 
-/** `before` is announced ahead of where the page went, in the same words. */
-export function tellJumped(landed: Element, before?: string): void {
+/** `before` is announced ahead of where the page went, in the same words. `quiet` says neither. */
+export function tellJumped(landed: Element, before?: string, quiet = false): void {
   const view = landed.ownerDocument.defaultView
   if (view === null) return
   const event = new view.Event(JUMPED)
-  landedBy.set(event, { landed, before })
+  landedBy.set(event, { landed, before, quiet })
   view.dispatchEvent(event)
 }
 
-export function onJumped(handle: (landed: Element, before?: string) => void): () => void {
+export function onJumped(
+  handle: (landed: Element, before?: string, quiet?: boolean) => void,
+): () => void {
   const listener = (event: Event) => {
     const jump = landedBy.get(event)
-    if (jump !== undefined) handle(jump.landed, jump.before)
+    if (jump !== undefined) handle(jump.landed, jump.before, jump.quiet)
   }
   window.addEventListener(JUMPED, listener)
   return () => window.removeEventListener(JUMPED, listener)

@@ -55,7 +55,14 @@ Renaming changes only what the session is called. Its directory, files and histo
 
 Opening a runbook resumes its most recent session, unless you [finished the runbook](#finishing-a-session) in it. The session's files are where they were, and each block comes back as you left it, as below. A script gets the variables of the blocks it names in `envFrom` as their last runs left them, and no `export` or `cd` of an earlier script reaches it. That holds for a runbook you close and open again without quitting the app, too.
 
-A notice at the top of the runbook names the session it resumed, and says when you last used it and how many of the runbook's steps are done, as the runbook's [progress](/authoring/blocks/#progress) counts them. If you had finished the runbook in that session, it says when. It scrolls with the runbook and stays until you close it. Click **Start new session** in it to [start a new session](#resetting-a-session) instead.
+If you have started the runbook, which is to say a step is done or has failed, it opens at your next step, the one **Next step** goes to. That goes for every way back to a session except **Reload**, which keeps your place. While the runbook waits for your trust, it opens at its top, and goes to the step once you trust it, unless you went to another chapter or followed a link first. It stays at its top when every step is done, when none of those left can be done now, when you had finished the runbook in that session, or when you scrolled, clicked or pressed a key before it was ready. A request from an AI agent that waits for you comes first.
+
+A notice says when you last used the session and how many of the runbook's steps are done, as the runbook's [progress](/authoring/blocks/#progress) counts them. Click **Start new session** in it to [start a new session](#resetting-a-session) instead.
+
+- **Resumed at your next step** also names that step. It stands above the page, and goes by itself once you run a step, unless it lists steps that start over: then it stays until you close it.
+- **Resumed session**, with the session's name, is at the top of the page, scrolls with it and stays until you close it. If you had finished the runbook in that session, it says when.
+
+Runbooks checks a saved sign-in again when you come back, and counts it as done meanwhile. The steps that need it wait for the check. If the login no longer works, the page stays where it is, and the notice becomes **Resumed session**, with the sign-in as the next step.
 
 The notice shows once each time you come back to a session. It isn't there again after **Reload**, or when the session comes back from behind another one, and the same goes for the notice of a session that opened [in place of a finished one](#finishing-a-session).
 
@@ -160,7 +167,7 @@ If the session you click is being opened right now, as when an agent opens its r
 
 ## Recent sessions
 
-The welcome screen lists the ten sessions you used last under **Recent sessions**, the most recent first, each as its runbook's title, or its folder's name, and the session's name. Choose one to open it as **Switch Session…** does, in place of the open one, and Runbooks asks first if a script is running, or can't check whether one is, since opening it stops the script. A session whose runbook file has been deleted isn't listed. On macOS, **File > Open Recent** lists the same sessions. Runbooks also tells the operating system each time you open a runbook, so the Dock menu on macOS and the taskbar's jump list on Windows list it, and choosing it there opens the runbook in its most recent session, as [Opening Runbooks](/authoring/opening-runbooks/) says. They list a `.mdx` file only, since the app is registered for no other, and not a runbook opened from a URL.
+The welcome screen lists the five sessions you used last under **Recent sessions**, the most recent first. Each shows its runbook's title, or its folder's name, and when you used it, then how many of its steps are done, and how many can't run, before the session's name. **All sessions…**, beside the heading, opens the Sessions dialog. Choose a session to open it as **Switch Session…** does, in place of the open one, and Runbooks asks first if a script is running, or can't check whether one is, since opening it stops the script. A session whose runbook file has been deleted isn't listed. On macOS, **File > Open Recent** lists the ten you used last. Runbooks also tells the operating system each time you open a runbook, so the Dock menu on macOS and the taskbar's jump list on Windows list it, and choosing it there opens the runbook in its most recent session, as [Opening Runbooks](/authoring/opening-runbooks/) says. They list a `.mdx` file only, since the app is registered for no other, and not a runbook opened from a URL.
 
 ## The session's history
 

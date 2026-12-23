@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
-import { BlockSummary, DocumentView } from "./engine/protocol.ts"
+import { BlockSummary, BlockView, DocumentView } from "./engine/protocol.ts"
 import { countSteps, stepNameOf } from "./stepCount.ts"
 
 type Fields = Readonly<Record<string, unknown>>
@@ -207,6 +207,76 @@ describe("countSteps", () => {
     expect(count(document, { deploy: both }).steps).toEqual(["0 waiting"])
     const untrusted = { _tag: "Blocked", by: [{ _tag: "Untrusted" }] }
     expect(count(document, { deploy: untrusted }).next).toBeUndefined()
+  })
+
+  it("counts a sign-in as done while its saved login is checked again, and what waits for it alone as one that can be done", () => {
+    const document = documentOf([
+      { ...task("cloud"), class: "credential" },
+      task("after"),
+      task("later"),
+    ])
+    const by = [...waitingFor("cloud").by, ...waitingFor("after").by]
+    const views = viewsOf({ after: waitingFor("cloud"), later: { _tag: "Blocked", by } })
+    const signIn = (more: Fields) =>
+      Schema.decodeUnknownSync(BlockView)({
+        block: "cloud",
+        tag: "X",
+        class: "credential",
+        status: { _tag: "Running" },
+        actions: [],
+        outputs: {},
+        ...more,
+      })
+    const counted = (more: Fields, instructionMode = false) =>
+      countSteps(document, new Map([...views, ["cloud", signIn(more)]]), shown, instructionMode)
+
+    const now = counted({ checkingSavedLogin: true })
+    expect(now.steps.map(({ state }) => state)).toEqual(["done", "open", "waiting"])
+    expect([now.done, now.running, now.next?.index]).toEqual([1, 0, 1])
+    expect(now.steps.map(({ checking }) => checking)).toEqual([true, false, false])
+    expect(counted({ checkingSavedLogin: true }, true).done).toBe(1)
+
+    const lost = counted({})
+    expect(lost.steps.map(({ state }) => state)).toEqual(["open", "waiting", "waiting"])
+    expect([lost.done, lost.running, lost.next?.index]).toEqual([0, 1, 0])
+  })
+
+  it("counts a sign-in that waits for another's check as done only while that check runs", () => {
+    const credential = (id: string) => ({ ...task(id), class: "credential" as const })
+    const document = documentOf([credential("first"), credential("second"), task("after")])
+    const signIn = (block: string, more: Fields) =>
+      [
+        block,
+        Schema.decodeUnknownSync(BlockView)({
+          block,
+          tag: "X",
+          class: "credential",
+          actions: [],
+          outputs: {},
+          ...more,
+        }),
+      ] as const
+    const counted = (first: Fields, waits: Fields = waitingFor("first")) =>
+      countSteps(
+        document,
+        new Map([
+          ...viewsOf({ after: waitingFor("second") }),
+          signIn("first", { status: { _tag: "Running" }, ...first }),
+          signIn("second", { status: waits, checkingSavedLogin: true }),
+        ]),
+        shown,
+        false,
+      ).steps.map(({ state }) => state)
+
+    expect(counted({ checkingSavedLogin: true })).toEqual(["done", "done", "open"])
+    expect(counted({})).toEqual(["open", "waiting", "waiting"])
+    expect(counted({ status: { _tag: "Done", outcome: "success" } })).toEqual([
+      "done",
+      "waiting",
+      "waiting",
+    ])
+    const untrusted = { _tag: "Blocked", by: [{ _tag: "Untrusted" }] }
+    expect(counted({ checkingSavedLogin: true }, untrusted)).toEqual(["done", "waiting", "waiting"])
   })
 
   it("counts no step as waiting in instruction mode", () => {

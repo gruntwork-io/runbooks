@@ -818,7 +818,7 @@ describe("the MCP tools", () => {
       /The person may answer in the window: follow with wait_for_block\./,
     )
     expect(window.of("run_block")).toContain(
-      "Or answer it yourself: run it again with `answer: { choice, subject }`, the key of a choice that isn't personOnly and the subject the block asks about, or withdraw the question with cancel_block.",
+      "Or answer it yourself: run it again with `answer: { choice, subject }`, the key of a choice that isn't personOnly and the subject the block asks about, or withdraw the question with cancel_block, unless the person's own run met it.",
     )
 
     for (const text of [

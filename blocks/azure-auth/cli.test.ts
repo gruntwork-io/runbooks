@@ -129,4 +129,32 @@ tests:
     expect(out).toContain("Results: 1 passed, 0 failed")
     expect(code).toBe(0)
   })
+
+  it.each([
+    ["for another tenant, whose own ID is known", LATER, ["landing"]],
+    [
+      "for an optional tenant, once its ID is given empty",
+      LATER.replace(/BillingTenantId=[0-9a-f-]+/, "BillingTenantId=").replace(
+        "= 00000000-0000-0000-0000-0000000fab01",
+        '= ""',
+      ),
+      ["pick", "billing_step"],
+    ],
+  ])("doesn't hold a step %s", (title, runbook, blocks) => {
+    const steps = ["azure", ...blocks].map((block) => `      - block: ${block}\n`).join("")
+    const { code, out } = runbooksTest(title.replaceAll(/[ ,]+/g, "-"), {
+      "runbook.mdx": runbook,
+      "runbook_test.yml": `version: 1
+settings:
+  timeout: 1m
+tests:
+  - name: not held
+    env:
+      ARM_CLIENT_SECRET: fake-azure-secret-0001
+    steps:
+${steps}`,
+    })
+    expect(out).toContain("Results: 1 passed, 0 failed")
+    expect(code).toBe(0)
+  })
 })

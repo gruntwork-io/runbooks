@@ -67,6 +67,8 @@ describe("the app commands the window sends", () => {
             zoomIn: () => ran.push("zoomIn"),
             zoomOut: () => ran.push("zoomOut"),
             actualSize: () => ran.push("actualSize"),
+            closeLaunchNotice: () => ran.push("closeLaunchNotice"),
+            retryLaunch: () => ran.push("retryLaunch"),
           },
           (line) => logged.push(line),
         )
@@ -86,9 +88,11 @@ describe("the app commands the window sends", () => {
           "zoomIn",
           "zoomOut",
           "actualSize",
+          "closeLaunchNotice",
+          "retryLaunch",
         ] as const)
           yield* page.SendAppCommand({ command })
-        yield* until(() => ran.length === 8)
+        yield* until(() => ran.length === 10)
       }).pipe(Effect.scoped, Effect.provide(engine())),
     )
     expect(ran).toEqual([
@@ -100,6 +104,8 @@ describe("the app commands the window sends", () => {
       "zoomIn",
       "zoomOut",
       "actualSize",
+      "closeLaunchNotice",
+      "retryLaunch",
     ])
     expect(logged).toEqual(["Main could not run openRunbook: Error: no window"])
   })
@@ -178,6 +184,8 @@ describe("Close Runbook after a switch", () => {
               zoomIn: () => {},
               zoomOut: () => {},
               actualSize: () => {},
+              closeLaunchNotice: () => {},
+              retryLaunch: () => {},
               closeRunbook: () => {
                 closes++
                 void run(action)

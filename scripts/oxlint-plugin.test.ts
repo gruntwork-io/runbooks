@@ -1446,7 +1446,7 @@ describe("temporary-folder-outside-owner", () => {
       "packages/cli/src/atOnce.ts": FILES,
       "packages/cli/src/a.test.ts": FILES,
       "packages/platform-node/src/layers/GitCliClient.ts": FILES,
-      "packages/platform-node/src/layers/VcsCredentialsLive.ts": GIT,
+      "packages/platform-node/src/layers/GitHubHttpClient.ts": GIT,
       "packages/app-main/src/engine.ts": FILES + GIT.replaceAll(" a ", " b "),
     })
     expect(brief(reported).sort()).toEqual([

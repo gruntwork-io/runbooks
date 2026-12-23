@@ -1,5 +1,6 @@
 import { foldedAround } from "../introduction.tsx"
 import { tellFound } from "../jumps.ts"
+import { dropLanding, placeAtOnce } from "../scrolling.ts"
 import type { Finding, Searched } from "./finder.ts"
 import {
   findMatches,
@@ -110,7 +111,11 @@ export function searchPage() {
       showChapter(chapter, title !== null)
     if (foldedAround(match.range.startContainer) !== null) showIntroduction()
     for (const details of shutAround(match.range)) details.open = true
-    if (title === null) scrollRangeIntoView(match.range)
+    // Collapsed once its text has gone from the page.
+    if (title === null)
+      placeAtOnce(() => {
+        if (!match.range.collapsed) scrollRangeIntoView(match.range)
+      })
     if (!match.files)
       tellFound(
         (title === null ? null : pageOf(chapter)) ??
@@ -127,6 +132,7 @@ export function searchPage() {
     if (!covered && filesCover()) coverRunbook(false)
     if (chapter !== null && chapter !== shownChapter()) showChapter(chapter, false)
     const page = runbookPage()
+    dropLanding()
     if (page !== null && !filesCover()) {
       if (scrollTop > 0 && line?.range.startContainer.isConnected === true)
         page.scrollTop += line.range.getBoundingClientRect().top - line.y

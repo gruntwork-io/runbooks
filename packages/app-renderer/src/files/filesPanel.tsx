@@ -22,7 +22,7 @@ import {
 } from "@runbooks/core/protocol"
 import { FIND_IGNORE } from "../find/matches.ts"
 import { onCoverRunbook } from "../find/opening.ts"
-import { FollowingContext, useEditedFiles } from "../following.ts"
+import { FollowingContext, OpeningContext, useEditedFiles } from "../following.ts"
 import { ignoreHeldKey } from "../heldKey.ts"
 import { useKeptAcross } from "../keptHeight.ts"
 import { mediaStore } from "../mediaQuery.ts"
@@ -82,6 +82,7 @@ export function FilesSplit({
   readonly children: ReactNode
 }) {
   const { live, settings, keepWidth, nextFiles } = useContext(FollowingContext)
+  const opening = useContext(OpeningContext)
   const [store] = useState(() => makeGeneratedStore(engine, session, live))
   useEffect(() => store.start(), [store])
   const read = useSyncExternalStore(store.subscribe, store.get, store.get)
@@ -172,7 +173,11 @@ export function FilesSplit({
     shown: visible,
     press,
     badge: filesBadge(waiting, countsOf(read)),
-    revealRunbook: () => flushSync(() => setNarrow("runbook")),
+    revealRunbook: () =>
+      flushSync(() => {
+        opening.ask()
+        setNarrow("runbook")
+      }),
   })
 
   useEffect(

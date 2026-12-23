@@ -224,6 +224,10 @@ describe("the sign-in blocks said to look for sign-ins on this computer (findsSi
           .request(Schema.decodeUnknownSync(block.props)({ id: "auth", title: "Sign in" }))
           .detect.some((source) => source.kind === "named" && source.name === name),
     )
+  const alwaysFinds = (tag: string) =>
+    blocksOf(registry, tag).some(
+      (block) => block.class === "credential" && block.alwaysFindsSignIns === true,
+    )
   const signInsFound = async (tag: string, detect: string) => {
     const opened = await openedUntrustedThenTrusted({
       files: {
@@ -261,11 +265,15 @@ describe("the sign-in blocks said to look for sign-ins on this computer (findsSi
         'detectCredentials={[{ block: "login" }, "env"]}',
         true,
       ],
-      ["with only a block's outputs", 'detectCredentials={[{ block: "login" }]}', false],
-      ["with none", "detectCredentials={false}", false],
+      ["with only a block's outputs", 'detectCredentials={[{ block: "login" }]}', alwaysFinds(tag)],
+      ["with none", "detectCredentials={false}", alwaysFinds(tag)],
     ])(`say so of <${tag}> %s: %s`, async (_, detect, finds) => {
       expect(await signInsFound(tag, detect)).toBe(finds)
     })
+
+  it("have a block that always looks for sign-ins and one that doesn't, so both answers are asked", () => {
+    expect(new Set(TAKES_SOURCES.map(alwaysFinds))).toEqual(new Set([true, false]))
+  })
 
   it.each(["cli", "adc", "gcloud"])(
     "say so of the login a tool keeps on this computer, in each block that takes it: %s",

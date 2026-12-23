@@ -103,6 +103,24 @@ describe("tokenForHost", () => {
     expect(h.calls).toEqual([])
   })
 
+  it.each([
+    ["github.com.evil.example", 0],
+    ["evilgithub.com", 0],
+    [`${GHES}:8443`, 0],
+    ["gitlab.com:8443", 1],
+  ])(
+    "sends %s no token of the host its name resembles, and asks a tool only for that very host",
+    async (host, asked) => {
+      const h = machine(
+        { GITHUB_TOKEN: "d", GITLAB_TOKEN: "y", GH_HOST: GHES, GH_ENTERPRISE_TOKEN: "e" },
+        {},
+        { "github.com": "gho_x", "gitlab.com": "glpat-cli", [GHES]: "ghp_ghes" },
+      )
+      expect(await h.token(host)).toBeUndefined()
+      expect(h.calls.map(({ args }) => args.at(-1))).toEqual(Array(asked).fill(host))
+    },
+  )
+
   it("takes no token from gh's or glab's own files", async () => {
     const files = {
       "/cfg/hosts.yml": "github.com:\n    oauth_token: gho_from_the_file\n",

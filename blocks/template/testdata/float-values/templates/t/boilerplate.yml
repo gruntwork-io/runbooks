@@ -1,0 +1,6 @@
+variables:
+  - name: Ratio
+    type: float
+  - name: Made
+    type: float
+    default: "{{ .outputs.count.n }}"

@@ -1,10 +1,12 @@
 import { Effect } from "effect"
-import type {
-  DocumentView,
-  EngineClient,
-  SessionId,
-  TrustResult,
-  TrustState,
+import {
+  type DocumentBlock,
+  type DocumentView,
+  type EngineClient,
+  type SessionId,
+  type TrustResult,
+  type TrustState,
+  waitsForTrust,
 } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, defectText, failureLines } from "./defect.ts"
 import { makeStore, type Store } from "./store.ts"
@@ -29,6 +31,31 @@ export const makeTrustingStore = (): TrustingStore & {
 
 export const changeOver = (trusting: Trusting, drawn: DocumentView): Trusting["changed"] =>
   trusting.changed?.shown === drawn.hash ? trusting.changed : undefined
+
+type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
+
+/** What the trust notice is drawn from, while there is one. */
+export function trustAskedOf({
+  trust,
+  trusting,
+  document,
+  instructionMode,
+  ended,
+}: {
+  readonly trust: TrustState | undefined
+  readonly trusting: Trusting
+  readonly document: DocumentView
+  readonly instructionMode: boolean
+  readonly ended?: string | undefined
+}) {
+  if (trust === undefined || trust.trusted || instructionMode || ended !== undefined)
+    return undefined
+  const changed = changeOver(trusting, document)
+  const blocks = changed?.blocks ?? document.blocks
+  const configured = blocks.filter((block): block is Configured => block._tag === "Configured")
+  if (!configured.some(waitsForTrust)) return undefined
+  return { trust, trusting, changed, blocks, configured }
+}
 
 const answered = (
   engine: EngineClient,

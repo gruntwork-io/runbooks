@@ -10744,6 +10744,20 @@ describe("each block's own credential", () => {
       output: { _tag: "Shown", value: "acct-111" },
       title: "Ship acct-111",
     },
+    {
+      _case: "is a short secret of the login and nothing else",
+      token: "ab12",
+      account: "ab12",
+      output: { _tag: "Hidden" },
+      title: "Ship <redacted>",
+    },
+    {
+      _case: "holds a secret of the login in other letter case, split by a hidden character",
+      token: "tok-SECRET",
+      account: "acct TOK-\u200Bsecret held",
+      output: { _tag: "Hidden" },
+      title: "Ship <redacted>",
+    },
   ])(
     "shows a person, an agent and a step's title an unmarked output that $_case as $title",
     async ({ token, account, output, title }) => {
@@ -10777,6 +10791,33 @@ describe("each block's own credential", () => {
       expect(titles.at(-1)).toBe(title)
     },
   )
+
+  it("tells an agent why a block is hidden without the login's secret in an unmarked output", async () => {
+    let hidden: unknown
+    await withCloud(
+      runbookOf(
+        pinned,
+        '<When of="cloud" key="account" is={["111"]}>\n\n<Run id="deploy" command="deploy" />\n\n</When>',
+      ),
+      {
+        cloud: cloud({
+          detect: () => found(who("111")),
+          env: Effect.succeed(cloudEnv("tok-SECRET", "acct tok-SECRET held")),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          hidden = yield* Effect.provideService(rb.view("deploy"), Caller, { origin: "agent" })
+        }),
+      { settings: testSettingsStore({ agentAccess: true }) },
+    )
+    expect(hidden).toMatchObject({
+      hidden: true,
+      hiddenBy: expect.stringContaining("it is <redacted>"),
+    })
+    expect(JSON.stringify(hidden)).not.toContain("SECRET")
+  })
 
   it("never shows a sign-in's secret fields, and gives them to its provider", async () => {
     await withCloud(

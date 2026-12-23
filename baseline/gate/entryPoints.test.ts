@@ -265,7 +265,7 @@ describe("bun baseline/gate/toyBlock.ts covered", () => {
       }).toEqual({
         exit: 1,
         auth: [
-          "blocks/toy-auth/: ToyAuth, a task block that names no block, gives no outputs and is not expected blocked",
+          "blocks/toy-auth/: ToyAuth, a task block that names a block, gives outputs and is not expected blocked",
         ],
         errors: ["No toy is credential."],
       })

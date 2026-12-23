@@ -20,8 +20,9 @@ import { type FakeMain, fails, fakeMain } from "../fakeMain.ts"
 import type { BlockId } from "./pendingText.ts"
 import type { WindowCommands } from "../palette/windowCommands.ts"
 import type { GeneratedFilesShown } from "./commands.ts"
-import { type Following, FollowingContext, followingOf } from "../following.ts"
+import { type Following, FollowingContext, followingOf, OpeningContext } from "../following.ts"
 import { makeLiveStore } from "../live.ts"
+import { type OpeningStore, SETTLED } from "../opening.ts"
 import { PathCopyingContext } from "@runbooks/ui/copy-path"
 import { installClipboard, installDom, scrolledTo } from "../testDom.ts"
 import { SETTINGS } from "../test-utils/settings.ts"
@@ -93,6 +94,7 @@ interface Main {
   colourer?: Colourer
   runbook?: ReactNode
   palette?: (files: GeneratedFilesShown) => void
+  opening?: OpeningStore
 }
 
 const shown = async (given: Main = {}) => {
@@ -155,11 +157,13 @@ const shown = async (given: Main = {}) => {
         <ColourerContext value={given.colourer ?? windowColourer}>
           <WindowCommandsContext value={commands}>
             <FilesButton commands={commands} />
-            <FilesSplit engine={engine} session={SESSION}>
-              <div className="runbook-column">
-                <main className="app-main">The runbook{given.runbook}</main>
-              </div>
-            </FilesSplit>
+            <OpeningContext value={given.opening ?? SETTLED}>
+              <FilesSplit engine={engine} session={SESSION}>
+                <div className="runbook-column">
+                  <main className="app-main">The runbook{given.runbook}</main>
+                </div>
+              </FilesSplit>
+            </OpeningContext>
           </WindowCommandsContext>
         </ColourerContext>
       </FollowingContext>
@@ -516,6 +520,18 @@ describe("the Files panel", () => {
     } finally {
       window.matchMedia = matchMedia
     }
+  })
+
+  it("has a runbook that is still opening drawn for a jump", async () => {
+    let palette: GeneratedFilesShown | undefined
+    let asked = 0
+    await shown({
+      palette: (published) => (palette = published),
+      opening: { ...SETTLED, ask: () => asked++ },
+    })
+    expect(asked).toBe(0)
+    act(() => palette!.revealRunbook())
+    expect(asked).toBe(1)
   })
 })
 

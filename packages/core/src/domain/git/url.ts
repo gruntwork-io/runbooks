@@ -46,10 +46,14 @@ type Variables = Readonly<Record<string, string | undefined>>
 
 type GitConfigVariable = `GIT_CONFIG${string}`
 
+type NameInAny<V> = V extends unknown ? keyof V : never
+
 export const withVariables = <E extends Variables, V extends Readonly<Record<string, string>>>(
   env: E,
   variables: V & {
-    readonly [Name in keyof V as Name extends GitConfigVariable ? Name : never]: never
+    readonly [
+      Name in NameInAny<V> as Uppercase<Name & string> extends GitConfigVariable ? Name : never
+    ]: never
   },
 ): E & Variables => {
   const added = Object.entries<string>(variables).filter(
@@ -71,13 +75,17 @@ const GUARDED_KEYS: ReadonlySet<string> = new Set(
   UNTRUSTED_REPO_CONFIG.map(([key]) => key.toLowerCase()),
 )
 
+const gitConfigCount = (env: Variables): number => {
+  const count = Number.parseInt(env.GIT_CONFIG_COUNT ?? "", 10)
+  return Number.isInteger(count) && count > 0 ? count : 0
+}
+
 /** git reads GIT_CONFIG_<n> (2.31+) up to GIT_CONFIG_COUNT; a single-valued key takes the last. */
 function addGitConfig<E extends Variables>(
   env: E,
   entries: ReadonlyArray<readonly [key: string, value: string]>,
 ): E & Variables {
-  const existing = Number.parseInt(env.GIT_CONFIG_COUNT ?? "", 10)
-  const offset = Number.isInteger(existing) && existing > 0 ? existing : 0
+  const offset = gitConfigCount(env)
   const added: Record<string, string> = { GIT_CONFIG_COUNT: String(offset + entries.length) }
   entries.forEach(([key, value], i) => {
     added[`GIT_CONFIG_KEY_${offset + i}`] = key
@@ -89,16 +97,33 @@ function addGitConfig<E extends Variables>(
 export const withRepoGuards = <E extends Variables>(env: E): E & Variables =>
   addGitConfig(env, UNTRUSTED_REPO_CONFIG)
 
+const endsInRepoGuards = (env: Variables): boolean => {
+  const first = gitConfigCount(env) - UNTRUSTED_REPO_CONFIG.length
+  return (
+    first >= 0 &&
+    UNTRUSTED_REPO_CONFIG.every(
+      ([key, value], i) =>
+        env[`GIT_CONFIG_KEY_${first + i}`] === key &&
+        env[`GIT_CONFIG_VALUE_${first + i}`] === value,
+    )
+  )
+}
+
 export function withGitConfig<E extends Variables, K extends string>(
   env: E,
   entries: ReadonlyArray<
-    readonly [key: Lowercase<K> extends GuardedKey ? never : K, value: string]
+    readonly [
+      key: K extends unknown ? (Lowercase<K> extends GuardedKey ? never : K) : never,
+      value: string,
+    ]
   >,
 ): E & Variables {
-  return addGitConfig(
+  const added = addGitConfig(
     env,
     entries.filter(([key]) => !GUARDED_KEYS.has(key.toLowerCase())),
   )
+  // A file that an entry includes may set a guard's key.
+  return endsInRepoGuards(env) ? withRepoGuards(added) : added
 }
 
 export function withGitHttpAuth<E extends Variables>(

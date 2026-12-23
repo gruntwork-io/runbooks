@@ -145,11 +145,15 @@ test.describe("the session a restart comes back to", () => {
   })
 })
 
+const startScreenRows = (page: Page) =>
+  page.getByRole("region", { name: "Recent sessions" }).getByRole("button")
+
+/** A session the menu lists as `title (name)`, as its row on the start screen reads. */
+const asRow = (listed: string) => new RegExp(`^${listed.replace(" (", ".*").replace(")", "$")}`)
+
 test.describe("File > Open Recent", () => {
   const listsInBoth = async ({ app, page }: Launched, names: string[]) => {
-    await expect(
-      page.getByRole("region", { name: "Recent sessions" }).locator(".welcome-recent-name"),
-    ).toHaveText(names)
+    await expect(startScreenRows(page)).toHaveText(names.map(asRow))
     await expect.poll(() => recentMenu(app)).toEqual(names)
   }
 
@@ -225,11 +229,9 @@ test.describe("a delete that stops halfway", () => {
     await generate(page)
     const name = await sessionName(page)
     await clickMenuItem(app, ["File", "Close Runbook"])
-    const recent = page
-      .getByRole("region", { name: "Recent sessions" })
-      .locator(".welcome-recent-name")
+    const recent = startScreenRows(page)
     const listed = `local-setup (${name})`
-    await expect(recent).toHaveText([listed])
+    await expect(recent).toHaveText([asRow(listed)])
 
     const dialog = page.getByRole("dialog", { name: "Sessions" })
     const openSessions = () => clickMenuItem(app, ["File", "Switch Session…"])
@@ -240,7 +242,7 @@ test.describe("a delete that stops halfway", () => {
     const listedEverywhere = async () => {
       await expect(dialog.getByRole("button", { name: `Delete ${name}` })).toBeEnabled()
       await page.keyboard.press("Escape")
-      await expect(recent).toHaveText([listed])
+      await expect(recent).toHaveText([asRow(listed)])
       await expect.poll(() => recentMenu(app)).toEqual([listed])
       await openSessions()
       await expect(dialog.getByRole("button", { name: `Delete ${name}` })).toBeEnabled()

@@ -467,6 +467,37 @@ describe("the window following a session", () => {
         }),
       ))
 
+    it("bursts for no session with every step done while a saved login is checked again, nor once it fails", async () => {
+      let bursts = 0
+      const signIn = (more: Record<string, unknown>) => ({
+        block: "cloud",
+        tag: "Example",
+        class: "credential",
+        actions: [],
+        outputs: {},
+        ...more,
+      })
+      const engine: Engine = {
+        done: task("done", { status: { _tag: "Done", outcome: "success" } }),
+        cloud: signIn({ status: { _tag: "Running" }, checkingSavedLogin: true }),
+      }
+      const main = fakeMain(answering(engine))
+      await following(
+        main,
+        (next) =>
+          Effect.gen(function* () {
+            const checking = viewIn(yield* next, "cloud", "credential")
+            expect(checking?.checkingSavedLogin).toBe(true)
+            engine["cloud"] = signIn({ status: { _tag: "Idle" } })
+            main.stream("Events", [event({ _tag: "SavedLoginRefused", block: "cloud" })])
+            const lost = viewIn(yield* next, "cloud", "credential")
+            expect(lost).not.toHaveProperty("checkingSavedLogin")
+            expect(bursts).toBe(0)
+          }),
+        { celebrating: () => bursts++ },
+      )
+    })
+
     it("bursts for no session finished before the window first read it, nor one finished earlier and resumed", async () => {
       for (const view of [FINISHED, { resumed: { lastUsed: AT, problems: [], finishedAt: AT } }])
         await burstsOf([view], (main, next, bursts) =>

@@ -252,7 +252,7 @@ const GoogleAuthProps = Schema.Struct({
   detectCredentials: Schema.optionalKey(
     detectSources(NAMED_SOURCES).annotate({
       description:
-        'Where the block looks for credentials before the user signs in, in order: `"env"`, the Google environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"adc"`, the Application Default Credentials; `"gcloud"`, the active gcloud configuration\'s; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere. `"adc"` and `"gcloud"` need `methods` to offer gcloud Config, and a block whose `methods` leaves it out looks in `["env"]` by default.',
+        'Where the block looks for credentials before the user signs in, in order: `"env"`, the Google environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"adc"`, the Application Default Credentials; `"gcloud"`, the active gcloud configuration\'s; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere for a login to sign in with, though the block still asks Google whose Application Default Credentials these are, when they are a user\'s login and a gcloud configuration names an account. `"adc"` and `"gcloud"` need `methods` to offer gcloud Config, and a block whose `methods` leaves it out looks in `["env"]` by default.',
       default: DEFAULT_SOURCES,
     }),
   ),
@@ -412,6 +412,7 @@ export const googleAuth = defineCredential({
     },
   }),
   request,
+  alwaysFindsSignIns: true,
   instruction,
   cosmetic: ["title"],
 })

@@ -917,6 +917,21 @@ describe("a linked default", () => {
     expect(fieldErrors(formOf(spec), NONE)).toEqual([["count", "Expected a whole number."]])
   })
 
+  it("says a whole number too large to keep is too large, and else expects a whole number", () => {
+    const large = ["9007199254740993", "-9007199254740993", "9223372036854775807"]
+    const other = ["5", "007", "10000000000000000", "x"]
+    const texts = [...large, ...other]
+    const form = formOf(toyFormSpec(texts.map((text) => field(text, { type: "int" }))))
+    const values = Object.fromEntries(texts.map((text) => [text, text]))
+    const entered = enter(form, values, "person", NONE).form
+    expect(Object.fromEntries(fieldErrors(entered, NONE))).toEqual(
+      Object.fromEntries([
+        ...large.map((text) => [text, "This number is too large for Runbooks to keep exactly."]),
+        ...other.map((text) => [text, "Expected a whole number."]),
+      ]),
+    )
+  })
+
   it("reads the forms its block reads, after its own fields", () => {
     const spec = toyFormSpec([
       field("service", { default: "{{ .AppName }}-service" }),

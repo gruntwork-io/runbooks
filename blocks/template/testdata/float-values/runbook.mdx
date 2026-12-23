@@ -1,0 +1,17 @@
+# Whole numbers in float fields
+
+The template's `Ratio` is what the form gives, and its `Made` starts from the
+output a command writes.
+
+<Command id="count" command={`echo "n=7" >> "$RUNBOOK_OUTPUT"`} outputs={["n"]} />
+
+<Inputs id="form">
+```yaml
+variables:
+  - name: Ratio
+    type: float
+    default: 5
+```
+</Inputs>
+
+<Template id="values" path="templates/t" inputsId="form" />
