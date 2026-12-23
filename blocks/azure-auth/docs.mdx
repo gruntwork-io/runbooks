@@ -330,7 +330,7 @@ The block isn't signed in while it signs in to a tenant, so the steps that need 
 When the sign-in ends, the block is one of three ways:
 
 - **Signed in as before.** The tenant and subscription it had are still az's default, and the rows are checked again.
-- **Asking for the choice again.** The sign-in worked, but az has no default to put back, or couldn't. The block first looks for its sign-in and its choice again, as when you reopen a session. If it finds neither, it says "What you had chosen is gone from the sign-in: choose again." and lists the tenants. The steps that need it wait until you choose.
+- **Asking for the choice again.** The sign-in worked, but az couldn't go back to the subscription you had chosen. The block first looks for its sign-in and its choice again, as when you reopen a session. If it finds neither, it says "What you had chosen is gone from the sign-in: choose again." and lists the tenants. The steps that need it wait until you choose.
 - **Signed in as before, saying why.** The sign-in to the tenant failed, or you gave it up. The block keeps its choice, and the row says "Signing in to it did not finish", with the reason.
 
 #### What a check can and can't tell
@@ -517,5 +517,5 @@ Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own test
 - A role's `id` that is no tenant ID or domain name, is empty with no `optional`, or is more than 256 characters, shows **Bad ID** and holds the steps that need it. A role's name has at most 64 characters, and its `label` and `when` 200.
 - Signing in to a tenant waits for the steps that use the sign-in to end, and the steps wait while it runs.
 - Choosing a tenant that wants the user to sign in again keeps the choice open and offers **Sign in to** *tenant*. See [A tenant that wants you to sign in again](#a-tenant-that-wants-you-to-sign-in-again).
-- A sign-in to a tenant that leaves the block with no choice made asks for the choice again. See [What the window shows](#what-the-window-shows).
+- A sign-in to a tenant after which az can't go back to your subscription looks for your choice again, and asks for it if it finds none. See [What the window shows](#what-the-window-shows).
 - In a runbook with an AzureAuth block, a run no longer gets `ARM_USE_OIDC`, `ARM_OIDC_TOKEN`, `ARM_OIDC_TOKEN_FILE_PATH`, `AZURE_FEDERATED_TOKEN_FILE`, `ARM_OIDC_REQUEST_URL` or `ARM_OIDC_REQUEST_TOKEN` from the environment Runbooks started in.

@@ -2557,7 +2557,7 @@ export function makeCredentials(
   const backTo = (credential: Credential, opened: Opened, from: ToReady) =>
     accept(credential, opened, from.identity, from.source).pipe(
       Effect.catchIf(
-        (error) => error.kind === "notSignedIn",
+        (error) => error.kind === "notSignedIn" || error.kind === "internal",
         () =>
           Effect.gen(function* () {
             const found = foundIn(

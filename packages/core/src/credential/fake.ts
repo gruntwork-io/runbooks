@@ -226,7 +226,7 @@ export interface FakeScript {
     readonly level: string
     readonly refused: { readonly [id: string]: Exclude<ReachStatus, "reachable"> }
     readonly waits?: true
-    readonly dropsDefault?: "succeeds" | "fails"
+    readonly putBackFails?: true
     readonly silent?: ReadonlyArray<string>
     readonly idPattern?: string
     readonly badId?: string
@@ -1153,14 +1153,7 @@ export const fakeCredentialPlugin =
           for (const kind of method?.prompts ?? []) yield* prompt(notify, kind, "FAKE-CODE")
           if (checks.waits === true) return yield* Effect.never
           signedInTo.add(lowerCase(target.id))
-          if (checks.dropsDefault !== undefined) {
-            state.lost = true
-            if (checks.dropsDefault === "fails")
-              return yield* refusal(
-                "internal",
-                "The sign-in worked, and putting the chosen account back as the default did not.",
-              )
-          }
+          if (checks.putBackFails === true) state.lost = true
           return {}
         })
 
@@ -1170,7 +1163,10 @@ export const fakeCredentialPlugin =
           const state = signedIn
           if (state === undefined) return yield* refusal("notSignedIn", notSignedInWords(script))
           if (state.lost)
-            return yield* refusal("notSignedIn", "Choose a tenant and subscription first.")
+            return yield* refusal(
+              "internal",
+              'az account set failed: "The subscription could not be set".',
+            )
           const now = yield* Clock.currentTimeMillis
           const expiry = expiryOf(script, state)
           if (Option.isSome(expiry) && expiry.value - now <= EXPIRY_WARNING_MILLIS) {

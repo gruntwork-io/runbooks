@@ -4141,10 +4141,10 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
     expect(change.after.outputs).toEqual(change.before.outputs)
   })
 
-  it("finds the login and its choice again when a sign-in to a tenant ends with no default, and says the sign-in did not finish", async () => {
+  it("stays signed in, and shows the tenant as reachable, when the default can't be put back after a sign-in to it", async () => {
     const dropping: FakeScript = {
       ...AZURE_FAKE,
-      reach: { level: "tenant", refused: { [FABRIKAM]: "needsMfa" }, dropsDefault: "fails" },
+      reach: { level: "tenant", refused: { [FABRIKAM]: "needsMfa" }, putBackFails: true },
     }
     const seen = await trusted(
       ROWS_NEEDING_BILLING,
@@ -4153,7 +4153,7 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
           yield* once(s, "azure", "SignedOut")
           yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: {} })
           yield* choose(s, "azure", "tenant", CONTOSO)
-          yield* choose(s, "azure", "subscription", null)
+          yield* choose(s, "azure", "subscription", MANAGEMENT)
           const before = yield* once(s, "azure", "Ready")
           yield* ran(s, "pick")
           yield* viewWhen(
@@ -4171,7 +4171,7 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
             asCredential,
             (view) =>
               view.credential?._tag === "Ready" &&
-              view.credential.reach?.[1]?.message?.includes("did not finish") === true,
+              view.credential.reach?.[1]?.status === "reachable",
           )
           return { before, after }
         }),
@@ -4182,14 +4182,14 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
     expect(seen.after.outputs).toEqual(seen.before.outputs)
     expect(seen.after.credential).toMatchObject({
       _tag: "Ready",
-      identity: { targets: { tenant: { id: CONTOSO } } },
+      identity: { targets: { tenant: { id: CONTOSO }, subscription: { id: MANAGEMENT } } },
     })
   })
 
-  it("asks for the choice again when a sign-in to a tenant ends with no default and the login can't be found again", async () => {
+  it("asks for the choice again when the default can't be put back after a sign-in to a tenant and the login can't be found again", async () => {
     const dropping: FakeScript = {
       ...AZURE_FAKE,
-      reach: { level: "tenant", refused: { [FABRIKAM]: "needsMfa" }, dropsDefault: "succeeds" },
+      reach: { level: "tenant", refused: { [FABRIKAM]: "needsMfa" }, putBackFails: true },
       refuse: { detect: { kind: "accessDenied", message: "No login in those values." } },
     }
     const seen = await trusted(
