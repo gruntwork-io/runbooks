@@ -170,14 +170,16 @@ export function LogBody({
       <div className={cn("relative", variant === "maximized" && "flex min-h-0 flex-1 flex-col")}>
         <pre
           ref={bodyRef}
-          className={
+          // Inset, because the block around an inline log clips what is drawn outside it.
+          className={cn(
+            "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring/50",
             variant === "inline"
-              ? cn("block-log", !wrap && "block-log-nowrap")
-              : cn(
+              ? ["block-log", !wrap && "block-log-nowrap"]
+              : [
                   "m-0 min-h-0 flex-1 overflow-auto bg-gray-900 p-3 font-mono text-xs text-gray-100",
                   wrap ? "whitespace-pre-wrap" : "whitespace-pre",
-                )
-          }
+                ],
+          )}
           id={id}
           role="region"
           aria-label="Log output"

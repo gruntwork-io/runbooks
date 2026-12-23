@@ -1,4 +1,5 @@
 import { latinLetter } from "../latinLetter.ts"
+import { onceFocusLeaves } from "../lendFocus.ts"
 
 export type FindAction = "open" | "next" | "previous"
 
@@ -16,10 +17,30 @@ class FindCommandEvent extends Event {
   }
 }
 
+let keptOnPage: { readonly element: Element } | undefined
+
+/**
+ * Keeps Find the page's where closing it left the focus, so a part with a search of its own doesn't
+ * take the next one until the person moves there themselves.
+ */
+export function keepFindOnPage(): void {
+  const element = document.activeElement
+  if (element === null) return
+  const kept = { element }
+  keptOnPage = kept
+  const forget = () => {
+    document.removeEventListener("pointerdown", forget, true)
+    if (keptOnPage === kept) keptOnPage = undefined
+  }
+  document.addEventListener("pointerdown", forget, true)
+  onceFocusLeaves(element, forget)
+}
+
 /** Not from a render or an effect: the bar draws itself with flushSync, which can't run there. */
 export function find(action: FindAction): void {
   const focused = document.activeElement ?? document.body
-  focused.dispatchEvent(new FindCommandEvent({ action }))
+  const target = focused === keptOnPage?.element ? window : focused
+  target.dispatchEvent(new FindCommandEvent({ action }))
 }
 
 export function findInPage(text?: string): void {
