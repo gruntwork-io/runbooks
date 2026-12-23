@@ -11,6 +11,7 @@ import {
   Effect,
   Equal,
   Exit,
+  Fiber,
   FiberMap,
   Function,
   Option,
@@ -228,6 +229,7 @@ import {
   type ScriptFiles,
   type ReloadFilesResult,
   type ReloadHeld,
+  type ResolveResult,
   type RunResult,
   type SessionId,
   type SessionSummary,
@@ -2448,10 +2450,25 @@ interface RunAsked {
 interface StopAsked {
   readonly _tag: "stop"
   readonly action: "cancel" | "reset"
+  /** The person's run being checked when this was asked: approved, it stops that run, started or not. */
+  readonly covers: WaitingRun | undefined
   readonly run: Run | undefined
   readonly state: RunState["_tag"] | undefined
   readonly submit: Submit | undefined
   readonly markedDone: boolean
+}
+
+interface WaitingRun {
+  readonly block: BlockId
+  readonly origin: Origin
+  readonly startsItself: boolean
+  readonly approval: ApprovalId | undefined
+  approved: boolean
+  readonly renderRefusal: Refusal | undefined
+  readonly stopped: Deferred.Deferred<StopAsked["action"]>
+  /** The last sign-in stays until the request ends, checked or not. */
+  checking: Arr.NonEmptyReadonlyArray<BlockId> | undefined
+  second: boolean
 }
 
 interface Pending {
@@ -2772,7 +2789,7 @@ export interface Session {
   readonly resolveApproval: (
     approval: ApprovalId,
     approve: boolean,
-  ) => Effect.Effect<void, UnknownSession | UnknownApproval | InstructionModeOn>
+  ) => Effect.Effect<ResolveResult, UnknownSession | UnknownApproval | InstructionModeOn>
   readonly denyApprovals: Effect.Effect<void>
   readonly instructionModeChanged: Effect.Effect<void>
   readonly outputs: () => Record<string, Record<string, OutputView>>
@@ -3070,33 +3087,7 @@ const openSession = Effect.fnUntraced(function* (
     return Array.from(found.values())
   }
 
-  interface WaitingRun {
-    readonly block: BlockId
-    readonly origin: Origin
-    readonly refusal: Refusal
-    readonly stopped: Deferred.Deferred<void>
-  }
   const waitingRuns = new Set<WaitingRun>()
-
-  const waitingRunOf = (slot: Slot, origin: Origin): WaitingRun | undefined => {
-    const late = stillRendering(slot)
-    return late === undefined
-      ? undefined
-      : {
-          block: slot.id,
-          origin,
-          refusal: notReady(slot) ?? late,
-          stopped: Deferred.makeUnsafe<void>(),
-        }
-  }
-
-  const stopWaiting = (slot: Slot, only?: Origin): boolean => {
-    const found = Array.from(waitingRuns).filter(
-      ({ block, origin }) => block === slot.id && (only === undefined || origin === only),
-    )
-    for (const { stopped } of found) Deferred.doneUnsafe(stopped, Effect.void)
-    return found.length > 0
-  }
 
   const readsRendering = (block: BlockId): boolean => {
     const slot = slots.find((candidate) => candidate.id === block)
@@ -3990,19 +3981,165 @@ const openSession = Effect.fnUntraced(function* (
     })
   }
 
-  const recheckTargets = (slot: Slot): Effect.Effect<void> =>
+  const targetChecks = (
+    block: BlockId,
+  ): ReadonlyArray<{ readonly signIn: BlockId; readonly check: Effect.Effect<void> }> => {
+    const slot = slots.find((candidate) => candidate.id === block)
+    if (slot === undefined) return []
+    if (notReady(slot) !== undefined || statusOf(slot)?._tag === "Running") return []
+    return rolesNeededBy(slot).flatMap(({ signIn, wanted }) => {
+      const state = credentials.stateOf(signIn.index)
+      const check =
+        state?._tag === "Ready" && ignoresTargetsOf(state)
+          ? undefined
+          : credentials.recheck(signIn.index, wanted)
+      return check === undefined ? [] : [{ signIn: signIn.id, check }]
+    })
+  }
+
+  const isStopped = (wait: WaitingRun): boolean => Deferred.isDoneUnsafe(wait.stopped)
+
+  const isLive = (wait: WaitingRun): boolean =>
+    !isStopped(wait) &&
+    !wait.second &&
+    (wait.approval === undefined ||
+      wait.approved ||
+      approvalOf(wait.block)?.approval.approval === wait.approval)
+
+  const checkingWaits = (block: BlockId): ReadonlyArray<WaitingRun> =>
+    Array.from(waitingRuns).filter(
+      (wait) => wait.block === block && wait.checking !== undefined && isLive(wait),
+    )
+
+  const checkingSignIns = (block: BlockId): Arr.NonEmptyReadonlyArray<BlockId> | undefined => {
+    const [first, ...rest] = new Set(checkingWaits(block).flatMap(({ checking }) => checking ?? []))
+    return first === undefined ? undefined : [first, ...rest]
+  }
+
+  const isSecondRun = (wait: WaitingRun): boolean => {
+    wait.second ||=
+      wait.approval === undefined &&
+      checkingWaits(wait.block).some((other) => other !== wait && other.startsItself)
+    return wait.second
+  }
+
+  const oneChecked = (wait: WaitingRun, signIn: BlockId): Effect.Effect<void> =>
     Effect.suspend(() => {
-      if (notReady(slot) !== undefined || statusOf(slot)?._tag === "Running") return Effect.void
-      return Effect.forEach(
-        rolesNeededBy(slot),
-        ({ signIn, wanted }) => {
-          const state = credentials.stateOf(signIn.index)
-          return state?._tag === "Ready" && ignoresTargetsOf(state)
-            ? Effect.void
-            : credentials.recheck(signIn.index, wanted)
-        },
-        { concurrency: "unbounded", discard: true },
+      const [first, ...rest] = wait.checking?.filter((other) => other !== signIn) ?? []
+      if (first === undefined || !waitingRuns.has(wait)) return Effect.void
+      wait.checking = [first, ...rest]
+      return update(() => undefined)
+    })
+
+  // The checks run in the session's scope, so neither a stop nor an interrupted request
+  // interrupts one: a provider interrupted in `reach` is retired.
+  const beginCheck = (wait: WaitingRun): Effect.Effect<Effect.Effect<void> | undefined> =>
+    Effect.gen(function* () {
+      if (closing() || isStopped(wait) || isSecondRun(wait)) return undefined
+      const checks = targetChecks(wait.block)
+      if (!Arr.isReadonlyArrayNonEmpty(checks)) return undefined
+      wait.checking = Arr.map(checks, ({ signIn }) => signIn)
+      yield* update(() => undefined)
+      const checked = yield* Effect.forkIn(
+        Effect.forEach(
+          checks,
+          ({ signIn, check }) => Effect.andThen(check, oneChecked(wait, signIn)),
+          { concurrency: "unbounded", discard: true },
+        ),
+        scope,
       )
+      return Effect.asVoid(
+        Effect.raceFirst(
+          Effect.flatMap(Fiber.await(checked), (exit) =>
+            Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
+              ? Effect.failCause(exit.cause)
+              : Effect.void,
+          ),
+          Deferred.await(wait.stopped),
+        ),
+      )
+    })
+
+  const beginWait = (wait: WaitingRun): Effect.Effect<Effect.Effect<void> | undefined> =>
+    Effect.suspend(() => {
+      if (wait.renderRefusal === undefined || isSecondRun(wait)) return beginCheck(wait)
+      const afterRenders = Effect.suspend(() =>
+        isStopped(wait) || targetChecks(wait.block).length === 0
+          ? Effect.void
+          : Effect.flatMap(lock.withPermit(beginCheck(wait)), (check) => check ?? Effect.void),
+      )
+      return Effect.succeed(
+        Effect.raceFirst(
+          rendersEnd(() => readsRendering(wait.block)),
+          Deferred.await(wait.stopped),
+        ).pipe(Effect.andThen(afterRenders)),
+      )
+    })
+
+  const release = (wait: WaitingRun): Effect.Effect<void> =>
+    Effect.suspend(() =>
+      waitingRuns.delete(wait) && wait.checking !== undefined && !closing()
+        ? update(() => undefined)
+        : Effect.void,
+    )
+
+  const waitingRun = (
+    slot: Slot,
+    origin: Origin,
+    startsItself: boolean,
+    approval?: ApprovalId,
+  ): Effect.Effect<WaitingRun, never, Scope.Scope> =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const late = stillRendering(slot)
+        const wait: WaitingRun = {
+          block: slot.id,
+          origin,
+          startsItself,
+          approval,
+          approved: false,
+          renderRefusal: late === undefined ? undefined : (notReady(slot) ?? late),
+          stopped: Deferred.makeUnsafe<StopAsked["action"]>(),
+          checking: undefined,
+          second: false,
+        }
+        waitingRuns.add(wait)
+        return wait
+      }),
+      (wait) =>
+        Effect.suspend(() =>
+          waitingRuns.has(wait) ? lock.withPermit(release(wait)) : Effect.void,
+        ),
+    )
+
+  const stoppedRun = (wait: WaitingRun) =>
+    isStopped(wait)
+      ? Effect.map(Deferred.await(wait.stopped), (action) => {
+          const reason: Refusal =
+            wait.checking === undefined && wait.renderRefusal !== undefined
+              ? wait.renderRefusal
+              : { _tag: "Stopped", action }
+          return { _tag: "Refused", reason } as const
+        })
+      : Effect.succeed(undefined)
+
+  const stopWaiting = (
+    slot: Slot,
+    action: StopAsked["action"],
+    only?: Origin,
+  ): Effect.Effect<boolean> =>
+    Effect.suspend(() => {
+      const found = Array.from(waitingRuns).filter(
+        (wait) =>
+          wait.block === slot.id && isLive(wait) && (only === undefined || wait.origin === only),
+      )
+      for (const { stopped } of found) Deferred.doneUnsafe(stopped, Effect.succeed(action))
+      return found.some(({ checking }) => checking !== undefined)
+        ? Effect.as(
+            update(() => undefined),
+            true,
+          )
+        : Effect.succeed(found.length > 0)
     })
 
   const notReady = (
@@ -4800,8 +4937,9 @@ const openSession = Effect.fnUntraced(function* (
     slot: Slot,
     origin: Origin,
     nextRunVersion: NextRunVersion | undefined,
+    second: boolean,
   ): Refusal | undefined => {
-    if (runAt(slot.index)?.state._tag === "Running") return { _tag: "AlreadyRunning" }
+    if (second || runAt(slot.index)?.state._tag === "Running") return { _tag: "AlreadyRunning" }
     if (inOnePass(() => hiddenAt(slot.index))) return { _tag: "Hidden" }
     if (keptDone(slot, statusOf(slot))) return { _tag: "AlreadyDone" }
     return (
@@ -5094,7 +5232,7 @@ const openSession = Effect.fnUntraced(function* (
       const blockRecord = recordAt(slot.index)
       const before = blockRecord.status
       const actions = actionsOf(slot, status)
-      const offered = `${actions.join()} ${runNeedsInput(slot, status)}`
+      const offered = `${actions.join()} ${runNeedsInput(slot, status)} ${checkingSignIns(slot.id)?.join() ?? ""}`
       const offeredBefore = blockRecord.actionsLogged
       blockRecord.actionsLogged = offered
       if (before === undefined || !sameStatus(before, status)) {
@@ -5160,6 +5298,7 @@ const openSession = Effect.fnUntraced(function* (
       closeState !== "closed" &&
       (statusOf(slot)?._tag === "Running" ||
         requestOf(block) !== undefined ||
+        checkingSignIns(block) !== undefined ||
         records.get(slot.index)?.nextFiles?.shown._tag === "Rendering" ||
         startingOver.has(block) ||
         (reloading && credentialSlotAt.has(slot.index)))
@@ -6044,6 +6183,13 @@ const openSession = Effect.fnUntraced(function* (
           (!movesReadyTarget(asked.action, asked.state) || usersRunning(slot).length === 0)
         )
       case "stop": {
+        const { covers } = asked
+        if (
+          covers !== undefined &&
+          !(waitingRuns.has(covers) && isLive(covers)) &&
+          !(asked.action === "reset" && holdsPersons(slot))
+        )
+          return false
         const now = stopAsked(slot, asked.action)
         return (
           !hiddenAt(slot.index) &&
@@ -6061,7 +6207,19 @@ const openSession = Effect.fnUntraced(function* (
 
   const stopAsked = (slot: Slot, action: StopAsked["action"]): StopAsked => {
     const { run, form, markedDone } = recordAt(slot.index)
-    return { _tag: "stop", action, run, state: run?.state._tag, submit: form?.submit, markedDone }
+    const covers =
+      run?.state._tag === "Running"
+        ? undefined
+        : checkingWaits(slot.id).find(({ origin }) => origin === "person")
+    return {
+      _tag: "stop",
+      action,
+      covers,
+      run,
+      state: run?.state._tag,
+      submit: form?.submit,
+      markedDone,
+    }
   }
 
   const keepsPersons = (run: Run | undefined): boolean =>
@@ -6075,6 +6233,7 @@ const openSession = Effect.fnUntraced(function* (
     return (
       markedDone ||
       (run !== undefined && run.origin !== "agent") ||
+      checkingWaits(slot.id).some(({ origin }) => origin === "person") ||
       keepsPersons(run) ||
       (form?.submit.state === "submitted" && form.submit.by !== "agent")
     )
@@ -6946,6 +7105,7 @@ const openSession = Effect.fnUntraced(function* (
     accepts: Accepts | undefined,
     origin: Origin,
     read: ReturnType<typeof runReadsOf>,
+    wait?: WaitingRun,
   ) =>
     Effect.gen(function* () {
       if (trust._tag === "Untrusted")
@@ -7003,6 +7163,17 @@ const openSession = Effect.fnUntraced(function* (
             else if (blockRecord.readsChanged !== undefined)
               blockRecord.readsChanged = { ...blockRecord.readsChanged, ranSince: true }
             clearNotices(slot, emit)
+            for (const other of waitingRuns)
+              if (other !== wait && other.block === slot.id && other.startsItself)
+                other.second = true
+            const { request } = blockRecord
+            if (request?._tag !== "Approval") return
+            const { asked } = request.pending
+            if (asked._tag === "stop" && asked.covers !== undefined && asked.covers === wait)
+              blockRecord.request = {
+                ...request,
+                pending: { ...request.pending, asked: stopAsked(slot, asked.action) },
+              }
           })
           yield* Effect.forkIn(
             task(
@@ -7105,16 +7276,19 @@ const openSession = Effect.fnUntraced(function* (
         return slot.node.nestedIn === undefined
           ? [...runActionsOf(slot, status), ...values]
           : values
-      case "task":
+      case "task": {
+        const running = status?._tag === "Running"
+        const checking = !running && checkingSignIns(slot.id) !== undefined
         return [
           ...runActionsOf(slot, status).filter(
-            (action) => action !== "run" || !hiddenAt(slot.index),
+            (action) => action !== "run" || (!checking && !hiddenAt(slot.index)),
           ),
-          ...(requestOf(slot.id) === undefined || status?._tag === "Running"
+          ...(running || (!checking && requestOf(slot.id) === undefined)
             ? []
             : (["cancel"] as const)),
           ...values,
         ]
+      }
     }
   }
 
@@ -7353,6 +7527,7 @@ const openSession = Effect.fnUntraced(function* (
       ...(sections.length === 0 ? {} : { sections }),
     }
     const steps = instruction === undefined ? {} : { instruction }
+    const checking = checkingSignIns(slot.id)
     switch (summary.class) {
       case "display":
         return { ...summary, ...every, ...read }
@@ -7377,6 +7552,9 @@ const openSession = Effect.fnUntraced(function* (
             ? {}
             : { heldInView: true as const }),
           ...steps,
+          ...(checking === undefined || summary.status._tag === "Running"
+            ? {}
+            : { checkingSignIns: checking }),
           ...(labels === undefined ? {} : { labels }),
           ...(run === undefined ? {} : { log: logPage(run, logOffset, logLimit) }),
           ...published,
@@ -8047,36 +8225,16 @@ const openSession = Effect.fnUntraced(function* (
 
     runBlock: (block, origin, nextRunVersion, answer, nextFilesVersion, accepting) =>
       Effect.gen(function* () {
-        yield* lock.withPermit(takenNow({ _tag: "RunBlock" }))
-        const asksFirst = yield* asksApproval(origin, "RunBlock")
         const forbidsChoice = (slot: Slot) =>
           origin === "agent" && answer !== undefined && personOnly(slot, answer.choice)
             ? Effect.fail(
                 new Forbidden({ command: "RunBlock", origin, reason: "personOnlyChoice" }),
               )
             : Effect.void
-        const named = yield* byId(block)
-        yield* forbidsChoice(named)
-        if (asksFirst && options.opener === "agent" && Option.isSome(named.runnable))
-          return OPENED_BY_AGENT
-        const wait = waitingRunOf(named, origin)
-        const stopped = () =>
-          wait !== undefined && Deferred.isDoneUnsafe(wait.stopped)
-            ? ({ _tag: "Refused", reason: wait.refusal } as const)
-            : undefined
-        if (wait !== undefined) {
-          waitingRuns.add(wait)
-          yield* Effect.addFinalizer(() => Effect.sync(() => waitingRuns.delete(wait)))
-          yield* Effect.raceFirst(
-            rendersEnd(() => readsRendering(block)),
-            Deferred.await(wait.stopped),
-          )
-        }
-        if (stopped() === undefined) yield* recheckTargets(named)
-        return yield* lock.withPermit(
+        const decide = (wait: WaitingRun) =>
           Effect.gen(function* () {
             yield* notClosing
-            const ended = stopped()
+            const ended = yield* stoppedRun(wait)
             if (ended !== undefined) return ended
             // Read again: the settings may have changed during the wait.
             yield* takenNow({ _tag: "RunBlock" })
@@ -8095,7 +8253,7 @@ const openSession = Effect.fnUntraced(function* (
               return { _tag: "Refused", reason: { _tag: "NotOffered", offered } } as const
             if (answer !== undefined && "ahead" in answer && repliesOnly(slot, answer.choice))
               return { _tag: "Refused", reason: { _tag: "ReplyOnly" } } as const
-            const reason = runRefusal(slot, origin, nextRunVersion)
+            const reason = runRefusal(slot, origin, nextRunVersion, wait.second)
             if (reason !== undefined) return { _tag: "Refused", reason } as const
             const files = yield* nextFilesFor(slot, origin, nextFilesVersion)
             if (files?._tag === "Changed")
@@ -8134,6 +8292,7 @@ const openSession = Effect.fnUntraced(function* (
                     undefined,
                     origin,
                     runReadsOf(slot, runnable),
+                    wait,
                   )
                 case "Ask":
                   return yield* askQuestion(slot, verdict.met, origin, asked)
@@ -8171,6 +8330,7 @@ const openSession = Effect.fnUntraced(function* (
                 : acceptsOf(slot.index, files.kept, policy, accepting),
               origin,
               runReadsOf(slot, runnable),
+              wait,
             ).pipe(
               Effect.onExit((exit) =>
                 files === undefined || Exit.isSuccess(exit)
@@ -8178,8 +8338,25 @@ const openSession = Effect.fnUntraced(function* (
                   : Scope.close(files.kept.scope, Exit.void),
               ),
             )
+          }).pipe(Effect.ensuring(release(wait)))
+        // In the lock, as requests take it in the order they arrive: a stop sent after this run
+        // finds its wait, and one sent before it never does.
+        const entered = yield* lock.withPermit(
+          Effect.gen(function* () {
+            yield* takenNow({ _tag: "RunBlock" })
+            const asks = yield* asksApproval(origin, "RunBlock")
+            const named = yield* byId(block)
+            yield* forbidsChoice(named)
+            if (asks && options.opener === "agent" && Option.isSome(named.runnable))
+              return { answered: OPENED_BY_AGENT }
+            const wait = yield* waitingRun(named, origin, !asks)
+            const waiting = yield* beginWait(wait)
+            return waiting === undefined ? { answered: yield* decide(wait) } : { wait, waiting }
           }),
         )
+        if (entered.waiting === undefined) return entered.answered
+        yield* entered.waiting
+        return yield* lock.withPermit(decide(entered.wait))
       }).pipe(Effect.scoped),
 
     acceptNextFiles: (block, nextFilesVersion, files) =>
@@ -8373,9 +8550,13 @@ const openSession = Effect.fnUntraced(function* (
           if (asks && personAsked(slot, subject)) return QUESTION_OPEN
           if (subject !== undefined)
             return (yield* withdrawAsked(slot, subject, !asks)) ? "cancelled" : "notAsked"
-          const waited = stopWaiting(slot, asks ? "agent" : undefined)
+          const waited = yield* stopWaiting(slot, "cancel", asks ? "agent" : undefined)
           const run = runAt(slot.index)
-          if (asks && run?.state._tag === "Running" && run.origin !== "agent")
+          if (
+            asks &&
+            ((run?.state._tag === "Running" && run.origin !== "agent") ||
+              checkingWaits(slot.id).some((wait) => wait.origin === "person"))
+          )
             return yield* askToStop(slot, "cancel")
           const withdrew = (yield* withdraw(slot, asks)) || (yield* withdrawAsking(slot))
           return (yield* stop(slot, "keep")) || withdrew || waited ? "cancelled" : "notRunning"
@@ -8391,7 +8572,7 @@ const openSession = Effect.fnUntraced(function* (
           const slot = yield* formOrTaskSlot(block)
           if (asks && (personAsked(slot) || approvalOf(slot.id)?.replaced !== undefined))
             return QUESTION_OPEN
-          stopWaiting(slot, asks ? "agent" : undefined)
+          yield* stopWaiting(slot, "reset", asks ? "agent" : undefined)
           if (asks && holdsPersons(slot)) return yield* askToStop(slot, "reset")
           yield* withdraw(slot, asks)
           yield* withdrawAsking(slot)
@@ -8445,18 +8626,26 @@ const openSession = Effect.fnUntraced(function* (
 
     resolveApproval: (approval, approve) =>
       Effect.gen(function* () {
-        yield* lock.withPermit(takenNow({ _tag: "ResolveApproval", approve }))
-        const waiting = approve
-          ? approvalsAsked().find((candidate) => candidate.approval.approval === approval)
-          : undefined
-        const run = waiting?.asked._tag === "run" ? waiting.asked : undefined
-        if (waiting !== undefined && run !== undefined) {
-          yield* rendersEnd(() => readsRendering(waiting.slot.id))
-          yield* recheckTargets(waiting.slot)
-        }
+        const entered = yield* lock.withPermit(
+          Effect.gen(function* () {
+            yield* takenNow({ _tag: "ResolveApproval", approve })
+            const held = approve
+              ? approvalsAsked().find((candidate) => candidate.approval.approval === approval)
+              : undefined
+            if (held?.asked._tag !== "run") return undefined
+            const wait = yield* waitingRun(held.slot, "agent", true, approval)
+            return { run: held.asked, wait, waiting: yield* beginWait(wait) }
+          }),
+        )
+        if (entered?.waiting !== undefined) yield* entered.waiting
+        const run = entered?.run
         const answer = lock.withPermit(
           Effect.gen(function* () {
             yield* notClosing
+            if (entered?.wait.checking !== undefined) {
+              const ended = yield* stoppedRun(entered.wait)
+              if (ended?.reason._tag === "Stopped") return { ...ended, reason: ended.reason }
+            }
             yield* takenNow({ _tag: "ResolveApproval", approve })
             const held = approvalsAsked().find(
               (candidate) => candidate.approval.approval === approval,
@@ -8498,6 +8687,7 @@ const openSession = Effect.fnUntraced(function* (
                     withdrawn(held).forEach(emit)
                     return undefined
                   }
+                  if (entered !== undefined) entered.wait.approved = true
                   settle(held)
                   emit({ _tag: "ApprovalResolved", approval, approved: true })
                   if (asked._tag !== "run") return asked
@@ -8523,6 +8713,7 @@ const openSession = Effect.fnUntraced(function* (
                       // Only an agent's run waits for approval (`asksApproval`): approved, it is still the agent's.
                       "agent",
                       approved.read,
+                      entered?.wait,
                     ).pipe(
                       Effect.onExit((exit) =>
                         kept === undefined || Exit.isSuccess(exit)
@@ -8543,16 +8734,17 @@ const openSession = Effect.fnUntraced(function* (
                     )
                     return
                   case "stop":
-                    stopWaiting(slot)
+                    yield* stopWaiting(slot, approved.action)
                     yield* approved.action === "cancel" ? stop(slot, "keep") : reset(slot)
                     return
                 }
               }),
             )
-          }),
+            return undefined
+          }).pipe(Effect.ensuring(entered === undefined ? Effect.void : release(entered.wait))),
         )
-        yield* run?.copy === undefined ? answer : diskReads.withPermit(answer)
-      }),
+        return yield* run?.copy === undefined ? answer : diskReads.withPermit(answer)
+      }).pipe(Effect.scoped),
 
     denyApprovals: lock.withPermit(update(denyAll)),
 

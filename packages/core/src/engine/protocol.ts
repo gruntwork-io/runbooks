@@ -737,6 +737,7 @@ const viewKeys = {
     ),
   ),
   plan: Schema.optionalKey(PlanView),
+  checkingSignIns: Schema.optionalKey(Schema.NonEmptyArray(BlockId)),
   filesOnDisk: Schema.optionalKey(FilesOnDisk),
   viewData: Schema.optionalKey(ViewDataView),
   notices: Schema.optionalKey(
@@ -780,6 +781,7 @@ export const BlockView = everyClass(
         "filesTruncated",
         "findings",
         "plan",
+        "checkingSignIns",
         "filesOnDisk",
         "viewData",
         "notices",
@@ -1283,8 +1285,13 @@ const BlockedRefusal = Schema.TaggedStruct("Blocked", { by: Schema.NonEmptyArray
 const OpenedByAgent = Schema.TaggedStruct("OpenedByAgent", { message: Schema.String })
 export type OpenedByAgent = typeof OpenedByAgent.Type
 
+const StoppedRefusal = Schema.TaggedStruct("Stopped", {
+  action: Schema.Literals(["cancel", "reset"]),
+})
+
 export const Refusal = Schema.Union([
   BlockedRefusal,
+  StoppedRefusal,
   Schema.TaggedStruct("NeedsInput", { fields: Schema.Array(Schema.String) }),
   Schema.TaggedStruct("NeedsReview", {
     form: BlockId,
@@ -1314,6 +1321,11 @@ export const RunResult = Schema.Union([
   Schema.TaggedStruct("Asked", { subject: QuestionText }),
 ])
 export type RunResult = typeof RunResult.Type
+
+export const ResolveResult = Schema.UndefinedOr(
+  Schema.TaggedStruct("Refused", { reason: StoppedRefusal }),
+)
+export type ResolveResult = typeof ResolveResult.Type
 
 export const KeepResult = Schema.Union([
   Schema.TaggedStruct("Kept", {}),
@@ -2459,6 +2471,7 @@ export class ActOnCredential extends Rpc.make("ActOnCredential", {
 
 export class ResolveApproval extends Rpc.make("ResolveApproval", {
   payload: { ...session, approval: ApprovalId, approve: Schema.Boolean },
+  success: ResolveResult,
   error: Schema.Union([UnknownSession, UnknownApproval, Forbidden, InstructionModeOn]),
 }).middleware(PersonOnlyMiddleware) {}
 

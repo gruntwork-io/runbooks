@@ -1198,7 +1198,7 @@ export interface Credentials {
   readonly syncRows: (emit: (event: EngineEvent) => void, ask: boolean) => ReadonlyArray<Asked>
   readonly check: (asked: ReadonlyArray<Asked>) => Effect.Effect<void>
   readonly roleEnv: (index: number) => ReadonlyMap<string, string>
-  readonly recheck: (index: number, roles: ReadonlyArray<string>) => Effect.Effect<void>
+  readonly recheck: (index: number, roles: ReadonlyArray<string>) => Effect.Effect<void> | undefined
 }
 
 const ACTS: Record<CredentialAction["_tag"], boolean> = {
@@ -3796,13 +3796,13 @@ export function makeCredentials(
     recheck: (index, roles) => {
       const credential = at(index)
       const { state } = credential
-      if (state?._tag !== "Ready") return Effect.void
+      if (state?._tag !== "Ready") return undefined
       const wanted = new Set(roles.map(roleKey))
       const targets = (state.reach ?? []).flatMap(({ role }) => {
         const id = credential.reachIds.get(roleKey(role))
         return id !== undefined && wanted.has(roleKey(role)) ? [{ role, id }] : []
       })
-      return targets.length === 0 ? Effect.void : check(credential, targets)
+      return targets.length === 0 ? undefined : check(credential, targets)
     },
 
     check: (asked) =>

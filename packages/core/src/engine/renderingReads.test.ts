@@ -2245,6 +2245,25 @@ describe("what changes while a run waits for a value that renders", () => {
     )
   })
 
+  it("starts one run of the two, also when the first script ends at once", async () => {
+    await withEngine(
+      BY_OUTPUT.runbook(),
+      Effect.gen(function* () {
+        const { rb, running } = yield* waitingRun
+        const second = yield* Effect.forkChild(rb.run())
+        yield* settle
+        yield* open
+        expect(yield* Fiber.join(running)).toMatchObject({ success: { _tag: "Started" } })
+        expect(yield* Fiber.join(second)).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "AlreadyRunning" },
+        })
+        yield* settle
+        expect(valuesAt(ran, BY_OUTPUT.key)).toEqual(["API"])
+      }),
+    )
+  })
+
   it("runs the newest value only, and waits no longer in all for a value that keeps changing", async () => {
     await withEngine(
       BY_OUTPUT.runbook(),
@@ -2326,6 +2345,28 @@ describe("what stops an approved agent's run in its wait for a value that render
         AGENTS,
       )
     })
+
+  it("starts the approved run, and not the person's run of the block that waits after it", async () => {
+    await withEngine(
+      page(PW, BY_OUTPUT.runbook(true)),
+      Effect.gen(function* () {
+        const { rb, approve } = yield* askedThenRendering(BY_OUTPUT)
+        const approving = yield* Effect.forkChild(approve)
+        yield* settle
+        const running = yield* Effect.forkChild(rb.run())
+        yield* settle
+        yield* open
+        expect(yield* Fiber.join(approving)).toMatchObject({ _tag: "Success" })
+        expect(yield* Fiber.join(running)).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "AlreadyRunning" },
+        })
+        yield* settle
+        expect(valuesAt(ran, BY_OUTPUT.key)).toEqual([BY_OUTPUT.before])
+      }),
+      AGENTS,
+    )
+  })
 
   it("runs nothing after a denial", async () => {
     await withEngine(
