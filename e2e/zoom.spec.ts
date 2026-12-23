@@ -186,6 +186,30 @@ test("has the Menu in view at every zoom in a 1024x600 window, the rest of the h
   await expect(menuOf(page)).toBeFocused()
 })
 
+test("shows the whole field to rename the session in at 215% and at 500%, and what is wrong with a name", async ({
+  launch,
+}) => {
+  const { app, page } = await launch({ args: [WALK] })
+  await expectCleanRunbook(page)
+  await sizeWindow(app, page, 1024, 600)
+  for (const times of [9, 9]) {
+    await view(app, "Zoom In", times)
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBeLessThan(480)
+    await menuOf(page).click()
+    await page.getByRole("menuitem", { name: "Rename Session" }).click()
+    const field = page.getByRole("textbox", { name: "Session name" })
+    await expect(field).toBeFocused()
+    await expect(field).toBeInViewport({ ratio: 1 })
+    expect((await field.boundingBox())?.width).toBeGreaterThan(80)
+    expect(await menuUncovered(page)).toBe(true)
+    await field.fill("-")
+    await field.press("Enter")
+    await expect(page.getByRole("banner").getByRole("alert")).toBeInViewport({ ratio: 1 })
+    await field.press("Escape")
+    await expect(field).toHaveCount(0)
+  }
+})
+
 test("has the Menu on the start screen at 144%, no zoom row at 100%, and three zoom commands in the palette", async ({
   launch,
 }) => {

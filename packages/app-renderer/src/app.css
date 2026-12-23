@@ -59,8 +59,14 @@
   .title-bar-center {
     @apply mr-4 ml-24 flex min-w-0 flex-1 items-center justify-end gap-1.5 max-[15rem]:ml-0 md:mr-[calc(var(--menu-right)+5rem)] md:ml-60 md:justify-center;
   }
-  .title-bar-center > :not([role="status"]) {
+  .title-bar-center > :not([role="status"], .session-name-form) {
     @apply max-[30rem]:hidden;
+  }
+  .app-header:has(.session-name-form) > .app-logo {
+    @apply max-[30rem]:hidden;
+  }
+  .title-bar-center:has(.session-name-form) {
+    @apply max-[30rem]:ml-0;
   }
   .title-bar-runbook {
     @apply hidden min-w-0 items-center gap-1.5 md:flex;
@@ -2099,10 +2105,10 @@
     @apply text-foreground;
   }
   .session-name-form {
-    @apply relative shrink-0;
+    @apply relative shrink-0 max-[30rem]:w-full;
   }
   .session-name-field {
-    @apply w-56 border-border bg-bg-default outline-none focus:ring-1 focus:ring-ring aria-invalid:border-destructive;
+    @apply w-56 max-[30rem]:w-full border-border bg-bg-default outline-none focus:ring-1 focus:ring-ring aria-invalid:border-destructive;
   }
   .session-copy {
     @apply shrink-0 cursor-pointer rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground;
@@ -2120,7 +2126,7 @@
     @apply text-destructive;
   }
   .session-name-problem {
-    @apply absolute top-full left-1/2 z-10 mt-2 w-72 -translate-x-1/2 rounded-md border border-border bg-popover p-2 text-xs font-normal wrap-anywhere text-destructive shadow-md;
+    @apply absolute top-full left-1/2 z-10 mt-2 w-72 -translate-x-1/2 max-[30rem]:left-0 max-[30rem]:max-w-[calc(100vw-2rem)] max-[30rem]:max-h-[calc(100vh-4rem)] max-[30rem]:overflow-y-auto max-[30rem]:translate-x-0 rounded-md border border-border bg-popover p-2 text-xs font-normal wrap-anywhere text-destructive shadow-md;
   }
   .session-notice {
     @apply mb-3 flex items-start gap-3 rounded-md border border-info/40 bg-info-muted px-4 py-3 text-sm;
