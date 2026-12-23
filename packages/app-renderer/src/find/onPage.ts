@@ -1,3 +1,4 @@
+import { foldedAround } from "../introduction.tsx"
 import type { Finding, Searched } from "./finder.ts"
 import {
   findMatches,
@@ -8,7 +9,7 @@ import {
   paintHighlights,
   scrollRangeIntoView,
 } from "./matches.ts"
-import { coverRunbook, showChapter } from "./opening.ts"
+import { coverRunbook, showChapter, showIntroduction } from "./opening.ts"
 import {
   filesCover,
   firstFrom,
@@ -87,6 +88,7 @@ export function searchPage() {
     if (match.files) return true
     if (filesCover()) return false
     if (match.chapter !== null && match.chapter !== shownChapter()) return false
+    if (foldedAround(match.range.startContainer) !== null) return false
     return shutAround(match.range).length === 0
   }
 
@@ -103,6 +105,7 @@ export function searchPage() {
     const { chapter, title } = match
     if (chapter !== null && (title !== null || chapter !== shownChapter()))
       showChapter(chapter, title !== null)
+    if (foldedAround(match.range.startContainer) !== null) showIntroduction()
     for (const details of shutAround(match.range)) details.open = true
     if (title === null) scrollRangeIntoView(match.range)
     look()

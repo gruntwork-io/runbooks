@@ -189,6 +189,7 @@ export function useReturning({
   sections,
   moves,
   moved,
+  unfolded,
   place,
 }: {
   readonly session: string
@@ -196,6 +197,7 @@ export function useReturning({
   readonly sections: Sections
   readonly moves: PageMoves | undefined
   readonly moved: boolean
+  readonly unfolded: boolean
   readonly place: Place | undefined
 }): RefObject<HTMLElement | null> {
   const article = useRef<HTMLElement>(null)
@@ -286,7 +288,7 @@ export function useReturning({
     }
     const leaving = () => {
       const left = fresh() ?? placeNow()
-      if (left !== undefined) keepPlace(left)
+      if (left !== undefined) keepPlace({ ...left, introduction: unfolded || undefined })
     }
     // A store's listener runs before React draws what changed, so this measures the old page.
     const redrawing = () => {

@@ -49,7 +49,7 @@ interface RunbookName {
   readonly tooltip: string
 }
 
-function runbookNameOf(title: string | undefined, file: string): RunbookName | undefined {
+export function runbookNameOf(title: string | undefined, file: string): RunbookName | undefined {
   const folder = folderName(file)
   if (title !== undefined && title.trim() !== "")
     return {

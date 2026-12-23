@@ -2,6 +2,7 @@
 
 const SHOW_CHAPTER = "runbooks:find-show-chapter"
 const COVER_RUNBOOK = "runbooks:find-cover-runbook"
+const SHOW_INTRODUCTION = "runbooks:find-show-introduction"
 const RUNBOOK_SHOWN = "runbooks:find-runbook-shown"
 
 interface Chapter {
@@ -21,6 +22,16 @@ export function onShowChapter(show: (chapter: number, toStart: boolean) => void)
   }
   window.addEventListener(SHOW_CHAPTER, listener)
   return () => window.removeEventListener(SHOW_CHAPTER, listener)
+}
+
+/** Opens the folded introduction before it returns. */
+export function showIntroduction(): void {
+  window.dispatchEvent(new Event(SHOW_INTRODUCTION))
+}
+
+export function onShowIntroduction(show: () => void): () => void {
+  window.addEventListener(SHOW_INTRODUCTION, show)
+  return () => window.removeEventListener(SHOW_INTRODUCTION, show)
 }
 
 /** Puts Files over the runbook, or takes it away, where they can't stand side by side. */

@@ -2,7 +2,14 @@ import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication, Locator, Page } from "@playwright/test"
 import { resizeMainWindow, runInMain } from "./main-process.ts"
-import { expect, expectCleanRunbook, runbookHeading, test, trust } from "./fixtures.ts"
+import {
+  clickMenuItem,
+  expect,
+  expectCleanRunbook,
+  runbookHeading,
+  test,
+  trust,
+} from "./fixtures.ts"
 
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "chapter", "testdata", name))
@@ -49,6 +56,53 @@ const step = (id: string, command = `echo ${id}`) =>
 const chapterOf = (title: string, ...parts: ReadonlyArray<string>) =>
   [`<Chapter title="${title}">`, ...parts, "</Chapter>"].join("\n\n")
 
+const INTRODUCED = [
+  "---\ntitle: Launch it\n---",
+  "# Launch it",
+  "The needle of odd cases is here.",
+  lines("the introduction", 3),
+  "- [ ] I have read the notes",
+  "## Who to ask",
+  lines("asking", 6),
+  '<Check id="before" title="The check before" command="true" />',
+  "Text after the check.",
+  chapterOf("Plan", "Planning."),
+  chapterOf("Build", lines("building", 30)),
+  chapterOf(
+    "Operate",
+    lines("operating", 30),
+    "<details>\n<summary>More</summary>",
+    "A closed part.",
+    "</details>",
+  ),
+].join("\n\n")
+
+const FOUND = [
+  "# Cases",
+  "The odd cases are told here.",
+  "<details>\n<summary>More</summary>",
+  "A part that is shut.",
+  "</details>",
+  chapterOf("Links", "A heading in a closed part.", lines("links", 30)),
+  chapterOf("Change", lines("changing", 30)),
+  chapterOf(
+    "Going back",
+    lines("going back", 30),
+    "<details>\n<summary>Last</summary>",
+    "In a closed part.",
+    "</details>",
+  ),
+].join("\n\n")
+
+const introButton = (page: Page) => page.getByRole("button", { name: "Introduction", exact: true })
+
+const introLine = (page: Page) => page.locator(".runbook-intro-line")
+
+const onTo = (page: Page, to: string) =>
+  barOf(page)
+    .getByRole("button", { name: `Next chapter: ${to}` })
+    .click()
+
 const FORM = [
   '<Inputs id="who">',
   "```yaml",
@@ -80,6 +134,12 @@ const PHASES = [
   chapterOf("Retire", "One line."),
   lines("what follows the chapters", 30),
 ].join("\n\n")
+
+async function reload(app: ElectronApplication, page: Page) {
+  const loaded = page.waitForEvent("domcontentloaded")
+  await clickMenuItem(app, ["View", "Reload"])
+  await loaded
+}
 
 function writtenIn(folder: string, ...parts: ReadonlyArray<string>): string {
   fs.mkdirSync(folder, { recursive: true })
@@ -190,7 +250,8 @@ test.describe("Chapter in the window", () => {
       .click()
     await expect(bar).toContainText("Chapter 2 of 3 · Deploy hello-world")
     await expect(page.getByRole("heading", { name: "Name the app" })).toBeHidden()
-    await expect(intro).toBeVisible()
+    await expect(intro).toBeHidden()
+    await expect(page.getByRole("button", { name: "Introduction", exact: true })).toBeVisible()
 
     await expect(
       frameOf(page, "deploy").getByRole("region", { name: "Environment variables" }).locator("dd"),
@@ -241,7 +302,7 @@ test.describe("Chapter in the window", () => {
     await bar.getByRole("button", { name: "Next chapter: Deploy hello-world" }).click()
     const shown = page.locator(".runbook-page:not([hidden])")
     await expect(shown.getByRole("heading", { name: "Deploy the app" })).toBeVisible()
-    await expect.poll(() => belowBar(page, shown)).toBe(8)
+    await expect.poll(() => scrolled(page)).toBe(0)
   })
 
   test("sign-in: credential blocks sign in for the commands of the next chapter, one of which shows once a login's project is known", async ({
@@ -678,5 +739,103 @@ test.describe("Chapter in the window", () => {
     await frameOf(page, "make").getByRole("button", { name: "Run", exact: true }).click()
     await expect(page.getByRole("complementary", { name: "Files" })).toBeVisible()
     await asWideAsTheText()
+  })
+
+  test("a later chapter folds the introduction to a line, which opens and folds it where it stands, and leaves the blocks there", async ({
+    launch,
+  }, testInfo) => {
+    const { app, page } = await launch({
+      args: [writtenIn(testInfo.outputPath("introduced"), INTRODUCED)],
+    })
+    await resizeMainWindow(app, 1024, 600)
+    await expectCleanRunbook(page)
+    await trust(page)
+    const first = page.getByText("The needle of odd cases is here.")
+    const heading = runbookHeading(page, "Who to ask")
+    const between = page.getByText("Text after the check.")
+    await expect(introLine(page)).toHaveCount(0)
+    const tick = page.getByRole("checkbox").first()
+    await tick.click()
+    await expect(tick).toBeChecked()
+
+    await onTo(page, "Build")
+    await expect(introLine(page)).toHaveText("Launch it›Introduction")
+    await expect(shownChapter(page)).toBeFocused()
+    await expect.poll(() => belowBar(page, shownChapter(page))).toBe(8)
+    await scrollTo(page, 20)
+    await expect(first).toBeHidden()
+    await expect(heading).toBeHidden()
+    await expect(between).toBeHidden()
+    await expect(frameOf(page, "before")).toBeVisible()
+    await expect(page.getByRole("heading", { level: 1, name: "Launch it" })).toHaveCount(1)
+
+    const at = await boxOf(introButton(page))
+    await introButton(page).click()
+    for (const shown of [first, heading, between]) await expect(shown).toBeVisible()
+    await expect(introButton(page)).toHaveAttribute("aria-expanded", "true")
+    expect(await boxOf(introButton(page))).toEqual(at)
+    expect((await boxOf(first)).y).toBeGreaterThan(at.y)
+    await expect(page.getByRole("heading", { level: 1, name: "Launch it" })).toHaveCount(1)
+    await introButton(page).click()
+    await expect(first).toBeHidden()
+    expect(await boxOf(introButton(page))).toEqual(at)
+
+    await introButton(page).focus()
+    for (let held = 0; held < 4; held++) await page.keyboard.down("Enter")
+    await page.keyboard.up("Enter")
+    await expect(introButton(page)).toHaveAttribute("aria-expanded", "true")
+
+    await onTo(page, "Operate")
+    await expect(shownChapter(page)).toBeFocused()
+    await expect.poll(() => belowBar(page, shownChapter(page))).toBe(8)
+    await scrollTo(page, 0)
+    await expect(first).toBeInViewport()
+
+    await reload(app, page)
+    await expect(barOf(page)).toContainText("Chapter 3 of 3 · Operate")
+    await expect(introButton(page)).toHaveAttribute("aria-expanded", "true")
+    await expect(first).toBeVisible()
+
+    await barOf(page).getByRole("button", { name: "Previous chapter: Build" }).click()
+    await barOf(page).getByRole("button", { name: "Previous chapter: Plan" }).click()
+    await expect(tick).toBeChecked()
+
+    await onTo(page, "Build")
+    await introButton(page).click()
+    await expect(heading).toBeHidden()
+    await goToFromPalette(page, "Jump to section", "Who to ask")
+    await expect(introButton(page)).toHaveAttribute("aria-expanded", "true")
+    await expect.poll(() => belowBar(page, heading)).toBe(8)
+  })
+
+  test("Find looks in a folded introduction, opens it for a match there, and goes on to a closed part of a chapter", async ({
+    launch,
+  }, testInfo) => {
+    const { app, page } = await launch({
+      args: [writtenIn(testInfo.outputPath("found"), FOUND)],
+    })
+    await resizeMainWindow(app, 1024, 600)
+    await expectCleanRunbook(page)
+    await onTo(page, "Change")
+    await expect(introLine(page)).toHaveText("found›Introduction")
+    await expect(shownChapter(page)).toBeFocused()
+    expect(await scrolled(page)).toBe(0)
+    await onTo(page, "Going back")
+    const told = page.getByText("The odd cases are told here.")
+    await expect(told).toBeHidden()
+
+    await page.keyboard.press("ControlOrMeta+f")
+    const field = page.getByRole("textbox", { name: "Find in runbook" })
+    const count = page.getByRole("search").locator(".find-status")
+    await field.fill("odd cases")
+    await expect(count).toHaveText("1 of 1")
+    await expect(introButton(page)).toHaveAttribute("aria-expanded", "true")
+    await expect(told).toBeInViewport()
+    await expect(barOf(page)).toContainText("Chapter 3 of 3 · Going back")
+
+    await field.fill("in a closed part")
+    await expect(count).toHaveText("2 of 2 · Going back")
+    await expect(page.getByText("In a closed part.", { exact: true })).toBeInViewport()
+    await expect(field).toBeFocused()
   })
 })

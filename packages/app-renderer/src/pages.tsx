@@ -1,10 +1,12 @@
 import { ChevronDown, ChevronLeft, ChevronRight, CircleCheck, List } from "lucide-react"
 import { flushSync } from "react-dom"
 import {
+  type Dispatch,
   type Key,
   type MouseEvent,
   type ReactNode,
   type Ref,
+  type SetStateAction,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -26,11 +28,14 @@ import {
 import { elementOf, frameId, type Pages, type Target } from "./blockLink.tsx"
 import { approvalOf, pageOf } from "./byClass.ts"
 import { FIND_IGNORE } from "./find/matches.ts"
-import { onShowChapter } from "./find/opening.ts"
+import { onShowChapter, onShowIntroduction } from "./find/opening.ts"
 import { useBlockViews, useInstructionMode, useShownViews } from "./following.ts"
 import { ignoreHeldKey } from "./heldKey.ts"
+import { arrangeIntroduction, foldedAround } from "./introduction.tsx"
 import { tellJumped } from "./jumps.ts"
 import { lendFocus } from "./lendFocus.ts"
+import { introductionOf } from "./markdown.tsx"
+import type { Place } from "./place.ts"
 import { ScriptText } from "./scriptText.tsx"
 import { bringIntoView, scrollParent } from "./scrolling.ts"
 
@@ -107,17 +112,23 @@ interface At {
 }
 
 function showIn(
-  at: (next: At) => void,
-  target: Target,
+  at: Dispatch<SetStateAction<At>>,
+  unfold: () => void,
+  to: Target,
   position: ScrollLogicalPosition,
   focus: boolean,
 ): boolean {
-  const holder = elementOf(globalThis.document, target)?.closest("[data-runbook-page]")
-  if (holder == null || !holder.hasAttribute("hidden")) return false
-  at({
-    page: Number(holder.getAttribute("data-runbook-page")),
-    move: { _tag: "Target", target, position, focus },
-  })
+  const target = elementOf(globalThis.document, to)
+  if (target === null) return false
+  const move: Move = { _tag: "Target", target: to, position, focus }
+  const holder = target.closest("[data-runbook-page]")
+  if (holder?.hasAttribute("hidden") === true) {
+    at({ page: Number(holder.getAttribute("data-runbook-page")), move })
+    return true
+  }
+  if (foldedAround(target) === null) return false
+  unfold()
+  at(({ page }) => ({ page, move }))
   return true
 }
 
@@ -131,14 +142,20 @@ function openPage(start: HTMLElement, section: HTMLElement, page: number): HTMLE
   return page > 0 ? section : start
 }
 
-export function usePages(document: Pick<DocumentView, "tree" | "blocks">, opensAt = 0) {
+export function usePages(
+  document: Pick<DocumentView, "tree" | "blocks">,
+  runbookName: string | undefined,
+  place: Place | undefined,
+) {
   const pages = pagesOf(document)
   const views = useBlockViews()
   const shownViews = useShownViews()
   const instructionMode = useInstructionMode()
-  const [at, setAt] = useState<At>({ page: opensAt })
+  const [at, setAt] = useState<At>({ page: place?.page ?? 0 })
+  const [unfolded, setUnfolded] = useState(place?.introduction === true)
   const [linked] = useState<Pages>(() => ({
-    show: (target, position, focus) => showIn(setAt, target, position, focus),
+    show: (target, position, focus) =>
+      showIn(setAt, () => setUnfolded(true), target, position, focus),
   }))
   const [asked, setAsked] = useState<ReadonlySet<string>>(new Set())
   const paged = pages.length > 1
@@ -219,6 +236,22 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">, opensA
     [],
   )
 
+  useEffect(() => onShowIntroduction(() => flushSync(() => setUnfolded(true))), [])
+
+  const introduction = paged ? introductionOf(document.tree, pages[0]!.index) : undefined
+  const arrange =
+    introduction &&
+    ((parts: ReactNode[]) =>
+      arrangeIntroduction(parts, introduction, {
+        name: runbookName,
+        later: current > 0,
+        open: unfolded,
+        toggle: () => {
+          ignoreHeldKey()
+          setUnfolded(!unfolded)
+        },
+      }))
+
   const draw = (index: number, frame: ReactNode, key: Key): ReactNode => {
     const number = pages.findIndex((page) => page.index === index)
     if (number === -1) return frame
@@ -283,7 +316,16 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">, opensA
       />
     </>
   ) : null
-  return { pages: linked, bar, draw: paged ? draw : undefined, moves, moved, onClick }
+  return {
+    pages: linked,
+    bar,
+    draw: paged ? draw : undefined,
+    arrange,
+    unfolded,
+    moves,
+    moved,
+    onClick,
+  }
 }
 
 function PageSection({

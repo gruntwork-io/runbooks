@@ -523,6 +523,21 @@
       padding-inline: 0 !important;
     }
   }
+  .runbook-intro-line {
+    @apply mb-4 flex min-w-0 items-baseline gap-2 text-sm text-muted-foreground;
+  }
+  .markdown-body .runbook-intro-title {
+    @apply m-0 min-w-0 truncate border-b-0 p-0 text-sm font-semibold;
+  }
+  .runbook-intro-button {
+    @apply flex shrink-0 cursor-pointer items-center gap-1 rounded px-1 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring;
+  }
+  .runbook-intro-button > svg {
+    @apply size-3.5 self-center;
+  }
+  .runbook-intro-end {
+    @apply mb-4 border-t border-border;
+  }
   .page-contents-menu {
     @apply w-80 max-w-[calc(100vw-2rem)];
   }

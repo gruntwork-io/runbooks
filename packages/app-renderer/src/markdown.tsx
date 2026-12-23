@@ -160,6 +160,49 @@ function holdsBlock(tree: TreeNode): boolean {
   return (tree.children ?? []).some((child) => read(child).type === "block" || holdsBlock(child))
 }
 
+export interface Introduction {
+  /** The runs of the root's parts that fold, each from its first part to one past its last. */
+  readonly runs: ReadonlyArray<readonly [number, number]>
+  /** Whether one first-level heading is all that folds. */
+  readonly titleOnly: boolean
+  readonly headed: boolean
+}
+
+function isTitle(tree: TreeNode): boolean {
+  const part = read(tree)
+  return part.type === "heading" ? part.depth === 1 : isElement(tree, "h1")
+}
+
+const holdsTitle = (tree: TreeNode): boolean =>
+  isTitle(tree) || (tree.children ?? []).some(holdsTitle)
+
+/** The text above the first chapter's block, which later chapters fold away. */
+export function introductionOf(tree: TreeNode, chapter: number): Introduction {
+  const runs: Array<readonly [number, number]> = []
+  const drawn: TreeNode[] = []
+  let start = 0
+  let before = 0
+  for (const [index, child] of (tree.children ?? []).entries()) {
+    const part = read(child)
+    const block = part.type === "block"
+    if (!block && !holdsBlock(child)) {
+      const blank = part.type === "text" && part.value.trim() === ""
+      if (part.type !== "definition" && !blank) drawn.push(child)
+      continue
+    }
+    if (drawn.length > before) runs.push([start, index])
+    before = drawn.length
+    start = index + 1
+    if (block && part.index === chapter) break
+  }
+  const only = drawn.length === 1 ? drawn[0] : undefined
+  return {
+    runs,
+    titleOnly: only !== undefined && isTitle(only),
+    headed: drawn.some(holdsTitle),
+  }
+}
+
 type Read = Part | { readonly type: "unknown"; readonly label: string }
 
 function read(tree: TreeNode): Read {
@@ -263,6 +306,7 @@ interface MarkdownProps {
   readonly runbook: string
   readonly session: string
   readonly page?: ((index: number, frame: ReactNode, key: Key) => ReactNode) | undefined
+  readonly arrange?: ((drawn: ReactNode[]) => ReactNode[]) | undefined
   readonly sections?: ReadonlyMap<TreeNode, string>
 }
 
@@ -277,6 +321,7 @@ export function drawMarkdown({
   runbook,
   session,
   page,
+  arrange = (drawn) => drawn,
   sections = new Map(),
   framed,
   ticks = NO_TICKS,
@@ -300,17 +345,14 @@ export function drawMarkdown({
     sections,
   }
   if (page === undefined) return render(document.tree, 0, walk)
-  return (
-    <>
-      {(document.tree.children ?? []).map((child, index) => {
-        const drawn = render(child, index, walk)
-        const part = read(child)
-        return part.type === "block"
-          ? page(part.index, drawn, walk.frameKeys.get(part.index) ?? index)
-          : drawn
-      })}
-    </>
-  )
+  const parts = (document.tree.children ?? []).map((child, index) => {
+    const drawn = render(child, index, walk)
+    const part = read(child)
+    return part.type === "block"
+      ? page(part.index, drawn, walk.frameKeys.get(part.index) ?? index)
+      : drawn
+  })
+  return <>{arrange(parts)}</>
 }
 
 export function InlineMarkdown({

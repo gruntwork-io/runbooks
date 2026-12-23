@@ -13,12 +13,9 @@ export function findOpens(details: Element | null): void {
   details?.setAttribute("data-find-opens", "")
 }
 
-// What Find looks through though it is closed: a chapter, the page under Files and a `<details>`.
-const OPENABLE = [
-  "[data-runbook-page]",
-  ".runbook-column > .app-main",
-  "details[data-find-opens]",
-].join()
+// What Find looks through though it is closed: a chapter, the page under Files, a `<details>` and a
+// folded introduction.
+const OPENABLE = ["[data-runbook-page]", ".runbook-column > .app-main", "[data-find-opens]"].join()
 
 const keptShut = (element: Element): boolean => {
   const parent = element.parentElement

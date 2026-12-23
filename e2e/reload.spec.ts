@@ -513,6 +513,8 @@ test.describe("Reload keeps your place", () => {
 
     await test.step("following a link with the notice in view drops the place", async () => {
       await editAndReload("fifth")
+      await page.getByRole("button", { name: "Introduction", exact: true }).click()
+      await expect(trustPrompt(page)).toBeInViewport()
       await page.getByRole("link", { name: "the sign-off" }).click()
       await expect(frameOf(page, "signoff")).toBeInViewport()
       await trustAndExpectTop()
