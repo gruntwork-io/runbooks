@@ -6101,14 +6101,21 @@ const openSession = Effect.fnUntraced(function* (
       }
     }, run.origin)
 
-  const envSourcesFor = (slot: Slot): Effect.Effect<ReadonlyArray<EnvSource>> =>
+  const envSourcesFor = (
+    slot: Slot,
+    roleIds: ReadonlyMap<BlockId, ReadonlyMap<string, string>>,
+  ): Effect.Effect<ReadonlyArray<EnvSource>> =>
     Effect.forEach(slot.node.shared.envFrom ?? [], (block) => {
       const target = slots.find((candidate) => candidate.id === block)
       const credential = target === undefined ? undefined : credentialSlotAt.get(target.index)
-      if (target !== undefined && credential !== undefined)
+      const roles = roleIds.get(block)
+      if (target !== undefined && credential !== undefined && roles !== undefined)
         return Effect.succeed(
-          credentialSource(block, credential.block.envNames, credentials.handle(target.index), () =>
-            credentials.roleEnv(target.index),
+          credentialSource(
+            block,
+            credential.block.envNames,
+            credentials.handle(target.index),
+            roles,
           ),
         )
       const state = target === undefined ? undefined : runAt(target.index)?.state
@@ -6400,6 +6407,14 @@ const openSession = Effect.fnUntraced(function* (
         sensitiveNameRefusal(slot, runnable.node.block, runnable.node.props, reads),
       ),
       sensitive: sensitiveNames(slot.node.shared.env ?? {}, referenceReaderOf(slot)),
+      roleIds: new Map(
+        (slot.node.shared.envFrom ?? []).flatMap((block) => {
+          const index = blockIndices.get(block)
+          return index !== undefined && credentialSlotAt.has(index)
+            ? [[block, credentials.roleEnv(index)] as const]
+            : []
+        }),
+      ),
     }
   }
 
@@ -6418,9 +6433,9 @@ const openSession = Effect.fnUntraced(function* (
       const { runner } = trust
       const previous = runAt(slot.index)
       const wrote = wroteAt(slot.index)
-      const { at, reads, sensitive } = read
+      const { at, reads, sensitive, roleIds } = read
       const refused = fails ?? Result.getOrThrow(read.refused)
-      const sources = yield* envSourcesFor(slot)
+      const sources = yield* envSourcesFor(slot, roleIds)
       return yield* Effect.uninterruptible(
         Effect.gen(function* () {
           const runScope = yield* Scope.fork(scope)

@@ -808,7 +808,11 @@ const renewingGit = (): ScriptedProvider => ({
   })),
 })
 
-const signedInPage = (block: string, reads = 'env={{ LABEL: "{{ .outputs.src.Label }}" }}') =>
+const signedInPage = (
+  block: string,
+  reads = 'env={{ LABEL: "{{ .outputs.src.Label }}" }}',
+  ...above: ReadonlyArray<string>
+) =>
   page(
     '<Emit id="up" />',
     '<GitLogin id="git" form />',
@@ -816,6 +820,7 @@ const signedInPage = (block: string, reads = 'env={{ LABEL: "{{ .outputs.src.Lab
       ...field("Name", ['  default: "{{ .outputs.git.user }}"']),
       ...field("Label", [`  default: "${UPPER}"`]),
     ]),
+    ...above,
     `<${block} id="gen" ${reads} />`,
   )
 
@@ -842,17 +847,32 @@ const renews = Effect.gen(function* () {
   yield* settle
 })
 
+const roleFromSignIn = () =>
+  signedInPage(
+    "Got",
+    'envFrom={["cloud"]}',
+    `<ReachLogin id="cloud" tenants={[{ role: "billing", id: ${JSON.stringify(LABEL_ID)} }]} />`,
+  )
+
+const signedInToBoth = Effect.gen(function* () {
+  const rb = yield* signedIn
+  yield* rb.engine.actOnCredential({ ...rb.target("cloud"), action: { _tag: "Confirm" } })
+  yield* settle
+  return rb
+})
+
 describe("a sign-in that renews after a run was checked", () => {
-  for (const [name, reads, key] of [
-    ["by output", undefined, "env.LABEL"],
-    ["by inputsId", 'inputsId={["src"]}', "Label"],
+  for (const [name, runbook, ready, key] of [
+    ["by output", () => signedInPage("Got"), signedIn, "env.LABEL"],
+    ["by inputsId", () => signedInPage("Got", 'inputsId={["src"]}'), signedIn, "Label"],
+    ["by a role's id", roleFromSignIn, signedInToBoth, "env.TENANT_BILLING"],
   ] as const)
     it(`gives an approved run the value that was approved: ${name}`, async () => {
       const database = memorySessionDatabase()
       await withEngine(
-        signedInPage("Got", reads),
+        runbook(),
         Effect.gen(function* () {
-          const rb = yield* signedIn
+          const rb = yield* ready
           yield* asAgent(rb.engine.confirmValues(rb.target("src")))
           yield* settle
           // A run that ends is saved with no session lock held, so an approval gets to its own save.
@@ -873,8 +893,8 @@ describe("a sign-in that renews after a run was checked", () => {
               approve: true,
             }),
           )
-          yield* turns
-          expect([yield* rb.resolved, ran]).toEqual([[true], []])
+          yield* eventually(rb.resolved, (resolved) => resolved.length > 0)
+          expect([yield* rb.resolved, approving.pollUnsafe(), ran]).toEqual([[true], undefined, []])
           yield* renews
           database.holding.clear()
           yield* Deferred.succeed(saving.release, undefined)
@@ -883,9 +903,32 @@ describe("a sign-in that renews after a run was checked", () => {
           yield* rb.ended()
           expect(valuesAt(ran, key)).toEqual(["WEB"])
         }),
-        { ...AGENTS, providers: { git: renewingGit }, database },
+        { ...AGENTS, providers: { git: renewingGit, cloud: reaching("user") }, database },
       )
     })
+
+  it("gives a person's run the role's id that was checked", async () => {
+    const database = memorySessionDatabase()
+    await withEngine(
+      roleFromSignIn(),
+      Effect.gen(function* () {
+        const rb = yield* signedInToBoth
+        const saving = makeHold()
+        database.holding.set("putSession", saving)
+        database.holding.set("putEvent", saving)
+        const running = yield* Effect.forkChild(rb.run())
+        yield* Deferred.await(saving.reached)
+        expect([running.pollUnsafe(), ran]).toEqual([undefined, []])
+        yield* renews
+        database.holding.clear()
+        yield* Deferred.succeed(saving.release, undefined)
+        expect((yield* Fiber.join(running))._tag).toBe("Started")
+        yield* rb.ended()
+        expect(valuesAt(ran, "env.TENANT_BILLING")).toEqual(["WEB"])
+      }),
+      { providers: { git: renewingGit, cloud: reaching("user") }, database },
+    )
+  })
 
   it("refuses a person's run that was still checking its question", async () => {
     await withEngine(
