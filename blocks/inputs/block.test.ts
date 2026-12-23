@@ -517,6 +517,53 @@ describe("Inputs", () => {
     }
   })
 
+  const asksForZ = async (field: ReadonlyArray<string>, condition: string) => {
+    const lines = [
+      "variables:",
+      "  - name: M",
+      ...field,
+      "  - name: Z",
+      "    validations: [required]",
+      `    x-show-when: { M: ${condition} }`,
+    ]
+    const asked: Array<boolean> = []
+    for (const [runbook, files] of [
+      ['<Inputs id="config" path="vpc" />', { "vpc/boilerplate.yml": lines.join("\n") }],
+      [fenced('<Inputs id="config">', lines), {}],
+    ] as const) {
+      const errors = await withSession(runbook, (s) => s.errors("config"), files)
+      asked.push("Z" in errors)
+    }
+    return asked
+  }
+
+  it.each([
+    ["9223372036854775807", "9223372036854775807", true],
+    ["9007199254740993", "9007199254740993", true],
+    ["-9007199254740993", "-9007199254740993", true],
+    ["9007199254740993", "9007199254740994", false],
+    ["9007199254740993", "9007199254740991", false],
+  ])(
+    "meets an `x-show-when` on a float or a list holding %s with %s: %p",
+    async (written, condition, met) => {
+      for (const field of [
+        ["    type: float", `    default: ${written}`],
+        ["    type: list", `    default: [${written}]`],
+      ])
+        expect(await asksForZ(field, condition)).toEqual([met, met])
+    },
+  )
+
+  it("meets an `x-show-when` on an enum only with the option's own digits", async () => {
+    const field = [
+      "    type: enum",
+      "    options: [9007199254740992, 9007199254740993]",
+      "    default: 9007199254740993",
+    ]
+    expect(await asksForZ(field, "9007199254740993")).toEqual([true, true])
+    expect(await asksForZ(field, "9007199254740992")).toEqual([false, false])
+  })
+
   const noted = (runbook: string, files: Record<string, string>) =>
     withSession(
       runbook,
@@ -678,6 +725,39 @@ describe("Inputs", () => {
     expect(seven).toContain("name")
     expect(seven).toContain("description")
     expect(await refusedAs("9007199254740993")).toBe(seven)
+  })
+
+  it("keeps the digits of a large whole number in the `x-show-when` and the `x-schema` inside it", async () => {
+    const runbook = fenced('<Inputs id="config">', [
+      "variables:",
+      "  - { name: E, type: enum, options: [9007199254740993, b], default: 9007199254740993 }",
+      "  - { name: AtE, default: a, x-show-when: { E: 9007199254740993 } }",
+      "  - { name: Entry, type: map, x-schema: { 9007199254740993: int } }",
+    ])
+    expect(await openErrors(runbook)).toEqual([])
+    const [fields, view] = await withSession(runbook, (s) =>
+      Effect.all([
+        s.fields("config"),
+        s.client.GetBlock({ session: s.session, block: blockId("config") }),
+      ]),
+    )
+    expect(fields).toContainEqual(["AtE", shown("a")])
+    expect(asForm(view).fields?.at(-1)).toHaveProperty("schema", { "9007199254740993": "int" })
+  })
+
+  it("keeps the digits of a large whole number in an option's `value` and in `x-options`", () => {
+    const { spec } = Result.getOrThrow(
+      readBoilerplateFile(
+        "boilerplate.yml",
+        [
+          "variables:",
+          "  - { name: E, type: enum, options: [{ value: 9_007_199_254_740_993, label: Large }] }",
+          "  - { name: L, type: list, x-options: [9_007_199_254_740_993] }",
+        ].join("\n"),
+      ),
+    )
+    for (const field of spec.fields) expect(JSON.stringify(field)).toContain('"9007199254740993"')
+    expect(JSON.stringify(spec.fields)).not.toContain("9007199254740992")
   })
 
   it("starts a float field of the YAML inside it with any whole number, however large", async () => {

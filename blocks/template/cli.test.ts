@@ -786,6 +786,24 @@ describe("runbooks test, on a template with a `float` field given a whole number
     expect(out).toContain("Results: 1 passed, 0 failed")
   })
 
+  it("hands a number the template doesn't declare on as a number", () => {
+    const { out } = runbooksTest(
+      {
+        "runbook.mdx": [
+          '<Template id="f" path="f" />',
+          '<Template id="t" path="t" inputsId="f" />',
+          "",
+        ].join("\n\n"),
+        "f/boilerplate.yml": config(field("N", "float", "2.0")),
+        "t/a.txt": "{{ if gt .N 1 }}more{{ end }}\n",
+        "t/boilerplate.yml": "variables: []\n",
+        "runbook_test.yml": testFile(step("f") + equalFiles("t", { "a.txt": "more\n" })),
+      },
+      "float-undeclared",
+    )
+    expect(out).toContain("Results: 1 passed, 0 failed")
+  })
+
   it("renders so the testdata's values from a form and from another block's output", () => {
     const { out } = runbooksTest(FLOAT_VALUES)
     expect(out).toContain("Results: 1 passed, 0 failed")

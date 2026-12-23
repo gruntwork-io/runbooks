@@ -83,7 +83,7 @@ resource "aws_instance" "app" {
 </TemplateInline>
 `````
 
-An inline template gets each number as a decimal number, so a whole number of 1,000,000 or more is written with an exponent, such as `1e+06`. Write such a number as `{{ .inputs.MaxBytes | int64 }}`, also in a `range`. To compare a number with a whole number, write `{{ if eq (int .inputs.Replicas) 5 }}`: without `int`, the comparison fails. A [`<Template>`](/authoring/blocks/template/) isn't affected.
+An inline template gets each number as a decimal number, so a whole number of 1,000,000 or more is written with an exponent, such as `1e+06`. Write such a number as `{{ .inputs.MaxBytes | int64 }}`, also in a `range`. To compare a number with a whole number, write `{{ if eq (int .inputs.Replicas) 5 }}`: without `int`, the comparison fails. In a [`<Template>`](/authoring/blocks/template/), this holds for a `float` field only.
 
 `````mdx
 <Inputs id="limits">
