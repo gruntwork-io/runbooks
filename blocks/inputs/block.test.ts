@@ -1357,6 +1357,8 @@ describe("Inputs' suggestFrom and its fields' x-suggest, as the parser reads the
         "    x-suggest: { from: cloud/rak }",
         "  - name: Nobody",
         "    x-suggest: { from: elsewhere/principal }",
+        "  - name: BuiltIn",
+        "    x-suggest: { from: elsewhere/constructor }",
         "  - name: Org",
         '    x-suggest: { from: cloud/org, parent: "{{ .Rak }}" }',
         "  - name: Site",
@@ -1379,6 +1381,9 @@ describe("Inputs' suggestFrom and its fields' x-suggest, as the parser reads the
       ),
       atSuggestFrom(
         `${subject("Nobody", "elsewhere/principal")}, but the elsewhere sign-in block offers no such list. It offers: "elsewhere/spot".`,
+      ),
+      atSuggestFrom(
+        `${subject("BuiltIn", "elsewhere/constructor")}, but the elsewhere sign-in block offers no such list. It offers: "elsewhere/spot".`,
       ),
       atSuggestFrom(
         `${subject("Org", "cloud/org")}, with a \`parent\`, but "cloud/org" is a top-level list, which takes none.`,
