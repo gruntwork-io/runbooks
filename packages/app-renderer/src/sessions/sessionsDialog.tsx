@@ -19,6 +19,7 @@ import { ago } from "./ago.ts"
 import { focusRecentPlace, recentPlaceOf } from "./recentSessions.tsx"
 import type { SessionRequests } from "./requests.ts"
 import {
+  canChoose,
   deleting,
   focusAfterDelete,
   type FocusTarget,
@@ -26,8 +27,24 @@ import {
   listing,
   resetting,
   resuming,
+  rowState,
+  type RowState,
   scriptRunning,
 } from "./savedSessions.ts"
+
+const TAGS: Readonly<Record<RowState, string | undefined>> = {
+  onScreen: "On screen",
+  agent: "Open in an AI agent",
+  behind: undefined,
+  closed: undefined,
+}
+
+const BIN_TITLES: Readonly<Record<RowState, string>> = {
+  onScreen: "Switch to another session to delete this one",
+  behind: "Switch to this session, then to another, to delete it",
+  agent: "An AI agent has this session open, so it can't be deleted",
+  closed: "Delete session",
+}
 
 type Stopping =
   | {
@@ -284,7 +301,7 @@ function SessionsList({
 
   const remove = (target: SavedSessionSummary) => {
     const rows = groups.flatMap((group) => group.sessions)
-    const next = focusAfterDelete(rows, target.session)
+    const next = focusAfterDelete(rows, target.session, current?.session)
     setRemoving(target.session)
     onRemove(target, (deleted) => {
       if (!live.current) return
@@ -345,6 +362,7 @@ function SessionsList({
                   <SessionRow
                     key={session.session}
                     session={session}
+                    state={rowState(session, current?.session)}
                     now={now}
                     busy={busy}
                     switching={switching === session.session}
@@ -379,6 +397,7 @@ function SessionsList({
 
 function SessionRow({
   session,
+  state,
   now,
   busy,
   switching,
@@ -390,6 +409,7 @@ function SessionRow({
   onCancel,
 }: {
   readonly session: SavedSessionSummary
+  readonly state: RowState
   readonly now: number
   readonly busy: boolean
   readonly switching: boolean
@@ -400,7 +420,8 @@ function SessionRow({
   readonly onConfirm: () => void
   readonly onCancel: () => void
 }) {
-  const { name, open, finishedAt, runbookFound } = session
+  const { name, finishedAt, runbookFound } = session
+  const tag = TAGS[state]
   const question = useId()
   const waiting = "aria-disabled:pointer-events-none aria-disabled:[&>svg]:opacity-40"
   return (
@@ -408,12 +429,12 @@ function SessionRow({
       <button
         type="button"
         className="sessions-row-open"
-        disabled={open || !runbookFound || busy}
+        disabled={!canChoose(state, runbookFound) || busy}
         onClick={onSwitch}
       >
         <span className="sessions-row-name">
           <span>{name}</span>
-          {open ? <span className="sessions-badge">Open</span> : null}
+          {tag === undefined ? null : <span className="sessions-badge">{tag}</span>}
           {finishedAt === undefined ? null : (
             <span className="sessions-badge sessions-badge-finished">
               <CheckCircle2 aria-hidden />
@@ -430,7 +451,7 @@ function SessionRow({
         <span className="sessions-row-used">
           Used {ago(DateTime.toEpochMillis(session.usedAt), now)}
         </span>
-        {runbookFound ? null : (
+        {state !== "closed" || runbookFound ? null : (
           <span className="sessions-row-gone">Its runbook is gone, so it can't be opened.</span>
         )}
       </button>
@@ -465,8 +486,8 @@ function SessionRow({
           type="button"
           className="sessions-icon"
           aria-label={`Delete ${name}`}
-          title={open ? "Switch to another session to delete this one" : "Delete session"}
-          disabled={open || busy}
+          title={BIN_TITLES[state]}
+          disabled={state !== "closed" || busy}
           onClick={onDelete}
         >
           <Trash2 aria-hidden />

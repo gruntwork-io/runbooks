@@ -489,6 +489,12 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           Array.from(entries.values()).flatMap((entry) =>
             entry._tag === "Open" || entry._tag === "Replacing" ? [entry.open] : [],
           )
+        const showLast = (session: SessionId) => {
+          const entry = entries.get(session)
+          if (entry === undefined) return
+          entries.delete(session)
+          entries.set(session, entry)
+        }
         const remoteRunbooks = new Map<string, string>()
         const keepRemote = (file: string, source: string) => {
           remoteRunbooks.delete(file)
@@ -539,8 +545,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           if (answer === undefined) return undefined
           const [id, open] = answer
           if (asker === "agent") return open.session
-          entries.delete(id)
-          entries.set(id, { _tag: "Open", open })
+          showLast(id)
           return open.session
         })
         const refusal = (session: SessionId, entry: SessionEntry | undefined) =>
@@ -1156,8 +1161,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               if (Option.isNone(last)) return nothing
               const { id, runbook, finishedAt } = last.value
               const open = yield* openToShow(id)
-              if (open !== undefined && open.opener !== "agent")
+              if (open !== undefined && open.opener !== "agent") {
+                showLast(id)
                 return { _tag: "Opened", session: open.session.view() } as const
+              }
               if (!(yield* files.exists(runbook))) return nothing
               if (Option.isSome(finishedAt) || open !== undefined)
                 return yield* openRunbook(runbook, watch, "person", from)
@@ -1185,10 +1192,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               rows,
               (row) =>
                 Effect.map(files.exists(row.runbook), (runbookFound) => {
-                  const open = openOf(row.id)?.session
+                  const open = openOf(row.id)
                   return {
                     session: row.id,
-                    name: open?.name() ?? row.name,
+                    name: open?.session.name() ?? row.name,
                     path: row.runbook,
                     createdAt: DateTime.makeUnsafe(row.createdAt),
                     usedAt: DateTime.makeUnsafe(row.usedAt),
@@ -1196,7 +1203,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                       onNone: () => ({}),
                       onSome: (at) => ({ finishedAt: DateTime.makeUnsafe(at) }),
                     }),
-                    open: open !== undefined,
+                    ...(open === undefined ? {} : { openedBy: open.opener }),
                     runbookFound,
                   }
                 }),
@@ -1213,11 +1220,13 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               const open = yield* openToShow(session)
               if (open !== undefined && session !== replacing && open.opener === "agent")
                 return { _tag: "SessionOpen" } as const
-              if (open !== undefined)
+              if (open !== undefined) {
+                showLast(session)
                 return yield* replace(
                   { _tag: "Opened", session: open.session.view() } as const,
                   replaced,
                 )
+              }
               return yield* replace(yield* resumeSaved(session, appWatch, Option.none()), replaced)
             })
             return yield* replacing === undefined || replacing === session

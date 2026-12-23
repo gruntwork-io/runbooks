@@ -1309,7 +1309,7 @@ export const SavedSessionSummary = Schema.Struct({
   createdAt: Schema.DateTimeUtc,
   usedAt: Schema.DateTimeUtc,
   finishedAt: Schema.optionalKey(Schema.DateTimeUtc),
-  open: Schema.Boolean,
+  openedBy: Schema.optionalKey(Origin),
   runbookFound: Schema.Boolean,
 })
 export type SavedSessionSummary = typeof SavedSessionSummary.Type

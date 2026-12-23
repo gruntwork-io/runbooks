@@ -2286,21 +2286,19 @@ describe("the saved sessions", () => {
     )
     expect(found.listed.more).toBe(false)
     expect<unknown>(
-      found.listed.sessions.map(
-        ({ session, name, open: isOpen, runbookFound, finishedAt, path }) => ({
-          session,
-          name,
-          open: isOpen,
-          runbookFound,
-          finished: finishedAt !== undefined,
-          path,
-        }),
-      ),
+      found.listed.sessions.map(({ session, name, openedBy, runbookFound, finishedAt, path }) => ({
+        session,
+        name,
+        openedBy,
+        runbookFound,
+        finished: finishedAt !== undefined,
+        path,
+      })),
     ).toEqual([
       {
         session: found.second.session,
         name: "steady-heron",
-        open: true,
+        openedBy: "person",
         runbookFound: true,
         finished: false,
         path: RUNBOOK,
@@ -2308,7 +2306,7 @@ describe("the saved sessions", () => {
       {
         session: first.session,
         name: first.name,
-        open: false,
+        openedBy: undefined,
         runbookFound: true,
         finished: true,
         path: RUNBOOK,
@@ -2316,7 +2314,7 @@ describe("the saved sessions", () => {
       {
         session: "0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70",
         name: "calm-cedar",
-        open: false,
+        openedBy: undefined,
         runbookFound: false,
         finished: false,
         path: "/rb/other/runbook.mdx",
@@ -2407,6 +2405,65 @@ describe("the saved sessions", () => {
     expect(found.unknown).toMatchObject({ _tag: "UnknownSession" })
     expect(found.unknownReplaced).toMatchObject({ _tag: "UnknownSession", session: "nope" })
     expect(found.open.map(({ session }) => session)).toEqual([found.a.session])
+  })
+
+  it("shows a session resumed while it was open behind", async () => {
+    const found = await start(
+      machine(FORM),
+      Effect.gen(function* () {
+        const a = (yield* open).view.session
+        const b = (yield* open).view.session
+        const c = (yield* open).view.session
+        yield* engineDo((engine) => engine.resumeSession({ session: a, replacing: c }))
+        return { a, b, c, open: yield* opens }
+      }),
+    )
+    expect(shownSession(found.open)?.session).toBe(found.a)
+    expect(found.open.map(({ session }) => session)).toEqual([found.b, found.a])
+  })
+
+  it("keeps a script running, with its log, in a session resumed while it was open behind", async () => {
+    const on = machine('<Run id="hang" command="hang" />')
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const a = yield* open
+        yield* a.trust
+        yield* a.start("hang")
+        const b = (yield* open).view.session
+        yield* engineDo((engine) => engine.resumeSession({ session: a.view.session, replacing: b }))
+        return { a: a.view.session, status: yield* a.status("hang"), open: yield* opens }
+      }),
+    )
+    expect(found.status).toMatchObject({ _tag: "Running" })
+    expect(found.open.map(({ session }) => session)).toEqual([found.a])
+  })
+
+  it("keeps the order of the open sessions when a resume is refused or fails", async () => {
+    const on = machine(FORM)
+    const gone = "0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70"
+    await putSession(on, savedRow(gone, "calm-cedar"))
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const a = (yield* open).view.session
+        const agents = yield* engineDo((engine) => engine.openSession({ path: RUNBOOK })).pipe(
+          Effect.provideService(Caller, { origin: "agent" }),
+        )
+        if (agents._tag !== "Opened") throw new Error("not opened")
+        const b = (yield* open).view.session
+        const refused = yield* engineDo((engine) =>
+          engine.resumeSession({ session: agents.session.session, replacing: b }),
+        )
+        const failed = yield* Effect.flip(
+          engineDo((engine) => engine.resumeSession({ session: decodeId(gone), replacing: b })),
+        )
+        return { a, agent: agents.session.session, b, refused, failed, open: yield* opens }
+      }),
+    )
+    expect(found.refused).toEqual({ _tag: "SessionOpen" })
+    expect(found.failed).toMatchObject({ _tag: "RunbookUnreadable" })
+    expect(found.open.map(({ session }) => session)).toEqual([found.a, found.agent, found.b])
   })
 
   it("refuses a session an agent has open, closing nothing, as the window does not take it over", async () => {
@@ -3439,6 +3496,21 @@ describe("a launch", () => {
       open: 2,
     })
     expect(foldersOf(on)).toEqual({ [infra]: "/work/infra", [app]: "/work/app" })
+  })
+
+  it("with no runbook, shows the folder's session when it is open behind others", async () => {
+    const found = await start(
+      machine(FORM),
+      Effect.gen(function* () {
+        const a = (yield* launched({ path: RUNBOOK, launchedFrom: "/work/infra" })).session
+        yield* open
+        yield* open
+        const again = sessionOf(yield* launch({ launchedFrom: "/work/infra" }))
+        const sessions = yield* Effect.flatMap(Engine, (engine) => engine.listSessions)
+        return { a, again, shown: shownSession(sessions)?.session, open: sessions.length }
+      }),
+    )
+    expect(found).toEqual({ a: found.a, again: found.a, shown: found.a, open: 3 })
   })
 
   it("records the folder each launch opens a runbook from, kept when one opens it from none, and taken over by a reset", async () => {

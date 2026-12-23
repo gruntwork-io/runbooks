@@ -35,7 +35,6 @@ const saved = (n: number, name: string, path: string, fields: Record<string, unk
   path,
   createdAt: hoursAgo(48),
   usedAt: hoursAgo(n),
-  open: false,
   runbookFound: true,
   ...fields,
 })

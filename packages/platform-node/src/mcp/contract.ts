@@ -142,7 +142,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "list_sessions",
       title: "List sessions",
       description:
-        "The sessions open in the engine, in the order they were opened: each one's id, name, runbook path, title, number of blocks, and who opened it (`openedBy`: person or agent; an agent closes only its own). Pass a session's id as `session` to the other tools.",
+        "The sessions open in the engine, in the order they were last opened or shown: each one's id, name, runbook path, title, number of blocks, and who opened it (`openedBy`: person or agent; an agent closes only its own). Pass a session's id as `session` to the other tools.",
       hints: READ,
     },
     OpenSession: {

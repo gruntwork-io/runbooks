@@ -5,16 +5,22 @@ import { type EngineBridge, makeEngineClient } from "../engine.ts"
 import { dies, fails, fakeMain } from "../fakeMain.ts"
 import { focusAfterDelete, groupByRunbook, scriptRunning } from "./savedSessions.ts"
 
-const rowOf = (name: string, fields: { open?: boolean; runbookFound?: boolean } = {}) => ({
+const rowOf = (
+  name: string,
+  fields: { openedBy?: "person" | "agent"; runbookFound?: boolean } = {},
+) => ({
   session: Schema.decodeSync(SessionId)(name),
-  open: false,
   runbookFound: true,
   ...fields,
 })
 
 describe("where the focus goes after a delete", () => {
   const after = (rows: ReadonlyArray<ReturnType<typeof rowOf>>, deleted: string) => {
-    const to = focusAfterDelete(rows, Schema.decodeSync(SessionId)(deleted))
+    const to = focusAfterDelete(
+      rows,
+      Schema.decodeSync(SessionId)(deleted),
+      Schema.decodeSync(SessionId)("shown"),
+    )
     return to === undefined ? "filter" : `${to.session} ${to.part}`
   }
   const [a, b, c, d] = [rowOf("a"), rowOf("b"), rowOf("c"), rowOf("d")]
@@ -24,15 +30,31 @@ describe("where the focus goes after a delete", () => {
     ["the row before the last one", [a, b, c], "c", "b row"],
     ["the filter once the list is empty", [a], "a", "filter"],
     ["a row's bin when it can't be chosen", [a, rowOf("b", { runbookFound: false })], "a", "b bin"],
-    ["the row past the session on screen", [a, rowOf("b", { open: true }), c], "a", "c row"],
-    ["the row before when only that one is left", [a, b, rowOf("c", { open: true })], "b", "a row"],
+    [
+      "the row past the session on screen",
+      [a, rowOf("shown", { openedBy: "person" }), c],
+      "a",
+      "c row",
+    ],
+    [
+      "a session open behind, though its runbook file is gone",
+      [a, rowOf("b", { openedBy: "person", runbookFound: false }), c],
+      "a",
+      "b row",
+    ],
+    [
+      "the row before when only an agent's is left",
+      [a, b, rowOf("c", { openedBy: "agent" })],
+      "b",
+      "a row",
+    ],
     [
       "an earlier row past several that take neither",
-      [a, rowOf("b", { open: true }), c, rowOf("d", { open: true })],
+      [a, rowOf("b", { openedBy: "agent" }), c, rowOf("shown", { openedBy: "person" })],
       "c",
       "a row",
     ],
-    ["the filter when no row takes either", [rowOf("a", { open: true }), b], "b", "filter"],
+    ["the filter when no row takes either", [rowOf("a", { openedBy: "agent" }), b], "b", "filter"],
     ["the filter for a row that isn't listed", [a, b], "d", "filter"],
   ])("is %s", (_, rows, deleted, expected) => {
     expect(after(rows, deleted)).toBe(expected)
@@ -53,7 +75,6 @@ const saved = (session: string, name: string, path: string) =>
     path,
     createdAt: at,
     usedAt: at,
-    open: false,
     runbookFound: true,
   })
 

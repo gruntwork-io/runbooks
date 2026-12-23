@@ -2,6 +2,7 @@ import { Effect } from "effect"
 import type {
   EngineClient,
   OpenResult,
+  Origin,
   ResumeResult,
   RunbookUnreadable,
   SavedSessionSummary,
@@ -42,22 +43,37 @@ export function groupByRunbook(
   return ordered
 }
 
-type Row = Pick<SavedSessionSummary, "session" | "open" | "runbookFound">
+type Row = Pick<SavedSessionSummary, "session" | "openedBy" | "runbookFound">
+
+export type RowState = "onScreen" | "behind" | "agent" | "closed"
+
+const OPEN_AWAY: Readonly<Record<Origin, RowState>> = { person: "behind", agent: "agent" }
+
+export const rowState = ({ session, openedBy }: Row, onScreen: SessionId | undefined): RowState => {
+  if (session === onScreen) return "onScreen"
+  return openedBy === undefined ? "closed" : OPEN_AWAY[openedBy]
+}
+
+export const canChoose = (state: RowState, runbookFound: boolean): boolean =>
+  state === "behind" || (state === "closed" && runbookFound)
 
 export interface FocusTarget {
   readonly session: SessionId
   readonly part: "row" | "bin"
 }
 
-const targetOf = ({ session, open, runbookFound }: Row): FocusTarget | undefined =>
-  open ? undefined : { session, part: runbookFound ? "row" : "bin" }
-
 export function focusAfterDelete(
   rows: ReadonlyArray<Row>,
   deleted: SessionId,
+  onScreen: SessionId | undefined,
 ): FocusTarget | undefined {
   const at = rows.findIndex(({ session }) => session === deleted)
   if (at < 0) return undefined
+  const targetOf = (row: Row): FocusTarget | undefined => {
+    const state = rowState(row, onScreen)
+    if (canChoose(state, row.runbookFound)) return { session: row.session, part: "row" }
+    return state === "closed" ? { session: row.session, part: "bin" } : undefined
+  }
   return [...rows.slice(at + 1), ...rows.slice(0, at).reverse()]
     .map(targetOf)
     .find((target) => target !== undefined)

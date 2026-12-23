@@ -2208,7 +2208,7 @@
     @apply flex items-center gap-1.5 text-xs;
   }
   .sessions-icon {
-    @apply cursor-pointer rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:pointer-events-none disabled:opacity-40;
+    @apply cursor-pointer rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted-foreground;
   }
   .sessions-icon > svg {
     @apply size-4;
