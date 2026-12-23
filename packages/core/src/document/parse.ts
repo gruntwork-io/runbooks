@@ -110,7 +110,7 @@ import { MAX_INLINE_MARKS, MAX_LIST_ITEMS } from "./markdownWork.ts"
 import { redactedUrl } from "../domain/boilerplate/redactedUrl.ts"
 import { saidBlock, saidPath } from "../domain/boilerplate/said.ts"
 import { markedOneLine, ONE_LINE_CHARACTER } from "./invisible.ts"
-import { cutText } from "../cut-text.ts"
+import { cutText, withFullStop } from "../cut-text.ts"
 import { nearest } from "./nearest.ts"
 import { REQUIREMENT_KEY, versionProblem } from "./runbooksVersion.ts"
 import { type FormAt, anyFieldSensitive, fieldSensitive, refusedName } from "./writtenNames.ts"
@@ -1761,14 +1761,14 @@ class Parse {
             const naming = this.propNaming(block, written, prop.value, index)
             if (naming === undefined) return near
             const [name, suggestion] = naming
-            const kept = Object.fromEntries(
-              Object.entries(input).filter(([each]) => readable?.without.has(each) !== true),
-            )
-            const objections = refusalsOfAdding(asWritten, kept, name, prop.value)
+            const objections = refusalsOfAdding(asWritten, input, name, prop.value)
+            if (objections === undefined) return near
             return objections.length === 0
               ? suggestion
               : {
-                  instead: `With \`${suggestion}\` in its place, <${tag}> has this error: ${objections.join("; ")}`,
+                  instead: withFullStop(
+                    `With \`${suggestion}\` in its place, <${tag}> has this error: ${objections.join("; ")}`,
+                  ),
                 }
           },
         )
@@ -2575,13 +2575,20 @@ function withoutWrongScripts(
   )
 }
 
-/** What a block's checks say of its props with one added that they don't say without it. */
+/**
+ * What a block's checks say of its props with one added that they don't say without it.
+ * Undefined where its cross checks can't run.
+ */
 function refusalsOfAdding(
   props: AnyBlock["props"],
   input: Readonly<Record<string, unknown>>,
   name: string,
   value: unknown,
-): ReadonlyArray<string> {
+): ReadonlyArray<string> | undefined {
+  const added = { ...input, [name]: value }
+  const fields = withoutCrossChecks(props)
+  if (fields !== props && Result.isFailure(Schema.decodeUnknownResult(fields)(added)))
+    return undefined
   const problems = (candidate: unknown): ReadonlyArray<string> => {
     const read = Schema.decodeUnknownResult(props)(candidate, { errors: "all" })
     return Result.isFailure(read)
@@ -2589,7 +2596,7 @@ function refusalsOfAdding(
       : []
   }
   const before = new Set(problems(input))
-  return problems({ ...input, [name]: value }).filter((problem) => !before.has(problem))
+  return problems(added).filter((problem) => !before.has(problem))
 }
 
 const withoutCrossChecks = (props: AnyBlock["props"]): AnyBlock["props"] => {
