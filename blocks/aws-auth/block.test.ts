@@ -1750,3 +1750,11 @@ describe("AwsAuth's suggests", () => {
     })
   })
 })
+
+describe("a source `detectCredentials` doesn't know", () => {
+  it.each(["nope", 5, null, { foo: 1 }])("is refused with every form it takes: %j", (source) => {
+    expect(() => props({ detectCredentials: [source] })).toThrow(
+      'Expected "env", { env: { prefix: "PROD_" } } or { block: "some-id" }',
+    )
+  })
+})
