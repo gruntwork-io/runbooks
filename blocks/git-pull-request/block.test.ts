@@ -204,6 +204,17 @@ describe("branchProblem", () => {
     ] as const)
       expect(branchProblem(name)).toContain(why)
   })
+
+  it("shows a character nobody sees in the part it names by its code point, in its answer and in a configuration error", () => {
+    const override = String.fromCodePoint(0x202e)
+    expect(branchProblem(`a/.b${override}`)).toBe("its part .b<U+202E> starts with .")
+    expect(branchProblem(`a/b${override}.lock`)).toBe("its part b<U+202E>.lock ends with .lock")
+    const errors = errorsOf(
+      `${CLONE}<GitPullRequest id="pr" title="Open" repository="infra" prefilledBranchName="a/.b${override}" />`,
+    )
+    expect(errors).toEqual([expect.stringContaining("its part .b<U+202E> starts with .")])
+    expect(errors.join()).not.toContain(override)
+  })
 })
 
 describe("GitPullRequest's form", () => {
@@ -1569,6 +1580,20 @@ describe("GitPullRequest's run", () => {
     const result = await run({}, { repo: github() }, { values: { branchName: "-f" } })
     expect(result.failure).toBe("The branch name -f is no name for a new branch: it starts with -.")
     expect([...result.steps, ...result.pushes, ...result.spawns]).toEqual([])
+  })
+
+  it("shows a character nobody sees in a typed branch or base branch git takes for none by its code point", async () => {
+    const written = `a${String.fromCodePoint(0x202e)}..b`
+    const branch = await run({}, { repo: github() }, { values: { branchName: written } })
+    expect(branch.failure).toBe(
+      "The branch name a<U+202E>..b is no name for a new branch: it holds ...",
+    )
+    const base = await run(
+      {},
+      { repo: github() },
+      { values: { branchName: "b", baseBranch: written } },
+    )
+    expect(base.failure).toBe("The base branch a<U+202E>..b is no branch name: it holds ...")
   })
 
   it("refuses a typed base branch git takes for no branch, before it stages, commits or pushes anything", async () => {

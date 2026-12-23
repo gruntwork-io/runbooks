@@ -372,7 +372,9 @@ const pullRequest = (
       `runbook/${Math.floor((yield* Clock.currentTimeMillis) / 1000)}`
     const branchWrong = branchProblem(branch)
     if (branchWrong !== undefined)
-      return yield* failed(`The branch name ${branch} is no name for a new branch: ${branchWrong}.`)
+      return yield* failed(
+        `The branch name ${namedWord(branch, MAX_BRANCH_CHARS)} is no name for a new branch: ${branchWrong}.`,
+      )
 
     const gitClient = yield* GitClient
     const remoteUrl = yield* gitClient
@@ -413,7 +415,9 @@ const pullRequest = (
       )
     const baseWrong = branchProblem(base)
     if (baseWrong !== undefined)
-      return yield* failed(`The base branch ${base} is no branch name: ${baseWrong}.`)
+      return yield* failed(
+        `The base branch ${namedWord(base, MAX_BRANCH_CHARS)} is no branch name: ${baseWrong}.`,
+      )
 
     const changes = yield* gitClient
       .status(repo)
