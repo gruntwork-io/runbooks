@@ -211,6 +211,8 @@ async function goToChapter(page: Page, title: string): Promise<void> {
   await barOf(page).getByRole("button", { name: "Contents" }).click()
   await page.getByRole("menuitem", { name: new RegExp(title) }).click()
   await expect(barOf(page)).toContainText(title)
+  // The choice runs once the menu has closed, and would undo a scroll made before it.
+  await expect(shownChapter(page)).toBeFocused()
 }
 
 async function atRollbackPlan(page: Page): Promise<Locator> {

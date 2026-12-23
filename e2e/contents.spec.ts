@@ -57,19 +57,21 @@ const PLANNED = [
   ),
 ].join("\n\n")
 
-const CHANGING = [
-  "# Changing",
-  '<Inputs id="pick">\n```yaml\nvariables:\n  - name: Side\n    type: enum\n    options: [left, right]\n    default: left\n```\n</Inputs>',
-  `<Command id="choose" title="Choose a side" inputsId="pick" outputs={["SIDE"]} env={{ SIDE: "{{ .inputs.Side }}" }} command='sleep 3; echo "SIDE=$SIDE" >> "$RUNBOOK_OUTPUT"' />`,
-  '<ShowWhen output="choose.SIDE" equals="left" whenUnknown="hide">',
-  "## Only on the left",
-  command("left_step", "A step on the left"),
-  "</ShowWhen>",
-  '<ShowWhen output="choose.SIDE" notEquals="right">',
-  command("unless_right", "A step that can go away"),
-  "</ShowWhen>",
-  command("last", "The last step"),
-].join("\n\n")
+/** The run that chooses a side ends once `go`, with the side after it, is there. */
+const changing = (go: string) =>
+  [
+    "# Changing",
+    '<Inputs id="pick">\n```yaml\nvariables:\n  - name: Side\n    type: enum\n    options: [left, right]\n    default: left\n```\n</Inputs>',
+    `<Command id="choose" title="Choose a side" inputsId="pick" outputs={["SIDE"]} env={{ SIDE: "{{ .inputs.Side }}" }} command='until [ -e "${go}-$SIDE" ]; do sleep 0.1; done; echo "SIDE=$SIDE" >> "$RUNBOOK_OUTPUT"' />`,
+    '<ShowWhen output="choose.SIDE" equals="left" whenUnknown="hide">',
+    "## Only on the left",
+    command("left_step", "A step on the left"),
+    "</ShowWhen>",
+    '<ShowWhen output="choose.SIDE" notEquals="right">',
+    command("unless_right", "A step that can go away"),
+    "</ShowWhen>",
+    command("last", "The last step"),
+  ].join("\n\n")
 
 const LONGER = [
   PLANNED,
@@ -303,7 +305,8 @@ test.describe("Contents", () => {
   test("keeps up while it is open, and keeps the focus on its row or the one above", async ({
     launch,
   }, testInfo) => {
-    const { page } = await opened(launch, testInfo, CHANGING)
+    const go = testInfo.outputPath("go")
+    const { page } = await opened(launch, testInfo, changing(go))
     await page.getByRole("button", { name: "Submit" }).click()
     const choose = page.locator("#runbook-block-choose").getByRole("button", { name: /^Run/ })
 
@@ -311,6 +314,7 @@ test.describe("Contents", () => {
     await shortcut(page)
     await row(page, "The last step, not done").hover()
     await expect(focusedRow(page)).toHaveText(/^The last step/)
+    fs.writeFileSync(`${go}-left`, "")
     await expect(row(page, "Only on the left")).toBeVisible()
     await expect(row(page, "Choose a side, done")).toBeVisible()
     await expect(focusedRow(page)).toHaveText(/^The last step/)
@@ -327,6 +331,7 @@ test.describe("Contents", () => {
     await expect(focusedRow(page)).toHaveText(/^The last step/)
     await page.keyboard.press("ArrowUp")
     await expect(focusedRow(page)).toHaveText("A step that can go away")
+    fs.writeFileSync(`${go}-right`, "")
     await expect(row(page, /^A step that can go away/)).toHaveCount(0)
     await expect(focusedRow(page)).toHaveCount(1)
     await page.keyboard.press("ArrowDown")
@@ -385,7 +390,10 @@ test.describe("Contents", () => {
     const under = async () => {
       const list = (await menuOf(page).boundingBox())!
       const above = (await menu.boundingBox())!
-      return [list.y >= above.y + above.height, Math.abs(list.x + list.width - 1016) < 24]
+      return [
+        list.y >= above.y + above.height,
+        Math.abs(list.x + list.width - (above.x + above.width)) < 24,
+      ]
     }
     await expect.poll(under).toEqual([true, true])
     await page.keyboard.press("Escape")
@@ -410,7 +418,7 @@ test.describe("Contents", () => {
   test("lists what hides and waits for nothing in instruction mode", async ({
     launch,
   }, testInfo) => {
-    const { page } = await opened(launch, testInfo, CHANGING, {
+    const { page } = await opened(launch, testInfo, changing(testInfo.outputPath("go")), {
       trusted: false,
       settings: { instructionMode: true },
     })
