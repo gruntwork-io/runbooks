@@ -29,6 +29,8 @@ import {
 } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { StatusEntry } from "@runbooks/core/services/GitClient"
+import { GitHubClient } from "@runbooks/core/services/GitHubClient"
+import { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import type {
   OpenPullRequestQuery,
   PullRequestParams,
@@ -3245,5 +3247,238 @@ describe("GitPullRequest in a session whose request ended", () => {
       expect(refused.findings).toEqual({ ...(seen.opened.findings as object), ended: "merged" })
     }
     expect(seen.pushed).toEqual(["runbook/vpc"])
+  })
+})
+
+describe("a person's own forge token, under a host the block's own env names", () => {
+  const PERSON = "fake-person-token-4c72"
+  const OWN = "fake-own-token-61d0"
+
+  const opened = async (
+    provider: "github" | "gitlab",
+    host: string,
+    person: Record<string, string>,
+    own: Record<string, string>,
+  ) => {
+    const pushes: Array<string | undefined> = []
+    const calls: Array<{ readonly call: string; readonly strings: ReadonlyArray<string> }> = []
+    const recorded = <S extends object>(forge: string, service: S): S =>
+      Object.fromEntries(
+        Object.entries(service).map(([method, call]) => [
+          method,
+          (...args: ReadonlyArray<unknown>) => {
+            calls.push({
+              call: `${forge}.${method}`,
+              strings: args.filter((arg) => typeof arg === "string"),
+            })
+            return (call as (...given: ReadonlyArray<unknown>) => unknown)(...args)
+          },
+        ]),
+      ) as S
+    const answers = {
+      findOpenPullRequest: () => Effect.succeed(Option.none()),
+      createPullRequest: (_token: string, params: PullRequestParams) =>
+        Effect.succeed({
+          url: `https://${host}/acme/infra/pull/1`,
+          number: 1,
+          branch: params.headBranch,
+        }),
+    }
+    const repo = { current: "main", changes: [{ path: "main.tf", status: "??" }] }
+    const git = makeTestGitClient({
+      getRemoteUrl: () => Effect.succeed(`https://${host}/acme/infra.git`),
+      status: () => Effect.sync(() => [...repo.changes]),
+      getCurrentBranch: () => Effect.sync(() => repo.current),
+      hasLocalBranch: () => Effect.succeed(false),
+      stageAll: () =>
+        Effect.sync(() => {
+          repo.changes = repo.changes.map((c) => ({ ...c, status: "A" }))
+        }),
+      createBranch: (_folder, branch) =>
+        Effect.sync(() => {
+          repo.current = branch
+        }),
+      commit: () => Effect.void,
+      push: (_folder, _remote, _branch, push) =>
+        Effect.sync(() => void pushes.push(push?.auth?.token)),
+      hasCommitsNotIn: () => Effect.succeed(false),
+      hasCommitsNotOnRemote: () => Effect.succeed(false),
+    })
+    const runbook = [
+      `<Clone id="infra" url="https://${host}/acme/infra" />`,
+      `<GitPullRequest id="pr" title="Open" provider="${provider}" repository="infra" env={${JSON.stringify(own)}} prefilledPullRequestTitle="Change infra" prefilledBranchName="change-infra" />`,
+    ].join("\n\n")
+    const status = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const client = yield* makeInProcessClient("person")
+          const open = yield* client.OpenSession({ path: RUNBOOK })
+          if (open._tag !== "Opened") throw new Error(open.errors.map((e) => e.message).join())
+          const { session, trust } = open.session
+          yield* client.TrustSession({ session, hash: trust.hash })
+          const target = (id: string) => ({ session, block: blockId(id) })
+          yield* client.RunBlock(target("infra"))
+          yield* client.WaitForBlock({ ...target("infra"), timeoutMillis: 10_000 })
+          yield* client.SetValues({ ...target("pr"), values: { baseBranch: "main" } })
+          yield* client.RunBlock(target("pr"))
+          const ended = yield* client.WaitForBlock({ ...target("pr"), timeoutMillis: 10_000 })
+          return asTask(ended.block).status
+        }).pipe(
+          Effect.provide(
+            serveEngine({
+              registry: REGISTRY,
+              appVersion: "0.31.0",
+              workingFolders: "/work",
+              stateFolders: "/state",
+              processEnvironment: { PATH: "/usr/bin:/bin", HOME: "/home/someone", ...person },
+            }),
+          ),
+          Effect.provide(testCredentialProviders({}, [])),
+          Effect.provide(testSettingsStore()),
+          Effect.provide(makeTestBoilerplate()),
+          Effect.provide(testSessionStore()),
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: runbook }, ["/rb"])),
+              makeRecordingSpawner(() => ({ lines: [], exitCode: 0 })).layer,
+              git,
+              Layer.effect(
+                GitHubClient,
+                Effect.gen(function* () {
+                  return recorded("github", yield* GitHubClient)
+                }),
+              ).pipe(Layer.provide(makeTestGitHubClient(answers))),
+              Layer.effect(
+                GitLabClient,
+                Effect.gen(function* () {
+                  return recorded("gitlab", yield* GitLabClient)
+                }),
+              ).pipe(Layer.provide(makeTestGitLabClient(answers))),
+            ),
+          ),
+        ),
+      ),
+    )
+    const sent = (token: string) => ({
+      pushes: pushes.filter((pushed) => pushed === token),
+      calls: calls.flatMap(({ call, strings }) => (strings.includes(token) ? [call] : [])),
+    })
+    return { status, sent }
+  }
+
+  it("sends it to no host GITHUB_HOST, GH_HOST or GITLAB_HOST names there, and to no host it moves to when the block blanks the person's host", async () => {
+    const cases = [
+      {
+        provider: "github",
+        host: "ghe.acme.dev",
+        person: { GITHUB_TOKEN: PERSON },
+        own: { GITHUB_HOST: "ghe.acme.dev" },
+      },
+      {
+        provider: "github",
+        host: "acme.ghe.com",
+        person: { GITHUB_TOKEN: PERSON },
+        own: { GH_HOST: "acme.ghe.com" },
+      },
+      {
+        provider: "github",
+        host: "other.ghe.com",
+        person: { GITHUB_TOKEN: PERSON, GH_HOST: "acme.ghe.com" },
+        own: { GH_HOST: "other.ghe.com" },
+      },
+      {
+        provider: "gitlab",
+        host: "code.example.org",
+        person: { GITLAB_TOKEN: PERSON },
+        own: { GITLAB_HOST: "code.example.org" },
+      },
+      {
+        provider: "github",
+        host: "github.com",
+        person: { GITHUB_TOKEN: PERSON, GITHUB_HOST: "ghe.acme.dev" },
+        own: { GITHUB_HOST: "" },
+      },
+      {
+        provider: "gitlab",
+        host: "gitlab.com",
+        person: { GITLAB_TOKEN: PERSON, GITLAB_HOST: "code.example.org" },
+        own: { GITLAB_HOST: "" },
+      },
+    ] as const
+    const seen: Array<unknown> = []
+    for (const each of cases) {
+      const { status, sent } = await opened(each.provider, each.host, each.person, each.own)
+      seen.push({
+        ...each,
+        outcome: status._tag === "Done" ? status.outcome : status._tag,
+        ...sent(PERSON),
+      })
+    }
+    expect(seen).toEqual(
+      cases.map((each) => ({ ...each, outcome: "Failed", pushes: [], calls: [] })),
+    )
+  })
+
+  it("sends a token the block's own env gives to the host it names there, or to github.com when it blanks the person's GITHUB_HOST, and never to the person's host", async () => {
+    const cases = [
+      {
+        provider: "github",
+        host: "ghe.acme.dev",
+        person: { GITHUB_TOKEN: PERSON },
+        own: { GITHUB_TOKEN: OWN, GITHUB_HOST: "ghe.acme.dev" },
+        outcome: "success",
+      },
+      {
+        provider: "gitlab",
+        host: "code.example.org",
+        person: { GITLAB_TOKEN: PERSON },
+        own: { GITLAB_TOKEN: OWN, GITLAB_HOST: "code.example.org" },
+        outcome: "success",
+      },
+      {
+        provider: "github",
+        host: "github.com",
+        person: { GITHUB_HOST: "ghe.acme.dev" },
+        own: { GITHUB_TOKEN: OWN, GITHUB_HOST: "" },
+        outcome: "success",
+      },
+      {
+        provider: "github",
+        host: "ghe.acme.dev",
+        person: { GITHUB_HOST: "ghe.acme.dev" },
+        own: { GITHUB_TOKEN: OWN },
+        outcome: "Failed",
+      },
+      {
+        provider: "gitlab",
+        host: "code.example.org",
+        person: { GITLAB_HOST: "code.example.org" },
+        own: { GITLAB_TOKEN: OWN },
+        outcome: "Failed",
+      },
+    ] as const
+    const seen: Array<unknown> = []
+    for (const each of cases) {
+      const { status, sent } = await opened(each.provider, each.host, each.person, each.own)
+      const own = sent(OWN)
+      seen.push({
+        ...each,
+        outcome: status._tag === "Done" ? status.outcome : status._tag,
+        pushes: own.pushes,
+        opened: own.calls.includes(`${each.provider}.createPullRequest`),
+        person: sent(PERSON),
+      })
+    }
+    expect(seen).toEqual(
+      cases.map((each) => {
+        const sends = each.outcome === "success"
+        return {
+          ...each,
+          pushes: sends ? [OWN] : [],
+          opened: sends,
+          person: { pushes: [], calls: [] },
+        }
+      }),
+    )
   })
 })

@@ -3,6 +3,7 @@ import { Context, Effect, Option, Redacted, Result, Schema, Stream } from "effec
 import {
   type Alias,
   BEFORE_TRUST,
+  BLOCK_ENV,
   BlockClass,
   BlockId,
   type Choice,
@@ -380,7 +381,9 @@ describe("what the compiler rejects", () => {
       () => Stream.Stream<{ readonly _tag: "CheckedOut"; readonly branch: number }, never, never>
     >().not.toExtend<Run>()
     expectTypeOf<RepositoryRef["branch"]>().toEqualTypeOf<Option.Option<string>>()
-    expectTypeOf<TaskInput["envSources"]>().toEqualTypeOf<ReadonlyMap<string, BlockId>>()
+    expectTypeOf<TaskInput["envSources"]>().toEqualTypeOf<
+      ReadonlyMap<string, BlockId | typeof BLOCK_ENV>
+    >()
   })
 
   it("findings a run gives that are not what its block finds, or from a block that finds nothing", () => {

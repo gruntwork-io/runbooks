@@ -79,6 +79,9 @@ export const BlockId = Schema.String.check(isIdWord).pipe(
 )
 export type BlockId = typeof BlockId.Type
 
+/** The source `TaskInput.envSources` gives a name from the block's own `env`. It holds a space, which no id does. */
+export const BLOCK_ENV = "the block's own env" as const
+
 export const requiredTitle = (hint: string) =>
   Schema.String.check(
     Schema.makeFilter((title: string) =>
@@ -466,7 +469,7 @@ interface TaskInputOwn<N extends string, C extends string> extends TaskReads {
   readonly cwd: string
   readonly roots: Roots
   readonly paths: { readonly [Name in N]: string }
-  readonly envSources: ReadonlyMap<string, BlockId>
+  readonly envSources: ReadonlyMap<string, BlockId | typeof BLOCK_ENV>
   readonly answer: Option.Option<C>
   readonly rendered?: RenderedOutput
   readonly findings?: Schema.Json

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Deferred, Effect, Layer, Option, Redacted, Result, Schema } from "effect"
-import { BlockId, CredentialError, defineChooser } from "@runbooks/blocks-core/contract"
+import { BLOCK_ENV, BlockId, CredentialError, defineChooser } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { CredentialEnv, CredentialValue } from "../credential/provider.ts"
 import {
@@ -546,7 +546,7 @@ describe("a run's environment", () => {
     )
   })
 
-  it("tells the run which block gave each variable a source gave, and no block for the base environment's or the block's own", async () => {
+  it("tells the run which block gave each variable a source gave, that the block's own env gave its own, a source's too, and nothing for the base environment's", async () => {
     const runbook = [
       '<Run id="first" command="first" args={["X=one", "Y=1", "OWN=first"]} />',
       '<Run id="second" command="second" args={["X=two"]} />',
@@ -560,6 +560,7 @@ describe("a run's environment", () => {
         expect(Object.fromEntries(rb.inputOf("c")?.envSources ?? [])).toEqual({
           X: blockId("second"),
           Y: blockId("first"),
+          OWN: BLOCK_ENV,
         })
       }),
     )

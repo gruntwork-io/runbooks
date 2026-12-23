@@ -1,5 +1,5 @@
 import { Redacted } from "effect"
-import type { BlockId, RunEnv } from "@runbooks/blocks-core/contract"
+import { BLOCK_ENV, type BlockId, type RunEnv } from "@runbooks/blocks-core/contract"
 import {
   DEFAULT_GITHUB_HOST,
   GITHUB_ENTERPRISE_TOKEN_ENV_VARS,
@@ -113,17 +113,24 @@ const KINDS: ReadonlyArray<Kind> = [
   { provider: "gitlab", names: TOKEN_NAMES.gitlab, hosts: GITLAB_HOSTS, binding: gitlabBinding },
 ]
 
+type EnvSources = ReadonlyMap<string, BlockId | typeof BLOCK_ENV>
+
 const tokenOf = (
   { provider, names, hosts, binding: bindingOf }: Kind,
   env: RunEnv,
-  envSources: ReadonlyMap<string, BlockId>,
+  envSources: EnvSources,
 ): VariablesToken | undefined => {
   const variable = names.find((name) => given(env, name) !== undefined)
   const token = variable === undefined ? undefined : given(env, variable)
   const binding = bindingOf(env)
   if (variable === undefined || token === undefined || binding === undefined) return undefined
   const source = envSources.get(variable)
-  const found = { provider, variable, token: Redacted.make(token), source }
+  const found = {
+    provider,
+    variable,
+    token: Redacted.make(token),
+    source: source === BLOCK_ENV ? undefined : source,
+  }
   if ("none" in binding)
     return { ...found, host: undefined, isFor: `for no host, as ${binding.none}` }
   const before =
@@ -152,7 +159,7 @@ const tokenOf = (
 
 export const variablesTokens = (
   env: RunEnv,
-  envSources: ReadonlyMap<string, BlockId>,
+  envSources: EnvSources,
 ): ReadonlyArray<VariablesToken> =>
   KINDS.flatMap((kind) => {
     const found = tokenOf(kind, env, envSources)

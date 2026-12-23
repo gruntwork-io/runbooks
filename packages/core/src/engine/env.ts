@@ -1,5 +1,6 @@
 import { Effect, Redacted, Result } from "effect"
 import {
+  BLOCK_ENV,
   type BlockId,
   type CredentialError,
   type RunEnv,
@@ -238,9 +239,8 @@ export const buildRunEnv = Effect.fnUntraced(function* ({
     (name) => sensitive.has(name),
   )
   if (tooLarge !== undefined) return yield* Effect.fail(tooLarge)
-  const givenBy: ReadonlyMap<string, BlockId> = new Map(
-    [...setBy].filter(([name]) => !Object.hasOwn(own, name)),
-  )
+  const givenBy = new Map<string, BlockId | typeof BLOCK_ENV>(setBy)
+  for (const name of Object.keys(own)) givenBy.set(name, BLOCK_ENV)
   return { env: built, conflicts, givenBy }
 })
 

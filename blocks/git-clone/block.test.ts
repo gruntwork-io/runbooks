@@ -5,7 +5,7 @@ import * as nodeOs from "node:os"
 import * as nodePath from "node:path"
 import { Deferred, Effect, Exit, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { BlockId, defineTask, TaskFailed } from "@runbooks/blocks-core/contract"
+import { BLOCK_ENV, BlockId, defineTask, TaskFailed } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { registryProblems } from "@runbooks/blocks-core/registry"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
@@ -5293,6 +5293,110 @@ describe("a forge's token among the run's variables", () => {
   })
 })
 
+describe("a person's own forge token, under a host the block's own env names", () => {
+  const sent = async (url: string, person: Record<string, string>, own: Record<string, string>) => {
+    const { status, spawns } = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${url}" env={${JSON.stringify(own)}} />`,
+      (s) => Effect.map(s.run("c"), (ended) => ({ status: ended, spawns: s.spawns })),
+      { remotes: { [url]: { files: ["README.md"] } } },
+      { env: person },
+    )
+    expect(status).toEqual({ _tag: "Done", outcome: "success" })
+    return {
+      headers: [
+        ...new Set(
+          spawns.flatMap(({ env }) =>
+            configOf(env).flatMap(([key, value]) =>
+              key.endsWith(".extraHeader") && value !== ""
+                ? [atob(value.replace(/^Authorization: Basic /, ""))]
+                : [],
+            ),
+          ),
+        ),
+      ],
+      token: JSON.stringify(spawns).includes(TOKEN),
+    }
+  }
+
+  it("sends it to no host GITHUB_HOST, GH_HOST or GITLAB_HOST names there, and to no host it moves to when the block blanks the person's host", async () => {
+    const cases = [
+      {
+        url: "https://ghe.acme.dev/acme/infra.git",
+        person: { GITHUB_TOKEN: TOKEN },
+        own: { GITHUB_HOST: "ghe.acme.dev" },
+      },
+      {
+        url: "https://acme.ghe.com/acme/infra.git",
+        person: { GITHUB_TOKEN: TOKEN },
+        own: { GH_HOST: "acme.ghe.com" },
+      },
+      {
+        url: "https://other.ghe.com/acme/infra.git",
+        person: { GITHUB_TOKEN: TOKEN, GH_HOST: "acme.ghe.com" },
+        own: { GH_HOST: "other.ghe.com" },
+      },
+      {
+        url: "https://code.example.org/acme/infra.git",
+        person: { GITLAB_TOKEN: TOKEN },
+        own: { GITLAB_HOST: "code.example.org" },
+      },
+      {
+        url: REPO_URL,
+        person: { GITHUB_TOKEN: TOKEN, GITHUB_HOST: "ghe.acme.dev" },
+        own: { GITHUB_HOST: "" },
+      },
+      {
+        url: "https://gitlab.com/acme/infra.git",
+        person: { GITLAB_TOKEN: TOKEN, GITLAB_HOST: "code.example.org" },
+        own: { GITLAB_HOST: "" },
+      },
+    ]
+    const seen = []
+    for (const { url, person, own } of cases)
+      seen.push({ url, person, own, ...(await sent(url, person, own)) })
+    expect(seen).toEqual(cases.map((each) => ({ ...each, headers: [], token: false })))
+  })
+
+  it("sends a token the block's own env gives to the host it names there, or to github.com when it blanks the person's GITHUB_HOST, and never to the person's host", async () => {
+    const cases = [
+      {
+        url: "https://ghe.acme.dev/acme/infra.git",
+        person: {},
+        own: { GITHUB_TOKEN: TOKEN, GITHUB_HOST: "ghe.acme.dev" },
+        headers: [`x-access-token:${TOKEN}`],
+      },
+      {
+        url: "https://code.example.org/acme/infra.git",
+        person: { GITHUB_TOKEN: "fake-person-token-0e41" },
+        own: { GITLAB_TOKEN: TOKEN, GITLAB_HOST: "code.example.org" },
+        headers: [`oauth2:${TOKEN}`],
+      },
+      {
+        url: REPO_URL,
+        person: { GITHUB_HOST: "ghe.acme.dev" },
+        own: { GITHUB_TOKEN: TOKEN, GITHUB_HOST: "" },
+        headers: [`x-access-token:${TOKEN}`],
+      },
+      {
+        url: "https://ghe.acme.dev/acme/infra.git",
+        person: { GITHUB_HOST: "ghe.acme.dev" },
+        own: { GITHUB_TOKEN: TOKEN },
+        headers: [],
+      },
+      {
+        url: "https://code.example.org/acme/infra.git",
+        person: { GITLAB_HOST: "code.example.org" },
+        own: { GITLAB_TOKEN: TOKEN },
+        headers: [],
+      },
+    ]
+    const seen = []
+    for (const { url, person, own } of cases)
+      seen.push({ url, person, own, headers: (await sent(url, person, own)).headers })
+    expect(seen).toEqual(cases)
+  })
+})
+
 describe("a resumed GitClone's check (checkResumed)", () => {
   const WORKING = "/work/s-1"
   const FOLDER = `${WORKING}/infra`
@@ -5511,6 +5615,7 @@ describe("a clone or a push the host refused access to", () => {
     readonly credential?: { readonly provider: string; readonly host: string }
     readonly url?: string
     readonly keepsFolder?: true
+    readonly sources?: Record<string, BlockId | typeof BLOCK_ENV>
   }
 
   const failed = async (operation: "clone" | "push", stderr: string, given: Given = {}) => {
@@ -5553,7 +5658,7 @@ describe("a clone or a push the host refused access to", () => {
       sensitive: { values: new Set(), outputs: new Map() },
       files: new Map(),
       fileBytes: new Map(),
-      envSources: new Map(),
+      envSources: new Map(Object.entries(given.sources ?? {})),
       answer,
     })
     const exit = (answer: Option.Option<"seed">) =>
@@ -5625,6 +5730,31 @@ describe("a clone or a push the host refused access to", () => {
     expect(missing.message).toContain("answered that the repository wasn't found")
     expect(login.credential).toBeUndefined()
     expect(missing.credential).toBeUndefined()
+  })
+
+  it("tells a token the block's own env gave to be replaced there and links no block, where a sign-in block's is signed in again and linked", async () => {
+    const refused = (stderr: string, source: BlockId | typeof BLOCK_ENV) =>
+      Promise.all(
+        (["clone", "push"] as const).map((operation) =>
+          failed(operation, stderr, {
+            env: { GITHUB_TOKEN: TOKEN },
+            sources: { GITHUB_TOKEN: source },
+          }),
+        ),
+      )
+    for (const each of await refused(BAD_LOGIN, BLOCK_ENV)) {
+      expect(each.message).toContain("Give this block a new GITHUB_TOKEN")
+      expect(each.message).not.toContain(BLOCK_ENV)
+      expect(each.credential).toBeUndefined()
+    }
+    for (const each of await refused(FORBIDDEN, BLOCK_ENV)) {
+      expect(each.message).toContain("it accepted the token in GITHUB_TOKEN")
+      expect(each.credential).toBeUndefined()
+    }
+    for (const each of await refused(BAD_LOGIN, blockId("github"))) {
+      expect(each.message).toContain("Sign in again")
+      expect(each.credential).toEqual({ block: blockId("github"), kind: "accessDenied" })
+    }
   })
 
   it("adds nothing for a host that was sent no token, for a failure that isn't one of access, or for an SSH URL", async () => {
