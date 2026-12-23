@@ -3,9 +3,9 @@ import type { Document } from "yaml"
 import { FieldType } from "@runbooks/blocks-core/form"
 import { nearest } from "../../document/nearest.ts"
 import { codePointName, YAML_READ_OTHERWISE } from "../../document/invisible.ts"
-import { nodeAt, parseYaml, yamlData } from "../../document/yamlData.ts"
+import { nodeAt, yamlData } from "../../document/yamlData.ts"
 import { bugInRunbooksError } from "../../errors/bug.ts"
-import { readAsGoYaml, Unquoted } from "./goYaml.ts"
+import { parseForGoYaml, readAsGoYaml, Unquoted } from "./goYaml.ts"
 import { parseOptionsReference } from "./options.ts"
 import { said, saidInCode } from "./said.ts"
 
@@ -483,19 +483,23 @@ function readOtherwise(character: string): string {
 export function parseConfigText(
   text: string,
 ): Result.Result<ParsedConfig, Arr.NonEmptyReadonlyArray<FileProblem>> {
-  const { doc, lines, problems } = parseYaml(text)
+  const { doc, lines, problems, text: parsed } = parseForGoYaml(text)
   const inText = (offset: number) => {
     const { line, col } = lines.linePos(offset)
     return { line, column: col }
   }
+  const inFile = (offset: number) => {
+    const before = text.slice(0, offset).split("\n")
+    return { line: before.length, column: (before.at(-1)?.length ?? 0) + 1 }
+  }
   const other = YAML_READ_OTHERWISE.exec(text)
   if (other !== null)
-    return Result.fail([{ ...inText(other.index), message: readOtherwise(other[0]) }])
+    return Result.fail([{ ...inFile(other.index), message: readOtherwise(other[0]) }])
   const directive = DIRECTIVE.exec(text)
   if (directive !== null)
     return Result.fail([
       {
-        ...inText(directive[0].length - 1),
+        ...inFile(directive[0].length - 1),
         message: "It starts with a `%` directive, and Runbooks reads none: take it out.",
       },
     ])
@@ -505,9 +509,9 @@ export function parseConfigText(
     message: `${reason}.`,
   }))
   if (Arr.isReadonlyArrayNonEmpty(unparsed)) return Result.fail(unparsed)
-  const unread = readAsGoYaml(doc, text)
-  if (unread !== undefined)
-    return Result.fail([{ ...inText(unread.offset), message: unread.message }])
+  const unread = readAsGoYaml(doc, parsed)
+  if (Arr.isReadonlyArrayNonEmpty(unread))
+    return Result.fail(Arr.map(unread, ({ offset, message }) => ({ ...inText(offset), message })))
   const data = yamlData(doc)
   if (Result.isFailure(data))
     return Result.fail([{ ...inText(data.failure.offset), message: data.failure.message }])
