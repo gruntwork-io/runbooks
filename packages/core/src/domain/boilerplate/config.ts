@@ -3,6 +3,7 @@ import { FieldType } from "@runbooks/blocks-core/form"
 import { nearest } from "../../document/nearest.ts"
 import { nodeAt, parseYaml, yamlData } from "../../document/yamlData.ts"
 import { bugInRunbooksError } from "../../errors/bug.ts"
+import { readAsGoYaml, Unquoted } from "./goYaml.ts"
 import { parseOptionsReference } from "./options.ts"
 import { said, saidInCode } from "./said.ts"
 
@@ -46,12 +47,14 @@ function writtenType(value: unknown): string {
   if (value === null || value === undefined || value === "") return "empty"
   if (typeof value === "string") return `\`${saidInCode(value)}\``
   if (Array.isArray(value)) return "a list"
+  if (value instanceof Unquoted) return `\`${saidInCode(value.source)}\``
   if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint")
     return `\`${String(value)}\``
   return "a map"
 }
 
 function quoteHint(value: unknown): string {
+  if (value instanceof Unquoted) return `: write it in quotes, as "${said(value.source)}"`
   return typeof value === "number" || typeof value === "boolean" || typeof value === "bigint"
     ? `: write it in quotes, as "${String(value)}"`
     : ""
@@ -65,7 +68,10 @@ type Found = Array<{ readonly path: ReadonlyArray<PropertyKey>; readonly issue: 
 
 export function nameProblem(raw: unknown): ConfigProblem | undefined {
   if (Predicate.isString(raw)) return undefined
-  return typeof raw === "number" || typeof raw === "boolean" || typeof raw === "bigint"
+  return raw instanceof Unquoted ||
+    typeof raw === "number" ||
+    typeof raw === "boolean" ||
+    typeof raw === "bigint"
     ? { path: ["name"], message: notText("the `name` of a variable", raw) }
     : { path: [], message: VARIABLE_NEEDS_A_NAME }
 }
@@ -472,6 +478,7 @@ export function parseConfigText(
     const { line, col } = lines.linePos(offset)
     return { line, column: col }
   }
+  readAsGoYaml(doc)
   const data = yamlData(doc)
   if (Result.isFailure(data))
     return Result.fail([{ ...inText(data.failure.offset), message: data.failure.message }])

@@ -239,6 +239,18 @@ describe("a boilerplate config's form", () => {
     expect(spec.fields.at(-1)).toMatchObject({ name: "Whole", description: "fine" })
   })
 
+  it("reads a fence's unquoted values as YAML 1.2, not as Boilerplate reads a file's", () => {
+    const { spec, problems } = read(
+      "variables:\n  - name: 1_000\n    description: 2001-12-14\n  - name: B\n    order: 1e3\n  - name: C\n    order: 1_0\n",
+    )
+    expect(problems.map(({ path: at }) => at)).toEqual([["variables", 2, "order"]])
+    expect(spec.fields.map(({ name, description }) => [name, description])).toEqual([
+      ["1_000", "2001-12-14"],
+      ["C", ""],
+      ["B", ""],
+    ])
+  })
+
   it("takes leniently what the docs say it takes: no type, which is string, and any validation", () => {
     const { spec, problems } = read(
       [

@@ -1,0 +1,128 @@
+import { type Document, isMap, isScalar, isSeq } from "yaml"
+
+/** An unquoted value go-yaml reads as a number or a date, as it is written. */
+export class Unquoted {
+  readonly source: string
+  constructor(source: string) {
+    this.source = source
+  }
+}
+
+const INTEGER = /^([-+]?)(0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|0[0-7]*|[1-9][0-9]*)$/
+const FLOAT = /^[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?$/
+const DATE =
+  /^(\d{4})-(\d{1,2})-(\d{1,2})(?:(?:[Tt](\d{1,2}):(\d{1,2}):(\d{1,2})(?:[.,]\d+)?(?:Z|[-+](\d{2}):(\d{2})))| +(\d{1,2}):(\d{1,2}):(\d{1,2})(?:[.,]\d+)?)?$/
+
+const MOST_SIGNED = 2n ** 63n - 1n
+const MOST_UNSIGNED = 2n ** 64n - 1n
+
+/** A whole number go-yaml holds as one: an int64, or with no sign a uint64. It takes a sign after a lowercase `0b` or `0o` too. */
+const wholeNumber = (plain: string): bigint | undefined => {
+  const [, sign, digits] = INTEGER.exec(plain.replace(/^0([bo])([-+])/, "$20$1")) ?? []
+  // BigInt takes quadratic time, so a number too long to fit never reaches it.
+  if (digits === undefined || digits.replace(/^0[xXbBoO]?0*/, "").length > 64) return undefined
+  const size = BigInt(/^0[0-7]/.test(digits) ? `0o${digits.slice(1)}` : digits)
+  const value = sign === "-" ? -size : size
+  const most = sign === "" ? MOST_UNSIGNED : MOST_SIGNED
+  return value >= -MOST_SIGNED - 1n && value <= most ? value : undefined
+}
+
+const integerIn = (source: string): number | undefined => {
+  const value = wholeNumber(source.replaceAll("_", ""))
+  return value !== undefined && value <= MOST_SIGNED ? Number(value) : undefined
+}
+
+const isDate = (source: string): boolean => {
+  const parts = DATE.exec(source)
+  if (parts === null) return false
+  const [
+    year = 0,
+    month = 0,
+    day = 0,
+    hour = 0,
+    minute = 0,
+    second = 0,
+    zoneHour = 0,
+    zoneMinute = 0,
+    spacedHour = 0,
+    spacedMinute = 0,
+    spacedSecond = 0,
+  ] = parts.slice(1).map((part) => Number(part ?? 0))
+  const at = new Date(0)
+  at.setUTCFullYear(year, month - 1, day)
+  return (
+    at.getUTCMonth() === month - 1 &&
+    at.getUTCDate() === day &&
+    Math.max(hour, spacedHour) < 24 &&
+    Math.max(minute, spacedMinute) < 60 &&
+    Math.max(second, spacedSecond) < 60 &&
+    zoneHour <= 24 &&
+    zoneMinute <= 60
+  )
+}
+
+const isNumber = (source: string): boolean => {
+  if (!/^[-+.0-9]/.test(source)) return false
+  if (source.startsWith(".") && /(?<![0-9])_|_(?![0-9])/.test(source)) return false
+  const plain = source.replaceAll("_", "")
+  return wholeNumber(plain) !== undefined || (FLOAT.test(plain) && Number.isFinite(Number(plain)))
+}
+
+const reread = (node: unknown, numberOrDate: (source: string) => unknown): void => {
+  if (!isScalar(node) || node.type !== "PLAIN" || node.tag !== undefined) return
+  const { source, value } = node
+  if (source === undefined) return
+  if (isNumber(source) || isDate(source)) node.value = numberOrDate(source)
+  // A number to YAML 1.2 alone is text to go-yaml. `.inf` and `.nan` are numbers to both.
+  else if (typeof value === "number")
+    node.value = Number.isFinite(value) || /\d/.test(source) ? source : new Unquoted(source)
+}
+
+const asText = (node: unknown): void => {
+  if (isSeq(node)) return node.items.forEach(asText)
+  reread(node, (source) => new Unquoted(source))
+}
+
+const asInteger = (node: unknown): void =>
+  reread(node, (source) => integerIn(source) ?? new Unquoted(source))
+
+type Reading = (node: unknown) => void
+
+const VARIABLE: Readonly<Record<string, Reading>> = {
+  name: asText,
+  description: asText,
+  order: asInteger,
+}
+
+const eachOf =
+  (settings: Readonly<Record<string, Reading>>): Reading =>
+  (list) => {
+    if (!isSeq(list)) return
+    for (const entry of list.items)
+      if (isMap(entry))
+        for (const { key, value } of entry.items)
+          if (isScalar(key) && Object.hasOwn(settings, String(key.value)))
+            settings[String(key.value)]?.(value)
+  }
+
+const SETTINGS: Readonly<Record<string, Reading>> = {
+  variables: eachOf(VARIABLE),
+  dependencies: eachOf({
+    name: asText,
+    "template-url": asText,
+    "output-folder": asText,
+    skip: asText,
+    for_each: asText,
+    for_each_reference: asText,
+    var_files: asText,
+    variables: eachOf(VARIABLE),
+  }),
+  skip_files: eachOf({ path: asText, not_path: asText, if: asText }),
+}
+
+export const readAsGoYaml = (doc: Document): void => {
+  if (!isMap(doc.contents)) return
+  for (const { key, value } of doc.contents.items)
+    if (isScalar(key) && Object.hasOwn(SETTINGS, String(key.value)))
+      SETTINGS[String(key.value)]?.(value)
+}

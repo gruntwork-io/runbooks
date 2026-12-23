@@ -431,6 +431,27 @@ describe("Template's contract", () => {
     ])
   })
 
+  it("sorts its fields by an `order` as Boilerplate reads the number", async () => {
+    const written = { ten: "1_0", nine: "9", eight: "010", three: "0b11" }
+    const names = await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) =>
+        Effect.map(s.view("vpc"), (view) => (asTask(view).fields ?? []).map(({ name }) => name)),
+      {
+        files: {
+          "templates/vpc/boilerplate.yml": [
+            "variables:",
+            ...Object.entries(written).flatMap(([name, order]) => [
+              `  - name: ${name}`,
+              `    order: ${order}`,
+            ]),
+          ].join("\n"),
+        },
+      },
+    )
+    expect(names).toEqual(["three", "eight", "nine", "ten"])
+  })
+
   it("shows a variable whose default is 64 KB of `{{`, never closed, as written, in one pass over it", async () => {
     const text = "{{".repeat(32 * 1024)
     const began = performance.now()
@@ -3063,6 +3084,22 @@ describe("a Template that takes files from outside the runbook's folder", () => 
       ["badFile", `/rb/${folder}/boilerplate.yml`, { line: 4, column: 5 }, refused(url), undefined],
     ])
   })
+
+  it.each(["1_000.5", "2001-12-14T10:00:00Z"])(
+    "refuses an unquoted template-url that Boilerplate reads as no text, %s",
+    async (url) => {
+      const errors = await errorsOn('<Template id="live" path="templates/t" />', {
+        "templates/t/boilerplate.yml": `dependencies:\n  - name: s\n    template-url: ${url}\n    output-folder: d\n`,
+      })
+      expect(errors.map((e) => [e.code, e.location.span.start.line, e.message])).toEqual([
+        [
+          "badProp",
+          3,
+          `The YAML in templates/t/boilerplate.yml isn't valid: the \`template-url\` of the dependency "s" must be text, not \`${url}\`: write it in quotes, as "${url}".`,
+        ],
+      ])
+    },
+  )
 
   it("says which clone a dependency with no name reads", async () => {
     const errors = await errorsOn('<Template id="live" path="templates/t" />', {
