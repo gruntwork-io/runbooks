@@ -19,6 +19,7 @@ export interface WindowCommands {
   readonly setPalette: (open: boolean) => void
   readonly menu: Store<boolean>
   readonly setMenu: (open: boolean) => void
+  readonly themeAsked: ReturnType<typeof makeStore<boolean>>
   readonly openFromUrl: Store<boolean>
   readonly setOpenFromUrl: (open: boolean) => void
   readonly settings: SettingsStore
@@ -37,6 +38,11 @@ export function makeWindowCommands(
 ): WindowCommands {
   const palette = makeStore(false)
   const menu = makeStore(false)
+  const themeAsked = makeStore(false)
+  const setMenu = (open: boolean) => {
+    if (!open) themeAsked.set(false)
+    menu.set(open)
+  }
   const openFromUrl = makeStore(false)
   const settings = makeSettingsStore(undefined)
   const published = makeStore<Published>({
@@ -63,7 +69,10 @@ export function makeWindowCommands(
     ...published.get(),
     setPalette: palette.set,
     togglePalette: () => palette.set(!palette.get()),
-    openMenu: () => menu.set(true),
+    openMenu: () => {
+      themeAsked.set(true)
+      menu.set(true)
+    },
     setOpenFromUrl: openFromUrl.set,
     openInBrowser: (url) => void globalThis.window.open(url),
     sessions,
@@ -73,7 +82,8 @@ export function makeWindowCommands(
     palette,
     setPalette: palette.set,
     menu,
-    setMenu: menu.set,
+    setMenu,
+    themeAsked,
     openFromUrl,
     setOpenFromUrl: openFromUrl.set,
     settings,

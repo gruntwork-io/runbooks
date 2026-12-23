@@ -957,9 +957,12 @@ describe("the in-process transport", () => {
         yield* person.SendAppCommand({ command: "chooseCustomCa" })
         expect(yield* Queue.take(watched)).toEqual({ command: "installCli" })
         expect(yield* Queue.take(watched)).toEqual({ command: "chooseCustomCa" })
-        expect(yield* Effect.flip(agent.SendAppCommand({ command: "installCli" }))).toEqual(
-          new Forbidden({ command: "SendAppCommand", origin: "agent", reason: "personOnly" }),
-        )
+        yield* person.SendAppCommand({ command: "reloadRunbook" })
+        expect(yield* Queue.take(watched)).toEqual({ command: "reloadRunbook" })
+        for (const command of ["installCli", "reloadRunbook"] as const)
+          expect(yield* Effect.flip(agent.SendAppCommand({ command }))).toEqual(
+            new Forbidden({ command: "SendAppCommand", origin: "agent", reason: "personOnly" }),
+          )
         expect(yield* Effect.flip(Stream.runCollect(agent.WatchAppCommands()))).toEqual(
           new Forbidden({ command: "WatchAppCommands", origin: "agent", reason: "personOnly" }),
         )

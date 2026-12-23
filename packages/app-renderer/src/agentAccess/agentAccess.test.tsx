@@ -435,7 +435,7 @@ describe("the agent access indicator", () => {
 })
 
 describe("the Header menu's AI Agent Access… item", () => {
-  it("opens the dialog, after Custom CA Certificate… in the menu's last section, and the palette doesn't list it", async () => {
+  it("opens the dialog, after Custom CA Certificate… in the menu's last section, and from the palette on agent", async () => {
     const user = userEvent.setup()
     const main = fakeMain(
       (tag) => (tag === "ListSessions" ? [] : undefined),
@@ -479,7 +479,15 @@ describe("the Header menu's AI Agent Access… item", () => {
     expect(
       within(screen.getByRole("dialog", { name: "Command Palette" }))
         .queryAllByRole("option")
-        .map((option) => option.textContent),
-    ).not.toContain("AI Agent Access…")
+        .map((option) => option.textContent)[0],
+    ).toBe("AI Agent Access…")
+    await user.keyboard("{Enter}")
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "AI Agent Access" }) !== null).toBe(true),
+    )
+    await user.keyboard("{Escape}")
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "AI Agent Access" }) === null).toBe(true),
+    )
   })
 })

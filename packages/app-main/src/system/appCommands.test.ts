@@ -63,6 +63,7 @@ describe("the app commands the window sends", () => {
             installCli: () => ran.push("installCli"),
             uninstallCli: () => ran.push("uninstallCli"),
             closeRunbook: () => ran.push("closeRunbook"),
+            reloadRunbook: () => ran.push("reloadRunbook"),
           },
           (line) => logged.push(line),
         )
@@ -78,12 +79,19 @@ describe("the app commands the window sends", () => {
           "uninstallCli",
           "chooseCustomCa",
           "closeRunbook",
+          "reloadRunbook",
         ] as const)
           yield* page.SendAppCommand({ command })
-        yield* until(() => ran.length === 4)
+        yield* until(() => ran.length === 5)
       }).pipe(Effect.scoped, Effect.provide(engine())),
     )
-    expect(ran).toEqual(["installCli", "uninstallCli", "chooseCustomCa", "closeRunbook"])
+    expect(ran).toEqual([
+      "installCli",
+      "uninstallCli",
+      "chooseCustomCa",
+      "closeRunbook",
+      "reloadRunbook",
+    ])
     expect(logged).toEqual(["Main could not run openRunbook: Error: no window"])
   })
 })
@@ -157,6 +165,7 @@ describe("Close Runbook after a switch", () => {
               openRunbook: () => {},
               installCli: () => {},
               uninstallCli: () => {},
+              reloadRunbook: () => {},
               closeRunbook: () => {
                 closes++
                 void run(action)

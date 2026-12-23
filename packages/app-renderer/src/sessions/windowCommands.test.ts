@@ -72,38 +72,46 @@ describe("the sessions package's window commands", () => {
     expect(heard).toEqual(["switch"])
   })
 
-  it("are the Header menu's Session section: Switch Session… always, Rename Session, Reset Session and Close Runbook while a runbook is open", () => {
+  it("are Reload and Close Runbook in the Header menu's Runbook section, the others in its Session section, all but Switch Session… off with no runbook open", () => {
     const listed = (commands: ReturnType<typeof windowCommands>) =>
       commands
         .commands(commands.now())
         .flatMap((command) =>
-          command._tag === "Action" && command.headerMenu === "Session"
+          command._tag === "Action" &&
+          (command.headerMenu === "Session" ||
+            command.id === "reloadRunbook" ||
+            command.id === "closeRunbook")
             ? [[command.label, command.headerMenu, command.disabled === true]]
             : [],
         )
     expect(listed(windowCommands())).toEqual([
+      ["Reload", "Runbook", true],
       ["Switch Session…", "Session", false],
       ["Rename Session", "Session", true],
       ["Reset Session", "Session", true],
-      ["Close Runbook", "Session", true],
+      ["Close Runbook", "Runbook", true],
     ])
     expect(listed(withRunbook())).toEqual([
+      ["Reload", "Runbook", false],
       ["Switch Session…", "Session", false],
       ["Rename Session", "Session", false],
       ["Reset Session", "Session", false],
-      ["Close Runbook", "Session", false],
+      ["Close Runbook", "Runbook", false],
     ])
   })
 
-  it("are window commands main sends, which the palette doesn't list", () => {
-    const commands = windowCommands()
-    const ours = commands
-      .commands(commands.now())
-      .filter((command) => SESSION_COMMANDS.includes(command.id))
-    expect(ours.map((command) => command.id)).toEqual(SESSION_COMMANDS)
-    expect(ours.map((command) => command._tag === "Action" && command.unlisted)).toEqual(
-      SESSION_COMMANDS.map(() => true),
-    )
+  it("are window commands main sends, which the palette lists, but for those that need a runbook with none open", () => {
+    const unlisted = (commands: ReturnType<typeof windowCommands>) =>
+      commands
+        .commands(commands.now())
+        .filter((command) => SESSION_COMMANDS.includes(command.id))
+        .map((command) => [command.id, command._tag === "Action" && command.unlisted === true])
+    expect(unlisted(windowCommands())).toEqual([
+      ["switchSession", false],
+      ["renameSession", true],
+      ["resetSession", true],
+    ])
+    expect(unlisted(withRunbook())).toEqual(SESSION_COMMANDS.map((id) => [id, false]))
     expect(
       SESSION_COMMANDS.filter((id) => !WINDOW_COMMANDS.some((command) => command === id)),
     ).toEqual([])

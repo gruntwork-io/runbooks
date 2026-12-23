@@ -2184,7 +2184,7 @@ describe("GitPullRequest's run", () => {
       "GitHub at github.com: its certificate isn't signed by an authority Runbooks trusts.",
     )
     expect(untrusted).toContain(
-      "Add your organization's CA certificate with Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux, or install it in the system's trust store,",
+      "Add your organization's CA certificate with Custom CA Certificate…, in the Menu at the top right of the window, or install it in the system's trust store,",
     )
     expect(untrusted).toMatch(/then run this block again with Branch Name runbook\/\d+\./)
     expect(untrusted).toEndWith(
@@ -2342,7 +2342,7 @@ describe("GitPullRequest's run", () => {
         { values: { branchName: "add-vpc" }, trust },
       )
       expect(result.failure).toBe(
-        "GitHub at github.com: its certificate isn't signed by an authority Runbooks trusts. Add your organization's CA certificate with Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux, then run this block again with Branch Name add-vpc. If you install it in the system's trust store instead, restart Runbooks: it couldn't read the store again (the read didn't finish in time). Error: unable to get local issuer certificate (UNABLE_TO_GET_ISSUER_CERT_LOCALLY)",
+        "GitHub at github.com: its certificate isn't signed by an authority Runbooks trusts. Add your organization's CA certificate with Custom CA Certificate…, in the Menu at the top right of the window, then run this block again with Branch Name add-vpc. If you install it in the system's trust store instead, restart Runbooks: it couldn't read the store again (the read didn't finish in time). Error: unable to get local issuer certificate (UNABLE_TO_GET_ISSUER_CERT_LOCALLY)",
       )
       expect(counted.reads).toBe(1)
       expect(result.opened).toHaveLength(1)

@@ -19,7 +19,7 @@ If Runbooks can't save the session, as when the disk is full or another program 
 
 Every session has a name made of an adjective and a noun, such as `elegant-elephant`. The title bar shows it after the runbook's name. In a window at least 1250 pixels wide, the name is labelled **Session**, and a count after it says [how far through the runbook you are](/authoring/blocks/#progress). A narrower window shows neither the label nor the count, only the progress bar along the title bar's bottom edge. The window title starts with the session's name too, then the runbook's, as in `elegant-elephant - Deploy the service - Gruntwork Runbooks`.
 
-A runbook's name is the `title` in its [front matter](/authoring/runbook-structure/#front-matter), if it sets one, and otherwise the name of the folder its `runbook.mdx` is in. A remote runbook at the root of its repository, with no title, is named after the repository. Hover over a title to see the folder's name and the runbook's path. A name with an invisible character in it, a line break or a tab shows each one as a mark that names it, such as `U+200B`, so none can hide or reorder what the name says. The button before the runbook's name copies the full path of its file: for a remote runbook, the file in its temporary clone. A window zoomed in until the page is narrower than 768 pixels shows only the session's part of the title bar, and no **Menu**. To reach the **Menu** again, widen the window or choose **View > Actual Size**.
+A runbook's name is the `title` in its [front matter](/authoring/runbook-structure/#front-matter), if it sets one, and otherwise the name of the folder its `runbook.mdx` is in. A remote runbook at the root of its repository, with no title, is named after the repository. Hover over a title to see the folder's name and the runbook's path. A name with an invisible character in it, a line break or a tab shows each one as a mark that names it, such as `U+200B`, so none can hide or reorder what the name says. The button before the runbook's name copies the full path of its file: for a remote runbook, the file in its temporary clone. A window zoomed in until the page is narrower than 768 pixels shows only the session's part of the title bar, and no **Menu**. To reach the **Menu** again, widen the window or press **Cmd+0** or **Ctrl+0**.
 
 The copy button before the session's name copies it. The folder button after the name opens the session's directory in your file manager. It is the session's directory for every runbook, including a remote one, whose temporary clone it does not point to. If the directory can't be opened, as when it has been deleted or the file manager does not answer within 10 seconds, the button says why. Right-click it, or focus it and press the menu key or **Shift+F10**, to copy the directory's path as a path copy button does. The copy button before the runbook's name copies the runbook's path. Each copy button says when it has copied, and if it couldn't, why not.
 
@@ -29,7 +29,7 @@ Runbooks picks the name when it creates the session, and the session keeps it un
 
 ### Renaming a session
 
-Click the name in the title bar, or choose **File > Rename Session…** or **Rename Session** in the app's menu. Type the new name and press <kbd>Enter</kbd>. Press <kbd>Esc</kbd> or click elsewhere to keep the name as it was.
+Click the name in the title bar, or choose **Rename Session** from the **Menu** or the command palette. Type the new name and press <kbd>Enter</kbd>. Press <kbd>Esc</kbd> or click elsewhere to keep the name as it was.
 
 A name follows these rules:
 
@@ -102,10 +102,10 @@ Which session opens depends on how you launch Runbooks:
 | Launch | What opens |
 |--------|------------|
 | The app started with `SOURCE` on its command line (`runbooks open SOURCE`) | `SOURCE`, in its most recent session. A runbook you have not opened before gets a new one. |
-| **File > Open Runbook…** | The runbook you pick, in its most recent session, in place of the one the window shows. |
+| **Open Runbook…** | The runbook you pick, in its most recent session, in place of the one the window shows. |
 | The app started with no source | The session last launched from the directory it started in. Started from no directory, as from the dock, a shortcut or your home directory, the session used most recently. The welcome screen when there is none. |
 
-A runbook that is open already isn't opened again, whichever launch names it: a second `runbooks open SOURCE`, a double-click, a drop, **File > Open Runbook…** or **Open from URL…**. Runbooks reads the file, and when an open session holds the runbook as the file is now, the window shows that session as you left it and no other session starts. When you changed the file since the session read it, or wrote another file over its path, the file opens in a new session of its own that reads the file as it is. You [trust](/authoring/opening-runbooks/#trusting-a-runbook) it as you trust any runbook that changed, and the first session stays open as it was. In a session that is already open, a save of the runbook reloads it only in [watch mode](/commands/watch/) or when you choose **View > Reload**, which asks you to trust it again if it changed, and a change to a file a block names shows that block's "Script changed" notice, as watch mode's page describes. A session an AI agent opened is the agent's, so the runbook opens in a session of its own beside it.
+A runbook that is open already isn't opened again, whichever launch names it: a second `runbooks open SOURCE`, a double-click, a drop, **Open Runbook…** or **Open from URL…**. Runbooks reads the file, and when an open session holds the runbook as the file is now, the window shows that session as you left it and no other session starts. When you changed the file since the session read it, or wrote another file over its path, the file opens in a new session of its own that reads the file as it is. You [trust](/authoring/opening-runbooks/#trusting-a-runbook) it as you trust any runbook that changed, and the first session stays open as it was. In a session that is already open, a save of the runbook reloads it only in [watch mode](/commands/watch/) or when you choose **Reload**, which asks you to trust it again if it changed, and a change to a file a block names shows that block's "Script changed" notice, as watch mode's page describes. A session an AI agent opened is the agent's, so the runbook opens in a session of its own beside it.
 
 A session you finished the runbook in is never what opens: its runbook opens in another session, as [Finishing a session](#finishing-a-session) describes.
 
@@ -115,7 +115,7 @@ If a resumed session's directory has been deleted, Runbooks makes it again, empt
 
 ## Resetting a session
 
-Choose **File > Reset Session**, or **Reset Session** in the app's menu, to start the open runbook over. Its blocks go back to their initial state, and scripts run in an empty directory.
+Choose **Reset Session** from the **Menu** or the command palette to start the open runbook over. Its blocks go back to their initial state, and scripts run in an empty directory.
 
 A reset replaces the session with a new one, so the name in the title bar changes. The runbook resumes the new session from then on. If a script is running, or Runbooks can't check whether one is, it asks before it starts over, since the reset stops the script.
 
@@ -135,7 +135,7 @@ Switching to a finished session doesn't make it the one the runbook opens in: it
 
 ## Switching sessions
 
-Choose **File > Switch Session…**, or **Switch Session…** in the app's menu, to see the saved sessions. They are grouped by runbook, the open runbook first, and each shows when it was last used. A session you [finished the runbook in](#finishing-a-session) has a **Finished** label. Type in the filter box to narrow the list by session name or runbook.
+Choose **Switch Session…** from the **Menu** or the command palette to see the saved sessions. They are grouped by runbook, the open runbook first, and each shows when it was last used. A session you [finished the runbook in](#finishing-a-session) has a **Finished** label. Type in the filter box to narrow the list by session name or runbook.
 
 Click a session to open its runbook in it. Its blocks and directory come back as [Resuming a session](#resuming-a-session) describes. A session whose runbook file has been deleted is listed but can't be opened, unless it is still open. So is a session of a remote runbook once Runbooks has quit, since it deletes its clones then. Two open sessions can't be switched to: the one on screen, labelled **On screen**, and one an AI agent has open, labelled **Open in an AI agent**. A session that is open behind the one on screen, as after you open a second runbook from the file manager, can be: it comes back as you left it, with any script in it still running.
 
@@ -145,7 +145,7 @@ If the session you click is being opened right now, as when an agent opens its r
 
 ## Recent sessions
 
-**File > Open Recent** lists the ten sessions you used last, the most recent first, each as its runbook's name and the session's name. Choose one to open it as **Switch Session…** does, in place of the open one, and Runbooks asks first if a script is running, or can't check whether one is, since opening it stops the script. A session whose runbook file has been deleted isn't listed. The welcome screen lists the same sessions under **Recent sessions**. Runbooks also tells the operating system each time you open a runbook, so the Dock menu on macOS and the taskbar's jump list on Windows list it, and choosing it there opens the runbook in its most recent session, as [Opening Runbooks](/authoring/opening-runbooks/) says. They list a `.mdx` file only, since the app is registered for no other, and not a runbook opened from a URL.
+The welcome screen lists the ten sessions you used last under **Recent sessions**, the most recent first, each as its runbook's name and the session's name. Choose one to open it as **Switch Session…** does, in place of the open one, and Runbooks asks first if a script is running, or can't check whether one is, since opening it stops the script. A session whose runbook file has been deleted isn't listed. On macOS, **File > Open Recent** lists the same sessions. Runbooks also tells the operating system each time you open a runbook, so the Dock menu on macOS and the taskbar's jump list on Windows list it, and choosing it there opens the runbook in its most recent session, as [Opening Runbooks](/authoring/opening-runbooks/) says. They list a `.mdx` file only, since the app is registered for no other, and not a runbook opened from a URL.
 
 ## The session's history
 

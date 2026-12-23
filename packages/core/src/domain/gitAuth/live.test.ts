@@ -189,7 +189,7 @@ describe("the app's git provider", () => {
       "GitLab at https://gitlab.com: its certificate isn't signed by an authority Runbooks trusts.",
     )
     expect(untrusted.message).toContain(
-      `Add your organization's CA certificate with Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux`,
+      `Add your organization's CA certificate with Custom CA Certificate…, in the Menu at the top right of the window`,
     )
     expect(untrusted.message).toContain("or install it in the system's trust store")
     expect(untrusted.message).toContain("then Check again or sign in again.")
@@ -284,7 +284,7 @@ describe("the app's git provider", () => {
         "GitLab at https://gitlab.com: its certificate isn't signed by an authority Runbooks trusts.",
       )
       expect(error.message).toContain(
-        `Add your organization's CA certificate with Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux, then Check again or sign in again.`,
+        `Add your organization's CA certificate with Custom CA Certificate…, in the Menu at the top right of the window, then Check again or sign in again.`,
       )
       expect(error.message).toContain(
         "If you install it in the system's trust store instead, restart Runbooks: it couldn't read the store again (the read didn't finish in time).",

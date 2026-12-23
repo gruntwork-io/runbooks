@@ -21,18 +21,15 @@ export interface ApplicationMenuOptions {
   readonly recents: Pick<RecentChanges, "onChange">
 }
 
-export const serveApplicationMenu = (
-  options: ApplicationMenuOptions,
-): Effect.Effect<void, never, Scope.Scope | EngineServed | Engine> =>
+export const runbookReloader = (
+  window: BrowserWindow,
+  log: (line: string) => void,
+): Effect.Effect<(page: "cached" | "fresh") => void, never, Scope.Scope | EngineServed | Engine> =>
   Effect.gen(function* () {
-    const { window, later, openInBrowser, log, cli, recents } = options
     const client = yield* makeInProcessClient("person")
     const engine = yield* Engine
     const run = yield* FiberSet.makeRuntimePromise()
-    const reload = () => {
-      if (!window.isDestroyed()) window.webContents.reload()
-    }
-    const reloadRunbook = (page: "cached" | "fresh") =>
+    return (page) =>
       void run(
         rereadShownRunbook(client, engine, {
           reload: () => {
@@ -43,6 +40,19 @@ export const serveApplicationMenu = (
           log,
         }),
       )
+  })
+
+export const serveApplicationMenu = (
+  options: ApplicationMenuOptions,
+): Effect.Effect<void, never, Scope.Scope | EngineServed | Engine> =>
+  Effect.gen(function* () {
+    const { window, later, openInBrowser, log, cli, recents } = options
+    const client = yield* makeInProcessClient("person")
+    const run = yield* FiberSet.makeRuntimePromise()
+    const reload = () => {
+      if (!window.isDestroyed()) window.webContents.reload()
+    }
+    const reloadRunbook = yield* runbookReloader(window, log)
     const close = () => void run(closeRunbook(client, { reload, log }))
     const openRunbook = () => void run(askToOpenRunbook(client, { window, dialog, later, log }))
     const send = (command: WindowCommand) =>

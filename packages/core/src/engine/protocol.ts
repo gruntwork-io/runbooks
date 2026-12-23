@@ -2453,6 +2453,7 @@ export const APP_COMMANDS = [
   "uninstallCli",
   "chooseCustomCa",
   "closeRunbook",
+  "reloadRunbook",
 ] as const
 export const AppCommand = Schema.Literals(APP_COMMANDS)
 export type AppCommand = typeof AppCommand.Type

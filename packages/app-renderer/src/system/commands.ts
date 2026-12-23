@@ -10,7 +10,7 @@ import {
 import type { AppCommand, EngineClient } from "@runbooks/core/protocol"
 import { copyToClipboard } from "@runbooks/ui/clipboard"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
-import type { Action, CommandGroup, CommandSource } from "../palette/commands.ts"
+import type { Action, CommandGroup, CommandSource, HeaderMenuSection } from "../palette/commands.ts"
 import { shortcutOf } from "../palette/shortcut.ts"
 
 const NOT_SENT = failureLines(", so nothing was asked of Runbooks")
@@ -34,6 +34,7 @@ const SENT: ReadonlyArray<{
   readonly icon: LucideIcon
   readonly keywords: ReadonlyArray<string>
   readonly key?: string
+  readonly headerMenu?: HeaderMenuSection
 }> = [
   {
     command: "openRunbook",
@@ -42,6 +43,7 @@ const SENT: ReadonlyArray<{
     icon: FolderOpen,
     keywords: ["file", "folder"],
     key: "O",
+    headerMenu: "Runbook",
   },
   {
     command: "installCli",
@@ -85,7 +87,7 @@ export const versionCommands =
   ]
 
 export const systemCommands: CommandSource = ({ engine, setOpenFromUrl }) => [
-  ...SENT.map(({ command, group, label, icon, keywords, key }): Action => ({
+  ...SENT.map(({ command, group, label, icon, keywords, key, headerMenu }): Action => ({
     _tag: "Action",
     id: command,
     group,
@@ -93,6 +95,7 @@ export const systemCommands: CommandSource = ({ engine, setOpenFromUrl }) => [
     icon,
     keywords,
     ...(key === undefined ? {} : { shortcut: shortcutOf(key) }),
+    ...(headerMenu === undefined ? {} : { headerMenu }),
     run: () => sendAppCommand(engine, command),
   })),
   {
@@ -103,6 +106,7 @@ export const systemCommands: CommandSource = ({ engine, setOpenFromUrl }) => [
     icon: LinkIcon,
     keywords: ["remote", "github", "gitlab"],
     shortcut: shortcutOf("O", { shift: true }),
+    headerMenu: "Runbook",
     run: () => setOpenFromUrl(true),
   },
 ]

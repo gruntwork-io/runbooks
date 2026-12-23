@@ -19,7 +19,7 @@ import {
 } from "@runbooks/ui/command"
 import { FIND_BAR_WAITS } from "../find/findBar.tsx"
 import { FIND_IGNORE } from "../find/matches.ts"
-import { sendKey } from "../heldKey.ts"
+import { ignoreHeldKey, sendKey } from "../heldKey.ts"
 import { type Choices, COMMAND_GROUPS, type PaletteCommand, type Search } from "./commands.ts"
 import type { WindowCommands } from "./windowCommands.ts"
 
@@ -167,6 +167,7 @@ function PaletteBody({ commands }: { readonly commands: WindowCommands }) {
   }, [query, listing])
 
   const closeThen = (action: () => void) => {
+    ignoreHeldKey()
     commands.setPalette(false)
     action()
   }

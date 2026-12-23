@@ -38,8 +38,7 @@ export const quoted = (message: string, secret: string | undefined): string => {
   return line.length > MAX_QUOTED ? `${cutText(line, MAX_QUOTED)}…` : line
 }
 
-export const CUSTOM_CA_ITEM =
-  "Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux"
+export const CUSTOM_CA_ITEM = "Custom CA Certificate…, in the Menu at the top right of the window"
 
 /** Bun reads NODE_EXTRA_CA_CERTS only as it starts, so a new CA needs the command run again. */
 const HEADLESS_CA = "Set NODE_EXTRA_CA_CERTS to your organization's CA certificate file"
