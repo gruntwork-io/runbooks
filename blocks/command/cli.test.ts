@@ -55,7 +55,8 @@ const runbooksTestIn = (
       userProfile,
       ...flags,
     ],
-    { encoding: "utf8", timeout: 60_000 },
+    // SIGTERM would not stop a command whose event loop is starved.
+    { encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL" },
   )
   return { code: ran.status, out: ran.stdout + ran.stderr, home, tmp }
 }
@@ -127,6 +128,17 @@ describe("runbooks test, on a runbook of commands", () => {
     expect(out).toContain("Results: 1 passed, 0 failed")
     expect(code).toBe(0)
   }, 60_000)
+
+  it("times out a command that never stops printing", () => {
+    const { code, out } = runbooksTest("flooding", {
+      // It ends by itself: a command killed for not answering leaves its script running.
+      "runbook.mdx": '<Command id="c" command="while [ $SECONDS -lt 90 ]; do echo hello; done" />',
+      "runbook_test.yml":
+        "version: 1\nsettings:\n  timeout: 2s\ntests:\n  - name: flood\n    steps:\n      - block: c\n        expect: success\n",
+    })
+    expect(out).toContain("got timeout")
+    expect(code).toBe(1)
+  }, 70_000)
 
   it("fails a step whose script does not end as expected", () => {
     const { code, out } = runbooksTest("failing", {

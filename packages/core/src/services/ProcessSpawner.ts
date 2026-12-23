@@ -54,6 +54,8 @@ export const scopedSpawner = (start: StartProcess): ProcessSpawnerShape => ({
     Effect.acquireRelease(start(command, args, options), (proc) => proc.kill),
 })
 
+export const STOP_GRACE_MS = 5_000
+
 export const MAX_WHOLE_LINE_CHARS = 64 * 1024
 
 const counted = (count: number) => count.toLocaleString("en-US")

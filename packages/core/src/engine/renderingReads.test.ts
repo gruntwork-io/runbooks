@@ -55,7 +55,6 @@ const value: {
 } = { gate: undefined, fail: false, tooLong: false }
 
 const renderer = Layer.succeed(BoilerplateRenderer, {
-  renderFile: () => Effect.die("a value renders within its bounds"),
   renderFileStrict: () => Effect.die("a value renders within its bounds"),
   renderTemplate: () => Effect.die("a value renders no folder"),
   renderPreview: (template, variables) =>

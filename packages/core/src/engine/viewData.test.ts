@@ -77,7 +77,13 @@ const withViewData = <A, E>(
         Effect.flatMap(
           Option.match({
             onNone: () =>
-              Effect.fail(new RenderError({ message: "took too long", tookTooLong: true })),
+              Effect.fail(
+                new RenderError({
+                  message: "took too long",
+                  tookTooLong: true,
+                  millis: bounds.timeLimitMillis,
+                }),
+              ),
             onSome: (text) =>
               Effect.succeed({ text: text.slice(0, bounds.maxChars), length: text.length }),
           }),
@@ -101,7 +107,6 @@ const withViewData = <A, E>(
       Effect.provide(makeTestGitClient()),
       Effect.provide(
         Layer.succeed(BoilerplateRenderer, {
-          renderFile: () => Effect.die("a read renders strictly"),
           renderFileStrict: () => Effect.die("a read renders within its bounds"),
           renderPreview: noted,
           renderTemplate: () => Effect.die("a read renders no folder"),

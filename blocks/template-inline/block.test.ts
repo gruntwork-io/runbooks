@@ -11,7 +11,7 @@ import {
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { ConfigError } from "@runbooks/core/document/configError"
-import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
+import { INVISIBLE_CHARACTER, markedInvisible } from "@runbooks/core/document/invisible"
 import { FileWriteError, RenderError } from "@runbooks/core/errors"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
@@ -107,7 +107,6 @@ const renderer = () => {
       )
     })
   const shape: BoilerplateRendererShape = {
-    renderFile: () => Effect.die("TemplateInline renders strictly"),
     renderFileStrict: strict,
     renderPreview: (template, variables, bounds) =>
       template.includes("{{ huge }}")
@@ -122,7 +121,13 @@ const renderer = () => {
                 variables: { ...variables },
                 timeLimitMillis: bounds.timeLimitMillis,
               })
-              return Effect.fail(new RenderError({ message: "took too long", tookTooLong: true }))
+              return Effect.fail(
+                new RenderError({
+                  message: "took too long",
+                  tookTooLong: true,
+                  millis: bounds.timeLimitMillis,
+                }),
+              )
             })
           : Effect.map(strict(template, { ...variables }), (text) => ({
               text: text.slice(0, bounds.maxChars),
@@ -186,6 +191,9 @@ interface Session {
 type Shown = ViewDataDecoded<RenderedFile>
 
 const decodeFile = Schema.decodeUnknownSync(RenderedFile)
+
+const previewOf = (text: string, length = text.length) =>
+  shownPreview(text, length, (shown) => shown)
 
 interface Options {
   readonly trust?: boolean
@@ -471,6 +479,12 @@ describe("TemplateInline's rendered file", () => {
     )
   })
 
+  it("is read by the engine, cut, for a file whose data is too large as JSON", async () => {
+    const template = `\u200B${'"'.repeat(200_000)}`
+    const after = await withSession(inline("", template), (s) => s.settled(0))
+    expect(after).toMatchObject({ _tag: "Read", data: { _tag: "Rendered", cut: 1 } })
+  })
+
   it("gives its view the template as written, never filled, before trust and after, and its file's name filled", async () => {
     const runbook = [PREVIEW, inline('inputsId="app"', "name: {{ .inputs.Name }}")].join("\n\n")
     const [before, after] = await withSession(
@@ -642,7 +656,6 @@ describe("TemplateInline's render of its file", () => {
       renderFile({ template, outputPath }, NO_INPUT).pipe(
         Effect.provide(
           Layer.succeed(BoilerplateRenderer, {
-            renderFile: () => Effect.die("no file"),
             renderFileStrict: () => Effect.die("no file"),
             renderTemplate: () => Effect.die("no folder"),
             renderPreview: (t, variables, bounds) =>
@@ -665,6 +678,91 @@ describe("TemplateInline's render of its file", () => {
     expect(file).toEqual({ _tag: "Rendered", file: "f.txt", text: cut, cut: 10 })
   })
 
+  it("cuts a text, and a long file name, so that the engine keeps the data, however the text is written as JSON", async () => {
+    for (const [character, cut] of [
+      ['"', true],
+      ["\n", true],
+      ["\u0007", true],
+      ["\u200B", false],
+    ] as const) {
+      const text = character.repeat(MAX_PREVIEW_CHARS)
+      const [file] = await rendered(
+        "t",
+        () => Effect.succeed({ text, length: text.length, millis: 1 }),
+        "f".repeat(600_000),
+      )
+      expect([character, file._tag, "cut" in file]).toEqual([character, "Rendered", cut])
+      expect(JSON.stringify(file).length).toBeLessThanOrEqual(LIMITS.maxViewDataChars)
+      expect(file.file.length).toBeLessThanOrEqual(4_096)
+    }
+  })
+
+  it("shows a text whose data is exactly `maxViewDataChars` as JSON whole, and cuts one a character longer, counting what it left out", async () => {
+    const quotes = async (count: number) => {
+      const text = '"'.repeat(count)
+      const [file] = await rendered("t", () =>
+        Effect.succeed({ text, length: text.length, millis: 1 }),
+      )
+      return file
+    }
+    const around = JSON.stringify({ _tag: "Rendered", file: "f.txt", text: "" }).length
+    const most = (LIMITS.maxViewDataChars - around) / 2
+    const whole = await quotes(most)
+    expect(JSON.stringify(whole).length).toBe(LIMITS.maxViewDataChars)
+    expect(whole).toEqual({ _tag: "Rendered", file: "f.txt", text: '"'.repeat(most) })
+    const cut = await quotes(most + 1)
+    expect(cut).toEqual({ _tag: "Rendered", file: "f.txt", text: '"'.repeat(most - 4), cut: 5 })
+  })
+
+  it("cuts a file's name of quotes and invisible characters at 4,096 characters, never inside a mark, and says so with an ellipsis", async () => {
+    const [file] = await rendered(
+      "t",
+      () => Effect.succeed({ text: "a", length: 1, millis: 1 }),
+      '"\u202E'.repeat(300_000),
+    )
+    expect(file.file).toBe(`${'"[U+202E]'.repeat(455)}…`)
+    const [fits] = await rendered(
+      "t",
+      () => Effect.succeed({ text: "a", length: 1, millis: 1 }),
+      "f".repeat(4_096),
+    )
+    expect(fits.file).toBe("f".repeat(4_096))
+  })
+
+  it("shows the longest start whose whole data fits as JSON, with the file's own text only when nothing is cut", () => {
+    const pieces = ['"', "\\", "\n", "\u0007", "\u200B", "\uD83D", "\u{1F600}", "a", "9"]
+    let seed = 7
+    const next = (below: number) => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
+      return Math.floor(seed / 65_536) % below
+    }
+    const kinds = { whole: 0, raw: 0, cut: 0 }
+    for (let round = 0; round < 400; round++) {
+      const text = Array.from({ length: next(12) }, () => pieces[next(pieces.length)]).join("")
+      const length = text.length + (next(3) === 0 ? next(20) : 0)
+      const room = 45 + next(80)
+      const pad = "x".repeat(LIMITS.maxViewDataChars - room)
+      const shownAt = (end: number) => {
+        const kept = text.slice(0, end)
+        const shown = markedInvisible(kept)
+        if (end < length) return { text: shown, cut: length - end }
+        return shown === kept ? { text: shown } : { text: shown, raw: kept }
+      }
+      const ends = Array.from({ length: text.length + 1 }, (_, end) => end).filter(
+        (end) =>
+          !/^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(text.slice(Math.max(0, end - 1), end + 1)) &&
+          JSON.stringify({ pad: "", ...shownAt(end) }).length <= room,
+      )
+      const expected = shownAt(ends.at(-1)!)
+      kinds["cut" in expected ? "cut" : "raw" in expected ? "raw" : "whole"]++
+      expect(shownPreview(text, length, (shown) => ({ pad, ...shown }))).toEqual({
+        pad,
+        ...expected,
+      })
+    }
+    for (const count of Object.values(kinds)) expect(count).toBeGreaterThan(20)
+  })
+
   it("shows a text of exactly `MAX_PREVIEW_CHARS` whole, with no cut", async () => {
     const full = "y".repeat(MAX_PREVIEW_CHARS)
     const [file] = await rendered("t", () =>
@@ -676,14 +774,14 @@ describe("TemplateInline's render of its file", () => {
   it("never cuts inside a character: an emoji, two UTF-16 units, that straddles the bound goes whole", () => {
     const straddles = "y".repeat(MAX_PREVIEW_CHARS - 1) + "\u{1F600}" + "z"
     const left = { text: "y".repeat(MAX_PREVIEW_CHARS - 1), cut: 3 }
-    expect(shownPreview(straddles)).toEqual(left)
-    expect(shownPreview(straddles.slice(0, MAX_PREVIEW_CHARS), straddles.length)).toEqual(left)
-    expect(shownPreview("short")).toEqual({ text: "short" })
+    expect(previewOf(straddles)).toEqual(left)
+    expect(previewOf(straddles.slice(0, MAX_PREVIEW_CHARS), straddles.length)).toEqual(left)
+    expect(previewOf("short")).toEqual({ text: "short" })
   })
 
   it("asks the renderer to stop at `previewTimeLimitMillis` and cut at `MAX_PREVIEW_CHARS`, and shows one it stopped as one that took too long", async () => {
     const [file, asked] = await rendered("t", () =>
-      Effect.fail(new RenderError({ message: "stopped", tookTooLong: true })),
+      Effect.fail(new RenderError({ message: "stopped", tookTooLong: true, millis: 1_000 })),
     )
     expect(file).toEqual({ _tag: "TookTooLong", file: "f.txt" })
     expect(asked).toEqual([
@@ -705,6 +803,12 @@ describe("TemplateInline's render of its file", () => {
       Effect.fail(new RenderError({ message: "e".repeat(MAX_PREVIEW_CHARS + 5) })),
     )
     expect(long).toEqual({ _tag: "Failed", file: "f.txt", message: "e".repeat(MAX_PREVIEW_CHARS) })
+    const [quoted] = await rendered("t", () =>
+      Effect.fail(new RenderError({ message: '"'.repeat(MAX_PREVIEW_CHARS) })),
+    )
+    const around = JSON.stringify({ _tag: "Failed", file: "f.txt", message: "" }).length
+    const most = Math.floor((LIMITS.maxViewDataChars - around) / 2)
+    expect(quoted).toEqual({ _tag: "Failed", file: "f.txt", message: '"'.repeat(most) })
   })
 
   it("marks each invisible character in the text, the file's name and a failure's message, and fits the marks in `MAX_PREVIEW_CHARS`", async () => {
@@ -723,7 +827,7 @@ describe("TemplateInline's render of its file", () => {
       Effect.fail(new RenderError({ message: "bad\u0007bell" })),
     )
     expect(failed).toEqual({ _tag: "Failed", file: "f.txt", message: "bad[U+0007]bell" })
-    expect(shownPreview(`${"x".repeat(MAX_PREVIEW_CHARS - 4)}\u200B`)).toEqual({
+    expect(previewOf(`${"x".repeat(MAX_PREVIEW_CHARS - 4)}\u200B`)).toEqual({
       text: "x".repeat(MAX_PREVIEW_CHARS - 4),
       cut: 1,
     })

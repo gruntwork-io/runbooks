@@ -2,15 +2,23 @@ import { Schema, SchemaGetter } from "effect"
 import type { OutputDecls } from "@runbooks/blocks-core/contract"
 import { holdsReference } from "@runbooks/core/document/valueTemplate"
 import { said } from "@runbooks/core/domain/boilerplate/said"
-import { namedWord, shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
+import {
+  isSafeShellWord,
+  namedWord,
+  type SafeShellWord,
+  shellWord,
+  unsafeShellWord,
+} from "@runbooks/core/domain/exec/blockEnv"
 import { parseConstraint } from "@runbooks/core/domain/prerequisites/version"
+
+const isVersionArg = (arg: string): arg is SafeShellWord => isSafeShellWord(arg, { lines: true })
 
 export const Tool = Schema.Struct({
   name: Schema.String,
   description: Schema.optionalKey(Schema.String),
   version: Schema.optionalKey(Schema.String),
   /** Set exactly when the tool has a `version` or the runbook gives them; `--version` when only a `version` is given. */
-  versionArgs: Schema.optionalKey(Schema.Array(Schema.String)),
+  versionArgs: Schema.optionalKey(Schema.Array(Schema.String.pipe(Schema.refine(isVersionArg)))),
   install: Schema.optionalKey(Schema.String),
   optional: Schema.Boolean,
 })
@@ -33,7 +41,7 @@ export const ToolList = Schema.Struct({
 })
 export type ToolList = typeof ToolList.Type
 
-export const DEFAULT_VERSION_ARGS: ReadonlyArray<string> = ["--version"]
+export const DEFAULT_VERSION_ARGS: ReadonlyArray<SafeShellWord> = ["--version"].filter(isVersionArg)
 
 const TOOL_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/
 
@@ -301,7 +309,7 @@ function readVersionArgs(
   versionArgs: unknown,
   path: ReadonlyArray<string | number>,
   issues: Issue[],
-): ReadonlyArray<string> | undefined {
+): ReadonlyArray<SafeShellWord> | undefined {
   if (versionArgs === undefined) return undefined
   const args =
     typeof versionArgs === "string"
@@ -335,7 +343,7 @@ function readVersionArgs(
     })
     return undefined
   }
-  return args
+  return args.filter(isVersionArg)
 }
 
 function outputClashes(requirements: ReadonlyArray<Requirement>, issues: Issue[]): void {

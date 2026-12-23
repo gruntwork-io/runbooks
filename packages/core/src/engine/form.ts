@@ -358,7 +358,9 @@ function templatesOf(
     if (known !== undefined) return known
     const loop = holds === "typed" ? selfReads.get(field.name) : undefined
     if (loop !== undefined) {
-      const path = loop.map((name, at) => (at === 0 ? `"${name}"` : `which reads "${name}"`))
+      const path = loop.map((name, at) =>
+        at === 0 ? `"${said(name)}"` : `which reads "${said(name)}"`,
+      )
       return unread(reveal(entry.value!), {
         _tag: "Failed",
         error: `The value reads ${path.join(", ")}: a value can't read itself, or a field whose template reads it.`,

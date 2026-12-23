@@ -30,6 +30,11 @@ describe("parseShowWhen", () => {
     })
   })
 
+  it("keeps a condition on a variable named `__proto__`", () => {
+    const { showWhen } = parseShowWhen({ ["__proto__"]: ["b"] })
+    expect(Object.entries(showWhen ?? {})).toEqual([["__proto__", ["b"]]])
+  })
+
   it("has no conditions when there are none", () => {
     expect(parseShowWhen(undefined)).toEqual({})
     expect(parseShowWhen(null)).toEqual({})
@@ -52,6 +57,14 @@ describe("showsOf", () => {
   it("hides a field until its condition holds", () => {
     expect([...hiddenVariables([layout, identity], { Layout: "single" })]).toEqual(["Identity"])
     expect(hiddenVariables([layout, identity], { Layout: "caf" }).size).toBe(0)
+  })
+
+  it("hides a field until its condition on a field named `__proto__` holds", () => {
+    const named: Variable = { name: "__proto__" }
+    const { showWhen } = parseShowWhen({ ["__proto__"]: "b" })
+    const gated: Variable = { name: "Gated", ...(showWhen && { showWhen }) }
+    expect([...hiddenVariables([named, gated], { ["__proto__"]: "a" })]).toEqual(["Gated"])
+    expect(hiddenVariables([named, gated], { ["__proto__"]: "b" }).size).toBe(0)
   })
 
   it("matches any of a list of values", () => {

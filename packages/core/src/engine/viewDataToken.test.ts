@@ -81,7 +81,6 @@ describe("a read of a block's view data that ends while a reset persists", () =>
         Effect.provide(makeTestGitClient()),
         Effect.provide(
           Layer.succeed(BoilerplateRenderer, {
-            renderFile: () => Effect.die("a read renders within its bounds"),
             renderFileStrict: () => Effect.die("a read renders within its bounds"),
             renderPreview: () =>
               Effect.gen(function* () {

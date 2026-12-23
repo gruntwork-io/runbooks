@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { Result } from "effect"
-import { readBoilerplateConfig } from "./config.ts"
+import { boilerplateOptionsConfig } from "./boilerplateOptions.ts"
+import { readBoilerplateConfig, readConfigFile } from "./config.ts"
 
 const listed = (data: unknown, of: "template" | "dependency") => {
   const read = readBoilerplateConfig(data, of)
@@ -109,4 +110,30 @@ describe("a boilerplate config's problems", () => {
     it.each(CASES)(`lists each once, read as a ${of}'s config: %s`, (_, data, problems) => {
       expect(listed(data, of)).toEqual([...problems])
     })
+})
+
+describe("an unquoted value in a boilerplate.yml", () => {
+  it("is quoted back cut when it is long", () => {
+    const digits = `1.${"1234567890".repeat(500)}`
+    const read = readConfigFile(`variables:\n  - name: ${digits}\n`)
+    const message = Result.isFailure(read) ? read.failure[0].message : ""
+    expect(message).toContain(`${digits.slice(0, 60)}…`)
+    expect(message).not.toContain(digits.slice(0, 61))
+    expect(message.length).toBeLessThan(2_000)
+  })
+
+  // Too large for any number go-yaml has, so it stays text.
+  it("is text when it is a whole number of 5,000 digits", () => {
+    expect(Result.isSuccess(readConfigFile(`variables:\n  - name: ${"1".repeat(5_000)}\n`))).toBe(
+      true,
+    )
+  })
+
+  it("that Boilerplate takes leaves an enum's options from an output to be rewritten", () => {
+    const rewritten = boilerplateOptionsConfig(
+      'variables:\n  - name: A\n    type: enum\n    order: 1_0\n    options: "{{ fromJson .outputs.a.b }}"\n',
+    )
+    expect(rewritten).toContain("type: string")
+    expect(rewritten).not.toContain("options")
+  })
 })

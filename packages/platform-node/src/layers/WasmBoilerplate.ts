@@ -156,17 +156,6 @@ export const wasmBoilerplate = (cli: BoilerplateCli) =>
       const wasm = yield* WasmRuntime
 
       const impl: BoilerplateRendererShape = {
-        renderFile: (templateContent: string, variables: Record<string, unknown>) =>
-          wasm
-            .renderTemplate(templateContent, JSON.stringify(variables ?? {}))
-            .pipe(
-              Effect.catchTag("WasmError", (err) =>
-                err.kind === "internal"
-                  ? Effect.succeed(`[template error: ${err.message}]`)
-                  : Effect.fail(new RenderError({ message: err.message, cause: err })),
-              ),
-            ),
-
         renderFileStrict: (templateContent: string, variables: Record<string, unknown>) =>
           wasm
             .renderTemplate(templateContent, JSON.stringify(variables ?? {}))
@@ -179,8 +168,11 @@ export const wasmBoilerplate = (cli: BoilerplateCli) =>
                 new RenderError({
                   message: err.message,
                   cause: err,
-                  ...(err.kind === "tookTooLong" ? { tookTooLong: true as const } : {}),
-                  ...(err.millis === undefined ? {} : { millis: err.millis }),
+                  ...(err.kind === "tookTooLong"
+                    ? { tookTooLong: true, millis: err.millis ?? bounds.timeLimitMillis }
+                    : err.millis === undefined
+                      ? {}
+                      : { millis: err.millis }),
                 }),
             ),
           ),

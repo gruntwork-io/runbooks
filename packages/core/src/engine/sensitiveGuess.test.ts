@@ -41,7 +41,6 @@ const inEngine = <A>(
 ): Promise<A> => {
   let renders = 0
   const renderer = Layer.succeed(BoilerplateRenderer, {
-    renderFile: () => Effect.die("renderFile"),
     renderFileStrict: () => Effect.die("renderFileStrict"),
     renderPreview: (_template: string, variables: Record<string, unknown>) =>
       Effect.sync(() => {

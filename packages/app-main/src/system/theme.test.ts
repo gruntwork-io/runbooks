@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Effect } from "effect"
@@ -30,23 +30,42 @@ const until = (holds: () => boolean) =>
 const DARK = { shouldUseDarkColors: true }
 const LIGHT = { shouldUseDarkColors: false }
 
+const css = readFileSync(new URL("../../../ui/src/theme.css", import.meta.url), "utf8")
+
+/** The page's token as a hex color. Bun reads an hsl() color, not an oklch() one: here each is a gray. */
+const tokenOf = (selector: string, token: string) => {
+  const rule = css.slice(css.indexOf(`${selector} {`)).split("}")[0]!
+  const written = new RegExp(`--${token}: ([^;]+);`).exec(rule)?.[1] ?? ""
+  const lightness = /^oklch\(([\d.]+) 0 0\)$/.exec(written)?.[1]
+  if (lightness === undefined) return Bun.color(written, "HEX")
+  const linear = Number(lightness) ** 3
+  const encoded = linear <= 0.0031308 ? 12.92 * linear : 1.055 * linear ** (1 / 2.4) - 0.055
+  const level = Math.round(encoded * 255)
+  return Bun.color([level, level, level], "HEX")
+}
+
 describe("the window's frame", () => {
-  it("is #FAF9F5 and #6B7280 in light, #1F1F1F and #9CA3AF in dark, for the background before the page paints and the controls' on Windows and Linux, with a title bar 64 high", () => {
-    expect(WINDOW_COLORS).toEqual({
-      light: { color: "#FAF9F5", symbolColor: "#6B7280" },
-      dark: { color: "#1F1F1F", symbolColor: "#9CA3AF" },
-    })
+  it("has the page's background and its header's text color in light and dark, with a title bar 64 high", () => {
+    for (const [colors, selector] of [
+      [WINDOW_COLORS.light, ":root"],
+      [WINDOW_COLORS.dark, ".dark"],
+    ] as const) {
+      expect<Record<string, string | null | undefined>>({ ...colors }).toEqual({
+        color: tokenOf(selector, "bg-default"),
+        symbolColor: tokenOf(selector, "muted-foreground"),
+      })
+    }
     expect(TITLE_BAR_HEIGHT).toBe(64)
   })
 
   it("is none on macOS, the traffic lights inset in the page's header, on the theme's background", () => {
     expect(windowFrame("darwin", DARK)).toEqual({
       titleBarStyle: "hiddenInset",
-      backgroundColor: "#1F1F1F",
+      backgroundColor: WINDOW_COLORS.dark.color,
     })
     expect(windowFrame("darwin", LIGHT)).toEqual({
       titleBarStyle: "hiddenInset",
-      backgroundColor: "#FAF9F5",
+      backgroundColor: WINDOW_COLORS.light.color,
     })
   })
 
@@ -54,13 +73,13 @@ describe("the window's frame", () => {
     for (const platform of ["win32", "linux"] as const) {
       expect(windowFrame(platform, DARK)).toEqual({
         titleBarStyle: "hidden",
-        titleBarOverlay: { color: "#1F1F1F", symbolColor: "#9CA3AF", height: 64 },
-        backgroundColor: "#1F1F1F",
+        titleBarOverlay: { ...WINDOW_COLORS.dark, height: 64 },
+        backgroundColor: WINDOW_COLORS.dark.color,
       })
       expect(windowFrame(platform, LIGHT)).toEqual({
         titleBarStyle: "hidden",
-        titleBarOverlay: { color: "#FAF9F5", symbolColor: "#6B7280", height: 64 },
-        backgroundColor: "#FAF9F5",
+        titleBarOverlay: { ...WINDOW_COLORS.light, height: 64 },
+        backgroundColor: WINDOW_COLORS.light.color,
       })
     }
   })
@@ -107,10 +126,10 @@ describe("the window's colors", () => {
       change(true)
       change(false)
       expect(asked).toEqual([
-        ["background", "#1F1F1F"],
-        ["overlay", { color: "#1F1F1F", symbolColor: "#9CA3AF", height: 64 }],
-        ["background", "#FAF9F5"],
-        ["overlay", { color: "#FAF9F5", symbolColor: "#6B7280", height: 64 }],
+        ["background", WINDOW_COLORS.dark.color],
+        ["overlay", { ...WINDOW_COLORS.dark, height: 64 }],
+        ["background", WINDOW_COLORS.light.color],
+        ["overlay", { ...WINDOW_COLORS.light, height: 64 }],
       ])
     }
   })
@@ -119,7 +138,7 @@ describe("the window's colors", () => {
     const { asked, nativeTheme, window, change } = standIns()
     followWindowColors(window, nativeTheme, "darwin")
     change(true)
-    expect(asked).toEqual([["background", "#1F1F1F"]])
+    expect(asked).toEqual([["background", WINDOW_COLORS.dark.color]])
   })
 
   it("stop following once the window closes", () => {

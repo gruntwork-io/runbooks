@@ -25,15 +25,12 @@ import {
 import { cutText } from "@runbooks/core/cut-text"
 import {
   markedInvisible,
-  markedOneLine,
+  markedOneLineWithin,
   startMarkedWithin,
 } from "@runbooks/core/document/invisible"
 import { joinedPath } from "@runbooks/core/domain/boilerplate/formSpec"
 import { renderTooLarge } from "@runbooks/core/domain/files/renderSize"
-import {
-  RENDER_TIME_LIMIT_MILLIS,
-  renderTookTooLong,
-} from "@runbooks/core/domain/files/renderTimeLimit"
+import { renderTookTooLong } from "@runbooks/core/domain/files/renderTimeLimit"
 import { writeRendered } from "@runbooks/core/domain/files/writeRendered"
 import { gitFolderPart } from "@runbooks/core/domain/git/git-folder"
 import {
@@ -165,6 +162,7 @@ export type TaskProps = typeof TaskProps.Type
 const templateOf = (p: DisplayProps | TaskProps): string => `${p.template}\n`
 
 export const MAX_PREVIEW_CHARS = 262_144
+const MAX_FILE_CHARS = 4_096
 
 const PreviewText = Schema.String.check(Schema.isMaxLength(MAX_PREVIEW_CHARS))
 
@@ -181,18 +179,21 @@ export const RenderedFile = Schema.Union([
 ])
 export type RenderedFile = typeof RenderedFile.Type
 
-export function shownPreview(
-  text: string,
-  length: number = text.length,
-): { readonly text: string; readonly cut?: number; readonly raw?: string } {
-  const kept = startMarkedWithin(
+type Shown = { readonly text: string; readonly cut?: number; readonly raw?: string }
+
+export function shownPreview<A>(text: string, length: number, dataOf: (shown: Shown) => A): A {
+  const shownOf = (kept: string): Shown => {
+    const shown = markedInvisible(kept)
+    if (kept.length < length) return { text: shown, cut: length - kept.length }
+    return shown === kept ? { text: shown } : { text: shown, raw: kept }
+  }
+  const start = startMarkedWithin(
     length <= MAX_PREVIEW_CHARS ? text : cutText(text, MAX_PREVIEW_CHARS),
     MAX_PREVIEW_CHARS,
     markedInvisible,
   )
-  const shown = markedInvisible(kept)
-  if (kept.length < length) return { text: shown, cut: length - kept.length }
-  return shown === kept ? { text: shown } : { text: shown, raw: kept }
+  const asJson = (kept: string) => JSON.stringify(dataOf(shownOf(kept)))
+  return dataOf(shownOf(startMarkedWithin(start, LIMITS.maxViewDataChars, asJson)))
 }
 
 export const renderFile = (
@@ -200,7 +201,10 @@ export const renderFile = (
   input: ViewInput,
 ): Effect.Effect<RenderedFile, never, BoilerplateRenderer> =>
   Effect.gen(function* () {
-    const file = markedOneLine(fill(p.outputPath ?? DEFAULT_FILE, viewFillSources(input)).value)
+    const file = markedOneLineWithin(
+      fill(p.outputPath ?? DEFAULT_FILE, viewFillSources(input)).value,
+      MAX_FILE_CHARS,
+    )
     const template = templateOf(p)
     if (template.length > MAX_PREVIEW_CHARS) return { _tag: "TooLarge", file } as const
     const renderer = yield* BoilerplateRenderer
@@ -210,16 +214,22 @@ export const renderFile = (
         maxChars: MAX_PREVIEW_CHARS,
       })
       .pipe(
-        Effect.map(({ text, length }): RenderedFile => ({
-          _tag: "Rendered",
-          file,
-          ...shownPreview(text, length),
-        })),
+        Effect.map(({ text, length }) =>
+          shownPreview<RenderedFile>(text, length, (shown) => ({
+            _tag: "Rendered",
+            file,
+            ...shown,
+          })),
+        ),
         Effect.catch((error) =>
           Effect.succeed<RenderedFile>(
             error.tookTooLong === true
               ? { _tag: "TookTooLong", file }
-              : { _tag: "Failed", file, message: shownPreview(error.message).text },
+              : shownPreview(error.message, error.message.length, ({ text }) => ({
+                  _tag: "Failed",
+                  file,
+                  message: text,
+                })),
           ),
         ),
       )
@@ -309,7 +319,7 @@ const rootOf = (p: TaskProps) =>
   (p.target ?? DEFAULT_TARGET) === "worktree" ? ("repository" as const) : ("generated" as const)
 
 const RENDER_BOUNDS = {
-  timeLimitMillis: RENDER_TIME_LIMIT_MILLIS,
+  timeLimitMillis: LIMITS.previewTimeLimitMillis,
   maxChars: LIMITS.maxRenderedBytes,
 }
 
@@ -337,7 +347,7 @@ const renderGenerated = Effect.fnUntraced(function* (
     .pipe(
       Effect.mapError((error) =>
         error.tookTooLong === true
-          ? renderTookTooLong()
+          ? renderTookTooLong(RENDER_BOUNDS.timeLimitMillis)
           : failed(`The template could not be rendered: ${redacted(error.message)}`),
       ),
     )

@@ -34,24 +34,6 @@ export function maskOutputs(values: OutputValues): Record<string, string> {
   return mapValues(values, maskOutput)
 }
 
-export interface EncodedOutputValue {
-  value: string
-  sensitive: boolean
-}
-
-export type EncodedOutputValues = Record<string, EncodedOutputValue>
-
-export function encodeOutputs(values: OutputValues): EncodedOutputValues {
-  return mapValues(values, (value) => ({
-    value: revealOutput(value),
-    sensitive: isSensitiveOutput(value),
-  }))
-}
-
-export function decodeOutputs(encoded: EncodedOutputValues): OutputValues {
-  return mapValues(encoded, ({ value, sensitive }) => (sensitive ? sensitiveOutput(value) : value))
-}
-
 function mapValues<A, B>(record: Record<string, A>, f: (value: A) => B): Record<string, B> {
   return Object.fromEntries(Object.entries(record).map(([key, value]) => [key, f(value)]))
 }

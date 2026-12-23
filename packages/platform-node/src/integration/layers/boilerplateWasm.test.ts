@@ -2,8 +2,10 @@ import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { Effect, Layer, ManagedRuntime, Result } from "effect"
+import { Effect, Layer, ManagedRuntime, Redacted, Result, Schema } from "effect"
+import { BlockId } from "@runbooks/blocks-core/contract"
 import { type FieldValue, isTemplateTrue } from "@runbooks/blocks-core/form"
+import { templateVariables, viewTemplateVariables } from "@runbooks/blocks-core/template"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import { nodeWasmRuntime } from "../../layers/NodeWasmRuntime.ts"
 import { NodeFileSystemLive } from "../../layers/NodeFileSystem.ts"
@@ -14,6 +16,8 @@ const VENDORED = path.resolve(import.meta.dir, "../../../../../resources/wasm")
 const FILES = ["wasm_exec.js", "boilerplate-full.wasm.br"]
 const FETCH = "Run `just fetch-boilerplate` before these tests."
 const WORKER = path.resolve(import.meta.dir, "../../layers/wasmWorker.ts")
+
+const blockId = Schema.decodeSync(BlockId)
 
 const rendererIn = (folder: string) =>
   wasmBoilerplate({ path: path.join(folder, "no-cli"), whenMissing: FETCH }).pipe(
@@ -88,6 +92,29 @@ describe("the boilerplate WASM in the folder it is given", () => {
     expect(await succeeds(template, variables)).toBe(
       [...VALUES, ...VALUES, VALUES.join("")].join("|"),
     )
+  })
+
+  it("reads a field, a block and an output by a name JavaScript's objects have", async () => {
+    const names = ["__proto__", "constructor", "toString", "hasOwnProperty"]
+    const values = new Map(names.map((name) => [name, `field ${name}`]))
+    const outputs = new Map(
+      names.map((name) => [blockId(name), new Map([[name, `output ${name}`]])] as const),
+    )
+    const run = templateVariables(
+      new Map(Array.from(values, ([name, value]) => [name, Redacted.make(value)])),
+      new Map(
+        Array.from(outputs, ([block, keys]) => [
+          block,
+          new Map(Array.from(keys, ([key, value]) => [key, Redacted.make(value)])),
+        ]),
+      ),
+    )
+    const template = names
+      .map((name) => `{{ .${name} }}|{{ .inputs.${name} }}|{{ .outputs.${name}.${name} }}`)
+      .join("\n")
+    const expected = names.map((name) => `field ${name}|field ${name}|output ${name}`).join("\n")
+    for (const variables of [run, viewTemplateVariables({ values, outputs })])
+      expect(await succeeds(template, variables)).toBe(expected)
   })
 
   it("decides an `if` on each value as isTemplateTrue does", async () => {

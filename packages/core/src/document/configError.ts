@@ -67,6 +67,8 @@ export const byPlace =
     )
   }
 
+const Rest = Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)))
+
 export class ConfigError extends Schema.TaggedError<ConfigError>()("ConfigError", {
   code: ConfigErrorCode,
   message: Schema.String,
@@ -74,7 +76,7 @@ export class ConfigError extends Schema.TaggedError<ConfigError>()("ConfigError"
   expected: Schema.optionalKey(Schema.String),
   received: Schema.optionalKey(Schema.String),
   suggestion: Schema.optionalKey(Schema.String),
-  rest: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+  rest: Rest,
 }) {}
 
 export const didYouMean = ({ suggestion }: { readonly suggestion?: string }): string =>
@@ -90,6 +92,8 @@ export const ConfigWarningCode = Schema.Literals([
   "referenceInScript",
   "unknownField",
   "unnamedGitCredential",
+  "unusedSignIn",
+  "unnamedRepository",
   "notCopied",
 ])
 export type ConfigWarningCode = typeof ConfigWarningCode.Type
@@ -101,6 +105,7 @@ export class ConfigWarning extends Schema.TaggedClass<ConfigWarning>()("ConfigWa
   message: Schema.String,
   location: Location,
   suggestion: Schema.optionalKey(Schema.String),
+  rest: Rest,
 }) {}
 
 const MORE_OF: Readonly<Record<ConfigWarningCode, string>> = {
@@ -111,6 +116,8 @@ const MORE_OF: Readonly<Record<ConfigWarningCode, string>> = {
   referenceInScript: "references in scripts",
   unknownField: "`env` values that read a field no form has",
   unnamedGitCredential: "blocks that name no git credential",
+  unusedSignIn: "sign-in blocks no block names",
+  unnamedRepository: "scripts that read `$REPO_FILES` and name no repository",
   notCopied: "files left out of scripts' copy of the runbook's folder",
 }
 
@@ -124,12 +131,14 @@ export function firstWarnings(
   if (next === undefined) return warnings
   const unbuiltCount = [...unbuilt.values()].reduce((sum, count) => sum + count, 0)
   const kind = after.every(({ code }) => code === next.code) ? MORE_OF[next.code] : "warnings"
+  const rest = after.length + unbuiltCount + 1
   return [
     ...warnings.slice(0, MAX_WARNINGS),
     new ConfigWarning({
       code: next.code,
-      message: `And ${after.length + unbuiltCount + 1} more ${kind} from here on, not listed one by one.`,
+      message: `And ${rest} more ${kind} from here on, not listed one by one.`,
       location: next.location,
+      rest,
     }),
   ]
 }

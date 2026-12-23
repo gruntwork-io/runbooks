@@ -161,6 +161,9 @@ export function markdownPropsOf(block: AnyBlock): ReadonlyArray<string> {
 export const findingsSchemaOf = (block: AnyBlock): Schema.Codec<unknown, unknown> | undefined =>
   block.class === "task" ? block.findings : undefined
 
+export const repositoryOutputOf = (block: AnyBlock): string | undefined =>
+  block.class === "task" ? block.repositoryOutput : undefined
+
 export function providesOf(block: AnyBlock): ReadonlyArray<Capability> {
   switch (block.class) {
     case "display":
@@ -212,6 +215,10 @@ function blockProblems(tag: string, block: AnyBlock): ReadonlyArray<string> {
     if (!/^[a-z]+(?: [a-z]+)*$/.test(block.page.noun))
       problems.push(`${tag}: a page's noun is lower-case words, as "chapter"`)
   } else if (block.class === "task") {
+    if (block.repositoryOutput !== undefined && block.repository === undefined)
+      problems.push(
+        `${tag}: names an output that holds its repository's folder (repositoryOutput), but makes no repository`,
+      )
     const keys = (block.question?.choices ?? []).map((choice) => choice.key)
     for (const twice of new Set(keys.filter((key, i) => keys.indexOf(key) !== i)))
       problems.push(`${tag}: its question offers ${twice} more than once`)

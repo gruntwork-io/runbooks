@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import type { Listing, LookedUp, Lookup } from "./lookup.ts"
-import { installDom } from "./test-dom.ts"
+import { installDom } from "./test-utils/test-dom.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)

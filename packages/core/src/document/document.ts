@@ -225,9 +225,23 @@ export type MisconfiguredNode<C extends BlockClass = BlockClass> = NodeFields &
   BoundBlock<C> & {
     readonly _tag: "Misconfigured"
     readonly errors: Arr.NonEmptyReadonlyArray<ConfigError>
+    readonly readable?: ReadableProps
   }
 
+export interface ReadableProps {
+  readonly props: unknown
+  /** The wrong props left out of `props`. Empty when the block's faults are elsewhere. */
+  readonly without: ReadonlySet<string>
+}
+
 export type BlockNode = ConfiguredNode | MisconfiguredNode
+
+/** What a block's values are read from: each form its `inputsId` names, once, in that order, then the block itself. `undefined` for an id no block has. */
+export const valueSources = <A>(
+  { shared }: { readonly shared: SharedProps },
+  self: A,
+  byId: (id: BlockId) => A | undefined,
+): ReadonlyArray<A | undefined> => [...Array.from(new Set(shared.inputsId), byId), self]
 
 export const withError = (node: BlockNode, error: ConfigError): MisconfiguredNode => {
   if (node._tag === "Misconfigured") return { ...node, errors: [...node.errors, error] }

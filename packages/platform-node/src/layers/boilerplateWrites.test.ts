@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import os from "node:os"
 import path from "node:path"
 import { Effect, Result } from "effect"
+import { elsewhereOf } from "@runbooks/core/domain/boilerplate/dependencies"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { checkWrites } from "./boilerplateWrites.ts"
 import { NodeFileSystemLive } from "./NodeFileSystem.ts"
@@ -42,6 +43,35 @@ describe("the check of what a template writes, reading its boilerplate.yml", () 
     expect(Result.isSuccess(result)).toBe(true)
   })
 
+  it("passes a file named by a variable called `__proto__` that has a default", async () => {
+    const template = path.join(root, "template")
+    mkdirSync(template)
+    writeFileSync(path.join(template, "{{ .__proto__ }}.txt"), "x")
+    const result = await checked(
+      ["variables:", "  - name: __proto__", "    type: string", "    default: named"].join("\n"),
+    )
+    expect(Result.isSuccess(result)).toBe(true)
+  })
+
+  it("refuses a file named by a variable that has no default, or one its type converts from text, and takes the first default of two", async () => {
+    const template = path.join(root, "template")
+    mkdirSync(template)
+    writeFileSync(path.join(template, "{{ .Name }}.txt"), "x")
+    const refusal = async (...lines: string[]) => {
+      const result = await checked(["variables:", ...lines].join("\n"))
+      return Result.isFailure(result) ? result.failure.message : "passed"
+    }
+    const text = ["  - name: Name", "    type: string"]
+    expect(await refusal(...text)).toContain("cannot check before rendering")
+    expect(await refusal(...text, "    default:")).toContain("cannot check before rendering")
+    expect(await refusal("  - name: Name", "    type: int", '    default: "1"')).toContain(
+      "cannot check before rendering",
+    )
+    const [inside, outside] = ["    default: a", "    default: ../../a"]
+    expect(await refusal(...text, inside, ...text, outside)).toBe("passed")
+    expect(await refusal(...text, outside, ...text, inside)).toContain("outside the output folder")
+  })
+
   it("refuses a config whose alias names a node that holds it, naming the file", async () => {
     const result = await checked(
       [
@@ -55,5 +85,88 @@ describe("the check of what a template writes, reading its boilerplate.yml", () 
     )
     expect(Result.isFailure(result) ? result.failure._tag : "passed").toBe("RenderError")
     if (Result.isFailure(result)) expect(result.failure.message).toContain("boilerplate.yml")
+  })
+})
+
+describe("a template-url refused when the runbook opens", () => {
+  const REFUSED = [
+    "git::https://github.com/org/repo//templates/a?ref=v1",
+    "https://example.com/t.zip",
+    "github.com/org/repo",
+    "git@github.com:org/repo.git",
+    "s3::https://s3.amazonaws.com/b/k",
+    "file:///etc",
+    "C:\\templates\\a",
+    "github.com/{{ .V }}/repo",
+    "git::https://{{ .V }}/x",
+    "./shared.v2",
+    "../shared.v2",
+    "{{ templateFolder }}/x.y",
+    "x/{{ .V }}/a.b",
+    "/opt/templates/a",
+    "/{{ .V }}",
+    "{{ outputFolder }}/x",
+    "{{outputFolder}}",
+    "{{ outputFolder }}/../shared",
+    "{{ outputFolder }}{{ .V }}",
+  ]
+  const MAY_RENDER = [
+    "../shared",
+    "x",
+    "{{ templateFolder }}/../shared",
+    "{{ .V }}",
+    "./{{ .V }}",
+    "../{{ .V }}",
+    "{{ .V }}/shared",
+    ".{{ .V }}/shared",
+    "{{ templateFolder }}/{{ .V }}",
+    "x/{{ outputFolder }}/y",
+    "{{ .V }}{{ outputFolder }}",
+  ]
+  // None is the render's own folder: an absolute path into it renders, and each run's has a new name.
+  const VALUES = ["", ".", "..", "x", "shared", "../shared", "/", "github.com", "v2", "{{ .V }}"]
+
+  const renders = async (url: string) => {
+    const copy = path.join(root, "copy")
+    const template = path.join(copy, "templates", "t")
+    for (const folder of ["templates/t/x", "templates/shared", "shared"]) {
+      mkdirSync(path.join(copy, folder), { recursive: true })
+      writeFileSync(path.join(copy, folder, "boilerplate.yml"), "variables: []\n")
+    }
+    writeFileSync(
+      path.join(template, "boilerplate.yml"),
+      [
+        "variables:",
+        "  - name: V",
+        "    type: string",
+        "dependencies:",
+        "  - name: a",
+        `    template-url: ${JSON.stringify(url)}`,
+        "    output-folder: ./a",
+      ].join("\n"),
+    )
+    const rendered: string[] = []
+    for (const V of VALUES) {
+      const result = await Effect.runPromise(
+        Effect.result(
+          Effect.gen(function* () {
+            const fs = yield* FileSystem
+            return yield* checkWrites(fs, template, path.join(root, "out"), { V }, copy)
+          }).pipe(Effect.provide(NodeFileSystemLive)),
+        ),
+      )
+      if (Result.isSuccess(result)) rendered.push(V)
+    }
+    return rendered
+  }
+
+  it("is one the render refuses, whatever the value", async () => {
+    const refused: string[] = []
+    for (const url of [...REFUSED, ...MAY_RENDER]) {
+      if (elsewhereOf(url) === undefined) continue
+      refused.push(url)
+      expect({ url, rendersWith: await renders(url) }).toEqual({ url, rendersWith: [] })
+    }
+    expect(refused).toEqual(REFUSED)
   })
 })

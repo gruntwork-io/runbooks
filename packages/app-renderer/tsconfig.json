@@ -32,7 +32,7 @@
       "@runbooks/ui/lookup": ["../ui/src/lookup.ts"],
       "@runbooks/ui/markdown-children": ["../ui/src/markdown-children.tsx"],
       "@runbooks/ui/popover": ["../ui/src/popover.tsx"],
-      "@runbooks/ui/test-dom": ["../ui/src/test-dom.ts"]
+      "@runbooks/ui/test-dom": ["../ui/src/test-utils/test-dom.ts"]
     }
   },
   "references": [{ "path": "../core" }, { "path": "../../blocks" }, { "path": "../ui" }],

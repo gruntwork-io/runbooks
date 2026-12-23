@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
 import { type Expression, type Node, parseSync, Visitor } from "oxc-parser"
+import { CHECKED_TEST_SUPPORT } from "../checked-test-support.ts"
 import { trackedText } from "./tracked-text.ts"
 
 const ROOT = path.resolve(import.meta.dirname, "../..")
@@ -19,6 +20,17 @@ const LITERAL_LIMITS: ReadonlyArray<{ readonly file: string; readonly describes:
 
 const CONSTANT = /^[A-Z][A-Z0-9_]*$/u
 const NOT_THE_CODE = /(?:^|\/)test-utils\/|\.test(?:\.|$)|^(?:bun:|node:|effect(?:\/|$))/u
+
+function isCode(file: string, specifier: string): boolean {
+  const named = specifier.startsWith(".")
+    ? path.posix.join(path.posix.dirname(file), specifier)
+    : specifier
+  return (
+    CHECKED_TEST_SUPPORT.has(named) ||
+    CHECKED_TEST_SUPPORT.has(`${named}.ts`) ||
+    !NOT_THE_CODE.test(specifier)
+  )
+}
 
 const titleOf = (node: Expression | undefined): string | undefined =>
   node?.type === "Literal" && typeof node.value === "string" ? node.value : undefined
@@ -66,7 +78,7 @@ function limitsNamedIn(file: string, source: string, titles: ReadonlyArray<strin
   const { program } = parseSync(file, source)
   new Visitor({
     ImportDeclaration(node) {
-      if (node.importKind === "type" || NOT_THE_CODE.test(node.source.value)) return
+      if (node.importKind === "type" || !isCode(file, node.source.value)) return
       for (const specifier of node.specifiers) {
         if (specifier.type === "ImportNamespaceSpecifier")
           namespaces.set(specifier.local.name, node.source.value)
@@ -193,6 +205,23 @@ describe("a describe that pins the limits a caller is promised", () => {
       `})`,
     ].join("\n")
     expect(limitsNamedIn("a.test.ts", source, [TITLE])).toEqual([])
+  })
+
+  it("is found when the constant comes from test support that is checked like the code, and not from the rest of it", () => {
+    const found = (specifier: string) =>
+      limitsNamedIn(
+        GIT_CLIENT_TEST,
+        `import { LIMIT } from "${specifier}"\ndescribe("bounds", () => {\n  expect(LIMIT).toBe(1)\n})\n`,
+        [TITLE],
+      )
+    for (const specifier of [
+      "../test-utils/credentialFake.ts",
+      "../test-utils/pluginStub",
+      "../test-utils/previewParserUnderNode.ts",
+      "../../../ui/src/test-utils/test-dom.ts",
+    ])
+      expect(found(specifier), specifier).toHaveLength(1)
+    expect(found("../test-utils/stuckCommand.ts")).toEqual([])
   })
 
   it("is found through an import's other name, a namespace import, and a top-level value or function worked out from a limit", () => {

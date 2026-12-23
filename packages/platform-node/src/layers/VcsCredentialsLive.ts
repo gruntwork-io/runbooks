@@ -45,7 +45,7 @@ import {
   probeGitSslBackend,
 } from "@runbooks/core/domain/vcs/cli-status"
 import { buildCliEnv } from "@runbooks/core/domain/git/cli-token"
-import { shellWord } from "@runbooks/core/domain/exec/blockEnv"
+import { isSafeShellWord, shellWord } from "@runbooks/core/domain/exec/blockEnv"
 import {
   DEFAULT_GITLAB_HOST,
   envTokenHost,
@@ -67,7 +67,7 @@ const GLAB_KEYRING_ABSENT_HINT =
 const ENV_DIVERGENCE_HINT =
   "GH_TOKEN is also set and differs; Runbooks used GITHUB_TOKEN — gh would use GH_TOKEN."
 const glabOAuthStaleWarning = (host: string) =>
-  `GitLab CLI token for ${host} has expired. To refresh it, run: glab auth login --hostname ${shellWord(host)}`
+  `GitLab CLI token for ${host} has expired.${isSafeShellWord(host) ? ` To refresh it, run: glab auth login --hostname ${shellWord(host)}` : ""}`
 const glabInvalidWarning = (host: string) => `glab token for ${host} is invalid or expired`
 
 /** glab's OAuth token expires after 2 hours, so a cached read is kept for much less. */

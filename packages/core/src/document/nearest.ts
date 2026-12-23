@@ -1,5 +1,6 @@
-/** Equals `SAID_CHARS`, the length a message quotes a name at. */
-const MAX_COMPARED = 60
+import { SAID_CHARS } from "../domain/boilerplate/said.ts"
+
+const MAX_COMPARED = SAID_CHARS
 
 const MAX_CANDIDATES = 500
 

@@ -1,6 +1,7 @@
 import { expect, it } from "bun:test"
 import { readFileSync } from "node:fs"
 import path from "node:path"
+import { CHECKED_TEST_SUPPORT } from "../checked-test-support.ts"
 
 const REPO = path.resolve(import.meta.dirname, "../..")
 const FAILURE = "packages/core/src/domain/git/failure.ts"
@@ -29,7 +30,11 @@ const sources = (): string[] => {
     .toString()
     .split("\0")
     .filter(Boolean)
-    .filter((file) => !/\.test\.tsx?$|\/test-utils\/|\/integration\/|\/testdata\//.test(file))
+    .filter(
+      (file) =>
+        CHECKED_TEST_SUPPORT.has(file) ||
+        !/\.test\.tsx?$|\/test-utils\/|\/integration\/|\/testdata\//.test(file),
+    )
 }
 
 it("matches git's stderr, on the line that reads it, in no source of a git, gitAuth, git-clone, git-pull-request or git-auth folder, nor in GitCliClient or remoteRunbook, but in gitFailureOf's", () => {

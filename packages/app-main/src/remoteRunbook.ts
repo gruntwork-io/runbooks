@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import path from "node:path"
 import { Effect } from "effect"
-import { shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
+import { isSafeShellWord, shellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { gitFailureOf } from "@runbooks/core/domain/git/failure"
 import { isGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
 import { githubHostKind, isGitHubHost } from "@runbooks/core/domain/git/github-host"
@@ -29,7 +29,7 @@ export function authHintForHost(
   if (lower === "github.com") {
     return { envRemedy: "GITHUB_TOKEN", cliCmd: "gh auth login" }
   }
-  if (unsafeShellWord(lower) !== undefined) return undefined
+  if (!isSafeShellWord(lower)) return undefined
   const word = shellWord(lower)
   if (provider === "github" || (provider === undefined && isGitHubHost(lower))) {
     return {

@@ -1,31 +1,33 @@
 import { Predicate, Redacted } from "effect"
 import type { BlockOutputs, TaskReads, TaskValues, ViewInput } from "./contract.ts"
-import type { FieldValue } from "./form.ts"
 
-export function templateVariables(
+type Named = readonly (readonly [string, unknown])[]
+
+/** Entries, not assignment: assigning to `__proto__` makes no key of that name. */
+const variablesOf = (values: Named, outputs: Named): Record<string, unknown> => {
+  const inputs = Object.fromEntries(values)
+  return { ...inputs, inputs, outputs: Object.fromEntries(outputs) }
+}
+
+export const templateVariables = (
   values: TaskValues,
   outputs: BlockOutputs,
-): Record<string, unknown> {
-  const inputs: Record<string, FieldValue> = {}
-  for (const [name, value] of values) inputs[name] = Redacted.value(value)
-  const read: Record<string, Record<string, string>> = {}
-  for (const [block, keys] of outputs)
-    read[block] = Object.fromEntries(
-      Array.from(keys, ([key, value]) => [key, Redacted.value(value)]),
-    )
-  return { ...inputs, inputs, outputs: read }
-}
+): Record<string, unknown> =>
+  variablesOf(
+    Array.from(values, ([name, value]) => [name, Redacted.value(value)]),
+    Array.from(outputs, ([block, keys]) => [
+      block,
+      Object.fromEntries(Array.from(keys, ([key, value]) => [key, Redacted.value(value)])),
+    ]),
+  )
 
-export function viewTemplateVariables(
+export const viewTemplateVariables = (
   input: Pick<ViewInput, "values" | "outputs">,
-): Record<string, unknown> {
-  // Entries, not assignment: assigning to `__proto__` makes no key of that name.
-  const inputs = Object.fromEntries(input.values)
-  const read = Object.fromEntries(
+): Record<string, unknown> =>
+  variablesOf(
+    Array.from(input.values),
     Array.from(input.outputs, ([block, keys]) => [block, Object.fromEntries(keys)]),
   )
-  return { ...inputs, inputs, outputs: read }
-}
 
 const textsOf = (value: unknown): ReadonlyArray<string> =>
   typeof value === "string"

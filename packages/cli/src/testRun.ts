@@ -50,6 +50,7 @@ import {
 import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import type { GitClient } from "@runbooks/core/services/GitClient"
 import { errorMessage } from "@runbooks/core/errors/message"
+import { said as shortened } from "@runbooks/core/domain/boilerplate/said"
 import { secretValues } from "@runbooks/core/domain/vcs/redact"
 import { cutText } from "@runbooks/core/cut-text"
 import { providerWords, whyUnreached } from "@runbooks/core/credential/lifecycle"
@@ -60,7 +61,14 @@ import {
 } from "@runbooks/core/document/invisible"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NoSavedSessions } from "@runbooks/core/sessionStore"
-import type { AssertionReport, ExpectedStatus, StepReport, TestCaseReport } from "./contract.ts"
+import type {
+  AssertionReport,
+  AssertionType,
+  ExpectedStatus,
+  StepActual,
+  StepReport,
+  TestCaseReport,
+} from "./contract.ts"
 import {
   type DocumentErrors,
   documentErrors,
@@ -78,6 +86,7 @@ import {
   decodeBlockId,
   expandEnvValue,
   isFuzzInput,
+  millisOfDuration,
   type Step,
   type Target,
   targetNamed,
@@ -161,15 +170,6 @@ const CREDENTIAL_WAIT_MILLIS = 30_000
 const REPORTED_LOG_LINES = 200
 const MAX_ASSERTED_FILE_BYTES = 1024 * 1024
 
-const UNITS = { ms: 1, s: 1000, m: 60_000, h: 3_600_000 } as const
-
-/** settings.timeout in milliseconds, in the 500ms, 30s, 5m, 1h form that testFile.ts's Duration checks. */
-function timeoutMillis(timeout: string | undefined): number {
-  const match = timeout === undefined ? null : /^(\d+)(ms|s|m|h)$/u.exec(timeout)
-  if (match === null) return DEFAULT_TIMEOUT_MILLIS
-  return Number(match[1]) * UNITS[match[2] as keyof typeof UNITS]
-}
-
 function notBuiltForFile(file: TestFile): string | undefined {
   const settings = file.settings ?? undefined
   if (settings?.use_temp_working_dir === false || settings?.working_dir !== undefined)
@@ -215,18 +215,22 @@ const answersOf = (fuzzSeed: string, loaded: Loaded, test: TestCase) =>
       if (Option.isNone(block))
         return yield* Effect.fail(`inputs ${key}: The runbook has no block with the id "${as}".`)
       const answered = answers.get(block.value) ?? { as, values: {} }
-      answered.values[key.slice(dot + 1)] = value
-      answers.set(block.value, answered)
+      answers.set(block.value, {
+        ...answered,
+        values: { ...answered.values, [key.slice(dot + 1)]: value },
+      })
     }
     return answers
   })
 
 interface Ended {
-  readonly actual: string
+  readonly actual: StepActual
   readonly message?: string | undefined
   readonly exitCode?: number
   readonly view?: BlockView
 }
+
+const namesOf = (fields: ReadonlyArray<string>): string => fields.map(shortened).join(", ")
 
 function waitingFor(blocker: Blocker): string {
   switch (blocker._tag) {
@@ -235,7 +239,7 @@ function waitingFor(blocker: Blocker): string {
     case "WaitingFor":
       return blocker.block
     case "EmptyInput":
-      return `a value for ${blocker.input} in ${blocker.block}`
+      return `a value for ${shortened(blocker.input)} in ${blocker.block}`
     case "Exclusive":
       return `${blocker.block} to finish`
     case "TenantUnreachable":
@@ -280,7 +284,7 @@ function endedWith(status: BlockStatus, view: BlockView, errors: ReadonlyArray<s
         view,
       }
     case "NeedsInput":
-      return { actual: "fail", message: `Needs input: ${status.fields.join(", ")}`, view }
+      return { actual: "fail", message: `Needs input: ${namesOf(status.fields)}`, view }
     case "Idle":
       return { actual: "idle", message: "The block did not run.", view }
     case "Running":
@@ -510,7 +514,7 @@ const runBlock = (
   step: Step,
   target: Target | undefined,
   node: BlockNode | undefined,
-) =>
+): Effect.Effect<Ended, Undelivered> =>
   Effect.gen(function* () {
     const expect = step.expect ?? DEFAULT_EXPECT
     const block = toBlockId(step.block)
@@ -609,11 +613,11 @@ const runBlock = (
             return { ...ended, message: `Waiting for ${waiting.join(", ")}` }
           }
           case "NeedsInput":
-            return { actual: "fail", message: `Needs input: ${reason.fields.join(", ")}`, view }
+            return { actual: "fail", message: `Needs input: ${namesOf(reason.fields)}`, view }
           case "NeedsReview":
             return {
               actual: "fail",
-              message: `Needs review: ${reason.unreviewed.join(", ")}`,
+              message: `Needs review: ${namesOf(reason.unreviewed)}`,
               view,
             }
           case "AlreadyRunning":
@@ -875,7 +879,7 @@ const runStep = (
         return yield* report(
           { actual: "skip", view },
           true,
-          `Left as it is: the test's inputs don't name it, and it needs ${view.status.fields.join(", ")}. A block that reads it waits for it.`,
+          `Left as it is: the test's inputs don't name it, and it needs ${namesOf(view.status.fields)}. A block that reads it waits for it.`,
         )
     }
     const named = expect === "config_error" ? nodesNamed(s.document, step.block) : [node]
@@ -909,7 +913,7 @@ const runStep = (
     return yield* report(ended, passed, message, log)
   })
 
-const assertion = (type: string, failure: string | undefined): AssertionResult =>
+const assertion = (type: AssertionType, failure: string | undefined): AssertionResult =>
   failure === undefined ? { type, passed: true } : { type, passed: false, message: failure }
 
 const check = (s: Session, a: Assertion) =>
@@ -1449,11 +1453,11 @@ const runCaseFrom = <R extends Registry, E, Q>(
         return yield* failedCase(
           test.name,
           started,
-          refused.map(([field, why]) => `inputs ${as}.${field}: ${why}`).join("\n"),
+          refused.map(([field, why]) => `inputs ${as}.${shortened(field)}: ${why}`).join("\n"),
         )
       const invalid = Object.keys(values).flatMap((field) =>
         Object.hasOwn(set.errors, field)
-          ? [`The test's input ${as}.${field} is invalid: ${set.errors[field]}`]
+          ? [`The test's input ${as}.${shortened(field)} is invalid: ${set.errors[field]}`]
           : [],
       )
       if (invalid.length > 0) invalidInputs.set(id, invalid)
@@ -1474,7 +1478,10 @@ const runCaseFrom = <R extends Registry, E, Q>(
       document: loaded.document,
       configErrors,
       generated,
-      timeout: timeoutMillis(loaded.testFile.settings?.timeout),
+      timeout:
+        loaded.testFile.settings?.timeout === undefined
+          ? DEFAULT_TIMEOUT_MILLIS
+          : millisOfDuration(loaded.testFile.settings.timeout),
       stop: options.stop,
       invalidInputs,
       named: new Set(

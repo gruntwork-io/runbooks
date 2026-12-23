@@ -118,7 +118,7 @@ export const lookupFailureText = (
 }
 
 const notReread = (error: ForgeApiError, trustNotRead: string): ForgeApiError => {
-  const fields = { status: error.status, message: error.message, kind: error.kind, trustNotRead }
+  const fields = { status: 0, message: error.message, kind: "tls", trustNotRead } as const
   return error._tag === "GitHubApiError" ? new GitHubApiError(fields) : new GitLabApiError(fields)
 }
 

@@ -135,7 +135,12 @@ const following = (
   {
     settings = makeSettingsStore(undefined),
     shown: onShow = () => {},
-  }: { readonly settings?: SettingsStore; readonly shown?: (live: Live) => void } = {},
+    celebrating = () => {},
+  }: {
+    readonly settings?: SettingsStore
+    readonly shown?: (live: Live) => void
+    readonly celebrating?: () => void
+  } = {},
 ) => {
   sequence = VIEW_SEQUENCE
   return Effect.runPromise(
@@ -144,10 +149,17 @@ const following = (
         const engine = yield* makeEngineClient(main.bridge)
         const shown = yield* Queue.unbounded<Live>()
         const fiber = yield* Effect.forkScoped(
-          follow(engine, SESSION, OPENED, settings, (live) => {
-            Queue.offerUnsafe(shown, live)
-            onShow(live)
-          }),
+          follow(
+            engine,
+            SESSION,
+            OPENED,
+            settings,
+            (live) => {
+              Queue.offerUnsafe(shown, live)
+              onShow(live)
+            },
+            celebrating,
+          ),
         )
         yield* test(Queue.take(shown))
         yield* Fiber.interrupt(fiber)
@@ -415,6 +427,116 @@ describe("the window following a session", () => {
         expect(reads("other")).toHaveLength(1)
       }),
     )
+  })
+
+  describe("celebrating the session's finish", () => {
+    const AT = "2026-12-01T09:00:00.000Z"
+    const FINISHED = { finished: { at: AT, block: "done" } }
+    const finishing = event.bind(undefined, { _tag: "SessionFinished", block: "done" })
+    const renamed = (name: string) => event({ _tag: "SessionRenamed", name })
+    const burstsOf = async (
+      views: ReadonlyArray<Record<string, unknown>>,
+      test: (
+        main: FakeMain,
+        next: Effect.Effect<Live>,
+        bursts: () => number,
+      ) => Effect.Effect<void>,
+      onBurst = () => {},
+    ) => {
+      let bursts = 0
+      let read = 0
+      const engine: Engine = { done: task("done") }
+      const main = fakeMain((tag, payload) =>
+        tag === "GetSession"
+          ? sessionView(engine, views[Math.min(read++, views.length - 1)])
+          : answering(engine)(tag, payload),
+      )
+      await following(main, (next) => test(main, next, () => bursts), {
+        celebrating: () => {
+          bursts++
+          onBurst()
+        },
+      })
+    }
+
+    it("bursts once as the session finishes, and not for a second finish it hears of", () =>
+      burstsOf([{}], (main, next, bursts) =>
+        Effect.gen(function* () {
+          yield* next
+          expect(bursts()).toBe(0)
+          main.stream("Events", [finishing()])
+          yield* next
+          expect(bursts()).toBe(1)
+          main.stream("Events", [finishing()])
+          yield* next
+          main.stream("Events", [renamed("later")])
+          expect((yield* next).name).toBe("later")
+          expect(bursts()).toBe(1)
+        }),
+      ))
+
+    it("bursts for no session finished before the window first read it, nor one finished earlier and resumed", async () => {
+      for (const view of [FINISHED, { resumed: { lastUsed: AT, problems: [], finishedAt: AT } }])
+        await burstsOf([view], (main, next, bursts) =>
+          Effect.gen(function* () {
+            yield* next
+            main.stream("Events", [finishing()])
+            yield* next
+            main.stream("Events", [renamed("later")])
+            expect((yield* next).name).toBe("later")
+            expect(bursts()).toBe(0)
+          }),
+        )
+    })
+
+    it("bursts for a new session of a runbook finished before", () =>
+      burstsOf([{ previousFinished: { at: AT, name: "calm-cedar" } }], (main, next, bursts) =>
+        Effect.gen(function* () {
+          yield* next
+          main.stream("Events", [finishing()])
+          yield* next
+          main.stream("Events", [renamed("later")])
+          yield* next
+          expect(bursts()).toBe(1)
+        }),
+      ))
+
+    it("bursts once when the finish is among events the window missed, and it reads the session again finished", () =>
+      burstsOf([{}, { sequence: 9, ...FINISHED }], (main, next, bursts) =>
+        Effect.gen(function* () {
+          yield* next
+          nextEventIs(9)
+          main.stream("Events", [renamed("jumped")])
+          yield* next
+          main.stream("Events", [renamed("later")])
+          expect((yield* next).name).toBe("later")
+          expect(bursts()).toBe(1)
+          main.stream("Events", [finishing()])
+          yield* next
+          main.stream("Events", [renamed("last")])
+          expect((yield* next).name).toBe("last")
+          expect(bursts()).toBe(1)
+        }),
+      ))
+
+    it("follows on, saying nothing, when the confetti can't be drawn", () =>
+      burstsOf(
+        [{}],
+        (main, next, bursts) =>
+          Effect.gen(function* () {
+            yield* next
+            main.stream("Events", [finishing()])
+            expect((yield* next).ended).toBeUndefined()
+            main.stream("Events", [renamed("later")])
+            const later = yield* next
+            expect(later.name).toBe("later")
+            expect(later.ended).toBeUndefined()
+            expect(bursts()).toBe(1)
+          }),
+        () => {
+          throw new Error("no canvas")
+        },
+      ))
   })
 
   it("shows the session's trust as its view gives it, then as each TrustChanged says", async () => {

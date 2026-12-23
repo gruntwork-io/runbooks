@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { Redacted } from "effect"
 import { withoutSensitiveValues } from "@runbooks/blocks-core/template"
 import { redactSourceCredentials } from "../../remote-source.ts"
+import { redactedUrl } from "../boilerplate/redactedUrl.ts"
 import { stripUrlCredentials } from "../git/url.ts"
 import {
   type Exemption,
@@ -27,6 +28,7 @@ const CHECKED = [
   "withoutSensitiveValues",
   "redactSourceCredentials",
   "stripUrlCredentials",
+  "redactedUrl",
 ] as const satisfies ReadonlyArray<ScrubberName>
 
 const SCRUBS: Record<(typeof CHECKED)[number], (hidden: Hidden) => string> = {
@@ -41,6 +43,7 @@ const SCRUBS: Record<(typeof CHECKED)[number], (hidden: Hidden) => string> = {
     }),
   redactSourceCredentials: ({ text }) => redactSourceCredentials(text),
   stripUrlCredentials: ({ text }) => stripUrlCredentials(text),
+  redactedUrl: ({ text }) => redactedUrl(text),
 }
 
 const expectNone = (problem: string | undefined): void => {

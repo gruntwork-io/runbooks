@@ -51,7 +51,7 @@ describe("a tool list", () => {
         },
       ],
     })
-    expect(list.requirements).toEqual([
+    expect<unknown>(list.requirements).toEqual([
       {
         _tag: "Tool",
         tool: {
@@ -73,10 +73,9 @@ describe("a tool list", () => {
         { name: "kubectl", versionArgs: "version  --client" },
       ],
     })
-    expect(list.requirements.map((r) => (r._tag === "Tool" ? r.tool.versionArgs : []))).toEqual([
-      DEFAULT_VERSION_ARGS,
-      ["version", "--client"],
-    ])
+    expect<unknown>(
+      list.requirements.map((r) => (r._tag === "Tool" ? r.tool.versionArgs : [])),
+    ).toEqual([DEFAULT_VERSION_ARGS, ["version", "--client"]])
   })
 
   it("reads an anyOf list as one requirement, whose tools take its optional", () => {
@@ -105,7 +104,7 @@ describe("a tool list", () => {
     const list = read({
       tools: [{ name: "docker", versionArgs: ["version", "--format", "{{ .Client.Version }}"] }],
     })
-    expect(list.requirements).toEqual([
+    expect<unknown>(list.requirements).toEqual([
       {
         _tag: "Tool",
         tool: {

@@ -65,7 +65,6 @@ describe("a template that reads a default which is a template", () => {
     }
     let gate: Deferred.Deferred<void> | undefined
     const renderer = Layer.succeed(BoilerplateRenderer, {
-      renderFile: () => Effect.die("a value renders within its bounds"),
       renderFileStrict: () => Effect.die("a value renders within its bounds"),
       renderPreview: (text, variables) =>
         Effect.gen(function* () {

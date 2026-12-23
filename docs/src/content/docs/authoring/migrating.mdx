@@ -3,7 +3,7 @@ title: Migrating from earlier versions
 description: What changes for a runbook written for an earlier version of Runbooks, and what to write instead.
 ---
 
-This version of Runbooks is a rebuild of the app. Every block and prop from earlier versions is still there, and most runbooks open unchanged. Some behavior changes, and some runbooks need edits. This page lists each change, with what to write instead.
+This version of Runbooks is a rebuild of the app. Every block from earlier versions is still there, and every prop but DirPicker's `gitCloneId`, now `repository`. Most runbooks open unchanged. Some behavior changes, and some runbooks need edits. This page lists each change, with what to write instead.
 
 ## Finding what to change
 
@@ -20,8 +20,8 @@ A configuration error stops one block: the runbook opens, and the block shows th
 - [A script runs as written](#a-script-runs-as-written): an earlier version's escape in a script, such as ``{{`{{.Names}}`}}``, reaches the shell as written.
 - [Variables pass through `$RUNBOOK_ENV`](#variables-pass-through-runbook_env): an `export` or `unset` no longer reaches a later script.
 - [A `cd` lasts only for its script](#a-cd-lasts-only-for-its-script): a later script starts in the working folder.
-- [Credentials reach only the blocks that name them](#credentials-reach-only-the-blocks-that-name-them): a script runs without the credentials of an auth block it doesn't name.
-- [A block that works in a repository names it](#a-block-that-works-in-a-repository-names-it): `$REPO_FILES` is unset in a block that names no repository.
+- [Credentials reach only the blocks that name them](#credentials-reach-only-the-blocks-that-name-them): a script runs without the credentials of an auth block it doesn't name, in a page where another block names the auth block.
+- [A block that works in a repository names it](#a-block-that-works-in-a-repository-names-it): `$REPO_FILES` in a file the script sources is unset in a block that names no repository.
 - [TemplateInline writes its file on Generate](#templateinline-writes-its-file-on-generate): the file isn't there until the user clicks **Generate**.
 - [`generateFile="false"` writes nothing](#generatefilefalse-writes-nothing).
 - [Exit code 2 is a warning](#exit-code-2-is-a-warning): the blocks after a script that exits 2 can run.
@@ -34,17 +34,18 @@ A configuration error stops one block: the runbook opens, and the block shows th
 | [`<style>`, `<link>`, `<meta>` and `<base>` are refused](#style-link-meta-and-base-are-refused) | An error, and the runbook doesn't open |
 | [Blocks that had a default title need one](#blocks-that-had-a-default-title-need-one) | An error on the block |
 | [Scripts declare their outputs](#scripts-declare-their-outputs) | An error on the block that reads an undeclared output |
-| [A block that works in a repository names it](#a-block-that-works-in-a-repository-names-it) | An error on a pull request block or a `target="worktree"` template. Nothing for `$REPO_FILES` |
+| [A block that works in a repository names it](#a-block-that-works-in-a-repository-names-it) | An error on a pull request block, a `target="worktree"` template or a `<DirPicker>` whose only root is `gitCloneId`. A warning on a block whose script reads `$REPO_FILES` |
+| [A template comes from the runbook's folder](#a-template-comes-from-the-runbooks-folder) | An error on the block |
 | [A mistyped block ID is an error](#a-mistyped-block-id-is-an-error) | An error on the block |
 | [A key of a field that isn't a map is an error](#a-key-of-a-field-that-isnt-a-map-is-an-error) | An error on the block |
 | [A runbook test fails on a configuration error](#a-runbook-test-fails-on-a-configuration-error) | The error itself |
 | [Some test file settings aren't built yet](#some-test-file-settings-arent-built-yet) | Nothing: `runbooks test` fails each test case that uses one |
 | [`envFrom` replaces the `*AuthId` props](#envfrom-replaces-the-authid-props) | A warning |
 | [A script runs as written](#a-script-runs-as-written) | A warning at each `{{ .inputs }}` or `{{ .outputs }}` reference in a script. Nothing for an escape |
+| [Credentials reach only the blocks that name them](#credentials-reach-only-the-blocks-that-name-them) | A warning on the auth block, when no block names it |
 | [A script reads the runbook's files through a copy](#a-script-reads-the-runbooks-files-through-a-copy) | A warning at line 1 of the runbook, when its folder gets no copy or the copy leaves files out |
 | [Variables pass through `$RUNBOOK_ENV`](#variables-pass-through-runbook_env) | Nothing |
 | [A `cd` lasts only for its script](#a-cd-lasts-only-for-its-script) | Nothing |
-| [Credentials reach only the blocks that name them](#credentials-reach-only-the-blocks-that-name-them) | Nothing |
 | [TemplateInline writes its file on Generate](#templateinline-writes-its-file-on-generate) | Nothing |
 | [`generateFile="false"` writes nothing](#generatefilefalse-writes-nothing) | Nothing |
 | [Exit code 2 is a warning](#exit-code-2-is-a-warning) | Nothing |
@@ -120,9 +121,12 @@ A line in `$RUNBOOK_OUTPUT` or `$RUNBOOK_ENV` that Runbooks can't read now fails
 
 Earlier versions had an active repository: the first one a `<GitClone>` added, until the user picked another. A pull request block opened its request from it, `$REPO_FILES` held its path, and a `<Template>` or `<TemplateInline>` with `target="worktree"` wrote into it. Now there is no active repository. A block names the block that clones its repository in `repository`:
 
-- `<GitPullRequest>`, `<GitHubPullRequest>` and `<GitLabMergeRequest>` need `repository`, on any page, even one with a single repository. Without it, the block has a configuration error. When exactly one block on the page gives a repository, the error suggests `repository="<its id>"`, and so does the warning for an unknown prop, such as `gitCloneId`, that holds its id.
+- `<GitPullRequest>`, `<GitHubPullRequest>` and `<GitLabMergeRequest>` need `repository`, on any page, even one with a single repository. Without it, the block has a configuration error. When the page leaves one choice, the error suggests it: the only block that gives a repository, or the only one whose files the window lists (its `showFileTree` isn't `false`). So does the warning for an unknown prop, such as `gitCloneId`, that holds its id.
 - A `<Template>` or `<TemplateInline>` with `target="worktree"` needs `repository`.
+- A `<DirPicker>` names its repository in `repository` too, in place of `gitCloneId`.
 - A `<Command>`, `<Check>` or `<Finish>` that names a repository starts in it, and gets its path in `$REPO_FILES`. In one that names none, `$REPO_FILES` is unset.
+
+`runbooks validate` and the app warn at a block whose script reads `$REPO_FILES` and names no repository, on a page with a block that gives one. They don't read a file the script sources, or another language's spelling, such as PowerShell's `$env:REPO_FILES`.
 
 To update, add `repository` with the ID of the `<GitClone>`:
 
@@ -136,6 +140,30 @@ To update, add `repository` with the ID of the `<GitClone>`:
 {/* Now */}
 <Command id="edit" repository="infra" command='echo "region = \"us-east-1\"" >> "$REPO_FILES/terraform.tfvars"' />
 <GitHubPullRequest id="pr" title="Create Pull Request" repository="infra" />
+```
+
+## A template comes from the runbook's folder
+
+Earlier versions read a `<Template>`'s files when it rendered, so its `path`, or a dependency in its `boilerplate.yml`, could be in a repository a `<GitClone>` on the page had cloned. Now a block may use only the files that are in the runbook's folder when it opens, the ones a person trusts. A `path` or a `template-url` that reads a clone's `clone_path` is a configuration error that names the clone. So is a `template-url` that can never name a folder of the runbook: one on the web, an absolute path, one that starts with `{{ outputFolder }}`, and one with a folder's name that holds a `.` or a `:`.
+
+To update, copy the template into the runbook's folder and name it by its path. Copy the templates it depends on too: each `template-url` among them that reads a clone is an error of its own.
+
+Earlier, in `templates/pipelines/boilerplate.yml`:
+
+```yaml
+dependencies:
+  - name: workflows
+    template-url: "{{ .outputs.clone_catalog.clone_path }}/templates/workflows"
+    output-folder: .github/workflows
+```
+
+Now, with the folder copied to `templates/workflows`:
+
+```yaml
+dependencies:
+  - name: workflows
+    template-url: ../workflows
+    output-folder: .github/workflows
 ```
 
 ## A mistyped block ID is an error
@@ -232,6 +260,28 @@ A `{{ }}` meant for another tool now reaches it as written. Earlier versions nee
 grep -rn '{{`' .
 ```
 
+## Credentials reach only the blocks that name them
+
+Earlier versions loaded credentials into every script: those in the environment Runbooks started with, and those of the auth block that signed in last, which every later block got without naming it. Now a script gets credential variables only from an auth block it names in `envFrom`, or in one of the `*AuthId` props.
+
+- Runbooks removes every variable an auth block sets from the environment it starts scripts with, such as `AWS_ACCESS_KEY_ID`, `GOOGLE_APPLICATION_CREDENTIALS`, `ARM_CLIENT_SECRET`, `GITHUB_TOKEN`, `GH_TOKEN` and `GITLAB_TOKEN`.
+- A sign-in reaches only the runs of the blocks that name its block. A block that names none gets none of an auth block's variables, whichever block signed in.
+- Runbooks removes only those variables, and no files. For AWS they are `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_SECURITY_TOKEN`, `AWS_REGION` and `AWS_CREDENTIAL_EXPIRATION`, so an `AWS_PROFILE` in the environment Runbooks started with stays, and `aws` still reads `~/.aws`. `gh` and `az` still find their own logins too.
+
+`runbooks validate` and the app warn at an auth block no block names, when a script after it names no auth block, and say which script runs with your own logins. A script that forgot to name an auth block another block names gets no warning.
+
+To update, name the auth block in each block that needs its credentials:
+
+```mdx
+<AwsAuth id="aws" title="Sign in to AWS" />
+
+{/* Earlier */}
+<Command id="list" command="aws s3 ls" />
+
+{/* Now */}
+<Command id="list" envFrom="aws" command="aws s3 ls" />
+```
+
 ## A script reads the runbook's files through a copy
 
 Scripts start in the session's working folder, not in the runbook's folder. Now `$RUNBOOK_SOURCE_FILES` names a copy of the runbook's folder, made for each run, so a script can reach the helper files that ship with the runbook again, such as a library its scripts `source`:
@@ -279,26 +329,6 @@ To update, `cd` in the script that needs it, or name the repository:
 
 {/* Now */}
 <Command id="plan" command="cd infra/live && tofu plan" />
-```
-
-## Credentials reach only the blocks that name them
-
-Earlier versions loaded credentials into every script: those in the environment Runbooks started with, and those of the auth block that signed in last, which every later block got without naming it. Now a script gets credential variables only from an auth block it names in `envFrom`, or in one of the `*AuthId` props.
-
-- Runbooks removes every variable an auth block sets from the environment it starts scripts with, such as `AWS_ACCESS_KEY_ID`, `GOOGLE_APPLICATION_CREDENTIALS`, `ARM_CLIENT_SECRET`, `GITHUB_TOKEN`, `GH_TOKEN` and `GITLAB_TOKEN`.
-- A sign-in reaches only the runs of the blocks that name its block. A block that names none gets none of an auth block's variables, whichever block signed in.
-- Runbooks removes only those variables, and no files. For AWS they are `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_SECURITY_TOKEN`, `AWS_REGION` and `AWS_CREDENTIAL_EXPIRATION`, so an `AWS_PROFILE` in the environment Runbooks started with stays, and `aws` still reads `~/.aws`. `gh` and `az` still find their own logins too.
-
-To update, name the auth block in each block that needs its credentials:
-
-```mdx
-<AwsAuth id="aws" title="Sign in to AWS" />
-
-{/* Earlier */}
-<Command id="list" command="aws s3 ls" />
-
-{/* Now */}
-<Command id="list" envFrom="aws" command="aws s3 ls" />
 ```
 
 ## TemplateInline writes its file on Generate
@@ -479,8 +509,11 @@ See [GitPullRequest](/authoring/blocks/gitpullrequest/).
 
 ### Template and TemplateInline
 
-- `<Template>` writes its first files when the user clicks **Generate**. Once it has generated, with **Auto-accept** on in the **Menu**, the default, a change the user makes to a value writes the files again at once. A change an AI agent makes, or any change with Auto-accept off, waits in the Files panel's **Pending** tab, which lists the files it would add, change and remove, until the user accepts it. It removes only a file its last run wrote, where earlier versions removed one silently, and writes over a file the user edited since as **For a file you changed** in the Menu says: the template's file by default, or the user's kept, or held in Pending to choose. A render past 2 seconds, one that gives more than 64 MiB, one whose `boilerplate` CLI prints more than 65,536 characters or 1,000 lines on standard output, or, on macOS and Linux, one whose `boilerplate` CLI holds more than 1 GiB of memory, is stopped, and fails the block. Its hooks don't run: do that work in a Command after it.
-- A dependency outside the runbook's folder, as written or through a symbolic link, and an `output-folder` or a file name that leaves the output folder, fail the block.
+- `<Template>` writes its first files when the user clicks **Generate**. Once it has generated, with **Auto-accept** on in the **Menu**, the default, a change the user makes to a value writes the files again at once. A change an AI agent makes, or any change with Auto-accept off, waits in the Files panel's **Pending** tab, which lists the files it would add, change and remove, until the user accepts it. It removes only a file its last run wrote, where earlier versions removed one silently, and writes over a file the user edited since as **For a file you changed** in the Menu says: the template's file by default, or the user's kept, or held in Pending to choose. A render past a minute, one that gives more than 64 MiB, one whose `boilerplate` CLI prints more than 65,536 characters or 1,000 lines on standard output, or, on macOS and Linux, one whose `boilerplate` CLI holds more than 1 GiB of memory, is stopped, and fails the block. Its hooks don't run: do that work in a Command after it.
+- A dependency outside the runbook's folder, as written or through a symbolic link, and an `output-folder` or a file name that leaves the output folder, fail the block. A dependency in a repository the page clones, or whose `template-url` is on the web, an absolute path, in `{{ outputFolder }}` or has a folder's name with a `.` or a `:`, is a configuration error when the runbook opens: see [A template comes from the runbook's folder](#a-template-comes-from-the-runbooks-folder).
+- A dependency whose list is empty is checked too, since Boilerplate renders it once. Templates that rendered in earlier versions can now fail the block:
+  - An `output-folder` or a `template-url` that Runbooks can't fill in, such as `{{ lower .Name }}`, fails it, "which Runbooks cannot check before rendering". Write the folder's name as it is, such as `output-folder: envs`, or with a value by name, such as `{{ .Name }}`.
+  - A `for_each_reference` that names no list, beside a `for_each` list, empty or not, fails it, "its for_each items are not a list of text Runbooks can read before rendering". Remove the `for_each_reference` line, or name a variable that is a list.
 - Outputs are text: an output holding `{{ }}` isn't rendered as a template.
 - A variable that a form `inputsId` names has too is that form's, and read-only in the Template. A [runbook test](/authoring/testing/) that sets it on the Template, with `inputs: net.Env`, fails with ``"Env" is read-only``, where earlier versions took the form's value and ignored the one set. Set it on the form it comes from, `inputs: config.Env`.
 - `target="worktree"` needs `repository`.
@@ -492,7 +525,7 @@ See [Template](/authoring/blocks/template/) and [TemplateInline](/authoring/bloc
 ### Inputs
 
 - A malformed setting in the form's YAML, such as an `order` that isn't a whole number or an `x-locked` that isn't `true` or `false`, is a configuration error at its line. Earlier versions ignored it.
-- A setting in a `boilerplate.yml` that Boilerplate refuses is a configuration error at its line, in an `<Inputs>` or `<Template>` form, and the error says what to write: a variable's `type` that isn't `string`, `int`, `float`, `bool`, `list`, `map` or `enum`, in lowercase (`Enum` says to write `enum`); a `name` or `description` that isn't text (`name: 7` says to write `name: "7"`); an `order` with no value; and, in a `<Template>`, a dependency's or a `skip_files` entry's setting of the wrong kind, and a problem in the `boilerplate.yml` of each dependency whose `template-url` names its folder without a value, such as `./shared` or `{{ templateFolder }}/../shared`. A `<Template>` reports them when the runbook opens. A dependency whose `template-url` holds a value, such as `{{ .Folder }}/shared`, is checked when the template renders. A variable with no `type` is still a `string`. Earlier versions read an unknown `type` as `string`, one of the seven in another case as that type, and a number or `true`/`false` name or description as its text.
+- A setting in a `boilerplate.yml` that Boilerplate refuses is a configuration error at its line, in an `<Inputs>` or `<Template>` form, and the error says what to write: a variable's `type` that isn't `string`, `int`, `float`, `bool`, `list`, `map` or `enum`, in lowercase (`Enum` says to write `enum`); a `name` or `description` that isn't text, such as a number or an unquoted date (`name: 7` says to write `name: "7"`); an `order` with no value or that isn't a whole number with no point or exponent; and, in a `<Template>`, a dependency's or a `skip_files` entry's setting of the wrong kind, and a problem in the `boilerplate.yml` of each dependency whose `template-url` names its folder without a value, such as `./shared` or `{{ templateFolder }}/../shared`. A `<Template>` reports them when the runbook opens. A dependency whose `template-url` holds a value, such as `{{ .Folder }}/shared`, is checked when the template renders, unless what is written [can never name a folder of the runbook](#a-template-comes-from-the-runbooks-folder). A variable with no `type` is still a `string`. Earlier versions read an unknown `type` as `string`, one of the seven in another case as that type, and a number or `true`/`false` name or description as its text.
 - A setting that does nothing in an `<Inputs>` or `<Template>` block's `boilerplate.yml` shows a warning at its line, which says which key to remove: an `x-schema` on a variable that isn't a `list` or a `map`, beside a `list`'s `x-options`, or with no keys on a `list`, and an `x-schema-instance-label` on a variable that isn't a `map`. The form works without it, as before. Earlier versions ignored each without a warning: a `list` with both drew the options' picker, as this version does.
 - A default that can never render, such as one with an `if` without its `end`, or one that uses itself, is a configuration error. Earlier versions used it as written. A default whose function fails as the form reads it stays as written, as before.
 - A value typed with `{{ }}` that uses a field whose default uses it back is an error, and so is that default. Earlier versions left the value as typed.
@@ -515,7 +548,7 @@ See [ShowWhen](/authoring/blocks/showwhen/).
 
 ### DirPicker
 
-- It needs `title`. Setting both `rootDir` and `gitCloneId` is a configuration error.
+- It needs `title`. `repository` takes the place of `gitCloneId`: with `gitCloneId` alone the block has a configuration error, as it has no root. Setting both `rootDir` and `repository` is a configuration error.
 - `rootDir` is relative to the runbook's folder and stays inside it. The path the user enters must stay inside the root.
 - The user submits the path, where earlier versions set `PATH` on each change.
 
@@ -535,7 +568,8 @@ See [Prerequisites](/authoring/blocks/prerequisites/).
 - It needs `title`.
 - Setting both `command` and `path` is a configuration error. Earlier versions ran `command`.
 - As in earlier versions, an `<Inputs>` in its next steps is a block of its own: the final check doesn't read it, and **Finish** doesn't wait for it.
-- A `<Finish>` with `autoCollapse` folds as it finishes, without the celebration. Earlier versions ignored `autoCollapse` on a Finish.
+- A `<Finish>` with `autoCollapse` folds as it finishes. Earlier versions ignored `autoCollapse` on a Finish.
+- The confetti bursts once in a session. Earlier versions showed it each time the final check passed.
 - Once a `<Finish>` with no final check is done, it keeps **Finish** disabled and shows a **Reset** beside it. Earlier versions showed **Finish** disabled, with no **Reset**.
 
 See [Finish](/authoring/blocks/finish/).

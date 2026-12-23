@@ -2,14 +2,12 @@ import { Effect, Schema, SchemaGetter } from "effect"
 import { defineChooser, defineDisplay, defineForm } from "@runbooks/blocks-core/contract"
 import type { FormSpec } from "@runbooks/blocks-core/form"
 import { assetPath } from "@runbooks/core/document/assetUrl"
+import { IDENTIFIER } from "@runbooks/core/document/envName"
 import { holdsBraces } from "@runbooks/core/domain/boilerplate/templateString"
 
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["localhost", "127.0.0.1"])
 
 const IN_ASSETS = "./assets/"
-
-/** A copy of Command's output name rule, OUTPUT_NAME in core's scriptTask.ts. */
-const OUTPUT_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 const FrameSource = Schema.Union([
   Schema.Struct({
@@ -88,7 +86,7 @@ const NoOutputs = Schema.Unknown.check(
 )
 
 const OutputName = Schema.String.check(
-  Schema.isPattern(OUTPUT_NAME, {
+  Schema.isPattern(IDENTIFIER, {
     message:
       "an output's name is letters, digits and underscores, starting with a letter or an underscore",
   }),

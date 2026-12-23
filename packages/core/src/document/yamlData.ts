@@ -87,6 +87,11 @@ export function nodeAt(root: Node | null, path: ReadonlyArray<PropertyKey>): Nod
   return node
 }
 
+export const HOLDS_ITSELF = "An alias names a node that holds it, so the data would hold itself."
+
+export const TOO_LARGE =
+  "Its aliases repeat a node so often that the data would grow too large to read."
+
 export interface YamlDataProblem {
   readonly message: string
   readonly offset: number
@@ -102,8 +107,7 @@ export function yamlData(doc: Document): Result.Result<unknown, YamlDataProblem>
     return Result.fail(
       message.includes("Excessive alias count")
         ? {
-            message:
-              "Its aliases repeat a node so often that the data would grow too large to read.",
+            message: TOO_LARGE,
             offset: aliasOffset(doc, () => true),
           }
         : { message: `It could not be read: ${message}`, offset: 0 },
@@ -111,7 +115,7 @@ export function yamlData(doc: Document): Result.Result<unknown, YamlDataProblem>
   }
   if (holdsItself(data))
     return Result.fail({
-      message: "An alias names a node that holds it, so the data would hold itself.",
+      message: HOLDS_ITSELF,
       offset: aliasOffset(doc, (alias, path) => {
         const named = alias.resolve(doc)
         return named !== undefined && path.includes(named)

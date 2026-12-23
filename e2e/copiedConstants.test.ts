@@ -97,7 +97,7 @@ describe("the waits and paths the specs copy from the app", () => {
       "COLD_READ_TIMEOUT_MS",
     )
     const stopGrace = numberDeclared(
-      "packages/platform-node/src/layers/ChildProcessSpawner.ts",
+      "packages/core/src/services/ProcessSpawner.ts",
       "STOP_GRACE_MS",
     )
     expect(numberDeclared(spec("git-auth"), "AFTER_STORE_READ")).toBeGreaterThanOrEqual(
@@ -106,7 +106,7 @@ describe("the waits and paths the specs copy from the app", () => {
   })
 
   it("the wait for a pull request's summary spans several polls", () => {
-    const polls = numberDeclared("blocks/git-pull-request/useLookup.ts", "POLL_MILLIS")
+    const polls = numberDeclared("packages/ui/src/lookup.ts", "POLL_MILLIS")
     expect(numberDeclared(spec("git-pull-request"), "POLLED")).toBeGreaterThanOrEqual(5 * polls)
   })
 

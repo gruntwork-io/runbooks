@@ -1,12 +1,15 @@
 import { Data, Effect } from "effect"
-import { PathTraversalError } from "../../errors/index.ts"
+import { type FileWriteError, PathTraversalError } from "../../errors/index.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 
 export const parentOf = (file: string): string =>
   file.slice(0, Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\"))) || "/"
 
 /** Node has no unlinkat: a folder swapped for a link mid-delete still leads the rest of it out. */
-export const deleteInside = Effect.fnUntraced(function* (folder: string, container: string) {
+export const deleteInside = Effect.fnUntraced(function* (
+  folder: string,
+  container: string,
+): Effect.fn.Return<void, PathTraversalError | FileWriteError, FileSystem> {
   const fs = yield* FileSystem
   if (!(yield* fs.isContainedInReal(parentOf(folder), container)))
     return yield* new PathTraversalError({
@@ -26,7 +29,7 @@ export class GitAsideError extends Data.TaggedError("GitAsideError")<{
 export const deleteCheckoutInside = Effect.fnUntraced(function* (
   folder: string,
   container: string,
-) {
+): Effect.fn.Return<void, PathTraversalError | GitAsideError | FileWriteError, FileSystem> {
   const fs = yield* FileSystem
   const linked = yield* fs.isSymbolicLink(folder).pipe(Effect.orElseSucceed(() => true))
   if (!linked) {

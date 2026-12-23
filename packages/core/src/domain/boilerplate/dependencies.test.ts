@@ -36,6 +36,13 @@ describe("a template's dependency folders", () => {
     ).toEqual(["templates/src"])
   })
 
+  it("are named from a dependency with no name too", () => {
+    const config = "dependencies:\n  - template-url: ../shared\n    output-folder: a\n"
+    expect(named("templates/unit", { "templates/unit/boilerplate.yml": config })).toEqual([
+      "templates/shared",
+    ])
+  })
+
   it("name nothing the render can't read as a local folder before it renders", () => {
     expect(
       named("templates/unit", {

@@ -3,7 +3,7 @@ import path from "node:path"
 import { Result } from "effect"
 import { folderIn, NAME_MAX_BYTES, refusalClause } from "./folderInside.ts"
 
-const landed = (working: string, written: string) => {
+const landed = (working: string, written: string): ReadonlyArray<string> | string => {
   const placed = folderIn(working, written)
   if (Result.isSuccess(placed)) return placed.success
   const refusal = placed.failure

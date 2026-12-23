@@ -154,10 +154,12 @@ describe("the text report, given words that hold hidden characters", () => {
                   {
                     ...step!,
                     block: `block ${conceal}`,
-                    assertions: [{ type: "output", passed: false, message: `said ${conceal}` }],
+                    assertions: [
+                      { type: "output_exists", passed: false, message: `said ${conceal}` },
+                    ],
                   },
                 ],
-                assertions: [{ type: "file", passed: false, message: `no ${conceal}` }],
+                assertions: [{ type: "file_exists", passed: false, message: `no ${conceal}` }],
               },
             ],
           },

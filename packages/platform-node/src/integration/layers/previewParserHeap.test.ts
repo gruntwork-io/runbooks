@@ -5,7 +5,7 @@ import os from "node:os"
 import path from "node:path"
 import { LIMITS } from "@runbooks/core/protocol"
 
-const HARNESS = path.resolve(import.meta.dir, "../../fixtures/previewParserUnderNode.ts")
+const HARNESS = path.resolve(import.meta.dir, "../../test-utils/previewParserUnderNode.ts")
 const WORKER = path.resolve(import.meta.dir, "../../layers/previewParserWorker.ts")
 
 const folder = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "runbooks-preview-heap-"))

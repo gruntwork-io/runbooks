@@ -17,6 +17,7 @@ import {
   readsVarFiles,
   skippedFolders,
 } from "@runbooks/core/domain/boilerplate/nameLookups"
+import { redactedUrl } from "@runbooks/core/domain/boilerplate/redactedUrl"
 import { OutputFolderNotEmptyError, RenderError } from "@runbooks/core/errors"
 import type { FileSystemShape } from "@runbooks/core/services/FileSystem"
 
@@ -59,14 +60,12 @@ function textAt(values: Values, code: string): string | undefined {
 
 /** boilerplate v0.17.1 takes a value given, else the dependency's default, else the config's. */
 function valuesOf(given: Readonly<Record<string, unknown>>, declared: ReadonlyArray<Variable>) {
-  const values: Record<string, unknown> = { ...given }
-  for (const variable of declared)
-    if (!Object.hasOwn(values, variable.name))
-      values[variable.name] = variable.default === undefined ? UNKNOWN : variable.default
-  for (const variable of declared)
-    if (typeof values[variable.name] === "string" && !TEXT_TYPES.has(variable.type))
-      values[variable.name] = UNKNOWN
-  return values
+  const values = new Map(Object.entries(given))
+  for (const { name, default: written = UNKNOWN } of declared)
+    if (!values.has(name)) values.set(name, written)
+  for (const { name, type } of declared)
+    if (typeof values.get(name) === "string" && !TEXT_TYPES.has(type)) values.set(name, UNKNOWN)
+  return Object.fromEntries(values)
 }
 
 function inherited(
@@ -95,30 +94,6 @@ function isLocal(url: string, templateFolder: string): boolean {
 
 const refused = (message: string) => new RenderError({ message })
 
-const URL_LEAD = /^(?:[A-Za-z0-9]+::)?(?:[A-Za-z][A-Za-z0-9+.-]*:\/\/)?/
-
-const redactedQuery = (query: string): string =>
-  query
-    .split("&")
-    .map((part) =>
-      part === "" ? part : part.includes("=") ? `${part.split("=")[0]}=<redacted>` : "<redacted>",
-    )
-    .join("&")
-
-/** go-getter reads credentials in a URL's userinfo and query: sshkey, aws_access_key_secret. */
-function redactedUrl(url: string): string {
-  const lead = URL_LEAD.exec(url)?.[0] ?? ""
-  const rest = url.slice(lead.length)
-  const at = rest.lastIndexOf("@")
-  const after = rest.slice(at + 1)
-  const queryAt = rest.slice(0, Math.max(at, 0)).includes("?")
-    ? 0
-    : after.includes("?")
-      ? after.indexOf("?") + 1
-      : after.length
-  return `${lead}${at < 0 ? "" : "<redacted>@"}${after.slice(0, queryAt)}${redactedQuery(after.slice(queryAt))}`
-}
-
 function variablesOf(
   list: ReadonlyArray<BoilerplateVariable> | null | undefined,
 ): ReadonlyArray<Variable> {
@@ -133,22 +108,16 @@ function itemsOf(
   dependency: BoilerplateDependency,
   values: Values,
 ): ReadonlyArray<string | undefined> | string {
-  const list = dependency.for_each
-  const reference = dependency.for_each_reference
+  const reference = dependency.for_each_reference ?? ""
   const items =
-    list !== undefined && list !== null
-      ? list
-      : reference !== undefined && values !== undefined && Object.hasOwn(values, reference)
+    reference === ""
+      ? (dependency.for_each ?? [])
+      : values !== undefined && Object.hasOwn(values, reference)
         ? values[reference]
-        : reference === undefined
-          ? [undefined]
-          : undefined
-  if (
-    !Array.isArray(items) ||
-    !items.every((item) => item === undefined || typeof item === "string")
-  )
+        : undefined
+  if (!Array.isArray(items) || !items.every((item) => typeof item === "string"))
     return "its for_each items are not a list of text Runbooks can read before rendering"
-  return items as ReadonlyArray<string | undefined>
+  return items.length === 0 ? [undefined] : items
 }
 
 const checkEmpty = (
@@ -289,7 +258,7 @@ export const checkWrites = (
           const from = fill(url, fills)
           if (from === undefined)
             return yield* refused(
-              `${of} renders "${redactedUrl(url)}", which Runbooks cannot check before rendering.`,
+              `${of} renders "${redactedUrl(url)}", which Runbooks cannot check before rendering. Keep the dependency in the runbook's folder, and name it by its path, as "../shared" or "{{ templateFolder }}/../shared".`,
             )
           if (!isLocal(from, scope.templateFolder))
             return yield* refused(

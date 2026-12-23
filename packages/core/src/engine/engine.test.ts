@@ -223,6 +223,27 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
         read: () => Effect.succeed({}),
       },
     }),
+    NeedsFile: defineForm({
+      name: "NeedsFile",
+      since: "0.1.0",
+      class: "form",
+      props: Schema.Struct({ file: Schema.optionalKey(Schema.String) }),
+      children: { kind: "none" },
+      references: {},
+      runbookFiles: () => [],
+      provides: ["values"],
+      effects: [],
+      outputs: () => ({}),
+      fields: ({ file }) =>
+        Effect.fail(
+          file === undefined
+            ? [
+                new PropError({ prop: "file", message: "Name its file." }),
+                new PropError({ prop: "title", message: "Its title is wrong." }),
+              ]
+            : [new PropError({ prop: "title", message: "Its title is wrong." })],
+        ),
+    }),
     BadForm: defineForm({
       name: "BadForm",
       since: "0.1.0",
@@ -1478,6 +1499,24 @@ describe("Engine", () => {
       }),
     )
     expect(ran).toEqual([`/work/${id}`])
+  })
+
+  it("cuts the name of an output it drops at 60 characters in the run's log", async () => {
+    const noisy: Script = () => Stream.make({ _tag: "Output", key: "k".repeat(80), value: "x" })
+    await withEngine(
+      '<Run id="a" command="noisy" />',
+      { noisy },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* rb.run("a")
+        yield* rb.wait("a")
+        const lines = (yield* rb.task("a")).log?.lines ?? []
+        expect(lines.map(({ text }) => text)).toEqual([
+          `Output "${"k".repeat(60)}…" was dropped: the block does not declare it.`,
+        ])
+      }),
+    )
   })
 
   it("logs a run's lines in order, with outputs it dropped and the warning it ended with", async () => {
@@ -3450,6 +3489,25 @@ describe("Engine values", () => {
             },
           },
         ])
+      }),
+    )
+  })
+
+  it("lists what else is wrong with a form beside a wrong prop, and not that the wrong prop is missing", async () => {
+    await withEngine(
+      '<NeedsFile id="a" file={5} />\n\n<NeedsFile id="b" />',
+      {},
+      Effect.gen(function* () {
+        const view = yield* open
+        const { blocks } = yield* (yield* Engine).getDocument({ session: view.session })
+        const messages = blocks.map((block) =>
+          block._tag === "Misconfigured" ? block.errors.map(({ message }) => message) : [],
+        )
+        expect(messages[0]).toEqual([
+          "the `file` prop of <NeedsFile>: Expected string",
+          "Its title is wrong.",
+        ])
+        expect(messages[1]).toEqual(["Name its file.", "Its title is wrong."])
       }),
     )
   })

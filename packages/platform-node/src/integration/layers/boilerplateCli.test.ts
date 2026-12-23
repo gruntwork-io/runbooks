@@ -165,6 +165,16 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
     expect(filesIn(out)).toEqual({ "hello.txt": "Hello, world!\n" })
   })
 
+  it("writes a file named by a variable called `__proto__`, by its default or the value it is given", async () => {
+    const files = {
+      "boilerplate.yml": "variables:\n  - name: __proto__\n    type: string\n    default: named\n",
+      "{{ .__proto__ }}.txt": "{{ .__proto__ }}\n",
+    }
+    expect(filesIn((await render(files)).out)).toEqual({ "named.txt": "named\n" })
+    const given = await render(files, { ["__proto__"]: "given" })
+    expect(filesIn(given.out)).toEqual({ "given.txt": "given\n" })
+  })
+
   it("never runs a template's hooks, before or after", async () => {
     const config = [
       "variables: []",
@@ -284,6 +294,44 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
       expect([existsSync(out), existsSync(path.join(root, "escaped"))]).toEqual([false, false])
     })
 
+    const merging = (outputFolder: string) => {
+      const files = withDependency(outputFolder)
+      const [before = "", dependencies = ""] = files["boilerplate.yml"].split("\ndependencies:\n")
+      const indented = dependencies.replace(/^/gm, "  ")
+      files["boilerplate.yml"] = `${before}\nx: &b\n  dependencies:\n${indented}\n<<: *b\n`
+      return files
+    }
+
+    it("renders a dependency a merge key gives", async () => {
+      const { out, result } = await render(merging("./sub"))
+      if (Result.isFailure(result)) throw new Error(result.failure.message)
+      expect(filesIn(out)).toEqual({ "a.txt": "a\n", "sub/d.txt": "d\n" })
+    })
+
+    it("refuses a dependency a merge key gives that leaves, before writing anything", async () => {
+      const { root, out, result } = await render(merging("../escaped"))
+      expect(Result.isFailure(result) ? result.failure.message : "rendered").toContain(
+        "outside the output folder",
+      )
+      expect([existsSync(out), existsSync(path.join(root, "escaped"))]).toEqual([false, false])
+    })
+
+    it.each([0x0d, 0x85, 0x2028, 0x2029])(
+      "refuses a dependency after a line only Boilerplate ends, at the character %d, before writing anything",
+      async (code) => {
+        const files = withDependency("../escaped")
+        files["boilerplate.yml"] = files["boilerplate.yml"].replace(
+          "\ndependencies:",
+          `\n# note${String.fromCodePoint(code)}dependencies:`,
+        )
+        const { root, out, result } = await render(files)
+        expect(Result.isFailure(result) ? result.failure.message : "rendered").toMatch(
+          /at line 6: It holds the character U\+[0-9A-F]{4}/,
+        )
+        expect([existsSync(out), existsSync(path.join(root, "escaped"))]).toEqual([false, false])
+      },
+    )
+
     it("refuses an output folder holding a link an output-folder could leave through, before rendering", async () => {
       const { root, result } = await render(withDependency("link/inside"), {}, (temp, out) => {
         mkdirSync(path.join(temp, "elsewhere"))
@@ -398,6 +446,83 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
     )
 
     it.each(["for_each", "for_each_reference"] as const)(
+      "refuses an output-folder outside, of a dependency whose %s list is empty: Boilerplate renders it once",
+      async (by) => {
+        const { files, variables } = forEach(by, [])
+        files["boilerplate.yml"] = files["boilerplate.yml"].replace(
+          '"{{ .__each__ }}"',
+          '"../escaped"',
+        )
+        const { root, out, result } = await render(files, variables)
+        expect(Result.isFailure(result) ? result.failure.message : "rendered").toContain(
+          "outside the output folder",
+        )
+        expect([existsSync(out), existsSync(path.join(root, "escaped"))]).toEqual([false, false])
+      },
+    )
+
+    it("refuses a template-url outside, of a dependency whose for_each list is empty", async () => {
+      const files = fromUrl("{{ .Folder }}")
+      files["boilerplate.yml"] += "\n    for_each: []"
+      const elsewhere = mkdtempSync(path.join(os.tmpdir(), "elsewhere-"))
+      roots.push(elsewhere)
+      writeFileSync(path.join(elsewhere, "boilerplate.yml"), "variables: []\n")
+      writeFileSync(path.join(elsewhere, "e.txt"), "e\n")
+      const { out, result } = await render(files, { Folder: elsewhere })
+      expect(Result.isFailure(result) ? result.failure.message : "rendered").toContain(
+        'renders "{{ .Folder }}"',
+      )
+      expect(existsSync(out)).toBe(false)
+    })
+
+    it.each([
+      ["an empty for_each", "for_each: []"],
+      ["an empty for_each_reference", 'for_each_reference: ""'],
+      ["an empty list its for_each_reference names", "for_each_reference: Items"],
+      [
+        "an empty list its for_each_reference names, beside a for_each with items",
+        "for_each_reference: Items\n    for_each: [ignored]",
+      ],
+    ])(
+      "fills in {{ .__each__ }} from the dependency around it, for one with %s",
+      async (_name, repeats) => {
+        const { files } = forEach("for_each_reference", [])
+        files["boilerplate.yml"] = files["boilerplate.yml"]
+          .replace('"{{ .__each__ }}"', "./sub")
+          .replace("for_each_reference: Items", "for_each: [outer]")
+        files["parts/dep/boilerplate.yml"] = [
+          "variables: []",
+          "dependencies:",
+          "  - name: deeper",
+          '    template-url: "{{ templateFolder }}/../deeper"',
+          '    output-folder: "{{ .__each__ }}"',
+          `    ${repeats}`,
+        ].join("\n")
+        const more = {
+          "parts/deeper/boilerplate.yml": "variables: []\n",
+          "parts/deeper/e.txt": "e\n",
+        }
+        const { out, result } = await render({ ...files, ...more }, { Items: [] })
+        if (Result.isFailure(result)) throw new Error(result.failure.message)
+        expect(filesIn(out)).toEqual({
+          "a.txt": "a\n",
+          "sub/d.txt": "d\n",
+          "sub/outer/e.txt": "e\n",
+        })
+      },
+    )
+
+    it("checks the items of for_each_reference when a dependency has both, as Boilerplate renders them", async () => {
+      const { files, variables } = forEach("for_each_reference", ["../escaped"])
+      files["boilerplate.yml"] += '\n    for_each: ["inside"]'
+      const { root, out, result } = await render(files, variables)
+      expect(Result.isFailure(result) ? result.failure.message : "rendered").toContain(
+        "outside the output folder",
+      )
+      expect([existsSync(out), existsSync(path.join(root, "escaped"))]).toEqual([false, false])
+    })
+
+    it.each(["for_each", "for_each_reference"] as const)(
       "renders the dependency once for each item %s gives, in the folder it names",
       async (by) => {
         const { files, variables } = forEach(by, ["x", "y"])
@@ -415,6 +540,14 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
       )
       return files
     }
+
+    it("says how to name a dependency whose template-url it cannot fill in", async () => {
+      const { out, result } = await render(fromUrl("./{{ lower .Name }}"), { Name: "SRC" })
+      expect(Result.isFailure(result) ? result.failure.message : "rendered").toContain(
+        'renders "./{{ lower .Name }}", which Runbooks cannot check before rendering. Keep the dependency in the runbook\'s folder, and name it by its path, as "../shared" or "{{ templateFolder }}/../shared".',
+      )
+      expect(existsSync(out)).toBe(false)
+    })
 
     it.each([
       [

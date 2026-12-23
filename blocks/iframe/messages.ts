@@ -1,4 +1,4 @@
-import type { FieldView } from "@runbooks/core/protocol"
+import { type FieldView, markedOneLineWithin } from "@runbooks/core/protocol"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 
@@ -12,6 +12,8 @@ export type PageMessage =
   | { readonly kind: "get-inputs" }
   | { readonly kind: "set-outputs"; readonly outputs: Readonly<Record<string, string>> }
   | { readonly kind: "invalid"; readonly error: string }
+
+const shortened = (name: string): string => markedOneLineWithin(name, 60)
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -28,7 +30,10 @@ export function pageMessageOf(
     case SET_OUTPUTS:
       return outputsOf(data.outputs, declared)
     default:
-      return { kind: "invalid", error: `The page sent an unknown message type, "${data.type}".` }
+      return {
+        kind: "invalid",
+        error: `The page sent an unknown message type, "${shortened(data.type)}".`,
+      }
   }
 }
 
@@ -45,17 +50,17 @@ function outputsOf(outputs: unknown, declared: ReadonlyArray<string>): PageMessa
     if (!declared.includes(name))
       return {
         kind: "invalid",
-        error: `The page set output "${name}", which the block's outputs prop doesn't list.`,
+        error: `The page set output "${shortened(name)}", which the block's outputs prop doesn't list.`,
       }
     if (typeof value !== "string")
       return {
         kind: "invalid",
-        error: `The page set output "${name}" to a ${typeof value}. Outputs must be strings.`,
+        error: `The page set output "${shortened(name)}" to a ${typeof value}. Outputs must be strings.`,
       }
     if (value.length > MAX_OUTPUT_LENGTH)
       return {
         kind: "invalid",
-        error: `The page set output "${name}" to more than ${MAX_OUTPUT_LENGTH} characters.`,
+        error: `The page set output "${shortened(name)}" to more than ${MAX_OUTPUT_LENGTH} characters.`,
       }
     taken.push([name, value])
   }

@@ -15,6 +15,7 @@ import {
   type TaskInput,
   type TaskReads,
 } from "@runbooks/blocks-core/contract"
+import { IDENTIFIER } from "../../document/envName.ts"
 import { LIMITS } from "../../engine/protocol.ts"
 import { joinedPath } from "../boilerplate/formSpec.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
@@ -24,9 +25,6 @@ import { LOG_CHANNELS, logChannelFiles, tagLogLine } from "./logChannels.ts"
 import { LOGGING_FUNCTIONS, resolveScriptRunner } from "./script.ts"
 
 const DEFAULT_TIMEOUT_MS = 60 * 60 * 1000
-
-/** An output's name: a copy of NAME in engine/runFiles.ts, the names $RUNBOOK_OUTPUT takes. */
-const OUTPUT_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 export const scriptProps = {
   command: Schema.optionalKey(
@@ -44,7 +42,7 @@ export const scriptProps = {
   outputs: Schema.optionalKey(
     Schema.Array(
       Schema.String.check(
-        Schema.isPattern(OUTPUT_NAME, {
+        Schema.isPattern(IDENTIFIER, {
           message: "an output's name is letters, digits and `_`, and does not start with a digit",
         }),
       ),

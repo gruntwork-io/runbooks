@@ -4,8 +4,7 @@ import type { Language, Token } from "./syntaxTokens.ts"
 
 export const CARD_TIME_MS = 1_000
 
-/** Three cards' time: three times CARD_TIME_MS. */
-export const PAGE_TIME_MS = 3_000
+export const PAGE_TIME_MS = 3 * CARD_TIME_MS
 
 export const MIN_CARD_TIME_MS = 100
 

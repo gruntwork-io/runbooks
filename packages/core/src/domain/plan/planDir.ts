@@ -1,10 +1,10 @@
 import { Effect, Option, Stream } from "effect"
+import { LIMITS } from "../../engine/protocol.ts"
 import { FileSystem, type FileSystemShape, type WalkEntry } from "../../services/FileSystem.ts"
 import { jsonListOf } from "./jsonList.ts"
 import { unreadablePlanText } from "./jsonLimits.ts"
 import {
   emptyCounts,
-  HELD_PLAN_CHARS,
   mergingFileSummaries,
   NOT_JSON,
   type PlanDirFile,
@@ -13,6 +13,8 @@ import {
 } from "./summary.ts"
 
 const MiB = 1024 * 1024
+
+export const HELD_PLAN_CHARS = 4 * LIMITS.maxPlanChars
 
 const COUNT = new Intl.NumberFormat("en-US")
 

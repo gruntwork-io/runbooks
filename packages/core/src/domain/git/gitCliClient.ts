@@ -797,12 +797,6 @@ function makeGitClient(deps: Deps): GitClientShape {
         Effect.catchTag("GitError", (e) => (saidNo(e) ? Effect.succeed(false) : Effect.fail(e))),
       ),
 
-    getRepoRoot: (repoPath: string) =>
-      Effect.gen(function* () {
-        const lines = yield* runGit(deps, ["rev-parse", "--show-toplevel"], repoPath)
-        return lines[0]?.trim() ?? ""
-      }),
-
     getRemoteUrl: (repoPath: string) =>
       Effect.gen(function* () {
         const lines = yield* runGit(deps, ["remote", "get-url", "origin"], repoPath)
@@ -922,9 +916,6 @@ function makeGitClient(deps: Deps): GitClientShape {
         }
         return entries
       }),
-
-    hasCommits: (repoPath: string) =>
-      resolveHead(deps, repoPath).pipe(Effect.map((sha) => sha !== undefined)),
 
     hasCommitsNotIn: (repoPath: string, ref: string) =>
       runGit(deps, ["rev-list", "--count", `${ref}..HEAD`, "--"], repoPath).pipe(

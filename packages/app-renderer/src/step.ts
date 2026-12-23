@@ -1,4 +1,9 @@
-import type { BlockView, DocumentBlock, ShownView } from "@runbooks/core/protocol"
+import {
+  type BlockView,
+  type DocumentBlock,
+  finishesSessionWith,
+  type ShownView,
+} from "@runbooks/core/protocol"
 import { statusOf } from "./byClass.ts"
 
 export const markedIn = (view: BlockView | undefined, instructionMode: boolean): boolean =>
@@ -14,7 +19,7 @@ function stepDone(
   if (status?._tag !== "Done") return false
   const finishes =
     block._tag === "Configured" && block.class === "task" && block.finishesSession === true
-  return !finishes || status.outcome === "success"
+  return !finishes || finishesSessionWith(status.outcome)
 }
 
 export interface Step {

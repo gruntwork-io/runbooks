@@ -9,7 +9,7 @@ import { errorMessage } from "@runbooks/core/errors/message"
 import type { Forbidden } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { CliFailure } from "./contract.ts"
-import { countErrors, documentErrors } from "./documentErrors.ts"
+import { documentErrors } from "./documentErrors.ts"
 import { engineFor } from "./testRun.ts"
 import { NoCredentialProviders } from "./testIsolation.ts"
 
@@ -22,15 +22,9 @@ export interface OpeningOptions<R extends Registry> {
 export interface OpeningProblems {
   readonly errors: ReadonlyArray<ConfigError>
   readonly warnings: ReadonlyArray<ConfigWarning>
-  readonly total: number
 }
 
 export type ProblemsOf = (parsed: ParseResult) => Effect.Effect<OpeningProblems, CliFailure>
-
-const refused = (
-  errors: ReadonlyArray<ConfigError>,
-  warnings: ReadonlyArray<ConfigWarning>,
-): OpeningProblems => ({ errors, warnings, total: countErrors(errors) })
 
 const cannotHappen = {
   Forbidden: ({ command }: Forbidden) =>
@@ -68,7 +62,7 @@ export const openingProblems = <R extends Registry>(options: OpeningOptions<R>) 
 
     const problemsOf: ProblemsOf = (parsed) =>
       Effect.gen(function* () {
-        if (parsed._tag === "Invalid") return refused(parsed.errors, parsed.warnings)
+        if (parsed._tag === "Invalid") return parsed
         const file = parsed.document.file
         const opened = yield* client.OpenSession({ path: file }).pipe(
           Effect.catchTags({
@@ -77,7 +71,7 @@ export const openingProblems = <R extends Registry>(options: OpeningOptions<R>) 
             ...cannotHappen,
           }),
         )
-        if (opened._tag === "Invalid") return refused(opened.errors, opened.warnings)
+        if (opened._tag === "Invalid") return opened
         const { session } = opened.session
         const document = yield* client.GetDocument({ session }).pipe(
           Effect.catchTags({
@@ -94,11 +88,11 @@ export const openingProblems = <R extends Registry>(options: OpeningOptions<R>) 
             ),
           ),
         )
-        const { errors, total } = documentErrors(
+        const { errors } = documentErrors(
           document.blocks.flatMap((block) => (block._tag === "Misconfigured" ? [block] : [])),
           file,
         )
-        return { errors, warnings: document.warnings, total }
+        return { errors, warnings: document.warnings }
       })
     return problemsOf
   })

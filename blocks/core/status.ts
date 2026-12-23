@@ -30,6 +30,8 @@ export const BlockStatus = Schema.Union([
 ]).annotate({ identifier: "BlockStatus" })
 export type BlockStatus = typeof BlockStatus.Type
 
+export const finishesSessionWith = (outcome: Outcome): boolean => outcome === "success"
+
 export const foldedFindings = <F>(
   status: BlockStatus | undefined,
   findings: F | undefined,
