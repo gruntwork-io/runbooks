@@ -117,7 +117,7 @@ index 0000000000000000000000000000000000000000..bcf4fdf4e73a8b55559e7a15e7107995
 +ToyDisplay own text text titled
 diff --git a/blocks/toy-display/docs.mdx b/blocks/toy-display/docs.mdx
 new file mode 100644
-index 0000000000000000000000000000000000000000..dbc40c9c13911efd3412c3b09843f7d752a29f19
+index 0000000000000000000000000000000000000000..da094e86d11218e7134efb158fc9f587e1ff30d6
 --- /dev/null
 +++ b/blocks/toy-display/docs.mdx
 @@ -0,0 +1,30 @@
@@ -131,7 +131,7 @@ index 0000000000000000000000000000000000000000..dbc40c9c13911efd3412c3b09843f7d7
 +<ToyDisplay id="note" text="Shown by the toy" />
 +```
 +
-+It shows its `text`, and under it how many files and folders the runbook's folder holds, which it counts once you trust the runbook: the trust prompt says it may count them.
++It shows its `text`, and under it how many files and folders the runbook's folder holds, which it counts once you trust the runbook: the trust notice says it may count them.
 +
 +## View data
 +

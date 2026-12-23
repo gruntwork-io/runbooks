@@ -49,6 +49,12 @@ export interface SessionDatabaseShape {
   ) => Effect.Effect<ReadonlyArray<string>, SessionDatabaseError>
   readonly putSession: (row: SessionRow) => Effect.Effect<void, SessionDatabaseError>
   readonly events: (session: string) => Effect.Effect<ReadonlyArray<EventRow>, SessionDatabaseError>
+  /** Each of the sessions' event of one block and kind, for those that have one. */
+  readonly eventsOf: (
+    sessions: ReadonlyArray<string>,
+    block: string,
+    kind: string,
+  ) => Effect.Effect<ReadonlyArray<EventRow>, SessionDatabaseError>
   readonly putEvent: (row: EventRow) => Effect.Effect<void, SessionDatabaseError>
   readonly deleteEvent: (
     session: string,

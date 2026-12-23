@@ -88,16 +88,43 @@ describe("the sessions package's window commands", () => {
       ["Reload", "Runbook", true],
       ["Switch Session…", "Session", false],
       ["Rename Session", "Session", true],
-      ["Reset Session", "Session", true],
+      ["Start New Session", "Session", true],
       ["Close Runbook", "Runbook", true],
     ])
     expect(listed(withRunbook())).toEqual([
       ["Reload", "Runbook", false],
       ["Switch Session…", "Session", false],
       ["Rename Session", "Session", false],
-      ["Reset Session", "Session", false],
+      ["Start New Session", "Session", false],
       ["Close Runbook", "Runbook", false],
     ])
+  })
+
+  it("copy and open for the session, asking their own window, and only with a runbook open", () => {
+    const COPIES = ["copySessionName", "openSessionFolder", "copySessionFolder", "copyRunbookPath"]
+    const listed = (commands: ReturnType<typeof windowCommands>) =>
+      commands
+        .commands(commands.now())
+        .flatMap((command) =>
+          command._tag === "Action" && COPIES.includes(command.id)
+            ? [[command.label, command.unlisted === true, command.disabled === true]]
+            : [],
+        )
+    const labels = [
+      "Copy Session Name",
+      "Open Session Folder",
+      "Copy Session Folder Path",
+      "Copy Runbook Path",
+    ]
+    expect(listed(windowCommands())).toEqual(labels.map((label) => [label, true, true]))
+    const commands = withRunbook()
+    expect(listed(commands).map(([, , disabled]) => disabled)).toEqual([false, false, true, false])
+    commands.publish("sessionFolder", "/data/v1/sessions/1")
+    expect(listed(commands)).toEqual(labels.map((label) => [label, false, false]))
+    const actions: string[] = []
+    stops.push(commands.sessions.onSessionAction((action) => actions.push(action)))
+    for (const id of COPIES) expect(commands.run(id)).toBe(true)
+    expect(actions).toEqual(["copyName", "openFolder", "copyFolder", "copyRunbook"])
   })
 
   it("are window commands main sends, which the palette lists, but for those that need a runbook with none open", () => {

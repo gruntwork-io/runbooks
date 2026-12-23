@@ -1,24 +1,29 @@
 import { createContext, type ReactNode, useContext } from "react"
 import { tellJumped } from "./jumps.ts"
 import { lendFocus } from "./lendFocus.ts"
+import { bringIntoView } from "./scrolling.ts"
+
+/** An element, its id, or the index of a step's or a chapter's block. */
+export type Target = string | number | HTMLElement
 
 export interface Pages {
-  readonly show: (id: string, position: ScrollLogicalPosition, focus: boolean) => boolean
+  readonly show: (target: Target, position: ScrollLogicalPosition, focus: boolean) => boolean
+}
+
+export function elementOf(document: Document, target: Target): HTMLElement | null {
+  if (typeof target === "string") return document.getElementById(target)
+  if (typeof target === "number")
+    return document.querySelector<HTMLElement>(`[data-block-index="${target}"]`)
+  return target.isConnected ? target : null
 }
 
 export const PagesContext = createContext<Pages>({ show: () => false })
 
 export const frameId = (block: string): string => `runbook-block-${block}`
 
-export function scrollToBlock(
-  document: {
-    readonly getElementById: (
-      id: string,
-    ) => { readonly scrollIntoView: (options: ScrollIntoViewOptions) => void } | null
-  },
-  block: string,
-) {
-  document.getElementById(frameId(block))?.scrollIntoView({ behavior: "smooth", block: "center" })
+export function scrollToBlock(document: Document, block: string) {
+  const frame = document.getElementById(frameId(block))
+  if (frame !== null) bringIntoView(frame, "center")
 }
 
 export type FocusOnGo = "always" | "across-pages" | "never"

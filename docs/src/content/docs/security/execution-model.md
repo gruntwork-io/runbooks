@@ -7,12 +7,12 @@ Runbooks runs the commands and shell scripts in a runbook directly on your compu
 
 ## Trust
 
-A runbook opens untrusted. Until you click **I trust this runbook** in its trust prompt, Runbooks reads the runbook and the files its blocks name, checks their configuration, and does nothing else: no script, no sign-in detection, no clone, no template render, no folder listing. [Trusting a runbook](/authoring/opening-runbooks/#trusting-a-runbook) shows what the prompt lists.
+A runbook opens untrusted. Until you click **I trust this runbook** in its trust notice, Runbooks reads the runbook and the files its blocks name, checks their configuration, and does nothing else: no script, no sign-in detection, no clone, no template render, no folder listing. [Trusting a runbook](/authoring/opening-runbooks/#trusting-a-runbook) shows what the notice lists.
 
-- **Trust is for what you were shown.** The engine, not the window, holds it, for a hash of the runbook and every file its blocks name. A click for a hash that is no longer what the runbook holds trusts nothing, and the prompt shows what the runbook holds now.
+- **Trust is for what you were shown.** The engine, not the window, holds it, for a hash of the runbook and every file its blocks name. A click for a hash that is no longer what the runbook holds trusts nothing, and the notice shows what the runbook holds now.
 - **Only a person trusts.** An agent connected over [MCP](/commands/mcp/) can't trust a session, and can't open one in watch mode.
 - **Runbooks saves it with the session.** Opening the runbook again restores it only for the same hash. After any change to the runbook or its files, you are asked again.
-- **You can trust a runbook until it changes.** Check **Trust this runbook until it changes** below the button, and Runbooks keeps the runbook's path with the hash of it and of each file its blocks name, in its sessions database. Each session that opens on that path holding that hash is trusted at once: a new one, a reset one, or one an agent opens. Once anything changed, the prompt shows again and names the files that changed, added or removed since, up to 20 of them in a box that scrolls, and counts the rest. Only your click with the box checked keeps it: an agent can't, and neither can the runbook, a reload, or a script's run. Runbooks keeps it for the 100 runbooks you chose last. **Forget trust in this runbook and its saved sessions**, in the command palette, forgets it and the trust of each of the runbook's saved sessions; the open session stays trusted until it closes.
+- **You can trust a runbook until it changes.** Check **Trust this runbook until it changes, in all its sessions, new ones too.** beside the button, and Runbooks keeps the runbook's path with the hash of it and of each file its blocks name, in its sessions database. Each session that opens on that path holding that hash is trusted at once: a new one, a reset one, or one an agent opens. Once anything changed, the notice shows again and names the files that changed, added or removed since, up to 20 of them in a box that scrolls, and counts the rest. Only your click with the box checked keeps it: an agent can't, and neither can the runbook, a reload, or a script's run. Runbooks keeps it for the 100 runbooks you chose last. **Forget trust in this runbook and its saved sessions**, in the command palette, forgets it and the trust of each of the runbook's saved sessions; the open session stays trusted until it closes.
 - **A reload in watch mode keeps it while the session is open,** for the new content. What Runbooks saves stays the hash you trusted, so opening the runbook again later asks again.
 - **Reload asks again for a changed runbook.** Chosen from the **Menu**, or with **Cmd+R** or **Ctrl+R**, it reads `runbook.mdx` and every file its blocks name from disk again. If anything changed, the session is untrusted until you trust what it holds now, as when you open a runbook that changed, unless you trusted that content with **Trust this runbook until it changes**. A runbook that didn't change reloads with nothing new, and stays trusted.
 
@@ -25,7 +25,7 @@ A `runbook.mdx` file is compiled and rendered inside the Runbooks app, so Runboo
 - Spread props, such as `<Command {...props} />`
 - `<script>` elements, and elements that embed another document: `<iframe>`, `<frame>`, `<frameset>`, `<fencedframe>`, `<portal>`, `<object>`, `<embed>` and `<webview>`
 - Elements that make the app load another document: `<meta>` (a refresh navigates the window), `<base>` (it moves where every relative link and image loads from) and `<link>` (it loads a stylesheet or prefetches a page)
-- `<style>` elements, because their CSS applies to the whole app window and could hide the trust prompt. The `style` prop on an element is still allowed, with limits described [below](#styles-cant-hide-a-block).
+- `<style>` elements, because their CSS applies to the whole app window and could hide the trust notice. The `style` prop on an element is still allowed, with limits described [below](#styles-cant-hide-a-block).
 - Props that inject raw HTML: `dangerouslySetInnerHTML` and `srcDoc`
 - Custom elements (element names with a `-`, such as `<my-widget>`), dotted element names (such as `<Admonition.Title>`) and namespaced element names (such as `<svg:script>`)
 - `__proto__` as a prop name or object key
@@ -37,7 +37,7 @@ So opening a runbook, from your machine or from a remote URL, runs no code of it
 
 ## Styles can't hide a block
 
-A runbook's markdown is drawn in a box below the trust prompt. Nothing in it paints or takes a click above or below that box, and an element with `position: fixed` stays inside it.
+A runbook's markdown is drawn in a box below the trust notice. Nothing in it paints or takes a click above or below that box, and an element with `position: fixed` stays inside it.
 
 The `style` prop keeps only the properties that change an element's own look inside its own box, such as its color, font, padding, border and size. Margins, positions and every other property are dropped without a warning. [Styles](/authoring/markdown/#styles) lists the properties kept.
 

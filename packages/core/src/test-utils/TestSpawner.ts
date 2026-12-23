@@ -27,6 +27,7 @@ export interface SpawnResponse {
 export interface RecordedSpawn {
   readonly command: string
   readonly args: string[]
+  readonly cwd?: string | undefined
   readonly env?: Record<string, string | undefined> | undefined
   readonly stdin?: string | undefined
 }
@@ -72,7 +73,7 @@ export const makeRecordingSpawner = (
       Effect.suspend(() => {
         if (opts.answersGitVersion && asksGitVersion(command, args))
           return Effect.succeed(answeredGitVersion)
-        calls.push({ command, args, env: options?.env, stdin: options?.stdin })
+        calls.push({ command, args, cwd: options?.cwd, env: options?.env, stdin: options?.stdin })
         const response = respond(command, args, options?.cwd)
         if (response === "ENOENT") {
           return Effect.fail(

@@ -113,9 +113,13 @@ test.describe("GitPullRequest in the window", () => {
       }
 
       const prompt = page.getByRole("region", { name: "Trust this runbook" })
-      await expect(prompt.getByRole("listitem").filter({ hasText: "<GitPullRequest>" })).toHaveText(
-        "<GitPullRequest> may run commands and scripts on this computer, clone and change git repositories, connect over the network and push changes to remote repositories.",
-      )
+      await expect(prompt.getByRole("listitem")).toHaveText([
+        "run commands and scripts on this computer (6 steps)",
+        "clone and change git repositories (2 steps)",
+        "connect over the network (2 steps)",
+        "push changes to remote repositories (1 step)",
+        "push changes to remote repositories if you choose Create default branch (1 step)",
+      ])
       await trust(page)
 
       await expect(pr.locator(".form-label")).toHaveText(["PR Title*", "PR Description", "Labels"])
@@ -372,7 +376,7 @@ test.describe("GitPullRequest in the window", () => {
       await expect(notice).toHaveCount(1, { timeout: POLLED })
       await expect(notice).toHaveAccessibleName("This repository is on hotfix, not add-vpc")
       await expect(notice).toContainText(
-        "This session left it on add-vpc. Run git checkout add-vpc in the repository, or clone again.",
+        "When last saved, this session had checked out add-vpc. Run git checkout add-vpc in the repository, or clone again.",
       )
       await third.app.close()
     } finally {
@@ -472,11 +476,13 @@ test.describe("GitPullRequest in the window", () => {
     })
     const mr = page.locator("#runbook-block-mr")
     const prompt = page.getByRole("region", { name: "Trust this runbook" })
-    await expect(
-      prompt.getByRole("listitem").filter({ hasText: "<GitLabMergeRequest>" }),
-    ).toHaveText(
-      "<GitLabMergeRequest> may run commands and scripts on this computer, clone and change git repositories, connect over the network and push changes to remote repositories.",
-    )
+    await expect(prompt.getByRole("listitem")).toHaveText([
+      "run commands and scripts on this computer (3 steps)",
+      "clone and change git repositories (2 steps)",
+      "connect over the network (2 steps)",
+      "push changes to remote repositories (1 step)",
+      "push changes to remote repositories if you choose Create default branch (1 step)",
+    ])
     await trust(page)
     await expect(mr.locator(".form-label")).toHaveText(["MR Title*", "MR Description", "Labels"])
 

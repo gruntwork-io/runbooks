@@ -202,7 +202,7 @@ const OTHER_CALLS: Readonly<Record<string, GivesUp>> = {
     "packages/core/src/domain/vcs/forgeCli.ts",
   ),
   "coldReadSystemPems (a fresh node reading the trust store)": givesUp(
-    coldReadSystemPems("/opt/runbooks/node", {}),
+    coldReadSystemPems("/opt/runbooks/node", "/home/dev", {}),
     "packages/core/src/domain/tls/system-ca.ts",
   ),
 }

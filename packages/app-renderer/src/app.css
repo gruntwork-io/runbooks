@@ -42,58 +42,130 @@
     @apply flex h-full flex-col;
   }
   /* Electron's drag region takes the pointer from the page, so each control in it is no-drag. */
+  /* The container queries below measure the header's content, so zoom and window buttons need no rule. */
   .app-header {
-    @apply relative z-10 flex min-h-16 w-full flex-none border-b border-border bg-bg-default p-4 font-semibold text-muted-foreground select-none;
+    @apply relative z-10 w-full flex-none border-b border-border bg-bg-default font-normal text-muted-foreground select-none;
+    container: bar / inline-size;
     -webkit-app-region: drag;
     --window-buttons: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
-    --menu-right: max(10rem, calc(var(--window-buttons) + 1rem));
+    padding: 0 calc(var(--window-buttons) + 1.25rem) 0 1.25rem;
+  }
+  .app-header[data-mac] {
+    padding: 0 1.25rem 0 max(5rem, calc(8000px / var(--zoom-percent, 100)));
   }
   .app-header :is(button, input, .title-bar-runbook-name),
   /* Electron's drag region ignores what is drawn over it: a popover over the header is no-drag. */
-  [data-radix-popper-content-wrapper] {
+  [data-radix-popper-content-wrapper],
+  .session-path-menu > [role="menu"] {
     -webkit-app-region: no-drag;
   }
+  /* 1px under 4rem for the border: the header is as high as the window's controls. */
+  .title-bar-row {
+    @apply flex flex-wrap items-center gap-x-2.5 gap-y-2 pt-2;
+    min-height: calc(4rem - 1px);
+    padding-bottom: calc(0.5rem - 1px);
+  }
+  .title-bar-left {
+    @apply flex items-center gap-1;
+    flex: 1 1 0;
+    min-width: min-content;
+  }
+  .title-bar-right {
+    @apply relative ml-auto flex flex-none items-center gap-2.5;
+  }
+  /* Over the Menu, where the contents list opens when its own buttons aren't drawn. */
+  .contents-anchor {
+    @apply pointer-events-none absolute inset-y-0 -right-2 w-8 opacity-0;
+  }
   .app-logo {
-    @apply absolute top-1/2 left-20 h-8 w-8 -translate-y-1/2 text-[#160C56] max-[15rem]:hidden md:w-auto dark:text-white;
-  }
-  .title-bar-center {
-    @apply mr-4 ml-24 flex min-w-0 flex-1 items-center justify-end gap-1.5 max-[15rem]:ml-0 md:mr-[calc(var(--menu-right)+5rem)] md:ml-60 md:justify-center;
-  }
-  .title-bar-center > :not([role="status"], .session-name-form) {
-    @apply max-[30rem]:hidden;
-  }
-  .app-header:has(.session-name-form) > .app-logo {
-    @apply max-[30rem]:hidden;
-  }
-  .title-bar-center:has(.session-name-form) {
-    @apply max-[30rem]:ml-0;
-  }
-  .title-bar-runbook {
-    @apply hidden min-w-0 items-center gap-1.5 md:flex;
+    @apply mr-3 h-8 w-auto flex-none text-[#160C56] dark:text-white;
   }
   .title-bar-runbook-name {
-    @apply truncate text-sm text-foreground;
+    @apply mr-2 truncate text-base font-semibold text-foreground;
+    width: 5rem;
+    flex: 1000 1 5rem;
+    max-width: max-content;
   }
-  .title-bar-divider {
-    @apply mx-2 h-4 border-l border-border;
+  .title-bar-session {
+    @apply flex h-8 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs whitespace-nowrap transition-colors hover:bg-accent hover:text-foreground data-[state=open]:bg-accent;
+    width: 8.75rem;
+    flex: 1 1 8.75rem;
+    max-width: max-content;
   }
   .title-bar-session-label {
-    @apply hidden shrink-0 text-xs font-normal lg:inline;
+    @apply shrink-0;
   }
-  .title-bar-steps {
-    @apply ml-1.5 hidden items-center border-l border-border pl-3 lg:flex;
+  .title-bar-session-name {
+    @apply max-w-48 min-w-0 truncate font-mono;
+  }
+  .title-bar-session > svg {
+    @apply size-3.5 shrink-0;
+  }
+  .title-bar-session > .title-bar-session-icon {
+    display: none;
   }
   .progress-count {
-    @apply flex shrink-0 items-center gap-1 text-xs font-normal text-muted-foreground tabular-nums;
+    @apply flex h-8 flex-none items-center gap-1 px-2 text-xs whitespace-nowrap text-foreground tabular-nums;
   }
   .progress-count[data-finished] {
     @apply text-success-muted-foreground;
   }
-  button.progress-count {
-    @apply -mx-1 cursor-pointer rounded px-1 py-0.5 transition-colors hover:bg-accent hover:text-foreground;
-  }
   .progress-count > svg {
     @apply size-3.5;
+  }
+  .header-contents {
+    @apply cursor-pointer rounded-md transition-colors hover:bg-accent;
+  }
+  .header-contents[aria-expanded="true"] {
+    @apply bg-accent;
+  }
+  .progress-count > .progress-count-arrow {
+    @apply size-3 text-muted-foreground;
+  }
+  .progress-spinner {
+    @apply animate-spin text-info motion-reduce:animate-none;
+  }
+  .progress-count-short {
+    display: none;
+  }
+  .title-bar-problem {
+    @apply h-8 flex-none cursor-pointer rounded-md px-1 text-xs font-medium whitespace-nowrap text-destructive tabular-nums transition-colors hover:bg-accent;
+  }
+  .title-bar-problem::before {
+    content: "·" / "";
+    @apply mr-2 text-muted-foreground;
+  }
+  .header-next {
+    @apply flex h-8 flex-none cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-3 text-sm font-medium whitespace-nowrap text-foreground transition-colors hover:bg-accent;
+  }
+  .header-next > svg {
+    @apply size-4 text-muted-foreground;
+  }
+  .header-next[aria-disabled] {
+    @apply cursor-default bg-transparent text-muted-foreground;
+  }
+  .header-files {
+    @apply flex h-8 flex-none cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-3 text-sm font-medium whitespace-nowrap text-foreground transition-colors hover:bg-accent;
+  }
+  .header-files[data-shown] {
+    @apply bg-accent;
+  }
+  .header-files > svg {
+    @apply size-4 text-muted-foreground;
+  }
+  .header-files-badge {
+    @apply min-w-5 rounded-full border border-transparent bg-accent px-1.5 text-center text-xs leading-4 tabular-nums;
+  }
+  .header-files:is([data-shown], :hover)
+    > .header-files-badge:is([data-tone="pending"], [data-tone="reviewed"]) {
+    @apply bg-card;
+  }
+  .header-files-badge[data-tone="held"] {
+    @apply border-warning/40 bg-warning-muted text-warning-foreground;
+  }
+  .header-files-badge[data-tone="unreviewed"] {
+    background: var(--unreviewed);
+    color: var(--unreviewed-foreground);
   }
   .progress-bar {
     @apply absolute inset-x-0 -bottom-px h-[3px];
@@ -101,15 +173,100 @@
   .progress-bar > div {
     @apply h-full bg-success transition-[width] duration-500 ease-out motion-reduce:transition-none;
   }
-  /* Clear of the window controls Electron's title bar overlay draws here on Windows and Linux. */
-  .title-bar-menu {
-    @apply mr-[max(0px,calc(var(--window-buttons)-0.5rem))] ml-auto flex-none self-center font-normal md:absolute md:top-1/2 md:right-(--menu-right) md:mr-0 md:-translate-y-1/2;
-  }
-  .title-bar-menu[data-mac] {
-    @apply md:right-5;
-  }
   .header-menu {
-    @apply flex cursor-pointer items-center gap-1 transition-colors hover:text-foreground;
+    @apply -mr-2 flex h-8 flex-none cursor-pointer items-center gap-1 rounded-md px-2 text-sm transition-colors hover:bg-accent hover:text-foreground;
+  }
+  .header-menu-icon {
+    display: none;
+  }
+  .header-menu-icon > svg {
+    @apply size-4.5;
+  }
+  /* What gives way as the header narrows, in this order. */
+  @container bar (width < 1100px) {
+    .title-bar-session-label {
+      display: none;
+    }
+    .title-bar-session {
+      width: 5.5rem;
+      flex-basis: 5.5rem;
+    }
+  }
+  @container bar (width < 1000px) {
+    .app-logo {
+      @apply mr-1 w-8;
+    }
+  }
+  @container bar (width < 940px) {
+    .title-bar-session-name {
+      display: none;
+    }
+    .title-bar-session > .title-bar-session-icon {
+      display: block;
+    }
+    .title-bar-session {
+      width: auto;
+      flex: none;
+    }
+  }
+  @container bar (width < 820px) {
+    .progress-count-long,
+    .header-contents-word,
+    .header-menu-word,
+    .header-menu-caret {
+      display: none;
+    }
+    .progress-count-short,
+    .header-menu-icon {
+      display: block;
+    }
+  }
+  @container bar (width < 700px) {
+    .title-bar-row,
+    .title-bar-right {
+      column-gap: 0.375rem;
+    }
+    .title-bar-runbook-name {
+      width: 4rem;
+      flex-basis: 4rem;
+    }
+    .header-files-word {
+      display: none;
+    }
+  }
+  @container bar (width < 480px) {
+    .title-bar-session {
+      display: none;
+    }
+  }
+  @container bar (width < 400px) {
+    .app-logo {
+      display: none;
+    }
+  }
+  @container bar (width < 290px) {
+    .title-bar-left:has(.title-bar-problem) > .progress-count {
+      display: none;
+    }
+    .title-bar-runbook-name {
+      @apply mr-0;
+    }
+  }
+  @container bar (width < 230px) {
+    /* Lower, so the Menu's first rows fit the window at the highest zoom. */
+    .header-menu {
+      height: 1.5rem;
+    }
+    .progress-count,
+    .title-bar-problem,
+    .header-next,
+    .header-files {
+      display: none;
+    }
+    .title-bar-runbook-name {
+      width: 3rem;
+      flex-basis: 3rem;
+    }
   }
   .palette-keys {
     @apply flex items-center gap-4 border-t px-3 py-2 text-xs text-muted-foreground;
@@ -122,6 +279,26 @@
   }
   .app-main {
     @apply flex flex-1 flex-col overflow-y-auto px-4 pt-3 pb-3;
+  }
+  .runbook-column {
+    @apply flex min-h-0 min-w-0 flex-1 flex-col;
+    container: column / inline-size;
+  }
+  .runbook-column > .app-main,
+  .runbook-column > .runbook-column-notice,
+  .runbook-column-find {
+    scrollbar-gutter: stable;
+  }
+  .runbook-column > .runbook-column-notice,
+  .runbook-column-find {
+    @apply shrink-0 overflow-hidden px-4 pt-3;
+  }
+  .runbook-column-find {
+    container: find / inline-size;
+  }
+  .runbook-column-notice:empty,
+  .runbook-column-find:empty {
+    @apply hidden;
   }
   .runbook,
   .welcome,
@@ -281,16 +458,100 @@
     @apply rounded bg-warning/15 px-1 text-xs;
   }
   .trust-failed {
-    @apply text-destructive;
+    @apply wrap-anywhere text-destructive;
   }
   .trust button {
     @apply mt-1 cursor-pointer rounded-md bg-destructive-fill px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-destructive-fill/90;
   }
-  .trust-remember {
-    @apply flex cursor-pointer items-center gap-2;
+  .markdown-body .trust > div {
+    display: block;
   }
-  .trust-remember input {
-    @apply cursor-pointer;
+  .markdown-body .trust h2 {
+    margin: 0 0 0.25rem;
+  }
+  .markdown-body .trust p,
+  .markdown-body .trust .trust-can {
+    margin: 0 0 0.5rem;
+  }
+  .markdown-body .trust .trust-can ul,
+  .markdown-body .trust .trust-can li {
+    display: inline;
+    margin: 0;
+    padding: 0;
+  }
+  .markdown-body .trust .trust-can li {
+    font-weight: 600;
+  }
+  /* The empty string is what a screen reader hears. */
+  .markdown-body .trust .trust-can li + li::before {
+    content: " · " / "";
+    font-weight: 400;
+  }
+  .trust-count {
+    white-space: nowrap;
+  }
+  .markdown-body .trust .trust-since {
+    margin-bottom: 0.5rem;
+  }
+  .markdown-body .trust .trust-since p {
+    margin-bottom: 0.25rem;
+  }
+  .trust-do {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    margin-top: 0.75rem;
+  }
+  .trust .trust-yes {
+    margin-top: 0;
+  }
+  .trust-until {
+    flex: 1 1 20rem;
+    min-width: 0;
+  }
+  .trust-until label {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    cursor: pointer;
+  }
+  .trust-until input {
+    flex: none;
+    margin-top: 0.2rem;
+    cursor: pointer;
+  }
+  .markdown-body .trust .trust-until p {
+    margin: 0 0 0 1.3125rem;
+  }
+  .trust button.trust-link,
+  .block-blockers button.trust-link {
+    display: inline;
+    margin: 0;
+    padding: 0;
+    border-radius: 0.125rem;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
+  .trust-after:focus {
+    outline: none;
+  }
+  /* The column, less the padding and edges around the page: a page narrower than 200px. */
+  @container column (width < 282px) {
+    .trust {
+      padding: 0.5rem;
+    }
+    .trust > svg {
+      display: none;
+    }
+    .trust .trust-yes {
+      padding-inline: 0.5rem;
+    }
   }
 
   .runbook-body {
@@ -448,13 +709,42 @@
     @apply hidden;
   }
 
+  .page-start:focus,
   .runbook-page:focus {
     outline: none;
+  }
+  .app-main:has(> .runbook > .page-bar) {
+    --page-bar: 2.625rem;
+    --under-page-bar: calc(var(--page-bar) + 0.5rem);
+    scroll-padding-top: var(--under-page-bar);
+  }
+  .app-main:has(> .runbook):not(:has(> .runbook > .page-bar)) {
+    scroll-padding-top: 0.5rem;
+  }
+  /* Room beside the words, so the ring and the flash drawn inside the edge don't cover them. */
+  .runbook-body :is(h1, h2, h3, h4, h5, h6):focus {
+    margin-inline: -0.375rem;
+    padding-inline: 0.375rem;
+    outline: none;
+  }
+  .runbook-body :is(h1, h2, h3, h4, h5, h6):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+  /* The smaller headings have no padding below, where the edge would cross their descenders. */
+  .runbook-body :is(h3, h4, h5, h6):focus-visible {
+    outline-offset: -1px;
   }
   .page-bar {
     position: sticky;
     top: calc(var(--spacing) * -3);
+    height: var(--page-bar);
+    container-type: inline-size;
     @apply z-10 mb-6 flex items-center gap-1 rounded-lg border border-border bg-bg-default/95 p-1 shadow-sm backdrop-blur-sm;
+  }
+  /* The bar is stuck over the room the padding keeps free, so a focused button would scroll the page. */
+  .page-bar > button {
+    scroll-margin-top: calc(-1 * var(--under-page-bar));
   }
   .markdown-body .page-position {
     @apply m-0 min-w-0 flex-1 truncate px-2 text-sm text-muted-foreground;
@@ -465,33 +755,43 @@
   .page-position-name {
     @apply font-medium text-foreground;
   }
-  .page-contents-menu {
-    @apply w-80 max-w-[calc(100vw-2rem)];
+  /* A container's width leaves out its own 10px of padding and border. */
+  @container (width < 330px) {
+    .page-contents-text {
+      @apply sr-only;
+    }
+    .page-contents-chevron {
+      display: none;
+    }
   }
-  .page-contents-item {
-    @apply gap-3;
+  @container (width < 150px) {
+    .markdown-body .page-position {
+      display: none;
+    }
+    .page-bar > button {
+      flex: 1 1 0;
+      min-width: 0;
+      /* A button's own side padding would count on top of its share. */
+      padding-inline: 0 !important;
+    }
   }
-  .page-contents-item[aria-current="page"] {
-    @apply bg-accent/60 font-medium;
+  .runbook-intro-line {
+    @apply mb-4 flex min-w-0 items-baseline gap-2 text-sm text-muted-foreground;
   }
-  .page-number,
-  .page-done {
-    @apply flex w-4 shrink-0 justify-center text-center tabular-nums;
+  .markdown-body .runbook-intro-title {
+    @apply m-0 min-w-0 truncate border-b-0 p-0 text-sm font-semibold;
   }
-  .page-number {
-    @apply text-xs text-muted-foreground;
+  .runbook-intro-button {
+    @apply flex shrink-0 cursor-pointer items-center gap-1 rounded px-1 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring;
   }
-  .page-done > svg {
-    @apply text-success;
+  .runbook-intro-button > svg {
+    @apply size-3.5 self-center;
   }
-  .page-name {
-    @apply min-w-0 flex-1 truncate;
+  .runbook-intro-end {
+    @apply mb-4 border-t border-border;
   }
-  .page-steps {
-    @apply text-xs text-muted-foreground tabular-nums;
-  }
-  .page-contents-item[data-done] .page-steps {
-    @apply text-success-muted-foreground;
+  .page-contents[aria-expanded="true"] {
+    @apply bg-accent;
   }
   .page-links {
     @apply mt-10 mb-10 flex gap-3 border-t border-border pt-6;
@@ -569,9 +869,12 @@
   .block-bare:focus {
     outline: none;
   }
+  /* Inside the edge: a block's frame clips what is drawn outside it. */
   .block:focus-visible,
-  .block-bare:focus-visible {
-    @apply ring-2 ring-ring;
+  .block-bare:focus-visible,
+  .trust:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
   }
   .block .block-blockers code:not(.block-link) {
     @apply rounded bg-warning-muted px-1 text-xs;
@@ -1590,7 +1893,11 @@
     @apply mb-3 flex items-center justify-between;
   }
   .files-panel-header > h2 {
-    @apply m-0 text-base font-semibold text-foreground;
+    @apply m-0 rounded-sm text-base font-semibold text-foreground;
+  }
+  .files-panel-header > h2:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
   }
   .files-panel-header > button,
   .files-tree-heading > button,
@@ -1598,17 +1905,8 @@
   .files-copy {
     @apply inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground [&>svg]:size-4;
   }
-  .files-show {
-    @apply absolute top-3 left-[calc(50%+27.5rem+0.75rem)] z-20 hidden cursor-pointer rounded-lg border border-border p-3 text-muted-foreground transition-all duration-200 hover:bg-accent [&>svg]:size-5;
-  }
-  .files-narrow-toggle {
-    @apply absolute top-3 left-1/2 z-20 flex -translate-x-1/2 rounded-full border border-border bg-bg-default p-0.5 text-xs shadow-sm;
-  }
-  .files-narrow-toggle > button {
-    @apply rounded-full px-3 py-1 text-muted-foreground;
-  }
-  .files-narrow-toggle > button[aria-pressed="true"] {
-    @apply bg-accent text-foreground;
+  .files-panel-header > .files-back {
+    @apply w-auto gap-1.5 px-2 text-sm whitespace-nowrap text-foreground;
   }
   .files-note {
     @apply text-sm text-muted-foreground;
@@ -1742,6 +2040,9 @@
     .files-card-file .files-card-change {
       order: 1;
     }
+    .files-card-file .files-mark-word {
+      display: none;
+    }
   }
   /* Generated line numbers, which find and copy skip, stay by their lines only while none wraps. */
   .files-card > pre {
@@ -1796,14 +2097,17 @@
   .files-line-mark[data-removed-before] {
     @apply -mt-px border-t-2 border-destructive;
   }
-  .files-count:has(.files-changed) {
+  .files-count:has(.files-unreviewed) {
     @apply flex items-center gap-1.5;
   }
   .files-changed {
     @apply text-warning-foreground;
   }
+  .files-unreviewed {
+    color: var(--unreviewed);
+  }
   .files-dismiss-all {
-    @apply ml-auto;
+    @apply ml-auto shrink-0 whitespace-nowrap;
   }
   .files-mark {
     @apply ml-auto shrink-0 pl-1 font-mono text-xs font-semibold not-italic;
@@ -1815,7 +2119,8 @@
     @apply text-warning-foreground;
   }
   .files-dot {
-    @apply ml-auto inline-block size-1.5 shrink-0 rounded-full bg-warning;
+    @apply ml-auto inline-block size-1.5 shrink-0 rounded-full;
+    background: var(--unreviewed);
   }
   .files-contexts > button > .files-dot {
     @apply mb-0.5 ml-1.5 align-middle;
@@ -2056,9 +2361,15 @@
   }
   @media (width < 1250px) {
     .files-split {
-      @apply pt-14;
+      @apply flex-col;
     }
-    .files-split[data-narrow="files"] > .app-main {
+    .files-panel-header {
+      @apply justify-start gap-3;
+    }
+    .files-split[data-narrow="files"] > .runbook-column {
+      @apply flex-none;
+    }
+    .files-split[data-narrow="files"] > .runbook-column > :not(.runbook-column-find) {
       @apply hidden;
     }
     .files-split[data-narrow="files"] > .files-panel {
@@ -2066,12 +2377,6 @@
     }
   }
   @media (width >= 1250px) {
-    .files-narrow-toggle {
-      @apply hidden;
-    }
-    .files-split[data-files="hidden"] > .files-show {
-      @apply inline-flex;
-    }
     .files-split[data-files="shown"] > .files-divider {
       @apply block;
     }
@@ -2079,10 +2384,11 @@
       @apply flex;
       min-width: 25rem;
     }
-    .files-split[data-files="shown"] > .app-main {
-      @apply max-w-3xl min-w-xl flex-1;
+    .files-split[data-files="shown"] > .runbook-column {
+      /* The basis is the page's padding, so the runbook and Files share the width as their padded boxes do. */
+      @apply max-w-3xl min-w-xl flex-[1_1_2rem];
     }
-    .files-split[data-files="shown"][data-sized] > .app-main {
+    .files-split[data-files="shown"][data-sized] > .runbook-column {
       @apply max-w-[calc(100%-27rem)] min-w-0 flex-none;
       width: var(--runbook-width);
     }
@@ -2091,42 +2397,14 @@
   .session-notice {
     @apply mx-auto w-full max-w-[55rem];
   }
-  .session-name,
   .session-name-field {
-    @apply rounded-full border px-2 py-0.5 font-mono text-xs font-normal text-foreground;
-  }
-  .session-name {
-    @apply flex min-w-0 cursor-default items-center gap-1 border-border bg-muted transition-colors hover:cursor-text hover:border-ring focus-visible:border-ring md:shrink-0;
-  }
-  .session-name > svg {
-    @apply size-3 shrink-0 text-muted-foreground transition-colors;
-  }
-  .session-name:is(:hover, :focus-visible) > svg {
-    @apply text-foreground;
-  }
-  .session-name-form {
-    @apply relative shrink-0 max-[30rem]:w-full;
-  }
-  .session-name-field {
-    @apply w-56 max-[30rem]:w-full border-border bg-bg-default outline-none focus:ring-1 focus:ring-ring aria-invalid:border-destructive;
-  }
-  .session-copy {
-    @apply shrink-0 cursor-pointer rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground;
-  }
-  .session-copy > svg {
-    @apply size-3.5;
-  }
-  .session-copy > svg.session-copied {
-    @apply text-success;
+    @apply w-56 max-w-full shrink-0 rounded-full border border-border bg-bg-default px-2 py-0.5 font-mono text-xs font-normal text-foreground outline-none focus:ring-1 focus:ring-ring aria-invalid:border-destructive;
   }
   .session-tooltip {
     @apply z-50 max-w-72 rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md;
   }
-  .session-tooltip[data-said="NotCopied"] {
-    @apply text-destructive;
-  }
   .session-name-problem {
-    @apply absolute top-full left-1/2 z-10 mt-2 w-72 -translate-x-1/2 max-[30rem]:left-0 max-[30rem]:max-w-[calc(100vw-2rem)] max-[30rem]:max-h-[calc(100vh-4rem)] max-[30rem]:overflow-y-auto max-[30rem]:translate-x-0 rounded-md border border-border bg-popover p-2 text-xs font-normal wrap-anywhere text-destructive shadow-md;
+    @apply mt-2 min-h-0 w-56 max-w-full overflow-y-auto text-xs wrap-anywhere text-destructive;
   }
   .session-notice {
     @apply mb-3 flex items-start gap-3 rounded-md border border-info/40 bg-info-muted px-4 py-3 text-sm;
@@ -2172,6 +2450,38 @@
   .session-notice-dismiss > svg {
     @apply size-4;
   }
+  .runbook-column-notice > .session-notice {
+    @apply mb-0;
+  }
+  .runbook-column > .runbook-column-notice .session-notice-text {
+    max-height: calc(33vh - 1.5rem);
+    overflow-y: auto;
+  }
+  .app-main > .runbook-column-notice {
+    @apply shrink-0 pb-3;
+  }
+  @container column (width < 480px) {
+    .runbook-column-notice > .session-notice {
+      @apply flex-wrap;
+    }
+    .runbook-column-notice > .session-notice > .session-notice-text {
+      flex: 1 1 60%;
+    }
+    .runbook-column-notice > .session-notice > button:not(.session-notice-dismiss) {
+      @apply order-9 ml-7;
+    }
+  }
+  @container column (width < 240px) {
+    .runbook-column-notice > .session-notice {
+      @apply gap-2 p-2;
+    }
+    .runbook-column-notice > .session-notice > svg {
+      @apply hidden;
+    }
+    .runbook-column-notice > .session-notice > button:not(.session-notice-dismiss) {
+      @apply ml-0 h-auto max-w-full whitespace-normal;
+    }
+  }
 
   .sessions-filter {
     @apply w-full rounded-md border border-input px-3 py-2 text-sm placeholder:text-muted-foreground focus:border-ring focus:ring-1 focus:ring-ring focus:outline-none;
@@ -2189,7 +2499,11 @@
     @apply mt-1 space-y-1;
   }
   .sessions-runbook {
-    @apply truncate font-mono text-xs text-muted-foreground;
+    @apply truncate text-sm font-medium;
+  }
+  .sessions-path {
+    @apply truncate text-left font-mono text-xs text-muted-foreground;
+    direction: rtl;
   }
   .sessions-quiet {
     @apply flex items-center gap-2 text-sm text-muted-foreground;
@@ -2198,7 +2512,7 @@
     @apply size-4;
   }
   .sessions-row {
-    @apply flex items-center gap-2 rounded-md border border-border px-3 py-2 transition-colors has-[>button:enabled:hover]:bg-accent/50;
+    @apply flex flex-wrap items-center gap-2 rounded-md border border-border px-3 py-2 transition-colors has-[>button:enabled:hover]:bg-accent/50;
   }
   .sessions-row-open {
     @apply min-w-0 flex-1 cursor-pointer text-left disabled:cursor-default;
@@ -2208,6 +2522,9 @@
   }
   .sessions-row-name > span:first-child {
     @apply truncate;
+  }
+  .sessions-row-name > span:not(:first-child) {
+    @apply shrink-0;
   }
   .sessions-badge {
     @apply flex items-center gap-1 rounded bg-accent px-1.5 py-0.5 text-xs font-normal text-muted-foreground;
@@ -2219,13 +2536,22 @@
     @apply bg-success/10 text-success-muted-foreground;
   }
   .sessions-row-used {
-    @apply block text-xs text-muted-foreground;
+    @apply flex text-xs text-muted-foreground;
+  }
+  .sessions-row-session {
+    @apply truncate;
+  }
+  .sessions-row-session + span {
+    @apply shrink-0 whitespace-pre;
   }
   .sessions-row-gone {
-    @apply block text-xs text-destructive;
+    @apply block text-xs break-all text-destructive;
   }
   .sessions-row-confirm {
-    @apply flex items-center gap-1.5 text-xs;
+    @apply flex basis-full items-center gap-1.5 text-xs;
+  }
+  .sessions-row-confirm > span {
+    @apply min-w-0 flex-1 wrap-anywhere;
   }
   .sessions-icon {
     @apply cursor-pointer rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted-foreground;
@@ -2245,4 +2571,98 @@
   .sessions-reset-problem > p {
     @apply min-w-0 flex-1;
   }
+}
+
+/* Outside the layers, over what the kit's menu item gives its rows. */
+.contents-menu {
+  width: 21.25rem;
+  max-width: calc(100vw - 1rem);
+  padding: 0.375rem;
+}
+.contents-row {
+  position: relative;
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.1875rem 0.5rem;
+  border-radius: 0.25rem;
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+  text-align: left;
+  cursor: pointer;
+  color: var(--foreground);
+}
+.contents-row[data-kind="chapter"] {
+  padding-block: 0.3125rem;
+  font-weight: 600;
+}
+.contents-row[data-kind="chapter"]:not(:first-child) {
+  margin-top: 0.25rem;
+}
+.contents-row[data-kind="section"] {
+  padding-left: 2rem;
+  color: var(--muted-foreground);
+}
+.contents-row[data-kind="section"][data-deep] {
+  padding-left: 2.75rem;
+}
+.contents-row[data-kind="step"] {
+  padding-left: 2rem;
+}
+.contents-row[data-outside] {
+  padding-left: 0.5rem;
+}
+.contents-row[data-outside][data-deep] {
+  padding-left: 1.25rem;
+}
+.contents-row[data-state-mark="waiting"] {
+  color: var(--muted-foreground);
+}
+.contents-row[data-here] {
+  background: var(--accent);
+}
+.contents-row[data-here=""] {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  box-shadow: inset 2px 0 0 var(--info);
+}
+.contents-row:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.contents-title {
+  @apply line-clamp-2 min-w-0 flex-1 wrap-anywhere;
+}
+.contents-number {
+  @apply flex w-4 flex-none justify-center text-center font-medium text-muted-foreground tabular-nums;
+}
+.contents-number > .contents-tick {
+  @apply my-0.5 text-success-muted-foreground;
+}
+.contents-row > .contents-mark {
+  @apply mx-px my-0.5 text-muted-foreground;
+}
+.contents-row > .contents-mark[data-mark="done"] {
+  @apply text-success-muted-foreground;
+}
+.contents-row > .contents-mark[data-mark="warnings"] {
+  @apply text-warning-foreground;
+}
+.contents-row > .contents-mark[data-mark="running"] {
+  @apply animate-spin text-info motion-reduce:animate-none;
+}
+.contents-row > .contents-mark[data-mark="failed"],
+.contents-row > .contents-mark[data-mark="cantRun"] {
+  @apply text-destructive;
+}
+.contents-tally {
+  @apply flex-none text-xs font-normal text-muted-foreground tabular-nums;
+}
+.contents-tally[data-done] {
+  @apply text-success-muted-foreground;
+}
+.contents-next {
+  @apply flex-none rounded px-1.5 text-xs font-semibold text-panel-info;
+  background: color-mix(in oklab, var(--info) 12%, transparent);
 }

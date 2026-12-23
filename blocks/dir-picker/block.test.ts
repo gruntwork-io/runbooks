@@ -634,7 +634,7 @@ describe("DirPicker", () => {
       Effect.sync(() => {
         const [picker] = s.blocks
         expect(configured("form", picker).viewDataDoes).toBe(
-          "list the folders under its root folder",
+          "list folders in the runbook's folder, or in a repository it uses",
         )
       }),
     )

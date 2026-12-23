@@ -13,7 +13,7 @@ import { makeEngineClient } from "../engine.ts"
 import { dies, fakeMain, type FakeMain } from "../fakeMain.ts"
 import type { GeneratedFilesShown } from "../files/commands.ts"
 import type { Following } from "../following.ts"
-import { makeLiveStore } from "../live.ts"
+import { type Live, makeLiveStore } from "../live.ts"
 import { makeReloadingStore } from "../reload.ts"
 import { NO_NEXT_FILES } from "../nextFiles.ts"
 import { NO_SCRIPT_FILES } from "../scriptFiles.ts"
@@ -261,16 +261,15 @@ describe("the palette's dialog", () => {
 })
 
 describe("the palette's commands with no runbook open", () => {
-  it("are Open Runbook…, Open from URL…, Switch Session…, Find in page…, the theme, instruction mode, auto-accept, the choice for a file the person changed, the runbooks command and help, by group, and none that needs a runbook", async () => {
+  it("are Open Runbook…, Open from URL…, Switch Session…, the theme, instruction mode, auto-accept, the choice for a file the person changed, the runbooks command and help, by group, and none that needs a runbook", async () => {
     const user = userEvent.setup()
     await windowOver(welcomeMain())
     await user.keyboard("{Control>}k{/Control}")
-    expect(groups()).toEqual(["Runbook", "Navigate", "Appearance", "Command line", "Help"])
+    expect(groups()).toEqual(["Runbook", "Appearance", "Command line", "Help"])
     expect(options()).toEqual([
       "Open Runbook…Ctrl+O",
       "Open from URL…Ctrl+Shift+O",
       "Switch Session…",
-      "Find in page…Ctrl+F",
       "Theme: Light",
       "Theme: Dark",
       "Theme: System",
@@ -422,19 +421,19 @@ describe("the palette's commands with no runbook open", () => {
         id: "findText",
         icon: SearchIcon,
         before: "Find",
-        after: "in page",
+        after: "in runbook",
         run: (text) => found.push(text),
       },
     ]
     await windowOver(welcomeMain(), [...COMMAND_SOURCES, find])
     await user.keyboard("{Control>}k{/Control}")
-    expect(options()).not.toContain('Find "" in page')
+    expect(options()).not.toContain('Find "" in runbook')
 
     await user.keyboard("  theme ")
-    expect(options().at(-1)).toBe('Find "theme" in page')
+    expect(options().at(-1)).toBe('Find "theme" in runbook')
     expect(options()[0]).toMatch(/^Theme: /)
     await user.keyboard("zzzz")
-    expect(options()).toEqual(['Find "theme zzzz" in page'])
+    expect(options()).toEqual(['Find "theme zzzz" in runbook'])
     expect(screen.queryByText("No matching commands.")).toBeNull()
     await user.keyboard("{Enter}")
     await waitFor(() => expect(palette()).toBeNull())
@@ -448,7 +447,14 @@ describe("the window's commands", () => {
     const navigation: Navigation = {
       sections: () => [{ id: "runbook-section-0", level: 1, text: "Intro" }],
       jump: () => {},
-      pages: { noun: "part", names: ["One", "Two"], current: 0, shown: 0, goTo: () => {} },
+      pages: {
+        noun: "part",
+        names: ["One", "Two"],
+        current: 0,
+        shown: 0,
+        indices: [0, 1],
+        goTo: () => {},
+      },
       showHidden: () => false,
     }
     const ids = commands.commands({ ...commands.now(), navigation }).map((command) => command.id)
@@ -474,6 +480,7 @@ describe("the window's commands", () => {
         names: ["One\u2066", "Two\u200B\u200B"],
         current: 0,
         shown: 0,
+        indices: [0, 1],
         goTo: () => {},
       },
       showHidden: () => false,
@@ -514,13 +521,15 @@ describe("the window's commands", () => {
         names: ["One", "Two"],
         current: 0,
         shown: 0,
+        indices: [0, 1],
         goTo: (page) => calls.push(`go to ${page}`),
       },
       showHidden: () => false,
     }
     const files: GeneratedFilesShown = {
       shown: true,
-      toggle: () => calls.push("toggle"),
+      press: () => calls.push("press"),
+      badge: undefined,
       revealRunbook: () => calls.push("reveal"),
     }
     const runChoices = (published: Partial<Pick<CommandWindow, "files">>) => {
@@ -582,19 +591,15 @@ describe("the window commands main sends", () => {
     }
   })
 
-  it("open find in page's bar on Edit > Find…, and move through the matches on Find Next and Find Previous, with no runbook open, as the shortcuts do", async () => {
-    const user = userEvent.setup()
+  it("open no find bar on Edit > Find…, Find Next or Find Previous with no runbook open", async () => {
     const main = welcomeMain()
     await windowOver(main)
-    await send(main, "find")
-    await waitFor(() => expect(globalThis.document.activeElement).toBe(findBox()))
-    await user.keyboard("runbook")
-    await waitFor(() => expect(findStatus()).toBe("1 of 8"))
-    await send(main, "findNext")
-    await waitFor(() => expect(findStatus()).toBe("2 of 8"))
-    await send(main, "findPrevious")
-    await send(main, "findPrevious")
-    await waitFor(() => expect(findStatus()).toBe("8 of 8"))
+    for (const command of ["find", "findNext", "findPrevious"] as const) await send(main, command)
+    await send(main, "commandPalette")
+    await waitFor(() =>
+      expect(screen.getByRole("dialog", { name: "Command Palette" })).toBeDefined(),
+    )
+    expect(globalThis.document.querySelector('[role="search"]')).toBeNull()
   })
 })
 
@@ -792,16 +797,17 @@ function runbookIn(commands: WindowCommands, document: DocumentView = DOCUMENT) 
     blocks: 2,
     openedBy: "person",
   })
-  return render(
+  const rendered = render(
     <WindowCommandsContext value={commands}>
       <FollowingContext value={following}>
-        <ViewsContext value={{ Part: PartView }}>
+        <ViewsContext value={{ Part: PartView, Note: PartView }}>
           <Runbook session={session} document={document} />
         </ViewsContext>
       </FollowingContext>
       <CommandPalette commands={commands} />
     </WindowCommandsContext>,
   )
+  return { ...rendered, live }
 }
 
 async function scrolled(during: () => Promise<void>) {
@@ -861,6 +867,31 @@ const FOLDED = Schema.decodeUnknownSync(DocumentView)({
     ],
   },
   blocks: [],
+  warnings: [],
+})
+
+const PARTED = Schema.decodeUnknownSync(DocumentView)({
+  hash: `sha256:${"2".repeat(64)}`,
+  tree: {
+    type: "root",
+    children: [
+      heading(2, "Before"),
+      { type: "block", index: 0, children: [heading(2, "In the note")] },
+    ],
+  },
+  blocks: [
+    {
+      _tag: "Configured",
+      index: 0,
+      tag: "Note",
+      block: "Note",
+      class: "display",
+      span: SPAN,
+      step: false,
+      effects: [],
+      props: {},
+    },
+  ],
   warnings: [],
 })
 
@@ -925,7 +956,9 @@ const chaptersTitled = (title: string) => ({
   warnings: [],
 })
 
-async function chaptersWindow(title = "Chapters") {
+const chaptersWindow = async (title?: string) => (await chaptersCommanded(title)).main
+
+async function chaptersCommanded(title = "Chapters") {
   const session = {
     session: "s-1",
     name: "chapters",
@@ -940,17 +973,18 @@ async function chaptersWindow(title = "Chapters") {
     return undefined
   })
   const engine = engineOf(main)
+  const commands = makeWindowCommands(engine)
   render(
     <ViewsContext value={{ Part: PartView }}>
-      <App engine={engine} commands={makeWindowCommands(engine)} version="0.31.0" />
+      <App engine={engine} commands={commands} version="0.31.0" />
     </ViewsContext>,
   )
   await screen.findByRole("heading", { name: "Name the app" })
-  return main
+  return { main, commands }
 }
 
-const findBox = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Find in page" })
-const findStatus = () => within(screen.getByRole("search")).getByRole("status").textContent
+const findBox = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Find in runbook" })
+const findStatus = () => screen.getByRole("search").querySelector(".find-status")!.textContent
 
 describe("the palette in the window, over a runbook in chapters", () => {
   it("starts afresh when opened again while it is closing, Go to chapter… among its commands", async () => {
@@ -978,30 +1012,28 @@ describe("the palette in the window, over a runbook in chapters", () => {
       ])
     })
   })
-  it("opens find in page's bar with the focus on Find in page…, and finds the typed text on the last row", async () => {
+  it("opens find in runbook's bar with the focus on Find in Runbook…, and finds the typed text on the last row", async () => {
     const user = userEvent.setup()
     await chaptersWindow()
     screen.getByRole("button", { name: "Menu" }).focus()
     await closingAnimated(async () => {
       await user.keyboard("{Control>}k{/Control}")
       await focused()
-      expect(options()).toContain("Find in page…Ctrl+F")
-      await user.keyboard("find in page{Enter}")
-      await waitFor(() => expect(globalThis.document.activeElement).toBe(findBox()))
+      expect(options()).toContain("Find in Runbook…Ctrl+F")
+      await user.keyboard("find in runbook{Enter}")
       await fadeOut()
-      expect(globalThis.document.activeElement).toBe(findBox())
+      await waitFor(() => expect(globalThis.document.activeElement).toBe(findBox()))
       await user.keyboard("name the app")
       expect(findBox().value).toBe("name the app")
-      await waitFor(() => expect(findStatus()).toBe("1 of 1"))
+      await waitFor(() => expect(findStatus()).toBe("1 of 1 · Set up"))
 
       await user.keyboard("{Control>}k{/Control}")
       await focused()
       await user.keyboard("chapters")
-      expect(options().at(-1)).toBe('Find "chapters" in page')
+      expect(options().at(-1)).toBe('Find "chapters" in runbook')
       await user.keyboard("{End}{Enter}")
-      await waitFor(() => expect(globalThis.document.activeElement).toBe(findBox()))
       await fadeOut()
-      expect(globalThis.document.activeElement).toBe(findBox())
+      await waitFor(() => expect(globalThis.document.activeElement).toBe(findBox()))
       expect(findBox().value).toBe("chapters")
       await waitFor(() => expect(findStatus()).toBe("1 of 1"))
     })
@@ -1025,20 +1057,18 @@ describe("the palette's runbook and session commands", () => {
   const appCommands = (main: FakeMain) =>
     main.asked.filter(({ tag }) => tag === "SendAppCommand").map(({ payload }) => payload)
 
-  it("opens the find bar with Find in page… and Ctrl+F on the start screen", async () => {
+  it("has no Find on the start screen: not in the palette, not for the text typed, and Ctrl+F and Ctrl+G do nothing", async () => {
     const user = userEvent.setup()
     await windowOver(welcomeMain())
+    await user.keyboard("{Control>}f{/Control}{Control>}g{/Control}")
+    expect(globalThis.document.querySelector('[role="search"]')).toBeNull()
     await user.keyboard("{Control>}k{/Control}")
     await focused()
-    await user.keyboard("find in page{Enter}")
-    await waitFor(() => expect(globalThis.document.activeElement === findBox()).toBe(true))
-    await user.keyboard("{Escape}")
-    await waitFor(() => expect(screen.queryByRole("search")).toBeNull())
-    await user.keyboard("{Control>}f{/Control}")
-    expect(globalThis.document.activeElement === findBox()).toBe(true)
+    await user.keyboard("find")
+    expect(options().filter((option) => option?.startsWith("Find "))).toEqual([])
   })
 
-  it("lists, over a runbook, Reload, Switch Session…, Rename Session, Reset Session and Close Runbook, and all but Reload and Close Runbook for session", async () => {
+  it("lists, over a runbook, Reload, the session's commands and Close Runbook, and only those about the session for session", async () => {
     const user = userEvent.setup()
     await chaptersWindow()
     await user.keyboard("{Control>}k{/Control}")
@@ -1049,14 +1079,25 @@ describe("the palette's runbook and session commands", () => {
       "ReloadCtrl+R",
       "Switch Session…",
       "Rename Session",
-      "Reset Session",
+      "Start New Session",
+      "Copy Session Name",
+      "Open Session Folder",
+      "Copy Session Folder Path",
+      "Copy Runbook Path",
       "Close RunbookCtrl+Shift+W",
     ])
     await user.keyboard("session")
-    expect(rowsOf("Runbook")).toHaveLength(3)
-    expect(rowsOf("Runbook")).toEqual(
-      expect.arrayContaining(["Rename Session", "Reset Session", "Switch Session…"]),
-    )
+    expect([...rowsOf("Runbook")].sort()).toEqual([
+      "Copy Session Folder Path",
+      "Copy Session Name",
+      "Open Session Folder",
+      "Rename Session",
+      "Start New Session",
+      "Switch Session…",
+    ])
+    await user.clear(screen.getByRole("combobox"))
+    await user.keyboard("reset")
+    expect(rowsOf("Runbook")).toEqual(["Start New Session"])
   })
 
   it.each(["reload", "refresh"])(
@@ -1082,11 +1123,113 @@ describe("the palette's runbook and session commands", () => {
       await user.keyboard("{Control>}k{/Control}")
       await focused()
       await user.keyboard("rename{Enter>}")
-      const field = await screen.findByRole("textbox", { name: "Session name" })
+      expect(screen.queryByRole("textbox", { name: "Session name" })).toBeNull()
       await fadeOut()
+      const field = await screen.findByRole("textbox", { name: "Session name" })
       expect(globalThis.document.activeElement === field).toBe(true)
       expect(fireEvent.keyDown(field, { key: "Enter", repeat: true })).toBe(false)
     })
+  })
+})
+
+describe("the palette opened over what closes", () => {
+  const over = async (user: ReturnType<typeof userEvent.setup>, gone: () => Element | null) => {
+    await user.keyboard("{Control>}k{/Control}")
+    await focused()
+    await waitFor(() => expect(gone()).toBeNull())
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(palette()).toBeNull())
+  }
+  const menu = () => screen.queryByRole("menu")
+  const sessionButton = () => screen.getByRole("button", { name: "Session chapters" })
+
+  it.each([
+    ["the session menu", () => sessionButton()],
+    ["the Menu", () => screen.getByRole("button", { name: "Menu" })],
+    ["Contents", () => screen.getByRole("button", { name: "Contents" })],
+  ])("gives the focus back to the button of %s", async (_, button) => {
+    const user = userEvent.setup()
+    await chaptersWindow()
+    await user.click(button())
+    await waitFor(() => expect(menu()?.contains(globalThis.document.activeElement)).toBe(true))
+    await over(user, menu)
+    await waitFor(() => expect(globalThis.document.activeElement).toBe(button()))
+  })
+
+  it("gives the focus back to the session's button from the field that renames the session", async () => {
+    const user = userEvent.setup()
+    await chaptersWindow()
+    await user.click(sessionButton())
+    await user.click(await screen.findByRole("menuitem", { name: "Rename Session" }))
+    const field = () => screen.queryByRole("textbox", { name: "Session name" })
+    await waitFor(() => expect(globalThis.document.activeElement).toBe(field()))
+    await over(user, field)
+    await waitFor(() => expect(globalThis.document.activeElement).toBe(sessionButton()))
+  })
+
+  it("gives the session's button the focus from the Sessions dialog too, chosen in the menu bar", async () => {
+    const user = userEvent.setup()
+    const { commands } = await chaptersCommanded()
+    await user.click(sessionButton())
+    await waitFor(() => expect(menu()?.contains(globalThis.document.activeElement)).toBe(true))
+    act(() => commands.sessions.switchSession())
+    const dialog = () => screen.queryByRole("dialog", { name: "Sessions" })
+    await waitFor(() => expect(dialog()?.contains(globalThis.document.activeElement)).toBe(true))
+    await waitFor(() => expect(menu()).toBeNull())
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(dialog()).toBeNull())
+    await waitFor(() => expect(globalThis.document.activeElement).toBe(sessionButton()))
+  })
+})
+
+describe("what takes the focus from the open palette", () => {
+  const settled = () =>
+    act(
+      () =>
+        new Promise<void>((resolve) => {
+          setTimeout(resolve, 30)
+        }),
+    )
+
+  it("keeps it in Find, which then gives it back to what had it before the palette", async () => {
+    const user = userEvent.setup()
+    await chaptersWindow()
+    const button = screen.getByRole("button", { name: "Session chapters" })
+    act(() => button.focus())
+    await user.keyboard("{Control>}k{/Control}")
+    await focused()
+    await user.keyboard("{Control>}f{/Control}")
+    await waitFor(() => expect(palette()).toBeNull())
+    await settled()
+    await user.keyboard("nowhere")
+    expect(findBox().value).toBe("nowhere")
+    await user.keyboard("{Escape}")
+    expect(screen.queryByRole("search")).toBeNull()
+    expect(globalThis.document.activeElement).toBe(button)
+  })
+
+  it.each([
+    [
+      "Rename Session",
+      (commands: WindowCommands) => commands.sessions.renameSession(),
+      () => screen.queryByRole("textbox", { name: "Session name" }),
+    ],
+    [
+      "Preferences…",
+      (commands: WindowCommands) => commands.run("preferences"),
+      () => screen.queryByRole("menu", { name: "Menu" }),
+    ],
+  ] as const)("keeps it in what %s in the menu bar opens", async (_, run, opens) => {
+    const user = userEvent.setup()
+    const { commands } = await chaptersCommanded()
+    await user.keyboard("{Control>}k{/Control}")
+    await focused()
+    act(() => {
+      run(commands)
+    })
+    await waitFor(() => expect(palette()).toBeNull())
+    await settled()
+    expect(opens()?.contains(globalThis.document.activeElement)).toBe(true)
   })
 })
 
@@ -1175,32 +1318,46 @@ describe("the palette's places in a runbook", () => {
     expect(ids).toEqual(["runbook-section-3"])
   })
 
-  it("leaves out a heading find in page says isn't drawn, as in a closed <details>, until it shows", async () => {
+  it("lists a heading in a closed <details>, opens it, and gives the heading the focus though Enter is held", async () => {
     const user = userEvent.setup()
     const commands = makeWindowCommands(engineOf(welcomeMain()))
     runbookIn(commands, FOLDED)
     await drawnAsChromium(async () => {
       await openBy(commands)
-      expect(rowsOf("Navigate")[0]).toBe("Jump to section…2 sections")
-      await user.keyboard("jump{Enter}")
-      expect(options()).toEqual(["Folded", "Shown step"])
-      await user.keyboard("{Escape}")
-      await waitFor(() => expect(palette()).toBeNull())
-
-      const details = globalThis.document.querySelector("details")
-      if (details === null) throw new Error("the runbook has no <details>")
-      details.open = true
-      await openBy(commands)
+      expect(rowsOf("Navigate")[0]).toBe("Jump to section…3 sections")
       await user.keyboard("jump{Enter}")
       expect(options()).toEqual(["Folded", "Hidden step", "Shown step"])
-      await user.keyboard("{Escape}")
+      await user.keyboard("hidden{Enter>}")
       await waitFor(() => expect(palette()).toBeNull())
+      const landed = screen.getByRole("heading", { name: "Hidden step" })
+      await waitFor(() => expect(globalThis.document.activeElement).toBe(landed))
+      expect(globalThis.document.querySelector("details")?.open).toBe(true)
+      expect(fireEvent.keyDown(landed, { key: "Enter", repeat: true })).toBe(false)
+      await user.keyboard("{/Enter}")
+    })
+  })
 
-      screen.getByRole("heading", { name: "Shown step" }).style.visibility = "hidden"
+  it("lists a heading of a part only while the part shows, or in instruction mode", async () => {
+    const user = userEvent.setup()
+    const commands = makeWindowCommands(engineOf(welcomeMain()))
+    const { live } = runbookIn(commands, PARTED)
+    const listed = async () => {
       await openBy(commands)
       await user.keyboard("jump{Enter}")
-      expect(options()).toEqual(["Folded", "Hidden step"])
-    })
+      const rows = options()
+      await user.keyboard("{Escape}")
+      await waitFor(() => expect(palette()).toBeNull())
+      return rows
+    }
+    const show = (next: Partial<Live>) => act(() => live.set({ ...live.get(), ...next }))
+    const hidden = new Map([[0, { index: 0, hidden: true as const }]])
+
+    show({ shown: hidden })
+    expect(await listed()).toEqual(["Before"])
+    show({ shown: new Map() })
+    expect(await listed()).toEqual(["Before", "In the note"])
+    show({ shown: hidden, instructionMode: true })
+    expect(await listed()).toEqual(["Before", "In the note"])
   })
 
   it("leaves the runbook's places when it closes", () => {
@@ -1235,8 +1392,8 @@ describe("the rows the palette lists for what is typed", () => {
     await user.keyboard("{Control>}k{/Control}")
     await focused()
     await user.keyboard("roll")
-    expect(options()).toEqual(['Find "roll" in page'])
-    expect(highlighted()).toEqual(['Find "roll" in page'])
+    expect(options()).toEqual(['Find "roll" in runbook'])
+    expect(highlighted()).toEqual(['Find "roll" in runbook'])
   })
 
   it("start with a heading that has the typed word", async () => {
@@ -1245,7 +1402,7 @@ describe("the rows the palette lists for what is typed", () => {
     runbookIn(commands, HEADINGS)
     await openBy(commands)
     await user.keyboard("roll")
-    expect(options()).toEqual(["Jump to section › Rollback plan", 'Find "roll" in page'])
+    expect(options()).toEqual(["Jump to section › Rollback plan", 'Find "roll" in runbook'])
     expect(highlighted()).toEqual(["Jump to section › Rollback plan"])
   })
 
@@ -1331,7 +1488,7 @@ describe("a row that has every typed word, however low it scores", () => {
     await user.keyboard("build test deploy")
     expect(options()).toEqual([
       "Jump to section › Build, test, deploy",
-      'Find "build test deploy" in page',
+      'Find "build test deploy" in runbook',
     ])
     await user.clear(screen.getByRole("combobox"))
     await user.keyboard("jump{Enter}build test deploy")
@@ -1362,11 +1519,18 @@ describe("the palette's highlighted row, when rows change and the text doesn't",
     const navigation: Navigation = {
       sections: () => [{ id: "runbook-section-0", level: 1, text: "Intro" }],
       jump: () => {},
-      pages: { noun: "part", names: ["One", "Two"], current: 0, shown: 0, goTo: () => {} },
+      pages: {
+        noun: "part",
+        names: ["One", "Two"],
+        current: 0,
+        shown: 0,
+        indices: [0, 1],
+        goTo: () => {},
+      },
       showHidden: () => false,
     }
     await openBy(commands)
-    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}")
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}")
     expect(highlighted()).toEqual(["Theme: Dark"])
 
     act(() => commands.publish("navigation", navigation))
@@ -1414,7 +1578,14 @@ describe("the field of the palette", () => {
     const navigation: Navigation = {
       sections: () => [],
       jump: () => {},
-      pages: { noun: "part", names: ["One", "Two"], current: 0, shown: 0, goTo: () => {} },
+      pages: {
+        noun: "part",
+        names: ["One", "Two"],
+        current: 0,
+        shown: 0,
+        indices: [0, 1],
+        goTo: () => {},
+      },
       showHidden: () => false,
     }
     const publish = (published: Navigation | undefined) =>
@@ -1451,7 +1622,14 @@ describe("the field of the palette", () => {
     const navigation: Navigation = {
       sections: () => [],
       jump: () => {},
-      pages: { noun: "part", names: ["One", "Two"], current: 0, shown: 0, goTo: () => {} },
+      pages: {
+        noun: "part",
+        names: ["One", "Two"],
+        current: 0,
+        shown: 0,
+        indices: [0, 1],
+        goTo: () => {},
+      },
       showHidden: () => false,
     }
     const publish = (published: Navigation | undefined) =>

@@ -80,12 +80,14 @@ export function FileCard({
             {onDismiss === undefined ? null : (
               <button
                 type="button"
-                aria-label={`Dismiss ${markedOneLine(file.path)}`}
-                title="Mark as reviewed: stop highlighting this file's changes"
+                aria-label={`Mark as reviewed: ${markedOneLine(file.path)}`}
+                title="Stops highlighting these changes. The file stays as it is."
                 onClick={onDismiss}
               >
-                <CheckIcon aria-hidden />
-                Dismiss
+                <span title="Mark as reviewed. Stops highlighting these changes.">
+                  <CheckIcon aria-hidden className="size-3" />
+                </span>
+                <span className="files-mark-word">Mark as reviewed</span>
               </button>
             )}
           </span>

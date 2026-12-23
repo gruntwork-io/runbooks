@@ -273,7 +273,7 @@ test.describe("Watch mode", () => {
     await clickMenuItem(app, ["File", "Switch Session…"])
     await page
       .getByRole("dialog", { name: "Sessions" })
-      .getByRole("button", { name: new RegExp(`^${otherName}`) })
+      .locator(".sessions-row-open", { hasText: otherName })
       .click()
     await expect(runbookHeading(page, "Other runbook")).toBeVisible()
     await editScript(block, path.join(other, "greet.sh"), "other-after")
@@ -296,7 +296,7 @@ test.describe("Watch mode", () => {
         await clickMenuItem(app, ["File", "Switch Session…"])
         await page
           .getByRole("dialog", { name: "Sessions" })
-          .getByRole("button", { name: new RegExp(`^${name}`) })
+          .locator(".sessions-row-open", { hasText: name })
           .click()
       },
     ],
@@ -352,7 +352,7 @@ test.describe("Watch mode", () => {
     await editRunbook(page, path.join(folder, "runbook.mdx"))
   })
 
-  test("a script edited after Reset Session on a session opened from Recent sessions shows as changed", async ({
+  test("a script edited after Start New Session on a session opened from Recent sessions shows as changed", async ({
     launch,
   }, testInfo) => {
     const folder = runbookFolder(testInfo, scriptRunbook("Before edit"))
@@ -362,7 +362,7 @@ test.describe("Watch mode", () => {
     await closeRunbook(launched)
     await openFromStartScreen(page, name)
 
-    await clickMenuItem(app, ["File", "Reset Session"])
+    await clickMenuItem(app, ["File", "Start New Session"])
     await expect(page.getByTestId("session-name")).not.toHaveText(name)
     await expect(runbookHeading(page, "Before edit")).toBeVisible()
     await editScript(

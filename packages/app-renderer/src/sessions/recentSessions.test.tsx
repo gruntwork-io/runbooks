@@ -228,6 +228,50 @@ describe("the welcome screen's recent sessions", () => {
   })
 })
 
+describe("the recent sessions' runbook titles", () => {
+  const sessions = [saved(1, "brave-badger", "/work/deploy/runbook.mdx")]
+  const listingAs = (detailed: () => unknown) =>
+    fakeMain((tag, payload) => {
+      if (tag !== "ListSavedSessions") return undefined
+      return (payload as { details?: boolean }).details === true
+        ? detailed()
+        : { sessions, more: false }
+    })
+  const titled = () => ({
+    sessions: [{ ...sessions[0], title: "Launch a new\u202E service" }],
+    more: false,
+  })
+  const row = () => screen.findByRole("button", undefined, { timeout: 3000 })
+
+  it("are shown in place of the folders' names", async () => {
+    await draw(listingAs(titled))
+    expect((await row()).textContent).toStartWith("Launch a newU+202E service (brave-badger)")
+    expect((await row()).getAttribute("title")).toBe(
+      "Launch a new[U+202E] service (brave-badger)\n/work/deploy/runbook.mdx",
+    )
+  })
+
+  it.each([
+    ["never answer", () => new Promise(() => {})],
+    ["answer without one", () => ({ sessions, more: false })],
+    ["fail", () => fails({ _tag: "SessionsUnreadable", message: "Locked." })],
+  ])("give way to the folders' names when the details %s", async (_, detailed) => {
+    await draw(listingAs(detailed))
+    expect((await row()).textContent).toStartWith("deploy (brave-badger)")
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("replace the folders' names when the details answer late", async () => {
+    const late = later()
+    await draw(listingAs(() => late.promise))
+    expect((await row()).textContent).toStartWith("deploy (brave-badger)")
+    late.answer(titled())
+    await waitFor(async () =>
+      expect((await row()).textContent).toStartWith("Launch a newU+202E service"),
+    )
+  })
+})
+
 const several = (from: number, to: number) =>
   Array.from({ length: to - from + 1 }, (_, n) =>
     saved(from + n, `session-${from + n}`, `/work/r${from + n}/runbook.mdx`),
@@ -241,7 +285,11 @@ const recentNames = () =>
     .flatMap((list) => within(list).getAllByRole("button"))
     .map((button) => /\((.*)\)/.exec(button.textContent ?? "")?.[1])
 
-const reads = (main: FakeMain) => main.asked.filter(({ tag }) => tag === "ListSavedSessions").length
+const asksDetails = (payload: unknown) => (payload as { details?: boolean }).details === true
+
+const reads = (main: FakeMain) =>
+  main.asked.filter(({ tag, payload }) => tag === "ListSavedSessions" && !asksDetails(payload))
+    .length
 
 const answersArrive = () =>
   act(async () => {
@@ -497,8 +545,9 @@ describe("the focus and what is said, around a deleted recent session", () => {
 describe("the recent sessions, told that one was deleted", () => {
   const readingInTurn = async (strict = false) => {
     const answers: Array<ReturnType<typeof later>> = []
-    const main = fakeMain((tag) => {
+    const main = fakeMain((tag, payload) => {
       if (tag !== "ListSavedSessions") return undefined
+      if (asksDetails(payload)) return fails({ _tag: "SessionsUnreadable", message: "Locked." })
       const read = later()
       answers.push(read)
       return read.promise

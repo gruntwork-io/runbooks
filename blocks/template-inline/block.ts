@@ -237,7 +237,7 @@ export const renderFile = (
 
 const viewData = {
   schema: RenderedFile,
-  does: "render the file its template shows",
+  does: "fill in a template from the runbook and show the result",
   filledTemplates: (p: DisplayProps | TaskProps) => [p.outputPath ?? DEFAULT_FILE],
   templates: (p: DisplayProps | TaskProps) => [templateOf(p)],
   read: renderFile,

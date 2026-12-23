@@ -75,7 +75,7 @@ describe("coldReadSystemPems", () => {
   const readEnding = (lines: OutputLine[], exitCode = 0) =>
     Effect.runPromise(
       Effect.result(
-        coldReadSystemPems("/opt/Runbooks/runbooks", {}).pipe(
+        coldReadSystemPems("/opt/Runbooks/runbooks", "/home/dev", {}).pipe(
           Effect.provide(
             Layer.merge(
               makeRecordingSpawner(() => ({ lines, exitCode })).layer,
@@ -92,26 +92,29 @@ describe("coldReadSystemPems", () => {
     return ended.failure.message
   }
 
-  it("runs the app's binary as Node, with the app's environment less every token", async () => {
+  it("runs the app's binary as Node, in the folder it is given, with the app's environment less every token", async () => {
     const spawner = makeRecordingSpawner(() => ({
       lines: [{ source: "stdout", line: JSON.stringify([PEM_A]) }],
       exitCode: 0,
     }))
     const environment = makeTestEnvironment({ PATH: "/test/bin", GITHUB_TOKEN: "ghp_test" })
     const pems = await Effect.runPromise(
-      coldReadSystemPems("/opt/Runbooks/runbooks", {}).pipe(
+      coldReadSystemPems("/opt/Runbooks/runbooks", "/home/dev", {}).pipe(
         Effect.provide(Layer.merge(spawner.layer, environment)),
       ),
     )
 
     expect(pems).toEqual([PEM_A])
-    expect(spawner.calls.map(({ command, args, env }) => ({ command, args, env }))).toEqual([
+    expect(
+      spawner.calls.map(({ command, args, cwd, env }) => ({ command, args, cwd, env })),
+    ).toEqual([
       {
         command: "/opt/Runbooks/runbooks",
         args: [
           "-e",
           "process.stdout.write(JSON.stringify(require('node:tls').getCACertificates('system')))",
         ],
+        cwd: "/home/dev",
         env: { PATH: "/test/bin", ELECTRON_RUN_AS_NODE: "1" },
       },
     ])
@@ -126,7 +129,7 @@ describe("coldReadSystemPems", () => {
     const childEnv = async (store: { readonly SSL_CERT_FILE?: string }) => {
       const spawner = makeRecordingSpawner(() => ({ lines: [stdout("[]")], exitCode: 0 }))
       await Effect.runPromise(
-        coldReadSystemPems("/opt/Runbooks/runbooks", store).pipe(
+        coldReadSystemPems("/opt/Runbooks/runbooks", "/home/dev", store).pipe(
           Effect.provide(Layer.merge(spawner.layer, makeTestEnvironment(app))),
         ),
       )
@@ -187,7 +190,7 @@ describe("coldReadSystemPems", () => {
     )
     const message = await Effect.runPromise(
       Effect.flip(
-        coldReadSystemPems("/opt/Runbooks/runbooks", {}, 2_000).pipe(
+        coldReadSystemPems("/opt/Runbooks/runbooks", "/home/dev", {}, 2_000).pipe(
           Effect.provide(Layer.merge(spawner, makeTestEnvironment())),
         ),
       ),
@@ -201,7 +204,7 @@ describe("coldReadSystemPems", () => {
     const spawner = makeControlledSpawner()
     const error = await Effect.runPromise(
       Effect.flip(
-        coldReadSystemPems("/opt/Runbooks/runbooks", {}, 20).pipe(
+        coldReadSystemPems("/opt/Runbooks/runbooks", "/home/dev", {}, 20).pipe(
           Effect.provide(Layer.merge(spawner.layer, makeTestEnvironment())),
         ),
       ),
@@ -215,7 +218,7 @@ describe("coldReadSystemPems", () => {
     const { early, error } = await Effect.runPromise(
       Effect.gen(function* () {
         const reading = yield* Effect.forkChild(
-          Effect.flip(coldReadSystemPems("/opt/Runbooks/runbooks", {})),
+          Effect.flip(coldReadSystemPems("/opt/Runbooks/runbooks", "/home/dev", {})),
         )
         yield* TestClock.adjust(9_999)
         const atLimit = reading.pollUnsafe()

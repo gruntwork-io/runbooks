@@ -22,9 +22,10 @@ test.describe("DirPicker in the window", () => {
     ).toBeVisible()
     await expect(target.getByRole("combobox")).toHaveCount(0)
     const prompt = page.getByRole("region", { name: "Trust this runbook" })
-    await expect(prompt.getByRole("listitem").filter({ hasText: "<DirPicker>" })).toHaveText(
-      "<DirPicker> may list the folders under its root folder.",
-    )
+    await expect(prompt.getByRole("listitem")).toHaveText([
+      "run commands and scripts on this computer (1 step)",
+      "list folders in the runbook's folder, or in a repository it uses (1 step)",
+    ])
     await trust(page)
 
     await expect(target).toHaveAttribute("aria-label", "<DirPicker> block")
@@ -124,7 +125,7 @@ test.describe("DirPicker in the window", () => {
       ),
     ).toBeVisible()
     await expect(target).toHaveAttribute("data-status", "Blocked")
-    await expect(page.getByText("Waiting for you to trust this runbook.")).toHaveCount(0)
+    await expect(page.getByText("Nothing runs until you trust this runbook.")).toHaveCount(0)
     await expect(page.locator(".block-blockers")).toHaveCount(0)
   })
 })

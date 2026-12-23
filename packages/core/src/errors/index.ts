@@ -164,6 +164,10 @@ export class OpenFolderError extends Schema.TaggedError<OpenFolderError>()("Open
   message: Schema.String,
 }) {}
 
+export class RunbookFileGone extends Schema.TaggedError<RunbookFileGone>()("RunbookFileGone", {
+  path: Schema.String,
+}) {}
+
 export class MarkdownNotPreviewed extends Schema.TaggedError<MarkdownNotPreviewed>()(
   "MarkdownNotPreviewed",
   { reason: MarkdownRefusal, message: Schema.String },

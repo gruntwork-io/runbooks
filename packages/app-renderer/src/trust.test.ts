@@ -178,6 +178,23 @@ describe("the window asking the engine to trust the session", () => {
     expect(kept).toEqual([{ failed: line }])
   })
 
+  it("takes the failure away while it asks again, so that the same one again is new on the page", async () => {
+    const gone = fails({ _tag: "UnknownSession", session: SESSION })
+    const main = untrusted((tag) => (tag === "TrustSession" ? gone : undefined))
+    const seen = await followed(main, (following) =>
+      Effect.gen(function* () {
+        const failed: Array<string | undefined> = []
+        following.trusting.subscribe(() => failed.push(following.trusting.get().failed))
+        yield* following.trust(false)
+        yield* following.trust(false)
+        return failed
+      }),
+    )
+    const line =
+      "This session is closed, so nothing was trusted. Open it again with Switch Session."
+    expect(seen).toEqual([undefined, line, undefined, line])
+  })
+
   it("keeps what the runbook holds now when it changed, and trusts that the next time", async () => {
     let answers = 0
     const { kept, sent } = await asking(

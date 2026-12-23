@@ -5,7 +5,15 @@ import { trackTopText } from "./topText.ts"
 
 const LIMIT_MILLIS = 10_000
 
-const holds = new WeakMap<HTMLElement, () => boolean>()
+interface Holding {
+  readonly holds: () => boolean
+  readonly shift: (by: number) => void
+}
+
+const holds = new WeakMap<HTMLElement, Holding>()
+
+/** For a scroller that moved down by `by` in the window, so what it holds stays on the screen. */
+export const shiftHold = (scroller: HTMLElement, by: number): void => holds.get(scroller)?.shift(by)
 
 export interface KeptHeight {
   readonly holds: () => boolean
@@ -18,10 +26,11 @@ export function keepHeight(
   height: number,
 ): KeptHeight {
   let holding = true
+  let wanted = height
   const correct = () => {
     if (!holding || scroller.clientHeight === 0 || !element.isConnected || !isDrawn(element)) return
     const top = element.getBoundingClientRect().top - scroller.getBoundingClientRect().top
-    scroller.scrollTop += top - height
+    scroller.scrollTop += top - wanted
   }
   const sizes = new ResizeObserver(correct)
   sizes.observe(scroller)
@@ -35,7 +44,12 @@ export function keepHeight(
     clearTimeout(limit)
   }
   const limit = setTimeout(stop, LIMIT_MILLIS)
-  holds.set(scroller, () => holding && element.isConnected && isDrawn(element))
+  holds.set(scroller, {
+    holds: () => holding && element.isConnected && isDrawn(element),
+    shift: (by) => {
+      wanted -= by
+    },
+  })
   return { holds: () => holding, stop }
 }
 
@@ -46,7 +60,9 @@ export function useKeptAcross(split: RefObject<HTMLElement | null>, files: Colum
   const across = useRef<(box: HTMLElement, from: Column, to: Column) => void>(undefined)
 
   useLayoutEffect(() => {
-    const scroller = split.current?.querySelector<HTMLElement>(":scope > .app-main")
+    const scroller = split.current?.querySelector<HTMLElement>(
+      ":scope > .runbook-column > .app-main",
+    )
     if (!scroller) return
     const lastUsed = trackLastUsed(scroller)
     const topText = trackTopText()
@@ -57,7 +73,7 @@ export function useKeptAcross(split: RefObject<HTMLElement | null>, files: Colum
     }
     scroller.addEventListener("scroll", scrolled, { passive: true })
     across.current = (box, from, to) => {
-      if (holds.get(scroller)?.() === true) return
+      if (holds.get(scroller)?.holds() === true) return
       box.dataset.files = from
       scroller.scrollTop = scrolledTo
       let anchor: Anchor | undefined = lastUsed.anchor()

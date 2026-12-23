@@ -1,12 +1,5 @@
 import { Effect } from "effect"
-import {
-  FolderOpen,
-  Info,
-  Link as LinkIcon,
-  type LucideIcon,
-  SquareTerminal,
-  Trash2,
-} from "lucide-react"
+import { FolderOpen, Globe, Info, type LucideIcon, SquareTerminal, Trash2 } from "lucide-react"
 import type { AppCommand, EngineClient } from "@runbooks/core/protocol"
 import { copyToClipboard } from "@runbooks/ui/clipboard"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
@@ -103,7 +96,7 @@ export const systemCommands: CommandSource = ({ engine, setOpenFromUrl }) => [
     id: "openFromUrl",
     group: "Runbook",
     label: "Open from URL…",
-    icon: LinkIcon,
+    icon: Globe,
     keywords: ["remote", "github", "gitlab"],
     shortcut: shortcutOf("O", { shift: true }),
     headerMenu: "Runbook",

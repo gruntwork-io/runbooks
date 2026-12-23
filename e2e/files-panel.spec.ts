@@ -15,6 +15,8 @@ import {
   trust,
   WIDE_WINDOW,
   panelText,
+  writtenNamed,
+  zoomTo200,
 } from "./fixtures.ts"
 
 const TEMPLATE_FILES: Record<string, string> = {
@@ -206,11 +208,15 @@ test.afterEach(() => {
 
 type Launch = (options?: LaunchOptions) => Promise<Launched>
 
-async function open(launch: Launch, { resumed = false } = {}): Promise<Launched> {
+async function open(
+  launch: Launch,
+  { resumed = false, settings }: { resumed?: boolean; settings?: LaunchOptions["settings"] } = {},
+): Promise<Launched> {
   const launched = await launch({
     args: [runbookDir],
     env: { ...env, ...INSECURE_SESSION_KEY },
     cwd: tmpDir,
+    ...(settings !== undefined && { settings }),
   })
   const { app, page } = launched
   await resizeMainWindow(app, WIDE_WINDOW.width, WIDE_WINDOW.height)
@@ -499,7 +505,7 @@ test("a repository whose GitClone sets showFileTree={false} stays out of the pan
 
 const ADDED = "Added since you last reviewed it"
 const MODIFIED = "Modified since you last reviewed it"
-const HOLDS_CHANGES = "Holds files changed since you last reviewed them"
+const HOLDS_CHANGES = "Has files you haven't reviewed"
 
 function borders(card: Locator): Promise<{ card: string; header: string; green: string }> {
   return card.evaluate((shown) => {
@@ -514,7 +520,7 @@ function borders(card: Locator): Promise<{ card: string; header: string; green: 
     }
   })
 }
-const CHANGED_COUNT = /^\d+ changed$/
+const UNREVIEWED_COUNT = /^\d+ not reviewed$/
 
 test("generated files changed since the user reviewed them are marked until reviewed", async ({
   launch,
@@ -523,7 +529,7 @@ test("generated files changed since the user reviewed them are marked until revi
   await generate(page)
   await expect(panelText(page, "3 files generated")).toBeVisible({ timeout: 20_000 })
 
-  await expect(panelText(page, "3 changed")).toBeVisible()
+  await expect(panelText(page, "3 not reviewed")).toBeVisible()
   await expect(treeItem(page, "README.md")).toHaveAccessibleDescription(ADDED)
   await expect(treeItem(page, "config")).toHaveAccessibleDescription(HOLDS_CHANGES)
   await expect(generatedFile(page, "README.md")).toContainText("Added")
@@ -531,15 +537,15 @@ test("generated files changed since the user reviewed them are marked until revi
   expect(added.card).toBe(added.green)
   expect(added.card).not.toBe(added.header)
 
-  await page.getByRole("button", { name: "Dismiss all" }).filter({ visible: true }).click()
-  await expect(panelText(page, "3 changed")).toHaveCount(0)
+  await page.getByRole("button", { name: "Mark all as reviewed" }).filter({ visible: true }).click()
+  await expect(panelText(page, "3 not reviewed")).toHaveCount(0)
   const reviewed = await borders(generatedFile(page, "README.md"))
   expect(reviewed.card).toBe(reviewed.header)
   await expect(treeItem(page, "README.md")).toHaveAccessibleDescription("")
   await expect(treeItem(page, "config")).toHaveAccessibleDescription("")
 
   await block(page, "app").getByRole("textbox", { name: "Name" }).fill("beta")
-  await expect(panelText(page, "2 changed")).toBeVisible({ timeout: 20_000 })
+  await expect(panelText(page, "2 not reviewed")).toBeVisible({ timeout: 20_000 })
   await treeItem(page, "config").click()
   await expect(treeItem(page, "README.md")).toHaveAccessibleDescription(MODIFIED)
   await expect(treeItem(page, "app.yaml")).toHaveAccessibleDescription(MODIFIED)
@@ -552,20 +558,23 @@ test("generated files changed since the user reviewed them are marked until revi
   await treeItem(page, "app.yaml").click()
   await expect(treeItem(page, "README.md")).toHaveAccessibleDescription("")
   await expect(treeItem(page, "app.yaml")).toHaveAccessibleDescription(MODIFIED)
-  await expect(panelText(page, "1 changed")).toBeVisible()
+  await expect(panelText(page, "1 not reviewed")).toBeVisible()
 
-  await generatedFile(page, "config/app.yaml")
-    .getByRole("button", { name: "Dismiss config/app.yaml", exact: true })
-    .click()
+  const markReviewed = generatedFile(page, "config/app.yaml").getByRole("button", {
+    name: "Mark as reviewed: config/app.yaml",
+    exact: true,
+  })
+  await expect(markReviewed.locator("svg")).toHaveCSS("width", "12px")
+  await markReviewed.click()
   await expect(treeItem(page, "app.yaml")).toHaveAccessibleDescription("")
   await expect(treeItem(page, "config")).toHaveAccessibleDescription("")
-  await expect(panelText(page, CHANGED_COUNT)).toHaveCount(0)
+  await expect(panelText(page, UNREVIEWED_COUNT)).toHaveCount(0)
 })
 
 test("scrolling down past a changed generated file reviews it", async ({ launch }) => {
   const { page } = await open(launch)
   await generate(page)
-  await expect(panelText(page, "3 changed")).toBeVisible({ timeout: 20_000 })
+  await expect(panelText(page, "3 not reviewed")).toBeVisible({ timeout: 20_000 })
 
   // The wheel, once the panel stopped sliding: a scroll the app or the test makes doesn't count, only the user's.
   await settled(page)
@@ -573,7 +582,7 @@ test("scrolling down past a changed generated file reviews it", async ({ launch 
   if (!box) throw new Error("README.md isn't on screen")
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
   await page.mouse.wheel(0, 3_000)
-  await expect(panelText(page, CHANGED_COUNT)).toHaveCount(0, { timeout: 10_000 })
+  await expect(panelText(page, UNREVIEWED_COUNT)).toHaveCount(0, { timeout: 10_000 })
   await expect(treeItem(page, "README.md")).toHaveAccessibleDescription("")
 })
 
@@ -597,8 +606,10 @@ async function dividerX(page: Page): Promise<number> {
   return (await dividerBox(page)).x
 }
 
+const filesButton = (page: Page) => page.locator(".header-files")
+
 async function showFiles(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "Show generated files" }).click()
+  await filesButton(page).click()
   await settled(page)
 }
 
@@ -606,12 +617,6 @@ test("the divider between the runbook and the panel drags, keeps its place acros
   launch,
 }) => {
   let { app, page } = await open(launch)
-  const card = await page.locator(".runbook").boundingBox()
-  const show = await page.getByRole("button", { name: "Show generated files" }).boundingBox()
-  if (!card || !show) throw new Error("The runbook's card or the show button isn't on screen")
-  expect(show.x - (card.x + card.width)).toBeGreaterThan(4)
-  expect(show.x - (card.x + card.width)).toBeLessThan(24)
-  expect(Math.abs(show.y - card.y)).toBeLessThan(2)
   await showFiles(page)
   const defaultX = await dividerX(page)
   expect((await panelBox(page)).x - defaultX).toBeCloseTo(DIVIDER_STRIPE_PX, 1)
@@ -644,8 +649,9 @@ async function widthTo(launched: Launched, width: number, height: number): Promi
 }
 
 const filesPanel = (page: Page) => page.getByRole("complementary", { name: "Files" })
-const codeButton = (page: Page) => page.getByRole("button", { name: "Code", exact: true })
-const hideButton = (page: Page) => page.getByRole("button", { name: "Hide files workspace" })
+const hideButton = (page: Page) =>
+  filesPanel(page).getByRole("button", { name: "Hide files", exact: true })
+const backButton = (page: Page) => page.getByRole("button", { name: "Back to runbook" })
 
 test("in a narrow window, hiding Files brings the runbook back where it was, and leaves a wide window's Files open", async ({
   launch,
@@ -663,21 +669,24 @@ test("in a narrow window, hiding Files brings the runbook back where it was, and
   const before = await scrolled()
   expect(before).toBeGreaterThan(0)
 
-  await codeButton(page).click()
+  await filesButton(page).click()
   await expect(panelText(page, "3 files generated")).toBeVisible({ timeout: 20_000 })
   await expect(runbook).toBeHidden()
-  await hideButton(page).click()
+  await expect(hideButton(page)).toHaveCount(0)
+  await backButton(page).click()
 
   await expect(runbook).toBeVisible()
   await expect(filesPanel(page)).toBeHidden()
-  await expect(codeButton(page)).toBeFocused()
+  await expect(filesButton(page)).toBeFocused()
   expect(await scrolled()).toBe(before)
 
   await widthTo(launched, WIDE_WINDOW.width, WIDE_WINDOW.height)
   await expect(filesPanel(page)).toBeVisible()
 })
 
-test("Files hidden in a wide window still shows from Code in a narrow one", async ({ launch }) => {
+test("Files hidden in a wide window still shows from the Files button in a narrow one", async ({
+  launch,
+}) => {
   const launched = await open(launch)
   const { page } = launched
   await generate(page)
@@ -686,12 +695,12 @@ test("Files hidden in a wide window still shows from Code in a narrow one", asyn
   await expect(filesPanel(page)).toBeHidden()
 
   await widthTo(launched, 1024, 600)
-  await codeButton(page).click()
+  await filesButton(page).click()
 
   await expect(filesPanel(page)).toBeVisible()
 })
 
-test("Files hidden with the keyboard leaves it on Show generated files, which shows Files again", async ({
+test("Files hidden with the keyboard leaves it on the Files button, which shows Files again", async ({
   launch,
 }) => {
   const { page } = await open(launch)
@@ -700,7 +709,7 @@ test("Files hidden with the keyboard leaves it on Show generated files, which sh
 
   await hideButton(page).focus()
   await page.keyboard.press("Enter")
-  await expect(page.getByRole("button", { name: "Show generated files" })).toBeFocused()
+  await expect(filesButton(page)).toBeFocused()
   await page.keyboard.press("Enter")
 
   await expect(filesPanel(page)).toBeVisible()
@@ -769,8 +778,8 @@ test("generated files follow changes made to the folder outside the app, and not
   const { page } = await open(launch)
   await generate(page)
   await expect(panelText(page, "3 files generated")).toBeVisible({ timeout: 20_000 })
-  await page.getByRole("button", { name: "Dismiss all" }).filter({ visible: true }).click()
-  await expect(panelText(page, CHANGED_COUNT)).toHaveCount(0)
+  await page.getByRole("button", { name: "Mark all as reviewed" }).filter({ visible: true }).click()
+  await expect(panelText(page, UNREVIEWED_COUNT)).toHaveCount(0)
   const folder = await generatedFolder(page)
 
   fs.writeFileSync(path.join(folder, "README.md"), "# edited by hand\n")
@@ -818,18 +827,19 @@ test("generated files follow changes made to the folder outside the app, and not
   }
   await expect(panelText(page, "4 files generated")).toBeVisible(ON_DISK)
 
-  await page.getByRole("button", { name: "Hide files workspace" }).click()
+  await hideButton(page).click()
   fs.writeFileSync(path.join(folder, "unseen.txt"), "unseen\n")
   await expect(page.getByTestId("filetree-generated").locator(".files-count-text")).toHaveText(
     "5 files generated",
     ON_DISK,
   )
   await showFiles(page)
+  await filesPanel(page).getByRole("button", { name: "Generated files", exact: true }).click()
   await expect(panelText(page, "5 files generated")).toBeVisible()
 
   for (const file of filesOnDisk(folder)) fs.rmSync(path.join(folder, file))
   await expect(
-    panelText(page, "Files generated by blocks and cloned repositories will appear here."),
+    panelText(page, "No files. Files that steps make, and repositories they clone, show here."),
   ).toBeVisible(ON_DISK)
 })
 
@@ -1004,7 +1014,7 @@ test("generated files keep the open folders, the selected file and the scrolling
   const away = path.join(tmpDir, "away")
   moveFiles(folder, away)
   await expect(
-    panel.getByText("Files generated by blocks and cloned repositories will appear here."),
+    panel.getByText("No files. Files that steps make, and repositories they clone, show here."),
   ).toBeVisible(ON_DISK)
   await expect(list).toBeHidden()
   moveFiles(away, folder)
@@ -1026,10 +1036,333 @@ test("a session opened again, which had generated files, goes on reading a folde
 
   ;({ app, page } = await open(launch, { resumed: true }))
   await expect(
-    page.getByText("Files generated by blocks and cloned repositories will appear here."),
+    page.getByText("No files. Files that steps make, and repositories they clone, show here."),
   ).toBeAttached({ timeout: 20_000 })
   await expect(page.getByRole("treeitem")).toHaveCount(0)
   await page.waitForTimeout(TWO_READS)
   moveFiles(away, folder)
   await expect(panelText(page, "1 file generated")).toBeVisible(ON_DISK)
+})
+
+const NARROW = { width: 1024, height: 600 }
+const NEXT_STEP = process.platform === "darwin" ? "Meta+j" : "Control+j"
+const badgeOf = (page: Page) => page.locator(".header-files-badge")
+const headingOf = (page: Page) => filesPanel(page).getByRole("heading", { name: "Files" })
+const pendingTab = (page: Page) => filesPanel(page).getByRole("button", { name: /^Pending/ })
+const runbookPane = (page: Page) => page.locator(".app-main")
+const scrolledTop = (page: Page) => runbookPane(page).evaluate((pane) => pane.scrollTop)
+
+/** What Chromium's accessibility tree, which a screen reader reads, holds for the Files button. */
+async function spoken(page: Page): Promise<string> {
+  const cdp = await page.context().newCDPSession(page)
+  const { root } = await cdp.send("DOM.getDocument")
+  const { nodeId } = await cdp.send("DOM.querySelector", {
+    nodeId: root.nodeId,
+    selector: ".header-files",
+  })
+  const { nodes } = await cdp.send("Accessibility.getPartialAXTree", {
+    nodeId,
+    fetchRelatives: false,
+  })
+  await cdp.detach()
+  return String(nodes[0]?.name?.value)
+}
+
+async function says(page: Page, words: string): Promise<void> {
+  await expect(filesButton(page)).toHaveAttribute("aria-label", words, { timeout: 20_000 })
+  expect(await spoken(page)).toBe(words)
+}
+
+async function generateUntilDone(page: Page): Promise<void> {
+  await generate(page)
+  await expect(block(page, "app")).toHaveAttribute("data-status", "Done", { timeout: 30_000 })
+}
+
+/** Changes a generated file by hand, then the value the template writes into it. */
+async function holdOne(page: Page, userDataDir: string): Promise<void> {
+  await generateUntilDone(page)
+  const [readme] = writtenNamed(userDataDir, "README.md")
+  fs.writeFileSync(path.join(userDataDir, readme!), "# mine\n")
+  await block(page, "app").getByRole("textbox", { name: "Name" }).fill("beta")
+  await expect(badgeOf(page)).toHaveAttribute("data-tone", "held", { timeout: 20_000 })
+}
+
+test("in a narrow window, new files put a blue number on the Files button, which covers the runbook and gives it back where it was", async ({
+  launch,
+}) => {
+  const filler = Array.from({ length: 25 }, (_, at) => `Line ${at + 1} of the build.`).join("\n\n")
+  fs.writeFileSync(
+    path.join(runbookDir, "runbook.mdx"),
+    [
+      "# Files panel",
+      '<Chapter title="Plan">',
+      "Read this first.",
+      "</Chapter>",
+      '<Chapter title="Build">',
+      filler,
+      '<Template id="app" path="templates/app" />',
+      filler,
+      "</Chapter>",
+      "",
+    ].join("\n\n"),
+  )
+  const launched = await open(launch)
+  const { page } = launched
+  await widthTo(launched, NARROW.width, NARROW.height)
+  await says(page, "Show files")
+  await expect(badgeOf(page)).toHaveCount(0)
+  await page
+    .getByRole("navigation", { name: "Chapters", exact: true })
+    .getByRole("button", { name: "Contents" })
+    .click()
+  await page.getByRole("menuitem").filter({ hasText: "Build" }).click()
+  const button = block(page, "app").getByRole("button", { name: "Generate", exact: true })
+  await button.scrollIntoViewIfNeeded()
+
+  await button.click()
+  await expect(badgeOf(page)).toHaveText("3", { timeout: 30_000 })
+  await expect(badgeOf(page)).toHaveAttribute("data-tone", "unreviewed")
+  await says(page, "Show files. 3 of 3 not reviewed")
+  await filesButton(page).hover()
+  await expect(page.getByRole("tooltip")).toHaveText("Show files. 3 of 3 not reviewed")
+  await expect(runbookPane(page)).toBeVisible()
+  await expect(filesPanel(page)).toBeHidden()
+  const before = await scrolledTop(page)
+  expect(before).toBeGreaterThan(200)
+
+  await filesButton(page).focus()
+  for (let i = 0; i < 4; i++) await page.keyboard.down("Enter")
+  await page.keyboard.up("Enter")
+  await expect(headingOf(page)).toBeFocused()
+  await expect(runbookPane(page)).toBeHidden()
+  await says(page, "Hide files. 3 of 3 not reviewed")
+  await page.keyboard.press("Shift+Tab")
+  await expect(backButton(page)).toBeFocused()
+  for (let i = 0; i < 4; i++) await page.keyboard.down("Enter")
+  await page.keyboard.up("Enter")
+
+  await expect(runbookPane(page)).toBeVisible()
+  await expect(filesPanel(page)).toBeHidden()
+  await expect(filesButton(page)).toBeFocused()
+  await expect.poll(() => scrolledTop(page)).toBe(before)
+
+  await filesButton(page).click()
+  await filesPanel(page).getByRole("button", { name: "Mark all as reviewed" }).click()
+  await expect(badgeOf(page)).toHaveAttribute("data-tone", "reviewed")
+  await expect(badgeOf(page)).toHaveText("3")
+  await says(page, "Hide files. 3 files")
+})
+
+test("a held file puts the Pending tab's amber number on the Files button, which opens Files there", async ({
+  launch,
+  userDataDir,
+}) => {
+  const launched = await open(launch, { settings: { editedFiles: "ask" } })
+  const { page } = launched
+  await widthTo(launched, NARROW.width, NARROW.height)
+  await holdOne(page, userDataDir)
+  await expect(badgeOf(page)).toHaveText("1")
+  await says(page, "Show files. 1 change waits, 1 held")
+
+  await filesButton(page).click()
+  await expect(pendingTab(page)).toHaveAttribute("aria-pressed", "true")
+  await expect(pendingTab(page).locator(".files-badge")).toHaveText("1")
+  await expect(pendingTab(page).locator(".files-badge")).toHaveAttribute("data-tone", "held")
+  await backButton(page).click()
+
+  const link = block(page, "app").getByRole("button", { name: "Review in Pending" })
+  await link.click()
+  await expect(headingOf(page)).toBeFocused()
+  await expect(pendingTab(page)).toHaveAttribute("aria-pressed", "true")
+  await backButton(page).click()
+  await expect(link).toBeFocused()
+
+  await page.keyboard.press("ControlOrMeta+k")
+  const palette = page.getByRole("dialog", { name: "Command Palette" })
+  await palette.getByRole("combobox").fill("show files")
+  await page.keyboard.press("Enter")
+  await expect(palette).toHaveCount(0)
+  await expect(headingOf(page)).toBeFocused()
+  await expect(pendingTab(page)).toHaveAttribute("aria-pressed", "true")
+  await backButton(page).click()
+  await expect(filesButton(page)).toBeFocused()
+
+  await badgeOf(page).evaluate((badge) => {
+    const button = badge.parentElement!
+    const seen: string[] = []
+    Object.assign(globalThis, { seen })
+    new MutationObserver(() => {
+      seen.push(button.querySelector<HTMLElement>(".header-files-badge")?.dataset["tone"] ?? "none")
+    }).observe(button, { subtree: true, childList: true, characterData: true, attributes: true })
+  })
+  const name = block(page, "app").getByRole("textbox", { name: "Name" })
+  await name.pressSequentially("-quickly", { delay: 80 })
+  const [yaml] = writtenNamed(userDataDir, "app.yaml")
+  await expect
+    .poll(() => fs.readFileSync(path.join(userDataDir, yaml!), "utf8"))
+    .toContain("-quickly")
+  const seen = await page.evaluate(() => (globalThis as unknown as { seen: string[] }).seen)
+  expect(seen.filter((tone) => tone !== "held")).toEqual([])
+})
+
+test("changes that wait with none held put a plain number on the Files button, the Pending tab's, until a field they need is emptied", async ({
+  launch,
+}) => {
+  fs.appendFileSync(
+    path.join(runbookDir, "templates/app/boilerplate.yml"),
+    "    validations:\n      - required\n",
+  )
+  const launched = await open(launch, { settings: { autoAccept: false } })
+  const { page } = launched
+  await widthTo(launched, NARROW.width, NARROW.height)
+  await generateUntilDone(page)
+  await block(page, "app").getByRole("textbox", { name: "Name" }).fill("beta")
+  await expect(badgeOf(page)).toHaveAttribute("data-tone", "pending", { timeout: 20_000 })
+  const waiting = await badgeOf(page).innerText()
+  await says(page, `Show files. ${waiting} changes wait`)
+
+  const name = block(page, "app").getByRole("textbox", { name: "Name" })
+  await name.fill("")
+  await expect(badgeOf(page)).toHaveAttribute("data-tone", "unreviewed")
+  await name.fill("beta")
+  await says(page, `Show files. ${waiting} changes wait`)
+
+  await filesButton(page).click()
+  await expect(pendingTab(page).locator(".files-badge")).toHaveText(waiting)
+})
+
+test("a step's Changed files link covers a narrow window with the repository, and Back to runbook returns to the link", async ({
+  launch,
+}) => {
+  writeFiles(runbookDir, {
+    "runbook.mdx": `# Files panel
+
+<Command id="checkout" path="checkout.sh" successMessage="Checked out" />
+
+<GitClone id="repo" title="Use the checkout" source="local" prefilledRepoDir="checkout" />
+
+<Template id="app" path="templates/app" target="worktree" repository="repo" />
+`,
+  })
+  const launched = await open(launch)
+  const { page } = launched
+  await widthTo(launched, NARROW.width, NARROW.height)
+  await useCheckout(page)
+  await generateUntilDone(page)
+  await expect(badgeOf(page)).toHaveCount(0)
+  const link = block(page, "app").getByRole("button", { name: "Changed files" })
+
+  await link.click()
+  await expect(headingOf(page)).toBeFocused()
+  await expect(fileDiff(page, "config/app.yaml")).toBeVisible({ timeout: 20_000 })
+  await backButton(page).click()
+
+  await expect(link).toBeFocused()
+})
+
+test("Next step, a row in Contents and Find bring the runbook back from under Files", async ({
+  launch,
+}) => {
+  const launched = await open(launch)
+  const { page } = launched
+  await widthTo(launched, NARROW.width, NARROW.height)
+
+  await filesButton(page).click()
+  await page.keyboard.press(NEXT_STEP)
+  await expect(runbookPane(page)).toBeVisible()
+  await expect(filesPanel(page)).toBeHidden()
+
+  await filesButton(page).click()
+  await expect(runbookPane(page)).toBeHidden()
+  await page.keyboard.press("ControlOrMeta+b")
+  await page
+    .getByRole("menu", { name: "Contents" })
+    .getByRole("menuitem", { name: /^app, not done/ })
+    .click()
+  await expect(filesPanel(page)).toBeHidden()
+  await expect(block(page, "app")).toBeFocused()
+  await expect(block(page, "app")).toBeInViewport()
+
+  await filesButton(page).click()
+  await page.keyboard.press("ControlOrMeta+f")
+  await page.keyboard.type("Check out the repository")
+  await expect(runbookPane(page)).toBeVisible()
+})
+
+test("a window that crosses 1250 px gives the Files button the focus of what goes away", async ({
+  launch,
+}) => {
+  const launched = await open(launch)
+  const { page } = launched
+  await widthTo(launched, NARROW.width, NARROW.height)
+  await filesButton(page).click()
+  await backButton(page).focus()
+
+  await widthTo(launched, 1300, 700)
+  await expect(filesButton(page)).toBeFocused()
+
+  await filesButton(page).click()
+  await expect(filesPanel(page)).toBeVisible()
+  await widthTo(launched, NARROW.width, NARROW.height)
+  await backButton(page).click()
+  await widthTo(launched, 1300, 700)
+  await hideButton(page).focus()
+  await widthTo(launched, NARROW.width, NARROW.height)
+  await expect(filesPanel(page)).toBeHidden()
+  await expect(filesButton(page)).toBeFocused()
+})
+
+test("at 200% in the smallest window, Back to runbook, the heading and the number are whole and nothing scrolls sideways", async ({
+  launch,
+}) => {
+  const launched = await open(launch)
+  const { app, page } = launched
+  await widthTo(launched, NARROW.width, NARROW.height)
+  await generateUntilDone(page)
+  await zoomTo200(app, page)
+  const sideways = () =>
+    page.evaluate(() =>
+      [document.documentElement, ...document.querySelectorAll(".app-main, .files-panel")]
+        .filter((pane) => pane.clientWidth > 0 && pane.scrollWidth > pane.clientWidth)
+        .map((pane) => pane.className),
+    )
+  const whole = async (part: Locator) => {
+    const box = (await part.boundingBox())!
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width).toBeLessThanOrEqual(NARROW.width / 2)
+    expect(await part.evaluate((shown) => shown.scrollWidth - shown.clientWidth)).toBeLessThan(1)
+  }
+  expect(await sideways()).toEqual([])
+  await whole(badgeOf(page))
+
+  await filesButton(page).click()
+
+  await expect(headingOf(page)).toBeVisible()
+  expect(await sideways()).toEqual([])
+  for (const part of [backButton(page), headingOf(page), badgeOf(page)]) await whole(part)
+})
+
+test("a read that fails leaves Files open with its error, and the runbook where it was", async ({
+  launch,
+}) => {
+  const { page } = await open(launch)
+  await generate(page)
+  await expect(panelText(page, "3 files generated")).toBeVisible({ timeout: 20_000 })
+  const folder = await generatedFolder(page)
+  await settled(page)
+  const card = () => page.locator(".runbook").boundingBox()
+  const before = await card()
+
+  try {
+    fs.chmodSync(folder, 0o000)
+    await expect(filesPanel(page).getByRole("alert")).toContainText("could not be listed", ON_DISK)
+    await page.waitForTimeout(TWO_READS)
+    await expect(filesPanel(page)).toBeVisible()
+    await expect(badgeOf(page)).toHaveText("3")
+    expect(await card()).toEqual(before)
+  } finally {
+    fs.chmodSync(folder, 0o755)
+  }
+  await expect(panelText(page, "3 files generated")).toBeVisible(ON_DISK)
+  expect(await card()).toEqual(before)
 })

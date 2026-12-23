@@ -86,7 +86,12 @@ export function systemMenu(platform: NodeJS.Platform, actions: SystemActions): M
       menu: "Edit",
       section: "find",
       command: "find",
-      item: { id: "find", label: "Find…", accelerator: "CmdOrCtrl+F", registerAccelerator: false },
+      item: {
+        id: "find",
+        label: "Find in Runbook…",
+        accelerator: "CmdOrCtrl+F",
+        registerAccelerator: false,
+      },
     },
     {
       menu: "Edit",

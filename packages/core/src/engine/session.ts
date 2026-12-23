@@ -355,12 +355,14 @@ import {
   type SaveOutcome,
   type SavedOutputs,
   savedTicksOf,
+  SavedOverview,
   type SavedReview,
   type SavedOwned,
   type SavedRun,
   type SessionSaver,
   UNENCRYPTED_NOT_SAVED,
 } from "./sessionStore.ts"
+import { countSteps, stepNameOf } from "../stepCount.ts"
 import { makeWindow, type Window, type WindowBounds } from "./window.ts"
 
 export const MAX_RUN_LOG_LINES = 10_000
@@ -861,6 +863,12 @@ const RECORD_FIELDS = Object.keys(reloadedRecord(NEW, undefined))
 
 const sameStatus = Schema.toEquivalence(BlockStatus)
 const sameShown = Schema.toEquivalence(ShownView)
+const sameOverview = Schema.toEquivalence(SavedOverview)
+
+const listedTitle = (title: string): string =>
+  title.length > LIMITS.maxListedTitleChars
+    ? `${cutText(title, LIMITS.maxListedTitleChars)}…`
+    : title
 const decodeRunId = Schema.decodeSync(RunId)
 
 const sameFields = Schema.toEquivalence(Schema.Array(FieldView))
@@ -1684,10 +1692,21 @@ function documentViewOf(
         ...(autoCollapse === undefined ? {} : { autoCollapse }),
       }
       const page = noun === undefined ? {} : { page: { noun } }
-      if (node._tag === "Misconfigured")
-        return node.class === "display"
-          ? { _tag: "Misconfigured", ...placed, class: "display", ...page, errors: node.errors }
-          : { _tag: "Misconfigured", ...placed, class: node.class, errors: node.errors }
+      if (node._tag === "Misconfigured") {
+        const broken = { _tag: "Misconfigured", ...placed, errors: node.errors } as const
+        switch (node.class) {
+          case "display":
+            return { ...broken, class: "display", ...page, step: false }
+          case "task":
+            return { ...broken, class: "task", step: true }
+          case "credential":
+            return { ...broken, class: "credential", step: true }
+          case "form":
+            return node.nestedIn === undefined
+              ? { ...broken, class: "form", step: true }
+              : { ...broken, class: "form", step: false, nestedIn: node.nestedIn }
+        }
+      }
       const sent = props.get(node.index)
       const markdown = markdownOf(ownerOf(node), block, sent, node.props, blockMarkdownTree)
       const content = {
@@ -1758,6 +1777,9 @@ function documentViewOf(
             class: "credential",
             step: true,
             effects: node.block.effects,
+            ...(node.block.request(node.props).detect.some(({ kind }) => kind !== "outputs")
+              ? { findsSignIns: true }
+              : {}),
             ...content,
           }
       }
@@ -2190,6 +2212,7 @@ const savedWrittenOf = (written: Written | null, agentChange: boolean): SavedOwn
 const restoredWritten = (
   saved: SavedOwned | undefined,
   files: ReadonlyMap<string, FileChange["change"]>,
+  filesCut: boolean,
 ): Written => {
   const cut = saved?.cut === true ? { cut: true as const } : {}
   if (saved !== undefined && saved.output !== "")
@@ -2200,7 +2223,8 @@ const restoredWritten = (
       ...cut,
     }
   const there = Array.from(files, ([file, change]) => (change === "deleted" ? [] : [file])).flat()
-  return { seeded: saved?.seeded ?? there, ...cut }
+  if (saved?.seeded !== undefined) return { seeded: saved.seeded, ...cut }
+  return { seeded: there, ...(filesCut ? { cut: true as const } : cut) }
 }
 
 const savedResetOf = (wrote: Wrote): SavedRun => ({
@@ -2233,7 +2257,7 @@ const restoredWrote = (saved: SavedRun, owned: SavedOwned | undefined): Wrote | 
     run: crypto.randomUUID(),
     files,
     filesTruncated: saved.filesTruncated === true,
-    written: restoredWritten(owned, files),
+    written: restoredWritten(owned, files, saved.filesTruncated === true),
   }
 }
 
@@ -2262,7 +2286,7 @@ function restoredRun(slot: Slot, saved: SavedRun, owned: SavedOwned | undefined)
       filesTruncated: touched.filesTruncated === true,
       findings: restoredFindings(slot, kept.findings),
       plan: restoredPlan(kept.plan),
-      written: restoredWritten(owned, files),
+      written: restoredWritten(owned, files, touched.filesTruncated === true),
       origin: undefined,
       awaitsCheck:
         state._tag === "Done" &&
@@ -2529,6 +2553,8 @@ export interface Session {
   readonly name: () => string
   readonly rename: (name: string) => Effect.Effect<void, UnknownSession>
   readonly summary: () => Omit<SessionSummary, "openedBy">
+  /** The runbook's title and the count of its steps, as a list of sessions shows them. */
+  readonly overview: () => SavedOverview
   readonly view: () => SessionView
   readonly documentView: () => DocumentView
   readonly trust: (hash: ContentHash, runner: Runner) => Effect.Effect<TrustResult>
@@ -3123,6 +3149,7 @@ const openSession = Effect.fnUntraced(function* (
   let authoredTicks = authoredTicksOf(documentView)
   let savedTicks: ReadonlyMap<TickKey, boolean> = resume?.ticks ?? new Map()
   let ticks = savedTicks
+  let savedOverview: SavedOverview = resume?.overview ?? {}
   let savedRunbook = document.hash.runbook
   let sessionName = options.name
   let savedName = sessionName
@@ -3197,6 +3224,43 @@ const openSession = Effect.fnUntraced(function* (
     }
   }
 
+  /** Reads what the last update logged, so a save draws no view again. */
+  const overviewNow = (statusAt?: ReadonlyMap<number, BlockStatus | undefined>): SavedOverview => {
+    const { title } = document.frontMatter
+    const views = new Map(
+      slots.map((slot) => {
+        const blockRecord = records.get(slot.index)
+        const view = {
+          class: slot.node.class,
+          status: statusAt === undefined ? blockRecord?.status : statusAt.get(slot.index),
+          markedDone: blockRecord?.markedDone,
+        }
+        return [slot.id, view] as const
+      }),
+    )
+    const shownAt = (index: number) => records.get(index)?.shownLogged
+    const { done, total, cantRun, next } = countSteps(
+      documentView,
+      views,
+      (index) => shownAt(index)?.hidden === true,
+      instructionMode,
+    )
+    const following =
+      next === undefined ? {} : { next: listedTitle(stepNameOf(next.block, shownAt(next.index))) }
+    return {
+      ...(title?.trim() ? { title: listedTitle(title) } : {}),
+      ...(total === 0 ? {} : { progress: { done, total, cantRun, ...following } }),
+    }
+  }
+
+  /** Until trust, what the session shows once it is trusted: trust comes back after it opens. */
+  const overviewToSave = () =>
+    overviewNow(trust._tag === "Trusted" ? undefined : statusesOnceTrusted())
+
+  const forsakeState = (kind: SavedKind) => {
+    forsaken.set("", Array.from(new Set([...(forsaken.get("") ?? []), kind])))
+  }
+
   const savePass: Effect.Effect<void> = Effect.suspend(() => {
     const locked = saver.locked()
     let runbookChanged: Effect.Effect<void> = Effect.void
@@ -3257,7 +3321,7 @@ const openSession = Effect.fnUntraced(function* (
       savedReview = review
       if (ticks !== savedTicks) {
         savedTicks = ticks
-        forsaken.set("", ["ticks"])
+        forsakeState("ticks")
       }
       removedSaved.clear()
       for (const slot of slots) {
@@ -3267,6 +3331,8 @@ const openSession = Effect.fnUntraced(function* (
         if (last !== undefined && somebodyChanged(last, now)) forsaken.set(slot.id, FORSAKEN_KINDS)
         record.blocks.set(slot.index, now)
       }
+      // The overview may count a step whose own rows are deleted here.
+      if (forsaken.size > 0) forsakeState("overview")
       for (const [block, kinds] of forsaken)
         write(saver.forsake(block, kinds), () => forsaken.delete(block))
     } else {
@@ -3374,6 +3440,11 @@ const openSession = Effect.fnUntraced(function* (
           else writeState(loginWrite, marked)
         }
       }
+      const overview = overviewToSave()
+      if (!sameOverview(overview, savedOverview))
+        writeState(saver.overview(overview), () => {
+          savedOverview = overview
+        })
     }
     return runbookChanged.pipe(
       Effect.andThen(saver.saveRow),
@@ -3415,6 +3486,7 @@ const openSession = Effect.fnUntraced(function* (
   let readSoFar: ReadSoFar | undefined
 
   let currentPass: Pass | undefined
+  let decidingAsTrusted = false
 
   const inOnePass = <A>(work: (pass: Pass) => A): A => {
     if (currentPass !== undefined) return work(currentPass)
@@ -3429,6 +3501,18 @@ const openSession = Effect.fnUntraced(function* (
       return work(pass)
     } finally {
       currentPass = undefined
+    }
+  }
+
+  const statusesOnceTrusted = (): ReadonlyMap<number, BlockStatus | undefined> => {
+    const held = currentPass
+    currentPass = undefined
+    decidingAsTrusted = true
+    try {
+      return inOnePass(() => new Map(slots.map((slot) => [slot.index, statusOf(slot)])))
+    } finally {
+      decidingAsTrusted = false
+      currentPass = held
     }
   }
 
@@ -3682,7 +3766,7 @@ const openSession = Effect.fnUntraced(function* (
         ),
     )
     return [
-      ...(trust._tag === "Trusted" ? [] : [{ _tag: "Untrusted" as const }]),
+      ...(trust._tag === "Trusted" || decidingAsTrusted ? [] : [{ _tag: "Untrusted" as const }]),
       ...waiting,
       ...emptyInputsOf(slot),
       ...tenants,
@@ -4785,6 +4869,8 @@ const openSession = Effect.fnUntraced(function* (
         : [{ _tag: "WaitingFor" as const, block: waiting, capability: "run" as const }]),
     ]
     if (Arr.isReadonlyArrayNonEmpty(by)) return { _tag: "Blocked", by }
+    if (decidingAsTrusted && credentials.comesBack(slot.index))
+      return { _tag: "Done", outcome: "success" }
     const state = credentials.shown(slot.index, credentials.stateOf(slot.index))
     if (state !== undefined) return credentialStatus(state)
     const request = credentialRequestOf(slot)
@@ -7196,6 +7282,8 @@ const openSession = Effect.fnUntraced(function* (
       }
     },
 
+    overview: () => overviewNow(),
+
     view: () => ({
       session: id,
       name: sessionName,
@@ -7741,6 +7829,16 @@ const openSession = Effect.fnUntraced(function* (
               movePlace(slot.index)
               valuesSentTo.add(slot.index)
               changeForm(slot, held, entered.form, emit)
+              // Against a form whose saved values are unread, any accepted value may differ.
+              if (
+                saver.locked() &&
+                !resume?.values.has(slot.id) &&
+                resume?.resumed.problems.some(
+                  (problem) => problem._tag === "Unreadable" && problem.blocks.includes(slot.id),
+                ) === true &&
+                [...named].some((name) => !Object.hasOwn(entered.rejected, name))
+              )
+                held.confirmations = (held.confirmations ?? 0) + 1
               return {
                 errors: Object.fromEntries(fieldErrors(entered.form, sources)),
                 rejected: entered.rejected,

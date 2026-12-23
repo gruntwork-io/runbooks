@@ -171,6 +171,13 @@ export function memorySessionDatabase(): MemorySessionDatabase {
           .filter((row) => row.session === session)
           .slice(0, MAX_SESSION_EVENTS),
       ),
+    eventsOf: (of, block, kind) =>
+      call("eventsOf", () =>
+        of.flatMap((session) => {
+          const row = events.get(eventKey(session, block, kind))
+          return row === undefined ? [] : [row]
+        }),
+      ),
     putEvent: (row) =>
       Effect.flatMap(
         call(

@@ -1,9 +1,10 @@
-import { CheckIcon, Code, PanelRightClose } from "lucide-react"
+import { ArrowLeft, CheckIcon, PanelRightClose } from "lucide-react"
 import { Effect } from "effect"
 import { flushSync } from "react-dom"
 import {
   type CSSProperties,
   type ReactNode,
+  type RefObject,
   useContext,
   useEffect,
   useRef,
@@ -20,11 +21,15 @@ import {
   type SessionId,
 } from "@runbooks/core/protocol"
 import { FIND_IGNORE } from "../find/matches.ts"
-import { FollowingContext } from "../following.ts"
+import { onCoverRunbook } from "../find/opening.ts"
+import { FollowingContext, useEditedFiles } from "../following.ts"
 import { ignoreHeldKey } from "../heldKey.ts"
 import { useKeptAcross } from "../keptHeight.ts"
+import { mediaStore } from "../mediaQuery.ts"
 import { usePublished } from "../palette/windowCommands.ts"
-import { type GeneratedRead, holdsFiles, makeGeneratedStore } from "./generatedFiles.ts"
+import { filesBadge } from "./badge.ts"
+import { focusFilesButton, makeOpener, useFocusAcross } from "./focus.ts"
+import { countsOf, type GeneratedRead, holdsFiles, makeGeneratedStore } from "./generatedFiles.ts"
 import {
   descriptionsOf,
   firstChange,
@@ -38,7 +43,7 @@ import { makeRepositoriesStore, type RepositoriesRead } from "./repositories.ts"
 import { Counted, PendingLabel, RepositoryView, type Tab } from "./repository.tsx"
 import { KeptCards, KeptTree, PendingTab, useKeptCountWithin, useKeptWithin } from "./pending.tsx"
 import { KeptCountContext, makePendingStore, PendingContext } from "./pendingStore.ts"
-import { type BlockId, type PendingGroup, within } from "./pendingText.ts"
+import { type BlockId, type PendingGroup, summaryOf, within } from "./pendingText.ts"
 import {
   FilesRevealContext,
   keptGroupId,
@@ -57,17 +62,9 @@ import { Divider } from "./divider.tsx"
 import { TreeLayoutContext, TreeSplit, useTreeLayout } from "./treeSplit.tsx"
 import { clampWidth, type Held, keyedWidth, shownWidth } from "./width.ts"
 
-const WIDE = "(width >= 1250px)"
+const WIDE = mediaStore("(width >= 1250px)", true)
 
-const wideQuery = () => globalThis.window.matchMedia?.(WIDE)
-
-const followWidth = (changed: () => void) => {
-  const query = wideQuery()
-  query?.addEventListener("change", changed)
-  return () => query?.removeEventListener("change", changed)
-}
-
-const isWide = () => wideQuery()?.matches ?? true
+const SOME_UNREVIEWED = "Some files aren't reviewed"
 
 export const countText = (count: number): string =>
   `${count} ${count === 1 ? "file" : "files"} generated`
@@ -98,7 +95,20 @@ export function FilesSplit({
   )
   const [repositoriesStore] = useState(() => makeRepositoriesStore(engine, session, live))
   useEffect(() => repositoriesStore.start(), [repositoriesStore])
-  const [reveals] = useState(() => makeRevealStore(repositoriesStore.refresh))
+  const [opener] = useState(makeOpener)
+  const [reveals] = useState(() =>
+    makeRevealStore(() => {
+      opener.keep()
+      repositoriesStore.refresh()
+    }),
+  )
+  const heldGroups = useSyncExternalStore(
+    pendingStore.held.subscribe,
+    pendingStore.held.get,
+    pendingStore.held.get,
+  )
+  const waiting = summaryOf(heldGroups, useEditedFiles())
+  const waits = waiting.count > 0
   const repositories = useSyncExternalStore(
     repositoriesStore.subscribe,
     repositoriesStore.get,
@@ -113,9 +123,10 @@ export function FilesSplit({
   const hasRepository = repositories._tag === "Read" && repositories.repositories.length > 0
   const shown = chosen ?? (hasFiles || hasRepository)
   const width = shownWidth(saved, held)
-  const wide = useSyncExternalStore(followWidth, isWide, isWide)
+  const wide = useSyncExternalStore(WIDE.subscribe, WIDE.get, WIDE.get)
   if (wide && chosen === undefined && shown) setChosen(true)
   const split = useRef<HTMLDivElement>(null)
+  useFocusAcross(wide)
   useKeptAcross(split, shown ? "shown" : "hidden", wide)
   const request = useSyncExternalStore(reveals.subscribe, reveals.get, reveals.get)
   const [revealed, setRevealed] = useState<Reveal | undefined>(undefined)
@@ -128,23 +139,46 @@ export function FilesSplit({
   useEffect(() => {
     if (!visible) reveals.drop()
   }, [visible, reveals])
+  const heading = useRef<HTMLHeadingElement>(null)
+  // A step's link covers the runbook it stands in, so the heading takes its focus.
+  useEffect(() => {
+    if (revealed === undefined || WIDE.get()) return
+    ignoreHeldKey()
+    heading.current?.focus({ preventScroll: true })
+  }, [revealed])
+
+  const hide = () => {
+    ignoreHeldKey()
+    const panel = split.current?.querySelector(":scope > .files-panel")
+    const focusInPanel = panel?.contains(document.activeElement) === true
+    flushSync(() => (wide ? setChosen(false) : setNarrow("runbook")))
+    if (!wide) opener.giveBack()
+    else if (focusInPanel) focusFilesButton()
+  }
+  const [presses, setPresses] = useState(0)
+  const press = () => {
+    if (visible) return hide()
+    ignoreHeldKey()
+    opener.forget()
+    reveals.drop()
+    flushSync(() => {
+      setPresses(presses + 1)
+      if (wide) setChosen(true)
+      else setNarrow("files")
+    })
+    if (!wide) heading.current?.focus({ preventScroll: true })
+  }
   usePublished("files", {
     shown: visible,
-    toggle: () => {
-      if (wide) setChosen(!shown)
-      else setNarrow(narrow === "files" ? "runbook" : "files")
-    },
+    press,
+    badge: filesBadge(waiting, countsOf(read)),
     revealRunbook: () => flushSync(() => setNarrow("runbook")),
   })
 
-  const showWhenWide = useRef<HTMLButtonElement>(null)
-  const showWhenNarrow = useRef<HTMLButtonElement>(null)
-  const hide = () => {
-    ignoreHeldKey()
-    flushSync(() => (wide ? setChosen(false) : setNarrow("runbook")))
-    const show = wide ? showWhenWide : showWhenNarrow
-    show.current?.focus()
-  }
+  useEffect(
+    () => onCoverRunbook((covered) => flushSync(() => setNarrow(covered ? "files" : "runbook"))),
+    [],
+  )
 
   const save = (next: number | null) => {
     const asked: Held = { _tag: "Asked", width: next }
@@ -190,39 +224,11 @@ export function FilesSplit({
               repositories={repositories}
               onChoose={repositoriesStore.choose}
               onHide={hide}
+              presses={presses}
+              waits={waits}
+              wide={wide}
+              headingRef={heading}
             />
-            <button
-              ref={showWhenWide}
-              type="button"
-              className="files-show"
-              title="Show generated files"
-              aria-label="Show generated files"
-              onClick={() => setChosen(true)}
-            >
-              <Code aria-hidden />
-            </button>
-            <div
-              className="files-narrow-toggle"
-              role="group"
-              aria-label="Show the runbook or its files"
-              {...FIND_IGNORE}
-            >
-              <button
-                type="button"
-                aria-pressed={narrow === "runbook"}
-                onClick={() => setNarrow("runbook")}
-              >
-                Markdown
-              </button>
-              <button
-                ref={showWhenNarrow}
-                type="button"
-                aria-pressed={narrow === "files"}
-                onClick={() => setNarrow("files")}
-              >
-                Code
-              </button>
-            </div>
           </div>
         </FilesRevealContext>
       </KeptCountContext>
@@ -280,6 +286,10 @@ export function FilesPanel({
   repositories,
   onChoose,
   onHide,
+  presses,
+  waits,
+  wide,
+  headingRef,
 }: {
   readonly engine: EngineClient
   readonly session: SessionId
@@ -288,6 +298,11 @@ export function FilesPanel({
   readonly repositories: RepositoriesRead
   readonly onChoose: (block: Repository["block"]) => void
   readonly onHide: () => void
+  /** How often the button or the command has asked for Files. */
+  readonly presses: number
+  readonly waits: boolean
+  readonly wide: boolean
+  readonly headingRef: RefObject<HTMLHeadingElement | null>
 }) {
   const [chosen, setChosen] = useState<Context | undefined>(undefined)
   const [tab, setTab] = useState<Tab>("all")
@@ -299,9 +314,18 @@ export function FilesPanel({
   const [seenTotal, setSeenTotal] = useState(0)
   if (total !== undefined && total !== seenTotal) {
     setSeenTotal(total)
-    if (seenTotal === 0) {
+    if (seenTotal === 0 && !(tab === "pending" && waits)) {
       setTab("changed")
       setChosen("repository")
+    }
+  }
+  const [seenPresses, setSeenPresses] = useState(presses)
+  if (presses !== seenPresses) {
+    setSeenPresses(presses)
+    if (waits) setTab("pending")
+    else if (tab === "pending") {
+      setTab("all")
+      setChosen(holdsFiles(read) ? "generated" : "repository")
     }
   }
   const pending = useContext(PendingContext)
@@ -362,15 +386,20 @@ export function FilesPanel({
         onChangeCapture={reveals.drop}
       >
         <header className="files-panel-header">
-          <h2>Files</h2>
-          <button
-            type="button"
-            title="Hide files workspace"
-            aria-label="Hide files workspace"
-            onClick={onHide}
-          >
-            <PanelRightClose aria-hidden />
-          </button>
+          {wide ? null : (
+            <button type="button" className="files-back" onClick={onHide} {...FIND_IGNORE}>
+              <ArrowLeft aria-hidden />
+              Back to runbook
+            </button>
+          )}
+          <h2 ref={headingRef} tabIndex={-1}>
+            Files
+          </h2>
+          {wide ? (
+            <button type="button" title="Hide files" aria-label="Hide files" onClick={onHide}>
+              <PanelRightClose aria-hidden />
+            </button>
+          ) : null}
         </header>
         {repository !== undefined && holdsFiles(read) ? (
           <div className="files-contexts" role="group" aria-label="Files to show">
@@ -384,17 +413,11 @@ export function FilesPanel({
             <button
               type="button"
               aria-pressed={context === "generated"}
-              aria-description={changed ? "Files changed since you last reviewed them" : undefined}
+              aria-description={changed ? SOME_UNREVIEWED : undefined}
               onClick={() => setChosen("generated")}
             >
               <Counted label="Generated files" count={generated} />
-              {changed ? (
-                <span
-                  className="files-dot"
-                  aria-hidden
-                  title="Files changed since you last reviewed them"
-                />
-              ) : null}
+              {changed ? <span className="files-dot" aria-hidden title={SOME_UNREVIEWED} /> : null}
             </button>
           </div>
         ) : null}
@@ -459,7 +482,7 @@ function FilesNote({ read }: { readonly read: GeneratedRead }) {
     case "Read":
       return read.generated.files.length === 0 ? (
         <p className="files-note">
-          Files generated by blocks and cloned repositories will appear here.
+          No files. Files that steps make, and repositories they clone, show here.
         </p>
       ) : null
     default: {
@@ -568,24 +591,24 @@ function Generated({
         {marks.size > 0 ? (
           <>
             <span aria-hidden> · </span>
-            <span className="files-changed" title="Changed since you last reviewed them">
-              {`${marks.size} changed`}
+            <span className="files-unreviewed" title="New or changed since you last reviewed them">
+              {`${marks.size} not reviewed`}
             </span>
             <button
               type="button"
               className="files-dismiss-all"
-              title="Mark every file as reviewed: stop highlighting their changes"
+              title="Stops highlighting these changes. Files stay as they are."
               onClick={() => review(Array.from(marks.keys()))}
             >
               <CheckIcon aria-hidden />
-              Dismiss all
+              Mark all as reviewed
             </button>
           </>
         ) : null}
       </p>
       {generated.truncated === true ? (
         <p className="files-note">
-          {`The folder holds more files: the panel lists the first ${generated.files.length}.`}
+          {`Showing the first ${generated.files.length} files. Open the folder to see the rest.`}
         </p>
       ) : null}
       <FolderPath folder={generated.folder} text="Generated files folder" />

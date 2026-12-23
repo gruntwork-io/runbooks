@@ -33,7 +33,7 @@ const readOf = (store: ReadonlyArray<string>) => {
     RUNBOOKS_FAKE_SYSTEM_STORE: storeFile,
   })
   return Effect.runPromise(
-    coldReadSystemPems(process.execPath, {}).pipe(
+    coldReadSystemPems(process.execPath, folder, {}).pipe(
       Effect.provide(Layer.merge(ChildProcessSpawnerLive, environment)),
     ),
   )

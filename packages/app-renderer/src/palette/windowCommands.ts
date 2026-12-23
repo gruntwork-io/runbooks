@@ -1,6 +1,7 @@
 import { Effect } from "effect"
 import { createContext, useContext, useEffect } from "react"
 import type { EngineClient, Settings } from "@runbooks/core/protocol"
+import { type ContentsMenuState, type ContentsMenuStore, showContents } from "../contents/open.ts"
 import { catchUnlessInterrupted, defectText } from "../defect.ts"
 import { makeSessionRequests, type SessionRequests } from "../sessions/requests.ts"
 import { followSettings, makeSettingsStore, type SettingsStore } from "../settings.ts"
@@ -19,6 +20,7 @@ export interface WindowCommands {
   readonly setPalette: (open: boolean) => void
   readonly menu: Store<boolean>
   readonly setMenu: (open: boolean) => void
+  readonly contentsMenu: ContentsMenuStore
   readonly themeAsked: ReturnType<typeof makeStore<boolean>>
   readonly openFromUrl: Store<boolean>
   readonly setOpenFromUrl: (open: boolean) => void
@@ -53,6 +55,7 @@ export function makeWindowCommands(
     if (!open) themeAsked.set(false)
     menu.set(open)
   }
+  const contentsMenu = makeStore<ContentsMenuState>({ place: undefined })
   const openFromUrl = makeStore(false)
   const settings = makeSettingsStore(undefined)
   const zoomPercent = makeStore(readZoomPercent())
@@ -61,6 +64,9 @@ export function makeWindowCommands(
     logs: undefined,
     files: undefined,
     trust: undefined,
+    nextStep: undefined,
+    sessionFolder: undefined,
+    contents: undefined,
   })
   const sessions = makeSessionRequests()
   const now = (): CommandWindow => ({
@@ -81,6 +87,7 @@ export function makeWindowCommands(
     ...published.get(),
     setPalette: palette.set,
     togglePalette: () => palette.set(!palette.get()),
+    showContents: () => showContents(contentsMenu, published.get().contents),
     openMenu: () => {
       themeAsked.set(true)
       menu.set(true)
@@ -95,6 +102,7 @@ export function makeWindowCommands(
     setPalette: palette.set,
     menu,
     setMenu,
+    contentsMenu,
     themeAsked,
     openFromUrl,
     setOpenFromUrl: openFromUrl.set,

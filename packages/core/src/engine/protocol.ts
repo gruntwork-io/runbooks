@@ -34,6 +34,7 @@ import {
   PickPathError,
   PreviewFailed,
   RemoteSourceError,
+  RunbookFileGone,
 } from "../errors/index.ts"
 import { bugInRunbooksError } from "../errors/bug.ts"
 import { ContentHash } from "../document/contentHash.ts"
@@ -65,8 +66,19 @@ export {
 } from "../domain/plan/summary.ts"
 
 export { BlockId, MachineEffect } from "@runbooks/blocks-core/contract"
-export { BlockStatus, finishesSessionWith, foldedFindings } from "@runbooks/blocks-core/status"
+export { BlockStatus, foldedFindings } from "@runbooks/blocks-core/status"
 export { PathKind } from "@runbooks/blocks-core/form"
+
+export {
+  type CountedStep,
+  countSteps,
+  framedBlocksIn,
+  markedIn,
+  statusOf,
+  stepNameOf,
+  type StepCount,
+  stepsAmong,
+} from "../stepCount.ts"
 
 export { assetUrl } from "../document/assetUrl.ts"
 
@@ -203,6 +215,7 @@ export const LIMITS = {
   maxNextFilesLines: 20_000,
   maxNextFilesChars: 1_048_576,
   maxSavedSessions: 200,
+  maxListedTitleChars: 200,
   /** PATH_MAX (4,096), Linux's longest path. */
   maxLaunchFolderLength: 4096,
   /** PATH_MAX (4,096), as maxLaunchFolderLength. */
@@ -1078,6 +1091,8 @@ const configuredKeys = {
     Schema.NonEmptyArray(Schema.Struct({ label: Schema.String, effects: ChoiceEffects })),
   ),
   viewDataDoes: Schema.optionalKey(Schema.String),
+  /** Whether it looks for sign-ins on this computer once trusted, not only in a block's outputs. */
+  findsSignIns: Schema.optionalKey(Schema.Literal(true)),
   props: Schema.optionalKey(Schema.Json),
   markdown: Schema.optionalKey(MarkdownTrees.annotate({ identifier: "MarkdownTrees" })),
   scriptFiles: Schema.optionalKey(Schema.Array(RunbookPath)),
@@ -1152,23 +1167,33 @@ export const DocumentBlock = everyClass(
       class: Schema.Literal("credential"),
       ...stepKey(true),
       ...effectsKey,
-      ...Struct.pick(configuredKeys, ["props", "markdown"]),
+      ...Struct.pick(configuredKeys, ["findsSignIns", "props", "markdown"]),
     }).check(markdownWithProps),
     Schema.TaggedStruct("Misconfigured", {
       ...placedBlock,
       class: Schema.Literal("display"),
       ...pageKey,
+      ...stepKey(false),
       ...errorsKey,
     }),
     Schema.TaggedStruct("Misconfigured", {
       ...placedBlock,
       class: Schema.Literal("task"),
       ...iconKey,
+      ...stepKey(true),
       ...errorsKey,
     }),
     Schema.TaggedStruct("Misconfigured", {
       ...placedBlock,
       class: Schema.Literals(["form", "credential"]),
+      ...stepKey(true),
+      ...errorsKey,
+    }),
+    Schema.TaggedStruct("Misconfigured", {
+      ...placedBlock,
+      class: Schema.Literal("form"),
+      ...stepKey(false),
+      ...Struct.pick(configuredKeys, ["nestedIn"]),
       ...errorsKey,
     }),
   ]).check(Schema.makeFilter(asWrittenProblem)),
@@ -1303,6 +1328,17 @@ export type EnterOutputsResult = typeof EnterOutputsResult.Type
 export const CancelResult = Schema.Literals(["cancelled", "notRunning", "notAsked"])
 export type CancelResult = typeof CancelResult.Type
 
+const StepTally = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+
+export const StepProgress = Schema.Struct({
+  done: StepTally,
+  total: StepTally,
+  cantRun: StepTally,
+  /** The next step's title as the window shows it, or its id as written. */
+  next: Schema.optionalKey(Schema.String),
+})
+export type StepProgress = typeof StepProgress.Type
+
 export const SavedSessionSummary = Schema.Struct({
   session: SessionId,
   name: Schema.String,
@@ -1312,6 +1348,8 @@ export const SavedSessionSummary = Schema.Struct({
   finishedAt: Schema.optionalKey(Schema.DateTimeUtc),
   openedBy: Schema.optionalKey(Origin),
   runbookFound: Schema.Boolean,
+  title: Schema.optionalKey(Schema.String),
+  progress: Schema.optionalKey(StepProgress),
 })
 export type SavedSessionSummary = typeof SavedSessionSummary.Type
 
@@ -1650,6 +1688,8 @@ export class SessionsUnreadable extends Schema.TaggedError<SessionsUnreadable>()
 ) {}
 
 export class ListSavedSessions extends Rpc.make("ListSavedSessions", {
+  /** Without `details`, only an open session has a title and progress, and nothing is decrypted. */
+  payload: { details: Schema.optionalKey(Schema.Boolean) },
   success: SavedSessions,
   error: Schema.Union([Forbidden, SessionsUnreadable]),
 }) {}
@@ -1707,6 +1747,11 @@ export class GetSessionFolder extends Rpc.make("GetSessionFolder", {
 export class OpenSessionFolder extends Rpc.make("OpenSessionFolder", {
   payload: session,
   error: Schema.Union([UnknownSession, Forbidden, OpenFolderError]),
+}) {}
+
+export class ShowRunbookFile extends Rpc.make("ShowRunbookFile", {
+  payload: session,
+  error: Schema.Union([UnknownSession, Forbidden, OpenFolderError, RunbookFileGone]),
 }) {}
 
 export class RenameSession extends Rpc.make("RenameSession", {
@@ -2537,6 +2582,7 @@ export const EngineProtocol = RpcGroup.make(
   LaunchRunbook,
   GetSessionFolder,
   OpenSessionFolder,
+  ShowRunbookFile,
   Events,
   ReadEvents,
   GetBlock,
@@ -2601,6 +2647,7 @@ export const PERSON_ONLY = [
   "LaunchRunbook",
   "GetSessionFolder",
   "OpenSessionFolder",
+  "ShowRunbookFile",
   "ReloadFiles",
   "GetGeneratedFiles",
   "ReviewGeneratedFiles",
@@ -2664,6 +2711,7 @@ export function takenInInstructionMode(request: InstructionModeRequest): boolean
     case "LaunchRunbook":
     case "GetSessionFolder":
     case "OpenSessionFolder":
+    case "ShowRunbookFile":
     case "Events":
     case "ReadEvents":
     case "GetBlock":

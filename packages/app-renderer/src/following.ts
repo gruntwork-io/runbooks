@@ -368,7 +368,7 @@ export function followingOf(
           hash: changeOver(before, document)?.hash ?? document.hash,
           remember,
         }
-        trusting.set({ ...before, asking: true })
+        trusting.set({ ...(before.changed && { changed: before.changed }), asking: true })
         return Effect.flatMap(askToTrust(engine, session, asked, before), (next) =>
           Effect.sync(() => trusting.set(next)),
         )

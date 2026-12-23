@@ -2,18 +2,31 @@ import { useContext, useLayoutEffect, useRef } from "react"
 import type { DocumentView, SessionSummary } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { PagesContext } from "./blockLink.tsx"
-import { useDocument, useEnded, useInstructionMode } from "./following.ts"
+import { useHere } from "./contents/here.ts"
+import { contentsRowsOf } from "./contents/rows.ts"
+import {
+  useBlockViews,
+  useDocument,
+  useEnded,
+  useInstructionMode,
+  useShownViews,
+} from "./following.ts"
 import { ignoreHeldKey } from "./heldKey.ts"
 import { IssuesBar } from "./issues.tsx"
+import { placesOf } from "./links/names.ts"
+import { PlacesContext } from "./links/placeLink.tsx"
 import { lendFocus } from "./lendFocus.ts"
 import { Markdown, unknownParts } from "./markdown.tsx"
+import { useNext } from "./nextStep.tsx"
 import { usePages } from "./pages.tsx"
 import { navigationOf } from "./palette/navigation.ts"
-import { sectionsOf } from "./palette/sections.ts"
+import { sectionsOf, shownSections } from "./palette/sections.ts"
 import { usePublished, WindowCommandsContext } from "./palette/windowCommands.ts"
 import type { Place } from "./place.ts"
+import { useProgress } from "./progress.tsx"
 import { useReturning } from "./returning.ts"
-import { TrustPrompt } from "./trustPrompt.tsx"
+import { runbookNameOf } from "./titleBar.tsx"
+import { TrustAsked, TrustPrompt } from "./trustPrompt.tsx"
 import { WatchNotes } from "./watchNotes.tsx"
 
 function InstructionModeBanner() {
@@ -69,20 +82,42 @@ export function Runbook({
   const hidden = unknown.reduce((total, [, count]) => total + count, 0)
   const ended = useEnded()
   const instructionMode = useInstructionMode()
-  const pages = usePages(document, place?.page)
+  const pages = usePages(document, runbookNameOf(document.title, session.path)?.name, place)
   const sections = sectionsOf(document)
+  const places = { find: placesOf(document, sections), sections }
   const article = useReturning({
     session: session.session,
     document,
     sections,
     moves: pages.moves,
     moved: pages.moved,
+    unfolded: pages.unfolded,
     place,
   })
-  usePublished("navigation", navigationOf(sections.list, pages.moves, pages.pages))
+  const shownViews = useShownViews()
+  const listed = shownSections(sections.list, shownViews, instructionMode)
+  usePublished(
+    "navigation",
+    navigationOf(listed, pages.moves, pages.pages, document, sections.blocks),
+  )
+  const progress = useProgress(opened)
+  const next = useNext(document, progress)
+  const rows = contentsRowsOf({
+    document,
+    sections,
+    listed,
+    steps: progress.steps,
+    views: useBlockViews(),
+    shownViews,
+    chapter: pages.moves?.current ?? 0,
+    next: next?._tag === "Step" ? next.step.index : undefined,
+  })
+  const here = useHere(article, rows)
+  usePublished("contents", rows === undefined ? undefined : { rows, here })
   return (
     <PagesContext value={pages.pages}>
       <article className="runbook markdown-body" ref={article}>
+        {pages.bar}
         {ended === undefined ? null : <p className="ended">{ended}</p>}
         {instructionMode ? <InstructionModeBanner /> : null}
         <WatchNotes document={document} runbook={session.path} />
@@ -93,19 +128,20 @@ export function Runbook({
             {`This window can't show ${hidden === 1 ? "1 part" : `${hidden} parts`} of the runbook yet, so it shows their text: ${unknown.map(([label, count]) => `${label} (${count})`).join(", ")}.`}
           </p>
         )}
-        <div
-          className="runbook-body"
-          style={{ display: "flow-root", overflowY: "clip" }}
-          onClick={pages.onClick}
-        >
+        <div className="runbook-body" style={{ display: "flow-root", overflowY: "clip" }}>
           <div style={{ transform: "translate(0)" }}>
-            <Markdown
-              document={document}
-              runbook={session.path}
-              session={session.session}
-              page={pages.draw}
-              sections={sections.ids}
-            />
+            <TrustAsked document={document}>
+              <PlacesContext value={places}>
+                <Markdown
+                  document={document}
+                  runbook={session.path}
+                  session={session.session}
+                  page={pages.draw}
+                  arrange={pages.arrange}
+                  sections={sections.ids}
+                />
+              </PlacesContext>
+            </TrustAsked>
           </div>
         </div>
       </article>

@@ -22,10 +22,19 @@ export function scriptEnvironment(
   return copy
 }
 
-const impl: EnvironmentShape = {
-  get: (key: string) => Effect.sync(() => process.env[key]),
+let handed: NodeJS.ProcessEnv | undefined
 
-  getAll: () => Effect.sync(() => filterStringValues(process.env)),
+/** What Runbooks' own children get: `process.env`, unless the app keeps the user's own apart from it. */
+export const childEnvironment = (): NodeJS.ProcessEnv => handed ?? process.env
+
+export const handChildren = (env: NodeJS.ProcessEnv | undefined): void => {
+  handed = env
+}
+
+const impl: EnvironmentShape = {
+  get: (key: string) => Effect.sync(() => childEnvironment()[key]),
+
+  getAll: () => Effect.sync(() => filterStringValues(childEnvironment())),
 
   platform: process.platform,
 }

@@ -1,6 +1,7 @@
 import { Effect, Stream } from "effect"
 import { Loader2, ShieldAlert, ShieldCheck } from "lucide-react"
 import { useEffect, useState, useSyncExternalStore } from "react"
+import { createPortal } from "react-dom"
 import type {
   CaCertificateSummary,
   CustomCaView,
@@ -108,6 +109,7 @@ export function CustomCaDialog({
   readonly opener: DialogOpener
 }) {
   const open = useSyncExternalStore(opener.subscribe, opener.isOpen)
+  const [footer, setFooter] = useState<HTMLElement | null>(null)
   return (
     <AppModal
       open={open}
@@ -116,8 +118,9 @@ export function CustomCaDialog({
       {...FIND_IGNORE}
       className="text-foreground sm:max-w-xl"
       bodyClassName="flex flex-col"
+      footer={<div ref={setFooter} />}
     >
-      <OpenDialog engine={engine} close={opener.close} />
+      <OpenDialog engine={engine} close={opener.close} footer={footer} />
     </AppModal>
   )
 }
@@ -125,9 +128,11 @@ export function CustomCaDialog({
 function OpenDialog({
   engine,
   close,
+  footer,
 }: {
   readonly engine: EngineClient
   readonly close: () => void
+  readonly footer: HTMLElement | null
 }) {
   const [view, setView] = useState<CustomCaView | undefined>(undefined)
   const [now, setNow] = useState(0)
@@ -220,23 +225,32 @@ function OpenDialog({
         )}
       </div>
 
-      <div className="flex justify-between gap-2">
-        <div>
-          {set && (
-            <Button type="button" variant="outline" className="text-destructive" onClick={remove}>
-              Remove
-            </Button>
-          )}
-        </div>
-        <div className="flex gap-2">
-          <Button type="button" variant="outline" onClick={close}>
-            Done
-          </Button>
-          <Button type="button" disabled={view === undefined} onClick={choose}>
-            {set ? "Choose Another File…" : "Choose File…"}
-          </Button>
-        </div>
-      </div>
+      {footer !== null &&
+        createPortal(
+          <div className="flex justify-between gap-2">
+            <div>
+              {set && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="text-destructive"
+                  onClick={remove}
+                >
+                  Remove
+                </Button>
+              )}
+            </div>
+            <div className="flex gap-2">
+              <Button type="button" variant="outline" onClick={close}>
+                Done
+              </Button>
+              <Button type="button" disabled={view === undefined} onClick={choose}>
+                {set ? "Choose Another File…" : "Choose File…"}
+              </Button>
+            </div>
+          </div>,
+          footer,
+        )}
     </>
   )
 }

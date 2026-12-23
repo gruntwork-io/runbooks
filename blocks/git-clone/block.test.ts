@@ -5717,7 +5717,7 @@ describe("a resumed GitClone's check (checkResumed)", () => {
       notice: {
         heading: "This repository is on feature, not main",
         message:
-          "This session left it on main. Run git checkout main in the repository, or clone again.",
+          "When last saved, this session had checked out main. Run git checkout main in the repository, or clone again.",
       },
     })
     expect(await on("")).toEqual({
@@ -5725,11 +5725,11 @@ describe("a resumed GitClone's check (checkResumed)", () => {
       notice: {
         heading: "This repository is no longer on main",
         message:
-          "This session left it on main. Run git checkout main in the repository, or clone again.",
+          "When last saved, this session had checked out main. Run git checkout main in the repository, or clone again.",
       },
     })
     expect((await on("main", "release 1"))?.notice.message).toBe(
-      "This session left it on release 1. Run git checkout 'release 1' in the repository, or clone again.",
+      "When last saved, this session had checked out release 1. Run git checkout 'release 1' in the repository, or clone again.",
     )
     expect(await on("main", "main")).toBeUndefined()
   })

@@ -1,0 +1,434 @@
+import { afterAll, afterEach, describe, expect, it, spyOn } from "bun:test"
+import { Effect, Exit, Schema, Scope } from "effect"
+import type { View } from "@runbooks/blocks/viewMap"
+import { BlockView, DocumentView, SessionSummary, type ShownView } from "@runbooks/core/protocol"
+import { makeEngineClient } from "./engine.ts"
+import { fakeMain } from "./fakeMain.ts"
+import type { Following } from "./following.ts"
+import { makeNotKeptStore } from "./hidden.ts"
+import { type Live, makeLiveStore } from "./live.ts"
+import { NO_NEXT_FILES } from "./nextFiles.ts"
+import { makeReloadingStore } from "./reload.ts"
+import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
+import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
+import { makeSettingsStore } from "./settings.ts"
+import { installDom } from "./testDom.ts"
+import { makeTrustingStore } from "./trust.ts"
+
+// jsdom's platform is not macOS, so the shortcut is Ctrl+J.
+const uninstall = installDom()
+afterAll(uninstall)
+const { act, cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react")
+const { userEvent } = await import("@testing-library/user-event")
+const { FollowingContext } = await import("./following.ts")
+const { ViewsContext } = await import("./frame.tsx")
+const { Runbook } = await import("./runbook.tsx")
+const { RunbookTitle } = await import("./titleBar.tsx")
+const { makeSessionRequests } = await import("./sessions/requests.ts")
+const { agentAccessOf } = await import("./agentAccess/control.ts")
+const { pageSources } = await import("./pageSources.ts")
+const { CommandPalette } = await import("./palette/palette.tsx")
+const { makeWindowCommands, WindowCommandsContext } = await import("./palette/windowCommands.ts")
+const { makeDialogOpener } = await import("./system/customCaDialog.tsx")
+
+const scopes: Scope.Closeable[] = []
+afterEach(async () => {
+  cleanup()
+  document.body.replaceChildren()
+  for (const scope of scopes.splice(0)) await Effect.runPromise(Scope.close(scope, Exit.void))
+})
+
+const HASH = `sha256:${"0".repeat(64)}`
+const RUNBOOK = "/work/steps/runbook.mdx"
+const SPAN = { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } }
+const session = Schema.decodeUnknownSync(SessionSummary)({
+  session: "s-1",
+  name: "steps",
+  path: RUNBOOK,
+  blocks: 0,
+  openedBy: "person",
+})
+
+const step = (index: number, id: string, title: string) => ({
+  _tag: "Configured",
+  props: {},
+  index,
+  tag: "Step",
+  block: "Step",
+  class: "task",
+  id,
+  title,
+  step: true,
+  span: SPAN,
+  effects: ["process"],
+})
+
+const DOCUMENT = Schema.decodeUnknownSync(DocumentView)({
+  hash: HASH,
+  tree: {
+    type: "root",
+    children: [0, 1, 2].map((index) => ({ type: "block", index, children: [] })),
+  },
+  blocks: [step(0, "one", "First"), step(1, "two", "Second\u200B"), step(2, "three", "Third")],
+  warnings: [],
+})
+
+const DONE = { _tag: "Done", outcome: "success" }
+const FAILED = { _tag: "Failed", error: { _tag: "TaskFailed", message: "Exit 1.", exitCode: 1 } }
+const WAITS = {
+  _tag: "Blocked",
+  by: [{ _tag: "WaitingFor", block: "elsewhere", capability: "values" }],
+}
+const TRUSTED = { trusted: true, hash: DOCUMENT.hash } as const
+
+const viewsOf = (statuses: Readonly<Record<string, unknown>> = {}): Live["blocks"] =>
+  new Map(
+    ["one", "two", "three"].map((block) => [
+      block,
+      Schema.decodeUnknownSync(BlockView)({
+        block,
+        tag: "Step",
+        class: "task",
+        status: statuses[block] ?? { _tag: "Idle" },
+        actions: [],
+        outputs: {},
+      }),
+    ]),
+  )
+
+const Drawn: View<Schema.Json, Schema.Json, Schema.Json> = () => <button type="button">Run</button>
+
+const READ: Partial<Live> = { shown: new Map<number, ShownView>(), trust: TRUSTED }
+
+async function page(live: Partial<Live> = READ) {
+  const store = makeLiveStore()
+  store.set({ blocks: viewsOf(), document: DOCUMENT, ...live })
+  const following: Following = {
+    live: store,
+    settings: makeSettingsStore(undefined),
+    trusting: makeTrustingStore(),
+    reloading: makeReloadingStore(),
+    scriptFiles: NO_SCRIPT_FILES,
+    notKept: makeNotKeptStore(),
+    sessionFolder: NO_SESSION_FOLDER,
+    nextFiles: NO_NEXT_FILES,
+    act: () => Effect.succeed(undefined),
+    enterOutput: () => Effect.succeed(undefined),
+    markDone: () => Effect.succeed(undefined),
+    tick: () => Effect.void,
+    enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
+    resolve: () => Effect.succeed(undefined),
+    trust: () => Effect.void,
+    forgetTrust: () => Effect.void,
+    reload: () => Effect.void,
+    reloadRunbook: () => {},
+    hide: () => Effect.void,
+    keepWidth: () => Effect.void,
+    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
+    previewMarkdown: () => Effect.succeed({ _tag: "Failed", said: "No engine." }),
+    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine." }),
+  }
+  const scope = await Effect.runPromise(Scope.make())
+  scopes.push(scope)
+  const engine = await Effect.runPromise(
+    Scope.provide(makeEngineClient(fakeMain(() => undefined).bridge), scope),
+  )
+  const commands = makeWindowCommands(
+    engine,
+    pageSources({
+      customCa: makeDialogOpener(),
+      agentAccess: agentAccessOf(engine),
+      version: "0.31.0",
+    }),
+  )
+  render(
+    <WindowCommandsContext value={commands}>
+      <FollowingContext value={following}>
+        <RunbookTitle
+          commands={commands}
+          engine={engine}
+          session={session}
+          document={DOCUMENT}
+          requests={makeSessionRequests()}
+        />
+        <ViewsContext value={{ Step: Drawn }}>
+          <Runbook session={session} document={DOCUMENT} />
+        </ViewsContext>
+        <CommandPalette commands={commands} />
+      </FollowingContext>
+    </WindowCommandsContext>,
+  )
+  const set = (next: Partial<Live>) => act(() => store.set({ ...store.get(), ...next }))
+  return { commands, set }
+}
+
+const next = () => screen.queryByRole("button", { name: /next step/i })
+const menu = () => screen.getByRole("button", { name: "Menu" })
+const frame = (id: string) => document.getElementById(`runbook-block-${id}`)!
+const notice = () => document.querySelector<HTMLElement>(".runbook > .trust")!
+const focused = () => document.activeElement
+const press = (init: KeyboardEventInit = {}) => {
+  let taken = false
+  act(() => {
+    taken = !fireEvent.keyDown(focused() ?? document.body, { key: "j", ctrlKey: true, ...init })
+  })
+  return taken
+}
+const said = () =>
+  [...document.querySelectorAll("header > [role='status']")].map((each) => each.textContent)
+
+describe("Next step", () => {
+  it("goes to the first step that can be done, names it marked, and goes there again", async () => {
+    const { set } = await page()
+    const user = userEvent.setup()
+    set({ blocks: viewsOf({ one: DONE }) })
+    expect(next()!.getAttribute("aria-label")).toBe("Go to next step: Second[U+200B]")
+    expect(next()!.textContent).toBe("Next step")
+    for (let click = 0; click < 2; click++) {
+      await user.click(next()!)
+      expect(focused()).toBe(frame("two"))
+    }
+    await waitFor(() => expect(said()).toEqual(["At step 2 of 3: Second[U+200B]"]))
+  })
+
+  it("stands before Menu, after the runbook's name, the count, what failed and the session", async () => {
+    await page({ ...READ, blocks: viewsOf({ one: FAILED }) })
+    const header = document.querySelector("header.app-header")!
+    const names = [...header.querySelectorAll("button")].map(
+      (button) => button.getAttribute("aria-label") ?? button.textContent,
+    )
+    expect(names).toEqual([
+      "0 of 3 steps done. Show contents",
+      "1 failed. Go to that step.",
+      "Session steps",
+      "Go to next step: First",
+      "Menu",
+    ])
+  })
+
+  it.each([
+    ["Go to next step (Ctrl+J)", /next step/i, {}],
+    [
+      "Go to the trust notice (Ctrl+J)",
+      /next step/i,
+      { trust: { trusted: false, hash: DOCUMENT.hash } },
+    ],
+    ["No step can be done now", /next step/i, { ended: "This session is closed." }],
+    ["Go to that step", /^1 failed/, { blocks: viewsOf({ one: FAILED }) }],
+    ["Go to the first one", /^2 failed/, { blocks: viewsOf({ one: FAILED, two: FAILED }) }],
+  ])('says "%s" in a tooltip', async (tip, name, live) => {
+    await page({ ...READ, ...live })
+    act(() => screen.getByRole("button", { name }).focus())
+    expect((await screen.findByRole("tooltip")).textContent).toBe(tip)
+  })
+
+  it("goes to the trust notice while it shows, and trusts nothing", async () => {
+    await page({ ...READ, trust: { trusted: false, hash: DOCUMENT.hash } })
+    expect(next()!.getAttribute("aria-label")).toBe("Next step: go to the trust notice")
+    await userEvent.setup().click(next()!)
+    expect(focused()).toBe(notice())
+    expect(next()!.getAttribute("aria-label")).toBe("Next step: go to the trust notice")
+  })
+
+  it("is named only Next step, and does nothing, before the steps' states are known", async () => {
+    await page({})
+    expect(next()!.getAttribute("aria-label")).toBeNull()
+    expect(next()!.hasAttribute("aria-disabled")).toBe(false)
+    await userEvent.setup().click(next()!)
+    expect(focused()).toBe(next())
+    expect(press()).toBe(true)
+    expect(focused()).toBe(next())
+  })
+
+  it.each([
+    ["no step can be done", { blocks: viewsOf({ one: WAITS, two: WAITS, three: WAITS }) }],
+    ["the session has ended", { ended: "This session is closed." }],
+  ])("stays where it is when %s, grey and still in the Tab order, and says so", async (_, live) => {
+    await page({ ...READ, ...live })
+    const button = next()!
+    expect(button.getAttribute("aria-label")).toBe("Next step. No step can be done now")
+    expect(button.getAttribute("aria-disabled")).toBe("true")
+    expect(button.hasAttribute("disabled")).toBe(false)
+    await userEvent.setup().click(button)
+    expect(focused()).toBe(button)
+    await waitFor(() => expect(said()).toEqual(["No step can be done now"]))
+    expect(press()).toBe(true)
+    expect(focused()).toBe(button)
+  })
+
+  it("goes in instruction mode to the first step not marked as done, waiting or not", async () => {
+    const views = new Map(viewsOf({ two: WAITS }))
+    views.set("one", { ...views.get("one")!, markedDone: true })
+    await page({ ...READ, blocks: views, instructionMode: true })
+    expect(next()!.getAttribute("aria-label")).toBe("Go to next step: Second[U+200B]")
+  })
+
+  it("isn't there once every step is done, and Ctrl+J and the palette have nothing to run", async () => {
+    const { commands } = await page({
+      ...READ,
+      blocks: viewsOf({ one: DONE, two: DONE, three: DONE }),
+    })
+    expect(next()).toBeNull()
+    press()
+    expect(focused()).toBe(document.body)
+    expect(commands.run("nextStep")).toBe(false)
+  })
+
+  it.each([
+    ["the session has ended", { ended: "This session is closed." }, ["done", "notDone", "notDone"]],
+    [
+      "every step is done",
+      { blocks: viewsOf({ one: DONE, two: DONE, three: DONE }) },
+      ["done", "done", "done"],
+    ],
+  ])(
+    "leaves Contents each step's state and no next step when %s, its button still there",
+    async (_, live, signs) => {
+      const { commands } = await page({ ...READ, blocks: viewsOf({ one: DONE }), ...live })
+      const rows = commands.published.get().contents!.rows.filter((row) => row.kind === "step")
+      expect(rows.map((row) => [row.sign, row.next])).toEqual<unknown>(
+        signs.map((sign) => [sign, false]),
+      )
+      expect(screen.getByRole("button", { name: /Show contents$/ })).not.toBeNull()
+    },
+  )
+
+  it("moves the focus on a press once, however long it is held", async () => {
+    await page()
+    const user = userEvent.setup()
+    act(() => next()!.focus())
+    await user.keyboard("{Enter>}")
+    expect(focused()).toBe(frame("one"))
+    let heard = 0
+    frame("one").addEventListener("keydown", () => heard++)
+    expect([fireEvent.keyDown(focused()!, { key: "Enter", repeat: true }), heard]).toEqual([
+      false,
+      0,
+    ])
+    await user.keyboard("{/Enter}")
+  })
+})
+
+describe("Ctrl+J", () => {
+  it("goes to the next step from anywhere, a field too, keeping what was typed", async () => {
+    await page()
+    const field = document.body.appendChild(document.createElement("input"))
+    await userEvent.setup().type(field, "typed")
+    expect(press()).toBe(true)
+    expect([focused(), field.value]).toEqual([frame("one"), "typed"])
+  })
+
+  it("asks for the focus ring, which a click does not", async () => {
+    await page()
+    const focus = spyOn(window.HTMLElement.prototype, "focus")
+    await userEvent.setup().click(next()!)
+    press()
+    expect(focus.mock.calls.flatMap(([options]) => options ?? []).slice(-2)).toEqual([
+      { preventScroll: true },
+      { preventScroll: true, focusVisible: true } as FocusOptions,
+    ])
+    focus.mockRestore()
+  })
+
+  it("does nothing for a repeat, which it still takes, nor while text is composed", async () => {
+    await page()
+    expect(press({ repeat: true })).toBe(true)
+    expect(focused()).toBe(document.body)
+    expect(press({ isComposing: true })).toBe(false)
+    expect(focused()).toBe(document.body)
+    press()
+    expect(focused()).toBe(frame("one"))
+  })
+
+  it("moves once while it is held", async () => {
+    const { set } = await page()
+    press()
+    set({ blocks: viewsOf({ one: DONE }) })
+    expect(press({ repeat: true })).toBe(true)
+    expect(focused()).toBe(frame("one"))
+    press()
+    expect(focused()).toBe(frame("two"))
+  })
+
+  it.each(["dialog", "alertdialog", "menu"])("does nothing while a %s is open", async (role) => {
+    await page()
+    const open = document.body.appendChild(document.createElement("div"))
+    open.setAttribute("role", role)
+    press()
+    expect(focused()).toBe(document.body)
+    open.dataset["state"] = "closed"
+    press()
+    expect(focused()).toBe(frame("one"))
+  })
+
+  it("does nothing while the palette is open", async () => {
+    const { commands } = await page()
+    act(() => commands.setPalette(true))
+    await waitFor(() => expect(focused()).toBe(screen.getByRole("combobox")))
+    press()
+    expect(focused()).toBe(screen.getByRole("combobox"))
+  })
+})
+
+describe("the palette's Go to Next Step", () => {
+  it("is listed with its shortcut, and runs once the palette is gone, so the step keeps the focus", async () => {
+    const { commands } = await page()
+    const user = userEvent.setup()
+    act(() => menu().focus())
+    act(() => commands.setPalette(true))
+    await waitFor(() => expect(focused()).toBe(screen.getByRole("combobox")))
+    const row = screen.getByRole("option", { name: /Go to Next Step/ })
+    expect(row.textContent).toBe("Go to Next StepCtrl+J")
+    await user.click(row)
+    await waitFor(() => expect(focused()).toBe(frame("one")))
+    await act(() => Bun.sleep(50))
+    expect(focused()).toBe(frame("one"))
+  })
+})
+
+describe("a button of the header that goes away with the focus", () => {
+  const button = (name: RegExp) => screen.getByRole("button", { name })
+
+  it("hands it to the one after it: failed, what can't run, the session, then Next step and Menu", async () => {
+    const broken = {
+      _tag: "Misconfigured",
+      index: 2,
+      tag: "Step",
+      block: "Step",
+      class: "task",
+      id: "three",
+      step: true,
+      span: SPAN,
+      errors: [
+        {
+          _tag: "ConfigError",
+          code: "badProp",
+          message: "broken",
+          location: { file: RUNBOOK, span: SPAN },
+        },
+      ],
+    }
+    const withBroken = Schema.decodeUnknownSync(DocumentView)({
+      ...Schema.encodeSync(DocumentView)(DOCUMENT),
+      blocks: [...Schema.encodeSync(DocumentView)(DOCUMENT).blocks.slice(0, 2), broken],
+    })
+    const { set } = await page({ ...READ, document: withBroken, blocks: viewsOf({ one: FAILED }) })
+    act(() => button(/^1 failed/).focus())
+    set({ blocks: viewsOf() })
+    await waitFor(() => expect(focused()).toBe(button(/^1 can't run/)))
+    set({ document: DOCUMENT })
+    await waitFor(() => expect(focused()).toBe(button(/^Session /)))
+    act(() => next()!.focus())
+    set({ blocks: viewsOf({ one: DONE, two: DONE, three: DONE }) })
+    await waitFor(() => expect(focused()).toBe(menu()))
+  })
+
+  it("leaves the focus alone where it was somewhere else", async () => {
+    const { set } = await page()
+    act(() => frame("one").querySelector("button")!.focus())
+    const at = focused()
+    set({ blocks: viewsOf({ one: DONE, two: DONE, three: DONE }) })
+    await act(() => Bun.sleep(20))
+    expect(focused()).toBe(at)
+  })
+})

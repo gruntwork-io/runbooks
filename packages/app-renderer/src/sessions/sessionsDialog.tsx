@@ -7,6 +7,7 @@ import type {
   SavedSessionSummary,
   SessionId,
   SessionSummary,
+  StepProgress,
   StopCheck,
 } from "@runbooks/core/protocol"
 import { markedOneLine, stopAsk } from "@runbooks/core/protocol"
@@ -15,6 +16,8 @@ import { Button } from "@runbooks/ui/button"
 import { DialogDescription, DialogHeader, DialogTitle } from "@runbooks/ui/dialog"
 import { FIND_IGNORE } from "../find/matches.ts"
 import { ignoreHeldKey } from "../heldKey.ts"
+import { progressText } from "../progress.tsx"
+import { hostPlatform } from "../system/pathCopying.ts"
 import { ago } from "./ago.ts"
 import { focusRecentPlace, recentPlaceOf } from "./recentSessions.tsx"
 import type { SessionRequests } from "./requests.ts"
@@ -46,6 +49,12 @@ const BIN_TITLES: Readonly<Record<RowState, string>> = {
   closed: "Delete session",
 }
 
+const savedProgressText = ({ done, total, cantRun, next }: StepProgress): string => {
+  const count = progressText({ done, total })
+  if (cantRun > 0) return `${count} · ${cantRun} can't run`
+  return next === undefined ? count : `${count} · next: ${next}`
+}
+
 type Stopping =
   | {
       readonly _tag: "Switch"
@@ -71,7 +80,7 @@ export function Sessions({
   const [stopping, setStopping] = useState<Stopping | undefined>(undefined)
   const [switching, setSwitching] = useState<SessionId | undefined>(undefined)
   const [said, setSaid] = useState<string | undefined>(undefined)
-  const [resetSaid, setResetSaid] = useState<string | undefined>(undefined)
+  const [problem, setProblem] = useState<string | undefined>(undefined)
   const [leaving, setLeaving] = useState<ReadonlySet<SessionId>>(new Set<SessionId>())
   const recentPlace = useRef<number | undefined>(undefined)
   const asked = useRef(0)
@@ -103,7 +112,9 @@ export function Sessions({
     beingReplaced.current = replacing
     const at = asked.current
     const from = document.activeElement
+    const inList = open
     setSaid(undefined)
+    setProblem(undefined)
     setSwitching(target.session)
     const ask = Effect.gen(function* () {
       if (!stop && replacing !== undefined) {
@@ -120,11 +131,12 @@ export function Sessions({
             return onOpened(result.session)
           }
           if (beingReplaced.current === replacing) beingReplaced.current = undefined
-          if (at !== asked.current) return
+          if (inList && at !== asked.current) return
           setSwitching(undefined)
           if (typeof result === "string")
             return setStopping({ _tag: "Switch", target, from, check: result })
-          setSaid(result.message)
+          if (inList) setSaid(result.message)
+          else setProblem(result.message)
         }),
       ),
     )
@@ -149,7 +161,7 @@ export function Sessions({
     if (current === undefined || beingReplaced.current === current.session) return
     const { session } = current
     beingReplaced.current = session
-    setResetSaid(undefined)
+    setProblem(undefined)
     const ask = Effect.gen(function* () {
       if (!stop) {
         const check = yield* scriptRunning(engine, session)
@@ -164,13 +176,14 @@ export function Sessions({
             return onOpened(result.session)
           if (beingReplaced.current === session) beingReplaced.current = undefined
           if (typeof result === "string") return setStopping({ _tag: "Reset", check: result })
-          setResetSaid(result.message)
+          setProblem(result.message)
         }),
       ),
     )
   }
 
   useEffect(() => requests.onResetSession(() => reset(false)))
+  useEffect(() => requests.onOpenSession((target) => switchTo(target, false)))
 
   const confirm =
     stopping === undefined ? null : (
@@ -187,14 +200,14 @@ export function Sessions({
 
   return (
     <>
-      {resetSaid === undefined ? null : (
+      {problem === undefined ? null : (
         <div role="alert" className="sessions-reset-problem">
-          <p>{resetSaid}</p>
+          <p>{problem}</p>
           <button
             type="button"
             className="session-notice-dismiss"
             aria-label="Dismiss"
-            onClick={() => setResetSaid(undefined)}
+            onClick={() => setProblem(undefined)}
           >
             <X aria-hidden />
           </button>
@@ -256,6 +269,7 @@ function SessionsList({
   const [confirming, setConfirming] = useState<SessionId | undefined>(undefined)
   const [removing, setRemoving] = useState<SessionId | undefined>(undefined)
   const live = useRef(true)
+  const labels = useId()
   const filter = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const moving = useRef<{ readonly to: FocusTarget | undefined } | undefined>(undefined)
@@ -280,7 +294,7 @@ function SessionsList({
   useEffect(() => {
     live.current = true
     Effect.runFork(
-      Effect.flatMap(listing(engine), (result) =>
+      Effect.flatMap(listing(engine, true), (result) =>
         Effect.sync(() => {
           if (!live.current) return
           if ("_tag" in result) return onSay(result.message)
@@ -323,7 +337,7 @@ function SessionsList({
       <DialogHeader>
         <DialogTitle>Sessions</DialogTitle>
         <DialogDescription>
-          Open a saved session to pick up where it left off, or delete one you no longer need.
+          Choose a session to go on with it. Each one keeps its progress and files.
         </DialogDescription>
       </DialogHeader>
       <input
@@ -332,7 +346,7 @@ function SessionsList({
         className="sessions-filter"
         value={query}
         onChange={(event) => setQuery(event.target.value)}
-        placeholder="Filter by session name or runbook"
+        placeholder="Filter by runbook or session name"
         aria-label="Filter sessions"
       />
       {said === undefined ? null : (
@@ -352,11 +366,26 @@ function SessionsList({
         ) : groups.length === 0 ? (
           <p className="sessions-quiet wrap-anywhere">No sessions match {query.trim()}.</p>
         ) : (
-          groups.map((group) => (
-            <section key={group.path} aria-label={markedOneLine(group.path)}>
-              <h3 className="sessions-runbook" title={markedOneLine(group.path)}>
-                {markedOneLine(group.path)}
+          groups.map((group, at) => (
+            <section
+              key={group.path}
+              role="group"
+              aria-labelledby={`${labels}-title-${at} ${labels}-path-${at}`}
+            >
+              <h3
+                id={`${labels}-title-${at}`}
+                className="sessions-runbook"
+                title={markedOneLine(group.title)}
+              >
+                {markedOneLine(group.title)}
               </h3>
+              <p
+                id={`${labels}-path-${at}`}
+                className="sessions-path"
+                title={markedOneLine(group.path)}
+              >
+                <bdi dir="ltr">{markedOneLine(group.path)}</bdi>
+              </p>
               <ul>
                 {group.sessions.map((session) => (
                   <SessionRow
@@ -420,7 +449,10 @@ function SessionRow({
   readonly onConfirm: () => void
   readonly onCancel: () => void
 }) {
-  const { name, finishedAt, runbookFound } = session
+  const { name, finishedAt, runbookFound, progress } = session
+  const line = progress === undefined ? name : markedOneLine(savedProgressText(progress))
+  const used = ago(DateTime.toEpochMillis(session.usedAt), now)
+  const bin = hostPlatform() === "win32" ? "Recycle Bin" : "Trash"
   const tag = TAGS[state]
   const question = useId()
   const waiting = "aria-disabled:pointer-events-none aria-disabled:[&>svg]:opacity-40"
@@ -433,7 +465,7 @@ function SessionRow({
         onClick={onSwitch}
       >
         <span className="sessions-row-name">
-          <span>{name}</span>
+          <span title={line}>{line}</span>
           {tag === undefined ? null : <span className="sessions-badge">{tag}</span>}
           {finishedAt === undefined ? null : (
             <span className="sessions-badge sessions-badge-finished">
@@ -449,15 +481,29 @@ function SessionRow({
           ) : null}
         </span>
         <span className="sessions-row-used">
-          Used {ago(DateTime.toEpochMillis(session.usedAt), now)}
+          {progress === undefined ? (
+            `Used ${used}`
+          ) : (
+            <>
+              <span className="sessions-row-session" title={name}>
+                {name}
+              </span>
+              <span>{` · used ${used}`}</span>
+            </>
+          )}
         </span>
         {state !== "closed" || runbookFound ? null : (
-          <span className="sessions-row-gone">Its runbook is gone, so it can't be opened.</span>
+          <span className="sessions-row-gone">
+            Can't open: {markedOneLine(session.path)} isn't there any more.
+          </span>
         )}
       </button>
       {confirming ? (
         <span className="sessions-row-confirm">
-          <span id={question}>Delete it? Its files go to the trash.</span>
+          <span id={question}>
+            Delete {name}? Its files and cloned repositories go to the {bin}. Its progress and
+            sign-ins are deleted for good.
+          </span>
           <button
             type="button"
             className={`sessions-icon sessions-icon-delete aria-disabled:bg-destructive-fill/40 ${waiting}`}

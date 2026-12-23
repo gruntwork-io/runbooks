@@ -135,7 +135,7 @@ const snippet = defineDisplay({
   effects: [],
   viewData: {
     schema: RenderedFile,
-    does: "render the file its template shows",
+    does: "fill in a template from the runbook and show the result",
     templates: (p) => [p.file ?? "snippet.txt", p.text],
     read: (p, input) => renderedFile(p.file ?? "snippet.txt", p.text, input),
   },
@@ -159,7 +159,7 @@ const render = defineTask({
   ],
   viewData: {
     schema: RenderedFile,
-    does: "render the file its template shows",
+    does: "fill in a template from the runbook and show the result",
     templates: (p) => [p.file, p.template],
     read: (p, input) => renderedFile(p.file, p.template, input),
   },
@@ -412,7 +412,7 @@ const picker = defineForm({
     Effect.succeed(toyFormSpec([{ name: "path", type: "string", sensitive: p.secret ?? false }])),
   viewData: {
     schema: PickerData,
-    does: "list the folders under its root folder",
+    does: "list folders in the runbook's folder, or in a repository it uses",
     read: (p, input) =>
       Effect.gen(function* () {
         const base =

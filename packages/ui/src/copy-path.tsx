@@ -5,6 +5,7 @@ import {
   type MouseEvent,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react"
@@ -25,15 +26,26 @@ export const PathCopyingContext = createContext<PathCopying>(() => ({
 
 const FEEDBACK = { notCopiedForMs: 6000 } as const
 
+/** Copies the path as a shell reads it, or says why it can't be written so and what to do. */
+export function copyShellForm(
+  form: ShellForm,
+  copy: (word: string) => void,
+  notCopied: (reason: string) => void,
+  toDo = "Right-click and choose Copy path.",
+): void {
+  if (form._tag === "Word") copy(form.word)
+  else notCopied(`${form.reason}. ${toDo}`)
+}
+
 const MENU_ITEM =
-  "w-full cursor-pointer rounded-sm px-2 py-1.5 text-left text-sm whitespace-nowrap hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground focus-visible:outline-hidden"
+  "w-full cursor-pointer rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground focus-visible:outline-hidden"
 
 interface Place {
   readonly top: number
   readonly left: number
 }
 
-function PathMenu({
+export function PathMenu({
   place,
   onAsWritten,
   onForShell,
@@ -45,8 +57,18 @@ function PathMenu({
   readonly onClose: (refocus: boolean) => void
 }) {
   const list = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const menu = list.current
+    if (menu === null) return
+    // By how far it sticks out, as an ancestor can be what `fixed` is measured from.
+    const { right, bottom } = menu.getBoundingClientRect()
+    const past = { right: right - window.innerWidth + 4, bottom: bottom - window.innerHeight + 4 }
+    if (past.right > 0) menu.style.left = `${place.left - past.right}px`
+    if (past.bottom > 0) menu.style.top = `${place.top - past.bottom}px`
+  }, [place.left, place.top])
+  // Once, so that a caller drawn again leaves the focus on the row it has reached.
+  useEffect(() => list.current?.querySelector("button")?.focus(), [])
   useEffect(() => {
-    list.current?.querySelector("button")?.focus()
     const outside = (event: Event) => {
       if (!(event.target instanceof Node && list.current?.contains(event.target) === true))
         onClose(false)
@@ -86,7 +108,7 @@ function PathMenu({
       aria-label="Copy path"
       onKeyDown={move}
       style={{ top: place.top, left: place.left }}
-      className="fixed z-50 flex flex-col gap-0.5 rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
+      className="fixed z-50 flex w-max max-w-[calc(100vw-8px)] flex-col gap-0.5 rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
     >
       <button type="button" role="menuitem" className={MENU_ITEM} onClick={onAsWritten}>
         Copy path
@@ -98,7 +120,7 @@ function PathMenu({
   )
 }
 
-const askedForMenu = (event: KeyboardEvent): boolean =>
+export const askedForMenu = (event: KeyboardEvent): boolean =>
   event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")
 
 /** A click copies the path as a shell reads it, or runs `onPress`. A right-click, the menu key or Shift+F10 offers both copies. */
@@ -129,8 +151,7 @@ export function CopyPath({
   const form = shellForm(path)
   const copyForShell = () => {
     setMenu(undefined)
-    if (form._tag === "Word") void copy(form.word)
-    else notCopied(`${form.reason}. Right-click and choose Copy path.`)
+    copyShellForm(form, (word) => void copy(word), notCopied)
   }
   const copyAsWritten = () => {
     setMenu(undefined)

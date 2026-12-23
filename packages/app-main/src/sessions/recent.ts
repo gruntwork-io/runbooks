@@ -1,5 +1,5 @@
 import type { BrowserWindow, MessageBoxOptions, MessageBoxReturnValue } from "electron"
-import { Effect, type Queue } from "effect"
+import { Effect, FiberSet, type Queue, type Scope, Semaphore } from "effect"
 import { RecentSessions } from "@runbooks/core/domain/system/recentSessions"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { isContainedIn } from "@runbooks/core/path-validation"
@@ -52,6 +52,49 @@ export function makeRecentChanges(
     },
   }
 }
+
+export interface ListedForMenu {
+  readonly shown: Promise<void>
+  readonly recents: Pick<RecentChanges, "onChange">
+  readonly listed: (sessions: ReadonlyArray<SavedSessionSummary>) => void
+  readonly log: (line: string) => void
+}
+
+/** Lists without titles until the window is shown: reading them may stop on a keychain prompt. */
+export const keepRecentSessionsListed = (
+  client: EngineClient,
+  { shown, recents, listed, log }: ListedForMenu,
+): Effect.Effect<void, never, Scope.Scope> =>
+  Effect.gen(function* () {
+    const run = yield* FiberSet.makeRuntimePromise()
+    const oneAtATime = yield* Semaphore.make(1)
+    let details = false
+    const refresh = oneAtATime.withPermits(1)(
+      Effect.suspend(() => client.ListSavedSessions(details ? { details } : {})).pipe(
+        Effect.flatMap(({ sessions }) => Effect.sync(() => listed(sessions))),
+        Effect.catch((error) =>
+          Effect.sync(() =>
+            log(`Runbooks could not list the recent sessions for its menu: ${errorMessage(error)}`),
+          ),
+        ),
+      ),
+    )
+    yield* Effect.acquireRelease(
+      Effect.sync(() => recents.onChange(() => void run(refresh))),
+      (stop) => Effect.sync(stop),
+    )
+    void run(refresh)
+    void run(
+      Effect.promise(() => shown).pipe(
+        Effect.andThen(
+          Effect.suspend(() => {
+            details = true
+            return refresh
+          }),
+        ),
+      ),
+    )
+  })
 
 export interface OpenRecentOptions {
   readonly window: BrowserWindow

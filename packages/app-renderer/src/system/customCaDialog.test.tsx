@@ -221,6 +221,21 @@ describe("the Custom CA Certificate dialog", () => {
     expect(screen.queryByRole("dialog")).toBeNull()
   })
 
+  it("keeps its buttons below what scrolls, with the focus on Done each time it opens", async () => {
+    const { opener } = opened([{ certificates: [] }])
+    const done = () => screen.getByRole("button", { name: "Done" })
+    for (let opening = 0; opening < 2; opening++) {
+      await until(() => document.activeElement === done())
+      const body = screen.getByRole("dialog").querySelector('[data-slot="dialog-body"]')!
+      expect(body.contains(screen.getByRole("heading"))).toBe(true)
+      expect(body.contains(done())).toBe(false)
+      expect(body.contains(screen.getByRole("button", { name: "Choose File…" }))).toBe(false)
+      act(() => opener.close())
+      await until(() => screen.queryByRole("dialog") === null)
+      act(() => opener.open())
+    }
+  })
+
   it("opens when the window runs the menu's customCa command", () => {
     const main = fakeMain(() => ({ certificates: [] }))
     const scope = Effect.runSync(Scope.make())

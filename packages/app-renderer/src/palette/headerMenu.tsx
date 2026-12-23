@@ -1,5 +1,5 @@
-import { ChevronDown, ListChecks, SquareTerminal, Zap } from "lucide-react"
-import { useEffect, useRef, useSyncExternalStore } from "react"
+import { ChevronDown, ListChecks, Menu, SquareTerminal, Zap } from "lucide-react"
+import { type RefObject, useEffect, useRef, useSyncExternalStore } from "react"
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -25,12 +25,33 @@ import {
 import { shortcutOf } from "./shortcut.ts"
 import type { WindowCommands } from "./windowCommands.ts"
 
+/** A row's command runs once its menu has closed and the focus is back on the menu's button. */
+export function useAfterClose(button: RefObject<HTMLButtonElement | null>, open: boolean) {
+  const then = useRef<(() => void) | undefined>(undefined)
+  useEffect(() => {
+    if (open) then.current = undefined
+  }, [open])
+  return {
+    later: (run: () => void) => {
+      then.current = run
+    },
+    onCloseAutoFocus: (event: Event) => {
+      const run = then.current
+      if (run === undefined) return
+      then.current = undefined
+      event.preventDefault()
+      button.current?.focus({ preventScroll: true })
+      run()
+    },
+  }
+}
+
 export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) {
   const open = useSyncExternalStore(commands.menu.subscribe, commands.menu.get)
   const settings = useSyncExternalStore(commands.settings.subscribe, commands.settings.get)
   const published = useSyncExternalStore(commands.published.subscribe, commands.published.get)
-  const afterClose = useRef<(() => void) | undefined>(undefined)
   const button = useRef<HTMLButtonElement>(null)
+  const after = useAfterClose(button, open)
   const themes = useRef<HTMLDivElement>(null)
   const themeAsked = useSyncExternalStore(commands.themeAsked.subscribe, commands.themeAsked.get)
   const theme = settings?.theme
@@ -56,37 +77,25 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
     zoomPercent === 100 ? undefined : all.find((action) => action.id === "actualSize")
   return (
     <DropdownMenu modal={false} open={open} onOpenChange={commands.setMenu}>
-      <DropdownMenuTrigger className="header-menu" ref={button}>
-        Menu
-        <ChevronDown className="size-4" />
+      <DropdownMenuTrigger className="header-menu" ref={button} aria-label="Menu">
+        <span className="header-menu-word">Menu</span>
+        <ChevronDown aria-hidden className="header-menu-caret size-4" />
+        <span className="header-menu-icon" title="Menu">
+          <Menu aria-hidden />
+        </span>
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
         className="max-w-[100vw] max-[15rem]:**:data-[slot=dropdown-menu-shortcut]:hidden"
-        onCloseAutoFocus={(event) => {
-          const then = afterClose.current
-          if (then === undefined) return
-          afterClose.current = undefined
-          event.preventDefault()
-          button.current?.focus({ preventScroll: true })
-          then()
-        }}
+        onCloseAutoFocus={after.onCloseAutoFocus}
       >
-        <DropdownMenuItem
-          onSelect={() => {
-            afterClose.current = () => commands.setPalette(true)
-          }}
-        >
+        <DropdownMenuItem onSelect={() => after.later(() => commands.setPalette(true))}>
           <SquareTerminal className="size-4" />
           Command Palette…
           <DropdownMenuShortcut>{shortcutOf("K")}</DropdownMenuShortcut>
         </DropdownMenuItem>
         {actualSize === undefined ? null : (
-          <DropdownMenuItem
-            onSelect={() => {
-              afterClose.current = actualSize.run
-            }}
-          >
+          <DropdownMenuItem onSelect={() => after.later(actualSize.run)}>
             <actualSize.icon className="size-4 max-[15rem]:hidden" />
             {actualSize.label}
             <DropdownMenuShortcut>{actualSize.shortcut}</DropdownMenuShortcut>
@@ -102,9 +111,7 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
                   <DropdownMenuItem
                     key={id}
                     disabled={disabled === true}
-                    onSelect={() => {
-                      afterClose.current = run
-                    }}
+                    onSelect={() => after.later(run)}
                   >
                     <Icon className="size-4" />
                     {label}

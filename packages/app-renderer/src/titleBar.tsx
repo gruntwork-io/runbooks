@@ -1,43 +1,58 @@
-import { Effect } from "effect"
-import { Copy, FileText } from "lucide-react"
-import { type ReactNode, useEffect } from "react"
+import { type CSSProperties, type ReactNode, useEffect, useSyncExternalStore } from "react"
 import {
   type DocumentView,
   type EngineClient,
   markedOneLine,
   type SessionSummary,
 } from "@runbooks/core/protocol"
-import { CopyPath } from "@runbooks/ui/copy-path"
+import { ContentsShortcut, HeaderContents, HeaderContentsButton } from "./contents/contentsMenu.tsx"
+import { FilesButton } from "./files/filesButton.tsx"
 import { FIND_IGNORE } from "./find/matches.ts"
 import { useDocument } from "./following.ts"
 import { Logo } from "./logo.tsx"
+import { NextStep } from "./nextStep.tsx"
 import { HeaderMenu } from "./palette/headerMenu.tsx"
 import { onMac } from "./palette/shortcut.ts"
-import { ProgressBar, ProgressCount, StepPlace, useProgress } from "./progress.tsx"
+import { Problems, ProgressBar, ProgressCount, StepPlace, useProgress } from "./progress.tsx"
 import { ScriptText } from "./scriptText.tsx"
 import type { WindowCommands } from "./palette/windowCommands.ts"
-import { CopyButton } from "./sessions/copyButton.tsx"
 import { useSessionName } from "./sessions/following.ts"
-import { OpenFolderButton } from "./sessions/openFolderButton.tsx"
 import type { SessionRequests } from "./sessions/requests.ts"
-import { SessionName } from "./sessions/sessionName.tsx"
+import { SessionMenu } from "./sessions/sessionMenu.tsx"
 
 const APP_TITLE = "Gruntwork Runbooks"
 
 export function TitleBar({
   commands,
   children,
+  right,
+  below,
 }: {
   readonly commands: WindowCommands
   readonly children?: ReactNode
+  readonly right?: ReactNode
+  readonly below?: ReactNode
 }) {
+  const zoomPercent = useSyncExternalStore(commands.zoomPercent.subscribe, commands.zoomPercent.get)
   return (
-    <header className="app-header" {...FIND_IGNORE}>
-      <Logo className="app-logo" />
-      {children}
-      <div className="title-bar-menu" data-mac={onMac() ? "" : undefined}>
-        <HeaderMenu commands={commands} />
+    <header
+      className="app-header"
+      data-mac={onMac() ? "" : undefined}
+      // macOS draws the window's buttons over the page, and they don't zoom with it.
+      style={{ "--zoom-percent": zoomPercent } as CSSProperties}
+      {...FIND_IGNORE}
+    >
+      <div className="title-bar-row">
+        <div className="title-bar-left">
+          <Logo className="app-logo" />
+          {children}
+        </div>
+        <div className="title-bar-right">
+          {right}
+          <HeaderMenu commands={commands} />
+        </div>
       </div>
+      {below}
     </header>
   )
 }
@@ -49,7 +64,7 @@ interface RunbookName {
   readonly tooltip: string
 }
 
-function runbookNameOf(title: string | undefined, file: string): RunbookName | undefined {
+export function runbookNameOf(title: string | undefined, file: string): RunbookName | undefined {
   const folder = folderName(file)
   if (title !== undefined && title.trim() !== "")
     return {
@@ -64,14 +79,16 @@ function runbookNameOf(title: string | undefined, file: string): RunbookName | u
 }
 
 const windowTitleOf = (session: string, runbook: RunbookName | undefined): string =>
-  [session, ...(runbook === undefined ? [] : [markedOneLine(runbook.name)]), APP_TITLE].join(" - ")
+  `${runbook === undefined ? session : `${markedOneLine(runbook.name)} (${session})`} - ${APP_TITLE}`
 
 export function RunbookTitle({
+  commands,
   engine,
   session,
   document: opened,
   requests,
 }: {
+  readonly commands: WindowCommands
   readonly engine: EngineClient
   readonly session: SessionSummary
   readonly document: DocumentView
@@ -79,54 +96,52 @@ export function RunbookTitle({
 }) {
   const name = useSessionName() ?? session.name
   const progress = useProgress(opened)
-  const runbook = runbookNameOf((useDocument() ?? opened).title, session.path)
+  const document = useDocument() ?? opened
+  const runbook = runbookNameOf(document.title, session.path)
   const title = windowTitleOf(name, runbook)
   useEffect(() => {
-    const before = document.title
-    document.title = title
+    const before = globalThis.document.title
+    globalThis.document.title = title
     return () => {
-      document.title = before
+      globalThis.document.title = before
     }
   }, [title])
   return (
-    <>
-      <div className="title-bar-center">
-        {runbook === undefined ? null : (
-          <div className="title-bar-runbook">
-            <CopyPath
-              path={session.path}
-              shown={markedOneLine(session.path)}
-              label="Copy runbook path"
-              icon={FileText}
-              className="session-copy"
-            />
-            <span
-              className="title-bar-runbook-name"
-              title={runbook.tooltip}
-              data-testid="runbook-name"
-            >
-              <ScriptText text={runbook.name} oneLine />
-            </span>
-            <span aria-hidden className="title-bar-divider" />
-          </div>
-        )}
-        <span className="title-bar-session-label">Session</span>
-        <CopyButton what="session name" icon={Copy} text={Effect.succeed(name)} />
-        <SessionName
-          engine={engine}
-          session={session.session}
-          name={name}
-          onRenameRequest={requests.onRenameSession}
-        />
-        <OpenFolderButton engine={engine} session={session.session} />
-        {progress.total === 0 ? null : (
-          <div className="title-bar-steps">
-            <ProgressCount progress={progress} />
-          </div>
-        )}
-        <StepPlace progress={progress} />
-      </div>
-      {progress.total === 0 ? null : <ProgressBar progress={progress} />}
-    </>
+    <TitleBar
+      commands={commands}
+      right={
+        <>
+          <NextStep document={document} progress={progress} />
+          <FilesButton commands={commands} />
+          <ContentsShortcut />
+        </>
+      }
+      below={
+        <>
+          <StepPlace progress={progress} />
+          {progress.total === 0 ? null : <ProgressBar progress={progress} />}
+        </>
+      }
+    >
+      {runbook === undefined ? null : (
+        <span className="title-bar-runbook-name" title={runbook.tooltip} data-testid="runbook-name">
+          <ScriptText text={runbook.name} oneLine />
+        </span>
+      )}
+      {progress.total === 0 ? (
+        <HeaderContentsButton />
+      ) : (
+        <ProgressCount progress={progress} within={HeaderContents} />
+      )}
+      <Problems progress={progress} />
+      <SessionMenu
+        commands={commands}
+        engine={engine}
+        session={session.session}
+        name={name}
+        path={session.path}
+        requests={requests}
+      />
+    </TitleBar>
   )
 }

@@ -1,6 +1,5 @@
 import type {
   Approval,
-  BlockStatus,
   BlockSummary,
   BlockView,
   DocumentBlock,
@@ -11,22 +10,6 @@ import type {
 
 type Shown = BlockSummary | BlockView
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
-
-export function statusOf(shown: Shown | undefined): BlockStatus | undefined {
-  if (shown === undefined) return undefined
-  switch (shown.class) {
-    case "display":
-      return undefined
-    case "form":
-    case "task":
-    case "credential":
-      return shown.status
-    default: {
-      const unhandled: never = shown
-      throw new Error(`The window has no status of ${JSON.stringify(unhandled)}.`)
-    }
-  }
-}
 
 export function runNeedsInputOf(shown: Shown | undefined): boolean {
   if (shown === undefined) return false
@@ -103,6 +86,22 @@ export function pageOf(block: DocumentBlock): Page | undefined {
     default: {
       const unhandled: never = block
       throw new Error(`The window has no page of ${JSON.stringify(unhandled)}.`)
+    }
+  }
+}
+
+/** Whether a heading inside the block is the runbook's own, not a part of a step. */
+export function holdsSections(block: DocumentBlock): boolean {
+  switch (block.class) {
+    case "display":
+      return true
+    case "form":
+    case "task":
+    case "credential":
+      return false
+    default: {
+      const unhandled: never = block
+      throw new Error(`The window has no sections of ${JSON.stringify(unhandled)}.`)
     }
   }
 }

@@ -12,7 +12,6 @@ import { FollowingContext, followingOf } from "./following.ts"
 import { makeRunLogStore, RunLogContext } from "./logs/runLog.ts"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
 import { FilesSplit } from "./files/filesPanel.tsx"
-import { FindBar } from "./find/findBar.tsx"
 import type { SessionLogs } from "./logs/commands.ts"
 import { CommandPalette } from "./palette/palette.tsx"
 import { useShortcut } from "./palette/shortcut.ts"
@@ -23,6 +22,8 @@ import {
 } from "./palette/windowCommands.ts"
 import { type Place, takePlace } from "./place.ts"
 import { Runbook } from "./runbook.tsx"
+import { RunbookFileContext, showRunbookFile } from "./runbookFile.ts"
+import { RunbookColumn } from "./runbookColumn.tsx"
 import { OpenedNotice } from "./sessions/notices.tsx"
 import type { SessionRequests } from "./sessions/requests.ts"
 import { Sessions } from "./sessions/sessionsDialog.tsx"
@@ -33,6 +34,7 @@ import { hostPlatform, pathCopying } from "./system/pathCopying.ts"
 import { followWindowCommands } from "./system/windowCommands.ts"
 import { RunbookTitle, TitleBar } from "./titleBar.tsx"
 import type { SessionTrust } from "./trustCommands.ts"
+import { makeStore } from "./store.ts"
 import { Welcome } from "./welcome.tsx"
 
 type Shown =
@@ -83,6 +85,7 @@ export function App({
   const [pathsCopied] = useState(() => pathCopying(hostPlatform()))
   const [pathNotice] = useState(() => pathNoticeOf(engine))
   const [launchNotice] = useState(() => firstLaunchNoticeOf(engine))
+  const [findWords] = useState(() => makeStore(""))
   useEffect(() => {
     const fiber = Effect.runFork(
       Effect.flatMap(ask(engine), (next) =>
@@ -135,6 +138,7 @@ export function App({
               openFromUrl={openFromUrl}
               onOpened={onOpened}
               version={version}
+              findWords={findWords}
             />
           ) : (
             <>
@@ -152,11 +156,11 @@ export function App({
                   openFromUrl={openFromUrl}
                   onOpened={onOpened}
                   version={version}
+                  findWords={findWords}
                 />
               </main>
             </>
           )}
-          <FindBar />
           <CommandPalette commands={commands} />
           <OpenFromUrlDialog engine={engine} commands={commands} />
         </div>
@@ -189,6 +193,7 @@ function Content({
   openFromUrl,
   onOpened,
   version,
+  findWords,
 }: {
   readonly engine: EngineClient
   readonly shown: Shown
@@ -199,6 +204,7 @@ function Content({
   readonly openFromUrl: () => void
   readonly onOpened: () => void
   readonly version: string
+  readonly findWords: ReturnType<typeof makeStore<string>>
 }) {
   switch (shown._tag) {
     case "Asking":
@@ -226,6 +232,7 @@ function Content({
           sessions={sessions}
           notice={notice}
           requests={requests}
+          findWords={findWords}
         />
       )
     case "Failed":
@@ -247,6 +254,7 @@ function Followed({
   sessions,
   notice,
   requests,
+  findWords,
 }: {
   readonly engine: EngineClient
   readonly session: SessionSummary
@@ -257,6 +265,7 @@ function Followed({
   readonly sessions: ReactNode
   readonly notice: ReactNode
   readonly requests: SessionRequests
+  readonly findWords: ReturnType<typeof makeStore<string>>
 }) {
   const [following] = useState(() => followingOf(engine, session.session, { document, settings }))
   const [runLogs] = useState(() => makeRunLogStore(engine, session.session, following.live))
@@ -267,20 +276,32 @@ function Followed({
     forget: following.forgetTrust,
   }))
   usePublished("trust", trust)
+  const [showFile] = useState(() => showRunbookFile(engine, session.session))
   useEffect(() => following.start(), [following])
   return (
     <FollowingContext value={following}>
       <RunLogContext value={runLogs}>
-        <TitleBar commands={commands}>
-          <RunbookTitle engine={engine} session={session} document={document} requests={requests} />
-        </TitleBar>
+        <RunbookTitle
+          commands={commands}
+          engine={engine}
+          session={session}
+          document={document}
+          requests={requests}
+        />
         <FilesSplit engine={engine} session={session.session}>
-          <main className="app-main">
+          <RunbookColumn findWords={findWords}>
             {sessions}
-            <OpenedNotice name={session.name} requests={requests} />
+            <OpenedNotice
+              name={session.name}
+              session={session.session}
+              document={document}
+              requests={requests}
+            />
             {notice}
-            <Runbook session={session} document={document} place={place} />
-          </main>
+            <RunbookFileContext value={showFile}>
+              <Runbook session={session} document={document} place={place} />
+            </RunbookFileContext>
+          </RunbookColumn>
         </FilesSplit>
       </RunLogContext>
     </FollowingContext>
