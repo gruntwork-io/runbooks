@@ -1,6 +1,6 @@
 import { Effect } from "effect"
 import type { RpcClientError } from "effect/rpc"
-import { Download, FileText, Globe, Loader2, Terminal } from "lucide-react"
+import { Download, FolderOpen, Globe, Loader2, Terminal } from "lucide-react"
 import { type ReactNode, useState } from "react"
 import type { AppCommand, CliInstallError, EngineClient, Forbidden } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
@@ -82,7 +82,7 @@ function AppCommandWay({
 
 export function OpenRunbookWay({ engine }: { readonly engine: EngineClient }) {
   return (
-    <AppCommandWay engine={engine} command="openRunbook" icon={<FileText />}>
+    <AppCommandWay engine={engine} command="openRunbook" icon={<FolderOpen />}>
       <p className="welcome-way-title">Open Runbook</p>
       <p>
         Browse for a runbook file or directory, or press <kbd>&#8984;O</kbd>
