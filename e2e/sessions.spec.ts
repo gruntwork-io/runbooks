@@ -1167,6 +1167,57 @@ test.describe("Saved sessions", () => {
         .map((element) => element.className),
     )
 
+  test("a launch to the start screen decrypts no saved session before its window has been shown", async ({
+    launch,
+  }) => {
+    const service = folderOf("new-service-launch", LAUNCH_RUNBOOK)
+    const launchApp = launcher(launch)
+    const first = await launchApp(terminalDir("project"), [service])
+    try {
+      await expectRunbook(first.page, "Steps")
+      await clickMenuItem(first.app, ["File", "Close Runbook"])
+      await expect(first.page.getByRole("region", { name: "Recent sessions" })).toBeVisible()
+    } finally {
+      await first.app.close()
+    }
+    fs.renameSync(service, `${service}-moved`)
+
+    const second = await launch({
+      defaultUserData: { env: { RUNBOOKS_TEST_TRASH_DIR: trashDir, ...INSECURE_SESSION_KEY } },
+      args: [`--user-data-dir=${userDataDir}`],
+      cwd: terminalDir("project"),
+      beforeStart: (app) =>
+        runInMain(
+          app,
+          ({ BrowserWindow, safeStorage }) => {
+            const drawn: boolean[] = []
+            Object.assign(globalThis, { windowShownAtDecrypt: drawn })
+            const decrypt = safeStorage.decryptString.bind(safeStorage)
+            safeStorage.decryptString = (saved) => {
+              drawn.push(BrowserWindow.getAllWindows().some((window) => window.isVisible()))
+              return decrypt(saved)
+            }
+          },
+          undefined,
+        ),
+    })
+    try {
+      await expect(
+        second.page.getByRole("region", { name: "Open a runbook to get started." }),
+      ).toBeVisible()
+      const shownAtDecrypt = () =>
+        readFromMain(
+          second.app,
+          () => Reflect.get(globalThis, "windowShownAtDecrypt") as boolean[],
+          undefined,
+        )
+      await expect.poll(async () => (await shownAtDecrypt()).length).toBeGreaterThan(0)
+      expect(await shownAtDecrypt()).not.toContain(false)
+    } finally {
+      await second.app.close()
+    }
+  })
+
   test("Switch Session says each runbook's title and how far each session is, also after a restart, and filters by them", async ({
     launch,
   }) => {
