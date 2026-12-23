@@ -66,6 +66,7 @@ export type BehaviourChange =
   | "undeclaredOutputRead"
   | "filesPanelFillsWidth"
   | "clonedTemplate"
+  | "dirPickerRepository"
 
 interface Change {
   readonly before: string
@@ -477,6 +478,12 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "It is a configuration error when the runbook opens, which says to copy the files into the runbook's folder: it names the clone, or says that the address is on the web, absolute or in the output folder",
     unpinned:
       "No baseline fixture reads a template from a clone or has such an address: blocks/template/block.test.ts holds the errors, blocks/template/testdata/cloned runs through `runbooks test`, and e2e/template.spec.ts opens it.",
+  },
+  dirPickerRepository: {
+    before: "A DirPicker names the block whose repository it lists in gitCloneId",
+    after: "It names it in repository, as every other block that works in a repository does",
+    unpinned: "No baseline fixture or old e2e spec has a DirPicker with gitCloneId.",
+    removes: ["DirPicker.gitCloneId"],
   },
 }
 

@@ -23,7 +23,7 @@ The dropdowns list only folders: not files, not symbolic links, and not folders 
 
 ## Props
 
-Write exactly one of `rootDir` and `gitCloneId`, the root: both, or neither, is a configuration error.
+Write exactly one of `rootDir` and `repository`, the root: both, or neither, is a configuration error.
 
 {/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
 
@@ -31,8 +31,8 @@ Write exactly one of `rootDir` and `gitCloneId`, the root: both, or neither, is 
 | --- | --- | --- | --- | --- | --- |
 | `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
 | `title` | `string` | Yes |  | Yes | The block's heading, which it must have: one without it, or with a blank one, is a configuration error. It can read inputs and outputs, as `{{ .inputs.name }}`. |
-| `rootDir` | `string` | No |  | No | The root: a folder relative to the runbook's folder, such as `.` for the runbook's folder itself, or `envs`. An absolute path, or one that leaves the runbook's folder, such as `../shared`, is a configuration error. Write `rootDir` or `gitCloneId`, not both. |
-| `gitCloneId` | `string` | No |  | No | The root: ID of the block whose repository the block lists, such as a GitClone. The block waits until that block has made its repository. Write `rootDir` or `gitCloneId`, not both. |
+| `rootDir` | `string` | No |  | No | The root: a folder relative to the runbook's folder, such as `.` for the runbook's folder itself, or `envs`. An absolute path, or one that leaves the runbook's folder, such as `../shared`, is a configuration error. Write `rootDir` or `repository`, not both. |
+| `repository` | `string` | No |  | No | The root: ID of the block whose repository the block lists, such as a GitClone. The block waits until that block has made its repository. Write `rootDir` or `repository`, not both. |
 | `dirLabels` | `string[]` | No |  | Yes | A label for each dropdown, in order, the root's first, such as `dirLabels={["Environment", "Region"]}`. A dropdown with no label is "Level 1", "Level 2" and so on. There is one dropdown per label, unless `dirLabelsExtra`. |
 | `dirLabelsExtra` | `boolean` | No | `false` | Yes | Whether more dropdowns follow the labelled ones, each "Level N", as deep as the folders go. Without labels, the dropdowns always go as deep as the folders go. |
 | `pathLabel` | `string` | No |  | Yes | A caption over the Path box, such as `Target Path`. |
@@ -94,7 +94,7 @@ A test with no `steps` whose `inputs` don't name the block leaves it as it is, a
 An [AI agent](/commands/mcp/) reads the folders the dropdowns list in `get_block`'s `viewData`, once the session is trusted. Once read, its `data` is one of:
 
 - `{ "_tag": "Folders", "path": "production", "levels": [...] }`: the path the box held when the block listed them, and one level for each dropdown, the root's first. A level is `{ "_tag": "Listed", "folders": ["production", "staging"] }`, with `"truncated": true` when the folder holds more than it lists; `{ "_tag": "Unreadable", "message": "..." }`; or `{ "_tag": "Outside", "message": "..." }` for a folder whose real path leaves the runbook's folder, or the repository.
-- `{ "_tag": "NoRepository" }`: the block `gitCloneId` names hasn't made its repository yet.
+- `{ "_tag": "NoRepository" }`: the block `repository` names hasn't made its repository yet.
 
 When Runbooks keeps no listing, the block says why under its title, and `viewData` says so too, as [the MCP page](/commands/mcp/#tools) lists: such as `TooLarge`, or `SessionFull` when the runbook's other blocks hold all the data a session keeps. A block that says `SessionFull` lists again once its path changes, or in a new session.
 
@@ -105,7 +105,7 @@ The dropdowns mark each character in a name that a reader doesn't see, such as o
 - The user submits the path. Before, each change to the path set `PATH` at once.
 - Typing a path moves the dropdowns to it. Before, they stayed where the user last picked.
 - The path must stay inside the root: an absolute path, or one with a `..` part, is refused. Before, any path the user typed was given to the blocks that read `PATH`.
-- Setting both `rootDir` and `gitCloneId` is a configuration error. Before, `rootDir` was used.
+- `repository` names the block whose repository it lists. Before, the prop was `gitCloneId`, which now gets a warning and is ignored. Setting both `rootDir` and `repository` is a configuration error.
 - `rootDir` is relative to the runbook's folder, and stays inside it. Before, an absolute path also worked when it was inside the runbook's folder, the session's directory or a cloned repository.
 - A folder whose real path leaves the runbook's folder, or the repository, through a symbolic link, isn't listed: its dropdown says so. A folder you may not open says it could not be read.
 - A dropdown lists at most 1,000 folders, and there are at most 32 dropdowns. The names in all the dropdowns come to at most 262,144 characters, each counted as JSON writes it, in quotes and with a control character as six, or with each character a reader doesn't see marked, whichever is longer. Past that, a dropdown lists only its first folders, or none, and says so.

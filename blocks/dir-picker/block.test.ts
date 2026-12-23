@@ -182,6 +182,18 @@ const withSession = <A>(
   )
 }
 
+const problemsOf = (runbook: string) => {
+  const parsed = parseRunbook(
+    runbook,
+    { ...TOY_REGISTRY, DirPicker: dirPicker },
+    { file: RUNBOOK, appVersion: "0.31.0" },
+  )
+  return [
+    ...configErrors(parsed),
+    ...(parsed._tag === "Invalid" ? parsed.warnings : parsed.document.warnings),
+  ]
+}
+
 const errorsOf = (runbook: string): Promise<ReadonlyArray<unknown>> =>
   withSession(runbook, (s) =>
     Effect.succeed(
@@ -262,7 +274,7 @@ describe("DirPicker", () => {
       await fields(
         [
           '<Clone id="repo" url="https://example.com/live.git" />',
-          '<DirPicker title="Pick the environment folder" id="target" gitCloneId="repo" />',
+          '<DirPicker title="Pick the environment folder" id="target" repository="repo" />',
         ].join("\n\n"),
       ),
     ).toEqual([
@@ -441,10 +453,10 @@ describe("DirPicker", () => {
     )
   })
 
-  it("with `gitCloneId`, waits for that block to make its repository", async () => {
+  it("with `repository`, waits for that block to make its repository", async () => {
     const runbook = [
       '<Clone id="repo" url="https://example.com/live.git" />',
-      '<DirPicker title="Pick the environment folder" id="target" gitCloneId="repo" />',
+      '<DirPicker title="Pick the environment folder" id="target" repository="repo" />',
     ].join("\n\n")
     await withSession(runbook, (s) =>
       Effect.gen(function* () {
@@ -461,7 +473,7 @@ describe("DirPicker", () => {
     )
   })
 
-  it("takes one root: `rootDir` or `gitCloneId`, not neither and not both", async () => {
+  it("takes one root: `rootDir` or `repository`, not neither and not both", async () => {
     expect(await errorsOf('<DirPicker title="Pick the environment folder" id="target" />')).toEqual(
       [
         [
@@ -471,7 +483,7 @@ describe("DirPicker", () => {
               "badProp",
               1,
               expect.stringContaining(
-                "set the root to pick a folder in: `rootDir`, a folder in the runbook's folder, or `gitCloneId`",
+                "set the root to pick a folder in: `rootDir`, a folder in the runbook's folder, or `repository`",
               ),
             ],
           ],
@@ -482,13 +494,13 @@ describe("DirPicker", () => {
       await errorsOf(
         [
           '<Clone id="repo" url="https://example.com/live.git" />',
-          '<DirPicker title="Pick the environment folder" id="target" rootDir="." gitCloneId="repo" />',
+          '<DirPicker title="Pick the environment folder" id="target" rootDir="." repository="repo" />',
         ].join("\n\n"),
       ),
     ).toEqual([
       [
         "target",
-        [["badProp", 3, expect.stringContaining("set `rootDir` or `gitCloneId`, not both")]],
+        [["badProp", 3, expect.stringContaining("set `rootDir` or `repository`, not both")]],
       ],
     ])
   })
@@ -594,7 +606,7 @@ describe("DirPicker", () => {
   it("gives its view the repository's folders, once the block that makes it is done", async () => {
     const runbook = [
       '<Clone id="repo" url="https://example.com/live.git" />',
-      '<DirPicker title="Pick the environment folder" id="target" gitCloneId="repo" />',
+      '<DirPicker title="Pick the environment folder" id="target" repository="repo" />',
     ].join("\n\n")
     await withSession(runbook, (s) =>
       Effect.gen(function* () {
@@ -981,40 +993,67 @@ describe("DirPicker", () => {
   })
 
   describe("suggests the repository's id, written as the prop that takes it", () => {
-    const suggestionsOf = (runbook: string): ReadonlyArray<string | undefined> => {
-      const parsed = parseRunbook(
-        runbook,
-        { ...TOY_REGISTRY, DirPicker: dirPicker },
-        {
-          file: RUNBOOK,
-          appVersion: "0.31.0",
-        },
-      )
-      const problems = [
-        ...configErrors(parsed),
-        ...(parsed._tag === "Invalid" ? parsed.warnings : parsed.document.warnings),
-      ]
-      return problems.map((problem) => problem.suggestion)
-    }
+    const suggestionsOf = (runbook: string): ReadonlyArray<string | undefined> =>
+      problemsOf(runbook).map((problem) => problem.suggestion)
     const CLONE = '<Clone id="repo" url="https://example.com/live.git" />'
 
-    it("for a prop of another name that names it, such as `repository`", () => {
+    it("for a prop of another name that names it, such as `gitCloneId`", () => {
       expect(
         suggestionsOf(
-          `${CLONE}\n\n<DirPicker title="Pick a folder" id="target" rootDir="." repository="repo" />`,
+          `${CLONE}\n\n<DirPicker title="Pick a folder" id="target" rootDir="." gitCloneId="repo" />`,
         ),
-      ).toEqual(['gitCloneId="repo"'])
+      ).toEqual(['repository="repo"'])
     })
 
     it("for a prop that names a block that gives no repository, none", () => {
       const [suggestion] = suggestionsOf(
-        '<Run id="repo" command="true" />\n\n<DirPicker title="Pick a folder" id="target" rootDir="." repository="repo" />',
+        '<Run id="repo" command="true" />\n\n<DirPicker title="Pick a folder" id="target" rootDir="." gitCloneId="repo" />',
       )
-      expect(suggestion).not.toBe('gitCloneId="repo"')
+      expect(suggestion).not.toBe('repository="repo"')
     })
   })
 
-  it("refuses a `gitCloneId` that names no block, or one that makes no repository", async () => {
+  describe("a page that still writes `gitCloneId`", () => {
+    const CLONE = '<Clone id="repo" url="https://example.com/live.git" />'
+    const pickerWith = (props: string): string =>
+      `${CLONE}\n\n<DirPicker title="Pick a folder" id="target" ${props} />`
+    const found = (runbook: string): ReadonlyArray<unknown> =>
+      problemsOf(runbook).map(({ code, message, suggestion }) => [code, message, suggestion])
+    const UNKNOWN = [
+      "unknownProp",
+      "<DirPicker> has no `gitCloneId` prop, so it is ignored.",
+      'repository="repo"',
+    ]
+
+    it("has no root without `rootDir`, and is told to write `repository`", () => {
+      expect(found(pickerWith('gitCloneId="repo"'))).toEqual([
+        [
+          "badProp",
+          "the `rootDir` prop of <DirPicker>: set the root to pick a folder in: `rootDir`, a folder in the runbook's folder, or `repository`, the block that makes the repository",
+          undefined,
+        ],
+        UNKNOWN,
+      ])
+      expect(found(pickerWith('repository="repo"'))).toEqual([])
+    })
+
+    it("lists its `rootDir` when it has one, with a warning and no error", async () => {
+      const runbook = pickerWith('rootDir="." gitCloneId="repo"')
+      expect(found(runbook)).toEqual([UNKNOWN])
+      await withSession(
+        runbook,
+        (s) =>
+          Effect.gen(function* () {
+            expect((yield* s.listed("target", "")).levels).toEqual([
+              { _tag: "Listed", folders: ["envs"] },
+            ])
+          }),
+        { "/rb/envs/main.tf": "" },
+      )
+    })
+  })
+
+  it("refuses a `repository` that names no block, or one that makes no repository", async () => {
     const codes = (runbook: string): Promise<ReadonlyArray<unknown>> =>
       withSession(runbook, (s) =>
         Effect.succeed(
@@ -1025,14 +1064,14 @@ describe("DirPicker", () => {
       )
     expect(
       await codes(
-        '<DirPicker title="Pick the environment folder" id="target" gitCloneId="repo" />',
+        '<DirPicker title="Pick the environment folder" id="target" repository="repo" />',
       ),
     ).toEqual([["target", ["missingReference"]]])
     expect(
       await codes(
         [
           '<Run id="repo" command="true" />',
-          '<DirPicker title="Pick the environment folder" id="target" gitCloneId="repo" />',
+          '<DirPicker title="Pick the environment folder" id="target" repository="repo" />',
         ].join("\n\n"),
       ),
     ).toEqual([["target", ["missingCapability"]]])

@@ -3,7 +3,7 @@ title: Migrating from earlier versions
 description: What changes for a runbook written for an earlier version of Runbooks, and what to write instead.
 ---
 
-This version of Runbooks is a rebuild of the app. Every block and prop from earlier versions is still there, and most runbooks open unchanged. Some behavior changes, and some runbooks need edits. This page lists each change, with what to write instead.
+This version of Runbooks is a rebuild of the app. Every block from earlier versions is still there, and every prop but DirPicker's `gitCloneId`, now `repository`. Most runbooks open unchanged. Some behavior changes, and some runbooks need edits. This page lists each change, with what to write instead.
 
 ## Finding what to change
 
@@ -34,7 +34,7 @@ A configuration error stops one block: the runbook opens, and the block shows th
 | [`<style>`, `<link>`, `<meta>` and `<base>` are refused](#style-link-meta-and-base-are-refused) | An error, and the runbook doesn't open |
 | [Blocks that had a default title need one](#blocks-that-had-a-default-title-need-one) | An error on the block |
 | [Scripts declare their outputs](#scripts-declare-their-outputs) | An error on the block that reads an undeclared output |
-| [A block that works in a repository names it](#a-block-that-works-in-a-repository-names-it) | An error on a pull request block or a `target="worktree"` template. A warning on a block whose script reads `$REPO_FILES` |
+| [A block that works in a repository names it](#a-block-that-works-in-a-repository-names-it) | An error on a pull request block, a `target="worktree"` template or a `<DirPicker>` whose only root is `gitCloneId`. A warning on a block whose script reads `$REPO_FILES` |
 | [A template comes from the runbook's folder](#a-template-comes-from-the-runbooks-folder) | An error on the block |
 | [A mistyped block ID is an error](#a-mistyped-block-id-is-an-error) | An error on the block |
 | [A key of a field that isn't a map is an error](#a-key-of-a-field-that-isnt-a-map-is-an-error) | An error on the block |
@@ -122,6 +122,7 @@ Earlier versions had an active repository: the first one a `<GitClone>` added, u
 
 - `<GitPullRequest>`, `<GitHubPullRequest>` and `<GitLabMergeRequest>` need `repository`, on any page, even one with a single repository. Without it, the block has a configuration error. When the page leaves one choice, the error suggests it: the only block that gives a repository, or the only one whose files the window lists (its `showFileTree` isn't `false`). So does the warning for an unknown prop, such as `gitCloneId`, that holds its id.
 - A `<Template>` or `<TemplateInline>` with `target="worktree"` needs `repository`.
+- A `<DirPicker>` names its repository in `repository` too, in place of `gitCloneId`.
 - A `<Command>`, `<Check>` or `<Finish>` that names a repository starts in it, and gets its path in `$REPO_FILES`. In one that names none, `$REPO_FILES` is unset.
 
 `runbooks validate` and the app warn at a block whose script reads `$REPO_FILES` and names no repository, on a page with a block that gives one. They don't read a file the script sources, or another language's spelling, such as PowerShell's `$env:REPO_FILES`.
@@ -533,7 +534,7 @@ See [ShowWhen](/authoring/blocks/showwhen/).
 
 ### DirPicker
 
-- It needs `title`. Setting both `rootDir` and `gitCloneId` is a configuration error.
+- It needs `title`. `repository` takes the place of `gitCloneId`: with `gitCloneId` alone the block has a configuration error, as it has no root. Setting both `rootDir` and `repository` is a configuration error.
 - `rootDir` is relative to the runbook's folder and stays inside it. The path the user enters must stay inside the root.
 - The user submits the path, where earlier versions set `PATH` on each change.
 

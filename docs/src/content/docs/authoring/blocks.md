@@ -54,7 +54,7 @@ Interactive blocks take an `id` prop, a unique identifier for the block. When on
 - `dependsOn` names the `<Command>` or `<Check>` blocks that must succeed before a `<Command>`, `<Check>` or `<Finish>` can run. A `<Check>` that ends with a warning counts too. See [Run order](/authoring/blocks/command/#run-order).
 - `showWhenBlock` shows a `<Command>`, `<Check>` or `<Finish>` only while another block's latest run ended a certain way. See [Show a block after another one's result](/authoring/blocks/showwhen/#show-a-block-after-another-ones-result).
 - `<ShowWhen output="<block_id>.<OUTPUT_NAME>">` shows its content only while another block's output has a given value. See [`<ShowWhen>`](/authoring/blocks/showwhen/).
-- `gitCloneId` roots a `<DirPicker>` in the repository a `<GitClone>` block cloned.
+- `repository` names the block whose repository a block works in: a `<GitPullRequest>` opens its request from it, a script starts in it, and a `<DirPicker>` lists its folders.
 - `{{ .outputs.<block_id>.<output_name> }}` reads the outputs of a block that has already run. In template syntax, write any hyphens in the ID as underscores. See [Block outputs](/authoring/inputs-and-outputs/#block-outputs).
 
 Each ID must be unique within a runbook. IDs that differ only in hyphens versus underscores (such as `create-account` and `create_account`) count as the same ID.
