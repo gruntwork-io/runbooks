@@ -42,8 +42,8 @@ export function editWindowsPath(
       )
       // Windows PowerShell can wait on a stdin pipe that stays open.
       child.stdin?.end()
-    } catch {
-      reject(new Error(COULD_NOT_START))
+    } catch (cause) {
+      reject(new Error(COULD_NOT_START, { cause }))
     }
   })
 }
