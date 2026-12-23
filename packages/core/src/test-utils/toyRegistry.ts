@@ -343,6 +343,7 @@ const form = defineForm({
   children: { kind: "yaml", prop: "variables" },
   references: {},
   runbookFiles: () => [],
+  ignoredSettings: () => [],
   provides: ["values"],
   effects: [],
   outputs: (p) => Object.fromEntries(p.variables.map((v) => [v.name, { field: v.name }])),
@@ -362,6 +363,7 @@ const publisher = defineForm({
   children: { kind: "yaml", prop: "variables" },
   references: {},
   runbookFiles: () => [],
+  ignoredSettings: () => [],
   provides: ["values"],
   effects: [],
   outputs: (p) =>

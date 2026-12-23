@@ -437,6 +437,13 @@ function parentProblems(
       ]
     const named =
       read._tag === "Input" ? fields.find(({ name }) => name === read.path[0]) : undefined
+    if (named === field)
+      return [
+        {
+          name: field.name,
+          message: `${of} reads the field itself: write what holds the id of the item to list under`,
+        },
+      ]
     return named?.sensitive === true
       ? [
           {

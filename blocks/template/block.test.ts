@@ -895,6 +895,39 @@ describe("Template's contract", () => {
     })
   })
 
+  it("waits for nothing that only an `x-suggest`'s `parent` reads, and for what another of its files reads too", async () => {
+    for (const [text, by] of [
+      ["plain", undefined],
+      [
+        "{{ .outputs.account.account }}",
+        { _tag: "WaitingFor", block: blockId("account"), capability: "run" },
+      ],
+      ["{{ .inputs.Role }}", { _tag: "EmptyInput", block: blockId("vpc"), input: "Role" }],
+    ] as const) {
+      const status = await withSession(
+        '<Publish id="account" />\n\n<Template id="vpc" path="templates/vpc" />',
+        (s) => Effect.map(s.view("vpc"), statusOf),
+        {
+          files: {
+            "templates/vpc/boilerplate.yml": [
+              "variables:",
+              "  - name: Role",
+              "    x-suggest: { from: aws/role, parent: '{{ .outputs.account.account }}' }",
+              "  - name: Policy",
+              "    x-suggest:",
+              "      from: aws/policy",
+              '      parent: "{{ .inputs.Role }}"',
+            ].join("\n"),
+            "templates/vpc/main.tf": text,
+          },
+        },
+      )
+      expect(status, text).toEqual(
+        by === undefined ? { _tag: "Idle" } : { _tag: "Blocked", by: [by] },
+      )
+    }
+  })
+
   it("waits for each block an output its files read comes from, and refuses one no block gives", async () => {
     const runbook = [
       '<Publish id="account" />',

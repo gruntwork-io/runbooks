@@ -1284,6 +1284,14 @@ describe("a field's `x-suggest`", () => {
           'the `parent` of the `x-suggest` of the field "Child" reads the sensitive field "Account": a sensitive value can\'t pick what a list suggests',
       },
     ])
+    for (const parent of ["{{ .Child }}", "{{ .inputs.Child }}"])
+      expect(problemsOf(parented(parent))).toEqual([
+        {
+          path: at(0, "parent"),
+          message:
+            'the `parent` of the `x-suggest` of the field "Child" reads the field itself: write what holds the id of the item to list under',
+        },
+      ])
   })
 
   it("is read from YAML at the line of each setting, as any other setting is", () => {

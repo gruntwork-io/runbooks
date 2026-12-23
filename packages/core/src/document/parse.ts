@@ -12,7 +12,7 @@ import {
   SchemaIssue,
 } from "effect"
 import { type Document, isMap, isScalar, type LineCounter } from "yaml"
-import { oneValueOf } from "../domain/boilerplate/formSpec.ts"
+import { BOILERPLATE_FILES, oneValueOf } from "../domain/boilerplate/formSpec.ts"
 import { PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
 import { nodeAt, parseYaml, writtenIn, yamlData } from "./yamlData.ts"
 import {
@@ -112,6 +112,7 @@ import { saidBlock, saidPath } from "../domain/boilerplate/said.ts"
 import { markedOneLine, ONE_LINE_CHARACTER } from "./invisible.ts"
 import { cutText } from "../cut-text.ts"
 import { nearest } from "./nearest.ts"
+import { noListOf, parentsIn, splitParents } from "./suggestParents.ts"
 import { REQUIREMENT_KEY, versionProblem } from "./runbooksVersion.ts"
 import { type FormAt, anyFieldSensitive, fieldSensitive, refusedName } from "./writtenNames.ts"
 import {
@@ -250,7 +251,7 @@ function takes(block: AnyBlock, key: SharedKey): boolean {
     case "env":
       return classTakes(block).run && block.effects.some((effect) => effect === "process")
     case "suggestFrom":
-      return classTakes(block).fields
+      return classTakes(block).fields && block.ignoredSettings !== undefined
   }
 }
 
@@ -358,6 +359,12 @@ interface Further {
   readonly at: Omit<NamedFile, "path" | "prop">
   asked: number
   done: boolean
+}
+
+/** The first field of each name a form sees: its own, then those of its `inputsId`, the last first. `whole` says no name is missing from it. */
+interface FieldsSeen {
+  readonly byName: ReadonlyMap<string, Field>
+  readonly whole: boolean
 }
 
 type Walked = Omit<NodeFields, "files"> & GraphBlock & { readonly readable?: ReadableProps }
@@ -1076,11 +1083,14 @@ class Parse {
     const ids = blocks.flatMap((walked) =>
       walked.idAsWritten === undefined ? [] : [walked.idAsWritten],
     )
+    const errored = new Set(
+      blocks.flatMap(({ index }) => (this.found.hasErrorIn(index) ? [index] : [])),
+    )
     for (const reader of blocks) {
       const written = this.suggestAt.get(reader.index)
       const listed = reader.shared.suggestFrom ?? []
       const named = [...new Set(listed)]
-      const sound = !this.found.hasErrorIn(reader.index)
+      const sound = !errored.has(reader.index)
       const fields = this.formFields(reader, texts)
       const suggesting = (fields ?? []).flatMap((field) => {
         const suggest = suggestOf(field)
@@ -1091,7 +1101,11 @@ class Parse {
         ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
       }
       const span = written?.span ?? reader.span
-      const detail = { block: where, prop: "suggestFrom", index: reader.index }
+      const detail = {
+        block: where,
+        index: reader.index,
+        ...(written === undefined ? {} : { prop: "suggestFrom" }),
+      }
       const asWritten = idsAsWritten(written)
       const providers = new Map<string, Walked>()
       const suggestsOfProvider = new Map<string, Suggests>()
@@ -1100,7 +1114,7 @@ class Parse {
       if (repeated.length > 0)
         this.error(
           "badProp",
-          `\`suggestFrom\` on ${blockName(reader)} names ${andList(repeated.map((id) => `"${said(asWritten.get(id) ?? id)}"`))} more than once. Name each block once.`,
+          `\`suggestFrom\` on ${blockName(reader)} names ${repeatedIds(repeated, asWritten)} more than once. Name each block once.`,
           span,
           detail,
         )
@@ -1150,9 +1164,26 @@ class Parse {
           where,
           "suggestFrom",
         )
+      let seen: FieldsSeen | undefined
       for (const { field, suggest } of suggesting) {
         const list = `${said(suggest.provider)}/${said(suggest.list)}`
         const subject = `the field "${said(field.name)}" suggests from "${list}" in its \`x-suggest\``
+        const parent = suggest.parent === undefined ? undefined : oneValueOf(suggest.parent)
+        const name = parent?._tag === "Input" ? parent.path[0] : undefined
+        let above: Field | undefined
+        if (name !== undefined) {
+          const { byName, whole } = (seen ??= this.fieldsSeen(reader, byId, texts, errored))
+          above = byName.get(name)
+          if (above === undefined && whole) {
+            this.error(
+              "badProp",
+              `${subject}, with a \`parent\` that reads "${said(name)}", but no field of this form, or of the forms it reads, has that name.`,
+              span,
+              { ...detail, suggestion: () => nearest(name, [...byName.keys()]) },
+            )
+            continue
+          }
+        }
         if (!signsIn.has(suggest.provider)) {
           if (!sound) continue
           this.warn(
@@ -1167,7 +1198,6 @@ class Parse {
         const suggests = suggestsOfProvider.get(suggest.provider)
         if (suggests === undefined) continue
         const problem = this.suggestProblem(subject, suggest, suggests, () => {
-          const parent = suggest.parent === undefined ? undefined : oneValueOf(suggest.parent)
           if (parent === undefined) return undefined
           const sensitive =
             parent._tag === "Input"
@@ -1180,8 +1210,29 @@ class Parse {
             ...detail,
             ...(problem.suggestion === undefined ? {} : { suggestion: problem.suggestion }),
           })
+        const noList = problem === undefined ? noListOf(suggest, suggests, above) : undefined
+        if (noList !== undefined)
+          this.warn("ignoredSetting", `${subject}, ${noList}.`, span, where, "suggestFrom")
       }
     }
+  }
+
+  private fieldsSeen(
+    reader: Walked,
+    byId: ReadonlyMap<BlockId, Walked>,
+    texts: ReadonlyMap<number, RunbookTexts>,
+    errored: ReadonlySet<number>,
+  ): FieldsSeen {
+    const byName = new Map<string, Field>()
+    const later = [...new Set(reader.shared.inputsId)].reverse().map((id) => byId.get(id))
+    for (const form of [reader, ...later]) {
+      const fields = form === undefined ? undefined : this.formFields(form, texts)
+      for (const field of fields ?? []) if (!byName.has(field.name)) byName.set(field.name, field)
+      // A field that wasn't read may hide one of a form further on, so the search ends here.
+      if (form === undefined || fields === undefined || errored.has(form.index))
+        return { byName, whole: false }
+    }
+    return { byName, whole: true }
   }
 
   private suggestProblem(
@@ -1355,8 +1406,10 @@ class Parse {
     const inputs = new Map((walked?.inputs ?? []).map((input) => [input.path, input]))
     read: for (const { path: relative, text } of texts) {
       if (this.pastInputs.has(named.index)) break
+      const picks = this.parentsOf(named, relative, text)
       for (const reference of fileReferences(named.path, relative, text)) {
-        if (reference._tag !== "Input" || inputs.has(reference.path)) continue
+        if (reference._tag !== "Input" || inputs.has(reference.path) || picks(reference.span))
+          continue
         const over =
           inputs.size >= RUNBOOK_FILE_LIMITS.inputs
             ? "inputs"
@@ -1389,19 +1442,32 @@ class Parse {
           path: relative,
           location: namedFileLocation(this.options.file, relative),
         }
-        for (const reference of distinctOutputs(fileReferences(named.path, relative, text))) {
-          yield {
-            from: named.index,
-            ...(named.prop !== undefined ? { prop: named.prop } : {}),
-            target: reference.block,
-            targetAsWritten: reference.blockAsWritten,
-            source: { _tag: "Output", key: reference.key, guarded: reference.guarded },
-            span: reference.span,
-            inFile,
-          }
-        }
+        const picks = this.parentsOf(named, relative, text)
+        const read = Array.from(fileReferences(named.path, relative, text))
+        for (const shown of [false, true])
+          for (const reference of distinctOutputs(read.filter(({ span }) => picks(span) === shown)))
+            yield {
+              from: named.index,
+              ...(named.prop !== undefined ? { prop: named.prop } : {}),
+              target: reference.block,
+              targetAsWritten: reference.blockAsWritten,
+              source: { _tag: "Output", key: reference.key, guarded: reference.guarded },
+              span: reference.span,
+              inFile,
+              ...(shown ? { shown } : {}),
+            }
       }
     }
+  }
+
+  private parentsOf(named: NamedFile, relative: string, text: string): (at: Span) => boolean {
+    const block = this.blocks[named.index]?.block
+    const isConfig =
+      relative === named.path ||
+      BOILERPLATE_FILES.some((name) => relative === posix.join(named.path, name))
+    return block !== undefined && takes(block, "suggestFrom") && isConfig
+      ? parentsIn(text)
+      : () => false
   }
 
   private scriptFileReferences(named: NamedFile, texts: ReadonlyArray<FileText>): void {
@@ -1924,7 +1990,12 @@ class Parse {
         block.class === "credential" ||
         filled.includes(prop) ||
         (shown && !unfilled.includes(prop))
-      const reads = this.templateReads(index, prop, value, at ?? span, shown, evaluated)
+      const { rest, parents } =
+        prop === childrenProp && block.children.kind === "yaml"
+          ? splitParents(value)
+          : { rest: value, parents: [] }
+      this.templateReads(index, prop, parents, at ?? span, true, evaluated)
+      const reads = this.templateReads(index, prop, rest, at ?? span, shown, evaluated)
       if (!shown) {
         for (const path of reads) {
           const held = inputs.get(path)
@@ -2324,7 +2395,7 @@ class Parse {
     if (repeated.length > 0) {
       this.error(
         "badProp",
-        `\`envFrom\` names ${andList(repeated.map((id) => `"${said(asWritten.get(id) ?? id)}"`))} more than once. Name each block once, in the order the run reads them: a later one's variables override an earlier one's.`,
+        `\`envFrom\` names ${repeatedIds(repeated, asWritten)} more than once. Name each block once, in the order the run reads them: a later one's variables override an earlier one's.`,
         written.get("envFrom")?.span ?? span,
         { block: where, prop: "envFrom", index, expected: "each block id once" },
       )
@@ -2800,6 +2871,14 @@ function idTexts(value: unknown): ReadonlyArray<string> {
   return Predicate.hasProperty(value, "id") && typeof value.id === "string"
     ? [value.id]
     : strings(value)
+}
+
+const MAX_LISTED_IDS = 10
+
+function repeatedIds(ids: ReadonlyArray<BlockId>, asWritten: ReadonlyMap<BlockId, string>): string {
+  const shown = ids.slice(0, MAX_LISTED_IDS).map((id) => `"${said(asWritten.get(id) ?? id)}"`)
+  const others = ids.length - shown.length
+  return andList(others > 0 ? [...shown, `${others} others`] : shown)
 }
 
 function idsAsWritten(at: Written | undefined): ReadonlyMap<BlockId, string> {
