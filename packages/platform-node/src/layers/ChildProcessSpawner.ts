@@ -23,6 +23,7 @@ import type {
 import { SpawnError } from "@runbooks/core/errors"
 import { neverRejects } from "@runbooks/core/errors/bug"
 import { lineSplitter } from "./lineSplitter.ts"
+import { childEnvironment } from "./ProcessEnvironment.ts"
 import { watchMemory } from "./watchMemory.ts"
 
 const LOG_CHANNEL_POLL_MS = 100
@@ -127,7 +128,7 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
       const needsStdin = Boolean(options?.stdin)
       const proc = cpSpawn(command, args, {
         cwd: options?.cwd,
-        env: options?.env as NodeJS.ProcessEnv | undefined,
+        env: (options?.env as NodeJS.ProcessEnv | undefined) ?? childEnvironment(),
         stdio: [needsStdin ? "pipe" : "ignore", "pipe", "pipe"],
         windowsVerbatimArguments: options?.windowsVerbatimArguments,
         // On POSIX, detached makes the child a process-group leader: kill(-pid) reaches its tree.

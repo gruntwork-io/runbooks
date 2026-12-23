@@ -123,27 +123,36 @@ describe("the app's folder opener", () => {
 })
 
 describe("the app's folder opener, showing a runbook's file", () => {
-  const standIn = (showItem: (file: string) => void = () => {}) => {
+  const standIn = (
+    showItem: (file: string) => void = () => {},
+    platform?: NodeJS.Platform,
+    answer: () => Promise<string> = () => Promise.resolve(""),
+  ) => {
     const shown: string[] = []
     const opened: string[] = []
     const opener = shellFolderOpener(
       (folder) => {
         opened.push(folder)
-        return Promise.resolve("")
+        return answer()
       },
       (file) => {
         shown.push(file)
         showItem(file)
       },
+      platform,
     )
     return { shown, opened, opener }
   }
 
-  const shows = async (file: string, showItem?: (file: string) => void) => {
-    const { shown, opened, opener } = standIn(showItem)
+  const asks = async (file: string, { shown, opened, opener } = standIn()) => {
     const exit = await Effect.runPromise(
       Effect.exit(opener.showFile(file)).pipe(Effect.provide(TestClock.layer())),
     )
+    return { exit, shown, opened }
+  }
+
+  const shows = async (file: string, showItem?: (file: string) => void) => {
+    const { exit, shown, opened } = await asks(file, standIn(showItem))
     expect(opened).toEqual([])
     return { exit, shown }
   }
@@ -174,14 +183,80 @@ describe("the app's folder opener, showing a runbook's file", () => {
     expect(shown).toEqual([file])
   })
 
-  it.skipIf(process.platform === "win32")(
-    "shows the link's own path when the runbook's file is a link",
-    async () => {
-      const { file } = written("real")
-      const link = path.join(root, "runbook.mdx")
-      symlinkSync(file, link)
-      const { shown } = await shows(link)
-      expect(shown).toEqual([link])
+  const linked = (target: string) => {
+    const folder = path.join(root, "deploy")
+    mkdirSync(folder)
+    writeFileSync(path.join(written("reviewed").folder, target), "# Deploy\n")
+    const link = path.join(folder, "runbook.mdx")
+    symlinkSync(path.join("..", "reviewed", target), link)
+    return { folder, link }
+  }
+
+  describe.skipIf(process.platform === "win32")("when the runbook's file is a link", () => {
+    describe.each(["runbook.mdx", "steps (deleted)"])("to %s", (target) => {
+      it("on Linux, opens the link's own folder and hands the file manager no file", async () => {
+        const { folder, link } = linked(target)
+        const { exit, shown, opened } = await asks(link, standIn(undefined, "linux"))
+        expect(Exit.isSuccess(exit)).toBe(true)
+        expect({ shown, opened }).toEqual({ shown: [], opened: [folder] })
+      })
+
+      it.each(["darwin", "win32"] as const)(
+        "on %s, shows the link's own path and opens nothing",
+        async (platform) => {
+          const { link } = linked(target)
+          const { shown, opened } = await asks(link, standIn(undefined, platform))
+          expect({ shown, opened }).toEqual({ shown: [link], opened: [] })
+        },
+      )
+    })
+
+    it.each([
+      ["says it failed", () => Promise.resolve("No application knows how to open it.")],
+      ["throws", () => Promise.reject(new Error("No application knows how to open it."))],
+    ])("on Linux, says why when the file manager %s", async (_, answer) => {
+      const { exit } = await asks(linked("runbook.mdx").link, standIn(undefined, "linux", answer))
+      expect(failureOf(exit)).toEqual(
+        new OpenFolderError({
+          message:
+            "Runbooks could not open the runbook's folder: No application knows how to open it.",
+        }),
+      )
+    })
+
+    it("on Linux, gives up after ten seconds on a file manager that never answers", async () => {
+      const { link } = linked("runbook.mdx")
+      const asked = Promise.withResolvers<void>()
+      const { opener } = standIn(undefined, "linux", () => {
+        asked.resolve()
+        return new Promise<string>(() => {})
+      })
+      const seen = await Effect.runPromise(
+        Effect.gen(function* () {
+          const fiber = yield* Effect.forkChild(Effect.exit(opener.showFile(link)))
+          yield* Effect.promise(() => asked.promise)
+          yield* TestClock.adjust("9 seconds")
+          const waiting = fiber.pollUnsafe()
+          yield* TestClock.adjust("1 second")
+          return { waiting, exit: yield* Fiber.join(fiber) }
+        }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+      )
+      expect(seen.waiting).toBeUndefined()
+      expect(failureOf(seen.exit)).toEqual(
+        new OpenFolderError({
+          message:
+            "Runbooks could not open the runbook's folder: the file manager did not answer in time",
+        }),
+      )
+    })
+  })
+
+  it.each(["linux", "darwin", "win32"] as const)(
+    "on %s, shows a plain file and opens nothing",
+    async (platform) => {
+      const { file } = written("deploy")
+      const { shown, opened } = await asks(file, standIn(undefined, platform))
+      expect({ shown, opened }).toEqual({ shown: [file], opened: [] })
     },
   )
 

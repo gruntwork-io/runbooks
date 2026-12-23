@@ -275,6 +275,28 @@ test.describe("the trust notice and the line on each step", () => {
     expect(await askedOfFileManager(app)).toEqual({ shown: [file, file], opened: [] })
   })
 
+  test("on Linux, a relative entry of PATH stays with the steps, and Electron's own children don't get it", async ({
+    launch,
+  }, testInfo) => {
+    test.skip(process.platform !== "linux", "only on Linux does Electron start xdg-open")
+    const relative = "./relative-tools"
+    const printed = `# Where\n\n<Command id="where" command='echo "PATH=$PATH"' />\n`
+    const { app, page } = await launch({
+      // TERM makes it a launch from a terminal, which reads no login shell.
+      env: { PATH: `${process.env.PATH}:${relative}`, TERM: "xterm" },
+      args: [written(testInfo, { "runbook.mdx": printed })],
+      beforeStart: standInFileManager,
+    })
+    await expectCleanRunbook(page)
+    const inherited = await readFromMain(app, () => process.env.PATH ?? "", undefined)
+    expect(inherited.split(":").filter((entry) => !entry.startsWith("/"))).toEqual([])
+
+    await trust(page)
+    const step = frameOf(page, "where")
+    await step.getByRole("button", { name: "Run", exact: true }).click()
+    await expect(step.getByLabel("Log output", { exact: true })).toContainText(`:${relative}`)
+  })
+
   test("Open runbook folder shows the file of a runbook from a URL", async ({
     launch,
   }, testInfo) => {

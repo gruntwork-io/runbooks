@@ -34,6 +34,7 @@ import { GitHubHttpClientLive } from "@runbooks/platform-node/layers/GitHubHttpC
 import { GitLabHttpClientLive } from "@runbooks/platform-node/layers/GitLabHttpClient"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import {
+  handChildren,
   ProcessEnvironmentLive,
   scriptEnvironment,
 } from "@runbooks/platform-node/layers/ProcessEnvironment"
@@ -83,6 +84,7 @@ import { INSECURE_SESSION_KEY, insecureSessionKeyOn, safeStorageCipher } from ".
 import { serveAppCommands } from "./system/appCommands.ts"
 import { runbookReloader, serveApplicationMenu } from "./system/applicationMenu.ts"
 import { cliActions } from "./system/cliInstallDialogs.ts"
+import { splitEnvironment } from "./system/electronEnvironment.ts"
 import { shellFolderOpener } from "./system/folderOpener.ts"
 import { dialogPathPicker } from "./system/pathPicker.ts"
 import { chooseCustomCa } from "./system/customCaChoice.ts"
@@ -222,13 +224,16 @@ if (firstInstance)
     env: process.env,
     log: (line) => console.warn(line),
   })
+// Before Electron can start a program: its children get process.env, and Runbooks' own `environment`.
+const environment = splitEnvironment(process.platform, process.env)
+handChildren(environment)
 const livePath = makeLivePath({
   platform: process.platform,
-  env: process.env,
+  env: environment,
   log: (line) => console.warn(line),
 })
 
-const processEnvironment = scriptEnvironment(process.platform, process.env)
+const processEnvironment = scriptEnvironment(process.platform, environment)
 
 if (fakeCredentialsOn(app.isPackaged, processEnvironment))
   console.warn(
@@ -300,7 +305,7 @@ if (firstInstance)
       const trust = makeMainTrust({
         bundle: path.join(app.getPath("userData"), BUNDLE_FILE),
         tls,
-        env: process.env,
+        env: environment,
         log: (line) => console.warn(line),
         coldRead: (store) =>
           coldReadSystemPems(process.execPath, store).pipe(
@@ -324,7 +329,7 @@ if (firstInstance)
           platform: process.platform,
           execPath: process.execPath,
           isPackaged: app.isPackaged,
-          env: process.env,
+          env: environment,
         },
         dialog,
         window: appWindow,
