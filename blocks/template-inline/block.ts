@@ -13,6 +13,7 @@ import {
   TaskFailed,
   type TaskInput,
   type TaskReads,
+  type Templates,
   type ViewInput,
   type WrittenName,
   writtenTrue,
@@ -235,7 +236,10 @@ export const renderFile = (
       )
   })
 
-const templates = { template: "boilerplate", outputPath: "runbooks" } as const
+const templates = {
+  template: "boilerplate",
+  outputPath: "runbooks",
+} as const satisfies Templates<DisplayProps | TaskProps>
 
 const viewData = {
   schema: RenderedFile,
