@@ -16,6 +16,8 @@ import { makeNotKeptStore } from "./hidden.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { Runbook } = await import("./runbook.tsx")
+const { UnsavedNote } = await import("./watchNotes.tsx")
+const { act, cleanup, render, screen } = await import("@testing-library/react")
 
 const RUNBOOK = "/work/demo/runbook.mdx"
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 3, column: 20 } }
@@ -197,6 +199,53 @@ describe("what the page says of the runbook on disk", () => {
       `<p role="status" class="not-saved">${NOT_SAVED}</p>`,
     )
     expect(page()).not.toContain("not-saved")
+  })
+
+  const unencrypted = { message: "for agents", unencrypted: true }
+
+  it("says in place of any other note about saving that progress isn't being saved, in a region with a heading, above the trust notice", () => {
+    const shown = page({ notSaved: unencrypted, unwatched: { message: UNWATCHED } })
+    expect(shown).not.toContain("not-saved")
+    expect(shown).not.toContain("for agents")
+    const labelled = /<section class="unsaved" aria-labelledby="([^"]+)">/.exec(shown)?.[1]
+    expect(shown).toContain(`<h2 id="${labelled}">Your progress isn&#x27;t being saved</h2>`)
+    expect(shown).toContain(
+      "<p>Runbooks will forget what you do here when you close this runbook, switch sessions or quit. The session&#x27;s files are kept.</p>",
+    )
+    expect(shown.indexOf('class="unsaved"')).toBeLessThan(shown.indexOf('class="unwatched"'))
+    expect(shown.indexOf('class="unsaved"')).toBeLessThan(shown.indexOf('class="runbook-body"'))
+    const note = shown.slice(shown.indexOf('class="unsaved"'), shown.indexOf("</section>"))
+    expect(note.match(/<(a|button|input)\b|tabindex/g)).toEqual(["<a"])
+    expect(note).toContain(
+      '<a href="https://runbooks.gruntwork.io/commands/sessions/#when-progress-isnt-saved">Why progress isn&#x27;t saved</a>',
+    )
+  })
+
+  it.each([
+    ["darwin", "allow it when macOS asks about your keychain"],
+    ["linux", "set up or unlock a system keyring, such as GNOME Keyring or KWallet"],
+    ["win32", undefined],
+  ] as const)("says what to do about it on %s", (platform, remedy) => {
+    const shown = renderToStaticMarkup(<UnsavedNote platform={platform} />)
+    expect(shown.includes("To save your progress from the next start on")).toBe(
+      remedy !== undefined,
+    )
+    if (remedy !== undefined) expect(shown).toContain(remedy)
+    expect(shown).toContain("Why progress isn&#x27;t saved</a>")
+  })
+
+  it("says nothing of it once the window stopped following the session", () => {
+    expect(page({ notSaved: unencrypted, ended: "Closed." })).not.toContain("unsaved")
+  })
+
+  it("tells a screen reader its title and what is lost, once", async () => {
+    render(<UnsavedNote platform="linux" />)
+    await act(() => Effect.runPromise(Effect.sleep("200 millis")))
+    expect(screen.getAllByRole("status").map((status) => status.textContent)).toEqual([
+      "Your progress isn't being saved. Runbooks will forget what you do here when you close this runbook, switch sessions or quit. The session's files are kept.",
+    ])
+    expect(globalThis.document.activeElement).toBe(globalThis.document.body)
+    cleanup()
   })
 
   it("sits above the runbook's box, so nothing the author styles covers it", () => {

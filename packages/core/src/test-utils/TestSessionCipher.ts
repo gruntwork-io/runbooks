@@ -22,7 +22,7 @@ export function testPlaintext(ciphertext: Uint8Array, key = 1): Option.Option<st
 
 export interface TestCipherOptions {
   readonly key?: number
-  readonly available?: boolean
+  readonly available?: boolean | (() => boolean)
   readonly yields?: (plaintext: string) => number
 }
 
@@ -35,7 +35,8 @@ export const testSessionCipher = (options: TestCipherOptions = {}): Layer.Layer<
         Effect.gen(function* () {
           const turns = options.yields?.(Redacted.value(plaintext)) ?? 0
           for (let turn = 0; turn < turns; turn++) yield* Effect.yieldNow
-          return options.available === false
+          const { available = true } = options
+          return (typeof available === "function" ? !available() : !available)
             ? Option.none()
             : Option.some(testCiphertext(Redacted.value(plaintext), key))
         }),

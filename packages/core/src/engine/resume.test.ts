@@ -31,6 +31,7 @@ import {
 } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { hashOf } from "../domain/files/generated.ts"
+import { tickedItemsIn } from "../document/ticks.ts"
 import type { CredentialAction, CredentialStateTag } from "../credential/lifecycle.ts"
 import type {
   CredentialEnv,
@@ -1033,7 +1034,7 @@ describe("resuming a session", () => {
     const on = machine(FORM_AND_DEPLOY)
     const unencrypted = { cipher: { available: false } }
     await start(on, fillAndDeploy, unencrypted)
-    expect(on.database.events()).toEqual([])
+    expect(on.database.events().map(({ block, kind }) => [block, kind])).toEqual([["", "unsaved"]])
     const resumed = await start(
       on,
       Effect.gen(function* () {
@@ -7130,5 +7131,690 @@ describe("a person's mark that a block is done (MarkDone)", () => {
       { _tag: "MarkedDoneChanged", block: "first", markedDone: true },
       { _tag: "MarkedDoneChanged", block: "cloud", markedDone: true },
     ])
+  })
+})
+
+describe("a session the app cannot encrypt", () => {
+  const LINKED = [
+    '<Form id="linked">',
+    "```yaml",
+    "- name: from",
+    "  type: string",
+    '  default: "{{ .outputs.deploy.url }}"',
+    "- name: typed",
+    "  type: string",
+    "```",
+    "</Form>",
+  ].join("\n")
+  const RUNBOOK_LINKED = `${DEPLOY}\n\n${LINKED}`
+  const rowsOf = (on: Machine, block: string) =>
+    on.database
+      .events()
+      .filter((row) => row.block === block)
+      .map((row) => row.kind)
+      .sort()
+  const savedEarlier = async (on: Machine) => {
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("deploy")
+        yield* rb.set("linked", { typed: "by-hand" })
+        yield* rb.run("linked")
+      }),
+    )
+    return on.database.events()
+  }
+  const putBack = (on: Machine, rows: ReadonlyArray<EventRow>) =>
+    Effect.sync(() => {
+      for (const row of rows) on.database.put(row)
+    })
+
+  it("keeps a form's saved entries when it works a linked value out again, the form untouched", async () => {
+    const on = machine(RUNBOOK_LINKED)
+    const rows = await savedEarlier(on)
+    const shown = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* settle
+        yield* putBack(on, rows)
+        yield* rb.run("deploy")
+        yield* settle
+        return JSON.stringify((yield* rb.form("linked")).fields)
+      }),
+      { cipher: { available: false } },
+    )
+    expect(shown).toContain("https://app")
+    expect(rowsOf(on, "linked")).toEqual(["run", "values"])
+  })
+
+  it("keeps every saved entry through a reload that nobody made a change before", async () => {
+    const on = machine(RUNBOOK_LINKED)
+    const rows = await savedEarlier(on)
+    await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* open
+        yield* rb.trust
+        yield* settle
+        yield* putBack(on, rows)
+        on.files[RUNBOOK] = `${RUNBOOK_LINKED}\n\nMore words.`
+        expect(yield* engine.reloadRunbook(rb.view.session, "read")).toEqual({ _tag: "Reloaded" })
+        yield* settle
+      }),
+      { cipher: { available: false } },
+    )
+    expect(rowsOf(on, "linked")).toEqual(["run", "values"])
+    expect(rowsOf(on, "deploy")).toEqual(["run"])
+  })
+})
+
+describe("what a session the app cannot encrypt deletes", () => {
+  const LOCKED = { cipher: { available: false, key: 2 } }
+  const STEPS = `${FORM}\n\n${DEPLOY}\n\n<Run id="other" command="deploy" />`
+  const rows = (on: Machine) =>
+    on.database
+      .events()
+      .filter((row) => row.kind !== "owned")
+      .map((row) => `${row.block}:${row.kind}`)
+      .sort()
+  const UNSAVED = ":unsaved"
+  const EVERY = ["deploy:run", "form:run", "form:values", "other:run"]
+  type Rb = Effect.Success<typeof open>
+
+  const saved = async (runbook = STEPS) => {
+    const on = machine(runbook)
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.set("form", { region: "eu-west-1", token: "form-SECRET" })
+        yield* rb.run("form")
+        yield* rb.run("deploy")
+        yield* rb.run("other")
+      }),
+    )
+    return on
+  }
+  const lockedly = (
+    on: Machine,
+    act: (rb: Rb) => Effect.Effect<unknown, unknown, Engine | Caller | SettingsStore>,
+  ) =>
+    start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* act(rb)
+        yield* settle
+        return { view: rb.view, events: yield* rb.close }
+      }),
+      LOCKED,
+    )
+  const reopened = (on: Machine) =>
+    start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        return {
+          resumed: rb.view.resumed,
+          notSaved: rb.view.notSaved,
+          form: yield* rb.form("form"),
+          deploy: yield* rb.task("deploy"),
+          other: yield* rb.task("other"),
+        }
+      }),
+    )
+
+  it("says so from the first view, and deletes nothing when nobody does anything", async () => {
+    const on = await saved()
+    const locked = await lockedly(on, () => Effect.void)
+    expect(locked.view.notSaved).toEqual({
+      message: expect.stringContaining("Your progress isn't being saved."),
+      unencrypted: true,
+    })
+    expect(locked.view.resumed?.problems).toEqual([
+      { _tag: "Unreadable", blocks: [blockId("form"), blockId("deploy"), blockId("other")] },
+    ])
+    expect(locked.view.resumed?.unsaved).toBeUndefined()
+    expect(rows(on)).toEqual(EVERY)
+
+    const after = await reopened(on)
+    expect(after.notSaved).toBeUndefined()
+    expect(after.resumed?.unsaved).toBeUndefined()
+    expect(after.resumed?.problems).toEqual([])
+    expect(after.form.status?._tag).toBe("Done")
+    expect(valuesOf(after.form.fields)["region"]).toEqual({ _tag: "Shown", value: "eu-west-1" })
+    expect(after.deploy.status?._tag).toBe("Done")
+    expect(after.deploy.log?.lines.map(({ text }) => text)).toEqual(["deploying"])
+  })
+
+  it("forgets all that was saved of a step run again, keeps the rest, and says so once", async () => {
+    const on = await saved()
+    await lockedly(on, (rb) => rb.run("deploy"))
+    expect(rows(on)).toEqual([UNSAVED, "form:run", "form:values", "other:run"])
+
+    const after = await reopened(on)
+    expect(after.resumed?.unsaved).toBe(true)
+    expect(after.deploy.status?._tag).not.toBe("Done")
+    expect(after.other.status?._tag).toBe("Done")
+    expect(after.form.status?._tag).toBe("Done")
+    expect((await reopened(on)).resumed?.unsaved).toBeUndefined()
+  })
+
+  it.each([
+    ["a person's value", "person"],
+    ["an agent's value", "agent"],
+  ] as const)("forgets a form's values and submit after %s", async (_, origin) => {
+    const on = await saved()
+    await lockedly(on, (rb) =>
+      Effect.provideService(rb.set("form", { region: "us-east-2" }), Caller, { origin }),
+    )
+    expect(rows(on)).toEqual([UNSAVED, "deploy:run", "other:run"])
+    const after = await reopened(on)
+    expect(valuesOf(after.form.fields)).toEqual({})
+    expect(after.form.status?._tag).not.toBe("Done")
+    expect(after.deploy.status?._tag).toBe("Done")
+  })
+
+  const confirmAsAgent = (rb: Rb) =>
+    Effect.flatMap(Engine, (engine) =>
+      Effect.provideService(
+        engine.confirmValues({ session: rb.view.session, block: blockId("form") }),
+        Caller,
+        { origin: "agent" },
+      ),
+    )
+
+  it.each([
+    ["an agent's confirmation", confirmAsAgent, [UNSAVED, "deploy:run", "other:run"]],
+    ["a submit", (rb: Rb) => rb.run("form"), [UNSAVED, "deploy:run", "other:run"]],
+    [
+      "a step's reset",
+      (rb: Rb) => Effect.andThen(rb.run("deploy"), rb.reset("deploy")),
+      [UNSAVED, "form:run", "form:values", "other:run"],
+    ],
+    [
+      "a mark as done",
+      (rb: Rb) => rb.mark("other", true),
+      [UNSAVED, "deploy:run", "form:run", "form:values"],
+    ],
+  ] as const)("counts %s as somebody's change", async (_, act, left) => {
+    const on = await saved()
+    await lockedly(on, act)
+    expect(rows(on)).toEqual([...left])
+  })
+
+  it("brings back the other mark when one is taken off", async () => {
+    const on = machine(STEPS)
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.mark("deploy", true)
+        yield* rb.mark("other", true)
+      }),
+    )
+    await lockedly(on, (rb) => Effect.andThen(rb.mark("deploy", true), rb.mark("deploy", false)))
+    const after = await reopened(on)
+    expect([after.deploy.markedDone, after.other.markedDone]).toEqual([undefined, true])
+  })
+
+  it("forgets values entered in place of an output", async () => {
+    const on = machine(
+      `${DEPLOY}\n\n<Script id="use" command="none" env={{ URL: "{{ .outputs.deploy.url }}" }} />`,
+    )
+    const enter = (rb: Rb, value: string) =>
+      Effect.flatMap(Engine, (engine) =>
+        engine.enterOutputs({
+          session: rb.view.session,
+          block: blockId("use"),
+          outputs: [{ block: blockId("deploy"), key: "url", value }],
+        }),
+      )
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        expect(yield* enter(rb, "https://one")).toEqual({ rejected: [] })
+      }),
+    )
+    expect(rows(on)).toContain("use:entered")
+    await lockedly(on, (rb) => enter(rb, "https://two"))
+    expect(rows(on)).toEqual([UNSAVED])
+  })
+
+  it("forgets the ticks on a tick, and keeps them through a look", async () => {
+    const on = machine("- [ ] one\n- [ ] two\n")
+    const tick = (rb: Rb, at: number) =>
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const session = rb.view.session
+        const { tree } = yield* engine.getDocument({ session })
+        const key = [...tickedItemsIn(tree)][at]![0]
+        yield* engine.tickItem({ session, tick: key, ticked: true })
+      })
+    await start(
+      on,
+      Effect.flatMap(open, (rb) => tick(rb, 0)),
+    )
+    expect(rows(on)).toEqual([":ticks"])
+    await lockedly(on, () => Effect.void)
+    expect(rows(on)).toEqual([":ticks"])
+    await lockedly(on, (rb) => tick(rb, 1))
+    expect(rows(on)).toEqual([UNSAVED])
+    const after = await start(
+      on,
+      Effect.map(open, (rb) => ({ ticks: rb.view.ticks, resumed: rb.view.resumed })),
+    )
+    expect(after.ticks).toBeUndefined()
+    expect(after.resumed?.unsaved).toBe(true)
+  })
+
+  it("keeps what is saved of a block a reload takes away, and tries a refused delete again after a reload", async () => {
+    const on = await saved()
+    await lockedly(on, (rb) =>
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        on.database.failing.add("deleteEvent")
+        yield* rb.run("deploy")
+        yield* settle
+        on.files[RUNBOOK] = `${FORM}\n\n${DEPLOY}`
+        yield* engine.reloadRunbook(rb.view.session, "read")
+        yield* settle
+        expect(rows(on)).toEqual([UNSAVED, ...EVERY].sort())
+        on.database.failing.delete("deleteEvent")
+        yield* rb.set("form", { region: "us-east-2" })
+      }),
+    )
+    expect(rows(on)).toEqual([UNSAVED, "other:run"])
+  })
+
+  it("forsakes the change that finds the app can no longer encrypt", async () => {
+    const on = await saved()
+    let available = true
+    const events = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* settle
+        available = false
+        yield* rb.run("deploy")
+        yield* settle
+        return yield* rb.close
+      }),
+      { cipher: { available: () => available } },
+    )
+    expect(rows(on)).toEqual([UNSAVED, "form:run", "form:values", "other:run"])
+    expect(
+      events.flatMap(({ event }) => (event._tag === "NotSavedChanged" ? [event] : [])),
+    ).toEqual([
+      { _tag: "NotSavedChanged", notSaved: expect.objectContaining({ unencrypted: true }) },
+    ])
+  })
+
+  it("counts a form's reset as somebody's change", async () => {
+    const on = await saved()
+    let available = true
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* settle
+        available = false
+        yield* rb.reset("form")
+        yield* settle
+      }),
+      { cipher: { available: () => available } },
+    )
+    expect(rows(on)).toEqual([UNSAVED, "deploy:run", "other:run"])
+  })
+
+  it("counts no form that only appears once the person trusts the runbook", async () => {
+    const on = await saved()
+    on.files[RUNBOOK] = `${STEPS}\n\nMore words.`
+    await lockedly(on, () => Effect.void)
+    expect(rows(on)).toEqual(EVERY)
+  })
+
+  it("says it over a database that refuses writes too", async () => {
+    const on = await saved()
+    on.database.failing.add("putSession")
+    const locked = await lockedly(on, (rb) => rb.run("deploy"))
+    expect(
+      locked.events.flatMap(({ event }) => (event._tag === "NotSavedChanged" ? [event] : [])),
+    ).toEqual([])
+    expect(locked.view.notSaved?.unencrypted).toBe(true)
+  })
+
+  it("keeps what is saved of a form its view fills, until somebody resets it", async () => {
+    const on = machine('<Ask id="ask" question="Which?" answers={["pick"]} />')
+    const fill = (rb: Rb, pick: string) => Effect.andThen(rb.set("ask", { pick }), rb.run("ask"))
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* fill(rb, "first")
+      }),
+    )
+    expect(rows(on)).toEqual(["ask:run", "ask:values"])
+    await lockedly(on, (rb) => fill(rb, "second"))
+    expect(rows(on)).toEqual(["ask:run", "ask:values"])
+    await lockedly(on, (rb) => Effect.andThen(fill(rb, "third"), rb.reset("ask")))
+    expect(rows(on)).toEqual([UNSAVED])
+  })
+})
+
+describe("a saved sign-in, in a session the app cannot encrypt", () => {
+  const LOCKED = { cipher: { available: false, key: 2 } }
+  const ROLES = [
+    { id: "Admin", name: "Admin" },
+    { id: "ReadOnly", name: "ReadOnly" },
+  ]
+  const provider =
+    (script: Partial<ScriptedProvider> = {}) =>
+    (): ScriptedProvider => ({
+      ...inEnvironment(),
+      targets: () => Effect.succeed(ROLES),
+      select: (targets) =>
+        Effect.succeed({
+          ...WHO,
+          targets: { ...WHO.targets, role: { id: targets["role"]!, name: targets["role"]! } },
+        }),
+      ...script,
+    })
+  const PIN_ACCOUNT = '<CloudLogin id="cloud" account="111" offersChange={true} />'
+  const UNPINNED = '<CloudLogin id="cloud" />'
+  const HOSTS = '<GitLogin id="git" form />'
+  const TOKEN = {
+    _tag: "SignIn",
+    method: "token",
+    fields: { token: Redacted.make("glpat-SECRET") },
+    targets: { host: "github.com" },
+  } as const
+  const changeRole = { _tag: "ChangeTarget", level: "role" } as const
+  const readOnly = { _tag: "ChooseTarget", level: "role", id: "ReadOnly" } as const
+
+  type Rb = Effect.Success<typeof open>
+  /** Puts a saved sign-in back once the block has settled, so only `act` can take it away. */
+  const after = async (
+    runbook: string,
+    providers: Readonly<Record<string, () => ScriptedProvider>>,
+    block: string,
+    reach: (rb: Rb) => Effect.Effect<unknown, unknown, Engine | Caller>,
+    act: (rb: Rb) => Effect.Effect<unknown, unknown, Engine | Caller>,
+  ) => {
+    const on = machine(runbook)
+    const row = (session: string): EventRow => ({
+      session,
+      block,
+      kind: "credential",
+      version: SAVED_SESSION_VERSION,
+      at: 0,
+      runbookHash: "",
+      fileHashes: {},
+      payload: testCiphertext("from before", 1),
+    })
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* reach(rb)
+        yield* settle
+        on.database.put(row(rb.view.session))
+        yield* act(rb)
+        yield* settle
+        yield* rb.close
+      }),
+      { ...LOCKED, providers },
+    )
+    const kept = on.database.events().some(({ kind }) => kind === "credential")
+    const next = await start(
+      on,
+      Effect.map(open, (rb) => rb.view.resumed),
+      { providers },
+    )
+    return { kept, unsaved: next?.unsaved === true }
+  }
+  const DELETED = { kept: false, unsaved: true }
+  const KEPT = { kept: true, unsaved: false }
+  // Reaching the state signed in, before the saved row was put back, goes unsaved by itself.
+  const KEPT_AFTER_CHANGE = { kept: true, unsaved: true }
+  const none = () => Effect.void
+  const ready = (rb: Rb) => rb.until("cloud", "Ready")
+  const found = (rb: Rb) => rb.until("cloud", "Found")
+
+  it("is kept through detection, whether it finds a login or none", async () => {
+    expect(await after(PIN_ACCOUNT, { cloud: provider() }, "cloud", ready, none)).toEqual(KEPT)
+    expect(await after(UNPINNED, { cloud: findsNothing }, "cloud", none, none)).toEqual(KEPT)
+  })
+
+  it("is deleted by signing out", async () => {
+    expect(
+      await after(PIN_ACCOUNT, { cloud: provider() }, "cloud", ready, (rb) =>
+        Effect.andThen(rb.act("cloud", { _tag: "SignOut" }), rb.until("cloud", "SignedOut")),
+      ),
+    ).toEqual(DELETED)
+  })
+
+  it("is deleted by signing out of a login that lacks what the block requires, or expired", async () => {
+    const out = (rb: Rb) =>
+      Effect.andThen(rb.act("cloud", { _tag: "SignOut" }), rb.until("cloud", "SignedOut"))
+    const lacking = {
+      cloud: provider({
+        detect: () =>
+          Effect.fail(new CredentialError({ kind: "requirementNotMet", message: "No scope." })),
+      }),
+    }
+    const unmet = (rb: Rb) => rb.until("cloud", "RequirementNotMet")
+    expect(await after(PIN_ACCOUNT, lacking, "cloud", unmet, out)).toEqual(DELETED)
+
+    let reads = 0
+    const expiring = {
+      cloud: provider({
+        env: Effect.sync(() => ({
+          ...CLOUD_ENV,
+          expiresAt: Option.some(
+            DateTime.makeUnsafe(Date.now() + (reads++ === 0 ? 86_400_000 : 0)),
+          ),
+        })),
+      }),
+    }
+    const expires = (rb: Rb) =>
+      Effect.gen(function* () {
+        yield* ready(rb)
+        yield* rb.run("echo")
+        yield* rb.until("cloud", "Expired")
+      })
+    const RUNS = `${PIN_ACCOUNT}\n\n<Echo id="echo" envFrom={["cloud"]} />`
+    const signedOutAfter = await after(RUNS, expiring, "cloud", expires, out)
+    expect(signedOutAfter).toEqual(DELETED)
+  })
+
+  it("is deleted by a confirmation and by a decline", async () => {
+    const then = (tag: "Confirm" | "Decline", state: "Ready" | "SignedOut") => (rb: Rb) =>
+      Effect.andThen(rb.act("cloud", { _tag: tag }), rb.until("cloud", state))
+    const cloudy = { cloud: provider() }
+    expect(await after(UNPINNED, cloudy, "cloud", found, then("Confirm", "Ready"))).toEqual(DELETED)
+    expect(await after(UNPINNED, cloudy, "cloud", found, then("Decline", "SignedOut"))).toEqual(
+      DELETED,
+    )
+  })
+
+  it("is deleted by a change of target that ends signed in, and kept by one cancelled", async () => {
+    const cloudy = { cloud: provider() }
+    const change = (rb: Rb) =>
+      Effect.andThen(rb.act("cloud", changeRole), rb.until("cloud", "ChoosingTarget"))
+    expect(
+      await after(PIN_ACCOUNT, cloudy, "cloud", ready, (rb) =>
+        Effect.gen(function* () {
+          yield* change(rb)
+          yield* rb.act("cloud", readOnly)
+        }),
+      ),
+    ).toEqual(DELETED)
+    expect(
+      await after(PIN_ACCOUNT, cloudy, "cloud", ready, (rb) => rb.act("cloud", readOnly)),
+    ).toEqual(DELETED)
+    expect(
+      await after(PIN_ACCOUNT, cloudy, "cloud", ready, (rb) =>
+        Effect.gen(function* () {
+          yield* change(rb)
+          yield* rb.act("cloud", { _tag: "Cancel" })
+        }),
+      ),
+    ).toEqual(KEPT)
+  })
+
+  it("is kept when an action fails to list its targets and the login later refreshes", async () => {
+    let refuses = false
+    let reads = 0
+    const cloudy = {
+      cloud: provider({
+        targets: () =>
+          refuses
+            ? Effect.fail(new CredentialError({ kind: "accessDenied", message: "Refused." }))
+            : Effect.succeed(ROLES),
+        env: Effect.sync(() => ({
+          ...CLOUD_ENV,
+          expiresAt: Option.some(DateTime.makeUnsafe(Date.now() + ++reads * 86_400_000)),
+        })),
+      }),
+    }
+    const RUNS = `${PIN_ACCOUNT}\n\n<Echo id="echo" envFrom={["cloud"]} />`
+    const seen: string[] = []
+    const { kept } = await after(RUNS, cloudy, "cloud", ready, (rb) =>
+      Effect.gen(function* () {
+        refuses = true
+        seen.push((yield* rb.act("cloud", changeRole))._tag)
+        const before = reads
+        yield* rb.run("echo")
+        yield* settle
+        seen.push(reads > before ? "read again" : "not read")
+      }),
+    )
+    expect(seen).toEqual(["ListingFailed", "read again"])
+    expect(kept).toBe(true)
+  })
+
+  it("is deleted by a sign-in to a target that ends signed in, and kept by one that fails", async () => {
+    const asking = (signInTo: NonNullable<ScriptedProvider["signInTo"]>) => {
+      let asked = 0
+      return {
+        cloud: provider({
+          info: {
+            ...CLOUD_INFO,
+            levels: CLOUD_INFO.levels.map((level) =>
+              level.name === "role" ? { ...level, reach: true } : level,
+            ),
+          },
+          detect: () => Effect.succeed(Option.some({ identity: NO_ROLE, source: "env" })),
+          select: () =>
+            ++asked === 1
+              ? Effect.fail(
+                  new CredentialError({
+                    kind: "interactionRequired",
+                    message: "Sign in first.",
+                    interaction: { level: "role", id: "ReadOnly", name: "ReadOnly" },
+                  }),
+                )
+              : Effect.succeed({
+                  ...WHO,
+                  targets: { ...WHO.targets, role: { id: "ReadOnly", name: "ReadOnly" } },
+                }),
+          signInTo,
+        }),
+      }
+    }
+    const asks = (rb: Rb) =>
+      Effect.gen(function* () {
+        yield* rb.act("cloud", { _tag: "Confirm" })
+        yield* settle
+        yield* rb.act("cloud", readOnly)
+        yield* settle
+      })
+    const signs = (rb: Rb) =>
+      Effect.gen(function* () {
+        const answer = yield* rb.act("cloud", { _tag: "SignInTo", level: "role", id: "ReadOnly" })
+        expect(answer).toEqual({ _tag: "Accepted" })
+      })
+    const reach = (rb: Rb) => Effect.andThen(found(rb), asks(rb))
+    expect(
+      await after(
+        UNPINNED,
+        asking(() => Stream.make({ _tag: "Waiting" })),
+        "cloud",
+        reach,
+        signs,
+      ),
+    ).toEqual(DELETED)
+    expect(
+      await after(
+        UNPINNED,
+        asking(() =>
+          Stream.fail(new CredentialError({ kind: "accessDenied", message: "Refused." })),
+        ),
+        "cloud",
+        reach,
+        signs,
+      ),
+    ).toEqual(KEPT_AFTER_CHANGE)
+  })
+
+  it("is deleted by a sign-in and a switch that end signed in, and kept by one that fails or is cancelled", async () => {
+    const hosts = (signIn?: ScriptedProvider["signIn"]) => ({
+      git: () => ({ ...gitForm(), ...(signIn === undefined ? {} : { signIn }) }),
+    })
+    const signedOut = (rb: Rb) => rb.until("git", "SignedOut")
+    const signsIn = (rb: Rb) => rb.act("git", TOKEN)
+    const failing = () =>
+      Stream.fail(new CredentialError({ kind: "accessDenied", message: "Refused." }))
+    expect(await after(HOSTS, hosts(), "git", signedOut, signsIn)).toEqual(DELETED)
+    expect(await after(HOSTS, hosts(failing), "git", signedOut, signsIn)).toEqual(KEPT)
+    expect(
+      await after(
+        HOSTS,
+        hosts(() => Stream.never),
+        "git",
+        signedOut,
+        (rb) => Effect.andThen(signsIn(rb), rb.act("git", { _tag: "Cancel" })),
+      ),
+    ).toEqual(KEPT)
+
+    const signedInGit = (rb: Rb) =>
+      Effect.gen(function* () {
+        yield* signedOut(rb)
+        yield* signsIn(rb)
+        yield* rb.until("git", "Ready")
+      })
+    const switching = (rb: Rb) =>
+      Effect.andThen(rb.act("git", { _tag: "Switch", level: "host" }), rb.until("git", "Switching"))
+    expect(
+      await after(HOSTS, hosts(), "git", signedInGit, (rb) =>
+        Effect.gen(function* () {
+          yield* switching(rb)
+          yield* signsIn(rb)
+        }),
+      ),
+    ).toEqual(DELETED)
+    expect(
+      await after(HOSTS, hosts(), "git", signedInGit, (rb) =>
+        Effect.gen(function* () {
+          yield* switching(rb)
+          yield* rb.act("git", { _tag: "Cancel" })
+        }),
+      ),
+    ).toEqual(KEPT_AFTER_CHANGE)
   })
 })

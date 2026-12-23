@@ -991,6 +991,7 @@ export const Resumed = Schema.Struct({
   lastUsed: Schema.DateTimeUtc,
   problems: Schema.Array(ResumeProblem),
   finishedAt: Schema.optionalKey(Schema.DateTimeUtc),
+  unsaved: Schema.optionalKey(Schema.Literal(true)),
 })
 export type Resumed = typeof Resumed.Type
 
@@ -1019,7 +1020,10 @@ export type ReloadHeld = typeof ReloadHeld.Type
 export const Unwatched = Schema.Struct({ message: Schema.String })
 export type Unwatched = typeof Unwatched.Type
 
-export const NotSaved = Schema.Struct({ message: Schema.String })
+export const NotSaved = Schema.Struct({
+  message: Schema.String,
+  unencrypted: Schema.optionalKey(Schema.Literal(true)),
+})
 export type NotSaved = typeof NotSaved.Type
 
 export const SessionView = Schema.Struct({

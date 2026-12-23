@@ -206,11 +206,24 @@ sqlite3 sessions/db/sessions.db "SELECT id FROM sessions WHERE name = 'elegant-e
 
 The history can hold secrets: a password typed into a form, a value typed in place of a script's output, a script's outputs, sensitive ones too, what it wrote to `$RUNBOOK_ENV`, the end of its log with anything it printed, the text of the generated files you reviewed, and the keys and token an auth block signed in with, along with the sensitive outputs of the block they were found in and the other sensitive values the auth block read, such as a role ID. Runbooks encrypts the content of every history entry with the operating system's credential store before writing it to the database: Keychain on macOS, DPAPI on Windows, and a secret service such as GNOME Keyring or KWallet on Linux.
 
-Where it can't encrypt, as on Linux without a secret service, or after you refuse the Keychain's prompt on macOS, Runbooks saves no history entry, and writes a warning to its log. A session resumed there has its blocks as new, and keeps its directory and files.
-
 The rest of the database is not encrypted: each session's name, its runbook, when it started, was last used and was finished, the directory it was last launched from and the hash of the content you trusted, and for each history entry, its block, what kind of entry it is, when it was saved, the hash of the runbook it was saved with, and the path and hash of each file its block names. Neither are the files in a session's directory: the files its blocks generated, the repositories they cloned, and any file a script wrote there, with whatever the script put in it.
 
 Nor are the files sign-in blocks write in `sessions/state`, such as [\<GoogleAuth\>](/authoring/blocks/googleauth/)'s credentials file and [\<AzureAuth\>](/authoring/blocks/azureauth/)'s Azure CLI sign-in. Runbooks makes each block's directory there readable by you only, and refuses a credential file that others can read. On Windows the block restricts its files itself. Signing out deletes a block's files. Deleting a session deletes its `state` directory for good, not to the Trash, as it holds sign-ins.
+
+### When progress isn't saved
+
+If Runbooks can't use the operating system's credential store, it can't encrypt a session's history, so it doesn't save any. A note at the top of the runbook says "Your progress isn't being saved". You can go on using the runbook, but what you do in it is forgotten when you close it, switch to another session or quit Runbooks. The session's directory and files are kept, and so is your trust in the runbook.
+
+What was saved before is kept, and comes back once Runbooks can use the store again. A block you run or change before then is the exception: it loses what was saved for it, and comes back as new.
+
+To have your progress saved from the next start on:
+
+- **On macOS**, this happens after you refuse the Keychain's prompt. Quit Runbooks, open it again, and allow it when macOS asks.
+- **On Linux**, Runbooks needs a secret service, such as GNOME Keyring or KWallet. Check these in order, and start Runbooks again after each:
+  1. One is installed and running.
+  2. It is unlocked. One that isn't unlocked when you log in stays locked until you unlock it.
+
+Runbooks also writes a warning to its log.
 
 ## Deleting sessions
 

@@ -64,6 +64,7 @@ function recording(
       return script.signOut ?? Effect.void
     }),
     ...(script.reach === undefined ? {} : { reach: script.reach }),
+    ...(script.signInTo === undefined ? {} : { signInTo: script.signInTo }),
   }
 }
 

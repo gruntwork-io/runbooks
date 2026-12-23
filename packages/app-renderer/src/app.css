@@ -214,6 +214,7 @@
   .unwatched,
   .reload-held,
   .trust,
+  .unsaved,
   .failed {
     @apply mb-4 rounded-md border border-warning/30 bg-warning-muted p-3 text-sm text-warning-foreground;
   }
@@ -227,17 +228,27 @@
     @apply font-semibold;
   }
 
-  .trust {
+  .trust,
+  .unsaved {
     @apply flex items-start gap-2;
   }
-  .trust > svg {
+  .trust > svg,
+  .unsaved > svg {
     @apply mt-0.5 size-4 shrink-0 text-warning;
   }
-  .trust > div {
+  .trust > div,
+  .unsaved > div:not([role="status"]) {
     @apply flex min-w-0 flex-1 flex-col items-start gap-2;
   }
-  .markdown-body .trust h2 {
+  .markdown-body .trust h2,
+  .markdown-body .unsaved h2 {
     @apply m-0 border-b-0 p-0 text-sm font-bold;
+  }
+  .markdown-body .unsaved p {
+    @apply m-0;
+  }
+  .markdown-body .unsaved a {
+    @apply text-inherit underline underline-offset-2;
   }
   .markdown-body .trust ul {
     @apply list-disc pl-5;
