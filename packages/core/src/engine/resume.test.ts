@@ -7421,6 +7421,15 @@ describe("what a session the app cannot encrypt deletes", () => {
       }),
     )
 
+  const confirmAsAgent = (rb: Rb) =>
+    Effect.flatMap(Engine, (engine) =>
+      Effect.provideService(
+        engine.confirmValues({ session: rb.view.session, block: blockId("form") }),
+        Caller,
+        { origin: "agent" },
+      ),
+    )
+
   it("says so from the first view, and deletes nothing when nobody does anything", async () => {
     const on = await saved()
     const locked = await lockedly(on, () => Effect.void)
@@ -7471,15 +7480,6 @@ describe("what a session the app cannot encrypt deletes", () => {
     expect(after.form.status?._tag).not.toBe("Done")
     expect(after.deploy.status?._tag).toBe("Done")
   })
-
-  const confirmAsAgent = (rb: Rb) =>
-    Effect.flatMap(Engine, (engine) =>
-      Effect.provideService(
-        engine.confirmValues({ session: rb.view.session, block: blockId("form") }),
-        Caller,
-        { origin: "agent" },
-      ),
-    )
 
   it.each([
     ["an agent's confirmation", confirmAsAgent, [UNSAVED, "deploy:run", "other:run"]],
@@ -7653,6 +7653,109 @@ describe("what a session the app cannot encrypt deletes", () => {
     expect(found.view.notSaved).toBeUndefined()
     expect(found.view.resumed).toMatchObject({ unsaved: true, problems: [] })
     expect(found.after).toEqual(EVERY)
+  })
+
+  /** Opens with encryption, so the saved state is read back, then loses it before anything is done. */
+  const lockedMidway = async (
+    on: Machine,
+    act: (rb: Rb) => ReturnType<Parameters<typeof lockedly>[1]>,
+  ) => {
+    let available = true
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* settle
+        available = false
+        yield* act(rb)
+        yield* settle
+      }),
+      { cipher: { available: () => available } },
+    )
+  }
+  const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
+    Effect.provideService(command, Caller, { origin: "agent" })
+  const HELD = { region: "eu-west-1", token: "form-SECRET" }
+
+  it.each<[string, (rb: Rb) => ReturnType<Parameters<typeof lockedly>[1]>]>([
+    ["a misspelled field", (rb) => rb.set("form", { regoin: "us-east-2" })],
+    ["the values it holds, from an agent", (rb) => asAgent(rb.set("form", HELD))],
+    ["the values it holds, from a person", (rb) => rb.set("form", HELD)],
+    [
+      "a confirmation with nothing left to confirm",
+      (rb) => Effect.andThen(asAgent(rb.set("form", HELD)), confirmAsAgent(rb)),
+    ],
+  ])("keeps what is saved of a form given %s", async (_, act) => {
+    const on = await saved()
+    await lockedMidway(on, act)
+    expect(rows(on)).toEqual(EVERY)
+  })
+
+  it("forgets only the form whose value changes after one that did not", async () => {
+    const on = await saved()
+    await lockedMidway(on, (rb) =>
+      Effect.andThen(rb.set("form", HELD), rb.set("form", { region: "us-east-2" })),
+    )
+    expect(rows(on)).toEqual([UNSAVED, "deploy:run", "other:run"])
+  })
+
+  it("keeps what is saved through a reset of a step that shows nothing to reset", async () => {
+    const on = await saved()
+    await lockedly(on, (rb) => rb.reset("deploy"))
+    expect(rows(on)).toEqual(EVERY)
+  })
+
+  it.each<[string, { key: string; value: string | null }]>([
+    ["the output it holds", { key: "url", value: "https://one" }],
+    ["an output it does not read", { key: "nope", value: "https://two" }],
+    ["the removal of an output it has none of", { key: "secretToken", value: null }],
+  ])("keeps what is entered in place of an output when given %s", async (_, given) => {
+    const on = machine(
+      `${DEPLOY}\n\n<Script id="use" command="none" env={{ URL: "{{ .outputs.deploy.url }}" }} />`,
+    )
+    const enter = (rb: Rb, output: { key: string; value: string | null }) =>
+      Effect.flatMap(Engine, (engine) =>
+        engine.enterOutputs({
+          session: rb.view.session,
+          block: blockId("use"),
+          outputs: [{ block: blockId("deploy"), ...output }],
+        }),
+      )
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* enter(rb, { key: "url", value: "https://one" })
+      }),
+    )
+    await lockedMidway(on, (rb) => enter(rb, given))
+    expect(rows(on)).toEqual(["use:entered"])
+  })
+
+  it("keeps what is saved of a clone when another block checks out a branch in it", async () => {
+    const on = machine(
+      [
+        '<Branched id="repo" url="https://example.com/acme/infra.git" />',
+        '<Switches id="switch" repository="repo" branch="other" />',
+      ].join("\n\n"),
+    )
+    let available = true
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("repo")
+        yield* settle
+        available = false
+        yield* rb.run("switch")
+        yield* settle
+      }),
+      { cipher: { available: () => available } },
+    )
+    expect(rows(on)).toEqual([UNSAVED, "repo:run"])
   })
 
   it("counts a form's reset as somebody's change", async () => {

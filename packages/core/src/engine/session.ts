@@ -714,6 +714,8 @@ interface BlockForm {
   now: Form
   readonly start: Form
   submit: Submit
+  /** A confirmation is somebody's change, though it changes nothing that is saved. */
+  confirmations?: number
 }
 
 interface FieldRenders {
@@ -1925,6 +1927,7 @@ type SubmitState = "never" | "submitted" | "reset"
 
 interface SavedBlock {
   readonly form: Form | undefined
+  readonly confirmations: number | undefined
   readonly submitted: SubmitState | undefined
   readonly run: RunState | null | undefined
   readonly wrote: Wrote | undefined
@@ -1949,6 +1952,7 @@ const SAVED_BLOCK_KINDS: ReadonlyArray<SavedKind> = [
 
 const NOTHING_SAVED: SavedBlock = {
   form: undefined,
+  confirmations: undefined,
   submitted: undefined,
   run: undefined,
   wrote: undefined,
@@ -1962,6 +1966,33 @@ const NOTHING_SAVED: SavedBlock = {
   markedDone: undefined,
 }
 
+const sameSavedValues = (a: Form, b: Form | undefined): boolean =>
+  a === b ||
+  (b !== undefined && JSON.stringify(savedValuesOf(a)) === JSON.stringify(savedValuesOf(b)))
+
+const sameOutputsEntered = (a: EnteredOutputs | undefined, b: EnteredOutputs | undefined) =>
+  a === b ||
+  (a !== undefined &&
+    b !== undefined &&
+    a.size === b.size &&
+    Array.from(a).every(([block, keys]) => {
+      const other = b.get(block)
+      return (
+        other?.size === keys.size &&
+        Array.from(keys).every(([key, held]) => {
+          const had = other.get(key)
+          return (
+            had !== undefined && had.sensitive === held.sensitive && reveal(had) === reveal(held)
+          )
+        })
+      )
+    }))
+
+/** Another block's checkout gives a done run a new state that holds the same outputs. */
+const sameRun = (a: RunState | null | undefined, b: RunState | null | undefined): boolean =>
+  (a ?? null) === (b ?? null) ||
+  (a?._tag === "Done" && b?._tag === "Done" && a.outputs === b.outputs)
+
 /** A framed page fills its form as it loads, so only a reset of one is surely a person's. */
 const formChanged = (last: SavedBlock, now: SavedBlock): boolean => {
   const byView =
@@ -1970,16 +2001,17 @@ const formChanged = (last: SavedBlock, now: SavedBlock): boolean => {
     now.form.every(({ field }) => field.setBy === "view")
   if (byView) return now.submitted !== last.submitted && now.submitted === "reset"
   return (
-    (last.form !== undefined && now.form !== last.form) ||
+    (last.form !== undefined && !sameSavedValues(last.form, now.form)) ||
+    now.confirmations !== last.confirmations ||
     (now.submitted ?? "never") !== (last.submitted ?? "never")
   )
 }
 
 const somebodyChanged = (last: SavedBlock, now: SavedBlock): boolean =>
   formChanged(last, now) ||
-  (now.run ?? null) !== (last.run ?? null) ||
+  !sameRun(last.run, now.run) ||
   now.wrote?.run !== last.wrote?.run ||
-  now.entered !== last.entered ||
+  !sameOutputsEntered(last.entered, now.entered) ||
   (now.markedDone ?? false) !== (last.markedDone ?? false) ||
   now.actedAt !== last.actedAt
 
@@ -3132,6 +3164,7 @@ const openSession = Effect.fnUntraced(function* (
     const login = credential ? credentials.stateOf(slot.index) : undefined
     return {
       form: blockRecord?.form?.now,
+      confirmations: blockRecord?.form?.confirmations,
       submitted: slot.node.class === "form" ? submitStateOf(slot.index) : undefined,
       run: task ? (run?.state ?? null) : undefined,
       wrote: task && run === undefined ? blockRecord?.wrote : undefined,
@@ -7746,7 +7779,8 @@ const openSession = Effect.fnUntraced(function* (
                   reason: "tooLarge" as const,
                 })),
               }
-            blockRecord.entered = next.size === 0 ? undefined : next
+            const entered = next.size === 0 ? undefined : next
+            if (!sameOutputsEntered(blockRecord.entered, entered)) blockRecord.entered = entered
             movePlace(slot.index)
             return { rejected }
           }, "person")
@@ -7795,6 +7829,8 @@ const openSession = Effect.fnUntraced(function* (
             const held = recordAt(slot.index).form
             if (held === undefined) return []
             const confirmed = confirmedBy(slot, held.now, origin)
+            if (confirmed.some((entry, i) => entry.reviewed !== held.now[i]!.reviewed))
+              held.confirmations = (held.confirmations ?? 0) + 1
             changeForm(slot, held, confirmed, emit)
             return fieldViews(confirmed, formSourcesOf(slot.index))
           })
