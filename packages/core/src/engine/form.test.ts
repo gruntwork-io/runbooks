@@ -630,6 +630,17 @@ describe("the values a reader gets", () => {
 })
 
 describe("a value a field refuses", () => {
+  it("is a list for a map field, and a map for a list field", () => {
+    const form = formOf(
+      toyFormSpec([field("tags", { type: "map" }), field("zones", { type: "list" })]),
+    )
+    const entered = enter(form, { tags: ["a"], zones: { a: "b" } }, "person", NONE).form
+    expect(fieldErrors(entered, NONE)).toEqual([
+      ["tags", "Expected a map of names to values."],
+      ["zones", "Expected a list."],
+    ])
+  })
+
   it("is entered all the same, kept in the form as entered with its error, until it is changed, and is saved as entered", () => {
     const form = formOf(
       toyFormSpec([

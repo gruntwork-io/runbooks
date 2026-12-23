@@ -133,6 +133,7 @@ import {
   fillJson,
   fillMarkdown,
   fillProps,
+  isJsonObject,
   jsonHoldsReference,
   NOT_DONE,
   type FilledMarkdown,
@@ -1485,9 +1486,7 @@ function withShownProps(document: RunbookDocument, read: BlockRead): BlockRead {
 type EncodedProps = { readonly [name: string]: Schema.Json }
 
 const propsIn = (props: Schema.Json): EncodedProps =>
-  props === null || typeof props !== "object" || Array.isArray(props)
-    ? {}
-    : Object.fromEntries(Object.entries(props))
+  isJsonObject(props) ? Object.fromEntries(Object.entries(props)) : {}
 
 const pickedProps = (props: Schema.Json, names: ReadonlyArray<string>): EncodedProps =>
   Object.fromEntries(Object.entries(propsIn(props)).filter(([name]) => names.includes(name)))
@@ -1601,7 +1600,7 @@ function nextRunScriptsOf(
 }
 
 const propsRecord = (props: unknown): Readonly<Record<string, unknown>> =>
-  props !== null && typeof props === "object" ? Object.fromEntries(Object.entries(props)) : {}
+  Predicate.isObjectOrArray(props) ? Object.fromEntries(Object.entries(props)) : {}
 
 function withNextRunShown(
   document: RunbookDocument,
@@ -1637,7 +1636,7 @@ function markdownOf(
   decoded: unknown,
   tree: (text: string) => TreeNode | undefined,
 ): MarkdownTrees | undefined {
-  if (props === null || typeof props !== "object") return undefined
+  if (!Predicate.isObjectOrArray(props)) return undefined
   const entries = new Map(Object.entries(props))
   const trees = markdownPropsOf(block).flatMap((name) => {
     const text = entries.get(name)
@@ -1666,7 +1665,7 @@ function nestedMarkdownOf(
       return []
   }
   const nested = block.shown?.nestedMarkdown
-  if (nested === undefined || decoded === null || typeof decoded !== "object") return []
+  if (nested === undefined || !Predicate.isObjectOrArray(decoded)) return []
   const values = new Map(Object.entries(decoded))
   return Object.entries(nested).flatMap(([prop, textsOf]) => {
     const value = values.get(prop)
@@ -8394,7 +8393,7 @@ const openSession = Effect.fnUntraced(function* (
             }, origin)
             const form = formNowAt(slot.index)
             const set = [...Object.keys(values), ...Object.keys(parts)].filter(
-              (name) => !(name in result.rejected),
+              (name) => !Object.hasOwn(result.rejected, name),
             )
             const awaited =
               form === undefined ? new Set<string>() : fieldsReading(form, new Set(set))

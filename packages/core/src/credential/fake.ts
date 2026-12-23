@@ -1,5 +1,5 @@
 import path from "node:path"
-import { Clock, Effect, Layer, Option, Result, Schema } from "effect"
+import { Clock, Effect, Layer, Option, Predicate, Result, Schema } from "effect"
 import * as Wire from "../plugin/generated/credential.ts"
 import {
   memoryPluginProcess,
@@ -777,8 +777,7 @@ export const fakeCredentialPlugin =
           const text = yield* Effect.orElseSucceed(files.readFile(file), () => "")
           try {
             const held: unknown = JSON.parse(text)
-            return typeof held === "object" &&
-              held !== null &&
+            return Predicate.isObjectOrArray(held) &&
               "token" in held &&
               typeof held.token === "string"
               ? held.token
@@ -1136,17 +1135,12 @@ export const fakeCredentialPlugin =
 
       const reach = (script: FakeScript, params: unknown) =>
         Effect.gen(function* () {
-          const held =
-            typeof params === "object" && params !== null && "ids" in params
-              ? params.ids
-              : undefined
+          const held = Predicate.isObjectOrArray(params) && "ids" in params ? params.ids : undefined
           const asked = Array.isArray(held) ? held.length : 0
           const checks = yield* reachLevel(
             script,
             "reach",
-            typeof params === "object" && params !== null && "level" in params
-              ? String(params.level)
-              : "",
+            Predicate.isObjectOrArray(params) && "level" in params ? String(params.level) : "",
           )
           if (asked > MAX_REACH_IDS)
             return yield* invalid(`reach: ids holds ${asked} ids, more than ${MAX_REACH_IDS}`)

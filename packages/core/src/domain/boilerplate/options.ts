@@ -1,4 +1,4 @@
-import { Array as Arr } from "effect"
+import { Array as Arr, Predicate } from "effect"
 import { actionSpans, outputNamed } from "../../document/valueTemplate.ts"
 import { said } from "./said.ts"
 import type { ListedOptions } from "@runbooks/blocks-core/form"
@@ -32,8 +32,8 @@ function optionItem(raw: unknown, scalars = false): OptionItem | undefined {
   if (scalars && (typeof raw === "number" || typeof raw === "boolean")) {
     return { value: String(raw), label: String(raw) }
   }
-  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-    const { value, label } = raw as { value?: unknown; label?: unknown }
+  if (Predicate.isObject(raw)) {
+    const { value, label } = raw
     if (typeof value !== "string") return undefined
     if (label === undefined) return { value, label: value }
     return typeof label === "string" ? { value, label } : undefined

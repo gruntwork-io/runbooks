@@ -6,6 +6,7 @@ import {
   FiberHandle,
   Layer,
   Option,
+  Predicate,
   PubSub,
   Schema,
   Stream,
@@ -34,8 +35,7 @@ const isBlockId = Schema.is(BlockId)
 
 export const actionOf = (command: string, payload: unknown): AgentAction | undefined => {
   if (!isAction(command)) return undefined
-  const block =
-    typeof payload === "object" && payload !== null && "block" in payload ? payload.block : null
+  const block = Predicate.isObjectOrArray(payload) && "block" in payload ? payload.block : null
   return { command, block: isBlockId(block) ? block : null }
 }
 

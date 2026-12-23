@@ -1671,7 +1671,7 @@ class Parse {
       return {}
     }
     const fields = data.success
-    if (typeof fields !== "object" || fields === null) return {}
+    if (!Predicate.isObjectOrArray(fields)) return {}
     const record = fields as Record<string, unknown>
 
     const frontMatter: { runbooks?: string; title?: string } = {}
@@ -2979,7 +2979,7 @@ function namingProp(
 function strings(value: unknown): string[] {
   if (typeof value === "string") return [value]
   if (Array.isArray(value)) return value.flatMap(strings)
-  if (typeof value === "object" && value !== null) return Object.values(value).flatMap(strings)
+  if (Predicate.isObjectOrArray(value)) return Object.values(value).flatMap(strings)
   return []
 }
 
@@ -3064,9 +3064,7 @@ function propKeys(schema: Schema.Top): ReadonlySet<string> | undefined {
 }
 
 const receivedOf = (value: unknown): { readonly received?: string } =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-    ? {}
-    : { received: kindOf(value) }
+  Predicate.isObject(value) ? {} : { received: kindOf(value) }
 
 function kindOf(value: unknown): string {
   if (typeof value === "string") return "text"

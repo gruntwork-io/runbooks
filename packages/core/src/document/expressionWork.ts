@@ -1,3 +1,4 @@
+import { Predicate } from "effect"
 import { Parser, tokTypes } from "acorn"
 import acornJsx from "acorn-jsx"
 import type remarkMdx from "remark-mdx"
@@ -86,7 +87,7 @@ export function expressionReader(nesting: number): ExpressionReader {
     let count = 0
     const pending: unknown[] = [tree]
     for (let next = pending.pop(); next !== undefined && count <= most; next = pending.pop()) {
-      if (typeof next !== "object" || next === null) continue
+      if (!Predicate.isObjectOrArray(next)) continue
       if ("type" in next && typeof next.type === "string") count++
       // One at a time: an engine spreads only so many values into one call, and a node holds as many as it is written.
       for (const part of Object.values(next)) pending.push(part)

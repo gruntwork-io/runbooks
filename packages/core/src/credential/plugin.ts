@@ -1,5 +1,16 @@
 import path from "node:path"
-import { Effect, Exit, Layer, Option, Redacted, Schema, Scope, Semaphore, Stream } from "effect"
+import {
+  Effect,
+  Exit,
+  Layer,
+  Option,
+  Predicate,
+  Redacted,
+  Schema,
+  Scope,
+  Semaphore,
+  Stream,
+} from "effect"
 import {
   CredentialError,
   MAX_REACH_ID,
@@ -120,7 +131,7 @@ export const stringsIn = (value: unknown): ReadonlyArray<string> => {
   while (pending.length > 0) {
     const next = pending.pop()
     if (typeof next === "string") found.push(next)
-    else if (typeof next === "object" && next !== null && !seen.has(next)) {
+    else if (Predicate.isObjectOrArray(next) && !seen.has(next)) {
       seen.add(next)
       for (const [key, inner] of Object.entries(next)) {
         if (!Array.isArray(next)) found.push(key)
