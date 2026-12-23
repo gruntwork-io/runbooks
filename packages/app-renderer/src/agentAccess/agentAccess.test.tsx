@@ -121,7 +121,9 @@ describe("the AI Agent Access dialog", () => {
     expect(description()).not.toContain("approve")
     expect(description()).not.toContain("without asking")
     await streamed(main, "WatchSettings", settingsView({ agentAccess: true }))
-    expect(description()).toContain("What it asks to run waits for you to approve it in its block.")
+    expect(description()).toContain(
+      "What it asks to run waits for you to approve it in its block, and so does stopping or resetting what you started.",
+    )
     expect(description()).not.toContain("without asking")
     await streamed(
       main,
@@ -409,8 +411,8 @@ describe("the agent access indicator", () => {
       "Filled in greet",
       "Confirmed greet",
       "Asked to run greet",
-      "Stopped greet",
-      "Reset greet",
+      "Asked to stop greet",
+      "Asked to reset greet",
       "Acted on greet",
     ])
     expect(actionWords(ofGreet({ command: "RunBlock", block: null }))).toBe("Asked to run a step")

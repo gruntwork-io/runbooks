@@ -17,6 +17,7 @@ export type BehaviourChange =
   | "metadataElements"
   | "inlineCommandReloads"
   | "agentTools"
+  | "agentStops"
   | "unsubmittedReader"
   | "requiredTitle"
   | "templateGenerate"
@@ -149,6 +150,13 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "The ten MCP tools take a block_id and answer today's shapes, such as { started, needsReview }",
     after:
       "They keep their names, take the engine command's payload (session, block) and answer { result }, its success",
+  },
+  agentStops: {
+    before: "An agent's cancel_block presses any block's Stop button",
+    after:
+      "It stops an agent's run at once, and waits for the person's approval to stop or reset what the person started, while Ask me before an agent runs a block or uses a login is on",
+    unpinned:
+      "No baseline fixture or old e2e spec has an agent stop a block. packages/core/src/engine/agentStops.test.ts and e2e/agent-access.spec.ts test the new behaviour.",
   },
   unsubmittedReader: {
     before:

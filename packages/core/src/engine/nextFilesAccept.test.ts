@@ -644,3 +644,16 @@ describe("the render an accept takes", () => {
     )
   })
 })
+
+it("leaves a run auto-accept started the person's, so an agent's reset of it asks", async () => {
+  await withEngine(
+    Effect.gen(function* () {
+      const rb = yield* changed
+      yield* rb.change({ confirmAgentRuns: true, autoAccept: true })
+      expect(yield* rb.onDisk).toEqual(ALL)
+      const asked = yield* asAgent(rb.engine.resetBlock(rb.target("gen")))
+      expect(asked).toMatchObject({ _tag: "AwaitingApproval" })
+      expect(yield* rb.status).toMatchObject({ _tag: "Done" })
+    }),
+  )
+})

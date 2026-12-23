@@ -21,7 +21,7 @@ import { refusedMarks } from "./markedInput.ts"
 
 const ANSWERS: { readonly [S in ToolsServed]: string } = {
   window:
-    "A run may await the person's approval: tell them to answer in the Runbooks window, then wait_for_block.",
+    "A run, or a stop or reset of what the person started, may await the person's approval: tell them to answer in the Runbooks window, then wait_for_block.",
   headless:
     "No window is open: nothing awaits the person's approval, and you answer a block's question yourself.",
 }

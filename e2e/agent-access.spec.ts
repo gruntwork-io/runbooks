@@ -32,10 +32,15 @@ variables:
 />
 `
 
-function runbookFolder(testInfo: TestInfo): string {
+const WAITING_RUNBOOK = `# Agent stops
+
+<Command id="wait" title="Wait" command='echo started; sleep 600' />
+`
+
+function runbookFolder(testInfo: TestInfo, runbook = RUNBOOK): string {
   const folder = testInfo.outputPath("runbook")
   fs.mkdirSync(folder, { recursive: true })
-  fs.writeFileSync(path.join(folder, "runbook.mdx"), RUNBOOK)
+  fs.writeFileSync(path.join(folder, "runbook.mdx"), runbook)
   return folder
 }
 
@@ -187,6 +192,37 @@ test.describe("Agent access", () => {
       await expect(request).toHaveCount(0)
       await expect(page.getByTestId("agent-indicator").locator("button").first()).toHaveText(
         "AI agent connected · Asked to run greet",
+      )
+    } finally {
+      await mcp.close()
+    }
+  })
+
+  test("an agent's cancel_block on a run the person started waits for them in the block, and stops it once they approve", async ({
+    launch,
+    userDataDir,
+  }, testInfo) => {
+    const folder = runbookFolder(testInfo, WAITING_RUNBOOK)
+    const { page } = await launch(launchOn(folder, true))
+    await trust(page)
+    await endpointOf(userDataDir)
+    const mcp = await forwardingAgent(userDataDir)
+    const call = caller(mcp)
+    try {
+      const [{ session }] = await call("list_sessions")
+      const wait = page.locator("#runbook-block-wait")
+      await wait.getByRole("button", { name: "Run", exact: true }).click()
+      await expect(wait.getByLabel("Log output", { exact: true })).toContainText("started")
+      const asked = await call("cancel_block", { session, block: "wait" })
+      expect(asked._tag).toBe("AwaitingApproval")
+      const request = wait.getByRole("region", { name: "An agent's request" })
+      await expect(request).toContainText("An AI agent asks to stop this block.")
+      await expect(wait).toHaveAttribute("data-status", "Running")
+      await request.getByRole("button", { name: "Approve" }).click()
+      await expect(wait).toHaveAttribute("data-status", "Failed")
+      await expect(request).toHaveCount(0)
+      expect((await call("get_block", { session, block: "wait" })).status.error._tag).toBe(
+        "TaskCancelled",
       )
     } finally {
       await mcp.close()

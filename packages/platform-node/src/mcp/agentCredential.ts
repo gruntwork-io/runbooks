@@ -6,7 +6,12 @@ import {
 import { type Identity, mapChoiceTexts, type Target } from "@runbooks/core/credential/provider"
 import { markedOneLine } from "@runbooks/core/document/invisible"
 import { bugInRunbooksError } from "@runbooks/core/errors/bug"
-import type { Approval, ApprovalTarget, CredentialApproval } from "@runbooks/core/protocol"
+import {
+  type Approval,
+  type ApprovalTarget,
+  type CredentialApproval,
+  isTaskApproval,
+} from "@runbooks/core/protocol"
 
 const targetForAgent = (target: Target): Target => ({
   ...target,
@@ -151,4 +156,4 @@ export const credentialApprovalForAgent = (
     : { ...approval, target: approvalTargetForAgent(approval.target) }
 
 export const approvalForAgent = (approval: Approval): Approval =>
-  approval.action === "run" ? approval : credentialApprovalForAgent(approval)
+  isTaskApproval(approval) ? approval : credentialApprovalForAgent(approval)

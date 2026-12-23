@@ -21,7 +21,6 @@ import {
   GetOutputs,
   LIMITS,
   ListSessions,
-  ReadEvents,
   RunBlock,
   SetValues,
   WaitForBlock,
@@ -402,7 +401,7 @@ const runOverMcp = (folder: string) =>
       path.join(folder, "runbook_test.yml"),
       boundTestFile(targets),
     )
-    const loaded: Loaded = { file, label: file, document: parsed.document, targets, testFile }
+    const loaded: Loaded = { file, label: file, targets, testFile }
     const stop = yield* Deferred.make<void>()
     const options = { registry, verbose: false, stop, fuzzSeed: "step-3", log: () => Effect.void }
     const reports = yield* Effect.forEach(testFile.tests, (test) =>
@@ -481,7 +480,6 @@ const mcpClientOf = (mcp: Client): CaseClient => {
     GetBlock: toolOf(mcp, GetBlock),
     GetOutputs: toolOf(mcp, GetOutputs),
     ActOnCredential: toolOf(mcp, ActOnCredential),
-    ReadEvents: toolOf(mcp, ReadEvents),
   }
 }
 

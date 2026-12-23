@@ -170,7 +170,7 @@ When the card shows, and again when **Git Push** is clicked, the block asks the 
 
 Neither the state nor the branch is an output or a status other blocks can wait on.
 
-A run that ends with a warning, or fails, has no card: the form stays. An [AI agent](/commands/mcp/) has no card, and does the same with the block's tools: `get_block`'s `findings` give the request's `number`, `url` and `branch`. Git Push is `set_inputs` with the branch in `branchName` and `false` in `replaceExistingBranch`, then `run_block`, and create another is `set_inputs` with an empty `branchName`, then `reset_block`.
+A run that ends with a warning, or fails, has no card: the form stays. An [AI agent](/commands/mcp/) has no card, and does the same with the block's tools: `get_block`'s `findings` give the request's `number`, `url` and `branch`. Git Push is `set_inputs` with the branch in `branchName` and `false` in `replaceExistingBranch`, then `run_block`, and create another is `set_inputs` with an empty `branchName`, then `reset_block`, which asks you first when the run was yours.
 
 ## Running it again
 

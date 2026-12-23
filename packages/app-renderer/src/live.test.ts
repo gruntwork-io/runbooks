@@ -747,6 +747,27 @@ describe("the window following a session", () => {
     )
   })
 
+  it("re-reads a form an agent asks to reset, and again once the request, named alone, is answered", async () => {
+    const form = (fields: Record<string, unknown> = {}) =>
+      task("config", { class: "form", actions: ["run", "reset"], ...fields })
+    const engine: Engine = { config: form() }
+    const main = fakeMain(answering(engine))
+    const approval = { approval: "a-1", block: "config", action: "reset" }
+    await following(main, (next) =>
+      Effect.gen(function* () {
+        expect(viewIn(yield* next, "config", "form")).not.toHaveProperty("approval")
+        engine.config = form({ approval })
+        main.stream("Events", [event({ _tag: "ApprovalRequested", approval })])
+        expect(viewIn(yield* next, "config", "form")).toMatchObject({ approval })
+        engine.config = form()
+        main.stream("Events", [
+          event({ _tag: "ApprovalResolved", approval: "a-1", approved: false }),
+        ])
+        expect(viewIn(yield* next, "config", "form")).not.toHaveProperty("approval")
+      }),
+    )
+  })
+
   it("re-reads a block that asks, or no longer asks, its question", async () => {
     const engine: Engine = { clone: task("clone"), other: task("other") }
     const main = fakeMain(answering(engine))

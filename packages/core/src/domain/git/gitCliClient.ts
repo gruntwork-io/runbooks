@@ -48,7 +48,7 @@ import {
   stdoutWithin,
 } from "../../services/ProcessSpawner.ts"
 import { Environment, type EnvironmentShape } from "../../services/Environment.ts"
-import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
+import { FileSystem, type FileSystemShape, temporaryFolder } from "../../services/FileSystem.ts"
 import { GitError, type OutputTooLarge, SpawnError } from "../../errors/index.ts"
 import {
   sameHttpOrigin,
@@ -319,12 +319,9 @@ const withNoRepositoryAbove = (
 
 const emptyFolder = (deps: Deps) =>
   Effect.gen(function* () {
-    const folder = yield* Effect.acquireRelease(
-      Effect.mapError(
-        deps.files.mkdtemp("runbooks-git-"),
-        (cause) => new SpawnError({ command: "git", cause }),
-      ),
-      (made) => Effect.ignore(deps.files.rm(made, { recursive: true, force: true })),
+    const folder = yield* temporaryFolder("runbooks-git-").pipe(
+      Effect.mapError((cause) => new SpawnError({ command: "git", cause })),
+      Effect.provideService(FileSystem, deps.files),
     )
     return { folder, inherited: withNoRepositoryAbove(yield* deps.environment.getAll(), folder) }
   })

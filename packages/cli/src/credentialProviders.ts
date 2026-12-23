@@ -42,6 +42,7 @@ export function vendoredPlugins(runbooks: Runbooks, repository: string): Vendore
 export interface CliCredentialProvidersConfig extends NodeCredentialProvidersConfig {
   readonly runbooks: Runbooks
   readonly environment: Readonly<Record<string, string>>
+  readonly runFolders: Set<string>
 }
 
 export const cliCredentialProviders = (

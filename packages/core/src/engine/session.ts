@@ -167,7 +167,12 @@ import {
 import { maskOutput } from "../domain/exec/outputValues.ts"
 import { fitPlan, PlanSummary } from "../domain/plan/summary.ts"
 import { forgetCompiledLists, redactSecrets } from "../domain/vcs/redact.ts"
-import { conditionHolds, enclosingConditions } from "../document/showCondition.ts"
+import {
+  type ConditionReads,
+  conditionHolds,
+  describeHidden,
+  enclosingConditions,
+} from "../document/showCondition.ts"
 import {
   type ActResult,
   type Approval,
@@ -190,6 +195,7 @@ import {
   Forbidden,
   type Instruction,
   InstructionModeOn,
+  isTaskApproval,
   type InstructionModeRequest,
   type FileChange,
   type Finished,
@@ -198,6 +204,7 @@ import {
   LIMITS,
   type EditedFiles,
   type KeepResult,
+  type ResetResult,
   type NextFiles,
   type NextFilesState,
   type NextFilesVersion,
@@ -576,6 +583,7 @@ interface Run {
   awaitsCheck: boolean
   written: Written | undefined
   readonly origin: Origin | undefined
+  readonly keptBy: Origin | undefined
   fromEarlierRun: boolean
 }
 
@@ -709,9 +717,22 @@ const outputsOfRun = (run: Run | undefined): ReadonlyMap<string, Held<string>> |
   }
 }
 
+const outputsByOf = (run: Run | undefined): Origin | undefined => {
+  switch (run?.state._tag) {
+    case "Done":
+      return run.origin
+    case "Failed":
+      return run.keptBy
+    case "Running":
+    case undefined:
+      return undefined
+  }
+}
+
 type Submit =
   | { readonly state: "never" }
-  | { readonly state: "submitted" | "reset"; readonly last: Form }
+  | { readonly state: "submitted"; readonly last: Form; readonly by: Origin | undefined }
+  | { readonly state: "reset"; readonly last: Form }
 
 const NEVER_SUBMITTED: Submit = { state: "never" }
 
@@ -1953,7 +1974,12 @@ function taskErrorOf(cause: Cause.Cause<TaskError>): TaskError {
   })
 }
 
-const SUBMITTED: Saved = { kind: "run", payload: { _tag: "Submitted" } }
+const startedBy = (origin: Origin | undefined): { readonly startedBy?: "agent" } =>
+  origin === "agent" ? { startedBy: origin } : {}
+const submittedBy = (origin: Origin | undefined): Saved => ({
+  kind: "run",
+  payload: { _tag: "Submitted", ...startedBy(origin) },
+})
 const RESET_AFTER_SUBMIT: Saved = { kind: "run", payload: { _tag: "ResetAfterSubmit" } }
 
 type SubmitState = "never" | "submitted" | "reset"
@@ -1962,6 +1988,7 @@ interface SavedBlock {
   readonly form: Form | undefined
   readonly confirmations: number | undefined
   readonly submitted: SubmitState | undefined
+  readonly submittedBy: Origin | undefined
   readonly run: RunState | null | undefined
   readonly wrote: Wrote | undefined
   readonly written: Written | null | undefined
@@ -1986,6 +2013,7 @@ const SAVED_BLOCK_KINDS: ReadonlyArray<SavedKind> = [
 const NOTHING_SAVED: SavedBlock = {
   form: undefined,
   confirmations: undefined,
+  submittedBy: undefined,
   submitted: undefined,
   run: undefined,
   wrote: undefined,
@@ -2158,10 +2186,11 @@ function savedRunOf(run: Run): SavedRun {
   const { state, log } = run
   switch (state._tag) {
     case "Running":
-      return { _tag: "Running" }
+      return { _tag: "Running", ...startedBy(run.origin) }
     case "Done":
       return {
         _tag: "Done",
+        ...startedBy(run.origin),
         outcome: state.outcome,
         ...(state.exitCode === undefined ? {} : { exitCode: state.exitCode }),
         outputs: savedOutputsOf(state.outputs),
@@ -2188,10 +2217,14 @@ function savedRunOf(run: Run): SavedRun {
     case "Failed":
       return {
         _tag: "Failed",
+        ...startedBy(run.origin),
         error: state.error,
         ...Option.match(state.kept, {
           onNone: () => ({}),
-          onSome: (kept) => ({ kept: savedOutputsOf(kept) }),
+          onSome: (kept) => ({
+            kept: savedOutputsOf(kept),
+            ...(run.keptBy === "agent" ? { keptBy: run.keptBy } : {}),
+          }),
         }),
         log: savedLogOf(log.slice(log.start()), log.end()),
         ...savedFindingsOf(run),
@@ -2291,7 +2324,8 @@ function restoredRun(slot: Slot, saved: SavedRun, owned: SavedOwned | undefined)
       findings: restoredFindings(slot, kept.findings),
       plan: restoredPlan(kept.plan),
       written: restoredWritten(owned, files, touched.filesTruncated === true),
-      origin: undefined,
+      origin: "startedBy" in saved ? saved.startedBy : undefined,
+      keptBy: "keptBy" in saved ? saved.keptBy : undefined,
       awaitsCheck:
         state._tag === "Done" &&
         Option.exists(slot.runnable, ({ node }) => node.block.checkResumed !== undefined),
@@ -2400,11 +2434,21 @@ interface RunAsked {
   readonly fails?: TaskFailed
 }
 
+interface StopAsked {
+  readonly _tag: "stop"
+  readonly action: "cancel" | "reset"
+  readonly run: Run | undefined
+  readonly state: RunState["_tag"] | undefined
+  readonly submit: Submit | undefined
+  readonly markedDone: boolean
+}
+
 interface Pending {
   readonly approval: Approval
   readonly slot: Slot
   readonly asked:
     | RunAsked
+    | StopAsked
     | {
         readonly _tag: "act"
         readonly action: CredentialAction
@@ -2414,6 +2458,7 @@ interface Pending {
 
 interface Asking {
   readonly question: QuestionView
+  readonly metByPerson: boolean
   readonly slot: Slot
   readonly asked: RunAsked
 }
@@ -2421,6 +2466,19 @@ interface Asking {
 type PersonRequest =
   | { readonly _tag: "Approval"; readonly order: number; readonly pending: Pending }
   | { readonly _tag: "Asking"; readonly order: number; readonly asking: Asking }
+
+const QUESTION_OPEN = { _tag: "Refused", reason: { _tag: "QuestionOpen" } } as const
+
+const sameAsked = (held: Pending["asked"], asked: Pending["asked"]): boolean => {
+  switch (held._tag) {
+    case "run":
+      return asked._tag === "run" && asked.answer?.choice === held.answer?.choice
+    case "act":
+      return asked._tag === "act" && sameAction(held.action, asked.action)
+    case "stop":
+      return asked._tag === "stop" && asked.action === held.action
+  }
+}
 
 const approvalIn = (request: PersonRequest): ReadonlyArray<Pending> => {
   switch (request._tag) {
@@ -2632,11 +2690,19 @@ export interface Session {
   ) => Effect.Effect<ReadonlyArray<FieldView>, UnknownSession | UnknownBlock | WrongClass>
   readonly cancelBlock: (
     block: BlockId,
+    origin: Origin,
     subject?: string,
-  ) => Effect.Effect<CancelResult, UnknownSession | UnknownBlock | WrongClass | InstructionModeOn>
+  ) => Effect.Effect<
+    CancelResult,
+    UnknownSession | UnknownBlock | WrongClass | Forbidden | InstructionModeOn
+  >
   readonly resetBlock: (
     block: BlockId,
-  ) => Effect.Effect<void, UnknownSession | UnknownBlock | WrongClass | InstructionModeOn>
+    origin: Origin,
+  ) => Effect.Effect<
+    ResetResult,
+    UnknownSession | UnknownBlock | WrongClass | Forbidden | InstructionModeOn
+  >
   /**
    * The session's watcher calls this, and the person's View > Reload with `by` "reread", which
    * leaves a changed runbook untrusted unless its trust was remembered. Only a person's
@@ -2977,20 +3043,28 @@ const openSession = Effect.fnUntraced(function* (
 
   interface WaitingRun {
     readonly block: BlockId
+    readonly origin: Origin
     readonly refusal: Refusal
     readonly stopped: Deferred.Deferred<void>
   }
   const waitingRuns = new Set<WaitingRun>()
 
-  const waitingRunOf = (slot: Slot): WaitingRun | undefined => {
+  const waitingRunOf = (slot: Slot, origin: Origin): WaitingRun | undefined => {
     const late = stillRendering(slot)
     return late === undefined
       ? undefined
-      : { block: slot.id, refusal: notReady(slot) ?? late, stopped: Deferred.makeUnsafe<void>() }
+      : {
+          block: slot.id,
+          origin,
+          refusal: notReady(slot) ?? late,
+          stopped: Deferred.makeUnsafe<void>(),
+        }
   }
 
-  const stopWaiting = (slot: Slot): boolean => {
-    const found = Array.from(waitingRuns).filter(({ block }) => block === slot.id)
+  const stopWaiting = (slot: Slot, only?: Origin): boolean => {
+    const found = Array.from(waitingRuns).filter(
+      ({ block, origin }) => block === slot.id && (only === undefined || origin === only),
+    )
     for (const { stopped } of found) Deferred.doneUnsafe(stopped, Effect.void)
     return found.length > 0
   }
@@ -3124,7 +3198,7 @@ const openSession = Effect.fnUntraced(function* (
     if (slot.node._tag === "Configured" && slot.node.class === "form" && form !== undefined)
       switch (saved._tag) {
         case "Submitted":
-          form.submit = { state: "submitted", last: form.now }
+          form.submit = { state: "submitted", last: form.now, by: saved.startedBy }
           break
         case "ResetAfterSubmit":
           form.submit = { state: "reset", last: form.now }
@@ -3147,6 +3221,10 @@ const openSession = Effect.fnUntraced(function* (
   } = { trust: false, blocks: new Map() }
   const submitStateOf = (index: number): SubmitState =>
     records.get(index)?.form?.submit.state ?? "never"
+  const submitter = (index: number): Origin | undefined => {
+    const submit = records.get(index)?.form?.submit
+    return submit?.state === "submitted" ? submit.by : undefined
+  }
 
   let review: SavedReview | undefined
   let savedReview: SavedReview | undefined
@@ -3209,6 +3287,7 @@ const openSession = Effect.fnUntraced(function* (
       form: blockRecord?.form?.now,
       confirmations: blockRecord?.form?.confirmations,
       submitted: slot.node.class === "form" ? submitStateOf(slot.index) : undefined,
+      submittedBy: submitter(slot.index),
       run: task ? (run?.state ?? null) : undefined,
       wrote: task && run === undefined ? blockRecord?.wrote : undefined,
       written: task
@@ -3375,20 +3454,21 @@ const openSession = Effect.fnUntraced(function* (
           })
         }
         const files = fileHashes.get(slot.id) ?? {}
-        const { form, confirmations, submitted, run: state, wrote, written, agentChange } = now
+        const { form, confirmations, submitted, submittedBy: by } = now
+        const { run: state, wrote, written, agentChange } = now
         if (form !== undefined && form !== last.form)
           writeState(
             saver.put(slot.id, { kind: "values", payload: savedValuesOf(form) }, files),
             mark({ form, confirmations }),
           )
-        if (submitted !== undefined && submitted !== last.submitted)
+        if (submitted !== undefined && (submitted !== last.submitted || by !== last.submittedBy))
           writeState(
             submitted === "submitted"
-              ? saver.put(slot.id, SUBMITTED, files)
+              ? saver.put(slot.id, submittedBy(by), files)
               : submitted === "reset"
                 ? saver.put(slot.id, RESET_AFTER_SUBMIT, files)
                 : saver.drop(slot.id, "run"),
-            mark({ submitted }),
+            mark({ submitted, submittedBy: by }),
           )
         const run = runAt(slot.index)
         if (slot.node.class === "task" && (state !== last.run || wrote !== last.wrote))
@@ -4214,28 +4294,43 @@ const openSession = Effect.fnUntraced(function* (
   const conditionOf = (node: BlockNode) =>
     node._tag === "Misconfigured" ? undefined : node.showWhen
 
-  const showsByOwn = (index: number): boolean => {
+  const conditionReads: ConditionReads = {
+    status: ({ block }) => {
+      const target = slotAt.get(blockIndices.get(block) ?? -1)
+      return target === undefined ? undefined : statusOf(target)
+    },
+    output: ({ block, key }) => {
+      const target = slotAt.get(blockIndices.get(block) ?? -1)
+      if (target === undefined) return undefined
+      const value = outputsAsRead(target, readFormAt)?.get(key)
+      return value === "rendering" ? undefined : value?.value
+    },
+  }
+
+  const conditionMetAt = (index: number): boolean => {
     const node = document.blocks[index]
     const condition = node === undefined ? undefined : conditionOf(node)
-    if (condition === undefined) return true
-    const slot = slotAt.get(index)
-    if (slot?.node.class === "task" && statusOf(slot)?._tag === "Running") return true
-    return conditionHolds(condition, {
-      status: ({ block }) => {
-        const target = slotAt.get(blockIndices.get(block) ?? -1)
-        return target === undefined ? undefined : statusOf(target)
-      },
-      output: ({ block, key }) => {
-        const target = slotAt.get(blockIndices.get(block) ?? -1)
-        if (target === undefined) return undefined
-        const value = outputsAsRead(target, readFormAt)?.get(key)
-        return value === "rendering" ? undefined : value?.value
-      },
-    })
+    return condition === undefined || conditionHolds(condition, conditionReads)
   }
+
+  const runsTaskAt = (index: number): boolean => {
+    const slot = slotAt.get(index)
+    return slot?.node.class === "task" && statusOf(slot)?._tag === "Running"
+  }
+
+  const showsByOwn = (index: number): boolean => runsTaskAt(index) || conditionMetAt(index)
 
   const hiddenAt = (index: number): boolean =>
     !showsByOwn(index) || (enclosing.get(index) ?? []).some((outer) => !showsByOwn(outer))
+
+  const hiddenByAt = (index: number): string | undefined => {
+    const outer = (enclosing.get(index) ?? []).find((each) => !showsByOwn(each))
+    const node = document.blocks[outer ?? index]
+    const condition = node === undefined ? undefined : conditionOf(node)
+    return node === undefined || condition === undefined
+      ? undefined
+      : describeHidden(condition, conditionReads, outer === undefined ? undefined : blockName(node))
+  }
 
   const viewValuesFor = (node: BlockNode): Record<string, FieldValue> | undefined => {
     if (node._tag === "Misconfigured") return undefined
@@ -5005,6 +5100,19 @@ const openSession = Effect.fnUntraced(function* (
 
   const startingOver = new Set<BlockId>()
 
+  const isMoving = (block: BlockId): boolean => {
+    const slot = slots.find((candidate) => candidate.id === block)
+    return (
+      slot !== undefined &&
+      closeState !== "closed" &&
+      (statusOf(slot)?._tag === "Running" ||
+        requestOf(block) !== undefined ||
+        records.get(slot.index)?.nextFiles?.shown._tag === "Rendering" ||
+        startingOver.has(block) ||
+        (reloading && credentialSlotAt.has(slot.index)))
+    )
+  }
+
   const startWith = (index: number): HeldRequest | undefined => {
     const slot = slotAt.get(index)
     if (
@@ -5642,11 +5750,13 @@ const openSession = Effect.fnUntraced(function* (
           restarted,
           ([block, close]) =>
             Effect.forkIn(
-              Effect.andThen(
-                close,
-                update(() => {
-                  startingOver.delete(block)
-                }),
+              close.pipe(
+                Effect.andThen(
+                  update(() => {
+                    startingOver.delete(block)
+                  }),
+                ),
+                Effect.andThen(PubSub.publish(changed, undefined)),
               ),
               scope,
             ),
@@ -5881,11 +5991,54 @@ const openSession = Effect.fnUntraced(function* (
           credentials.stateOf(slot.index) === asked.state &&
           (!movesReadyTarget(asked.action, asked.state) || usersRunning(slot).length === 0)
         )
+      case "stop": {
+        const now = stopAsked(slot, asked.action)
+        return (
+          !hiddenAt(slot.index) &&
+          now.run === asked.run &&
+          now.state === asked.state &&
+          now.submit === asked.submit &&
+          now.markedDone === asked.markedDone
+        )
+      }
     }
   }
 
   const copyFor = (slot: Slot): number | undefined =>
     scriptBlocks.has(slot.index) ? copyVersion : undefined
+
+  const stopAsked = (slot: Slot, action: StopAsked["action"]): StopAsked => {
+    const { run, form, markedDone } = recordAt(slot.index)
+    return { _tag: "stop", action, run, state: run?.state._tag, submit: form?.submit, markedDone }
+  }
+
+  const keepsPersons = (run: Run | undefined): boolean =>
+    (run?.state._tag === "Running" || run?.state._tag === "Failed") &&
+    Option.isSome(run.state.kept) &&
+    run.keptBy !== "agent"
+
+  /** What a reset would drop that a person started, submitted or marked. */
+  const holdsPersons = (slot: Slot): boolean => {
+    const { run, form, markedDone } = recordAt(slot.index)
+    return (
+      markedDone ||
+      (run !== undefined && run.origin !== "agent") ||
+      keepsPersons(run) ||
+      (form?.submit.state === "submitted" && form.submit.by !== "agent")
+    )
+  }
+
+  const personAsked = (slot: Slot, subject?: string): boolean => {
+    const asking = askingOf(slot.id)
+    return (
+      asking?.metByPerson === true && (subject === undefined || asking.question.subject === subject)
+    )
+  }
+
+  const askToStop = (slot: Slot, action: StopAsked["action"]) =>
+    hiddenAt(slot.index)
+      ? Effect.succeed({ _tag: "Refused", reason: { _tag: "Hidden" } } as const)
+      : ask(slot, action, stopAsked(slot, action))
 
   const runHolds = (slot: Slot, asked: RunAsked): boolean => {
     const reads = readsOf(slot)
@@ -6012,7 +6165,12 @@ const openSession = Effect.fnUntraced(function* (
       blockRecord.request = {
         _tag: "Asking",
         order: held?.order ?? nextRequestOrder++,
-        asking: { question: shown, slot, asked },
+        asking: {
+          question: shown,
+          metByPerson: origin === "person" || held?.asking.metByPerson === true,
+          slot,
+          asked,
+        },
       }
       if (held === undefined || !sameQuestion(held.asking.question, shown))
         emit({ _tag: "QuestionChanged", block: slot.id, question: shown })
@@ -6071,11 +6229,7 @@ const openSession = Effect.fnUntraced(function* (
         switch (request?._tag) {
           case "Approval": {
             const held = request.pending
-            const same =
-              held.asked._tag === "run"
-                ? asked._tag === "run" && asked.answer?.choice === held.asked.answer?.choice
-                : asked._tag === "act" && sameAction(held.asked.action, asked.action)
-            if (same) return held.approval.approval
+            if (sameAsked(held.asked, asked)) return held.approval.approval
             emit(withdrawn(held))
             break
           }
@@ -6693,6 +6847,7 @@ const openSession = Effect.fnUntraced(function* (
             awaitsCheck: false,
             written: wrote?.written,
             origin,
+            keptBy: outputsByOf(previous),
             fromEarlierRun: previous?.fromEarlierRun === true,
             state: {
               _tag: "Running",
@@ -6760,7 +6915,7 @@ const openSession = Effect.fnUntraced(function* (
       if (reason !== undefined) return { _tag: "Refused", reason } as const
       yield* update(() => {
         const { form } = recordAt(slot.index)
-        if (form !== undefined) form.submit = { state: "submitted", last: form.now }
+        if (form !== undefined) form.submit = { state: "submitted", last: form.now, by: origin }
       }, origin)
       return { _tag: "Submitted" } as const
     })
@@ -6781,6 +6936,30 @@ const openSession = Effect.fnUntraced(function* (
     return Effect.as(Scope.close(run.state.scope, Exit.void), true)
   }
 
+  const reset = (slot: Slot) =>
+    Effect.andThen(
+      stop(slot, "drop"),
+      update((emit) => {
+        const blockRecord = recordAt(slot.index)
+        const { form, run } = blockRecord
+        if (form !== undefined && form.submit.state !== "never")
+          form.submit = { state: "reset", last: form.submit.last }
+        clearNotices(slot, emit)
+        if (blockRecord.markedDone) {
+          blockRecord.markedDone = false
+          emit(markedDoneChanged(slot))
+        }
+        blockRecord.viewData = undefined
+        blockRecord.held = NOTHING_KEPT
+        blockRecord.wroteNothing = false
+        if (run === undefined) return
+        if (outputsOfRun(run) !== undefined) emit({ _tag: "OutputsWithdrawn", block: slot.id })
+        if (Option.exists(slot.runnable, ({ node }) => node.block.renderOutput !== undefined))
+          blockRecord.wrote = wroteOf(run)
+        blockRecord.run = undefined
+      }),
+    )
+
   const actionsOf = (slot: Slot, status: BlockStatus | undefined): ReadonlyArray<BlockAction> => {
     const values: ReadonlyArray<BlockAction> =
       formNowAt(slot.index) !== undefined ? ["setValues", "confirmValues"] : []
@@ -6800,7 +6979,9 @@ const openSession = Effect.fnUntraced(function* (
           ...runActionsOf(slot, status).filter(
             (action) => action !== "run" || !hiddenAt(slot.index),
           ),
-          ...(requestOf(slot.id) === undefined ? [] : (["cancel"] as const)),
+          ...(requestOf(slot.id) === undefined || status?._tag === "Running"
+            ? []
+            : (["cancel"] as const)),
           ...values,
         ]
     }
@@ -6864,14 +7045,21 @@ const openSession = Effect.fnUntraced(function* (
     const approval = approvalOf(slot.id)?.approval
     switch (slot.node.class) {
       case "form":
-        return { ...head, class: "form", status, ...heldByFields(status), ...tail(status) }
+        return {
+          ...head,
+          class: "form",
+          status,
+          ...(approval?.action === "reset" ? { approval } : {}),
+          ...heldByFields(status),
+          ...tail(status),
+        }
       case "task": {
         const asking = askingOf(slot.id)
         return {
           ...head,
           class: "task",
           status,
-          ...(approval?.action === "run" ? { approval } : {}),
+          ...(approval !== undefined && isTaskApproval(approval) ? { approval } : {}),
           ...(asking === undefined ? {} : { question: asking.question }),
           ...heldByFields(status),
           ...tail(status),
@@ -6882,7 +7070,7 @@ const openSession = Effect.fnUntraced(function* (
           ...head,
           class: "credential",
           status,
-          ...(approval === undefined || approval.action === "run" ? {} : { approval }),
+          ...(approval === undefined || isTaskApproval(approval) ? {} : { approval }),
           ...tail(status),
         }
     }
@@ -6979,7 +7167,12 @@ const openSession = Effect.fnUntraced(function* (
       keptAt(slot.index) !== undefined &&
       Option.exists(slot.runnable, ({ outputs: declared }) => Object.keys(declared).length > 0)
     const summary = summaryOf(slot)
-    const every = { ...lastLogged(), ...(shown === undefined ? {} : { filesOnDisk: shown }) }
+    const hiddenBy = summary.hidden === true ? hiddenByAt(slot.index) : undefined
+    const every = {
+      ...lastLogged(),
+      ...(hiddenBy === undefined ? {} : { hiddenBy }),
+      ...(shown === undefined ? {} : { filesOnDisk: shown }),
+    }
     const read = viewData === undefined ? {} : { viewData: viewData.shown }
     const published = { outputs: outputs === undefined ? {} : outputsView(outputs) }
     const fields = {
@@ -7005,6 +7198,9 @@ const openSession = Effect.fnUntraced(function* (
         return {
           ...summary,
           ...every,
+          ...(conditionMetAt(slot.index) || summary.hidden === true
+            ? {}
+            : { heldInView: true as const }),
           ...steps,
           ...(labels === undefined ? {} : { labels }),
           ...(run === undefined ? {} : { log: logPage(run, logOffset, logLimit) }),
@@ -7198,6 +7394,7 @@ const openSession = Effect.fnUntraced(function* (
         yield* stopping
         reloading = false
         yield* update(() => undefined)
+        yield* PubSub.publish(changed, undefined)
         tally.reloaded({
           blocks: document.blocks.length,
           before: sizesBefore,
@@ -7657,7 +7854,7 @@ const openSession = Effect.fnUntraced(function* (
             : Effect.void
         const named = yield* byId(block)
         yield* forbidsChoice(named)
-        const wait = waitingRunOf(named)
+        const wait = waitingRunOf(named, origin)
         const stopped = () =>
           wait !== undefined && Deferred.isDoneUnsafe(wait.stopped)
             ? ({ _tag: "Refused", reason: wait.refusal } as const)
@@ -7960,65 +8157,49 @@ const openSession = Effect.fnUntraced(function* (
         }),
       ),
 
-    cancelBlock: (block, subject) =>
+    cancelBlock: (block, origin, subject) =>
       lock.withPermit(
         Effect.gen(function* () {
           yield* notClosing
           yield* takenNow({ _tag: "CancelBlock" })
+          const asks = yield* asksApproval(origin, "CancelBlock")
           const slot = yield* taskSlot(block)
+          if (asks && personAsked(slot, subject)) return QUESTION_OPEN
           if (subject !== undefined)
             return (yield* withdrawAsked(slot, subject)) ? "cancelled" : "notAsked"
-          const waited = stopWaiting(slot)
-          if (yield* withdraw(slot)) return "cancelled"
-          if (yield* withdrawAsking(slot)) return "cancelled"
-          return (yield* stop(slot, "keep")) || waited ? "cancelled" : "notRunning"
+          const waited = stopWaiting(slot, asks ? "agent" : undefined)
+          const run = runAt(slot.index)
+          if (asks && run?.state._tag === "Running" && run.origin !== "agent")
+            return yield* askToStop(slot, "cancel")
+          const withdrew = (yield* withdraw(slot)) || (yield* withdrawAsking(slot))
+          return (yield* stop(slot, "keep")) || withdrew || waited ? "cancelled" : "notRunning"
         }),
       ),
 
-    resetBlock: (block) =>
+    resetBlock: (block, origin) =>
       lock.withPermit(
         Effect.gen(function* () {
           yield* notClosing
           yield* takenNow({ _tag: "ResetBlock" })
+          const asks = yield* asksApproval(origin, "ResetBlock")
           const slot = yield* formOrTaskSlot(block)
-          stopWaiting(slot)
+          if (asks && personAsked(slot)) return QUESTION_OPEN
+          stopWaiting(slot, asks ? "agent" : undefined)
+          if (asks && holdsPersons(slot)) return yield* askToStop(slot, "reset")
           yield* withdraw(slot)
           yield* withdrawAsking(slot)
-          yield* stop(slot, "drop")
-          yield* update((emit) => {
-            const blockRecord = recordAt(slot.index)
-            const { form, run } = blockRecord
-            if (form !== undefined && form.submit.state !== "never")
-              form.submit = { state: "reset", last: form.submit.last }
-            clearNotices(slot, emit)
-            if (blockRecord.markedDone) {
-              blockRecord.markedDone = false
-              emit(markedDoneChanged(slot))
-            }
-            blockRecord.viewData = undefined
-            blockRecord.held = NOTHING_KEPT
-            blockRecord.wroteNothing = false
-            if (run === undefined) return
-            if (outputsOfRun(run) !== undefined) emit({ _tag: "OutputsWithdrawn", block: slot.id })
-            if (Option.exists(slot.runnable, ({ node }) => node.block.renderOutput !== undefined))
-              blockRecord.wrote = wroteOf(run)
-            blockRecord.run = undefined
-          })
+          yield* reset(slot)
+          return "reset"
         }),
       ),
 
     waitForBlock: (block, timeoutMillis, logOffset, logLimit) =>
       Effect.gen(function* () {
-        const slot = yield* byId(block)
+        yield* byId(block)
         const settled = Effect.scoped(
           Effect.gen(function* () {
             const wake = yield* PubSub.subscribe(changed)
-            while (
-              statusOf(slot)?._tag === "Running" ||
-              requestOf(slot.id) !== undefined ||
-              records.get(slot.index)?.nextFiles?.shown._tag === "Rendering"
-            )
-              yield* PubSub.take(wake)
+            while (isMoving(block)) yield* PubSub.take(wake)
           }),
         )
         const outcome = yield* Effect.timeoutOption(settled, timeoutMillis)
@@ -8117,7 +8298,7 @@ const openSession = Effect.fnUntraced(function* (
                   settle(held)
                   emit({ _tag: "ApprovalResolved", approval, approved: approve })
                   if (!approve) return undefined
-                  if (asked._tag === "act") return asked
+                  if (asked._tag !== "run") return asked
                   // Read in this step: saving the answer waits, and a render can start meanwhile.
                   const kept = files?._tag === "Same" ? files.kept : undefined
                   return {
@@ -8158,6 +8339,10 @@ const openSession = Effect.fnUntraced(function* (
                       trust.runner.openProvider,
                       "agent",
                     )
+                    return
+                  case "stop":
+                    stopWaiting(slot)
+                    yield* approved.action === "cancel" ? stop(slot, "keep") : reset(slot)
                     return
                 }
               }),
@@ -8210,6 +8395,7 @@ const openSession = Effect.fnUntraced(function* (
           yield* update((emit) => emit({ _tag: "SessionClosed" }))
           forgetCompiledLists()
           closeState = "closed"
+          yield* PubSub.publish(changed, undefined)
           yield* saver.close(log.end()).pipe(Effect.catch(logStoreError))
         }),
       ),

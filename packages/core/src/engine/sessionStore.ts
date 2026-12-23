@@ -225,12 +225,16 @@ export function savedOwnedOf(
 /** Who changed what an unreadable ownership's block reads is unknown, so it waits. */
 const UNREADABLE_OWNED: SavedOwned = { output: "", files: [], agentChange: true }
 
+const AnAgents = Schema.optionalKey(Schema.Literal("agent"))
+
+/** `startedBy` and `keptBy` say whose a run and the outputs it kept are: a row without one is the person's. */
 export const SavedRun = Schema.Union([
-  Schema.TaggedStruct("Submitted", {}),
+  Schema.TaggedStruct("Submitted", { startedBy: AnAgents }),
   Schema.TaggedStruct("ResetAfterSubmit", {}),
   Schema.TaggedStruct("Reset", SavedFiles.fields),
-  Schema.TaggedStruct("Running", {}),
+  Schema.TaggedStruct("Running", { startedBy: AnAgents }),
   Schema.TaggedStruct("Done", {
+    startedBy: AnAgents,
     outcome: Outcome,
     exitCode: Schema.optionalKey(Schema.Int),
     outputs: SavedOutputs,
@@ -249,8 +253,10 @@ export const SavedRun = Schema.Union([
     ...SavedFiles.fields,
   }),
   Schema.TaggedStruct("Failed", {
+    startedBy: AnAgents,
     error: TaskError,
     kept: Schema.optionalKey(SavedOutputs),
+    keptBy: AnAgents,
     log: SavedLog,
     findings: Schema.optionalKey(Schema.Json),
     plan: Schema.optionalKey(Schema.Json),

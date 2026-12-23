@@ -3,7 +3,6 @@ import os from "node:os"
 import path from "node:path"
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client"
 import { Effect, Exit, Schema } from "effect"
-import { LIMITS } from "@runbooks/core/protocol"
 import { AgentEndpoint, APP_USER_DATA, ENDPOINT_FILE, TOOLS } from "./contract.ts"
 import { serveServerOnStdio, type StdioEnd, type StdioStreams } from "./stdio.ts"
 import { faultAnswer, makeToolServer, type ToolCall } from "./tools.ts"
@@ -23,7 +22,7 @@ export function appDataFolder(
 export const defaultAppUserData = (env: Readonly<Record<string, string>>): string =>
   path.join(appDataFolder(process.platform, env, os.homedir()), APP_USER_DATA)
 
-const FORWARD_TIMEOUT_MILLIS = LIMITS.maxWaitMillis + 60_000
+const FORWARD_TIMEOUT_MILLIS = 180_000
 
 const unavailable = (message: string) => faultAnswer({ _tag: "AppUnavailable", message })
 

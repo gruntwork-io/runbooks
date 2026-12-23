@@ -1,4 +1,4 @@
-import { Context, Effect, type Option, Stream } from "effect"
+import { Context, Effect, type Option, type Scope, Stream } from "effect"
 import type {
   FileNotFoundError,
   FileReadError,
@@ -113,3 +113,13 @@ export interface FileSystemShape {
 }
 
 export class FileSystem extends Context.Service<FileSystem, FileSystemShape>()("FileSystem") {}
+
+/** A folder of Runbooks' own, deleted when the scope closes. A script may have made a folder in it read-only. */
+export const temporaryFolder = (
+  prefix: string,
+): Effect.Effect<string, FileWriteError, FileSystem | Scope.Scope> =>
+  Effect.flatMap(FileSystem, (fs) =>
+    Effect.acquireRelease(fs.mkdtemp(prefix), (folder) =>
+      Effect.ignore(fs.rm(folder, { recursive: true, force: true, evenReadOnly: true })),
+    ),
+  )
