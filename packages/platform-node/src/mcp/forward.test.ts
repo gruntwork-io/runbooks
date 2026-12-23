@@ -125,9 +125,15 @@ describe("runbooks mcp --app's forwarding", () => {
       const settings = await agent.mcp.callTool({ name: "get_settings", arguments: {} })
       expect(settings.isError ?? false).toBe(false)
       expect(settings.structuredContent).toEqual({ result: VIEW })
-      const unknown = await agent.mcp.callTool({ name: "get_session", arguments: { session: "s" } })
+      const unknown = await agent.mcp.callTool({
+        name: "get_session",
+        arguments: { session: "00000000-0000-7000-8000-000000000001" },
+      })
       expect(unknown.isError).toBe(true)
-      expect(errorOf(unknown)).toEqual({ _tag: "UnknownSession", session: "s" })
+      expect(errorOf(unknown)).toEqual({
+        _tag: "UnknownSession",
+        session: "00000000-0000-7000-8000-000000000001",
+      })
       const extra = await agent.mcp.callTool({
         name: "get_settings",
         arguments: { origin: "person" },
@@ -207,7 +213,10 @@ describe("runbooks mcp --app's forwarding", () => {
       const cancel = new AbortController()
       const waiting = agent.mcp
         .callTool(
-          { name: "wait_for_block", arguments: { session: "s", block: "b" } },
+          {
+            name: "wait_for_block",
+            arguments: { session: "00000000-0000-7000-8000-000000000001", block: "b" },
+          },
           { signal: cancel.signal },
         )
         .then(

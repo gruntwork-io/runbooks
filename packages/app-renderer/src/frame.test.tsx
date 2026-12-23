@@ -65,7 +65,7 @@ afterEach(cleanup)
 type TreeNode = DocumentView["tree"]
 
 const RUNBOOK = "/work/demo/runbook.mdx"
-const SESSION = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
+const SESSION = "1b9d6bcd-bbfd-7b2d-9b5d-ab8dfbbd4bed"
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } }
 
 const OPENED_JSON = {
@@ -3113,6 +3113,24 @@ describe("a task's default view", () => {
     expect(document.activeElement).toBe(answers()[2])
   })
 
+  it("lets a key held in another block's field go on repeating when the person's question appears", () => {
+    const typed = document.body.appendChild(document.createElement("input"))
+    typed.focus()
+    fireEvent.keyDown(typed, { key: "a" })
+    askingAbout("person")
+    const notPrevented = fireEvent.keyDown(typed, { key: "Backspace", repeat: true })
+    typed.remove()
+    expect(notPrevented).toBe(true)
+  })
+
+  it("holds back no key pressed after the question appeared when the question is drawn again", async () => {
+    const asked = askingAbout("person")
+    const [, , cancel] = answers()
+    fireEvent.keyDown(cancel, { key: "a" })
+    await asked.again("/work/s/infra")
+    expect(fireEvent.keyDown(cancel, { key: "Enter", repeat: true })).toBe(true)
+  })
+
   it("has Escape press Cancel from each of its buttons, and keeps the key from going further", () => {
     for (const at of [0, 1, 2] as const) {
       const asked = askingAbout("person")
@@ -4859,7 +4877,7 @@ describe("a block's frame, following the engine", () => {
     )
   }
 
-  it("submits a form whose last required value the person typed just before pressing Submit, once the engine has the value", async () => {
+  it("submits a form whose last required value the person typed just before pressing Submit, behind the value, whose answer it doesn't wait for", async () => {
     const { before, after, errors } = await pressedBeforeTheAnswer(
       {
         status: { _tag: "Idle" },
@@ -4869,7 +4887,10 @@ describe("a block's frame, following the engine", () => {
       },
       { _tag: "Submitted" },
     )
-    expect([before, after]).toEqual([["SetValues"], ["SetValues", "RunBlock"]])
+    expect([before, after]).toEqual([
+      ["SetValues", "RunBlock"],
+      ["SetValues", "RunBlock"],
+    ])
     expect(errors).toEqual([])
   })
 

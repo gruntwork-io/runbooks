@@ -1,3 +1,4 @@
+import { Predicate } from "effect"
 import { marksIn } from "@runbooks/core/document/invisible"
 
 export interface MarkRefusal {
@@ -39,7 +40,7 @@ export function refusedMarks(args: unknown): ReadonlyArray<MarkRefusal> {
     if (typeof value === "string") {
       const message = refusalOf("Holds", value)
       if (message !== undefined) refusals.push({ path: pathOf(place), message })
-    } else if (typeof value === "object" && value !== null) {
+    } else if (Predicate.isObjectOrArray(value)) {
       const entries = Object.entries(value)
       for (const [key] of entries) {
         const message = refusalOf("A name in it holds", key)

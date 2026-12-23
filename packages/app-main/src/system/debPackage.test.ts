@@ -1,5 +1,16 @@
 import { describe, expect, it } from "bun:test"
-import { chmodSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import { renderUnixLauncher } from "./cliInstall.ts"
 
@@ -41,6 +52,28 @@ describe("the .deb's runbooks command", () => {
   it.skipIf(process.platform === "win32")("is executable", () => {
     expect(statSync(path.join(ROOT, LAUNCHER)).mode & 0o111).toBe(0o111)
   })
+
+  it.skipIf(process.platform === "win32")(
+    "runs the program in the package's resources for mcp",
+    () => {
+      const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "runbooks-deb-launcher-")))
+      try {
+        mkdirSync(path.join(dir, "resources/bin"), { recursive: true })
+        writeFileSync(path.join(dir, "runbooks"), "#!/bin/sh\n", { mode: 0o755 })
+        writeFileSync(
+          path.join(dir, "resources/bin/runbooks-test"),
+          `#!/bin/sh\necho "program $*"\nexit 7\n`,
+          { mode: 0o755 },
+        )
+        const launcher = path.join(dir, "command")
+        writeFileSync(launcher, read(LAUNCHER).replaceAll("/opt/Runbooks", dir), { mode: 0o755 })
+        const result = spawnSync(launcher, ["mcp", "--app"], { encoding: "utf8", timeout: 5_000 })
+        expect([result.status, result.stdout]).toEqual([7, "program mcp --app\n"])
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    },
+  )
 
   it("is put into the .deb, with the install scripts that name it", () => {
     const { build } = JSON.parse(read("package.json")) as {

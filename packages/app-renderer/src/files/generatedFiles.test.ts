@@ -12,7 +12,7 @@ import {
 } from "./generatedFiles.ts"
 import { writesKey } from "./reread.ts"
 
-const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
+const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-7562-b3fc-2c963f66afa6")
 const FOLDER = "/work/3fa85f64/generated"
 
 const read = (paths: ReadonlyArray<string>) => ({

@@ -3992,3 +3992,105 @@ describe("names and words a provider gives, drawn in the card", () => {
     },
   )
 })
+
+describe("a sign-in that moves on while the person types in another block", () => {
+  const TENANT = { name: "tenant", label: "Tenant", chosen: "afterSignIn" }
+  const TARGET = { id: "00000000-0000-0000-0000-0000000c0501", name: "Fake Contoso" }
+  const READY = {
+    _tag: "Ready",
+    identity: IDENTITY,
+    source: "env",
+    change: { level: "tenant", label: "Tenant" },
+    switch: { level: "tenant", label: "Host" },
+  }
+  const CHOOSING = {
+    _tag: "ChoosingTarget",
+    level: TENANT,
+    options: [TARGET],
+    chosen: {},
+    current: TARGET.id,
+    identity: IDENTITY,
+  }
+  const SWITCHING = {
+    _tag: "Switching",
+    identity: IDENTITY,
+    source: "env",
+    methods: METHODS,
+    choices: [
+      { level: TENANT, look: { label: "Tenant" }, options: [TARGET, { id: "2", name: "Two" }] },
+    ],
+  }
+  const TYPING = {
+    _tag: "SignedOut",
+    methods: METHODS,
+    choices: [
+      {
+        level: { ...TENANT, typed: { label: "Other tenant…", placeholder: "contoso" } },
+        look: { label: "Tenant" },
+        options: [{ ...TARGET, default: true }],
+      },
+    ],
+  }
+
+  const inItsBlock = (json: Record<string, unknown>) => {
+    const view = (next: Record<string, unknown>) => (
+      <>
+        <section data-class="credential">
+          <input aria-label="Its own field" />
+          <AuthView
+            state={state(next)}
+            takes={EVERY_ACTION}
+            act={() => {}}
+            ask={() => Effect.succeed(undefined)}
+            pickPath={() => Effect.succeed({ _tag: "Cancelled" })}
+            block="aws"
+            onPage={ON_PAGE}
+          />
+        </section>
+        <section data-class="form">
+          <input aria-label="Another block's field" />
+        </section>
+      </>
+    )
+    const { rerender } = render(view(json))
+    return (next: Record<string, unknown>) => rerender(view(next))
+  }
+
+  const field = (name: string) => screen.getByRole("textbox", { name })
+
+  it.each([
+    ["the picker opens", READY, CHOOSING],
+    ["the picker closes", CHOOSING, READY],
+    ["the switch opens", READY, SWITCHING],
+    ["the switch closes", SWITCHING, READY],
+  ])("leaves the focus there when %s, and holds back no key", (_move, from, to) => {
+    const move = inItsBlock(from)
+    const elsewhere = field("Another block's field")
+    elsewhere.focus()
+    // Ends a hold an earlier test left.
+    fireEvent.keyDown(elsewhere, { key: "Tab" })
+    move(to)
+    expect(document.activeElement).toBe(elsewhere)
+    expect(fireEvent.keyDown(elsewhere, { key: "Enter", repeat: true })).toBe(true)
+  })
+
+  it("moves the focus from a field of its own", () => {
+    const move = inItsBlock(READY)
+    field("Its own field").focus()
+    move(CHOOSING)
+    expect(document.activeElement).toBe(screen.getByRole("group", { name: "Choose the Tenant" }))
+  })
+
+  it("leaves the focus there when a failed sign-in draws the typed target's field again", async () => {
+    const move = inItsBlock(TYPING)
+    await userEvent
+      .setup()
+      .selectOptions(screen.getByRole("combobox", { name: "Tenant:" }), "Other tenant…")
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Tenant" }))
+    move({ _tag: "SigningIn", method: "credentials", waiting: true })
+    const elsewhere = field("Another block's field")
+    elsewhere.focus()
+    move(TYPING)
+    expect(document.activeElement).toBe(elsewhere)
+  })
+})

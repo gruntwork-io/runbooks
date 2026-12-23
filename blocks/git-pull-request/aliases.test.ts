@@ -1,5 +1,4 @@
 import { describe, expect, it } from "bun:test"
-import { labelsOf } from "@runbooks/blocks-core/contract"
 import { registryProblems } from "@runbooks/blocks-core/registry"
 import { configErrors } from "@runbooks/core/test-utils/configErrors"
 import { parseRunbook } from "@runbooks/core/document/parse"
@@ -48,7 +47,7 @@ describe("GitHubPullRequest and GitLabMergeRequest", () => {
   it("say the provider's words for the run, from the props they lock", () => {
     const words = (tag: string) => {
       const { block, props } = blockOf(tag)
-      return block.class === "task" ? labelsOf(block, props, new Map()) : undefined
+      return block.class === "task" ? block.labels?.(props, new Map()) : undefined
     }
     expect(words("GitHubPullRequest")).toEqual({
       run: "Create Pull Request",

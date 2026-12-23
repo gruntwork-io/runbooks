@@ -41,6 +41,7 @@ import {
   type EventEnvelope,
   type Origin,
   SessionId,
+  SessionName,
   type SettingsChange,
   type SessionView,
   type WatchMode,
@@ -49,6 +50,7 @@ import { WATCH_DEBOUNCE, type Watched, watchSession } from "./watcher.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
+const sessionName = Schema.decodeSync(SessionName)
 
 type Script = (input: TaskInput) => Stream.Stream<TaskEvent<string>, TaskError>
 
@@ -424,7 +426,7 @@ const watchingByHand = (
   const missing: FileFact = { _tag: "Missing" }
   const naming = (file: string) =>
     new Map([[Schema.decodeSync(RunbookPath)(file), missing]] as const)
-  const session = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
+  const session = Schema.decodeSync(SessionId)("3fa85f64-5717-7562-b3fc-2c963f66afa6")
   const inner = testFileSystem({ [RUNBOOK]: "" }, ["/rb", "/rb/a", "/rb/b"])
   const watched: Array<ReadonlyArray<string>> = []
   const files: FileSystemShape = {
@@ -467,7 +469,7 @@ const watchingByHand = (
                 session,
                 sequence,
                 at: DateTime.makeUnsafe("2026-12-03T12:00:00Z"),
-                event: { _tag: "SessionRenamed", name: `deploy ${sequence}` },
+                event: { _tag: "SessionRenamed", name: sessionName(`deploy-${sequence}`) },
               })
               return settle
             }),

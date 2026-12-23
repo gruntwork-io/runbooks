@@ -90,9 +90,6 @@ export const showWhen = defineDisplay({
   props: ShowWhenProps,
   children: { kind: "markdown" },
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
   showWhen: (p) => ({
     _tag: "Output",
     block: p.output.block,

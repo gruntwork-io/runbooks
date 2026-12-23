@@ -17,6 +17,7 @@ import {
 } from "effect"
 import { TestClock } from "effect/testing"
 import {
+  ONLY_MARKS_DONE,
   BlockId,
   CredentialError,
   CredentialErrorKind,
@@ -85,6 +86,7 @@ import {
   type RunbookUnreadable,
   SessionBusy,
   SessionId,
+  SessionName,
   SessionsUnreadable,
   shownSession,
   UnknownSession,
@@ -102,6 +104,7 @@ import {
 
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
+const sessionName = Schema.decodeSync(SessionName)
 
 const line = (text: string): TaskEvent<string> => ({ _tag: "Log", stream: "stdout", line: text })
 
@@ -284,8 +287,6 @@ const switches = defineTask({
   props: Schema.Struct({ repository: BlockId, branch: Schema.String }),
   children: { kind: "none" },
   references: { repository: "repository" },
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({}),
   run: (p, input) =>
@@ -312,7 +313,11 @@ const REGISTRY = {
   Branched: branched,
   Switches: switches,
   FailsOnBranch: failsOnBranch,
-  Unlisted: defineTask({ ...TOY_REGISTRY.Clone, name: "Unlisted", listsRepository: () => false }),
+  Unlisted: defineTask({
+    ...TOY_REGISTRY.Clone,
+    name: "Unlisted",
+    repository: { path: "target", listed: () => false },
+  }),
   Echo: echoes,
   Run: run,
   Script: defineTask({
@@ -701,9 +706,11 @@ describe("resuming a session", () => {
       ...REGISTRY,
       Run: defineTask({
         ...run,
-        scripts: (p) =>
-          p.command === undefined ? [] : [{ _tag: "Prop", prop: "command" } as const],
-        scriptLanguage: () => "bash",
+        scripts: {
+          sources: (p) =>
+            p.command === undefined ? ONLY_MARKS_DONE : [{ _tag: "Prop", prop: "command" }],
+          language: () => "bash",
+        },
       }),
     }
     const first = await start(
@@ -2157,20 +2164,20 @@ describe("a session's name", () => {
         return { renamed, again, summary, view, events }
       }),
     )
-    expect(first.renamed).toEqual({ _tag: "Renamed", name: "prod-deploy" })
-    expect(first.again).toEqual({ _tag: "Renamed", name: "prod-deploy" })
-    expect(first.summary.map(({ name }) => name)).toEqual(["prod-deploy"])
-    expect(first.view.name).toBe("prod-deploy")
+    expect(first.renamed).toEqual({ _tag: "Renamed", name: sessionName("prod-deploy") })
+    expect(first.again).toEqual({ _tag: "Renamed", name: sessionName("prod-deploy") })
+    expect(first.summary.map(({ name }) => name)).toEqual([sessionName("prod-deploy")])
+    expect(first.view.name).toBe(sessionName("prod-deploy"))
     expect(
       first.events.flatMap(({ event }) => (event._tag === "SessionRenamed" ? [event.name] : [])),
-    ).toEqual(["prod-deploy"])
+    ).toEqual([sessionName("prod-deploy")])
     expect(on.database.sessions().map(({ name }) => name)).toEqual(["prod-deploy"])
 
     const again = await start(
       on,
       Effect.map(open, (rb) => rb.view.name),
     )
-    expect(again).toBe("prod-deploy")
+    expect(again).toBe(sessionName("prod-deploy"))
   })
 
   it("refuses a name a session may not have, and one another open or saved session has", async () => {
@@ -2188,7 +2195,9 @@ describe("a session's name", () => {
           long: yield* rename(session, "a".repeat(64)),
           open: yield* rename(session, a.view.name),
           saved: yield* rename(session, "calm-cedar"),
-          unknown: yield* Effect.flip(rename(Schema.decodeSync(SessionId)("nope"), "fine")),
+          unknown: yield* Effect.flip(
+            rename(Schema.decodeSync(SessionId)("00000000-0000-7000-8000-0000000000ff"), "fine"),
+          ),
           names: (yield* listed).map(({ name }) => name),
           before: { a: a.view.name, b: b.view.name },
         }
@@ -2222,7 +2231,11 @@ describe("a session's name", () => {
       }).pipe(alwaysFirst),
     )
     expect(on.database.sessions()).toEqual([])
-    expect(found).toEqual({ a: "agile-acorn", b: "agile-acorn-2", renamed: { _tag: "NameTaken" } })
+    expect(found).toEqual({
+      a: sessionName("agile-acorn"),
+      b: sessionName("agile-acorn-2"),
+      renamed: { _tag: "NameTaken" },
+    })
   })
 
   it("is one no open, opening or saved session has, ending with the session's id", async () => {
@@ -2257,9 +2270,9 @@ describe("a session's name", () => {
         return { first, opening, last }
       }).pipe(alwaysFirst),
     )
-    expect(names.first).toBe("agile-acorn")
-    expect(names.opening).toEqual(["agile-acorn-2", "agile-acorn-4"])
-    expect(names.last.name).toBe(`agile-acorn-${names.last.session}`)
+    expect(names.first).toBe(sessionName("agile-acorn"))
+    expect(names.opening).toEqual([sessionName("agile-acorn-2"), sessionName("agile-acorn-4")])
+    expect(names.last.name).toBe(sessionName(`agile-acorn-${names.last.session}`))
   })
 })
 
@@ -2275,6 +2288,31 @@ describe("the saved sessions", () => {
   const list = engineDo((engine) => engine.listSavedSessions({}))
   const opens = engineDo((engine) => engine.listSessions)
   const FINISHING = `${FORM}\n\n<Wrap id="done" />`
+
+  it("lists only the LIMITS.maxSavedSessions used last, and says when there are more", async () => {
+    const on = machine(FORM)
+    const row = (n: number) => ({
+      ...savedRow(`0199a5c2-7e3b-7c4d-9a1f-${String(n).padStart(12, "0")}`, `saved-${n}`),
+      usedAt: Date.now() - n * 1_000,
+    })
+    const read = Effect.map(list, ({ sessions, more }) => ({
+      names: sessions.map(({ name }): string => name),
+      more,
+    }))
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        for (let n = 0; n < LIMITS.maxSavedSessions; n++)
+          yield* Effect.promise(() => putSession(on, row(n)))
+        const full = yield* read
+        yield* Effect.promise(() => putSession(on, row(LIMITS.maxSavedSessions)))
+        return { full, over: yield* read }
+      }),
+    )
+    const names = Array.from({ length: LIMITS.maxSavedSessions }, (_, n) => `saved-${n}`)
+    expect(found.full).toEqual({ names, more: false })
+    expect(found.over).toEqual({ names, more: true })
+  })
 
   it("lists every runbook's, the most recently used first, saying which is open, finished, or has no runbook", async () => {
     const on = machine(FINISHING)
@@ -2414,7 +2452,10 @@ describe("the saved sessions", () => {
         )
         const unknownReplaced = yield* Effect.flip(
           engineDo((engine) =>
-            engine.resumeSession({ session: a.session, replacing: decodeId("nope") }),
+            engine.resumeSession({
+              session: a.session,
+              replacing: decodeId("00000000-0000-7000-8000-0000000000ff"),
+            }),
           ),
         )
         return { a, again, self, unknown, unknownReplaced, open: yield* opens }
@@ -2423,7 +2464,10 @@ describe("the saved sessions", () => {
     expect(found.again._tag === "Opened" && found.again.session.session).toBe(found.a.session)
     expect(found.self._tag === "Opened" && found.self.session.session).toBe(found.a.session)
     expect(found.unknown).toMatchObject({ _tag: "UnknownSession" })
-    expect(found.unknownReplaced).toMatchObject({ _tag: "UnknownSession", session: "nope" })
+    expect(found.unknownReplaced).toMatchObject({
+      _tag: "UnknownSession",
+      session: "00000000-0000-7000-8000-0000000000ff",
+    })
     expect(found.open.map(({ session }) => session)).toEqual([found.a.session])
   })
 
@@ -3362,9 +3406,10 @@ describe("a command interrupted at any step", () => {
       () => engineDo((engine) => engine.openSession({ path: RUNBOOK })),
       (first, on) =>
         Effect.gen(function* () {
-          const named = (yield* engineDo((engine) => engine.listSessions))
-            .map(({ name }) => name)
-            .concat(on.database.sessions().map(({ name }) => name))
+          const opened = yield* engineDo((engine) => engine.listSessions)
+          const named: ReadonlyArray<string> = [...opened, ...on.database.sessions()].map(
+            ({ name }) => name,
+          )
           const renamed = yield* engineDo((engine) =>
             engine.renameSession({ session: first, name: "agile-acorn" }),
           )
@@ -3903,7 +3948,9 @@ describe("a launch", () => {
       }),
     )
     expect(found.started).not.toBe(finished)
-    expect(found.previous).toBe(on.database.sessions().find(({ id }) => id === finished)?.name)
+    expect<string | undefined>(found.previous).toBe(
+      on.database.sessions().find(({ id }) => id === finished)?.name,
+    )
     expect(found.taken).toBe(found.started)
     expect(found.beside).not.toBe(found.started)
     expect(found.beside).not.toBe(finished)
@@ -4481,8 +4528,6 @@ describe("resuming a credential", () => {
     props: Schema.Struct({ tenants: Schema.Array(ReachRole) }),
     children: { kind: "none" },
     references: {},
-    runbookFiles: () => [],
-    provides: ["env"],
     effects: ["network"],
     scope: "aws",
     provider: "cloud",
@@ -4674,7 +4719,11 @@ describe("resuming a credential", () => {
   })
 
   it("saves a key only the provider still holds when the login comes to name it, so a session opened again masks it", async () => {
-    const on = machine(FROM_TENANT_KEY(" offersChange={true}"))
+    const on = machine(
+      FROM_TENANT_KEY(
+        " levels={{ account: { offersChange: true }, role: { offersChange: true } }}",
+      ),
+    )
     const providers = {
       cloud: signingInWith({
         signIn: () => Stream.make({ _tag: "SignedIn", identity: WHO } as const),
@@ -5396,9 +5445,7 @@ describe("resuming a credential", () => {
           props: Schema.Struct({ variables: Schema.Array(ToyField) }),
           children: { kind: "yaml", prop: "variables" },
           references: {},
-          runbookFiles: () => [],
           ignoredSettings: () => [],
-          provides: ["run"],
           effects: [],
           outputs: () => ({}),
           run: () => Stream.empty,
@@ -6052,7 +6099,7 @@ describe("saving a session", () => {
         Effect.flatMap(SessionStore, (store) =>
           store.keep({
             id: ELSEWHERE,
-            name,
+            name: sessionName(name),
             runbook: "/rb/other.mdx",
             runbookHash: rb.view.trust.hash,
             createdAt: 0,
@@ -8599,7 +8646,8 @@ describe("a saved sign-in, in a session the app cannot encrypt", () => {
         }),
       ...script,
     })
-  const PIN_ACCOUNT = '<CloudLogin id="cloud" account="111" offersChange={true} />'
+  const PIN_ACCOUNT =
+    '<CloudLogin id="cloud" account="111" levels={{ role: { offersChange: true } }} />'
   const UNPINNED = '<CloudLogin id="cloud" />'
   const HOSTS = '<GitLogin id="git" form />'
   const TOKEN = {
@@ -8882,6 +8930,200 @@ describe("a saved sign-in, in a session the app cannot encrypt", () => {
         }),
       ),
     ).toEqual(KEPT_AFTER_CHANGE)
+  })
+
+  describe("a saved login and saved steps, when the act on them may not get to finish", () => {
+    const RUNBOOK_TWO = [
+      FORM,
+      PINNED,
+      '<CloudLogin id="other" account="111" role="Admin" />',
+      DEPLOY,
+    ].join("\n\n")
+    const EVERY = ["cloud:credential", "deploy:run", "form:run", "form:values", "other:credential"]
+    const without = (...gone: ReadonlyArray<string>) => EVERY.filter((row) => !gone.includes(row))
+    const SIGNED_OUT = [":unsaved", ...without("cloud:credential")]
+    const rows = (on: Machine) =>
+      on.database
+        .events()
+        .filter(({ kind }) => kind !== "owned" && kind !== "overview")
+        .map(({ block, kind }) => `${block}:${kind}`)
+        .sort()
+    const signingOutBy = (signOut: NonNullable<ScriptedProvider["signOut"]>) => ({
+      cloud: provider({ signOut }),
+      other: provider(),
+    })
+    const heldSignOut = () => {
+      const asked = Deferred.makeUnsafe<void>()
+      const answered = Deferred.makeUnsafe<void>()
+      return {
+        asked,
+        answered,
+        providers: signingOutBy(
+          Effect.andThen(Deferred.succeed(asked, undefined), Deferred.await(answered)),
+        ),
+      }
+    }
+
+    const savedEarlier = async () => {
+      const on = machine(RUNBOOK_TWO)
+      await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* rb.until("cloud", "Ready")
+          yield* rb.set("form", { region: "eu-west-1", token: "form-SECRET" })
+          yield* rb.run("form")
+          yield* rb.run("deploy")
+          yield* settle
+        }),
+        { providers: { cloud: inEnvironment, other: inEnvironment } },
+      )
+      expect(rows(on)).toEqual(EVERY)
+      return on
+    }
+    const lockedly = <A, E>(
+      on: Machine,
+      providers: Readonly<Record<string, () => ScriptedProvider>>,
+      act: (rb: Rb) => Effect.Effect<A, E, Engine | RunbookReloads | Caller>,
+    ) =>
+      start(
+        on,
+        warned(
+          Effect.gen(function* () {
+            const rb = yield* open
+            yield* rb.trust
+            yield* rb.until("cloud", "Ready")
+            yield* settle
+            const result = yield* act(rb)
+            yield* rb.close
+            return result
+          }),
+        ),
+        { cipher: { available: false }, providers },
+      )
+    const nextStart = (on: Machine) => {
+      on.database.failing.clear()
+      on.files[RUNBOOK] = RUNBOOK_TWO
+      return start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* settle
+          return {
+            cloud: (yield* rb.credential("cloud")).credential?._tag,
+            form: (yield* rb.form("form")).status?._tag,
+            deploy: (yield* rb.task("deploy")).status?._tag,
+          }
+        }),
+        { providers: { cloud: inSavedValues, other: inSavedValues } },
+      )
+    }
+    const save = (rb: Rb, on: Machine, text: string) =>
+      Effect.gen(function* () {
+        const reloads = yield* RunbookReloads
+        on.files[RUNBOOK] = text
+        yield* reloads.reload(rb.view.session, "read")
+        yield* settle
+      })
+
+    it("is signed in on the next start when nobody signed out", async () => {
+      const on = await savedEarlier()
+      await lockedly(on, signingOutBy(Effect.void), () => Effect.void)
+      expect(rows(on)).toEqual(EVERY)
+      expect(await nextStart(on)).toEqual({ cloud: "Ready", form: "Done", deploy: "Done" })
+    })
+
+    it("loses the login as a sign-out starts, while the provider still signs out", async () => {
+      const on = await savedEarlier()
+      const held = heldSignOut()
+      const { result } = await lockedly(on, held.providers, (rb) =>
+        Effect.gen(function* () {
+          yield* Effect.forkChild(rb.act("cloud", { _tag: "SignOut" }))
+          yield* Deferred.await(held.asked)
+          yield* settle
+          return rows(on)
+        }),
+      )
+      expect(result).toEqual(SIGNED_OUT)
+      expect(rows(on)).toEqual(SIGNED_OUT)
+      expect((await nextStart(on)).cloud).toBe("SignedOut")
+    })
+
+    it("loses the login when the session closes at once on a sign-out that is never answered", async () => {
+      const on = await savedEarlier()
+      const held = heldSignOut()
+      await lockedly(on, held.providers, (rb) =>
+        Effect.andThen(
+          Effect.forkChild(rb.act("cloud", { _tag: "SignOut" })),
+          Deferred.await(held.asked),
+        ),
+      )
+      expect(rows(on)).toEqual(SIGNED_OUT)
+      expect((await nextStart(on)).cloud).toBe("SignedOut")
+    })
+
+    it.each([
+      [
+        "starts the block over",
+        RUNBOOK_TWO.replace(PINNED, '<CloudLogin id="cloud" account="222" />'),
+      ],
+      ["takes the block away", RUNBOOK_TWO.replace(PINNED, "")],
+    ])("loses the login when a save %s during the sign-out", async (_, saved) => {
+      const on = await savedEarlier()
+      const held = heldSignOut()
+      await lockedly(on, held.providers, (rb) =>
+        Effect.gen(function* () {
+          const signingOut = yield* Effect.forkChild(rb.act("cloud", { _tag: "SignOut" }))
+          yield* Deferred.await(held.asked)
+          yield* save(rb, on, saved)
+          yield* Deferred.succeed(held.answered, undefined)
+          yield* Fiber.join(signingOut)
+          yield* settle
+        }),
+      )
+      expect(rows(on)).toEqual(SIGNED_OUT)
+      expect((await nextStart(on)).cloud).toBe("SignedOut")
+    })
+
+    it.each<
+      [string, (rb: Rb) => Effect.Effect<unknown, unknown, Engine | Caller>, string[], object]
+    >([
+      [
+        "a sign-out",
+        (rb) => rb.act("cloud", { _tag: "SignOut" }),
+        without("cloud:credential"),
+        { cloud: "SignedOut", form: "Done", deploy: "Done" },
+      ],
+      [
+        "a reset of a step with a run",
+        (rb) => rb.reset("deploy"),
+        without("deploy:run"),
+        { cloud: "Ready", form: "Done", deploy: "Idle" },
+      ],
+      [
+        "a reset of a submitted form",
+        (rb) => rb.reset("form"),
+        without("form:run", "form:values"),
+        { cloud: "Ready", form: "Idle" },
+      ],
+    ])(
+      "deletes what %s does away with, though the note that it isn't saved is refused",
+      async (_, act, left, next) => {
+        const on = await savedEarlier()
+        const { warnings } = await lockedly(on, signingOutBy(Effect.void), (rb) =>
+          Effect.gen(function* () {
+            on.database.failing.add("putEvent")
+            yield* act(rb)
+            yield* settle
+          }),
+        )
+        expect(rows(on)).toEqual(left)
+        expect(warnings.filter((warning) => warning.includes("disk error"))).not.toEqual([])
+        expect(await nextStart(on)).toMatchObject(next)
+      },
+    )
   })
 })
 

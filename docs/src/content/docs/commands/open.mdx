@@ -6,10 +6,10 @@ import { Aside } from '@astrojs/starlight/components';
 
 `runbooks open` opens a runbook in the Runbooks desktop app.
 
-The `runbooks` command the app [installs](/intro/installation/#installing-the-runbooks-command) starts the app with the arguments you give it, so `runbooks open <source>` and `runbooks <source>` open the runbook. The app reads only [three things](#starting-the-app-without-the-runbooks-command) from them: the source, `--watch` and `--disable-live-file-reload`.
+The `runbooks` command the app [installs](/intro/installation/#installing-the-runbooks-command) looks at its first word. `mcp`, `test` or `validate`, exactly as written, runs the [command line program](/commands/cli-reference/) that ships in the app. With anything else, it starts the app with the arguments you give it, so `runbooks open <source>` and `runbooks <source>` open the runbook. The app reads only [three things](#starting-the-app-without-the-runbooks-command) from them: the source, `--watch` and `--disable-live-file-reload`.
 
 <Aside type="caution">
-The `runbooks` CLI in a packaged app's `bin` folder, `runbooks-test`, which also runs from source, has no `open`. It answers `open` as an unknown command: it prints the commands it has on stderr and exits with code 1. Use the installed command, or start the app as below.
+The command line program in a packaged app's `bin` folder, `runbooks-test`, which also runs from source, has no `open`. The installed command runs it only for `mcp`, `test` and `validate`. The program answers `open` as an unknown command: it prints the commands it has on stderr and exits with code 1. Use the installed command, or start the app as below.
 </Aside>
 
 ## Starting the app without the `runbooks` command
@@ -57,7 +57,7 @@ runbooks open /absolute/path/to/runbook
 runbooks open ./path/to/runbook.mdx
 ```
 
-Because `open` is the command name, write a folder that is named `open` as a path: `runbooks open ./open`.
+Because `open` is the command name, write a folder that is named `open` as a path: `runbooks open ./open`. The installed command takes `test`, `mcp` and `validate` as commands, so open a folder with one of those names with `runbooks ./test` or `runbooks open test`.
 
 ### Remote sources
 

@@ -25,6 +25,11 @@ describe("scriptEnvironment", () => {
       expect(copy).not.toBe(env)
     })
 
+  it("copies a variable named `__proto__`", () => {
+    const env: NodeJS.ProcessEnv = Object.fromEntries([["__proto__", "theirs"]])
+    expect(Object.entries(scriptEnvironment("linux", env))).toEqual([["__proto__", "theirs"]])
+  })
+
   it("leaves an undefined value out of the copy", () => {
     const copy = scriptEnvironment("linux", { PATH: "/bin", GONE: undefined })
     expect(Object.keys(copy)).toEqual(["PATH"])

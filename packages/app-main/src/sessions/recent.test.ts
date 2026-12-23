@@ -12,6 +12,7 @@ import {
   type EngineServed,
   Forbidden,
   SessionId,
+  SessionName,
   UnknownSession,
 } from "@runbooks/core/protocol"
 import { type Launch, makeLaterLaunches } from "../launch.ts"
@@ -256,7 +257,7 @@ describe("Open Recent", () => {
 
   const TARGET = {
     session: Schema.decodeSync(SessionId)("0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70"),
-    name: "brave-badger",
+    name: Schema.decodeSync(SessionName)("brave-badger"),
     path: "/work/brave/runbook.mdx",
   }
 

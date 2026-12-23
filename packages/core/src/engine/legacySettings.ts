@@ -1,5 +1,5 @@
 import path from "node:path"
-import { Effect } from "effect"
+import { Effect, Option, Schema } from "effect"
 import { FileSystem } from "../services/FileSystem.ts"
 
 export const MAX_LEGACY_FILE_BYTES = 64 * 1024
@@ -10,8 +10,9 @@ export const LEGACY_FILES = {
   agentAccess: "agent-access.json",
 } as const
 
-const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
+const readObject = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+)
 
 export const readLegacySettings = (
   folder: string,
@@ -20,15 +21,9 @@ export const readLegacySettings = (
     const fs = yield* FileSystem
     const read = (name: string) =>
       fs.readFileUpTo(path.join(folder, name), MAX_LEGACY_FILE_BYTES).pipe(
-        Effect.map(({ text, truncated }) => {
-          if (truncated) return undefined
-          try {
-            const json: unknown = JSON.parse(text)
-            return isObject(json) ? json : undefined
-          } catch {
-            return undefined
-          }
-        }),
+        Effect.map(({ text, truncated }) =>
+          truncated ? undefined : Option.getOrUndefined(readObject(text)),
+        ),
         Effect.catch(() => Effect.succeed(undefined)),
       )
 

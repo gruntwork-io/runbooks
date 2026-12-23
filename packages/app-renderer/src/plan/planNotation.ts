@@ -1,4 +1,4 @@
-import { Option, Schema } from "effect"
+import { Option, Predicate, Schema } from "effect"
 import type { PlanAction, PlanAttributeChange, PlanResourceChange } from "@runbooks/core/protocol"
 import { naturalCompare, splitAddress, type AddressParts } from "./planView.ts"
 
@@ -65,7 +65,7 @@ function parse(text: string): { ok: true; value: Json } | { ok: false; text: str
 }
 
 const isContainer = (value: Json): value is Json[] | { [key: string]: Json } =>
-  value !== null && typeof value === "object"
+  Predicate.isObjectOrArray(value)
 
 function scalarTokens(value: null | boolean | number | string): Token[] {
   if (typeof value === "string") return [{ text: JSON.stringify(value), kind: "string" }]

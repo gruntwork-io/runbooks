@@ -6,7 +6,7 @@ import { SessionId } from "../engine/protocol.ts"
 import { closingSessionContract } from "./closingSessionContract.ts"
 import { fakeSession, savingFakeSession } from "./fakeSession.ts"
 
-const SESSION = Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed")
+const SESSION = Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-7b2d-9b5d-ab8dfbbd4bed")
 
 closingSessionContract("the fake session", (test) =>
   Effect.runPromise(

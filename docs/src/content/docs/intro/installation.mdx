@@ -60,7 +60,11 @@ To open runbooks from a terminal with the [`runbooks` command](/commands/overvie
 
 Runbooks tells you once the command is installed. If it can't install the command, it says why: under the button on the welcome screen, or in an error dialog when you used the command palette or the **Runbooks** menu.
 
-The `runbooks` command starts Runbooks and gives you your prompt back right away, and closing that terminal leaves Runbooks running. To keep the terminal and see the app's logs, run `runbooks --verbose`. If yours holds the terminal without `--verbose`, it is an outdated launcher. Install the command again to replace it.
+The `runbooks` command starts Runbooks and gives you your prompt back right away, and closing that terminal leaves Runbooks running. To keep the terminal and see the app's logs, run `runbooks --verbose`. If yours holds the terminal when it opens the app without `--verbose`, it is an outdated launcher. Install the command again to replace it.
+
+With `mcp`, `test` or `validate` as its first word, exactly as written, the command runs the [command line program](/commands/cli-reference/) that ships in the app instead. The program runs in your terminal, with its input and output, and the command ends with the program's exit code. Anything else opens the app, so `runbooks --help` and `runbooks --version` open it too, while `runbooks test --help` prints the flags of `test`. To open a runbook in a folder called `test`, `mcp` or `validate`, run `runbooks ./test` or `runbooks open test`. With an AppImage, the command mounts the image while the program runs, which needs FUSE, as starting the AppImage does.
+
+A command installed by an earlier version of Runbooks opens the app for `mcp`, `test` and `validate` too. Install it once more. You don't need to remove it first. The `.deb` package brings its own command. If you use the `.deb` and also installed the command from the app, `/usr/local/bin/runbooks` comes first in your PATH, so install that one again.
 
 The launcher records where the app is installed. If you move Runbooks, or switch to a different AppImage file, install the command again to update it. On macOS, move Runbooks to your **Applications** folder before you install the command.
 

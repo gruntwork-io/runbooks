@@ -460,6 +460,24 @@ describe("planLines", () => {
     ])
   })
 
+  it("pretty-prints a list value that is added whole", () => {
+    expect(
+      squashed({
+        address: "a.b",
+        action: "update",
+        attributes: [{ path: "zones", after: '["a","b"]' }],
+      }),
+    ).toEqual([
+      "# a.b will be updated in-place",
+      '~ resource "a" "b" {',
+      "+ zones = [",
+      '+ "a",',
+      '+ "b",',
+      "]",
+      "}",
+    ])
+  })
+
   it("writes a value removed as before -> null", () => {
     expect(
       squashed({

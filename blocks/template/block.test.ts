@@ -9,6 +9,7 @@ import {
   RunbookPath,
   type RunbookFolder,
   TaskFailed,
+  PermissionBits,
 } from "@runbooks/blocks-core/contract"
 import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
@@ -64,8 +65,6 @@ const echo = defineTask({
   props: Schema.Struct({}),
   children: { kind: "markdown" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: [],
   outputs: () => ({}),
   run: () => Stream.empty,
@@ -87,8 +86,6 @@ const publisher = defineTask({
   props: Schema.Struct({ secret: Schema.optionalKey(Schema.String) }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: [],
   outputs: () => ({ account: { sensitive: false }, token: { sensitive: true } }),
   run: (p) =>
@@ -106,13 +103,10 @@ const cloner = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: [],
   outputs: () => ({ clone_path: { sensitive: false }, repo_name: { sensitive: false } }),
   paths: () => ({ target: { root: "working", path: "catalog" } }),
-  repository: "target",
-  repositoryOutput: "clone_path",
+  repository: { path: "target", output: "clone_path" },
   run: () => Stream.empty,
   instruction: () => [],
 })
@@ -129,8 +123,6 @@ const mint = defineTask({
   }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({ key: { sensitive: false }, open: { sensitive: false } }),
   run: (p, input) =>
@@ -1535,7 +1527,7 @@ describe("Template's Generate", () => {
     const calls: ServiceCall[] = []
     const fs = recordFileSystem(testFileSystem({ "/away/t/a.txt": "kept" }), calls)
     const { shape, calls: renders } = renderer(fs)
-    const read = { bytes: new TextEncoder().encode("x"), mode: 0o644 }
+    const read = { bytes: new TextEncoder().encode("x"), mode: PermissionBits.make(0o644) }
     const failure = await Effect.runPromise(
       Effect.scoped(
         Effect.flip(
@@ -2505,6 +2497,56 @@ describe("Template writes only when a person or an agent runs it", () => {
     expect(untouched._tag).toBe("Started")
     expect(edited).toEqual({ _tag: "Refused", reason: { _tag: "OutputChanged" } })
     expect(text).toBe("edited by hand\n")
+  })
+})
+
+describe("a value typed into a Template's own form that uses an output", () => {
+  const runbook = '<Publish id="make" />\n\n<Template id="files" path="templates/files" />'
+  const files = {
+    "templates/files/boilerplate.yml": "variables:\n  - name: Bucket\n    default: plain\n",
+    "templates/files/out.txt": "{{ .Bucket }}",
+  }
+  const values = { Bucket: "x-{{ .outputs.make.account }}" }
+  const waiting: BlockStatus = {
+    _tag: "Blocked",
+    by: [{ _tag: "WaitingFor", block: blockId("make"), capability: "run" }],
+  }
+
+  it("holds the Template until the output's block has run, and then fills it in", async () => {
+    const seen = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.set("files", values)
+          const before = statusOf(yield* s.view("files"))
+          const refused = yield* s.client.RunBlock({ session: s.session, block: blockId("files") })
+          const rendered = s.renders.length
+          yield* s.run("make")
+          yield* s.run("files")
+          const out = yield* s.fs.readFile(`/work/${s.session}/generated/out.txt`)
+          return { before, refused: refused._tag, rendered, out }
+        }),
+      { files },
+    )
+    expect(seen).toEqual({ before: waiting, refused: "Refused", rendered: 0, out: "x-1234" })
+  })
+
+  it("holds an agent's run of what the agent typed", async () => {
+    const seen = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          const target = { session: s.session, block: blockId("files") }
+          yield* s.agent.SetValues({ ...target, values })
+          const ran = yield* s.agent.RunBlock(target)
+          return { ran, renders: s.renders.length }
+        }),
+      { files, settings: { agentAccess: true, confirmAgentRuns: false } },
+    )
+    expect(seen).toEqual({
+      ran: { _tag: "Refused", reason: waiting },
+      renders: 0,
+    } as typeof seen)
   })
 })
 

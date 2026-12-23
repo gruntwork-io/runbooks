@@ -40,8 +40,7 @@ const deploy = defineTask({
   }),
   children: { kind: "markdown" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run", "env"],
+  provides: ["env"],
   effects: ["process"],
   outputs: () => ({}),
   run: () => Stream.empty,
@@ -65,8 +64,6 @@ const signIn = defineCredential({
   }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["env"],
   effects: ["network"],
   scope: "cloud",
   provider: "cloud",
@@ -102,9 +99,6 @@ const pageShown = defineDisplay({
   }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
 })
 
 const pageAsked = defineForm({
@@ -117,9 +111,6 @@ const pageAsked = defineForm({
   }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["values"],
-  effects: [],
   outputs: () => ({}),
   fields: () => Effect.succeed(toyFormSpec([])),
 })
@@ -135,7 +126,7 @@ const REGISTRY = {
   Deploy: deploy,
   SignIn: signIn,
   Page: page,
-  Ship: { name: "Ship", since: "0.1.0", of: "Deploy", locked: { script: "ship.sh" } },
+  Ship: { name: "Ship", since: "0.1.0", of: deploy, locked: { script: "ship.sh" } },
 }
 
 const rowsOf = (from: Parameters<typeof propRows>[0], tag: string): ReadonlyArray<PropRow> => {
@@ -161,6 +152,7 @@ describe("propRows", () => {
       "dependsOn",
       "envFrom",
       "env",
+      "exclusive",
       "showWhenBlock",
       "signInId",
       "cloudAuthId",
@@ -252,9 +244,6 @@ describe("propRows", () => {
       }),
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: [],
-      effects: [],
     })
     expect(row(rowsOf({ Filled: filled }, "Filled"), "mode")).toMatchObject({
       type: "string",
@@ -279,9 +268,6 @@ describe("propRows", () => {
       }),
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: [],
-      effects: [],
     })
     const splitShown = { ...pageShown, name: "Split" }
     const split = defineChooser({
@@ -306,9 +292,6 @@ describe("propRows", () => {
       class: "display",
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: [],
-      effects: [],
       props: Schema.Struct({
         braces: Schema.String.annotate({ description: "Reads {like this}." }),
         tag: Schema.String.annotate({ description: "Is <b>bold</b>." }),
@@ -449,7 +432,6 @@ describe("the registry's tables", () => {
       "path",
       "outputs",
       "timeoutMs",
-      "exclusive",
       "repository",
       "successMessage",
       "failMessage",
@@ -461,6 +443,7 @@ describe("the registry's tables", () => {
       "dependsOn",
       "envFrom",
       "env",
+      "exclusive",
       "showWhenBlock",
       "awsAuthId",
       "azureAuthId",

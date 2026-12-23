@@ -84,7 +84,7 @@ export async function runCliForTest(
     cwd: options.cwd,
     env: options.env ?? {},
     interrupted: options.interrupted ?? Effect.never,
-    atOnce: { command: undefined, folders: new Set() },
+    atOnce: { command: undefined, folders: new Set(), mcpFolder: undefined },
     credentialProviders: {
       test: withInProcess(
         Rec.map(inProcessProviders, ({ faceValue }) => faceValue),

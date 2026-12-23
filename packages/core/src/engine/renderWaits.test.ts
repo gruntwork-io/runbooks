@@ -46,8 +46,6 @@ const spy = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: [],
   outputs: () => ({}),
   run: () => Stream.empty,
@@ -66,8 +64,6 @@ const own = defineTask({
   props: Schema.Struct({ variables: Schema.Array(ToyField) }),
   children: { kind: "yaml", prop: "variables" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: [],
   outputs: (): OutputDecls<string> => ({}),
   fields: (p) => Effect.succeed(toyFormSpec(p.variables)),
@@ -361,7 +357,7 @@ describe("an agent's run of a task whose own form re-renders a field while the p
       engine: Engine["Service"],
       session: SessionId,
       gate: Deferred.Deferred<void>,
-      approving: Fiber.Fiber<void, unknown>,
+      approving: Fiber.Fiber<unknown, unknown>,
     ) => Effect.Effect<A, E, Engine | Caller>,
   ) =>
     Effect.runPromise(

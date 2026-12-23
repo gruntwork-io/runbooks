@@ -1,7 +1,7 @@
 import { Bot, X } from "lucide-react"
 import { type ReactNode, useEffect, useSyncExternalStore } from "react"
 import { createPortal } from "react-dom"
-import type { AgentAction, AgentListenerView } from "@runbooks/core/protocol"
+import { type AgentAction, type AgentListenerView, shellQuote } from "@runbooks/core/protocol"
 import { AppModal } from "@runbooks/ui/app-modal"
 import { Button } from "@runbooks/ui/button"
 import { DialogDescription, DialogHeader, DialogTitle } from "@runbooks/ui/dialog"
@@ -9,6 +9,7 @@ import { FIND_IGNORE } from "../find/matches.ts"
 import { CopyButton } from "../files/copy.tsx"
 import type { CommandSource } from "../palette/commands.ts"
 import type { Store } from "../store.ts"
+import { INSTALL_CLI_LABEL } from "../system/commands.ts"
 import type { AgentAccessControl, AgentAccessView } from "./control.ts"
 
 export const agentAccessCommands =
@@ -244,8 +245,7 @@ function CopyBox({
 }
 
 function Connect({ url, headersFile }: { readonly url: string; readonly headersFile: string }) {
-  // A single-quoted shell word can't hold a ', so each one is closed, escaped and reopened.
-  const helper = `cat '${headersFile.replaceAll("'", "'\\''")}'`
+  const helper = `cat ${shellQuote(headersFile)}`
   const mcpJson = JSON.stringify(
     { mcpServers: { runbooks: { type: "http", url, headersHelper: helper } } },
     null,
@@ -258,6 +258,11 @@ function Connect({ url, headersFile }: { readonly url: string; readonly headersF
       </p>
       <div className="space-y-1">
         <p className="font-medium">Connect Claude Code</p>
+        <p className="text-muted-foreground">
+          This needs the <code>runbooks</code> command. If you haven't installed it yet, or did so
+          with an earlier version of Runbooks, first choose <strong>{INSTALL_CLI_LABEL}</strong> in
+          the command palette.
+        </p>
         {/* `[display:block]`, not `block`: app.css's `.block` is a block's frame. */}
         <CopyBox text={STDIO_COMMAND} label="Copy Claude Code command">
           <code className="min-w-0 rounded bg-muted p-2 pr-9 text-xs break-all whitespace-pre-wrap select-text [display:block]">

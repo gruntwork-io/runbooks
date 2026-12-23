@@ -484,7 +484,7 @@ const mcpClientOf = (mcp: Client): CaseClient => {
   }
 }
 
-const WORKING_FOLDERS = /^Working folders, kept: (.+)$/mu
+const WORKING_FOLDERS = /^Working folders: (.+)$/mu
 
 const STARTED_WITHIN_MILLIS = 10_000
 

@@ -19,7 +19,7 @@ import {
   testCredentialProviders,
 } from "../test-utils/TestCredentialProviders.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
-import { type CredentialSlot, makeCredentials } from "./credentials.ts"
+import { makeCredentials, type PlacedSlot } from "./credentials.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
 import { makeSuggestions } from "./suggestions.ts"
 
@@ -81,7 +81,7 @@ const withSignIn = <A, E>(
   Effect.gen(function* () {
     const block: AnyBlock = TOY_REGISTRY.CloudLogin
     if (block.class !== "credential") throw new Error("CloudLogin is a credential block")
-    const slot: CredentialSlot = { index: 0, id: ID, block, outputs: block.outputs({}) }
+    const slot: PlacedSlot = { index: 0, id: ID, block, outputs: block.outputs({}) }
     const request = block.request(props)
     const scope = yield* Effect.scope
     const providers = yield* CredentialProviders

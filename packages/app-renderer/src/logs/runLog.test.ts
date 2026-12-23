@@ -4,16 +4,9 @@ import { BlockId, BlockView, LIMITS, LogPage, SessionId } from "@runbooks/core/p
 import { makeEngineClient } from "../engine.ts"
 import { fails, type FakeMain, fakeMain } from "../fakeMain.ts"
 import { makeLiveStore } from "../live.ts"
-import {
-  HELD_CHARS,
-  HELD_LINES,
-  makeRunLogStore,
-  type RunLogShown,
-  type RunLogStore,
-  wholeLog,
-} from "./runLog.ts"
+import { makeRunLogStore, type RunLogShown, type RunLogStore, wholeLog } from "./runLog.ts"
 
-const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
+const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-7562-b3fc-2c963f66afa6")
 const SETUP = Schema.decodeSync(BlockId)("setup")
 
 interface Run {
@@ -253,28 +246,30 @@ describe("the window reading a block's whole run log", () => {
     )
   })
 
-  it(`holds at most ${HELD_LINES} lines, the newest`, async () => {
-    const run: Run = { run: "run-1", texts: lines(0, HELD_LINES), start: 0 }
+  it(`holds at most ${LIMITS.maxRunLogLines} lines, the newest`, async () => {
+    const run: Run = { run: "run-1", texts: lines(0, LIMITS.maxRunLogLines), start: 0 }
     const engine: Engine = { run }
     const main = mainFor(engine)
     await reading(main, engine, ({ store, publish, until }) =>
       Effect.gen(function* () {
         store.open(SETUP)
         yield* until(isRead)
-        run.texts.push(...lines(HELD_LINES, HELD_LINES + 5))
+        run.texts.push(...lines(LIMITS.maxRunLogLines, LIMITS.maxRunLogLines + 5))
         publish(run)
-        yield* until((shown) => shown?._tag === "Read" && shown.page.total === HELD_LINES + 5)
+        yield* until(
+          (shown) => shown?._tag === "Read" && shown.page.total === LIMITS.maxRunLogLines + 5,
+        )
         expect(held(store.get(SETUP))).toMatchObject({
           offset: 5,
           first: "line 5",
-          last: `line ${HELD_LINES + 4}`,
-          count: HELD_LINES,
+          last: `line ${LIMITS.maxRunLogLines + 4}`,
+          count: LIMITS.maxRunLogLines,
         })
       }),
     )
   })
 
-  it(`holds at most ${HELD_CHARS} characters of text, the newest lines`, async () => {
+  it(`holds at most ${LIMITS.maxRunLogChars} characters of text, the newest lines`, async () => {
     const long = (n: number) => `${String(n).padStart(4, "0")}${"x".repeat(16_380)}`
     const engine: Engine = { run: { run: "run-1", texts: lines(0, 200, long), start: 0 } }
     const main = mainFor(engine)
@@ -282,7 +277,7 @@ describe("the window reading a block's whole run log", () => {
       Effect.gen(function* () {
         store.open(SETUP)
         yield* until(isRead)
-        const kept = Math.floor(HELD_CHARS / 16_384)
+        const kept = Math.floor(LIMITS.maxRunLogChars / 16_384)
         expect(held(store.get(SETUP))).toMatchObject({
           offset: 200 - kept,
           last: long(199),

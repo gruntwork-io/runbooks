@@ -53,6 +53,7 @@ import {
 import type { SystemTrustShape } from "../services/SystemTrust.ts"
 import { TargetsParams } from "../plugin/generated/credential.ts"
 import { type EnvSession, type UseEnvSession, withEnvSession } from "../test-utils/envSessions.ts"
+import { settle } from "../test-utils/settle.ts"
 import { asCredential, asTask, statusOf } from "../test-utils/views.ts"
 import { stateDirOf } from "../credential/stateDir.ts"
 import {
@@ -310,8 +311,6 @@ const roleLogin = defineCredential({
   props: Schema.Struct({ roles: Schema.Array(ReachRole) }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["env"],
   effects: ["network"],
   scope: "aws",
   provider: "cloud",
@@ -2953,7 +2952,7 @@ describe("confirming a found login", () => {
 
     it("fills the field the block names for the level with the target's id, in each method that has it, in place of the block's default", async () => {
       await withCloud(
-        '<CloudLogin id="cloud" levelFields={{ account: "startUrl" }} defaults={{ sso: { startUrl: "https://start.example/" } }} />',
+        '<CloudLogin id="cloud" levels={{ account: { field: "startUrl" } }} defaults={{ sso: { startUrl: "https://start.example/" } }} />',
         { cloud: wantingAccount("Staging") },
         (rb) =>
           Effect.gen(function* () {
@@ -2977,7 +2976,7 @@ describe("confirming a found login", () => {
 
     it("fills nothing for a level the block pins: the field keeps the pin as the block wrote it", async () => {
       await withCloud(
-        '<CloudLogin id="cloud" account="staging.example" levelFields={{ account: "startUrl" }} defaults={{ sso: { startUrl: "staging.example" } }} />',
+        '<CloudLogin id="cloud" account="staging.example" levels={{ account: { field: "startUrl" } }} defaults={{ sso: { startUrl: "staging.example" } }} />',
         { cloud: wantingAccount("Staging") },
         (rb) =>
           Effect.gen(function* () {
@@ -2996,8 +2995,8 @@ describe("confirming a found login", () => {
     it("fills nothing for a level the block names no field for, or a secret field", async () => {
       for (const attributes of [
         "",
-        ' levelFields={{ role: "startUrl" }}',
-        ' levelFields={{ account: "secretKey" }}',
+        ' levels={{ role: { field: "startUrl" } }}',
+        ' levels={{ account: { field: "secretKey" } }}',
       ]) {
         await withCloud(
           `<CloudLogin id="cloud"${attributes} />`,
@@ -3019,7 +3018,7 @@ describe("confirming a found login", () => {
         ["n".repeat(400_000), `${"n".repeat(199)}…`],
       ] as const)
         await withCloud(
-          '<CloudLogin id="cloud" levelFields={{ account: "startUrl" }} />',
+          '<CloudLogin id="cloud" levels={{ account: { field: "startUrl" } }} />',
           { cloud: wantingAccount(given) },
           (rb) =>
             Effect.gen(function* () {
@@ -5224,7 +5223,7 @@ describe("signing in", () => {
   })
 })
 
-describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
+describe("a level the sign-in form asks (its request's level's `look`)", () => {
   const FORM_HOST = {
     name: "host",
     label: "Host",
@@ -8401,7 +8400,7 @@ describe("changing a ready block's target", () => {
 
   it("refuses a level the request fixes for the login's kind, to ChangeTarget and to ChooseTarget alike, and takes it for another kind", async () => {
     const fixedFor = (kind: string) =>
-      `<CloudLogin id="cloud" account="111" changeFixedFor={{ role: ["${kind}"] }} />`
+      `<CloudLogin id="cloud" account="111" levels={{ role: { fixedFor: ["${kind}"] } }} />`
     await withCloud(fixedFor("role"), { cloud: changing() }, (rb) =>
       Effect.gen(function* () {
         yield* rb.until("cloud", "Ready")
@@ -8642,13 +8641,17 @@ describe("changing a ready block's target", () => {
           state._tag === "Ready" ? state.change : undefined,
         ),
       )
-    expect(await levelOf('<CloudLogin id="cloud" account="111" offersChange={true} />')).toEqual({
+    expect(
+      await levelOf(
+        '<CloudLogin id="cloud" account="111" levels={{ account: { offersChange: true }, role: { offersChange: true } }} />',
+      ),
+    ).toEqual({
       level: "role",
       label: "Role",
     })
     expect(
       await withCloud(
-        '<CloudLogin id="cloud" offersChange={true} />',
+        '<CloudLogin id="cloud" levels={{ account: { offersChange: true }, role: { offersChange: true } }} />',
         { cloud: changing() },
         (rb) =>
           Effect.gen(function* () {
@@ -8660,7 +8663,9 @@ describe("changing a ready block's target", () => {
       ),
     ).toEqual({ level: "account", label: "Account" })
     expect(
-      await levelOf('<CloudLogin id="cloud" account="111" role="Admin" offersChange={true} />'),
+      await levelOf(
+        '<CloudLogin id="cloud" account="111" role="Admin" levels={{ account: { offersChange: true }, role: { offersChange: true } }} />',
+      ),
     ).toBeUndefined()
   })
 
@@ -8674,9 +8679,26 @@ describe("changing a ready block's target", () => {
     )
   })
 
+  it("names no level when the first the block does not pin offers no change, though a later one does", async () => {
+    const changeOn = (offers: string) =>
+      withCloud(
+        `<CloudLogin id="cloud" levels={{ ${offers}: { offersChange: true } }} />`,
+        { cloud: changing() },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("cloud", "Found")
+            yield* rb.act("cloud", { _tag: "Confirm" })
+            const state = yield* rb.until("cloud", "Ready")
+            return state._tag === "Ready" ? state.change : undefined
+          }),
+      )
+    expect(await changeOn("account")).toEqual({ level: "account", label: "Account" })
+    expect(await changeOn("role")).toBeUndefined()
+  })
+
   it("names the level again on the Ready that Cancel goes back to, and on the one a change makes", async () => {
     await withCloud(
-      '<CloudLogin id="cloud" account="111" offersChange={true} />',
+      '<CloudLogin id="cloud" account="111" levels={{ account: { offersChange: true }, role: { offersChange: true } }} />',
       { cloud: changing() },
       (rb) =>
         Effect.gen(function* () {
@@ -9288,7 +9310,7 @@ describe("signing out", () => {
     )
   })
 
-  it("leaves a second Sign out NotAllowed once the first one's answer has signed the block out", async () => {
+  it("answers a second Sign out as it answers the first, asking the provider once", async () => {
     const asked = Effect.runSync(Deferred.make<void>())
     const give = Effect.runSync(Deferred.make<void>())
     await withCloud(
@@ -9305,16 +9327,18 @@ describe("signing out", () => {
           const first = yield* Effect.forkChild(rb.act("cloud", { _tag: "SignOut" }))
           yield* Deferred.await(asked)
           const second = yield* Effect.forkChild(rb.act("cloud", { _tag: "SignOut" }))
+          yield* settle
+          expect(second.pollUnsafe()).toBeUndefined()
           yield* Deferred.succeed(give, undefined)
           const answers = [yield* Fiber.join(first), yield* Fiber.join(second)]
-          expect(answers).toContainEqual({ _tag: "Accepted" })
-          expect(answers).toContainEqual({ _tag: "NotAllowed", state: "SignedOut" })
+          expect(answers).toEqual([{ _tag: "Accepted" }, { _tag: "Accepted" }])
+          expect(calls.filter((call) => call.method === "signOut")).toHaveLength(1)
           expect(yield* rb.until("cloud", "SignedOut")).not.toHaveProperty("lastError")
         }),
     )
   })
 
-  it("leaves the login the person signed in with meanwhile alone when the provider's sign-out answers late", async () => {
+  it("refuses a sign-in while the provider signs out, and keeps the one made after its late answer", async () => {
     const asked = Effect.runSync(Deferred.make<void>())
     const give = Effect.runSync(Deferred.make<void>())
     let signOuts = 0
@@ -9343,15 +9367,19 @@ describe("signing out", () => {
           const signingOut = yield* Effect.forkChild(rb.act("cloud", { _tag: "SignOut" }))
           yield* Deferred.await(asked)
           providerHoldsLogin = false
-          expect(yield* rb.act("cloud", { _tag: "CheckAgain" })).toEqual({ _tag: "Accepted" })
+          const refused = { _tag: "NotAllowed", state: "Ready" } as const
+          expect(yield* rb.act("cloud", { _tag: "CheckAgain" })).toEqual(refused)
+          expect(yield* rb.act("cloud", { _tag: "SignIn", method: "sso", fields: {} })).toEqual(
+            refused,
+          )
+          yield* Deferred.succeed(give, undefined)
+          expect(yield* Fiber.join(signingOut)).toEqual({ _tag: "Accepted" })
           yield* rb.until("cloud", "SignedOut")
           providerHoldsLogin = true
           expect(yield* rb.act("cloud", { _tag: "SignIn", method: "sso", fields: {} })).toEqual({
             _tag: "Accepted",
           })
           const signedInAgain = yield* rb.until("cloud", "Ready")
-          yield* Deferred.succeed(give, undefined)
-          expect(yield* Fiber.join(signingOut)).toEqual({ _tag: "NotAllowed", state: "Ready" })
           expect((yield* credentialOf(rb, "cloud")).credential).toEqual(signedInAgain)
           expect((yield* rb.outputs).cloud).toEqual({
             account: { _tag: "Shown", value: "111" },
@@ -10945,6 +10973,7 @@ describe("the credential store", () => {
     )
     expect(steps).toEqual([
       ["Detecting", false],
+      ["Ready", true],
       ["Ready", true],
       ["SignedOut", false],
     ])

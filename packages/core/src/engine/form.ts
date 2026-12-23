@@ -1,6 +1,7 @@
-import { Array as Arr, Function, Result, Schema } from "effect"
+import { Array as Arr, Function, Predicate, Result, Schema } from "effect"
 import type { BlockId, FormOutputDecls } from "@runbooks/blocks-core/contract"
 import {
+  emptyValueOf,
   type Field,
   FieldValue,
   type FormSpec,
@@ -137,22 +138,6 @@ const startHeld = (field: Field): Held<FieldValue> | undefined => {
   return start === undefined ? undefined : hold(field.sensitive, start)
 }
 
-function emptyOf(field: Field): FieldValue {
-  switch (field.type) {
-    case "list":
-      return []
-    case "map":
-      return {}
-    case "bool":
-      return false
-    case "string":
-    case "int":
-    case "float":
-    case "enum":
-      return ""
-  }
-}
-
 const sameValue = Schema.toEquivalence(Schema.UndefinedOr(FieldValue))
 
 function sectionsIn(spec: FormSpec): ReadonlyArray<Section> {
@@ -247,9 +232,7 @@ function typeError(
     case "list":
       return Array.isArray(value) ? undefined : "Expected a list."
     case "map":
-      return typeof value === "object" && !Array.isArray(value)
-        ? undefined
-        : "Expected a map of names to values."
+      return Predicate.isObject(value) ? undefined : "Expected a map of names to values."
   }
 }
 
@@ -894,6 +877,19 @@ export function prefillWaits(
   return { fields, blocks: [...blocks] }
 }
 
+export function typedWaits(form: Form, sources: FormSources): ReadonlyArray<BlockId> {
+  if (!form.some((entry) => holdsOf(entry) === "typed")) return []
+  const blocks = new Set<BlockId>()
+  for (const { template, value, gives } of check(form, sources)) {
+    if (template !== "typed" || gives._tag !== "Waiting") continue
+    const namedBesidePrefill =
+      gives.prefill === undefined ? undefined : outputsReadBy(reveal(value!))
+    for (const block of gives.outputs.keys())
+      if (namedBesidePrefill?.has(block) !== false) blocks.add(block)
+  }
+  return [...blocks]
+}
+
 export function fieldsReading(form: Form, names: ReadonlySet<string>): ReadonlySet<string> {
   const reads = form.map(
     (entry) =>
@@ -971,7 +967,10 @@ export function inputsIn(
     if (found === undefined) return "absent"
     const { asked, error, field, gives } = found
     if (!asked || error !== undefined || gives._tag !== "Ready") return "ready"
-    const value = valueAt(gives.value === undefined ? emptyOf(field) : reveal(gives.value), keys)
+    const value = valueAt(
+      gives.value === undefined ? emptyValueOf(field.type) : reveal(gives.value),
+      keys,
+    )
     return isEmptyInput(field, keys, value) ? "empty" : "ready"
   }
 }
@@ -1149,7 +1148,7 @@ function typedView<Common extends Omit<FieldView, "type">>(
 }
 
 const givenOf = (checked: Checked): Held<FieldValue> =>
-  heldBy(checked) ?? hold(checked.field.sensitive, emptyOf(checked.field))
+  heldBy(checked) ?? hold(checked.field.sensitive, emptyValueOf(checked.field.type))
 
 const heldBy = ({ asked, error, gives }: Checked): Held<FieldValue> | undefined =>
   gives._tag !== "Ready" || (asked && error !== undefined) ? undefined : gives.value

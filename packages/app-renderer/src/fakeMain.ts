@@ -1,4 +1,4 @@
-import { Effect, Stream } from "effect"
+import { Effect, Predicate, Stream } from "effect"
 import { type EngineBridge, makeEngineClient } from "./engine.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 
@@ -22,9 +22,7 @@ export const dies = (defect: { readonly name: string; readonly message: string }
   failing([{ _tag: "Die", defect }])
 
 const failureOf = (value: unknown): { readonly cause: unknown } | undefined =>
-  typeof value === "object" && value !== null && FAILURE in value
-    ? { cause: value[FAILURE] }
-    : undefined
+  Predicate.isObjectOrArray(value) && FAILURE in value ? { cause: value[FAILURE] } : undefined
 
 interface Opened {
   readonly tag: string

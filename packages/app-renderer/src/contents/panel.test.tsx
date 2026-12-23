@@ -156,7 +156,7 @@ async function opened(given: Given = {}) {
   windowOfWidth()
   const document = given.document ?? CHAPTERS
   const settings = { ...SETTINGS, ...given.settings }
-  const session = "s-1"
+  const session = "00000000-0000-7000-8000-000000000001"
   const summary = {
     session,
     name: "brave-badger",

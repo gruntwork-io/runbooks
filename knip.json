@@ -4,6 +4,7 @@
     "scripts/*.ts",
     "scripts/plugins/lock.ts",
     "scripts/cli/compile.ts",
+    "scripts/cli/installedCommand.ts",
     "scripts/docs/write-props-tables.ts",
     "scripts/docs/site-pages.ts",
     ".github/scripts/**/*.mjs",

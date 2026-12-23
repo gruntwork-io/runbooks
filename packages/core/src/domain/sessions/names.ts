@@ -1,3 +1,5 @@
+import { Result, Schema } from "effect"
+
 const ADJECTIVES = [
   "agile",
   "amber",
@@ -160,6 +162,14 @@ export const SESSION_NAME_MAX_LENGTH = 63
 
 const SESSION_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
+export const SessionName = Schema.String.check(
+  Schema.isMaxLength(SESSION_NAME_MAX_LENGTH),
+  Schema.isPattern(SESSION_NAME, { expected: "a session name" }),
+).pipe(Schema.brand("SessionName"))
+export type SessionName = typeof SessionName.Type
+
+const toName = Schema.decodeSync(SessionName)
+
 /** A name is 1 to 63 lowercase letters, digits and hyphens, with a letter or digit at each end and no two hyphens in a row. */
 export function sessionNameProblem(name: string): string | undefined {
   if (name === "") return "Enter a name."
@@ -172,16 +182,21 @@ export function sessionNameProblem(name: string): string | undefined {
   return undefined
 }
 
+export const sessionNameOf = (name: string): Result.Result<SessionName, string> => {
+  const problem = sessionNameProblem(name)
+  return problem === undefined ? Result.succeed(toName(name)) : Result.fail(problem)
+}
+
 const PLAIN_CANDIDATES = 10
 
 const HIGHEST_SUFFIX = 20
 
-export function sessionNameCandidates(random: () => number, uniqueSuffix: string): string[] {
+export function sessionNameCandidates(random: () => number, uniqueSuffix: string): SessionName[] {
   const pair = () => `${pick(ADJECTIVES, random)}-${pick(NOUNS, random)}`
   const plain = Array.from({ length: PLAIN_CANDIDATES }, pair)
   const base = pair()
   const numbered = Array.from({ length: HIGHEST_SUFFIX - 1 }, (_, i) => `${base}-${i + 2}`)
-  return [...plain, ...numbered, `${base}-${uniqueSuffix}`]
+  return [...plain, ...numbered, `${base}-${uniqueSuffix}`].map((name) => toName(name))
 }
 
 function pick(words: readonly string[], random: () => number): string {

@@ -69,8 +69,6 @@ const find = defineTask({
   }),
   children: { kind: "none" },
   references: { gitAuthId: "git-credential", repository: "repository" },
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["network"],
   outputs: () => ({}),
   paths: () => ({}),
@@ -127,8 +125,6 @@ const stuckTask = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: [],
   outputs: () => ({}),
   paths: () => ({}),
@@ -507,7 +503,7 @@ describe("a task's lookup, asked by a person", () => {
     const payload = Schema.toCodecJson(Lookup.payloadSchema)
     const askOf = (text: string) => ({ ask: text })
     const request = (chars: number) => ({
-      session: "s1",
+      session: "00000000-0000-7000-8000-000000000001",
       block: "find",
       request: askOf("x".repeat(chars - jsonAround(askOf))),
     })

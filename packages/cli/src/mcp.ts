@@ -10,7 +10,7 @@ import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NoSavedSessions } from "@runbooks/core/sessionStore"
 import { defaultAppUserData, serveAppOnStdio } from "@runbooks/platform-node/mcp/forward"
 import { serveOnStdio, type StdioEnd, type StdioStreams } from "@runbooks/platform-node/mcp/stdio"
-import type { AtOnce } from "./atOnce.ts"
+import { type AtOnce, removeIfUnused } from "./atOnce.ts"
 import { describeFailure } from "./cliFailure.ts"
 import { problemLines, shownPath } from "./configProblems.ts"
 import type { McpArgs } from "./contract.ts"
@@ -133,11 +133,16 @@ export const mcp = <R extends Registry>(
     const fs = yield* FileSystem
     let serving = false
     const folder = yield* Effect.acquireRelease(fs.mkdtemp("runbooks-mcp-"), (made) =>
-      Effect.ignore(
-        fs.rm(serving ? path.join(made, "state") : made, {
-          recursive: true,
-          force: true,
-          evenReadOnly: true,
+      Effect.andThen(
+        Effect.ignore(
+          fs.rm(serving ? path.join(made, "state") : made, {
+            recursive: true,
+            force: true,
+            evenReadOnly: true,
+          }),
+        ),
+        Effect.sync(() => {
+          if (serving) removeIfUnused(made)
         }),
       ),
     )
@@ -147,7 +152,8 @@ export const mcp = <R extends Registry>(
       serving = true
       options.atOnce.folders.add(path.join(folder, "state"))
       options.atOnce.folders.delete(folder)
-      yield* Console.error(`Working folders, kept: ${path.join(folder, "working")}`)
+      options.atOnce.mcpFolder = folder
+      yield* Console.error(`Working folders: ${path.join(folder, "working")}`)
       yield* Console.error("Serving the Runbooks MCP tools on stdio.")
       return yield* servedUntil(
         serveOnStdio(agent, options.appVersion, "headless", options.stdio),

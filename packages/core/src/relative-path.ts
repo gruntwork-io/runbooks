@@ -1,3 +1,6 @@
+/** Linux's longest path, in bytes. */
+export const PATH_MAX = 4_096
+
 export const pathParts = (written: string): ReadonlyArray<string> => written.split(/[/\\]/)
 
 export const goesUp = (part: string): boolean => /^[. ]*\.\.[. ]*$/.test(part)

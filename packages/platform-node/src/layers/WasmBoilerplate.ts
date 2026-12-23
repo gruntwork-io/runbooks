@@ -1,5 +1,5 @@
 import path from "node:path"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Predicate } from "effect"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import type { BoilerplateRendererShape } from "@runbooks/core/services/BoilerplateRenderer"
 import { escapedActions } from "@runbooks/core/document/valueTemplate"
@@ -19,7 +19,7 @@ export function varFileContent(variables: Record<string, unknown> | undefined): 
 function literal(value: unknown): unknown {
   if (typeof value === "string") return escapedActions(value)
   if (Array.isArray(value)) return value.map(literal)
-  if (typeof value === "object" && value !== null)
+  if (Predicate.isObjectOrArray(value))
     return Object.fromEntries(
       Object.entries(value).map(([key, item]) => [escapedActions(key), literal(item)]),
     )

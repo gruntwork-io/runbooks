@@ -19,7 +19,7 @@ import {
 } from "@runbooks/platform-node/layers/ProcessEnvironment"
 import { wasmBoilerplate } from "@runbooks/platform-node/layers/WasmBoilerplate"
 import { appVersion } from "./appVersion.ts" with { type: "macro" }
-import { type AtOnce, recordingNodeFiles, removeAtOnce } from "./atOnce.ts"
+import { type AtOnce, recordingNodeFiles, removeAtOnce, removeIfUnused } from "./atOnce.ts"
 import { runCli } from "./cli.ts"
 import {
   cliCredentialProviders,
@@ -49,7 +49,7 @@ if (fakeCredentialsOn(RUNBOOKS, env))
     `${FAKE_CREDENTIALS}=1: credential blocks sign in against the fake providers, not AWS or any other.\n`,
   )
 
-const atOnce: AtOnce = { command: undefined, folders: new Set() }
+const atOnce: AtOnce = { command: undefined, folders: new Set(), mcpFolder: undefined }
 
 const FILES = recordingNodeFiles(atOnce.folders)
 
@@ -101,6 +101,7 @@ const onSignal = (signal: "SIGINT" | "SIGTERM" | "SIGHUP") => {
     writeSync(2, stoppedAtOnce(atOnce.command))
   } catch {}
   removeAtOnce(atOnce.folders, REMOVING_MILLIS)
+  if (atOnce.mcpFolder !== undefined) removeIfUnused(atOnce.mcpFolder)
   process.exit(
     typeof process.exitCode === "number" ? process.exitCode : 128 + constants.signals[signal],
   )

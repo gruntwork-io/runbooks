@@ -1,4 +1,4 @@
-import { Redacted, Result, Schema } from "effect"
+import { Predicate, Redacted, Result, Schema } from "effect"
 import { BlockId, type TaskReads } from "@runbooks/blocks-core/contract"
 import { type FieldValue, isTemplateTrue, templateText } from "@runbooks/blocks-core/form"
 import { maskOutput } from "../domain/exec/outputValues.ts"
@@ -480,12 +480,11 @@ export function valueAt(
 ): FieldValue | undefined {
   let at = value
   for (const key of keys) {
-    at =
-      at !== undefined && typeof at === "object" && !Array.isArray(at)
-        ? Object.hasOwn(at, key)
-          ? (at as { readonly [key: string]: FieldValue })[key]
-          : undefined
+    at = Predicate.isObject(at)
+      ? Object.hasOwn(at, key)
+        ? (at as { readonly [key: string]: FieldValue })[key]
         : undefined
+      : undefined
   }
   return at
 }

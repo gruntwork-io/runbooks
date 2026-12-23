@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test"
+import { Predicate } from "effect"
 import {
   CARD_TIME_MS,
   MIN_CARD_TIME_MS,
@@ -6,7 +7,7 @@ import {
   PAGE_TIME_MS,
   type SyntaxWorker,
 } from "./colourer.ts"
-import { type ColourRequest, isRecord } from "./syntaxMessages.ts"
+import type { ColourRequest } from "./syntaxMessages.ts"
 import type { Token } from "./syntaxTokens.ts"
 
 let now = 0
@@ -119,7 +120,7 @@ class FakeWorker implements SyntaxWorker {
 
   /** Delivers `data`, even after the colourer ended the worker, as a thread that had already sent it would. */
   say(data: unknown) {
-    if (isRecord(data)) {
+    if (Predicate.isReadonlyObject(data)) {
       if (data._tag === "Started" && !this.terminated) this.started = true
       if (typeof data.id === "number" && !this.terminated && !this.repliedAt.has(data.id))
         this.repliedAt.set(data.id, now)

@@ -14,5 +14,5 @@
   },
   "references": [{ "path": "../core" }, { "path": "../../blocks" }, { "path": "../ui" }],
   "include": ["**/*.test.ts", "**/*.test.tsx"],
-  "exclude": []
+  "exclude": ["src/followedRuns/**"]
 }

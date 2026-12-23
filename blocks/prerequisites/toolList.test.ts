@@ -149,6 +149,7 @@ describe("a tool list that cannot be read", () => {
         "../bin/tofu",
         { name: "gh", optional: "yes", install: 3 },
         42,
+        ["gh"],
       ],
     })
     expect(found).toEqual([
@@ -158,6 +159,7 @@ describe("a tool list that cannot be read", () => {
       ["tools.4.install", '"gh": `install` must be text'],
       ["tools.4.optional", '"gh": `optional` must be true or false'],
       ["tools.5", "Tool 6 must be a name, or a map with a `name`"],
+      ["tools.6", "Tool 7 must be a name, or a map with a `name`"],
     ])
   })
 

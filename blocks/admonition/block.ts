@@ -79,8 +79,5 @@ export const admonition = defineDisplay({
   props: AdmonitionProps,
   children: { kind: "markdown" },
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
-  markdown: ["title", "description"],
+  shown: { markdown: ["title", "description"] },
 })

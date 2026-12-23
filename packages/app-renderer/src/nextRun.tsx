@@ -1,3 +1,4 @@
+import { Predicate } from "effect"
 import { AlertTriangle, Link2 } from "lucide-react"
 import { Fragment, type ReactNode, useId } from "react"
 import {
@@ -294,11 +295,8 @@ function WaitsFor({
   )
 }
 
-const isObject = (json: unknown): json is { readonly [key: string]: unknown } =>
-  typeof json === "object" && json !== null && !Array.isArray(json)
-
 function propText(block: Configured, prop: string): string | undefined {
-  const text = isObject(block.props) ? block.props[prop] : undefined
+  const text = Predicate.isReadonlyObject(block.props) ? block.props[prop] : undefined
   return typeof text === "string" ? text : undefined
 }
 

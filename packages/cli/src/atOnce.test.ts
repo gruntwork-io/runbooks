@@ -1,4 +1,5 @@
 import { describe, expect, it, spyOn } from "bun:test"
+import * as nodeFs from "node:fs"
 import {
   chmodSync,
   existsSync,
@@ -16,7 +17,7 @@ import path from "node:path"
 import { Effect, Layer } from "effect"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
-import { recordingFolders, removeAtOnce } from "./atOnce.ts"
+import { recordingFolders, removeAtOnce, removeIfUnused } from "./atOnce.ts"
 
 const filled = (files: number) => {
   const folder = mkdtempSync(path.join(tmpdir(), "runbooks-at-once-"))
@@ -94,6 +95,85 @@ describe("removeAtOnce", () => {
     } finally {
       removeAtOnce([large], 10_000)
     }
+  })
+})
+
+const mcpFolder = (...inWorking: ReadonlyArray<string>) => {
+  const folder = mkdtempSync(path.join(tmpdir(), "runbooks-at-once-"))
+  for (const each of inWorking) mkdirSync(path.join(folder, "working", each), { recursive: true })
+  return folder
+}
+
+const treeOf = (folder: string) =>
+  existsSync(folder) ? readdirSync(folder, { recursive: true }).map(String).sort() : "gone"
+
+describe("removeIfUnused", () => {
+  it("removes a folder with no working folder, and one whose sessions' folders are empty", () => {
+    for (const folder of [mcpFolder(), mcpFolder("a", "b")]) {
+      removeIfUnused(folder)
+      expect(treeOf(folder)).toBe("gone")
+    }
+  })
+
+  const used: ReadonlyArray<readonly [string, (working: string) => void]> = [
+    ["an empty file in a session's folder", (w) => writeFileSync(path.join(w, "b", "made"), "")],
+    ["an empty folder in a session's folder", (w) => mkdirSync(path.join(w, "b", "made"))],
+    ["a file in working", (w) => writeFileSync(path.join(w, "c"), "")],
+    ["a link in working", (w) => symlinkSync(path.join(w, "a"), path.join(w, "c"))],
+  ]
+  for (const [what, write] of used)
+    it(`changes nothing beside ${what}, the empty folders too`, () => {
+      const folder = mcpFolder("a", "b")
+      write(path.join(folder, "working"))
+      const before = treeOf(folder)
+      removeIfUnused(folder)
+      expect(treeOf(folder)).toEqual(before)
+    })
+
+  it.skipIf(process.getuid?.() === 0)("keeps a session's folder it can't read", () => {
+    const folder = mcpFolder("a", "b")
+    const locked = path.join(folder, "working", "b")
+    chmodSync(locked, 0o000)
+    try {
+      removeIfUnused(folder)
+      expect([bitsOf(locked), readdirSync(path.join(folder, "working")).sort()]).toEqual([
+        0,
+        ["a", "b"],
+      ])
+    } finally {
+      chmodSync(locked, 0o700)
+    }
+  })
+
+  it("follows no link in place of working, so the empty folders it leads to stay", () => {
+    const [folder, outside] = [mcpFolder(), mcpFolder("a", "b")]
+    const working = path.join(folder, "working")
+    symlinkSync(path.join(outside, "working"), working)
+    removeIfUnused(folder)
+    expect([
+      treeOf(path.join(outside, "working")),
+      nodeFs.lstatSync(working).isSymbolicLink(),
+    ]).toEqual([["a", "b"], true])
+  })
+
+  it("keeps what is written after it has looked", () => {
+    const folder = mcpFolder("a")
+    const written = path.join(folder, "working", "a", "made")
+    const session = path.dirname(written)
+    const real = nodeFs.readdirSync
+    const look = spyOn(nodeFs, "readdirSync").mockImplementation(((
+      ...args: Parameters<typeof real>
+    ) => {
+      const found = real(...args)
+      if (args[0] === session) writeFileSync(written, "")
+      return found
+    }) as typeof real)
+    try {
+      removeIfUnused(folder)
+    } finally {
+      look.mockRestore()
+    }
+    expect(existsSync(written)).toBe(true)
   })
 })
 

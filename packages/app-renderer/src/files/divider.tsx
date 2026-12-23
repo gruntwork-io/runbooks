@@ -56,7 +56,7 @@ export function Divider({
       event.currentTarget.releasePointerCapture(event.pointerId)
     if (drag.width !== undefined) onSave(drag.width)
   }
-  // Workaround: under Xvfb a button-less mouse move drops pointer capture mid-drag, so lostpointercapture doesn't end a drag.
+  // Workaround: under Xvfb a button-less mouse move drops pointer capture mid-drag, so lostpointercapture doesn't end a drag. https://github.com/chromium/chromium/blob/156.0.8078.100/third_party/blink/renderer/core/input/event_handler.cc#L1102-L1111
   const cancel = () => {
     if (drag === undefined) return
     setDrag(undefined)

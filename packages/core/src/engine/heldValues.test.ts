@@ -142,12 +142,18 @@ const tenantLogin = defineCredential({
     note: Schema.optionalKey(Schema.String),
     form: Schema.optionalKey(Schema.Boolean),
     detect: Schema.optionalKey(Schema.Boolean),
-    levelFields: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+    levels: Schema.optionalKey(
+      Schema.Record(
+        Schema.String,
+        Schema.Struct({
+          field: Schema.optionalKey(Schema.String),
+          hint: Schema.optionalKey(Schema.String),
+        }),
+      ),
+    ),
   }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["env"],
   effects: ["network"],
   scope: "azure",
   provider: "cloud",
@@ -161,8 +167,10 @@ const tenantLogin = defineCredential({
     methods: Option.none(),
     defaultMethod: Option.none(),
     methodDefaults: {},
-    ...(p.form === true ? { levelLooks: { host: { label: "Host" } } } : {}),
-    ...(p.levelFields === undefined ? {} : { levelFields: p.levelFields }),
+    levels:
+      p.form === true
+        ? { ...p.levels, host: { ...p.levels?.["host"], look: { label: "Host" } } }
+        : (p.levels ?? {}),
   }),
   instruction: () => [],
   reach: {
@@ -538,6 +546,21 @@ describe("a credential block that reads a sensitive input, whose provider lists 
       }),
     )
     expect(argsOf("cloud", "open")[0]?.[1]).toMatchObject({ settings: { defaultRegion: HELD } })
+    noHeldValueIn(read)
+    noHeldValueIn(eventsText())
+  })
+
+  it("shows <redacted> for a hint that reads the value, under a level's targets", async () => {
+    let read = ""
+    await withCloud(
+      `${formOf()}\n\n<HeldLogin id="cloud" detect={false} levels={{ account: { hint: "Not ${READS}." } }} inputsId="config" />`,
+      { cloud: listing() },
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* choosing(rb)).toMatchObject({ hint: MASK })
+          read = yield* clientsRead(rb, "cloud")
+        }),
+    )
     noHeldValueIn(read)
     noHeldValueIn(eventsText())
   })
@@ -1616,7 +1639,7 @@ describe("a sign-in form filled with the target a login asks for, when that targ
   }
 
   describe("in a SignedOut state", () => {
-    const runbook = `${formOf()}\n\n<HeldLogin id="cloud" levelFields={{ account: "startUrl" }} note="${READS}" inputsId="config" />`
+    const runbook = `${formOf()}\n\n<HeldLogin id="cloud" levels={{ account: { field: "startUrl" } }} note="${READS}" inputsId="config" />`
     const wanting = (id: string) =>
       cloud({
         detect: () => Effect.fail(WANTING("account", id)),
@@ -1694,7 +1717,7 @@ describe("a sign-in form filled with the target a login asks for, when that targ
       method: "sso",
       targets: { host: { id: host, name: host } },
     })
-    const runbook = `${formOf()}\n\n<HeldLogin id="cloud" form levelFields={{ host: "startUrl" }} note="${READS}" inputsId="config" />`
+    const runbook = `${formOf()}\n\n<HeldLogin id="cloud" form levels={{ host: { field: "startUrl" } }} note="${READS}" inputsId="config" />`
     const switching = (id: string) => {
       let signIns = 0
       return cloud({
@@ -2423,7 +2446,7 @@ describe("a sign-in default the masker changes without its being a held value", 
     ["an Authorization header", "Authorization: Bearer abc123def456ghi789"],
     ["a registered secret", `https://start.example/${OTHER}`],
   ]
-  const runbook = `${formOf()}\n\n<HeldLogin id="cloud" levelFields={{ account: "startUrl" }} inputsId="config" />`
+  const runbook = `${formOf()}\n\n<HeldLogin id="cloud" levels={{ account: { field: "startUrl" } }} inputsId="config" />`
   const SSO = (startUrl: string): Extract<CredentialAction, { readonly _tag: "SignIn" }> => ({
     _tag: "SignIn",
     method: "sso",
@@ -2492,7 +2515,7 @@ describe("a sign-in default the masker changes without its being a held value", 
       targets: { host: { id: host, name: host } },
     })
     await withCloud(
-      `${formOf()}\n\n<HeldLogin id="cloud" form levelFields={{ host: "startUrl" }} inputsId="config" />`,
+      `${formOf()}\n\n<HeldLogin id="cloud" form levels={{ host: { field: "startUrl" } }} inputsId="config" />`,
       {
         cloud: cloud({
           info: FORM_INFO,

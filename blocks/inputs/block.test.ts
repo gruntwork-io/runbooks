@@ -48,8 +48,6 @@ const reader = () => {
     props: Schema.Struct({}),
     children: { kind: "markdown" },
     references: {},
-    runbookFiles: () => [],
-    provides: ["run"],
     effects: [],
     outputs: () => ({}),
     run: (_p, input) =>
@@ -109,8 +107,6 @@ const listRegions = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: [],
   outputs: () => ({ regions: { sensitive: false }, account: { sensitive: false } }),
   run: () =>
@@ -548,6 +544,7 @@ describe("Inputs", () => {
     ["-9007199254740993", "-9007199254740993", true],
     ["9007199254740993", "9007199254740994", false],
     ["9007199254740993", "9007199254740991", false],
+    ["5", '"05"', false],
   ])(
     "meets an `x-show-when` on a float or a list holding %s with %s: %p",
     async (written, condition, met) => {

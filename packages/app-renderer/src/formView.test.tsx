@@ -125,7 +125,7 @@ function lateEngine(
         pick={pick}
         preview={preview}
         runbook="/work/runbook.mdx"
-        session="s-1"
+        session="00000000-0000-7000-8000-000000000001"
         onPage={onPage}
       />
     )
@@ -1532,6 +1532,20 @@ describe("FormView's lists and maps", () => {
       { Regions: ["us-east-1", "eu-west-1", "ap-south-1"] },
       { Regions: ["us-east-1", "eu-west-1"] },
     ])
+  })
+
+  it("leaves empty a map's new box named as a member of every object", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([
+      field("Types", "map", { schema: { constructor: "string" as const } }),
+    ])
+    engine.page()
+    await user.click(screen.getByRole("button", { name: "Add" }))
+    const unset = screen.getByRole("textbox", { name: /^constructor\b/ }) as HTMLInputElement
+    expect(unset.value).toBe("")
+    await user.type(screen.getByRole("textbox", { name: /Entry name/ }), "prod")
+    await user.click(screen.getByRole("button", { name: "Save Entry" }))
+    expect(engine.sent).toEqual([{ Types: { prod: {} } }])
   })
 
   it("adds a map's entry once it has a key and a value, trimmed, and removes it", async () => {

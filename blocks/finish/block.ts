@@ -1,14 +1,12 @@
 import { Schema, Stream } from "effect"
-import { defineTask, requiredTitle, type ScriptSource } from "@runbooks/blocks-core/contract"
+import { defineTask, requiredTitle } from "@runbooks/blocks-core/contract"
 import {
   declaredOutputs,
   runScript,
-  SCRIPT_FILE_NOUN,
   scriptInstruction,
-  scriptLanguage,
   scriptProps,
   type ScriptProps,
-  scriptSources,
+  scripts,
   scriptTimeLimit,
 } from "@runbooks/core/domain/exec/scriptTask"
 
@@ -58,13 +56,9 @@ export const finish = defineTask({
   props: FinishProps,
   children: { kind: "markdown", ownForm: false },
   references: { repository: "repository" },
-  runbookFiles: () => [],
-  runbookFileNoun: SCRIPT_FILE_NOUN,
-  scripts: (p: FinishProps): ReadonlyArray<ScriptSource<FinishProps>> => scriptSources(p),
-  scriptLanguage: (_p, script) => scriptLanguage(script),
+  scripts,
   timeLimit: scriptTimeLimit,
-  exclusive: (p) => p.exclusive === true,
-  provides: ["run", "env"],
+  provides: ["env"],
   effects: ["process"],
   icon: "flag",
   outputsProp: () => "outputs",
@@ -83,11 +77,7 @@ export const finish = defineTask({
     ...(hasFinalCheck(p) ? {} : { reset: "Reset" }),
   }),
   finishesSession: true,
-  staysDone: (p) => !hasFinalCheck(p),
-  shown: {
-    props: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
-    markdown: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
-  },
+  shown: { props: ["successMessage"], markdown: ["successMessage"] },
   messages: { warning: "warnMessage", failure: "failMessage", running: "runningMessage" },
-  cosmetic: ["title", "successMessage", "warnMessage", "failMessage", "runningMessage"],
+  cosmetic: ["successMessage"],
 })

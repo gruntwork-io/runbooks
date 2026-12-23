@@ -1,4 +1,4 @@
-import { Redacted, Result, Schema, SchemaIssue } from "effect"
+import { Predicate, Redacted, Result, Schema, SchemaIssue } from "effect"
 import type { BlockId, ViewInput } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { isTemplateString } from "../domain/boilerplate/templateString.ts"
@@ -23,6 +23,10 @@ import {
 } from "./valueTemplate.ts"
 
 export const NOT_DONE: unique symbol = Symbol("NOT_DONE")
+
+/** `Predicate.isObject` leaves a JSON object's fields `unknown`. */
+export const isJsonObject = (value: Schema.Json): value is Schema.JsonObject =>
+  Predicate.isObject(value)
 
 /** `undefined` is a value that doesn't exist, `NOT_DONE` one that isn't there yet: a field still rendering or with an error, an output not yet published. */
 export interface FillSources {
@@ -241,7 +245,7 @@ export function fillJson(
       return filled.value
     }
     if (Array.isArray(at)) return at.map(walk)
-    if (at !== null && typeof at === "object")
+    if (isJsonObject(at))
       return Object.fromEntries(Object.entries(at).map(([key, entry]) => [key, walk(entry)]))
     return at
   }
@@ -311,10 +315,9 @@ export function fillEncodedProps<P>(
     return done.value
   }
   const written = encoded.success
-  const entries =
-    written !== null && typeof written === "object" && !Array.isArray(written)
-      ? Object.fromEntries(Object.entries(written).map(([prop, at]) => [prop, filled(at, prop)]))
-      : filled(written, "")
+  const entries = isJsonObject(written)
+    ? Object.fromEntries(Object.entries(written).map(([prop, at]) => [prop, filled(at, prop)]))
+    : filled(written, "")
   return Result.succeed({ entries, missing, templated, sensitive })
 }
 
@@ -379,7 +382,7 @@ function refusalWithoutValue<P>(
 
 function templateIn(value: Schema.Json): string | undefined {
   if (typeof value === "string") return isTemplateString(value) ? value : undefined
-  if (value === null || typeof value !== "object") return undefined
+  if (!Array.isArray(value) && !isJsonObject(value)) return undefined
   for (const entry of Object.values(value)) {
     const text = templateIn(entry)
     if (text !== undefined) return text
@@ -390,7 +393,6 @@ function templateIn(value: Schema.Json): string | undefined {
 export function jsonHoldsReference(value: Schema.Json): boolean {
   if (typeof value === "string") return holdsReference(value)
   if (Array.isArray(value)) return value.some(jsonHoldsReference)
-  if (value !== null && typeof value === "object")
-    return Object.values(value).some(jsonHoldsReference)
+  if (isJsonObject(value)) return Object.values(value).some(jsonHoldsReference)
   return false
 }

@@ -79,8 +79,6 @@ const keys = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: [],
   outputs: () => ({ secretKey: { sensitive: true } }),
   paths: () => ({}),
@@ -1175,7 +1173,7 @@ describe("a list read once", () => {
         ...CloudLogin,
         request: (props: Parameters<typeof CloudLogin.request>[0]) => ({
           ...CloudLogin.request(props),
-          levelLooks: { account: { label: "Account" } },
+          levels: { account: { look: { label: "Account" } } },
         }),
       },
     }

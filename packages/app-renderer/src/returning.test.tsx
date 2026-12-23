@@ -37,7 +37,7 @@ type TreeNode = DocumentView["tree"]
 const HASH = `sha256:${"0".repeat(64)}`
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } }
 const session = Schema.decodeUnknownSync(SessionSummary)({
-  session: "s-1",
+  session: "00000000-0000-7000-8000-000000000001",
   name: "demo",
   path: "/work/demo/runbook.mdx",
   blocks: 0,
@@ -306,7 +306,7 @@ function scroll(top: number, ...events: string[]) {
 
 function leave(): Place | undefined {
   window.dispatchEvent(new window.Event("pagehide"))
-  return takePlace("s-1")
+  return takePlace("00000000-0000-7000-8000-000000000001")
 }
 
 function reload(opening: Opening = {}) {
@@ -328,7 +328,11 @@ const goTo = async (title: string) => {
   await user.click(screen.getByRole("button", { name: new RegExp(`Next part: ${title}`) }))
 }
 
-const inChapter = (where: Place["at"], page = 0): Place => ({ session: "s-1", page, at: where })
+const inChapter = (where: Place["at"], page = 0): Place => ({
+  session: "00000000-0000-7000-8000-000000000001",
+  page,
+  at: where,
+})
 const step = (id: string, out = false) => ({ _tag: "Step", id, outside: out }) as const
 const titled = (value: string, turn = 0, out = false) =>
   ({ _tag: "Heading", text: value, turn, outside: out }) as const

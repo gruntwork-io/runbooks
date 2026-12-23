@@ -1,14 +1,12 @@
 import { Schema } from "effect"
-import { defineTask, type ScriptSource } from "@runbooks/blocks-core/contract"
+import { defineTask } from "@runbooks/blocks-core/contract"
 import {
   declaredOutputs,
   oneScript,
   runScript,
-  SCRIPT_FILE_NOUN,
   scriptInstruction,
-  scriptLanguage,
   scriptProps,
-  scriptSources,
+  scripts,
   scriptTimeLimit,
 } from "@runbooks/core/domain/exec/scriptTask"
 
@@ -49,13 +47,9 @@ export const check = defineTask({
   props: CheckProps,
   children: { kind: "markdown" },
   references: { repository: "repository" },
-  runbookFiles: () => [],
-  runbookFileNoun: SCRIPT_FILE_NOUN,
-  scripts: (p: CheckProps): ReadonlyArray<ScriptSource<CheckProps>> => scriptSources(p),
-  scriptLanguage: (_p, script) => scriptLanguage(script),
+  scripts,
   timeLimit: scriptTimeLimit,
-  exclusive: (p) => p.exclusive === true,
-  provides: ["run", "env"],
+  provides: ["env"],
   effects: ["process"],
   icon: "circle-question-mark",
   outputsProp: () => "outputs",
@@ -63,16 +57,11 @@ export const check = defineTask({
   run: runScript,
   instruction: (p, reads) =>
     scriptInstruction(p, reads, { inline: "Run this check:", file: "Run this check script:" }),
-  labels: { run: "Check", running: "Checking", reset: "Reset" },
-  shown: {
-    props: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
-    markdown: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
-  },
+  labels: () => ({ run: "Check", running: "Checking", reset: "Reset" }),
   messages: {
     success: "successMessage",
     warning: "warnMessage",
     failure: "failMessage",
     running: "runningMessage",
   },
-  cosmetic: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
 })

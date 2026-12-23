@@ -565,12 +565,24 @@ const runBlock = (
             }
           case "AlreadyRunning":
             return { actual: "fail", message: "The block is already running.", view }
+          case "Stopped":
+            return {
+              actual: "fail",
+              message: `The block was stopped before it started, by a ${reason.action}.`,
+              view,
+            }
           case "AlreadyDone":
             return endedAs(view, errors)
           case "Hidden":
             return hiddenEnd(view)
           case "NextRunChanged":
             return { actual: "fail", message: "The block's next run changed.", view }
+          case "ValueChanged":
+            return {
+              actual: "fail",
+              message: "A value the block uses changed before its run could start.",
+              view,
+            }
           case "NextFilesChanged":
             return { actual: "fail", message: "The block's next files changed.", view }
           case "OpenedByAgent":
@@ -1033,7 +1045,7 @@ const unreadNote = (count: number) =>
 const stoppedNote = (count: number | undefined) =>
   `[Runbooks stopped waiting: ${count === undefined ? "lines" : linesOf(count)} of the log may be missing]`
 
-/** One gap's lines take at most MAX_RUN_LOG_LINES / LIMITS.maxLogLimit reads: two. */
+/** One gap's lines take at most LIMITS.maxRunLogLines / LIMITS.maxLogLimit reads: two. */
 export const streamLogs = (
   client: LogClient,
   session: SessionId,

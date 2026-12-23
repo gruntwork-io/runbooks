@@ -40,8 +40,6 @@ const taggingTask = () => {
     props: Schema.Struct({}),
     children: { kind: "none" },
     references: {},
-    runbookFiles: () => [],
-    provides: ["run"],
     effects: [],
     outputs: () => ({ tag: { sensitive: false } }),
     instruction: () => [],

@@ -55,6 +55,7 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 - Classes are a closed set: a choice by class is a `switch` naming every class, so a fifth class fails the typecheck (`scripts/fifth-class.test.ts`, which holds `providesOf` and `suggestsOf` in `blocks/core/registry.ts` among them).
 - Nothing memoizes by hand, the React Compiler does (`no-restricted-imports` bans `useMemo`, `useCallback` and `memo`; `react-compiler` rules keep components compilable); the window runs its effects with `Effect.runFork` (`no-restricted-properties`).
 - The window, blocks and kit copy to the clipboard only through `packages/ui/src/clipboard.ts` (`no-restricted-properties`, `clipboard-outside-owner`).
+- Only `packages/core/src/domain/exec/blockEnv.ts` quotes a word for a shell (`shell-quote-outside-owner`).
 - A sign-in block a plugin serves, and the core's fake plugin, trim with `given`, `givenOf` or `trimLikeRust`, never `String.trim` (`no-restricted-properties`): a plugin trims as Rust does.
 - Only `packages/platform-node/src/layers/NodePluginProcess.ts` names a plugin binary (`plugin-binary-outside-owner`), and only `packages/core/src/domain/vcs/forgeCli.ts` starts `gh` and `glab`, each without the token variables that would stand in for its own sign-in (`forge-cli-outside-owner`).
 - A temporary folder is made with `temporaryFolder` (`packages/core/src/services/FileSystem.ts`), which removes it when its scope closes, and the command's files come from `recordingNodeFiles` (`packages/cli/src/atOnce.ts`), so a second Ctrl-C removes it too (`temporary-folder-outside-owner`, which names the few files that make one themselves and misses one made with `mkdir`).
@@ -92,7 +93,7 @@ Five channels carry what a block shows or asks beyond its class, run alike by th
 - `viewData`: what a display, form or task block reads for its view, after trust.
 - `lookup`: what a person asks a task for while its form is open, never an agent.
 
-Other blocks name a block by what it `provides`, plus a task's `repository` and a credential block's `gitCredential` (`providesOf` in `blocks/core/registry.ts`). A new block's feature goes on a channel, or on a member the engine reads without naming the block.
+Other blocks name a block by what its class gives, what a task `provides` beyond having run, a task's `repository` and a credential block's `gitCredential` (`providesOf` in `blocks/core/registry.ts`). A new block's feature goes on a channel, or on a member the engine reads without naming the block.
 
 The credential blocks must stay consistent: a change to one is evaluated for all of `blocks/aws-auth/`, `blocks/azure-auth/`, `blocks/google-auth/` and `blocks/git-auth/` (with its aliases GitHubAuth and GitLabAuth), not just its nearest neighbour. `blocks/index.test.ts` holds each to one rule for a blank or padded text prop, a prefix and a second `{ block }` source. They share `packages/app-renderer/src/authView.tsx`, `packages/core/src/credential/lifecycle.ts` and `packages/core/src/engine/credentialMachine.ts`.
 

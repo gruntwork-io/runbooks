@@ -42,7 +42,7 @@ const runbookMain = () =>
     if (tag === "ListSessions")
       return [
         {
-          session: "s-1",
+          session: "00000000-0000-7000-8000-000000000001",
           name: "brave-badger",
           path: "/work/deploy/runbook.mdx",
           blocks: 0,
@@ -65,7 +65,7 @@ const runbookMain = () =>
     if (tag === "GetSettings") return VIEW
     if (tag === "GetSession")
       return {
-        session: "s-1",
+        session: "00000000-0000-7000-8000-000000000001",
         name: "brave-badger",
         path: "/work/deploy/runbook.mdx",
         trust: { trusted: true, hash: HASH },

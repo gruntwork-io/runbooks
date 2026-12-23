@@ -1,8 +1,9 @@
-import { type ColourReply, type ColourRequest, isRecord } from "./syntaxMessages.ts"
+import { isReadonlyObject } from "effect/Predicate"
+import type { ColourReply, ColourRequest } from "./syntaxMessages.ts"
 import { isLanguage, tokensOf } from "./syntaxTokens.ts"
 
 const isColourRequest = (value: unknown): value is ColourRequest =>
-  isRecord(value) &&
+  isReadonlyObject(value) &&
   typeof value.id === "number" &&
   typeof value.text === "string" &&
   isLanguage(value.language)

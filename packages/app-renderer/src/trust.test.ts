@@ -7,7 +7,7 @@ import { followingOf } from "./following.ts"
 import type { Trusting } from "./trust.ts"
 import { SETTINGS } from "./test-utils/settings.ts"
 
-const SESSION = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
+const SESSION = "3fa85f64-5717-7562-b3fc-2c963f66afa6"
 const SHOWN = `sha256:${"1".repeat(64)}`
 const NOW = `sha256:${"2".repeat(64)}`
 const LATER = `sha256:${"3".repeat(64)}`

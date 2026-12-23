@@ -71,8 +71,6 @@ const writer = defineTask({
   props: Schema.Struct(WRITER_PROPS),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["files"],
   outputs: () => ({}),
   paths: () => ({ output: { root: "generated" as const, path: "." } }),
@@ -148,8 +146,6 @@ const unplaced = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["files"],
   outputs: () => ({}),
   paths: () => ({}) as { readonly output: RootedPath },
@@ -167,8 +163,6 @@ const emit = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: [],
   outputs: () => ({ v: { sensitive: false } }),
   run: () =>
@@ -184,10 +178,7 @@ const scripted = defineTask({
   props: Schema.Struct({ command: Schema.String }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  scripts: () => [{ _tag: "Prop", prop: "command" } as const],
-  scriptLanguage: () => "bash",
-  provides: ["run"],
+  scripts: { sources: () => [{ _tag: "Prop", prop: "command" }], language: () => "bash" },
   effects: ["process"],
   outputs: () => ({}),
   run: () => Stream.empty,
@@ -220,11 +211,9 @@ const cloner = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["files"],
   outputs: () => ({}),
-  repository: "repo",
+  repository: { path: "repo" },
   paths: (_props, values) => {
     const where = values.get("where")
     const value = where === undefined ? undefined : Redacted.value(where)
@@ -247,11 +236,12 @@ const reachLogin = {
   name: "ReachLogin",
   props: Schema.Struct({
     detect: Schema.optionalKey(Schema.Boolean),
-    offersChange: Schema.optionalKey(Schema.Boolean),
+    levels: Schema.optionalKey(
+      Schema.Struct({ account: Schema.Struct({ offersChange: Schema.Boolean }) }),
+    ),
     tenants: Schema.optionalKey(Schema.Array(ReachRole)),
   }),
   references: {},
-  cosmetic: [],
   reach: {
     prop: "tenants",
     level: "account",
@@ -2562,7 +2552,8 @@ describe("auto-accept", () => {
       return { rb, cloud }
     })
 
-    const CLOUD = '<CloudLogin id="cloud" detect={false} offersChange />'
+    const CLOUD =
+      '<CloudLogin id="cloud" detect={false} levels={{ account: { offersChange: true } }} />'
     const reader = (output: string) =>
       `<EnvWriter id="gen" inputsId={["cfg"]} env={{ V: "{{ .outputs.cloud.${output} }}" }} />`
     const USE = '<Run id="use" envFrom={["cloud"]} />'
@@ -2693,7 +2684,7 @@ describe("auto-accept", () => {
             CONFIG,
             form('<Form id="ids">', ["- name: tenant", "  type: string", "  default: t1"]),
             reaches
-              ? '<ReachLogin id="cloud" detect={false} offersChange inputsId={["ids"]} tenants={[{ role: "r", id: "{{ .inputs.tenant }}" }]} />'
+              ? '<ReachLogin id="cloud" detect={false} levels={{ account: { offersChange: true } }} inputsId={["ids"]} tenants={[{ role: "r", id: "{{ .inputs.tenant }}" }]} />'
               : CLOUD,
             reader("account"),
           ],
