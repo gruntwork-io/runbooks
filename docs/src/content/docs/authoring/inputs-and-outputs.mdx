@@ -420,7 +420,7 @@ Name a sign-in block in `envFrom` to give a script its credentials:
 <Command id="list-buckets" envFrom="aws" command="aws s3 ls" />
 ```
 
-Runbooks reads the credentials when the run starts. A script runs with your own environment, less the variables of the sign-in blocks in its runbook. It gets those only from the sign-in block it names in `envFrom`. In a runbook with no sign-in block, it runs with your whole environment, as in your terminal. A sign-in block can still find a login in your environment and pass it on. Runbooks removes only those variables, and no files, so `aws`, `gh`, `gcloud` and `az` still find their own logins. See [Credentials reach only the blocks that name them](/authoring/migrating/#credentials-reach-only-the-blocks-that-name-them).
+Runbooks reads the credentials when the run starts. A script runs with your own environment, less the variables of the sign-in blocks in its runbook. It gets those only from the sign-in block it names in `envFrom`. In a runbook with no sign-in block, it runs with your whole environment, as in your terminal. A sign-in block can still find a login in your environment and pass it on. Runbooks removes only those variables, and no files: `gh` still finds its own login, and `aws`, `gcloud` and `az` look for one in their default places. See [Credentials reach only the blocks that name them](/authoring/migrating/#credentials-reach-only-the-blocks-that-name-them).
 
 `awsAuthId`, `googleAuthId`, `azureAuthId`, `gitAuthId` and `githubAuthId` still work: each is read as one more `envFrom` source, with a warning that names the `envFrom` to write. See [Deprecated props](/authoring/blocks/command/#deprecated-props) and [Migrating](/authoring/migrating/).
 
