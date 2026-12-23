@@ -5298,6 +5298,19 @@ describe("a forge's token among the run's variables", () => {
   const heldNames = new Set(Object.keys(HELD).map((name) => name.toUpperCase()))
   const envProp = `env={${JSON.stringify({ ...HELD, INFRA_STAGE: "kept" })}}`
 
+  it("are each name gh and glab read one from, and GitLab CI's", () => {
+    expect([...FORGE_TOKENS].sort()).toEqual([
+      "CI_JOB_TOKEN",
+      "GH_ENTERPRISE_TOKEN",
+      "GH_TOKEN",
+      "GITHUB_ENTERPRISE_TOKEN",
+      "GITHUB_TOKEN",
+      "GITLAB_ACCESS_TOKEN",
+      "GITLAB_TOKEN",
+      "OAUTH_TOKEN",
+    ])
+  })
+
   const tokensIn = (spawns: ReadonlyArray<GitSpawn>) =>
     spawns.map(({ args, env }) => ({
       git: args.join(" "),
