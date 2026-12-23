@@ -2,6 +2,7 @@ import { Bot, X } from "lucide-react"
 import { type ReactNode, useEffect, useSyncExternalStore } from "react"
 import type { AgentAction, AgentListenerView } from "@runbooks/core/protocol"
 import { AppModal } from "@runbooks/ui/app-modal"
+import { Button } from "@runbooks/ui/button"
 import { DialogDescription, DialogHeader, DialogTitle } from "@runbooks/ui/dialog"
 import { FIND_IGNORE } from "../find/matches.ts"
 import { CopyButton } from "../files/copy.tsx"
@@ -124,6 +125,13 @@ function AgentAccessDialog({ view, control }: Shown) {
       {...FIND_IGNORE}
       className="sm:max-w-2xl"
       data-testid="agent-access-dialog"
+      footer={
+        <div className="flex justify-end">
+          <Button type="button" variant="outline" onClick={() => control.close()}>
+            Done
+          </Button>
+        </div>
+      }
     >
       <DialogHeader className="min-w-0 pr-6">
         <DialogTitle>AI Agent Access</DialogTitle>

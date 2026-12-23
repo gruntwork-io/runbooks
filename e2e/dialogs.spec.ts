@@ -21,8 +21,10 @@ const GAP = 16
 const FOCUS_RING_PX = 4
 const LEAST_LIST = 64
 
+const AGENT_PORT = { RUNBOOKS_TEST_AGENT_PORT: "0" }
+
 const ACCESS_ON: LaunchOptions = {
-  env: { RUNBOOKS_TEST_AGENT_PORT: "0" },
+  env: AGENT_PORT,
   settings: { agentAccess: true },
 }
 
@@ -154,8 +156,133 @@ const AGENT_ORDER = [
   "Ask me before an agent runs a block or uses a login",
   "Copy Claude Code command",
   "Copy HTTP configuration",
+  "Done",
   "Close",
 ]
+
+/** Done stays where it is, in view, however far what is above it scrolls. */
+async function expectDoneToStay(dialog: Locator) {
+  const done = dialog.getByRole("button", { name: "Done", exact: true })
+  await settled(dialog)
+  await expect(done).toBeInViewport({ ratio: 1 })
+  await expect(bodyOf(dialog).getByRole("button", { name: "Done", exact: true })).toHaveCount(0)
+  const before = await done.boundingBox()
+  await bodyOf(dialog).evaluate((element) => (element.scrollTop = element.scrollHeight))
+  await expect(done).toBeInViewport({ ratio: 1 })
+  expect(await done.boundingBox()).toEqual(before)
+  await bodyOf(dialog).evaluate((element) => (element.scrollTop = 0))
+}
+
+test("Done stays in view in AI Agent Access and Custom CA Certificate at 1024x600 and at 200% zoom, with only what is above it scrolling", async ({
+  launch,
+  userDataDir,
+}) => {
+  const bundle = path.join(userDataDir, "two-certificates.pem")
+  fs.writeFileSync(
+    bundle,
+    ["ca.pem", "localhost-cert.pem"]
+      .map((file) => fs.readFileSync(path.join(TLS, file), "utf8"))
+      .join(""),
+  )
+  const { app, page } = await launch(ACCESS_ON)
+  await sizeWindow(app, page, 1024, 600)
+  await dialogPicks(app, bundle)
+
+  const access = await openAgentAccess(page)
+  await expect.poll(() => scrolls(bodyOf(access))).toBe(true)
+  await expectDoneToStay(access)
+  await access.getByRole("button", { name: "Done", exact: true }).click()
+  await expect(access).toBeHidden()
+
+  await menuItem(page, "Custom CA Certificate…")
+  const ca = page.getByRole("dialog", { name: "Custom CA Certificate" })
+  await ca.getByRole("button", { name: "Choose File…" }).click()
+  await expect(ca.getByRole("listitem")).toHaveCount(2)
+  await expectDoneToStay(ca)
+
+  await zoomTo200(app, page)
+  await expect.poll(() => scrolls(bodyOf(ca))).toBe(true)
+  await expectDoneToStay(ca)
+  await ca.getByRole("button", { name: "Done", exact: true }).click()
+  await expect(ca).toBeHidden()
+
+  await runFromPalette(page, "AI Agent Access…")
+  await expect(access.getByRole("button", { name: "Copy HTTP configuration" })).toBeAttached()
+  await expect.poll(() => scrolls(bodyOf(access))).toBe(true)
+  await expectDoneToStay(access)
+})
+
+test("AI agent access turned on in a 1024x600 window stays on when Done, in view without scrolling, closes the dialog", async ({
+  launch,
+}) => {
+  const { app, page } = await launch({ env: AGENT_PORT })
+  await sizeWindow(app, page, 1024, 600)
+  await menuItem(page, "AI Agent Access…")
+  const dialog = page.getByRole("dialog", { name: "AI Agent Access" })
+  await dialog.getByTestId("agent-access-enabled").click()
+  await expect(dialog.getByRole("button", { name: "Copy HTTP configuration" })).toBeAttached()
+  await settled(dialog)
+  const done = dialog.getByRole("button", { name: "Done", exact: true })
+  await expect(done).toBeInViewport({ ratio: 1 })
+  await done.click()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByTestId("agent-indicator")).toContainText("AI agent access is on")
+})
+
+test("a dialog you open to use closes on Escape and on its close button, a question has no close button and Escape changes nothing, and the focus goes back", async ({
+  launch,
+}, testInfo) => {
+  const folder = testInfo.outputPath("running")
+  fs.mkdirSync(folder, { recursive: true })
+  fs.writeFileSync(
+    path.join(folder, "runbook.mdx"),
+    '# Running\n\n<Command id="wait" command="sleep 60" />\n',
+  )
+  const { page } = await launch({ env: INSECURE_SESSION_KEY, args: [folder] })
+  await expect(runbookHeading(page, "Running")).toBeVisible()
+  await trust(page)
+  await page.getByRole("button", { name: "Run", exact: true }).click()
+  const status = page.locator("#runbook-block-wait .block-status")
+  await expect(status).toHaveText(/Running/)
+
+  const menu = page.getByRole("button", { name: "Menu" })
+  const choose = async (name: string) => {
+    await menu.focus()
+    await page.keyboard.press("Enter")
+    await page.getByRole("menuitem", { name }).focus()
+    await page.keyboard.press("Enter")
+  }
+
+  for (const [item, title] of [
+    ["AI Agent Access…", "AI Agent Access"],
+    ["Custom CA Certificate…", "Custom CA Certificate"],
+    ["Open from URL…", "Open from URL"],
+    ["Switch Session…", "Sessions"],
+  ] as const) {
+    const dialog = page.getByRole("dialog", { name: title })
+    for (const close of [() => page.keyboard.press("Escape"), () => closeOf(dialog).click()]) {
+      await choose(item)
+      await expect(closeOf(dialog)).toBeVisible()
+      await close()
+      await expect(dialog).toHaveCount(0)
+      await expect(menu).toBeFocused()
+    }
+  }
+
+  const question = page.getByRole("alertdialog", { name: "Stop the running script?" })
+  for (const answer of [
+    () => page.keyboard.press("Escape"),
+    () => question.getByRole("button", { name: "Keep running" }).click(),
+  ]) {
+    await choose("Reset Session")
+    await expect(question).toBeVisible()
+    await expect(closeOf(question)).toHaveCount(0)
+    await answer()
+    await expect(question).toHaveCount(0)
+    await expect(menu).toBeFocused()
+    await expect(status).toHaveText(/Running/)
+  }
+})
 
 test.describe("a dialog taller than the window", () => {
   test("leaves 16px above and below it, keeps its close button while it scrolls, at 100% and 200% zoom", async ({

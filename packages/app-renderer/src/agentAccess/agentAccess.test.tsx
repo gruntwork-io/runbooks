@@ -9,7 +9,8 @@ import { agentAccessOf } from "./control.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
-const { act, cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
+const { act, cleanup, fireEvent, render, screen, waitFor, within } =
+  await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { actionWords, AgentAccess } = await import("./agentAccess.tsx")
 const { App } = await import("../app.tsx")
@@ -331,6 +332,35 @@ describe("the AI Agent Access dialog", () => {
     } finally {
       behind.remove()
     }
+  })
+})
+
+describe("the dialog's Done", () => {
+  it("is below what scrolls, and only closes it", async () => {
+    const { main, control } = await shown()
+    await streamed(main, "WatchSettings", settingsView({ agentAccess: true }))
+    act(() => control.open())
+    const done = within(dialog()).getByRole("button", { name: "Done" })
+    expect(dialog().querySelector('[data-slot="dialog-body"]')?.contains(done)).toBe(false)
+    await userEvent.setup().click(done)
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    expect(changesAsked(main)).toEqual([])
+    expect(indicator()).not.toBeNull()
+  })
+
+  it("held with Enter presses nothing where the focus goes back to", async () => {
+    const { main, control } = await shown()
+    await streamed(main, "WatchSettings", settingsView({ agentAccess: true }))
+    const opener = screen.getByRole("button", { name: "AI agent access is on" })
+    const user = userEvent.setup()
+    await user.click(opener)
+    const done = within(dialog()).getByRole("button", { name: "Done" })
+    act(() => done.focus())
+    fireEvent.keyDown(done, { key: "Enter" })
+    act(() => control.close())
+    await waitFor(() => expect(document.activeElement).toBe(opener))
+    expect(fireEvent.keyDown(opener, { key: "Enter", repeat: true })).toBe(false)
+    fireEvent.keyUp(opener, { key: "Enter" })
   })
 })
 

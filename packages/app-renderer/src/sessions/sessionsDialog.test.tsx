@@ -600,6 +600,7 @@ describe("the Sessions dialog", () => {
     const none = await sessionsOf({ ListSavedSessions: () => ({ sessions: [], more: false }) })
     act(() => none.requests.switchSession())
     expect(await within(dialog()).findByText("No saved sessions yet.")).toBeDefined()
+    expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Filter sessions" }))
   })
 
   it("writes each character a reader doesn't see in why the saved sessions could not be read as its code point", async () => {
@@ -969,6 +970,7 @@ describe("the keyboard in the Sessions dialog", () => {
     await waitFor(() =>
       expect(focused() === screen.getByRole("searchbox", { name: "Filter sessions" })).toBe(true),
     )
+    expect(within(dialog()).getByText("No saved sessions yet.")).toBeDefined()
   })
 
   it("goes to the row's bin when the delete fails", async () => {
