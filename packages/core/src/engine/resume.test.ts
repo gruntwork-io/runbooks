@@ -8507,6 +8507,19 @@ describe("what a list of saved sessions shows of each", () => {
     },
   )
 
+  it("is brought up to date on the next opening when a version that doesn't save it went on with the session", async () => {
+    const on = machine(TITLED)
+    await start(on, opened)
+    const [before] = overviews(on)
+    if (before === undefined) throw new Error("No overview was saved.")
+    await start(on, fillAndDeploy)
+    const upToDate = await closedList(on)
+    on.database.put(before)
+    expect(await closedList(on)).not.toEqual(upToDate)
+    await start(on, opened)
+    expect(await closedList(on)).toEqual(upToDate)
+  })
+
   it("decrypts nothing for a list without details, and one row of each session for one with them", async () => {
     const on = machine(TITLED)
     await start(on, fillAndDeploy)
