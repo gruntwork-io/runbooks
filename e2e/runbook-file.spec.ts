@@ -432,9 +432,15 @@ test.describe("The notice about the runbook's file", () => {
     })
     await nextFrame(page)
     const pane = await boxOf(paneOf(page))
-    save(folder, "second")
-    await expect(changedIn(page)).toBeAttached()
-    await nextFrame(page)
+    for (const [note, shown] of [
+      ["second", 1],
+      ["first", 0],
+      ["second", 1],
+    ] as const)
+      await staysPut(page, rollbackIn(page), async () => {
+        save(folder, note)
+        await expect(changedIn(page)).toHaveCount(shown)
+      })
     await expect(changedIn(page)).not.toBeInViewport()
     expect(await boxOf(paneOf(page))).toEqual(pane)
     await paneOf(page).evaluate((element) => {
@@ -443,4 +449,47 @@ test.describe("The notice about the runbook's file", () => {
     await expect(changedIn(page)).toBeInViewport()
     expect((await boxOf(changedIn(page))).y).toBeLessThan((await boxOf(barOf(page))).y)
   })
+
+  for (const [what, second, atEnd] of [
+    ["the notice goes", false, false],
+    ["a save made meanwhile takes its place", true, false],
+    ["the notice goes at the page's end", false, true],
+  ] as const)
+    test(`a held reload that goes through and asks for trust moves nothing after the person scrolled, as ${what}`, async ({
+      launch,
+    }, testInfo) => {
+      const folder = folderOf(testInfo)
+      const { page } = await open(launch, folder)
+      const rollback = await atRollbackPlan(page)
+      const slow = page.locator("#runbook-block-slow")
+      await slow.getByRole("button", { name: "Run", exact: true }).click()
+      await expect(slow).toHaveAttribute("data-status", "Running")
+      save(folder, "second")
+      await expect(changedIn(page)).toBeVisible()
+      await placeAt(page, rollback)
+      await pressReload(page, changedIn(page))
+      await expect(heldIn(page)).toBeVisible()
+      await expectAtPlace(page, rollback)
+      await paneOf(page).hover()
+      await page.mouse.wheel(0, -40)
+      await expect.poll(async () => (await boxOf(rollback)).y).toBeGreaterThan(200)
+      if (atEnd)
+        await paneOf(page).evaluate((pane) => {
+          pane.scrollTop = pane.scrollHeight
+        })
+      await nextFrame(page)
+      if (second) {
+        save(folder, "third")
+        await page.waitForTimeout(1_000)
+      }
+      const lastLine = page.getByText("Line 30 about the rollback.", { exact: true })
+      const inView = atEnd ? lastLine : rollback
+      await expect(inView).toBeInViewport()
+      await staysPut(page, inView, async () => {
+        fs.writeFileSync(goOf(testInfo), "")
+        await expect(heldIn(page)).toHaveCount(0)
+        await expect(page.getByRole("region", { name: "Trust this runbook" })).toHaveCount(1)
+        await expect(anyIn(page)).toHaveCount(second ? 1 : 0)
+      })
+    })
 })
