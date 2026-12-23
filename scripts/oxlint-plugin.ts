@@ -492,6 +492,19 @@ const gitOutsideOwner = {
 const NO_IO: ReadonlySet<PackageName> = new Set(["blocks-core", "core", "blocks"])
 
 const isTest = (file: string): boolean => /\.test\.tsx?$/.test(file)
+const TEST_SUPPORT = /^packages\/[\w-]+\/src\/(?:test-utils|integration)\//
+const isTestSupport = (file: string): boolean =>
+  TEST_SUPPORT.test(file) && !CHECKED_TEST_SUPPORT.has(file)
+
+const MORE_TEST_SUPPORT = /\/testdata\/|^packages\/app-renderer\/src\/(?:fakeMain|testDom)\.ts$/
+
+/** The file's package, and undefined for a test and for test support that no rule checks. */
+const production = (context: Context): PackageName | undefined => {
+  const { file } = fileOf(context)
+  return isTest(file) || isTestSupport(file) || MORE_TEST_SUPPORT.test(file)
+    ? undefined
+    : packageOf(file)
+}
 
 const TEST_MODULE = /(^|\/)[^/]+\.(test|spec)(\.[cm]?[jt]sx?)?$/
 
@@ -581,23 +594,28 @@ const noImportMetaInCoreOrBlocks = {
   },
 }
 
-const noTestImportInCoreOrBlocks = {
+const TEST_CODE =
+  /(?:^|\/)(?:test-utils|integration|fixtures|testdata)\/|^bun:test$|^@playwright\/|^playwright(?:\/|$)|^@testing-library\//
+
+const noTestImportOutsideTests = {
   meta: {
     type: "problem",
-    docs: { description: "The core's and the blocks' code imports no test file" },
+    docs: {
+      description: "Only a test and its support import test code, and only a test a test file",
+    },
     messages: {
-      test: "{{dir}} does no I/O, and a test may: {{spec}}, imported here, would run outside the tests' exemption. Move what both need into a file that is not a test.",
+      test: "{{spec}} is test code, which a program never loads. Move what both need into a file that is not a test's.",
     },
     schema: ROOT_OPTION,
   },
   create(context: Context) {
     const { file } = fileOf(context)
-    const pkg = packageOf(file)
-    if (pkg === undefined || !NO_IO.has(pkg) || isTest(file)) return {}
+    if (packageOf(file) === undefined || isTest(file)) return {}
+    const isProgram = production(context) !== undefined
     return imports((node: Node) => {
       const spec = specOf(node)
-      if (spec !== undefined && TEST_MODULE.test(spec))
-        context.report({ node, messageId: "test", data: { dir: PACKAGES[pkg].dir, spec } })
+      if (spec !== undefined && (TEST_MODULE.test(spec) || (isProgram && TEST_CODE.test(spec))))
+        context.report({ node, messageId: "test", data: { spec } })
     })
   },
 }
@@ -719,9 +737,6 @@ const PROMISE = "promise"
 const keyName = (key: Node | undefined, computed: boolean | undefined): string | undefined =>
   computed === true ? plainText(key) : nameOf(key)
 const SAYS_BUG: ReadonlySet<PackageName> = new Set(["core", "platform-node"])
-const TEST_SUPPORT = /^packages\/[\w-]+\/src\/(?:test-utils|integration)\//
-const isTestSupport = (file: string): boolean =>
-  TEST_SUPPORT.test(file) && !CHECKED_TEST_SUPPORT.has(file)
 
 function effectNames(program: Node): { effects: Set<string>; packages: Set<string> } {
   const effects = new Set(["Effect"])
@@ -1041,7 +1056,7 @@ export default {
     "blocks-core-imports-only-effect": blocksCoreImportsOnlyEffect,
     "no-throw-in-blocks": noThrowInBlocks,
     "no-import-meta-in-core-or-blocks": noImportMetaInCoreOrBlocks,
-    "no-test-import-in-core-or-blocks": noTestImportInCoreOrBlocks,
+    "no-test-import-outside-tests": noTestImportOutsideTests,
     "die-outside-bug-in-runbooks": dieOutsideBugInRunbooks,
     "no-focused-tests": noFocusedTests,
     "clipboard-outside-owner": clipboardOutsideOwner,

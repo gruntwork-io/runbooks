@@ -28,7 +28,7 @@ const RULES = [
   "blocks-core-imports-only-effect",
   "no-throw-in-blocks",
   "no-import-meta-in-core-or-blocks",
-  "no-test-import-in-core-or-blocks",
+  "no-test-import-outside-tests",
   "die-outside-bug-in-runbooks",
   "no-focused-tests",
   "clipboard-outside-owner",
@@ -878,43 +878,68 @@ describe("the packages that do no I/O", () => {
   })
 })
 
-describe("no-test-import-in-core-or-blocks", () => {
-  it("reports an import of a test file, in any form, in the core's and the blocks' code, and not in their tests or other packages", () => {
-    const code = [
-      'import a from "./zz.test"',
-      'import "./zz.test.ts"',
-      'export * from "./zz.test.tsx"',
-      'export { b } from "./zz.spec"',
-      'export const c = import("@runbooks/core/zz.test.js")',
-      'import d from "./test-utils/zz"',
-      'import e from "./latest"',
-      'import f from "./zz.testing"',
-    ].join("\n")
-    const found = lint({
-      "packages/core/src/a.ts": code,
-      "blocks/core/a.ts": code,
-      "blocks/command/block.ts": code,
-      "blocks/command/helper.ts": code,
-      "blocks/command/View.tsx": code,
-      "packages/core/src/a.test.ts": code,
-      "blocks/command/View.test.tsx": code,
-      "packages/platform-node/src/a.ts": code,
-      "packages/cli/src/a.ts": code,
-    }).filter((f) => f.rule === "no-test-import-in-core-or-blocks")
-    expect(brief(found)).toEqual(
-      [
-        "blocks/command/View.tsx",
-        "blocks/command/block.ts",
-        "blocks/command/helper.ts",
-        "blocks/core/a.ts",
-        "packages/core/src/a.ts",
-      ].flatMap((file) =>
-        [1, 2, 3, 4, 5].map((line) => `no-test-import-in-core-or-blocks ${file}:${line}`),
-      ),
+describe("no-test-import-outside-tests", () => {
+  const file = [
+    'import a from "./zz.test"',
+    'import "./zz.test.ts"',
+    'export * from "./zz.test.tsx"',
+    'export { b } from "./zz.spec"',
+    'export const c = import("@runbooks/core/zz.test.js")',
+  ]
+  const code = [
+    'import d from "@runbooks/core/test-utils/zz"',
+    'import e from "../integration/zz.ts"',
+    'import f from "./fixtures/zz.ts"',
+    'import g from "./testdata/zz.ts"',
+    'import { it } from "bun:test"',
+    'import { test } from "@playwright/test"',
+    'import { render } from "@testing-library/react"',
+  ]
+  const own = [
+    'import h from "./latest"',
+    'import i from "./zz.testing"',
+    'import j from "./test-utilities/zz"',
+  ]
+  const text = [...file, ...code, ...own].join("\n")
+  const reported = (files: ReadonlyArray<string>, lines: number) =>
+    files.flatMap((name) =>
+      Array.from({ length: lines }, (_, at) => `no-test-import-outside-tests ${name}:${at + 1}`),
     )
-    expect(found.at(-1)?.message).toBe(
-      "packages/core does no I/O, and a test may: @runbooks/core/zz.test.js, imported here, would run outside the tests' exemption. Move what both need into a file that is not a test.",
+  const found = (files: ReadonlyArray<string>) =>
+    lint(Object.fromEntries(files.map((name) => [name, text]))).filter(
+      (f) => f.rule === "no-test-import-outside-tests",
     )
+
+  it("reports an import of test code, in any form, in each package's own code and in the test support the lint checks", () => {
+    const files = [
+      "blocks/command/View.tsx",
+      "blocks/command/block.ts",
+      "blocks/core/a.ts",
+      "packages/app-main/src/a.ts",
+      "packages/app-renderer/src/a.tsx",
+      "packages/cli/src/a.ts",
+      "packages/core/src/a.ts",
+      "packages/platform-node/src/a.ts",
+      "packages/platform-node/src/test-utils/pluginStub.ts",
+      "packages/ui/src/a.tsx",
+    ]
+    const all = found(files)
+    expect(brief(all)).toEqual(reported(files, file.length + code.length))
+    expect(all[0]?.message).toBe(
+      "./zz.test is test code, which a program never loads. Move what both need into a file that is not a test's.",
+    )
+  })
+
+  it("reports only an import of a test file in the tests' support, and nothing in a test or outside the packages", () => {
+    const support = [
+      "blocks/iframe/testdata/pages/app.js",
+      "packages/app-renderer/src/fakeMain.ts",
+      "packages/app-renderer/src/testDom.ts",
+      "packages/cli/src/integration/a.ts",
+      "packages/core/src/test-utils/a.ts",
+    ]
+    const others = ["blocks/command/View.test.tsx", "packages/core/src/a.test.ts", "scripts/a.ts"]
+    expect(brief(found([...support, ...others]))).toEqual(reported(support, file.length))
   })
 })
 
