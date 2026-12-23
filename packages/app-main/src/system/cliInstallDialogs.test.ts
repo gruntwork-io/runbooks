@@ -1,8 +1,11 @@
 import { describe, expect, it } from "bun:test"
+import * as fs from "node:fs"
+import * as os from "node:os"
+import * as path from "node:path"
 import type { MessageBoxOptions } from "electron"
 import { Effect, Exit, Fiber } from "effect"
 import { CliInstallError } from "@runbooks/core/errors"
-import type { CliHost } from "./cliInstall.ts"
+import { type CliHost, installCli, uninstallCli } from "./cliInstall.ts"
 import {
   cliActions,
   type CliInstallDialogs,
@@ -12,6 +15,7 @@ import {
   UNINSTALL_CLI,
   uninstallCliWithDialog,
 } from "./cliInstallDialogs.ts"
+import { editWindowsPath } from "./windowsPath.ts"
 
 const UNPACKAGED: CliHost = {
   platform: "darwin",
@@ -289,6 +293,70 @@ describe("the CLI actions", () => {
     await Bun.sleep(0)
     expect([installs, uninstalls]).toEqual([1, 1])
   })
+})
+
+async function until(done: () => boolean): Promise<void> {
+  const deadline = Date.now() + 15_000
+  while (!done()) {
+    if (Date.now() > deadline) throw new Error("It did not happen.")
+    await Bun.sleep(10)
+  }
+}
+
+describe.skipIf(process.platform === "win32")("after PowerShell fails on Windows", () => {
+  const shortEdit: typeof editWindowsPath = (action, folder, env) =>
+    editWindowsPath(action, folder, env, "Environment", 2_000)
+
+  it.each([
+    ["never ends", "exec sleep 60", "PowerShell didn't finish within 2 seconds", 2],
+    ["is killed", "kill -KILL $$", "PowerShell was stopped before it finished", 2],
+    ["isn't there", undefined, "PowerShell could not start", 0],
+  ])(
+    "starts a second install and a second uninstall when it %s",
+    async (_, body, reason, runsEach) => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-failing-powershell-"))
+      try {
+        if (body !== undefined) {
+          fs.writeFileSync(
+            path.join(tmp, "C:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"),
+            `#!/bin/sh\necho "$RUNBOOKS_PATH_ACTION" >> "$OUT/asked"\n${body}\n`,
+            { mode: 0o755 },
+          )
+        }
+        const { shown, logged, dialogs } = showing({
+          host: {
+            platform: "win32",
+            execPath: "C:\\Program Files\\Runbooks\\Runbooks.exe",
+            isPackaged: true,
+            env: {
+              LOCALAPPDATA: path.join(tmp, "local"),
+              SystemRoot: "C:\\Win",
+              PATH: `${tmp}:/usr/bin:/bin`,
+              OUT: tmp,
+            },
+          },
+          installCli: (host) => installCli(host, shortEdit),
+          uninstallCli: (host) => uninstallCli(host, shortEdit),
+        })
+        const { actions } = cliActions(dialogs)
+
+        const chosen = ["installCli", "installCli", "uninstallCli", "uninstallCli"] as const
+        for (const [index, action] of chosen.entries()) {
+          actions[action]()
+          await until(() => shown.length + logged.length > index)
+        }
+
+        expect(logged).toEqual([])
+        expect(shown.map((box) => box.includes(reason))).toEqual([true, true, true, true])
+        const asked = path.join(tmp, "asked")
+        const runs = fs.existsSync(asked) ? fs.readFileSync(asked, "utf8") : ""
+        expect(runs).toBe("add\n".repeat(runsEach) + "remove\n".repeat(runsEach))
+      } finally {
+        fs.rmSync(tmp, { recursive: true, force: true })
+      }
+    },
+    30_000,
+  )
 })
 
 const DEVELOPMENT_BUILD =

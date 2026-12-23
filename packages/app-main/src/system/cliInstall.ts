@@ -7,7 +7,7 @@ import { isPathName, pathDelimiter } from "@runbooks/core/domain/git/pathEntries
 import { errorMessage } from "@runbooks/core/errors/message"
 import unixLauncherTemplate from "./cli-launcher/runbooks.sh" with { type: "text" }
 import windowsLauncherTemplate from "./cli-launcher/runbooks.cmd" with { type: "text" }
-import { editWindowsPath } from "./windowsPath.ts"
+import { editWindowsPath, PathNotEdited } from "./windowsPath.ts"
 
 const execFile = promisify(execFileCb)
 
@@ -298,11 +298,17 @@ export async function checkCliInstall(host: CliHost): Promise<CliInstallStatus> 
   }
 }
 
-export async function installCli(host: CliHost): Promise<{ ok: true; symlinkPath: string }> {
+const pathMayHaveChanged = (error: unknown) =>
+  error instanceof PathNotEdited && !error.pathUnchanged
+
+export async function installCli(
+  host: CliHost,
+  editPath = editWindowsPath,
+): Promise<{ ok: true; symlinkPath: string }> {
   const target = currentLaunchTarget(host)
 
   if (host.platform === "win32") {
-    return installWindows(host, target)
+    return installWindows(host, target, editPath)
   }
 
   await installUnixLauncher(
@@ -316,6 +322,7 @@ export async function installCli(host: CliHost): Promise<{ ok: true; symlinkPath
 async function installWindows(
   host: CliHost,
   target: string,
+  editPath: typeof editWindowsPath,
 ): Promise<{ ok: true; symlinkPath: string }> {
   const installDir = getWindowsInstallDir(host.env)
   const launcherPath = path.join(installDir, WINDOWS_LAUNCHER_NAME)
@@ -324,26 +331,33 @@ async function installWindows(
   fs.writeFileSync(launcherPath, currentLauncherContent(host, target), "utf8")
 
   try {
-    await editWindowsPath("add", installDir, host.env)
+    await editPath("add", installDir, host.env)
   } catch (error) {
-    throw new Error(
-      `runbooks.cmd was written to ${installDir}, but that folder could not be added to your user PATH: ${errorMessage(error)}. Nothing in your PATH was changed. To add it yourself, open "Edit environment variables for your account" from the Start menu, add ${installDir} to Path, and open a new terminal.`,
-      { cause: error },
-    )
+    const reason = errorMessage(error)
+    const outcome = pathMayHaveChanged(error)
+      ? `Runbooks can't tell whether that folder was added to your user PATH: ${reason}. Try again, or look yourself: open "Edit environment variables for your account" from the Start menu, and add ${installDir} to Path if it isn't there. Then open a new terminal.`
+      : `that folder could not be added to your user PATH: ${reason}. Nothing in your PATH was changed. To add it yourself, open "Edit environment variables for your account" from the Start menu, add ${installDir} to Path, and open a new terminal.`
+    throw new Error(`runbooks.cmd was written to ${installDir}, but ${outcome}`, { cause: error })
   }
 
   return { ok: true as const, symlinkPath: launcherPath }
 }
 
-export async function uninstallCli(host: CliHost): Promise<{ ok: true; removed: boolean }> {
+export async function uninstallCli(
+  host: CliHost,
+  editPath = editWindowsPath,
+): Promise<{ ok: true; removed: boolean }> {
   if (host.platform === "win32") {
-    return uninstallWindows(host)
+    return uninstallWindows(host, editPath)
   }
   const removed = await uninstallUnixLauncher(UNIX_LAUNCHER_PATH, launcherDirShell(host.platform))
   return { ok: true as const, removed }
 }
 
-async function uninstallWindows(host: CliHost): Promise<{ ok: true; removed: boolean }> {
+async function uninstallWindows(
+  host: CliHost,
+  editPath: typeof editWindowsPath,
+): Promise<{ ok: true; removed: boolean }> {
   const installDir = getWindowsInstallDir(host.env)
   const launcherPath = path.join(installDir, WINDOWS_LAUNCHER_NAME)
 
@@ -353,12 +367,13 @@ async function uninstallWindows(host: CliHost): Promise<{ ok: true; removed: boo
   }
 
   try {
-    await editWindowsPath("remove", installDir, host.env)
+    await editPath("remove", installDir, host.env)
   } catch (error) {
-    throw new Error(
-      `The 'runbooks' command is removed, but ${installDir} could not be taken out of your user PATH: ${errorMessage(error)}. Nothing in your PATH was changed. If it is there, you can take it out yourself: open "Edit environment variables for your account" from the Start menu.`,
-      { cause: error },
-    )
+    const reason = errorMessage(error)
+    const outcome = pathMayHaveChanged(error)
+      ? `Runbooks can't tell whether ${installDir} was taken out of your user PATH: ${reason}. Look yourself: open "Edit environment variables for your account" from the Start menu, and take ${installDir} out of Path if it is there.`
+      : `${installDir} could not be taken out of your user PATH: ${reason}. Nothing in your PATH was changed. If it is there, you can take it out yourself: open "Edit environment variables for your account" from the Start menu.`
+    throw new Error(`The 'runbooks' command is removed, but ${outcome}`, { cause: error })
   }
 
   return { ok: true as const, removed }
