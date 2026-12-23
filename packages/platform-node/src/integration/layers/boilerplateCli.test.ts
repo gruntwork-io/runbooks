@@ -294,6 +294,44 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
       expect([existsSync(out), existsSync(path.join(root, "escaped"))]).toEqual([false, false])
     })
 
+    const merging = (outputFolder: string) => {
+      const files = withDependency(outputFolder)
+      const [before = "", dependencies = ""] = files["boilerplate.yml"].split("\ndependencies:\n")
+      const indented = dependencies.replace(/^/gm, "  ")
+      files["boilerplate.yml"] = `${before}\nx: &b\n  dependencies:\n${indented}\n<<: *b\n`
+      return files
+    }
+
+    it("renders a dependency a merge key gives", async () => {
+      const { out, result } = await render(merging("./sub"))
+      if (Result.isFailure(result)) throw new Error(result.failure.message)
+      expect(filesIn(out)).toEqual({ "a.txt": "a\n", "sub/d.txt": "d\n" })
+    })
+
+    it("refuses a dependency a merge key gives that leaves, before writing anything", async () => {
+      const { root, out, result } = await render(merging("../escaped"))
+      expect(Result.isFailure(result) ? result.failure.message : "rendered").toContain(
+        "outside the output folder",
+      )
+      expect([existsSync(out), existsSync(path.join(root, "escaped"))]).toEqual([false, false])
+    })
+
+    it.each([0x0d, 0x85, 0x2028, 0x2029])(
+      "refuses a dependency after a line only Boilerplate ends, at the character %d, before writing anything",
+      async (code) => {
+        const files = withDependency("../escaped")
+        files["boilerplate.yml"] = files["boilerplate.yml"].replace(
+          "\ndependencies:",
+          `\n# note${String.fromCodePoint(code)}dependencies:`,
+        )
+        const { root, out, result } = await render(files)
+        expect(Result.isFailure(result) ? result.failure.message : "rendered").toMatch(
+          /at line 6: It holds the character U\+[0-9A-F]{4}/,
+        )
+        expect([existsSync(out), existsSync(path.join(root, "escaped"))]).toEqual([false, false])
+      },
+    )
+
     it("refuses an output folder holding a link an output-folder could leave through, before rendering", async () => {
       const { root, result } = await render(withDependency("link/inside"), {}, (temp, out) => {
         mkdirSync(path.join(temp, "elsewhere"))

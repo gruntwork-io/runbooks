@@ -1,18 +1,14 @@
 import { Result } from "effect"
 import YAML from "yaml"
 
-import { readConfigFile } from "./config.ts"
+import { parseConfigText, readBoilerplateConfig } from "./config.ts"
 import { parseOptionsReference } from "./options.ts"
 
-export function withBoilerplateOptions(yamlContent: string): YAML.Document | undefined {
-  let doc: YAML.Document
-  try {
-    doc = YAML.parseDocument(yamlContent)
-  } catch {
-    return undefined
-  }
-  if (doc.errors.length > 0) return undefined
-  const config = readConfigFile(yamlContent)
+export function boilerplateOptionsConfig(yamlContent: string): string | undefined {
+  const parsed = parseConfigText(yamlContent)
+  if (Result.isFailure(parsed)) return undefined
+  const { doc, data } = parsed.success
+  const config = readBoilerplateConfig(data)
   if (Result.isFailure(config)) return undefined
 
   const variables = doc.get("variables")
@@ -36,9 +32,5 @@ export function withBoilerplateOptions(yamlContent: string): YAML.Document | und
       changed = true
     }
   }
-  return changed ? doc : undefined
-}
-
-export function boilerplateOptionsConfig(yamlContent: string): string | undefined {
-  return withBoilerplateOptions(yamlContent)?.toString()
+  return changed ? doc.toString() : undefined
 }
