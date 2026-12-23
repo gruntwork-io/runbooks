@@ -3591,7 +3591,7 @@ describe("a person's own forge token, under a host the block's own env names", (
         outcome: status._tag === "Done" ? status.outcome : status._tag,
         pushes: own.pushes,
         opened: own.calls.includes(`${each.provider}.createPullRequest`),
-        person: sent(PERSON),
+        personSent: sent(PERSON),
       })
     }
     expect(seen).toEqual(
@@ -3601,7 +3601,7 @@ describe("a person's own forge token, under a host the block's own env names", (
           ...each,
           pushes: sends ? [OWN] : [],
           opened: sends,
-          person: { pushes: [], calls: [] },
+          personSent: { pushes: [], calls: [] },
         }
       }),
     )
@@ -3623,7 +3623,7 @@ describe("a person's own forge token, under a host the block's own env names", (
         outcome: status._tag === "Done" ? status.outcome : status._tag,
         pushes: given.pushes,
         opened: given.calls.includes(`${each.provider}.createPullRequest`),
-        own: sent(PERSON_TOKEN),
+        personSent: sent(PERSON_TOKEN),
       })
     }
     const none = { pushes: [], calls: [] }
@@ -3633,14 +3633,14 @@ describe("a person's own forge token, under a host the block's own env names", (
         outcome: "success",
         pushes: [GIVEN_TOKEN],
         opened: true,
-        own: none,
+        personSent: none,
       })),
       ...BLANK_TOKENS.map((each) => ({
         ...each,
         outcome: "Failed",
         pushes: [],
         opened: false,
-        own: none,
+        personSent: none,
       })),
     ])
   })
