@@ -836,7 +836,7 @@ describe("an `exclusive` step beside a run whose sign-in is checked", () => {
         }),
       ))
 
-  it("runs alone a step that a reload made exclusive during its check", () =>
+  it("refuses the run of a step that a reload made exclusive during its check, and runs it alone after", () =>
     run(
       `${ONE}\n\n${PLAIN}`,
       Effect.gen(function* () {
@@ -847,7 +847,12 @@ describe("an `exclusive` step beside a run whose sign-in is checked", () => {
         expect((yield* reloads.reload(rb.session, "read"))._tag).toBe("Reloaded")
         scriptEnds = yield* Deferred.make<void>()
         yield* answer("t1")
-        expect((yield* Fiber.join(running))._tag).toBe("Started")
+        expect(yield* Fiber.join(running)).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "ValueChanged" },
+        })
+        expect(ran).toEqual([])
+        expect((yield* rb.run)._tag).toBe("Started")
         expect(yield* rb.engine.runBlock(rb.target("other"))).toEqual(heldBy("gen", "running"))
       }),
     ))
