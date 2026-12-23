@@ -169,6 +169,8 @@ A login may give no account name, or no role, as an IAM user's or root's keys gi
 
 Only a sign-in on the **AWS SSO** tab can list accounts and roles. Any other login, such as access keys or a profile, suggests the one account and role it has, with a line that says why.
 
+A [session that resumes](/commands/sessions/#resuming-a-session) holds the login's keys only. So an AWS SSO sign-in in it suggests only its own account and role too, until the user signs in again. The same goes for a lost login that **Check again** finds. Regions are listed as before.
+
 The regions need the `account:ListRegions` permission, which an SSO role may not have. Without it the list says so, and the field takes the region typed.
 
 ## Pre-selecting the account and role

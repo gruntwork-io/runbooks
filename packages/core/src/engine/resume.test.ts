@@ -5133,9 +5133,17 @@ describe("resuming a credential", () => {
   })
 
   it.each([
-    ["left alone", {} as Readonly<Record<string, string>>],
-    ["with a part entered in the link", { "outputs.cloud.account": "part" }],
-  ])("links it to the sign-in the runbook names now, the field %s", async (_, entered) => {
+    ["left alone", "other", undefined, "{{ .outputs.other.account }}", "Waiting"],
+    ["with a part entered, the sign-in renamed", "other", "part", "part", undefined],
+    ["with a part that holds `{{ }}`", "other", "a-{{ x }}", "a-{{ x }}", undefined],
+    [
+      "with a part entered, the link the same",
+      "cloud",
+      "part",
+      "{{ .outputs.cloud.account }}",
+      "Entered",
+    ],
+  ])("opens a session again with a prefilled field %s", async (_, id, entered, value, part) => {
     const registry = {
       ...REGISTRY,
       CloudLogin: {
@@ -5147,20 +5155,20 @@ describe("resuming a credential", () => {
     }
     const suggest = { provider: "cloud", list: "account", value: "id", prefill: "current" }
     const fields = JSON.stringify([{ name: "Account", type: "string", suggest }])
-    const pageNaming = (id: string) =>
-      `<CloudLogin id="${id}" detect={false} />\n\n<Form id="form" suggestFrom={["${id}"]}>\n\`\`\`yaml\n${fields}\n\`\`\`\n</Form>`
+    const pageNaming = (signIn: string) =>
+      `<CloudLogin id="${signIn}" detect={false} />\n\n<Form id="form" suggestFrom={["${signIn}"]}>\n\`\`\`yaml\n${fields}\n\`\`\`\n</Form>`
     const on = machine(pageNaming("cloud"))
     await start(
       on,
       Effect.gen(function* () {
         const rb = yield* open
         yield* rb.trust
-        for (const [key, value] of Object.entries(entered))
-          yield* rb.enterPart("form", "Account", key, value)
+        if (entered !== undefined)
+          yield* rb.enterPart("form", "Account", "outputs.cloud.account", entered)
       }),
       { registry },
     )
-    on.files[RUNBOOK] = pageNaming("other")
+    on.files[RUNBOOK] = pageNaming(id)
     const resumed = await start(
       on,
       Effect.gen(function* () {
@@ -5170,18 +5178,10 @@ describe("resuming a credential", () => {
       }),
       { registry },
     )
-    expect(resumed.fields).toEqual([
-      expect.objectContaining({
-        value: { _tag: "Shown", value: "{{ .outputs.other.account }}" },
-        parts: [
-          {
-            value: [
-              expect.objectContaining({ state: expect.objectContaining({ _tag: "Waiting" }) }),
-            ],
-          },
-        ],
-      }),
-    ])
+    const [field] = resumed.fields ?? []
+    expect(field?.value).toEqual({ _tag: "Shown", value })
+    const [read] = field?.parts?.[0]?.value ?? []
+    expect<string | undefined>(read?._tag === "Part" ? read.state._tag : undefined).toBe(part)
   })
 
   it("brings back with no click a login the person confirmed for a block that pins nothing", async () => {

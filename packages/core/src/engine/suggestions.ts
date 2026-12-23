@@ -6,6 +6,7 @@ import {
   type SuggestList,
   type Suggests,
 } from "@runbooks/blocks-core/contract"
+import { trimLikeRust } from "@runbooks/blocks-core/given"
 import { targetText } from "../credential/lifecycle.ts"
 import type { Choice, Identity, ProviderInfo, Target, TargetList } from "../credential/provider.ts"
 import { CHOICE_PARENT_TOO_LONG, MAX_CHOICE_PARENT, MAX_CHOICES } from "../credential/provider.ts"
@@ -17,6 +18,8 @@ import { LIMITS, type Suggestion, type SuggestReply } from "./protocol.ts"
 const MAX_HELD_TARGETS = 5_000
 const MAX_HELD_LISTS = 20
 const REFUSAL_KEPT_MILLIS = 30_000
+// A text input drops these from its value.
+const LINE_BREAK = /[\n\r]/
 
 interface Item {
   readonly id: string
@@ -147,7 +150,10 @@ const suggestionOf = (
   { hides }: Login,
 ): Suggestion | undefined => {
   const given = value === "name" ? name : id
-  return isTemplateString(given) || [id, name, detail ?? ""].some(hides)
+  return isTemplateString(given) ||
+    LINE_BREAK.test(given) ||
+    characterCount(given) > MAX_CHOICE_PARENT ||
+    [id, name, detail ?? ""].some(hides)
     ? undefined
     : {
         value: given,
@@ -225,7 +231,7 @@ function callOf(
 
 const visibleText = (held: Held<string>): Option.Option<string> => {
   const seen = visible(held)
-  return seen._tag === "Shown" ? Option.some(seen.value) : Option.none()
+  return seen._tag === "Shown" ? Option.some(trimLikeRust(seen.value)) : Option.none()
 }
 
 const parentOf = (
@@ -261,7 +267,7 @@ const readUnder = (login: Login, ask: ListAsk, parent: Parent): string =>
     parent !== undefined && "waitsFor" in parent
       ? parent
       : [
-          parent === undefined ? null : visible(parent),
+          parent === undefined ? null : Option.getOrNull(visibleText(parent)),
           Option.getOrNull(parentOf(login, ask, Option.fromUndefinedOr(parent))),
         ],
   )
@@ -270,8 +276,11 @@ const readUnder = (login: Login, ask: ListAsk, parent: Parent): string =>
 const tooLong = (held: Held<string>): boolean =>
   Option.exists(visibleText(held), (text) => characterCount(text) > MAX_CHOICE_PARENT)
 
-const isHidden = (held: Held<string>, { hides }: Login): boolean =>
-  !Option.exists(visibleText(held), (text) => !hides(text))
+// Asked of the text as typed: a trim could cut a hidden value so that it isn't found.
+const isHidden = (held: Held<string>, { hides }: Login): boolean => {
+  const seen = visible(held)
+  return seen._tag === "Hidden" || hides(seen.value)
+}
 
 export function makeSuggestions(scope: Scope.Scope) {
   let reading = 0

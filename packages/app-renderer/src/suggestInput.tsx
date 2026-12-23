@@ -94,7 +94,7 @@ function answered(
         rows: [...reply.items.map((item) => ({ _tag: "Item", item }) as const), REFRESH],
         notes: [
           ...(reply.note === undefined ? [] : [reply.note]),
-          ...(reply.items.length === 0 ? [none] : []),
+          ...(reply.items.length === 0 && !reply.more ? [none] : []),
           ...(reply.more ? ["Not all are listed. Type to find others, or enter your own."] : []),
         ],
       }

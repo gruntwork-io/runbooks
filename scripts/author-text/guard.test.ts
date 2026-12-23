@@ -847,7 +847,8 @@ ${JSON.stringify({ variables })}
       expect({ name, raw }).toEqual({ name, raw: [] })
       const rows = suggested.flat()
       const drew = PROVIDER_LABELS.filter((label) => rows.some((row) => row.includes(label)))
-      for (const label of drew) drewListed.add(label)
+      // A field's list shows `provider.target` too, which the sign-in pages have to draw.
+      if (drew.includes("provider.listed")) drewListed.add("provider.listed")
       expect({ name, drew }).toEqual({ name, drew: ["provider.target", "provider.listed"] })
       expect({ name, opened: suggested.length }).toEqual({ name, opened: variables.length })
     },

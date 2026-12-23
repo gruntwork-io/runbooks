@@ -750,6 +750,11 @@ describe("what stands in place of suggestions", () => {
       options: 1,
     })
     const more = "Not all are listed. Type to find others, or enter your own."
+    for (const typed of ["", "zz"])
+      await says(
+        { ...listOf(), more: true },
+        { typed, announced: more, shown: `${more}Refresh the list`, options: 1 },
+      )
     await says(
       { ...listOf(["1", "one"]), more: true, note: "Only one." },
       {
@@ -1023,6 +1028,87 @@ describe("a list's box with suggestions", () => {
     await later(200)
     await user.keyboard("{ArrowDown}{Control>}{Enter}{/Control}")
     expect(sent).toEqual([{ Region: ["ap"] }])
+  })
+})
+
+describe("what a box with suggestions leaves as it is", () => {
+  it.each([{ shiftKey: true }, { ctrlKey: true }, { metaKey: true }])(
+    "keeps the list and the text of a text field on Enter with %j, and takes no marked row",
+    async (held) => {
+      const { sent, user } = form([fieldOf("Region", "string")])
+      await user.click(box())
+      await rows()
+      await user.keyboard("{ArrowDown}")
+      expect(fireEvent.keyDown(box(), { key: "Enter", ...held })).toBe(true)
+      expect(active()).toStartWith("us-east-1")
+      expect(sent).toEqual([])
+    },
+  )
+
+  it("adds no entry to a list on the Enter that ends a composition", async () => {
+    const { sent, user } = form([fieldOf("Region", "list")])
+    await user.type(box(), "eu")
+    fireEvent.keyDown(box(), { key: "Enter", isComposing: true })
+    expect(sent).toEqual([])
+    expect(box().value).toBe("eu")
+  })
+
+  it("keeps the list open while another window has the focus", async () => {
+    const { asked, user } = form([fieldOf("Region", "string")])
+    await user.click(box())
+    await rows()
+    fireEvent.blur(box())
+    fireEvent.focus(box())
+    await later(20)
+    expect(list()).not.toBeNull()
+    expect(asked).toHaveLength(1)
+  })
+
+  it("keeps the caret where it was typed when the list for the text comes", async () => {
+    const { asked, user } = form([fieldOf("Region", "string")])
+    await user.type(box(), "abcd")
+    box().setSelectionRange(2, 2)
+    await user.keyboard("x")
+    await waitFor(() => expect(asked.at(-1)?.query).toBe("abxcd"))
+    await rows()
+    expect(box().value).toBe("abxcd")
+    expect(box().selectionStart).toBe(3)
+  })
+})
+
+describe("a suggestion and what the field takes of it", () => {
+  it("gives the field the exact text of one drawn marked, however long", async () => {
+    const value = `${"x".repeat(10_000)}${HIDDEN}end`
+    const { sent, user } = form([fieldOf("Region", "string")], () => listOf([value, "one"]))
+    await user.click(box())
+    expect((await rows())[0]).toBe(`one${"x".repeat(10_000)}${DRAWN}end`)
+    await user.keyboard("{ArrowDown}{Enter}")
+    expect(sent).toEqual([{ Region: value }])
+  })
+
+  it("draws a detail that repeats the name once", async () => {
+    const { user } = form([fieldOf("Region", "string")], () => listOf(["1", "one", "one"]))
+    await user.click(box())
+    expect((await rows())[0]).toBe("one1")
+  })
+
+  it("lists all again after one is taken from the matches of what was typed in a list's box", async () => {
+    const { asked, user } = form([fieldOf("Region", "list")])
+    await user.type(box(), "eu")
+    await waitFor(() => expect(asked.at(-1)?.query).toBe("eu"))
+    await rows()
+    await user.click(row("eu-west-1"))
+    await waitFor(() => expect(asked.at(-1)?.query).toBe(""))
+  })
+
+  it("has no list to name while it only says why there is none", async () => {
+    const { user } = form([fieldOf("Region", "string")], () => ({ _tag: "Waiting", on: ["Zone"] }))
+    await user.click(box())
+    await waitFor(() => expect(popup()).toBe("Waiting for Zone."))
+    await user.keyboard("{ArrowDown}")
+    expect(box().getAttribute("aria-expanded")).toBe("false")
+    expect(box().hasAttribute("aria-controls")).toBe(false)
+    expect(box().hasAttribute("aria-activedescendant")).toBe(false)
   })
 })
 

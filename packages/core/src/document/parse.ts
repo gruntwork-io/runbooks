@@ -1284,11 +1284,11 @@ class Parse {
       const above = declared.under === undefined ? undefined : suggests.lists[declared.under]
       if (declared.under === undefined)
         return {
-          message: `${subject}, with a \`parent\`, but "${list}" is a top-level list, which takes none.`,
+          message: `${subject}, with a \`parent\`, but "${list}" is a top-level list, which takes none. Remove \`parent\`.`,
         }
       if (declared.from === "choices" && above?.from === "targets")
         return {
-          message: `${subject}, with a \`parent\`, but "${list}" is read under the sign-in's current ${said(declared.under)}, so it takes none.`,
+          message: `${subject}, with a \`parent\`, but "${list}" is read under the sign-in's current ${said(declared.under)}, so it takes none. Remove \`parent\`.`,
         }
     }
     const sensitive = sensitiveParent()
@@ -1299,7 +1299,7 @@ class Parse {
     if (suggest.prefill === "current" && declared !== undefined) {
       if (declared.current === undefined)
         return {
-          message: `${subject}, with \`prefill: current\`, but the sign-in has no current item of "${list}" to start the field with.`,
+          message: `${subject}, with \`prefill: current\`, but the sign-in has no current item of "${list}" to start the field with. Remove \`prefill\`.`,
         }
       if (suggest.value === "name" && declared.current.name === undefined)
         return {
