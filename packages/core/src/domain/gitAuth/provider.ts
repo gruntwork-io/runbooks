@@ -1,4 +1,15 @@
-import { Clock, Context, DateTime, Duration, Effect, Option, Redacted, Ref, Stream } from "effect"
+import {
+  type Cause,
+  Clock,
+  Context,
+  DateTime,
+  Duration,
+  Effect,
+  Option,
+  Redacted,
+  Ref,
+  Stream,
+} from "effect"
 import {
   CredentialError,
   MAX_CHECKED_TARGETS,
@@ -98,7 +109,7 @@ export interface GitAuthServices {
     provider: GitProvider,
     host: string,
     environment: Readonly<Record<string, string>>,
-  ) => Effect.Effect<Option.Option<Redacted.Redacted<string>>>
+  ) => Effect.Effect<Option.Option<Redacted.Redacted<string>>, Cause.TimeoutError>
   readonly glabMaySend: (
     target: string,
     host: string,
@@ -142,8 +153,9 @@ export const MAX_HOSTS_PER_SOURCE = 5
 
 interface Lookup {
   readonly source: ResolvedSource
+  readonly provider: GitProvider
   readonly host: string
-  readonly read: Effect.Effect<Option.Option<Candidate>>
+  readonly read: Effect.Effect<Option.Option<Candidate>, Cause.TimeoutError>
   readonly pastLimit: boolean
 }
 
@@ -159,6 +171,8 @@ interface Unchecked {
   readonly limit: Limit
 }
 
+const CLI_BINARIES: Record<GitProvider, string> = { github: "gh", gitlab: "glab" }
+
 const uncheckedOf = (lookups: ReadonlyArray<Lookup>, next: number): ReadonlyArray<Unchecked> =>
   lookups.flatMap((lookup, index): ReadonlyArray<Unchecked> => {
     if (lookup.pastLimit) return [{ host: lookup.host, limit: "count" }]
@@ -173,6 +187,7 @@ const listed = (hosts: ReadonlyArray<string>, more: number): string => {
 
 const notDetected = (
   refused: ReadonlyArray<Refusal>,
+  unanswered: ReadonlyArray<Lookup>,
   unchecked: ReadonlyArray<Unchecked>,
   timedOut: boolean,
 ): CredentialError => {
@@ -198,6 +213,14 @@ const notDetected = (
             refused.length - refusedNamed.length,
           )}.`,
         ]),
+    ...GIT_PROVIDERS.flatMap((provider) => {
+      const hosts = unanswered.flatMap((each) => (each.provider === provider ? [each.host] : []))
+      return hosts.length === 0
+        ? []
+        : [
+            `${CLI_BINARIES[provider]} did not answer when asked for its login at ${listed(hosts, 0)}.`,
+          ]
+    }),
     ...(timedOut
       ? [
           `Detection stopped at its ${minutes}-minute limit${time === undefined ? "." : `, leaving ${time} unchecked.`}`,
@@ -213,14 +236,22 @@ const notDetected = (
       : []),
   ]
   const more = (all: number) => all - MAX_CHECKED_TARGETS
+  const notChecked = [
+    ...unanswered.map(({ host }): Unchecked => ({ host, limit: "time" })),
+    ...unchecked,
+  ]
   return new CredentialError({
-    kind: timedOut ? "timedOut" : (refused[0]?.error.kind ?? "notSignedIn"),
+    kind: timedOut
+      ? "timedOut"
+      : (refused[0]?.error.kind ?? (unanswered.length > 0 ? "timedOut" : "notSignedIn")),
     message: said.map((each) => (/[.!?]$/.test(each) ? each : `${each}.`)).join(" "),
     checked: {
       refused: refusedNamed.map(({ host }) => cutHost(host)),
       ...(more(refused.length) > 0 ? { refusedMore: more(refused.length) } : {}),
-      unchecked: uncheckedNamed.map(({ host, limit }) => ({ target: cutHost(host), limit })),
-      ...(more(unchecked.length) > 0 ? { uncheckedMore: more(unchecked.length) } : {}),
+      unchecked: notChecked
+        .slice(0, MAX_CHECKED_TARGETS)
+        .map(({ host, limit }) => ({ target: cutHost(host), limit })),
+      ...(more(notChecked.length) > 0 ? { uncheckedMore: more(notChecked.length) } : {}),
     },
   })
 }
@@ -253,8 +284,6 @@ const hostTarget = (
   ...(foundIn.length === 0 ? {} : { foundIn }),
   ...(isDefault ? { default: true as const } : {}),
 })
-
-const CLI_BINARIES: Record<GitProvider, string> = { github: "gh", gitlab: "glab" }
 
 const overPlainHttp = (host: string | undefined): boolean =>
   host !== undefined && normalizeHost("gitlab", host)?.startsWith("http://") === true
@@ -586,6 +615,7 @@ export const makeGitProvider =
           return reads.map((each, index): Lookup => ({
             ...each,
             source,
+            provider,
             pastLimit: index >= MAX_HOSTS_PER_SOURCE,
           }))
         })
@@ -599,6 +629,7 @@ export const makeGitProvider =
               return yield* invalid(`GitAuth names no source ${source.name}: it has cli.`)
           const lookups: Array<Lookup> = []
           const refused: Array<Refusal> = []
+          const unanswered: Array<Lookup> = []
           let next = 0
           const search = Effect.gen(function* () {
             for (const source of sources)
@@ -613,9 +644,13 @@ export const makeGitProvider =
                 for (; next < lookups.length; next++) {
                   const lookup = lookups[next]
                   if (lookup === undefined || lookup.pastLimit) continue
-                  const found = yield* lookup.read
-                  if (Option.isNone(found)) continue
-                  const taken = yield* Effect.result(take(found.value))
+                  const found = yield* Effect.result(lookup.read)
+                  if (found._tag === "Failure") {
+                    unanswered.push(lookup)
+                    continue
+                  }
+                  if (Option.isNone(found.success)) continue
+                  const taken = yield* Effect.result(take(found.success.value))
                   if (taken._tag === "Success")
                     return Option.some<Detected>({
                       identity: taken.success,
@@ -634,13 +669,15 @@ export const makeGitProvider =
           const found = yield* search.pipe(
             Effect.timeoutOrElse({
               duration: CREDENTIAL_LIMITS.detect,
-              orElse: () => Effect.fail(notDetected(refused, uncheckedOf(lookups, next), true)),
+              orElse: () =>
+                Effect.fail(notDetected(refused, unanswered, uncheckedOf(lookups, next), true)),
             }),
           )
           if (Option.isSome(found)) return found
           const unchecked = uncheckedOf(lookups, next)
-          if (refused.length === 0 && unchecked.length === 0) return found
-          return yield* notDetected(refused, unchecked, false)
+          if (refused.length === 0 && unanswered.length === 0 && unchecked.length === 0)
+            return found
+          return yield* notDetected(refused, unanswered, unchecked, false)
         })
 
       const signInAt = (constraints: Constraints) =>

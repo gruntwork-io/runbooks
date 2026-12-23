@@ -1,5 +1,16 @@
 import { describe, expect, it } from "bun:test"
-import { Clock, DateTime, Duration, Effect, Fiber, Layer, Option, Redacted, Stream } from "effect"
+import {
+  Cause,
+  Clock,
+  DateTime,
+  Duration,
+  Effect,
+  Fiber,
+  Layer,
+  Option,
+  Redacted,
+  Stream,
+} from "effect"
 import { TestClock } from "effect/testing"
 import {
   CredentialError,
@@ -47,6 +58,7 @@ interface Options {
   readonly polls?: ReadonlyArray<OAuthPollResult>
   readonly started?: { readonly interval?: number; readonly expiresIn?: number }
   readonly cliTokens?: Readonly<Record<string, string>>
+  readonly silentHosts?: ReadonlyArray<string>
   readonly cliHosts?: Partial<Record<GitProvider, ReadonlyArray<string>>>
   readonly cliDefaultHost?: Partial<Record<GitProvider, string>>
   readonly glabConfig?: string
@@ -109,9 +121,13 @@ const open = async (options: Options = {}) => {
         }),
     }),
     cliToken: (provider, host) =>
-      Effect.sync(() => {
+      Effect.suspend(() => {
         seen.cli.push([provider, host])
-        return Option.map(Option.fromUndefinedOr(options.cliTokens?.[host]), Redacted.make)
+        return options.silentHosts?.includes(host)
+          ? Effect.fail(new Cause.TimeoutError())
+          : Effect.succeed(
+              Option.map(Option.fromUndefinedOr(options.cliTokens?.[host]), Redacted.make),
+            )
       }),
     glabMaySend: (target, host) =>
       mayAutoSendGlabToken(target, host).pipe(
@@ -445,6 +461,23 @@ describe("the git provider's detection", () => {
     })
     expect(await found(first.provider, [CLI])).toMatchObject({ host: "github.com" })
     expect(first.seen.cli).toEqual([["github", "github.com"]])
+  })
+
+  it("goes past a host the CLI gives no answer for to the next host it is logged into, and says nothing of it", async () => {
+    const past = await open({
+      cliHosts: { github: ["ghes.example.com"] },
+      cliTokens: { "ghes.example.com": "fake-ghes-token-0001" },
+      silentHosts: ["github.com"],
+    })
+    expect(await found(past.provider, [CLI])).toMatchObject({
+      source: "cli",
+      host: "ghes.example.com",
+      principal: "hubber",
+    })
+    expect(past.seen.cli).toEqual([
+      ["github", "github.com"],
+      ["github", "ghes.example.com"],
+    ])
   })
 
   const refusingHosts = (count: number) => {

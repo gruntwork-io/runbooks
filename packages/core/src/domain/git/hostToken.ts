@@ -58,7 +58,8 @@ export const tokenForHost = (
       token === undefined ? undefined : Redacted.make(token)
     if (provider === "github")
       return held(
-        githubEnvCredentialForHost(name, env)?.token ?? (yield* detectCliCredentials(name)),
+        githubEnvCredentialForHost(name, env)?.token ??
+          (yield* detectCliCredentials(name).pipe(Effect.orElseSucceed(() => undefined))),
       )
     const written = mayAutoSendEnvToken(name, env) ? yield* detectEnvCredentials() : undefined
     if (written !== undefined) return held(written.token)

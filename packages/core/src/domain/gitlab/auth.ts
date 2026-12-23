@@ -1,4 +1,4 @@
-import { Effect, Option, Result, Schema } from "effect"
+import { Cause, Effect, Option, Result, Schema } from "effect"
 import { join } from "node:path"
 import { Environment } from "../../services/Environment.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
@@ -60,6 +60,7 @@ export type GlabCliRead =
   /** glab exits 1 with `not found in keyring` on stderr when it can't read the OS keyring. */
   | { readonly kind: "keyring-blocked" }
   | { readonly kind: "not-installed" }
+  | { readonly kind: "unanswered" }
   | { readonly kind: "oauth-stale" }
 
 const isSpawnEnoent = (err: unknown): boolean => {
@@ -83,6 +84,7 @@ const readTokenRun = (
       runGlab(glab, ["config", "get", "token", "--host", host], GLAB_CLI_TIMEOUT_MS),
     )
     if (result._tag === "Failure") {
+      if (Cause.isTimeoutError(result.failure)) return { kind: "unanswered" } as const
       return isSpawnEnoent(result.failure)
         ? ({ kind: "not-installed" } as const)
         : ({ kind: "absent" } as const)
@@ -129,9 +131,9 @@ export const readGlabTokenForHost = (
           return { kind: "oauth-stale" } as const
         }
         const read = yield* readTokenRun(glab, host)
-        return read.kind === "token" || read.kind === "not-installed"
-          ? read
-          : ({ kind: "oauth-stale" } as const)
+        return read.kind === "absent" || read.kind === "keyring-blocked"
+          ? ({ kind: "oauth-stale" } as const)
+          : read
       }),
     )
   })

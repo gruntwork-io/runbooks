@@ -1,4 +1,4 @@
-import { Effect, Option, Result, Schema } from "effect"
+import { Cause, Effect, Option, Result, Schema } from "effect"
 import { join } from "node:path"
 import { Environment } from "../../services/Environment.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
@@ -75,7 +75,10 @@ export const detectCliCredentials = (host: string = DEFAULT_GITHUB_HOST) =>
     Effect.map(({ exitCode, stdout }) =>
       exitCode === 0 ? stdout[0]?.trim() || undefined : undefined,
     ),
-    Effect.orElseSucceed(() => undefined),
+    Effect.catchIf(
+      (error) => !Cause.isTimeoutError(error),
+      () => Effect.succeed(undefined),
+    ),
   )
 
 /** gh reads only the first config directory that is set, never a later one. */
