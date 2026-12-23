@@ -107,7 +107,7 @@ describe("AwsAuth's request", () => {
     const region = {
       defaultRegion: {
         placeholder: "Select region...",
-        help: "This is the AWS region used by CLI commands that don't explicitly specify a region. This sets the `AWS_REGION` environment variable.",
+        help: "This is the AWS region used by CLI commands that don't explicitly specify a region. This sets the `AWS_REGION` and `AWS_DEFAULT_REGION` environment variables.",
         picker: expect.any(Object),
       },
     }

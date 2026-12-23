@@ -66,7 +66,7 @@ const LABELS = {
 const REGION_LOOK = {
   defaultRegion: {
     placeholder: "Select region...",
-    help: "This is the AWS region used by CLI commands that don't explicitly specify a region. This sets the `AWS_REGION` environment variable.",
+    help: "This is the AWS region used by CLI commands that don't explicitly specify a region. This sets the `AWS_REGION` and `AWS_DEFAULT_REGION` environment variables.",
     picker: { choices: AWS_REGIONS, search: "Search regions...", noMatch: "No region found." },
   },
 }
