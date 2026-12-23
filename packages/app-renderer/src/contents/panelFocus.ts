@@ -6,6 +6,7 @@ import { ignoreHeldKey } from "../heldKey.ts"
 import { flash } from "../issues.tsx"
 import { lendFocus } from "../lendFocus.ts"
 import type { WindowCommands } from "../palette/windowCommands.ts"
+import { ignoreRepeatedClicks } from "../repeatedClicks.ts"
 import { rowIn } from "./keptFocus.ts"
 import { buttonAt, type PanelAsked, type PanelStands } from "./open.ts"
 
@@ -61,15 +62,15 @@ export function usePanelFocus(
       had.current = target instanceof Element ? target : null
       leftList(target)
     }
-    const pressed = ({ target }: PointerEvent) => {
+    const pressed = ({ target }: MouseEvent) => {
       had.current = null
       leftList(target)
     }
     document.addEventListener("focusin", focused)
-    document.addEventListener("pointerdown", pressed, true)
+    document.addEventListener("mousedown", pressed, true)
     return () => {
       document.removeEventListener("focusin", focused)
-      document.removeEventListener("pointerdown", pressed, true)
+      document.removeEventListener("mousedown", pressed, true)
     }
   }, [])
 
@@ -108,6 +109,7 @@ export function usePanelFocus(
 
   const change = (by: PanelAsked, open: boolean) => {
     ignoreHeldKey()
+    ignoreRepeatedClicks()
     asked.current = by
     flushSync(() => draw(open))
     asked.current = undefined
@@ -125,6 +127,7 @@ export function usePanelFocus(
       change(by, true)
     } else {
       ignoreHeldKey()
+      ignoreRepeatedClicks()
       const panel = find(PANEL)
       if (panel !== null) flash(panel, "info")
     }
@@ -144,7 +147,7 @@ export function usePanelFocus(
       setOpeners(panel, () => (from.current === undefined ? [] : openersOf(from.current.element)))
     // The buttons that go into the panel take the focus as they are pressed.
     let button: Element | null = null
-    const pressed = ({ target }: PointerEvent) => {
+    const pressed = ({ target }: MouseEvent) => {
       if (!outside(target)) return
       button = target.closest(BUTTONS)
       if (button === null) leave()
@@ -158,11 +161,11 @@ export function usePanelFocus(
       event.preventDefault()
       escape()
     }
-    document.addEventListener("pointerdown", pressed, true)
+    document.addEventListener("mousedown", pressed, true)
     document.addEventListener("focusin", focused)
     document.addEventListener("keydown", keyed)
     return () => {
-      document.removeEventListener("pointerdown", pressed, true)
+      document.removeEventListener("mousedown", pressed, true)
       document.removeEventListener("focusin", focused)
       document.removeEventListener("keydown", keyed)
     }

@@ -102,12 +102,12 @@ export function ContentsPanel({
   }, [])
 
   useEffect(() => {
-    const pressed = ({ target }: PointerEvent) => {
+    const pressed = ({ target }: MouseEvent) => {
       if (target instanceof Node && list.current?.contains(target) !== true)
         focusedRef.current = undefined
     }
-    document.addEventListener("pointerdown", pressed, true)
-    return () => document.removeEventListener("pointerdown", pressed, true)
+    document.addEventListener("mousedown", pressed, true)
+    return () => document.removeEventListener("mousedown", pressed, true)
   }, [focusedRef])
 
   const keys = rows?.map(({ key }) => key) ?? []

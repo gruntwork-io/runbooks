@@ -499,6 +499,67 @@ describe("opening and closing it", () => {
     expect(active()).toBe(icon()!)
   })
 
+  it("does one thing for a double or triple click, and hears the next click and every key", async () => {
+    width = 1100
+    const { user } = await opened()
+    const click = (target: Element, detail: number) => {
+      fireEvent.pointerDown(target)
+      const moves = fireEvent.mouseDown(target, { detail })
+      fireEvent.click(target, { detail })
+      return moves
+    }
+    for (const opener of [icon, barButton, count]) {
+      for (const under of [() => rows().at(-1)!, hide, count, split]) {
+        expect(click(opener()!, 1)).toBe(true)
+        const at = active()
+        expect(rows()).toContain(at)
+        for (const detail of [2, 3]) expect(click(under(), detail)).toBe(false)
+        expect(isOver()).toBe(true)
+        expect(active()).toBe(at)
+        click(count(), 1)
+        expect(click(count(), 2)).toBe(false)
+        const title = within(thePanel()).getByRole("heading", { name: "Contents" })
+        for (const detail of [1, 2]) expect(click(title, detail)).toBe(true)
+        expect(click(hide(), 1)).toBe(true)
+        expect(panel()).toBeNull()
+      }
+    }
+
+    await user.click(barButton()!)
+    click(hide(), 1)
+    for (const detail of [2, 3]) expect(click(barButton()!, detail)).toBe(false)
+    expect(panel()).toBeNull()
+    expect(active()).toBe(barButton()!)
+    act(() => icon()!.focus())
+    await user.keyboard("{Enter}")
+    expect(isOver()).toBe(true)
+    act(() => row("Chapter 2: Ship").focus())
+    await user.keyboard("{Enter}")
+    expect(panel()).toBeNull()
+    const before = screen.getByRole("button", { name: "Previous chapter: Plan" })
+    click(count(), 1)
+    click(row("Hand over"), 1)
+    expect(click(before, 2)).toBe(false)
+    expect(before.isConnected).toBe(true)
+    expect(active()).toBe(screen.getByRole("heading", { name: "Hand over" }))
+    expect(click(before, 1)).toBe(true)
+    expect(before.isConnected && !before.hasAttribute("disabled")).toBe(false)
+  })
+
+  it("keeps account of the focus through the rest of a double click", async () => {
+    width = 1100
+    const { user } = await opened()
+    await user.click(barButton()!)
+    fireEvent.click(hide(), { detail: 1 })
+    fireEvent.pointerDown(barButton()!)
+    fireEvent.mouseDown(barButton()!, { detail: 2 })
+    expect(active()).toBe(barButton()!)
+    await resize(1280)
+    await later()
+    expect(panel()).not.toBeNull()
+    expect(active()).toBe(count())
+  })
+
   it("gives the focus to the icon when it folds, and takes it to the count when it is back", async () => {
     width = 1280
     const { user } = await opened()

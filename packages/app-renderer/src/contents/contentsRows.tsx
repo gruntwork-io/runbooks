@@ -12,6 +12,7 @@ import {
 import { type PointerEvent, useContext } from "react"
 import { markedOneLine } from "@runbooks/core/protocol"
 import { WindowCommandsContext } from "../palette/windowCommands.ts"
+import { ignoreRepeatedClicks } from "../repeatedClicks.ts"
 import { ScriptText } from "../scriptText.tsx"
 import { landOnRow } from "../step.ts"
 import { capitalized, type ChapterRow, type ContentsRow, type Sign, type StepRow } from "./rows.ts"
@@ -126,6 +127,7 @@ export function ContentsRows({
           aria-current={at ? "location" : onScreen ? "page" : undefined}
           onPointerEnter={tooltip(row)}
           onClick={() => {
+            ignoreRepeatedClicks()
             if (commands !== undefined) landOnRow(commands.published.get(), row)
           }}
         >

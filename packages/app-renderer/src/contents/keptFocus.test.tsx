@@ -5,10 +5,11 @@ import type { ContentsRow } from "./rows.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
-const { act, cleanup, render, screen } = await import("@testing-library/react")
+const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { makeWindowCommands, WindowCommandsContext } = await import("../palette/windowCommands.ts")
 const { ContentsPanel } = await import("./contentsPanel.tsx")
+const { ignoreRepeatedClicks } = await import("../repeatedClicks.ts")
 afterEach(cleanup)
 
 const step = (index: number, name: string): ContentsRow => ({
@@ -57,6 +58,21 @@ describe("the focus in the contents", () => {
     expect(focused()).toBe("Charlie, not done")
     publish([BRAVO])
     expect(focused()).toBe("Bravo, not done")
+  })
+
+  it("goes to the nearest row above after the rest of a double click beside the rows, and nowhere after a press there", () => {
+    const publish = open()
+    const heading = screen.getByRole("heading", { name: "Contents" })
+    ignoreRepeatedClicks()
+    fireEvent.pointerDown(heading)
+    fireEvent.mouseDown(heading, { detail: 2 })
+    publish([ALPHA, CHARLIE])
+    expect(focused()).toBe("Alpha, not done")
+    fireEvent.pointerDown(heading)
+    fireEvent.mouseDown(heading, { detail: 1 })
+    act(() => (document.activeElement as HTMLElement).blur())
+    publish([CHARLIE])
+    expect(focused()).toBe(null)
   })
 
   it("goes to the new rows of a runbook that was read again", () => {
