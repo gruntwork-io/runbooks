@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
-import { useState } from "react"
-import { BlockId, FieldView } from "@runbooks/core/protocol"
+import { type ReactNode, useContext, useState } from "react"
+import { BlockId, type BlockView, FieldView } from "@runbooks/core/protocol"
 import type { FieldValue } from "./formView.tsx"
 import type { SuggestAsk, Suggested } from "./suggest.ts"
 import { installDom, scrolledTo } from "./testDom.ts"
@@ -21,6 +21,8 @@ const {
 const { userEvent } = await import("@testing-library/user-event")
 const { PagesContext } = await import("./blockLink.tsx")
 const { FormView } = await import("./formView.tsx")
+const { FollowingContext } = await import("./following.ts")
+const { makeLiveStore } = await import("./live.ts")
 afterEach(cleanup)
 
 const LOGIN = Schema.decodeSync(BlockId)("login")
@@ -78,10 +80,29 @@ const valued = (field: FieldView, value: FieldValue | undefined): FieldView => {
 
 type Answer = Suggested | Promise<Suggested>
 
+function Following({
+  live,
+  children,
+}: {
+  readonly live: ReturnType<typeof makeLiveStore>
+  readonly children: ReactNode
+}) {
+  const following = useContext(FollowingContext)
+  return <FollowingContext value={{ ...following, live }}>{children}</FollowingContext>
+}
+
 function form(
   fields: ReadonlyArray<FieldView>,
   answer: (ask: SuggestAsk) => Answer = () => REGIONS,
-  { offers = true, onPage = [] }: { offers?: boolean; onPage?: ReadonlyArray<string> } = {},
+  {
+    offers = true,
+    onPage = [],
+    live = makeLiveStore(),
+  }: {
+    offers?: boolean
+    onPage?: ReadonlyArray<string>
+    live?: ReturnType<typeof makeLiveStore>
+  } = {},
 ) {
   const asked: SuggestAsk[] = []
   const stopped: SuggestAsk[] = []
@@ -121,7 +142,11 @@ function form(
       </>
     )
   }
-  render(<Page />)
+  render(
+    <Following live={live}>
+      <Page />
+    </Following>,
+  )
   return { asked, stopped, sent, left, user: userEvent.setup() }
 }
 
@@ -998,5 +1023,133 @@ describe("a list's box with suggestions", () => {
     await later(200)
     await user.keyboard("{ArrowDown}{Control>}{Enter}{/Control}")
     expect(sent).toEqual([{ Region: ["ap"] }])
+  })
+})
+
+type Known = Readonly<Record<string, unknown>>
+
+const part = (name: string) => ({
+  value: [{ _tag: "Part", key: `inputs.${name}`, label: name, written: name, sensitive: false }],
+})
+
+const signedIn = (more: Known = {}, identity: Known = {}) => ({
+  _tag: "Ready",
+  identity: {
+    principal: "ada",
+    kind: "user",
+    method: "sso",
+    targets: { account: { id: "111", name: "production" } },
+    ...identity,
+  },
+  ...more,
+})
+
+const blocksWith = ({
+  account = "111",
+  output = "111",
+  typed = "",
+  credential = signedIn() as Known,
+} = {}) =>
+  new Map(
+    [
+      { block: "login", credential, outputs: {} },
+      {
+        block: "form",
+        outputs: {},
+        fields: [
+          { name: "Account", value: { _tag: "Shown", value: account }, unresolved: [] },
+          { name: "Region", value: { _tag: "Shown", value: typed }, unresolved: [] },
+          {
+            name: "Path",
+            resolvedValue: { _tag: "Shown", value: `s3://${typed}-logs` },
+            unresolved: [],
+            parts: [part("Bucket")],
+          },
+          {
+            name: "Bucket",
+            resolvedValue: { _tag: "Shown", value: `${typed}-logs` },
+            unresolved: [],
+            parts: [part("Region")],
+          },
+        ],
+      },
+      { block: "ids", outputs: { account: { _tag: "Shown", value: output } } },
+    ].map((view) => [view.block, view as unknown as BlockView] as const),
+  )
+
+describe("an open list whose parent or sign-in changes", () => {
+  const opened = async () => {
+    const live = makeLiveStore()
+    live.set({ blocks: blocksWith() })
+    const next = Promise.withResolvers<Suggested>()
+    const answers: Answer[] = [REGIONS, next.promise]
+    const page = form([fieldOf("Region", "string")], () => answers.shift() ?? REGIONS, { live })
+    await page.user.click(box())
+    await rows()
+    const change = (to: Parameters<typeof blocksWith>[0]) =>
+      act(() => live.set({ blocks: blocksWith(to) }))
+    return { ...page, live, next, change }
+  }
+
+  it.each([
+    ["a field another is read under", { account: "222" }],
+    ["an output a view shows", { output: "222" }],
+    ["a switch", { credential: signedIn({}, { targets: { account: { id: "222" } } }) }],
+    ["another person", { credential: signedIn({}, { principal: "bob" }) }],
+    ["a sign-out", { credential: { _tag: "SignedOut" } }],
+    ["a login that expired", { credential: signedIn({ _tag: "Expired" }) }],
+  ])("drops its rows at once and asks again, for %s", async (_, to) => {
+    const { asked, sent, next, change } = await opened()
+    arrow("ArrowDown")
+    const old = row("us-east-1")
+    change(to)
+    expect(screen.queryAllByRole("option")).toEqual([])
+    expect(popup()).toBe("Reading the list…")
+    expect(box().hasAttribute("aria-activedescendant")).toBe(false)
+    fireEvent.click(old)
+    expect(sent).toEqual([])
+    await later(20)
+    next.resolve(listOf(["ap-south-1", "Mumbai"]))
+    expect(await rows()).toEqual(["Mumbaiap-south-1", "Refresh the list"])
+    expect(asked).toEqual([
+      { field: "Region", query: "", refresh: false },
+      { field: "Region", query: "", refresh: false },
+    ])
+  })
+
+  it("asks again with what was typed, which stays, and at once", async () => {
+    const { asked, change, user } = await opened()
+    await user.type(box(), "eu")
+    await waitFor(() => expect(asked).toHaveLength(2))
+    change({ account: "222", typed: "eu" })
+    await later(20)
+    expect(box().value).toBe("eu")
+    expect(asked.map(({ query }) => query)).toEqual(["", "eu", "eu"])
+  })
+
+  it("keeps its rows while typing changes the field and the fields that read it", async () => {
+    const { asked, change, user } = await opened()
+    await user.type(box(), "e")
+    change({ typed: "e" })
+    expect(screen.queryAllByRole("option")).toHaveLength(3)
+    await later(200)
+    expect(asked.map(({ query }) => query)).toEqual(["", "e"])
+  })
+
+  it("keeps its rows through a renewal of the login", async () => {
+    const { asked, change } = await opened()
+    change({ credential: signedIn({ source: "renewed" }, { expiresAt: "later" }) })
+    expect(screen.queryAllByRole("option")).toHaveLength(3)
+    await later(20)
+    expect(asked).toHaveLength(1)
+  })
+
+  it("asks nothing for a change once it is closed", async () => {
+    const { asked, change, user } = await opened()
+    await user.keyboard("{Escape}")
+    change({ account: "222" })
+    await later(20)
+    expect(list()).toBeNull()
+    expect(asked).toHaveLength(1)
   })
 })

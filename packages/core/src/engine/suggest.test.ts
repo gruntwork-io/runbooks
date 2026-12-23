@@ -206,7 +206,11 @@ interface Page {
   readonly block: (id: string, as?: "agent") => Effect.Effect<unknown, unknown>
   readonly asks: (field: string, query?: string, block?: string, more?: { refresh: true }) => Asked
   readonly save: (text: string) => Effect.Effect<unknown, unknown>
-  readonly type: (values: Readonly<Record<string, string>>) => Effect.Effect<unknown, unknown>
+  readonly type: (
+    values: Readonly<Record<string, string>>,
+    as?: "agent",
+  ) => Effect.Effect<unknown, unknown>
+  readonly run: (id: string) => Effect.Effect<unknown, unknown>
   readonly act: (action: CredentialAction, signIn?: string) => Effect.Effect<unknown, unknown>
   readonly until: (tag: string, signIn?: string) => Effect.Effect<void, unknown>
   readonly signIn: Effect.Effect<void, unknown>
@@ -276,7 +280,13 @@ const withPage = <A, E>(
               yield* files.writeFile(RUNBOOK, text)
               return yield* reloads.reload(session, "read")
             }),
-          type: (values) => person.SetValues({ session, block: blockId("form"), values }),
+          type: (values, as) =>
+            (as === "agent" ? agent : person).SetValues({
+              session,
+              block: blockId("form"),
+              values,
+            }),
+          run: (id) => person.RunBlock({ session, block: blockId(id) }),
           act,
           until,
           signIn: Effect.gen(function* () {
@@ -1054,7 +1064,7 @@ describe("a read's place", () => {
       name: "zone",
       list: { from: "choices" },
       lists: {},
-      parent: Option.some(hold(false, under)),
+      parent: () => hold(false, under),
       value: "id",
       query: "",
       refresh: false,
@@ -1417,4 +1427,187 @@ describe("a field that starts with the sign-in's current item", () => {
         },
       ),
   )
+})
+
+describe("a list read while what it is read under changes", () => {
+  // Holds the roles of the first account until the gate opens.
+  const slowUnder111 = () => {
+    const gate = Deferred.makeUnsafe<void>()
+    const script: ScriptedProvider = {
+      ...signedInAt("111"),
+      targets: (level, parent) =>
+        level === "account"
+          ? Effect.succeed(ACCOUNTS)
+          : Effect.as(Option.getOrNull(parent) === "111" ? Deferred.await(gate) : Effect.void, [
+              { id: `of-${Option.getOrNull(parent)}`, name: "" },
+            ]),
+    }
+    return { gate, script }
+  }
+  const rolesOf = (account: string) => ["targets", "role", account]
+
+  it.each(["person", "agent"] as const)(
+    "is read again under the parent that the %s types meanwhile",
+    (who) => {
+      const { gate, script } = slowUnder111()
+      return withPage(script, ({ asks, calls, signIn, type }) =>
+        Effect.gen(function* () {
+          const as = who === "agent" ? who : undefined
+          yield* signIn
+          yield* type({ Account: "111" }, as)
+          const asked = yield* Effect.forkChild(asks("RoleOf"))
+          yield* settle
+          yield* type({ Account: "222" }, as)
+          yield* Deferred.succeed(gate, undefined)
+          expect(yield* Fiber.join(asked)).toEqual(items(["of-222", "of-222"]))
+          expect(listCalls(calls)).toEqual([rolesOf("111"), rolesOf("222")])
+        }),
+      )
+    },
+  )
+
+  it.each([
+    ["is emptied", "", { _tag: "Waiting", on: ["Account"] }],
+    ["becomes one that is hidden", "<redacted>", { _tag: "Unavailable" }],
+  ] as const)("is not given once the parent %s", (_, account, reply) => {
+    const { gate, script } = slowUnder111()
+    return withPage(script, ({ asks, calls, signIn, type }) =>
+      Effect.gen(function* () {
+        yield* signIn
+        yield* type({ Account: "111" })
+        const asked = yield* Effect.forkChild(asks("RoleOf"))
+        yield* settle
+        yield* type({ Account: account })
+        yield* Deferred.succeed(gate, undefined)
+        expect(yield* Fiber.join(asked)).toMatchObject(reply)
+        expect(listCalls(calls)).toEqual([rolesOf("111")])
+      }),
+    )
+  })
+
+  it("is given with no second read where the parent changed back", () => {
+    const { gate, script } = slowUnder111()
+    return withPage(script, ({ asks, calls, signIn, type }) =>
+      Effect.gen(function* () {
+        yield* signIn
+        yield* type({ Account: "111" })
+        const asked = yield* Effect.forkChild(asks("RoleOf"))
+        yield* settle
+        yield* type({ Account: "222" })
+        yield* type({ Account: "111" })
+        yield* Deferred.succeed(gate, undefined)
+        expect(yield* Fiber.join(asked)).toEqual(items(["of-111", "of-111"]))
+        expect(listCalls(calls)).toEqual([rolesOf("111")])
+      }),
+    )
+  })
+
+  it("is read under the new login's own account where the login moves to another", () => {
+    const gate = Deferred.makeUnsafe<void>()
+    let at = "111"
+    const script: ScriptedProvider = {
+      ...signedInAt("111"),
+      select: ({ account }) =>
+        Effect.sync(() => {
+          at = account ?? at
+          return identityAt(at)
+        }),
+      env: Effect.sync(() => envOf({ account: at })),
+      targets: (level, parent) =>
+        level === "account"
+          ? Effect.succeed(ACCOUNTS)
+          : Effect.as(
+              Option.getOrNull(parent) === "111" ? Deferred.await(gate) : Effect.void,
+              [{ id: `of-${Option.getOrNull(parent)}`, name: "" }],
+            ),
+    }
+    return withPage(
+      script,
+      ({ act, asks, calls, signIn, until }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          const asked = yield* Effect.forkChild(asks("Role"))
+          yield* settle
+          yield* act({ _tag: "ChangeTarget", level: "account" })
+          yield* until("ChoosingTarget")
+          yield* act({ _tag: "ChooseTarget", level: "account", id: "222" })
+          yield* until("ChoosingTarget")
+          yield* act({ _tag: "ChooseTarget", level: "role", id: "of-222" })
+          yield* until("Ready")
+          yield* Deferred.succeed(gate, undefined)
+          expect(yield* Fiber.join(asked)).toEqual(items(["of-222", "of-222"]))
+          expect(listCalls(calls).filter(([, level]) => level === "role")).toEqual([
+            rolesOf("111"),
+            rolesOf("222"),
+          ])
+        }),
+      {
+        page: pageOf([
+          {
+            name: "Role",
+            type: "string",
+            suggest: suggests("role", { parent: "{{ .outputs.cloud.account }}" }),
+          },
+        ]),
+      },
+    )
+  })
+
+  it("is read again under a default that another run of a block renders anew", () => {
+    const { gate, script } = slowUnder111()
+    let runs = 0
+    const ids = defineTask({
+      ...keys,
+      name: "Ids",
+      outputs: () => ({ account: { sensitive: false } }),
+      run: () =>
+        Stream.sync(() => ({
+          _tag: "Output" as const,
+          key: "account",
+          value: runs++ === 0 ? "111" : "222",
+        })),
+    })
+    return withPage(
+      script,
+      ({ asks, calls, run, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          yield* run("ids")
+          yield* settle
+          const asked = yield* Effect.forkChild(asks("RoleOf"))
+          yield* settle
+          yield* run("ids")
+          yield* settle
+          yield* Deferred.succeed(gate, undefined)
+          expect(yield* Fiber.join(asked)).toEqual(items(["of-222", "of-222"]))
+          expect(listCalls(calls)).toEqual([rolesOf("111"), rolesOf("222")])
+        }),
+      {
+        registry: { ...registry, Ids: ids } as typeof registry,
+        page: `<Ids id="ids" />\n\n${pageOf([
+          { name: "Account", type: "string", default: "{{ .outputs.ids.account }}" },
+          {
+            name: "RoleOf",
+            type: "string",
+            suggest: suggests("role", { parent: "{{ .Account }}" }),
+          },
+        ])}`,
+      },
+    )
+  })
+
+  it("still reads its parent from its own form once a reload has moved its block", () => {
+    const { gate, script } = slowUnder111()
+    return withPage(script, ({ asks, save, signIn, type }) =>
+      Effect.gen(function* () {
+        yield* signIn
+        yield* type({ Account: "111" })
+        const asked = yield* Effect.forkChild(asks("RoleOf"))
+        yield* settle
+        yield* save(`<Keys id="first" />\n\n${PAGE}`)
+        yield* Deferred.succeed(gate, undefined)
+        expect(yield* Fiber.join(asked)).toEqual(items(["of-111", "of-111"]))
+      }),
+    )
+  })
 })

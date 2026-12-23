@@ -62,11 +62,13 @@ interface ListAsk {
   readonly name: string
   readonly list: SuggestList
   readonly lists: Suggests["lists"]
-  readonly parent: Option.Option<Held<string>>
+  readonly parent: () => Parent
   readonly value: "id" | "name"
   readonly query: string
   readonly refresh: boolean
 }
+
+type Parent = Held<string> | { readonly waitsFor: string } | undefined
 
 const keyOf = (list: string, parent: Option.Option<string>): string =>
   JSON.stringify([list, Option.getOrNull(parent)])
@@ -224,7 +226,11 @@ const visibleText = (held: Held<string>): Option.Option<string> => {
   return seen._tag === "Shown" ? Option.some(seen.value) : Option.none()
 }
 
-const parentOf = ({ identity }: Login, { list, parent }: ListAsk): Option.Option<string> =>
+const parentOf = (
+  { identity }: Login,
+  { list }: ListAsk,
+  parent: Option.Option<Held<string>>,
+): Option.Option<string> =>
   Option.orElse(Option.flatMap(parent, visibleText), () =>
     list.from === "targets" && list.under !== undefined
       ? Option.fromNullishOr(identity.targets[list.under]?.id)
@@ -246,6 +252,17 @@ const levelWithNone = ({ info, identity }: Login, { list, lists }: ListAsk): str
     ? (info.levels.find(({ name }) => name === level)?.label ?? level)
     : undefined
 }
+
+/** An ask that comes to read under something else while it waits starts over. */
+const readUnder = (login: Login, ask: ListAsk, parent: Parent): string =>
+  JSON.stringify(
+    parent !== undefined && "waitsFor" in parent
+      ? parent
+      : [
+          parent === undefined ? null : visible(parent),
+          Option.getOrNull(parentOf(login, ask, Option.fromUndefinedOr(parent))),
+        ],
+  )
 
 // A longer one can outgrow a plugin's request, which ends its session.
 const tooLong = (held: Held<string>): boolean =>
@@ -301,12 +318,17 @@ export function makeSuggestions(scope: Scope.Scope) {
     for (let refresh = ask.refresh; ; refresh = false) {
       const at = login()
       if (at === undefined) return { _tag: "SignIn", block: ask.block }
-      if (Option.exists(ask.parent, (held) => isHidden(held, at)))
+      const written = ask.parent()
+      if (written !== undefined && "waitsFor" in written)
+        return { _tag: "Waiting", on: [written.waitsFor] }
+      const held = Option.fromUndefinedOr(written)
+      if (Option.exists(held, (value) => isHidden(value, at)))
         return {
           _tag: "Unavailable",
           message: "The value this list is read under is hidden, so nothing is listed.",
         }
-      const parent = parentOf(at, ask)
+      const under = readUnder(at, ask, written)
+      const parent = parentOf(at, ask, held)
       const call = callOf(at, ask, parent)
       if (call === undefined) return { _tag: "NotOffered" }
       const unchosen = levelWithNone(at, ask)
@@ -315,7 +337,7 @@ export function makeSuggestions(scope: Scope.Scope) {
           _tag: "Unavailable",
           message: at.words(`The sign-in's ${unchosen} is None, so nothing is listed.`),
         }
-      if (Option.exists(ask.parent, tooLong))
+      if (Option.exists(held, tooLong))
         return { _tag: "Unavailable", message: CHOICE_PARENT_TOO_LONG }
       const now = yield* Clock.currentTimeMillis
       const key = keyOf(ask.name, parent)
@@ -326,7 +348,7 @@ export function makeSuggestions(scope: Scope.Scope) {
       if (asked === "busy") return "busy"
       const read = asked.read ?? (yield* Deferred.await(asked.answer))
       const after = login()
-      if (after?.lists !== at.lists) continue
+      if (after?.lists !== at.lists || readUnder(after, ask, ask.parent()) !== under) continue
       if (read._tag === "Refused")
         return asksSignIn(read.error.kind)
           ? { _tag: "SignIn", block: ask.block }

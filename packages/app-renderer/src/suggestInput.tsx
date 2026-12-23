@@ -18,6 +18,7 @@ import { Popover, PopoverAnchor, PopoverContent } from "@runbooks/ui/popover"
 import { ignoreStillPointer } from "@runbooks/ui/still-pointer"
 import { type Said, StatusRegion } from "./announced.tsx"
 import { goToBlock, PagesContext } from "./blockLink.tsx"
+import { useListBasis } from "./following.ts"
 import { ignoreHeldKey } from "./heldKey.ts"
 import { ScriptText } from "./scriptText.tsx"
 import type { Suggested } from "./suggest.ts"
@@ -44,6 +45,8 @@ type Row = { readonly _tag: "Item"; readonly item: Item } | { readonly _tag: "Re
 
 export interface Suggesting {
   readonly name: string
+  readonly field: string
+  readonly signIn: string
   readonly ask: (query: string, refresh: boolean) => Effect.Effect<Suggested>
   readonly onPage: ReadonlySet<string>
 }
@@ -162,7 +165,7 @@ function RowText({ row }: { readonly row: Row }): ReactNode {
 }
 
 export function SuggestInput({
-  suggesting: { name, ask, onPage },
+  suggesting: { name, field: fieldName, signIn, ask, onPage },
   chosen,
   stays = false,
   onText,
@@ -189,6 +192,19 @@ export function SuggestInput({
   const [place, setPlace] = useState<ReturnType<typeof placeAt>>()
   const field = useRef<HTMLInputElement>(null)
   const away = useRef(false)
+
+  const basis = useListBasis(asked !== undefined, fieldName, signIn)
+  const [readUnder, setReadUnder] = useState(basis)
+  // While it renders, so that no row of a list read under something else can be picked.
+  if (basis !== readUnder) {
+    setReadUnder(basis)
+    if (basis !== "" && readUnder !== "" && asked !== undefined) {
+      setAsked({ query: asked.query })
+      setGiven(undefined)
+      setMark(undefined)
+      setSlow(true)
+    }
+  }
 
   const answer = useEffectEvent(({ query, typed, refresh }: Asked) =>
     Effect.gen(function* () {

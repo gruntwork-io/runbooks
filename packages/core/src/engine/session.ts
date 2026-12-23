@@ -7937,16 +7937,19 @@ const openSession = Effect.fnUntraced(function* (
           return at === undefined ? undefined : credentials.login(at)
         }
         if (list === undefined || login() === undefined) return { _tag: "SignIn", block: from }
-        const parent = suggest.parent === undefined ? undefined : parentRead(slot, suggest.parent)
-        if (parent !== undefined && "waitsFor" in parent)
-          return { _tag: "Waiting", on: [parent.waitsFor] }
+        const parent = () => {
+          if (suggest.parent === undefined) return undefined
+          // A Reload while a list is read can move the block, or take it away.
+          const now = slots.find((each) => each.id === slot.id)
+          return now === undefined ? { waitsFor: suggest.parent } : parentRead(now, suggest.parent)
+        }
         const answer = yield* Effect.timeoutOption(
           suggestions(login, {
             block: from,
             name: suggest.list,
             list,
             lists: suggests?.lists ?? {},
-            parent: Option.fromUndefinedOr(parent),
+            parent,
             value: suggest.value,
             query,
             refresh: refresh === true,
