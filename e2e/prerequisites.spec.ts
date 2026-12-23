@@ -128,11 +128,8 @@ test.describe("Prerequisites in the window", () => {
     expect(listBefore).not.toBeNull()
     await before.getByRole("button", CHECK).click()
     await expect(before.locator(".block-status")).toHaveText(
-      "Failed: Tools to install or update: runbooks-demo-tool.",
+      "Install or update the tools marked below, then check again.",
     )
-    await expect(
-      before.getByText("Install or update the tools marked below, then check again."),
-    ).toBeVisible()
     const demo = before.locator('[data-testid="tool-runbooks-demo-tool"]')
     await expect(demo).toHaveAttribute("data-status", "missing")
     await expect(demo).toContainText("Not found on PATH.")
@@ -193,7 +190,7 @@ test.describe("Prerequisites in the window", () => {
 
     await broken.getByRole("button", CHECK).click()
     await expect(broken.locator(".block-status")).toHaveText(
-      "Failed: Tools to install or update: runbooks-demo-tool.",
+      "Install or update the tools marked below, then check again.",
     )
     await expect(broken.locator('[data-testid="tool-runbooks-demo-tool"]')).toHaveAttribute(
       "data-status",
@@ -247,6 +244,9 @@ test.describe("Prerequisites in the window", () => {
     const optionalTool = view.locator('[data-testid="tool-runbooks-e2e-optional-tool"]')
     const standInHint = view.locator('[data-testid="install-runbooks-e2e-stand-in"]')
     const seen = await recordLayouts(block)
+    const status = block.locator(".block-status")
+    const colorOfMark = (tool: Locator) =>
+      tool.locator("svg").evaluate((mark) => getComputedStyle(mark).color)
 
     await block.getByRole("button", CHECK).click()
     await expect(block).toHaveAttribute("data-status", "Failed")
@@ -254,6 +254,7 @@ test.describe("Prerequisites in the window", () => {
     await expect(standInTool).toContainText("1.0.0 at ")
     await expect(standInHint).toBeVisible()
     await expect(optionalTool).toHaveAttribute("data-status", "missing")
+    await expect(status).toHaveCSS("color", await colorOfMark(standInTool))
 
     answer("2.1.0")
     await block.getByRole("button", AGAIN).click()
@@ -263,6 +264,7 @@ test.describe("Prerequisites in the window", () => {
     await expect(standInTool).toContainText("2.1.0 at ")
     await expect(standInHint).toBeHidden()
     await expect(optionalTool).toHaveAttribute("data-status", "missing")
+    await expect(status).toHaveCSS("color", await colorOfMark(optionalTool))
 
     const { layouts, messages } = await seen()
     expect(messages).toEqual(

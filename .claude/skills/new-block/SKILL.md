@@ -62,7 +62,7 @@ Each file a block may have, and the block that shows it best:
 
 `name` is the tag. `since` is the release after the latest one `gh release list --limit 1` prints.
 
-A task's buttons take their words from its `labels` (`TaskLabels` in `blocks/core/contract.ts`): `run` and `running` where "Run" doesn't say what it does, and `reset` for a button that sends the engine's reset once a run has ended, as Command's "Reset" and GitClone's "Clone again". The window draws a reset only where the block names one; with none, only an agent or the CLI can reset it. Name one where a person needs to start over, and always for a task with `staysDone`: once it passes it offers no run until a reset, so without one its person has no way back. "every task a pass leaves done" in `blocks/index.test.ts` fails a task in your testdata that stays done and names none.
+A task's buttons take their words from its `labels` (`TaskLabels` in `blocks/core/contract.ts`): `run` and `running` where "Run" doesn't say what it does (`running` ends in no dots: the window adds them), `done`, `warning` and `failure` where its status line should say more than "Done", "Done, with warnings" or the failure's message, and `reset` for a button that sends the engine's reset once a run has ended, as Command's "Reset" and GitClone's "Clone again". The window draws a reset only where the block names one; with none, only an agent or the CLI can reset it. Name one where a person needs to start over, and always for a task with `staysDone`: once it passes it offers no run until a reset, so without one its person has no way back. "every task a pass leaves done" in `blocks/index.test.ts` fails a task in your testdata that stays done and names none.
 
 Check:
 

@@ -26,6 +26,8 @@ export const TaskLabels = Schema.Struct({
   running: Schema.String,
   again: Schema.optionalKey(Schema.String),
   done: Schema.optionalKey(Schema.String),
+  warning: Schema.optionalKey(Schema.String),
+  failure: Schema.optionalKey(Schema.String),
   size: Schema.optionalKey(Schema.Literal("default")),
   reset: Schema.optionalKey(Schema.String),
 })
@@ -276,6 +278,7 @@ export type CredentialFailure = typeof CredentialFailure.Type
 export class TaskFailed extends Schema.TaggedError<TaskFailed>()("TaskFailed", {
   message: Schema.String,
   exitCode: Schema.optionalKey(Schema.Int),
+  verdict: Schema.optionalKey(Schema.Literal(true)),
   credential: Schema.optionalKey(CredentialFailure),
 }) {}
 
