@@ -1399,6 +1399,7 @@ export const Settings = Schema.Struct({
   agentAccess: Schema.Boolean,
   confirmAgentRuns: Schema.Boolean,
   hiddenInRunbooks: HiddenInRunbooks,
+  zoom: Schema.Finite,
 })
 export type Settings = typeof Settings.Type
 
@@ -2457,6 +2458,9 @@ export const APP_COMMANDS = [
   "chooseCustomCa",
   "closeRunbook",
   "reloadRunbook",
+  "zoomIn",
+  "zoomOut",
+  "actualSize",
 ] as const
 export const AppCommand = Schema.Literals(APP_COMMANDS)
 export type AppCommand = typeof AppCommand.Type

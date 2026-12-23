@@ -98,16 +98,12 @@ test.describe("the Menu and the palette's commands", () => {
       ({ Menu }) => {
         const view = Menu.getApplicationMenu()?.items.find((each) => each.label === "View")
         const found = view?.submenu?.items.find((each) => each.label === "Actual Size")
-        const accelerated = found as unknown as { getDefaultRoleAccelerator: () => string }
-        return {
-          role: found?.role?.toLowerCase(),
-          accelerator: accelerated.getDefaultRoleAccelerator(),
-        }
+        return { role: found?.role, accelerator: found?.accelerator }
       },
       undefined,
     )
-    expect(item.role).toBe("resetzoom")
-    expect(item.accelerator).toBe("CommandOrControl+0")
+    expect(item.role).toBeFalsy()
+    expect(item.accelerator).toBe("CmdOrCtrl+0")
 
     await clickMenuItem(app, ["View", "Zoom In"])
     await expect.poll(zoom).toBeGreaterThan(0)

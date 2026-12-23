@@ -7,6 +7,7 @@ export function Logo({ className }: { readonly className: "app-logo" | "welcome-
       width="1124"
       height="256"
       viewBox="0 0 1124 256"
+      preserveAspectRatio={className === "app-logo" ? "xMinYMid slice" : undefined}
       fill="none"
     >
       <path

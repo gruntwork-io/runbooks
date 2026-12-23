@@ -12,4 +12,5 @@ export const SETTINGS: Settings = {
   agentAccess: false,
   confirmAgentRuns: true,
   hiddenInRunbooks: [],
+  zoom: 0,
 }

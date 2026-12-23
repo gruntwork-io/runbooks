@@ -9,12 +9,15 @@ import {
   type LucideIcon,
   Monitor,
   Moon,
+  Scan,
   Search as SearchIcon,
   Settings2,
   SquareTerminal,
   Sun,
   User,
   Zap,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react"
 import {
   DOCS_URL,
@@ -31,7 +34,7 @@ import { logsCommands, type SessionLogs } from "../logs/commands.ts"
 import type { PageMoves } from "../pages.tsx"
 import type { SessionRequests } from "../sessions/requests.ts"
 import { sessionCommands } from "../sessions/windowCommands.ts"
-import { systemCommands } from "../system/commands.ts"
+import { sendAppCommand, systemCommands } from "../system/commands.ts"
 import { type SessionTrust, trustCommands } from "../trustCommands.ts"
 import type { Section } from "./sections.ts"
 import { shortcutOf } from "./shortcut.ts"
@@ -115,6 +118,7 @@ export interface Published {
 export interface CommandWindow extends Published {
   readonly engine: EngineClient
   readonly settings: Settings | undefined
+  readonly zoomPercent: number
   readonly changeSettings: (changes: SettingsChange) => void
   readonly setPalette: (open: boolean) => void
   readonly togglePalette: () => void
@@ -287,6 +291,43 @@ const findCommands: CommandSource = ({ navigation }) => {
   return runbookOpen ? [open, ...moves, typed] : [open, ...moves]
 }
 
+const ZOOMS = [
+  {
+    command: "zoomIn",
+    label: "Zoom In",
+    icon: ZoomIn,
+    keywords: ["zoom", "text size", "bigger", "larger"],
+    key: "+",
+  },
+  {
+    command: "zoomOut",
+    label: "Zoom Out",
+    icon: ZoomOut,
+    keywords: ["zoom", "text size", "smaller"],
+    key: "-",
+  },
+  {
+    command: "actualSize",
+    label: "Actual Size",
+    icon: Scan,
+    keywords: ["zoom", "text size", "100%", "reset", "normal"],
+    key: "0",
+  },
+] as const
+
+const zoomCommands: CommandSource = ({ engine, zoomPercent }) =>
+  ZOOMS.map(({ command, label, icon, keywords, key }): Action => ({
+    _tag: "Action",
+    id: command,
+    group: "Appearance",
+    label:
+      command === "actualSize" && zoomPercent !== 100 ? `${label} (now ${zoomPercent}%)` : label,
+    icon,
+    keywords,
+    shortcut: shortcutOf(key),
+    run: () => sendAppCommand(engine, command),
+  }))
+
 const appearanceCommands: CommandSource = ({ settings, changeSettings }) => [
   ...THEMES.map(({ value, name, icon, keywords }): Action => ({
     _tag: "Action",
@@ -360,6 +401,7 @@ export const COMMAND_SOURCES: ReadonlyArray<CommandSource> = [
   filesCommands,
   logsCommands,
   appearanceCommands,
+  zoomCommands,
   helpCommands,
   sessionCommands,
   trustCommands,

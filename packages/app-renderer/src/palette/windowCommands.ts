@@ -23,6 +23,7 @@ export interface WindowCommands {
   readonly openFromUrl: Store<boolean>
   readonly setOpenFromUrl: (open: boolean) => void
   readonly settings: SettingsStore
+  readonly zoomPercent: Store<number>
   readonly published: Store<Published>
   readonly publish: <K extends keyof Published>(key: K, value: Published[K]) => void
   readonly sessions: SessionRequests
@@ -31,6 +32,15 @@ export interface WindowCommands {
   readonly run: (id: string) => boolean
   readonly follow: () => () => void
 }
+
+declare global {
+  interface Window {
+    readonly pageZoom?: { readonly level: () => number }
+  }
+}
+
+const readZoomPercent = (): number =>
+  Math.round(1.2 ** (globalThis.window?.pageZoom?.level() ?? 0) * 100)
 
 export function makeWindowCommands(
   engine: EngineClient,
@@ -45,6 +55,7 @@ export function makeWindowCommands(
   }
   const openFromUrl = makeStore(false)
   const settings = makeSettingsStore(undefined)
+  const zoomPercent = makeStore(readZoomPercent())
   const published = makeStore<Published>({
     navigation: undefined,
     logs: undefined,
@@ -55,6 +66,7 @@ export function makeWindowCommands(
   const now = (): CommandWindow => ({
     engine,
     settings: settings.get(),
+    zoomPercent: zoomPercent.get(),
     changeSettings: (changes) => {
       Effect.runFork(
         engine
@@ -87,6 +99,7 @@ export function makeWindowCommands(
     openFromUrl,
     setOpenFromUrl: openFromUrl.set,
     settings,
+    zoomPercent,
     published,
     publish: (key, value) => published.set({ ...published.get(), [key]: value }),
     sessions,
@@ -100,7 +113,13 @@ export function makeWindowCommands(
     },
     follow: () => {
       const fiber = Effect.runFork(followSettings(engine, (next: Settings) => settings.set(next)))
-      return () => fiber.interruptUnsafe()
+      const readZoom = () => zoomPercent.set(readZoomPercent())
+      readZoom()
+      globalThis.window.addEventListener("resize", readZoom)
+      return () => {
+        globalThis.window.removeEventListener("resize", readZoom)
+        fiber.interruptUnsafe()
+      }
     },
   }
 }

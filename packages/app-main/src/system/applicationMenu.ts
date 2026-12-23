@@ -11,6 +11,7 @@ import type { CliActions } from "./cliInstallDialogs.ts"
 import { applicationMenu } from "./menu.ts"
 import { menuEntries } from "./menuEntries.ts"
 import { askToOpenRunbook, closeRunbook, rereadShownRunbook } from "./systemMenu.ts"
+import type { ZoomActions } from "./zoom.ts"
 
 export interface ApplicationMenuOptions {
   readonly window: BrowserWindow
@@ -19,6 +20,7 @@ export interface ApplicationMenuOptions {
   readonly log: (line: string) => void
   readonly cli: CliActions
   readonly recents: Pick<RecentChanges, "onChange">
+  readonly zoom: ZoomActions
 }
 
 export const runbookReloader = (
@@ -46,7 +48,7 @@ export const serveApplicationMenu = (
   options: ApplicationMenuOptions,
 ): Effect.Effect<void, never, Scope.Scope | EngineServed | Engine> =>
   Effect.gen(function* () {
-    const { window, later, openInBrowser, log, cli, recents } = options
+    const { window, later, openInBrowser, log, cli, recents, zoom } = options
     const client = yield* makeInProcessClient("person")
     const run = yield* FiberSet.makeRuntimePromise()
     const reload = () => {
@@ -72,7 +74,7 @@ export const serveApplicationMenu = (
       const template = applicationMenu(
         menuEntries(
           process.platform,
-          { openRunbook, closeRunbook: close, reloadRunbook, openInBrowser, ...cli },
+          { openRunbook, closeRunbook: close, reloadRunbook, openInBrowser, ...cli, ...zoom },
           {
             recent,
             openRecent: (target) =>

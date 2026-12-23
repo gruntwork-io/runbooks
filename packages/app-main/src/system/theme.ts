@@ -47,14 +47,23 @@ export function followWindowColors(
   window: ColoredWindow,
   nativeTheme: ThemeChanges,
   platform: NodeJS.Platform,
-): void {
+): (zoomFactor: number) => void {
+  let height = TITLE_BAR_HEIGHT
+  const redraw = () => {
+    if (platform !== "darwin") window.setTitleBarOverlay({ ...colorsOf(nativeTheme), height })
+  }
   const recolor = () => {
-    const colors = colorsOf(nativeTheme)
-    window.setBackgroundColor(colors.color)
-    if (platform !== "darwin") window.setTitleBarOverlay({ ...colors, height: TITLE_BAR_HEIGHT })
+    window.setBackgroundColor(colorsOf(nativeTheme).color)
+    redraw()
   }
   nativeTheme.on("updated", recolor)
   window.once("closed", () => nativeTheme.off("updated", recolor))
+  return (zoomFactor) => {
+    const next = Math.round(TITLE_BAR_HEIGHT * Math.min(zoomFactor, 1))
+    if (next === height) return
+    height = next
+    redraw()
+  }
 }
 
 export const serveTheme = (

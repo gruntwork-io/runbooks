@@ -70,7 +70,7 @@ export function SessionName({
             aria-label={`Rename session ${name}`}
             onClick={() => setEditing(true)}
           >
-            {name}
+            <span className="truncate">{name}</span>
             <Pencil aria-hidden />
           </button>
         </TooltipTrigger>

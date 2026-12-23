@@ -294,3 +294,77 @@ describe("the Header menu", () => {
     expect(focusedText()).not.toBe("Dark")
   })
 })
+
+describe("the zoom", () => {
+  afterEach(() => void delete (globalThis.window as { pageZoom?: unknown }).pageZoom)
+
+  const zoomedTo = (level: number) => {
+    Object.assign(globalThis.window, { pageZoom: { level: () => level } })
+    act(() => void globalThis.window.dispatchEvent(new globalThis.window.Event("resize")))
+  }
+
+  async function openMenu() {
+    const user = userEvent.setup()
+    await user.click(screen.getByRole("button", { name: "Menu" }))
+    return user
+  }
+
+  it("has no row in the Menu at 100%, and after Command Palette… one that says the zoom at any other", async () => {
+    await app()
+    const user = await openMenu()
+    expect(items().slice(0, 2)).toEqual(["Command Palette…Ctrl+K", "separator"])
+    await user.keyboard("{Escape}")
+    await settle()
+
+    zoomedTo(2)
+    await openMenu()
+    expect(items().slice(0, 3)).toEqual([
+      "Command Palette…Ctrl+K",
+      "Actual Size (now 144%)Ctrl+0",
+      "separator",
+    ])
+
+    zoomedTo(-3.5)
+    await settle()
+    expect(items()[1]).toBe("Actual Size (now 53%)Ctrl+0")
+  })
+
+  it("is set back by the Menu's row, once, with Enter held, and the Menu button has the focus", async () => {
+    const main = await app()
+    zoomedTo(2)
+    const user = await chooseWithHeldEnter("Actual Size (now 144%)Ctrl+0")
+    expect(repeatEnter()).toBe(false)
+    await settle()
+    await user.keyboard("{/Enter}")
+    expect(sent(main)).toEqual(["actualSize"])
+    expect(screen.queryByRole("menu")).toBeNull()
+    expect(focusedText()).toBe("Menu")
+  })
+
+  it.each([
+    ["zoom in", "zoomIn"],
+    ["smaller", "zoomOut"],
+    ["100%", "actualSize"],
+  ])("is in the command palette, found by %s", async (query, command) => {
+    const user = userEvent.setup()
+    const main = await app()
+    await user.click(screen.getByRole("button", { name: "Menu" }))
+    await user.click(screen.getByRole("menuitem", { name: "Command Palette…Ctrl+K" }))
+    await screen.findByRole("dialog", { name: "Command Palette" })
+    await settle()
+    await user.keyboard(`${query}{Enter}`)
+    await waitFor(() => expect(sent(main)).toEqual([command]))
+  })
+
+  it("is said by the palette's Actual Size while the palette is open", async () => {
+    await app()
+    const user = await openMenu()
+    await user.click(screen.getByRole("menuitem", { name: "Command Palette…Ctrl+K" }))
+    await screen.findByRole("dialog", { name: "Command Palette" })
+    const has = (text: string) =>
+      screen.queryAllByRole("option").some((option) => option.textContent === text)
+    expect(has("Actual SizeCtrl+0")).toBe(true)
+    zoomedTo(1)
+    expect(has("Actual Size (now 120%)Ctrl+0")).toBe(true)
+  })
+})

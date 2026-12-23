@@ -15,8 +15,9 @@ import {
 import { type Launch, waitToOpen } from "../launch.ts"
 import { RUNBOOK_EXTENSIONS } from "../runbookFile.ts"
 import type { MenuEntry } from "./menu.ts"
+import type { ZoomActions } from "./zoom.ts"
 
-export interface SystemActions {
+export interface SystemActions extends ZoomActions {
   readonly openRunbook: () => void
   readonly closeRunbook: () => void
   readonly reloadRunbook: (page: "cached" | "fresh") => void
@@ -139,9 +140,32 @@ export function systemMenu(platform: NodeJS.Platform, actions: SystemActions): M
       },
     },
     { menu: "View", section: "reload", item: { role: "toggleDevTools" } },
-    { menu: "View", section: "zoom", item: { role: "zoomIn" } },
-    { menu: "View", section: "zoom", item: { role: "zoomOut" } },
-    { menu: "View", section: "zoom", item: { role: "resetZoom" } },
+    // No roles: an item with a role ignores its click, and zooms whichever page has the focus.
+    {
+      menu: "View",
+      section: "zoom",
+      item: { label: "Zoom In", accelerator: "CmdOrCtrl+Plus", click: () => actions.zoomIn() },
+    },
+    {
+      menu: "View",
+      section: "zoom",
+      item: {
+        label: "Zoom In",
+        accelerator: "CmdOrCtrl+=",
+        visible: false,
+        click: () => actions.zoomIn(),
+      },
+    },
+    {
+      menu: "View",
+      section: "zoom",
+      item: { label: "Zoom Out", accelerator: "CmdOrCtrl+-", click: () => actions.zoomOut() },
+    },
+    {
+      menu: "View",
+      section: "zoom",
+      item: { label: "Actual Size", accelerator: "CmdOrCtrl+0", click: () => actions.actualSize() },
+    },
     { menu: "View", section: "screen", item: { role: "togglefullscreen" } },
     ...windowMenu,
     {

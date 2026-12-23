@@ -16,6 +16,9 @@ const noActions = {
   closeRunbook: () => {},
   reloadRunbook: () => {},
   openInBrowser: () => {},
+  zoomIn: () => {},
+  zoomOut: () => {},
+  actualSize: () => {},
 }
 
 function fileMenu(send: (command: WindowCommand) => void): MenuItemConstructorOptions[] {

@@ -279,6 +279,9 @@ describe("the palette's commands with no runbook open", () => {
       "For a file you changed: Always use the template's",
       "For a file you changed: Always use mine",
       "For a file you changed: Ask me",
+      "Zoom InCtrl++",
+      "Zoom OutCtrl+-",
+      "Actual SizeCtrl+0",
       "Install 'runbooks' Command in PATH",
       "Uninstall 'runbooks' Command from PATH…",
       "Open documentation",
@@ -300,7 +303,7 @@ describe("the palette's commands with no runbook open", () => {
       "Type a command or search…",
     )
 
-    await user.keyboard("zzzz")
+    await user.keyboard("qqqq")
     expect(options()).toEqual([])
     expect(screen.getByText("No matching commands.")).toBeDefined()
   })
