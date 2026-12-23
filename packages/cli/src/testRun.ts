@@ -568,7 +568,7 @@ const runBlock = (
           case "Stopped":
             return {
               actual: "fail",
-              message: `The run was stopped before it started: a ${reason.action} came while its sign-ins were checked.`,
+              message: `The block was stopped before it started, by a ${reason.action}.`,
               view,
             }
           case "AlreadyDone":
