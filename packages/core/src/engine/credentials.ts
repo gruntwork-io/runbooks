@@ -72,7 +72,16 @@ import {
 } from "../credential/heldRequest.ts"
 import { MAX_CHOICES, MAX_SIGN_IN_FIELD, MAX_TYPED_TARGET } from "../credential/provider.ts"
 import { CREDENTIAL_CALL_BOUNDS } from "../credential/plugin.ts"
-import { type ShownState, shownState } from "../credential/shownState.ts"
+import {
+  type Places,
+  fieldList,
+  newPlaces,
+  plainOrNumbered,
+  shownBeside,
+  shownIds,
+  type ShownState,
+  shownState,
+} from "../credential/shownState.ts"
 import { stateDirOf } from "../credential/stateDir.ts"
 import { cutText } from "../cut-text.ts"
 import { confirmsDetected, TRANSITIONS, withWords } from "./credentialMachine.ts"
@@ -182,6 +191,8 @@ interface Opened {
   readonly info: ProviderInfo
   readonly methods: ReadonlyArray<MethodView>
   readonly scope: Scope.Closeable
+  /** The secrets this provider was given, which its words may repeat for as long as it is open. */
+  readonly given: Set<string>
 }
 
 type Choosing =
@@ -395,9 +406,14 @@ const givesOwnField = (
       info.methods.some((other) => !other.fields.some((field) => field.name === name)),
   )
 
-const methodViews = (info: ProviderInfo, held: HeldRequest): ReadonlyArray<MethodView> => {
+const methodViews = (
+  info: ProviderInfo,
+  held: HeldRequest,
+  places: Places,
+): ReadonlyArray<MethodView> => {
   const request = maskRequest(held)
-  return offeredOf(info, revealRequest(held)).map((method) => {
+  const revealed = revealRequest(held)
+  return offeredOf(info, revealed).map((method) => {
     const { unavailable, ...usable } = method
     const shown = new Set(method.fields.filter((field) => !field.secret).map((field) => field.name))
     const given = Object.hasOwn(request.methodDefaults, method.name)
@@ -410,10 +426,27 @@ const methodViews = (info: ProviderInfo, held: HeldRequest): ReadonlyArray<Metho
     const stands =
       unavailable !== undefined &&
       !(unavailable.kind === "notConfigured" && givesOwnField(info, method, given))
+    const reals = Object.hasOwn(revealed.methodDefaults, method.name)
+      ? revealed.methodDefaults[method.name]
+      : undefined
     return {
       ...usable,
       ...(stands ? { unavailable } : {}),
-      defaults: Object.fromEntries(Object.entries(given ?? {}).filter(([name]) => shown.has(name))),
+      defaults: Object.fromEntries(
+        Object.entries(given ?? {})
+          .filter(([name]) => shown.has(name))
+          .map(([name, masked]) => {
+            const listed = method.fields.some(
+              (field) => field.name === name && field.choices !== undefined,
+            )
+            const real = reals?.[name]
+            if (real === undefined || real === masked) return [name, masked]
+            // `shownState` hides a choice field's real default, as the text its choice is shown as.
+            if (listed) return [name, real]
+            // A typed field's default is sent back as shown, so its text stands for one value too.
+            return [name, plainOrNumbered(masked, real, fieldList(method.name, name), places)]
+          }),
+      ),
       ...(look === undefined ? {} : { look: lookView(look, method) }),
     }
   })
@@ -473,58 +506,78 @@ const defaultsOf = (request: CredentialRequest, method: MethodView) =>
 
 type Filled = Readonly<Record<string, string>>
 
+/** The id `text` is shown for. A caller takes a `text` that is itself one of `ids` first. */
 const shownAs = (
-  reals: ReadonlyArray<string>,
   hide: (text: string) => string,
-  sent: string,
-): ReadonlyArray<string> =>
-  reals.includes(sent)
-    ? []
-    : Arr.dedupe(reals.filter((real) => hide(real) !== real && hide(real) === sent))
+  places: Places,
+  list: string,
+  ids: ReadonlyArray<string>,
+  text: string,
+): string | undefined => ids[shownIds(hide, places, list, ids).indexOf(text)]
+
+const GONE = {
+  choice: "stands for none of its choices now. Choose one again.",
+  default: "is not its default now. Send the one shown, or type a value.",
+  value: "stands for no value now. Type a value.",
+}
 
 type SignInFields =
   | { readonly fields: Fields }
-  | { readonly alike: { readonly label: string; readonly shown: string; readonly count: number } }
+  | {
+      readonly gone: {
+        readonly label: string
+        readonly sent: string
+        readonly why: keyof typeof GONE
+      }
+    }
 
-/** A field sent back as the masked text of a default or choice stands for the real one; choices that show alike are not told apart. */
+/** A field sent back as the text a default or choice is shown as stands for that value. */
 const signInFields = (
   method: MethodView,
   held: HeldRequest,
   given: Fields,
   filled: Filled,
   hide: (text: string) => string,
+  places: Places,
 ): SignInFields => {
   const defaults = defaultsOf(revealRequest(held), method)
   const shown = defaultsOf(maskRequest(held), method)
   const typed: Array<[string, Fields[string]]> = []
   for (const [name, value] of Object.entries(given)) {
     const sent = Redacted.value(value)
-    const [fill] = shownAs(
-      Object.entries(filled).flatMap(([field, real]) => (field === name ? [real] : [])),
-      hide,
-      sent,
-    )
-    if (fill !== undefined) {
+    const field = method.fields.find((each) => each.name === name)
+    const choices =
+      field === undefined || field.secret ? undefined : field.choices?.map((each) => each.value)
+    const listed = choices ?? []
+    const list = fieldList(method.name, name)
+    const fill = Object.hasOwn(filled, name) ? filled[name] : undefined
+    if (
+      fill !== undefined &&
+      !listed.includes(sent) &&
+      shownBeside(hide, places, list, listed, fill) === sent
+    ) {
       typed.push([name, Redacted.make(fill)])
       continue
     }
     if (
+      choices === undefined &&
       defaults?.[name] !== undefined &&
       defaults[name] !== shown?.[name] &&
-      sent === shown?.[name]
+      sent === method.defaults[name]
     )
       continue
-    const field = method.fields.find((each) => each.name === name)
-    const [real, ...others] = shownAs(
-      field === undefined || field.secret
-        ? []
-        : (field.choices ?? []).map((choice) => choice.value),
-      hide,
-      sent,
-    )
-    if (real === undefined) typed.push([name, value])
-    else if (others.length === 0) typed.push([name, Redacted.make(real)])
-    else return { alike: { label: field?.label ?? name, shown: sent, count: others.length + 1 } }
+    const real = listed.includes(sent) ? sent : shownAs(hide, places, list, listed, sent)
+    if (real !== undefined) typed.push([name, Redacted.make(real)])
+    else if (
+      sent.includes(MASK) &&
+      (field?.secret === true
+        ? defaults?.[name] !== shown?.[name] && sent === shown?.[name]
+        : choices !== undefined || fill !== undefined || sent !== defaults?.[name])
+    ) {
+      const why =
+        choices !== undefined ? "choice" : (fill ?? method.defaults[name]) ? "default" : "value"
+      return { gone: { label: field?.label ?? name, sent, why } }
+    } else typed.push([name, value])
   }
   return {
     fields: {
@@ -1049,6 +1102,13 @@ const sensitiveOutputValues = (outputs: ReadonlyMap<string, Held<string>>): Read
     held.sensitive && reveal(held) !== "" ? [reveal(held)] : [],
   )
 
+const sensitiveSourceValues = (values: {
+  readonly [name: string]: SourceValue
+}): ReadonlyArray<string> =>
+  Object.values(values).flatMap(({ value, secret }) =>
+    secret && Redacted.value(value) !== "" ? [Redacted.value(value)] : [],
+  )
+
 const CHOICE_GONE = "What you had chosen is gone from the sign-in: choose again."
 
 const SIGNED_IN_ALREADY = "The sign-in to it finished, and the plugin asks for it again."
@@ -1108,6 +1168,13 @@ export function makeCredentials(
   host: CredentialHost,
 ): Credentials {
   let slots = first
+  // Kept for the session: a block that starts over must not give a shown text to another value.
+  const tables = new Map<string, Places>()
+  const placesOf = ({ slot }: Credential): Places => {
+    const places = tables.get(slot.id) ?? newPlaces()
+    tables.set(slot.id, places)
+    return places
+  }
   const fresh = (slot: CredentialSlot, request?: HeldRequest): Credential => ({
     slot,
     request,
@@ -1149,6 +1216,11 @@ export function makeCredentials(
     return credential.request
   }
 
+  const readValuesOf = (credential: Credential): ReadonlyArray<string> => [
+    ...host.secretsRead(credential.slot.id),
+    ...(credential.request === undefined ? [] : sensitiveValuesOf(credential.request)),
+  ]
+
   const secretsOf = (credential: Credential): ReadonlyArray<string> => [
     ...secretValues(
       Object.fromEntries(
@@ -1159,8 +1231,7 @@ export function makeCredentials(
       ),
     ),
     ...host.secrets.map((secret) => Redacted.value(secret)),
-    ...host.secretsRead(credential.slot.id),
-    ...(credential.request === undefined ? [] : sensitiveValuesOf(credential.request)),
+    ...readValuesOf(credential),
   ]
 
   const liveSourceSecretsOf = (credential: Credential): ReadonlyArray<string> =>
@@ -1176,25 +1247,76 @@ export function makeCredentials(
     ...liveSourceSecretsOf(credential),
   ]
 
+  const showsAny = (
+    states: ReadonlyArray<CredentialState | undefined>,
+    values: ReadonlyArray<string>,
+  ): boolean =>
+    states.some(
+      (each) =>
+        each !== undefined &&
+        JSON.stringify(shownState(each, values)) !== JSON.stringify(shownState(each, [])),
+    )
+
+  const shownWith = ({
+    state,
+    choices,
+  }: Credential): ReadonlyArray<CredentialState | undefined> => [
+    state,
+    { _tag: "SignedOut", methods: [], choices },
+  ]
+
   const dropSourceSecrets = (credential: Credential) => {
-    const { state, choices } = credential
-    const held: ReadonlyArray<CredentialState> = [
-      ...(state === undefined ? [] : [state]),
-      { _tag: "SignedOut", methods: [], choices },
-    ]
-    const shows = (value: string) =>
-      held.some(
-        (each) =>
-          JSON.stringify(shownState(each, [value])) !== JSON.stringify(shownState(each, [])),
-      )
-    credential.sourceSecrets = new Set(Array.from(credential.sourceSecrets).filter(shows))
+    const states = shownWith(credential)
+    credential.sourceSecrets = new Set(
+      Array.from(credential.sourceSecrets).filter((value) => showsAny(states, [value])),
+    )
   }
 
+  const keepShownValues = (credential: Credential) => {
+    const { sourceSecrets } = credential
+    const unkept = [...readValuesOf(credential), ...liveSourceSecretsOf(credential)].filter(
+      (value) => !sourceSecrets.has(value),
+    )
+    if (unkept.length === 0) return
+    const states = shownWith(credential)
+    if (!showsAny(states, unkept)) return
+    const shown = unkept.filter((value) => showsAny(states, [value]))
+    credential.sourceSecrets = new Set([...sourceSecrets, ...shown])
+  }
+
+  const givenTo = (credential: Credential): ReadonlyArray<string> =>
+    Option.isSome(credential.opened) ? Array.from(credential.opened.value.given) : []
+
+  const give = (opened: Opened, values: ReadonlyArray<string>) => {
+    for (const value of values) opened.given.add(value)
+  }
+
+  /** The way out for an open provider: the choices it listed can stay after its `given` is gone. */
+  const replaceOpened = (credential: Credential, next: Option.Option<Opened>) => {
+    const { opened } = credential
+    const choices = shownWith(credential).slice(1)
+    credential.sourceSecrets = new Set([
+      ...credential.sourceSecrets,
+      ...givenTo(credential).filter((value) => showsAny(choices, [value])),
+    ])
+    credential.opened = next
+    return opened
+  }
+
+  // A value a provider is given is masked only if it is here: read from the request or a source
+  // block (`readValuesOf`, `sourceSecrets`), or else recorded with `give` before the call.
+  // Replace an open provider only through `replaceOpened`, which keeps what still shows.
   const heldValuesOf = (credential: Credential): ReadonlyArray<string> => [
-    ...host.secretsRead(credential.slot.id),
-    ...(credential.request === undefined ? [] : sensitiveValuesOf(credential.request)),
+    ...readValuesOf(credential),
     ...sourceSecretsOf(credential),
+    ...givenTo(credential),
   ]
+
+  const savedSecretsOf = (credential: Credential): ReadonlySet<string> =>
+    new Set([
+      ...credential.sourceSecrets,
+      ...givenTo(credential).filter((value) => showsAny([credential.state], [value])),
+    ])
 
   const maskerOf = (credential: Credential) => redactor(heldValuesOf(credential), { mark: MASK })
 
@@ -1204,41 +1326,34 @@ export function makeCredentials(
     return (text) => rest(held(text))
   }
 
-  const offeredIds = (credential: Credential): ReadonlyMap<string, ReadonlyArray<string>> => {
+  /** The ids a client was shown at a level, which it sends one back from. */
+  const offeredIds = (
+    credential: Credential,
+    action: CredentialAction["_tag"],
+    level: string,
+  ): ReadonlyArray<string> => {
     const { state } = credential
-    const offered = new Map<string, ReadonlyArray<string>>()
-    const choices =
-      state?._tag === "Switching" || state?._tag === "SignedOut" ? (state.choices ?? []) : []
-    for (const { level, options } of credential.choices.concat(choices))
-      offered.set(level.name, (offered.get(level.name) ?? []).concat(options.map(({ id }) => id)))
     if (state?._tag === "ChoosingTarget") {
-      offered.set(state.level.name, [
-        ...(offered.get(state.level.name) ?? []),
-        ...state.options.map(({ id }) => id),
-        ...(state.needsSignIn === undefined ? [] : [state.needsSignIn.id]),
-      ])
+      if (level !== state.level.name) return []
+      if (action !== "SignInTo") return state.options.map(({ id }) => id)
+      return state.needsSignIn === undefined ? [] : [state.needsSignIn.id]
     }
-    return offered
+    const choices = state?._tag === "Switching" ? state.choices : credential.choices
+    return choices.find((choice) => choice.level.name === level)?.options.map(({ id }) => id) ?? []
   }
 
   const unmaskedId = (
-    offered: ReadonlyMap<string, ReadonlyArray<string>>,
-    hide: (text: string) => string,
+    credential: Credential,
     level: string,
+    ids: ReadonlyArray<string>,
+    hide: (text: string) => string,
     id: string,
-  ): string => {
-    const ids = offered.get(level) ?? []
-    if (ids.includes(id)) return id
-    const named = Array.from(
-      new Set(ids.filter((each) => hide(each) !== each && hide(each) === id)),
-    )
-    return named.length === 1 ? (named[0] ?? id) : id
-  }
+  ): string => (ids.includes(id) ? id : (shownAs(hide, placesOf(credential), level, ids, id) ?? id))
 
   const unmaskedAction = (credential: Credential, action: CredentialAction): CredentialAction => {
-    const offered = offeredIds(credential)
     const hide = maskerOf(credential)
-    const real = (level: string, id: string) => unmaskedId(offered, hide, level, id)
+    const real = (level: string, id: string) =>
+      unmaskedId(credential, level, offeredIds(credential, action._tag, level), hide, id)
     const targets = (given: Readonly<Record<string, string>>) =>
       Object.fromEntries(Object.entries(given).map(([level, id]) => [level, real(level, id)]))
     switch (action._tag) {
@@ -1269,9 +1384,10 @@ export function makeCredentials(
     state: CredentialState,
     method: MethodView,
   ): Filled => {
-    if (state._tag !== "SignedOut" && state._tag !== "Switching") return {}
     const hide = maskerOf(credential)
-    const filled = state.methods.find((each) => each.name === method.name)?.defaults ?? {}
+    const listed =
+      state._tag === "SignedOut" || state._tag === "Switching" ? state.methods : [method]
+    const filled = listed.find((each) => each.name === method.name)?.defaults ?? {}
     return Object.fromEntries(Object.entries(filled).filter(([, real]) => hide(real) !== real))
   }
 
@@ -1287,16 +1403,42 @@ export function makeCredentials(
       given,
       filledDefaults(credential, state, method),
       maskerOf(credential),
+      placesOf(credential),
     )
 
-  const shownResult = (credential: Credential, result: ActResult): ActResult => {
+  /** The level whose list a refusal offers: the action's, or the form's level that holds its ids. */
+  const offeredLevel = (
+    credential: Credential,
+    action: CredentialAction,
+    offered: ReadonlyArray<string>,
+  ): string => {
+    if ("level" in action) return action.level
+    const { state } = credential
+    const choices = state?._tag === "Switching" ? state.choices : credential.choices
+    const listing = choices.find(({ options }) => options.some(({ id }) => id === offered[0]))
+    return listing?.level.name ?? ""
+  }
+
+  const shownResult = (
+    credential: Credential,
+    action: CredentialAction,
+    result: ActResult,
+  ): ActResult => {
     const hide = maskerOf(credential)
     switch (result._tag) {
       case "NotOffered":
         return {
           ...result,
           value: result.value === null ? null : hide(result.value),
-          offered: result.offered.map(hide),
+          offered:
+            result.field === "id"
+              ? shownIds(
+                  hide,
+                  placesOf(credential),
+                  offeredLevel(credential, action, result.offered),
+                  result.offered,
+                )
+              : result.offered.map(hide),
           ...(result.message === undefined ? {} : { message: hide(result.message) }),
         }
       case "ListingFailed":
@@ -1311,7 +1453,9 @@ export function makeCredentials(
   }
 
   const shownFor = (index: number, state: CredentialState | undefined): ShownState | undefined =>
-    state === undefined ? undefined : shownState(state, heldValuesOf(at(index)))
+    state === undefined
+      ? undefined
+      : shownState(state, heldValuesOf(at(index)), placesOf(at(index)))
 
   const announce = (credential: Credential, emit: (event: EngineEvent) => void) => {
     const state = shownFor(credential.slot.index, credential.state)
@@ -1373,14 +1517,15 @@ export function makeCredentials(
     const adopt = next._tag === "Ready" || next._tag === "Found" ? next.adopt : undefined
     if (adopt !== undefined) {
       credential.spare = credential.spare.filter((spare) => spare !== adopt)
-      if (Option.isSome(credential.opened)) credential.spare.push(credential.opened.value)
-      credential.opened = Option.some(adopt)
+      const left = replaceOpened(credential, Option.some(adopt))
+      if (Option.isSome(left)) credential.spare.push(left.value)
     }
     if (next._tag === "Ready") {
       host.store.set(credential.slot.id, next.env)
       state = {
         _tag: "Ready",
-        identity: next.identity,
+        // `sameState` knows a login by its identity object, and a provider may answer with one twice.
+        identity: { ...next.identity },
         source: next.source,
         ...changeOffered(credential, next.identity),
         ...switchOffered(credential, next.identity),
@@ -1403,7 +1548,10 @@ export function makeCredentials(
     const signedInAnew =
       from?._tag === "SigningIn" &&
       (next._tag === "Ready" || (next._tag === "ChoosingTarget" && next.identity !== undefined))
-    if (signedInAnew || !KEEPS_SOURCE_SECRETS[next._tag]) dropSourceSecrets(credential)
+    if (signedInAnew) dropSourceSecrets(credential)
+    if (from?._tag !== "Ready")
+      credential.sourceSecrets = new Set([...credential.sourceSecrets, ...readValuesOf(credential)])
+    if (!KEEPS_SOURCE_SECRETS[next._tag]) dropSourceSecrets(credential)
     credential.moved.openUnsafe()
     announce(credential, emit)
   }
@@ -1481,8 +1629,10 @@ export function makeCredentials(
 
   const syncRows = (emit: (event: EngineEvent) => void, ask: boolean): ReadonlyArray<Asked> =>
     Array.from(credentials.values()).flatMap((credential): ReadonlyArray<Asked> => {
+      if (credential.state === undefined) return []
+      keepShownValues(credential)
       const { state } = credential
-      if (state?._tag !== "Ready" && state?._tag !== "SigningInTo") return []
+      if (state._tag !== "Ready" && state._tag !== "SigningInTo") return []
       const read = rowsOf(credential, state.identity)
       if (read === undefined) return []
       const rows = read.map(({ row }) => row)
@@ -1506,6 +1656,8 @@ export function makeCredentials(
           ? [{ role, id: realId }]
           : [],
       )
+      if (targets.length > 0 && Option.isSome(credential.opened))
+        give(credential.opened.value, host.secretsRead(credential.slot.id))
       for (const { role, id } of targets) credential.asking.add(askKey(role, id))
       return targets.length === 0 ? [] : [{ index: credential.slot.index, targets }]
     })
@@ -1753,8 +1905,9 @@ export function makeCredentials(
       const opened: Opened = {
         provider,
         info,
-        methods: methodViews(info, request),
+        methods: methodViews(info, request, placesOf(credential)),
         scope,
+        given: new Set(),
       }
       return opened
     })
@@ -1822,8 +1975,10 @@ export function makeCredentials(
       for (const source of request.detect) {
         const resolved = yield* resolve(credential, turn, source)
         if (Option.isNone(resolved)) continue
-        const { provider } = yield* opening
-        const found = yield* bounded(provider.detect([resolved.value], constraints)).pipe(
+        const opened = yield* opening
+        if (resolved.value.kind === "values")
+          give(opened, sensitiveSourceValues(resolved.value.values))
+        const found = yield* bounded(opened.provider.detect([resolved.value], constraints)).pipe(
           Effect.catchIf(
             (error) => !isUnavailable(error.kind),
             (error) => {
@@ -2032,7 +2187,8 @@ export function makeCredentials(
           }),
         })
         yield* host.update((emit) => {
-          if (credential.turn === turn && credential.state === state) move(credential, moved, emit)
+          if (credential.turn === turn && sameState(credential.state, state))
+            move(credential, moved, emit)
         })
       }
     })
@@ -2094,6 +2250,7 @@ export function makeCredentials(
       Effect.gen(function* () {
         if (!stillTakes(opened, revealRequest(requestOf(credential)), saved.source))
           return Option.none()
+        give(opened, saved.sourceSecrets ?? [])
         const checked = yield* foundAgain(
           credential,
           opened,
@@ -2138,7 +2295,8 @@ export function makeCredentials(
       const outcome = yield* host.update((emit): Option.Option<CredentialEnv> | "gone" => {
         const current = credential.state
         if (credential.turn !== turn || current?._tag !== "Ready") return "gone"
-        if (current !== ready) return Option.fromUndefinedOr(host.store.get(credential.slot.id))
+        if (!sameState(current, ready))
+          return Option.fromUndefinedOr(host.store.get(credential.slot.id))
         if (checked?._tag === "Found") {
           move(credential, checked.ready, emit)
           return Option.some(checked.ready.env)
@@ -2581,15 +2739,12 @@ export function makeCredentials(
     refused: { _tag: "NotOffered", field: "id", value: null, offered, message },
   })
 
-  const alikeRefused = ({
+  const goneRefused = ({
     label,
-    shown,
-    count,
-  }: Extract<SignInFields, { readonly alike: unknown }>["alike"]): ActResult =>
-    typedRefused(
-      [],
-      `${said(label)}: ${count} of its choices show as ${said(shown)}, so the sign-in cannot tell which one you chose. Give them names that differ outside the masked value.`,
-    ).refused
+    sent,
+    why,
+  }: Extract<SignInFields, { readonly gone: unknown }>["gone"]): ActResult =>
+    typedRefused([], `${said(label)}: ${said(sent)} ${GONE[why]}`).refused
 
   const unlisted = (
     level: Level,
@@ -2598,6 +2753,11 @@ export function makeCredentials(
     origin: Origin,
   ): { readonly refused: ActResult } | { readonly typed: string } => {
     if (level.typed === undefined) return { refused: notOffered("id", id, offered) }
+    if (id.includes(MASK))
+      return typedRefused(
+        offered,
+        `${level.label}: ${MASK} stands for no one target. Choose again.`,
+      )
     if (origin === "agent")
       return typedRefused(
         offered,
@@ -2842,7 +3002,7 @@ export function makeCredentials(
         const checked = formChoices(credential, action, origin)
         if ("refused" in checked) return checked.refused
         const taken = signInFieldsOf(credential, state, offered.method, action.fields)
-        return "alike" in taken ? alikeRefused(taken.alike) : undefined
+        return "gone" in taken ? goneRefused(taken.gone) : undefined
       }
       case "ChooseTarget":
         if (state._tag === "ChoosingTarget")
@@ -2992,9 +3152,10 @@ export function makeCredentials(
         }
       const options = listed.success
       if (id === null) return { options, option: null }
+      // A masked pick on a Ready block was read from another list: the person picks from this one.
+      if (id.includes(MASK)) return { options, option: undefined }
       const option = options.find((candidate) => candidate.id === id)
-      if (option !== undefined) return { options, option }
-      if (level.typed === undefined) return { options, option: undefined }
+      if (option !== undefined || level.typed === undefined) return { options, option }
       const offered = options.map((candidate) => candidate.id)
       const choice = unlisted(level, id, offered, origin)
       if ("refused" in choice) return choice
@@ -3117,8 +3278,7 @@ export function makeCredentials(
 
   const closeOpened = (credential: Credential) =>
     Effect.suspend(() => {
-      const { opened } = credential
-      credential.opened = Option.none()
+      const opened = replaceOpened(credential, Option.none())
       return Option.isSome(opened) ? Scope.close(opened.value.scope, Exit.void) : Effect.void
     })
 
@@ -3156,14 +3316,14 @@ export function makeCredentials(
     )
 
   const retire = (credential: Credential, goesOn: boolean): Effect.Effect<void> => {
-    const { slot, state, call, opened } = credential
+    const { slot, state, call } = credential
     const env = host.store.get(slot.id)
     if (state?._tag === "Ready" && env !== undefined && goesOn)
-      resuming.set(slot.id, savedLoginOf(slot, state, env, credential.sourceSecrets))
+      resuming.set(slot.id, savedLoginOf(slot, state, env, savedSecretsOf(credential)))
     host.store.delete(slot.id)
     credential.turn += 1
     credential.call = undefined
-    credential.opened = Option.none()
+    const opened = replaceOpened(credential, Option.none())
     return Effect.andThen(
       call === undefined ? Effect.void : Fiber.interrupt(call),
       Option.match(opened, {
@@ -3271,7 +3431,7 @@ export function makeCredentials(
           const picked = yield* formTargets(credential, provider, state, action, origin)
           if ("refused" in picked) return picked.refused
           const taken = signInFieldsOf(credential, state, method, action.fields)
-          if ("alike" in taken) return alikeRefused(taken.alike)
+          if ("gone" in taken) return goneRefused(taken.gone)
           const { fields } = taken
           const { returnTo } = credential
           yield* stop(credential)
@@ -3436,7 +3596,7 @@ export function makeCredentials(
     refusal: (index, action, origin) => {
       const credential = at(index)
       const refused = refusalOf(credential, unmaskedAction(credential, action), origin)
-      return refused === undefined ? undefined : shownResult(credential, refused)
+      return refused === undefined ? undefined : shownResult(credential, action, refused)
     },
 
     waitingFor: (index) => at(index).waiting,
@@ -3481,13 +3641,13 @@ export function makeCredentials(
       Effect.suspend(() => {
         const credential = at(index)
         return actOn(credential, asked, open, origin).pipe(
-          Effect.map((result) => shownResult(credential, result)),
+          Effect.map((result) => shownResult(credential, asked, result)),
         )
       }),
 
     handle: (index) => ({ env: readEnv(at(index)) }),
 
-    sourceSecrets: (index) => at(index).sourceSecrets,
+    sourceSecrets: (index) => savedSecretsOf(at(index)),
 
     reload: (next, kept) => {
       const before = new Map(Array.from(credentials.values(), (c) => [c.slot.id, c] as const))

@@ -1,8 +1,9 @@
-import { Effect, Redacted, Schema, Stream } from "effect"
+import { Effect, Option, Redacted, Schema, Stream } from "effect"
 import {
   BlockId,
   endWithExitCode,
   type Instruction,
+  type RunbookFiles,
   RunbookPath,
   type RunbookTexts,
   type RoleNeeds,
@@ -16,9 +17,10 @@ import {
 } from "@runbooks/blocks-core/contract"
 import { IDENTIFIER } from "../../document/envName.ts"
 import { LIMITS } from "../../engine/protocol.ts"
+import { joinedPath } from "../boilerplate/formSpec.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { type CutLine, linesCut, ProcessSpawner } from "../../services/ProcessSpawner.ts"
-import { shellQuote } from "./blockEnv.ts"
+import { shellQuote, unsafeShellWord } from "./blockEnv.ts"
 import { LOG_CHANNELS, logChannelFiles, tagLogLine } from "./logChannels.ts"
 import { LOGGING_FUNCTIONS, resolveScriptRunner } from "./script.ts"
 
@@ -164,6 +166,30 @@ const codeOf = (cause: unknown): string | undefined =>
     ? cause.code
     : undefined
 
+const folderOf = (relative: string): string =>
+  relative.includes("/") ? relative.slice(0, relative.lastIndexOf("/")) : ""
+
+const COPY_WRITES = 16
+
+const writeCopy = (into: string, files: RunbookFiles, except: string | undefined) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem
+    const folders = new Set([into])
+    for (const relative of except === undefined ? files.keys() : [...files.keys(), except])
+      folders.add(joinedPath(into, folderOf(relative)))
+    for (const folder of folders) yield* fs.mkdir(folder, { recursive: true })
+    yield* Effect.forEach(
+      [...files].filter(([relative]) => relative !== except),
+      ([relative, { bytes, mode }]) =>
+        fs.writeFile(
+          joinedPath(into, relative),
+          Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+          { mode },
+        ),
+      { concurrency: COPY_WRITES, discard: true },
+    )
+  })
+
 export const runScript = (
   p: ScriptProps,
   input: TaskInput,
@@ -180,16 +206,33 @@ export const runScript = (
 
       const fs = yield* FileSystem
       const folder = yield* Effect.acquireRelease(fs.mkdtemp("runbooks-command-"), (made) =>
-        Effect.ignore(fs.rm(made, { recursive: true, force: true })),
+        // A script can make its copy of the folder read-only.
+        Effect.ignore(fs.rm(made, { recursive: true, force: true, evenReadOnly: true })),
       ).pipe(Effect.mapError(couldNot("make a folder for the script")))
-      const scriptFile = `${folder}/script`
+      const runbook = input.runbookFolder
+      const copy = Option.getOrUndefined(runbook?.files ?? Option.none())
+      const sourceFolder = `${folder}/source`
+      const place = p.path === undefined ? undefined : runbook?.placeOf(p.path)
+      const inCopy = copy === undefined || place === undefined ? undefined : { copy, path: place }
+      const scriptFile =
+        inCopy === undefined ? `${folder}/script` : `${sourceFolder}/${inCopy.path}`
       const logs = logChannelFiles(folder, LOG_CHANNELS)
       const helpers = `${folder}/helpers.sh`
       // Sourced on the script's first line, so its line numbers stay its own.
       const text = runner.wrap ? `. ${shellQuote(helpers)}; ${script}` : script
+      if (copy !== undefined)
+        yield* writeCopy(sourceFolder, copy, inCopy?.path).pipe(
+          Effect.mapError(couldNot("copy the runbook's folder")),
+        )
+      const held = inCopy?.copy.get(inCopy.path)
+      // Where case or Unicode form is ignored, the copy may hold the file read-only under another spelling.
+      if (inCopy !== undefined)
+        yield* fs
+          .rm(scriptFile, { force: true })
+          .pipe(Effect.mapError(couldNot("write the script")))
       yield* Effect.all(
         [
-          fs.writeFile(scriptFile, text),
+          fs.writeFile(scriptFile, text, held === undefined ? undefined : { mode: held.mode }),
           ...(runner.wrap ? [fs.writeFile(helpers, LOGGING_FUNCTIONS)] : []),
           ...logs.map((log) => fs.writeFile(log.path, "")),
         ],
@@ -203,6 +246,7 @@ export const runScript = (
           env: {
             ...revealed(input.env),
             ...Object.fromEntries(logs.map((log) => [log.envVar, log.path])),
+            ...(copy === undefined ? {} : { RUNBOOK_SOURCE_FILES: sourceFolder }),
           },
           logChannels: logs.map((log) => ({
             path: log.path,
@@ -224,6 +268,30 @@ export interface ScriptWords {
   readonly file: string
 }
 
+const sourceFolderSteps = (folder: string): Instruction => {
+  const why = unsafeShellWord(folder)
+  return [
+    {
+      kind: "text",
+      markdown:
+        "This script reads `$RUNBOOK_SOURCE_FILES`, which a run sets to a copy of the runbook's folder. Run by hand, set it to the folder itself first.",
+    },
+    {
+      kind: "code",
+      language: "bash",
+      code: `export RUNBOOK_SOURCE_FILES=${shellQuote(why === undefined ? folder : "<the folder runbook.mdx is in>")}`,
+    },
+    ...(why === undefined
+      ? []
+      : [
+          {
+            kind: "text" as const,
+            markdown: `The command leaves out the folder's path, as it can't be pasted: ${why}.`,
+          },
+        ]),
+  ]
+}
+
 export const scriptInstruction = (
   p: ScriptProps,
   reads: TaskReads,
@@ -231,6 +299,9 @@ export const scriptInstruction = (
 ): Instruction => {
   const script = scriptOf(p, reads.files) ?? ""
   return [
+    ...(reads.runbookFolder === undefined || !script.includes("RUNBOOK_SOURCE_FILES")
+      ? []
+      : sourceFolderSteps(reads.runbookFolder.path)),
     { kind: "text", markdown: p.command === undefined ? words.file : words.inline },
     { kind: "code", language: scriptLanguage(script), code: script },
   ]

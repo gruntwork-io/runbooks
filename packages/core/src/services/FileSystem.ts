@@ -37,6 +37,8 @@ export type WatchEvent = { readonly type: "ready" } | FileChangeEvent
 
 export interface WatchOptions {
   readonly depth?: number
+  /** Names of entries below a watched path, at any depth, that the watch neither descends into nor reports. With it the watch also follows no symbolic link below a watched path, so it holds what a copy of the folder holds: a watched path that is a link is followed, and its events name the path as given. */
+  readonly skipNames?: ReadonlyArray<string>
 }
 
 export interface FolderUse {
@@ -59,8 +61,10 @@ export interface FileSystemShape {
     path: string,
     maxBytes: number,
   ) => Effect.Effect<FileHead, FileNotFoundError | FileReadError>
+  /** With `bounded`, a link at the path's last component isn't followed, a pipe isn't waited on, a file that isn't a regular file fails with FileReadError, and at most `upTo` bytes are read. */
   readonly readFileBuffer: (
     path: string,
+    bounded?: { readonly upTo: number },
   ) => Effect.Effect<Buffer, FileNotFoundError | FileReadError>
   readonly readFileRange: (
     path: string,
@@ -86,9 +90,10 @@ export interface FileSystemShape {
     path: string,
     options?: { readonly recursive?: boolean } & CreateOptions,
   ) => Effect.Effect<void, FileWriteError>
+  /** With `evenReadOnly`, a delete that fails is tried again once each folder of the tree gives its owner every permission. No link is followed. */
   readonly rm: (
     path: string,
-    options?: { recursive?: boolean; force?: boolean },
+    options?: { recursive?: boolean; force?: boolean; evenReadOnly?: boolean },
   ) => Effect.Effect<void, FileWriteError>
   readonly rename: (
     from: string,
