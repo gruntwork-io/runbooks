@@ -38,9 +38,6 @@ const note = defineDisplay({
   props: Schema.Struct({ title: Schema.String }),
   children: { kind: "markdown" },
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
 })
 
 const ShellProps = Schema.Struct({ shell: Schema.String, command: Schema.String })
@@ -52,8 +49,6 @@ const shell = defineTask({
   props: ShellProps,
   children: none,
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({ at: { sensitive: false } }),
   run: () =>
@@ -80,9 +75,6 @@ const pickShown = defineDisplay({
   props: Schema.Struct({ text: Schema.String }),
   children: none,
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
 })
 
 const PickProps = Schema.Struct({ text: Schema.String, keys: Schema.Array(Schema.String) })
@@ -94,9 +86,6 @@ const pickAsked = defineForm({
   props: PickProps,
   children: none,
   references: {},
-  runbookFiles: () => [],
-  provides: ["values"],
-  effects: [],
   outputs: (p) => Object.fromEntries(p.keys.map((key) => [key, { field: key }])),
   fields: () => Effect.succeed({ fields: [], sections: [] }),
 })
@@ -132,9 +121,6 @@ const lister = defineForm({
   props: Schema.Struct({ root: Schema.String }),
   children: none,
   references: {},
-  runbookFiles: () => [],
-  provides: ["values"],
-  effects: [],
   outputs: () => ({}),
   fields: () => Effect.succeed({ fields: [], sections: [] }),
   viewData: {
@@ -155,9 +141,6 @@ const echo = defineDisplay({
   props: Schema.Struct({ text: Schema.String }),
   children: none,
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
   asWritten: ["text"],
   viewData: {
     schema: Schema.Struct({ text: Schema.String }),
@@ -316,8 +299,6 @@ describe("registryProblems", () => {
         props: Schema.Struct({ title: Schema.String }),
         children: none,
         references: {},
-        runbookFiles: () => [],
-        provides: ["env"],
         effects: ["network"],
         scope: name.toLowerCase(),
         provider: name.toLowerCase(),
@@ -372,6 +353,14 @@ describe("registryProblems", () => {
     ])
   })
 
+  it("gives each class what it gives, a task what it provides too", () => {
+    const written = { ...shell, name: "Written", provides: ["env"] as const }
+    expect(providesOf(note)).toEqual([])
+    expect(providesOf(lister)).toEqual(["values"])
+    expect(providesOf(shell)).toEqual(["run"])
+    expect(providesOf(written)).toEqual(["run", "env"])
+  })
+
   it("takes a task whose run gets the blocks its props name, a required one's as a value", () => {
     const push = defineTask({
       name: "Push",
@@ -380,8 +369,6 @@ describe("registryProblems", () => {
       props: Schema.Struct({ repository: BlockId, gitAuthId: Schema.optionalKey(BlockId) }),
       children: none,
       references: { repository: "repository", gitAuthId: "git-credential" },
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: ["network"],
       outputs: () => ({ at: { sensitive: false } }),
       run: (_p, input) =>
@@ -483,8 +470,6 @@ describe("registryProblems", () => {
       props: Schema.Struct({}),
       children: none,
       references: {},
-      runbookFiles: () => [],
-      provides: ["env"],
       effects: ["network"],
       scope: "git",
       provider: "git",
@@ -512,7 +497,6 @@ describe("registryProblems", () => {
     }
     expect(providesOf(login)).toEqual(["env", "git-credential"])
     expect(providesOf(unmapped)).toEqual(["env"])
-    expectTypeOf<readonly ["env", "git-credential"]>().not.toExtend<typeof unmapped.provides>()
     expect(registryProblems({ Login: login, Unmapped: { ...unmapped, name: "Unmapped" } })).toEqual(
       [],
     )
@@ -526,8 +510,6 @@ describe("registryProblems", () => {
       props: Schema.Struct({ list: Schema.String }),
       children: none,
       references: {},
-      runbookFiles: () => [],
-      provides: ["env"],
       effects: ["network"],
       scope: "git",
       provider: "git",
@@ -598,9 +580,6 @@ describe("registryProblems", () => {
       props: Schema.Struct({ title: Schema.String, text: Schema.String }),
       children: none,
       references: {},
-      runbookFiles: () => [],
-      provides: [],
-      effects: [],
       markdown: ["title"],
       asWritten: ["text"],
       viewData: {
@@ -627,8 +606,6 @@ describe("registryProblems", () => {
       props: Schema.Struct({ title: Schema.String, from: BlockId, script: Schema.String }),
       children: { kind: "fence", prop: "script" },
       references: { from: "run" },
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: ["process"],
       outputs: () => ({}),
       run: () => Stream.empty,

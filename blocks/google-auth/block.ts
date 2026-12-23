@@ -388,8 +388,6 @@ export const googleAuth = defineCredential({
   props: GoogleAuthProps,
   children: { kind: "none" },
   references: { detectCredentials: sourceBlocks },
-  runbookFiles: () => [],
-  provides: ["env"],
   effects: ["network", "browser"],
   scope: "google",
   provider: "google",

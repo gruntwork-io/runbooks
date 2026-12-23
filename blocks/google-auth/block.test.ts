@@ -771,8 +771,6 @@ const mintKey = defineTask({
   props: Schema.Struct({ exitCode: Schema.optionalKey(Schema.Int) }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({ GOOGLE_CREDENTIALS: { sensitive: true } }),
   run: (p) =>
@@ -789,8 +787,6 @@ const probe = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({
     NAMES: { sensitive: false },

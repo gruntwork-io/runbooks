@@ -77,8 +77,6 @@ const script = defineTask({
   props: ScriptProps,
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: (p) =>
     Object.fromEntries([
@@ -165,8 +163,6 @@ const fresh = defineTask({
   props: Schema.Struct({ path: Schema.String }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: [],
   outputs: () => ({ answer: { sensitive: false } }),
   paths: (p) => ({ target: { root: "working", path: p.path } }),

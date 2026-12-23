@@ -71,8 +71,6 @@ const keys = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: [],
   outputs: () => ({ secretKey: { sensitive: true } }),
   paths: () => ({}),

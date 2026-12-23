@@ -149,7 +149,7 @@ async function testdataBlocks(): Promise<ReadonlyArray<TestdataBlock>> {
       if (node._tag !== "Configured") continue
       const { block } = node
       const files = new Map(
-        block.runbookFiles(node.props).flatMap((named) => {
+        (block.runbookFiles ?? (() => []))(node.props).flatMap((named) => {
           const text = texts[path.join(folder, named)]
           return text === undefined ? [] : [[named, text] as const]
         }),
@@ -238,7 +238,7 @@ const isStruct = (
 type Holding = Exclude<AnyBlock, { readonly class: "display" }>
 
 function givenFor(block: Holding, p: unknown, files: ReadonlyMap<string, string>): unknown {
-  const common = { outputs: block.outputs(p), files: block.runbookFiles(p) }
+  const common = { outputs: block.outputs(p), files: (block.runbookFiles ?? (() => []))(p) }
   switch (block.class) {
     case "form":
       return {

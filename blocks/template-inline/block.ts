@@ -251,9 +251,6 @@ export const templateInlinePreview = defineDisplay({
   children: { kind: "fence", prop: "template" },
   asWritten: ["template"],
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
   viewData,
 })
 
@@ -388,8 +385,6 @@ export const templateInlineFile = defineTask({
   props: TaskProps,
   children: { kind: "fence", prop: "template" },
   references: { repository: "repository" },
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["files"],
   filledByRunbooks: ["outputPath"],
   outputs: () => ({}),

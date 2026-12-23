@@ -313,7 +313,7 @@ export const template = defineTask({
   sourceFolders: (p, texts) => dependencySources(p.path, texts),
   ignoredSettings: (p, texts) => (texts.has(p.path) ? [] : ignoredInFile(texts, p.path, "path")),
   runbookFileNoun: "template directory",
-  provides: ["run", "values"],
+  provides: ["values"],
   effects: ["files"],
   outputs: () => ({}),
   fields: templateForm,

@@ -123,8 +123,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
     }),
     children: { kind: "yaml", prop: "variables" },
     references: {},
-    runbookFiles: () => [],
-    provides: ["run"],
     effects: ["process"],
     outputs: (): OutputDecls<string> => ({}),
     fields: (p) => Effect.succeed(toyFormSpec(p.variables)),
@@ -161,7 +159,7 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
     Valued: defineTask({
       ...ask,
       name: "Valued",
-      provides: ["run", "values"],
+      provides: ["values"],
       outputs: () => ({ tag: { sensitive: false } }),
     }),
     Asks: defineTask({
@@ -189,8 +187,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       props: StepsProps,
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: [],
       outputs: (): OutputDecls<string> => ({}),
       run: () => Stream.empty,
@@ -204,9 +200,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       props: StepsProps,
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: ["values"],
-      effects: [],
       outputs: () => ({}),
       fields: () => Effect.succeed({ fields: [], sections: [] }),
       shown: { props: ["steps"], nestedMarkdown: { steps: stepNotes } },
@@ -231,9 +224,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       props: Schema.Struct({ file: Schema.optionalKey(Schema.String) }),
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: ["values"],
-      effects: [],
       outputs: () => ({}),
       fields: ({ file }) =>
         Effect.fail(
@@ -252,9 +242,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       props: Schema.Struct({ caption: Schema.optionalKey(Schema.String) }),
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: ["values"],
-      effects: [],
       outputs: () => ({}),
       fields: ({ caption }) =>
         Effect.succeed({
@@ -280,9 +267,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       props: Schema.Struct({}),
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: ["values"],
-      effects: [],
       outputs: () => ({}),
       fields: () =>
         Effect.fail([

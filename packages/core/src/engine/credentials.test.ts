@@ -310,8 +310,6 @@ const roleLogin = defineCredential({
   props: Schema.Struct({ roles: Schema.Array(ReachRole) }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["env"],
   effects: ["network"],
   scope: "aws",
   provider: "cloud",

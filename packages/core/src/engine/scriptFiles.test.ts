@@ -43,7 +43,6 @@ const script = defineTask({
   ],
   scriptLanguage: (p, text) =>
     p.shell ?? (text.startsWith("#!/usr/bin/env python3") ? "python3" : "bash"),
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({}),
   run: () => Stream.empty,
@@ -56,7 +55,6 @@ const unnamed = defineTask({ ...saysNoLanguage, name: "Unnamed" })
 const scriptsOnly = defineTask({
   ...script,
   name: "ScriptsOnly",
-  runbookFiles: () => [],
   outputs: () => ({ script: { sensitive: false } }),
   run: (p, input) =>
     Stream.make({

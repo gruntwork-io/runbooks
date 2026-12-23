@@ -20,8 +20,6 @@ const Labelled = defineTask({
   props: Schema.Struct({ label: Schema.String, subject: Schema.String }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["files"],
   outputs: () => ({}),
   question: {

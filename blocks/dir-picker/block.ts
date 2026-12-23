@@ -267,9 +267,6 @@ export const dirPicker = defineForm({
   props: DirPickerProps,
   children: { kind: "none" },
   references: { repository: "repository" },
-  runbookFiles: () => [],
-  provides: ["values"],
-  effects: [],
   outputs: () => ({ PATH: { field: PATH_FIELD } }),
   fields: (p) => Effect.succeed(formOf(p)),
   shown: {

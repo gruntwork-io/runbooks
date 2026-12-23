@@ -49,9 +49,6 @@ const note = defineDisplay({
   }),
   children: { kind: "markdown" },
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
   markdown: ["title", "description"],
 })
 
@@ -62,9 +59,6 @@ const part = defineDisplay({
   props: Schema.Struct({ title: Schema.String }),
   children: { kind: "markdown" },
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
   page: { noun: "part" },
 })
 
@@ -81,9 +75,6 @@ const when = defineDisplay({
   }),
   children: { kind: "markdown" },
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
   showWhen: (p) => ({
     _tag: "Output",
     block: p.of,
@@ -132,9 +123,6 @@ const snippet = defineDisplay({
   children: { kind: "fence", prop: "text" },
   asWritten: ["text"],
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
   viewData: {
     schema: RenderedFile,
     does: "fill in a template from the runbook and show the result",
@@ -150,8 +138,6 @@ const render = defineTask({
   props: Schema.Struct({ file: Schema.String, template: Schema.String }),
   children: { kind: "fence", prop: "template" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["files"],
   outputs: () => ({}),
   run: () => Stream.empty,
@@ -179,9 +165,6 @@ const gauge = defineDisplay({
   children: { kind: "none" },
   asWritten: [],
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
   viewData: {
     schema: Schema.Struct({ value: Schema.Number, text: Schema.String }),
     does: "read its gauge",
@@ -216,7 +199,7 @@ const run = defineTask({
   children: { kind: "markdown" },
   references: {},
   runbookFiles: (p) => (p.path === undefined ? [] : [p.path]),
-  provides: ["run", "env"],
+  provides: ["env"],
   effects: ["process"],
   outputs: (p) => Object.fromEntries((p.outputs ?? []).map((key) => [key, { sensitive: false }])),
   run: () => Stream.empty,
@@ -237,9 +220,8 @@ const script = defineTask({
   }),
   children: { kind: "none" },
   references: { repository: "repository" },
-  runbookFiles: () => [],
   scripts: (p) => scriptSources(p),
-  provides: ["run", "env"],
+  provides: ["env"],
   effects: ["process"],
   outputs: (p) => Object.fromEntries((p.outputs ?? []).map((key) => [key, { sensitive: false }])),
   run: () => Stream.empty,
@@ -347,10 +329,7 @@ const form = defineForm({
   props: Schema.Struct({ variables: Schema.Array(ToyField) }),
   children: { kind: "yaml", prop: "variables" },
   references: {},
-  runbookFiles: () => [],
   ignoredSettings: () => [],
-  provides: ["values"],
-  effects: [],
   outputs: (p) => Object.fromEntries(p.variables.map((v) => [v.name, { field: v.name }])),
   fields: (p) => Effect.succeed(toyFormSpec(p.variables)),
 })
@@ -367,10 +346,7 @@ const publisher = defineForm({
   }),
   children: { kind: "yaml", prop: "variables" },
   references: {},
-  runbookFiles: () => [],
   ignoredSettings: () => [],
-  provides: ["values"],
-  effects: [],
   outputs: (p) =>
     Object.fromEntries(Object.entries(p.outputs).map(([output, field]) => [output, { field }])),
   fields: (p) => Effect.succeed(toyFormSpec(p.variables)),
@@ -385,9 +361,6 @@ const embed = defineForm({
   props: Schema.Struct({ outputs: Schema.Array(Schema.String) }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["values"],
-  effects: [],
   outputs: (p) => Object.fromEntries(p.outputs.map((name) => [name, { field: name }])),
   fields: (p) =>
     Effect.succeed(
@@ -412,9 +385,6 @@ const picker = defineForm({
   }),
   children: { kind: "none" },
   references: { from: "repository" },
-  runbookFiles: () => [],
-  provides: ["values"],
-  effects: [],
   outputs: () => ({ PATH: { field: "path" } }),
   fields: (p) =>
     Effect.succeed(toyFormSpec([{ name: "path", type: "string", sensitive: p.secret ?? false }])),
@@ -459,8 +429,6 @@ const clone = defineTask({
   }),
   children: { kind: "none" },
   references: { gitAuthId: "git-credential" },
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["network"],
   outputs: () => ({ path: { sensitive: false } }),
   paths: (p) => ({
@@ -505,8 +473,6 @@ const gitLogin = defineCredential({
   props: GitLoginProps,
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["env"],
   effects: ["network"],
   scope: "git",
   provider: "git",
@@ -638,8 +604,6 @@ const cloudLogin = defineCredential({
       ids: (sources) => sources.flatMap((source) => (source === "env" ? [] : [source.block])),
     },
   },
-  runbookFiles: () => [],
-  provides: ["env"],
   effects: ["network", "browser"],
   scope: "aws",
   provider: "cloud",
@@ -711,9 +675,6 @@ const askShown = defineDisplay({
   props: Schema.Struct({ question: Schema.String, shares: Schema.optionalKey(Schema.Boolean) }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: [],
-  effects: [],
   viewValues: (p) => p.shares === true,
 })
 
@@ -724,9 +685,6 @@ const askAsked = defineForm({
   props: AskProps,
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["values"],
-  effects: [],
   outputs: (p) =>
     Object.fromEntries((p.answers ?? []).map((answer) => [answer, { field: answer }])),
   fields: (p) =>

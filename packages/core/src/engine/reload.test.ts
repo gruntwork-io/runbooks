@@ -135,7 +135,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
     runbookFiles: (p) => [p.path],
     scripts: (p) => [{ _tag: "File", path: p.path } as const],
     scriptLanguage: () => "bash",
-    provides: ["run"],
     effects: ["process"],
     outputs: () => ({}),
     run: () => Stream.empty,
@@ -157,7 +156,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
         ? [{ _tag: "Prop", prop: "command" } as const]
         : [{ _tag: "File", path: p.path } as const],
     scriptLanguage: () => "bash",
-    provides: ["run"],
     effects: ["process"],
     outputs: () => ({ out: { sensitive: false } }),
     run: (_p, input) =>
@@ -181,8 +179,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
     props: Schema.Struct({}),
     children: { kind: "none" },
     references: {},
-    runbookFiles: () => [],
-    provides: ["run"],
     effects: ["files"],
     outputs: () => ({}),
     paths: () => ({ output: { root: "generated" as const, path: "." } }),

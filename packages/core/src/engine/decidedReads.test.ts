@@ -37,11 +37,10 @@ const shell = defineTask({
   props: Schema.Struct({ command: Schema.optionalKey(Schema.String) }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
   scripts: (p: { readonly command?: string }) =>
     p.command === undefined ? [] : [{ _tag: "Prop", prop: "command" } as const],
   scriptLanguage: () => "bash" as const,
-  provides: ["run", "env"],
+  provides: ["env"],
   effects: ["process"],
   outputs: () => ({}),
   run: (p, input) =>
@@ -64,8 +63,7 @@ const mint = defineTask({
   props: Schema.Struct({ keys: Schema.Array(Schema.String) }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run", "env"],
+  provides: ["env"],
   effects: [],
   outputs: (p) => Object.fromEntries(p.keys.map((key) => [key, { sensitive: false }])),
   run: (p, input) =>

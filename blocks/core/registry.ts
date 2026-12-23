@@ -171,14 +171,28 @@ export const repositoryOutputOf = (block: AnyBlock): string | undefined =>
 export function providesOf(block: AnyBlock): ReadonlyArray<Capability> {
   switch (block.class) {
     case "display":
+      return []
     case "form":
-      return block.provides
+      return ["values"]
     case "task":
-      return block.repository === undefined ? block.provides : [...block.provides, "repository"]
+      return [
+        "run",
+        ...(block.provides ?? []),
+        ...(block.repository === undefined ? [] : (["repository"] as const)),
+      ]
     case "credential":
-      return block.gitCredential === undefined
-        ? block.provides
-        : [...block.provides, "git-credential"]
+      return block.gitCredential === undefined ? ["env"] : ["env", "git-credential"]
+  }
+}
+
+export function effectsOf(block: AnyBlock): ReadonlyArray<MachineEffect> {
+  switch (block.class) {
+    case "display":
+    case "form":
+      return []
+    case "task":
+    case "credential":
+      return block.effects
   }
 }
 

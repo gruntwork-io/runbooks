@@ -22,8 +22,6 @@ const DECLARING = {
     }),
     children: { kind: "none" },
     references: {},
-    runbookFiles: () => [],
-    provides: ["run"],
     effects: [],
     outputs: () => ({}),
     filledByRunbooks: ["out"],

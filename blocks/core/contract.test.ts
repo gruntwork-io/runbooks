@@ -35,7 +35,7 @@ import {
   type References,
   type RepositoryRef,
   type ResumedCheck,
-  type RunbookPath,
+  RunbookPath,
   type ScriptSource,
   ShowCondition,
   type TaskBlock,
@@ -236,9 +236,6 @@ describe("block definitions", () => {
       props: NoProps,
       children: { kind: "markdown" },
       references: {},
-      runbookFiles: () => [],
-      provides: [],
-      effects: [],
     })
     const form = defineForm({
       name: "Form",
@@ -247,9 +244,6 @@ describe("block definitions", () => {
       props: NoProps,
       children: none,
       references: {},
-      runbookFiles: () => [],
-      provides: ["values"],
-      effects: [],
       outputs: () => ({}),
       fields: () => Effect.succeed({ fields: [], sections: [] }),
     })
@@ -260,8 +254,6 @@ describe("block definitions", () => {
       props: UrlProps,
       children: none,
       references: urlReferences,
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: ["network"],
       outputs: () => ({ status: { sensitive: false } }),
       run: () => Stream.make({ _tag: "Output", key: "status", value: "200" } as const),
@@ -274,8 +266,6 @@ describe("block definitions", () => {
       props: NoProps,
       children: none,
       references: {},
-      runbookFiles: () => [],
-      provides: ["env"],
       effects: ["network", "browser"],
       scope: "cloud",
       provider: "fake",
@@ -327,11 +317,97 @@ describe("what the compiler rejects", () => {
     }>().toExtend<Question<"keep">>()
   })
 
-  it("a form block that declares a machine effect", () => {
-    expectTypeOf<{ effects: readonly ["process"] }>().not.toExtend<
-      Pick<FormBlock<object>, "effects">
-    >()
-    expectTypeOf<{ effects: readonly [] }>().toExtend<Pick<FormBlock<object>, "effects">>()
+  it("a form or a display block that declares a machine effect, or a form what it provides", () => {
+    expectTypeOf<"effects">().not.toExtend<keyof FormBlock<object>>()
+    expectTypeOf<"effects">().not.toExtend<keyof DisplayBlock<object>>()
+    expectTypeOf<"provides">().not.toExtend<keyof FormBlock<object>>()
+  })
+
+  it("a prop that is a runbook file's path, in a block that never says it reads the file", () => {
+    const OnePath = Schema.Struct({ path: RunbookPath })
+    const WithPath = Schema.Struct({ path: Schema.optionalKey(RunbookPath) })
+    const WithPaths = Schema.Struct({ paths: Schema.Array(RunbookPath) })
+    const base = { since: "0.1.0", children: none, references: {} } as const
+    const shown = { ...base, name: "Shown", class: "display" } as const
+    const asks = {
+      ...base,
+      name: "Asks",
+      class: "form",
+      outputs: () => ({}),
+      fields: () => Effect.succeed(FormSpec.make({ fields: [], sections: [] })),
+    } as const
+    const runs = {
+      ...base,
+      name: "Runs",
+      class: "task",
+      effects: [],
+      outputs: () => ({}),
+      run: () => Stream.empty,
+      instruction: () => [],
+    } as const
+    const signsIn = {
+      ...base,
+      name: "SignsIn",
+      class: "credential",
+      effects: [],
+      scope: "cloud",
+      provider: "fake",
+      envNames: ["TOKEN"],
+      outputs: () => ({}),
+      request: () => ({
+        detect: [],
+        pins: {},
+        requirements: [],
+        settings: {},
+        methods: Option.none(),
+        defaultMethod: Option.none(),
+        methodDefaults: {},
+      }),
+      instruction: () => [],
+    } as const
+    // @ts-expect-error No runbookFiles names the path.
+    defineDisplay({ ...shown, props: OnePath })
+    // @ts-expect-error No runbookFiles names the path.
+    defineDisplay({ ...shown, props: WithPath })
+    // @ts-expect-error No runbookFiles names the paths.
+    defineDisplay({ ...shown, props: WithPaths })
+    // @ts-expect-error No runbookFiles names the path.
+    defineForm({ ...asks, props: OnePath })
+    // @ts-expect-error No runbookFiles names the path.
+    defineForm({ ...asks, props: WithPath })
+    // @ts-expect-error No runbookFiles names the paths.
+    defineForm({ ...asks, props: WithPaths })
+    // @ts-expect-error Neither runbookFiles nor scripts names the path.
+    defineTask({ ...runs, props: OnePath })
+    // @ts-expect-error Neither runbookFiles nor scripts names the path.
+    defineTask({ ...runs, props: WithPath })
+    // @ts-expect-error Neither runbookFiles nor scripts names the paths.
+    defineTask({ ...runs, props: WithPaths })
+    // @ts-expect-error No runbookFiles names the path.
+    defineCredential({ ...signsIn, props: OnePath })
+    const scripts = () => []
+    // @ts-expect-error Only a task's scripts are read.
+    defineDisplay({ ...shown, props: OnePath, scripts })
+    // @ts-expect-error Only a task's scripts are read.
+    defineForm({ ...asks, props: OnePath, scripts })
+    // @ts-expect-error Only a task's scripts are read.
+    defineCredential({ ...signsIn, props: OnePath, scripts })
+    const pathOf = (p: { readonly path?: RunbookPath }) => (p.path === undefined ? [] : [p.path])
+    const named = defineForm({ ...asks, props: WithPath, runbookFiles: pathOf })
+    expect(defineForm({ ...named, name: "Again" }).name).toBe("Again")
+    defineDisplay({ ...shown, props: WithPath, runbookFiles: pathOf })
+    defineTask({ ...runs, props: WithPath, runbookFiles: pathOf })
+    defineCredential({ ...signsIn, props: WithPath, runbookFiles: pathOf })
+    expect(defineDisplay({ ...shown, props: NoProps }).name).toBe("Shown")
+    defineForm({ ...asks, props: NoProps })
+    defineTask({ ...runs, props: NoProps })
+    defineCredential({ ...signsIn, props: NoProps })
+    const scripted = defineTask({
+      ...runs,
+      props: WithPath,
+      scripts: (p) => pathOf(p).map((path) => ({ _tag: "File" as const, path })),
+    })
+    expect(scripted.name).toBe("Runs")
   })
 
   it("words for a run on a block that is no task, or a task's with one of its two words", () => {
@@ -420,8 +496,6 @@ describe("what the compiler rejects", () => {
       props: UrlProps,
       children: none,
       references: urlReferences,
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: ["repository"],
       outputs: () => ({}),
       paths: () => ({ target: { root: "working", path: "repo" } }),
@@ -456,20 +530,15 @@ describe("what the compiler rejects", () => {
   })
 
   it("a task that does not provide run, or lists repository, and a display block that provides anything", () => {
-    type TaskProvides = TaskBlock<object, never, never>["provides"]
-    expectTypeOf<readonly ["values"]>().not.toExtend<TaskProvides>()
-    expectTypeOf<readonly ["run", "values", "env"]>().toExtend<TaskProvides>()
-    expectTypeOf<readonly ["run", "repository"]>().not.toExtend<TaskProvides>()
-    expectTypeOf<readonly ["values"]>().not.toExtend<
-      ReturnType<typeof defineDisplay<object>>["provides"]
-    >()
+    type TaskProvides = NonNullable<TaskBlock<object, never, never>["provides"]>
+    expectTypeOf<readonly ["values", "env"]>().toExtend<TaskProvides>()
+    expectTypeOf<readonly ["run"]>().not.toExtend<TaskProvides>()
+    expectTypeOf<readonly ["repository"]>().not.toExtend<TaskProvides>()
+    expectTypeOf<"provides">().not.toExtend<keyof ReturnType<typeof defineDisplay<object>>>()
   })
 
   it("a credential block that does not provide env, or lists git-credential", () => {
-    type Provides = CredentialBlock<object>["provides"]
-    expectTypeOf<readonly ["git-credential"]>().not.toExtend<Provides>()
-    expectTypeOf<readonly ["env"]>().toExtend<Provides>()
-    expectTypeOf<readonly ["env", "git-credential"]>().not.toExtend<Provides>()
+    expectTypeOf<"provides">().not.toExtend<keyof CredentialBlock<object>>()
   })
 
   it("a credential block that does not name the variables its provider sets", () => {
@@ -507,8 +576,6 @@ describe("what the compiler rejects", () => {
       class: "task",
       props: UrlProps,
       children: none,
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: ["network"],
       outputs: () => ({}),
       run: () => Stream.empty,
@@ -661,8 +728,6 @@ describe("what the compiler rejects", () => {
       props: UrlProps,
       children: none,
       references: urlReferences,
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: ["repository"],
       outputs: () => ({}),
       paths: () => ({ target: { root: "working", path: "repo" } }),
@@ -721,8 +786,6 @@ describe("what the compiler rejects", () => {
       props: PullProps,
       children: none,
       references: { repository: "repository", gitAuthId: "git-credential" },
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: ["network"],
       outputs: () => ({}),
       run: (_p, input) => {
@@ -744,8 +807,6 @@ describe("what the compiler rejects", () => {
       props: UrlProps,
       children: none,
       references: urlReferences,
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: ["network"],
       outputs: () => ({}),
       run: () => Stream.empty,
@@ -763,8 +824,6 @@ describe("what the compiler rejects", () => {
       props: Schema.Struct({ after: Schema.optionalKey(BlockId) }),
       children: none,
       references: { after: "run" },
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: [],
       outputs: () => ({}),
       run: (_p, input) => {
@@ -789,8 +848,6 @@ describe("what the compiler rejects", () => {
       props: PushProps,
       children: none,
       references: { gitAuthId: "git-credential" },
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: ["network"],
       outputs: () => ({}),
       run: () => Stream.empty,
@@ -862,9 +919,6 @@ describe("what the compiler rejects", () => {
       props: UrlProps,
       children: none,
       references: urlReferences,
-      runbookFiles: () => [],
-      provides: ["values"],
-      effects: [],
       outputs: () => ({}),
       fields: () => Effect.succeed({ fields: [], sections: [] }),
       shown: { props: ["url"], markdown: ["url"] },

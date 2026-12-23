@@ -69,8 +69,6 @@ const reads = defineTask({
   props: Schema.Struct({ repository: BlockId }),
   children: { kind: "none" },
   references: { repository: "repository" },
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: [],
   outputs: () => ({}),
   paths: () => ({}),

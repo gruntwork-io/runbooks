@@ -324,8 +324,6 @@ export const azureAuth = defineCredential({
   props: AzureAuthProps,
   children: { kind: "none" },
   references: { detectCredentials: sourceBlocks },
-  runbookFiles: () => [],
-  provides: ["env"],
   effects: ["network", "browser"],
   scope: "azure",
   provider: "azure",

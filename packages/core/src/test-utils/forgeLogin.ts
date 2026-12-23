@@ -53,8 +53,6 @@ export const forgeLogin = defineCredential({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["env"],
   effects: ["network"],
   scope: "git",
   provider: "forge",

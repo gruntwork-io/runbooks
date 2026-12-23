@@ -35,6 +35,7 @@ import { type Field, SUGGEST_PRINCIPAL, type Suggest, suggestOf } from "@runbook
 import {
   type AnyBlock,
   blocksOf,
+  effectsOf,
   lookupOf,
   type Registry,
   repositoryOutputOf,
@@ -260,7 +261,7 @@ function takes(block: AnyBlock, key: SharedKey): boolean {
       return classTakes(block).run
     case "envFrom":
     case "env":
-      return classTakes(block).run && block.effects.some((effect) => effect === "process")
+      return classTakes(block).run && effectsOf(block).includes("process")
     case "suggestFrom":
       return classTakes(block).fields && block.ignoredSettings !== undefined
   }
@@ -2765,7 +2766,7 @@ const isBlockElement = (node: MdxNode): boolean =>
   isBlockTag(node.name)
 
 function blockFiles(block: AnyBlock, props: unknown): ReadonlyArray<RunbookPath> {
-  const named = block.runbookFiles(props)
+  const named = block.runbookFiles?.(props) ?? []
   const scripts = block.class === "task" ? (block.scripts?.(props) ?? []) : []
   const files = scripts.flatMap((source) => (source._tag === "File" ? [source.path] : []))
   return [...new Set([...named, ...files])]

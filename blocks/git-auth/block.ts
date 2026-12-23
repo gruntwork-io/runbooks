@@ -716,8 +716,6 @@ export const gitAuth = defineCredential({
   writtenChecks: [Schema.makeFilter((p: GitAuthProps) => httpsPinIssues(p))],
   children: { kind: "none" },
   references: { detectCredentials: sourceBlocks },
-  runbookFiles: () => [],
-  provides: ["env"],
   effects: ["network", "browser"],
   scope: "git",
   provider: "git",

@@ -341,8 +341,6 @@ export const gitClone = defineTask({
   props: GitCloneProps,
   children: { kind: "none" },
   references,
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process", "network", "repository"],
   icon: "git-branch",
   outputs: () => OUTPUTS,

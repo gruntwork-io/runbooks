@@ -35,8 +35,6 @@ const deployApp = defineTask({
   props: Schema.Struct({ script: Schema.String }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({}),
   run: () => Stream.empty,

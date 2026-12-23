@@ -42,8 +42,6 @@ const Hollow = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: [],
   outputs: () => ({}),
   repository: "target",
@@ -319,8 +317,6 @@ describe("a clone's target", () => {
       props: Schema.Struct({ repository: BlockId }),
       children: { kind: "none" },
       references: { repository: "repository" },
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: [],
       outputs: () => ({}),
       run: (_p, input) =>

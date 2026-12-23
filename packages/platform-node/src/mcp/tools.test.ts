@@ -164,8 +164,6 @@ const REGISTRY = {
     props: Schema.Struct({}),
     children: { kind: "none" },
     references: {},
-    runbookFiles: () => [],
-    provides: ["run"],
     effects: ["files"],
     outputs: () => ({}),
     paths: () => ({ output: { root: "generated" as const, path: "." } }),

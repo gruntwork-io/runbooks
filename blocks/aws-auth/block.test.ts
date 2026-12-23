@@ -318,8 +318,6 @@ const assumeRole = defineTask({
   props: Schema.Struct({ exitCode: Schema.optionalKey(Schema.Int) }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({
     AWS_ACCESS_KEY_ID: { sensitive: false },
@@ -342,8 +340,6 @@ const accountProbe = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({ ACCOUNT: { sensitive: false } }),
   run: () => Stream.make({ _tag: "Output", key: "ACCOUNT", value: "111111111111" } as const),
@@ -357,8 +353,6 @@ const regionProbe = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({ REGION: { sensitive: false } }),
   run: (_, { env }) =>
@@ -377,8 +371,6 @@ const namesProbe = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({
     KEY_ID: { sensitive: false },
@@ -422,8 +414,6 @@ const environmentProbe = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({ SEEN: { sensitive: false } }),
   run: (_, { env }) =>

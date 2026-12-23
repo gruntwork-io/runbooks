@@ -54,8 +54,6 @@ const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
       }),
       children: { kind: "none" },
       references: { repository: "repository" },
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: ["files"],
       outputs: () => ({}),
       paths: (p) => ({ target: { root: p.root, path: p.path } }),
@@ -75,8 +73,6 @@ const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
       }),
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: ["repository", "network"],
       outputs: () => ({}),
       fields: (p) =>
@@ -140,8 +136,6 @@ const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
       }),
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: ["run"],
       effects: ["files"],
       outputs: () => ({}),
       question: {

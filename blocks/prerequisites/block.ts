@@ -73,8 +73,6 @@ export const prerequisites = defineTask({
   props: PrerequisitesProps,
   children: { kind: "yaml", prop: "yaml" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   icon: "package-check",
   freshPath: true,

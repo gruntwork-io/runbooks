@@ -736,7 +736,6 @@ const pathsToy = (
     references: {},
     runbookFiles: named,
     scripts: (p) => runs(p).map((path) => ({ _tag: "File", path }) as const),
-    provides: ["run"],
     effects: ["process"],
     outputs: () => ({}),
     run: () => Stream.empty,

@@ -3,9 +3,10 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { Effect, Option, Predicate, Result, Schema } from "effect"
 import * as registry from "@runbooks/blocks"
-import { BlockId, type MachineEffect } from "@runbooks/blocks-core/contract"
+import { BlockId } from "@runbooks/blocks-core/contract"
 import {
   type AnyBlock,
+  effectsOf,
   blocksOf,
   folderOf,
   isAlias,
@@ -90,8 +91,6 @@ export const INTERACTION_TEXT: {
   mcp: { head: "MCP", means: "An agent drives it through `runbooks mcp` in a fixture." },
   window: { head: "Window", means: "The window drives it in a fixture, or an e2e spec does." },
 }
-
-const effectsOf = (block: AnyBlock): ReadonlyArray<MachineEffect> => block.effects
 
 const referenceCapabilities = (block: AnyBlock): ReadonlyArray<unknown> =>
   Object.values(block.references).map((reference: unknown) =>

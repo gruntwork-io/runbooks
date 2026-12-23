@@ -131,8 +131,6 @@ const checkout = defineTask({
   props: Schema.Struct({ url: Schema.String }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["network"],
   outputs: () => ({}),
   paths: (p) => ({

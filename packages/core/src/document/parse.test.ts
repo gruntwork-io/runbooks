@@ -117,9 +117,6 @@ describe("parseRunbook", () => {
       props: Props,
       children: { kind: "none" },
       references: {},
-      runbookFiles: () => [],
-      provides: [],
-      effects: [],
       writtenChecks: [
         Schema.makeFilter((p: typeof Props.Type) =>
           p.loose === true && p.url.startsWith("https://")
@@ -875,8 +872,6 @@ describe("parseRunbook", () => {
         props: Schema.Struct({ repository: BlockId }),
         children: { kind: "none" },
         references: { repository: "repository" },
-        runbookFiles: () => [],
-        provides: ["run"],
         effects: [],
         outputs: () => ({}),
         run: () => Stream.empty,
@@ -889,8 +884,6 @@ describe("parseRunbook", () => {
         props: Schema.Struct({ repository: Schema.optionalKey(BlockId) }),
         children: { kind: "none" },
         references: { repository: "repository" },
-        runbookFiles: () => [],
-        provides: ["run"],
         effects: [],
         outputs: () => ({}),
         run: () => Stream.empty,
@@ -906,8 +899,6 @@ describe("parseRunbook", () => {
         }),
         children: { kind: "none" },
         references: {},
-        runbookFiles: () => [],
-        provides: ["run"],
         effects: [],
         outputs: () => ({}),
         paths: () => ({ target: { root: "working", path: "repo" } }),
@@ -923,8 +914,6 @@ describe("parseRunbook", () => {
         props: Schema.Struct({ repository: BlockId }),
         children: { kind: "none" },
         references: { repository: "repository" },
-        runbookFiles: () => [],
-        provides: ["run"],
         effects: [],
         outputs: () => ({}),
         paths: () => ({ target: { root: "working", path: "copy" } }),
@@ -1200,9 +1189,6 @@ describe("parseRunbook", () => {
         props: Counted,
         children: { kind: "none" },
         references: {},
-        runbookFiles: () => [],
-        provides: [],
-        effects: [],
       })
       const lockedErrors = (locked: Readonly<Record<string, unknown>>) =>
         configErrors(
@@ -3016,9 +3002,6 @@ describe("parseRunbook", () => {
         props: Schema.Struct({}),
         children: { kind: "none" },
         references: {},
-        runbookFiles: () => [],
-        provides: [],
-        effects: [],
       })
       const result = parseRunbook(
         '<Rule id="r" title="Named for agents" description="Shown nowhere" />',
@@ -3898,8 +3881,6 @@ describe("parseRunbook", () => {
           children: { kind: "none" },
           references: {},
           runbookFiles: (p) => [p.path],
-          provides: ["values"],
-          effects: [],
           outputs: () => ({}),
           fields: (p, files) => {
             const text = files.get(p.path)
@@ -4527,7 +4508,6 @@ describe("a name that reads a sensitive value, in a block with an error", () => 
         column: 1,
       },
     ],
-    provides: ["run"],
     effects: ["files"],
     outputs: () => ({}),
     fields: () => Effect.succeed(toyFormSpec([{ name: "Token", type: "string", sensitive: true }])),
@@ -4645,10 +4625,7 @@ describe("a mistake in a field's `x-suggest`, in a block with a wrong prop", () 
     props: Schema.Struct({ list: Schema.optionalKey(Schema.String) }),
     children: { kind: "none" },
     references: {},
-    runbookFiles: () => [],
     ignoredSettings: () => [],
-    provides: ["values"],
-    effects: [],
     outputs: () => ({}),
     fields: (p) => {
       const spec = toyFormSpec([{ name: "Spot", type: "string" }])

@@ -219,7 +219,7 @@ interface BlockBase<P> {
   readonly writtenChecks?: readonly [SchemaAST.Check<P>, ...Array<SchemaAST.Check<P>>]
   readonly children: ChildrenSpec<P>
   readonly references: References<P>
-  readonly runbookFiles: (p: P) => ReadonlyArray<RunbookPath>
+  readonly runbookFiles?: (p: P) => ReadonlyArray<RunbookPath>
   /** The engine asks it again with the texts read so far, until it names no new file or the rounds run out (FURTHER_ROUNDS in parse.ts). */
   readonly runbookFilesFrom?: (p: P, texts: RunbookTexts) => ReadonlyArray<RunbookPath>
   readonly ignoredSettings?: (
@@ -603,8 +603,6 @@ type DisplayViewData<P, V, R> =
 interface DisplayBase<P> extends Omit<BlockBase<P>, "references"> {
   readonly class: "display"
   readonly references: OptionalReferences<P>
-  readonly provides: readonly []
-  readonly effects: readonly []
   readonly markdown?: ReadonlyArray<StringPropOf<P>>
   readonly page?: { readonly noun: string }
   readonly viewValues?: (p: P) => boolean
@@ -638,8 +636,6 @@ export interface FormBlock<
   R = never,
 > extends BlockBase<P> {
   readonly class: "form"
-  readonly provides: readonly ["values"]
-  readonly effects: readonly []
   readonly outputs: (p: P) => FormOutputDecls
   readonly fields: (p: P, files: RunbookTexts) => Effect.Effect<FormSpec, PropErrors>
   readonly shown?: ShownProps<P, S>
@@ -674,7 +670,8 @@ export interface TaskBlock<
   G = {},
 > extends BlockBase<P> {
   readonly class: "task"
-  readonly provides: readonly ["run", ...ReadonlyArray<TaskCapability>]
+  /** What it gives a later block beyond having run. */
+  readonly provides?: ReadonlyArray<TaskCapability>
   readonly effects: ReadonlyArray<MachineEffect>
   readonly icon?: IconName
   readonly outputs: (p: P) => OutputDecls<K>
@@ -965,7 +962,6 @@ export interface Suggests {
 
 export interface CredentialBlock<P> extends BlockBase<P> {
   readonly class: "credential"
-  readonly provides: readonly ["env"]
   readonly effects: ReadonlyArray<MachineEffect>
   readonly scope: string
   readonly provider: string
@@ -991,6 +987,19 @@ export interface CredentialBlock<P> extends BlockBase<P> {
 interface AskedServices {
   readonly askedServices: "the services a block asks for"
 }
+
+type RunbookPathPropOf<P> = {
+  readonly [K in keyof P & string]-?: [NonNullable<P[K]>] extends [never]
+    ? never
+    : [NonNullable<P[K]>] extends [RunbookPath | ReadonlyArray<RunbookPath>]
+      ? K
+      : never
+}[keyof P & string]
+
+/** A prop that is a runbook file's path is read, and covered by trust, only through one of these. */
+type NamesItsFiles<P, Or = never> = [RunbookPathPropOf<P>] extends [never]
+  ? unknown
+  : { readonly runbookFiles: {} } | Or
 
 type EachClass =
   | DisplayBlock<unknown>
@@ -1076,11 +1085,11 @@ export const BEFORE_TRUST = {
 
 /** `NoInfer`, else a context such as a registry `Entry`, whose blocks take `any`, infers `any`. */
 export const defineDisplay = <P, V = never, R = never>(
-  block: DisplayBlock<P, V, R>,
-): NoInfer<DisplayBlock<P, V, R>> => block
+  block: DisplayBlock<P, V, R> & NamesItsFiles<P>,
+): NoInfer<DisplayBlock<P, V, R>> & NamesItsFiles<P> => block
 export const defineForm = <P, S extends keyof P & string = never, V = never, R = never>(
-  block: FormBlock<P, S, V, R>,
-): NoInfer<FormBlock<P, S, V, R>> => block
+  block: FormBlock<P, S, V, R> & NamesItsFiles<P>,
+): NoInfer<FormBlock<P, S, V, R>> & NamesItsFiles<P> => block
 export const defineTask = <
   P,
   K extends string,
@@ -1094,9 +1103,13 @@ export const defineTask = <
 >(
   block: TaskBlock<P, K, R, N, S, F, C, V, ReferencedBy<P, X>> & {
     readonly references: X & NotPropsOfTheTask<P, X>
-  } & Refused<P, X>,
-): NoInfer<TaskBlock<P, K, R, N, S, F, C, V, ReferencedBy<P, X>>> => block
-export const defineCredential = <P>(block: CredentialBlock<P>): CredentialBlock<P> => block
+  } & Refused<P, X> &
+    NamesItsFiles<P, { readonly scripts: {} }>,
+): NoInfer<TaskBlock<P, K, R, N, S, F, C, V, ReferencedBy<P, X>>> &
+  NamesItsFiles<P, { readonly scripts: {} }> => block
+export const defineCredential = <P>(
+  block: CredentialBlock<P> & NamesItsFiles<P>,
+): CredentialBlock<P> & NamesItsFiles<P> => block
 
 export interface Alias<S extends Schema.Top> {
   readonly name: string

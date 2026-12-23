@@ -26,7 +26,6 @@ const recording = (name: string, scripted: boolean) =>
     props: Schema.Struct({ command: Schema.optionalKey(Schema.String) }),
     children: { kind: "none" },
     references: {},
-    runbookFiles: () => [],
     ...(scripted
       ? {
           scripts: (p: { readonly command?: string }) =>
@@ -34,7 +33,7 @@ const recording = (name: string, scripted: boolean) =>
           scriptLanguage: () => "bash" as const,
         }
       : {}),
-    provides: ["run", "env"],
+    provides: ["env"],
     effects: ["process"],
     outputs: () => ({}),
     run: (p, input) =>
@@ -63,8 +62,7 @@ const mint = defineTask({
   props: Schema.Struct({ keys: Schema.Array(Schema.String) }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run", "env"],
+  provides: ["env"],
   effects: [],
   outputs: (p) => Object.fromEntries(p.keys.map((key) => [key, { sensitive: false }])),
   run: (p, input) =>
@@ -86,8 +84,7 @@ const sparse = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["run", "env"],
+  provides: ["env"],
   effects: [],
   outputs: () => ({ k: { sensitive: false }, secret: { sensitive: true } }),
   run: () => Stream.empty,

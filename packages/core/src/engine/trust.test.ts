@@ -45,8 +45,6 @@ const fileForm = defineForm({
   children: { kind: "none" },
   references: {},
   runbookFiles: (p) => [p.path],
-  provides: ["values"],
-  effects: [],
   outputs: () => ({}),
   fields: (p, files) => {
     const text = files.get(p.path)
@@ -72,7 +70,6 @@ const script = defineTask({
   children: { kind: "none" },
   references: {},
   runbookFiles: (p) => [p.path],
-  provides: ["run"],
   effects: ["process", "files"],
   outputs: () => ({}),
   paths: (p) => ({

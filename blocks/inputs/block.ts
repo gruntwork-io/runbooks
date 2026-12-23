@@ -98,8 +98,6 @@ export const inputs = defineForm({
           _tag: "InChildren",
           ...warning,
         })),
-  provides: ["values"],
-  effects: [],
   outputs: () => ({}),
   fields: (p, files) =>
     p.path !== undefined

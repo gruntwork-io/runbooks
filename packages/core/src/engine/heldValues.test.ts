@@ -146,8 +146,6 @@ const tenantLogin = defineCredential({
   }),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
-  provides: ["env"],
   effects: ["network"],
   scope: "azure",
   provider: "cloud",

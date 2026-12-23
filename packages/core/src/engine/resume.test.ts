@@ -284,8 +284,6 @@ const switches = defineTask({
   props: Schema.Struct({ repository: BlockId, branch: Schema.String }),
   children: { kind: "none" },
   references: { repository: "repository" },
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process"],
   outputs: () => ({}),
   run: (p, input) =>
@@ -4481,8 +4479,6 @@ describe("resuming a credential", () => {
     props: Schema.Struct({ tenants: Schema.Array(ReachRole) }),
     children: { kind: "none" },
     references: {},
-    runbookFiles: () => [],
-    provides: ["env"],
     effects: ["network"],
     scope: "aws",
     provider: "cloud",

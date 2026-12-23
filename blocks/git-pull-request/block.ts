@@ -214,8 +214,6 @@ export const gitPullRequest = defineTask({
   props: GitPullRequestProps,
   children: { kind: "none" },
   references,
-  runbookFiles: () => [],
-  provides: ["run"],
   effects: ["process", "network", "repository", "push"],
   icon: "git-pull-request",
   outputs: () => OUTPUTS,

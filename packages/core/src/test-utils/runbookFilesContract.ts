@@ -62,7 +62,6 @@ const REGISTRY = {
   Sh: defineTask({
     ...TOY_REGISTRY.Run,
     name: "Sh",
-    runbookFiles: () => [],
     scripts: (p) => (p.path === undefined ? [] : [{ _tag: "File", path: p.path }]),
   }),
 }
