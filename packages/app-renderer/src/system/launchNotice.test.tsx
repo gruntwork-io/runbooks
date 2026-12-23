@@ -282,6 +282,7 @@ describe("the dialog for a runbook that can't be opened", () => {
         .getAllByRole("status")
         .map((region) => region.textContent)
     expect(said()).toEqual(["", ""])
+    expect(shown.querySelector("[aria-live]")).toBeNull()
     await userEvent.setup({ writeToClipboard: false }).click(button(shown, "Copy error"))
     await waitFor(() => expect(said()).toContain("Copied"))
     await waitFor(() => expect(button(shown, "Copy error")).toBeDefined(), { timeout: 5000 })
