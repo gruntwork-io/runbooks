@@ -123,7 +123,7 @@ function AgentAccessDialog({ view, control }: Shown) {
       onClose={() => control.close()}
       backdrop="agent-access-backdrop"
       {...FIND_IGNORE}
-      className="grid-cols-[minmax(0,1fr)] sm:max-w-2xl"
+      className="sm:max-w-2xl"
       data-testid="agent-access-dialog"
     >
       <DialogHeader className="min-w-0 pr-6">

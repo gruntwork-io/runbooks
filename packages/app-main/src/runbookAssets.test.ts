@@ -275,6 +275,7 @@ describe("sessionRunbook", () => {
         Effect.provide(NodeFileSystemLive),
         Effect.provide(
           appEngine({
+            watch: "off",
             systemTrust: unchangedSystemTrust,
             boilerplate: {
               path: "/app/resources/bin/boilerplate",

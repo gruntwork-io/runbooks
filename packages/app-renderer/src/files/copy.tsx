@@ -36,25 +36,35 @@ export function CopyButton({ text, label }: { readonly text: string; readonly la
   )
 }
 
+export function NamedCopyPath({ path, name }: { readonly path: string; readonly name: string }) {
+  const shown = markedOneLine(path)
+  return (
+    <CopyPath
+      path={path}
+      shown={shown}
+      label={name}
+      tooltip={`${name}: ${shown}`}
+      className="files-copy"
+    />
+  )
+}
+
 export function FolderPath({
   folder,
   within = ".",
+  text,
 }: {
   readonly folder: string
   readonly within?: string
+  readonly text?: string
 }) {
   return (
     <div className="files-path">
       <Folder aria-hidden />
       <span title={markedOneLine(folder)}>
-        <ScriptText text={`${within}/${folder.split(/[\\/]/).at(-1) ?? ""}`} oneLine />
+        <ScriptText text={text ?? `${within}/${folder.split(/[\\/]/).at(-1) ?? ""}`} oneLine />
       </span>
-      <CopyPath
-        path={folder}
-        shown={markedOneLine(folder)}
-        label={`Copy full path: ${markedOneLine(folder)}`}
-        className="files-copy"
-      />
+      <NamedCopyPath path={folder} name="Copy folder path" />
     </div>
   )
 }

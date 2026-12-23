@@ -145,6 +145,7 @@ describe("Choose File…", () => {
         Effect.provide(NodeFileSystemLive),
         Effect.provide(
           appEngine({
+            watch: "off",
             boilerplate: { path: "/app/resources/bin/boilerplate", whenMissing: "Reinstall." },
             previewParserWorker: "/app/main/previewParserWorker.js",
             boilerplateWasm: {

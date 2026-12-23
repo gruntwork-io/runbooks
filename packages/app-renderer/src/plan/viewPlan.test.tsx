@@ -3184,7 +3184,7 @@ describe("ViewPlan", () => {
       await user.click(copy)
       expect(await navigator.clipboard.readText()).toBe("'my unit'")
       fireEvent.contextMenu(copy)
-      await user.click(screen.getByRole("menuitem", { name: "Copy path as written" }))
+      await user.click(screen.getByRole("menuitem", { name: "Copy path" }))
       expect(await navigator.clipboard.readText()).toBe("my unit")
     })
 

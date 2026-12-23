@@ -18,6 +18,7 @@ export const testEngine = (folder: string, own: Partial<AppEngineOptions> = {}) 
     legacySettings: path.join(folder, "user data"),
     appVersion: "0.31.0",
     processEnvironment: { PATH: process.env["PATH"] ?? "/usr/bin:/bin" },
+    watch: "off",
     packaged: true,
     plugins: {
       binDir: "/app/resources/bin",

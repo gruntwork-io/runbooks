@@ -114,7 +114,8 @@ export function CustomCaDialog({
       onClose={opener.close}
       backdrop="custom-ca-backdrop"
       {...FIND_IGNORE}
-      className="grid-cols-[minmax(0,1fr)] space-y-0 text-foreground sm:max-w-xl"
+      className="text-foreground sm:max-w-xl"
+      bodyClassName="flex flex-col"
     >
       <OpenDialog engine={engine} close={opener.close} />
     </AppModal>
@@ -183,7 +184,7 @@ function OpenDialog({
         </DialogDescription>
       </DialogHeader>
 
-      <div className="space-y-3 text-sm">
+      <div className="contents text-sm [&>*+*]:-mt-1">
         {view === undefined && problem === undefined && (
           <p className="flex items-center gap-2 text-muted-foreground">
             <Loader2 className="size-4 animate-spin" /> Loading…
@@ -204,7 +205,7 @@ function OpenDialog({
               </p>
             )}
             {view.certificates.length > 0 && (
-              <ul className="max-h-[50vh] space-y-2 overflow-y-auto">
+              <ul className="max-h-[50vh] min-h-16 space-y-2 overflow-y-auto">
                 {view.certificates.map((cert) => (
                   <CertificateRow key={cert.fingerprint256} cert={cert} now={now} />
                 ))}

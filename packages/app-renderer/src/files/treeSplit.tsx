@@ -1,5 +1,6 @@
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react"
 import { createContext, type CSSProperties, type ReactNode, useContext, useState } from "react"
+import { ignoreHeldKey } from "../heldKey.ts"
 import { Divider } from "./divider.tsx"
 import {
   clampTreeWidth,
@@ -66,6 +67,7 @@ export function TreeSplit({
                 aria-label="Hide the file tree"
                 autoFocus={toggled === "shown"}
                 onClick={() => {
+                  ignoreHeldKey()
                   setToggled("hidden")
                   onCollapsed(true)
                 }}
@@ -97,6 +99,7 @@ export function TreeSplit({
               aria-label="Show the file tree"
               autoFocus={toggled === "hidden"}
               onClick={() => {
+                ignoreHeldKey()
                 setToggled("shown")
                 onCollapsed(false)
               }}

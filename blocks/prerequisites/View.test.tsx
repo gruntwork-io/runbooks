@@ -3,6 +3,7 @@ import { Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import { BlockStatus } from "@runbooks/blocks-core/status"
 import { type CheckFindings, CheckFindings as Findings } from "./results.ts"
+import { prerequisites } from "./block.ts"
 import { ToolListYaml } from "./toolList.ts"
 import { MESSAGES, messageFor, PrerequisitesView } from "./View.tsx"
 
@@ -89,6 +90,42 @@ const text = (html: string) =>
     .replaceAll("&amp;", "&")
     .trim()
 
+const line = (html: string) => text(/<p [^>]*>(.*?)<\/p>/.exec(html)?.[1] ?? "no line")
+
+const failedWith = (error: unknown) =>
+  Schema.decodeUnknownSync(BlockStatus)({ _tag: "Failed", error })
+
+const STOPPED = failedWith({ _tag: "TaskCancelled" })
+
+const OWN_WORDS = { failMessage: "Ask for tofu" }
+
+describe("the line above the tools, when no tool failed the check", () => {
+  it("says a stopped check has no results, whatever the runbook's failMessage, and still names the tools", () => {
+    const html = drawn(STOPPED, OWN_WORDS, { failMessage: <b>Ask for tofu</b> })
+    expect(line(html)).toBe("You stopped the check, so there are no results.")
+    expect(line(drawn(STOPPED))).toBe("You stopped the check, so there are no results.")
+    expect(text(html)).toContain("tofu >= 1.6")
+  })
+
+  it.each([
+    [{ _tag: "TaskFailed", message: "bash couldn't run: ENOENT." }],
+    [{ _tag: "TaskTimedOut", afterMillis: 1000 }],
+  ])("has no words for a check that couldn't look for the tools: %o", (error) => {
+    expect(line(drawn(failedWith(error)))).toBe("")
+    expect(line(drawn(failedWith(error), OWN_WORDS))).toBe("")
+  })
+
+  it("is held to that by the failMessage prop's description", () => {
+    const { schema } = Schema.toJsonSchemaDocument(prerequisites.props)
+    expect(JSON.stringify(schema)).toContain(
+      "once a required tool fails the check, such as one that is missing or the wrong version",
+    )
+    expect(JSON.stringify(schema)).toContain(
+      "It doesn't show when the check is stopped or can't run.",
+    )
+  })
+})
+
 describe("Prerequisites' view", () => {
   it("lists each tool with its constraint, description and install hint, an optional one marked, and an anyOf list's tools under it", () => {
     const html = drawn({ _tag: "Idle" })
@@ -136,11 +173,11 @@ describe("Prerequisites' view", () => {
     expect(text(drawn({ _tag: "Running" })).startsWith(MESSAGES.runningMessage)).toBe(true)
     expect(text(drawn({ _tag: "Done", outcome: "success" }))).toStartWith(MESSAGES.successMessage)
     expect(text(drawn({ _tag: "Done", outcome: "warning" }))).toStartWith(MESSAGES.warnMessage)
-    expect(text(drawn(FAILED))).toStartWith(MESSAGES.failMessage)
-    expect(text(drawn(FAILED, { failMessage: "Install **tofu**" }))).toStartWith("Install **tofu**")
-    expect(
-      drawn(FAILED, { failMessage: "Install **tofu**" }, { failMessage: <b>tofu</b> }),
-    ).toContain(
+    const failed = (props: Omit<Props, "yaml"> = {}, markdown: Markdown = {}) =>
+      drawn(FAILED, props, markdown, { findings: FOUND })
+    expect(line(failed())).toBe(MESSAGES.failMessage)
+    expect(line(failed({ failMessage: "Install **tofu**" }))).toBe("Install **tofu**")
+    expect(failed({ failMessage: "Install **tofu**" }, { failMessage: <b>tofu</b> })).toContain(
       '<p class="m-0 min-h-lh text-sm font-semibold text-destructive" aria-live="polite"><b>tofu</b></p>',
     )
   })
@@ -170,7 +207,9 @@ describe("Prerequisites' view", () => {
 
   it("draws the line's colour as info while it runs, then success, warning or destructive", () => {
     const tone = (status: BlockStatus) =>
-      /<p class="m-0 min-h-lh text-sm font-semibold ([^"]*)"/.exec(drawn(status))?.[1]
+      /<p class="m-0 min-h-lh text-sm font-semibold ([^"]*)"/.exec(
+        drawn(status, {}, {}, { findings: FOUND }),
+      )?.[1]
     expect(tone({ _tag: "Running" })).toBe("text-info")
     expect(tone({ _tag: "Done", outcome: "success" })).toBe("text-success")
     expect(tone({ _tag: "Done", outcome: "warning" })).toBe("text-warning")

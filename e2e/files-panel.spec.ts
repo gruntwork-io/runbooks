@@ -293,7 +293,7 @@ test("generated files appear in the tree as blocks write them, and match the fol
   await treeItem(page, "config").click()
   await expect(treeItem(page, "app.yaml")).toHaveCount(0)
 
-  await expect(panelText(page, "session/generated")).toBeVisible()
+  await expect(panelText(page, "Generated files folder")).toBeVisible()
   const readme = generatedFile(page, "README.md")
   const fold = readme.getByRole("button", { name: "README.md", exact: true })
   await expect(fold).toHaveAttribute("aria-expanded", "true")
@@ -326,14 +326,11 @@ test("generated files appear in the tree as blocks write them, and match the fol
   await expect(panelText(page, "5 files generated")).toBeVisible({ timeout: 20_000 })
   await expect(treeItem(page, "logs")).toBeVisible()
 
+  const outputDir = await shownFolder(page)
   await runInMain(app, ({ clipboard }) => clipboard.clear(), undefined)
-  await page
-    .getByRole("button", { name: /^Copy full path/ })
-    .filter({ visible: true })
-    .click()
+  await folderButton(page).click()
   const readClipboard = () => readFromMain(app, ({ clipboard }) => clipboard.readText(), undefined)
-  await expect.poll(readClipboard).not.toBe("")
-  const outputDir = await readClipboard()
+  await expect.poll(readClipboard).toContain(outputDir)
   const expected: Record<string, string> = {
     ...GENERATED_DEFAULT,
     "notes/inline.txt": "hello from inline",
@@ -395,7 +392,7 @@ test("a file Prism takes seconds to color leaves the window answering, and shows
 test("a changed repository file opens to its diff against the committed version", async ({
   launch,
 }) => {
-  const { page } = await open(launch)
+  const { app, page } = await open(launch)
   await useCheckout(page)
   await run(page, "edit-repo", "Edited")
 
@@ -403,6 +400,14 @@ test("a changed repository file opens to its diff against the committed version"
   await treeItem(page, "main.tf").click()
   const diff = fileDiff(page, "main.tf")
   await expect(diff).toBeVisible({ timeout: 20_000 })
+
+  const copy = diff.getByRole("button", { name: "Copy path in the repository" })
+  await expect(copy).toHaveAttribute("title", "Copy path in the repository: main.tf")
+  await runInMain(app, ({ clipboard }) => clipboard.clear(), undefined)
+  await copy.click()
+  await expect
+    .poll(() => readFromMain(app, ({ clipboard }) => clipboard.readText(), undefined))
+    .toBe("main.tf")
   await expect(diff.getByRole("row").filter({ hasText: "us-east-1" })).toHaveText(
     /-\s*region = "us-east-1"$/,
   )
@@ -627,15 +632,127 @@ test("the divider between the runbook and the panel drags, keeps its place acros
   await expect.poll(async () => Math.abs((await dividerX(page)) - defaultX)).toBeLessThan(1)
 })
 
-async function generatedFolder(page: Page): Promise<string> {
-  const label = await page
-    .getByRole("button", { name: /^Copy full path/ })
+async function widthTo(launched: Launched, width: number, height: number): Promise<void> {
+  await resizeMainWindow(launched.app, width, height)
+  await expect.poll(() => launched.page.evaluate(() => window.innerWidth)).toBe(width)
+}
+
+const filesPanel = (page: Page) => page.getByRole("complementary", { name: "Files" })
+const codeButton = (page: Page) => page.getByRole("button", { name: "Code", exact: true })
+const hideButton = (page: Page) => page.getByRole("button", { name: "Hide files workspace" })
+
+test("in a narrow window, hiding Files brings the runbook back where it was, and leaves a wide window's Files open", async ({
+  launch,
+}) => {
+  const launched = await open(launch)
+  const { page } = launched
+  await widthTo(launched, 1024, 600)
+  await generate(page)
+  await expect(block(page, "app")).toHaveAttribute("data-status", "Done", { timeout: 30_000 })
+  const runbook = page.locator(".app-main")
+  const scrolled = () => runbook.evaluate((pane) => pane.scrollTop)
+  await runbook.evaluate((pane) => {
+    pane.scrollTop = 300
+  })
+  const before = await scrolled()
+  expect(before).toBeGreaterThan(0)
+
+  await codeButton(page).click()
+  await expect(panelText(page, "3 files generated")).toBeVisible({ timeout: 20_000 })
+  await expect(runbook).toBeHidden()
+  await hideButton(page).click()
+
+  await expect(runbook).toBeVisible()
+  await expect(filesPanel(page)).toBeHidden()
+  await expect(codeButton(page)).toBeFocused()
+  expect(await scrolled()).toBe(before)
+
+  await widthTo(launched, WIDE_WINDOW.width, WIDE_WINDOW.height)
+  await expect(filesPanel(page)).toBeVisible()
+})
+
+test("Files hidden in a wide window still shows from Code in a narrow one", async ({ launch }) => {
+  const launched = await open(launch)
+  const { page } = launched
+  await generate(page)
+  await expect(panelText(page, "3 files generated")).toBeVisible({ timeout: 20_000 })
+  await hideButton(page).click()
+  await expect(filesPanel(page)).toBeHidden()
+
+  await widthTo(launched, 1024, 600)
+  await codeButton(page).click()
+
+  await expect(filesPanel(page)).toBeVisible()
+})
+
+test("Files hidden with the keyboard leaves it on Show generated files, which shows Files again", async ({
+  launch,
+}) => {
+  const { page } = await open(launch)
+  await generate(page)
+  await expect(panelText(page, "3 files generated")).toBeVisible({ timeout: 20_000 })
+
+  await hideButton(page).focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("button", { name: "Show generated files" })).toBeFocused()
+  await page.keyboard.press("Enter")
+
+  await expect(filesPanel(page)).toBeVisible()
+})
+
+function folderButton(page: Page): Locator {
+  return page
+    .getByRole("button", { name: "Copy folder path", exact: true })
     .filter({ visible: true })
-    .getAttribute("aria-label")
-  const folder = label?.replace(/^Copy full path: /, "") ?? ""
+}
+
+async function shownFolder(page: Page): Promise<string> {
+  const title = await folderButton(page).getAttribute("title")
+  return title?.replace(/^Copy folder path: /, "") ?? ""
+}
+
+async function generatedFolder(page: Page): Promise<string> {
+  const folder = await shownFolder(page)
   expect(filesOnDisk(folder)).toEqual(Object.keys(GENERATED_DEFAULT).sort())
   return folder
 }
+
+test("in the narrowest panel a file's card shows its name whole, and cuts the folders before it at their start", async ({
+  launch,
+}) => {
+  const { page } = await open(launch)
+  await generate(page)
+  await expect(panelText(page, "3 files generated")).toBeVisible({ timeout: 20_000 })
+  const listed = "parcel-eta-routing-service/staging-environment/deployment.yaml"
+  writeFiles(await generatedFolder(page), { [listed]: "kind: Deployment\n" })
+  await expect(panelText(page, "4 files generated")).toBeVisible({ timeout: 5_000 })
+
+  await dragBy(page, divider(page), WIDE_WINDOW.width)
+  const drawn = generatedFile(page, listed).locator(".files-card-cut")
+  await expect(drawn).toHaveAttribute("title", listed)
+  await expect
+    .poll(() =>
+      drawn.evaluate((box) => {
+        const text = box.querySelector("bdi")?.firstChild
+        if (!text?.textContent) return undefined
+        const whole = text.textContent
+        const edges = box.getBoundingClientRect()
+        const drawnAt = (from: number, to: number) => {
+          const range = document.createRange()
+          range.setStart(text, from)
+          range.setEnd(text, to)
+          return range.getBoundingClientRect()
+        }
+        const name = drawnAt(whole.lastIndexOf("/") + 1, whole.length)
+        return {
+          cut: box.scrollWidth > box.clientWidth,
+          nameWhole: name.left >= edges.left - 1 && name.right <= edges.right + 1,
+          startHidden: drawnAt(0, 1).left < edges.left,
+        }
+      }),
+    )
+    .toEqual({ cut: true, nameWhole: true, startHidden: true })
+})
 
 const ON_DISK = { timeout: 5_000 }
 const TWO_READS = 7_000
@@ -759,6 +876,64 @@ test("a generated file changed, or renamed, outside the app leaves what is selec
   await expect(panel.getByRole("alert")).toHaveCount(0)
 })
 
+async function followChangedFiles(page: Page, id: string, wrote: string): Promise<void> {
+  const row = block(page, id)
+  await expect(row.getByText(wrote, { exact: true })).toBeVisible({ timeout: 30_000 })
+  await row.getByRole("button", { name: "Changed files", exact: true }).click()
+}
+
+test("a step's Changed files link opens the generated files it wrote while a repository is open", async ({
+  launch,
+}) => {
+  const { page } = await open(launch)
+  await useCheckout(page)
+  const shown = page.getByRole("group", { name: "Files to show" })
+  await generate(page)
+  await expect(shown.getByRole("button", { name: "Repository" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  )
+
+  await followChangedFiles(page, "app", "Wrote 3 files")
+  await expect(generatedFile(page, "README.md")).toBeVisible()
+  await followChangedFiles(page, "app", "Wrote 3 files")
+  await expect(generatedFile(page, "README.md")).toBeVisible()
+})
+
+test("a step's Changed files link opens the second of two repositories, which it wrote into", async ({
+  launch,
+}) => {
+  writeFiles(runbookDir, {
+    "runbook.mdx": `# Files panel
+
+<Command id="checkout" path="checkout.sh" successMessage="Checked out" />
+
+<GitClone id="repo" title="Use the checkout" source="local" prefilledRepoDir="checkout" />
+
+<Command id="checkout-second" path="checkout-second.sh" successMessage="Checked out" />
+
+<GitClone id="second" title="Use the second" source="local" prefilledRepoDir="second" />
+
+<Template id="app" path="templates/app" target="worktree" repository="second" />
+`,
+    "checkout-second.sh": checkoutScript(path.join(tmpDir, "infra.git")).replace(
+      / checkout\n$/,
+      " second\n",
+    ),
+  })
+  const { page } = await open(launch)
+  await useCheckout(page)
+  await run(page, "checkout-second", "Checked out")
+  await useRepo(page, "second")
+  await generate(page)
+
+  await followChangedFiles(page, "app", "Wrote 3 files")
+  await expect(fileDiff(page, "config/app.yaml")).toBeVisible()
+  await expect(
+    page.getByRole("combobox", { name: "Repository shown" }).locator("option:checked"),
+  ).toContainText("second")
+})
+
 function moveFiles(from: string, to: string): void {
   fs.mkdirSync(to, { recursive: true })
   for (const name of fs.readdirSync(from)) fs.renameSync(path.join(from, name), path.join(to, name))
@@ -822,7 +997,9 @@ test("generated files keep the open folders, the selected file and the scrolling
 
   const away = path.join(tmpDir, "away")
   moveFiles(folder, away)
-  await expect(page.getByRole("button", { name: "Show generated files" })).toBeVisible(ON_DISK)
+  await expect(
+    panel.getByText("Files generated by blocks and cloned repositories will appear here."),
+  ).toBeVisible(ON_DISK)
   await expect(list).toBeHidden()
   moveFiles(away, folder)
   await expect(panelText(page, "64 files generated")).toBeVisible(ON_DISK)
@@ -835,11 +1012,7 @@ test("a session opened again, which had generated files, goes on reading a folde
   let { app, page } = await open(launch)
   await run(page, "capture", "Captured")
   await expect(panelText(page, "1 file generated")).toBeVisible({ timeout: 20_000 })
-  const label = await page
-    .getByRole("button", { name: /^Copy full path/ })
-    .filter({ visible: true })
-    .getAttribute("aria-label")
-  const folder = label?.replace(/^Copy full path: /, "") ?? ""
+  const folder = await shownFolder(page)
   expect(filesOnDisk(folder)).toEqual(["logs/run.log"])
   await app.close()
   const away = path.join(tmpDir, "away")

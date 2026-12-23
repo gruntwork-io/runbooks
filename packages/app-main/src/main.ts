@@ -11,6 +11,7 @@ import {
   net,
   protocol,
   safeStorage,
+  screen,
   type Session,
   session,
   shell,
@@ -67,6 +68,7 @@ import { grants } from "./clipboardPermission.ts"
 import { notFound } from "./pathGuard.ts"
 import { loadedAndShown, loadPage, showWhenReady } from "./pageLoad.ts"
 import { clonesFolder, removeClones } from "./remoteRunbook.ts"
+import { placeBeforeShow } from "./windowPlace.ts"
 import {
   pageAssetType,
   serveRunbookAsset,
@@ -177,6 +179,8 @@ const firstInstance = app.requestSingleInstanceLock()
 if (!firstInstance) app.quit()
 
 const launchContext = { defaultApp: process.defaultApp === true, desktop: desktopFolders() }
+
+const watch = watchModeOf(process.argv)
 
 const laterLaunches = Effect.runSync(makeLaterLaunches())
 
@@ -408,7 +412,7 @@ if (firstInstance)
             serveLaunch(ipcProtocol, {
               takeFirst: fileLaunches.takeFirst,
               later: laterLaunches,
-              watch: watchModeOf(process.argv),
+              watch,
               clones,
               log: (line) => console.error(line),
               show: () => {
@@ -426,6 +430,7 @@ if (firstInstance)
                   legacySettings: app.getPath("userData"),
                   appVersion: __RUNBOOKS_VERSION__,
                   processEnvironment,
+                  watch,
                   liveEnvironment: {
                     now: Effect.map(
                       Effect.all([trust.runEnvironment, livePath.runEnvironment]),
@@ -516,6 +521,8 @@ function openWindow(devServer: URL | undefined): BrowserWindow {
   windowSession.protocol.handle(ASSET_SCHEME, assetHandler(windowAssetType))
 
   const appWindow = new BrowserWindow({
+    name: "main",
+    windowStatePersistence: true,
     width: 1280,
     height: 900,
     minWidth: 1024,
@@ -532,6 +539,7 @@ function openWindow(devServer: URL | undefined): BrowserWindow {
       webviewTag: true,
     },
   })
+  placeBeforeShow(appWindow, process.platform, screen)
   appWindow.webContents.on("will-attach-webview", (event, webPreferences, params) => {
     if (!vetAttach(webPreferences, params, EMBED_PRELOAD)) event.preventDefault()
   })

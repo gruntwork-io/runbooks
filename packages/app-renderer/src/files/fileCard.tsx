@@ -1,5 +1,6 @@
 import { CheckIcon, ChevronRight, FileCode } from "lucide-react"
 import {
+  fullPathIn,
   type GeneratedFile,
   type GeneratedReview,
   LIMITS,
@@ -8,8 +9,8 @@ import {
   type RepositoryFile,
   type ReviewLines,
 } from "@runbooks/core/protocol"
-import { CopyPath } from "@runbooks/ui/copy-path"
-import { ScriptText } from "../scriptText.tsx"
+import { CardPath } from "./cardPath.tsx"
+import { NamedCopyPath } from "./copy.tsx"
 import { summaryText } from "./review.ts"
 import { type Colour, SyntaxText } from "./syntax.tsx"
 import { sizeText } from "./words.ts"
@@ -29,6 +30,7 @@ export function FileCard({
   onDismiss,
   fold,
   colour,
+  copies,
 }: {
   readonly id: string
   readonly file: GeneratedFile | RepositoryFile
@@ -36,23 +38,23 @@ export function FileCard({
   readonly onDismiss?: () => void
   readonly fold?: Fold
   readonly colour: Colour
+  readonly copies: { readonly folder: string } | "pathInRepository"
 }) {
   const { content } = file
+  const nameLength = file.path.length - file.path.lastIndexOf("/") - 1
   return (
     <article
-      className="files-card"
+      className="files-card files-card-file"
       id={id}
       data-testid={`code-file-${markedOneLine(file.path)}`}
       data-change={review?._tag}
     >
       <header>
-        <span className="files-card-name">
+        <span className="files-card-name" style={{ flexBasis: `calc(${nameLength}ch + 4.75rem)` }}>
           {fold === undefined ? (
             <span className="files-card-title">
               <FileCode aria-hidden />
-              <span className="files-card-path">
-                <ScriptText text={file.path} oneLine />
-              </span>
+              <CardPath path={file.path} />
             </span>
           ) : (
             <button
@@ -63,17 +65,14 @@ export function FileCard({
             >
               <ChevronRight aria-hidden data-open={fold.folded ? undefined : ""} />
               <FileCode aria-hidden />
-              <span className="files-card-path">
-                <ScriptText text={file.path} oneLine />
-              </span>
+              <CardPath path={file.path} />
             </button>
           )}
-          <CopyPath
-            path={file.path}
-            shown={markedOneLine(file.path)}
-            label="Copy file path"
-            className="files-copy"
-          />
+          {copies === "pathInRepository" ? (
+            <NamedCopyPath path={file.path} name="Copy path in the repository" />
+          ) : (
+            <NamedCopyPath path={fullPathIn(copies.folder, file.path)} name="Copy full path" />
+          )}
         </span>
         {review === undefined ? null : (
           <span className="files-card-change">

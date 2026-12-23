@@ -92,6 +92,7 @@ const withApp = (
       Effect.scoped,
       Effect.provide(
         appEngine({
+          watch: "off",
           systemTrust: unchangedSystemTrust,
           boilerplate: {
             path: "/app/resources/bin/boilerplate",

@@ -1,6 +1,7 @@
-import { afterAll, afterEach, describe, expect, it, spyOn } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test"
+import { spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
-import { type ReactNode, useContext } from "react"
+import { Fragment, type ReactNode, useContext } from "react"
 import { Effect, Exit, Schema, Scope } from "effect"
 import {
   BlockView,
@@ -17,6 +18,8 @@ import { makeEngineClient } from "../engine.ts"
 import { CARD_TIME_MS, type Colourer, PAGE_TIME_MS } from "./colourer.ts"
 import { type FakeMain, fails, fakeMain } from "../fakeMain.ts"
 import type { BlockId } from "./pendingText.ts"
+import type { WindowCommands } from "../palette/windowCommands.ts"
+import type { GeneratedFilesShown } from "./commands.ts"
 import { type Following, FollowingContext, followingOf } from "../following.ts"
 import { makeLiveStore } from "../live.ts"
 import { PathCopyingContext } from "@runbooks/ui/copy-path"
@@ -28,8 +31,12 @@ const { FilesSplit } = await import("./filesPanel.tsx")
 const { FilesRevealContext } = await import("./reveal.ts")
 const { pathCopying } = await import("../system/pathCopying.ts")
 const { ColourerContext, makeWindowColourer } = await import("./syntax.tsx")
+const { NextFilesView } = await import("../nextFilesView.tsx")
 const { lineCount } = await import("./fileCard.tsx")
 const { sizeText } = await import("./words.ts")
+const { tellJumped } = await import("../jumps.ts")
+const { WindowCommandsContext } = await import("../palette/windowCommands.ts")
+const { keepHeight } = await import("../keptHeight.ts")
 const { act, cleanup, fireEvent, render, screen, waitFor, within } =
   await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
@@ -96,6 +103,7 @@ interface Main {
   settings?: Record<string, unknown>
   colourer?: Colourer
   runbook?: ReactNode
+  palette?: (files: GeneratedFilesShown) => void
 }
 
 const shown = async (given: Main = {}) => {
@@ -148,9 +156,18 @@ const shown = async (given: Main = {}) => {
     <PathCopyingContext value={pathCopying("linux")}>
       <FollowingContext value={following}>
         <ColourerContext value={given.colourer ?? windowColourer}>
-          <FilesSplit engine={engine} session={SESSION}>
-            <main className="app-main">The runbook{given.runbook}</main>
-          </FilesSplit>
+          <WindowCommandsContext
+            value={
+              {
+                publish: (_: string, files: GeneratedFilesShown | undefined) =>
+                  files === undefined ? undefined : given.palette?.(files),
+              } as unknown as WindowCommands
+            }
+          >
+            <FilesSplit engine={engine} session={SESSION}>
+              <main className="app-main">The runbook{given.runbook}</main>
+            </FilesSplit>
+          </WindowCommandsContext>
         </ColourerContext>
       </FollowingContext>
     </PathCopyingContext>,
@@ -194,8 +211,8 @@ describe("the Files panel", () => {
     const { split } = await shown({ generated: { folder: FOLDER, files: TEMPLATE } })
     await screen.findByText("3 files generated")
     expect(split.dataset.files).toBe("shown")
-    expect(screen.getByRole("button", { name: `Copy full path: ${FOLDER}` })).toBeDefined()
-    expect(screen.getByTitle(FOLDER).textContent).toBe("session/generated")
+    expect(screen.getByRole("button", { name: "Copy folder path" })).toBeDefined()
+    expect(screen.getByTitle(FOLDER).textContent).toBe("Generated files folder")
     expect(items()).toEqual(["config@1", "README.md@1"])
 
     const config = screen.getByRole("treeitem", { name: "config" })
@@ -237,11 +254,11 @@ describe("the Files panel", () => {
       "lucide-chevron-right",
       "lucide-file-code",
     ])
-    const copy = within(card).getByRole("button", { name: "Copy file path" })
+    const copy = within(card).getByRole("button", { name: "Copy full path" })
     expect(copy.parentElement).toBe(fold.parentElement)
     expect(copy.parentElement?.classList.contains("files-card-name")).toBe(true)
     await userEvent.click(copy)
-    expect(written).toEqual(["README.md"])
+    expect(written).toEqual([`${FOLDER}/README.md`])
     expect(card.querySelector("header")?.textContent).toContain("3 lines")
 
     await userEvent.click(fold)
@@ -293,12 +310,12 @@ describe("the Files panel", () => {
       ["inU+202EfraU+200BxU+0009yU+000Az.sh", 4],
       ["inU+202EfraU+200BxU+0009yU+000Az.sh", "in[U+202E]fra[U+200B]x[U+0009]y[U+000A]z.sh"],
     ])
-    const copy = within(card).getByRole("button", { name: "Copy file path" })
+    const copy = within(card).getByRole("button", { name: "Copy full path" })
     await userEvent.click(copy)
     expect(written).toEqual([])
     fireEvent.contextMenu(copy)
-    await userEvent.click(screen.getByRole("menuitem", { name: "Copy path as written" }))
-    expect(written).toEqual([odd])
+    await userEvent.click(screen.getByRole("menuitem", { name: "Copy path" }))
+    expect(written).toEqual([`${FOLDER}/${odd}`])
     const longCard = screen.getByTestId(`code-file-${markedOneLine(long)}`, {
       normalizer: (id) => id,
     })
@@ -374,10 +391,10 @@ describe("the Files panel", () => {
     expect(screen.getByTestId("code-file-f08.txt").querySelector("pre")).toBeNull()
   })
 
-  it("says the generated folder is in the session's own, with a folder icon", async () => {
+  it("says the folder line is the generated files', with a folder icon", async () => {
     await shown({ generated: { folder: FOLDER, files: TEMPLATE } })
     const folder = await screen.findByTitle(FOLDER)
-    expect(folder.textContent).toBe("session/generated")
+    expect(folder.textContent).toBe("Generated files folder")
     expect(folder.previousElementSibling?.classList.contains("lucide-folder")).toBe(true)
   })
 
@@ -460,7 +477,7 @@ describe("the Files panel", () => {
       refuse ? Promise.reject(new Error("denied")) : Promise.resolve(),
     )
     await shown({ generated: { folder: FOLDER, files: TEMPLATE } })
-    const copy = await screen.findByRole("button", { name: `Copy full path: ${FOLDER}` })
+    const copy = await screen.findByRole("button", { name: "Copy folder path" })
     await userEvent.click(copy)
     expect(written).toEqual([FOLDER])
     expect((await screen.findByRole("status")).textContent).toBe("Copied")
@@ -536,7 +553,9 @@ describe("the Files panel's repository", () => {
     expect(split.dataset.files).toBe("shown")
     expect(pressed("Changed files 2")).toBe("true")
     expect(screen.getByTitle(INFRA.folder).textContent).toBe("./infra")
-    expect(screen.getByRole("button", { name: `Copy full path: ${INFRA.folder}` })).toBeDefined()
+    expect(screen.getByRole("button", { name: "Copy folder path" }).getAttribute("title")).toBe(
+      `Copy folder path: ${INFRA.folder}`,
+    )
     expect(screen.getByTestId("diff-file-main.tf")).toBeDefined()
     expect(screen.queryByRole("button", { name: "Repository" })).toBeNull()
     expect(main.asked.filter(({ tag }) => tag === "GetRepositoryChanges").at(-1)?.payload).toEqual({
@@ -988,7 +1007,7 @@ describe("the Files panel as the generated folder is read again", () => {
     expect(screen.getByText(said)).toBeDefined()
     expect(screen.queryAllByRole("treeitem")).toEqual([])
     expect(screen.queryByRole("button", { name: "Dismiss all" })).toBeNull()
-    expect(screen.queryByRole("button", { name: /^Copy full path/ })).toBeNull()
+    expect(screen.queryByRole("button", { name: /^Copy (full|folder) path/ })).toBeNull()
   }
 
   it.each(aways())(
@@ -2644,6 +2663,118 @@ describe("what a card says of a file", () => {
   })
 })
 
+describe("copying from the Files panel", () => {
+  const SPACED = "/work/my data/generated"
+  const LISTED = "parcel-eta/staging/deployment.yaml"
+  const FULL = `${SPACED}/${LISTED}`
+  const INFRA = { block: "repo", folder: "/work/3fa85f64/infra" }
+  const OVERRIDE = "\u202E"
+
+  const generatedCard = async (path = LISTED) => {
+    await shown({ generated: { folder: SPACED, files: [text(path, "kind: Deployment\n")] } })
+    return screen.findByTestId(`code-file-${markedOneLine(path)}`, { normalizer: (id) => id })
+  }
+  const named = (scope: HTMLElement, name: string) => within(scope).getByRole("button", { name })
+  const offered = () => screen.getAllByRole("menuitem").map((item) => item.textContent)
+  const choose = (name: string) => userEvent.click(screen.getByRole("menuitem", { name }))
+  const shellRead = (words: string) =>
+    spawnSync("sh", ["-c", `printf %s ${words}`], { encoding: "utf8" }).stdout
+
+  it("copies a generated file's full path as a shell reads it, which its button's name and tooltip say", async () => {
+    const written = installClipboard()
+    const copy = named(await generatedCard(), "Copy full path")
+    expect(copy.getAttribute("title")).toBe(`Copy full path: ${FULL}`)
+    await userEvent.click(copy)
+    expect(written).toEqual([`'${FULL}'`])
+    expect(shellRead(written[0] ?? "")).toBe(FULL)
+  })
+
+  it("offers the path and the path quoted for a shell on a right-click, the menu key and Shift+F10", async () => {
+    const written = installClipboard()
+    const copy = named(await generatedCard(), "Copy full path")
+    fireEvent.contextMenu(copy)
+    expect(offered()).toEqual(["Copy path", "Copy path quoted for a shell"])
+    await choose("Copy path")
+    fireEvent.keyDown(copy, { key: "ContextMenu" })
+    await choose("Copy path quoted for a shell")
+    expect(written).toEqual([FULL, `'${FULL}'`])
+    fireEvent.keyDown(copy, { key: "F10", shiftKey: true })
+    expect(offered()).toEqual(["Copy path", "Copy path quoted for a shell"])
+  })
+
+  it("says why a generated file's path wasn't copied", async () => {
+    installClipboard(() => Promise.reject(new Error("Document is not focused.")))
+    const card = await generatedCard()
+    await userEvent.click(named(card, "Copy full path"))
+    expect((await within(card).findByRole("status")).textContent).toBe(
+      "Not copied: Document is not focused.",
+    )
+  })
+
+  it("keeps saying why a path can't be written for a shell, and copies it as it is from the menu", async () => {
+    const written = installClipboard()
+    const odd = `a${OVERRIDE}b.txt`
+    const copy = named(await generatedCard(odd), "Copy full path")
+    const title = copy.getAttribute("title") ?? ""
+    expect(title.startsWith("Can't copy for a shell, as it holds U+202E")).toBe(true)
+    expect(title.endsWith(`. As written: ${SPACED}/a[U+202E]b.txt`)).toBe(true)
+    await userEvent.click(copy)
+    expect(written).toEqual([])
+    fireEvent.contextMenu(copy)
+    await choose("Copy path")
+    expect(written).toEqual([`${SPACED}/${odd}`])
+  })
+
+  it("says what the generated files' folder line is, and copies the folder's full path", async () => {
+    const written = installClipboard()
+    await generatedCard()
+    const line = screen.getByTitle(SPACED)
+    expect(line.textContent).toBe("Generated files folder")
+    const copy = screen.getByRole("button", { name: "Copy folder path" })
+    expect(copy.getAttribute("title")).toBe(`Copy folder path: ${SPACED}`)
+    await userEvent.click(copy)
+    expect(written).toEqual([`'${SPACED}'`])
+  })
+
+  it("copies a repository's file by its path in the repository, and its folder line keeps its text", async () => {
+    const written = installClipboard()
+    await shown({
+      repositories: [INFRA],
+      changes: { folder: INFRA.folder, files: [], total: 0 },
+      folder: () => ({ folder: INFRA.folder, entries: [{ name: "main.tf", kind: "file" }] }),
+      file: (path) => text(path, "# main\n"),
+    })
+    await userEvent.click(await screen.findByRole("treeitem", { name: "main.tf" }))
+    const card = await screen.findByTestId("code-file-main.tf")
+    const copy = named(card, "Copy path in the repository")
+    expect(copy.getAttribute("title")).toBe("Copy path in the repository: main.tf")
+    await userEvent.click(copy)
+    expect(screen.getByTitle(INFRA.folder).textContent).toBe("./infra")
+    const folder = screen.getByRole("button", { name: "Copy folder path" })
+    expect(folder.getAttribute("title")).toBe(`Copy folder path: ${INFRA.folder}`)
+    await userEvent.click(folder)
+    expect(written).toEqual(["main.tf", INFRA.folder])
+  })
+
+  it("draws a file's path as one text, read left to right and whole in its tooltip, to be cut at its start", async () => {
+    const path = (await generatedCard()).querySelector(".files-card-path")
+    expect(path?.classList.contains("files-card-cut")).toBe(true)
+    expect(path?.getAttribute("title")).toBe(LISTED)
+    const drawn = path?.querySelector(":scope > bdi[dir=ltr]")
+    expect(Array.from(drawn?.childNodes ?? [], (node) => node.textContent)).toEqual([LISTED])
+    expect(path?.textContent).toBe(LISTED)
+  })
+
+  it("keeps each name of a right-to-left path in its own place, the text itself in the path's order", async () => {
+    const hebrew = "\u05D0/\u05D1/c.txt"
+    const path = (await generatedCard(hebrew)).querySelector(".files-card-path")
+    expect(path?.textContent).toBe(hebrew)
+    expect(Array.from(path?.querySelectorAll("bdi bdi") ?? [], (name) => name.textContent)).toEqual(
+      ["\u05D0", "\u05D1", "c.txt"],
+    )
+  })
+})
+
 describe("a folder the Files panel draws", () => {
   const ODD = "/work/s/in\u202Efra\u001B[31m\nx"
   const LAST = "in[U+202E]fra[U+001B][31m[U+000A]x"
@@ -2652,25 +2783,24 @@ describe("a folder the Files panel draws", () => {
   const hiddenIn = (html: string | undefined) =>
     Array.from(html ?? "").filter((one) => "\u202E\u001B\n".includes(one))
 
-  it("marks each hidden character in the generated files' folder, in its text, its hover and its copy button's name, and copies the path as it is", async () => {
+  it("marks each hidden character in the generated files' folder, in its hover and its copy button's tooltip, and copies the path as it is", async () => {
     const written = installClipboard()
     const { split } = await shown({ generated: { folder: ODD, files: TEMPLATE } })
     await screen.findByText("3 files generated")
     const path = split.querySelector<HTMLElement>(".files-path")
     if (path === null) throw new Error("no folder")
     const name = path.querySelector("span[title]")
-    expect([
-      name?.getAttribute("title"),
-      name?.textContent,
-      name?.querySelectorAll("mark.next-run-invisible").length,
-    ]).toEqual([MARKED, `session/${DRAWN}`, 3])
-    const copy = within(path).getByRole("button", { name: `Copy full path: ${MARKED}` })
+    expect([name?.getAttribute("title"), name?.textContent]).toEqual([
+      MARKED,
+      "Generated files folder",
+    ])
+    const copy = within(path).getByRole("button", { name: "Copy folder path" })
     expect(copy.getAttribute("title")).toContain(`As written: ${MARKED}`)
     expect(hiddenIn(path.innerHTML)).toEqual([])
     await userEvent.click(copy)
     expect(written).toEqual([])
     fireEvent.contextMenu(copy)
-    await userEvent.click(screen.getByRole("menuitem", { name: "Copy path as written" }))
+    await userEvent.click(screen.getByRole("menuitem", { name: "Copy path" }))
     expect(written).toEqual([ODD])
   })
 
@@ -2690,7 +2820,7 @@ describe("a folder the Files panel draws", () => {
       folder?.textContent,
       folder?.getAttribute("title"),
     ]).toEqual([DRAWN, "reU+202Elease", `./${DRAWN}`, MARKED])
-    expect(within(section).getByRole("button", { name: `Copy full path: ${MARKED}` })).toBeDefined()
+    expect(within(section).getByRole("button", { name: "Copy folder path" })).toBeDefined()
     expect(hiddenIn(section.querySelector(".files-checkout")?.innerHTML)).toEqual([])
     expect(hiddenIn(section.querySelector(".files-path")?.innerHTML)).toEqual([])
   })
@@ -2739,5 +2869,1222 @@ describe("a folder the Files panel draws", () => {
       ),
     )
     expect(hiddenIn(choice.innerHTML)).toEqual([])
+  })
+})
+
+describe("where a step's Changed files link opens", () => {
+  const SESSION_DIR = "/work/3fa85f64"
+  const INFRA = { block: "infra", folder: `${SESSION_DIR}/infra` }
+  const INFRA_2 = { block: "infra2", folder: `${SESSION_DIR}/infra-2` }
+  const INNER = { block: "inner", folder: `${SESSION_DIR}/infra/modules/vpc` }
+  const AROUND = { block: "around", folder: SESSION_DIR }
+  const INSIDE = { block: "inside", folder: `${FOLDER}/checkout` }
+  const BESIDE = { block: "beside", folder: `${FOLDER}-2` }
+  const changes = (block: string) => {
+    const repository = [INFRA, INFRA_2, INNER, AROUND, INSIDE, BESIDE].find(
+      (one) => one.block === block,
+    )
+    return {
+      folder: repository?.folder,
+      files: [
+        {
+          path: `${block}.tf`,
+          change: "modified",
+          additions: 1,
+          deletions: 0,
+          diff: { _tag: "Lines", lines: [{ kind: "addition", text: "x" }] },
+        },
+      ],
+      total: 1,
+    }
+  }
+  const GENERATED = { folder: FOLDER, files: TEMPLATE }
+  const link = (firstFile?: string) => (
+    <NextFilesView
+      block={"vpc" as BlockId}
+      written={{ files: 1, removed: 0, truncated: false, firstFile }}
+      state={undefined}
+      shown={undefined}
+      act={() => {}}
+    />
+  )
+  const follow = () =>
+    userEvent.click(
+      within(screen.getByRole("region", { name: "What the block wrote" })).getByRole("button", {
+        name: "Changed files",
+      }),
+    )
+  const place = () => {
+    const list = screen.queryByTestId("filetree-generated")
+    if (list !== null && !list.hidden) return "generated"
+    return screen
+      .queryAllByTestId(/^diff-file-/)
+      .map((card) => card.dataset.testid)
+      .join()
+  }
+  const inRepository = (block: string) => `diff-file-${block}.tf`
+  const settle = () => act(() => Effect.runPromise(Effect.sleep("30 millis")))
+  const startOn = async (where: "generated" | "repository") => {
+    await screen.findByTestId(/^diff-file-/)
+    if (where === "generated")
+      await userEvent.click(screen.getByRole("button", { name: /^Generated files \d/ }))
+  }
+
+  const V1 = Schema.decodeSync(NextFilesVersion)("1".repeat(32))
+  const DOCUMENT = Schema.decodeUnknownSync(DocumentView)({
+    ...Schema.encodeSync(DocumentView)(OPENED),
+    blocks: [
+      {
+        _tag: "Configured",
+        index: 0,
+        id: "vpc",
+        tag: "Example",
+        block: "Example",
+        class: "task",
+        span: { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } },
+        step: true,
+        effects: ["files"],
+      },
+    ],
+  })
+  const waitingIn = (folder: string) => ({
+    version: V1,
+    folder,
+    files: [
+      {
+        path: "a.tf",
+        change: "created",
+        additions: 1,
+        deletions: 0,
+        diff: { _tag: "Lines", lines: [{ kind: "addition", text: "x" }] },
+      },
+    ],
+    total: 1,
+    waits: "autoAcceptOff",
+  })
+  const nextFiles = (live: ReturnType<typeof makeLiveStore>, waiting: boolean) =>
+    act(() =>
+      live.set({
+        blocks: new Map(),
+        document: DOCUMENT,
+        shown: new Map([
+          [
+            0,
+            {
+              index: 0,
+              ...(waiting ? { nextFiles: { _tag: "Rendered" as const, version: V1 } } : {}),
+            },
+          ],
+        ]),
+      }),
+    )
+
+  it.each([
+    ["wrote generated files with a repository open", `${FOLDER}/README.md`],
+    ["ran a command that wrote generated files", `${FOLDER}/logs/run.log`],
+    ["only deleted generated files", `${FOLDER}/gone.txt`],
+  ])("opens the generated files for a step that %s", async (_, file) => {
+    await shown({
+      generated: GENERATED,
+      repositories: [INFRA],
+      changes,
+      runbook: link(file),
+    })
+    await startOn("repository")
+    await follow()
+    await settle()
+    expect(place()).toBe("generated")
+    await follow()
+    await settle()
+    expect(place()).toBe("generated")
+  })
+
+  it("opens the generated files for a step with a file waiting there", async () => {
+    const { live } = await shown({
+      generated: GENERATED,
+      repositories: [INFRA],
+      changes,
+      next: waitingIn(FOLDER),
+      runbook: link(`${FOLDER}/README.md`),
+    })
+    await startOn("repository")
+    nextFiles(live, true)
+    await settle()
+    await follow()
+    await settle()
+    expect(place()).toBe("generated")
+  })
+
+  it("opens the generated files once all that waited has been accepted", async () => {
+    const { live } = await shown({
+      generated: GENERATED,
+      repositories: [INFRA],
+      changes,
+      next: waitingIn(FOLDER),
+      runbook: link(`${FOLDER}/README.md`),
+    })
+    await startOn("repository")
+    nextFiles(live, true)
+    await settle()
+    nextFiles(live, false)
+    await settle()
+    await follow()
+    await settle()
+    expect(place()).toBe("generated")
+  })
+
+  it("goes by the folder of what waits before the first file written", async () => {
+    const { live } = await shown({
+      generated: GENERATED,
+      repositories: [INFRA],
+      changes,
+      next: waitingIn(INFRA.folder),
+      runbook: link(`${FOLDER}/README.md`),
+    })
+    await startOn("generated")
+    nextFiles(live, true)
+    await settle()
+    await follow()
+    await settle()
+    expect(place()).toBe(inRepository("infra"))
+  })
+
+  it("opens the generated files for a step that wrote them with no repository open", async () => {
+    await shown({ generated: GENERATED, runbook: link(`${FOLDER}/README.md`) })
+    await screen.findByText("3 files generated")
+    await follow()
+    await settle()
+    expect(place()).toBe("generated")
+  })
+
+  it.each([
+    ["wrote into the repository", [INFRA], `${INFRA.folder}/main.tf`, "infra"],
+    ["wrote into the second repository", [INFRA, INFRA_2], `${INFRA_2.folder}/main.tf`, "infra2"],
+    ["wrote into a repository inside another", [INFRA, INNER], `${INNER.folder}/main.tf`, "inner"],
+    ["wrote into the repository around another", [INNER, INFRA], `${INFRA.folder}/a.tf`, "infra"],
+    [
+      "wrote into a repository inside the generated folder",
+      [INFRA, INSIDE],
+      `${INSIDE.folder}/main.tf`,
+      "inside",
+    ],
+    [
+      "wrote into a repository named like the generated folder",
+      [INFRA, BESIDE],
+      `${BESIDE.folder}/main.tf`,
+      "beside",
+    ],
+  ])("opens that repository for a step that %s", async (_, repositories, file, block) => {
+    await shown({ generated: GENERATED, repositories, changes, runbook: link(file) })
+    await startOn("generated")
+    await follow()
+    await settle()
+    expect(place()).toBe(inRepository(block))
+  })
+
+  it("opens the generated files for a step that wrote them inside a repository", async () => {
+    await shown({
+      generated: GENERATED,
+      repositories: [AROUND],
+      changes,
+      runbook: link(`${FOLDER}/README.md`),
+    })
+    await startOn("repository")
+    await follow()
+    await settle()
+    expect(place()).toBe("generated")
+  })
+
+  it.each([
+    ["lists no file", undefined],
+    ["wrote outside every folder listed", `${SESSION_DIR}/elsewhere/a.tf`],
+  ])("opens the repository, as before, for a step that %s", async (_, file) => {
+    await shown({ generated: GENERATED, repositories: [INFRA], changes, runbook: link(file) })
+    await startOn("generated")
+    await follow()
+    await settle()
+    expect(place()).toBe(inRepository("infra"))
+  })
+
+  it("opens the generated files, as before, for a step that lists no file with no repository open", async () => {
+    await shown({ generated: GENERATED, runbook: link() })
+    await screen.findByText("3 files generated")
+    await follow()
+    await settle()
+    expect(place()).toBe("generated")
+  })
+
+  const held = () => {
+    let answer: (value: unknown) => void = () => {}
+    const promise = new Promise<unknown>((resolve) => {
+      answer = resolve
+    })
+    return {
+      promise,
+      answer: async (value: unknown) => {
+        answer(value)
+        await settle()
+      },
+    }
+  }
+  const failedGenerated = fails({
+    _tag: "GeneratedFolderUnreadable",
+    folder: FOLDER,
+    message: "The generated folder could not be listed.",
+  })
+
+  it.each([
+    ["the generated files are read first", ["generated", "repositories"]],
+    ["the repositories are read first", ["repositories", "generated"]],
+  ] as const)(
+    "waits for both first reads after a click, then opens the repository written, when %s",
+    async (_, order) => {
+      const reads = { generated: held(), repositories: held() }
+      const answers = { generated: GENERATED, repositories: [INFRA, INFRA_2] }
+      await shown({
+        generated: reads.generated.promise,
+        repositories: reads.repositories.promise,
+        changes,
+        runbook: link(`${INFRA_2.folder}/main.tf`),
+      })
+      await follow()
+      for (const which of order) await reads[which].answer(answers[which])
+      expect(place()).toBe(inRepository("infra2"))
+    },
+  )
+
+  it("waits for the repositories after a click, then opens the generated files written", async () => {
+    const repositories = held()
+    await shown({
+      generated: GENERATED,
+      repositories: repositories.promise,
+      changes,
+      runbook: link(`${FOLDER}/README.md`),
+    })
+    await settle()
+    await follow()
+    await repositories.answer([INFRA])
+    expect(place()).toBe("generated")
+  })
+
+  it("opens the repository written when the first read of the generated files fails", async () => {
+    const generated = held()
+    const repositories = held()
+    await shown({
+      generated: generated.promise,
+      repositories: repositories.promise,
+      changes,
+      runbook: link(`${INFRA_2.folder}/main.tf`),
+    })
+    await follow()
+    await generated.answer(failedGenerated)
+    await repositories.answer([INFRA, INFRA_2])
+    expect(place()).toBe(inRepository("infra2"))
+  })
+
+  it("forgets a click once the first reads answered, though the repositories' one failed", async () => {
+    const repositories = held()
+    const given: Main = {
+      generated: GENERATED,
+      repositories: repositories.promise,
+      changes,
+      runbook: link(`${INFRA_2.folder}/main.tf`),
+    }
+    const { live } = await shown(given)
+    await follow()
+    await repositories.answer(fails({ _tag: "UnknownSession", session: SESSION }))
+    given.repositories = [INFRA, INFRA_2]
+    act(() =>
+      live.set({
+        blocks: new Map([
+          [
+            "infra",
+            Schema.decodeUnknownSync(BlockView)({
+              block: "infra",
+              tag: "Example",
+              class: "task",
+              status: { _tag: "Running" },
+              actions: ["run"],
+              outputs: {},
+            }),
+          ],
+        ]),
+      }),
+    )
+    await screen.findByTestId(/^diff-file-/)
+    await settle()
+    expect(place()).toBe(inRepository("infra"))
+  })
+
+  const stepRan = (live: ReturnType<typeof makeLiveStore>) =>
+    act(() =>
+      live.set({
+        blocks: new Map([
+          [
+            "infra",
+            Schema.decodeUnknownSync(BlockView)({
+              block: "infra",
+              tag: "Example",
+              class: "task",
+              status: { _tag: "Running" },
+              actions: ["run"],
+              outputs: {},
+            }),
+          ],
+        ]),
+      }),
+    )
+  const lands = (where: string) => waitFor(() => expect(place()).toBe(where))
+  const openOn = async (repositories: ReadonlyArray<unknown>, file: string) => {
+    const given: Main = { generated: GENERATED, repositories, changes, runbook: link(file) }
+    const all = await shown(given)
+    await screen.findByTestId(/^diff-file-/)
+    return { ...all, given }
+  }
+
+  it("opens a repository that reaches the list after the click", async () => {
+    const { given } = await openOn([INFRA], `${INFRA_2.folder}/main.tf`)
+    const next = held()
+    given.repositories = next.promise
+    await follow()
+    expect(place()).toBe(inRepository("infra"))
+    await next.answer([INFRA, INFRA_2])
+    await lands(inRepository("infra2"))
+  })
+
+  it("opens a repository inside another at the next click, once the list has it", async () => {
+    const { given } = await openOn([INFRA], `${INNER.folder}/main.tf`)
+    const next = held()
+    given.repositories = next.promise
+    await follow()
+    expect(place()).toBe(inRepository("infra"))
+    await next.answer([INFRA, INNER])
+    expect(place()).toBe(inRepository("infra"))
+    await follow()
+    await lands(inRepository("inner"))
+  })
+
+  it("isn't settled by a read that began before the click", async () => {
+    const { given, live } = await openOn([INFRA], `${INFRA_2.folder}/main.tf`)
+    await startOn("generated")
+    const before = held()
+    given.repositories = before.promise
+    stepRan(live)
+    await settle()
+    const after = held()
+    given.repositories = after.promise
+    await follow()
+    await before.answer([INFRA])
+    expect(place()).toBe("generated")
+    await after.answer([INFRA, INFRA_2])
+    await lands(inRepository("infra2"))
+  })
+
+  it("settles on the first answer after the click, and no later one moves the panel", async () => {
+    const { given, live } = await openOn([INFRA], `${INFRA_2.folder}/main.tf`)
+    await startOn("generated")
+    const next = held()
+    given.repositories = next.promise
+    await follow()
+    expect(place()).toBe("generated")
+    await next.answer([INFRA])
+    expect(place()).toBe(inRepository("infra"))
+    given.repositories = [INFRA, INFRA_2]
+    stepRan(live)
+    await settle()
+    expect(place()).toBe(inRepository("infra"))
+  })
+
+  it("settles when the read after the click fails", async () => {
+    const { given, live } = await openOn([INFRA], `${INFRA_2.folder}/main.tf`)
+    const next = held()
+    given.repositories = next.promise
+    await follow()
+    await next.answer(fails({ _tag: "UnknownSession", session: SESSION }))
+    expect(place()).toBe("generated")
+    given.repositories = [INFRA, INFRA_2]
+    stepRan(live)
+    await settle()
+    expect(place()).toBe("generated")
+  })
+
+  const press = (name: string | RegExp) =>
+    userEvent.click(
+      within(screen.getByRole("complementary", { name: "Files" })).getByRole("button", { name }),
+    )
+
+  it.each([
+    ["the other view", () => press(/^Generated files \d/), "generated"],
+    ["a tab", () => press("All files"), ""],
+    [
+      "another repository",
+      () =>
+        userEvent.selectOptions(
+          screen.getByRole("combobox", { name: "Repository shown" }),
+          "beside",
+        ),
+      inRepository("beside"),
+    ],
+    [
+      "to hide the panel",
+      async () => {
+        await press("Hide files workspace")
+        await userEvent.click(screen.getByRole("button", { name: "Show generated files" }))
+      },
+      inRepository("infra"),
+    ],
+  ])("leaves the person who chose %s before the answer there", async (_, choose, there) => {
+    const { given, split } = await openOn([INFRA, BESIDE], `${INFRA_2.folder}/main.tf`)
+    const next = held()
+    given.repositories = next.promise
+    await follow()
+    await choose()
+    await next.answer([INFRA, BESIDE, INFRA_2])
+    expect(place()).toBe(there)
+    expect(split.dataset.files).toBe("shown")
+  })
+
+  it("leaves a panel hidden before the answer hidden", async () => {
+    const { given, split } = await openOn([INFRA], `${INFRA_2.folder}/main.tf`)
+    const next = held()
+    given.repositories = next.promise
+    await follow()
+    await press("Hide files workspace")
+    await next.answer([INFRA, INFRA_2])
+    expect(split.dataset.files).toBe("hidden")
+    expect(place()).toBe(inRepository("infra"))
+  })
+
+  it("leaves a narrow window on the runbook when the person went back before the answer", async () => {
+    const matchMedia = window.matchMedia
+    window.matchMedia = () =>
+      ({
+        matches: false,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }) as unknown as MediaQueryList
+    try {
+      const { given, split } = await openOn([INFRA], `${INFRA_2.folder}/main.tf`)
+      const next = held()
+      given.repositories = next.promise
+      await follow()
+      expect(split.dataset.narrow).toBe("files")
+      await userEvent.click(screen.getByRole("button", { name: "Markdown" }))
+      await next.answer([INFRA, INFRA_2])
+      expect(split.dataset.narrow).toBe("runbook")
+      expect(place()).toBe(inRepository("infra"))
+    } finally {
+      window.matchMedia = matchMedia
+    }
+  })
+
+  it("leaves a choice made during the first reads", async () => {
+    const generated = held()
+    await shown({
+      generated: generated.promise,
+      repositories: [INFRA, INFRA_2],
+      changes,
+      runbook: link(`${INFRA_2.folder}/main.tf`),
+    })
+    await screen.findByTestId(/^diff-file-/)
+    await follow()
+    await press("All files")
+    await generated.answer(GENERATED)
+    expect(place()).toBe("")
+  })
+
+  it("follows only the newer of two clicks", async () => {
+    const second = (
+      <NextFilesView
+        block={"subnet" as BlockId}
+        written={{
+          files: 1,
+          removed: 0,
+          truncated: false,
+          firstFile: `${BESIDE.folder}/main.tf`,
+        }}
+        state={undefined}
+        shown={undefined}
+        act={() => {}}
+      />
+    )
+    const given: Main = {
+      generated: GENERATED,
+      repositories: [INFRA],
+      changes,
+      runbook: [
+        <div key="1">{link(`${INFRA_2.folder}/main.tf`)}</div>,
+        <div key="2">{second}</div>,
+      ],
+    }
+    await shown(given)
+    await screen.findByTestId(/^diff-file-/)
+    const next = held()
+    given.repositories = next.promise
+    const links = screen.getAllByRole("button", { name: "Changed files" })
+    await userEvent.click(links[0] as HTMLElement)
+    await userEvent.click(links[1] as HTMLElement)
+    await next.answer([INFRA, INFRA_2, BESIDE])
+    await lands(inRepository("beside"))
+  })
+})
+
+const LISTED = { block: "repo", folder: "/work/3fa85f64/infra" }
+
+let ranTimes = 0
+const ranApp = (live: ReturnType<typeof makeLiveStore>) =>
+  act(() =>
+    live.set({
+      blocks: new Map([
+        [
+          `ran-${++ranTimes}`,
+          Schema.decodeUnknownSync(BlockView)({
+            block: `ran_${ranTimes}`,
+            tag: "Example",
+            class: "task",
+            status: { _tag: "Running" },
+            actions: ["run"],
+            outputs: {},
+          }),
+        ],
+      ]),
+    }),
+  )
+
+const VIEW_TOP = 100
+const VIEW_HEIGHT = 500
+const BAR_HEIGHT = 40
+
+const laidOutRunbook = (steps = 1) => (
+  <div data-runbook-page="1" data-at="0" data-tall="4000">
+    <nav className="page-bar" />
+    <section className="block" aria-label="First step" data-at="600" data-tall="300">
+      <button type="button" data-at="640">
+        Verify
+      </button>
+      <input aria-label="Name" data-at="700" />
+    </section>
+    {Array.from({ length: steps }, (_, at) => (
+      <section key={at} className="block" data-at={1500 + at * 200} data-tall="100">
+        <p>A step</p>
+      </section>
+    ))}
+  </div>
+)
+
+describe("what the person used last in the runbook, as the Files panel comes and goes", () => {
+  const prototype = window.Element.prototype
+  const rect = prototype.getBoundingClientRect
+  const matchMedia = window.matchMedia
+  const observer = globalThis.ResizeObserver
+  let scrollTop = 0
+  let end = { shown: 10_000, hidden: 10_000 }
+  let measured = 0
+  let wide = true
+  const widthFollowers = new Set<() => void>()
+
+  const split = () => document.querySelector<HTMLElement>(".files-split")!
+  const files = () => split().dataset.files as "shown" | "hidden"
+  // The narrower column wraps the text above a thing into more lines, so it stands a fifth lower.
+  const down = (element: Element) =>
+    Number(element.getAttribute("data-at")) * (files() === "shown" ? 1.2 : 1)
+
+  beforeEach(() => {
+    scrollTop = 0
+    end = { shown: 10_000, hidden: 10_000 }
+    wide = true
+    prototype.getBoundingClientRect = function (this: Element) {
+      measured++
+      if (this.matches(".app-main")) return DOMRect.fromRect({ y: VIEW_TOP, height: VIEW_HEIGHT })
+      if (this.matches(".page-bar")) return DOMRect.fromRect({ y: VIEW_TOP, height: BAR_HEIGHT })
+      const tall = Number(this.getAttribute("data-tall") ?? 20)
+      return DOMRect.fromRect({ y: VIEW_TOP + down(this) - scrollTop, height: tall })
+    }
+    window.matchMedia = () =>
+      ({
+        get matches() {
+          return wide
+        },
+        addEventListener: (_: string, changed: () => void) => widthFollowers.add(changed),
+        removeEventListener: (_: string, changed: () => void) => widthFollowers.delete(changed),
+      }) as unknown as MediaQueryList
+    Reflect.set(
+      globalThis,
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    )
+  })
+
+  afterEach(() => {
+    prototype.getBoundingClientRect = rect
+    window.matchMedia = matchMedia
+    Reflect.set(globalThis, "ResizeObserver", observer)
+  })
+
+  const opened = async (given: Main = {}, steps = 1, content = laidOutRunbook(steps)) => {
+    const panel = await shown(Object.assign(given, { runbook: content }))
+    const runbook = panel.split.querySelector<HTMLElement>(".app-main")!
+    Object.defineProperty(runbook, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (to: number) => {
+        scrollTop = Math.max(0, Math.min(to, end[files()]))
+      },
+    })
+    await screen.findByText("Files generated by blocks and cloned repositories will appear here.")
+    return { ...panel, runbook }
+  }
+
+  const scrollTo = (runbook: HTMLElement, to: number) => {
+    scrollTop = to
+    fireEvent.scroll(runbook)
+  }
+  const show = () => userEvent.click(screen.getByRole("button", { name: "Show generated files" }))
+  const hide = () => userEvent.click(screen.getByRole("button", { name: "Hide files workspace" }))
+  const check = () => screen.getByRole("button", { name: "Verify" })
+  const step = () => screen.getByRole("region", { name: "First step" })
+  const topOf = (element: Element) => element.getBoundingClientRect().top - VIEW_TOP
+  const bottomOf = (element: Element) => element.getBoundingClientRect().bottom - VIEW_TOP
+
+  it.each<[string, () => unknown, () => Element]>([
+    ["pressed", () => userEvent.click(check()), check],
+    [
+      "typed in",
+      () => fireEvent.input(screen.getByRole("textbox", { name: "Name" })),
+      () => screen.getByRole("textbox", { name: "Name" }),
+    ],
+    [
+      "reached with Tab",
+      () => {
+        check().focus()
+        fireEvent.keyUp(check(), { key: "Tab" })
+      },
+      check,
+    ],
+    ["jumped to", () => act(() => tellJumped(step())), step],
+  ])("stays at its height, shown and hidden, once %s", async (_, use, element) => {
+    const { runbook } = await opened()
+    scrollTo(runbook, 400)
+    await use()
+    const before = topOf(element())
+    await show()
+    expect(files()).toBe("shown")
+    expect(topOf(element())).toBeCloseTo(before)
+    const focused = document.activeElement
+    await hide()
+    expect(topOf(element())).toBeCloseTo(before)
+    expect(focused).not.toBe(element())
+  })
+
+  it("is the last one used", async () => {
+    const { runbook } = await opened()
+    scrollTo(runbook, 400)
+    await userEvent.click(check())
+    const name = screen.getByRole("textbox", { name: "Name" })
+    await userEvent.click(name)
+    const before = topOf(name)
+    await show()
+    expect(topOf(name)).toBeCloseTo(before)
+  })
+
+  it.each<[string, number, (element: Element) => number]>([
+    ["its step's bottom edge", 400, bottomOf],
+    ["its step's top edge, with the bottom out of view", 200, topOf],
+  ])("gives way to %s once it has left the page", async (_, at, edge) => {
+    const { runbook } = await opened()
+    scrollTo(runbook, at)
+    await userEvent.click(check())
+    const button = check()
+    const parent = button.parentElement!
+    button.remove()
+    const before = edge(step())
+    await show()
+    expect(edge(step())).toBeCloseTo(before)
+    await hide()
+    parent.prepend(button)
+    await show()
+    expect(edge(step())).toBeCloseTo(before)
+  })
+
+  it("gives way to its step once it is scrolled out of view", async () => {
+    const { runbook } = await opened()
+    scrollTo(runbook, 400)
+    await userEvent.click(check())
+    scrollTo(runbook, 660)
+    const before = bottomOf(step())
+    await show()
+    expect(bottomOf(step())).toBeCloseTo(before)
+  })
+
+  describe("with neither it nor its step in view", () => {
+    const LONG = "abcdefghi ".repeat(60)
+    const range = window.Range.prototype
+    const rangeRect = range.getBoundingClientRect
+
+    beforeEach(() => {
+      const element = prototype.getBoundingClientRect
+      // A paragraph's lines hold half as many characters in the narrower column.
+      const perLine = () => (files() === "shown" ? 10 : 20)
+      prototype.getBoundingClientRect = function (this: Element) {
+        const laid = element.call(this)
+        if (!this.hasAttribute("data-lines")) return laid
+        const height = Math.ceil(this.textContent!.length / perLine()) * 20
+        return DOMRect.fromRect({ y: laid.top, height })
+      }
+      range.getBoundingClientRect = function (this: Range) {
+        const node = this.startContainer
+        if (node instanceof Element)
+          return node.firstElementChild?.getBoundingClientRect() ?? DOMRect.fromRect({})
+        const whole = node.parentElement!.getBoundingClientRect()
+        if (this.endOffset - this.startOffset !== 1) return whole
+        measured++
+        const line = Math.floor(this.startOffset / perLine())
+        return DOMRect.fromRect({ y: whole.top + line * 20, height: 20 })
+      }
+    })
+
+    afterEach(() => {
+      range.getBoundingClientRect = rangeRect
+    })
+
+    const textAt = (label: string, offset: number) => {
+      const found = document.createRange()
+      const written = screen.getByTestId(label).firstChild!
+      found.setStart(written, offset)
+      found.setEnd(written, offset + 1)
+      return found.getBoundingClientRect().top - VIEW_TOP
+    }
+
+    const paragraph = (label: string, at: number, content = LONG) => (
+      <p data-testid={label} data-at={at} data-lines="">
+        {content}
+      </p>
+    )
+
+    const page = (...parts: ReadonlyArray<ReactNode>) => (
+      <div data-runbook-page="1" data-at="0" data-tall="40000">
+        <nav className="page-bar">Chapter 1 of 2</nav>
+        {parts}
+      </div>
+    )
+
+    const kept = async (label: string, offset: number) => {
+      const before = textAt(label, offset)
+      await show()
+      expect(textAt(label, offset)).toBeCloseTo(before)
+      await hide()
+      expect(textAt(label, offset)).toBeCloseTo(before)
+    }
+
+    it("keeps the line under the chapter bar of a paragraph that starts above the view", async () => {
+      const { runbook } = await opened({}, 1, page(paragraph("long", 300)))
+      scrollTo(runbook, 400)
+      expect(textAt("long", 140)).toBe(BAR_HEIGHT)
+      await kept("long", 140)
+    })
+
+    it("keeps the same words through a hide and a show", async () => {
+      const { runbook } = await opened({}, 1, page(paragraph("long", 300)))
+      await show()
+      scrollTo(runbook, 620)
+      expect(textAt("long", 150)).toBe(BAR_HEIGHT)
+      await hide()
+      await show()
+      expect(textAt("long", 150)).toBe(BAR_HEIGHT)
+    })
+
+    it.each<[string, ReactNode]>([
+      [
+        "a list",
+        <ul key="list" data-at="300" data-tall="900">
+          <li data-at="300" data-tall="900">
+            {paragraph("found", 300)}
+          </li>
+        </ul>,
+      ],
+      [
+        "a table, past a cell that ends above the view",
+        <table key="table" data-at="300" data-tall="900">
+          <tbody data-at="300" data-tall="900">
+            <tr data-at="300" data-tall="900">
+              <td data-at="300" data-tall="900">
+                {paragraph("short", 300, "Name")}
+              </td>
+              <td data-at="300" data-tall="900">
+                {paragraph("found", 300)}
+              </td>
+            </tr>
+          </tbody>
+        </table>,
+      ],
+      [
+        "a part that has no box of its own",
+        <div key="contents" data-tall="0">
+          {paragraph("found", 300)}
+        </div>,
+      ],
+    ])("keeps the text in %s", async (_, part) => {
+      const { runbook } = await opened({}, 1, page(part))
+      scrollTo(runbook, 400)
+      await kept("found", 140)
+    })
+
+    it("keeps the first text in view under a picture", async () => {
+      const picture = <img alt="" data-at="300" data-tall="400" />
+      const { runbook } = await opened({}, 1, page(picture, paragraph("under", 700)))
+      scrollTo(runbook, 400)
+      await kept("under", 0)
+    })
+
+    it("leaves the scroll alone where no text is in view", async () => {
+      const picture = <img alt="" data-at="300" data-tall="2000" />
+      const { runbook } = await opened({}, 1, page(picture, paragraph("far", 2400)))
+      scrollTo(runbook, 400)
+      await show()
+      expect(scrollTop).toBe(400)
+    })
+
+    it("stays at the top of the page", async () => {
+      await opened({}, 1, page(paragraph("long", 100)))
+      await show()
+      expect(scrollTop).toBe(0)
+    })
+
+    it("measures few pieces of a long runbook", async () => {
+      const reads: number[] = []
+      for (const count of [10, 1000]) {
+        const parts = Array.from({ length: count }, (_, at) => (
+          <Fragment key={at}>{paragraph(`p${at}`, 300 + at * 1200)}</Fragment>
+        ))
+        const { runbook } = await opened({}, 1, page(...parts))
+        scrollTo(runbook, 400 + 1200 * (count / 2))
+        measured = 0
+        await show()
+        reads.push(measured)
+        cleanup()
+      }
+      expect(reads[1]! - reads[0]!).toBeLessThan(20)
+      expect(reads[1]).toBeLessThan(80)
+    })
+  })
+
+  it("comes as close as the end of the page lets it", async () => {
+    const { runbook } = await opened()
+    end = { shown: 420, hidden: 10_000 }
+    scrollTo(runbook, 400)
+    await userEvent.click(check())
+    await show()
+    expect(scrollTop).toBe(420)
+  })
+
+  it("is measured from where the page was last scrolled to, whatever the browser moved since", async () => {
+    const { runbook } = await opened()
+    scrollTo(runbook, 400)
+    await userEvent.click(check())
+    const before = topOf(check())
+    scrollTop = 380
+    await show()
+    expect(topOf(check())).toBeCloseTo(before)
+  })
+
+  it.each<[string, (main: Main) => void]>([
+    ["the first generated file", (main) => (main.generated = { folder: FOLDER, files: TEMPLATE })],
+    ["the first repository", (main) => (main.repositories = [LISTED])],
+  ])("stays at its height as Files opens by itself with %s", async (_, arrive) => {
+    const given: Main = { generated: { folder: FOLDER, files: [] }, changes: undefined }
+    const { runbook, live } = await opened(given)
+    scrollTo(runbook, 400)
+    await userEvent.click(check())
+    const before = topOf(check())
+    arrive(given)
+    given.changes = { folder: LISTED.folder, files: [], total: 0 }
+    ranApp(live)
+    await waitFor(() => expect(files()).toBe("shown"))
+    expect(topOf(check())).toBeCloseTo(before)
+  })
+
+  it("stays at its height as the palette shows and hides Files", async () => {
+    let palette: GeneratedFilesShown | undefined
+    const { runbook } = await opened({ palette: (published) => (palette = published) })
+    scrollTo(runbook, 400)
+    await userEvent.click(check())
+    const before = topOf(check())
+    act(() => palette?.toggle())
+    expect(files()).toBe("shown")
+    expect(topOf(check())).toBeCloseTo(before)
+    act(() => palette?.toggle())
+    expect(files()).toBe("hidden")
+    expect(topOf(check())).toBeCloseTo(before)
+  })
+
+  it("keeps a step's link at its height as the link opens Files", async () => {
+    const Link = () => {
+      const reveals = useContext(FilesRevealContext)
+      return (
+        <button
+          type="button"
+          data-at="650"
+          onClick={() => reveals.request("app" as BlockId, "changed")}
+        >
+          Changed files
+        </button>
+      )
+    }
+    const panel = await shown({
+      runbook: (
+        <>
+          {laidOutRunbook()}
+          <Link />
+        </>
+      ),
+    })
+    const runbook = panel.split.querySelector<HTMLElement>(".app-main")!
+    Object.defineProperty(runbook, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (to: number) => {
+        scrollTop = to
+      },
+    })
+    scrollTo(runbook, 400)
+    const link = screen.getByRole("button", { name: "Changed files" })
+    const before = topOf(link)
+    await userEvent.click(link)
+    expect(files()).toBe("shown")
+    expect(topOf(link)).toBeCloseTo(before)
+  })
+
+  it("leaves the page to a hold that is already keeping a place", async () => {
+    const { runbook } = await opened()
+    scrollTo(runbook, 400)
+    await userEvent.click(check())
+    const kept = keepHeight(runbook, step(), 200)
+    await show()
+    expect(scrollTop).toBe(400)
+    kept.stop()
+    await hide()
+    expect(scrollTop).toBe(272)
+  })
+
+  it("moves nothing below 1250 px, or as the window crosses it", async () => {
+    const { runbook } = await opened()
+    const resize = (next: boolean) =>
+      act(() => {
+        wide = next
+        for (const changed of widthFollowers) changed()
+      })
+    resize(false)
+    scrollTo(runbook, 400)
+    await userEvent.click(check())
+    await show()
+    expect(scrollTop).toBe(400)
+    resize(true)
+    expect(scrollTop).toBe(400)
+  })
+
+  it("reads no more of a runbook of 1000 steps than of one", async () => {
+    const reads: number[] = []
+    for (const steps of [1, 1000]) {
+      const { runbook } = await opened({}, steps)
+      scrollTo(runbook, 400)
+      await userEvent.click(check())
+      measured = 0
+      await show()
+      reads.push(measured)
+      cleanup()
+    }
+    expect(reads[0]).toBeGreaterThan(0)
+    expect(reads[1]).toBe(reads[0]!)
+    expect(reads[0]).toBeLessThan(12)
+  })
+
+  it("stops listening for jumps once the session's panel is gone", async () => {
+    const listening = new Set<unknown>()
+    const added = spyOn(window, "addEventListener")
+    const removed = spyOn(window, "removeEventListener")
+    try {
+      await opened()
+      cleanup()
+      for (const [type, listener] of added.mock.calls)
+        if (type === "runbooks:jumped") listening.add(listener)
+      for (const [type, listener] of removed.mock.calls)
+        if (type === "runbooks:jumped") listening.delete(listener)
+      expect(added.mock.calls.some(([type]) => type === "runbooks:jumped")).toBe(true)
+      expect(listening.size).toBe(0)
+    } finally {
+      added.mockRestore()
+      removed.mockRestore()
+    }
+  })
+})
+
+describe("a Files panel that opened by itself", () => {
+  const NONE = { folder: FOLDER, files: [] }
+  const SOME = { folder: FOLDER, files: TEMPLATE }
+  const APPEAR = "Files generated by blocks and cloned repositories will appear here."
+
+  it("stays open when the files go, says there are none, and shows them as they come back", async () => {
+    const given: Main = { generated: SOME }
+    const { split, live } = await shown(given)
+    await screen.findByText("3 files generated")
+    given.generated = NONE
+    ranApp(live)
+    await screen.findByText(APPEAR)
+    expect(split.dataset.files).toBe("shown")
+    given.generated = SOME
+    ranApp(live)
+    await screen.findByText("3 files generated")
+    expect(split.dataset.files).toBe("shown")
+  })
+
+  it("stays open when its repository goes", async () => {
+    const given: Main = {
+      repositories: [LISTED],
+      changes: { folder: LISTED.folder, files: [], total: 0 },
+    }
+    const { split, live } = await shown(given)
+    await waitFor(() => expect(split.dataset.files).toBe("shown"))
+    given.repositories = []
+    ranApp(live)
+    await screen.findByText(APPEAR)
+    expect(split.dataset.files).toBe("shown")
+  })
+
+  it("starts closed in another session that has no files", async () => {
+    const given: Main = { generated: SOME }
+    await shown(given)
+    await screen.findByText("3 files generated")
+    cleanup()
+    const { split } = await shown()
+    await screen.findByText(APPEAR)
+    expect(split.dataset.files).toBe("hidden")
+  })
+})
+
+describe("hiding the Files panel", () => {
+  const matchMedia = window.matchMedia
+  const followers = new Set<() => void>()
+  let wide = true
+
+  beforeEach(() => {
+    wide = true
+    window.matchMedia = () =>
+      ({
+        get matches() {
+          return wide
+        },
+        addEventListener: (_: string, changed: () => void) => followers.add(changed),
+        removeEventListener: (_: string, changed: () => void) => followers.delete(changed),
+      }) as unknown as MediaQueryList
+  })
+
+  afterEach(() => {
+    window.matchMedia = matchMedia
+  })
+
+  const resize = (to: "wide" | "narrow") =>
+    act(() => {
+      wide = to === "wide"
+      for (const changed of followers) changed()
+    })
+  const button = (name: string) => screen.getByRole("button", { name })
+  const press = (name: string) => userEvent.click(button(name))
+  const opened = async (given: Main = {}) => {
+    const panel = await shown({ generated: { folder: FOLDER, files: TEMPLATE }, ...given })
+    await screen.findByText("3 files generated")
+    return panel
+  }
+  const at = (split: HTMLElement) => [split.dataset.files, split.dataset.narrow]
+  const focused = () =>
+    document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent
+
+  it("takes the narrow window back to the runbook, the keyboard on Code", async () => {
+    wide = false
+    const { split } = await opened()
+    await press("Code")
+    await press("Hide files workspace")
+    expect(split.dataset.narrow).toBe("runbook")
+    expect(focused()).toBe("Code")
+  })
+
+  it("closes the wide window's panel, the keyboard on the button that shows it", async () => {
+    const { split } = await opened()
+    await press("Hide files workspace")
+    expect(split.dataset.files).toBe("hidden")
+    expect(focused()).toBe("Show generated files")
+  })
+
+  it.each([
+    ["shown", "files"],
+    ["shown", "runbook"],
+    ["hidden", "files"],
+    ["hidden", "runbook"],
+  ] as const)("keeps %s when wide and %s when narrow across 1250 px", async (files, view) => {
+    const { split } = await opened()
+    if (files === "hidden") await press("Hide files workspace")
+    resize("narrow")
+    await press("Code")
+    if (view === "runbook") await press("Hide files workspace")
+    for (const width of ["wide", "narrow", "wide"] as const) {
+      resize(width)
+      expect(at(split)).toEqual([files, view])
+    }
+  })
+
+  it.each(["shown", "hidden"] as const)(
+    "leaves a narrow window on what it showed, with the wide one then %s",
+    async (files) => {
+      wide = false
+      const { split } = await opened()
+      await press("Code")
+      resize("wide")
+      if (files === "hidden") await press("Hide files workspace")
+      resize("narrow")
+      expect(at(split)).toEqual([files, "files"])
+    },
+  )
+
+  it("in a window that was never wide, leaves the wide one to open by itself", async () => {
+    wide = false
+    const { split } = await opened()
+    await press("Code")
+    await press("Hide files workspace")
+    resize("wide")
+    expect(split.dataset.files).toBe("shown")
+  })
+
+  it("leaves the keyboard where it was when the palette hides it", async () => {
+    let palette: GeneratedFilesShown | undefined
+    await opened({ palette: (published) => (palette = published) })
+    const hide = button("Hide files workspace")
+    hide.focus()
+    act(() => palette?.toggle())
+    expect(focused()).toBe("Hide files workspace")
+  })
+
+  it.each(["wide", "narrow"] as const)("does one thing while Enter is held, %s", async (width) => {
+    wide = width === "wide"
+    const { split } = await opened()
+    if (width === "narrow") await press("Code")
+    button("Hide files workspace").focus()
+    await userEvent.keyboard("{Enter>3/}")
+    expect(width === "wide" ? split.dataset.files : split.dataset.narrow).toBe(
+      width === "wide" ? "hidden" : "runbook",
+    )
+  })
+
+  it.each([
+    ["Hide the file tree", "Show the file tree"],
+    ["Show the file tree", "Hide the file tree"],
+  ])("does one thing while Enter is held on %s", async (held, after) => {
+    await opened()
+    if (held === "Show the file tree") await press("Hide the file tree")
+    button(held).focus()
+    await userEvent.keyboard("{Enter>2/}")
+    expect(focused()).toBe(after)
   })
 })

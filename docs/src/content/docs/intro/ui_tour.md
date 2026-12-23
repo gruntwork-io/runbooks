@@ -12,7 +12,7 @@ There is a [written walkthrough](#written-walkthrough) and a [video walkthrough]
 
 The user installs Runbooks, downloads the `lambda` sample runbook, and opens its folder with **File > Open Runbook…**.
 
-The Runbooks window opens and renders the runbook.
+The Runbooks window opens and renders the runbook. It opens where you left it, at the size it was, and maximized or in full screen if it was. Under Wayland on Linux, the desktop chooses where it goes.
 
 ![Runbooks Example Screenshot 1](../../../assets/screenshots/intro/runbooks-example-1.webp)
 
@@ -23,7 +23,7 @@ Choose **File > Open Runbook…** (**Cmd/Ctrl+O**) to open another runbook, a `r
 :::
 
 :::tip[Right-click]
-Right-click a link to **Open Link** in your browser or **Copy Link**. Right-click selected text, or a text field, for **Cut**, **Copy**, **Paste** and **Select All**, as the field allows. Right-clicking a copy button for a path offers **Copy path as written** and **Copy for a shell** instead.
+Right-click a link to **Open Link** in your browser or **Copy Link**. Right-click selected text, or a text field, for **Cut**, **Copy**, **Paste** and **Select All**, as the field allows. Right-clicking a copy button for a path offers **Copy path** and **Copy path quoted for a shell** instead.
 :::
 
 :::tip[Light and dark]

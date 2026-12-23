@@ -247,6 +247,7 @@ export interface EngineOptions<R extends Registry> {
   readonly processEnvironment: Readonly<Record<string, string>>
   readonly secrets?: ReadonlyArray<Redacted.Redacted<string>>
   readonly liveEnvironment?: LiveEnvironment
+  readonly watch?: WatchMode
   readonly blockTimeLimits?: "apply" | "ignore"
   readonly formValues?: FormValues
   readonly envPrefixes?: ReadonlyMap<BlockId, string>
@@ -271,7 +272,6 @@ const unreadable = (file: string, message: string) =>
 interface OpenEntry {
   readonly session: Session
   readonly opener: Origin
-  readonly watch: WatchMode
   readonly launchedFrom: Option.Option<string>
   readonly review: {
     readonly state: Ref.Ref<ReviewState>
@@ -304,6 +304,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
       Engine,
       Effect.gen(function* () {
         const { registry, appVersion, workingFolders, stateFolders } = options
+        const appWatch = options.watch ?? "off"
         const providers = yield* CredentialProviders
         const settings = yield* SettingsStore
         const store = yield* SessionStore
@@ -584,9 +585,6 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             }),
           )
 
-        const replacedWatch = (replacing: SessionId | undefined): WatchMode =>
-          (replacing === undefined ? undefined : openOf(replacing)?.watch) ?? "off"
-
         const replace = <A extends { readonly _tag: string }>(
           opened: A,
           replaced: { readonly id: SessionId; readonly found: Session } | undefined,
@@ -833,7 +831,6 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             open: {
               session,
               opener,
-              watch,
               launchedFrom: launched,
               review: {
                 state: Ref.makeUnsafe({
@@ -1213,7 +1210,6 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             const resume = Effect.fnUntraced(function* (
               replaced: { readonly id: SessionId; readonly found: Session } | undefined,
             ) {
-              const watch = replacedWatch(replacing)
               const open = yield* openToShow(session)
               if (open !== undefined && session !== replacing && open.opener === "agent")
                 return { _tag: "SessionOpen" } as const
@@ -1222,7 +1218,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                   { _tag: "Opened", session: open.session.view() } as const,
                   replaced,
                 )
-              return yield* replace(yield* resumeSaved(session, watch, Option.none()), replaced)
+              return yield* replace(yield* resumeSaved(session, appWatch, Option.none()), replaced)
             })
             return yield* replacing === undefined || replacing === session
               ? resume(undefined)
@@ -1246,7 +1242,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                   file,
                   result,
                   Option.none(),
-                  replacedWatch(session),
+                  appWatch,
                   "person",
                   openOf(session)?.launchedFrom ?? Option.none(),
                 )

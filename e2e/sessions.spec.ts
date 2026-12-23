@@ -193,7 +193,7 @@ test.describe("Saved sessions", () => {
       const folderButton = first.page.getByRole("button", { name: "Open session directory" })
       await expect(folderButton).toHaveAttribute("title", /As written: /)
       await folderButton.click({ button: "right" })
-      await first.page.getByRole("menuitem", { name: "Copy path as written" }).click()
+      await first.page.getByRole("menuitem", { name: "Copy path", exact: true }).click()
       await expect(first.page.getByText("Copied", { exact: true })).toBeAttached()
       expect(await first.app.evaluate(({ clipboard }) => clipboard.readText())).toBe(sessionDir)
       expect(path.basename(sessionDir)).toMatch(

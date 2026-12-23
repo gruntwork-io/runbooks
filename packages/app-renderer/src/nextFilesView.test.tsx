@@ -160,9 +160,10 @@ const following = (
 const revealsInto = (asked: Reveal[]): RevealStore => ({
   get: () => asked.at(-1),
   subscribe: () => () => {},
-  request: (block, tab) => {
-    asked.push({ block, tab })
+  request: (block, tab, file) => {
+    asked.push({ block, tab, file })
   },
+  drop: () => {},
 })
 
 const draw = (value: Following, reveals: Reveal[] = []) =>
@@ -235,7 +236,42 @@ describe("what a task's block says of its files, above its buttons", () => {
     expect(frame().querySelector(".next-files-note")).toBeNull()
     expect(buttonNames()).toEqual([])
     await user.click(screen.getByRole("button", { name: "Changed files" }))
-    expect(reveals).toEqual([{ block: VPC, tab: "changed" }])
+    expect(reveals).toEqual([{ block: VPC, tab: "changed", file: `${FOLDER}/main.tf` }])
+  })
+
+  it.each([
+    [
+      "writes in two places",
+      [
+        { path: "/work/s1/infra/main.tf", change: "created" },
+        { path: `${FOLDER}/main.tf`, change: "created" },
+      ],
+      {},
+    ],
+    ["only deleted files", [{ path: `${FOLDER}/dev.tfvars`, change: "deleted" }], {}],
+    [
+      "has a cut list",
+      [{ path: `${FOLDER}/main.tf`, change: "created" }],
+      { filesTruncated: true },
+    ],
+  ])("sends the first file listed with Changed files when the run %s", async (_, files, more) => {
+    const reveals: Reveal[] = []
+    const ran = Schema.decodeUnknownSync(BlockView)({
+      ...Schema.encodeSync(BlockView)(VIEW),
+      files,
+      ...more,
+    })
+    draw(
+      following(
+        { _tag: "Rendered", version: V1 },
+        storeShowing({ _tag: "Read", next: nextOf(V1, []) }),
+        [],
+        ran,
+      ),
+      reveals,
+    )
+    await userEvent.setup().click(screen.getByRole("button", { name: "Changed files" }))
+    expect(reveals).toEqual([{ block: VPC, tab: "changed", file: files[0]?.path }])
   })
 
   it("says why changes wait, lists none of them in the block, and Accept all runs it at the version read", async () => {

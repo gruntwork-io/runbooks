@@ -1,14 +1,15 @@
-import fs from "node:fs"
-import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
-import { call } from "./bridge.ts"
+import type { Page, TestInfo } from "@playwright/test"
+import { saveSessions } from "./bridge.ts"
 import {
   expect,
   expectFirstDraw,
   INSECURE_SESSION_KEY,
   type LaunchOptions,
+  sizeWindow,
   test,
+  zoomTo200,
 } from "./fixtures.ts"
-import { resizeMainWindow, runInMain } from "./main-process.ts"
+import { runInMain } from "./main-process.ts"
 
 const LEAST_GAP = 12
 const ROOM_UNDER_VERSION = 144
@@ -16,16 +17,8 @@ const MISSING = "/no-runbook-here"
 /** A scroll to a control stops at a whole pixel, and the control can end within one. */
 const WHOLE_WHEN_ROUNDED = 0.98
 
-async function saveSessions(page: Page, testInfo: TestInfo, count: number): Promise<void> {
-  for (let n = 0; n < count; n++) {
-    const folder = testInfo.outputPath(`saved-${n}`)
-    fs.mkdirSync(folder, { recursive: true })
-    fs.writeFileSync(`${folder}/runbook.mdx`, `# Saved ${n}\n`)
-    const opened = (await call(page, `open-${n}`, "OpenSession", {
-      path: `${folder}/runbook.mdx`,
-    })) as { readonly value: { readonly session: { readonly session: string } } }
-    await call(page, `close-${n}`, "CloseSession", { session: opened.value.session.session })
-  }
+async function saveAndShowSessions(page: Page, testInfo: TestInfo, count: number): Promise<void> {
+  await saveSessions(page, testInfo, count)
   await page.reload()
   await expectFirstDraw(page)
   await expectSessions(page, count)
@@ -35,25 +28,6 @@ const expectSessions = (page: Page, count: number) =>
   expect(page.getByRole("region", { name: "Recent sessions" }).getByRole("button")).toHaveCount(
     count,
   )
-
-async function sizeWindow(app: ElectronApplication, page: Page, width: number, height: number) {
-  await resizeMainWindow(app, width, height)
-  await expect
-    .poll(() => page.evaluate(() => [window.innerWidth, window.innerHeight]), {
-      message: `This test needs a ${width}x${height} window, which this screen may be too small for.`,
-    })
-    .toEqual([width, height])
-}
-
-async function zoomTo200(app: ElectronApplication, page: Page) {
-  const width = await page.evaluate(() => window.innerWidth)
-  await runInMain(
-    app,
-    ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(2),
-    undefined,
-  )
-  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width / 2)
-}
 
 const layoutInCssPixels = (page: Page) =>
   page.evaluate((roomUnderVersion) => {
@@ -121,7 +95,7 @@ test.describe("the start screen", () => {
     launch,
   }, testInfo) => {
     const { app, page } = await launch(options)
-    await saveSessions(page, testInfo, 3)
+    await saveAndShowSessions(page, testInfo, 3)
     await sizeWindow(app, page, 1280, 900)
     await expectLogoClear(page)
     await zoomTo200(app, page)
@@ -132,7 +106,7 @@ test.describe("the start screen", () => {
     launch,
   }, testInfo) => {
     const { app, page } = await launch(options)
-    await saveSessions(page, testInfo, 10)
+    await saveAndShowSessions(page, testInfo, 10)
     await sizeWindow(app, page, 1024, 600)
     await expectAllReachable(page)
     await sizeWindow(app, page, 1280, 900)
@@ -166,7 +140,7 @@ test.describe("the start screen", () => {
 
   test("begins below a notice with 10 saved sessions", async ({ launch }, testInfo) => {
     const first = await launch(options)
-    await saveSessions(first.page, testInfo, 10)
+    await saveAndShowSessions(first.page, testInfo, 10)
     await first.app.close()
 
     const { app, page } = await launch({ ...options, args: [MISSING] })
@@ -213,7 +187,7 @@ test.describe("the start screen", () => {
 
   test("shows each control whole as Tab and Shift+Tab reach it", async ({ launch }, testInfo) => {
     const { app, page } = await launch(options)
-    await saveSessions(page, testInfo, 10)
+    await saveAndShowSessions(page, testInfo, 10)
     await sizeWindow(app, page, 1024, 600)
     const controls = page.getByRole("main").getByRole("button")
     const count = 13

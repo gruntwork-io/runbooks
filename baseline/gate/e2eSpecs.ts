@@ -465,8 +465,8 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/clipboard.spec.ts",
-        test: "a click on the Files panel's Copy full path puts the generated folder's path on the clipboard",
-        asserts: 'await expect.poll(readClipboard).not.toBe("")',
+        test: "a click on the Files panel's Copy folder path puts the generated folder's path on the clipboard",
+        asserts: "await expect.poll(readClipboard).toBe(shellWord(generated))",
       },
       DENIES_PERMISSIONS,
       {
@@ -1563,8 +1563,8 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/clipboard.spec.ts",
-        test: "a click on the Files panel's Copy full path puts the generated folder's path on the clipboard",
-        asserts: 'await expect.poll(readClipboard).not.toBe("")',
+        test: "a click on the Files panel's Copy folder path puts the generated folder's path on the clipboard",
+        asserts: "await expect.poll(readClipboard).toBe(shellWord(generated))",
       },
     ],
     uncovered: [

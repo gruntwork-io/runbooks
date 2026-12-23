@@ -249,6 +249,7 @@ function SessionsList({
   return (
     <AppModal
       className="sessions-dialog"
+      bodyClassName="flex flex-col"
       backdrop="sessions-backdrop"
       onClose={onClose}
       {...FIND_IGNORE}

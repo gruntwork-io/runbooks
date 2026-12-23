@@ -30,7 +30,7 @@ const PrerequisitesProps = Schema.Struct({
   failMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        'What the line above the tools says once the check fails, as it does when a required tool is missing or out of date, or when the check is stopped, in place of "Install or update the tools marked below, then check again.". Inline markdown.',
+        "What the line above the tools says once a required tool fails the check, such as one that is missing or the wrong version, in place of \"Install or update the tools marked below, then check again.\". It doesn't show when the check is stopped or can't run. Inline markdown.",
     }),
   ),
   runningMessage: Schema.optionalKey(

@@ -138,7 +138,7 @@ export function AdmonitionView({
         <button
           type="button"
           aria-label="Close"
-          className={`shrink-0 cursor-pointer transition-opacity hover:opacity-70 ${look.mark}`}
+          className={`shrink-0 cursor-pointer transition-opacity hover:opacity-70 focus-visible:opacity-100 ${look.mark}`}
           onClick={() => setPhase("fading")}
         >
           <X className="size-4" aria-hidden="true" />

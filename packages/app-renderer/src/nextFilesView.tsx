@@ -81,7 +81,7 @@ export function NextFilesView({
           type="button"
           variant="link"
           size="sm"
-          onClick={() => reveals.request(block, "changed")}
+          onClick={() => reveals.request(block, "changed", written?.firstFile)}
         >
           Changed files
         </Button>

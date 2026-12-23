@@ -65,7 +65,7 @@ export function ApprovalRequest({
         <Button
           type="button"
           size="sm"
-          className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+          className="aria-disabled:cursor-not-allowed aria-disabled:bg-primary/50 aria-disabled:not-focus-visible:border-transparent aria-disabled:text-[color-mix(in_srgb,var(--primary-foreground)_50%,var(--warning-muted))] aria-disabled:shadow-black/5 aria-disabled:hover:bg-primary/45"
           disabled={off}
           aria-disabled={changed ? true : undefined}
           aria-describedby={changed ? changedId : undefined}

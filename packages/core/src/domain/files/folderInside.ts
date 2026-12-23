@@ -19,6 +19,12 @@ const isPathName = (part: string): part is PathName => part !== "" && part !== "
 
 export const separatorOf = (working: string): string => (working.includes("/") ? "/" : "\\")
 
+export const fullPathIn = (folder: string, listed: string): string => {
+  const separator = separatorOf(folder)
+  const base = folder.endsWith(separator) ? folder : `${folder}${separator}`
+  return `${base}${listed.split("/").join(separator)}`
+}
+
 const namesOf = (text: string, windows: boolean): ReadonlyArray<string> =>
   text.split(windows ? /[/\\]/ : "/")
 

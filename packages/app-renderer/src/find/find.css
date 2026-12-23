@@ -3,7 +3,7 @@
     @apply fixed top-32 right-4 z-50 flex items-center gap-1 rounded-md border border-border bg-popover py-1 pr-1 pl-2 text-popover-foreground shadow-md lg:top-18;
   }
   .find-input {
-    @apply w-48 rounded-sm bg-transparent px-1 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/50;
+    @apply w-48 rounded-sm bg-transparent px-1 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring;
   }
   .find-status {
     @apply min-w-16 text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums;

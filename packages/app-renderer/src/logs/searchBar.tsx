@@ -137,7 +137,7 @@ export function SearchBar({
           onStep(event.shiftKey ? -1 : 1)
         }}
         className={cn(
-          "h-6 max-w-88 min-w-24 flex-[1_1_10rem] rounded-sm bg-transparent px-1 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/50",
+          "h-6 max-w-88 min-w-24 flex-[1_1_10rem] rounded-sm bg-transparent px-1 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring",
           invalid &&
             "text-destructive underline decoration-destructive decoration-wavy underline-offset-4",
         )}

@@ -135,6 +135,7 @@ const withServer = <A>(use: (seen: Seen) => Effect.Effect<A, unknown, Scope.Scop
         yield* serveEngineToPage(watched).pipe(
           Effect.provide(
             appEngine({
+              watch: "off",
               systemTrust: unchangedSystemTrust,
               boilerplate: {
                 path: "/app/resources/bin/boilerplate",
@@ -591,6 +592,7 @@ const launchEngine = (
 ) => {
   const engine = Layer.mergeAll(
     appEngine({
+      watch: "off",
       ...(firstLaunch === undefined ? {} : { firstLaunch }),
       systemTrust: unchangedSystemTrust,
       boilerplate: {

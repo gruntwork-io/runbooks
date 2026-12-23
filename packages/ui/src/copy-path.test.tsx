@@ -67,14 +67,14 @@ describe("the kit's path copier", () => {
     draw({}, "/work/my deploy/x")
     fireEvent.contextMenu(button())
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
-      "Copy path as written",
-      "Copy for a shell",
+      "Copy path",
+      "Copy path quoted for a shell",
     ])
-    await press("Copy path as written")
+    await press("Copy path")
     expect(written).toEqual(["/work/my deploy/x"])
     expect(screen.queryByRole("menu")).toBeNull()
     fireEvent.contextMenu(button())
-    await press("Copy for a shell")
+    await press("Copy path quoted for a shell")
     expect(written).toEqual(["/work/my deploy/x", "'/work/my deploy/x'"])
   })
 
@@ -98,13 +98,13 @@ describe("the kit's path copier", () => {
     draw()
     fireEvent.contextMenu(button())
     const focused = () => document.activeElement?.textContent
-    expect(focused()).toBe("Copy path as written")
+    expect(focused()).toBe("Copy path")
     fireEvent.keyDown(screen.getByRole("menu"), { key: "ArrowDown" })
-    expect(focused()).toBe("Copy for a shell")
+    expect(focused()).toBe("Copy path quoted for a shell")
     fireEvent.keyDown(screen.getByRole("menu"), { key: "ArrowDown" })
-    expect(focused()).toBe("Copy path as written")
+    expect(focused()).toBe("Copy path")
     fireEvent.keyDown(screen.getByRole("menu"), { key: "ArrowUp" })
-    expect(focused()).toBe("Copy for a shell")
+    expect(focused()).toBe("Copy path quoted for a shell")
   })
 
   it("closes the menu with Escape and gives the focus back to the button", () => {
@@ -148,13 +148,23 @@ describe("the kit's path copier", () => {
       "Open session directory. Right-click to copy it. As written: /work/my deploy",
     )
     fireEvent.contextMenu(open)
-    await press("Copy for a shell")
+    await press("Copy path quoted for a shell")
     expect([pressed, written]).toEqual([1, ["'/work/my deploy'"]])
   })
 
   it("says in its tooltip what a click copies and the path as written, which the caller marks", () => {
     draw({ shown: "/work/a[U+0009]b" }, "/work/ab")
     expect(button().getAttribute("title")).toBe("Copy for a shell. As written: /work/a[U+0009]b")
+  })
+
+  it("says the caller's tooltip in its place, but still why a path can't be written for a shell", () => {
+    draw({ tooltip: "Copy folder path: /work/x" }, "/work/x")
+    expect(button().getAttribute("title")).toBe("Copy folder path: /work/x")
+    cleanup()
+    draw({ tooltip: "Copy folder path: /work/x", shown: "/work/a[U+202E]b" }, `/work/a${OVERRIDE}b`)
+    expect(button().getAttribute("title")).toBe(
+      "Can't copy for a shell, as it holds U+202E, an invisible character. As written: /work/a[U+202E]b",
+    )
   })
 
   it("says why the clipboard took nothing, and stops saying it after six seconds", async () => {

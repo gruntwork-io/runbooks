@@ -1,7 +1,27 @@
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
 import { Result } from "effect"
-import { folderIn, NAME_MAX_BYTES, refusalClause } from "./folderInside.ts"
+import { folderIn, fullPathIn, NAME_MAX_BYTES, refusalClause } from "./folderInside.ts"
+
+describe("the full path of a file listed in a folder", () => {
+  it("joins the two with the folder's own separator, doubling none", () => {
+    const listed = "parcel-eta/staging/deployment.yaml"
+    for (const [folder, full] of [
+      ["/work/s1/generated", "/work/s1/generated/parcel-eta/staging/deployment.yaml"],
+      ["/work/s1/generated/", "/work/s1/generated/parcel-eta/staging/deployment.yaml"],
+      ["/", "/parcel-eta/staging/deployment.yaml"],
+      ["C:\\s1\\generated", "C:\\s1\\generated\\parcel-eta\\staging\\deployment.yaml"],
+      ["C:\\s1\\generated\\", "C:\\s1\\generated\\parcel-eta\\staging\\deployment.yaml"],
+      ["C:\\", "C:\\parcel-eta\\staging\\deployment.yaml"],
+      ["\\\\srv\\share", "\\\\srv\\share\\parcel-eta\\staging\\deployment.yaml"],
+    ] as const)
+      expect(fullPathIn(folder, listed)).toBe(full)
+  })
+
+  it("leaves a backslash in a name as it is where the separator is a slash", () => {
+    expect(fullPathIn("/work/generated", "a\\b/c.txt")).toBe("/work/generated/a\\b/c.txt")
+  })
+})
 
 const landed = (working: string, written: string): ReadonlyArray<string> | string => {
   const placed = folderIn(working, written)
