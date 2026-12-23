@@ -44,6 +44,7 @@ import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { runbookHash } from "@runbooks/core/document/parse"
 import { INVISIBLE_CHARACTER, MAX_MARKS, markedInvisible } from "@runbooks/core/document/invisible"
 import { HOSTILE_NAME, isGivenAsName } from "../test-utils/hostileName.ts"
 import { MCP_LIMITS, TOOLS, type ToolsServed } from "./contract.ts"
@@ -1506,6 +1507,26 @@ describe("the MCP tools", () => {
       "window",
       database,
     )
+  })
+
+  it("says that the runbook's file changed since the session read it: get_session's `runbookOnDisk` and read_events' RunbookOnDiskChanged", async () => {
+    await withTools(AGENTS, async ({ mcp, fs }) => {
+      const opened = await call(mcp, "open_session", { path: RUNBOOK, watch: "notice" })
+      const session = opened.structured?.result.session.session
+      const onDisk = async () =>
+        (await call(mcp, "get_session", { session })).structured?.result.runbookOnDisk
+      expect(await onDisk()).toBeUndefined()
+      await Effect.runPromise(fs.writeFile(RUNBOOK, "# Saved since"))
+      for (let i = 0; i < 300 && (await onDisk()) === undefined; i++) await Bun.sleep(10)
+      const changed = { _tag: "Changed", hash: runbookHash("# Saved since") }
+      expect(await onDisk()).toEqual(changed)
+      const read = await call(mcp, "read_events", { session, limit: 1000 })
+      expect(
+        read.structured?.result.events
+          .map((envelope: { event: { _tag: string } }) => envelope.event)
+          .filter((event: { _tag: string }) => event._tag === "RunbookOnDiskChanged"),
+      ).toEqual([{ _tag: "RunbookOnDiskChanged", runbookOnDisk: changed }])
+    })
   })
 
   it("says in get_session that an app that can't encrypt saves no progress", async () => {

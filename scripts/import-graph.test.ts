@@ -248,6 +248,7 @@ const WINDOW_MAY_LOAD: Readonly<Record<string, string>> = {
   "@radix-ui/react-dropdown-menu": "the kit's menu, which opens a list over the page",
   "@radix-ui/react-tooltip": "the kit's tooltip, which shows a note beside an element in the page",
   "ansi-to-react": "draws a script's colours as elements in the page",
+  "effect/Predicate": "tells what kind a value in memory is, without the rest of effect",
   "canvas-confetti": "the confetti as a runbook finishes, drawn on a canvas in the page",
   jszip: "writes the files a person saves as a zip in memory, which the page downloads",
   "refractor/core": "colours code as tokens in memory",
@@ -364,6 +365,12 @@ describe("each file of the window", () => {
 
   it("loads no file of them that loads it in turn", () => {
     expect(loopsOf(files, (file) => graphs.get(file) ?? importGraph(REPO, file))).toEqual([])
+  })
+
+  it("loads the colouring worker without the whole of effect, which slows its start", () => {
+    const { modules } = importGraph(REPO, "packages/app-renderer/src/files/syntaxWorker.ts")
+    expect(modules.map(({ name }) => name)).toContain("effect/Predicate")
+    expect(modules.map(({ name }) => name)).not.toContain("effect")
   })
 
   it("names no Node built-in", () => {

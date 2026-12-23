@@ -107,9 +107,8 @@ describe("the colourer", () => {
     void slow.answer.then(() => (heard = true))
     void waiting.answer.then(() => (heard = true))
     waiting.withdraw()
-    await new Promise((resolve) => {
-      setTimeout(resolve, 100)
-    })
+    const limit = performance.now() + 5_000
+    while (workers.asked.length === 0 && performance.now() < limit) await Bun.sleep(1)
     expect(workers.asked).toEqual([SLOW])
     slow.withdraw()
     const answered = await next.answer

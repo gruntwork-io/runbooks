@@ -52,7 +52,6 @@ const reachLogin = {
   name: "ReachLogin",
   props: Schema.Struct({ tenant: Schema.String }),
   references: {},
-  cosmetic: [],
   reach: {
     prop: "tenant",
     level: "account",

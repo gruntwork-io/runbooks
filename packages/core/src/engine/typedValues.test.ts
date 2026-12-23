@@ -37,7 +37,6 @@ const make = defineTask({
   props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
-  runbookFiles: () => [],
   effects: [],
   outputs: () => ({ region: { sensitive: false }, other: { sensitive: false } }),
   run: () =>
@@ -56,7 +55,6 @@ const fill = defineTask({
   props: Schema.Struct({ variables: Schema.Array(ToyField) }),
   children: { kind: "yaml", prop: "variables" },
   references: {},
-  runbookFiles: () => [],
   ignoredSettings: () => [],
   provides: ["values"],
   effects: [],

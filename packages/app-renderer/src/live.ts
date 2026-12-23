@@ -10,6 +10,7 @@ import {
   logOf,
   type NotSaved,
   type ReloadHeld,
+  type RunbookOnDisk,
   type SessionId,
   type SessionView,
   type ShownView,
@@ -34,6 +35,7 @@ export interface Live {
   readonly trust?: TrustState
   readonly reloadHeld?: ReloadHeld
   readonly reloadsOnSave?: true
+  readonly runbookOnDisk?: RunbookOnDisk
   readonly unwatched?: Unwatched
   readonly notSaved?: NotSaved
   readonly ticks?: ReadonlyMap<TickKey, boolean>
@@ -52,6 +54,7 @@ interface Stale {
   trust: TrustState | undefined
   session: boolean
   held: { readonly now: ReloadHeld | undefined } | undefined
+  onDisk: { readonly now: RunbookOnDisk | undefined } | undefined
   unwatched: Unwatched | undefined
   notSaved: { readonly now: NotSaved | undefined } | undefined
   readonly ticks: Array<readonly [TickKey, boolean]>
@@ -112,6 +115,9 @@ function mark(
       return
     case "ReloadHeldChanged":
       stale.held = { now: event.held }
+      return
+    case "RunbookOnDiskChanged":
+      stale.onDisk = { now: event.runbookOnDisk }
       return
     case "Unwatched":
       stale.unwatched = { message: event.message }
@@ -224,6 +230,7 @@ export const follow = (
   let document = opened
   let held: ReloadHeld | undefined
   let reloadsOnSave: true | undefined
+  let runbookOnDisk: RunbookOnDisk | undefined
   let unwatched: Unwatched | undefined
   let notSaved: NotSaved | undefined
   let ticks: ReadonlyMap<TickKey, boolean> = new Map()
@@ -234,6 +241,7 @@ export const follow = (
     trust = view.trust
     held = view.reloadHeld
     reloadsOnSave = view.reloadsOnSave
+    runbookOnDisk = view.runbookOnDisk
     unwatched = view.unwatched
     notSaved = view.notSaved
     ticks = new Map(
@@ -250,6 +258,7 @@ export const follow = (
       ...(trust === undefined ? {} : { trust }),
       ...(held === undefined ? {} : { reloadHeld: held }),
       ...(reloadsOnSave === undefined ? {} : { reloadsOnSave }),
+      ...(runbookOnDisk === undefined ? {} : { runbookOnDisk }),
       ...(unwatched === undefined ? {} : { unwatched }),
       ...(notSaved === undefined ? {} : { notSaved }),
       ...(ticks.size === 0 ? {} : { ticks }),
@@ -302,6 +311,7 @@ export const follow = (
           trust: undefined,
           session: false,
           held: undefined,
+          onDisk: undefined,
           unwatched: undefined,
           notSaved: undefined,
           ticks: [],
@@ -343,6 +353,7 @@ export const follow = (
           yield* read(stale.blocks)
           trust = stale.trust ?? trust
           if (stale.held !== undefined) held = stale.held.now
+          if (stale.onDisk !== undefined) runbookOnDisk = stale.onDisk.now
           unwatched = stale.unwatched ?? unwatched
           if (stale.notSaved !== undefined) notSaved = stale.notSaved.now
           name = stale.name ?? name

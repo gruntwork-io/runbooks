@@ -1138,7 +1138,7 @@ type BlockTaking<P> =
   | TaskBlock<P, any, any, any, any, any, any, any, any>
   | CredentialBlock<P>
 
-/** Another tag of a block, with some of its props fixed. `S` is that block's props schema, so an alias of another block's props fails the typecheck. */
+/** Another tag of a block, with some of its props fixed. `S` is that block's props schema: props that conflict with the block's own fail the typecheck. */
 export interface Alias<S extends Schema.Top> {
   readonly name: string
   readonly since: string

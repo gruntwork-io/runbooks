@@ -50,6 +50,7 @@ import {
   type TaskQuestion,
   type TaskReads,
   type TaskValues,
+  type Templates,
   type ViewInput,
   writtenTrue,
 } from "./contract.ts"
@@ -1035,6 +1036,8 @@ describe("what the compiler rejects", () => {
     type Declared = NonNullable<TaskBlock<Props, never, never>["templates"]>
     expectTypeOf<{ readonly text: "runbooks" }>().toExtend<Declared>()
     expectTypeOf<{ readonly count: "runbooks" }>().not.toExtend<Declared>()
+    // @ts-expect-error No prop is called texts, which a constant passed by name would hide.
+    void ({ text: "runbooks", texts: "runbooks" } as const satisfies Templates<Props>)
     expectTypeOf<"templates">().not.toExtend<keyof FormBlock<Props>>()
   })
 

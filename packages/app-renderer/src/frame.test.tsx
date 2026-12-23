@@ -4883,7 +4883,7 @@ describe("a block's frame, following the engine", () => {
     )
   }
 
-  it("submits a form whose last required value the person typed just before pressing Submit, once the engine has the value", async () => {
+  it("submits a form whose last required value the person typed just before pressing Submit, behind the value, whose answer it doesn't wait for", async () => {
     const { before, after, errors } = await pressedBeforeTheAnswer(
       {
         status: { _tag: "Idle" },
@@ -4893,7 +4893,10 @@ describe("a block's frame, following the engine", () => {
       },
       { _tag: "Submitted" },
     )
-    expect([before, after]).toEqual([["SetValues"], ["SetValues", "RunBlock"]])
+    expect([before, after]).toEqual([
+      ["SetValues", "RunBlock"],
+      ["SetValues", "RunBlock"],
+    ])
     expect(errors).toEqual([])
   })
 

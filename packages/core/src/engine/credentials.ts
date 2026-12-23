@@ -2877,37 +2877,42 @@ export function makeCredentials(
       const unmark = () => {
         if (signingOut.get(id) === done) signingOut.delete(id)
       }
-      return Effect.gen(function* () {
-        yield* host.update(() => {
-          signingOut.set(id, done)
-        })
+      const work = Effect.gen(function* () {
         yield* stop(credential)
         // Stopping a read ends the plugin's process and its login, so only a sign-out may.
         const reading = [...credential.reading]
         credential.lists = new Map()
-        const failed = yield* host.unlocked(
-          Fiber.interruptAll(reading).pipe(
-            Effect.andThen(bounded(opened.provider.signOut)),
-            Effect.match({ onSuccess: () => undefined, onFailure: (error) => error }),
-          ),
+        yield* Fiber.interruptAll(reading)
+        const failed = yield* bounded(opened.provider.signOut).pipe(
+          Effect.match({ onSuccess: () => undefined, onFailure: (error) => error }),
         )
         if (host.closing()) return notAllowedNow(credential)
         return yield* host.update((emit): ActResult => {
           unmark()
           if (currentRecordOf(credential) !== credential)
             return failed === undefined ? accepted : notAllowedNow(credential)
-          if (why === undefined) acted(credential)
           move(credential, signedOut(credential, opened, failed ?? why), emit)
           return accepted
         })
       }).pipe(
         Effect.onExit((exit) => {
-          unmark()
-          return Deferred.done(done, exit)
+          // A closing session still saves, and saves no login of a marked block.
+          if (!host.closing()) unmark()
+          return Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
+            ? Deferred.succeed(done, notAllowedNow(credential))
+            : Deferred.done(done, exit)
         }),
-        // A request given up midway must not leave the block signed in with a login that is gone.
-        Effect.uninterruptible,
       )
+      return host
+        .update(() => {
+          signingOut.set(id, done)
+          if (why === undefined) acted(credential)
+        })
+        .pipe(
+          Effect.andThen(Effect.forkIn(work, host.scope, { startImmediately: true })),
+          Effect.uninterruptible,
+          Effect.andThen(host.unlocked(Effect.interruptible(Deferred.await(done)))),
+        )
     })
 
   const notOffered = (
@@ -3618,7 +3623,8 @@ export function makeCredentials(
       const refused = refusalOf(credential, action, origin)
       if (refused !== undefined) return refused
       const underWay = signingOut.get(credential.slot.id)
-      if (underWay !== undefined) return yield* host.unlocked(Deferred.await(underWay))
+      if (underWay !== undefined)
+        return yield* host.unlocked(Effect.interruptible(Deferred.await(underWay)))
       if (action._tag !== "SignInTo" || "role" in action) credential.again = undefined
       credential.acting = ACTS[action._tag]
       marked = true

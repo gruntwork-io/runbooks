@@ -1,7 +1,18 @@
 import { describe, expect, it } from "bun:test"
-import { DateTime, Deferred, Effect, Fiber, Layer, Option, Redacted, Schema, Stream } from "effect"
+import {
+  type Context,
+  DateTime,
+  Deferred,
+  Effect,
+  Fiber,
+  Layer,
+  Option,
+  Redacted,
+  Schema,
+  Stream,
+} from "effect"
 import { TestClock } from "effect/testing"
-import { BlockId, CredentialError } from "@runbooks/blocks-core/contract"
+import { BlockId, CredentialError, defineTask } from "@runbooks/blocks-core/contract"
 import type { CredentialAction, CredentialStateTag } from "../credential/lifecycle.ts"
 import {
   type CredentialEnv,
@@ -11,6 +22,7 @@ import {
   type ProviderInfo,
 } from "../credential/provider.ts"
 import { FileSystem } from "../services/FileSystem.ts"
+import { STOP_GRACE_MS } from "../services/ProcessSpawner.ts"
 import { settle } from "../test-utils/settle.ts"
 import {
   blockOfStateDir,
@@ -20,7 +32,7 @@ import {
 } from "../test-utils/TestCredentialProviders.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
-import { memorySessionDatabase } from "../test-utils/TestSessionDatabase.ts"
+import { makeHold, memorySessionDatabase } from "../test-utils/TestSessionDatabase.ts"
 import { testPlaintext } from "../test-utils/TestSessionCipher.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
@@ -32,8 +44,25 @@ import { EngineHandlers } from "./handlers.ts"
 import { makeInProcessClient } from "./inProcess.ts"
 import type { ActResult } from "./protocol.ts"
 
+/** What the scripts of the `command="slow"` steps have been through. */
+const scriptLog: Array<"signalled" | "stopped"> = []
+
 const registry = {
   ...TOY_REGISTRY,
+  Run: defineTask({
+    ...TOY_REGISTRY.Run,
+    run: (p) =>
+      p.command !== "slow"
+        ? Stream.empty
+        : Stream.ensuring(
+            Stream.never,
+            Effect.gen(function* () {
+              scriptLog.push("signalled")
+              yield* Effect.sleep(STOP_GRACE_MS)
+              scriptLog.push("stopped")
+            }),
+          ),
+  }),
   CloudLogin: {
     ...TOY_REGISTRY.CloudLogin,
     request: (props: Parameters<typeof TOY_REGISTRY.CloudLogin.request>[0]) => ({
@@ -54,6 +83,7 @@ const LOGIN = `<CloudLogin id="cloud" />`
 const CHANGED = `<CloudLogin id="cloud" region="eu" detect={false} />`
 const UNDETECTED = `<CloudLogin id="cloud" detect={false} />`
 const DEPLOY = `<Run id="deploy" command="deploy" envFrom={["cloud"]} />`
+const SLOW = `<Run id="slow" command="slow" />`
 const pageOf = (...parts: ReadonlyArray<string>) => `${parts.join("\n\n")}\n`
 
 type Gated = "signOut" | "signIn" | "signInTo" | "targets" | "env"
@@ -645,6 +675,228 @@ describe("a sign-out the provider doesn't finish", () => {
       }),
     )
   })
+})
+
+describe("a request given up during a sign-out", () => {
+  for (const from of ["ChoosingTarget", "SigningInTo"] as const)
+    it(`still signs out, for a Cancel from ${from}`, () => {
+      const start = STARTS[from]!
+      const cloud = world(start.script)
+      return withRig(cloud, (rb) =>
+        Effect.gen(function* () {
+          yield* start.reach(rb, cloud)
+          yield* cloud.hold("signOut")
+          const cancelling = yield* rb.under(rb.send(CANCEL))
+          expect(rb.made("signOut")).toBe(1)
+          yield* rb.under(Fiber.interrupt(cancelling))
+          yield* cloud.open("signOut")
+          expect(yield* rb.view).toMatchObject({
+            credential: { _tag: "SignedOut", lastError: { kind: "cancelled" } },
+          })
+        }),
+      )
+    })
+
+  it("leaves the session's lock letting one command through at a time", () => {
+    const cloud = world()
+    return withRig(
+      cloud,
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.ready
+          yield* cloud.hold("signOut")
+          const signingOut = yield* rb.under(rb.send(SIGN_OUT))
+          yield* rb.under(Fiber.interrupt(signingOut))
+          yield* cloud.open("signOut")
+          yield* rb.ready
+
+          // The first command keeps the lock while the login it drops is deleted.
+          const deleting = makeHold()
+          const letGo = Effect.suspend(() => {
+            rb.database.holding.delete("deleteEvent")
+            return Deferred.succeed(deleting.release, undefined)
+          })
+          yield* Effect.gen(function* () {
+            rb.database.holding.set("deleteEvent", deleting)
+            const first = yield* rb.under(rb.send(SIGN_OUT))
+            yield* Deferred.await(deleting.reached)
+            const step = { session: rb.session, block: blockId("deploy") }
+            const before = yield* rb.person.GetBlock(step)
+            const second = yield* rb.under(rb.person.RunBlock(step))
+            expect(yield* rb.person.GetBlock(step)).toEqual(before)
+            yield* letGo
+            yield* Fiber.join(first)
+            yield* Fiber.join(second)
+            yield* settle
+            expect(yield* rb.person.GetBlock(step)).not.toEqual(before)
+          }).pipe(Effect.ensuring(letGo))
+        }),
+      pageOf(LOGIN, `<Run id="deploy" command="deploy" />`),
+    )
+  })
+})
+
+/** The app, in a fiber that holds its layers: interrupting `app` is a quit. */
+const runningApp = (cloud: World, page: string) =>
+  Effect.gen(function* () {
+    const calls: ProviderCall[] = []
+    const closed = { count: 0 }
+    const database = memorySessionDatabase()
+    const up = yield* Deferred.make<{ rb: Rig; services: Context.Context<never> }>()
+    const app = yield* Effect.forkChild(
+      rig(calls, closed, database).pipe(
+        Effect.flatMap((rb) =>
+          Effect.flatMap(Effect.context<never>(), (services) =>
+            Deferred.succeed(up, { rb, services }),
+          ),
+        ),
+        Effect.andThen(Effect.never),
+        Effect.scoped,
+        Effect.provide(layersOf(page, cloud, calls, closed, database)),
+      ),
+    )
+    return { app, ...(yield* Deferred.await(up)) }
+  })
+
+/** An agent's action, and the person's approval of it, to send. */
+const askedByAgent = (rb: Rig, action: CredentialAction) =>
+  Effect.gen(function* () {
+    const asked = yield* rb.agent.ActOnCredential({ ...rb.target, action })
+    if (asked._tag !== "AwaitingApproval")
+      return yield* Effect.die(new Error(JSON.stringify(asked)))
+    return rb.person.ResolveApproval({
+      session: rb.session,
+      approval: asked.approval,
+      approve: true,
+    })
+  })
+
+const SIGN_OUTS: ReadonlyArray<
+  readonly [whose: string, send: (rb: Rig) => Effect.Effect<unknown, unknown>]
+> = [
+  ["a person's sign-out", (rb) => rb.send(SIGN_OUT)],
+  [
+    "an agent's sign-out that a person approved",
+    (rb) => Effect.flatten(askedByAgent(rb, SIGN_OUT)),
+  ],
+  [
+    "an agent's sign-out that a person approved during their own",
+    (rb) =>
+      Effect.gen(function* () {
+        const approve = yield* askedByAgent(rb, SIGN_OUT)
+        yield* rb.under(rb.send(SIGN_OUT))
+        return yield* approve
+      }),
+  ],
+]
+
+describe("an agent's action whose approval is given up while the provider answers", () => {
+  const done: ReadonlyArray<readonly [CredentialAction, Script, unknown]> = [
+    [{ _tag: "Switch", level: "account" }, { levels: "before" }, { _tag: "Switching" }],
+    [
+      { _tag: "ChangeTarget", level: "role" },
+      {},
+      { _tag: "ChoosingTarget", level: { name: "role" } },
+    ],
+    [CHOOSE, {}, { _tag: "Ready", identity: { targets: { role: { id: "ReadOnly" } } } }],
+  ]
+  for (const [action, script, credential] of done)
+    it(`is done all the same: ${action._tag}`, () => {
+      const cloud = world(script)
+      return withRig(cloud, (rb) =>
+        Effect.gen(function* () {
+          yield* script.levels === "before" ? signInAtAccount(rb) : rb.ready
+          yield* cloud.hold("targets")
+          const approving = yield* rb.under(yield* askedByAgent(rb, action))
+          const givingUp = yield* rb.under(Fiber.interrupt(approving))
+          yield* cloud.open("targets")
+          yield* Fiber.join(givingUp)
+          expect(yield* rb.view).toMatchObject({ credential } as never)
+        }),
+      )
+    })
+})
+
+describe("a sign-out whose provider never answers, with a script running in another step", () => {
+  const signingOutBesideAScript = (cloud: World, send: (typeof SIGN_OUTS)[number][1]) =>
+    Effect.gen(function* () {
+      scriptLog.length = 0
+      const running = yield* runningApp(cloud, pageOf(LOGIN, SLOW))
+      const { rb } = running
+      // A failed test still ends: its script's grace period passes, so the app can close.
+      yield* Effect.addFinalizer(() =>
+        cloud.release.pipe(
+          Effect.andThen(settle),
+          Effect.andThen(TestClock.adjust(STOP_GRACE_MS)),
+          Effect.andThen(settle),
+          Effect.provideContext(running.services),
+        ),
+      )
+      yield* Effect.gen(function* () {
+        yield* rb.ready
+        yield* rb.person.RunBlock({ session: rb.session, block: blockId("slow") })
+        yield* settle
+      }).pipe(Effect.provideContext(running.services))
+      yield* cloud.hold("signOut")
+      const signingOut = yield* rb.under(send(rb))
+      expect(rb.made("signOut")).toBe(1)
+      expect(scriptLog).toEqual([])
+      return { ...running, signingOut }
+    })
+
+  const graceAndNoMore = <A, E>(ending: Fiber.Fiber<A, E>, services: Context.Context<never>) =>
+    Effect.gen(function* () {
+      expect(scriptLog).toEqual(["signalled"])
+      expect(ending.pollUnsafe()).toBeUndefined()
+      yield* TestClock.adjust(STOP_GRACE_MS).pipe(Effect.provideContext(services))
+      yield* settle
+      expect(scriptLog).toEqual(["signalled", "stopped"])
+      expect(ending.pollUnsafe()).toBeDefined()
+    })
+
+  it("saves nothing of the login when the provider answers while the session closes", () => {
+    const cloud = world()
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        const { rb, app, services } = yield* signingOutBesideAScript(cloud, SIGN_OUTS[0]![1])
+        const closing = yield* rb.under(rb.person.CloseSession({ session: rb.session }))
+        yield* cloud.open("signOut")
+        yield* graceAndNoMore(closing, services)
+        expect(stored(rb.database)).toEqual(NOTHING_STORED)
+        yield* Fiber.interrupt(app)
+      }).pipe(Effect.scoped),
+    )
+  })
+
+  for (const [whose, send] of SIGN_OUTS) {
+    it(`lets a quit stop the script at once: ${whose}`, () => {
+      const cloud = world()
+      return Effect.runPromise(
+        Effect.gen(function* () {
+          const { rb, app, services } = yield* signingOutBesideAScript(cloud, send)
+          const quit = yield* Effect.forkChild(Fiber.interrupt(app))
+          yield* settle
+          yield* graceAndNoMore(quit, services)
+          expect(stored(rb.database)).toEqual(NOTHING_STORED)
+        }).pipe(Effect.scoped),
+      )
+    })
+
+    it(`lets CloseSession stop the script at once: ${whose}`, () => {
+      const cloud = world()
+      return Effect.runPromise(
+        Effect.gen(function* () {
+          const { rb, app, services, signingOut } = yield* signingOutBesideAScript(cloud, send)
+          const closing = yield* rb.under(rb.person.CloseSession({ session: rb.session }))
+          yield* graceAndNoMore(closing, services)
+          // The request doesn't go on waiting for the provider either.
+          expect(signingOut.pollUnsafe()).toBeDefined()
+          expect(stored(rb.database)).toEqual(NOTHING_STORED)
+          yield* Fiber.interrupt(app)
+        }).pipe(Effect.scoped),
+      )
+    })
+  }
 })
 
 const stored = (database: Database) => ({

@@ -1,5 +1,5 @@
     runbooks_pipes=$(mktemp -d "${TMPDIR:-/tmp}/runbooks.XXXXXX") && mkfifo "$runbooks_pipes/alive" "$runbooks_pipes/mount" || exit 127
-    ## The program and what it starts inherit 9, the watcher doesn't, so the watcher reads the end of 8 once they are all gone.
+    ## The program inherits 9, and the watcher doesn't, so the watcher reads the end of 8 once the program is gone.
     exec 9<>"$runbooks_pipes/alive" 8<"$runbooks_pipes/alive" 7<>"$runbooks_pipes/mount" 6<"$runbooks_pipes/mount"
     rm "$runbooks_pipes/alive" "$runbooks_pipes/mount" && rmdir "$runbooks_pipes"
     runbooks_session=
