@@ -42,7 +42,7 @@ import { lookUp } from "./lookup.ts"
 import { type PathBrowse, type Picked, pickPath } from "./pickPath.ts"
 import { type Previewed, previewMarkdown } from "./previewMarkdown.ts"
 import { sendAppCommand } from "./system/commands.ts"
-import { suggest, type SuggestAsk, type Suggested } from "./suggest.ts"
+import { listBasis, suggest, type SuggestAsk, type Suggested } from "./suggest.ts"
 import { askToReload, makeReloadingStore, type Reloading, type ReloadingStore } from "./reload.ts"
 import {
   makeScriptFilesStore,
@@ -164,6 +164,13 @@ export function useBlockView(block: string | undefined): BlockView | undefined {
 export function useBlockViews(): ReadonlyMap<string, BlockView> {
   const { live } = useContext(FollowingContext)
   const select = () => live.get().blocks
+  return useSyncExternalStore(live.subscribe, select, select)
+}
+
+/** Empty for a closed list, which then costs nothing. */
+export function useListBasis(open: boolean, field: string, signIn: string): string {
+  const { live } = useContext(FollowingContext)
+  const select = () => (open ? listBasis(live.get().blocks, field, signIn) : "")
   return useSyncExternalStore(live.subscribe, select, select)
 }
 

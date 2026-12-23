@@ -1,6 +1,14 @@
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
-import { expect, expectCleanRunbook, sizeWindow, test, topAbove, trust } from "./fixtures.ts"
+import {
+  expect,
+  expectCleanRunbook,
+  pointAt,
+  sizeWindow,
+  test,
+  topAbove,
+  trust,
+} from "./fixtures.ts"
 
 const testdata = (block: string) =>
   path.join(import.meta.dirname, "..", "blocks", block, "testdata", "suggest-from")
@@ -119,7 +127,7 @@ test.describe("a form's suggestions in the window", () => {
 
     await region.fill("us-")
     await expect(rowsOf(page)).toHaveCount(3)
-    await central.hover()
+    await pointAt(central)
     await marked(central)
     await expect(region).not.toHaveAttribute("aria-activedescendant")
     await pressed(region, "Enter")
@@ -128,7 +136,7 @@ test.describe("a form's suggestions in the window", () => {
 
     await region.click()
     await expect(rowsOf(page)).toHaveCount(4)
-    await europe.hover()
+    await pointAt(europe)
     await marked(europe)
     await expect(region).not.toHaveAttribute("aria-activedescendant")
     await pressed(region, "ArrowDown")

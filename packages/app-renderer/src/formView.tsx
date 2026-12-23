@@ -134,8 +134,8 @@ const BLOCK_ACTIONS = ".block-actions"
 
 type Suggest = (ask: SuggestAsk) => Effect.Effect<Suggested>
 
-const suggests = (field: FieldView): boolean =>
-  (field.type === "string" || field.type === "list") && field.suggest !== undefined
+const suggestOf = (field: FieldView) =>
+  field.type === "string" || field.type === "list" ? field.suggest : undefined
 
 type Section = NonNullable<Extract<BlockView, { readonly class: "form" }>["sections"]>[number]
 
@@ -551,11 +551,14 @@ function FormField({
         onPage={onPage}
       />
     )
+  const suggested = suggestOf(field)
   const suggesting =
-    suggest === undefined || isReadOnly(field) || !suggests(field)
+    suggest === undefined || isReadOnly(field) || suggested === undefined
       ? undefined
       : {
           name: named,
+          field: field.name,
+          signIn: suggested.block,
           ask: (query: string, refresh: boolean) => suggest({ field: field.name, query, refresh }),
           onPage,
         }

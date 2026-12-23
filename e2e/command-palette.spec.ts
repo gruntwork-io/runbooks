@@ -7,6 +7,7 @@ import {
   dialogShown,
   expect,
   expectCleanRunbook,
+  pointAt,
   runbookHeading,
   test,
   trust,
@@ -681,10 +682,8 @@ test.describe("Command palette's highlighted row", () => {
     for (let down = 1; down <= 3; down++) await pressNamed(page, "ArrowDown", `Down ${down}`)
     await pressNamed(page, "End")
     await pressNamed(page, "Home")
-    // macOS reports no movement for a window's first pointer move, which moves no highlight.
-    await palette(page).getByRole("option").nth(1).hover()
     const fourth = palette(page).getByRole("option").nth(3)
-    await fourth.hover()
+    await pointAt(fourth)
     await expect(fourth).toHaveAttribute("aria-selected", "true")
     await expectNamed(page, "the pointer over the fourth row")
   })
