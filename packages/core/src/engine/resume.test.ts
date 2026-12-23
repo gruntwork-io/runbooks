@@ -1247,7 +1247,7 @@ describe("resuming a session", () => {
       }),
     )
     await start(on, Effect.andThen(open, settle))
-    expect(on.database.events().map(({ kind }) => kind)).toEqual(["run"])
+    expect(on.database.events().map(({ kind }) => kind)).toEqual(["overview", "run"])
   })
 
   it("brings back which generated files the person reviewed, so one changed since shows its lines", async () => {
@@ -7801,7 +7801,7 @@ describe("what a session the app cannot encrypt deletes", () => {
       }),
     )
     await lockedMidway(on, (rb) => enter(rb, given))
-    expect(rows(on)).toEqual(["use:entered"])
+    expect(rows(on)).toEqual([":overview", "use:entered"])
   })
 
   it("keeps what is saved of a clone when another block checks out a branch in it", async () => {
