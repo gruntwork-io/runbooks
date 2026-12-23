@@ -207,20 +207,22 @@ export interface EngineShape {
   readonly actOnCredential: Command<typeof ActOnCredential, Caller>
   readonly resolveApproval: Command<typeof ResolveApproval>
   readonly watchLoginPath: Stream.Stream<LoginPathState>
-  /**
-   * Not a protocol command: only a session's watcher and the app's View > Reload call this, and
-   * only the watcher calls `filesChanged`, no client. View > Reload passes `by` "reread".
-   */
-  readonly reloadRunbook: (
-    session: SessionId,
-    from: ReloadFilesFrom,
-    by?: ReloadBy,
-  ) => Effect.Effect<RunbookReload, UnknownSession>
-  readonly filesChanged: (
-    session: SessionId,
-    paths: ReadonlyArray<RunbookPath>,
-  ) => Effect.Effect<void, UnknownSession>
 }
+
+export class RunbookReloads extends Context.Service<
+  RunbookReloads,
+  {
+    readonly reload: (
+      session: SessionId,
+      from: ReloadFilesFrom,
+      by?: ReloadBy,
+    ) => Effect.Effect<RunbookReload, UnknownSession>
+    readonly filesChanged: (
+      session: SessionId,
+      paths: ReadonlyArray<RunbookPath>,
+    ) => Effect.Effect<void, UnknownSession>
+  }
+>()("@runbooks/core/engine/RunbookReloads") {}
 
 export interface LiveEnvironment {
   readonly now: Effect.Effect<Readonly<Record<string, string | undefined>>>
@@ -284,7 +286,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
   static readonly layer = <R extends Registry>(
     options: EngineOptions<R>,
   ): Layer.Layer<
-    Engine,
+    Engine | RunbookReloads,
     never,
     | FileSystem
     | CredentialProviders
@@ -294,8 +296,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
     | GitClient
     | Exclude<ServicesOf<R>, Scope.Scope>
   > =>
-    Layer.effect(
-      Engine,
+    Layer.effectContext(
       Effect.gen(function* () {
         const { registry, appVersion, workingFolders, stateFolders } = options
         const appWatch = options.watch ?? "off"
@@ -707,7 +708,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         const load = (file: string) => Effect.map(onDisk(file), ({ parsed }) => parsed)
 
         const reloadOf = (session: Session, from: ReloadFilesFrom, by?: ReloadBy) =>
-          session.reload(
+          session.fromDisk.reload(
             Effect.suspend(() => onDisk(session.summary().path)).pipe(
               Effect.catchTag("RunbookUnreadable", ({ message }) =>
                 Effect.succeed({
@@ -721,7 +722,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           )
 
         const filesChangedOf = (session: Session, paths: ReadonlyArray<RunbookPath>) =>
-          session.filesChanged(
+          session.fromDisk.filesChanged(
             Effect.gen(function* () {
               const folder = path.dirname(session.summary().path)
               const facts = new Map<RunbookPath, FileFact>()
@@ -743,18 +744,18 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                     runbook: file,
                     files: held,
                     copied,
-                    lastRead: session.lastRead,
+                    lastRead: session.fromDisk.lastRead,
                     sequence: () => session.view().sequence,
                     events: session.events,
                     filesChanged: (paths) => filesChangedOf(session, paths),
                     folderChanged: () =>
-                      session.reloadFolder(
+                      session.fromDisk.reloadFolder(
                         readRunbookFolder(path.dirname(file), { homeFolders }).pipe(
                           Effect.provideContext(fileSystem),
                         ),
                       ),
                     reload: (from) => reloadOf(session, from),
-                    unwatched: session.unwatched,
+                    unwatched: session.fromDisk.unwatched,
                   }).pipe(Effect.provideContext(fileSystem)),
               }
 
@@ -1063,7 +1064,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           ),
         )
 
-        return Engine.of({
+        const engine = Engine.of({
           openSession: Effect.fn("Engine.openSession")(function* ({ path: file, watch }) {
             const { origin } = yield* Caller
             if (origin !== "person" && watch !== undefined && reloadsRunbook(watch))
@@ -1540,15 +1541,16 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           }),
 
           watchLoginPath: options.liveEnvironment?.reads ?? NO_PATH_READS,
-
-          reloadRunbook: Effect.fn("Engine.reloadRunbook")(function* (session, from, by) {
+        })
+        const reloads = RunbookReloads.of({
+          reload: Effect.fn("RunbookReloads.reload")(function* (session, from, by) {
             return yield* reloadOf(yield* lookup(session), from, by)
           }),
-
-          filesChanged: Effect.fn("Engine.filesChanged")(function* (session, paths) {
+          filesChanged: Effect.fn("RunbookReloads.filesChanged")(function* (session, paths) {
             yield* filesChangedOf(yield* lookup(session), paths)
           }),
         })
+        return Context.make(Engine, engine).pipe(Context.add(RunbookReloads, reloads))
       }),
     )
 }

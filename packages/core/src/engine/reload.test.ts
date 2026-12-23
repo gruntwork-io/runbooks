@@ -54,7 +54,7 @@ import { SettingsStore } from "./settings.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { asCredential, asForm, asTask, statusOf } from "../test-utils/views.ts"
-import { Engine, type LiveEnvironment } from "./engine.ts"
+import { Engine, type LiveEnvironment, RunbookReloads } from "./engine.ts"
 import { type ReloadBy, type ReloadFilesFrom, SessionWork } from "./session.ts"
 import {
   type BlockView,
@@ -248,7 +248,7 @@ const providersOf = (
 
 const withEngine = <A, E>(
   runbook: string,
-  program: Effect.Effect<A, E, Engine | Caller | FileSystem | SettingsStore>,
+  program: Effect.Effect<A, E, Engine | RunbookReloads | Caller | FileSystem | SettingsStore>,
   {
     scripts = {},
     providers = providersOf({}),
@@ -329,10 +329,16 @@ const opened = Effect.gen(function* () {
     document: engine.getDocument({ session }),
     write: (file: string, text: string) => files.writeFile(file, text),
     save: (text: string) =>
-      Effect.andThen(files.writeFile(RUNBOOK, text), engine.reloadRunbook(session, "read")),
+      Effect.andThen(
+        files.writeFile(RUNBOOK, text),
+        Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read")),
+      ),
     saveHeld: (text: string) =>
-      Effect.andThen(files.writeFile(RUNBOOK, text), engine.reloadRunbook(session, "held")),
-    reload: engine.reloadRunbook(session, "read"),
+      Effect.andThen(
+        files.writeFile(RUNBOOK, text),
+        Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "held")),
+      ),
+    reload: Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read")),
     remove: (file: string) => files.rm(file),
     next: (tag: EventEnvelope["event"]["_tag"], sequence: number | undefined) =>
       Effect.map(
@@ -345,9 +351,11 @@ const opened = Effect.gen(function* () {
         Option.getOrThrow,
       ),
     seen: (...paths: ReadonlyArray<string>) =>
-      engine.filesChanged(
-        session,
-        paths.map((path) => toPath(path)),
+      Effect.flatMap(RunbookReloads, (reloads) =>
+        reloads.filesChanged(
+          session,
+          paths.map((path) => toPath(path)),
+        ),
       ),
     reloadFiles: (block: string, hash: ContentHash) =>
       engine.reloadFiles({ ...target(block), hash }),
@@ -1265,7 +1273,6 @@ describe("reloading a session's runbook", () => {
     return withEngine(
       BEFORE,
       Effect.gen(function* () {
-        const engine = yield* Engine
         const files = yield* FileSystem
         const rb = yield* opened
         const session = rb.view.session
@@ -1276,7 +1283,7 @@ describe("reloading a session's runbook", () => {
         yield* Deferred.await(gate.taken)
         const { sequence } = yield* rb.session
         yield* files.writeFile(RUNBOOK, AFTER)
-        expect(yield* engine.reloadRunbook(session, "read", "reread")).toEqual({
+        expect(yield* (yield* RunbookReloads).reload(session, "read", "reread")).toEqual({
           _tag: "Running",
           blocks: [blockId("kept")],
         })
@@ -1963,7 +1970,6 @@ describe("a block's files on disk", () => {
     return withEngine(
       WITH_KEPT,
       Effect.gen(function* () {
-        const engine = yield* Engine
         const rb = yield* opened
         yield* rb.trust
         yield* rb.start("kept")
@@ -1980,7 +1986,7 @@ describe("a block's files on disk", () => {
                 : `${WITH_KEPT}\n\nChanged.`
           yield* rb.write(RUNBOOK, text)
           if (saved === "gone") yield* rb.remove(RUNBOOK)
-          expect(yield* engine.reloadRunbook(rb.view.session, files, by)).toMatchObject(
+          expect(yield* (yield* RunbookReloads).reload(rb.view.session, files, by)).toMatchObject(
             saved === "broken"
               ? { _tag: "Invalid" }
               : saved === "gone"
@@ -2072,7 +2078,6 @@ describe("a block's files on disk", () => {
       return withEngine(
         WITH_KEPT,
         Effect.gen(function* () {
-          const engine = yield* Engine
           const rb = yield* opened
           yield* rb.trust
           if (runs) {
@@ -2081,7 +2086,7 @@ describe("a block's files on disk", () => {
           }
           const { sequence } = yield* rb.session
           yield* rb.write(RUNBOOK, first)
-          yield* engine.reloadRunbook(rb.view.session, "read", "reread")
+          yield* (yield* RunbookReloads).reload(rb.view.session, "read", "reread")
           expect(yield* rb.saveHeld(WITH_KEPT)).toEqual({ _tag: "Unchanged" })
           yield* rb.write("/rb/deploy.sh", "echo deploy\necho again\n")
           expect(yield* rb.saveHeld(`${WITH_KEPT}\n\nChanged.`)).toMatchObject({
@@ -2127,7 +2132,7 @@ describe("a block's files on disk", () => {
         const { approval } = asked
         const { sequence } = yield* rb.session
         yield* rb.write(RUNBOOK, `${WITH_KEPT}\n\nChanged.`)
-        yield* engine.reloadRunbook(rb.view.session, "read", "reread")
+        yield* (yield* RunbookReloads).reload(rb.view.session, "read", "reread")
         expect(yield* rb.save(`${WITH_KEPT}\n\nChanged again.`)).toMatchObject({ _tag: "Running" })
         expect((yield* rb.task("deploy")).approval?.approval).toBe(approval)
         yield* Deferred.succeed(gate.open, undefined)
@@ -2165,11 +2170,10 @@ describe("a block's files on disk", () => {
     withEngine(
       FILES_RUNBOOK,
       Effect.gen(function* () {
-        const engine = yield* Engine
         const rb = yield* opened
         yield* rb.trust
         const reload = (files: ReloadFilesFrom, by: ReloadBy) =>
-          engine.reloadRunbook(rb.view.session, files, by)
+          Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(rb.view.session, files, by))
         const outcome = Effect.gen(function* () {
           const { trust } = yield* rb.session
           yield* rb.trust
@@ -2820,14 +2824,13 @@ describe("the runbook's folder a script's run reads", () => {
     return withEngine(
       before,
       Effect.gen(function* () {
-        const engine = yield* Engine
         const rb = yield* opened
         yield* rb.trust
         yield* rb.start("kept")
         yield* Deferred.await(gate.taken)
         yield* rb.write("/rb/lib.sh", "v2\n")
         yield* rb.write(RUNBOOK, `${before}\n\nChanged.`)
-        expect(yield* engine.reloadRunbook(rb.view.session, "read", "reread")).toEqual({
+        expect(yield* (yield* RunbookReloads).reload(rb.view.session, "read", "reread")).toEqual({
           _tag: "Running",
           blocks: [blockId("kept")],
         })
@@ -2847,13 +2850,12 @@ describe("the runbook's folder a script's run reads", () => {
     return withEngine(
       runbookOf('<Run id="kept" command="kept" />', '<Copies id="copy" command="cat lib.sh" />'),
       Effect.gen(function* () {
-        const engine = yield* Engine
         const rb = yield* opened
         yield* rb.trust
         yield* rb.start("kept")
         yield* Deferred.await(gate.taken)
         yield* rb.write("/rb/lib.sh", "v2\n")
-        yield* engine.reloadRunbook(rb.view.session, "read", "reread")
+        yield* (yield* RunbookReloads).reload(rb.view.session, "read", "reread")
         expect(yield* copied(rb)).toEqual(shown("v2\n"))
         expect(yield* rb.status("kept")).toEqual({ _tag: "Running" })
         yield* Deferred.succeed(gate.open, undefined)
@@ -2980,7 +2982,7 @@ describe("the runbook's folder a script's run reads", () => {
       change: (
         rb: Opened,
         links: Record<string, string>,
-      ) => Effect.Effect<unknown, unknown, Engine | Caller>,
+      ) => Effect.Effect<unknown, unknown, Engine | RunbookReloads | Caller>,
       {
         runbook = COPY,
         block = "copy",
@@ -3037,9 +3039,8 @@ describe("the runbook's folder a script's run reads", () => {
     const saved = (by: ReloadBy, change: (rb: Opened) => Effect.Effect<unknown, unknown>) =>
       approvedAfter((rb) =>
         Effect.gen(function* () {
-          const engine = yield* Engine
           yield* change(rb)
-          expect(yield* engine.reloadRunbook(rb.view.session, "read", by)).toEqual({
+          expect(yield* (yield* RunbookReloads).reload(rb.view.session, "read", by)).toEqual({
             _tag: "Unchanged",
           })
         }),

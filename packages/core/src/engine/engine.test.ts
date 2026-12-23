@@ -52,7 +52,7 @@ import { asCredential, asForm, asTask, runNeedsInputOf, statusOf } from "../test
 import { FileReadError } from "../errors/index.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { countSteps } from "../stepCount.ts"
-import { Engine } from "./engine.ts"
+import { Engine, RunbookReloads } from "./engine.ts"
 import {
   type Approval,
   ApprovalId,
@@ -300,7 +300,7 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
 const withEngine = <A, E>(
   runbook: string,
   scripts: Readonly<Record<string, Script>>,
-  program: Effect.Effect<A, E, Engine | Caller | SettingsStore>,
+  program: Effect.Effect<A, E, Engine | RunbookReloads | Caller | SettingsStore>,
   origin: Origin = "person",
   database: MemorySessionDatabase = memorySessionDatabase(),
   settings: SettingsChange = {},
@@ -6051,7 +6051,7 @@ describe("the step count, from what the engine sends", () => {
         const reload = (text: string) =>
           Effect.gen(function* () {
             yield* files.writeFile(RUNBOOK, text)
-            yield* (yield* Engine).reloadRunbook(view.session, "read")
+            yield* (yield* RunbookReloads).reload(view.session, "read")
             yield* rb.trust
           })
         expect((yield* counted(view.session)).slice(0, 3)).toEqual([0, 6, 4])

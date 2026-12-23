@@ -69,7 +69,7 @@ import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { asCredential, asForm, asTask, statusOf } from "../test-utils/views.ts"
-import { Engine } from "./engine.ts"
+import { Engine, RunbookReloads } from "./engine.ts"
 import { SettingsStore } from "./settings.ts"
 import {
   type BlockSummary,
@@ -387,7 +387,7 @@ const machine = (runbook: string, more: Readonly<Record<string, string>> = {}): 
 
 const start = <A, E>(
   on: Machine,
-  program: Effect.Effect<A, E, Engine | Caller | SettingsStore>,
+  program: Effect.Effect<A, E, Engine | RunbookReloads | Caller | SettingsStore>,
   {
     cipher = {},
     testClock = false,
@@ -572,13 +572,14 @@ describe("resuming a session", () => {
     await start(
       on,
       Effect.gen(function* () {
-        const engine = yield* Engine
         const rb = yield* open
         yield* rb.trust
         yield* rb.set("form", { region: "eu-west-1" })
         yield* rb.run("form")
         on.files[RUNBOOK] = [formOf("region"), formOf("zone"), DEPLOY].join("\n\n")
-        expect(yield* engine.reloadRunbook(rb.view.session, "read")).toEqual({ _tag: "Reloaded" })
+        expect(yield* (yield* RunbookReloads).reload(rb.view.session, "read")).toEqual({
+          _tag: "Reloaded",
+        })
         expect(yield* rb.status("form")).toEqual({ _tag: "Done", outcome: "success" })
         yield* rb.close
       }),
@@ -2645,7 +2646,7 @@ describe("the saved sessions", () => {
     ) => Effect.Effect<
       ResumeResult,
       UnknownSession | SessionBusy | RunbookUnreadable | Forbidden | SessionsUnreadable,
-      Engine | Caller
+      Engine | RunbookReloads | Caller
     >
   > = {
     reset: (shown) => engineDo((engine) => engine.resetSession({ session: shown })),
@@ -3022,7 +3023,7 @@ describe("the saved sessions", () => {
     ) => Effect.Effect<
       OpenResult,
       UnknownSession | SessionBusy | RunbookUnreadable | Forbidden,
-      Engine | Caller
+      Engine | RunbookReloads | Caller
     >
   > = {
     reset: (shown) => engineDo((engine) => engine.resetSession({ session: shown })),
@@ -3032,7 +3033,7 @@ describe("the saved sessions", () => {
   const whileStarting = <A>(
     on: Machine,
     first: "reset" | "open",
-    second: (fresh: SessionId) => Effect.Effect<A, never, Engine | Caller>,
+    second: (fresh: SessionId) => Effect.Effect<A, never, Engine | RunbookReloads | Caller>,
   ) =>
     start(
       on,
@@ -3224,7 +3225,7 @@ describe("the saved sessions", () => {
     const on = machine(FORM)
     const row = await leftAlone(on)
     const id = decodeId(row.id)
-    const told = <A, E>(command: Effect.Effect<A, E, Engine | Caller>) =>
+    const told = <A, E>(command: Effect.Effect<A, E, Engine | RunbookReloads | Caller>) =>
       Effect.match(command, { onFailure: (error) => error, onSuccess: (answer) => ({ answer }) })
     const found = await start(
       on,
@@ -3283,9 +3284,12 @@ describe("a command interrupted at any step", () => {
     Effect.match(effect, { onFailure: ({ _tag }): string => _tag, onSuccess: ({ _tag }) => _tag })
 
   const atEachStep = async <P>(
-    setUp: Effect.Effect<P, unknown, Engine | Caller>,
-    command: (prepared: P) => Effect.Effect<unknown, unknown, Engine | Caller>,
-    after: (prepared: P, on: Machine) => Effect.Effect<string, unknown, Engine | Caller>,
+    setUp: Effect.Effect<P, unknown, Engine | RunbookReloads | Caller>,
+    command: (prepared: P) => Effect.Effect<unknown, unknown, Engine | RunbookReloads | Caller>,
+    after: (
+      prepared: P,
+      on: Machine,
+    ) => Effect.Effect<string, unknown, Engine | RunbookReloads | Caller>,
   ) => {
     const found: Array<{ readonly step: number; readonly answer: string }> = []
     for (let step = 1; ; step++) {
@@ -4328,7 +4332,7 @@ describe("resuming a credential", () => {
           const engine = yield* Engine
           const rb = yield* readyFromKeys
           on.files[RUNBOOK] = `${FROM_KEYS.replace("form />", `form${prop} />`)}\n\nMore text.`
-          expect(yield* engine.reloadRunbook(rb.view.session, "read")).toEqual({
+          expect(yield* (yield* RunbookReloads).reload(rb.view.session, "read")).toEqual({
             _tag: "Reloaded",
           })
           yield* engine.waitForBlock({
@@ -5183,7 +5187,10 @@ describe("saving a session", () => {
   const PARTS: ReadonlyArray<{
     readonly part: string
     readonly refuse: (database: MemorySessionDatabase) => Deferred.Deferred<void>
-    readonly change: (rb: Opened, on: Machine) => Effect.Effect<unknown, unknown, Engine | Caller>
+    readonly change: (
+      rb: Opened,
+      on: Machine,
+    ) => Effect.Effect<unknown, unknown, Engine | RunbookReloads | Caller>
     readonly saved: (database: MemorySessionDatabase) => boolean
   }> = [
     {
@@ -5918,7 +5925,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     const seen = await start(
       on,
       Effect.gen(function* () {
-        const engine = yield* Engine
         const rb = yield* open
         const { session } = rb.view
         for (const block of ["kept", "changed", "replaced", "dropped"])
@@ -5933,7 +5939,7 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
             '<Run id="replaced" command="deploy" />',
           ].join("\n\n"),
         )
-        const reloaded = yield* engine.reloadRunbook(session, "read")
+        const reloaded = yield* (yield* RunbookReloads).reload(session, "read")
         const after = {
           kept: yield* rb.task("kept"),
           changed: yield* rb.task("changed"),
@@ -5943,7 +5949,7 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
           RUNBOOK,
           ["kept", "changed", "replaced", "dropped"].map((id) => checkedOf(id)).join("\n\n"),
         )
-        const back = yield* engine.reloadRunbook(session, "read")
+        const back = yield* (yield* RunbookReloads).reload(session, "read")
         return { said, reloaded, after, back, dropped: yield* rb.task("dropped") }
       }),
     )
@@ -6119,7 +6125,7 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
           RUNBOOK,
           ['<Run id="first" command="deploy" />', lost, deploy].join("\n\n"),
         )
-        const reloaded = yield* engine.reloadRunbook(session, "read")
+        const reloaded = yield* (yield* RunbookReloads).reload(session, "read")
         const kept = yield* rb.task("lost")
         const { trust } = yield* engine.getSession({ session })
         yield* engine.trustSession({ session, hash: trust.hash })
@@ -6172,7 +6178,7 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         const rb = yield* open
         const { session } = rb.view
         yield* disk.writeFile(RUNBOOK, [checkedOf("changed", "elsewhere"), deploy].join("\n\n"))
-        const reloaded = yield* engine.reloadRunbook(session, "read")
+        const reloaded = yield* (yield* RunbookReloads).reload(session, "read")
         const { trust } = yield* engine.getSession({ session })
         yield* engine.trustSession({ session, hash: trust.hash })
         return { reloaded, asked: yield* askedSoFar, changed: yield* rb.task("changed") }
@@ -6206,7 +6212,7 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         const rb = yield* open
         const { session } = rb.view
         yield* disk.writeFile(RUNBOOK, [kept, kept, deploy].join("\n\n"))
-        expect(yield* engine.reloadRunbook(session, "read")).toEqual({ _tag: "Reloaded" })
+        expect(yield* (yield* RunbookReloads).reload(session, "read")).toEqual({ _tag: "Reloaded" })
         const { trust } = yield* engine.getSession({ session })
         yield* engine.trustSession({ session, hash: trust.hash })
         yield* askedAtLeast(1)
@@ -6240,7 +6246,7 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         const rb = yield* open
         const { session } = rb.view
         yield* disk.writeFile(RUNBOOK, [second, first, deploy].join("\n\n"))
-        expect(yield* engine.reloadRunbook(session, "read")).toEqual({ _tag: "Reloaded" })
+        expect(yield* (yield* RunbookReloads).reload(session, "read")).toEqual({ _tag: "Reloaded" })
         const { trust } = yield* engine.getSession({ session })
         yield* engine.trustSession({ session, hash: trust.hash })
         return yield* askedAtLeast(2)
@@ -6941,7 +6947,7 @@ describe("values entered in place of outputs a task's env reads", () => {
         })
         const entered = yield* useNow(session)
         on.files[RUNBOOK] = runbook(false)
-        yield* engine.reloadRunbook(session, "read")
+        yield* (yield* RunbookReloads).reload(session, "read")
         yield* rb.set("pick", { path: "folder" })
         yield* rb.run("pick")
         const reloaded = yield* useNow(session)
@@ -7028,7 +7034,7 @@ describe("trusting a runbook until it changes while a reload lands", () => {
         )
         yield* Deferred.await(waiting).pipe(Effect.timeout(Duration.seconds(5)))
         on.files[RUNBOOK] = `${BLOCK}\n\nA line no one has read.\n`
-        yield* engine.reloadRunbook(session, "read")
+        yield* (yield* RunbookReloads).reload(session, "read")
         yield* Deferred.succeed(gate, undefined)
         const trusted = yield* Fiber.join(trusting)
         return {
@@ -7262,7 +7268,9 @@ describe("a person's mark that a block is done (MarkDone)", () => {
         yield* rb.mark("deploy", true)
         yield* rb.mark("gone", true)
         on.files[RUNBOOK] = '<Run id="deploy" command="half" outputs={["url", "secretToken"]} />'
-        expect(yield* engine.reloadRunbook(rb.view.session, "read")).toEqual({ _tag: "Reloaded" })
+        expect(yield* (yield* RunbookReloads).reload(rb.view.session, "read")).toEqual({
+          _tag: "Reloaded",
+        })
         const view = yield* engine.getSession({ session: rb.view.session })
         yield* rb.close
         return view
@@ -7395,13 +7403,13 @@ describe("a session the app cannot encrypt", () => {
     await start(
       on,
       Effect.gen(function* () {
-        const engine = yield* Engine
+        const reloads = yield* RunbookReloads
         const rb = yield* open
         yield* rb.trust
         yield* settle
         yield* putBack(on, rows)
         on.files[RUNBOOK] = `${RUNBOOK_LINKED}\n\nMore words.`
-        expect(yield* engine.reloadRunbook(rb.view.session, "read")).toEqual({ _tag: "Reloaded" })
+        expect(yield* reloads.reload(rb.view.session, "read")).toEqual({ _tag: "Reloaded" })
         yield* settle
       }),
       { cipher: { available: false } },
@@ -7441,7 +7449,9 @@ describe("what a session the app cannot encrypt deletes", () => {
   }
   const lockedly = (
     on: Machine,
-    act: (rb: Rb) => Effect.Effect<unknown, unknown, Engine | Caller | SettingsStore>,
+    act: (
+      rb: Rb,
+    ) => Effect.Effect<unknown, unknown, Engine | RunbookReloads | Caller | SettingsStore>,
   ) =>
     start(
       on,
@@ -7653,12 +7663,12 @@ describe("what a session the app cannot encrypt deletes", () => {
     const on = await saved()
     await lockedly(on, (rb) =>
       Effect.gen(function* () {
-        const engine = yield* Engine
+        const reloads = yield* RunbookReloads
         on.database.failing.add("deleteEvent")
         yield* rb.run("deploy")
         yield* settle
         on.files[RUNBOOK] = `${FORM}\n\n${DEPLOY}`
-        yield* engine.reloadRunbook(rb.view.session, "read")
+        yield* reloads.reload(rb.view.session, "read")
         yield* settle
         expect(rows(on)).toEqual([UNSAVED, ...EVERY].sort())
         on.database.failing.delete("deleteEvent")
@@ -8381,7 +8391,9 @@ describe("what a list of saved sessions shows of each", () => {
         const engine = yield* Engine
         const session = yield* fillAndDeploy
         on.files[RUNBOOK] = `${entitled("Launch two services", STEPS)}\n\nMore words.`
-        expect(yield* engine.reloadRunbook(session, "read", "reread")).toEqual({ _tag: "Reloaded" })
+        expect(yield* (yield* RunbookReloads).reload(session, "read", "reread")).toEqual({
+          _tag: "Reloaded",
+        })
         yield* settle
         expect((yield* engine.getSession({ session })).trust.trusted).toBe(false)
       }),
@@ -8599,12 +8611,13 @@ describe("what a list of saved sessions shows of each", () => {
     await start(
       on,
       Effect.gen(function* () {
-        const engine = yield* Engine
         const rb = yield* opened
         expect(overviews(on)).toHaveLength(1)
         available = false
         on.files[RUNBOOK] = entitled("Launch it", DEPLOY)
-        expect(yield* engine.reloadRunbook(rb.view.session, "read")).toEqual({ _tag: "Reloaded" })
+        expect(yield* (yield* RunbookReloads).reload(rb.view.session, "read")).toEqual({
+          _tag: "Reloaded",
+        })
         yield* settle
       }),
       { cipher: { available: () => available } },

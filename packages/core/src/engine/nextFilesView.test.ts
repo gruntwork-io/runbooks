@@ -30,7 +30,7 @@ import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { asTask } from "../test-utils/views.ts"
 import { sameOrNew } from "../test-utils/sameOrNew.ts"
-import { Engine } from "./engine.ts"
+import { Engine, RunbookReloads } from "./engine.ts"
 import { SettingsStore } from "./settings.ts"
 import {
   type ApprovalId,
@@ -329,7 +329,7 @@ const machineOf = (runbook: string): Machine => ({
 
 const withEngine = <A, E>(
   runbook: string,
-  program: Effect.Effect<A, E, Engine | Caller | FileSystem | SettingsStore>,
+  program: Effect.Effect<A, E, Engine | RunbookReloads | Caller | FileSystem | SettingsStore>,
   settings: SettingsChange = {},
   machine: Machine = machineOf(runbook),
   stubs: {
@@ -426,7 +426,10 @@ const commandsFor = (
           outputs: [{ block: blockId("up"), key: "v", value }],
         }),
       reload: (text: string) =>
-        Effect.andThen(fs.writeFile(RUNBOOK, text), engine.reloadRunbook(session, "read")),
+        Effect.andThen(
+          fs.writeFile(RUNBOOK, text),
+          Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read")),
+        ),
       confirm: engine.confirmValues(target("cfg")),
       start: (nextFilesVersion?: NextFilesVersion) =>
         engine.runBlock({
@@ -2024,7 +2027,7 @@ describe("auto-accept", () => {
         yield* rb.rendered()
         const lose = Effect.gen(function* () {
           yield* fs.writeFile(RUNBOOK, `${runbook}\n\nMore words.\n`)
-          yield* engine.reloadRunbook(rb.session, "read", "reread")
+          yield* (yield* RunbookReloads).reload(rb.session, "read", "reread")
           const { trust } = yield* engine.getSession({ session: rb.session })
           expect(trust.trusted).toBe(false)
           return engine.trustSession({ session: rb.session, hash: trust.hash })
@@ -2220,7 +2223,7 @@ describe("auto-accept", () => {
     const withLogin = <A, E>(
       runbook: string,
       signedIn: ReturnType<typeof account>,
-      program: Effect.Effect<A, E, Engine | Caller | FileSystem | SettingsStore>,
+      program: Effect.Effect<A, E, Engine | RunbookReloads | Caller | FileSystem | SettingsStore>,
       settings: SettingsChange = AGENTS,
     ) => withEngine(runbook, program, settings, undefined, { providers: signedIn.providers })
 
@@ -2541,7 +2544,7 @@ describe("auto-accept", () => {
     const withCloud = <A, E>(
       runbook: ReadonlyArray<string>,
       signedIn: ReturnType<typeof cloudAccounts>,
-      program: Effect.Effect<A, E, Engine | Caller | FileSystem | SettingsStore>,
+      program: Effect.Effect<A, E, Engine | RunbookReloads | Caller | FileSystem | SettingsStore>,
     ) =>
       withEngine(runbook.join("\n\n"), program, AGENTS, undefined, {
         providers: signedIn.providers as never,
@@ -2940,7 +2943,7 @@ describe("auto-accept", () => {
 
     const writesNothingAt = (
       rb: Effect.Success<ReturnType<typeof opened>>,
-      signIn: Effect.Effect<unknown, unknown, Engine | Caller>,
+      signIn: Effect.Effect<unknown, unknown, Engine | RunbookReloads | Caller>,
       signedOut: NextFilesState | undefined,
     ) =>
       Effect.gen(function* () {
@@ -3677,7 +3680,7 @@ describe("auto-accept", () => {
     machine: Machine,
     before: (
       rb: Effect.Success<ReturnType<typeof opened>>,
-    ) => Effect.Effect<void, unknown, Engine | Caller>,
+    ) => Effect.Effect<void, unknown, Engine | RunbookReloads | Caller>,
     change: (run: Record<string, unknown>, output: string) => Record<string, unknown> = (run) =>
       run,
   ) => {
@@ -5885,7 +5888,9 @@ describe("auto-accept", () => {
 
     const session = <A, E>(
       machine: Machine,
-      use: (rb: Commands) => Effect.Effect<A, E, Engine | Caller | FileSystem | SettingsStore>,
+      use: (
+        rb: Commands,
+      ) => Effect.Effect<A, E, Engine | RunbookReloads | Caller | FileSystem | SettingsStore>,
       settings: SettingsChange = AGENTS,
     ) =>
       withEngine(

@@ -15,7 +15,7 @@ import {
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
-import { Engine } from "./engine.ts"
+import { Engine, RunbookReloads } from "./engine.ts"
 import {
   Caller,
   LIMITS,
@@ -52,7 +52,7 @@ const machine = (): Machine => ({ files: { ...FILES }, database: memorySessionDa
 
 const start = async <A, E>(
   on: Machine,
-  program: Effect.Effect<A, E, Engine | Caller | FileSystem>,
+  program: Effect.Effect<A, E, Engine | RunbookReloads | Caller | FileSystem>,
   origin: Origin = "person",
 ) => {
   const warnings: string[] = []
@@ -480,7 +480,7 @@ describe("trusting a runbook until it changes", () => {
         yield* trust(session, true)
         const before = on.database.rememberedTrust()
         yield* (yield* FileSystem).writeFile("/rb/deploy.sh", "echo deploy v2\n")
-        yield* engine.filesChanged(session, [toPath("deploy.sh")])
+        yield* (yield* RunbookReloads).filesChanged(session, [toPath("deploy.sh")])
         const shown = (yield* engine.getBlock({ session, block: blockId("deploy") })).filesOnDisk
         if (shown === undefined) throw new Error("deploy shows no files on disk")
         const reloaded = yield* engine.reloadFiles({
@@ -508,13 +508,12 @@ describe("trusting a runbook until it changes", () => {
     const { result } = await start(
       on,
       Effect.gen(function* () {
-        const engine = yield* Engine
         const { session } = yield* open
         yield* trust(session, true)
-        const unchanged = yield* engine.reloadRunbook(session, "read", "reread")
+        const unchanged = yield* (yield* RunbookReloads).reload(session, "read", "reread")
         const kept = yield* trustOf(session)
         yield* (yield* FileSystem).writeFile(RUNBOOK, `${FILES[RUNBOOK]}\n\nEdited.`)
-        yield* engine.reloadRunbook(session, "read", "reread")
+        yield* (yield* RunbookReloads).reload(session, "read", "reread")
         return { unchanged, kept, asked: yield* trustOf(session) }
       }),
     )
@@ -533,16 +532,15 @@ describe("trusting a runbook until it changes", () => {
     const { result } = await start(
       on,
       Effect.gen(function* () {
-        const engine = yield* Engine
         const files = yield* FileSystem
         const { session } = yield* open
         yield* trust(session, true)
         const remembered = yield* trustOf(session)
         yield* files.writeFile(RUNBOOK, `${FILES[RUNBOOK]}\n\nEdited.`)
-        yield* engine.reloadRunbook(session, "read")
+        yield* (yield* RunbookReloads).reload(session, "read")
         const edited = yield* trustOf(session)
         yield* files.writeFile(RUNBOOK, FILES[RUNBOOK])
-        yield* engine.reloadRunbook(session, "read", "reread")
+        yield* (yield* RunbookReloads).reload(session, "read", "reread")
         return { remembered, edited, back: yield* trustOf(session) }
       }),
     )
@@ -556,11 +554,10 @@ describe("trusting a runbook until it changes", () => {
       start(
         machine(),
         Effect.gen(function* () {
-          const engine = yield* Engine
           const { session } = yield* open
           yield* trust(session)
           yield* (yield* FileSystem).writeFile(RUNBOOK, `${FILES[RUNBOOK]}\n\nEdited.`)
-          yield* engine.reloadRunbook(session, "read", by)
+          yield* (yield* RunbookReloads).reload(session, "read", by)
           return yield* trustOf(session)
         }),
       )
@@ -575,11 +572,10 @@ describe("trusting a runbook until it changes", () => {
     const { result } = await start(
       on,
       Effect.gen(function* () {
-        const engine = yield* Engine
         const { session } = yield* open
         yield* trust(session, true)
         yield* (yield* FileSystem).writeFile(RUNBOOK, `${FILES[RUNBOOK]}\n\nEdited.`)
-        yield* engine.reloadRunbook(session, "read")
+        yield* (yield* RunbookReloads).reload(session, "read")
         return yield* trustOf(session)
       }),
     )

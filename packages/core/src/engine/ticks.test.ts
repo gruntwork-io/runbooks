@@ -15,7 +15,7 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
-import { Engine } from "./engine.ts"
+import { Engine, RunbookReloads } from "./engine.ts"
 import { Caller, type EventEnvelope, type Origin, TickKey as TickKeyOf } from "./protocol.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -29,7 +29,7 @@ const RUNBOOK_TEXT = [SETUP, DEPLOY].join("\n\n")
 
 const withEngine = <A, E>(
   runbook: string,
-  program: Effect.Effect<A, E, Engine | Caller | FileSystem>,
+  program: Effect.Effect<A, E, Engine | RunbookReloads | Caller | FileSystem>,
   database: MemorySessionDatabase = memorySessionDatabase(),
   origin: Origin = "person",
 ): Promise<A> =>
@@ -72,7 +72,10 @@ const opened = Effect.gen(function* () {
         engine.runBlock({ session, block: toBlock("config") }),
       ),
     save: (text: string) =>
-      Effect.andThen(files.writeFile(RUNBOOK, text), engine.reloadRunbook(session, "read")),
+      Effect.andThen(
+        files.writeFile(RUNBOOK, text),
+        Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read")),
+      ),
     record: Effect.forkChild(
       Stream.runCollect(engine.events({ session })).pipe(
         Effect.map((events): ReadonlyArray<EventEnvelope> => Array.from(events)),

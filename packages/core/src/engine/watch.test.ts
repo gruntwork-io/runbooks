@@ -33,7 +33,7 @@ import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { asTask, statusOf } from "../test-utils/views.ts"
-import { Engine } from "./engine.ts"
+import { Engine, RunbookReloads } from "./engine.ts"
 import {
   Caller,
   type EventEnvelope,
@@ -146,8 +146,8 @@ interface Options {
 
 const withWatch = async <A, E>(
   program:
-    | Effect.Effect<A, E, Engine | Caller | FileSystem>
-    | ((watching: Watching) => Effect.Effect<A, E, Engine | Caller | FileSystem>),
+    | Effect.Effect<A, E, Engine | RunbookReloads | Caller | FileSystem>
+    | ((watching: Watching) => Effect.Effect<A, E, Engine | RunbookReloads | Caller | FileSystem>),
   {
     appWatch,
     watchFailsWith,
@@ -1952,7 +1952,7 @@ describe("a session's watcher", () => {
     })
 
     const reread = (session: SessionId) =>
-      Effect.flatMap(Engine, (engine) => engine.reloadRunbook(session, "read", "reread"))
+      Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read", "reread"))
 
     it("keeps a View > Reload that waits, or found errors, when a slower read of an older save ends after it, so the runbook it read asks for trust again", async () => {
       const racing = async (waitsFor: "run" | "fix") => {
@@ -2110,9 +2110,9 @@ describe("a session's watcher", () => {
       const inFirstSecond = async (
         saves: (
           write: (file: string, text: string) => Effect.Effect<void, unknown>,
-          reload: Effect.Effect<unknown, unknown, Engine>,
+          reload: Effect.Effect<unknown, unknown, Engine | RunbookReloads>,
           watched: Watching,
-        ) => Effect.Effect<unknown, unknown, Engine>,
+        ) => Effect.Effect<unknown, unknown, Engine | RunbookReloads>,
         atStart?: string,
       ) => {
         const { result } = await withWatch(

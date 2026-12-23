@@ -4,7 +4,7 @@ import os from "node:os"
 import path from "node:path"
 import type { BrowserWindow, MenuItemConstructorOptions, OpenDialogOptions } from "electron"
 import { Effect, Queue, type Scope } from "effect"
-import { Engine } from "@runbooks/core/handlers"
+import { RunbookReloads } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
   DOCS_URL,
@@ -465,7 +465,9 @@ describe("the runbook the window shows", () => {
   afterEach(() => rmSync(folder, { recursive: true, force: true }))
 
   const withEngine = <A>(
-    use: (client: EngineClient) => Effect.Effect<A, unknown, Scope.Scope | EngineServed | Engine>,
+    use: (
+      client: EngineClient,
+    ) => Effect.Effect<A, unknown, Scope.Scope | EngineServed | RunbookReloads>,
   ) =>
     Effect.runPromise(
       Effect.flatMap(makeInProcessClient("person"), use).pipe(
@@ -570,7 +572,7 @@ describe("the runbook the window shows", () => {
   it("reads the runbook a person opened last again from disk, then reloads the page: a changed one asks for trust again, and an agent's isn't read", async () => {
     const read = await withEngine((person) =>
       Effect.gen(function* () {
-        const engine = yield* Engine
+        const reloads = yield* RunbookReloads
         yield* person.ChangeSettings({ changes: { agentAccess: true } })
         const agent = yield* makeInProcessClient("agent")
         const runbookOf = (name: string) => path.join(folder, name, "runbook.mdx")
@@ -588,7 +590,7 @@ describe("the runbook the window shows", () => {
           writeFileSync(runbookOf(name), `# The ${name} runbook\n\nEdited on disk.\n`)
         let reloaded = 0
         const logged: string[] = []
-        yield* rereadShownRunbook(person, engine, {
+        yield* rereadShownRunbook(person, reloads, {
           reload: () => void reloaded++,
           log: (line) => logged.push(line),
         })
@@ -615,14 +617,14 @@ describe("the runbook the window shows", () => {
     const file = path.join(folder, "first", "runbook.mdx")
     const read = await withEngine((person) =>
       Effect.gen(function* () {
-        const engine = yield* Engine
+        const reloads = yield* RunbookReloads
         const opened = yield* person.OpenSession({ path: file })
         if (opened._tag !== "Opened") throw new Error("did not open")
         const { session, trust } = opened.session
         yield* person.TrustSession({ session, hash: trust.hash })
         let reloaded = 0
         const logged: string[] = []
-        const reread = rereadShownRunbook(person, engine, {
+        const reread = rereadShownRunbook(person, reloads, {
           reload: () => void reloaded++,
           log: (line) => logged.push(line),
         })
@@ -654,10 +656,10 @@ describe("the runbook the window shows", () => {
   it("keeps an unchanged runbook's trust when it reads it again, and reloads the page with none open", async () => {
     const read = await withEngine((person) =>
       Effect.gen(function* () {
-        const engine = yield* Engine
+        const reloads = yield* RunbookReloads
         let reloaded = 0
         const logged: string[] = []
-        const reread = rereadShownRunbook(person, engine, {
+        const reread = rereadShownRunbook(person, reloads, {
           reload: () => void reloaded++,
           log: (line) => logged.push(line),
         })

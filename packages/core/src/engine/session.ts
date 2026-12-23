@@ -2711,25 +2711,21 @@ export interface Session {
     ResetResult,
     UnknownSession | UnknownBlock | WrongClass | Forbidden | InstructionModeOn
   >
-  /**
-   * The session's watcher calls this, and the person's View > Reload with `by` "reread", which
-   * leaves a changed runbook untrusted unless its trust was remembered. Only a person's
-   * `reloadFiles` saves the new hash.
-   */
-  readonly reload: (
-    readDisk: Effect.Effect<RunbookRead>,
-    files: ReloadFilesFrom,
-    by?: ReloadBy,
-  ) => Effect.Effect<RunbookReload, UnknownSession>
-  readonly lastRead: () => string | undefined
-  readonly filesChanged: (
-    readDisk: Effect.Effect<ReadonlyMap<RunbookPath, FileFact>>,
-  ) => Effect.Effect<void, UnknownSession>
-  /** Only the session's watcher calls this: it takes a fresh read of the runbook's folder, for the copy scripts get, and reloads nothing else. */
-  readonly reloadFolder: (
-    folder: Effect.Effect<RunbookFolderRead>,
-  ) => Effect.Effect<void, UnknownSession>
-  readonly unwatched: (message: string) => Effect.Effect<void, UnknownSession>
+  readonly fromDisk: {
+    readonly lastRead: () => string | undefined
+    readonly reload: (
+      readDisk: Effect.Effect<RunbookRead>,
+      files: ReloadFilesFrom,
+      by?: ReloadBy,
+    ) => Effect.Effect<RunbookReload, UnknownSession>
+    readonly filesChanged: (
+      readDisk: Effect.Effect<ReadonlyMap<RunbookPath, FileFact>>,
+    ) => Effect.Effect<void, UnknownSession>
+    readonly reloadFolder: (
+      folder: Effect.Effect<RunbookFolderRead>,
+    ) => Effect.Effect<void, UnknownSession>
+    readonly unwatched: (message: string) => Effect.Effect<void, UnknownSession>
+  }
   readonly saveReview: (saved: SavedReview) => Effect.Effect<void>
   readonly reloadFiles: (
     block: BlockId,
@@ -7737,54 +7733,57 @@ const openSession = Effect.fnUntraced(function* (
         return reply
       }),
 
-    lastRead: () => lastRead,
+    fromDisk: {
+      lastRead: () => lastRead,
 
-    reload: (readDisk, files, by = "watcher") =>
-      readThenTake(readDisk, ({ text, parsed }) => {
-        lastRead = text
-        if (parsed._tag === "Parsed")
-          for (const [named, fact] of parsed.files) if (heldFiles.has(named)) disk.set(named, fact)
-        return attempt(parsed, files, by)
-      }),
-
-    filesChanged: (readDisk) =>
-      readThenTake(readDisk, (facts) =>
-        update((emit) => {
-          const read = new Set<RunbookPath>()
-          for (const [named, fact] of facts) {
-            if (!heldFiles.has(named)) continue
-            disk.set(named, fact)
-            read.add(named)
-          }
-          refreshOnDisk(emit, read)
+      reload: (readDisk, files, by = "watcher") =>
+        readThenTake(readDisk, ({ text, parsed }) => {
+          lastRead = text
+          if (parsed._tag === "Parsed")
+            for (const [named, fact] of parsed.files)
+              if (heldFiles.has(named)) disk.set(named, fact)
+          return attempt(parsed, files, by)
         }),
-      ),
 
-    reloadFolder: (folder) =>
-      readThenTake(folderIfCopied(folder), (read) =>
-        read === undefined || folderRead === undefined
-          ? Effect.void
-          : Effect.gen(function* () {
-              const waiting = reloadHold
-              if (waiting?._tag === "Waiting")
-                reloadHold = {
-                  ...waiting,
-                  read: yield* parseHeld(waiting.read.source, waiting.read.files, read),
-                }
-              yield* takeDocument(yield* parseHeld(source, new Map(heldFiles), read), "watcher")
-            }),
-      ),
-
-    unwatched: (message) =>
-      lock.withPermit(
-        Effect.andThen(
-          notClosing,
+      filesChanged: (readDisk) =>
+        readThenTake(readDisk, (facts) =>
           update((emit) => {
-            unwatched = { message }
-            emit({ _tag: "Unwatched", message })
+            const read = new Set<RunbookPath>()
+            for (const [named, fact] of facts) {
+              if (!heldFiles.has(named)) continue
+              disk.set(named, fact)
+              read.add(named)
+            }
+            refreshOnDisk(emit, read)
           }),
         ),
-      ),
+
+      reloadFolder: (folder) =>
+        readThenTake(folderIfCopied(folder), (read) =>
+          read === undefined || folderRead === undefined
+            ? Effect.void
+            : Effect.gen(function* () {
+                const waiting = reloadHold
+                if (waiting?._tag === "Waiting")
+                  reloadHold = {
+                    ...waiting,
+                    read: yield* parseHeld(waiting.read.source, waiting.read.files, read),
+                  }
+                yield* takeDocument(yield* parseHeld(source, new Map(heldFiles), read), "watcher")
+              }),
+        ),
+
+      unwatched: (message) =>
+        lock.withPermit(
+          Effect.andThen(
+            notClosing,
+            update((emit) => {
+              unwatched = { message }
+              emit({ _tag: "Unwatched", message })
+            }),
+          ),
+        ),
+    },
 
     saveReview: (reviewed) =>
       Effect.suspend(() => {

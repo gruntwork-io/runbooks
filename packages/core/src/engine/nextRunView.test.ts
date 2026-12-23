@@ -18,7 +18,7 @@ import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY, ToyField, toyFormSpec } from "../test-utils/toyRegistry.ts"
 import { statusOf } from "../test-utils/views.ts"
-import { Engine } from "./engine.ts"
+import { Engine, RunbookReloads } from "./engine.ts"
 import {
   type Approval,
   type ApprovalId,
@@ -202,7 +202,7 @@ const form = (open: string, fields: ReadonlyArray<string>, close = "</Form>") =>
 
 const withEngine = async <A, E>(
   runbook: string,
-  program: Effect.Effect<A, E, Engine | Caller | FileSystem>,
+  program: Effect.Effect<A, E, Engine | RunbookReloads | Caller | FileSystem>,
   files: Readonly<Record<string, string>> = {},
   settings: SettingsChange = {},
 ): Promise<{ readonly result: A; readonly logged: ReadonlyArray<string> }> => {
@@ -445,12 +445,11 @@ describe("a task's next run", () => {
     const { result } = await withEngine(
       runbookWith("a", "echo one"),
       Effect.gen(function* () {
-        const engine = yield* Engine
         const files = yield* FileSystem
         const rb = yield* opened
         const before = yield* rb.nextRun
         yield* files.writeFile(RUNBOOK, runbookWith("b", "echo two\u200B"))
-        yield* engine.reloadRunbook(rb.session, "read")
+        yield* (yield* RunbookReloads).reload(rb.session, "read")
         const reloaded = yield* rb.nextRun
         yield* rb.set("a", { x: "a0" })
         const afterA = yield* rb.nextRun
@@ -696,8 +695,12 @@ describe("a task's next run", () => {
     ].join("\n\n")
 
     const across = <E>(
-      before: (rb: Effect.Success<typeof opened>) => Effect.Effect<unknown, E, Engine | Caller>,
-      step: (rb: Effect.Success<typeof opened>) => Effect.Effect<unknown, E, Engine | Caller>,
+      before: (
+        rb: Effect.Success<typeof opened>,
+      ) => Effect.Effect<unknown, E, Engine | RunbookReloads | Caller>,
+      step: (
+        rb: Effect.Success<typeof opened>,
+      ) => Effect.Effect<unknown, E, Engine | RunbookReloads | Caller>,
     ) =>
       withEngine(
         runbook,
@@ -968,7 +971,7 @@ describe("a task's next run", () => {
           const was = yield* rb.nextRun
           const hash = (yield* engine.getSession({ session: rb.session })).trust.hash
           yield* (yield* FileSystem).writeFile("/rb/locked.sh", "echo locked", { mode: 0o200 })
-          const reloaded = yield* engine.reloadRunbook(rb.session, "read")
+          const reloaded = yield* (yield* RunbookReloads).reload(rb.session, "read")
           const now = yield* rb.nextRun
           const rehashed = (yield* engine.getSession({ session: rb.session })).trust.hash
           const stale = yield* rb.start("deploy", was.version)
