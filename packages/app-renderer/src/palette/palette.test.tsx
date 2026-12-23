@@ -1320,3 +1320,123 @@ describe("the palette's highlighted row, when rows change and the text doesn't",
     expect(fieldNames()).toBe("Open Runbook…Ctrl+O")
   })
 })
+
+describe("the field of the palette", () => {
+  const named = () => expect(fieldNames()).toBe(highlighted()[0])
+
+  it("names the highlighted row when it opens, after each letter typed or deleted, and in a list and back", async () => {
+    const user = userEvent.setup()
+    const commands = makeWindowCommands(engineOf(welcomeMain()))
+    runbookIn(commands, HEADINGS)
+    await openBy(commands)
+    named()
+    for (const key of ["r", "o", "l", "l", "{Backspace}", "{Backspace}"]) {
+      await user.keyboard(key)
+      named()
+    }
+    await user.clear(screen.getByRole("combobox"))
+    named()
+    await user.keyboard("jump{Enter}")
+    expect(groups()).toEqual(["Sections"])
+    named()
+    await user.keyboard("{Backspace}")
+    named()
+    expect(highlighted()).toHaveLength(1)
+  })
+
+  it("names a row that is drawn highlighted after the rows changed under an open list", async () => {
+    const user = userEvent.setup()
+    const commands = await windowOver(welcomeMain())
+    const navigation: Navigation = {
+      sections: () => [],
+      jump: () => {},
+      pages: { noun: "part", names: ["One", "Two"], current: 0, shown: 0, goTo: () => {} },
+      showHidden: () => false,
+    }
+    const publish = (published: Navigation | undefined) =>
+      act(() => commands.publish("navigation", published))
+    publish(navigation)
+    await openBy(commands)
+    await user.click(screen.getByRole("option", { name: /Go to part…/ }))
+    await user.keyboard("l")
+    for (const each of [undefined, navigation, undefined]) publish(each)
+    await waitFor(named)
+    expect(highlighted()).toHaveLength(1)
+  })
+
+  it("names the highlighted row again once another id is written over it", async () => {
+    await openBy(await windowOver(welcomeMain()))
+    screen.getByRole("combobox").setAttribute("aria-activedescendant", "another-row")
+    await waitFor(named)
+    expect(highlighted()).toHaveLength(1)
+  })
+
+  it("names no row when nothing matches and no runbook is open", async () => {
+    const user = userEvent.setup()
+    await windowOver(welcomeMain())
+    await user.keyboard("{Control>}k{/Control}")
+    await focused()
+    await user.keyboard("zzqx")
+    expect(screen.getByText("No matching commands.")).toBeDefined()
+    expect(screen.getByRole("combobox").getAttribute("aria-activedescendant")).toBeNull()
+  })
+
+  it("names no row while the list is empty, and the right one once it fills again", async () => {
+    const user = userEvent.setup()
+    const commands = await windowOver(welcomeMain())
+    const navigation: Navigation = {
+      sections: () => [],
+      jump: () => {},
+      pages: { noun: "part", names: ["One", "Two"], current: 0, shown: 0, goTo: () => {} },
+      showHidden: () => false,
+    }
+    const publish = (published: Navigation | undefined) =>
+      act(() => commands.publish("navigation", published))
+    const namesNone = () => {
+      expect(options()).toEqual([])
+      expect(screen.getByRole("combobox").hasAttribute("aria-activedescendant")).toBe(false)
+    }
+    publish(navigation)
+    await openBy(commands)
+    await user.click(screen.getByRole("option", { name: /Go to part…/ }))
+    await user.keyboard("two")
+    expect(fieldNames()).toBe("2. Two")
+    for (let times = 0; times < 2; times++) {
+      publish(undefined)
+      await waitFor(namesNone)
+      publish(navigation)
+      await waitFor(() => expect(fieldNames()).toBe("2. Two"))
+      await user.keyboard("q")
+      namesNone()
+      await user.keyboard("{Backspace}")
+      expect(fieldNames()).toBe("2. Two")
+    }
+  })
+
+  it("is left alone once the palette has closed", async () => {
+    const commands = await windowOver(welcomeMain())
+    await openBy(commands)
+    const field = screen.getByRole("combobox")
+    act(() => commands.setPalette(false))
+    await waitFor(() => expect(field.isConnected).toBe(false))
+    field.setAttribute("aria-activedescendant", "another-row")
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0)
+    })
+    expect(field.getAttribute("aria-activedescendant")).toBe("another-row")
+  })
+
+  it("keeps the focus on a press anywhere else in the palette, and leaves a press on itself alone", async () => {
+    const commands = makeWindowCommands(engineOf(welcomeMain()))
+    runbookIn(commands, HEADINGS)
+    await openBy(commands)
+    const prevented = (target: Element | null | undefined) => {
+      if (!target) throw new Error("nothing to press")
+      return !fireEvent.mouseDown(target)
+    }
+    expect(prevented(screen.getAllByRole("option")[0])).toBe(true)
+    expect(prevented(globalThis.document.querySelector("[cmdk-group-heading]"))).toBe(true)
+    expect(prevented(globalThis.document.querySelector(".palette-keys kbd"))).toBe(true)
+    expect(prevented(screen.getByRole("combobox"))).toBe(false)
+  })
+})
