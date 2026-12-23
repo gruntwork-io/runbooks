@@ -1,0 +1,14 @@
+// The window's commands against a real engine in this process. Its paths are
+// every package's, as app-main's tests have them, so that bun resolves the
+// engine's side from this folder, which the window's own paths don't reach.
+{
+  "extends": "../../../app-main/tsconfig.test.json",
+  "compilerOptions": {
+    "rootDir": "../../../..",
+    "lib": ["ES2022", "DOM"],
+    "jsx": "react-jsx",
+    "tsBuildInfoFile": "../../../../node_modules/.tmp/packages/app-renderer.followed.tsbuildinfo"
+  },
+  "references": [{ "path": "../../../core" }, { "path": "../../../../blocks" }],
+  "include": ["**/*"]
+}

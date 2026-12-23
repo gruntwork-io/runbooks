@@ -1,0 +1,23 @@
+{
+  "forms": [
+    "<Inputs id=\"config\" title=\"config\">\n```yaml\nvariables:\n  - name: Name\n    type: string\n    default: 'api'\n  - name: Label\n    type: string\n    default: '{{ .Name | upper }}'\n```\n</Inputs>",
+    "<Inputs id=\"size\" title=\"size\">\n```yaml\nvariables:\n  - name: Size\n    type: string\n    default: 'small'\n```\n</Inputs>"
+  ],
+  "signIn": "<AzureAuth id=\"azure\" title=\"Azure\" tenants={[{ role: \"landing zone\", id: \"00000000-0000-0000-0000-0000000fab01\" }]} />",
+  "clone": {
+    "plain": "<GitClone id=\"gen\" title=\"Clone\" envFrom={[{ id: \"azure\", tenants: [\"landing zone\"] }]} prefilledUrl=\"https://example.com/a/b.git\" />",
+    "reading": "<GitClone id=\"gen\" title=\"Clone\" envFrom={[{ id: \"azure\", tenants: [\"landing zone\"] }]} inputsId={[\"config\", \"size\"]} prefilledUrl=\"https://example.com/a/{{ .inputs.Size }}.git\" />"
+  },
+  "pullRequest": {
+    "plain": "<Clone id=\"infra\" url=\"https://github.com/acme/infra\" />\n\n<GitPullRequest id=\"gen\" title=\"Open\" repository=\"infra\" envFrom={[{ id: \"azure\", tenants: [\"landing zone\"] }]} env={{ GITHUB_TOKEN: \"fake-token\" }} prefilledBranchName=\"feature/x\" prefilledPullRequestTitle=\"small\" />",
+    "reading": "<Clone id=\"infra\" url=\"https://github.com/acme/infra\" />\n\n<GitPullRequest id=\"gen\" title=\"Open\" repository=\"infra\" envFrom={[{ id: \"azure\", tenants: [\"landing zone\"] }]} env={{ GITHUB_TOKEN: \"fake-token\" }} prefilledBranchName=\"feature/x\" inputsId={[\"config\", \"size\"]} prefilledPullRequestTitle=\"{{ .inputs.Size }}\" />"
+  },
+  "template": {
+    "plain": "<Template id=\"gen\" title=\"Gen\" path=\"t\" />",
+    "reading": "<Template id=\"gen\" title=\"Gen\" path=\"t\" inputsId={[\"config\", \"size\"]} />"
+  },
+  "inline": {
+    "plain": "<TemplateInline id=\"gen\" outputPath=\"out.txt\" generateFile inputsId=\"config\">\n```\nname={{ .inputs.Name }}\n```\n</TemplateInline>",
+    "reading": "<TemplateInline id=\"gen\" outputPath=\"out.txt\" generateFile inputsId={[\"config\", \"size\"]}>\n```\nname={{ .inputs.Name }} size={{ .inputs.Size }}\n```\n</TemplateInline>"
+  }
+}
