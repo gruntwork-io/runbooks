@@ -802,7 +802,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/runbook-scrollbar.spec.ts",
         test: "sits against the divider with the files shown, in the theme picked from the Menu, and the box keeps its shape dragged to its narrowest",
-        asserts: 'expect(m.colorScheme, at).toBe(theme === "Dark" ? "dark" : "normal")',
+        asserts: "expect(m.colorScheme, at).toBe(theme.toLowerCase())",
       },
       {
         file: "e2e/runbook-scrollbar.spec.ts",
