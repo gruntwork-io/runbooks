@@ -1,3 +1,4 @@
+import type { Brand } from "effect"
 import { cutText } from "../../cut-text.ts"
 import {
   charactersIn,
@@ -13,15 +14,25 @@ export function shellQuote(value: string): string {
 
 const BARE = /^[A-Za-z0-9_@%+=:,./-]+$/
 
-/** Check a word with unsafeShellWord first: quoting keeps a control character. */
-export function shellWord(word: string): string {
-  return BARE.test(word) && !word.startsWith("=") ? word : shellQuote(word)
+const quotedWord = (word: string): string =>
+  BARE.test(word) && !word.startsWith("=") ? word : shellQuote(word)
+
+/** A word unsafeShellWord finds nothing wrong with: quoting keeps a control character. */
+export type SafeShellWord = string & Brand.Brand<"SafeShellWord">
+
+export const isSafeShellWord = (
+  word: string,
+  options?: { readonly lines?: boolean },
+): word is SafeShellWord => unsafeShellWord(word, options) === undefined
+
+export function shellWord(word: SafeShellWord): string {
+  return quotedWord(word)
 }
 
-export function shellPath(path: string): string {
-  if (!path.startsWith("~/")) return shellWord(path)
+export function shellPath(path: SafeShellWord): string {
+  if (!path.startsWith("~/")) return quotedWord(path)
   const rest = path.slice(2)
-  return `~/${rest === "" ? "" : shellWord(rest)}`
+  return `~/${rest === "" ? "" : quotedWord(rest)}`
 }
 
 export type ShellPlatform = "darwin" | "linux" | "win32"
@@ -55,7 +66,7 @@ export function shellPathFor(platform: ShellPlatform, path: string): ShellPathFo
   const reason = unsafeShellWord(path)
   if (reason !== undefined) return { _tag: "Unsafe", reason }
   const word = path.startsWith("-") ? `./${path}` : path
-  if (platform !== "win32") return { _tag: "Word", word: shellWord(word) }
+  if (platform !== "win32") return { _tag: "Word", word: quotedWord(word) }
   if (WINDOWS_BARE.test(word)) return { _tag: "Word", word }
   const unsafe = unsafeInWindowsQuotes(word)
   return unsafe === undefined

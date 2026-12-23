@@ -20,7 +20,12 @@ import {
 } from "@runbooks/core/credential/methodTab"
 import { trimLikeRust } from "@runbooks/core/credential/trimLikeRust"
 import { drawsAsMarkdown } from "@runbooks/core/document/markdown"
-import { shellPath, shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
+import {
+  isSafeShellWord,
+  shellPath,
+  shellWord,
+  unsafeShellWord,
+} from "@runbooks/core/domain/exec/blockEnv"
 import { GOOGLE_REGIONS } from "./regions.ts"
 
 const GOOGLE_NAMES = [
@@ -367,8 +372,8 @@ export const instruction = (p: GoogleAuthProps): ReadonlyArray<InstructionStep> 
   ])
   const shownProject = pastedCode(project)
   // A separate word, not `--client-id-file=`: bash leaves a `~` after `--flag=` unexpanded.
-  const askScopes = scopes !== undefined && scopesWhy === undefined
-  const useFile = clientFile !== undefined && fileWhy === undefined
+  const askScopes = scopes !== undefined && isSafeShellWord(scopes)
+  const useFile = clientFile !== undefined && isSafeShellWord(clientFile)
   const login = [
     "gcloud auth application-default login",
     ...(askScopes ? [`--scopes=${shellWord(scopes)}`] : []),

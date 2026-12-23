@@ -14,8 +14,10 @@ import {
 } from "../../test-utils/emoji.ts"
 import {
   exportLines,
+  isSafeShellWord,
   MAX_SHELL_WORD,
   namedWord,
+  type SafeShellWord,
   shellPath,
   shellQuote,
   shellWord,
@@ -25,6 +27,11 @@ import {
 const ZWJ = String.fromCodePoint(0x200d)
 const SMILE = String.fromCodePoint(0x1f600)
 const JOINED = RECOMMENDED_SEQUENCES.map(([, text]) => text)
+
+const safe = (word: string): SafeShellWord => {
+  if (!isSafeShellWord(word, { lines: true })) throw new Error(`Can't be pasted: ${word}`)
+  return word
+}
 
 describe("exportLines", () => {
   const PAYLOADS = [
@@ -96,15 +103,23 @@ describe("a word of a command a person pastes", () => {
     }
   }
 
+  it("takes only a word a paste keeps as it is", () => {
+    // @ts-expect-error A word goes through isSafeShellWord first.
+    expect(shellWord("ls")).toBe("ls")
+    expect(isSafeShellWord("a\u0007b")).toBe(false)
+    expect(isSafeShellWord("one\ntwo")).toBe(false)
+    expect(isSafeShellWord("one\ntwo", { lines: true })).toBe(true)
+  })
+
   it("leaves bare only letters, digits and _ @ % + = : , . / -, and = only past the start", () => {
     for (const c of PUNCTUATION) {
       const word = `a${c}b`
-      expect([c, shellWord(word)]).toEqual([c, BARE.has(c) ? word : shellQuote(word)])
+      expect([c, shellWord(safe(word))]).toEqual([c, BARE.has(c) ? word : shellQuote(word)])
     }
-    expect(shellWord("=ls")).toBe("'=ls'")
-    expect(shellWord("a=ls")).toBe("a=ls")
-    expect(shellWord("")).toBe("''")
-    expect(shellWord("ünïcode")).toBe("'ünïcode'")
+    expect(shellWord(safe("=ls"))).toBe("'=ls'")
+    expect(shellWord(safe("a=ls"))).toBe("a=ls")
+    expect(shellWord(safe(""))).toBe("''")
+    expect(shellWord(safe("ünïcode"))).toBe("'ünïcode'")
   })
 
   inEachShell("passes each word to the program exactly, running nothing it holds", (shell) => {
@@ -129,7 +144,10 @@ describe("a word of a command a person pastes", () => {
       "line one\nline two",
       "",
     ]
-    const ran = run(shell, words.map(shellWord))
+    const ran = run(
+      shell,
+      words.map((word) => shellWord(safe(word))),
+    )
     expect({ ...ran, home: undefined }).toEqual({
       args: words,
       status: 0,
@@ -158,13 +176,14 @@ describe("a word of a command a person pastes", () => {
   ]
 
   it("keeps a path's leading ~/ bare, quotes the rest, and quotes any other ~", () => {
-    for (const [path, written] of PATHS) expect([path, shellPath(path)]).toEqual([path, written])
+    for (const [path, written] of PATHS)
+      expect([path, shellPath(safe(path))]).toEqual([path, written])
   })
 
   inEachShell("expands a path's leading ~/ and nothing else", (shell) => {
     const ran = run(
       shell,
-      PATHS.map(([path]) => shellPath(path)),
+      PATHS.map(([path]) => shellPath(safe(path))),
     )
     expect({ args: ran.args, status: ran.status, left: ran.left }).toEqual({
       args: PATHS.map(([, , expanded]) => expanded(ran.home)),

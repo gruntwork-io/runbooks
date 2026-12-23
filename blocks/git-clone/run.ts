@@ -36,8 +36,8 @@ import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
 import {
   MAX_SHELL_WORD,
   namedWord,
+  isSafeShellWord,
   shellWord,
-  unsafeShellWord,
 } from "@runbooks/core/domain/exec/blockEnv"
 import { deleteCheckoutInside, parentOf } from "@runbooks/core/domain/files/deleteInside"
 import type { GitError, SpawnError } from "@runbooks/core/errors"
@@ -477,9 +477,7 @@ const hostKeyHint = (url: string) => (failure: GitFailure) => {
   // Unquoted in the command: parseGitRemoteUrl gives a port of digits only.
   const port = remote?.port
   const target =
-    host && unsafeShellWord(host) === undefined
-      ? `${port ? `-p ${port} ` : ""}${shellWord(host)}`
-      : "<host>"
+    host && isSafeShellWord(host) ? `${port ? `-p ${port} ` : ""}${shellWord(host)}` : "<host>"
   return ` The SSH host key for ${remote?.host || "<host>"} isn't trusted yet. Add it to known_hosts, then clone again: ssh-keyscan ${target} >> ~/.ssh/known_hosts`
 }
 
@@ -1461,7 +1459,7 @@ export const checkResumed = (
           current === ""
             ? `This repository is no longer on ${was}`
             : `This repository is on ${namedPath(current)}, not ${was}`,
-        message: `This session left it on ${was}. ${unsafeShellWord(saved) === undefined ? `Run git checkout ${shellWord(saved)}` : `Check out ${was}`} in the repository, or clone again.`,
+        message: `This session left it on ${was}. ${isSafeShellWord(saved) ? `Run git checkout ${shellWord(saved)}` : `Check out ${was}`} in the repository, or clone again.`,
       },
     })
   }).pipe(Effect.orElseSucceed(() => Option.none()))

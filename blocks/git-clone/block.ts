@@ -17,7 +17,13 @@ import { stripUrlCredentials } from "@runbooks/core/domain/git/url"
 import { isAbsoluteAnywhere, labelInside } from "@runbooks/core/relative-path"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { CLONE_DEADLINE_MS, type GitClient } from "@runbooks/core/services/GitClient"
-import { shellPath, shellQuote, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
+import {
+  isSafeShellWord,
+  type SafeShellWord,
+  shellPath,
+  shellQuote,
+  unsafeShellWord,
+} from "@runbooks/core/domain/exec/blockEnv"
 import { cloneFolder } from "./cloneFolder.ts"
 import { FIELD, SOURCES, type Source, sourceOf, textOf } from "./fields.ts"
 import { CloneFindings } from "./findings.ts"
@@ -253,13 +259,12 @@ const folderOf = (values: TaskValues): RootedPath => ({
 
 const instructionOf = (p: GitCloneProps): Instruction => {
   const refused: Array<string> = []
-  const pasted = (prop: string, value: string | undefined): string | undefined => {
+  const pasted = (prop: string, value: string | undefined): SafeShellWord | undefined => {
     const word = value?.trim()
     if (!word) return undefined
-    const why = unsafeShellWord(word)
-    if (why !== undefined)
-      refused.push(`The command leaves out ${prop}, as it can't be pasted: ${why}.`)
-    return why === undefined ? word : undefined
+    if (isSafeShellWord(word)) return word
+    refused.push(`The command leaves out ${prop}, as it can't be pasted: ${unsafeShellWord(word)}.`)
+    return undefined
   }
   const notes = (): Instruction =>
     refused.length === 0 ? [] : [{ kind: "text", markdown: refused.join(" ") }]

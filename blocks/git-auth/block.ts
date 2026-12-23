@@ -30,7 +30,12 @@ import {
   parseTemplate,
 } from "@runbooks/core/document/valueTemplate"
 import { holdsBraces, isTemplateString } from "@runbooks/core/domain/boilerplate/templateString"
-import { namedWord, shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
+import {
+  isSafeShellWord,
+  namedWord,
+  shellWord,
+  unsafeShellWord,
+} from "@runbooks/core/domain/exec/blockEnv"
 import { ENV_PREFIX_PATTERN } from "@runbooks/core/domain/env-prefix"
 import {
   DEFAULT_GITHUB_HOST,
@@ -721,7 +726,7 @@ export const instruction = (p: GitAuthProps): ReadonlyArray<InstructionStep> => 
             kind: "code" as const,
             language: "bash",
             code:
-              glabHost === undefined || at === ""
+              glabHost === undefined || at === "" || !isSafeShellWord(glabHost)
                 ? "glab auth login"
                 : `glab auth login --hostname ${shellWord(glabHost)}`,
           },
