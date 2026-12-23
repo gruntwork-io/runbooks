@@ -10,6 +10,7 @@ import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NoSavedSessions } from "@runbooks/core/sessionStore"
 import { defaultAppUserData, serveAppOnStdio } from "@runbooks/platform-node/mcp/forward"
 import { serveOnStdio, type StdioEnd, type StdioStreams } from "@runbooks/platform-node/mcp/stdio"
+import type { AtOnce } from "./atOnce.ts"
 import { describeFailure } from "./cliFailure.ts"
 import { problemLines, shownPath } from "./configProblems.ts"
 import type { McpArgs } from "./contract.ts"
@@ -22,6 +23,7 @@ export interface McpOptions<R extends Registry> {
   readonly cwd: string
   readonly env: Readonly<Record<string, string>>
   readonly interrupted: Effect.Effect<void>
+  readonly atOnce?: AtOnce
   readonly credentialProviders: Layer.Layer<CredentialProviders, never, FileSystem>
   readonly stdio: StdioStreams
 }
@@ -57,6 +59,7 @@ const engineFor = <R extends Registry>(options: McpOptions<R>, folder: string) =
     stateFolders: path.join(folder, "state"),
     processEnvironment: options.env,
     servicePrincipalTenants: "ignore",
+    agentOpens: "shared",
   }).pipe(
     Layer.provideMerge(DefaultSettings),
     Layer.provide(options.credentialProviders),
@@ -125,7 +128,7 @@ export const mcp = <R extends Registry>(
       args.runbooks.length === 0
         ? []
         : yield* findRunbooks(args.runbooks, options.cwd).pipe(
-            Effect.catch((failure) => notStarted(describeFailure(failure, "mcp"))),
+            Effect.catch((failure) => notStarted(describeFailure(failure, "mcp", options.cwd))),
           )
     const fs = yield* FileSystem
     const folder = yield* fs.mkdtemp("runbooks-mcp-")
@@ -139,6 +142,8 @@ export const mcp = <R extends Registry>(
       yield* openTrusted(runbooks, options)
       const agent = yield* makeInProcessClient("agent")
       serving = true
+      options.atOnce?.folders.add(path.join(folder, "state"))
+      options.atOnce?.folders.delete(folder)
       yield* Console.error(`Working folders, kept: ${path.join(folder, "working")}`)
       yield* Console.error("Serving the Runbooks MCP tools on stdio.")
       return yield* servedUntil(

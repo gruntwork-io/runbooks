@@ -246,6 +246,8 @@ export interface EngineOptions<R extends Registry> {
   readonly formValues?: FormValues
   readonly envPrefixes?: ReadonlyMap<BlockId, string>
   readonly servicePrincipalTenants?: "check" | "ignore"
+  /** What an agent opening a runbook that is open already gets: a session of its own, or that one. */
+  readonly agentOpens?: "apart" | "shared"
 }
 
 const RENDER_FOLDER_MODE = 0o700
@@ -495,31 +497,42 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         const answerable = (
           file: string,
           source: string | undefined,
+          asker: Origin,
         ): ReadonlyArray<readonly [SessionId, OpenEntry]> => {
           const found: Array<readonly [SessionId, OpenEntry]> = []
           for (const [id, entry] of entries) {
-            if (entry._tag !== "Open" || entry.open.opener !== "person") continue
-            const { session } = entry.open
-            if (session.closing() || session.view().finished !== undefined) continue
+            if (entry._tag !== "Open") continue
+            const { session, opener } = entry.open
+            if (session.closing()) continue
+            if (
+              asker === "person" &&
+              (opener !== "person" || session.view().finished !== undefined)
+            )
+              continue
             const runbook = session.summary().path
             if (source === undefined ? runbook === file : remoteRunbooks.get(runbook) === source)
               found.push([id, entry.open])
           }
           return found
         }
-        const answeredBy = Effect.fnUntraced(function* (file: string, source: string | undefined) {
-          if (answerable(file, source).length === 0) return undefined
+        const answeredBy = Effect.fnUntraced(function* (
+          file: string,
+          source: string | undefined,
+          asker: Origin,
+        ) {
+          if (answerable(file, source, asker).length === 0) return undefined
           const read = yield* load(file).pipe(
             Effect.catchTag("RunbookUnreadable", () => Effect.succeed(undefined)),
           )
           if (read?._tag !== "Parsed") return undefined
-          let answer: readonly [SessionId, OpenEntry] | undefined
           // Listed again: a session may have closed while the file was read.
-          for (const found of answerable(file, source))
-            if (found[1].session.documentHash().combined === read.document.hash.combined)
-              answer = found
+          const matches = answerable(file, source, asker).filter(
+            ([, { session }]) => session.documentHash().combined === read.document.hash.combined,
+          )
+          const answer = asker === "agent" ? matches[0] : matches.at(-1)
           if (answer === undefined) return undefined
           const [id, open] = answer
+          if (asker === "agent") return open.session
           entries.delete(id)
           entries.set(id, { _tag: "Open", open })
           return open.session
@@ -1009,6 +1022,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                 origin,
                 reason: "watchReloads",
               })
+            if (origin === "agent" && options.agentOpens === "shared") {
+              const answer = yield* answeredBy(file, undefined, origin)
+              if (answer !== undefined) return { _tag: "Opened", session: answer.view() } as const
+            }
             return yield* openRunbook(file, watch, origin, Option.none())
           }),
 
@@ -1113,7 +1130,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             yield* personOnly("LaunchRunbook")
             const from = Option.fromUndefinedOr(launchedFrom)
             if (file !== undefined) {
-              const answer = yield* answeredBy(file, remote)
+              const answer = yield* answeredBy(file, remote, "person")
               if (answer !== undefined) return { _tag: "Opened", session: answer.view() } as const
               if (remote !== undefined) keepRemote(file, remote)
               return yield* openRunbook(file, watch, "person", from)

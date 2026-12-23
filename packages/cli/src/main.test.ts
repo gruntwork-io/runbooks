@@ -218,7 +218,7 @@ describe("stopping runbooks validate at once", () => {
         "Stopping: checking no more runbooks. Press Ctrl-C again to stop at once.\nStopped at once.\n",
       )
       expect(stdout).toBe("")
-      expect(opened()).toEqual([])
+      expect(readdirSync(tmp)).toEqual([])
     }, 60_000)
 })
 
@@ -392,9 +392,7 @@ describe("stopping runbooks test", () => {
       await Bun.sleep(300)
       r.cli.kill("SIGINT")
       const { code, survivors } = await finish(r)
-      const left = readdirSync(path.join(at, "tmp")).filter((name) =>
-        /^runbooks-(?:test|open)-/u.test(name),
-      )
+      const left = readdirSync(path.join(at, "tmp"))
       expect({ round, code, survivors, left }).toEqual({
         round,
         code: 130,
@@ -420,10 +418,115 @@ describe("stopping runbooks test", () => {
       expect(r.stderr()).toContain("Stopped at once")
       expect(r.stdout()).toBe("")
       expect(ended.code).toBe(code)
-      expect(
-        readdirSync(path.join(folder.path, "tmp")).filter((name) =>
-          /^runbooks-(?:test|open)-/u.test(name),
-        ),
-      ).toEqual([])
+      expect(readdirSync(path.join(folder.path, "tmp"))).toEqual([])
     }, 60_000)
+})
+
+describe("stopping runbooks test at once, in the middle of a step", () => {
+  const TESTDATA = path.resolve(import.meta.dirname, "../../../blocks")
+  const started: Array<{ readonly cli: ChildProcess; readonly held: () => ReadonlyArray<number> }> =
+    []
+
+  afterEach(() => {
+    for (const { cli, held } of started.splice(0))
+      for (const pid of [...held(), ...(cli.exitCode === null ? [cli.pid!] : [])])
+        try {
+          process.kill(pid, "SIGKILL")
+        } catch {}
+  })
+
+  const until = async (what: string, holds: () => boolean) => {
+    const by = Date.now() + 30_000
+    while (!holds()) {
+      if (Date.now() > by) throw new Error(`Gave up after 30 s waiting for ${what}.`)
+      await Bun.sleep(2)
+    }
+  }
+
+  const numbersIn = (file: string): ReadonlyArray<number> =>
+    existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map(Number) : []
+
+  const launch = (fixture: string, at: string, edit: (runbook: string) => void) => {
+    const runbook = path.join(at, "runbook")
+    const home = path.join(at, "home")
+    const tmp = path.join(at, "tmp")
+    const pidsFile = path.join(at, "pids")
+    cpSync(path.join(TESTDATA, fixture), runbook, { recursive: true })
+    edit(runbook)
+    mkdirSync(home)
+    mkdirSync(tmp)
+    let stderr = ""
+    const cli = spawn(process.execPath, [MAIN, "test", runbook], {
+      env: {
+        PATH: process.env["PATH"],
+        HOME: home,
+        TMPDIR: tmp,
+        BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+        PIDS_FILE: pidsFile,
+      },
+      stdio: ["ignore", "ignore", "pipe"],
+    })
+    cli.stderr!.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk))
+    const exited = new Promise<number | null>((resolve) => {
+      cli.on("exit", resolve)
+    })
+    const held = () => numbersIn(pidsFile)
+    started.push({ cli, held })
+    return { cli, tmp, held, exited, stderr: () => stderr, folders: () => readdirSync(tmp) }
+  }
+
+  const startsWith = (prefix: string) => (name: string) => name.startsWith(prefix)
+
+  it("leaves nothing when the second signal comes while the first stop removes a test case's folder", async () => {
+    for (const round of [1, 2, 3]) {
+      const at = path.join(folder.path, String(round))
+      mkdirSync(at)
+      const run = launch("command/testdata/stop", at, (runbook) =>
+        writeFileSync(
+          path.join(runbook, "scripts/sleeps.sh"),
+          `#!/bin/bash
+for at in $(seq 60); do mkdir -p "many/$at"; (cd "many/$at" && touch $(seq 40)); done
+pwd > "$PIDS_FILE.folder"
+echo $$ > "$PIDS_FILE"
+exec sleep 300
+`,
+        ),
+      )
+      await until("the script", () => run.held().length === 1)
+      const many = path.join(readFileSync(path.join(at, "pids.folder"), "utf8").trim(), "many")
+      const made = readdirSync(many).map((name) => path.join(many, name))
+      expect(made).toHaveLength(60)
+      run.cli.kill("SIGINT")
+      await until("the removal to start", () => !made.every((each) => existsSync(each)))
+      run.cli.kill("SIGINT")
+      await run.exited
+      expect({ round, left: run.folders() }).toEqual({ round, left: [] })
+    }
+  }, 120_000)
+
+  it("leaves no variables and no copy of a template when it is stopped while the template renders", async () => {
+    const run = launch("template/testdata/generate", folder.path, (runbook) => {
+      const loop = "{{ range until 3000 }}"
+      writeFileSync(
+        path.join(runbook, "templates/vpc/main.tf"),
+        `${loop}${loop}${loop}{{ end }}{{ end }}{{ end }}`,
+      )
+    })
+    const rendering = () =>
+      spawnSync("ps", ["-axww", "-o", "pid=,command="], { encoding: "utf8" })
+        .stdout.split("\n")
+        .find((line) => line.includes("--var-file") && line.includes(run.tmp))
+    await until("the render", () => rendering() !== undefined)
+    // Paused, it can't end at the first stop.
+    const pid = Number.parseInt(rendering()!, 10)
+    process.kill(pid, "SIGSTOP")
+    writeFileSync(path.join(folder.path, "pids"), `${pid}\n`)
+    expect(run.folders().filter(startsWith("boilerplate-vars-"))).toHaveLength(1)
+    expect(run.folders().filter(startsWith("runbooks-template-"))).toHaveLength(1)
+    run.cli.kill("SIGINT")
+    await until("the first stop", () => run.stderr().includes("Stopping:"))
+    run.cli.kill("SIGTERM")
+    expect(await run.exited).toBe(143)
+    expect(run.folders()).toEqual([])
+  }, 60_000)
 })
