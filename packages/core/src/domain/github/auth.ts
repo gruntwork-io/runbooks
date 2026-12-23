@@ -164,10 +164,12 @@ export const cliScopes = (host: string = DEFAULT_GITHUB_HOST) =>
 /** gh reads only the first config directory that is set, never a later one. */
 export function resolveGhHostsPath(opts: {
   env: Record<string, string | undefined>
+  platform: NodeJS.Platform
 }): string | undefined {
-  const { env } = opts
+  const { env, platform } = opts
   if (env.GH_CONFIG_DIR) return join(env.GH_CONFIG_DIR, "hosts.yml")
   if (env.XDG_CONFIG_HOME) return join(env.XDG_CONFIG_HOME, "gh", "hosts.yml")
+  if (platform === "win32" && env.APPDATA) return join(env.APPDATA, "GitHub CLI", "hosts.yml")
   const home = env.HOME || env.USERPROFILE || ""
   return home ? join(home, ".config", "gh", "hosts.yml") : undefined
 }
@@ -232,7 +234,7 @@ const readGhHostsYml = () =>
   Effect.gen(function* () {
     const env = yield* Environment
     const fs = yield* FileSystem
-    const path = resolveGhHostsPath({ env: yield* env.getAll() })
+    const path = resolveGhHostsPath({ env: yield* env.getAll(), platform: env.platform })
     if (!path) return ""
     return yield* fs.readFile(path).pipe(Effect.orElseSucceed(() => ""))
   })
