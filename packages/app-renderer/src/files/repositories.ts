@@ -8,9 +8,7 @@ import type {
 } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
 import type { LiveStore } from "../live.ts"
-import { makeRereadStore, type RereadStore } from "./reread.ts"
-
-export const POLL_MILLIS = 3000
+import { makeRereadStore, POLL_MILLIS, type RereadStore } from "./reread.ts"
 
 export type ChangesRead =
   | { readonly _tag: "Reading" }

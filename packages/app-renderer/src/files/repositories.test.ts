@@ -489,6 +489,45 @@ describe("the window following the session's repositories", () => {
     )
   })
 
+  it("reads on no timer after a read that failed, and on it again once a block's run brings one that works", async () => {
+    let listed: unknown = [INFRA]
+    const main = fakeMain((tag, payload) =>
+      tag === "GetRepositories"
+        ? listed
+        : tag === "GetRepositoryInfo"
+          ? infoAnswer(payload)
+          : changesOf(INFRA.folder, []),
+    )
+    const asked = () => main.asked.filter(({ tag }) => tag === "GetRepositories").length
+    const readAgain = (count: number) =>
+      Effect.gen(function* () {
+        const before = asked()
+        while (asked() < before + count) yield* Effect.sleep("2 millis")
+      })
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const engine = yield* makeEngineClient(main.bridge)
+          const live = makeLiveStore()
+          const store = makeRepositoriesStore(engine, SESSION, live, 20)
+          yield* Effect.acquireRelease(Effect.sync(store.start), (stop) => Effect.sync(stop))
+          yield* readAgain(2)
+          listed = fails({ _tag: "UnknownSession", session: SESSION })
+          while (store.get()._tag !== "Failed") yield* Effect.sleep("2 millis")
+          yield* Effect.sleep("50 millis")
+          const failed = asked()
+          yield* Effect.sleep("150 millis")
+          expect(asked()).toBe(failed)
+
+          listed = [INFRA]
+          live.set({ blocks: blocksOf(view("repo")) })
+          yield* readAgain(3)
+          expect(store.get()._tag).toBe("Read")
+        }),
+      ).pipe(Effect.timeout("4 seconds")),
+    )
+  })
+
   it("stops its timer once stopped", async () => {
     const main = fakeMain((tag, payload) =>
       tag === "GetRepositories"
