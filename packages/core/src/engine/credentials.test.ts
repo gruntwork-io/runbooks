@@ -12232,7 +12232,15 @@ describe("signing in to a target that needs a sign-in of its own (SignInTo)", ()
 
   it("shows its prompts, then is Ready at the target", async () => {
     await withCloud(pinned, { cloud: needingRole(() => PROMPTS) }, (rb) =>
-      Effect.andThen(asked(rb), rb.until("cloud", "Ready")),
+      Effect.gen(function* () {
+        yield* asked(rb)
+        const signingIn = { purpose: { _tag: "Choice", level: "role", target: { id: "Admin" } } }
+        const page = { url: "https://sign-in.example.com", waiting: false }
+        expect(yield* rb.until("cloud", "SigningInTo")).toMatchObject(signingIn)
+        expect(yield* rb.until("cloud", "SigningInTo")).toMatchObject({ ...signingIn, ...page })
+        expect(yield* rb.until("cloud", "SigningInTo")).toMatchObject({ ...page, waiting: true })
+        yield* rb.until("cloud", "Ready")
+      }),
     )
     expect(argsOf("cloud", "signInTo")).toEqual([["role", "Admin"]])
     expect(movesOf("cloud")).toEqual([
