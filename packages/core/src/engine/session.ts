@@ -5001,6 +5001,19 @@ const openSession = Effect.fnUntraced(function* (
 
   const startingOver = new Set<BlockId>()
 
+  const isMoving = (block: BlockId): boolean => {
+    const slot = slots.find((candidate) => candidate.id === block)
+    return (
+      slot !== undefined &&
+      closeState !== "closed" &&
+      (statusOf(slot)?._tag === "Running" ||
+        requestOf(block) !== undefined ||
+        records.get(slot.index)?.nextFiles?.shown._tag === "Rendering" ||
+        startingOver.has(block) ||
+        (reloading && credentialSlotAt.has(slot.index)))
+    )
+  }
+
   const startWith = (index: number): HeldRequest | undefined => {
     const slot = slotAt.get(index)
     if (
@@ -5638,11 +5651,13 @@ const openSession = Effect.fnUntraced(function* (
           restarted,
           ([block, close]) =>
             Effect.forkIn(
-              Effect.andThen(
-                close,
-                update(() => {
-                  startingOver.delete(block)
-                }),
+              close.pipe(
+                Effect.andThen(
+                  update(() => {
+                    startingOver.delete(block)
+                  }),
+                ),
+                Effect.andThen(PubSub.publish(changed, undefined)),
               ),
               scope,
             ),
@@ -7194,6 +7209,7 @@ const openSession = Effect.fnUntraced(function* (
         yield* stopping
         reloading = false
         yield* update(() => undefined)
+        yield* PubSub.publish(changed, undefined)
         tally.reloaded({
           blocks: document.blocks.length,
           before: sizesBefore,
@@ -8005,16 +8021,11 @@ const openSession = Effect.fnUntraced(function* (
 
     waitForBlock: (block, timeoutMillis, logOffset, logLimit) =>
       Effect.gen(function* () {
-        const slot = yield* byId(block)
+        yield* byId(block)
         const settled = Effect.scoped(
           Effect.gen(function* () {
             const wake = yield* PubSub.subscribe(changed)
-            while (
-              statusOf(slot)?._tag === "Running" ||
-              requestOf(slot.id) !== undefined ||
-              records.get(slot.index)?.nextFiles?.shown._tag === "Rendering"
-            )
-              yield* PubSub.take(wake)
+            while (isMoving(block)) yield* PubSub.take(wake)
           }),
         )
         const outcome = yield* Effect.timeoutOption(settled, timeoutMillis)
@@ -8206,6 +8217,7 @@ const openSession = Effect.fnUntraced(function* (
           yield* update((emit) => emit({ _tag: "SessionClosed" }))
           forgetCompiledLists()
           closeState = "closed"
+          yield* PubSub.publish(changed, undefined)
           yield* saver.close(log.end()).pipe(Effect.catch(logStoreError))
         }),
       ),

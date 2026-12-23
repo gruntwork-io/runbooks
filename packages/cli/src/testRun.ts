@@ -38,7 +38,6 @@ import {
   type BlockView,
   type EngineClient,
   type EngineCommand,
-  type EngineEvent,
   type EventEnvelope,
   Forbidden,
   LIMITS,
@@ -118,7 +117,6 @@ type CaseCommand =
   | "GetBlock"
   | "GetOutputs"
   | "ActOnCredential"
-  | "ReadEvents"
 
 type CommandOf<Tag extends EngineCommand["_tag"]> = Rpc.ExtractTag<EngineCommand, Tag>
 
@@ -389,7 +387,7 @@ const settle = (s: Session, block: BlockId, millis: number) =>
 
 interface Settled {
   readonly view: BlockView
-  readonly why: "timedOut" | "stopped" | "closed" | undefined
+  readonly why: "timedOut" | "stopped" | undefined
 }
 
 const credentialOf = (view: BlockView) =>
@@ -398,61 +396,15 @@ const credentialOf = (view: BlockView) =>
 const logOfView = (view: BlockView): LogPage | undefined =>
   view.class === "task" ? view.log : undefined
 
-const startingOver = (view: BlockView): boolean =>
-  view.class === "credential" && view.credential === undefined && view.status._tag === "Idle"
-
-const movesCredential = (event: EngineEvent, block: BlockId): boolean =>
-  (event._tag === "CredentialChanged" || event._tag === "BlockStatusChanged") &&
-  event.block === block
-
-const nextMove = (s: Session, block: BlockId, after: number | undefined, millis: number) =>
+const settleCredential = (s: Session, block: BlockId) =>
   Effect.gen(function* () {
-    const started = yield* Clock.monotonicTimeNanos
-    const read = Effect.gen(function* () {
-      let from = after
-      for (;;) {
-        const left = millis - (yield* millisSince(started))
-        if (left <= 0) return "timedOut" as const
-        const waits = Math.min(left, LIMITS.maxWaitMillis)
-        const asked = yield* Clock.monotonicTimeNanos
-        const page = yield* s.client.ReadEvents({
-          session: s.session,
-          ...(from === undefined ? {} : { after: from }),
-          timeoutMillis: waits,
-        })
-        const events = page.events.map(({ event }) => event)
-        if (events.some((event) => event._tag === "SessionClosed")) return "closed" as const
-        if (events.some((event) => movesCredential(event, block))) return "moved" as const
-        if (events.length === 0 && (yield* millisSince(asked)) < waits) return "closed" as const
-        from = page.next ?? from
-      }
-    })
-    return yield* Effect.raceFirst(read, Deferred.await(s.stop).pipe(Effect.as("stopped" as const)))
-  })
-
-const settleCredential = (s: Session, block: BlockId, millis: number) =>
-  Effect.gen(function* () {
-    const started = yield* Clock.monotonicTimeNanos
-    const left = Effect.map(millisSince(started), (since) => Math.max(1, millis - since))
-    const now = s.client.GetBlock({ session: s.session, block })
-    for (;;) {
-      const outcome = yield* waitFor(s, block, yield* left)
-      if (typeof outcome === "string") return { view: yield* now, why: outcome } satisfies Settled
-      if (!startingOver(outcome)) return { view: outcome, why: undefined } satisfies Settled
-      const move = yield* nextMove(s, block, outcome.sequence, yield* left)
-      if (move === "closed") return { view: outcome, why: move } satisfies Settled
-      if (move !== "moved") return { view: yield* now, why: move } satisfies Settled
-      if ((yield* millisSince(started)) >= millis)
-        return { view: yield* now, why: "timedOut" } satisfies Settled
-    }
+    const outcome = yield* waitFor(s, block, CREDENTIAL_WAIT_MILLIS)
+    if (typeof outcome !== "string") return { view: outcome, why: undefined } satisfies Settled
+    const view = yield* s.client.GetBlock({ session: s.session, block })
+    return { view, why: outcome } satisfies Settled
   })
 
 function credentialEnded({ view, why }: Settled, errors: ReadonlyArray<string>): Ended {
-  if (why === "closed")
-    return {
-      ...endedAs(view, errors),
-      message: "The session closed before the block started again.",
-    }
   const state = credentialOf(view)?._tag
   const doing =
     why !== "timedOut"
@@ -521,11 +473,11 @@ const runBlock = (
     const block = toBlockId(step.block)
     const errors = (node === undefined ? undefined : s.configErrors.get(node.index)) ?? []
     if (node?.class === "credential") {
-      const looked = yield* settleCredential(s, block, CREDENTIAL_WAIT_MILLIS)
+      const looked = yield* settleCredential(s, block)
       const state = credentialOf(looked.view)?._tag
       if (state === "Found") {
         yield* s.client.ActOnCredential({ session: s.session, block, action: { _tag: "Confirm" } })
-        const checked = yield* settleCredential(s, block, CREDENTIAL_WAIT_MILLIS)
+        const checked = yield* settleCredential(s, block)
         const after = credentialOf(checked.view)
         if (after?._tag === "SignedOut" && after.lastError !== undefined)
           return {
@@ -1324,7 +1276,6 @@ const caseClientOf = (client: EngineClient): CaseClient => ({
   GetBlock: (payload) => client.GetBlock(payload),
   GetOutputs: (payload) => client.GetOutputs(payload),
   ActOnCredential: (payload) => client.ActOnCredential(payload),
-  ReadEvents: (payload) => client.ReadEvents(payload),
 })
 
 const openInProcess =

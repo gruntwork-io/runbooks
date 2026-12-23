@@ -156,7 +156,7 @@ export const LIMITS = {
   defaultLogLimit: 200,
   maxLogLimit: 5000,
   maxLogLineLength: 16_384,
-  maxWaitMillis: 120_000,
+  maxWaitMillis: 50_000,
   defaultWaitMillis: 30_000,
   maxRunFiles: 10_000,
   maxFindingsChars: 65_536,

@@ -21,7 +21,6 @@ import {
   GetOutputs,
   LIMITS,
   ListSessions,
-  ReadEvents,
   RunBlock,
   SetValues,
   WaitForBlock,
@@ -481,7 +480,6 @@ const mcpClientOf = (mcp: Client): CaseClient => {
     GetBlock: toolOf(mcp, GetBlock),
     GetOutputs: toolOf(mcp, GetOutputs),
     ActOnCredential: toolOf(mcp, ActOnCredential),
-    ReadEvents: toolOf(mcp, ReadEvents),
   }
 }
 

@@ -5,12 +5,10 @@ import { parseRunbook } from "@runbooks/core/document/parse"
 import {
   BlockView,
   DocumentView,
-  EventPage,
   Forbidden,
   LIMITS,
   RunResult,
   SessionId,
-  UnknownSession,
 } from "@runbooks/core/protocol"
 import {
   type FakeSessionOptions,
@@ -59,7 +57,6 @@ const reportOf = (block: string, shown: unknown, refusal: unknown, answer?: stri
     CancelBlock: unsent("CancelBlock"),
     GetOutputs: unsent("GetOutputs"),
     ActOnCredential: unsent("ActOnCredential"),
-    ReadEvents: unsent("ReadEvents"),
     GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
   }
   return caseReport(
@@ -220,7 +217,6 @@ describe("a test case's step, as the engine answers", () => {
         CancelBlock: unsent("CancelBlock"),
         GetOutputs: unsent("GetOutputs"),
         ActOnCredential: unsent("ActOnCredential"),
-        ReadEvents: unsent("ReadEvents"),
         GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
       })
     const messages = []
@@ -322,7 +318,6 @@ describe("a test case's step, as the engine answers", () => {
         CancelBlock: unsent("CancelBlock"),
         GetOutputs: unsent("GetOutputs"),
         ActOnCredential: unsent("ActOnCredential"),
-        ReadEvents: unsent("ReadEvents"),
         GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
       })
     const seed = {
@@ -393,7 +388,6 @@ describe("a test case's inputs, read with no binding to the runbook", () => {
           CancelBlock: unsent("CancelBlock"),
           GetOutputs: unsent("GetOutputs"),
           ActOnCredential: unsent("ActOnCredential"),
-          ReadEvents: unsent("ReadEvents"),
           GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
         }
         return yield* runCase(
@@ -453,24 +447,9 @@ describe("a sign-in step, as the engine answers", () => {
     sequence: 5,
   })
 
-  const pageOf = (next: number, ...events: ReadonlyArray<readonly [number, unknown]>) =>
-    Schema.decodeUnknownSync(Schema.toCodecJson(EventPage))({
-      events: events.map(([sequence, event]) => ({
-        session: SESSION,
-        sequence,
-        at: "2026-12-03T00:00:00.000Z",
-        event,
-      })),
-      next,
-    })
-
-  const startingOverClient = (
-    look: Effect.Effect<BlockView, UnknownSession>,
-    readEvents: CaseClient["ReadEvents"],
-  ): CaseClient => ({
-    GetBlock: () => look,
-    WaitForBlock: () => Effect.map(look, (block) => ({ block, timedOut: false })),
-    ReadEvents: readEvents,
+  const startingOverClient = (wait: CaseClient["WaitForBlock"]): CaseClient => ({
+    GetBlock: () => Effect.succeed(startingOver),
+    WaitForBlock: wait,
     RunBlock: unsent("RunBlock"),
     SetValues: unsent("SetValues"),
     CancelBlock: unsent("CancelBlock"),
@@ -478,13 +457,6 @@ describe("a sign-in step, as the engine answers", () => {
     ActOnCredential: unsent("ActOnCredential"),
     GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
   })
-
-  const still = clockOf(
-    () => 0n,
-    () => Effect.never,
-  )
-
-  const CLOUD = '<CloudLogin id="cloud" />'
 
   const waitedOut = async (before: BlockView, confirmed: BlockView) => {
     let now = 0
@@ -508,7 +480,6 @@ describe("a sign-in step, as the engine answers", () => {
       SetValues: unsent("SetValues"),
       CancelBlock: unsent("CancelBlock"),
       GetOutputs: unsent("GetOutputs"),
-      ReadEvents: unsent("ReadEvents"),
       GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
     }
     const live = Effect.runSync(Clock.clockWith(Effect.succeed))
@@ -536,192 +507,34 @@ describe("a sign-in step, as the engine answers", () => {
     ])
   })
 
-  it("looks again at a block that starts over once the engine logs its next event, with no time passing", async () => {
-    const signedIn = { _tag: "Ready", identity, source: "env" }
-    const ready = { ...viewOf(signedIn, { _tag: "Done", outcome: "success" }), sequence: 6 }
-    let moved = false
-    const asked: Array<number | undefined> = []
-    const client = startingOverClient(
-      Effect.sync(() => (moved ? ready : startingOver)),
-      ({ after }) => {
-        asked.push(after)
-        if ((after ?? 0) >= 6) return Effect.never
-        moved = true
-        return Effect.succeed(
-          pageOf(6, [6, { _tag: "CredentialChanged", block: "cloud", state: signedIn }]),
-        )
-      },
-    )
-    const report = await caseReport(CLOUD, "cloud", client, still)
-    expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
-      ["cloud", "success", "It found a login: fake-key@example.com, from env."],
-    ])
-    expect(asked).toEqual([5])
-  })
-
-  const CLOSED = "Expected success, got idle: The session closed before the block started again."
-
-  const atMostTen = (asked: Array<number | undefined>, read: CaseClient["ReadEvents"]) =>
-    ((payload) => {
-      asked.push(payload.after)
-      return asked.length > 10
-        ? Effect.die("ReadEvents was sent more than 10 times")
-        : read(payload)
-    }) satisfies CaseClient["ReadEvents"]
-
-  it("ends, saying the session closed, when it closes while the step waits for the block to start again", async () => {
-    let closed = false
-    const asked: Array<number | undefined> = []
-    const client = startingOverClient(
-      Effect.sync(() => (closed ? { ...startingOver, sequence: 6 } : startingOver)),
-      atMostTen(asked, ({ after }) => {
-        if ((after ?? 0) >= 6) return Effect.succeed(pageOf(after ?? 0))
-        closed = true
-        return Effect.succeed(pageOf(6, [6, { _tag: "SessionClosed" }]))
-      }),
-    )
-    const report = await caseReport(CLOUD, "cloud", client, still)
-    expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
-      ["cloud", "idle", CLOSED],
-    ])
-    expect(asked).toEqual([5])
-  })
-
-  it("ends, saying the session closed, when the engine has forgotten the session by the time the step's end is reported", async () => {
-    let closed = false
-    const client = startingOverClient(
-      Effect.suspend(() =>
-        closed
-          ? Effect.fail(new UnknownSession({ session: SESSION }))
-          : Effect.succeed(startingOver),
-      ),
-      ({ after }) => {
-        if ((after ?? 0) >= 6) return Effect.succeed(pageOf(after ?? 0))
-        closed = true
-        return Effect.succeed(pageOf(6, [6, { _tag: "SessionClosed" }]))
-      },
-    )
-    const report = await caseReport(CLOUD, "cloud", client, still)
-    expect(report.message).not.toContain("could not run it")
-    expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
-      ["cloud", "idle", CLOSED],
-    ])
-  })
-
-  it("ends, saying the session closed, when the look that shows the block starting over came after it closed", async () => {
-    const asked: Array<number | undefined> = []
-    const client = startingOverClient(
-      Effect.succeed({ ...startingOver, sequence: 6 }),
-      atMostTen(asked, ({ after }) => Effect.succeed(pageOf(after ?? 0))),
-    )
-    const report = await caseReport(CLOUD, "cloud", client, still)
-    expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
-      ["cloud", "idle", CLOSED],
-    ])
-    expect(asked).toEqual([6])
-  })
-
-  it("did not run after 30 seconds of the block starting over, if every event that moves it leaves it starting over", async () => {
-    let now = 0
-    let sequence = 5
-    const reads: Array<number | undefined> = []
-    const client = startingOverClient(
-      Effect.sync(() => ({ ...startingOver, sequence })),
-      ({ after }) =>
-        Effect.sync(() => {
-          reads.push(after)
-          now += 1000
-          sequence += 1
-          return pageOf(sequence, [
-            sequence,
-            { _tag: "BlockStatusChanged", block: "cloud", status: { _tag: "Idle" } },
-          ])
-        }).pipe(
-          Effect.flatMap((page) =>
-            reads.length > 40
-              ? Effect.die("ReadEvents was sent more than 40 times")
-              : Effect.succeed(page),
-          ),
-        ),
-    )
-    const report = await caseReport(
-      CLOUD,
-      "cloud",
-      client,
-      clockOf(
-        () => BigInt(now) * 1_000_000n,
-        () => Effect.never,
-      ),
-    )
-    expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
-      ["cloud", "idle", "Expected success, got idle: The block did not run."],
-    ])
-    expect({ now, reads: reads.length }).toEqual({ now: 30_000, reads: 30 })
-  })
-
-  it("reads on, page after page, past other blocks' events to the one that moves its block", async () => {
-    const signedIn = { _tag: "Ready", identity, source: "env" }
-    const ready = { ...viewOf(signedIn, { _tag: "Done", outcome: "success" }), sequence: 8 }
-    let moved = false
-    const asked: Array<number | undefined> = []
-    const deploy = (sequence: number) =>
-      [
-        sequence,
-        { _tag: "BlockStatusChanged", block: "deploy", status: { _tag: "Running" } },
-      ] as const
-    const client = startingOverClient(
-      Effect.sync(() => (moved ? ready : startingOver)),
-      atMostTen(asked, ({ after }) => {
-        if (after === 5) return Effect.succeed(pageOf(6, deploy(6)))
-        if (after !== 6) return Effect.never
-        moved = true
-        return Effect.succeed(
-          pageOf(8, deploy(7), [8, { _tag: "CredentialChanged", block: "cloud", state: signedIn }]),
-        )
-      }),
-    )
-    const report = await caseReport(CLOUD, "cloud", client, still)
-    expect(report.steps.map((step) => [step.block, step.actual])).toEqual([["cloud", "success"]])
-    expect(asked).toEqual([5, 6])
-  })
-
-  it("ends at once on Ctrl-C or SIGTERM while it waits on the engine's events, and stops reading them", async () => {
+  it("ends at once on Ctrl-C or SIGTERM while the block starts over", async () => {
     const stop = Effect.runSync(Deferred.make<void>())
-    let interrupted = false
-    const client = startingOverClient(Effect.succeed(startingOver), () =>
-      Deferred.succeed(stop, undefined).pipe(
-        Effect.andThen(Effect.never),
-        Effect.onInterrupt(() =>
-          Effect.sync(() => {
-            interrupted = true
-          }),
-        ),
-      ),
+    const client = startingOverClient(() =>
+      Effect.andThen(Deferred.succeed(stop, undefined), Effect.never),
     )
-    const report = await caseReport(CLOUD, "cloud", client, still, stop)
+    const still = clockOf(
+      () => 0n,
+      () => Effect.never,
+    )
+    const report = await caseReport('<CloudLogin id="cloud" />', "cloud", client, still, stop)
     expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
       ["cloud", "idle", "Expected success, got idle: The block did not run."],
     ])
-    expect(interrupted).toBe(true)
   })
 
-  it("did not run after 30 seconds of the block starting over, if the engine logs nothing that moves it", async () => {
+  it("did not run after 30 seconds of the block starting over", async () => {
     let now = 0
-    const client = startingOverClient(Effect.succeed(startingOver), ({ after, timeoutMillis }) =>
+    const client = startingOverClient(({ timeoutMillis }) =>
       Effect.sync(() => {
         now += timeoutMillis ?? 0
-        return pageOf(after ?? 0)
+        return { block: startingOver, timedOut: true }
       }),
     )
-    const report = await caseReport(
-      CLOUD,
-      "cloud",
-      client,
-      clockOf(
-        () => BigInt(now) * 1_000_000n,
-        () => Effect.never,
-      ),
+    const clock = clockOf(
+      () => BigInt(now) * 1_000_000n,
+      () => Effect.never,
     )
+    const report = await caseReport('<CloudLogin id="cloud" />', "cloud", client, clock)
     expect(now).toBe(30_000)
     expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
       ["cloud", "idle", "Expected success, got idle: The block did not run."],
@@ -1223,7 +1036,6 @@ describe("a test case the engine's answer ends", () => {
     CancelBlock: unsent("CancelBlock"),
     GetOutputs: unsent("GetOutputs"),
     ActOnCredential: unsent("ActOnCredential"),
-    ReadEvents: unsent("ReadEvents"),
     ...commands,
   })
 
