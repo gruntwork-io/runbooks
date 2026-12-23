@@ -217,6 +217,8 @@ Earlier versions ran a test file's `cleanup` steps and `script` assertions, wrot
 
 Earlier versions named the Azure tenants a `<Command>`'s or `<Check>`'s script needs in `azureTenants`, beside the `azureAuthId` that named the sign-in. Now the names go beside the sign-in's id, in `envFrom`. `azureTenants` is a configuration error that gives the `envFrom` to write. A `<Finish>`, `<Prerequisites>`, `<GitClone>` or pull request block gives it too, where earlier versions ignored the prop.
 
+A runbook that names tenants can't work in both versions: v0.35.0 has no `envFrom`, and this version refuses `azureTenants`. Change it once the people who run it have this version.
+
 ```mdx
 {/* Earlier */}
 <Command id="create" azureAuthId="azure" azureTenants={["landing zone", "billing"]} path="scripts/create-subscriptions.sh" />
