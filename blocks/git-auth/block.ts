@@ -137,7 +137,8 @@ const tokenVariables = (provider: GitProvider, host: string | undefined): string
 
 const loginCommand = (provider: GitProvider, host: string | undefined): string => {
   const own = ownHost(provider, host)
-  return `${provider === "github" ? "gh" : "glab"} auth login${own === undefined ? "" : ` --hostname ${own}`}`
+  const at = own !== undefined && isSafeShellWord(own) ? ` --hostname ${shellWord(own)}` : ""
+  return `${provider === "github" ? "gh" : "glab"} auth login${at}`
 }
 
 const autoQuestion = (provider: GitProvider, host: string | undefined, reload = false) => {
