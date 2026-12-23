@@ -7,6 +7,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  statSync,
   writeFileSync,
 } from "node:fs"
 import path from "node:path"
@@ -503,6 +504,38 @@ exec sleep 300
       expect({ round, left: run.folders() }).toEqual({ round, left: [] })
     }
   }, 120_000)
+
+  it("leaves no copy of the runbook's folder that its script made read-only, and leaves alone what a link in it leads to", async () => {
+    const outside = path.join(folder.path, "outside")
+    mkdirSync(outside)
+    writeFileSync(path.join(outside, "kept"), "kept")
+    chmodSync(outside, 0o555)
+    const run = launch("command/testdata/stop", folder.path, (runbook) =>
+      writeFileSync(
+        path.join(runbook, "scripts/sleeps.sh"),
+        `#!/bin/bash
+trap "" INT TERM
+ln -s "${outside}" "$RUNBOOK_SOURCE_FILES/scripts/out"
+chmod -R a-w "$RUNBOOK_SOURCE_FILES"
+echo $$ > "$PIDS_FILE"
+sleep 300
+`,
+      ),
+    )
+    try {
+      await until("the script", () => run.held().length === 1)
+      expect(run.folders().filter(startsWith("runbooks-command-"))).toHaveLength(1)
+      run.cli.kill("SIGINT")
+      await until("the first stop", () => run.stderr().includes("Stopping:"))
+      run.cli.kill("SIGINT")
+      expect(await run.exited).toBe(130)
+      expect(run.folders()).toEqual([])
+      expect(statSync(outside).mode & 0o777).toBe(0o555)
+      expect(readdirSync(outside)).toEqual(["kept"])
+    } finally {
+      chmodSync(outside, 0o755)
+    }
+  }, 60_000)
 
   it("leaves no variables and no copy of a template when it is stopped while the template renders", async () => {
     const run = launch("template/testdata/generate", folder.path, (runbook) => {

@@ -1,0 +1,17 @@
+# Runbook source files
+
+A check's script gets `$RUNBOOK_SOURCE_FILES` as a command's does: a copy of the runbook's folder, made for its run. A check file runs from its own place in the copy.
+
+`inline` sources `checks/lib.sh`, which no block names.
+
+<Check
+  id="inline"
+  title="Check with a shared helper"
+  command={`set -euo pipefail
+source "$RUNBOOK_SOURCE_FILES/checks/lib.sh"
+healthy`}
+/>
+
+`sibling` runs `checks/healthy.sh`, which finds the helper beside it.
+
+<Check id="sibling" title="Check with a helper beside the check" path="checks/healthy.sh" />

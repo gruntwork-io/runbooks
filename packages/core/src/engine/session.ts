@@ -40,6 +40,7 @@ import type {
   RootedPath,
   Roots,
   RunbookFiles,
+  RunbookFolder,
   RunbookPath,
   RunbookTexts,
   RunEnv,
@@ -109,7 +110,7 @@ import {
 } from "../document/document.ts"
 import type { ContentHash } from "../document/contentHash.ts"
 import type { TreeNode } from "../document/tree.ts"
-import type { FileFact } from "../document/files.ts"
+import { type FileFact, type RunbookFolderRead, sameCopy } from "../document/files.ts"
 import {
   type FillSources,
   fill,
@@ -587,8 +588,8 @@ type Written = Owning | { readonly seeded: ReadonlyArray<string> }
 
 const NOTHING_OWNED: Owned = new Map()
 
-const insideOutput = (file: string, output: string): string | undefined => {
-  const relative = nodePath.relative(output, file)
+const placeIn = (folder: string, file: string): string | undefined => {
+  const relative = nodePath.relative(folder, file)
   return relative === "" ||
     relative === ".." ||
     relative.startsWith(`..${nodePath.sep}`) ||
@@ -602,7 +603,7 @@ const ownedIn = (written: Written | undefined, output: string): Owned => {
   if ("seeded" in written)
     return new Map(
       written.seeded.flatMap((file) => {
-        const at = insideOutput(file, output)
+        const at = placeIn(output, file)
         return at === undefined ? [] : [[at, NO_FILE_HASH] as const]
       }),
     )
@@ -846,9 +847,22 @@ const sameShown = Schema.toEquivalence(ShownView)
 const decodeRunId = Schema.decodeSync(RunId)
 
 const sameFields = Schema.toEquivalence(Schema.Array(FieldView))
+const sameWarnings = Schema.toEquivalence(Schema.Array(ConfigWarning))
 
 const NO_FILES: RunbookTexts = new Map()
 const NO_FILE_BYTES: RunbookFiles = new Map()
+
+export const runbookFolderOf = (
+  read: RunbookFolderRead | undefined,
+  path: string,
+): RunbookFolder | undefined =>
+  read === undefined
+    ? undefined
+    : {
+        path,
+        files: read._tag === "Read" ? Option.some(read.files) : Option.none(),
+        placeOf: (file) => placeIn(path, nodePath.resolve(path, file)),
+      }
 
 const withEnvPrefix = (request: CredentialRequest, prefix: string | undefined): CredentialRequest =>
   prefix === undefined
@@ -2227,6 +2241,7 @@ interface RunAsked {
   readonly upstream: ReadonlyArray<Upstream>
   readonly answer: Answer | undefined
   readonly nextFilesVersion: NextFilesVersion | undefined
+  readonly copy: number | undefined
   readonly fails?: TaskFailed
 }
 
@@ -2478,11 +2493,16 @@ export interface Session {
   readonly filesChanged: (
     facts: ReadonlyMap<RunbookPath, FileFact>,
   ) => Effect.Effect<void, UnknownSession>
+  /** Only the session's watcher calls this: it takes a fresh read of the runbook's folder, for the copy scripts get, and reloads nothing else. */
+  readonly reloadFolder: (
+    folder: Effect.Effect<RunbookFolderRead>,
+  ) => Effect.Effect<void, UnknownSession>
   readonly unwatched: (message: string) => Effect.Effect<void, UnknownSession>
   readonly saveReview: (saved: SavedReview) => Effect.Effect<void>
   readonly reloadFiles: (
     block: BlockId,
     hash: ContentHash,
+    folder: Effect.Effect<RunbookFolderRead>,
   ) => Effect.Effect<ReloadFilesResult, UnknownSession | UnknownBlock>
   readonly waitForBlock: (
     block: BlockId,
@@ -2565,6 +2585,7 @@ const openSession = Effect.fnUntraced(function* (
       session: Session,
       files: () => ReadonlyMap<RunbookPath, FileFact>,
       source: () => string,
+      copied: () => boolean,
     ) => Effect.Effect<void>
   },
   scope: Scope.Closeable,
@@ -2585,6 +2606,10 @@ const openSession = Effect.fnUntraced(function* (
   let document = opening.document
   let texts = options.runbook.texts
   let fileBytes = options.runbook.fileBytes
+  let scriptBlocks = options.runbook.scriptBlocks
+  let folderRead = options.runbook.runbookFolder
+  let runbookFolder = runbookFolderOf(folderRead, roots.runbook)
+  let copyVersion = 0
   let source = options.runbook.source
   let heldFiles = options.runbook.files
   const disk = new Map<RunbookPath, FileFact>()
@@ -4429,6 +4454,7 @@ const openSession = Effect.fnUntraced(function* (
       },
       files: texts.get(slot.index) ?? NO_FILES,
       fileBytes: fileBytes.get(slot.index) ?? NO_FILE_BYTES,
+      ...(runbookFolder === undefined ? {} : { runbookFolder }),
     }
   }
 
@@ -5460,10 +5486,14 @@ const openSession = Effect.fnUntraced(function* (
     }
   }
 
+  const copyFor = (slot: Slot): number | undefined =>
+    scriptBlocks.has(slot.index) ? copyVersion : undefined
+
   const runHolds = (slot: Slot, asked: RunAsked): boolean => {
     const reads = readsOf(slot)
     return (
       runAt(slot.index) === asked.run &&
+      copyFor(slot) === asked.copy &&
       reads.every((read, i) => read === asked.reads[i]) &&
       upstreamOf(slot).every((now, i) => {
         const then = asked.upstream[i]
@@ -5491,6 +5521,7 @@ const openSession = Effect.fnUntraced(function* (
     upstream: upstreamOf(slot),
     answer,
     nextFilesVersion,
+    copy: copyFor(slot),
   })
 
   const unasked = (held: Asking): EngineEvent => {
@@ -6582,6 +6613,14 @@ const openSession = Effect.fnUntraced(function* (
     }
   }
 
+  const takeFolder = (read: RunbookFolderRead | undefined): boolean => {
+    const differs = !sameCopy(folderRead, read)
+    folderRead = read
+    runbookFolder = runbookFolderOf(read, roots.runbook)
+    if (differs) copyVersion += 1
+    return differs
+  }
+
   const takeDocument = (
     next: ParsedRunbook,
     by: ReloadBy | "person",
@@ -6592,10 +6631,21 @@ const openSession = Effect.fnUntraced(function* (
         if (
           next.document.hash.combined === document.hash.combined &&
           sameFiles(next.files, heldFiles)
-        )
+        ) {
+          const copyChanged = takeFolder(next.runbookFolder)
+          const warned = !sameWarnings(next.document.warnings, document.warnings)
+          if (copyChanged || warned)
+            yield* update((emit) => {
+              if (!warned) return
+              document = { ...document, warnings: next.document.warnings }
+              documentView = { ...documentView, warnings: next.document.warnings }
+              emit({ _tag: "DocumentChanged", hash: document.hash.combined })
+            })
           return { _tag: "Unchanged" } as const
+        }
         const [first, ...rest] = runningIds()
         if (first !== undefined) return { _tag: "Running", blocks: [first, ...rest] } as const
+        takeFolder(next.runbookFolder)
         const sizesBefore = storeSizes()
         const hashChanged = next.document.hash.combined !== document.hash.combined
 
@@ -6681,6 +6731,7 @@ const openSession = Effect.fnUntraced(function* (
           document = read.document
           texts = next.texts
           fileBytes = next.fileBytes
+          scriptBlocks = next.scriptBlocks
           documentView = documentViewOf(read.document, read.props, next.texts)
           authoredTicks = authoredTicksOf(documentView)
           slots = nextSlots
@@ -6726,8 +6777,10 @@ const openSession = Effect.fnUntraced(function* (
   const parseHeld = (
     text: string,
     files: ReadonlyMap<RunbookPath, FileFact>,
+    folder: RunbookFolderRead | undefined,
   ): Effect.Effect<ParsedRunbook> => {
-    const next = startParse(text, registry, { file: document.file, appVersion }).finish(files)
+    const started = startParse(text, registry, { file: document.file, appVersion })
+    const next = started.finish(files, started.readsFolder ? folder : undefined)
     return next._tag === "Parsed"
       ? Effect.succeed(next)
       : bugInRunbooks(
@@ -6756,6 +6809,7 @@ const openSession = Effect.fnUntraced(function* (
               new Map(
                 Array.from(read.files, ([named, fact]) => [named, heldFiles.get(named) ?? fact]),
               ),
+              folderRead ?? read.runbookFolder,
             )
       const taken = yield* takeDocument(next, by)
       if (taken._tag === "Running") reloadHold = { _tag: "Waiting", read, files, by }
@@ -7046,6 +7100,31 @@ const openSession = Effect.fnUntraced(function* (
         ),
       ),
 
+    reloadFolder: (folder) =>
+      lock.withPermit(
+        Effect.andThen(
+          notClosing,
+          Effect.suspend(() =>
+            folderRead === undefined
+              ? Effect.void
+              : Effect.flatMap(folder, (read) =>
+                  Effect.gen(function* () {
+                    const waiting = reloadHold
+                    if (waiting?._tag === "Waiting")
+                      reloadHold = {
+                        ...waiting,
+                        read: yield* parseHeld(waiting.read.source, waiting.read.files, read),
+                      }
+                    yield* takeDocument(
+                      yield* parseHeld(source, new Map(heldFiles), read),
+                      "watcher",
+                    )
+                  }),
+                ),
+          ),
+        ),
+      ),
+
     unwatched: (message) =>
       lock.withPermit(
         Effect.andThen(
@@ -7063,7 +7142,7 @@ const openSession = Effect.fnUntraced(function* (
         return persist
       }),
 
-    reloadFiles: (block, hash) =>
+    reloadFiles: (block, hash, folder) =>
       lock.withPermit(
         Effect.gen(function* () {
           yield* notClosing
@@ -7074,7 +7153,10 @@ const openSession = Effect.fnUntraced(function* (
             const fact = disk.get(named)
             if (fact !== undefined) files.set(named, fact)
           }
-          const taken = yield* takeDocument(yield* parseHeld(source, files), "person")
+          const taken = yield* takeDocument(
+            yield* parseHeld(source, files, folderRead === undefined ? undefined : yield* folder),
+            "person",
+          )
           return taken._tag === "Unchanged" ? ({ _tag: "NotShown" } as const) : taken
         }),
       ),
@@ -7542,7 +7624,8 @@ const openSession = Effect.fnUntraced(function* (
                   const stale =
                     files?._tag === "Changed" ||
                     questionStale ||
-                    (approve && asked._tag === "run" && renderingOwn(slot) !== undefined)
+                    (approve && asked._tag === "run" && renderingOwn(slot) !== undefined) ||
+                    (approve && asked._tag === "run" && asked.copy !== copyFor(slot))
                   if (stale) {
                     emit(withdrawn(held))
                     return "withdrawn" as const
@@ -7655,6 +7738,7 @@ const openSession = Effect.fnUntraced(function* (
         session,
         () => heldFiles,
         () => source,
+        () => folderRead?._tag === "Read",
       ),
       scope,
     )

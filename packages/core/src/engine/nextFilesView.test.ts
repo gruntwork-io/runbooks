@@ -173,6 +173,24 @@ const emit = defineTask({
   instruction: () => [],
 })
 
+/** Runs a script, so a session that holds one copies the runbook's folder. */
+const scripted = defineTask({
+  name: "Scripted",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({ command: Schema.String }),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  scripts: () => [{ _tag: "Prop", prop: "command" } as const],
+  scriptLanguage: () => "bash",
+  provides: ["run"],
+  effects: ["process"],
+  outputs: () => ({}),
+  run: () => Stream.empty,
+  instruction: () => [],
+})
+
 const envWriter = defineTask({ ...writer, name: "EnvWriter", effects: ["files", "process"] })
 
 const destWriter = defineTask({
@@ -244,6 +262,7 @@ const REGISTRY = {
   ReachLogin: reachLogin,
   Writer: writer,
   EnvWriter: envWriter,
+  Scripted: scripted,
   DestWriter: destWriter,
   Unplaced: unplaced,
   Emit: emit,
@@ -1382,6 +1401,87 @@ describe("a task's next files", () => {
         )
       })
     })
+  })
+})
+
+describe("a reload that takes a changed helper file, beside a block that runs a script", () => {
+  const WITH_SCRIPT = [RUNBOOK_TEXT, '<Scripted id="script" command="cat lib.sh" />'].join("\n\n")
+
+  /** Changes a file no block names, reloads, and says whether the block that runs a script lost its approval. */
+  const helperChanged = (rb: Effect.Success<ReturnType<typeof opened>>) =>
+    Effect.gen(function* () {
+      const engine = yield* Engine
+      const fs = yield* FileSystem
+      const script = { session: rb.session, block: blockId("script") }
+      const waits = Effect.map(engine.getBlock(script), (view) => asTask(view).approval)
+      expect((yield* asAgent(engine.runBlock(script)))._tag).toBe("AwaitingApproval")
+      expect(yield* waits).toBeDefined()
+      yield* fs.writeFile("/rb/lib.sh", "changed\n")
+      expect(yield* rb.reload(WITH_SCRIPT)).toEqual({ _tag: "Unchanged" })
+      return (yield* waits) === undefined
+    })
+
+  const CONFIRMED: SettingsChange = { agentAccess: true, confirmAgentRuns: true }
+
+  it("withdraws the script's approval and keeps an agent's Accept of next files, whose approving writes them", async () => {
+    await withEngine(
+      WITH_SCRIPT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.start()
+        yield* rb.wait
+        yield* asAgent(rb.confirm)
+        yield* asAgent(rb.set({ main: "two" }))
+        yield* rb.wait
+        const shown = yield* rb.getNextFiles
+        const asked = yield* asAgent(rb.start(shown.version))
+        if (asked._tag !== "AwaitingApproval")
+          throw new Error(`Expected an approval: ${asked._tag}`)
+        expect(yield* helperChanged(rb)).toBe(true)
+        expect((yield* rb.approval)?.approval).toBe(asked.approval)
+        expect((yield* rb.getNextFiles).version).toBe(shown.version)
+        yield* rb.resolve(asked.approval, true)
+        yield* rb.wait
+        expect([yield* rb.read("main.txt"), yield* rb.runs]).toEqual(["two\n", 2])
+      }),
+      CONFIRMED,
+    )
+  })
+
+  it("starts no auto-accept, of an agent's change or of a file held for the person", async () => {
+    await withEngine(
+      WITH_SCRIPT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        const settled = Effect.gen(function* () {
+          yield* Effect.sleep("300 millis")
+          yield* rb.wait
+          const next = yield* rb.rendered()
+          return [yield* rb.read("main.txt"), next.total, yield* rb.runs]
+        })
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        yield* rb.write("main.txt", "mine\n")
+        yield* rb.set({ main: "two" })
+        yield* rb.rendered(yield* rb.state)
+        const held = yield* settled
+        expect(held).toEqual(["mine\n", 1, 1])
+        expect(yield* helperChanged(rb)).toBe(true)
+        expect(yield* settled).toEqual(held)
+        yield* rb.write("main.txt", "one\n")
+        const before = yield* rb.state
+        yield* asAgent(rb.confirm)
+        yield* asAgent(rb.set({ main: "three" }))
+        yield* rb.rendered(before)
+        const agents = yield* settled
+        expect(agents).toEqual(["one\n", 1, 1])
+        yield* (yield* FileSystem).writeFile("/rb/lib.sh", "changed again\n")
+        yield* rb.reload(WITH_SCRIPT)
+        expect(yield* settled).toEqual(agents)
+      }),
+      { ...CONFIRMED, autoAccept: true, editedFiles: "ask" },
+    )
   })
 })
 

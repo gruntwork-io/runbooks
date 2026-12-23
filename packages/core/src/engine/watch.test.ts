@@ -8,6 +8,7 @@ import {
   Fiber,
   Layer,
   Logger,
+  Option,
   Queue,
   Schema,
   Stream,
@@ -21,7 +22,7 @@ import {
   type TaskEvent,
   type TaskInput,
 } from "@runbooks/blocks-core/contract"
-import type { FileFact } from "../document/files.ts"
+import { type FileFact, NOT_COPIED } from "../document/files.ts"
 import { FileWatchError, FileWatchLimitError } from "../errors/index.ts"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
@@ -33,7 +34,14 @@ import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { asTask } from "../test-utils/views.ts"
 import { Engine } from "./engine.ts"
-import { Caller, type EventEnvelope, type Origin, SessionId, type WatchMode } from "./protocol.ts"
+import {
+  Caller,
+  type EventEnvelope,
+  type Origin,
+  SessionId,
+  type SettingsChange,
+  type WatchMode,
+} from "./protocol.ts"
 import { WATCH_DEBOUNCE, type Watched, watchSession } from "./watcher.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -62,6 +70,23 @@ const registryWith = (more: Readonly<Record<string, Script>>) => {
       ...TOY_REGISTRY.Run,
       run: (p, input) => scripts[p.command ?? ""]?.(input) ?? Stream.empty,
     }),
+    Copies: defineTask({
+      ...TOY_REGISTRY.Script,
+      name: "Copies",
+      outputs: () => ({ out: { sensitive: false } }),
+      run: (_p, input) =>
+        Stream.make({
+          _tag: "Output",
+          key: "out",
+          value: Option.match(input.runbookFolder?.files ?? Option.none(), {
+            onNone: () => "(no copy)",
+            onSome: (files) => {
+              const lib = files.get("lib.sh")
+              return lib === undefined ? "(no lib.sh)" : new TextDecoder().decode(lib.bytes)
+            },
+          }),
+        }),
+    }),
   }
 }
 
@@ -80,7 +105,11 @@ const FILES = {
 const FOLDERS = ["/rb", "/rb/scripts", "/rb/templates", "/rb/lib"]
 
 interface Watching {
-  readonly calls: Array<{ readonly paths: ReadonlyArray<string>; readonly depth?: number }>
+  readonly calls: Array<{
+    readonly paths: ReadonlyArray<string>
+    readonly depth?: number
+    readonly skipNames?: ReadonlyArray<string>
+  }>
   open: number
   runbookReads: number
   runbookReadsRun: number
@@ -96,11 +125,16 @@ interface Options {
   readonly watch?: WatchMode
   readonly origin?: Origin
   readonly watchFailsWith?: FileWatchError | FileWatchLimitError
+  /** What the watch of the runbook's folder for scripts' copy reports, given what it would. */
+  readonly folderWatch?: (
+    events: ReturnType<FileSystemShape["watch"]>,
+  ) => ReturnType<FileSystemShape["watch"]>
   /** Each event names its file as a file system that ignores case spells it on disk. */
   readonly onDiskCase?: boolean
   readonly runbook?: string
   readonly files?: Readonly<Record<string, string>>
   readonly scripts?: Readonly<Record<string, Script>>
+  readonly settings?: SettingsChange
 }
 
 const withWatch = async <A, E>(
@@ -109,11 +143,13 @@ const withWatch = async <A, E>(
     | ((watching: Watching) => Effect.Effect<A, E, Engine | Caller | FileSystem>),
   {
     watchFailsWith,
+    folderWatch,
     onDiskCase = false,
     origin = "person",
     runbook = RUNBOOK_TEXT,
     files: initial = FILES,
     scripts = {},
+    settings = {},
   }: Options = {},
 ) => {
   const inner = testFileSystem({ [RUNBOOK]: runbook, ...initial }, FOLDERS)
@@ -144,6 +180,7 @@ const withWatch = async <A, E>(
       watching.calls.push({
         paths: [...paths],
         ...(options?.depth === undefined ? {} : { depth: options.depth }),
+        ...(options?.skipNames === undefined ? {} : { skipNames: [...options.skipNames] }),
       })
       if (watchFailsWith !== undefined) return Stream.fail(watchFailsWith)
       return Stream.unwrap(
@@ -151,7 +188,10 @@ const withWatch = async <A, E>(
           Effect.orDie(Effect.suspend(() => watching.startingWatch?.(paths) ?? Effect.void)),
           Effect.sync(() => {
             watching.open += 1
-            return inner.watch(paths, options).pipe(
+            const reported = inner.watch(paths, options)
+            const watched =
+              options?.skipNames === undefined ? reported : (folderWatch?.(reported) ?? reported)
+            return watched.pipe(
               Stream.filter((event) => event.type === "ready" || watching.dropping !== true),
               Stream.map((event) =>
                 onDiskCase && event.type !== "ready"
@@ -183,7 +223,7 @@ const withWatch = async <A, E>(
         }),
       ),
       Effect.provide(testCredentialProviders({}, [])),
-      Effect.provide(testSettingsStore()),
+      Effect.provide(testSettingsStore(settings)),
       Effect.provide(makeTestBoilerplate()),
       Effect.provide(makeTestGitClient()),
       Effect.provide(testSessionStore()),
@@ -1131,6 +1171,528 @@ describe("a session's watcher", () => {
       }),
     )
     expect(result?.files).toMatchObject([{ path: "deploy.sh", change: "modified" }])
+  })
+
+  describe("the runbook's folder, copied for scripts", () => {
+    const COPIES = '<Copies id="copy" command="cat lib.sh" />'
+    const COPY_FILES = { "/rb/lib.sh": "v1\n" }
+    const FOLDER_WATCH = { paths: ["/rb"], depth: 16, skipNames: [...NOT_COPIED] }
+    const DEPTH_0 = { paths: ["/rb"], depth: 0 }
+    const folderReads = (watching: Watching) =>
+      watching.reads.filter((file) => file === "/rb/lib.sh").length
+
+    it("in `runbookAndFiles`, is watched 16 deep without the folders a copy leaves out, beside the folder's depth-0 watch", async () => {
+      const { watching } = await withWatch(opened("runbookAndFiles"), {
+        runbook: runbookOf(COPIES, '<Run id="deploy" command="deploy" path="deploy.sh" />'),
+        files: { ...COPY_FILES, "/rb/deploy.sh": "echo deploy\n" },
+      })
+      expect(watching.calls).toEqual([DEPTH_0, FOLDER_WATCH])
+    })
+
+    it("is watched beside the folder of a script file in a folder a copy leaves out", async () => {
+      const { watching } = await withWatch(opened("runbookAndFiles"), {
+        runbook: runbookOf(
+          COPIES,
+          '<Run id="deploy" command="deploy" path="node_modules/pkg/deploy.sh" />',
+        ),
+        files: { ...COPY_FILES, "/rb/node_modules/pkg/deploy.sh": "echo deploy\n" },
+      })
+      expect(watching.calls).toEqual([
+        { paths: ["/rb", "/rb/node_modules/pkg"], depth: 0 },
+        FOLDER_WATCH,
+      ])
+    })
+
+    it("is read once as its watch starts, so a save made while it started reaches the next run", async () => {
+      const { result } = await withWatch(
+        (watched) =>
+          Effect.gen(function* () {
+            const files = yield* FileSystem
+            watched.startingWatch = (paths) =>
+              paths.includes("/rb") ? files.writeFile("/rb/lib.sh", "v2\n") : Effect.void
+            const rb = yield* opened("runbookAndFiles")
+            delete watched.startingWatch
+            yield* rb.trust
+            yield* tick(DEBOUNCE)
+            return ranWith(asTask((yield* rb.run("copy")).block))
+          }),
+        { runbook: COPIES, files: COPY_FILES },
+      )
+      expect(result).toEqual({ _tag: "Shown", value: "v2\n" })
+    })
+
+    it("is read again once for a burst of saves of files no block names, which the next run gets, reloading nothing else", async () => {
+      const { result, watching } = await withWatch(
+        (watched) =>
+          Effect.gen(function* () {
+            const rb = yield* opened("runbookAndFiles")
+            yield* rb.trust
+            yield* tick(DEBOUNCE)
+            const before = ranWith(asTask((yield* rb.run("copy")).block))
+            const reads = folderReads(watched)
+            const runbookReads = watched.runbookReads
+            yield* rb.write("/rb/lib.sh", "v2\n")
+            yield* rb.write("/rb/notes.txt", "a note\n")
+            yield* rb.write("/rb/lib/helper.sh", "echo helper\n")
+            yield* tick(DEBOUNCE)
+            const after = ranWith(asTask((yield* rb.run("copy")).block))
+            const session = yield* rb.session
+            yield* rb.close
+            return {
+              before,
+              after,
+              reread: folderReads(watched) - reads,
+              runbookReread: watched.runbookReads - runbookReads,
+              trusted: session.trust.trusted,
+              logged: yield* rb.logged,
+            }
+          }),
+        { runbook: COPIES, files: COPY_FILES },
+      )
+      expect(result.before).toEqual({ _tag: "Shown", value: "v1\n" })
+      expect(result.after).toEqual({ _tag: "Shown", value: "v2\n" })
+      expect(result.reread).toBe(1)
+      expect(result.runbookReread).toBe(0)
+      expect(result.trusted).toBe(true)
+      expect(result.logged.filter((tag) => tag === "DocumentChanged")).toEqual([])
+      expect(result.logged.filter((tag) => tag === "TrustChanged")).toHaveLength(1)
+      expect(watching.calls).toEqual([DEPTH_0, FOLDER_WATCH])
+    })
+
+    it("is not read again for a save under a folder a copy leaves out, nor for a save of a file a block names, which shows as before", async () => {
+      const { result } = await withWatch(
+        (watched) =>
+          Effect.gen(function* () {
+            const rb = yield* opened("runbookAndFiles")
+            yield* rb.trust
+            yield* tick(DEBOUNCE)
+            const reads = folderReads(watched)
+            yield* rb.write("/rb/node_modules/pkg/index.js", "skipped\n")
+            yield* rb.write("/rb/lib/.git/HEAD", "skipped\n")
+            yield* rb.write("/rb/scripts/.venv/bin/python", "skipped\n")
+            yield* tick(DEBOUNCE)
+            const skipped = folderReads(watched) - reads
+            yield* rb.write("/rb/deploy.sh", "echo deploy v2\n")
+            yield* tick(DEBOUNCE)
+            return {
+              skipped,
+              named: folderReads(watched) - reads,
+              deploy: (yield* rb.block("deploy")).filesOnDisk,
+            }
+          }),
+        {
+          runbook: runbookOf(COPIES, '<Run id="deploy" command="deploy" path="deploy.sh" />'),
+          files: { ...COPY_FILES, "/rb/deploy.sh": "echo deploy\n" },
+        },
+      )
+      expect(result.skipped).toBe(0)
+      expect(result.named).toBe(0)
+      expect(result.deploy?.files).toMatchObject([{ path: "deploy.sh", change: "modified" }])
+    })
+
+    it("is watched only while a block runs a script: from a reload that adds one, until a reload that takes it out", async () => {
+      const { result, watching } = await withWatch(
+        (watched) =>
+          Effect.gen(function* () {
+            const rb = yield* opened("runbookAndFiles")
+            yield* rb.write(RUNBOOK, runbookOf("# Deploy", COPIES))
+            yield* tick(DEBOUNCE)
+            const added = watched.open
+            yield* rb.write(RUNBOOK, "# Deploy\n\nNo scripts now.")
+            yield* tick(DEBOUNCE)
+            return { added, removed: watched.open }
+          }),
+        { runbook: "# Deploy", files: COPY_FILES },
+      )
+      expect(watching.calls).toEqual([DEPTH_0, DEPTH_0, FOLDER_WATCH, DEPTH_0])
+      expect(result).toEqual({ added: 2, removed: 1 })
+    })
+
+    it("keeps a save in the folder made while a reload of the runbook waits for a run: a run in the wait reads it, and so does the next once the reload applies", async () => {
+      const held = gate()
+      const text = runbookOf(COPIES, '<Run id="wait" command="wait" />')
+      const { result } = await withWatch(
+        Effect.gen(function* () {
+          const rb = yield* opened("runbookAndFiles")
+          yield* rb.trust
+          yield* tick(DEBOUNCE)
+          yield* rb.start("wait")
+          yield* Deferred.await(held.taken)
+          yield* rb.write(RUNBOOK, `${text}\n\nChanged.`)
+          yield* tick(DEBOUNCE)
+          const waiting = (yield* rb.session).reloadHeld?._tag
+          yield* rb.write("/rb/lib.sh", "v2\n")
+          yield* tick(DEBOUNCE)
+          const during = ranWith(asTask((yield* rb.run("copy")).block))
+          yield* Deferred.succeed(held.open, undefined)
+          yield* settle
+          yield* tick(DEBOUNCE)
+          const applied = (yield* rb.session).reloadHeld === undefined
+          yield* rb.trust
+          const after = ranWith(asTask((yield* rb.run("copy")).block))
+          return { waiting, during, applied, after }
+        }),
+        { runbook: text, files: COPY_FILES, scripts: { wait: held.script } },
+      )
+      expect(result).toEqual({
+        waiting: "Running",
+        during: { _tag: "Shown", value: "v2\n" },
+        applied: true,
+        after: { _tag: "Shown", value: "v2\n" },
+      })
+    })
+
+    it("withdraws an agent's run that waits for approval when a save changes a helper, with no reload and no run, and keeps it when the save changes nothing, or only a .DS_Store", async () => {
+      const askedThenSaved = (text: string, file = "/rb/lib.sh") =>
+        withWatch(
+          Effect.gen(function* () {
+            const engine = yield* Engine
+            const rb = yield* opened("runbookAndFiles")
+            yield* rb.trust
+            yield* tick(DEBOUNCE)
+            const asked = yield* Effect.provideService(rb.start("copy"), Caller, {
+              origin: "agent",
+            })
+            if (asked._tag !== "AwaitingApproval") throw new Error(JSON.stringify(asked))
+            const recording = yield* Effect.forkChild(
+              Stream.runCollect(engine.events({ session: rb.view.session })),
+            )
+            yield* rb.write(file, text)
+            yield* tick(DEBOUNCE)
+            const waits = asTask(yield* rb.block("copy")).approval?.approval === asked.approval
+            const answered = yield* Effect.result(
+              engine.resolveApproval({
+                session: rb.view.session,
+                approval: asked.approval,
+                approve: true,
+              }),
+            )
+            yield* settle
+            const { trusted } = (yield* rb.session).trust
+            const out = ranWith(asTask(yield* rb.block("copy")))
+            yield* rb.close
+            const events: ReadonlyArray<EventEnvelope> = yield* Fiber.join(recording)
+            return {
+              waits,
+              answered: answered._tag,
+              resolved: events.flatMap(({ event }) =>
+                event._tag === "ApprovalResolved" ? [event.approved] : [],
+              ),
+              reloaded: events.some(({ event }) => event._tag === "DocumentChanged"),
+              trusted,
+              out,
+            }
+          }),
+          { runbook: COPIES, files: COPY_FILES, settings: { agentAccess: true } },
+        )
+      expect((await askedThenSaved("v2\n")).result).toEqual({
+        waits: false,
+        answered: "Failure",
+        resolved: [false],
+        reloaded: false,
+        trusted: true,
+        out: undefined,
+      })
+      for (const same of [
+        await askedThenSaved("v1\n"),
+        await askedThenSaved("finder\n", "/rb/.DS_Store"),
+        await askedThenSaved("finder\n", "/rb/lib/.DS_Store"),
+      ])
+        expect(same.result).toEqual({
+          waits: true,
+          answered: "Success",
+          resolved: [true],
+          reloaded: false,
+          trusted: true,
+          out: { _tag: "Shown", value: "v1\n" },
+        })
+    })
+
+    it("starts nothing for an approval given while a save of a helper is being read, and withdraws it", async () => {
+      const { result } = await withWatch(
+        (watched) =>
+          Effect.gen(function* () {
+            const engine = yield* Engine
+            const rb = yield* opened("runbookAndFiles")
+            yield* rb.trust
+            yield* tick(DEBOUNCE)
+            const asked = yield* Effect.provideService(rb.start("copy"), Caller, {
+              origin: "agent",
+            })
+            if (asked._tag !== "AwaitingApproval") throw new Error(JSON.stringify(asked))
+            const until = Deferred.makeUnsafe<void>()
+            watched.slowRead = { path: "/rb/lib.sh", until }
+            yield* rb.write("/rb/lib.sh", "v2\n")
+            yield* tick(DEBOUNCE)
+            const answering = yield* Effect.forkChild(
+              Effect.result(
+                engine.resolveApproval({
+                  session: rb.view.session,
+                  approval: asked.approval,
+                  approve: true,
+                }),
+              ),
+            )
+            yield* settle
+            const waits = asTask(yield* rb.block("copy")).approval?.approval === asked.approval
+            yield* Deferred.succeed(until, undefined)
+            const answered = yield* Fiber.join(answering)
+            yield* settle
+            const { approval, outputs } = asTask(yield* rb.block("copy"))
+            return { waits, answered: answered._tag, approval, outputs }
+          }),
+        { runbook: COPIES, files: COPY_FILES, settings: { agentAccess: true } },
+      )
+      expect(result).toEqual({
+        waits: true,
+        answered: "Failure",
+        approval: undefined,
+        outputs: {},
+      })
+    })
+
+    it("is watched no further than its depth-0 watch while it is over the limits a copy has", async () => {
+      const { watching } = await withWatch(opened("runbookAndFiles"), {
+        runbook: COPIES,
+        files: {
+          ...COPY_FILES,
+          ...Object.fromEntries(Array.from({ length: 2001 }, (_, i) => [`/rb/lib/f${i}`, "f"])),
+        },
+      })
+      expect(watching.calls).toEqual([{ paths: ["/rb"], depth: 0 }])
+    })
+
+    it("is read no second time for a save its watch reports long after the folder's depth-0 watch does", async () => {
+      const runbook = runbookOf(COPIES, '<Run id="deploy" command="deploy" path="deploy.sh" />')
+      const { result } = await withWatch(
+        (watched) =>
+          Effect.gen(function* () {
+            const rb = yield* opened("runbookAndFiles")
+            yield* tick(SETTLES_IN)
+            yield* tick(DEBOUNCE)
+            const before = folderReads(watched)
+            yield* rb.write("/rb/deploy.sh", "echo deploy v2\n")
+            yield* tick(DEBOUNCE)
+            const shown = (yield* rb.block("deploy")).filesOnDisk
+            yield* tick(2000)
+            const afterNamed = folderReads(watched) - before
+            yield* rb.write(RUNBOOK, `${runbook}\n\nSaved.`)
+            yield* tick(DEBOUNCE)
+            const reloaded = (yield* rb.document).hash !== rb.view.trust.hash
+            const atReload = folderReads(watched) - before
+            yield* tick(2000)
+            yield* rb.close
+            return {
+              shown: shown?.files.map((file) => String(file.path)),
+              afterNamed,
+              reloaded,
+              after: folderReads(watched) - before - atReload,
+              logged: yield* rb.logged,
+            }
+          }),
+        {
+          runbook,
+          files: { ...COPY_FILES, "/rb/deploy.sh": "echo deploy\n" },
+          folderWatch: Stream.tap((event) =>
+            event.type === "ready" ? Effect.void : Effect.sleep(1000),
+          ),
+        },
+      )
+      expect([result.shown, result.afterNamed]).toEqual([["deploy.sh"], 0])
+      expect([result.reloaded, result.after]).toEqual([true, 0])
+      expect(result.logged.filter((tag) => tag === "DocumentChanged")).toHaveLength(1)
+      expect(result.logged.filter((tag) => tag === "FilesOnDiskChanged deploy")).toHaveLength(2)
+    })
+
+    const UNLISTABLE = new FileWatchError({
+      cause: new Error("EACCES: permission denied, watch '/rb/locked'"),
+    })
+    const restUnwatched = (reason: string) =>
+      `Runbooks could not watch the files in /rb that no block names for changes (${reason}), so saving one shows nothing here. Saving the runbook reads them again.`
+
+    it("goes on watching the runbook and its named files when the folder's watch fails at once, says so, and still takes a save made as the watches started", async () => {
+      const runbook = runbookOf(COPIES, '<Run id="deploy" command="deploy" path="deploy.sh" />')
+      let saved = false
+      const { result, watching } = await withWatch(
+        (watched) =>
+          Effect.gen(function* () {
+            const files = yield* FileSystem
+            watched.startingWatch = () =>
+              Effect.suspend(() => {
+                if (saved) return Effect.void
+                saved = true
+                return files.writeFile("/rb/deploy.sh", "echo deploy v2\n")
+              })
+            const rb = yield* opened("runbookAndFiles")
+            yield* tick(DEBOUNCE)
+            const atStart = (yield* rb.block("deploy")).filesOnDisk
+            const { unwatched } = yield* rb.session
+            yield* rb.write("/rb/lib.sh", "v2\n")
+            yield* rb.write(RUNBOOK, `${runbook}\n\nSaved.`)
+            yield* tick(DEBOUNCE)
+            yield* rb.trust
+            const ran = ranWith(asTask((yield* rb.run("copy")).block))
+            const reloaded = (yield* rb.document).hash !== rb.view.trust.hash
+            yield* rb.close
+            return { atStart, unwatched, ran, reloaded }
+          }),
+        {
+          runbook,
+          files: { ...COPY_FILES, "/rb/deploy.sh": "echo deploy\n" },
+          folderWatch: () => Stream.fail(UNLISTABLE),
+        },
+      )
+      expect(result.atStart?.files).toMatchObject([{ path: "deploy.sh", change: "modified" }])
+      expect(result.unwatched).toEqual({
+        message: restUnwatched("EACCES: permission denied, watch '/rb/locked'"),
+      })
+      expect([result.reloaded, result.ran]).toEqual([true, { _tag: "Shown", value: "v2\n" }])
+      expect(watching.calls).toEqual([DEPTH_0, FOLDER_WATCH])
+    })
+
+    it("goes on with the other watches when the folder's watch fails after it was ready, gives Linux's advice for its limit, and doesn't count it ready twice", async () => {
+      const scanning = Deferred.makeUnsafe<void>()
+      const failing = Deferred.makeUnsafe<void, FileWatchLimitError>()
+      const { result } = await withWatch(
+        (watched) =>
+          Effect.gen(function* () {
+            watched.startingWatch = (paths) =>
+              paths.includes("/rb/templates") ? Deferred.await(scanning) : Effect.void
+            const rb = yield* opened("runbookAndFiles")
+            yield* Deferred.fail(failing, PAST_LIMIT)
+            yield* tick(DEBOUNCE)
+            const { unwatched } = yield* rb.session
+            yield* rb.write("/rb/templates/b.txt", "b\n")
+            yield* Deferred.succeed(scanning, undefined)
+            yield* tick(DEBOUNCE)
+            const folder = (yield* rb.block("folder")).filesOnDisk
+            yield* rb.write("/rb/templates/c.txt", "c\n")
+            yield* tick(DEBOUNCE)
+            const later = (yield* rb.block("folder")).filesOnDisk
+            yield* rb.close
+            return { unwatched, folder, later, logged: yield* rb.logged }
+          }),
+        {
+          runbook: runbookOf(COPIES, '<Run id="folder" path="templates" />'),
+          files: { ...COPY_FILES, "/rb/templates/a.txt": "a\n" },
+          folderWatch: Stream.interruptWhen(Deferred.await(failing)),
+        },
+      )
+      expect(result.unwatched).toEqual({
+        message: `${restUnwatched("System limit for number of file watchers reached")} Linux's limit on file watches was reached: raise fs.inotify.max_user_watches, then open the runbook again.`,
+      })
+      expect(result.folder?.files).toMatchObject([{ path: "templates/b.txt" }])
+      expect(result.later?.files).toHaveLength(2)
+      expect(result.logged.filter((tag) => tag === "Unwatched")).toHaveLength(1)
+    })
+
+    it("does not try the folder's watch again once it failed, when a reload changes what is watched", async () => {
+      const { result, watching } = await withWatch(
+        Effect.gen(function* () {
+          const rb = yield* opened("runbookAndFiles")
+          yield* rb.write(RUNBOOK, runbookOf(COPIES, '<Run id="deploy" path="lib/deploy.sh" />'))
+          yield* tick(DEBOUNCE)
+          yield* rb.write("/rb/lib/deploy.sh", "echo deploy v2\n")
+          yield* tick(DEBOUNCE)
+          return (yield* rb.block("deploy")).filesOnDisk
+        }),
+        {
+          runbook: COPIES,
+          files: { ...COPY_FILES, "/rb/lib/deploy.sh": "echo deploy\n" },
+          folderWatch: () => Stream.fail(UNLISTABLE),
+        },
+      )
+      expect(result?.files).toMatchObject([{ path: "lib/deploy.sh", change: "modified" }])
+      expect(watching.calls).toEqual([
+        DEPTH_0,
+        FOLDER_WATCH,
+        { paths: ["/rb", "/rb/lib"], depth: 0 },
+      ])
+    })
+
+    it("is not watched in `notice` or `runbook`", async () => {
+      for (const watch of ["notice", "runbook"] as const) {
+        const { watching } = await withWatch(opened(watch), { runbook: COPIES, files: COPY_FILES })
+        expect(watching.calls).toEqual([{ paths: ["/rb"], depth: 0 }])
+      }
+    })
+
+    it("is read once more a second after its watch is ready, so a save that the watch didn't report reaches the next run", async () => {
+      const { result } = await withWatch(
+        (watched) =>
+          Effect.gen(function* () {
+            const rb = yield* opened("runbookAndFiles")
+            yield* rb.trust
+            yield* tick(DEBOUNCE)
+            watched.dropping = true
+            yield* rb.write("/rb/lib.sh", "v2\n")
+            yield* settle
+            watched.dropping = false
+            yield* tick(SETTLES_IN)
+            yield* tick(DEBOUNCE)
+            return ranWith(asTask((yield* rb.run("copy")).block))
+          }),
+        { runbook: COPIES, files: COPY_FILES },
+      )
+      expect(result).toEqual({ _tag: "Shown", value: "v2\n" })
+    })
+
+    it("keeps an agent's run that waits for approval at that second read when nothing changed, and withdraws it for an unreported save", async () => {
+      const waitsAfter = async (save: boolean) => {
+        const { result } = await withWatch(
+          (watched) =>
+            Effect.gen(function* () {
+              const rb = yield* opened("runbookAndFiles")
+              yield* rb.trust
+              yield* tick(DEBOUNCE)
+              const asked = yield* Effect.provideService(rb.start("copy"), Caller, {
+                origin: "agent",
+              })
+              if (asked._tag !== "AwaitingApproval") throw new Error(JSON.stringify(asked))
+              const before = folderReads(watched)
+              if (save) {
+                watched.dropping = true
+                yield* rb.write("/rb/lib.sh", "v2\n")
+                yield* settle
+                watched.dropping = false
+              }
+              yield* tick(SETTLES_IN)
+              yield* tick(DEBOUNCE)
+              return {
+                reads: folderReads(watched) - before,
+                waits: asTask(yield* rb.block("copy")).approval?.approval === asked.approval,
+              }
+            }),
+          { runbook: COPIES, files: COPY_FILES, settings: { agentAccess: true } },
+        )
+        return result
+      }
+      expect(await waitsAfter(false)).toEqual({ reads: 1, waits: true })
+      expect(await waitsAfter(true)).toEqual({ reads: 1, waits: false })
+    })
+
+    it("may fail at its start, and a named file saved unreported just after shows all the same", async () => {
+      const { result } = await withWatch(
+        (watched) =>
+          Effect.gen(function* () {
+            const rb = yield* opened("runbookAndFiles")
+            yield* tick(DEBOUNCE)
+            watched.dropping = true
+            yield* rb.write("/rb/deploy.sh", "echo deploy v2\n")
+            yield* settle
+            watched.dropping = false
+            yield* tick(SETTLES_IN)
+            yield* tick(DEBOUNCE)
+            return (yield* rb.block("deploy")).filesOnDisk
+          }),
+        {
+          runbook: runbookOf(COPIES, '<Run id="deploy" command="deploy" path="deploy.sh" />'),
+          files: { ...COPY_FILES, "/rb/deploy.sh": "echo deploy\n" },
+          folderWatch: () => Stream.fail(PAST_LIMIT),
+        },
+      )
+      expect(result?.files).toMatchObject([{ path: "deploy.sh", change: "modified" }])
+    })
   })
 
   it("closes its watches when the session closes", async () => {
