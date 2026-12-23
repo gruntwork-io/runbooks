@@ -32,7 +32,7 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
-import { asTask } from "../test-utils/views.ts"
+import { asTask, statusOf } from "../test-utils/views.ts"
 import { Engine } from "./engine.ts"
 import {
   Caller,
@@ -116,6 +116,12 @@ interface Watching {
   runbookReadsRun: number
   readonly reads: Array<string>
   slowRead?: { readonly path: string; readonly until: Deferred.Deferred<void> }
+  /** The next read of `path` answers with what the file held as it began, once `open`. */
+  heldRead?: {
+    readonly path: string
+    readonly taken: Deferred.Deferred<void>
+    readonly open: Deferred.Deferred<void>
+  }
   /** Runs as each watch starts: a save it makes goes unreported, as one made while a watch scans may. */
   startingWatch?: (paths: ReadonlyArray<string>) => Effect.Effect<void, unknown>
   /** While true, no watch reports a change, as macOS may just after a watch is ready. */
@@ -162,13 +168,24 @@ const withWatch = async <A, E>(
     runbookReadsRun: 0,
     reads: [],
   }
+  const heldAt = <Read, Fault>(
+    file: string,
+    read: Effect.Effect<Read, Fault>,
+  ): Effect.Effect<Read, Fault> => {
+    const held = watching.heldRead
+    if (held?.path !== file) return read
+    delete watching.heldRead
+    return Effect.tap(read, () =>
+      Effect.andThen(Deferred.succeed(held.taken, undefined), Deferred.await(held.open)),
+    )
+  }
   const files: FileSystemShape = {
     ...inner,
     readFileUpTo: (file, maxBytes) => {
       if (file === RUNBOOK) watching.runbookReads += 1
       return Effect.suspend(() => {
         if (file === RUNBOOK) watching.runbookReadsRun += 1
-        return inner.readFileUpTo(file, maxBytes)
+        return heldAt(file, inner.readFileUpTo(file, maxBytes))
       })
     },
     readFileBuffer: (file) => {
@@ -176,7 +193,7 @@ const withWatch = async <A, E>(
       const slow = watching.slowRead
       return slow?.path === file
         ? Effect.andThen(Deferred.await(slow.until), inner.readFileBuffer(file))
-        : inner.readFileBuffer(file)
+        : heldAt(file, inner.readFileBuffer(file))
     },
     watch: (paths, options) => {
       watching.calls.push({
@@ -385,7 +402,7 @@ const watchingByHand = (
         const byHand: Watched = {
           runbook: RUNBOOK,
           files: () => named,
-          source: () => "",
+          lastRead: () => "",
           sequence: () => last,
           events: () => Stream.fromQueue(events),
           filesChanged: () => Effect.void,
@@ -720,7 +737,7 @@ describe("a session's watcher", () => {
     expect(result.deploy?.files).toMatchObject([{ path: "deploy.sh", change: "modified" }])
     expect(result.nested?.files).toMatchObject([{ path: "scripts/nested.sh" }])
     expect(result.logged.filter((tag) => tag === "DocumentChanged")).toHaveLength(1)
-    expect(watching.runbookReads).toBe(3)
+    expect(watching.runbookReads).toBe(2)
     expect(watching.calls).toHaveLength(2)
   })
 
@@ -820,7 +837,7 @@ describe("a session's watcher", () => {
     expect(result.deploy).toBeUndefined()
     expect(result.nested?.files).toMatchObject([{ path: "scripts/nested.sh" }])
     expect(result.logged.filter((tag) => tag === "DocumentChanged")).toHaveLength(1)
-    expect(watching.runbookReads).toBe(3)
+    expect(watching.runbookReads).toBe(2)
   })
 
   it("shows a named file saved with a runbook the session refuses, and holds the runbook back", async () => {
@@ -1915,6 +1932,256 @@ describe("a session's watcher", () => {
         },
       )
       expect(result?.files).toMatchObject([{ path: "deploy.sh", change: "modified" }])
+    })
+  })
+
+  describe("beside a View > Reload", () => {
+    const WAITS = runbookOf(
+      '<Run id="deploy" command="deploy" path="deploy.sh" outputs={["out"]} />',
+      '<Run id="wait" command="wait" />',
+    )
+    const CHANGED = `${WAITS}\n\nChanged.`
+    const BROKEN = `${WAITS}\n\n<div title="unclosed"`
+    const DEPLOY = { "/rb/deploy.sh": "echo deploy\n" }
+    const COPIES = '<Copies id="copy" command="cat lib.sh" />'
+
+    const heldRead = (file: string) => ({
+      path: file,
+      taken: Deferred.makeUnsafe<void>(),
+      open: Deferred.makeUnsafe<void>(),
+    })
+
+    const reread = (session: SessionId) =>
+      Effect.flatMap(Engine, (engine) => engine.reloadRunbook(session, "read", "reread"))
+
+    it("keeps a View > Reload that waits, or found errors, when a slower read of an older save ends after it, so the runbook it read asks for trust again", async () => {
+      const racing = async (waitsFor: "run" | "fix") => {
+        const run = gate()
+        const { result } = await withWatch(
+          (watched) =>
+            Effect.gen(function* () {
+              const rb = yield* opened("runbookAndFiles")
+              yield* rb.trust
+              yield* tick(DEBOUNCE)
+              yield* tick(SETTLES_IN)
+              if (waitsFor === "run") {
+                yield* rb.start("wait")
+                yield* Deferred.await(run.taken)
+              }
+              const slow = heldRead(RUNBOOK)
+              watched.heldRead = slow
+              yield* rb.write(RUNBOOK, WAITS)
+              yield* tick(DEBOUNCE)
+              yield* Deferred.await(slow.taken)
+              yield* rb.write(RUNBOOK, waitsFor === "run" ? CHANGED : BROKEN)
+              const asked = yield* Effect.forkChild(reread(rb.view.session))
+              yield* settle
+              yield* Deferred.succeed(slow.open, undefined)
+              const answered = (yield* Fiber.join(asked))._tag
+              if (waitsFor === "fix") yield* rb.write(RUNBOOK, CHANGED)
+              yield* tick(DEBOUNCE)
+              yield* Deferred.succeed(run.open, undefined)
+              yield* settle
+              const { trust } = yield* rb.session
+              return {
+                answered,
+                trusted: trust.trusted,
+                changed: trust.hash !== rb.view.trust.hash,
+              }
+            }),
+          { runbook: WAITS, files: DEPLOY, scripts: { wait: run.script } },
+        )
+        return result
+      }
+      expect(await racing("run")).toEqual({ answered: "Running", trusted: false, changed: true })
+      expect(await racing("fix")).toEqual({ answered: "Invalid", trusted: false, changed: true })
+    })
+
+    it("stops a run, denies an approval and closes the session while a read never ends, and then answers a View > Reload that waits for it", async () => {
+      const LIB = "/rb/lib.sh"
+      const run = gate()
+      const hanging = async (file: string, save: string, asker: "watcher" | "person") => {
+        const { result, watching } = await withWatch(
+          (watched) =>
+            Effect.gen(function* () {
+              const engine = yield* Engine
+              const rb = yield* opened("runbookAndFiles")
+              const { session } = rb.view
+              yield* rb.trust
+              yield* tick(DEBOUNCE)
+              yield* tick(SETTLES_IN)
+              yield* rb.start("wait")
+              yield* Deferred.await(run.taken)
+              const asked = yield* Effect.provideService(rb.start("copy"), Caller, {
+                origin: "agent",
+              })
+              if (asked._tag !== "AwaitingApproval") throw new Error(JSON.stringify(asked))
+              const never = heldRead(file)
+              watched.heldRead = never
+              if (asker === "watcher") {
+                yield* rb.write(file, save)
+                yield* tick(DEBOUNCE)
+              }
+              const reload = yield* Effect.forkChild(Effect.exit(reread(session)))
+              yield* Deferred.await(never.taken)
+              yield* engine.cancelBlock({ session, block: blockId("wait") })
+              const stopped = statusOf(yield* rb.block("wait"))._tag
+              yield* engine.resolveApproval({ session, approval: asked.approval, approve: false })
+              const { approval } = asTask(yield* rb.block("copy"))
+              yield* rb.close
+              yield* asker === "watcher" ? Fiber.join(reload) : Fiber.interrupt(reload)
+              return { stopped, approval }
+            }),
+          {
+            runbook: runbookOf(WAITS, COPIES),
+            files: { ...DEPLOY, [LIB]: "v1\n" },
+            scripts: { wait: run.script },
+            settings: { agentAccess: true },
+          },
+        )
+        return { ...result, open: watching.open }
+      }
+      const ended = { stopped: "Failed" as const, approval: undefined, open: 0 }
+      expect(await hanging(RUNBOOK, CHANGED, "watcher")).toEqual(ended)
+      expect(await hanging("/rb/deploy.sh", "echo v2\n", "watcher")).toEqual(ended)
+      expect(await hanging(LIB, "v2\n", "watcher")).toEqual(ended)
+      expect(await hanging(RUNBOOK, CHANGED, "person")).toEqual(ended)
+    })
+
+    it("leaves the folder's newest copy, and a named file's newest text, when a View > Reload that read them earlier ends later", async () => {
+      const saved = async (file: string) => {
+        const { result } = await withWatch(
+          (watched) =>
+            Effect.gen(function* () {
+              const rb = yield* opened("runbookAndFiles")
+              yield* rb.trust
+              yield* tick(DEBOUNCE)
+              yield* tick(SETTLES_IN)
+              const slow = heldRead(file)
+              watched.heldRead = slow
+              const asked = yield* Effect.forkChild(reread(rb.view.session))
+              yield* Deferred.await(slow.taken)
+              yield* rb.write(file, "v2\n")
+              yield* tick(DEBOUNCE)
+              yield* Deferred.succeed(slow.open, undefined)
+              yield* Fiber.join(asked)
+              yield* settle
+              return {
+                copy: ranWith(asTask((yield* rb.run("copy")).block)),
+                deploy: (yield* rb.block("deploy")).filesOnDisk?.files,
+              }
+            }),
+          { runbook: runbookOf(WAITS, COPIES), files: { ...DEPLOY, "/rb/lib.sh": "v1\n" } },
+        )
+        return result
+      }
+      expect((await saved("/rb/lib.sh")).copy).toEqual({ _tag: "Shown", value: "v2\n" })
+      expect((await saved("/rb/deploy.sh")).deploy).toMatchObject([{ change: "modified" }])
+    })
+
+    it("takes the newest text of a named file when an earlier read of it by the watcher ends after a View > Reload was asked for", async () => {
+      const { result } = await withWatch(
+        (watched) =>
+          Effect.gen(function* () {
+            const rb = yield* opened("runbookAndFiles")
+            yield* rb.trust
+            yield* tick(DEBOUNCE)
+            yield* tick(SETTLES_IN)
+            const slow = heldRead("/rb/deploy.sh")
+            watched.heldRead = slow
+            yield* rb.write("/rb/deploy.sh", "v2\n")
+            yield* tick(DEBOUNCE)
+            yield* Deferred.await(slow.taken)
+            watched.dropping = true
+            yield* rb.write("/rb/deploy.sh", "v3\n")
+            const asked = yield* Effect.forkChild(reread(rb.view.session))
+            yield* settle
+            yield* Deferred.succeed(slow.open, undefined)
+            yield* Fiber.join(asked)
+            yield* settle
+            return (yield* rb.block("deploy")).filesOnDisk
+          }),
+        { runbook: WAITS, files: DEPLOY },
+      )
+      expect(result).toBeUndefined()
+    })
+
+    describe("looks again a second after its watch is ready, and compares with what the last reload read", () => {
+      const inFirstSecond = async (
+        saves: (
+          write: (file: string, text: string) => Effect.Effect<void, unknown>,
+          reload: Effect.Effect<unknown, unknown, Engine>,
+          watched: Watching,
+        ) => Effect.Effect<unknown, unknown, Engine>,
+        atStart?: string,
+      ) => {
+        const { result } = await withWatch(
+          (watched) =>
+            Effect.gen(function* () {
+              const files = yield* FileSystem
+              if (atStart !== undefined)
+                watched.startingWatch = () => files.writeFile(RUNBOOK, atStart)
+              const rb = yield* opened("runbookAndFiles")
+              delete watched.startingWatch
+              yield* saves(rb.write, reread(rb.view.session), watched)
+              yield* tick(SETTLES_IN)
+              yield* tick(DEBOUNCE)
+              const { reloadHeld } = yield* rb.session
+              const text = JSON.stringify(yield* rb.document)
+              const deploy = (yield* rb.block("deploy")).filesOnDisk?.files.length ?? 0
+              yield* rb.close
+              const refusals = (yield* rb.logged).filter((tag) => tag === "ReloadHeldChanged")
+              return { held: reloadHeld?._tag, text, deploy, refusals: refusals.length }
+            }),
+          { runbook: WAITS, files: DEPLOY },
+        )
+        return result
+      }
+
+      it("takes a save no watch reported after one it did", async () => {
+        const { text } = await inFirstSecond((write, _reload, watched) =>
+          Effect.gen(function* () {
+            yield* write(RUNBOOK, CHANGED)
+            yield* tick(DEBOUNCE)
+            watched.dropping = true
+            yield* write(RUNBOOK, `${CHANGED} Twice.`)
+          }),
+        )
+        expect(text).toContain("Twice.")
+      })
+
+      it("refuses once a runbook broken twice, of which the first look read the second", async () => {
+        const seen = await inFirstSecond((write, _reload, watched) => {
+          watched.dropping = true
+          return Effect.andThen(write(RUNBOOK, `${BROKEN}>`), tick(DEBOUNCE))
+        }, BROKEN)
+        expect(seen).toMatchObject({ held: "Invalid", refusals: 1 })
+      })
+
+      it("refuses once a runbook a View > Reload refused, and leaves a script saved since that reload changed on disk", async () => {
+        const reloaded = (text: string) =>
+          inFirstSecond((write, reload, watched) =>
+            Effect.gen(function* () {
+              yield* tick(DEBOUNCE)
+              watched.dropping = true
+              yield* write(RUNBOOK, text)
+              yield* reload
+              yield* write("/rb/deploy.sh", "v2\n")
+            }),
+          )
+        expect(await reloaded(BROKEN)).toMatchObject({ held: "Invalid", refusals: 1 })
+        const changed = await reloaded(CHANGED)
+        expect(changed.text).toContain("Changed.")
+        expect(changed.deploy).toBe(1)
+      })
+
+      it("takes back a refusal once the runbook is as it was opened", async () => {
+        const { held } = await inFirstSecond((write, _reload, watched) => {
+          watched.dropping = true
+          return Effect.andThen(tick(DEBOUNCE), write(RUNBOOK, WAITS))
+        }, BROKEN)
+        expect(held).toBeUndefined()
+      })
     })
   })
 

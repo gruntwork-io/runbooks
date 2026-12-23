@@ -2395,7 +2395,10 @@ export type ReloadResult =
   | { readonly _tag: "Unchanged" }
   | Extract<ReloadHeld, { readonly _tag: "Running" }>
 
-export type RunbookRead = ParseResult | { readonly _tag: "Unreadable"; readonly message: string }
+export interface RunbookRead {
+  readonly text: string | undefined
+  readonly parsed: ParseResult | { readonly _tag: "Unreadable"; readonly message: string }
+}
 
 export type ReloadFilesFrom = "read" | "held"
 
@@ -2714,12 +2717,13 @@ export interface Session {
    * `reloadFiles` saves the new hash.
    */
   readonly reload: (
-    read: RunbookRead,
+    readDisk: Effect.Effect<RunbookRead>,
     files: ReloadFilesFrom,
     by?: ReloadBy,
   ) => Effect.Effect<RunbookReload, UnknownSession>
+  readonly lastRead: () => string | undefined
   readonly filesChanged: (
-    facts: ReadonlyMap<RunbookPath, FileFact>,
+    readDisk: Effect.Effect<ReadonlyMap<RunbookPath, FileFact>>,
   ) => Effect.Effect<void, UnknownSession>
   /** Only the session's watcher calls this: it takes a fresh read of the runbook's folder, for the copy scripts get, and reloads nothing else. */
   readonly reloadFolder: (
@@ -2812,7 +2816,6 @@ const openSession = Effect.fnUntraced(function* (
     readonly watch?: (
       session: Session,
       files: () => ReadonlyMap<RunbookPath, FileFact>,
-      source: () => string,
       copied: () => boolean,
     ) => Effect.Effect<void>
   },
@@ -2839,6 +2842,7 @@ const openSession = Effect.fnUntraced(function* (
   let runbookFolder = runbookFolderOf(folderRead, roots.runbook)
   let copyVersion = 0
   let source = options.runbook.source
+  let lastRead: string | undefined = source
   let heldFiles = options.runbook.files
   const disk = new Map<RunbookPath, FileFact>()
   let agentAsked = false
@@ -3080,6 +3084,7 @@ const openSession = Effect.fnUntraced(function* (
     return slot !== undefined && renderingRead(slot).length > 0
   }
   const lock = yield* Semaphore.make(1)
+  const diskReads = yield* Semaphore.make(1)
   const lookups = yield* Semaphore.make(LIMITS.maxLookupsInFlight)
   const changed = yield* PubSub.sliding<void>(1)
 
@@ -7426,8 +7431,28 @@ const openSession = Effect.fnUntraced(function* (
         )
   }
 
+  const readThenTake = <A, B, E>(
+    readDisk: Effect.Effect<A>,
+    take: (read: A) => Effect.Effect<B, E>,
+  ): Effect.Effect<B, E | UnknownSession> =>
+    diskReads.withPermit(
+      Effect.flatMap(Effect.andThen(notClosing, readDisk), (read) =>
+        lock.withPermit(
+          Effect.andThen(
+            notClosing,
+            Effect.suspend(() => take(read)),
+          ),
+        ),
+      ),
+    )
+
+  const folderIfCopied = (folder: Effect.Effect<RunbookFolderRead>) =>
+    Effect.suspend((): Effect.Effect<RunbookFolderRead | undefined> =>
+      folderRead === undefined ? Effect.succeed(undefined) : folder,
+    )
+
   const attempt = (
-    read: RunbookRead,
+    read: RunbookRead["parsed"],
     filesNow: ReloadFilesFrom,
     byNow: ReloadBy,
   ): Effect.Effect<RunbookReload> =>
@@ -7712,58 +7737,42 @@ const openSession = Effect.fnUntraced(function* (
         return reply
       }),
 
-    reload: (read, files, by = "watcher") =>
-      lock.withPermit(
-        Effect.andThen(
-          notClosing,
-          Effect.suspend(() => {
-            if (read._tag === "Parsed")
-              for (const [named, fact] of read.files)
-                if (heldFiles.has(named)) disk.set(named, fact)
-            return attempt(read, files, by)
-          }),
-        ),
-      ),
+    lastRead: () => lastRead,
 
-    filesChanged: (facts) =>
-      lock.withPermit(
-        Effect.andThen(
-          notClosing,
-          update((emit) => {
-            const read = new Set<RunbookPath>()
-            for (const [named, fact] of facts) {
-              if (!heldFiles.has(named)) continue
-              disk.set(named, fact)
-              read.add(named)
-            }
-            refreshOnDisk(emit, read)
-          }),
-        ),
+    reload: (readDisk, files, by = "watcher") =>
+      readThenTake(readDisk, ({ text, parsed }) => {
+        lastRead = text
+        if (parsed._tag === "Parsed")
+          for (const [named, fact] of parsed.files) if (heldFiles.has(named)) disk.set(named, fact)
+        return attempt(parsed, files, by)
+      }),
+
+    filesChanged: (readDisk) =>
+      readThenTake(readDisk, (facts) =>
+        update((emit) => {
+          const read = new Set<RunbookPath>()
+          for (const [named, fact] of facts) {
+            if (!heldFiles.has(named)) continue
+            disk.set(named, fact)
+            read.add(named)
+          }
+          refreshOnDisk(emit, read)
+        }),
       ),
 
     reloadFolder: (folder) =>
-      lock.withPermit(
-        Effect.andThen(
-          notClosing,
-          Effect.suspend(() =>
-            folderRead === undefined
-              ? Effect.void
-              : Effect.flatMap(folder, (read) =>
-                  Effect.gen(function* () {
-                    const waiting = reloadHold
-                    if (waiting?._tag === "Waiting")
-                      reloadHold = {
-                        ...waiting,
-                        read: yield* parseHeld(waiting.read.source, waiting.read.files, read),
-                      }
-                    yield* takeDocument(
-                      yield* parseHeld(source, new Map(heldFiles), read),
-                      "watcher",
-                    )
-                  }),
-                ),
-          ),
-        ),
+      readThenTake(folderIfCopied(folder), (read) =>
+        read === undefined || folderRead === undefined
+          ? Effect.void
+          : Effect.gen(function* () {
+              const waiting = reloadHold
+              if (waiting?._tag === "Waiting")
+                reloadHold = {
+                  ...waiting,
+                  read: yield* parseHeld(waiting.read.source, waiting.read.files, read),
+                }
+              yield* takeDocument(yield* parseHeld(source, new Map(heldFiles), read), "watcher")
+            }),
       ),
 
     unwatched: (message) =>
@@ -7784,9 +7793,8 @@ const openSession = Effect.fnUntraced(function* (
       }),
 
     reloadFiles: (block, hash, folder) =>
-      lock.withPermit(
+      readThenTake(folderIfCopied(folder), (read) =>
         Effect.gen(function* () {
-          yield* notClosing
           const slot = yield* byId(block)
           if (recordAt(slot.index).onDisk?.hash !== hash) return { _tag: "NotShown" } as const
           const files = new Map(heldFiles)
@@ -7795,7 +7803,7 @@ const openSession = Effect.fnUntraced(function* (
             if (fact !== undefined) files.set(named, fact)
           }
           const taken = yield* takeDocument(
-            yield* parseHeld(source, files, folderRead === undefined ? undefined : yield* folder),
+            yield* parseHeld(source, files, read ?? folderRead),
             "person",
           )
           return taken._tag === "Unchanged" ? ({ _tag: "NotShown" } as const) : taken
@@ -8247,22 +8255,17 @@ const openSession = Effect.fnUntraced(function* (
       ),
 
     resolveApproval: (approval, approve) =>
-      Effect.andThen(
-        Effect.andThen(
-          lock.withPermit(takenNow({ _tag: "ResolveApproval", approve })),
-          Effect.suspend(() => {
-            const held = approve
-              ? approvalsAsked().find((candidate) => candidate.approval.approval === approval)
-              : undefined
-            return held?.asked._tag === "run"
-              ? Effect.andThen(
-                  rendersEnd(() => readsRendering(held.slot.id)),
-                  recheckTenants(held.slot),
-                )
-              : Effect.void
-          }),
-        ),
-        lock.withPermit(
+      Effect.gen(function* () {
+        yield* lock.withPermit(takenNow({ _tag: "ResolveApproval", approve }))
+        const waiting = approve
+          ? approvalsAsked().find((candidate) => candidate.approval.approval === approval)
+          : undefined
+        const run = waiting?.asked._tag === "run" ? waiting.asked : undefined
+        if (waiting !== undefined && run !== undefined) {
+          yield* rendersEnd(() => readsRendering(waiting.slot.id))
+          yield* recheckTenants(waiting.slot)
+        }
+        const answer = lock.withPermit(
           Effect.gen(function* () {
             yield* notClosing
             yield* takenNow({ _tag: "ResolveApproval", approve })
@@ -8359,8 +8362,9 @@ const openSession = Effect.fnUntraced(function* (
               }),
             )
           }),
-        ),
-      ),
+        )
+        yield* run?.copy === undefined ? answer : diskReads.withPermit(answer)
+      }),
 
     denyApprovals: lock.withPermit(update(denyAll)),
 
@@ -8432,7 +8436,6 @@ const openSession = Effect.fnUntraced(function* (
       options.watch(
         session,
         () => heldFiles,
-        () => source,
         () => folderRead?._tag === "Read",
       ),
       scope,

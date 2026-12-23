@@ -42,7 +42,7 @@ import {
   readRunbookFile,
   readRunbookFolder,
 } from "../document/files.ts"
-import { loadRunbook } from "../document/load.ts"
+import { readRunbook } from "../document/load.ts"
 import { withinRenderSize } from "../domain/files/renderSize.ts"
 import { RecentSessions } from "../domain/system/recentSessions.ts"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
@@ -691,8 +691,8 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           return value === undefined ? undefined : Redacted.value(value)
         })
 
-        const load = (file: string) =>
-          loadRunbook(file, registry, { appVersion, homeFolders }).pipe(
+        const onDisk = (file: string) =>
+          readRunbook(file, registry, { appVersion, homeFolders }).pipe(
             Effect.provideContext(fileSystem),
             Effect.catchTags({
               FileNotFoundError: () => unreadable(file, `There is no file at ${saidPath(file)}.`),
@@ -704,29 +704,31 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             }),
           )
 
+        const load = (file: string) => Effect.map(onDisk(file), ({ parsed }) => parsed)
+
         const reloadOf = (session: Session, from: ReloadFilesFrom, by?: ReloadBy) =>
-          Effect.flatMap(
-            load(session.summary().path).pipe(
+          session.reload(
+            Effect.suspend(() => onDisk(session.summary().path)).pipe(
               Effect.catchTag("RunbookUnreadable", ({ message }) =>
-                Effect.succeed({ _tag: "Unreadable", message } as const),
+                Effect.succeed({
+                  text: undefined,
+                  parsed: { _tag: "Unreadable", message } as const,
+                }),
               ),
             ),
-            (read) => session.reload(read, from, by),
+            from,
+            by,
           )
 
-        const filesChangedOf = Effect.fnUntraced(function* (
-          session: Session,
-          paths: ReadonlyArray<RunbookPath>,
-        ) {
-          const folder = path.dirname(session.summary().path)
-          const facts = new Map<RunbookPath, FileFact>()
-          for (const named of paths)
-            facts.set(
-              named,
-              yield* readRunbookFile(folder, named).pipe(Effect.provideContext(fileSystem)),
-            )
-          yield* session.filesChanged(facts)
-        })
+        const filesChangedOf = (session: Session, paths: ReadonlyArray<RunbookPath>) =>
+          session.filesChanged(
+            Effect.gen(function* () {
+              const folder = path.dirname(session.summary().path)
+              const facts = new Map<RunbookPath, FileFact>()
+              for (const named of paths) facts.set(named, yield* readRunbookFile(folder, named))
+              return facts
+            }).pipe(Effect.provideContext(fileSystem)),
+          )
 
         const watcherOf = (file: string, mode: WatchMode) =>
           mode === "off"
@@ -735,14 +737,13 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                 watch: (
                   session: Session,
                   held: () => ReadonlyMap<RunbookPath, FileFact>,
-                  source: () => string,
                   copied: () => boolean,
                 ) =>
                   watchSession(mode, {
                     runbook: file,
                     files: held,
                     copied,
-                    source,
+                    lastRead: session.lastRead,
                     sequence: () => session.view().sequence,
                     events: session.events,
                     filesChanged: (paths) => filesChangedOf(session, paths),
