@@ -891,6 +891,49 @@ describe("the person's question, after an agent's request for the same run", () 
     )
   })
 
+  it.each([
+    ["the person", (rb: Session) => rb.cancel("asks", "/work/infra")],
+    [
+      "an agent with Ask me before off",
+      (rb: Session) =>
+        Effect.andThen(
+          rb.settings({ confirmAgentRuns: false }),
+          asAgent(rb.cancel("asks", "/work/infra")),
+        ),
+    ],
+  ] as const)(
+    "goes out of the request once %s cancels it, and the request stays",
+    async (_, act) => {
+      await withSession(ASKS, {}, (rb) =>
+        Effect.gen(function* () {
+          const { approval } = yield* answered(rb)
+          const before = yield* rb.asks
+          expect(yield* act(rb)).toBe("cancelled")
+          expect((yield* rb.task("asks")).approval?.approval).toBe(approval)
+          expect(yield* rb.asks).toEqual(before)
+          yield* rb.resolve(approval, false)
+          yield* isGone(rb)
+          expect((yield* rb.asks).slice(before.length)).toEqual(["resolved"])
+        }),
+      )
+    },
+  )
+
+  it.each([
+    ["the person cancels another subject", (rb: Session) => rb.cancel("asks", "/work/other")],
+    ["an agent cancels its subject", (rb: Session) => asAgent(rb.cancel("asks", "/work/infra"))],
+  ] as const)("stays in the request when %s", async (_, act) => {
+    await withSession(ASKS, {}, (rb) =>
+      Effect.gen(function* () {
+        const { question, approval } = yield* answered(rb)
+        expect(yield* act(rb)).toBe("notAsked")
+        expect((yield* rb.task("asks")).approval?.approval).toBe(approval)
+        yield* rb.resolve(approval, false)
+        expect((yield* rb.task("asks")).question).toEqual(question!)
+      }),
+    )
+  })
+
   it("goes once the request is approved, and one run starts", async () => {
     const { started, scripts } = counted()
     await withSession(ASKS, scripts, (rb) =>

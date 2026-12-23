@@ -1627,8 +1627,9 @@ const focusOnAppear = (button: HTMLButtonElement | null) => {
   if (button === null) return
   const active = button.ownerDocument.activeElement
   const typingElsewhere =
-    active?.matches("input, textarea, select, [contenteditable]:not([contenteditable=false])") ===
-      true && button.closest("section[data-class]")?.contains(active) !== true
+    active?.matches(
+      "input, textarea, select, iframe, [contenteditable]:not([contenteditable=false])",
+    ) === true && button.closest("section[data-class]")?.contains(active) !== true
   if (!typingElsewhere) button.focus()
 }
 

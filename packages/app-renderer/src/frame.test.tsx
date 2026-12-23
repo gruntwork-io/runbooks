@@ -3074,8 +3074,8 @@ describe("a task's default view", () => {
     expect(answers() as ReadonlyArray<Element | null>).not.toContain(document.activeElement)
   })
 
-  it("takes the focus of the person's question from no text field outside its block", async () => {
-    for (const field of ["input", "textarea", "select", "div"] as const) {
+  it("takes the focus of the person's question from no field or embedded page outside its block", async () => {
+    for (const field of ["input", "textarea", "select", "div", "iframe"] as const) {
       const typed = document.body.appendChild(document.createElement(field))
       if (field === "div") typed.setAttribute("contenteditable", "true")
       typed.tabIndex = 0

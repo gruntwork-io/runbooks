@@ -6130,12 +6130,19 @@ const openSession = Effect.fnUntraced(function* (
       return held !== undefined
     })
 
-  const withdrawAsked = (slot: Slot, subject: string): Effect.Effect<boolean> =>
+  const withdrawAsked = (slot: Slot, subject: string, asPerson: boolean): Effect.Effect<boolean> =>
     update((emit) => {
       const held = askingOf(slot.id)
-      const asked = held?.question.subject === subject
-      if (held !== undefined && asked) emit(unasked(held))
-      return asked
+      if (held?.question.subject === subject) {
+        emit(unasked(held))
+        return true
+      }
+      const request = requestOf(slot.id)
+      if (!asPerson || request?._tag !== "Approval") return false
+      if (request.pending.replaced?.asking.question.subject !== subject) return false
+      const pending = { ...request.pending, replaced: undefined }
+      recordAt(slot.index).request = { ...request, pending }
+      return true
     })
 
   const questionMet = (slot: Slot, runnable: Runnable, runner: Runner) =>
@@ -8259,7 +8266,7 @@ const openSession = Effect.fnUntraced(function* (
           const slot = yield* taskSlot(block)
           if (asks && personAsked(slot, subject)) return QUESTION_OPEN
           if (subject !== undefined)
-            return (yield* withdrawAsked(slot, subject)) ? "cancelled" : "notAsked"
+            return (yield* withdrawAsked(slot, subject, !asks)) ? "cancelled" : "notAsked"
           const waited = stopWaiting(slot, asks ? "agent" : undefined)
           const run = runAt(slot.index)
           if (asks && run?.state._tag === "Running" && run.origin !== "agent")

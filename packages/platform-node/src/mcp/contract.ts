@@ -87,7 +87,7 @@ const UPDATE =
   "A run of a block that renders files (`nextFiles` in get_session's `shown`) after its first is an Update: it writes the files rendered for the version shown. While `nextFiles` is `Rendering` or `Failed`, it is refused NextFilesChanged: run it again once `nextFiles` is `Rendered`, which a `Failed` one is only after something it reads changes. OutputChanged means nothing was written: a file it would write over or remove changed or was deleted since the block last wrote it, or the block didn't write it."
 
 const HELD_BACK =
-  "What an agent started, you stop or reset at once. Refused means the person wasn't asked: Hidden, as the block doesn't show, QuestionOpen, as the question it asks is one the person's own run met, or OpenedByAgent, as the window doesn't show a session an agent opened."
+  "What an agent started, you stop or reset at once. Refused means the person wasn't asked: Hidden, as the block doesn't show, QuestionOpen, as the question it asks is one the person's own run met, or OpenedByAgent, as the window doesn't show a session an agent opened. If get_block shows your `approval` in that question's place, withdraw it with cancel_block, or wait for the answer."
 
 const WORDS: {
   readonly [S in ToolsServed]: {
@@ -115,7 +115,7 @@ const WORDS: {
     listingAfterApproval:
       " A call that waits for approval is answered `AwaitingApproval`, never `ListingFailed`: once the person approves it, read_events gives `ApprovalResolved` with `approved: true`, then a `CredentialChanged` when the block moves to `ChoosingTarget`. When the targets can't be listed, no `CredentialChanged` follows and get_block's `credential` stays `Ready`: nothing shows the provider's words.",
     question:
-      "The person may answer in the window: follow with wait_for_block. Or answer it yourself: run it again with `answer: { choice, subject }`, the key of a choice that isn't personOnly and the subject the block asks about, or withdraw the question with cancel_block.",
+      "The person may answer in the window: follow with wait_for_block. Or answer it yourself: run it again with `answer: { choice, subject }`, the key of a choice that isn't personOnly and the subject the block asks about, or withdraw the question with cancel_block, unless the person's own run met it.",
     heldQuestion: "",
     stopWaits: ` AwaitingApproval means a person started the run: it goes on until they approve the stop in the window, or it ends. A person's run that still waits for a value goes on too, and isn't yours to end. ${HELD_BACK}`,
     resetWaits: ` AwaitingApproval means the reset would drop what a person did: their run and its outputs, the form they submitted, even if you submitted it again, or their mark that it is done. The block stays as it is until they approve the reset in the window. ${HELD_BACK}`,
