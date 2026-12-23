@@ -23,7 +23,9 @@ import {
   type TaskInput,
 } from "@runbooks/blocks-core/contract"
 import { type FileFact, NOT_COPIED } from "../document/files.ts"
-import { FileWatchError, FileWatchLimitError } from "../errors/index.ts"
+import { MAX_RUNBOOK_BYTES } from "../document/load.ts"
+import { runbookHash } from "../document/parse.ts"
+import { FileReadError, FileWatchError, FileWatchLimitError } from "../errors/index.ts"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { settle } from "../test-utils/settle.ts"
@@ -133,6 +135,16 @@ interface Watching {
   startingWatch?: (paths: ReadonlyArray<string>) => Effect.Effect<void, unknown>
   /** While true, no watch reports a change, as macOS may just after a watch is ready. */
   dropping?: boolean
+  /** The first so many of `calls` report nothing more, as a watch whose folder moved. */
+  dead?: number
+  /** What a look at the runbook's path fails with, in place of what is there. */
+  statFails?: FileReadError
+  /** What each watch started from now on fails with. */
+  failing?: FileWatchLimitError
+  /** What a read of the runbook's text fails with. */
+  readFails?: FileReadError
+  /** Runs once, as soon as the runbook was found at its path. */
+  found?: Effect.Effect<void, unknown>
 }
 
 interface Options {
@@ -195,6 +207,8 @@ const withWatch = async <A, E>(
       if (file === RUNBOOK) watching.runbookReads += 1
       return Effect.suspend(() => {
         if (file === RUNBOOK) watching.runbookReadsRun += 1
+        if (file === RUNBOOK && watching.readFails !== undefined)
+          return Effect.fail(watching.readFails)
         return heldAt(file, inner.readFileUpTo(file, maxBytes))
       })
     },
@@ -205,13 +219,26 @@ const withWatch = async <A, E>(
         ? Effect.andThen(Deferred.await(slow.until), inner.readFileBuffer(file))
         : heldAt(file, inner.readFileBuffer(file))
     },
+    stat: (file) =>
+      Effect.suspend(() =>
+        file !== RUNBOOK
+          ? inner.stat(file)
+          : watching.statFails !== undefined
+            ? Effect.fail(watching.statFails)
+            : Effect.tap(inner.stat(file), () => {
+                const then = watching.found ?? Effect.void
+                delete watching.found
+                return Effect.orDie(then)
+              }),
+      ),
     watch: (paths, options) => {
-      watching.calls.push({
+      const nth = watching.calls.push({
         paths: [...paths],
         ...(options?.depth === undefined ? {} : { depth: options.depth }),
         ...(options?.skipNames === undefined ? {} : { skipNames: [...options.skipNames] }),
       })
-      if (watchFailsWith !== undefined) return Stream.fail(watchFailsWith)
+      const fails = watching.failing ?? watchFailsWith
+      if (fails !== undefined) return Stream.fail(fails)
       return Stream.unwrap(
         Effect.andThen(
           Effect.orDie(Effect.suspend(() => watching.startingWatch?.(paths) ?? Effect.void)),
@@ -221,7 +248,11 @@ const withWatch = async <A, E>(
             const watched =
               options?.skipNames === undefined ? reported : (folderWatch?.(reported) ?? reported)
             return watched.pipe(
-              Stream.filter((event) => event.type === "ready" || watching.dropping !== true),
+              Stream.filter(
+                (event) =>
+                  event.type === "ready" ||
+                  (watching.dropping !== true && nth > (watching.dead ?? 0)),
+              ),
               Stream.map((event) =>
                 onDiskCase && event.type !== "ready"
                   ? {
@@ -417,6 +448,10 @@ const watchingByHand = (
           events: () => Stream.fromQueue(events),
           filesChanged: () => Effect.void,
           reload: () => Effect.void,
+          runbookSeen: () => Effect.void,
+          isGone: () => false,
+          refusedAsMissing: () => false,
+          refusedUnread: () => false,
           unwatched: () => Effect.void,
         }
         yield* Effect.forkScoped(watchSession("notice", byHand))
@@ -684,7 +719,7 @@ describe("a session's watcher", () => {
       "FilesOnDiskChanged deploy",
     ])
     expect(result.logged).not.toContain("DocumentChanged")
-    expect(watching.runbookReads).toBe(1)
+    expect(watching.runbookReads).toBe(2)
   })
 
   it("in `notice`, holds no notice back for saves of the runbook, which it doesn't reload", async () => {
@@ -761,7 +796,7 @@ describe("a session's watcher", () => {
         const { session } = open.session
         yield* text === undefined ? files.rm(file) : files.writeFile(file, text)
         const recording = yield* Effect.forkChild(Stream.runCollect(engine.events({ session })))
-        yield* tick(DEBOUNCE)
+        yield* tick(text === undefined ? DEBOUNCE + GONE_AFTER : DEBOUNCE)
         const document = yield* engine.getDocument({ session })
         const deploy = (yield* engine.getBlock({ session, block: blockId("deploy") })).filesOnDisk
         const { reloadHeld } = yield* engine.getSession({ session })
@@ -1119,6 +1154,7 @@ describe("a session's watcher", () => {
   })
 
   const SETTLES_IN = 1_000
+  const GONE_AFTER = 1_000
 
   const savedUnreported = (watch: WatchMode, saves: Readonly<Record<string, string>>) =>
     withWatch((watched) =>
@@ -1242,7 +1278,7 @@ describe("a session's watcher", () => {
     expect(logged).toEqual([])
   })
 
-  it("in `notice`, doesn't read the runbook again when it reads the named files once more", async () => {
+  it("in `notice`, reads the runbook once at each of the two times it reads the named files", async () => {
     const { result } = await withWatch((watched) =>
       Effect.gen(function* () {
         yield* opened("notice")
@@ -1253,7 +1289,7 @@ describe("a session's watcher", () => {
         return { again: watched.reads.length - before, runbookReads: watched.runbookReads }
       }),
     )
-    expect(result).toEqual({ again: 3, runbookReads: 1 })
+    expect(result).toEqual({ again: 3, runbookReads: 3 })
   })
 
   it("shows a save of a file a reload names that the new watch, just ready, didn't report", async () => {
@@ -1319,34 +1355,48 @@ describe("a session's watcher", () => {
         watched.dropping = false
         yield* tick(SETTLES_IN)
         yield* tick(DEBOUNCE)
+        yield* tick(GONE_AFTER)
         return (yield* rb.session).reloadHeld?._tag
       }),
     )
     expect(result).toBe("Unreadable")
   })
 
-  it("reloads a runbook missing as its watch became ready, whose return went unreported", async () => {
-    const { result } = await withWatch((watched) =>
-      Effect.gen(function* () {
-        const files = yield* FileSystem
-        watched.startingWatch = () => Effect.ignore(files.rm(RUNBOOK))
-        watched.dropping = true
-        const rb = yield* opened("runbook")
-        yield* tick(DEBOUNCE)
-        const missing = (yield* rb.session).reloadHeld?._tag
-        yield* rb.write(RUNBOOK, `${RUNBOOK_TEXT}\n\nBack.`)
-        yield* tick(SETTLES_IN)
-        yield* tick(DEBOUNCE)
-        const { reloadHeld } = yield* rb.session
-        return {
-          missing,
-          held: reloadHeld?._tag,
-          reloaded: (yield* rb.document).hash !== rb.view.trust.hash,
-        }
-      }),
-    )
-    expect(result).toEqual({ missing: "Unreadable", held: undefined, reloaded: true })
-  })
+  it.each([
+    ["at its second look, within the second it waits for it", DEBOUNCE, SETTLES_IN, undefined],
+    ["at a later look, once it is refused", DEBOUNCE + GONE_AFTER, 2_000, "Unreadable"],
+  ] as const)(
+    "reloads a runbook missing as its watch became ready, whose return went unreported, %s",
+    async (_, away, looksAfter, missing) => {
+      const { result } = await withWatch((watched) =>
+        Effect.gen(function* () {
+          const files = yield* FileSystem
+          watched.startingWatch = () => Effect.ignore(files.rm(RUNBOOK))
+          watched.dropping = true
+          const rb = yield* opened("runbook")
+          yield* tick(away)
+          const before = (yield* rb.session).reloadHeld?._tag
+          delete watched.startingWatch
+          yield* rb.write(RUNBOOK, `${RUNBOOK_TEXT}\n\nBack.`)
+          yield* tick(looksAfter - away)
+          yield* tick(DEBOUNCE)
+          const { reloadHeld, runbookOnDisk } = yield* rb.session
+          return {
+            before,
+            held: reloadHeld?._tag,
+            runbookOnDisk,
+            reloaded: (yield* rb.document).hash !== rb.view.trust.hash,
+          }
+        }),
+      )
+      expect(result).toEqual({
+        before: missing,
+        held: undefined,
+        runbookOnDisk: undefined,
+        reloaded: true,
+      })
+    },
+  )
 
   it("reloads an unreported save of the runbook after its watch reported a save of a file it names", async () => {
     const { result } = await withWatch((watched) =>
@@ -1403,6 +1453,1054 @@ describe("a session's watcher", () => {
       }),
     )
     expect(result?.files).toMatchObject([{ path: "deploy.sh", change: "modified" }])
+  })
+
+  describe("a runbook that is missing for a while, and is back", () => {
+    const LOOKS_EVERY = 2_000
+    const looksTwice = Effect.andThen(tick(SETTLES_IN), tick(DEBOUNCE))
+    /** Out of reach and back with the same text, and the watches of then report nothing more. */
+    const awayAndBack = (
+      watched: Watching,
+      rb: Effect.Success<ReturnType<typeof followed>>,
+      { reported }: { readonly reported: boolean },
+    ) =>
+      Effect.gen(function* () {
+        watched.dropping = !reported
+        yield* rb.remove(RUNBOOK)
+        yield* tick(reported ? DEBOUNCE : LOOKS_EVERY)
+        watched.dead = watched.calls.length
+        yield* rb.write(RUNBOOK, RUNBOOK_TEXT)
+        watched.dropping = false
+        yield* tick(LOOKS_EVERY)
+        yield* tick(DEBOUNCE)
+      })
+
+    it.each([
+      ["notice", true],
+      ["notice", false],
+      ["runbook", true],
+      ["runbook", false],
+      ["runbookAndFiles", true],
+      ["runbookAndFiles", false],
+    ] as const)(
+      "in `%s`, is watched again, so later saves count, with its going reported: %p",
+      async (mode, reported) => {
+        const { result, watching } = await withWatch((watched) =>
+          Effect.gen(function* () {
+            const rb = yield* opened(mode)
+            yield* tick(DEBOUNCE)
+            yield* looksTwice
+            const watches = watched.calls.length
+            yield* awayAndBack(watched, rb, { reported })
+            const again = watched.calls.length - watches
+            yield* looksTwice
+            yield* tick(LOOKS_EVERY)
+            const { reloadHeld } = yield* rb.session
+            return {
+              again: again / watches,
+              more: watched.calls.length - watches - again,
+              held: reloadHeld?._tag,
+              saves: yield* afterSaves(rb),
+            }
+          }),
+        )
+        expect(result).toEqual({ again: 1, more: 0, held: undefined, saves: AFTER_SAVES[mode] })
+        expect(watching.open).toBe(0)
+      },
+    )
+
+    it.each(["notice", "runbook", "runbookAndFiles"] as const)(
+      "in `%s`, is watched again when its watch reported only its going, and no look found it missing",
+      async (mode) => {
+        const { result } = await withWatch((watched) =>
+          Effect.gen(function* () {
+            const rb = yield* opened(mode)
+            yield* tick(DEBOUNCE)
+            yield* looksTwice
+            yield* rb.remove(RUNBOOK)
+            yield* settle
+            watched.dead = watched.calls.length
+            yield* rb.write(RUNBOOK, RUNBOOK_TEXT)
+            yield* tick(LOOKS_EVERY)
+            yield* tick(DEBOUNCE)
+            yield* looksTwice
+            return yield* afterSaves(rb)
+          }),
+        )
+        expect(result).toEqual(AFTER_SAVES[mode])
+      },
+    )
+
+    describe("saved by an editor that deletes it and is slow to write it anew", () => {
+      const WAITS = `${RUNBOOK_TEXT}\n\n<Run id="wait" command="wait" />`
+      const CHANGED = `${WAITS}\n\nChanged.`
+      const justLooked = tick(LOOKS_EVERY - SETTLES_IN - 2 * DEBOUNCE)
+      const savedSlowly = (rb: Effect.Success<ReturnType<typeof followed>>) =>
+        Effect.gen(function* () {
+          yield* rb.remove(RUNBOOK)
+          yield* tick(DEBOUNCE)
+          yield* rb.write(RUNBOOK, CHANGED)
+          yield* tick(DEBOUNCE)
+        })
+
+      it("with `--watch`, takes the runbook alone, and shows a script saved after it as changed", async () => {
+        const { result, watching } = await withWatch(
+          () =>
+            Effect.gen(function* () {
+              const rb = yield* opened("runbookAndFiles")
+              yield* rb.trust
+              yield* tick(DEBOUNCE)
+              yield* looksTwice
+              yield* justLooked
+              yield* rb.remove(RUNBOOK)
+              yield* tick(150)
+              yield* rb.write(RUNBOOK, CHANGED)
+              yield* tick(DEBOUNCE)
+              const taken = (yield* rb.document).hash
+              yield* rb.write("/rb/deploy.sh", "echo deploy v2\n")
+              yield* tick(DEBOUNCE)
+              yield* tick(LOOKS_EVERY)
+              yield* tick(DEBOUNCE)
+              yield* looksTwice
+              return {
+                reloaded: taken !== rb.view.trust.hash,
+                again: (yield* rb.document).hash !== taken,
+                deploy: (yield* rb.block("deploy")).filesOnDisk?.files,
+                trusted: (yield* rb.session).trust.trusted,
+              }
+            }),
+          { runbook: WAITS },
+        )
+        expect(watching.calls.length).toBeGreaterThan(2)
+        expect(result).toMatchObject({
+          reloaded: true,
+          again: false,
+          deploy: [{ path: "deploy.sh", change: "modified" }],
+          trusted: true,
+        })
+      })
+
+      it("shows a script saved between the old watches and the new ones", async () => {
+        const { result, watching } = await withWatch(
+          (watched) =>
+            Effect.gen(function* () {
+              const files = yield* FileSystem
+              const rb = yield* opened("notice")
+              yield* tick(DEBOUNCE)
+              yield* looksTwice
+              yield* justLooked
+              yield* savedSlowly(rb)
+              watched.startingWatch = () => {
+                delete watched.startingWatch
+                return files.writeFile("/rb/deploy.sh", "echo deploy v2\n")
+              }
+              yield* tick(LOOKS_EVERY)
+              yield* tick(DEBOUNCE)
+              return (yield* rb.block("deploy")).filesOnDisk?.files
+            }),
+          { runbook: WAITS },
+        )
+        expect(watching.calls).toHaveLength(4)
+        expect(result).toMatchObject([{ path: "deploy.sh", change: "modified" }])
+      })
+
+      it.each([
+        ["the watcher's reload", "watcher", "runs on", true],
+        ["the watcher's reload", "watcher", "has ended", true],
+        ["a View > Reload", "reread", "runs on", false],
+        ["a View > Reload", "reread", "has ended", false],
+      ] as const)(
+        "asks for the trust once, or not at all, for %s (%s) that waits for a step, when the step %s as it is read again: trusted %p",
+        async (_, by, step, trusted) => {
+          const run = gate()
+          const { result } = await withWatch(
+            (watched) =>
+              Effect.gen(function* () {
+                const reloads = yield* RunbookReloads
+                const rb = yield* opened("runbookAndFiles")
+                yield* rb.trust
+                yield* tick(DEBOUNCE)
+                yield* looksTwice
+                yield* justLooked
+                yield* rb.start("wait")
+                yield* Deferred.await(run.taken)
+                yield* savedSlowly(rb)
+                if (by === "reread") yield* reloads.reload(rb.view.session, "read", "reread")
+                const waiting = (yield* rb.session).reloadHeld?._tag
+                const watches = watched.calls.length
+                const end = Effect.andThen(Deferred.succeed(run.open, undefined), settle)
+                if (step === "has ended") yield* end
+                yield* tick(LOOKS_EVERY)
+                yield* tick(DEBOUNCE)
+                yield* looksTwice
+                const again = watched.calls.length > watches
+                yield* end
+                const { trust, reloadHeld } = yield* rb.session
+                yield* rb.close
+                const logged = yield* rb.logged
+                const count = (tag: string) => logged.filter((one) => one === tag).length
+                return {
+                  waiting,
+                  again,
+                  held: reloadHeld?._tag,
+                  trusted: trust.trusted,
+                  changed: trust.hash !== rb.view.trust.hash,
+                  taken: count("DocumentChanged"),
+                  heldSaid: count("ReloadHeldChanged"),
+                }
+              }),
+            { runbook: WAITS, scripts: { wait: run.script } },
+          )
+          expect(result).toEqual({
+            waiting: "Running",
+            again: true,
+            held: undefined,
+            trusted,
+            changed: true,
+            taken: 1,
+            heldSaid: 2,
+          })
+        },
+      )
+    })
+
+    it("is watched again when a reload began to watch it while it was missing", async () => {
+      const { result } = await withWatch((watched) =>
+        Effect.gen(function* () {
+          const files = yield* FileSystem
+          const text = '<Run id="added" command="deploy" path="lib/added.sh" outputs={["out"]} />'
+          const rb = yield* opened("runbook")
+          yield* tick(DEBOUNCE)
+          yield* looksTwice
+          yield* rb.write("/rb/lib/added.sh", "echo added\n")
+          watched.startingWatch = (paths) =>
+            paths.includes("/rb/lib") ? Effect.ignore(files.rm(RUNBOOK)) : Effect.void
+          yield* rb.write(RUNBOOK, text)
+          yield* tick(DEBOUNCE)
+          delete watched.startingWatch
+          watched.dead = watched.calls.length
+          yield* rb.write(RUNBOOK, text)
+          yield* tick(LOOKS_EVERY)
+          yield* tick(DEBOUNCE)
+          yield* looksTwice
+          const { hash } = yield* rb.document
+          yield* rb.write("/rb/lib/added.sh", "echo added v2\n")
+          yield* rb.write(RUNBOOK, `${text}\n\nSaved.`)
+          yield* tick(DEBOUNCE)
+          return {
+            added: (yield* rb.block("added")).filesOnDisk?.files,
+            reloaded: (yield* rb.document).hash !== hash,
+          }
+        }),
+      )
+      expect(result.added).toMatchObject([{ path: "lib/added.sh", change: "modified" }])
+      expect(result.reloaded).toBe(true)
+    })
+
+    it.each([
+      ["is a file now in place of its folder", "ENOTDIR", 2],
+      ["can't be looked at", "EACCES", 1],
+    ] as const)("%s (%s): sets of watches in all, %p", async (_, code, watches) => {
+      const { watching } = await withWatch((watched) =>
+        Effect.gen(function* () {
+          yield* opened("notice")
+          yield* tick(DEBOUNCE)
+          const cause = Object.assign(new Error(code), { code })
+          watched.statFails = new FileReadError({ path: RUNBOOK, cause })
+          yield* tick(LOOKS_EVERY)
+          delete watched.statFails
+          yield* tick(LOOKS_EVERY)
+          yield* tick(LOOKS_EVERY)
+        }),
+      )
+      expect(watching.calls.filter(({ depth }) => depth === 0)).toHaveLength(watches)
+    })
+
+    it("with `--watch`, is watched again at most once each 2 seconds while its reload finds no file and a look finds one", async () => {
+      const { result } = await withWatch((watched) =>
+        Effect.gen(function* () {
+          const rb = yield* opened("runbookAndFiles")
+          yield* tick(DEBOUNCE)
+          yield* looksTwice
+          const sets = () => watched.calls.filter(({ depth }) => depth === 0).length
+          const cause = Object.assign(new Error("ENOTDIR"), { code: "ENOTDIR" })
+          watched.readFails = new FileReadError({ path: RUNBOOK, cause })
+          yield* rb.write(RUNBOOK, `${RUNBOOK_TEXT}\n\nSaved.`)
+          yield* tick(DEBOUNCE)
+          const refused = (yield* rb.session).reloadHeld?._tag
+          const again: Array<number> = []
+          for (let look = 0; look < 4; look++) {
+            const before = sets()
+            yield* tick(LOOKS_EVERY)
+            again.push(sets() - before)
+          }
+          delete watched.readFails
+          yield* tick(LOOKS_EVERY)
+          yield* tick(DEBOUNCE)
+          return { refused, again, held: (yield* rb.session).reloadHeld }
+        }),
+      )
+      expect(result).toEqual({ refused: "Unreadable", again: [1, 1, 1, 1], held: undefined })
+    })
+
+    it("says what is wrong with it now when it is back and too large, not that there is no file", async () => {
+      const { result } = await withWatch((watched) =>
+        Effect.gen(function* () {
+          const rb = yield* opened("runbook")
+          yield* tick(DEBOUNCE)
+          yield* looksTwice
+          yield* rb.remove(RUNBOOK)
+          yield* tick(DEBOUNCE)
+          yield* tick(GONE_AFTER)
+          const missing = (yield* rb.session).reloadHeld?._tag
+          watched.dead = watched.calls.length
+          yield* rb.write(RUNBOOK, "x".repeat(MAX_RUNBOOK_BYTES + 1))
+          yield* tick(LOOKS_EVERY)
+          return { missing, back: (yield* rb.session).reloadHeld?._tag }
+        }),
+      )
+      expect(result).toEqual({ missing: "Unreadable", back: "Invalid" })
+    })
+
+    it("keeps its trust, its runs and the copy scripts get, though the copy was read while it was missing", async () => {
+      const COPIES = '<Copies id="copy" command="cat lib.sh" />'
+      const text = `${COPIES}\n\n${RUNBOOK_TEXT}`
+      const { result } = await withWatch(
+        (watched) =>
+          Effect.gen(function* () {
+            const files = yield* FileSystem
+            const rb = yield* opened("runbookAndFiles")
+            yield* rb.trust
+            yield* tick(DEBOUNCE)
+            yield* looksTwice
+            yield* rb.run("deploy")
+            const copied = Effect.gen(function* () {
+              return ranWith(asTask((yield* rb.run("copy")).block))
+            })
+            yield* rb.write("/rb/lib.sh", "v2\n")
+            yield* settle
+            watched.dropping = true
+            watched.found = files.rm("/rb", { recursive: true })
+            yield* tick(DEBOUNCE)
+            const missing = yield* copied
+            watched.dead = watched.calls.length
+            for (const folder of FOLDERS) yield* files.mkdir(folder, { recursive: true })
+            for (const [file, held] of Object.entries({ ...FILES, "/rb/lib.sh": "v2\n" }))
+              yield* rb.write(file, held)
+            yield* rb.write(RUNBOOK, text)
+            watched.dropping = false
+            yield* tick(LOOKS_EVERY)
+            yield* tick(DEBOUNCE)
+            const back = yield* copied
+            const deploy = yield* rb.block("deploy")
+            yield* rb.write("/rb/lib.sh", "v3\n")
+            yield* tick(DEBOUNCE)
+            const saved = yield* copied
+            const { trust, reloadHeld } = yield* rb.session
+            const { hash } = yield* rb.document
+            yield* rb.close
+            return {
+              sameHash: hash === rb.view.trust.hash,
+              copies: { missing, back, saved },
+              deploy: { status: statusOf(deploy), changed: deploy.filesOnDisk },
+              trusted: trust.trusted,
+              reloadHeld,
+              logged: (yield* rb.logged).filter((tag) =>
+                ["TrustChanged", "OutputsWithdrawn deploy"].includes(tag),
+              ),
+            }
+          }),
+        { runbook: text, files: { ...FILES, "/rb/lib.sh": "v1\n" } },
+      )
+      expect(result).toEqual({
+        sameHash: true,
+        copies: {
+          missing: { _tag: "Shown", value: "(no copy)" },
+          back: { _tag: "Shown", value: "v2\n" },
+          saved: { _tag: "Shown", value: "v3\n" },
+        },
+        deploy: { status: { _tag: "Done", outcome: "success" }, changed: undefined },
+        trusted: true,
+        reloadHeld: undefined,
+        logged: ["TrustChanged"],
+      })
+    })
+  })
+
+  describe("what is at the runbook's path now", () => {
+    const LOOKS_EVERY = 2_000
+    const EDITED = `${RUNBOOK_TEXT}\n\nEdited.`
+    const AGAIN = `${RUNBOOK_TEXT}\n\nEdited again.`
+    /** Named, as `toEqual` takes a list that ends in `undefined` for one without it. */
+    const AS_READ = "as read"
+    const GONE = { _tag: "Gone", path: RUNBOOK } as const
+    const changedTo = (text: string) => ({ _tag: "Changed", hash: runbookHash(text) }) as const
+    type Followed = Effect.Success<ReturnType<typeof followed>>
+
+    /** Opens the runbook, lets both first looks pass, and gives each value its events tell from then on. */
+    const told = async (
+      mode: WatchMode,
+      test: (
+        rb: Followed,
+        watched: Watching,
+      ) => Effect.Effect<void, unknown, Caller | FileSystem | RunbookReloads>,
+      options: Options = {},
+    ) => {
+      const { result, watching } = await withWatch(
+        (watched) =>
+          Effect.gen(function* () {
+            const engine = yield* Engine
+            const rb = yield* opened(mode)
+            const { session } = rb.view
+            const recording = yield* Effect.forkChild(Stream.runCollect(engine.events({ session })))
+            yield* tick(DEBOUNCE)
+            yield* tick(SETTLES_IN)
+            yield* tick(LOOKS_EVERY - SETTLES_IN - DEBOUNCE)
+            yield* test(rb, watched)
+            const { runbookOnDisk, reloadHeld, trust } = yield* rb.session
+            yield* rb.close
+            const events: ReadonlyArray<EventEnvelope> = yield* Fiber.join(recording)
+            return {
+              now: runbookOnDisk,
+              held: reloadHeld?._tag,
+              trusted: trust.trusted,
+              events: events.map(({ event }) => event),
+            }
+          }),
+        options,
+      )
+      expect(watching.open).toBe(0)
+      return {
+        ...result,
+        said: result.events.flatMap((event) =>
+          event._tag === "RunbookOnDiskChanged" ? [event.runbookOnDisk ?? AS_READ] : [],
+        ),
+      }
+    }
+
+    it("says a save with other text, each by its own hash, and stops once the text is back as it was", async () => {
+      const { said, now, events } = await told("notice", (rb) =>
+        Effect.gen(function* () {
+          for (const text of [RUNBOOK_TEXT, EDITED, EDITED, AGAIN, RUNBOOK_TEXT]) {
+            yield* rb.write(RUNBOOK, text)
+            yield* tick(DEBOUNCE)
+          }
+        }),
+      )
+      expect(said).toEqual([changedTo(EDITED), changedTo(AGAIN), AS_READ])
+      expect(now).toBeUndefined()
+      expect(events.filter(({ _tag }) => _tag === "DocumentChanged")).toEqual([])
+    })
+
+    it("says a save made while the session opened, which no watch reported", async () => {
+      const { result } = await withWatch((watched) =>
+        Effect.gen(function* () {
+          const files = yield* FileSystem
+          watched.startingWatch = () => files.writeFile(RUNBOOK, EDITED)
+          const rb = yield* opened("notice")
+          yield* tick(DEBOUNCE)
+          return (yield* rb.session).runbookOnDisk
+        }),
+      )
+      expect(result).toEqual(changedTo(EDITED))
+    })
+
+    it.each(["runbook", "runbookAndFiles"] as const)(
+      "says no save in `%s`, which reloads it, also after the file was gone",
+      async (mode) => {
+        const { said, events } = await told(mode, (rb) =>
+          Effect.gen(function* () {
+            yield* rb.remove(RUNBOOK)
+            yield* tick(DEBOUNCE + GONE_AFTER)
+            yield* rb.write(RUNBOOK, EDITED)
+            yield* tick(DEBOUNCE)
+            yield* rb.write(RUNBOOK, "<Nope />")
+            yield* tick(DEBOUNCE)
+          }),
+        )
+        expect(said).toEqual([GONE, AS_READ])
+        expect(events.filter(({ _tag }) => _tag === "DocumentChanged")).toHaveLength(1)
+      },
+    )
+
+    it("says nothing of a file missing for under a second, twice in a row, and says it is gone after that", async () => {
+      const seen: Array<unknown> = []
+      const { said } = await told("notice", (rb) =>
+        Effect.gen(function* () {
+          for (let time = 0; time < 2; time++) {
+            yield* rb.remove(RUNBOOK)
+            yield* tick(999)
+            yield* rb.write(RUNBOOK, RUNBOOK_TEXT)
+            yield* settle
+          }
+          yield* tick(LOOKS_EVERY)
+          seen.push((yield* rb.session).runbookOnDisk)
+          yield* rb.remove(RUNBOOK)
+          yield* tick(DEBOUNCE + GONE_AFTER)
+          seen.push((yield* rb.session).runbookOnDisk)
+        }),
+      )
+      expect(seen).toEqual([undefined, GONE])
+      expect(said).toEqual([GONE])
+    })
+
+    it.each([
+      ["notice", true, []],
+      ["notice", false, []],
+      ["runbookAndFiles", true, ["Unreadable", AS_READ]],
+      ["runbookAndFiles", false, ["Unreadable", AS_READ]],
+    ] as const)(
+      "in `%s`, says it is gone within 5 seconds, and back within 5 more, its going reported: %p",
+      async (mode, reported, held) => {
+        const seen: Array<unknown> = []
+        const { events } = await told(mode, (rb, watched) =>
+          Effect.gen(function* () {
+            watched.dropping = !reported
+            yield* rb.remove(RUNBOOK)
+            for (let second = 0; second < 5; second++) yield* tick(1_000)
+            seen.push((yield* rb.session).runbookOnDisk)
+            const watches = watched.calls.length
+            for (let second = 0; second < 9; second++) yield* tick(1_000)
+            expect(watched.calls).toHaveLength(watches)
+            watched.dead = watches
+            yield* rb.write(RUNBOOK, RUNBOOK_TEXT)
+            for (let second = 0; second < 5; second++) yield* tick(1_000)
+            seen.push((yield* rb.session).runbookOnDisk ?? AS_READ)
+          }),
+        )
+        expect(seen).toEqual([GONE, AS_READ])
+        const about = events.flatMap((event) =>
+          event._tag === "RunbookOnDiskChanged"
+            ? [["on disk", event.runbookOnDisk?._tag ?? AS_READ]]
+            : event._tag === "ReloadHeldChanged"
+              ? [["held", event.held?._tag ?? AS_READ]]
+              : [],
+        )
+        expect(about.filter(([what]) => what === "on disk")).toEqual([
+          ["on disk", "Gone"],
+          ["on disk", AS_READ],
+        ])
+        expect(about.filter(([what]) => what === "held")).toEqual(held.map((tag) => ["held", tag]))
+        expect(about[0]).toEqual(["on disk", "Gone"])
+        expect(events.map(({ _tag }) => _tag)).not.toContain("DocumentChanged")
+      },
+    )
+
+    it("waits its second for a file that goes just as a look finds it", async () => {
+      const { said } = await told("notice", (rb, watched) =>
+        Effect.gen(function* () {
+          const files = yield* FileSystem
+          yield* rb.write(RUNBOOK, RUNBOOK_TEXT)
+          yield* settle
+          watched.dropping = true
+          watched.found = files.rm(RUNBOOK)
+          yield* tick(DEBOUNCE)
+          expect((yield* rb.session).runbookOnDisk).toBeUndefined()
+          yield* tick(LOOKS_EVERY)
+          yield* tick(DEBOUNCE + GONE_AFTER)
+        }),
+      )
+      expect(said).toEqual([GONE])
+    })
+
+    it("says it changed when it is back with other text", async () => {
+      const { said } = await told("notice", (rb, watched) =>
+        Effect.gen(function* () {
+          yield* rb.remove(RUNBOOK)
+          yield* tick(DEBOUNCE + GONE_AFTER)
+          watched.dead = watched.calls.length
+          yield* rb.write(RUNBOOK, EDITED)
+          yield* tick(LOOKS_EVERY)
+          yield* tick(DEBOUNCE)
+        }),
+      )
+      expect(said).toEqual([GONE, changedTo(EDITED)])
+    })
+
+    it("says it changed once more when a second save came while a reload waited for a step", async () => {
+      const run = gate()
+      const runbook = `${RUNBOOK_TEXT}\n\n<Run id="wait" command="wait" />`
+      const during: Array<unknown> = []
+      const { said, now, held, trusted } = await told(
+        "notice",
+        (rb) =>
+          Effect.gen(function* () {
+            const reloads = yield* RunbookReloads
+            yield* rb.trust
+            yield* rb.start("wait")
+            yield* Deferred.await(run.taken)
+            yield* rb.write(RUNBOOK, `${runbook}\n\nFirst.`)
+            yield* tick(DEBOUNCE)
+            during.push((yield* reloads.reload(rb.view.session, "read", "reread"))._tag)
+            yield* rb.write(RUNBOOK, `${runbook}\n\nSecond.`)
+            yield* tick(DEBOUNCE)
+            during.push((yield* rb.session).reloadHeld?._tag)
+            yield* Deferred.succeed(run.open, undefined)
+            yield* tick(DEBOUNCE)
+            expect(JSON.stringify(yield* rb.document)).toContain("First.")
+          }),
+        { runbook, scripts: { wait: run.script } },
+      )
+      expect(during).toEqual(["Running", "Running"])
+      expect(said).toEqual([changedTo(`${runbook}\n\nFirst.`), changedTo(`${runbook}\n\nSecond.`)])
+      expect({ now, held, trusted }).toEqual({
+        now: changedTo(`${runbook}\n\nSecond.`),
+        held: undefined,
+        trusted: false,
+      })
+    })
+
+    it("says nothing more once a View > Reload has read the saved text, which asks for the trust", async () => {
+      const { said, trusted } = await told("notice", (rb) =>
+        Effect.gen(function* () {
+          const reloads = yield* RunbookReloads
+          yield* rb.trust
+          yield* rb.write(RUNBOOK, EDITED)
+          yield* tick(DEBOUNCE)
+          expect(yield* reloads.reload(rb.view.session, "read", "reread")).toEqual({
+            _tag: "Reloaded",
+          })
+        }),
+      )
+      expect(said).toEqual([changedTo(EDITED), AS_READ])
+      expect(trusted).toBe(false)
+    })
+
+    it("says nothing of a save that a View > Reload read before any look did", async () => {
+      const { said } = await told("notice", (rb) =>
+        Effect.gen(function* () {
+          const reloads = yield* RunbookReloads
+          yield* rb.write(RUNBOOK, EDITED)
+          yield* reloads.reload(rb.view.session, "read", "reread")
+          yield* tick(LOOKS_EVERY)
+        }),
+      )
+      expect(said).toEqual([])
+    })
+
+    it("answers a View > Reload that waits for a look's read with the text saved since, and asks for the trust", async () => {
+      const slow = {
+        path: RUNBOOK,
+        taken: Deferred.makeUnsafe<void>(),
+        open: Deferred.makeUnsafe<void>(),
+      }
+      const { said, now, trusted } = await told("notice", (rb, watched) =>
+        Effect.gen(function* () {
+          const reloads = yield* RunbookReloads
+          yield* rb.trust
+          watched.heldRead = slow
+          yield* rb.write(RUNBOOK, EDITED)
+          yield* tick(DEBOUNCE)
+          yield* Deferred.await(slow.taken)
+          yield* rb.write(RUNBOOK, AGAIN)
+          const asked = yield* Effect.forkChild(reloads.reload(rb.view.session, "read", "reread"))
+          yield* settle
+          yield* Deferred.succeed(slow.open, undefined)
+          expect(yield* Fiber.join(asked)).toEqual({ _tag: "Reloaded" })
+          yield* tick(DEBOUNCE)
+          expect(JSON.stringify(yield* rb.document)).toContain("Edited again.")
+        }),
+      )
+      expect(said).toEqual([changedTo(EDITED), AS_READ])
+      expect({ now, trusted }).toEqual({ now: undefined, trusted: false })
+    })
+
+    it("stands beside a reload that found errors, and stays until the file is right", async () => {
+      const { said, held } = await told("notice", (rb) =>
+        Effect.gen(function* () {
+          const reloads = yield* RunbookReloads
+          yield* rb.write(RUNBOOK, "<Nope />")
+          yield* tick(DEBOUNCE)
+          yield* reloads.reload(rb.view.session, "read", "reread")
+          yield* tick(LOOKS_EVERY)
+          expect((yield* rb.session).reloadHeld?._tag).toBe("Invalid")
+          yield* rb.write(RUNBOOK, EDITED)
+          yield* tick(DEBOUNCE)
+        }),
+      )
+      expect(said).toEqual([changedTo("<Nope />"), changedTo(EDITED)])
+      expect(held).toBe("Invalid")
+    })
+
+    it.each([
+      ["and a look had seen it go", DEBOUNCE + GONE_AFTER, true],
+      ["between two looks", 100, false],
+    ] as const)(
+      "in `notice`, drops a View > Reload's refusal of a missing file once it is back, %s",
+      async (_, away, seen) => {
+        const refused: Array<unknown> = []
+        const { said, held } = await told("notice", (rb, watched) =>
+          Effect.gen(function* () {
+            const reloads = yield* RunbookReloads
+            watched.dropping = !seen
+            yield* rb.remove(RUNBOOK)
+            yield* tick(away)
+            refused.push(yield* reloads.reload(rb.view.session, "read", "reread"))
+            refused.push((yield* rb.session).reloadHeld)
+            watched.dead = watched.calls.length
+            yield* rb.write(RUNBOOK, RUNBOOK_TEXT)
+            yield* tick(LOOKS_EVERY)
+          }),
+        )
+        const why = { _tag: "Unreadable", message: `There is no file at ${RUNBOOK}.` }
+        expect(refused).toEqual([why, why])
+        expect(held).toBeUndefined()
+        expect(said).toEqual(seen ? [GONE, AS_READ] : [])
+      },
+    )
+
+    const BROKEN = "<Nope />"
+    const TOO_LONG = `${RUNBOOK_TEXT.padEnd(MAX_RUNBOOK_BYTES, " ")}more`
+    const askedReload = (rb: Followed) =>
+      Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(rb.view.session, "read", "reread"))
+
+    it.each([
+      ["errors", BROKEN],
+      ["a file over the size limit", TOO_LONG],
+    ])(
+      "in `notice`, drops a View > Reload's refusal for %s once the text is as it was, and says the next edit",
+      async (_, refused) => {
+        const { said, held, events } = await told("notice", (rb) =>
+          Effect.gen(function* () {
+            yield* rb.write(RUNBOOK, refused)
+            yield* tick(DEBOUNCE)
+            expect((yield* askedReload(rb))._tag).toBe("Invalid")
+            yield* rb.write(RUNBOOK, RUNBOOK_TEXT)
+            yield* tick(DEBOUNCE)
+            const { reloadHeld, runbookOnDisk } = yield* rb.session
+            expect([reloadHeld, runbookOnDisk]).toEqual([undefined, undefined])
+            yield* rb.write(RUNBOOK, EDITED)
+            yield* tick(DEBOUNCE)
+          }),
+        )
+        expect(said).toEqual([
+          changedTo(refused.slice(0, MAX_RUNBOOK_BYTES)),
+          AS_READ,
+          changedTo(EDITED),
+        ])
+        expect(held).toBeUndefined()
+        expect(events.filter(({ _tag }) => _tag === "ReloadHeldChanged")).toHaveLength(2)
+        expect(events.filter(({ _tag }) => _tag === "DocumentChanged")).toEqual([])
+      },
+    )
+
+    it("in `notice`, drops a View > Reload's refusal of a file that can't be read once it can be and is as it was, though no watch reports it", async () => {
+      const { said, held } = await told("notice", (rb, watched) =>
+        Effect.gen(function* () {
+          watched.dropping = true
+          watched.readFails = new FileReadError({ path: RUNBOOK, cause: new Error("EACCES") })
+          expect((yield* askedReload(rb))._tag).toBe("Unreadable")
+          yield* tick(LOOKS_EVERY + DEBOUNCE)
+          expect((yield* rb.session).reloadHeld?._tag).toBe("Unreadable")
+          delete watched.readFails
+          yield* tick(LOOKS_EVERY + DEBOUNCE)
+        }),
+      )
+      expect(held).toBeUndefined()
+      expect(said).toEqual([])
+    })
+
+    it.each([
+      ["another edit", EDITED],
+      ["a file over the size limit that starts with all the session's text", TOO_LONG],
+    ])("in `notice`, keeps a View > Reload's refusal through %s", async (_, saved) => {
+      const text = RUNBOOK_TEXT.padEnd(MAX_RUNBOOK_BYTES, " ")
+      const { held, events } = await told(
+        "notice",
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.write(RUNBOOK, BROKEN)
+            yield* askedReload(rb)
+            yield* rb.write(RUNBOOK, saved)
+            yield* tick(DEBOUNCE)
+            yield* tick(LOOKS_EVERY)
+          }),
+        { runbook: text },
+      )
+      expect(held).toBe("Invalid")
+      expect(events.filter(({ _tag }) => _tag === "ReloadHeldChanged")).toHaveLength(1)
+    })
+
+    it("in `notice`, asks for the trust at a View > Reload after a dropped refusal, when a file a block names changed", async () => {
+      const { said, held, trusted } = await told("notice", (rb) =>
+        Effect.gen(function* () {
+          yield* rb.trust
+          yield* rb.write(RUNBOOK, BROKEN)
+          yield* askedReload(rb)
+          yield* rb.write("/rb/deploy.sh", "echo deploy v2\n")
+          yield* rb.write(RUNBOOK, RUNBOOK_TEXT)
+          yield* tick(DEBOUNCE)
+          yield* tick(LOOKS_EVERY)
+          const { reloadHeld, trust } = yield* rb.session
+          expect([reloadHeld, trust.trusted]).toEqual([undefined, true])
+          expect((yield* rb.block("deploy")).filesOnDisk?.files).toMatchObject([
+            { path: "deploy.sh", change: "modified" },
+          ])
+          expect(yield* askedReload(rb)).toEqual({ _tag: "Reloaded" })
+        }),
+      )
+      expect(said).toEqual([changedTo(BROKEN), AS_READ])
+      expect({ held, trusted }).toEqual({ held: undefined, trusted: false })
+    })
+
+    it("in `notice`, leaves a View > Reload that waits for a running step waiting once the text is as it was, and takes the text it read", async () => {
+      const { taken, open, script } = gate()
+      const { said, held } = await told(
+        "notice",
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.trust
+            const run = yield* Effect.forkChild(rb.run("deploy"))
+            yield* Deferred.await(taken)
+            yield* rb.write(RUNBOOK, EDITED)
+            expect((yield* askedReload(rb))._tag).toBe("Running")
+            yield* rb.write(RUNBOOK, RUNBOOK_TEXT)
+            yield* tick(DEBOUNCE)
+            expect((yield* rb.session).reloadHeld?._tag).toBe("Running")
+            yield* Deferred.succeed(open, undefined)
+            yield* Fiber.join(run)
+            yield* settle
+            expect(JSON.stringify(yield* rb.document)).toContain("Edited.")
+          }),
+        { scripts: { deploy: script } },
+      )
+      expect(held).toBeUndefined()
+      expect(said).toEqual([changedTo(EDITED), AS_READ, changedTo(RUNBOOK_TEXT)])
+    })
+
+    it("with `--watch`, keeps the trust a refused View > Reload asks for until the runbook reloads, though its text is as it was", async () => {
+      const { held, trusted } = await told("runbook", (rb) =>
+        Effect.gen(function* () {
+          yield* rb.trust
+          yield* rb.write(RUNBOOK, BROKEN)
+          yield* tick(DEBOUNCE)
+          yield* askedReload(rb)
+          yield* rb.write("/rb/deploy.sh", "echo deploy v2\n")
+          yield* rb.write(RUNBOOK, RUNBOOK_TEXT)
+          yield* tick(DEBOUNCE)
+        }),
+      )
+      expect({ held, trusted }).toEqual({ held: undefined, trusted: false })
+    })
+
+    it("with `--watch`, refuses a missing file once, though a person chose Reload while it was waited for, and asks for the trust when it is back changed", async () => {
+      const { said, held, trusted, events } = await told("runbookAndFiles", (rb) =>
+        Effect.gen(function* () {
+          const reloads = yield* RunbookReloads
+          yield* rb.trust
+          yield* rb.remove(RUNBOOK)
+          yield* tick(DEBOUNCE)
+          yield* reloads.reload(rb.view.session, "read", "reread")
+          yield* tick(LOOKS_EVERY)
+          yield* rb.write(RUNBOOK, EDITED)
+          yield* tick(DEBOUNCE)
+        }),
+      )
+      expect(said).toEqual([GONE, AS_READ])
+      expect(events.filter(({ _tag }) => _tag === "ReloadHeldChanged")).toHaveLength(2)
+      expect({ held, trusted }).toEqual({ held: undefined, trusted: false })
+    })
+
+    it("with `--watch`, says once that it is gone, and refuses it once, while a file is in the place of its folder", async () => {
+      const { said, held, trusted, events } = await told("runbookAndFiles", (rb, watched) =>
+        Effect.gen(function* () {
+          yield* rb.trust
+          const cause = Object.assign(new Error("ENOTDIR"), { code: "ENOTDIR" })
+          const failure = new FileReadError({ path: RUNBOOK, cause })
+          Object.assign(watched, { statFails: failure, readFails: failure })
+          for (let look = 0; look < 2; look++) yield* tick(LOOKS_EVERY)
+          expect(yield* rb.session).toMatchObject({
+            runbookOnDisk: GONE,
+            reloadHeld: { _tag: "Unreadable", message: `There is no file at ${RUNBOOK}.` },
+          })
+          const { sequence } = yield* rb.session
+          for (let look = 0; look < 5; look++) yield* tick(LOOKS_EVERY)
+          expect((yield* rb.session).sequence).toBe(sequence)
+          yield* rb.write(RUNBOOK, EDITED)
+          delete watched.statFails
+          delete watched.readFails
+          yield* tick(LOOKS_EVERY)
+          yield* tick(DEBOUNCE)
+        }),
+      )
+      expect(said).toEqual([GONE, AS_READ])
+      expect(events.filter(({ _tag }) => _tag === "ReloadHeldChanged")).toHaveLength(2)
+      expect(events.filter(({ _tag }) => _tag === "DocumentChanged")).toHaveLength(1)
+      expect({ held, trusted }).toEqual({ held: undefined, trusted: true })
+    })
+
+    it("in `notice`, drops a View > Reload's refusal once its folder is back in place of a file", async () => {
+      const { said, held } = await told("notice", (rb, watched) =>
+        Effect.gen(function* () {
+          const reloads = yield* RunbookReloads
+          const cause = Object.assign(new Error("ENOTDIR"), { code: "ENOTDIR" })
+          const failure = new FileReadError({ path: RUNBOOK, cause })
+          Object.assign(watched, { statFails: failure, readFails: failure })
+          yield* reloads.reload(rb.view.session, "read", "reread")
+          expect(yield* rb.session).toMatchObject({
+            reloadHeld: { _tag: "Unreadable", message: `There is no file at ${RUNBOOK}.` },
+          })
+          delete watched.statFails
+          delete watched.readFails
+          yield* tick(LOOKS_EVERY)
+        }),
+      )
+      expect(held).toBeUndefined()
+      expect(said).toEqual([])
+    })
+
+    it("asks for the trust that a refused View > Reload would have, though a look finds the file before the watcher reloads it", async () => {
+      const { said, held, trusted } = await told("runbookAndFiles", (rb) =>
+        Effect.gen(function* () {
+          const reloads = yield* RunbookReloads
+          yield* rb.trust
+          yield* rb.remove(RUNBOOK)
+          yield* tick(DEBOUNCE + GONE_AFTER)
+          yield* reloads.reload(rb.view.session, "read", "reread")
+          yield* rb.write(RUNBOOK, EDITED)
+          yield* tick(DEBOUNCE - 100)
+          yield* rb.write("/rb/deploy.sh", "echo deploy v2\n")
+          yield* tick(100)
+          expect(yield* rb.session).toMatchObject({ reloadHeld: { _tag: "Unreadable" } })
+          expect((yield* rb.session).runbookOnDisk).toBeUndefined()
+          yield* tick(DEBOUNCE)
+        }),
+      )
+      expect(said).toEqual([GONE, AS_READ])
+      expect({ held, trusted }).toEqual({ held: undefined, trusted: false })
+    })
+
+    it("says a file longer than a runbook may be, also when it starts with all the session's text", async () => {
+      const full = RUNBOOK_TEXT.padEnd(MAX_RUNBOOK_BYTES, " ")
+      const { said } = await told(
+        "notice",
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.write(RUNBOOK, `${full}more`)
+            yield* tick(DEBOUNCE)
+          }),
+        { runbook: full },
+      )
+      expect(said).toEqual([changedTo(full)])
+    })
+
+    it("says nothing of a file that can't be read, and looks again until it can be", async () => {
+      const { said } = await told("notice", (rb, watched) =>
+        Effect.gen(function* () {
+          watched.readFails = new FileReadError({ path: RUNBOOK, cause: "permission denied" })
+          yield* rb.write(RUNBOOK, EDITED)
+          yield* tick(LOOKS_EVERY)
+          expect((yield* rb.session).runbookOnDisk).toBeUndefined()
+          delete watched.readFails
+          yield* tick(LOOKS_EVERY)
+          yield* tick(DEBOUNCE)
+          const reads = watched.runbookReads
+          yield* tick(LOOKS_EVERY)
+          yield* tick(LOOKS_EVERY)
+          expect(watched.runbookReads).toBe(reads)
+        }),
+      )
+      expect(said).toEqual([changedTo(EDITED)])
+    })
+
+    it("goes on saying what it last read of a file that can't be read now", async () => {
+      const { said } = await told("notice", (rb, watched) =>
+        Effect.gen(function* () {
+          yield* rb.write(RUNBOOK, EDITED)
+          yield* tick(DEBOUNCE)
+          watched.readFails = new FileReadError({ path: RUNBOOK, cause: "permission denied" })
+          yield* rb.write(RUNBOOK, AGAIN)
+          yield* tick(LOOKS_EVERY)
+          expect((yield* rb.session).runbookOnDisk).toEqual(changedTo(EDITED))
+        }),
+      )
+      expect(said).toEqual([changedTo(EDITED)])
+    })
+
+    it("says nothing in a session that isn't watched, also after a View > Reload that found errors, or no file", async () => {
+      const { said } = await told("off", (rb) =>
+        Effect.gen(function* () {
+          const reloads = yield* RunbookReloads
+          yield* rb.write(RUNBOOK, "<Nope />")
+          yield* reloads.reload(rb.view.session, "read", "reread")
+          yield* rb.remove(RUNBOOK)
+          yield* reloads.reload(rb.view.session, "read", "reread")
+          yield* tick(LOOKS_EVERY)
+          yield* tick(LOOKS_EVERY)
+        }),
+      )
+      expect(said).toEqual([])
+    })
+
+    it("stops saying it once the runbook can't be watched any more", async () => {
+      const { said } = await told("notice", (rb, watched) =>
+        Effect.gen(function* () {
+          yield* rb.remove(RUNBOOK)
+          yield* tick(DEBOUNCE + GONE_AFTER)
+          watched.failing = PAST_LIMIT
+          yield* rb.write(RUNBOOK, EDITED)
+          yield* tick(LOOKS_EVERY)
+          expect((yield* rb.session).unwatched).toBeDefined()
+          yield* tick(LOOKS_EVERY)
+        }),
+      )
+      expect(said).toEqual([GONE, changedTo(EDITED), AS_READ])
+    })
+
+    it("goes on saying it when only the rest of the folder can't be watched any more", async () => {
+      const fails = Deferred.makeUnsafe<never, FileWatchLimitError>()
+      const { said, events } = await told(
+        "runbookAndFiles",
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.remove(RUNBOOK)
+            yield* tick(DEBOUNCE + GONE_AFTER)
+            yield* Deferred.fail(fails, PAST_LIMIT)
+            yield* tick(DEBOUNCE)
+          }),
+        {
+          runbook: '<Copies id="copy" command="cat lib.sh" />',
+          files: { "/rb/lib.sh": "v1\n" },
+          folderWatch: (reported) =>
+            Stream.merge(reported, Stream.fromEffect(Deferred.await(fails))),
+        },
+      )
+      expect(events.map(({ _tag }) => _tag)).toContain("Unwatched")
+      expect(said).toEqual([GONE])
+    })
+
+    it("leaves an agent's request, a run and the trust as they are, whatever is at the path", async () => {
+      const { said, trusted } = await told(
+        "notice",
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.trust
+            const asked = yield* Effect.provideService(rb.start("deploy"), Caller, {
+              origin: "agent",
+            })
+            if (asked._tag !== "AwaitingApproval") throw new Error(JSON.stringify(asked))
+            yield* rb.write(RUNBOOK, EDITED)
+            yield* tick(DEBOUNCE)
+            yield* rb.remove(RUNBOOK)
+            yield* tick(DEBOUNCE + GONE_AFTER)
+            expect(asTask(yield* rb.block("deploy")).approval?.approval).toBe(asked.approval)
+            expect(statusOf((yield* rb.run("nested")).block)).toEqual({
+              _tag: "Done",
+              outcome: "success",
+            })
+          }),
+        { settings: { agentAccess: true } },
+      )
+      expect(said).toEqual([changedTo(EDITED), GONE])
+      expect(trusted).toBe(true)
+    })
+
+    it("ends with its session, while it waits for a missing file", async () => {
+      const { said } = await told("runbookAndFiles", (rb) =>
+        Effect.andThen(rb.remove(RUNBOOK), tick(DEBOUNCE + 100)),
+      )
+      expect(said).toEqual([])
+    })
   })
 
   describe("the runbook's folder, copied for scripts", () => {
