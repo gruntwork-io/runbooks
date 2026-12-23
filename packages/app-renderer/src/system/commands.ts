@@ -20,6 +20,8 @@ export const sendAppCommand = (engine: EngineClient, command: AppCommand): void 
   )
 }
 
+export const INSTALL_CLI_LABEL = "Install 'runbooks' Command in PATH"
+
 const SENT: ReadonlyArray<{
   readonly command: AppCommand
   readonly group: CommandGroup
@@ -41,7 +43,7 @@ const SENT: ReadonlyArray<{
   {
     command: "installCli",
     group: "Command line",
-    label: "Install 'runbooks' Command in PATH",
+    label: INSTALL_CLI_LABEL,
     icon: SquareTerminal,
     keywords: ["cli", "terminal", "shell"],
   },

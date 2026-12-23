@@ -6,6 +6,7 @@ import { fails, type FakeMain, fakeMain } from "../fakeMain.ts"
 import { installClipboard, installDom } from "../testDom.ts"
 import { SETTINGS } from "../test-utils/settings.ts"
 import { agentAccessOf } from "./control.ts"
+import type { Action } from "../palette/commands.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -18,6 +19,7 @@ const { pageSources } = await import("../pageSources.ts")
 const { makeWindowCommands } = await import("../palette/windowCommands.ts")
 const { makeDialogOpener } = await import("../system/customCaDialog.tsx")
 const { findTextRanges } = await import("../find/matches.ts")
+const { systemCommands } = await import("../system/commands.ts")
 
 type Access = Partial<Pick<typeof SETTINGS, "agentAccess" | "confirmAgentRuns">>
 
@@ -171,6 +173,30 @@ describe("the AI Agent Access dialog", () => {
     expect(dialog().textContent).not.toContain("Bearer")
     // Tailwind's `block` utility would draw the command as a block's card: app.css's `.block`.
     expect(dialog().querySelectorAll(".block")).toHaveLength(0)
+  })
+
+  it("says between the heading and the command that the command has to be installed, naming the palette's own entry", async () => {
+    const { main, control } = await shown()
+    await streamed(main, "WatchSettings", settingsView({ agentAccess: true }))
+    act(() => control.open())
+    await streamed(
+      main,
+      "WatchAgentListener",
+      quiet({ _tag: "Listening", url: URL, headersFile: HEADERS_FILE }),
+    )
+    const installs = systemCommands({} as Parameters<typeof systemCommands>[0]).find(
+      (command) => command._tag === "Action" && command.id === "installCli",
+    ) as Action
+
+    const needs = within(dialog()).getByText("Connect Claude Code").nextElementSibling
+    expect(needs?.textContent).toBe(
+      `This needs the runbooks command. If you haven't installed it yet, or did so with an earlier version of Runbooks, first choose ${installs.label} in the command palette.`,
+    )
+    expect(needs?.querySelector("code")?.textContent).toBe("runbooks")
+    expect(needs?.querySelector("strong")?.textContent).toBe(installs.label)
+    expect(needs?.nextElementSibling?.querySelector("code")?.textContent).toBe(
+      "claude mcp add runbooks -- runbooks mcp --app",
+    )
   })
 
   describe("its copy icons", () => {
