@@ -33,6 +33,7 @@ import {
   type NextFilesState,
   type SettingsChange,
 } from "./protocol.ts"
+import { SettingsStore } from "./settings.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const UPPER = "{{ .Name | upper }}"
@@ -47,6 +48,7 @@ const previewed: Seen[] = []
 let question: Deferred.Deferred<void> | undefined
 let asking = 0
 let upstream: Deferred.Deferred<void> | undefined
+let scriptEnds: Deferred.Deferred<void> | undefined
 
 const value: {
   gate: Deferred.Deferred<void> | undefined
@@ -163,7 +165,9 @@ const scripted = defineTask({
   run: (_p, input) =>
     Stream.suspend(() => {
       ran.push(seenOf(input, input.env))
-      return Stream.empty
+      return scriptEnds === undefined
+        ? Stream.empty
+        : Stream.fromEffectDrain(Deferred.await(scriptEnds))
     }),
   instruction: () => [],
 })
@@ -295,7 +299,7 @@ interface Options {
 
 const withEngine = <A, E>(
   runbook: string,
-  program: Effect.Effect<A, E, Engine | Caller | FileSystem>,
+  program: Effect.Effect<A, E, Engine | Caller | FileSystem | SettingsStore>,
   { settings = {}, providers = {}, calls = [] }: Options = {},
 ): Promise<A> => {
   for (const log of [ran, renderedFrom, written, previewed]) log.length = 0
@@ -305,6 +309,7 @@ const withEngine = <A, E>(
   question = undefined
   asking = 0
   upstream = undefined
+  scriptEnds = undefined
   return Effect.runPromise(
     program.pipe(
       Effect.provide(
@@ -610,7 +615,7 @@ const askedThenRendering = (way: Way) =>
         approve: true,
       }),
     )
-    return { rb, approve }
+    return { rb, approve, approval: asked.approval }
   })
 
 const AGENTS = { settings: { agentAccess: true, confirmAgentRuns: true } }
@@ -1273,6 +1278,144 @@ describe("a run past the wait whose value renders again while it checks its ques
           [],
         ])
       }),
+    )
+  })
+})
+
+describe("what changes while a run waits for a value that renders", () => {
+  const waitingRun = Effect.gen(function* () {
+    const rb = yield* opened(["src"])
+    yield* shut
+    yield* rb.set("src", { Name: "api" })
+    const running = yield* Effect.forkChild(Effect.result(rb.run()))
+    yield* settle
+    expect([running.pollUnsafe(), ran]).toEqual([undefined, []])
+    return { rb, running }
+  })
+
+  it("starts one run of the two asked of the same block", async () => {
+    await withEngine(
+      page(
+        source(),
+        '<Scripted id="gen" command="echo" env={{ LABEL: "{{ .outputs.src.Label }}" }} />',
+      ),
+      Effect.gen(function* () {
+        const { rb, running } = yield* waitingRun
+        const second = yield* Effect.forkChild(rb.run())
+        yield* settle
+        const ends = yield* Deferred.make<void>()
+        scriptEnds = ends
+        yield* open
+        expect(yield* Fiber.join(running)).toMatchObject({ success: { _tag: "Started" } })
+        expect(yield* Fiber.join(second)).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "AlreadyRunning" },
+        })
+        yield* Deferred.succeed(ends, undefined)
+        yield* rb.ended()
+        expect(valuesAt(ran, "env.LABEL")).toEqual(["API"])
+      }),
+    )
+  })
+
+  it("runs the newest value only, and waits no longer in all for a value that keeps changing", async () => {
+    await withEngine(
+      BY_OUTPUT.runbook(),
+      Effect.gen(function* () {
+        const { rb, running } = yield* waitingRun
+        yield* rb.set("src", { Name: "bot" })
+        yield* open
+        expect(yield* Fiber.join(running)).toMatchObject({ success: { _tag: "Started" } })
+        yield* rb.ended()
+        expect(valuesAt(ran, BY_OUTPUT.key)).toEqual(["BOT"])
+
+        ran.length = 0
+        yield* shut
+        yield* rb.set("src", { Name: "a" })
+        const late = yield* Effect.forkChild(rb.run())
+        yield* turns
+        for (const name of ["b", "c", "d"]) {
+          yield* TestClock.adjust(LIMITS.maxRenderWaitMillis / 4)
+          yield* Effect.forkChild(
+            rb.engine.setValues({ ...rb.target("src"), values: { Name: name } }),
+          )
+          yield* turns
+          expect(late.pollUnsafe()).toBeUndefined()
+        }
+        yield* TestClock.adjust(LIMITS.maxRenderWaitMillis / 4)
+        yield* turns
+        expect(late.pollUnsafe()).toMatchObject({
+          value: { _tag: "Refused", reason: { _tag: "Blocked", by: BY_OUTPUT.refused } },
+        })
+        expect(ran).toEqual([])
+      }),
+    )
+  })
+
+  it("runs nothing for a session closed in the wait, and the reopened one's run waits for the value itself", async () => {
+    await withEngine(
+      BY_OUTPUT.runbook(),
+      Effect.gen(function* () {
+        const { rb, running } = yield* waitingRun
+        yield* rb.engine.closeSession({ session: rb.session })
+        yield* rb.engine.resumeSession({ session: rb.session })
+        yield* settle
+        const again = yield* Effect.forkChild(rb.run())
+        yield* settle
+        expect([again.pollUnsafe(), ran]).toEqual([undefined, []])
+        yield* open
+        expect((yield* Fiber.join(again))._tag).toBe("Started")
+        yield* TestClock.adjust(LIMITS.maxRenderWaitMillis)
+        expect(yield* Fiber.join(running)).toMatchObject({ failure: { _tag: "UnknownSession" } })
+        yield* settle
+        expect(valuesAt(ran, BY_OUTPUT.key)).toEqual(["API"])
+      }),
+    )
+  })
+})
+
+describe("what stops an approved agent's run in its wait for a value that renders", () => {
+  const change = (to: SettingsChange) =>
+    Effect.flatMap(SettingsStore, (settings) => settings.change(to))
+
+  for (const [name, stop] of [
+    ["agent access turned off", change({ agentAccess: false })],
+    ["instruction mode turned on", change({ instructionMode: true })],
+  ] as const)
+    it(`runs nothing after ${name}`, async () => {
+      await withEngine(
+        page(PW, BY_OUTPUT.runbook(true)),
+        Effect.gen(function* () {
+          const { approve } = yield* askedThenRendering(BY_OUTPUT)
+          const approving = yield* Effect.forkChild(approve)
+          yield* settle
+          expect(approving.pollUnsafe()).toBeUndefined()
+          yield* stop
+          yield* open
+          yield* Fiber.join(approving)
+          yield* settle
+          expect(ran).toEqual([])
+        }),
+        AGENTS,
+      )
+    })
+
+  it("runs nothing after a denial", async () => {
+    await withEngine(
+      page(PW, BY_OUTPUT.runbook(true)),
+      Effect.gen(function* () {
+        const { rb, approve, approval } = yield* askedThenRendering(BY_OUTPUT)
+        const approving = yield* Effect.forkChild(approve)
+        yield* settle
+        yield* rb.engine.resolveApproval({ session: rb.session, approval, approve: false })
+        yield* open
+        expect(yield* Fiber.join(approving)).toMatchObject({
+          failure: { _tag: "UnknownApproval" },
+        })
+        yield* settle
+        expect([yield* rb.resolved, ran]).toEqual([[false], []])
+      }),
+      AGENTS,
     )
   })
 })
