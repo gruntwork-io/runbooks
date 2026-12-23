@@ -405,6 +405,19 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         asserts: 'await expect(show).toContainText("Deploying to eu-west-1, zone b")',
       },
     ],
+    uncovered: [
+      {
+        what: "a page loaded in a runbook nobody has trusted getting the values, now only once it is trusted",
+        change: "iframeValuesAfterTrust",
+        cites: [
+          {
+            file: "e2e/iframe.spec.ts",
+            test: PICKER,
+            asserts: 'expect(await sent()).toBe("nothing yet")',
+          },
+        ],
+      },
+    ],
   },
   "electron/e2e/iframe.spec.ts": {
     covers: [

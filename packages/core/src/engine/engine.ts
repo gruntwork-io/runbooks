@@ -33,7 +33,7 @@ import {
   lookupOf,
   type Registry,
   type ServicesOf,
-  viewDataOf,
+  readViewDataOf,
 } from "@runbooks/blocks-core/registry"
 import { CredentialProviders } from "../credential/provider.ts"
 import { bugInRunbooks } from "../errors/bug.ts"
@@ -472,7 +472,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           },
           readViewData: (block, props, input) => {
             const read: Effect.Effect<unknown, never, ServicesOf<R>> = Effect.suspend(
-              () => viewDataOf(block)?.read(props, input) ?? Effect.void,
+              () => readViewDataOf(block)?.read(props, input) ?? Effect.void,
             )
             return Effect.provideContext(read, services)
           },

@@ -620,7 +620,6 @@ export function BlockFrame({
                         onPage={onPage}
                         runbook={runbook}
                         session={session}
-                        values={shown.values}
                         viewData={shown.viewData}
                       />
                     ) : null
@@ -653,7 +652,6 @@ export function BlockFrame({
                     onPage={onPage}
                     runbook={runbook}
                     session={session}
-                    values={shown?.values}
                     viewData={shown?.viewData}
                     nextFiles={shown?.nextFiles}
                   >
@@ -1305,7 +1303,6 @@ function Body({
   onPage,
   runbook,
   session,
-  values,
   viewData,
   nextFiles,
   children,
@@ -1326,7 +1323,6 @@ function Body({
   readonly onPage: ReadonlySet<string>
   readonly runbook: string
   readonly session: string
-  readonly values: ShownView["values"]
   readonly viewData: ShownView["viewData"]
   readonly nextFiles: ShownView["nextFiles"]
   readonly children: ReactNode
@@ -1367,7 +1363,6 @@ function Body({
           oneLine={oneLine}
           instructionMode={instructionMode}
           {...(sessionFolder === undefined ? {} : { sessionFolder })}
-          {...(values === undefined ? {} : { values })}
           {...(viewData === undefined ? {} : { viewData })}
         >
           {children}
@@ -1396,7 +1391,6 @@ function Body({
         oneLine={oneLine}
         instructionMode={instructionMode}
         {...(sessionFolder === undefined ? {} : { sessionFolder })}
-        {...(values === undefined ? {} : { values })}
         {...(viewData === undefined ? {} : { viewData })}
         {...(ownFields === undefined ? {} : { fields: ownFields })}
         {...(findings === undefined ? {} : { findings })}
@@ -2016,7 +2010,6 @@ function InstructedView({
   onPage,
   runbook,
   session,
-  values,
   viewData,
 }: {
   readonly block: Configured
@@ -2027,7 +2020,6 @@ function InstructedView({
   readonly onPage: ReadonlySet<string>
   readonly runbook: string
   readonly session: string
-  readonly values: ShownView["values"]
   readonly viewData: NonNullable<ShownView["viewData"]>
 }) {
   const drawn = useContext(ViewsContext)
@@ -2051,7 +2043,6 @@ function InstructedView({
       instructionMode
       viewData={viewData}
       {...(sessionFolder === undefined ? {} : { sessionFolder })}
-      {...(values === undefined ? {} : { values })}
     />
   )
 }

@@ -28,7 +28,6 @@ import type {
   ResetBlock,
   RunBlock,
   SetValues,
-  ShownView,
   ViewDataDecoded,
 } from "@runbooks/core/protocol"
 import type { Lookup } from "@runbooks/ui/lookup"
@@ -82,7 +81,6 @@ export interface ViewProps<P, F = never, V = never> {
   readonly sectionSlot: (section: string, content: { readonly node?: ReactNode }) => ReactNode
   readonly hidden: Hidden
   readonly fields?: ReadonlyArray<FieldView>
-  readonly values?: ShownView["values"]
   readonly viewData?: ViewDataDecoded<V>
   readonly blockers?: (by: ReadonlyArray<Blocker>) => ReactNode
   readonly oneLine: (text: string) => ReactNode

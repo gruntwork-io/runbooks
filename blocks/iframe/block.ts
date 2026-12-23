@@ -1,6 +1,11 @@
 import { Effect, Schema, SchemaGetter } from "effect"
-import { defineChooser, defineDisplay, defineForm } from "@runbooks/blocks-core/contract"
-import type { FormSpec } from "@runbooks/blocks-core/form"
+import {
+  defineChooser,
+  defineDisplay,
+  defineForm,
+  type PassedViewData,
+} from "@runbooks/blocks-core/contract"
+import { FieldValue, type FormSpec } from "@runbooks/blocks-core/form"
 import { assetPath } from "@runbooks/core/document/assetUrl"
 import { IDENTIFIER } from "@runbooks/core/document/envName"
 import { holdsBraces } from "@runbooks/core/domain/boilerplate/templateString"
@@ -150,6 +155,15 @@ export type IframeProps = IframePageProps | IframeFormProps
 export const outputsOf = (props: IframeProps): ReadonlyArray<string> =>
   Array.isArray(props.outputs) ? props.outputs.filter((name) => typeof name === "string") : []
 
+const PageValues = Schema.Record(Schema.String, FieldValue)
+export type PageValues = typeof PageValues.Type
+
+const passedToPage: PassedViewData<IframeProps, PageValues> = {
+  schema: PageValues,
+  passes: (p) => p.src.kind === "assets",
+  pass: (_p, values) => values,
+}
+
 export const iframePage = defineDisplay({
   name: "Iframe",
   since: "0.24.0",
@@ -158,7 +172,7 @@ export const iframePage = defineDisplay({
   children: { kind: "none" },
   references: {},
   outputsProp: (p) => (p.src.kind === "assets" ? "outputs" : undefined),
-  viewValues: (p) => p.src.kind === "assets",
+  viewData: passedToPage,
 })
 
 const formOf = (p: IframeFormProps): FormSpec => ({
@@ -187,7 +201,7 @@ export const iframeForm = defineForm({
   outputs: (p) => Object.fromEntries(p.outputs.map((name) => [name, { field: name }])),
   fields: (p) => Effect.succeed(formOf(p)),
   shown: { props: ["src", "title", "height", "outputs"] },
-  viewValues: () => true,
+  viewData: passedToPage,
 })
 
 export const iframe = defineChooser({

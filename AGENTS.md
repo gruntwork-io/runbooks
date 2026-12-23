@@ -90,7 +90,7 @@ Five channels carry what a block shows or asks beyond its class, run alike by th
 - `findings`: what a task's run found, for its view and its next run.
 - `question`: what a task's run asks before it starts, with its choices; a person-only choice may declare `effects` (`push` only), which the trust notice names.
 - notices: a warning under a block (`Notice`), posted from `checkResumed` or `freshPath`.
-- `viewData`: what a display, form or task block reads for its view, after trust.
+- `viewData`: what a display, form or task block reads for its view, after trust, or what a display or form is passed of its forms' values, in instruction mode too.
 - `lookup`: what a person asks a task for while its form is open, never an agent.
 
 Other blocks name a block by what its class gives, what a task `provides` beyond having run, a task's `repository` and a credential block's `gitCredential` (`providesOf` in `blocks/core/registry.ts`). A new block's feature goes on a channel, or on a member the engine reads without naming the block.

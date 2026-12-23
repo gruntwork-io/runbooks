@@ -441,7 +441,7 @@ describe("Iframe", () => {
     )
   })
 
-  it("sends a local page's view the values of the forms it reads, a sensitive one <redacted>, and a site's none", async () => {
+  it("passes a local page's view the values of the forms it reads once the runbook is trusted, a sensitive one <redacted>, and a site's none", async () => {
     const runbook = [
       '<Form id="config">',
       "```yaml",
@@ -459,13 +459,26 @@ describe("Iframe", () => {
       '<Iframe id="picker" src="./assets/p.html" inputsId="config" outputs={["region"]} />',
       '<Iframe src="./assets/a.html" />',
     ].join("\n\n")
-    const shown = await opened(runbook, ({ session }) => Effect.map(session, (got) => got.shown))
-    const sent = shown.flatMap((s) => (s.values === undefined ? [] : [[s.index, s.values]]))
-    expect(sent).toEqual([
-      [1, { env: "staging", token: "<redacted>" }],
-      [3, { env: "staging", token: "<redacted>" }],
+    const [before, after] = await opened(runbook, ({ session, trust }) =>
+      Effect.gen(function* () {
+        const untrusted = yield* session
+        yield* trust
+        return [untrusted.shown, (yield* session).shown] as const
+      }),
+    )
+    const sent = (shown: SessionView["shown"]) =>
+      shown.flatMap((s) => (s.viewData === undefined ? [] : [[s.index, s.viewData] as const]))
+    expect(sent(before)).toEqual([])
+    const viewData = {
+      _tag: "Read",
+      data: { env: "staging", token: "<redacted>" },
+      passed: true,
+    } as const
+    expect(sent(after)).toEqual([
+      [1, viewData],
+      [3, viewData],
     ])
-    expect(JSON.stringify(shown)).not.toContain("s3cr3t")
+    expect(JSON.stringify([before, after])).not.toContain("s3cr3t")
   })
 
   it("shows nothing written inside it, so a block there is an error at that block", async () => {

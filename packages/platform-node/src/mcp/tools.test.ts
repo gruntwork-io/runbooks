@@ -24,6 +24,7 @@ import {
   LIMITS,
   type SessionId,
   type SettingsChange,
+  type ShownView,
   TickKey,
   ValidationView,
 } from "@runbooks/core/protocol"
@@ -312,6 +313,23 @@ const GAUGES_TEXT = [
   '<Gauge id="small" value="1" size={2} fill={"a\\u202e"} />',
   `<Gauge id="large" value="2" size={${MAX_MARKS}} fill={"a\\u200b${"x".repeat(519)}"} />`,
 ].join("\n\n")
+
+const SHARING = "/rb/sharing.mdx"
+const SHARING_TEXT = [
+  '<Form id="config">',
+  "```yaml",
+  "- name: environment",
+  "  type: string",
+  '  default: "stag\\u202eing"',
+  "- name: token",
+  "  type: string",
+  "  sensitive: true",
+  "  default: shared-token",
+  "```",
+  "</Form>",
+  "",
+  '<Ask id="page" question="Region?" inputsId="config" shares />',
+].join("\n")
 
 const ASKING = "/rb/asking.mdx"
 
@@ -608,6 +626,7 @@ const FILES = () =>
       [FINISHING]: '<Wrap id="done" />',
       [LEGIT]: LEGIT_TEXT,
       [GAUGES]: GAUGES_TEXT,
+      [SHARING]: SHARING_TEXT,
       [HOSTILE]: HOSTILE_TEXT,
       [HOSTILE_SCRIPT]: `echo ${h("script_text")}`,
       [HOSTILE_CONFIG]: HOSTILE_CONFIG_TEXT,
@@ -1648,6 +1667,37 @@ describe("the MCP tools", () => {
         { _tag: "Read", data: { value: 1, text: "a\u202ea\u202e" } },
         { _tag: "Read", data: { value: 2, text: LARGE_FILL.repeat(MAX_MARKS) } },
       ])
+    })
+  })
+
+  it("gives an agent the values a block's view is passed in get_block once the runbook is trusted, marked and a sensitive one redacted, and only their state in get_session", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const page = async (session: string) => {
+        const view = await call(mcp, "get_session", { session })
+        const block = await call(mcp, "get_block", { session, block: "page" })
+        for (const { text } of [view, block]) expect(text).not.toContain("shared-token")
+        return {
+          shown: view.structured?.result.shown.map(({ viewData }: ShownView) => viewData),
+          viewData: block.structured?.result.viewData,
+        }
+      }
+      const { session, trust } = await person((client) =>
+        Effect.gen(function* () {
+          const result = yield* client.OpenSession({ path: SHARING })
+          if (result._tag !== "Opened") throw new Error("the runbook did not open")
+          return result.session
+        }),
+      )
+      expect(await page(session)).toEqual({ shown: [], viewData: undefined })
+      await person((client) => client.TrustSession({ session, hash: trust.hash }))
+      expect(await page(session)).toEqual({
+        shown: [{ _tag: "Read" }],
+        viewData: {
+          _tag: "Read",
+          data: { environment: "stag[U+202E]ing", token: "<redacted>" },
+          passed: true,
+        },
+      })
     })
   })
 
