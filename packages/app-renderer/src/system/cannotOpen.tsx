@@ -235,7 +235,7 @@ export function CannotOpenDialog({
                       ref={retry}
                       type="button"
                       aria-disabled={shown.retry === "running"}
-                      className="aria-disabled:opacity-50"
+                      className="aria-disabled:cursor-not-allowed aria-disabled:bg-primary/50 aria-disabled:not-focus-visible:border-transparent aria-disabled:text-[color-mix(in_srgb,var(--primary-foreground)_50%,var(--background))] aria-disabled:shadow-black/5 aria-disabled:hover:bg-primary/45"
                       onClick={() => {
                         ignoreHeldKey()
                         onRetry()

@@ -217,7 +217,11 @@ test.describe("a runbook that can't be opened", () => {
         ..."-c user.email=e2e@example.com -c user.name=E2E -c commit.gpgsign=false".split(" "),
         ..."commit -a -m Mended".split(" "),
       ],
-      { cwd: repo, stdio: "pipe", env: { ...process.env, ...env } },
+      {
+        cwd: repo,
+        stdio: "pipe",
+        env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
+      },
     )
     await tryAgain(page).click()
 
