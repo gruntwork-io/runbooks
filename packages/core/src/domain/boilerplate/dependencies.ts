@@ -15,7 +15,7 @@ const CONFIG = "boilerplate.yml"
 
 function templateUrls(config: string): ReadonlyArray<{
   readonly url: string
-  readonly name: string
+  readonly name: string | undefined
   readonly line: number
   readonly column: number
 }> {
@@ -26,9 +26,9 @@ function templateUrls(config: string): ReadonlyArray<{
   if (Result.isFailure(dependencies)) return []
   return (dependencies.success.dependencies ?? []).flatMap((entry, index) => {
     const { name, "template-url": url } = entry
-    return typeof url === "string" && typeof name === "string"
-      ? [{ url, name, ...at(["dependencies", index, "template-url"]) }]
-      : []
+    if (typeof url !== "string") return []
+    const named = typeof name === "string" ? name : undefined
+    return [{ url, name: named, ...at(["dependencies", index, "template-url"]) }]
   })
 }
 
@@ -83,7 +83,7 @@ export function dependencySources(
     if (config === undefined) return []
     return templateUrls(config.text).map(({ url, name, line, column }) => ({
       folder: url,
-      of: `The dependency "${said(name)}"`,
+      of: name === undefined ? "A dependency" : `The dependency "${said(name)}"`,
       instead: "set `template-url` to its path from this file's folder, such as ../shared",
       file: config.file,
       line,

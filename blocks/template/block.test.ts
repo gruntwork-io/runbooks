@@ -2823,6 +2823,16 @@ describe("a Template that takes files from a repository the page clones", () => 
     ])
   })
 
+  it("says which clone a dependency with no name reads", async () => {
+    const errors = await errorsOn('<Template id="live" path="templates/t" />', {
+      "templates/t/boilerplate.yml": `dependencies:\n  - template-url: "${AT}/shared"\n    output-folder: d\n`,
+    })
+    const clone = errors.filter(({ code }) => code === "badFile")
+    expect(clone.map(({ message }) => message)).toEqual([
+      `A dependency comes from ${AT}/shared, ${WHY} set \`template-url\` to its path from this file's folder, such as ../shared.`,
+    ])
+  })
+
   it.each([
     ["Template", `<Template id="vpc" path="${AT}/templates/vpc" />`],
     ["Run", `<Run id="vpc" path="${AT}/templates/vpc" />`],
