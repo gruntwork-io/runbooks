@@ -3074,6 +3074,26 @@ describe("a task's default view", () => {
     expect(answers() as ReadonlyArray<Element | null>).not.toContain(document.activeElement)
   })
 
+  it("takes the focus of the person's question from no text field outside its block", async () => {
+    for (const field of ["input", "textarea", "select", "div"] as const) {
+      const typed = document.body.appendChild(document.createElement(field))
+      if (field === "div") typed.setAttribute("contenteditable", "true")
+      typed.tabIndex = 0
+      typed.focus()
+      askingAbout("person")
+      expect(document.activeElement).toBe(typed)
+      cleanup()
+      typed.remove()
+    }
+    const asked = askingAbout("agent")
+    const inside = region()
+      .closest("section[data-class]")!
+      .appendChild(document.createElement("input"))
+    inside.focus()
+    await asked.again("/work/s/infra", "person")
+    expect(document.activeElement).toBe(answers()[2])
+  })
+
   it("has Escape press Cancel from each of its buttons, and keeps the key from going further", () => {
     for (const at of [0, 1, 2] as const) {
       const asked = askingAbout("person")

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
-import { Deferred, Effect, Layer, Option, Schema, Stream } from "effect"
+import { Deferred, Effect, Fiber, Layer, Option, Schema, Stream } from "effect"
+import { TestClock } from "effect/testing"
 import {
   BlockId,
   defineTask,
@@ -77,7 +78,34 @@ const BLOCKED = {
   by: [{ _tag: "WaitingFor", block: blockId("job"), capability: "run" }],
 } as const
 
-const registryWith = (scripts: Readonly<Record<string, Script>>) => {
+/** What the toy block's question check finds. */
+interface Check {
+  now: "asks" | "gone" | "fails" | "hangs"
+  readonly hung: Deferred.Deferred<void>
+}
+const checking = (): Check => ({ now: "asks", hung: Deferred.makeUnsafe<void>() })
+
+const THERE = Option.some({
+  subject: "/work/infra",
+  heading: "There",
+  message: "Use it?",
+  choices: ["go", "stay"] as const,
+})
+
+const found = (check: Check) => {
+  switch (check.now) {
+    case "asks":
+      return Effect.succeed(THERE)
+    case "gone":
+      return Effect.succeed(Option.none())
+    case "fails":
+      return Effect.die("no answer")
+    case "hangs":
+      return Effect.andThen(Deferred.succeed(check.hung, undefined), Effect.never)
+  }
+}
+
+const registryWith = (scripts: Readonly<Record<string, Script>>, check: Check) => {
   const run = defineTask({
     ...TOY_REGISTRY.Run,
     outputs: (p) => Object.fromEntries((p.outputs ?? []).map((key) => [key, { sensitive: false }])),
@@ -89,17 +117,14 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
     Asks: defineTask({
       ...run,
       name: "Asks",
+      scripts: (p) => (p.command === undefined ? [] : [{ _tag: "Prop", prop: "command" }]),
+      scriptLanguage: () => "bash",
       question: {
-        choices: [{ key: "go", label: "Go", does: "It goes." }],
-        ask: () =>
-          Effect.succeed(
-            Option.some({
-              subject: "/work/infra",
-              heading: "There",
-              message: "Use it?",
-              choices: ["go"] as const,
-            }),
-          ),
+        choices: [
+          { key: "go", label: "Go", does: "It goes." },
+          { key: "stay", label: "Stay", does: "It stays." },
+        ],
+        ask: () => Effect.suspend(() => found(check)),
       },
     }),
   }
@@ -116,8 +141,13 @@ const session = Effect.gen(function* () {
     set: (region: string) => engine.setValues({ ...at("form"), values: { region } }),
     confirm: (block: string) => engine.confirmValues(at(block)),
     run: (block: string) => engine.runBlock(at(block)),
-    answer: (block: string) =>
-      engine.runBlock({ ...at(block), answer: { choice: "go", subject: "/work/infra" } }),
+    answer: (block: string, choice = "go") =>
+      engine.runBlock({ ...at(block), answer: { choice, subject: "/work/infra" } }),
+    enter: (block: string, value: string) =>
+      engine.enterOutputs({
+        ...at(block),
+        outputs: [{ block: blockId("job"), key: "url", value }],
+      }),
     ran: (block: string) =>
       Effect.andThen(
         engine.runBlock(at(block)),
@@ -137,6 +167,16 @@ const session = Effect.gen(function* () {
     settings: (change: SettingsChange) =>
       Effect.flatMap(SettingsStore, (settings) => settings.change(change)),
     reload: Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(id, "read")),
+    /** The questions and approvals as they came and went, in order. */
+    asks: Effect.map(engine.readEvents({ session: id, timeoutMillis: 0 }), (page) =>
+      page.events.flatMap(({ event }): ReadonlyArray<string> => {
+        if (event._tag === "QuestionChanged")
+          return [`${event.block} ${event.question?.origin ?? "gone"}`]
+        if (event._tag === "ApprovalRequested") return [`${event.approval.block} requested`]
+        if (event._tag !== "ApprovalResolved") return []
+        return [event.approved ? "approved" : "resolved"]
+      }),
+    ),
     events: Effect.map(engine.readEvents({ session: id, timeoutMillis: 0 }), (page) =>
       page.events.flatMap(({ event }): ReadonlyArray<Approval["action"] | boolean> =>
         event._tag === "ApprovalRequested"
@@ -164,13 +204,14 @@ const withSession = <A, E>(
   scripts: Readonly<Record<string, Script>>,
   use: (rb: Session) => Effect.Effect<A, E, Engine | RunbookReloads | Caller | SettingsStore>,
   settings: SettingsChange = { agentAccess: true },
+  check: Check = checking(),
 ): Promise<A> => {
   const { files, database } = typeof on === "string" ? machine(on) : on
   return Effect.runPromise(
     Effect.flatMap(session, use).pipe(
       Effect.provide(
         Engine.layer({
-          registry: registryWith(scripts),
+          registry: registryWith(scripts, check),
           appVersion: "0.31.0",
           workingFolders: "/work",
           stateFolders: "/state",
@@ -646,5 +687,442 @@ describe("whose a run is, once the runbook is opened again", () => {
     )
     expect(savedOf(on, "form")).toEqual({ _tag: "Submitted" })
     expect(await answerAfter(on, "form")).toBe("AwaitingApproval")
+  })
+})
+
+describe("the person's question, after an agent's request for the same run", () => {
+  const ASKS = '<Asks id="asks" command="asks" />'
+  const LATER = '<Asks id="later" command="later" />'
+  const READS = [
+    FORM,
+    '<Asks id="asks" command="asks" inputsId="form" env={{ REGION: "{{ .inputs.region }}" }} />',
+  ].join("\n\n")
+
+  const counted = () => {
+    const started = { runs: 0 }
+    const asks = Stream.suspend(() => {
+      started.runs += 1
+      return Stream.never
+    })
+    return { started, scripts: { asks } }
+  }
+
+  /** The person runs the block, which asks, and an agent answers it. */
+  const answered = (rb: Session, choice = "go") =>
+    Effect.gen(function* () {
+      yield* rb.run("asks")
+      const question = (yield* rb.task("asks")).question
+      const asked = yield* asAgent(rb.answer("asks", choice))
+      if (asked._tag !== "AwaitingApproval") throw new Error(`Not awaiting: ${asked._tag}`)
+      return { question, approval: asked.approval }
+    })
+
+  const isBack = (
+    rb: Session,
+    question: unknown,
+    started: { readonly runs: number },
+  ): Effect.Effect<void, unknown, Caller> =>
+    Effect.gen(function* () {
+      const view = yield* rb.task("asks")
+      expect(view.question).toEqual(question as NonNullable<typeof view.question>)
+      expect(view.question?.origin).toBe("person")
+      expect(view).not.toHaveProperty("approval")
+      expect(yield* asAgent(rb.cancel("asks"))).toEqual(QUESTION_OPEN)
+      expect((yield* rb.answer("asks"))._tag).toBe("Started")
+      yield* eventually(
+        Effect.sync(() => started.runs),
+        (runs) => runs === 1,
+      )
+      waiting(yield* asAgent(rb.cancel("asks")))
+    })
+
+  const isGone = (rb: Session) =>
+    Effect.map(rb.task("asks"), (view) => {
+      expect(view).not.toHaveProperty("question")
+      expect(view).not.toHaveProperty("approval")
+    })
+
+  type Act = (
+    rb: Session,
+    approval: ApprovalId,
+    check: Check,
+  ) => Effect.Effect<unknown, unknown, Engine | Caller | RunbookReloads | SettingsStore>
+
+  const yieldAll = Effect.forEach(Array.from({ length: 50 }), () => Effect.yieldNow, {
+    discard: true,
+  })
+
+  const backAfter: ReadonlyArray<readonly [string, Act]> = [
+    ["the agent withdraws its request", (rb) => asAgent(rb.cancel("asks"))],
+    ["the person denies it", (rb, approval) => rb.resolve(approval, false)],
+    [
+      "the person approves it too late",
+      (rb, approval, check) =>
+        Effect.gen(function* () {
+          check.now = "gone"
+          yield* rb.resolve(approval, true)
+          check.now = "asks"
+        }),
+    ],
+    [
+      "agent access goes off",
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.settings({ agentAccess: false })
+          yield* yieldAll
+          yield* rb.settings({ agentAccess: true })
+        }),
+    ],
+    [
+      "instruction mode comes on",
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.settings({ instructionMode: true })
+          yield* yieldAll
+          yield* rb.settings({ instructionMode: false })
+        }),
+    ],
+    [
+      "a second agent answers otherwise, and withdraws its own",
+      (rb, approval) =>
+        Effect.gen(function* () {
+          // The first agent's request is not a question, so the second is asked first.
+          expect((yield* asAgent(rb.answer("asks", "stay")))._tag).toBe("Asked")
+          const second = yield* asAgent(rb.answer("asks", "stay"))
+          expect(second._tag).toBe("AwaitingApproval")
+          expect(second).not.toEqual({ _tag: "AwaitingApproval", approval })
+          expect(yield* asAgent(rb.cancel("asks"))).toBe("cancelled")
+        }),
+    ],
+    [
+      "another request replaces the agent's, its check failing, and that is withdrawn",
+      (rb, approval, check) =>
+        Effect.gen(function* () {
+          check.now = "fails"
+          const second = yield* asAgent(rb.run("asks"))
+          expect(second._tag).toBe("AwaitingApproval")
+          expect(second).not.toEqual({ _tag: "AwaitingApproval", approval })
+          check.now = "asks"
+          expect(yield* asAgent(rb.cancel("asks"))).toBe("cancelled")
+        }),
+    ],
+  ]
+
+  it.each(backAfter)("is open again when %s", async (_, act) => {
+    const { started, scripts } = counted()
+    const check = checking()
+    await withSession(
+      ASKS,
+      scripts,
+      (rb) =>
+        Effect.gen(function* () {
+          const { question, approval } = yield* answered(rb)
+          yield* act(rb, approval, check)
+          expect((yield* rb.asks).slice(-2)).toEqual(["resolved", "asks person"])
+          yield* isBack(rb, question, started)
+        }),
+      { agentAccess: true },
+      check,
+    )
+  })
+
+  it("is the person's still when an agent's run with no answer meets it over the request", async () => {
+    const { started, scripts } = counted()
+    await withSession([ASKS, LATER].join("\n\n"), scripts, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.run("asks")
+        yield* rb.run("later")
+        yield* asAgent(rb.answer("asks"))
+        expect((yield* asAgent(rb.run("asks")))._tag).toBe("Asked")
+        expect((yield* rb.task("asks")).question?.origin).toBe("agent")
+        expect((yield* rb.task("asks")).approval).toBeUndefined()
+        expect(yield* asAgent(rb.cancel("asks"))).toEqual(QUESTION_OPEN)
+        yield* rb.settings({ instructionMode: true })
+        yield* yieldAll
+        // It kept its place before the later block's question.
+        expect((yield* rb.asks).slice(-1)).toEqual(["asks person"])
+        yield* rb.settings({ instructionMode: false })
+        yield* rb.answer("asks")
+        yield* eventually(
+          Effect.sync(() => started.runs),
+          (runs) => runs === 1,
+        )
+      }),
+    )
+  })
+
+  it.each([
+    ["person", "the person runs the block again", [], (rb: Session) => rb.run("asks")],
+    [
+      "agent",
+      "an agent's run with no answer meets it again",
+      [(rb: Session) => asAgent(rb.run("asks"))],
+      (rb: Session) => asAgent(rb.run("asks")),
+    ],
+  ] as const)(
+    "is told of again, asked by the %s, when %s over the request",
+    async (origin, _, before, again) => {
+      await withSession(ASKS, {}, (rb) =>
+        Effect.gen(function* () {
+          yield* rb.run("asks")
+          for (const act of before) yield* act(rb)
+          const question = (yield* rb.task("asks")).question
+          expect(question?.origin).toBe(origin)
+          yield* asAgent(rb.answer("asks"))
+          yield* again(rb)
+          expect((yield* rb.asks).slice(-2)).toEqual(["resolved", `asks ${origin}`])
+          expect((yield* rb.task("asks")).question).toEqual(question!)
+        }),
+      )
+    },
+  )
+
+  it("is not an agent's to reset while its request stands in for it, and the request stays", async () => {
+    const { scripts } = counted()
+    await withSession(ASKS, scripts, (rb) =>
+      Effect.gen(function* () {
+        const { approval } = yield* answered(rb)
+        const before = yield* rb.asks
+        expect(yield* asAgent(rb.reset("asks"))).toEqual(QUESTION_OPEN)
+        expect((yield* rb.task("asks")).approval?.approval).toBe(approval)
+        expect(yield* rb.asks).toEqual(before)
+      }),
+    )
+  })
+
+  it("goes once the request is approved, and one run starts", async () => {
+    const { started, scripts } = counted()
+    await withSession(ASKS, scripts, (rb) =>
+      Effect.gen(function* () {
+        const { approval } = yield* answered(rb)
+        yield* rb.resolve(approval, true)
+        yield* eventually(
+          Effect.sync(() => started.runs),
+          (runs) => runs === 1,
+        )
+        yield* isGone(rb)
+        expect((yield* rb.asks).slice(-1)).toEqual(["approved"])
+      }),
+    )
+  })
+
+  it.each([
+    ["the person's Stop", (rb: Session) => rb.cancel("asks")],
+    ["the person's Reset", (rb: Session) => rb.reset("asks")],
+    [
+      "an agent's Stop with Ask me before off",
+      (rb: Session) =>
+        Effect.andThen(rb.settings({ confirmAgentRuns: false }), asAgent(rb.cancel("asks"))),
+    ],
+    [
+      "an agent's Reset with Ask me before off",
+      (rb: Session) =>
+        Effect.andThen(rb.settings({ confirmAgentRuns: false }), asAgent(rb.reset("asks"))),
+    ],
+  ] as const)("is gone with the request after %s", async (_, act) => {
+    await withSession(ASKS, {}, (rb) =>
+      Effect.gen(function* () {
+        yield* answered(rb)
+        yield* act(rb)
+        yield* isGone(rb)
+        expect((yield* rb.asks).slice(-1)).toEqual(["resolved"])
+      }),
+    )
+  })
+
+  it("is gone with the request once the runbook is reloaded with a change", async () => {
+    const plain = '<Asks id="asks" />'
+    const on = machine(plain)
+    await withSession(on, {}, (rb) =>
+      Effect.gen(function* () {
+        yield* answered(rb)
+        on.files[RUNBOOK] = `${plain}\n\nMore words.`
+        yield* rb.reload
+        yield* isGone(rb)
+        expect((yield* rb.asks).slice(-1)).toEqual(["resolved"])
+      }),
+    )
+  })
+
+  it("is gone with the request once the person changes a value the block reads", async () => {
+    await withSession(READS, {}, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.set("us")
+        yield* asAgent(rb.confirm("form"))
+        yield* rb.run("form")
+        yield* answered(rb)
+        yield* rb.set("eu")
+        yield* isGone(rb)
+        expect((yield* rb.asks).slice(-1)).toEqual(["resolved"])
+      }),
+    )
+  })
+
+  /** The person submits the form, runs the block, which asks. */
+  const askedOfForm = (rb: Session) =>
+    Effect.gen(function* () {
+      yield* rb.set("us")
+      yield* asAgent(rb.confirm("form"))
+      yield* rb.run("form")
+      yield* rb.run("asks")
+      return (yield* rb.task("asks")).question
+    })
+
+  const sameEnteredAgain = [
+    ["the form is confirmed", (rb: Session) => rb.confirm("form")],
+    ["the value that is there is sent", (rb: Session) => rb.set("us")],
+  ] as const
+
+  it.each(sameEnteredAgain)("stays when %s", async (_, again) => {
+    await withSession(READS, {}, (rb) =>
+      Effect.gen(function* () {
+        const question = yield* askedOfForm(rb)
+        yield* asAgent(again(rb) as Effect.Effect<unknown, unknown, Caller>)
+        expect((yield* rb.task("asks")).question).toEqual(question!)
+        yield* again(rb)
+        expect((yield* rb.task("asks")).question).toEqual(question!)
+        expect(yield* rb.asks).toEqual(["asks person"])
+      }),
+    )
+  })
+
+  it.each(sameEnteredAgain)(
+    "is open again when %s, which withdraws the agent's request",
+    async (_, again) => {
+      await withSession(READS, {}, (rb) =>
+        Effect.gen(function* () {
+          const question = yield* askedOfForm(rb)
+          expect((yield* asAgent(rb.answer("asks")))._tag).toBe("AwaitingApproval")
+          yield* asAgent(again(rb) as Effect.Effect<unknown, unknown, Caller>)
+          expect((yield* rb.asks).slice(-2)).toEqual(["resolved", "asks person"])
+          expect((yield* rb.task("asks")).question).toEqual(question!)
+        }),
+      )
+    },
+  )
+
+  it.each(sameEnteredAgain)(
+    "stays when the block reads the form's outputs and %s",
+    async (_, again) => {
+      const reads = [
+        '<Publisher id="form" outputs={{ region: "region" }}>',
+        "```yaml",
+        "- name: region",
+        "  type: string",
+        "```",
+        "</Publisher>",
+        "",
+        '<Asks id="asks" env={{ REGION: "{{ .outputs.form.region }}" }} />',
+      ].join("\n")
+      await withSession(reads, {}, (rb) =>
+        Effect.gen(function* () {
+          const question = yield* askedOfForm(rb)
+          expect(question).toBeDefined()
+          yield* asAgent(again(rb) as Effect.Effect<unknown, unknown, Caller>)
+          expect((yield* rb.task("asks")).question).toEqual(question!)
+        }),
+      )
+    },
+  )
+
+  it("ends when another value is sent", async () => {
+    await withSession(READS, {}, (rb) =>
+      Effect.gen(function* () {
+        yield* askedOfForm(rb)
+        yield* asAgent(rb.set("eu"))
+        yield* isGone(rb)
+      }),
+    )
+  })
+
+  it("is open again when the next run the request shows is renewed", async () => {
+    const { started, scripts } = counted()
+    const reads = [JOB, '<Asks id="asks" command="asks" env={{ URL: "{{ .outputs.job.url }}" }} />']
+    await withSession(reads.join("\n\n"), scripts, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.enter("asks", "https://typed")
+        const { question } = yield* answered(rb)
+        expect((yield* rb.task("asks")).approval).toHaveProperty("nextRunVersion")
+        // The same value again changes nothing the block reads, but draws its next run anew.
+        yield* rb.enter("asks", "https://typed")
+        expect((yield* rb.asks).slice(-2)).toEqual(["resolved", "asks person"])
+        yield* isBack(rb, question, started)
+      }),
+    )
+  })
+
+  it("stays through agent access going off after an agent's run met it too, and is the person's", async () => {
+    await withSession(ASKS, {}, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.run("asks")
+        yield* asAgent(rb.run("asks"))
+        yield* rb.settings({ agentAccess: false })
+        yield* yieldAll
+        expect((yield* rb.task("asks")).question?.origin).toBe("person")
+      }),
+    )
+  })
+
+  it("stays when an agent answers one that is gone, and the person's answer says so", async () => {
+    const check = checking()
+    const gone = { _tag: "Refused", reason: { _tag: "QuestionGone" } } as const
+    await withSession(
+      ASKS,
+      {},
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.run("asks")
+          check.now = "gone"
+          expect(yield* asAgent(rb.answer("asks"))).toEqual(gone)
+          expect((yield* rb.task("asks")).question?.origin).toBe("person")
+          expect(yield* rb.answer("asks")).toEqual(gone)
+          yield* isGone(rb)
+        }),
+      { agentAccess: true },
+      check,
+    )
+  })
+
+  it("is open again after an agent's run with no answer, its check failing", async () => {
+    const { started, scripts } = counted()
+    const check = checking()
+    await withSession(
+      ASKS,
+      scripts,
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.run("asks")
+          const question = (yield* rb.task("asks")).question
+          check.now = "fails"
+          expect((yield* asAgent(rb.run("asks")))._tag).toBe("AwaitingApproval")
+          check.now = "asks"
+          expect(yield* asAgent(rb.cancel("asks"))).toBe("cancelled")
+          yield* isBack(rb, question, started)
+        }),
+      { agentAccess: true },
+      check,
+    )
+  })
+
+  it("is open again after an agent's run with no answer, its check taking too long", async () => {
+    const check = checking()
+    await withSession(
+      ASKS,
+      {},
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.run("asks")
+          const question = (yield* rb.task("asks")).question
+          check.now = "hangs"
+          const running = yield* Effect.forkChild(asAgent(rb.run("asks")))
+          yield* Deferred.await(check.hung)
+          yield* TestClock.adjust("2 seconds")
+          expect((yield* Fiber.join(running))._tag).toBe("AwaitingApproval")
+          expect(yield* asAgent(rb.cancel("asks"))).toBe("cancelled")
+          expect((yield* rb.task("asks")).question).toEqual(question!)
+        }).pipe(Effect.provide(TestClock.layer())),
+      { agentAccess: true },
+      check,
+    )
   })
 })

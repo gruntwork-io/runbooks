@@ -1622,6 +1622,16 @@ function TaskView({
 const orList = (labels: ReadonlyArray<string>) =>
   labels.length < 2 ? labels.join("") : `${labels.slice(0, -1).join(", ")} or ${labels.at(-1)}`
 
+/** A question can appear while the person types in another block, whose next key it must not take. */
+const focusOnAppear = (button: HTMLButtonElement | null) => {
+  if (button === null) return
+  const active = button.ownerDocument.activeElement
+  const typingElsewhere =
+    active?.matches("input, textarea, select, [contenteditable]:not([contenteditable=false])") ===
+      true && button.closest("section[data-class]")?.contains(active) !== true
+  if (!typingElsewhere) button.focus()
+}
+
 function BlockQuestion({
   question: { subject, subjectLabel, heading, message, choices, origin },
   tell,
@@ -1689,7 +1699,7 @@ function BlockQuestion({
               variant="outline"
               size="sm"
               disabled={off}
-              autoFocus={origin === "person"}
+              ref={origin === "person" ? focusOnAppear : undefined}
               onKeyDown={escape}
               onClick={cancel}
             >
