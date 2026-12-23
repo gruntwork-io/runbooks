@@ -239,6 +239,9 @@ interface Credential {
   acting: boolean
   actedAt: number | undefined
   lists: LoginLists
+  finding: number
+  /** Closed while `finding` is over zero, when the provider may hold another account. */
+  readonly found: Latch.Latch
 }
 
 const offeredOf = (info: ProviderInfo, request: CredentialRequest): ReadonlyArray<Method> =>
@@ -1204,7 +1207,7 @@ export interface Credentials {
   readonly sourceSecrets: (index: number) => ReadonlySet<string>
   readonly actedAt: (index: number) => number | undefined
   readonly outputs: (index: number) => ReadonlyMap<string, Held<string>> | undefined
-  readonly login: (index: number) => Login | undefined
+  readonly login: (index: number) => Login | { readonly settles: Effect.Effect<void> } | undefined
   /** The outputs of the saved login it `comesBack` with, under the request it would start with. */
   readonly savedOutputs: (
     index: number,
@@ -1284,6 +1287,8 @@ export function makeCredentials(
     acting: false,
     actedAt: undefined,
     lists: new Map(),
+    finding: 0,
+    found: Latch.makeUnsafe(false),
   })
   let actions = 0
   const acted = (credential: Credential) => {
@@ -2422,6 +2427,8 @@ export function makeCredentials(
           return Option.fromUndefinedOr(host.store.get(credential.slot.id))
         if (checked?._tag === "Found") {
           move(credential, checked.ready, emit)
+          // For the same login `move` keeps them, and they hold what was said while it was lost.
+          credential.lists = new Map()
           return Option.some(checked.ready.env)
         }
         if (checked?._tag === "Unchecked" && lost.kind !== "expired")
@@ -2438,7 +2445,18 @@ export function makeCredentials(
       if (outcome === "gone") return yield* noLongerReady(credential)
       if (Option.isSome(outcome)) return outcome.value
       return yield* lost
-    })
+    }).pipe((looked) =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => {
+          if (credential.finding++ === 0) credential.found.closeUnsafe()
+        }),
+        () => looked,
+        () =>
+          Effect.sync(() => {
+            if (--credential.finding === 0) credential.found.openUnsafe()
+          }),
+      ),
+    )
 
   const detect = (
     credential: Credential,
@@ -3880,6 +3898,7 @@ export function makeCredentials(
     login: (index) => {
       const credential = credentials.get(index)
       if (credential?.state?._tag !== "Ready" || Option.isNone(credential.opened)) return undefined
+      if (credential.finding > 0) return { settles: credential.found.await }
       const { lists, state } = credential
       const { info, provider } = credential.opened.value
       const { choices } = provider

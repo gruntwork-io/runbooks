@@ -1611,3 +1611,187 @@ describe("a list read while what it is read under changes", () => {
     )
   })
 })
+
+describe("a login that was lost and is found again", () => {
+  const found = (targets: Identity["targets"] = identityAt("111").targets) =>
+    Option.some({ identity: { ...identityAt("111"), targets }, source: "sso" })
+
+  // A provider that loses its login, and finds it at the token's own account before one is selected.
+  const losing = () => {
+    const gate = Deferred.makeUnsafe<void>()
+    const cloud = { lost: false, signedIn: false, account: "" }
+    const script: ScriptedProvider = {
+      ...signedInAt("111"),
+      signIn: () =>
+        Stream.suspend(() => {
+          cloud.signedIn = true
+          cloud.account = "111"
+          return Stream.make({ _tag: "SignedIn" as const, identity: identityAt("111") })
+        }),
+      detect: () =>
+        Effect.sync(() => {
+          cloud.signedIn = true
+          cloud.account = "its own"
+          return found({})
+        }),
+      select: ({ account }) =>
+        Effect.andThen(
+          Deferred.await(gate),
+          Effect.sync(() => {
+            cloud.account = account ?? ""
+            return identityAt("111")
+          }),
+        ),
+      env: Effect.suspend(() => {
+        if (cloud.lost) {
+          cloud.lost = false
+          cloud.signedIn = false
+        }
+        return cloud.signedIn ? Effect.succeed(envOf({ account: "111" })) : refusal("notSignedIn")
+      }),
+      choices: () =>
+        Effect.suspend(() =>
+          cloud.signedIn
+            ? Effect.succeed([{ value: cloud.account, label: "" }])
+            : refusal("notSignedIn"),
+        ),
+    }
+    return { gate, cloud, script }
+  }
+  const of111 = items(["111", "111"])
+
+  it("reads its lists again, a refusal among them, once the login is found", () => {
+    const { gate, cloud, script } = losing()
+    return withPage(script, ({ act, asks, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn
+        yield* Deferred.succeed(gate, undefined)
+        cloud.signedIn = false
+        expect(yield* asks("Region")).toEqual(SIGN_IN)
+        yield* act({ _tag: "CheckAgain" })
+        expect(yield* asks("Region")).toEqual(of111)
+      }),
+    )
+  })
+
+  it("makes an ask wait while it is found, with no call, and then gives the right account's list", () => {
+    const { gate, cloud, script } = losing()
+    return withPage(script, ({ act, asks, calls, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn
+        cloud.lost = true
+        const again = yield* Effect.forkChild(act({ _tag: "CheckAgain" }))
+        yield* settle
+        const asked = yield* Effect.forkChild(asks("Region"))
+        yield* settle
+        expect(asked.pollUnsafe()).toBeUndefined()
+        expect(listCalls(calls)).toEqual([])
+        yield* Deferred.succeed(gate, undefined)
+        yield* Fiber.join(again)
+        expect(yield* Fiber.join(asked)).toEqual(of111)
+        yield* TestClock.adjust(3_600_000)
+        expect(yield* asks("Region")).toEqual(of111)
+        expect(listCalls(calls)).toHaveLength(1)
+      }),
+    )
+  })
+
+  it("makes an ask wait until the last of two callers has looked for it", () => {
+    const gates = [Deferred.makeUnsafe<void>(), Deferred.makeUnsafe<void>()]
+    let looks = 0
+    let lost = false
+    return withPage(
+      {
+        ...signedInAt("111"),
+        env: Effect.suspend(() =>
+          lost ? refusal("notSignedIn") : Effect.succeed(envOf({ account: "111" })),
+        ),
+        detect: () => Effect.suspend(() => Effect.as(Deferred.await(gates[looks++]!), found())),
+      },
+      ({ act, asks, calls, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          lost = true
+          const first = yield* Effect.forkChild(act({ _tag: "CheckAgain" }))
+          yield* settle
+          const second = yield* Effect.forkChild(act({ _tag: "CheckAgain" }))
+          yield* settle
+          expect(looks).toBe(2)
+          lost = false
+          const asked = yield* Effect.forkChild(asks("Region"))
+          yield* Deferred.succeed(gates[0]!, undefined)
+          yield* Fiber.join(first)
+          yield* settle
+          expect(asked.pollUnsafe()).toBeUndefined()
+          expect(listCalls(calls)).toEqual([])
+          yield* Deferred.succeed(gates[1]!, undefined)
+          yield* Fiber.join(second)
+          expect(yield* Fiber.join(asked)).toMatchObject({ _tag: "Items" })
+        }),
+    )
+  })
+
+  const gone = () => {
+    const gate = Deferred.makeUnsafe<void>()
+    const cloud = { lost: false }
+    const script: ScriptedProvider = {
+      ...signedInAt("111"),
+      env: Effect.suspend(() =>
+        cloud.lost ? refusal("notSignedIn") : Effect.succeed(envOf({ account: "111" })),
+      ),
+      detect: () => Effect.as(Deferred.await(gate), Option.none()),
+    }
+    return { gate, cloud, script }
+  }
+
+  it("tells an ask that waited to sign in where the login isn't found", () => {
+    const { gate, cloud, script } = gone()
+    return withPage(script, ({ act, asks, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn
+        cloud.lost = true
+        const again = yield* Effect.forkChild(act({ _tag: "CheckAgain" }))
+        yield* settle
+        const asked = yield* Effect.forkChild(asks("Region"))
+        yield* settle
+        expect(asked.pollUnsafe()).toBeUndefined()
+        yield* Deferred.succeed(gate, undefined)
+        yield* Fiber.join(again)
+        expect(yield* Fiber.join(asked)).toEqual(SIGN_IN)
+      }),
+    )
+  })
+
+  it("refuses an ask that has waited 30 seconds for it, as for any list", () => {
+    const { cloud, script } = gone()
+    return withPage(script, ({ act, asks, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn
+        cloud.lost = true
+        yield* Effect.forkChild(act({ _tag: "CheckAgain" }))
+        yield* settle
+        const asked = yield* Effect.forkChild(Effect.flip(asks("Region")))
+        yield* settle
+        yield* TestClock.adjust(LIMITS.suggestWaitMillis)
+        expect(yield* Fiber.join(asked)).toMatchObject({ reason: "tookTooLong" })
+      }),
+    )
+  })
+
+  it("lets an ask go on where whoever looked for it gave up", () => {
+    const { cloud, script } = gone()
+    return withPage(script, ({ act, asks, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn
+        cloud.lost = true
+        const again = yield* Effect.forkChild(act({ _tag: "CheckAgain" }))
+        yield* settle
+        const asked = yield* Effect.forkChild(asks("Region"))
+        yield* settle
+        yield* Fiber.interrupt(again)
+        yield* settle
+        expect(asked.pollUnsafe()).toBeDefined()
+      }),
+    )
+  })
+})

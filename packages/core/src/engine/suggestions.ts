@@ -312,12 +312,16 @@ export function makeSuggestions(scope: Scope.Scope) {
   }
 
   return Effect.fnUntraced(function* (
-    login: () => Login | undefined,
+    login: () => Login | { readonly settles: Effect.Effect<void> } | undefined,
     ask: ListAsk,
   ): Effect.fn.Return<SuggestReply | "busy"> {
-    for (let refresh = ask.refresh; ; refresh = false) {
+    for (let refresh = ask.refresh; ;) {
       const at = login()
       if (at === undefined) return { _tag: "SignIn", block: ask.block }
+      if ("settles" in at) {
+        yield* at.settles
+        continue
+      }
       const written = ask.parent()
       if (written !== undefined && "waitsFor" in written)
         return { _tag: "Waiting", on: [written.waitsFor] }
@@ -346,9 +350,11 @@ export function makeSuggestions(scope: Scope.Scope) {
         Effect.suspend(() => readOf(at.lists, key, call, refresh, now)),
       )
       if (asked === "busy") return "busy"
+      refresh = false
       const read = asked.read ?? (yield* Deferred.await(asked.answer))
       const after = login()
-      if (after?.lists !== at.lists || readUnder(after, ask, ask.parent()) !== under) continue
+      if (after === undefined || "settles" in after || after.lists !== at.lists) continue
+      if (readUnder(after, ask, ask.parent()) !== under) continue
       if (read._tag === "Refused")
         return asksSignIn(read.error.kind)
           ? { _tag: "SignIn", block: ask.block }
