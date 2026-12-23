@@ -1111,7 +1111,8 @@
       "excludeFiles": [
         "**/*.test.ts",
         "**/*.test.tsx",
-        "packages/platform-node/src/test-utils/previewParserUnderNode.ts"
+        "packages/platform-node/src/test-utils/previewParserUnderNode.ts",
+        "packages/platform-node/src/test-utils/wasmLoadUnderNode.ts"
       ],
       "rules": {
         "no-console": [
