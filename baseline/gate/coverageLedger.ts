@@ -46,6 +46,11 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     ENGINE,
     "blocks every block of an untrusted session and refuses to run one",
   ),
+  toy(["form"])(
+    ["trust"],
+    ENGINE,
+    "submits no form of an untrusted session, and gives its values to no reader, until it is trusted",
+  ),
   toy(["task", "form"])(
     ["reloadEdit"],
     RELOAD,
@@ -104,6 +109,11 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
   ),
 
   of(["Inputs"])(
+    ["trust"],
+    "blocks/inputs/block.test.ts",
+    "can't be submitted before the runbook is trusted, and gives a task its values once it is",
+  ),
+  of(["Inputs"])(
     ["reloadEdit"],
     "e2e/saved-sessions.spec.ts",
     "a value typed into a trusted runbook's form is back once the app closes and opens it again",
@@ -125,6 +135,11 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "root-dir: the dropdowns pick the Path, Submit gives PATH to the block that reads it, and Select takes PATH back",
   ),
 
+  of(["Iframe"])(
+    ["trust"],
+    "blocks/iframe/block.test.ts",
+    "with outputs, can't be submitted before the runbook is trusted, and gives its values once it is",
+  ),
   of(["Iframe"])(
     ["resetRerun"],
     "blocks/iframe/block.test.ts",

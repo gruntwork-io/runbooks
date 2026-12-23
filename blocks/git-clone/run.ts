@@ -73,7 +73,7 @@ export type CloneEvent = TaskEvent<OutputKey, CloneFindings>
 type Event = CloneEvent
 type GitEnv = Record<string, string | undefined>
 
-const QUERY_TIMEOUT_MS = 30_000
+export const QUERY_TIMEOUT_MS = 30_000
 
 const failed = (message: string) => new TaskFailed({ message })
 
@@ -104,7 +104,7 @@ const pastBound = (
   )
 }
 
-const FORGE_TOKENS: ReadonlySet<string> = new Set([...FORGE_TOKEN_ENV_VARS, "CI_JOB_TOKEN"])
+export const FORGE_TOKENS: ReadonlySet<string> = new Set([...FORGE_TOKEN_ENV_VARS, "CI_JOB_TOKEN"])
 
 /** Windows reads variable names case aside, so each name is compared in capitals. */
 const gitVariables = (env: RunEnv): Record<string, string> =>

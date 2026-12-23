@@ -1228,9 +1228,11 @@ export const DocumentBlock = everyClass(
 )
 export type DocumentBlock = typeof DocumentBlock.Type
 
-export function waitsForTrust(
-  block: Extract<DocumentBlock, { readonly _tag: "Configured" }>,
-): boolean {
+type HeldByTrust =
+  | { readonly class: Exclude<BlockClass, "display"> }
+  | { readonly class: "display"; readonly viewDataDoes?: string | undefined }
+
+export function waitsForTrust(block: HeldByTrust): boolean {
   switch (block.class) {
     case "form":
     case "task":

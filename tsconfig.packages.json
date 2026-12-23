@@ -13,8 +13,10 @@
     "erasableSyntaxOnly": true,
     "paths": {
       // app-renderer: packages/app-renderer. The window's own tests and its build import it
-      // by relative path; these two are for scripts/author-text/, which opens it beside the registry.
+      // by relative path; these are for the tests in scripts/, which open it beside the registry.
       "@runbooks/app-renderer/app": ["./packages/app-renderer/src/app.tsx"],
+      "@runbooks/app-renderer/blockLink": ["./packages/app-renderer/src/blockLink.tsx"],
+      "@runbooks/app-renderer/logDownload": ["./packages/app-renderer/src/logs/download.ts"],
       "@runbooks/app-renderer/windowCommands": [
         "./packages/app-renderer/src/palette/windowCommands.ts"
       ],

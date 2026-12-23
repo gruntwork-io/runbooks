@@ -1,7 +1,6 @@
 import { Result } from "effect"
-import { isAlias, type Registry } from "@runbooks/blocks-core/registry"
+import { folderOf, isAlias, type Registry } from "@runbooks/blocks-core/registry"
 import {
-  folderOf,
   problemMessage,
   type PropsProblem,
   propRows,

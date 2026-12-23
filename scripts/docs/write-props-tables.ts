@@ -2,8 +2,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { Result } from "effect"
 import * as registry from "@runbooks/blocks"
-import { isAlias } from "@runbooks/blocks-core/registry"
-import { folderOf, problemMessage, propRows, propsTable, tableRegion } from "./props-table.ts"
+import { folderOf, isAlias } from "@runbooks/blocks-core/registry"
+import { problemMessage, propRows, propsTable, tableRegion } from "./props-table.ts"
 
 const BLOCKS = path.join(import.meta.dir, "..", "..", "blocks")
 

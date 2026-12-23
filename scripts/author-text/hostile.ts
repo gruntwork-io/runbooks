@@ -1,7 +1,13 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import path from "node:path"
 import { Effect, Layer } from "effect"
-import { type AnyBlock, blocksOf, isAlias, type Registry } from "@runbooks/blocks-core/registry"
+import {
+  type AnyBlock,
+  blocksOf,
+  folderOf,
+  isAlias,
+  type Registry,
+} from "@runbooks/blocks-core/registry"
 import { configErrors } from "@runbooks/core/test-utils/configErrors"
 import { loadRunbook } from "@runbooks/core/document/load"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
@@ -38,13 +44,8 @@ const FINDS_A_LOGIN: Readonly<Record<string, string>> = {
   GoogleAuth: "detect",
 }
 
-const folderOf = (block: AnyBlock) =>
-  path.join(
-    REPOSITORY,
-    "blocks",
-    block.name.replace(/([a-z0-9])([A-Z])/gu, "$1-$2").toLowerCase(),
-    "testdata",
-  )
+const testdataOf = (block: AnyBlock) =>
+  path.join(REPOSITORY, "blocks", folderOf(block.name), "testdata")
 
 export function blocksIn(registry: Registry): ReadonlyArray<AnyBlock> {
   const found = new Map<string, AnyBlock>()
@@ -233,7 +234,7 @@ export async function hostileDocuments(registry: Registry): Promise<HostileDocum
   const documents: HostileDocument[] = []
   const unusable: string[] = []
   for (const block of blocksIn(registry)) {
-    const testdata = folderOf(block)
+    const testdata = testdataOf(block)
     if (!existsSync(testdata)) {
       unusable.push(`${block.name}: no testdata folder`)
       continue

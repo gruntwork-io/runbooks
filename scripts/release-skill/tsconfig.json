@@ -10,6 +10,7 @@
     "noEmit": true,
     "emitDeclarationOnly": false,
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
     "tsBuildInfoFile": "../../node_modules/.tmp/scripts-release-skill.tsbuildinfo"
   },
   "references": [{ "path": "../../packages/ui" }],
