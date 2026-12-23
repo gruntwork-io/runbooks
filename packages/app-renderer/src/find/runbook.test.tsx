@@ -17,7 +17,8 @@ import { makeNotKeptStore } from "../hidden.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
-const { act, cleanup, fireEvent, render, screen, within } = await import("@testing-library/react")
+const { act, cleanup, fireEvent, render, screen, waitFor, within } =
+  await import("@testing-library/react")
 const { FollowingContext } = await import("../following.ts")
 const { ViewsContext } = await import("../frame.tsx")
 const { Runbook } = await import("../runbook.tsx")
@@ -188,10 +189,10 @@ async function page(shown: DocumentView = DOCUMENT) {
   )
 }
 
-const status = () => within(screen.getByRole("search")).getByRole("status").textContent
+const status = () => screen.getByRole("search").querySelector(".find-status")!.textContent
 
 describe("find in page over a runbook", () => {
-  it("searches the part shown and what is outside every part, and leaves out the title bar, the part bar and the links", async () => {
+  it("searches every part, its title and what is outside them, and leaves out the title bar, the part bar and the links", async () => {
     await page()
     expect(screen.getByTestId("runbook-name").textContent).toBe("needle")
     expect(screen.getByTestId("session-name").textContent).toBe("needle")
@@ -199,10 +200,12 @@ describe("find in page over a runbook", () => {
     await act(async () => {
       find("open")
     })
-    fireEvent.change(screen.getByRole("textbox", { name: "Find in runbook" }), {
-      target: { value: "needle" },
-    })
-    expect(status()).toBe("1 of 3")
+    const type = (value: string) =>
+      fireEvent.change(screen.getByRole("textbox", { name: "Find in runbook" }), {
+        target: { value },
+      })
+    type("needle")
+    expect(status()).toBe("1 of 6")
 
     fireEvent.click(
       within(screen.getByRole("navigation", { name: "Previous and next part" })).getByRole(
@@ -210,16 +213,48 @@ describe("find in page over a runbook", () => {
       ),
     )
     await screen.findByText("Part 2 of 2")
-    fireEvent.change(screen.getByRole("textbox", { name: "Find in runbook" }), {
-      target: { value: "second part" },
-    })
-    expect(status()).toBe("1 of 1")
-    fireEvent.change(screen.getByRole("textbox", { name: "Find in runbook" }), {
-      target: { value: "first part" },
-    })
-    expect(status()).toBe(
-      "Not found in this runbook. Some parts aren't searched, such as closed logs and form fields.",
-    )
+    await waitFor(() => expect(status()).toBe("4 of 6 · Needle two"))
+    type("second part")
+    expect(status()).toBe("1 of 1 · Needle two")
+    type("first part")
+    expect(status()).toBe("1 of 1 · Needle one")
+    await screen.findByText("Part 1 of 2")
+  })
+
+  it("finds a chapter's title by the words on screen, marks and all, and paints it in the bar", async () => {
+    const painted = new Map<string, Set<Range>>()
+    Reflect.set(CSS, "highlights", painted)
+    Reflect.set(globalThis, "Highlight", class extends Set<Range> {})
+    try {
+      const title = "Nee\u200bdle one"
+      await page(
+        Schema.decodeUnknownSync(DocumentView)({
+          hash: `sha256:${"2".repeat(64)}`,
+          tree: { type: "root", children: [at(0, p("Words.")), at(1, p("More."))] },
+          blocks: [part(0, title), part(1, "Two")],
+          warnings: [],
+        }),
+      )
+      await act(async () => {
+        find("open")
+      })
+      const bar = () => screen.getByRole("navigation", { name: "Parts" })
+      for (const [typed, inBar] of [
+        ["one", "one"],
+        ["[U+200B]dle", "NeeU+200Bdle one"],
+      ] as const) {
+        fireEvent.change(screen.getByRole("textbox", { name: "Find in runbook" }), {
+          target: { value: typed },
+        })
+        expect(status()).toBe("1 of 1 · Nee[U+200B]dle one")
+        const active = [...painted.get("runbooks-find-active")!][0]!
+        expect(bar().contains(active.startContainer)).toBe(true)
+        expect(active.toString()).toBe(inBar)
+      }
+    } finally {
+      Reflect.deleteProperty(CSS, "highlights")
+      Reflect.deleteProperty(globalThis, "Highlight")
+    }
   })
 
   it("leaves out a hint drawn with visibility: hidden, which keeps its room but shows nothing", async () => {

@@ -190,7 +190,7 @@ test.describe("Find in page", () => {
     await openFind()
 
     const input = page.getByRole("textbox", { name: "Find in runbook" })
-    const status = page.getByRole("search").getByRole("status")
+    const status = page.getByRole("search").locator(".find-status")
 
     await page.keyboard.type("needle")
     await expect(input).toHaveValue("needle")
@@ -224,9 +224,9 @@ test.describe("Find in page", () => {
     // Off macOS the menu leaves these keys to the page (`registerAccelerator: false`); on macOS Cmd's go first.
     await page.keyboard.press("ControlOrMeta+f")
     await expect(input).toBeFocused()
-    await expect(status).toHaveText("1 of 3")
+    await expect(status).toHaveText("3 of 3")
     await page.keyboard.press("ControlOrMeta+g")
-    await expect(status).toHaveText("2 of 3")
+    await expect(status).toHaveText("1 of 3")
     await expect(input).toBeFocused()
   })
 
@@ -236,19 +236,19 @@ test.describe("Find in page", () => {
     const input = page.getByRole("textbox", { name: "Find in runbook" })
     await page.keyboard.type("needle")
     await expect(input).toHaveValue("needle")
-    await expect(page.getByRole("search").getByRole("status")).toHaveText("1 of 3")
+    await expect(page.getByRole("search").locator(".find-status")).toHaveText("1 of 3")
     await page.keyboard.press("Escape")
 
     await openFind()
     await expect(input, "the last query, on reopening").toHaveValue("needle")
-    await expect(page.getByRole("search").getByRole("status")).toHaveText("1 of 3")
+    await expect(page.getByRole("search").locator(".find-status")).toHaveText("1 of 3")
 
     await page.keyboard.type("haystack")
     await expect(input).toHaveValue("haystack")
-    await expect(page.getByRole("search").getByRole("status")).toHaveText(NOT_FOUND)
+    await expect(page.getByRole("search").locator(".find-status")).toHaveText(NOT_FOUND)
 
     await input.fill("cloned repositories")
-    await expect(page.getByRole("search").getByRole("status")).toHaveText(NOT_FOUND)
+    await expect(page.getByRole("search").locator(".find-status")).toHaveText(NOT_FOUND)
   })
 
   test("starts at the first match in view and scrolls each match into view", async ({
@@ -261,7 +261,7 @@ test.describe("Find in page", () => {
 
     await openFind()
     await page.keyboard.type("needle")
-    const status = page.getByRole("search").getByRole("status")
+    const status = page.getByRole("search").locator(".find-status")
     await expect(status).toHaveText("2 of 4")
     await expect.poll(currentMatchInView).toBe(true)
 
@@ -284,7 +284,7 @@ test.describe("Find in page", () => {
       await openFind()
       await page.getByText(/^needle needle/).evaluate((p) => p.scrollIntoView({ block: "start" }))
       await page.keyboard.type("needle")
-      const status = page.getByRole("search").getByRole("status")
+      const status = page.getByRole("search").locator(".find-status")
       await expect(status).toHaveText(`1 of ${NEEDLE_ROWS}`)
       await expect.poll(currentMatchInView).toBe(true)
 
@@ -360,7 +360,7 @@ test.describe("Find in page", () => {
 
     await openFind()
     await page.keyboard.type("line 190 needle")
-    await expect(page.getByRole("search").getByRole("status")).toHaveText("1 of 1")
+    await expect(page.getByRole("search").locator(".find-status")).toHaveText("1 of 1")
     await page.keyboard.press("Escape")
     await expect(log).toBeFocused()
 
@@ -385,7 +385,7 @@ test.describe("Find in page", () => {
     await expect(input).toHaveCount(0)
   })
 
-  const findStatus = () => page.getByRole("search").getByRole("status")
+  const findStatus = () => page.getByRole("search").locator(".find-status")
 
   async function closeOn(text: string, count: string) {
     await page.keyboard.press("ControlOrMeta+f")
@@ -617,7 +617,7 @@ test.describe("Find in page", () => {
     await page.keyboard.type("port 8080")
     await expect(findStatus()).toHaveText("1 of 2")
     await page.keyboard.press("Enter")
-    await expect(findStatus()).toHaveText("2 of 2")
+    await expect(findStatus()).toHaveText("2 of 2 · Files")
     await page.keyboard.press("Escape")
     await expect(file).toBeFocused()
     await page.keyboard.press("Shift+Tab")
@@ -638,7 +638,7 @@ test.describe("Find in page", () => {
       return rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1
     })
 
-  test("searches the chapter on screen and the text outside the chapters, not the window's own words", async ({
+  test("searches every chapter, its title and the text outside them, not the window's own words", async ({
     launch,
   }, testInfo) => {
     await launchOn(launch, testInfo, CHAPTERS_RUNBOOK, "Chapters", "chapters")
@@ -646,20 +646,19 @@ test.describe("Find in page", () => {
     await expect(bar).toContainText("Chapter 1 of 2 · Needle one")
     await openFind()
     const input = page.getByRole("textbox", { name: "Find in runbook" })
-    const status = page.getByRole("search").getByRole("status")
+    const status = page.getByRole("search").locator(".find-status")
 
     await page.keyboard.type("needle")
-    await expect(status).toHaveText("1 of 2")
+    await expect(status).toHaveText("1 of 5")
     await input.fill("runbooks")
     await expect(status).toHaveText(NOT_FOUND)
 
-    await bar.getByRole("button", { name: "Next chapter: Needle two" }).click()
-    await expect(bar).toContainText("Chapter 2 of 2 · Needle two")
-    await openFind()
     await input.fill("second chapter")
-    await expect(status).toHaveText("1 of 1")
+    await expect(status).toHaveText("1 of 1 · Needle two")
+    await expect(bar).toContainText("Chapter 2 of 2 · Needle two")
     await input.fill("first chapter")
-    await expect(status).toHaveText(NOT_FOUND)
+    await expect(status).toHaveText("1 of 1 · Needle one")
+    await expect(bar).toContainText("Chapter 1 of 2 · Needle one")
   })
 
   const row = () => page.getByRole("search")
@@ -786,7 +785,7 @@ test.describe("Find in page", () => {
     await openFind()
     await page.keyboard.type("needle")
     await sameEdges()
-    await expectWholeRow("1 of 2")
+    await expectWholeRow("1 of 5")
     await expectNothingCovered()
     const second = page.locator(".find-none-more")
     await page.getByRole("textbox", { name: "Find in runbook" }).fill("zzz")
@@ -797,7 +796,7 @@ test.describe("Find in page", () => {
     await page.getByRole("button", { name: "Show generated files" }).click()
     await page.getByRole("separator", { name: "Resize the runbook" }).press("Home")
     await sameEdges()
-    await expectWholeRow("1 of 2")
+    await expectWholeRow("1 of 5")
     await page.getByRole("textbox", { name: "Find in runbook" }).fill("zzz")
     expect((await second.boundingBox())!.width, "a narrow row's second sentence").toBeLessThan(2)
     await expectWholeRow(NOT_FOUND)
@@ -806,7 +805,7 @@ test.describe("Find in page", () => {
     await sizeWindow(app, page, 1024, 600)
     await zoomTo200(app, page)
     await sameEdges()
-    await expectWholeRow("1 of 2")
+    await expectWholeRow("1 of 5")
     await page.getByRole("main").evaluate((main) => {
       main.scrollTop = main.scrollHeight
     })
@@ -851,7 +850,7 @@ test.describe("Find in page", () => {
 
     await openFind()
     await page.keyboard.type("markdown")
-    await expect(page.getByRole("search").getByRole("status")).toHaveText(NOT_FOUND)
+    await expect(page.getByRole("search").locator(".find-status")).toHaveText(NOT_FOUND)
 
     await codeTab.click({ timeout: 5_000 })
     await expect(page.getByRole("search")).toBeVisible()

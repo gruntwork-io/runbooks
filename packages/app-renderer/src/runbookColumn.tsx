@@ -1,11 +1,13 @@
 import {
   type ReactNode,
+  useEffect,
   useEffectEvent,
   useLayoutEffect,
   useRef,
   useSyncExternalStore,
 } from "react"
 import { FindBar } from "./find/findBar.tsx"
+import { onRunbookShown } from "./find/opening.ts"
 import { shiftHold } from "./keptHeight.ts"
 import { mediaStore } from "./mediaQuery.ts"
 import type { makeStore } from "./store.ts"
@@ -44,8 +46,8 @@ export function RunbookColumn({
       (inPage?.getBoundingClientRect().height ?? 0)
     const by = now - above.current
     above.current = now
-    // At the very top there is nothing to scroll past what comes, so the page's text moves down.
-    if (by === 0 || (by > 0 && scrolledTo.current === 0)) return
+    // At the very top nothing is shifted: the page's text moves with what comes and goes.
+    if (by === 0 || scrolledTo.current === 0) return
     scroller.scrollTop = scrolledTo.current + by
     scrolledTo.current = scroller.scrollTop
     shiftHold(scroller, by)
@@ -53,6 +55,7 @@ export function RunbookColumn({
 
   const followResize = useEffectEvent(follow)
   useLayoutEffect(() => followResize())
+  useEffect(() => onRunbookShown(() => followResize()), [])
   useLayoutEffect(() => {
     const sizes = new ResizeObserver(() => followResize())
     const scroller = page.current!

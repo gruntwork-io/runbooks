@@ -14,6 +14,16 @@
   .find-status[data-none] {
     @apply min-w-0 shrink whitespace-normal;
   }
+  /* The numbers are never cut: the title's column is the one that gives way. */
+  .find-status:has(> .find-where) {
+    @apply grid shrink grid-cols-[max-content_minmax(0,max-content)];
+  }
+  .find-where {
+    @apply truncate;
+  }
+  .find-dot {
+    white-space: pre;
+  }
   @container find (width < 44rem) {
     .find-none-more {
       @apply sr-only;

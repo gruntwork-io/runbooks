@@ -945,7 +945,7 @@ async function chaptersWindow(title = "Chapters") {
 }
 
 const findBox = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Find in runbook" })
-const findStatus = () => within(screen.getByRole("search")).getByRole("status").textContent
+const findStatus = () => screen.getByRole("search").querySelector(".find-status")!.textContent
 
 describe("the palette in the window, over a runbook in chapters", () => {
   it("starts afresh when opened again while it is closing, Go to chapter… among its commands", async () => {
@@ -987,7 +987,7 @@ describe("the palette in the window, over a runbook in chapters", () => {
       expect(globalThis.document.activeElement).toBe(findBox())
       await user.keyboard("name the app")
       expect(findBox().value).toBe("name the app")
-      await waitFor(() => expect(findStatus()).toBe("1 of 1"))
+      await waitFor(() => expect(findStatus()).toBe("1 of 1 · Set up"))
 
       await user.keyboard("{Control>}k{/Control}")
       await focused()

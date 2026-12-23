@@ -20,6 +20,7 @@ import {
   type SessionId,
 } from "@runbooks/core/protocol"
 import { FIND_IGNORE } from "../find/matches.ts"
+import { onCoverRunbook } from "../find/opening.ts"
 import { FollowingContext } from "../following.ts"
 import { ignoreHeldKey } from "../heldKey.ts"
 import { useKeptAcross } from "../keptHeight.ts"
@@ -127,6 +128,11 @@ export function FilesSplit({
     },
     revealRunbook: () => flushSync(() => setNarrow("runbook")),
   })
+
+  useEffect(
+    () => onCoverRunbook((covered) => flushSync(() => setNarrow(covered ? "files" : "runbook"))),
+    [],
+  )
 
   const showWhenWide = useRef<HTMLButtonElement>(null)
   const showWhenNarrow = useRef<HTMLButtonElement>(null)

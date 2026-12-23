@@ -8,6 +8,63 @@ const IGNORE_ATTRIBUTE = "data-find-ignore"
 
 export const FIND_IGNORE = { [IGNORE_ATTRIBUTE]: "" } as const
 
+/** A ref for a `<details>` that Find looks into, and opens to go to a match. */
+export function findOpens(details: Element | null): void {
+  details?.setAttribute("data-find-opens", "")
+}
+
+// What Find looks through though it is closed: a chapter, the page under Files and a `<details>`.
+const OPENABLE = [
+  "[data-runbook-page]",
+  ".runbook-column > .app-main",
+  "details[data-find-opens]",
+].join()
+
+const keptShut = (element: Element): boolean => {
+  const parent = element.parentElement
+  return (
+    parent?.tagName === "DETAILS" &&
+    element.tagName !== "SUMMARY" &&
+    !parent.hasAttribute("open") &&
+    !parent.matches(OPENABLE)
+  )
+}
+
+/** Whether it would be drawn with all that Find can open around it open. Opens nothing. */
+function makeShows(): (element: Element) => boolean {
+  const opened = new Map<Element, boolean>()
+  const inOpened = (element: Element): boolean => {
+    let result = opened.get(element)
+    if (result === undefined) {
+      let hides = false
+      if (!element.matches(OPENABLE)) {
+        const style = getComputedStyle(element)
+        hides =
+          element.hasAttribute("hidden") ||
+          style.display === "none" ||
+          style.contentVisibility === "hidden"
+      }
+      const parent = element.parentElement
+      result = !hides && !keptShut(element) && (parent === null || inOpened(parent))
+      opened.set(element, result)
+    }
+    return result
+  }
+  const shows = new Map<Element, boolean>()
+  return (element) => {
+    let result = shows.get(element)
+    if (result === undefined) {
+      result =
+        isDrawn(element) ||
+        (element.closest(OPENABLE) !== null &&
+          getComputedStyle(element).visibility === "visible" &&
+          inOpened(element))
+      shows.set(element, result)
+    }
+    return result
+  }
+}
+
 const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "TEXTAREA", "SELECT"])
 
 export const BLOCK_SELECTOR = [
@@ -96,17 +153,10 @@ export function findTextRanges(root: Node, query: string): Range[] {
   if (!pattern) return []
   const doc = root.ownerDocument ?? document
 
-  const visible = new Map<Element, boolean>()
-  const isVisible = (el: Element): boolean => {
-    let result = visible.get(el)
-    if (result === undefined) {
-      result = isDrawn(el)
-      visible.set(el, result)
-    }
-    return result
-  }
+  const shows = makeShows()
   const drawsTextIn = (parent: Element): boolean =>
-    !(parent.tagName === "DETAILS" && !parent.hasAttribute("open")) && isVisible(parent)
+    !(parent.tagName === "DETAILS" && !parent.hasAttribute("open") && !parent.matches(OPENABLE)) &&
+    shows(parent)
   const containers = new Map<Element, Element | null>()
   const containerOf = (el: Element): Element | null => {
     let container = containers.get(el)
@@ -123,6 +173,7 @@ export function findTextRanges(root: Node, query: string): Range[] {
       if (
         SKIP_TAGS.has(node.tagName) ||
         node.hasAttribute("inert") ||
+        node.classList.contains("sr-only") ||
         node.hasAttribute(IGNORE_ATTRIBUTE)
       ) {
         return NodeFilter.FILTER_REJECT
@@ -166,6 +217,64 @@ export function findTextRanges(root: Node, query: string): Range[] {
   return ranges
 }
 
+export interface Match {
+  readonly range: Range
+  /** The chapter it is in, counted from the first, or none outside them. */
+  readonly chapter: number | null
+  readonly files: boolean
+  /** The section of the chapter whose title matches. */
+  readonly title: HTMLElement | null
+}
+
+const chapterOf = (node: Node): number | null => {
+  const element = node instanceof Element ? node : node.parentElement
+  const page = element?.closest("[data-runbook-page]")?.getAttribute("data-runbook-page")
+  return page == null ? null : Number(page)
+}
+
+const startsBefore = (one: Range, other: Range): boolean =>
+  one.compareBoundaryPoints(Range.START_TO_START, other) < 0
+
+function titlesIn(body: Element, query: string): Match[] {
+  const pattern = queryPattern(query)
+  if (!pattern) return []
+  const shows = makeShows()
+  return [...body.querySelectorAll<HTMLElement>("[data-runbook-page][data-runbook-titled]")]
+    .filter((section) => {
+      pattern.lastIndex = 0
+      const content = section.firstElementChild
+      return (
+        pattern.test(section.dataset["runbookName"] ?? "") && content !== null && shows(content)
+      )
+    })
+    .map((section) => {
+      const range = section.ownerDocument.createRange()
+      range.setStart(section, 0)
+      return { range, chapter: chapterOf(section), files: false, title: section }
+    })
+}
+
+/** The runbook's matches in the page's order, then those of Files while it is on screen. */
+export function findMatches(document: Document, query: string): Match[] {
+  const bodies = [...document.querySelectorAll(".runbook-body")]
+  const found: Match[] = []
+  for (const body of bodies.length > 0 ? bodies : [document.body]) {
+    const titles = titlesIn(body, query)
+    let next = 0
+    for (const range of findTextRanges(body, query)) {
+      while (next < titles.length && !startsBefore(range, titles[next]!.range))
+        found.push(titles[next++]!)
+      found.push({ range, chapter: chapterOf(range.startContainer), files: false, title: null })
+    }
+    found.push(...titles.slice(next))
+  }
+  const files = bodies.length > 0 ? document.querySelector(".files-panel") : null
+  if (files !== null && isDrawn(files))
+    for (const range of findTextRanges(files, query))
+      found.push({ range, chapter: null, files: true, title: null })
+  return found
+}
+
 export function indexAtOrAfter(ranges: readonly Range[], anchor: Range): number {
   if (ranges.length === 0) return -1
   for (const [i, range] of ranges.entries()) {
@@ -205,6 +314,20 @@ export function firstMatchInView(ranges: readonly Range[]): number {
     if (rect.bottom > visibleTop(range.startContainer.parentElement, cache)) return i
   }
   return 0
+}
+
+/** Whether any of the box is where the person can see it. A page without layout counts what it draws. */
+export function inView(box: Range | Element): boolean {
+  const holder = box instanceof Element ? box : box.startContainer.parentElement
+  const rect = box instanceof Element ? box.getBoundingClientRect() : rectOf(box)
+  if (holder === null) return false
+  if (rect === null || (rect.width === 0 && rect.height === 0)) return isDrawn(holder)
+  const top = visibleTop(holder, new Map())
+  let bottom = window.innerHeight
+  for (let el: Element | null = holder; el; el = el.parentElement)
+    if (getComputedStyle(el).overflowY !== "visible")
+      bottom = Math.min(bottom, el.getBoundingClientRect().bottom)
+  return rect.bottom > top && rect.top < bottom
 }
 
 function scrolls(el: Element, axis: "x" | "y"): boolean {

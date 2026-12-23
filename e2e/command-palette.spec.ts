@@ -187,7 +187,7 @@ test.describe("Command palette", () => {
     const input = page.getByRole("textbox", { name: "Find in runbook" })
     await expect(input).toBeFocused()
     await expect(input).toHaveValue("Deployment step 7")
-    await expect(page.getByRole("search").getByRole("status")).toHaveText("1 of 1")
+    await expect(page.getByRole("search").locator(".find-status")).toHaveText("1 of 1")
   })
 
   test("Find in Runbook… opens the find bar with focus", async () => {
@@ -197,7 +197,7 @@ test.describe("Command palette", () => {
     await expect(page.getByRole("textbox", { name: "Find in runbook" })).toBeFocused()
 
     await page.keyboard.type("Verify")
-    await expect(page.getByRole("search").getByRole("status")).toHaveText("1 of 2")
+    await expect(page.getByRole("search").locator(".find-status")).toHaveText("1 of 2")
   })
 
   test("switches the theme", async () => {

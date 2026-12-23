@@ -1,5 +1,6 @@
 import { lendFocus, onceFocusLeaves } from "../lendFocus.ts"
-import { BLOCK_SELECTOR, isDrawn } from "./matches.ts"
+import { BLOCK_SELECTOR, inView, isDrawn, type Match } from "./matches.ts"
+import { filesCover, shownChapter, shownSection } from "./whereYouAre.ts"
 
 const CONTROL_SELECTOR = [
   "a[href]",
@@ -79,4 +80,33 @@ export function focusMatch(match: Range): boolean {
     block = block.parentElement?.closest(BLOCK_SELECTOR)
   }
   return false
+}
+
+const titleOnScreen = (match: Match): boolean => !filesCover() && match.chapter === shownChapter()
+
+/** The start of the chapter, as going to it gives the focus. */
+function focusChapter(section: HTMLElement): boolean {
+  const first = section.getAttribute("data-runbook-page") === "0"
+  const start = first ? document.querySelector<HTMLElement>(".page-start") : null
+  return lendFocus(start ?? section)
+}
+
+/** Where closing Find puts the keyboard: at the match, else back where it was before Find. */
+export function focusOnClosing(
+  match: Match | undefined,
+  arrived: boolean,
+  back: HTMLElement | null,
+): boolean {
+  if (match?.title != null) {
+    if (titleOnScreen(match)) return focusChapter(match.title)
+  } else {
+    const shown = ifStillShown(match?.range)
+    if (shown !== undefined && (arrived || inView(shown)) && focusMatch(shown)) return true
+  }
+  if (back === null) return false
+  if (back.isConnected && inView(back)) return lendFocus(back)
+  const section = shownSection()
+  if (section !== null) return focusChapter(section)
+  const body = document.querySelector<HTMLElement>(".runbook-body")
+  return body !== null ? lendFocus(body) : back.isConnected && lendFocus(back)
 }

@@ -252,3 +252,20 @@ describe("Find's row over another session", () => {
     expect([field().selectionStart, field().selectionEnd]).toEqual([0, 5])
   })
 })
+
+describe("Find's row going from the very top of the page", () => {
+  it("leaves a place held for the page where it was", async () => {
+    const column = setUp()
+    await openFind()
+    let pushedDown = 0
+    const held = column.page().querySelector("p")!
+    held.getBoundingClientRect = () =>
+      DOMRect.fromRect({ y: above(column.page()) + 500 + pushedDown - column.scrolled() })
+    const kept = keepHeight(column.page(), held, 500)
+    closeFind()
+    pushedDown = 200
+    column.resized()
+    kept.stop()
+    expect(column.scrolled()).toBe(200)
+  })
+})

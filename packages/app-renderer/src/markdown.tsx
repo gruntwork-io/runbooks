@@ -11,6 +11,7 @@ import {
   type TickKey,
 } from "@runbooks/core/protocol"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
+import { findOpens } from "./find/matches.ts"
 import { BlockFrame } from "./frame.tsx"
 import { NO_TICKS, useInstructionMode, useShownViews, useTicking } from "./following.ts"
 import { ScriptCode, ScriptText } from "./scriptText.tsx"
@@ -781,6 +782,7 @@ function element(
       kept[prop] = prop === "title" ? markedInvisible(value) : value
     else if (typeof value === "number" || typeof value === "boolean") kept[prop] = value
   }
+  if (name === "details") kept["ref"] = findOpens
   if (name === "details" && holding) kept["open"] = true
   const section = walk.sections.get(tree)
   if (section !== undefined) kept["id"] = section

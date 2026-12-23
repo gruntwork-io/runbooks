@@ -10,21 +10,19 @@ import {
 } from "react"
 import { flushSync } from "react-dom"
 import { Button } from "@runbooks/ui/button"
+import { type Said, StatusRegion } from "../announced.tsx"
+import { useUserScrolls } from "../files/userScrolls.ts"
 import { ignoreHeldKey } from "../heldKey.ts"
-import { lendFocus } from "../lendFocus.ts"
+import { onJumped } from "../jumps.ts"
 import { onMac } from "../palette/shortcut.ts"
+import { ScriptText } from "../scriptText.tsx"
 import { makeStore } from "../store.ts"
 import { bindFindShortcuts, type FindCommand, keepFindOnPage, onFindCommand } from "./commands.ts"
-import { focusMatch, ifStillShown } from "./focusMatch.ts"
-import {
-  clearHighlights,
-  FIND_IGNORE,
-  findTextRanges,
-  firstMatchInView,
-  indexAtOrAfter,
-  paintHighlights,
-  scrollRangeIntoView,
-} from "./matches.ts"
+import { type Finding, makeFinder } from "./finder.ts"
+import { focusOnClosing } from "./focusMatch.ts"
+import { clearHighlights, FIND_IGNORE, type Match } from "./matches.ts"
+import { placeOfMatch, searchPage } from "./onPage.ts"
+import { runbookPage } from "./whereYouAre.ts"
 
 const RECOUNT_DELAY_MS = 150
 
@@ -40,12 +38,31 @@ function coveredByModal(bar: Element): boolean {
   return dialog != null && !dialog.hasAttribute(WAITS_ATTRIBUTE)
 }
 
-interface Found {
-  readonly ranges: readonly Range[]
+interface Counted {
+  readonly count: number
   readonly current: number
+  /** The chapter's title, or Files. */
+  readonly where: string | undefined
 }
 
-const NOTHING: Found = { ranges: [], current: -1 }
+const NOTHING: Counted = { count: 0, current: -1, where: undefined }
+
+function counted({ matches, current }: Finding<Match>): Counted {
+  const match = matches[current]
+  return { count: matches.length, current, where: match && placeOfMatch(match) }
+}
+
+function wordsOf(found: Finding<Match>): string {
+  const { count, current, where } = counted(found)
+  if (count === 0) return `Not found in this runbook. ${NOT_SEARCHED}`
+  const said = `${current + 1} of ${count}`
+  return where === undefined ? said : `${said}, ${where}`
+}
+
+function after(milliseconds: number, then: () => void): () => void {
+  const timer = setTimeout(then, milliseconds)
+  return () => clearTimeout(timer)
+}
 
 export function FindBar({
   words,
@@ -60,69 +77,66 @@ export function FindBar({
   const [ownWords] = useState(() => makeStore(""))
   const { subscribe, get, set: setQuery } = words ?? ownWords
   const query = useSyncExternalStore(subscribe, get, get)
-  const [shown, setShown] = useState({ count: 0, current: -1 })
+  const [shown, setShown] = useState(NOTHING)
+  const [said, setSaid] = useState<Said | undefined>(undefined)
+  const [scroller, setScroller] = useState<HTMLElement | null>(null)
   const bar = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
-  const found = useRef<Found>(NOTHING)
   const returnFocus = useRef<HTMLElement | null>(null)
+  // An Enter that went down before the field had the focus steps through nothing.
+  const enterDown = useRef(false)
+  const [{ page, finder }] = useState(() => {
+    const searched = searchPage()
+    const made = makeFinder<Match>({
+      page: searched,
+      draw: (found, typed) => {
+        searched.paint(found, typed)
+        setShown(counted(found))
+      },
+      say: (found) => setSaid(found && { words: wordsOf(found) }),
+      after,
+    })
+    return { page: searched, finder: made }
+  })
 
-  const show = (next: Found) => {
-    found.current = next
-    paintHighlights(next.ranges, next.current)
-    setShown({ count: next.ranges.length, current: next.current })
-  }
-
-  const search = (text: string, scroll: boolean) => {
-    const anchor = found.current.ranges[found.current.current]
-    const ranges = findTextRanges(document.body, text)
-    const current = anchor === undefined ? firstMatchInView(ranges) : indexAtOrAfter(ranges, anchor)
-    show({ ranges, current })
-    const match = ranges[current]
-    if (scroll && match !== undefined) scrollRangeIntoView(match)
-  }
-
-  const step = (delta: 1 | -1) => {
-    const { ranges, current: from } = found.current
-    if (ranges.length === 0) return
-    const current =
-      from < 0
-        ? delta > 0
-          ? 0
-          : ranges.length - 1
-        : (from + delta + ranges.length) % ranges.length
-    show({ ranges, current })
-    scrollRangeIntoView(ranges[current]!)
+  const forget = () => {
+    finder.stop()
+    clearHighlights()
+    setShown(NOTHING)
+    setSaid(undefined)
+    returnFocus.current = null
   }
 
   const dismiss = () => {
     setOpen(false)
-    clearHighlights()
-    found.current = NOTHING
-    setShown({ count: 0, current: -1 })
-    returnFocus.current = null
+    forget()
   }
 
   const close = () => {
     const hadFocus = bar.current?.contains(document.activeElement) === true
-    const match = ifStillShown(found.current.ranges[found.current.current])
     const back = returnFocus.current
-    // The row goes first: the page follows its height, which would undo a focus that scrolls.
-    flushSync(dismiss)
-    if (!hadFocus) return
-    ignoreHeldKey()
-    const placed =
-      (match !== undefined && focusMatch(match)) || (back?.isConnected === true && lendFocus(back))
-    if (placed) keepFindOnPage()
+    // The row goes first: the page follows its height, which would undo a scroll or a focus.
+    flushSync(() => setOpen(false))
+    const { match, arrived } = finder.close()
+    forget()
+    if (hadFocus) {
+      ignoreHeldKey()
+      if (focusOnClosing(match, arrived, back)) keepFindOnPage()
+    }
+    page.closedOn(match)
   }
 
-  const openBar = (text: string | undefined) => {
+  /** `goes` is for what asks for a match, not only for the bar. */
+  const openBar = (text: string | undefined, goes: boolean) => {
     if (!open) {
       const active = document.activeElement
       returnFocus.current =
         active instanceof HTMLElement && active !== document.body ? active : null
+      page.opening()
     }
     flushSync(() => {
       setOpen(true)
+      setScroller(runbookPage())
       if (text !== undefined) setQuery(text)
     })
     const field = input.current
@@ -133,17 +147,18 @@ export function FindBar({
       dismiss()
       return
     }
+    if (!open) page.look()
     const searched = text ?? (open ? undefined : query)
-    if (searched !== undefined && searched.trim() !== "") search(searched, true)
+    if (searched !== undefined && searched.trim() !== "") finder.open(searched, goes)
   }
 
   const rowDrawn = useEffectEvent(() => onRow?.())
   useLayoutEffect(() => rowDrawn(), [open])
 
   const onCommand = useEffectEvent((command: FindCommand) => {
-    if (command.action === "open") openBar(command.text)
-    else if (!open) openBar(undefined)
-    else step(command.action === "next" ? 1 : -1)
+    if (command.action === "open") openBar(command.text, command.text !== undefined)
+    else if (!open) openBar(undefined, true)
+    else finder.step(command.action === "next" ? 1 : -1)
   })
   useEffect(() => onFindCommand((command) => onCommand(command)), [])
   useEffect(() => bindFindShortcuts(/Mac/i.test(navigator.userAgent)), [])
@@ -167,17 +182,19 @@ export function FindBar({
     }
   }, [open])
 
-  const onPageChange = useEffectEvent(() => {
-    if (query.trim() !== "") search(query, false)
+  const onPageChange = useEffectEvent(() => finder.changed())
+  const onMove = useEffectEvent(() => {
+    const moved = page.wentElsewhere()
+    if (moved !== undefined) finder.moved(moved.toAnotherChapter)
   })
   useEffect(() => {
     if (!open) return
     let timer: ReturnType<typeof setTimeout> | undefined
     const observer = new MutationObserver((mutations) => {
-      if (timer !== undefined) return
       const own = bar.current
       if (own !== null && mutations.every((m) => own.contains(m.target))) return
-      timer = setTimeout(() => {
+      onMove()
+      timer ??= setTimeout(() => {
         timer = undefined
         onPageChange()
       }, RECOUNT_DELAY_MS)
@@ -187,7 +204,7 @@ export function FindBar({
       subtree: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ["class", "style", "hidden", "open", "inert"],
+      attributeFilter: ["class", "style", "hidden", "open", "inert", "data-narrow", "data-files"],
     })
     return () => {
       observer.disconnect()
@@ -195,12 +212,20 @@ export function FindBar({
     }
   }, [open])
 
-  useEffect(() => clearHighlights, [])
+  useUserScrolls(open ? scroller : null, () => finder.moved(false))
+  useEffect(() => (open ? onJumped(() => finder.moved(false)) : undefined), [open, finder])
+
+  useEffect(
+    () => () => {
+      finder.stop()
+      clearHighlights()
+    },
+    [finder],
+  )
 
   if (!open) return null
 
   const none = query.trim() !== "" && shown.count === 0
-  const count = query.trim() === "" ? "" : `${shown.current + 1} of ${shown.count}`
   const [previous, next] = onMac() ? ["⇧↵", "↵"] : ["Shift+Enter", "Enter"]
   const keepFocus = (event: MouseEvent) => event.preventDefault()
 
@@ -228,16 +253,19 @@ export function FindBar({
         className="find-input"
         onChange={(event) => {
           setQuery(event.target.value)
-          search(event.target.value, true)
+          finder.type(event.target.value)
+        }}
+        onFocus={() => {
+          enterDown.current = false
         }}
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.nativeEvent.isComposing) return
           event.preventDefault()
-          step(event.shiftKey ? -1 : 1)
+          if (!event.repeat) enterDown.current = true
+          if (enterDown.current) finder.step(event.shiftKey ? -1 : 1)
         }}
       />
       <span
-        role="status"
         className="find-status"
         data-none={none ? "" : undefined}
         title={none ? NOT_SEARCHED : undefined}
@@ -246,8 +274,16 @@ export function FindBar({
           <>
             Not found in this runbook<span className="find-none-more">. {NOT_SEARCHED}</span>
           </>
-        ) : (
-          count
+        ) : query.trim() === "" ? null : (
+          <>
+            <span className="find-count">{`${shown.current + 1} of ${shown.count}`}</span>
+            {shown.where === undefined ? null : (
+              <span className="find-where" title={shown.where}>
+                <span className="find-dot"> · </span>
+                <ScriptText text={shown.where} oneLine />
+              </span>
+            )}
+          </>
         )}
       </span>
       <Button
@@ -259,7 +295,7 @@ export function FindBar({
         title={`Previous match (${previous})`}
         disabled={shown.count === 0}
         onMouseDown={keepFocus}
-        onClick={() => step(-1)}
+        onClick={() => finder.step(-1)}
       >
         <ChevronUp aria-hidden="true" />
       </Button>
@@ -272,7 +308,7 @@ export function FindBar({
         title={`Next match (${next})`}
         disabled={shown.count === 0}
         onMouseDown={keepFocus}
-        onClick={() => step(1)}
+        onClick={() => finder.step(1)}
       >
         <ChevronDown aria-hidden="true" />
       </Button>
@@ -288,6 +324,7 @@ export function FindBar({
       >
         <X aria-hidden="true" />
       </Button>
+      <StatusRegion said={said} />
     </div>
   )
 }

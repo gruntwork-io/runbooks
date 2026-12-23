@@ -1,9 +1,11 @@
 import { ChevronDown, ChevronLeft, ChevronRight, CircleCheck, List } from "lucide-react"
+import { flushSync } from "react-dom"
 import {
   type Key,
   type MouseEvent,
   type ReactNode,
   type Ref,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -24,6 +26,7 @@ import {
 import { elementOf, frameId, type Pages, type Target } from "./blockLink.tsx"
 import { approvalOf, pageOf } from "./byClass.ts"
 import { FIND_IGNORE } from "./find/matches.ts"
+import { onShowChapter } from "./find/opening.ts"
 import { useBlockViews, useInstructionMode, useShownViews } from "./following.ts"
 import { ignoreHeldKey } from "./heldKey.ts"
 import { tellJumped } from "./jumps.ts"
@@ -62,6 +65,8 @@ function pagesOf(document: Pick<DocumentView, "tree" | "blocks">): ReadonlyArray
 interface Entry {
   readonly noun: string
   readonly name: string
+  /** Whether the name is the page's own title. */
+  readonly titled: boolean
   readonly done: number
   readonly total: number
   readonly cantRun: number
@@ -88,6 +93,7 @@ function placeOf(entries: ReadonlyArray<Entry>, number: number): string | undefi
 
 type Move =
   | { readonly _tag: "Page" }
+  | { readonly _tag: "Shown"; readonly toStart: boolean }
   | {
       readonly _tag: "Target"
       readonly target: Target
@@ -113,6 +119,16 @@ function showIn(
     move: { _tag: "Target", target, position, focus },
   })
   return true
+}
+
+/** Scrolls to where a page opens, and gives what is there to focus. */
+function openPage(start: HTMLElement, section: HTMLElement, page: number): HTMLElement {
+  const bar = start.previousElementSibling!
+  const scroller = scrollParent(section)
+  if (scroller !== null) scroller.scrollTop = 0
+  const between = () => section.getBoundingClientRect().top - bar.getBoundingClientRect().bottom
+  if (page > 0 && between() >= NEAR_TOP) section.scrollIntoView({ block: "start" })
+  return page > 0 ? section : start
 }
 
 export function usePages(document: Pick<DocumentView, "tree" | "blocks">, opensAt = 0) {
@@ -166,22 +182,23 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">, opensA
       return
     }
     const start = startRef.current
-    const bar = start?.previousElementSibling
-    if (start === null || bar == null) return
-    const scroller = scrollParent(section)
-    if (scroller !== null) scroller.scrollTop = 0
-    const between = () => section.getBoundingClientRect().top - bar.getBoundingClientRect().bottom
-    if (at.page > 0 && between() >= NEAR_TOP) section.scrollIntoView({ block: "start" })
-    const landed = at.page > 0 ? section : start
+    if (start === null) return
+    if (move._tag === "Shown") {
+      if (move.toStart) openPage(start, section, at.page)
+      return
+    }
+    const landed = openPage(start, section, at.page)
     landed.focus({ preventScroll: true })
     tellJumped(landed)
   }, [at])
 
   const entries = pages.map((page, number): Entry => {
     const title = (shownViews?.get(page.index)?.title ?? page.title)?.trim()
+    const titled = title !== undefined && title !== ""
     return {
       noun: page.noun,
-      name: title === undefined || title === "" ? `${capitalized(page.noun)} ${number + 1}` : title,
+      name: titled ? title : `${capitalized(page.noun)} ${number + 1}`,
+      titled,
       ...countSteps(
         { tree: page.tree, blocks: document.blocks },
         views,
@@ -194,6 +211,13 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">, opensA
     ignoreHeldKey()
     setAt({ page, move: { _tag: "Page" } })
   }
+  useEffect(
+    () =>
+      onShowChapter((page, toStart) =>
+        flushSync(() => setAt({ page, move: { _tag: "Shown", toStart } })),
+      ),
+    [],
+  )
 
   const draw = (index: number, frame: ReactNode, key: Key): ReactNode => {
     const number = pages.findIndex((page) => page.index === index)
@@ -204,6 +228,8 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">, opensA
         key={key}
         number={number}
         label={placeOf(entries, number)}
+        name={markedOneLine(entries[number]!.name)}
+        titled={entries[number]!.titled}
         shown={shown}
         ref={shown ? shownRef : undefined}
       >
@@ -263,12 +289,16 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">, opensA
 function PageSection({
   number,
   label,
+  name,
+  titled,
   shown,
   ref,
   children,
 }: {
   readonly number: number
   readonly label: string | undefined
+  readonly name: string
+  readonly titled: boolean
   readonly shown: boolean
   readonly ref: Ref<HTMLDivElement> | undefined
   readonly children: ReactNode
@@ -277,6 +307,8 @@ function PageSection({
     <div
       className="runbook-page"
       data-runbook-page={number}
+      data-runbook-name={name}
+      data-runbook-titled={titled ? "" : undefined}
       hidden={!shown}
       tabIndex={-1}
       role="group"
