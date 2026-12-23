@@ -83,6 +83,7 @@ import {
   viewDataOf,
   viewPropsSchema,
 } from "@runbooks/blocks-core/registry"
+import type { EnvPrefix } from "@runbooks/blocks-core/given"
 import {
   type Blocker,
   BlockStatus,
@@ -886,7 +887,10 @@ export const runbookFolderOf = (
   placeOf: (file) => placeIn(path, nodePath.resolve(path, file)),
 })
 
-const withEnvPrefix = (request: CredentialRequest, prefix: string | undefined): CredentialRequest =>
+const withEnvPrefix = (
+  request: CredentialRequest,
+  prefix: EnvPrefix | undefined,
+): CredentialRequest =>
   prefix === undefined
     ? request
     : {
@@ -2726,7 +2730,7 @@ const openSession = Effect.fnUntraced(function* (
       variables: Readonly<Record<string, unknown>>,
       timeLimitMillis: number,
     ) => Effect.Effect<TimedRender>
-    readonly envPrefixes: ReadonlyMap<BlockId, string>
+    readonly envPrefixes: ReadonlyMap<BlockId, EnvPrefix>
     readonly servicePrincipalTenants: "check" | "ignore"
     readonly agents: Effect.Effect<{ readonly access: boolean; readonly confirm: boolean }>
     readonly autoAccept: Effect.Effect<boolean>

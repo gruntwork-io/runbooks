@@ -27,6 +27,7 @@ import {
   TaskFailed,
   TaskTimedOut,
 } from "@runbooks/blocks-core/contract"
+import type { EnvPrefix } from "@runbooks/blocks-core/given"
 import {
   lookupOf,
   type Registry,
@@ -245,7 +246,7 @@ export interface EngineOptions<R extends Registry> {
   readonly watch?: WatchMode
   readonly blockTimeLimits?: "apply" | "ignore"
   readonly formValues?: FormValues
-  readonly envPrefixes?: ReadonlyMap<BlockId, string>
+  readonly envPrefixes?: ReadonlyMap<BlockId, EnvPrefix>
   readonly servicePrincipalTenants?: "check" | "ignore"
   /** What an agent opening a runbook that is open already gets: a session of its own, or that one. */
   readonly agentOpens?: "apart" | "shared"

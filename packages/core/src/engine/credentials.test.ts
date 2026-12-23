@@ -23,6 +23,7 @@ import {
   defineCredential,
   defineTask,
 } from "@runbooks/blocks-core/contract"
+import { EnvPrefix, givenOf } from "@runbooks/blocks-core/given"
 import type { AnyBlock, Registry } from "@runbooks/blocks-core/registry"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import {
@@ -268,7 +269,7 @@ const withCloud = <A>(
     readonly processEnvironment?: Readonly<Record<string, string>>
     readonly liveEnvironment?: LiveEnvironment
     readonly formValues?: FormValues
-    readonly envPrefixes?: ReadonlyMap<BlockId, string>
+    readonly envPrefixes?: ReadonlyMap<BlockId, EnvPrefix>
     readonly systemTrust?: SystemTrustShape
     readonly secrets?: ReadonlyArray<Redacted.Redacted<string>>
     readonly providers?: Layer.Layer<CredentialProviders, never, FileSystem>
@@ -2294,7 +2295,7 @@ describe("a login made from a sensitive output of another block", () => {
         { kind: "outputs" as const, from: blockId("keys") },
       ],
       pins: {},
-      settings: { region: props.host ?? "" },
+      settings: givenOf({ region: props.host }),
     }),
   })
 
@@ -3065,7 +3066,7 @@ describe("a credential block the engine gives a prefix (a test step's env_prefix
           expect(yield* rb.wait("other")).toEqual({ _tag: "Idle" })
           expect(yield* rb.wait("cloud")).toEqual(WAITING_FOR_KEYS)
         }),
-      { envPrefixes: new Map([[blockId("cloud"), "CI_"]]) },
+      { envPrefixes: new Map([[blockId("cloud"), EnvPrefix.make("CI_")]]) },
     )
     expect(sourcesOf("cloud")).toEqual([[CI], [ENV]])
     expect(sourcesOf("other")).toEqual([[ENV]])
@@ -3082,8 +3083,8 @@ describe("a credential block the engine gives a prefix (a test step's env_prefix
         }),
       {
         envPrefixes: new Map([
-          [blockId("cloud"), "CI_"],
-          [blockId("off"), "CI_"],
+          [blockId("cloud"), EnvPrefix.make("CI_")],
+          [blockId("off"), EnvPrefix.make("CI_")],
         ]),
       },
     )

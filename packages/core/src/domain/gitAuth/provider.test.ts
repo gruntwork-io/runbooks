@@ -1,3 +1,4 @@
+import { EnvPrefix } from "@runbooks/blocks-core/given"
 import { describe, expect, it } from "bun:test"
 import {
   Cause,
@@ -165,7 +166,10 @@ const open = async (options: Options = {}) => {
 const NONE: Constraints = { pins: {}, requirements: [] }
 const ENV: ResolvedSource = { kind: "env", prefix: Option.none() }
 const CLI: ResolvedSource = { kind: "named", name: "cli" }
-const prefixed = (prefix: string): ResolvedSource => ({ kind: "env", prefix: Option.some(prefix) })
+const prefixed = (prefix: string): ResolvedSource => ({
+  kind: "env",
+  prefix: Option.some(EnvPrefix.make(prefix)),
+})
 const values = (from: string, entries: Record<string, string>): ResolvedSource => ({
   kind: "values",
   from,

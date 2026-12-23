@@ -1,10 +1,7 @@
+import type { EnvPrefix } from "@runbooks/blocks-core/given"
 import type { DateTime, Option, Redacted, Scope, Stream } from "effect"
 import { Context, Effect, Layer, Schema } from "effect"
-import {
-  CredentialError,
-  type CredentialRequest,
-  Requirement,
-} from "@runbooks/blocks-core/contract"
+import { CredentialError, Requirement } from "@runbooks/blocks-core/contract"
 import * as Wire from "../plugin/generated/credential.ts"
 
 const MAX_FOUND_IN = 10
@@ -153,7 +150,7 @@ export interface SourceValue {
 }
 
 export type ResolvedSource =
-  | { readonly kind: "env"; readonly prefix: Option.Option<string> }
+  | { readonly kind: "env"; readonly prefix: Option.Option<EnvPrefix> }
   | {
       readonly kind: "values"
       readonly values: { readonly [name: string]: SourceValue }
@@ -162,7 +159,7 @@ export type ResolvedSource =
   | { readonly kind: "named"; readonly name: string }
 
 export interface Constraints {
-  readonly pins: CredentialRequest["pins"]
+  readonly pins: { readonly [level: string]: string }
   readonly requirements: ReadonlyArray<Requirement>
 }
 
@@ -224,7 +221,7 @@ export interface ProviderConfig {
   readonly environment: ReadonlyMap<string, Redacted.Redacted<string>>
   readonly caBundleFile: Option.Option<string>
   readonly proxy: Option.Option<string>
-  readonly settings: CredentialRequest["settings"]
+  readonly settings: { readonly [name: string]: string }
 }
 
 export class CredentialProviders extends Context.Service<

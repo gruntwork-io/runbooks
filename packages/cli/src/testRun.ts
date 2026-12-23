@@ -20,6 +20,7 @@ import {
 import type { Rpc } from "effect/rpc"
 import { BlockId, type ShowCondition } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
+import type { EnvPrefix } from "@runbooks/blocks-core/given"
 import type { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
 import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
@@ -154,7 +155,7 @@ export interface CaseSession {
 
 type OpenCase<E, R> = (
   env: Readonly<Record<string, string>>,
-  envPrefixes: ReadonlyMap<BlockId, string>,
+  envPrefixes: ReadonlyMap<BlockId, EnvPrefix>,
 ) => Effect.Effect<Result.Result<CaseSession, string>, E, R | Scope.Scope>
 
 export interface Loaded {
@@ -1051,7 +1052,7 @@ const checkAll = (s: Session, assertions: ReadonlyArray<Assertion>) =>
     return reports
   })
 
-function envPrefixesOf(test: TestCase): ReadonlyMap<BlockId, string> {
+function envPrefixesOf(test: TestCase): ReadonlyMap<BlockId, EnvPrefix> {
   return new Map(
     (test.steps ?? []).flatMap((step) => {
       const block = Option.getOrUndefined(decodeBlockId(step.block))
@@ -1093,7 +1094,7 @@ export const engineFor = <R extends Registry>(
   options: Pick<RunOptions<R>, "registry" | "appVersion" | "credentialProviders">,
   folder: string,
   environment: Readonly<Record<string, string>>,
-  envPrefixes: ReadonlyMap<BlockId, string>,
+  envPrefixes: ReadonlyMap<BlockId, EnvPrefix>,
 ) =>
   serveEngine({
     registry: options.registry,
@@ -1329,7 +1330,7 @@ const caseClientOf = (client: EngineClient): CaseClient => ({
 
 const openInProcess =
   <R extends Registry>(options: RunOptions<R>, loaded: Loaded) =>
-  (env: Readonly<Record<string, string>>, envPrefixes: ReadonlyMap<BlockId, string>) =>
+  (env: Readonly<Record<string, string>>, envPrefixes: ReadonlyMap<BlockId, EnvPrefix>) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem
       const folder = yield* Effect.acquireRelease(fs.mkdtemp("runbooks-test-"), (dir) =>

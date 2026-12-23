@@ -6,6 +6,7 @@ import {
   defineCredential,
   ReachRole,
 } from "@runbooks/blocks-core/contract"
+import { givenOf } from "@runbooks/blocks-core/given"
 import type { CredentialAction, CredentialState } from "../credential/lifecycle.ts"
 import {
   type CredentialEnv,
@@ -154,7 +155,7 @@ const tenantLogin = defineCredential({
   outputs: () => ({ account: { sensitive: false }, token: { sensitive: true } }),
   request: (p) => ({
     detect: p.detect === false ? [] : [{ kind: "env", prefix: Option.none() }],
-    pins: p.account === undefined ? {} : { account: p.account },
+    pins: givenOf({ account: p.account }),
     requirements: [],
     settings: {},
     methods: Option.none(),

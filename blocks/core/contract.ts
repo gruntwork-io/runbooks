@@ -1,6 +1,7 @@
 import type { Array as Arr, Option, Redacted, Result, SchemaAST } from "effect"
 import { Effect, Predicate, Schema, SchemaGetter, Stream } from "effect"
 import type { FieldValue, FormSpec, IconName, PathKind } from "./form.ts"
+import type { EnvPrefix, GivenText } from "./given.ts"
 
 export const BlockClass = Schema.Literals(["display", "form", "task", "credential"])
 export type BlockClass = typeof BlockClass.Type
@@ -714,9 +715,9 @@ export interface TaskBlock<
 export interface CredentialRequest {
   readonly detect: ReadonlyArray<DetectSource>
   /** Keyed by the target levels the provider describes. */
-  readonly pins: { readonly [level: string]: string }
+  readonly pins: { readonly [level: string]: GivenText }
   readonly requirements: ReadonlyArray<Requirement>
-  readonly settings: { readonly [name: string]: string }
+  readonly settings: { readonly [name: string]: GivenText }
   readonly methods: Option.Option<Arr.NonEmptyReadonlyArray<string>>
   readonly defaultMethod: Option.Option<string>
   readonly methodDefaults: { readonly [method: string]: { readonly [field: string]: string } }
@@ -761,7 +762,7 @@ export interface FieldPicker {
 }
 
 export type DetectSource =
-  | { readonly kind: "env"; readonly prefix: Option.Option<string> }
+  | { readonly kind: "env"; readonly prefix: Option.Option<EnvPrefix> }
   | { readonly kind: "outputs"; readonly from: BlockId }
   | { readonly kind: "named"; readonly name: string }
 

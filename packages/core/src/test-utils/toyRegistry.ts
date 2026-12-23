@@ -13,6 +13,7 @@ import {
   RunbookPath,
   type ViewInput,
 } from "@runbooks/blocks-core/contract"
+import { EnvPrefix, givenOf } from "@runbooks/blocks-core/given"
 import {
   ElementTypes,
   type Field,
@@ -507,10 +508,7 @@ const gitLogin = defineCredential({
   outputs: () => ({ user: { sensitive: false } }),
   request: (p) => ({
     detect: p.detect === true ? [{ kind: "env" as const, prefix: Option.none() }] : [],
-    pins: {
-      ...(p.provider === undefined ? {} : { provider: p.provider }),
-      ...(p.host === undefined ? {} : { host: p.host }),
-    },
+    pins: givenOf({ provider: p.provider, host: p.host }),
     requirements: [],
     settings: {},
     methods: Option.none(),
@@ -606,7 +604,7 @@ const cloudLogin = defineCredential({
     account: Schema.optionalKey(Schema.String),
     role: Schema.optionalKey(Schema.String),
     detect: Schema.optionalKey(Schema.Boolean),
-    prefix: Schema.optionalKey(Schema.String),
+    prefix: Schema.optionalKey(EnvPrefix),
     keysFrom: Schema.optionalKey(BlockId),
     sources: Schema.optionalKey(Schema.Array(CloudSource)),
     named: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -654,12 +652,9 @@ const cloudLogin = defineCredential({
             ...(p.keysFrom === undefined ? [] : [{ kind: "outputs" as const, from: p.keysFrom }]),
             ...(p.named ?? []).map((name) => ({ kind: "named" as const, name })),
           ],
-    pins: {
-      ...(p.account === undefined ? {} : { account: p.account }),
-      ...(p.role === undefined ? {} : { role: p.role }),
-    },
+    pins: givenOf({ account: p.account, role: p.role }),
     requirements: p.scopes === undefined ? [] : [{ kind: "scopes", scopes: p.scopes }],
-    settings: p.region === undefined ? {} : { defaultRegion: p.region },
+    settings: givenOf({ defaultRegion: p.region }),
     methods:
       p.methods !== undefined && Arr.isReadonlyArrayNonEmpty(p.methods)
         ? Option.some(p.methods)

@@ -11,6 +11,7 @@ import {
   TaskFailed,
   type TaskValues,
 } from "@runbooks/blocks-core/contract"
+import type { EnvPrefix } from "@runbooks/blocks-core/given"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type {
   CredentialAction,
@@ -342,7 +343,7 @@ export const withEnvSession = <A>(
     readonly testClock?: boolean
     readonly wallClockAhead?: () => number
     readonly formValues?: FormValues
-    readonly envPrefixes?: ReadonlyMap<BlockId, string>
+    readonly envPrefixes?: ReadonlyMap<BlockId, EnvPrefix>
     readonly systemTrust?: SystemTrustShape
     readonly secrets?: ReadonlyArray<Redacted.Redacted<string>>
     readonly blocks?: Registry
