@@ -1,5 +1,6 @@
 import { createContext, type ReactNode, useContext } from "react"
 import { tellJumped } from "./jumps.ts"
+import { lendFocus } from "./lendFocus.ts"
 
 export interface Pages {
   readonly show: (id: string, position: ScrollLogicalPosition, focus: boolean) => boolean
@@ -20,15 +21,6 @@ export function scrollToBlock(
   document.getElementById(frameId(block))?.scrollIntoView({ behavior: "smooth", block: "center" })
 }
 
-/** A tabindex makes a click anywhere inside the frame focus it, so it lasts only until blur. */
-export function focusFrame(frame: HTMLElement) {
-  if (!frame.hasAttribute("tabindex")) {
-    frame.tabIndex = -1
-    frame.addEventListener("blur", () => frame.removeAttribute("tabindex"), { once: true })
-  }
-  frame.focus({ preventScroll: true })
-}
-
 export type FocusOnGo = "always" | "across-pages" | "never"
 
 export function goToBlock(
@@ -40,7 +32,7 @@ export function goToBlock(
   const frame = document.getElementById(frameId(block))
   if (!show(frameId(block), "center", focus !== "never")) {
     scrollToBlock(document, block)
-    if (focus === "always" && frame !== null) focusFrame(frame)
+    if (focus === "always" && frame !== null) lendFocus(frame)
   }
   if (frame !== null) tellJumped(frame)
 }

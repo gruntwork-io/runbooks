@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { inspect } from "node:util"
-import { Effect, Layer, Redacted } from "effect"
+import { Effect, Layer, Option, Redacted } from "effect"
 import type { BlockOutputs, TaskValues } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { type UseEnvSession, withEnvSession } from "../test-utils/envSessions.ts"
@@ -213,7 +213,20 @@ describe("a run", () => {
 })
 
 describe("a file's place in the runbook's folder", () => {
-  const placeOf = runbookFolderOf({ _tag: "Unreadable" }, "/d/outer/rb")!.placeOf
+  const { placeOf } = runbookFolderOf(undefined, "/d/outer/rb")
+
+  it("is given to a task in a runbook whose folder isn't read, as no block runs a script", async () => {
+    const files = {
+      [RUNBOOK]: '<Run id="r" command="r" path="scripts/a.sh" />',
+      [SCRIPT]: "echo a",
+      "/rb/other.txt": "no block names it",
+    }
+    const folder = await withSession(files, (rb) =>
+      Effect.map(rb.run("r"), () => rb.inputOf("r")?.runbookFolder),
+    )
+    expect([folder?.path, folder?.files]).toEqual(["/rb", Option.none()])
+    expect(folder?.placeOf("../rb/scripts/a.sh")).toBe("scripts/a.sh")
+  })
 
   it.each([
     ["scripts/run.sh", "scripts/run.sh"],

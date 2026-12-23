@@ -51,6 +51,24 @@ function run(
 const INSTALL = "afterAll(installDom())"
 const TWO_FILES = { first: INSTALL, second: INSTALL }
 
+const REACT = JSON.stringify(Bun.resolveSync("react", import.meta.dirname))
+const REACT_DOM = JSON.stringify(Bun.resolveSync("react-dom/client", import.meta.dirname))
+const LEAVES_WORK_QUEUED = `
+const uninstall = installDom()
+const { createElement, useEffect, useState } = await import(${REACT})
+const { createRoot } = await import(${REACT_DOM})
+function Again() {
+  const [turn, setTurn] = useState(0)
+  useEffect(() => { if (turn < 5) setTurn(turn + 1) }, [turn])
+  return turn
+}
+afterAll(() => {
+  Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", false)
+  createRoot(document.createElement("div")).render(createElement(Again))
+})
+afterAll(uninstall)
+`
+
 describe("installDom", () => {
   it("refuses a second test file's page in one global, and says to run with --isolate", () => {
     const { exitCode, output } = run([], TWO_FILES)
@@ -68,6 +86,18 @@ describe("installDom", () => {
 
   it("gives each test file a page of its own when each runs in a global of its own", () => {
     const { exitCode, output } = run(["--isolate"], TWO_FILES)
+    expect({ exitCode, passed: output.match(/^ *(\d+) pass$/m)?.[1] }).toEqual({
+      exitCode: 0,
+      passed: "2",
+    })
+  })
+
+  it("keeps the page until the work React has queued is done", () => {
+    const { exitCode, output } = run(["--isolate"], {
+      first: LEAVES_WORK_QUEUED,
+      second: INSTALL,
+    })
+    expect(output).not.toContain("is not defined")
     expect({ exitCode, passed: output.match(/^ *(\d+) pass$/m)?.[1] }).toEqual({
       exitCode: 0,
       passed: "2",

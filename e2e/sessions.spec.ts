@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
-import { runInMain } from "./main-process.ts"
+import { readFromMain, runInMain } from "./main-process.ts"
 import {
   clickMenuItem,
   expect,
@@ -650,6 +650,73 @@ test.describe("Saved sessions", () => {
       expect(fs.existsSync(secondDir)).toBe(true)
     } finally {
       await launched.app.close()
+    }
+  })
+
+  test("a session deleted from the start screen leaves its Recent sessions and File > Open Recent at once, and the last takes the heading with it", async ({
+    launch,
+  }) => {
+    const launchApp = launcher(launch)
+    const launched = await launchApp(terminalDir("project"), [runbookDir])
+    const { app, page } = launched
+    const openRecent = () =>
+      readFromMain(
+        app,
+        ({ Menu }) =>
+          Menu.getApplicationMenu()
+            ?.getMenuItemById("open-recent")
+            ?.submenu?.items.map(({ label }) => label),
+        undefined,
+      )
+    try {
+      await expectRunbook(page)
+      const oldest = await sessionName(page)
+      await resetFromMenu(launched)
+      await expect(page.getByTestId("session-name")).not.toHaveText(oldest)
+      const middle = await sessionName(page)
+      await expectRunbook(page)
+      const middleDir = await showSession(page, "unset")
+      await resetFromMenu(launched)
+      await expect(page.getByTestId("session-name")).not.toHaveText(middle)
+      const newest = await sessionName(page)
+      await clickMenuItem(app, ["File", "Close Runbook"])
+
+      const start = page.getByRole("region", { name: "Open a runbook to get started." })
+      const recent = page.getByRole("region", { name: "Recent sessions" })
+      const rows = recent.getByRole("button")
+      const listed = (...names: string[]) =>
+        names.map((name) => new RegExp(`^runbook \\(${name}\\)`))
+      await expect(rows).toHaveText(listed(newest, middle, oldest))
+      await expect.poll(openRecent).toHaveLength(3)
+
+      await clickMenuItem(app, ["File", "Switch Session…"])
+      const dialog = page.getByRole("dialog", { name: "Sessions" })
+      const remove = async (name: string) => {
+        await dialog.getByRole("button", { name: `Delete ${name}` }).click()
+        await dialog.getByRole("button", { name: "Delete", exact: true }).click()
+        await expect(sessionButton(dialog, name)).toHaveCount(0)
+      }
+      await remove(middle)
+      await expect(rows).toHaveText(listed(newest, oldest))
+      await expect(dialog).toBeVisible()
+      await page.keyboard.press("Escape")
+      await expect(dialog).toHaveCount(0)
+      await expect(rows).toHaveText(listed(newest, oldest))
+      await expect.poll(openRecent).toEqual([`runbook (${newest})`, `runbook (${oldest})`])
+      expect(fs.readdirSync(trashDir)).toEqual([path.basename(middleDir)])
+
+      await clickMenuItem(app, ["File", "Switch Session…"])
+      await remove(newest)
+      await expect(rows).toHaveText(listed(oldest))
+      await remove(oldest)
+      await expect(recent).toHaveCount(0)
+      await page.keyboard.press("Escape")
+      await expect(dialog).toHaveCount(0)
+      await expect(start).toBeVisible()
+      await expect(recent).toHaveCount(0)
+      await expect.poll(openRecent).toEqual(["No Recent Sessions"])
+    } finally {
+      await app.close()
     }
   })
 

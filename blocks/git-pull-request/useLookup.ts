@@ -10,7 +10,7 @@ import {
 } from "@runbooks/ui/lookup"
 import type { PullRequestAsk } from "./asks.ts"
 
-/** A copy of the Files panel's POLL_MILLIS (app-renderer's files/repositories.ts). */
+/** A copy of the Files panel's POLL_MILLIS (app-renderer's files/reread.ts). */
 export const POLL_MILLIS = 3_000
 
 const POLL_MAX_MILLIS = 30_000

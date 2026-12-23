@@ -27,6 +27,8 @@ A runbook that only generates files shows only the **Generated files** tab. A ru
 
 There are two ways a runbook generates files. The workspace opens automatically when either one produces a file.
 
+Once there are generated files, the workspace also shows a change made to them outside Runbooks, such as in an editor, within a few seconds.
+
 ### Template blocks
 
 The [Template](/authoring/blocks/template/) and [TemplateInline](/authoring/blocks/templateinline/) blocks generate files from [Boilerplate templates](/authoring/boilerplate/). A Template renders its files when you fill in its form and click **Generate**. A TemplateInline has no form: with `generateFile={true}`, it writes its file once every input it uses has a value. The default `target` is `"generated"`.

@@ -2,15 +2,18 @@ import { Mouse } from "lucide-react"
 import type { EngineClient } from "@runbooks/core/protocol"
 import { Logo } from "./logo.tsx"
 import { RecentSessionsList } from "./sessions/recentSessions.tsx"
+import type { SessionRequests } from "./sessions/requests.ts"
 import { InstallCliWay, OpenFromUrlWay, OpenRunbookWay } from "./system/welcomeWays.tsx"
 
 export function Welcome({
   engine,
+  requests,
   openFromUrl,
   onOpened,
   version,
 }: {
   readonly engine: EngineClient
+  readonly requests: SessionRequests
   readonly openFromUrl: () => void
   readonly onOpened: () => void
   readonly version: string
@@ -31,7 +34,7 @@ export function Welcome({
           </div>
         </div>
       </div>
-      <RecentSessionsList engine={engine} onOpened={onOpened} />
+      <RecentSessionsList engine={engine} requests={requests} onOpened={onOpened} />
       <p className="welcome-version">Runbooks v{version}</p>
     </section>
   )

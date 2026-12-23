@@ -53,7 +53,7 @@ const SENT: ReadonlyArray<{
   {
     command: "uninstallCli",
     group: "Command line",
-    label: "Uninstall 'runbooks' command from PATH",
+    label: "Uninstall 'runbooks' command from PATH…",
     icon: Trash2,
     keywords: ["cli", "terminal", "shell", "remove"],
   },
