@@ -689,20 +689,25 @@ describe("markedKeepingColour", () => {
 
   const colour = (codes: string) => `\u001b[${codes}m`
   const shown = (codes: string) => `[U+001B][${codes}m`
+  const reset = colour("0")
+
+  /** What is printed for the colours before a text that ends them itself. */
+  const before = (colours: string) =>
+    markedKeepingColour(`${colours}x${reset}`).slice(0, -`x${reset}`.length)
 
   it("keeps each code but conceal, an underline's colour, and a colour with no value, which it writes as text", () => {
     for (let code = 0; code <= 107; code++)
       for (const codes of [`${code}`, `0${code}`, `1;${code}`, `${code};1`])
-        expect(markedKeepingColour(`${colour(codes)}x`)).toBe(
-          `${[8, 38, 48, 58].includes(code) ? shown(codes) : colour(codes)}x`,
+        expect(before(colour(codes))).toBe(
+          [8, 38, 48, 58].includes(code) ? shown(codes) : colour(codes),
         )
   })
 
   it("writes as text the code that gives a text its background's colour, in one sequence or two, and keeps every other pair", () => {
     const setting = (named: number, bright: number, extended: number) => [
       ...Array.from({ length: 8 }, (_, n) => [n, `${named + n}`] as const),
-      ...Array.from({ length: 8 }, (_, n) => [n + 8, `${bright + n}`] as const),
-      ...Array.from({ length: 256 }, (_, n) => [n, `${extended};5;${n}`] as const),
+      ...Array.from({ length: 8 }, (_, n) => [n, `${bright + n}`] as const),
+      ...Array.from({ length: 256 }, (_, n) => [n < 16 ? n % 8 : n, `${extended};5;${n}`] as const),
       ...Array.from({ length: 4 }, (_, n) => [`rgb ${n}`, `${extended};2;0;${n};9`] as const),
     ]
     const wrong: string[] = []
@@ -713,12 +718,30 @@ describe("markedKeepingColour", () => {
           [behind, codes],
         ] as const) {
           const kept = text === background ? shown : colour
-          if (markedKeepingColour(colour(`${first};${second}`)) !== kept(`${first};${second}`))
+          if (before(colour(`${first};${second}`)) !== kept(`${first};${second}`))
             wrong.push(`${first};${second}`)
-          if (markedKeepingColour(colour(first) + colour(second)) !== colour(first) + kept(second))
+          if (before(colour(first) + colour(second)) !== colour(first) + kept(second))
             wrong.push(`${first}, then ${second}`)
         }
     expect(wrong).toEqual([])
+  })
+
+  it("takes a colour's dark and bright shade for one, since terminals turn one into the other for bold, blinking and reversed text", () => {
+    for (const codes of [
+      "1;30;100",
+      "1;7;90;40",
+      "5;90;40",
+      "37;107",
+      "38;5;0;48;5;8",
+      "38;5;9;41",
+    ]) {
+      expect(before(colour(codes))).toBe(shown(codes))
+      expect(before(`${colour("1;5;7")}a${colour(codes)}`)).toBe(
+        `${colour("1;5;7")}a${shown(codes)}`,
+      )
+    }
+    for (const codes of ["1;30;101", "1;7;90;41", "38;5;16;100", "38;5;8;48;5;16"])
+      expect(before(colour(codes))).toBe(colour(codes))
   })
 
   it("reads an extended colour whole, and forgets a colour that was reset", () => {
@@ -731,10 +754,10 @@ describe("markedKeepingColour", () => {
       "40;49;30",
       "30;40;31",
     ])
-      expect(markedKeepingColour(`${colour(codes)}x`)).toBe(`${colour(codes)}x`)
-    expect(
-      markedKeepingColour(`${colour("30")}a${colour("40")}b${colour("0")}c${colour("40")}d`),
-    ).toBe(`${colour("30")}a${shown("40")}b${colour("0")}c${colour("40")}d`)
+      expect(before(colour(codes))).toBe(colour(codes))
+    expect(before(`${colour("30")}a${colour("40")}b${reset}c${colour("40")}`)).toBe(
+      `${colour("30")}a${shown("40")}b${reset}c${colour("40")}`,
+    )
   })
 
   it("writes as text a sequence that terminals read differently, since it hides the text in some", () => {
@@ -752,9 +775,9 @@ describe("markedKeepingColour", () => {
       Array.from({ length: 17 }, () => "1").join(";"),
     ].flatMap((codes) => [codes, `30;${codes};40`, `${codes};0`])
     for (const codes of [...unfinished, ...misread])
-      expect(markedKeepingColour(`${colour(codes)}x`)).toBe(`${shown(codes)}x`)
+      expect(before(colour(codes))).toBe(shown(codes))
     const most = Array.from({ length: 16 }, () => "1").join(";")
-    expect(markedKeepingColour(`${colour(most)}x`)).toBe(`${colour(most)}x`)
+    expect(before(colour(most))).toBe(colour(most))
   })
 
   it("takes a palette's colour for the same red, green and blue, and for no other", () => {
@@ -774,82 +797,96 @@ describe("markedKeepingColour", () => {
         [`38;5;${index}`, "48;2;"],
         [`48;5;${index}`, "38;2;"],
       ] as const) {
-        expect(markedKeepingColour(colour(`${one};${other}${rgb}`))).toBe(
-          shown(`${one};${other}${rgb}`),
-        )
-        expect(markedKeepingColour(colour(`${one};${other}${near}`))).toBe(
-          colour(`${one};${other}${near}`),
-        )
+        expect(before(colour(`${one};${other}${rgb}`))).toBe(shown(`${one};${other}${rgb}`))
+        expect(before(colour(`${one};${other}${near}`))).toBe(colour(`${one};${other}${near}`))
       }
     }
   })
 
   it("resets both colours at a 0 or an empty code, wherever it stands", () => {
-    for (const reset of ["0", "", "00"])
+    for (const code of ["0", "", "00"])
       for (const [first, second] of [
         ["30", "40"],
         ["40", "30"],
       ] as const) {
-        const inOne = colour(`${first};${reset};${second}`)
-        const inThree = colour(first) + colour(reset) + colour(second)
-        expect(markedKeepingColour(`${inOne}x`)).toBe(`${inOne}x`)
-        expect(markedKeepingColour(`${inThree}x`)).toBe(`${inThree}x`)
+        const inOne = colour(`${first};${code};${second}`)
+        const inThree = `${colour(first)}a${colour(code)}b${colour(second)}`
+        expect(before(inOne)).toBe(inOne)
+        expect(before(inThree)).toBe(inThree)
       }
   })
 
   it("holds the colours before a code it wrote as text, and before a line break", () => {
     for (const refused of ["0;8", "31;58;5;0", "38;5", "0;40;30"])
-      expect(markedKeepingColour(`${colour("30")}a${colour(refused)}b${colour("40")}c`)).toBe(
-        `${colour("30")}a${shown(refused)}b${shown("40")}c`,
+      expect(before(`${colour("30")}a${colour(refused)}b${colour("40")}`)).toBe(
+        `${colour("30")}a${shown(refused)}b${shown("40")}`,
       )
-    expect(markedKeepingColour(`${colour("30")}a\nb${colour("40")}c`)).toBe(
-      `${colour("30")}a\nb${shown("40")}c`,
-    )
+    expect(before(`${colour("30")}a\nb${colour("40")}`)).toBe(`${colour("30")}a\nb${shown("40")}`)
   })
 
-  it("writes bold text as text on the bright shade of its colour, which many terminals draw it in", () => {
-    for (const codes of ["1;30;100", "100;30;1", "1;37;107", "1;38;5;0;48;5;8", "1;21;30;100"])
-      expect(markedKeepingColour(`${colour(codes)}x`)).toBe(`${shown(codes)}x`)
-    expect(markedKeepingColour(`${colour("30;100")}a${colour("1")}b`)).toBe(
-      `${colour("30;100")}a${shown("1")}b`,
-    )
-    for (const codes of ["1;22;30;100", "1;0;30;100", "1;30;101", "1;90;101", "1;38;5;16;100"])
-      expect(markedKeepingColour(`${colour(codes)}x`)).toBe(`${colour(codes)}x`)
+  it("keeps a label inside coloured text, whose neighbouring codes pass through the text's own colour", () => {
+    for (const [text, background, label] of [
+      ["31", "41", "37"],
+      ["32", "42", "30"],
+      ["90", "100", "97"],
+    ] as const) {
+      const line = `${colour(text)}a ${colour(background)}${colour(label)} FAIL ${colour(text)}${colour("49")} b${colour("39")}`
+      expect(markedKeepingColour(line)).toBe(line)
+    }
   })
 
-  it("never prints a text concealed or in its background's colour, after any four codes", () => {
-    const codes = "0 1 7 8 22 28 30 31 39 40 41 49 90 100 38;5;1 48;5;0".split(" ")
-    const sequence = new RegExp(`${"\u001b"}\\[([0-9;]*)m`, "gu")
-    const bright = (shade: string) => (/^[0-7]$/u.test(shade) ? `1${shade}` : shade)
-    const drawn = (printed: string) => {
-      let [text, background, concealed, bold] = ["", "", false, false]
-      for (const [, code = ""] of printed.matchAll(sequence)) {
-        if (code === "0") [text, background, concealed, bold] = ["", "", false, false]
-        else if (code === "8" || code === "28") concealed = code === "8"
-        else if (code === "1" || code === "22") bold = code === "1"
+  it("ends the colours with the text, so that none hides what is printed next, and adds nothing to a text that ends its own", () => {
+    for (const open of ["31", "44", "1;38;5;200", "48;2;1;2;3"])
+      expect(markedKeepingColour(`${colour(open)}a`)).toBe(`${colour(open)}a${reset}`)
+    for (const line of [
+      `${colour("31")}a${colour("39")}`,
+      `${colour("31;44")}a${colour("49")}b${colour("39")}`,
+      `${colour("1")}a`,
+      `${colour("31")}a${colour("")}`,
+    ])
+      expect(markedKeepingColour(line)).toBe(line)
+    expect(markedKeepingColour(`${colour("30;40")}a`)).toBe(`${shown("30;40")}a`)
+  })
+
+  it("prints each character so that it is seen, and changes only a text that hides one, for any four codes with or without a text after each", () => {
+    const parts = new RegExp(`${"\u001b"}\\[([0-9;]*)m|[^${"\u001b"}]+`, "gu")
+    const read = (printed: string) => {
+      let [text, background, concealed, seen] = ["", "", false, true]
+      for (const [, code] of printed.matchAll(parts)) {
+        if (code === undefined) seen &&= !concealed && (text === "" || text !== background)
+        else if (code === "0") [text, background, concealed] = ["", "", false]
+        else if (code === "8") concealed = true
         else if (code === "39") text = ""
         else if (code === "49") background = ""
-        else if (code === "90") text = bright("0")
-        else if (code === "100") background = bright("0")
-        else if (code.startsWith("3")) text = code.slice(-1)
-        else if (code.startsWith("4")) background = code.slice(-1)
+        else if (/^[39]/u.test(code)) text = code.slice(-1)
+        else if (/^(?:4|10)/u.test(code)) background = code.slice(-1)
       }
-      const shades = bold ? [text, bright(text)] : [text]
-      return !concealed && (text === "" || !shades.includes(background))
+      return { seen, open: text !== "" || background !== "" }
     }
-    const hidden: string[] = []
+    const codes = "0 1 8 30 31 39 40 41 49 100"
+      .split(" ")
+      .flatMap((code) => [colour(code), `${colour(code)}x`])
+    const wrong: string[] = []
     let texts = [""]
     for (let length = 1; length <= 4; length++) {
-      texts = texts.flatMap((before) => codes.map((code) => before + colour(code)))
-      for (const text of texts) if (!drawn(markedKeepingColour(`${text}x`))) hidden.push(text)
+      texts = texts.flatMap((start) => codes.map((code) => start + code))
+      for (const start of texts) {
+        const text = `${start}x`
+        const printed = markedKeepingColour(text)
+        const { seen, open } = read(printed)
+        const given = read(text)
+        const whole = given.seen && !text.includes(colour("8"))
+        if (!seen || open || (whole && printed !== text + (given.open ? reset : "")))
+          wrong.push(text)
+      }
     }
-    expect(hidden).toEqual([])
+    expect(wrong).toEqual([])
   })
 
   it("takes a code no terminal knows for one that changes no colour", () => {
     for (const unknown of ["56", "89", "98", "99"]) {
       const kept = colour(`30;${unknown}`)
-      expect(markedKeepingColour(`${kept}a${colour("40")}x`)).toBe(`${kept}a${shown("40")}x`)
+      expect(before(`${kept}a${colour("40")}`)).toBe(`${kept}a${shown("40")}`)
     }
   })
 })

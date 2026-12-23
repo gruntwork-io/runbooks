@@ -883,6 +883,8 @@ tests:
       "\u001b]0;title\u0007e",
       "\u001b[31mred\u001b[0m",
       "\u001b[8mhid",
+      "\u001b[30mblack",
+      "\u001b[40mon black",
     ]
     runbook(`# Hostile\n\n<Script id="said" say={${JSON.stringify(said)}} />`, DEPLOY_TEST)
     const { stderr } = await runTest(["rb", "--verbose"])
@@ -891,10 +893,11 @@ tests:
       "rb/runbook.mdx said | [U+001B]]0;title[U+0007]e",
       "rb/runbook.mdx said | \u001b[31mred\u001b[0m",
       "rb/runbook.mdx said | [U+001B][8mhid",
+      "rb/runbook.mdx said | \u001b[30mblack\u001b[0m",
+      "rb/runbook.mdx said | \u001b[40mon black\u001b[0m",
     ])
-    expect(stderr.replaceAll("\u001b[31m", "").replaceAll("\u001b[0m", "")).not.toMatch(
-      INVISIBLE_CHARACTER,
-    )
+    const colours = new RegExp(`${"\u001b"}\\[(?:0|30|31|40)m`, "gu")
+    expect(stderr.replaceAll(colours, "")).not.toMatch(INVISIBLE_CHARACTER)
   })
 
   it("gives a run each ${RUNBOOKS_TEST_DIR} in its test case's env as the real folder runbook_test.yml is in, and each $${ as ${", async () => {
