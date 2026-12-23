@@ -135,7 +135,7 @@ const BLOCK_ACTIONS = ".block-actions"
 type Suggest = (ask: SuggestAsk) => Effect.Effect<Suggested>
 
 const suggests = (field: FieldView): boolean =>
-  field.type === "string" && field.suggest !== undefined
+  (field.type === "string" || field.type === "list") && field.suggest !== undefined
 
 type Section = NonNullable<Extract<BlockView, { readonly class: "form" }>["sections"]>[number]
 
@@ -556,7 +556,8 @@ function FormField({
       ? undefined
       : {
           name: named,
-          ask: (query: string) => suggest({ field: field.name, query, refresh: false }),
+          ask: (query: string, refresh: boolean) => suggest({ field: field.name, query, refresh }),
+          onPage,
         }
   const box = waiting ?? (
     <Control
@@ -1172,7 +1173,7 @@ function EntryList({
   )
 }
 
-function ListControl({ id, field, value, placeholder, onChange }: ControlProps) {
+function ListControl({ id, field, value, placeholder, suggesting, onChange }: ControlProps) {
   const items = isList(value) ? value : []
   const [text, setText] = useState("")
   const add = () => {
@@ -1181,26 +1182,43 @@ function ListControl({ id, field, value, placeholder, onChange }: ControlProps) 
     onChange([...items, item])
     setText("")
   }
+  const box = {
+    id,
+    placeholder:
+      placeholder === undefined ? "Type an entry and press Enter..." : markedOneLine(placeholder),
+    value: text,
+  }
   return (
     <div className="form-entries">
       {isReadOnly(field) ? null : (
         <div className="form-entry-add">
-          <input
-            type="text"
-            id={id}
-            placeholder={
-              placeholder === undefined
-                ? "Type an entry and press Enter..."
-                : markedOneLine(placeholder)
-            }
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key !== "Enter") return
-              event.preventDefault()
-              add()
-            }}
-          />
+          {suggesting === undefined ? (
+            <input
+              {...box}
+              type="text"
+              onChange={(event) => setText(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter") return
+                event.preventDefault()
+                add()
+              }}
+            />
+          ) : (
+            <SuggestInput
+              {...box}
+              suggesting={suggesting}
+              chosen={items}
+              stays
+              onText={setText}
+              onPick={(item) => {
+                onChange(
+                  items.includes(item) ? items.filter((each) => each !== item) : [...items, item],
+                )
+                setText("")
+              }}
+              onEnter={add}
+            />
+          )}
           <Button type="button" variant="secondary" className={ADD} onClick={add}>
             Add
           </Button>

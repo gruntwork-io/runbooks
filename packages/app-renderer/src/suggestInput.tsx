@@ -1,46 +1,102 @@
-import { Effect, Fiber } from "effect"
+import { Effect, Fiber, Function } from "effect"
+import { RefreshCw } from "lucide-react"
 import {
   type ComponentProps,
   type KeyboardEvent,
+  type ReactNode,
+  useContext,
   useEffect,
   useEffectEvent,
   useId,
   useRef,
   useState,
 } from "react"
+import { fieldLabel, markedOneLine } from "@runbooks/core/protocol"
 import { cn } from "@runbooks/ui/cn"
 import { Popover, PopoverAnchor, PopoverContent } from "@runbooks/ui/popover"
 import { type Said, StatusRegion } from "./announced.tsx"
+import { goToBlock, PagesContext } from "./blockLink.tsx"
 import { ScriptText } from "./scriptText.tsx"
 import type { Suggested } from "./suggest.ts"
 
 const TYPED_AFTER_MILLIS = 150
+const SLOW_AFTER_MILLIS = 300
 const NONE = -1
 
 type Item = Extract<Suggested, { readonly _tag: "Items" }>["items"][number]
+type SignIn = Extract<Suggested, { readonly _tag: "SignIn" }>
+
+type Row = { readonly _tag: "Item"; readonly item: Item } | { readonly _tag: "Refresh" } | SignIn
+
 export interface Suggesting {
   readonly name: string
-  readonly ask: (query: string) => Effect.Effect<Suggested>
+  readonly ask: (query: string, refresh: boolean) => Effect.Effect<Suggested>
+  readonly onPage: ReadonlySet<string>
 }
 
 interface Asked {
   readonly query: string
   readonly typed?: true
+  readonly refresh?: true
 }
 
 interface Given {
-  readonly items: ReadonlyArray<Item>
+  readonly rows: ReadonlyArray<Row>
+  readonly notes: ReadonlyArray<string>
   readonly said: Said
   readonly offered: boolean
 }
 
-function givenBy(reply: Suggested): Given {
-  const items = reply._tag === "Items" ? reply.items : []
-  const words =
-    items.length === 0
-      ? ""
-      : `${items.length} ${items.length === 1 ? "suggestion" : "suggestions"}.`
-  return { items, said: { words }, offered: reply._tag !== "NotOffered" }
+const REFRESH = { _tag: "Refresh" } as const
+const READING = "Reading the list…"
+
+const signInWords = ({ block }: SignIn): string => `Sign in to ${block} for suggestions`
+
+const waitingFor = (read: string): string => (read.includes(".") ? read : fieldLabel(read))
+
+function answered(
+  reply: Suggested,
+  query: string,
+  onPage: ReadonlySet<string>,
+): Pick<Given, "rows" | "notes"> {
+  switch (reply._tag) {
+    case "Items": {
+      const none = query.trim() === "" ? "Nothing is listed." : "No match found."
+      return {
+        rows: [...reply.items.map((item) => ({ _tag: "Item", item }) as const), REFRESH],
+        notes: [
+          ...(reply.note === undefined ? [] : [reply.note]),
+          ...(reply.items.length === 0 ? [none] : []),
+          ...(reply.more ? ["Not all are listed. Type to find others, or enter your own."] : []),
+        ],
+      }
+    }
+    case "SignIn":
+      return onPage.has(reply.block)
+        ? { rows: [reply], notes: [] }
+        : { rows: [], notes: [`${signInWords(reply)}.`] }
+    case "Waiting":
+      return { rows: [], notes: [`Waiting for ${reply.on.map(waitingFor).join(", ")}.`] }
+    case "Unavailable":
+      return { rows: [REFRESH], notes: [reply.message] }
+    case "Refused":
+      return { rows: [REFRESH], notes: [reply.said] }
+    case "NotOffered":
+      return { rows: [], notes: [] }
+    default:
+      return Function.absurd(reply)
+  }
+}
+
+function givenBy(reply: Suggested, query: string, onPage: ReadonlySet<string>): Given {
+  const { rows, notes } = answered(reply, query, onPage)
+  const count = rows.filter(({ _tag }) => _tag === "Item").length
+  const words = [
+    ...(count === 0 ? [] : [`${count} ${count === 1 ? "suggestion" : "suggestions"}.`]),
+    ...rows.flatMap((row) => (row._tag === "SignIn" ? [`${signInWords(row)}.`] : [])),
+    ...notes.map(markedOneLine),
+  ].join(" ")
+  return { rows, notes, said: { words }, offered: reply._tag !== "NotOffered" }
 }
 
 const textsOf = ({ label, value, detail }: Item): ReadonlyArray<string> => [
@@ -49,49 +105,77 @@ const textsOf = ({ label, value, detail }: Item): ReadonlyArray<string> => [
   ...(detail === undefined || detail === label ? [] : [detail]),
 ]
 
-function ItemText({ item }: { readonly item: Item }) {
-  const [label = "", ...others] = textsOf(item)
-  return (
-    <>
-      <span className="min-w-0 wrap-anywhere">
-        <ScriptText text={label} oneLine />
-      </span>
-      {others.map((text, index) => (
-        <span key={index} className="min-w-0 wrap-anywhere text-muted-foreground">
-          <ScriptText text={text} oneLine />
-        </span>
-      ))}
-    </>
-  )
+function RowText({ row }: { readonly row: Row }): ReactNode {
+  switch (row._tag) {
+    case "Item": {
+      const [label = "", ...others] = textsOf(row.item)
+      return (
+        <>
+          <span className="min-w-0 wrap-anywhere">
+            <ScriptText text={label} oneLine />
+          </span>
+          {others.map((text, index) => (
+            <span key={index} className="min-w-0 wrap-anywhere text-muted-foreground">
+              <ScriptText text={text} oneLine />
+            </span>
+          ))}
+        </>
+      )
+    }
+    case "Refresh":
+      return (
+        <>
+          <RefreshCw aria-hidden="true" className="size-3.5 shrink-0" />
+          Refresh the list
+        </>
+      )
+    case "SignIn":
+      return signInWords(row)
+    default:
+      return Function.absurd(row)
+  }
 }
 
 export function SuggestInput({
-  suggesting: { name, ask },
+  suggesting: { name, ask, onPage },
   chosen,
+  stays = false,
   onText,
   onPick,
+  onEnter,
   onBlur,
   ...input
 }: Omit<ComponentProps<"input">, "onChange" | "onKeyDown"> & {
   readonly suggesting: Suggesting
   readonly chosen: ReadonlyArray<unknown>
+  readonly stays?: boolean
   readonly onText: (text: string) => void
   readonly onPick: (value: string) => void
+  readonly onEnter?: () => void
 }) {
   const id = useId()
+  const pages = useContext(PagesContext)
   const [asked, setAsked] = useState<Asked | undefined>(undefined)
   const [given, setGiven] = useState<Given | undefined>(undefined)
+  const [slow, setSlow] = useState(false)
   const [active, setActive] = useState(NONE)
   const [offered, setOffered] = useState(true)
   const field = useRef<HTMLInputElement>(null)
   const away = useRef(false)
 
-  const answer = useEffectEvent(({ query, typed }: Asked) =>
+  const answer = useEffectEvent(({ query, typed, refresh }: Asked) =>
     Effect.gen(function* () {
+      yield* Effect.forkChild(
+        Effect.andThen(
+          Effect.sleep(SLOW_AFTER_MILLIS),
+          Effect.sync(() => setSlow(true)),
+        ),
+      )
       if (typed) yield* Effect.sleep(TYPED_AFTER_MILLIS)
-      const next = givenBy(yield* ask(query))
+      const next = givenBy(yield* ask(query, refresh === true), query, onPage)
       setGiven(next)
       setOffered(next.offered)
+      setSlow(false)
       setActive(NONE)
     }),
   )
@@ -110,32 +194,53 @@ export function SuggestInput({
   const close = () => {
     setAsked(undefined)
     setGiven(undefined)
+    setSlow(false)
     setActive(NONE)
   }
   const open = () => {
     if (asked === undefined) setAsked({ query: "" })
   }
-  const items = given?.items ?? []
-  const lists = asked !== undefined && items.length > 0
+  const listAll = () => {
+    if (asked !== undefined && asked.query !== "") setAsked({ query: "" })
+  }
+  const rows = given?.rows ?? []
+  const notes = [...(given?.notes ?? []), ...(slow ? [READING] : [])]
+  const lists = asked !== undefined && rows.length > 0
 
-  const choose = (item: Item) => {
-    onPick(item.value)
-    close()
+  const choose = (row: Row) => {
+    switch (row._tag) {
+      case "Item":
+        onPick(row.item.value)
+        if (stays) listAll()
+        else close()
+        return
+      case "Refresh":
+        setAsked({ query: asked?.query ?? "", refresh: true })
+        return
+      case "SignIn":
+        close()
+        goToBlock(pages.show, globalThis.document, row.block, "always")
+        return
+      default:
+        Function.absurd<void>(row)
+    }
   }
   const keyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.shiftKey) return
+    const modified = event.metaKey || event.ctrlKey || event.shiftKey
+    const adds = event.key === "Enter" && onEnter !== undefined
+    if (event.nativeEvent.isComposing || (modified && !adds)) return
     switch (event.key) {
       case "ArrowDown":
       case "ArrowUp":
         if (!offered) return
         event.preventDefault()
         if (asked === undefined) open()
-        else if (items.length > 0)
+        else if (rows.length > 0)
           setActive(
             event.key === "ArrowDown"
-              ? (active + 1) % items.length
+              ? (active + 1) % rows.length
               : active <= 0
-                ? items.length - 1
+                ? rows.length - 1
                 : active - 1,
           )
         return
@@ -143,10 +248,14 @@ export function SuggestInput({
         close()
         return
       case "Enter": {
-        const item = items[active]
-        if (item !== undefined) {
+        const row = modified ? undefined : rows[active]
+        if (row !== undefined) {
           event.preventDefault()
-          choose(item)
+          choose(row)
+        } else if (onEnter !== undefined) {
+          event.preventDefault()
+          onEnter()
+          listAll()
         } else close()
       }
     }
@@ -154,7 +263,7 @@ export function SuggestInput({
   return (
     <>
       <Popover
-        open={lists}
+        open={asked !== undefined && (rows.length > 0 || notes.length > 0)}
         onOpenChange={(next) => {
           if (!next) close()
         }}
@@ -203,35 +312,46 @@ export function SuggestInput({
           }}
           onMouseDown={(event) => event.preventDefault()}
         >
-          <div
-            role="listbox"
-            id={`${id}-list`}
-            aria-label={`Suggestions for ${name}`}
-            className="max-h-[300px] overflow-x-hidden overflow-y-auto dark:scheme-dark"
-          >
-            {items.map((item, index) => {
-              const picked = chosen.includes(item.value)
-              return (
-                <div
-                  key={index}
-                  role="option"
-                  id={`${id}-${index}`}
-                  aria-selected={index === active}
-                  aria-checked={picked ? true : undefined}
-                  className={cn(
-                    "flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm select-none hover:bg-accent",
-                    index === active && "bg-accent text-accent-foreground",
-                  )}
-                  onClick={() => choose(item)}
-                >
-                  <span className="form-choices-mark" aria-hidden="true">
-                    {picked ? "✓" : ""}
-                  </span>
-                  <ItemText item={item} />
-                </div>
-              )
-            })}
-          </div>
+          {notes.map((note, index) => (
+            <p key={index} className="px-2 py-1.5 text-sm wrap-anywhere text-muted-foreground">
+              <ScriptText text={note} oneLine />
+            </p>
+          ))}
+          {rows.length === 0 ? null : (
+            <div
+              role="listbox"
+              id={`${id}-list`}
+              aria-label={`Suggestions for ${name}`}
+              className="max-h-[300px] overflow-x-hidden overflow-y-auto dark:scheme-dark"
+            >
+              {rows.map((row, index) => {
+                const picked = row._tag === "Item" && chosen.includes(row.item.value)
+                return (
+                  <div
+                    key={index}
+                    role="option"
+                    id={`${id}-${index}`}
+                    aria-selected={index === active}
+                    aria-checked={picked ? true : undefined}
+                    className={cn(
+                      "flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm select-none hover:bg-accent",
+                      index === active && "bg-accent text-accent-foreground",
+                      row._tag === "Refresh" && "text-muted-foreground",
+                      row._tag === "SignIn" && "underline underline-offset-2",
+                    )}
+                    onClick={() => choose(row)}
+                  >
+                    {row._tag === "Item" ? (
+                      <span className="form-choices-mark" aria-hidden="true">
+                        {picked ? "✓" : ""}
+                      </span>
+                    ) : null}
+                    <RowText row={row} />
+                  </div>
+                )
+              })}
+            </div>
+          )}
         </PopoverContent>
       </Popover>
       <StatusRegion said={given?.said} />

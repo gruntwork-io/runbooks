@@ -1,19 +1,32 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
 import { useState } from "react"
-import { FieldView } from "@runbooks/core/protocol"
+import { BlockId, FieldView } from "@runbooks/core/protocol"
 import type { FieldValue } from "./formView.tsx"
 import type { SuggestAsk, Suggested } from "./suggest.ts"
 import { installDom } from "./testDom.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
-const { act, cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react")
+const {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within: inside,
+} = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
+const { PagesContext } = await import("./blockLink.tsx")
 const { FormView } = await import("./formView.tsx")
 afterEach(cleanup)
 
+const LOGIN = Schema.decodeSync(BlockId)("login")
 const OVERRIDE = String.fromCodePoint(0x202e)
+const ZERO_WIDTH = String.fromCodePoint(0x200b)
+const HIDDEN = `${OVERRIDE}${ZERO_WIDTH}\n`
+const DRAWN = "U+202EU+200BU+000A"
 
 type Values = Readonly<Record<string, FieldValue>>
 
@@ -67,7 +80,7 @@ type Answer = Suggested | Promise<Suggested>
 function form(
   fields: ReadonlyArray<FieldView>,
   answer: (ask: SuggestAsk) => Answer = () => REGIONS,
-  { offers = true }: { offers?: boolean } = {},
+  { offers = true, onPage = [] }: { offers?: boolean; onPage?: ReadonlyArray<string> } = {},
 ) {
   const asked: SuggestAsk[] = []
   const stopped: SuggestAsk[] = []
@@ -101,7 +114,7 @@ function form(
           suggest={offers ? suggest : undefined}
           runbook="/work/runbook.mdx"
           session="s-1"
-          onPage={new Set()}
+          onPage={new Set(onPage)}
         />
         <button type="button">After</button>
       </>
@@ -126,13 +139,18 @@ const later = (millis: number) =>
   act(async () => {
     await Bun.sleep(millis)
   })
+const popup = () => document.querySelector('[data-slot="popover-content"]')?.textContent ?? ""
 
 describe("a field with suggestions", () => {
   it("lists all of them when it is focused, before anything is typed, with none taken and the caret still in it", async () => {
     const { asked, sent, user } = form([fieldOf("Region", "string")])
     expect(list()).toBeNull()
     await user.tab()
-    expect(await rows()).toEqual(["us-east-1US East (N. Virginia)", "eu-west-1Europe (Ireland)"])
+    expect(await rows()).toEqual([
+      "us-east-1US East (N. Virginia)",
+      "eu-west-1Europe (Ireland)",
+      "Refresh the list",
+    ])
     expect(asked).toEqual([{ field: "Region", query: "", refresh: false }])
     expect(screen.getByRole("listbox", { name: "Suggestions for Region" })).toBeDefined()
     expect(document.activeElement).toBe(box())
@@ -151,7 +169,7 @@ describe("a field with suggestions", () => {
     await rows()
     await user.keyboard("{ArrowDown}")
     expect(box().getAttribute("aria-controls")).toBe(list()!.id)
-    expect(box().getAttribute("aria-activedescendant")).toBe(screen.getByRole("option").id)
+    expect(box().getAttribute("aria-activedescendant")).toBe(row("Ireland").id)
     expect(screen.queryByRole("dialog")).toBeNull()
     await waitFor(() => expect(screen.getByRole("status").textContent).toBe("1 suggestion."))
   })
@@ -165,7 +183,7 @@ describe("a field with suggestions", () => {
       expect(plain.hasAttribute(name)).toBe(false)
     await user.tab()
     await user.tab({ shift: true })
-    expect(await rows()).toHaveLength(2)
+    expect(await rows()).toHaveLength(3)
     expect(box()).toBe(plain)
     expect(asked).toHaveLength(2)
   })
@@ -173,7 +191,7 @@ describe("a field with suggestions", () => {
   it("gives the field the value of the one clicked, closes, keeps the caret in the field and marks it as chosen the next time", async () => {
     const { left, sent, user } = form([fieldOf("Account", "string")], () => ACCOUNTS)
     await user.click(box("Account"))
-    expect(await rows()).toEqual(["production111", "staging222"])
+    expect(await rows()).toEqual(["production111", "staging222", "Refresh the list"])
     await user.click(row("staging"))
     expect(sent).toEqual([{ Account: "222" }])
     expect(box("Account").value).toBe("222")
@@ -194,12 +212,12 @@ describe("a field with suggestions", () => {
     )
     await user.click(box())
     await user.type(box(), "eu-")
-    expect(await rows()).toEqual(["foundeu--1"])
+    expect(await rows()).toEqual(["foundeu--1", "Refresh the list"])
     expect(asked.map(({ query }) => query)).toEqual(["", "eu-"])
     expect(stopped.map(({ query }) => query)).toEqual([""])
     held.resolve(REGIONS)
     await later(20)
-    expect(await rows()).toEqual(["foundeu--1"])
+    expect(await rows()).toEqual(["foundeu--1", "Refresh the list"])
   })
 
   it("moves through the list with Down and Up, around both ends, and takes the one it is on with Enter", async () => {
@@ -207,7 +225,7 @@ describe("a field with suggestions", () => {
     await user.tab()
     await rows()
     await user.keyboard("{ArrowUp}")
-    expect(active()).toStartWith("eu-west-1")
+    expect(active()).toBe("Refresh the list")
     await user.keyboard("{ArrowDown}")
     expect(active()).toStartWith("us-east-1")
     await user.keyboard("{ArrowDown}")
@@ -344,6 +362,16 @@ describe("a field with suggestions", () => {
     await screen.findByRole("button", { name: "Clear linked value" })
   })
 
+  it("reads the list again from its last row, for what is typed", async () => {
+    const { asked, user } = form([fieldOf("Region", "string")])
+    await user.type(box(), "eu")
+    await rows()
+    await user.click(row("Refresh the list"))
+    await waitFor(() => expect(asked).toHaveLength(2))
+    expect(asked.at(-1)).toEqual({ field: "Region", query: "eu", refresh: true })
+    expect(await rows()).toHaveLength(3)
+  })
+
   it("draws no list, and no role of one, where none can be given: a field no one can type in, a window that asks for none, and a field without one", async () => {
     const { asked, user } = form([
       fieldOf("Locked", "string", { ...SUGGEST, readOnly: "locked" }),
@@ -357,12 +385,255 @@ describe("a field with suggestions", () => {
     expect(screen.queryByRole("combobox")).toBeNull()
   })
 
-  it("draws a cloud's own text with the characters a reader doesn't see marked", async () => {
-    const { user } = form([fieldOf("Region", "string")], () =>
-      listOf([`a${OVERRIDE}b`, `label${OVERRIDE}`, `detail${OVERRIDE}\n`]),
+  it("draws a cloud's own text with the characters a reader doesn't see marked, in a row, in a note and in what is announced", async () => {
+    const { user } = form([fieldOf("Region", "string")], () => ({
+      ...listOf([`a${HIDDEN}b`, `label${HIDDEN}`, `detail${HIDDEN}`]),
+      note: `note${HIDDEN}`,
+    }))
+    await user.click(box())
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toBe(
+        "1 suggestion. note[U+202E][U+200B][U+000A]",
+      ),
+    )
+    expect(popup()).toStartWith(`note${DRAWN}`)
+    expect((await rows())[0]).toBe(`label${DRAWN}a${DRAWN}bdetail${DRAWN}`)
+    for (const hidden of [OVERRIDE, ZERO_WIDTH])
+      expect(document.body.innerHTML).not.toContain(hidden)
+    expect(popup()).not.toContain("\n")
+    expect(screen.getByRole("status").textContent).not.toContain("\n")
+  })
+})
+
+interface Says {
+  readonly announced: string
+  readonly shown?: string
+  readonly options?: number
+  readonly typed?: string
+  readonly onPage?: ReadonlyArray<string>
+}
+
+describe("what stands in place of suggestions", () => {
+  const says = async (
+    answer: Suggested,
+    { announced, shown = announced, options = 0, typed = "", onPage = [] }: Says,
+  ) => {
+    const { user } = form([fieldOf("Region", "string")], () => answer, { onPage })
+    await user.click(box())
+    if (typed !== "") await user.type(box(), typed)
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe(announced))
+    expect(popup()).toBe(shown)
+    expect(screen.queryAllByRole("option")).toHaveLength(options)
+    cleanup()
+  }
+
+  it("says what the list waits for, why there is none, and that it is empty, holds no match or isn't whole", async () => {
+    await says(
+      { _tag: "Waiting", on: ["region", "login.AWS_ACCOUNT_ID"] },
+      { announced: "Waiting for Region, login.AWS_ACCOUNT_ID." },
+    )
+    const denied = {
+      announced: "Access denied.",
+      shown: "Access denied.Refresh the list",
+      options: 1,
+    }
+    await says({ _tag: "Unavailable", message: "Access denied." }, denied)
+    await says({ _tag: "Refused", said: "Access denied." }, denied)
+    await says(listOf(), {
+      announced: "Nothing is listed.",
+      shown: "Nothing is listed.Refresh the list",
+      options: 1,
+    })
+    await says(listOf(), {
+      typed: "zz",
+      announced: "No match found.",
+      shown: "No match found.Refresh the list",
+      options: 1,
+    })
+    const more = "Not all are listed. Type to find others, or enter your own."
+    await says(
+      { ...listOf(["1", "one"]), more: true, note: "Only one." },
+      {
+        announced: `1 suggestion. Only one. ${more}`,
+        shown: `Only one.${more}one1Refresh the list`,
+        options: 2,
+      },
+    )
+    await says(listOf(["1", "one"], ["2", "two"]), {
+      announced: "2 suggestions.",
+      shown: "one1two2Refresh the list",
+      options: 3,
+    })
+  })
+
+  it("goes to the sign-in it needs from its row, by keyboard too, and only names one that isn't on the page", async () => {
+    const words = "Sign in to login for suggestions"
+    await says({ _tag: "SignIn", block: LOGIN }, { announced: `${words}.` })
+    await says(
+      { _tag: "SignIn", block: LOGIN },
+      { announced: `${words}.`, shown: words, options: 1, onPage: ["login"] },
+    )
+    const shown: unknown[] = []
+    const show = (target: unknown) => {
+      shown.push(target)
+      return true
+    }
+    render(
+      <PagesContext value={{ show }}>
+        <FormView
+          shownErrors={{ _tag: "All" }}
+          onLeave={() => undefined}
+          fields={[fieldOf("Region", "string")]}
+          sections={[]}
+          sequence={undefined}
+          enter={() => Effect.succeed(undefined)}
+          pick={() => Effect.succeed({ _tag: "Cancelled" })}
+          preview={() => Effect.succeed({ _tag: "Failed", said: "" })}
+          suggest={() => Effect.succeed({ _tag: "SignIn", block: LOGIN })}
+          runbook="/work/runbook.mdx"
+          session="s-1"
+          onPage={new Set(["login"])}
+        />
+      </PagesContext>,
+    )
+    const user = userEvent.setup()
+    await user.tab()
+    expect(await rows()).toEqual([words])
+    await user.keyboard("{ArrowDown}{Enter}")
+    expect(shown).toEqual(["runbook-block-login"])
+    expect(list()).toBeNull()
+  })
+
+  it("shows nothing at all for a list the sign-in doesn't have, not even that it is reading it, and drops the role", async () => {
+    const { user } = form([fieldOf("Region", "string")], async () => {
+      await Bun.sleep(50)
+      return { _tag: "NotOffered" }
+    })
+    await user.click(box())
+    expect(popup()).toBe("")
+    await waitFor(() => expect(screen.queryByRole("combobox")).toBeNull())
+    expect(popup()).toBe("")
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Region" }))
+    await user.keyboard("e")
+    const plain = screen.getByRole<HTMLInputElement>("textbox", { name: "Region" })
+    expect(plain.value).toBe("e")
+    expect(fireEvent.keyDown(plain, { key: "ArrowDown" })).toBe(true)
+  })
+
+  it("says it is reading a list that takes a while, over the one it has, until it comes", async () => {
+    const held = [Promise.withResolvers<Suggested>(), Promise.withResolvers<Suggested>()]
+    let at = 0
+    const { user } = form([fieldOf("Region", "string")], () => held[at++]!.promise)
+    await user.click(box())
+    await later(100)
+    expect(popup()).toBe("")
+    await waitFor(() => expect(popup()).toBe("Reading the list…"))
+    await act(async () => held[0]!.resolve(REGIONS))
+    await rows()
+    expect(popup()).not.toContain("Reading")
+    await user.click(row("Refresh"))
+    await waitFor(() => expect(popup()).toContain("Reading the list…"))
+    expect(await rows()).toHaveLength(3)
+    await act(async () => held[1]!.resolve(listOf(["1", "one"])))
+    await waitFor(() => expect(popup()).not.toContain("Reading"))
+    expect(await rows()).toHaveLength(2)
+  })
+
+  it("stops saying it is reading once the list for a newer text comes, whether or not the older one had begun to say so", async () => {
+    for (const before of [0, 400]) {
+      const held = Promise.withResolvers<Suggested>()
+      const { user } = form([fieldOf("Region", "string")], ({ query }) =>
+        query === "" ? held.promise : REGIONS,
+      )
+      await user.click(box())
+      await later(before)
+      expect(popup().includes("Reading")).toBe(before > 0)
+      await user.type(box(), "e")
+      await rows()
+      await later(400)
+      expect(popup()).not.toContain("Reading")
+      cleanup()
+    }
+  })
+
+  it("doesn't go on saying it is reading a list once the box was closed on it and opened again", async () => {
+    const { user } = form(
+      [fieldOf("Region", "string")],
+      () => Promise.withResolvers<Suggested>().promise,
     )
     await user.click(box())
-    expect(await rows()).toEqual(["labelU+202EaU+202EbdetailU+202EU+000A"])
-    expect(document.body.innerHTML).not.toContain(OVERRIDE)
+    await waitFor(() => expect(popup()).toBe("Reading the list…"))
+    await user.keyboard("{Escape}")
+    expect(popup()).toBe("")
+    await user.keyboard("{ArrowDown}")
+    await later(100)
+    expect(popup()).toBe("")
+  })
+})
+
+describe("a list's box with suggestions", () => {
+  it("adds each one taken and stays open, ticks those it holds, and takes one out again", async () => {
+    const { asked, sent, user } = form([fieldOf("Region", "list")])
+    await user.click(box())
+    await rows()
+    await user.click(row("eu-west-1"))
+    await user.click(row("us-east-1"))
+    expect(sent).toEqual([{ Region: ["eu-west-1"] }, { Region: ["eu-west-1", "us-east-1"] }])
+    expect(row("eu-west-1").getAttribute("aria-checked")).toBe("true")
+    expect(asked).toHaveLength(1)
+    await user.keyboard("{ArrowDown}{ArrowDown}{Enter}")
+    expect(sent.at(-1)).toEqual({ Region: ["us-east-1"] })
+    expect(document.activeElement).toBe(box())
+  })
+
+  it("adds what was typed on Enter, when no suggestion is taken, and then lists all again", async () => {
+    const { asked, sent, user } = form([fieldOf("Region", "list")])
+    await user.type(box(), "eu")
+    await waitFor(() => expect(asked.at(-1)?.query).toBe("eu"))
+    await rows()
+    await user.keyboard("{Enter}")
+    expect(sent).toEqual([{ Region: ["eu"] }])
+    expect(box().value).toBe("")
+    await waitFor(() => expect(asked.at(-1)?.query).toBe(""))
+    await user.type(box(), "west")
+    await waitFor(() => expect(asked.at(-1)?.query).toBe("west"))
+    await user.click(row("eu-west-1"))
+    expect(box().value).toBe("")
+    expect(sent.at(-1)).toEqual({ Region: ["eu", "eu-west-1"] })
+    expect(inside(document.body).getAllByRole("listbox")).toHaveLength(1)
+  })
+
+  it.each([
+    { kind: "a box with suggestions", rest: SUGGEST },
+    { kind: "a plain box", rest: {} },
+  ])(
+    "adds no text of spaces and adds an entry held already once more, by Enter, a modified Enter and Add, in $kind",
+    async ({ rest }) => {
+      const { sent, user } = form([fieldOf("Region", "list", rest)])
+      const entry = screen.getByLabelText<HTMLInputElement>("Region", { selector: "input" })
+      await user.type(entry, "   {Enter}")
+      expect(sent).toEqual([])
+      expect(entry.value).toBe("   ")
+      await user.clear(entry)
+      await user.type(entry, " eu {Enter}")
+      await user.type(entry, "eu{Shift>}{Enter}{/Shift}")
+      await user.type(entry, "eu")
+      await user.click(screen.getByRole("button", { name: "Add" }))
+      expect(sent).toEqual([
+        { Region: ["eu"] },
+        { Region: ["eu", "eu"] },
+        { Region: ["eu", "eu", "eu"] },
+      ])
+    },
+  )
+
+  it("takes no marked row on a modified Enter, and adds what was typed", async () => {
+    const { sent, user } = form([fieldOf("Region", "list")])
+    await user.click(box())
+    await user.keyboard("ap")
+    await rows()
+    await later(200)
+    await user.keyboard("{ArrowDown}{Control>}{Enter}{/Control}")
+    expect(sent).toEqual([{ Region: ["ap"] }])
   })
 })

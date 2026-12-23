@@ -51,6 +51,11 @@ const regionField = (value?: string) => ({
   ...(value === undefined ? {} : { value: { _tag: "Shown", value } }),
 })
 
+const suggestingField = () => ({
+  ...regionField(),
+  suggest: { block: "login", list: "region", value: "id" },
+})
+
 const viewOf = (
   status: Record<string, unknown>,
   actions: ReadonlyArray<string>,
@@ -69,6 +74,7 @@ const viewOf = (
 
 function page(view: BlockView, instructionMode = false, said?: string) {
   const asked: ViewRequest[] = []
+  const suggested: Array<unknown> = []
   let logged = view.sequence ?? -1
   const live = makeLiveStore()
   live.set({ blocks: new Map([[view.block, view]]), instructionMode })
@@ -102,7 +108,11 @@ function page(view: BlockView, instructionMode = false, said?: string) {
     previewMarkdown: () =>
       Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
     lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
-    suggest: () => Effect.succeed({ _tag: "NotOffered" }),
+    suggest: (block, ask) =>
+      Effect.sync(() => {
+        suggested.push([block, ask])
+        return { _tag: "Waiting", on: ["zone"] }
+      }),
   }
   render(
     <FollowingContext value={following}>
@@ -116,7 +126,7 @@ function page(view: BlockView, instructionMode = false, said?: string) {
       />
     </FollowingContext>,
   )
-  return { asked, live }
+  return { asked, live, suggested }
 }
 
 describe("a form block's frame", () => {
@@ -176,6 +186,30 @@ describe("a form block's frame", () => {
       expect(box.value).toBe("us")
     },
   )
+})
+
+describe("the suggestions of a block's field", () => {
+  it.each(["form", "task"])("are asked for as the block's, for a %s", async (kind) => {
+    const user = userEvent.setup()
+    const fields = [suggestingField()]
+    const { suggested } = page(
+      viewOf({ _tag: "Idle" }, ["run", "setValues"], { class: kind, fields }),
+    )
+    await user.click(screen.getByRole("combobox", { name: "Region*" }))
+    expect((await screen.findAllByText("Waiting for Zone.")).length).toBeGreaterThan(0)
+    expect(suggested).toEqual([["config", { field: "region", query: "", refresh: false }]])
+  })
+
+  it("are not offered in instruction mode, in which the engine asks no provider", async () => {
+    const user = userEvent.setup()
+    const { asked, suggested } = page(
+      viewOf({ _tag: "Idle" }, ["run", "setValues"], { fields: [suggestingField()] }),
+      true,
+    )
+    await user.type(screen.getByRole("textbox", { name: "Region*" }), "e")
+    expect(asked).toEqual([{ _tag: "SetValues", values: { region: "e" } }])
+    expect(suggested).toEqual([])
+  })
 })
 
 describe("a task's own form", () => {

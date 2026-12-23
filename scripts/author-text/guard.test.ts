@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from "bun:test"
-import { Effect, Layer, Stream } from "effect"
+import { Effect, Layer, Schema, Stream } from "effect"
 import * as registry from "@runbooks/blocks"
+import { suggestsOf } from "@runbooks/blocks-core/registry"
 import * as fakeScripts from "@runbooks/blocks/fakes"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import { ConfigError } from "@runbooks/core/document/configError"
@@ -177,6 +178,7 @@ const SETTLE_MILLIS = 8_000
 const STILL_MILLIS = 400
 const WARNING_EXIT = 2
 const MAX_PAGES = 12
+const MAX_TARGETS = 5
 
 function notedNear(element: Element, text: string): boolean {
   const said = markedOneLine(text)
@@ -242,12 +244,33 @@ function shownIn(box: Element): string {
   return parts.join("\n")
 }
 
+const targetsChosen = Effect.fnUntraced(function* (
+  client: EngineClient,
+  session: SessionView["session"],
+) {
+  const { blocks } = yield* client.GetSession({ session })
+  for (const { block } of blocks)
+    for (let chosen = 0; chosen < MAX_TARGETS; chosen++) {
+      const view = yield* client.GetBlock({ session, block })
+      if (view.class !== "credential" || view.credential?._tag !== "ChoosingTarget") break
+      const { level, options } = view.credential
+      const [first] = options
+      if (first === undefined) break
+      const action = { _tag: "ChooseTarget", level: level.name, id: first.id } as const
+      yield* client.ActOnCredential({ session, block, action })
+    }
+})
+
 function drawn(
   document: HostileDocument,
   instructionMode: boolean,
   provider?: Hostility,
   altered?: (view: SessionView) => SessionView,
-): Promise<{ raw: ReadonlyArray<string>; shown: string }> {
+): Promise<{
+  raw: ReadonlyArray<string>
+  shown: string
+  suggested: ReadonlyArray<ReadonlyArray<string>>
+}> {
   const files = testFileSystem({ ...document.files }, ["/rb", ...document.folders])
   const ending: { exit: number | "never" } = { exit: 1 }
   const prints: ReadonlyArray<OutputLine> = [
@@ -305,7 +328,8 @@ function drawn(
                 Effect.map(engine.GetSession(payload), altered),
             } as unknown as EngineClient)
       const session = yield* client.OpenSession({ path: RUNBOOK })
-      if (session._tag !== "Opened") return { raw: [`not opened: ${session._tag}`], shown: "" }
+      if (session._tag !== "Opened")
+        return { raw: [`not opened: ${session._tag}`], shown: "", suggested: [] }
       yield* client.TrustSession({
         session: session.session.session,
         hash: session.session.trust.hash,
@@ -356,6 +380,23 @@ function drawn(
           yield* settle
           scan("a login used")
         }
+      }
+      const suggested: string[][] = []
+      const boxes = [
+        ...body.querySelectorAll<HTMLElement>(".form-field[data-testid] [role='combobox']"),
+      ]
+      if (boxes.length > 0) {
+        yield* targetsChosen(client, session.session.session)
+        yield* settle
+      }
+      for (const box of boxes) {
+        yield* Effect.promise(() => user.click(box))
+        yield* settle
+        scan("a field's suggestions")
+        suggested.push(
+          Array.from(body.querySelectorAll("[role='option']"), (row) => row.textContent ?? ""),
+        )
+        yield* Effect.promise(() => user.keyboard("{Escape}"))
       }
       const tabs = [...body.querySelectorAll<HTMLElement>("[role='tab']")]
       for (const tab of new Set(tabs.map((each) => each.textContent))) {
@@ -477,7 +518,7 @@ function drawn(
         yield* settle
         scan("the command palette")
       }
-      const result = { raw: [...raw], shown: shown.join("\n") }
+      const result = { raw: [...raw], shown: shown.join("\n"), suggested }
       cleanup()
       return result
     }).pipe(Effect.scoped, Effect.provide(served)),
@@ -658,6 +699,57 @@ const signIns = documents.filter(
   ({ block }) => block.class === "credential" && Object.hasOwn(fakeScripts, block.provider),
 )
 
+const suggesting = signIns.flatMap(({ block }) => {
+  const suggests =
+    block.class === "credential"
+      ? suggestsOf(block, Schema.decodeUnknownSync(block.props)({ title: "Sign in" }))
+      : undefined
+  return suggests === undefined ? [] : [{ block, name: block.name, lists: suggests.lists }]
+})
+
+const drewListed = new Set<string>()
+
+describe("a form that suggests from a sign-in block whose provider's text hides characters", () => {
+  it.each(suggesting)(
+    "draws none of what $name lists with a character a reader doesn't see as it is",
+    async ({ block, name, lists }) => {
+      if (block.class !== "credential") throw new Error(`${name} signs in to nothing.`)
+      const variables = Object.keys(lists).map((list) => ({
+        name: list,
+        "x-suggest": { from: `${block.provider}/${list}` },
+      }))
+      const runbook = `<${name} id="login" title="Sign in" />
+
+<Inputs id="form" suggestFrom={["login"]}>
+
+\`\`\`yaml
+${JSON.stringify({ variables })}
+\`\`\`
+
+</Inputs>
+`
+      const { raw, suggested } = await drawn(
+        { ...PROSE_DOCUMENT, fixture: "suggestions", files: { [RUNBOOK]: runbook }, labels: [] },
+        false,
+        "words",
+      )
+      expect({ name, raw }).toEqual({ name, raw: [] })
+      const rows = suggested.flat()
+      const drew = PROVIDER_LABELS.filter((label) => rows.some((row) => row.includes(label)))
+      for (const label of drew) drewListed.add(label)
+      expect({ name, drew }).toEqual({ name, drew: ["provider.target", "provider.listed"] })
+      expect({ name, opened: suggested.length }).toEqual({ name, opened: variables.length })
+    },
+    120_000,
+  )
+
+  it("opened a list of each sign-in block that suggests", () => {
+    expect(suggesting.map(({ name }) => name)).toEqual(
+      expect.arrayContaining(["AwsAuth", "AzureAuth", "GoogleAuth"]),
+    )
+  })
+})
+
 describe("a sign-in block whose provider's text hides characters", () => {
   it("has a sign-in block to open", () => {
     expect(signIns.map(({ block }) => block.name)).toEqual(
@@ -694,7 +786,7 @@ describe("a sign-in block whose provider's text hides characters", () => {
   })
 
   it("drew each kind of the provider's text for one sign-in block or another, or looked at nothing", () => {
-    const kinds = new Set([...drewProviderText.values()].flat())
+    const kinds = new Set([...drewListed, ...[...drewProviderText.values()].flat()])
     expect(PROVIDER_LABELS.filter((label) => !kinds.has(label))).toEqual([])
   })
 })
