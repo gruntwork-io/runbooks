@@ -31,8 +31,7 @@ With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source signs this blo
 
 <Command
   id="landing"
-  envFrom={["azure"]}
-  azureTenants={["landing zone"]}
+  envFrom={[{ id: "azure", tenants: ["landing zone"] }]}
   command={`test "$AZURE_TENANT_LANDING_ZONE" = 00000000-0000-0000-0000-0000000c0501`}
 />
 
@@ -40,7 +39,6 @@ With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source signs this blo
 
 <Command
   id="billing_step"
-  envFrom={["azure"]}
-  azureTenants={["billing"]}
+  envFrom={[{ id: "azure", tenants: ["billing"] }]}
   command={`test "$AZURE_TENANT_BILLING" = 00000000-0000-0000-0000-0000000fab01`}
 />

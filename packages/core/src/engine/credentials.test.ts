@@ -23,6 +23,7 @@ import {
   defineCredential,
   defineTask,
 } from "@runbooks/blocks-core/contract"
+import { EnvPrefix, givenOf } from "@runbooks/blocks-core/given"
 import type { AnyBlock, Registry } from "@runbooks/blocks-core/registry"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import {
@@ -268,9 +269,8 @@ const withCloud = <A>(
     readonly processEnvironment?: Readonly<Record<string, string>>
     readonly liveEnvironment?: LiveEnvironment
     readonly formValues?: FormValues
-    readonly envPrefixes?: ReadonlyMap<BlockId, string>
+    readonly envPrefixes?: ReadonlyMap<BlockId, EnvPrefix>
     readonly systemTrust?: SystemTrustShape
-    readonly secrets?: ReadonlyArray<Redacted.Redacted<string>>
     readonly providers?: Layer.Layer<CredentialProviders, never, FileSystem>
     readonly blocks?: Registry
   } = {},
@@ -2294,7 +2294,7 @@ describe("a login made from a sensitive output of another block", () => {
         { kind: "outputs" as const, from: blockId("keys") },
       ],
       pins: {},
-      settings: { region: props.host ?? "" },
+      settings: givenOf({ region: props.host }),
     }),
   })
 
@@ -3065,7 +3065,7 @@ describe("a credential block the engine gives a prefix (a test step's env_prefix
           expect(yield* rb.wait("other")).toEqual({ _tag: "Idle" })
           expect(yield* rb.wait("cloud")).toEqual(WAITING_FOR_KEYS)
         }),
-      { envPrefixes: new Map([[blockId("cloud"), "CI_"]]) },
+      { envPrefixes: new Map([[blockId("cloud"), EnvPrefix.make("CI_")]]) },
     )
     expect(sourcesOf("cloud")).toEqual([[CI], [ENV]])
     expect(sourcesOf("other")).toEqual([[ENV]])
@@ -3082,8 +3082,8 @@ describe("a credential block the engine gives a prefix (a test step's env_prefix
         }),
       {
         envPrefixes: new Map([
-          [blockId("cloud"), "CI_"],
-          [blockId("off"), "CI_"],
+          [blockId("cloud"), EnvPrefix.make("CI_")],
+          [blockId("off"), EnvPrefix.make("CI_")],
         ]),
       },
     )
@@ -4640,27 +4640,30 @@ describe("signing in", () => {
       expect(message.length).toBe(MAX_PROVIDER_WORDS + "[U+202E]".length - 1)
     })
 
-    it("takes the entry point's secrets out of the provider's words for an id it refuses before sign-in", async () => {
-      const SECRET = "fake-entry-SECRET-0042"
-      let acted: unknown
-      await withCloud(
-        '<GitLogin id="git" />',
-        {
-          git: typedGit(() =>
-            Effect.fail(credentialError("providerFailed", `Refused with ${SECRET}.`)),
-          ),
-        },
-        (rb) =>
-          Effect.gen(function* () {
-            yield* rb.until("git", "SignedOut")
-            yield* rb.act("git", TOKEN_SIGN_IN)
-            yield* rb.until("git", "ChoosingTarget")
-            acted = yield* rb.act("git", choose("not a host"))
-          }),
-        { secrets: [Redacted.make(SECRET)] },
-      )
-      expect(acted).toMatchObject({ _tag: "NotOffered", message: "Refused with [REDACTED]." })
-    })
+    it.each(["AWS_SECRET_ACCESS_KEY", "RUNBOOK_DEPLOY_TOKEN"])(
+      "takes the value of %s out of the provider's words for an id it refuses before sign-in",
+      async (name) => {
+        const SECRET = "fake-entry-SECRET-0042"
+        let acted: unknown
+        await withCloud(
+          '<GitLogin id="git" />',
+          {
+            git: typedGit(() =>
+              Effect.fail(credentialError("providerFailed", `Refused with ${SECRET}.`)),
+            ),
+          },
+          (rb) =>
+            Effect.gen(function* () {
+              yield* rb.until("git", "SignedOut")
+              yield* rb.act("git", TOKEN_SIGN_IN)
+              yield* rb.until("git", "ChoosingTarget")
+              acted = yield* rb.act("git", choose("not a host"))
+            }),
+          { processEnvironment: { [name]: SECRET } },
+        )
+        expect(acted).toMatchObject({ _tag: "NotOffered", message: "Refused with [REDACTED]." })
+      },
+    )
 
     it("leaves a defect in the provider's check a defect: the id is not answered as refused, and the block stays where it was", async () => {
       await withCloud(
@@ -4891,7 +4894,7 @@ describe("signing in", () => {
                 answered = yield* rb.act("cloud", role("Custom"))
                 expect(asCredential(yield* rb.view("cloud")).credential?._tag).toBe("Ready")
               }),
-            { secrets: [Redacted.make("fake-entry-SECRET-0042")] },
+            { processEnvironment: { AWS_SECRET_ACCESS_KEY: "fake-entry-SECRET-0042" } },
           )
           expect(answered).toMatchObject({
             _tag: _case === "the level's listing fails" ? "ListingFailed" : "NotOffered",
@@ -10612,6 +10615,62 @@ describe("each block's own credential", () => {
     expect(JSON.stringify(log)).not.toContain("SECRET")
   })
 
+  it.each([
+    {
+      _case: "holds a secret of the login inside a longer text",
+      token: "tok-SECRET",
+      account: "acct tok-SECRET held",
+      output: { _tag: "Hidden" },
+      title: "Ship <redacted>",
+    },
+    {
+      _case: "holds no secret of the login",
+      token: "tok-SECRET",
+      account: "acct-111",
+      output: { _tag: "Shown", value: "acct-111" },
+      title: "Ship acct-111",
+    },
+    {
+      _case: "has the two letters of a short secret of the login in it",
+      token: "ac",
+      account: "acct-111",
+      output: { _tag: "Shown", value: "acct-111" },
+      title: "Ship acct-111",
+    },
+  ])(
+    "shows a person, an agent and a step's title an unmarked output that $_case as $title",
+    async ({ token, account, output, title }) => {
+      let views: ReadonlyArray<unknown> = []
+      await withCloud(
+        runbookOf(
+          pinned,
+          '<Run id="deploy" title="Ship {{ .outputs.cloud.account }}" command="deploy" />',
+        ),
+        {
+          cloud: cloud({
+            detect: () => found(who("111")),
+            env: Effect.succeed(cloudEnv(token, account)),
+          }),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("cloud", "Ready")
+            const person = yield* rb.view("cloud")
+            const agent = yield* Effect.provideService(rb.view("cloud"), Caller, {
+              origin: "agent",
+            })
+            views = [person, agent]
+          }),
+        { settings: testSettingsStore({ agentAccess: true }) },
+      )
+      for (const view of views) expect(view).toMatchObject({ outputs: { account: output } })
+      const titles = log.flatMap(({ event }) =>
+        event._tag === "ShownChanged" && event.shown.index === 1 ? [event.shown.title] : [],
+      )
+      expect(titles.at(-1)).toBe(title)
+    },
+  )
+
   it("never shows a sign-in's secret fields, and gives them to its provider", async () => {
     await withCloud(
       '<CloudLogin id="cloud" detect={false} defaults={{ keys: { accessKey: "AKIAVISIBLE", secretKey: "default-SECRET" } }} />',
@@ -10705,7 +10764,6 @@ describe("the credential store", () => {
           sourceEnded: () => Effect.never,
           scope,
           stateFolder: "/state/s1",
-          environment: () => new Map(),
           environmentNow: () => Effect.succeed(new Map()),
           secrets: [],
           store,
@@ -10766,7 +10824,6 @@ describe("the credential store", () => {
           sourceEnded: () => Effect.never,
           scope,
           stateFolder: "/state/s1",
-          environment: () => new Map(),
           environmentNow: () => Effect.succeed(new Map()),
           secrets: [],
           store,

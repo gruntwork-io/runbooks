@@ -36,6 +36,7 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 
 - The core and the blocks do no I/O and import no SDK: Effect services reach the OS, their layers in `packages/platform-node/src/layers/` (`no-restricted-imports`, `no-restricted-globals`, `scripts/import-graph.test.ts`).
 - Only `packages/app-main/` imports Electron (`no-restricted-imports`); the window and the kit load no Node built-in or SDK (`scripts/import-graph.test.ts`, over each non-test window file and what it loads; `packages/ui/` also compiles with no Node types, by the typecheck).
+- A command only a person may send is marked with `PersonOnlyMiddleware` where `packages/core/src/engine/protocol.ts` declares it, and no other code refuses it (`packages/core/src/engine/inProcess.test.ts`).
 - What the engine calls before trust (`BEFORE_TRUST` in `blocks/core/contract.ts`) gets no services, so nothing reads or runs before a person trusts the runbook (the typecheck).
 - A package imports only what `scripts/packages.ts` allows (the compiler, `scripts/packages.test.ts`, `no-relative-import-across-packages`); `blocks/core/` imports `effect` only (`blocks-core-imports-only-effect`).
 - A block imports no other block and not the registry; shared code goes in `blocks/core/` or `packages/core/` (`no-import-between-blocks`, `scripts/import-graph.test.ts`). No code names a block outside its folder and its one line in each registry file (`block-name-outside-its-folder`).
@@ -56,6 +57,7 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 - The window, blocks and kit copy to the clipboard only through `packages/ui/src/clipboard.ts` (`no-restricted-properties`, `clipboard-outside-owner`).
 - A sign-in block a plugin serves, and the core's fake plugin, trim with `given`, `givenOf` or `trimLikeRust`, never `String.trim` (`no-restricted-properties`): a plugin trims as Rust does.
 - Only `packages/platform-node/src/layers/NodePluginProcess.ts` names a plugin binary (`plugin-binary-outside-owner`), and only `packages/core/src/domain/vcs/forgeCli.ts` starts `gh` and `glab`, each without the token variables that would stand in for its own sign-in (`forge-cli-outside-owner`).
+- A temporary folder is made with `temporaryFolder` (`packages/core/src/services/FileSystem.ts`), which removes it when its scope closes, and the command's files come from `recordingNodeFiles` (`packages/cli/src/atOnce.ts`), so a second Ctrl-C removes it too (`temporary-folder-outside-owner`, which names the few files that make one themselves and misses one made with `mkdir`).
 - Only `packages/app-renderer/src/live.ts` imports `@runbooks/ui/celebrate`, so the confetti bursts once a session, and only `packages/ui/` imports `canvas-confetti` (`celebrate-outside-owner`).
 - No unused file, export or dependency (knip); a new program goes in `entry` in `knip.json`, marked `!`.
 - No invisible character written literally: use an escape (`scripts/source/invisible-characters.test.ts`).

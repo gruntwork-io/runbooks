@@ -27,7 +27,6 @@ import type { Environment } from "@runbooks/core/services/Environment"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { GitClient } from "@runbooks/core/services/GitClient"
 import type { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
-import type { VcsCredentials } from "@runbooks/core/services/VcsCredentials"
 import { DROPPED, type Dropped } from "./dropped.ts"
 import { isAppPage, serveEngineToPage, type WindowContents } from "./ipcServer.ts"
 import { resolveRemoteRunbook } from "./remoteRunbook.ts"
@@ -383,7 +382,7 @@ export function oneBoxAtATime(
   return { tell, ask }
 }
 
-type RemoteServices = VcsCredentials | GitClient | ProcessSpawner | Environment
+type RemoteServices = GitClient | ProcessSpawner | Environment
 
 export interface Launches {
   readonly takeFirst: () => Launch | undefined

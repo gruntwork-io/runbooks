@@ -23,7 +23,7 @@ export interface McpOptions<R extends Registry> {
   readonly cwd: string
   readonly env: Readonly<Record<string, string>>
   readonly interrupted: Effect.Effect<void>
-  readonly atOnce?: AtOnce
+  readonly atOnce: AtOnce
   readonly credentialProviders: Layer.Layer<CredentialProviders, never, FileSystem>
   readonly stdio: StdioStreams
 }
@@ -58,7 +58,7 @@ const engineFor = <R extends Registry>(options: McpOptions<R>, folder: string) =
     workingFolders: path.join(folder, "working"),
     stateFolders: path.join(folder, "state"),
     processEnvironment: options.env,
-    servicePrincipalTenants: "ignore",
+    machineLoginTargets: "ignore",
     agentOpens: "shared",
   }).pipe(
     Layer.provideMerge(DefaultSettings),
@@ -131,19 +131,22 @@ export const mcp = <R extends Registry>(
             Effect.catch((failure) => notStarted(describeFailure(failure, "mcp", options.cwd))),
           )
     const fs = yield* FileSystem
-    const folder = yield* fs.mkdtemp("runbooks-mcp-")
     let serving = false
-    yield* Effect.addFinalizer(() =>
+    const folder = yield* Effect.acquireRelease(fs.mkdtemp("runbooks-mcp-"), (made) =>
       Effect.ignore(
-        fs.rm(serving ? path.join(folder, "state") : folder, { recursive: true, force: true }),
+        fs.rm(serving ? path.join(made, "state") : made, {
+          recursive: true,
+          force: true,
+          evenReadOnly: true,
+        }),
       ),
     )
     return yield* Effect.gen(function* () {
       yield* openTrusted(runbooks, options)
       const agent = yield* makeInProcessClient("agent")
       serving = true
-      options.atOnce?.folders.add(path.join(folder, "state"))
-      options.atOnce?.folders.delete(folder)
+      options.atOnce.folders.add(path.join(folder, "state"))
+      options.atOnce.folders.delete(folder)
       yield* Console.error(`Working folders, kept: ${path.join(folder, "working")}`)
       yield* Console.error("Serving the Runbooks MCP tools on stdio.")
       return yield* servedUntil(

@@ -3,12 +3,11 @@ import { readdirSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { Effect, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
-import { cliScopes, detectCliCredentials } from "../domain/github/auth.ts"
+import { detectCliCredentials } from "../domain/github/auth.ts"
 import { detectCliCredentialsForHost, readGlabTokenForHost } from "../domain/gitlab/auth.ts"
 import { MINIMUM_GIT_VERSION } from "../domain/git/env.ts"
 import { gitCliClient } from "../domain/git/gitCliClient.ts"
 import { coldReadSystemPems } from "../domain/tls/system-ca.ts"
-import { probeGhStatus, probeGlabStatus } from "../domain/vcs/cli-status.ts"
 import { makeTestEnvironment } from "../test-utils/TestEnvironment.ts"
 import {
   makeTestFileSystem,
@@ -171,15 +170,6 @@ const OTHER_CALLS: Readonly<Record<string, GivesUp>> = {
     detectCliCredentials(),
     "packages/core/src/domain/vcs/forgeCli.ts",
   ),
-  "probeGhStatus (gh version)": givesUp(
-    probeGhStatus(),
-    "packages/core/src/domain/vcs/forgeCli.ts",
-  ),
-  "probeGlabStatus (glab version)": givesUp(
-    probeGlabStatus(),
-    "packages/core/src/domain/vcs/forgeCli.ts",
-  ),
-  "cliScopes (gh auth status)": givesUp(cliScopes(), "packages/core/src/domain/vcs/forgeCli.ts"),
   "detectCliCredentialsForHost (glab config get token)": givesUp(
     detectCliCredentialsForHost("gitlab.com"),
     "packages/core/src/domain/vcs/forgeCli.ts",

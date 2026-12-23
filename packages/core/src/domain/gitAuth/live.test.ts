@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { Clock, Effect, Fiber, Layer, Option, Redacted, Result, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { MAX_TARGET_CHARS } from "@runbooks/blocks-core/contract"
+import { CredentialError, MAX_TARGET_CHARS } from "@runbooks/blocks-core/contract"
 import type { ProviderConfig } from "../../credential/provider.ts"
 import { GitHubApiError, GitLabApiError, RetryAfterMillis } from "../../errors/index.ts"
 import { Environment } from "../../services/Environment.ts"
@@ -845,7 +845,7 @@ describe("the app's git provider, with glab logged into gitlab.com and a self-ho
   })
 })
 
-describe("two GitLab blocks and a glab that never answers", () => {
+describe("a gh or glab that never answers", () => {
   const HOSTS = ["gitlab.com", ...[1, 2, 3, 4].map((n) => `gitlab${n}.corp.example`)]
   const EXPIRED = {
     "/home/person/.config/glab-cli/config.yml": `hosts:\n${HOSTS.map(
@@ -854,7 +854,7 @@ describe("two GitLab blocks and a glab that never answers", () => {
     ).join("")}`,
   }
 
-  const bothEnd = async (pins: { readonly [level: string]: string }) => {
+  const twoEnd = async (pins: { readonly [level: string]: string }) => {
     const spawner = makeControlledSpawner()
     const block = () => opened({}, { HOME: "/home/person" }, spawner, EXPIRED)
     const providers = [await block(), await block()]
@@ -877,27 +877,31 @@ describe("two GitLab blocks and a glab that never answers", () => {
     )
   }
 
-  it("ends each with no login, one behind the other, for blocks that pin a host", async () => {
-    const ended = await bothEnd({ provider: "gitlab", host: "https://gitlab1.corp.example" })
-    expect(ended.map((each) => each.result)).toEqual([
-      Result.succeed(Option.none()),
-      Result.succeed(Option.none()),
-    ])
-    expect(ended.map((each) => each.seconds)).toEqual([25, 30])
+  it.each([
+    ["gitlab", "https://gitlab1.corp.example", "glab", [25, 30]],
+    ["github", "ghes.example.com", "gh", [5, 5]],
+  ])("says so in each of two %s blocks that pin a host", async (provider, host, tool, seconds) => {
+    const ended = await twoEnd({ provider, host })
+    const said = new CredentialError({
+      kind: "timedOut",
+      message: `${tool} did not answer when asked for its login at ${host}.`,
+      checked: { refused: [], unchecked: [{ target: host, limit: "time" }] },
+    })
+    expect(ended).toEqual(seconds.map((at) => ({ result: Result.fail(said), seconds: at })))
   })
 
-  it("ends each at its own limit, naming what it left unchecked, for blocks that pin none", async () => {
-    const ended = await bothEnd({ provider: "gitlab" })
+  it("ends each at its own limit, naming what it left unchecked, for two GitLab blocks that pin none", async () => {
+    const ended = await twoEnd({ provider: "gitlab" })
     expect(ended.map((each) => each.seconds)).toEqual([120, 120])
     const messages = ended.map(({ result }) => {
       if (result._tag === "Success") throw new Error("detection ended without its limit")
       return result.failure.message
     })
-    const left = (hosts: string) =>
-      `Detection stopped at its 2-minute limit, leaving ${hosts} unchecked. To use a host it didn't check, pin the block to it with host or instanceUrl.`
+    const left = (asked: ReadonlyArray<string>, hosts: string) =>
+      `glab did not answer when asked for its login at ${asked.map((host) => `https://${host}`).join(", ")}. Detection stopped at its 2-minute limit, leaving ${hosts} unchecked. To use a host it didn't check, pin the block to it with host or instanceUrl.`
     expect(messages).toEqual([
-      left("https://gitlab4.corp.example"),
-      left("https://gitlab3.corp.example, https://gitlab4.corp.example"),
+      left(HOSTS.slice(0, 4), "https://gitlab4.corp.example"),
+      left(HOSTS.slice(0, 3), "https://gitlab3.corp.example, https://gitlab4.corp.example"),
     ])
   })
 })

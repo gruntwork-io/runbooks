@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { CredentialError } from "@runbooks/blocks-core/contract"
+import { givenOf } from "@runbooks/blocks-core/given"
 import type { CredentialState, CredentialStateTag } from "../credential/lifecycle.ts"
 import { TRANSITIONS, confirmsDetected, statusOf } from "./credentialMachine.ts"
 
@@ -111,6 +112,6 @@ describe("credential lifecycle", () => {
 
   it("asks to confirm a detected login only when the block pins nothing", () => {
     expect(confirmsDetected({ pins: {} })).toBe(true)
-    expect(confirmsDetected({ pins: { account: "123456789012" } })).toBe(false)
+    expect(confirmsDetected({ pins: givenOf({ account: "123456789012" }) })).toBe(false)
   })
 })

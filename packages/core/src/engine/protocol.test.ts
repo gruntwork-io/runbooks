@@ -89,6 +89,7 @@ import {
   QuestionView,
   type Origin,
   PERSON_ONLY,
+  PersonOnlyMiddleware,
   ReadEvents,
   ReloadFiles,
   Refusal,
@@ -270,7 +271,10 @@ const Handlers = EngineProtocol.toLayer({
 const callerIs = (origin: Origin) =>
   Layer.succeed(CallerMiddleware)((effect) => Effect.provideService(effect, Caller, { origin }))
 
-const everyoneThrough = Layer.succeed(AgentAccessMiddleware)((effect) => effect)
+const everyoneThrough = Layer.merge(
+  Layer.succeed(AgentAccessMiddleware)((effect) => effect),
+  Layer.succeed(PersonOnlyMiddleware)((effect) => effect),
+)
 
 const withClient = <A, E>(
   origin: Origin,
@@ -1505,24 +1509,30 @@ describe("engine protocol", () => {
     type Keys<U, C> = keyof Extract<U, { readonly class: C }>
     type Head = "block" | "tag" | "class" | "title" | "actions" | "hidden" | "markedDone"
     expectTypeOf<Keys<BlockSummary, "display">>().toEqualTypeOf<Head>()
-    expectTypeOf<Keys<BlockSummary, "form">>().toEqualTypeOf<Head | "status" | "runNeedsInput">()
+    expectTypeOf<Keys<BlockSummary, "form">>().toEqualTypeOf<
+      Head | "status" | "approval" | "runNeedsInput"
+    >()
     expectTypeOf<Keys<BlockSummary, "task">>().toEqualTypeOf<
       Head | "status" | "approval" | "question" | "runNeedsInput"
     >()
     expectTypeOf<Keys<BlockSummary, "credential">>().toEqualTypeOf<Head | "status" | "approval">()
     type TaskSummary = Extract<BlockSummary, { readonly class: "task" }>
     type CredentialSummary = Extract<BlockSummary, { readonly class: "credential" }>
-    expectTypeOf<NonNullable<TaskSummary["approval"]>["action"]>().toEqualTypeOf<"run">()
-    expectTypeOf<"run">().not.toExtend<NonNullable<CredentialSummary["approval"]>["action"]>()
-    type Lifecycle = Head | "status" | "sequence" | "outputs" | "filesOnDisk"
-    expectTypeOf<Keys<BlockView, "display">>().toEqualTypeOf<
-      Head | "sequence" | "filesOnDisk" | "viewData"
+    type FormSummary = Extract<BlockSummary, { readonly class: "form" }>
+    expectTypeOf<NonNullable<FormSummary["approval"]>["action"]>().toEqualTypeOf<"reset">()
+    expectTypeOf<NonNullable<TaskSummary["approval"]>["action"]>().toEqualTypeOf<
+      "run" | "cancel" | "reset"
     >()
+    expectTypeOf<"run">().not.toExtend<NonNullable<CredentialSummary["approval"]>["action"]>()
+    type Read = Head | "sequence" | "hiddenBy" | "filesOnDisk"
+    type Lifecycle = Read | "status" | "outputs"
+    expectTypeOf<Keys<BlockView, "display">>().toEqualTypeOf<Read | "viewData">()
     expectTypeOf<Keys<BlockView, "form">>().toEqualTypeOf<
-      Lifecycle | "fields" | "sections" | "viewData" | "runNeedsInput"
+      Lifecycle | "approval" | "fields" | "sections" | "viewData" | "runNeedsInput"
     >()
     expectTypeOf<Keys<BlockView, "task">>().toEqualTypeOf<
       | Lifecycle
+      | "heldInView"
       | "approval"
       | "question"
       | "runNeedsInput"
@@ -1541,7 +1551,7 @@ describe("engine protocol", () => {
       | "notices"
     >()
     expectTypeOf<Keys<BlockView, "credential">>().toEqualTypeOf<
-      Lifecycle | "approval" | "instruction" | "credential" | "credentialActions"
+      Lifecycle | "approval" | "instruction" | "credential" | "targetNoun" | "credentialActions"
     >()
 
     const json = Schema.toCodecJson(BlockView)
@@ -1559,7 +1569,7 @@ describe("engine protocol", () => {
     const elsewhere: ReadonlyArray<readonly [keyof typeof minimal, string, unknown]> = [
       ["display", "status", idle],
       ["display", "outputs", {}],
-      ["form", "approval", { approval: "a1", block: "probe", action: "run" }],
+      ["display", "approval", { approval: "a1", block: "probe", action: "reset" }],
       ["form", "labels", { run: "Probe", running: "Probing" }],
       ["form", "log", { run: "r1", offset: 0, total: 0, lines: [] }],
       ["form", "notices", [{ heading: "Gone", message: "It is gone." }]],
@@ -1577,6 +1587,13 @@ describe("engine protocol", () => {
       const dropped: unknown = Schema.decodeUnknownSync(json)(view)
       expect(dropped).toEqual(minimal[kind])
     }
+    const formAsking = (action: string) =>
+      Schema.decodeUnknownSync(json)({
+        ...minimal.form,
+        approval: { approval: "a1", block: "probe", action },
+      })
+    expect(formAsking("reset")).toHaveProperty("approval")
+    for (const action of ["run", "cancel"]) expect(() => formAsking(action)).toThrow(/"reset"/)
   })
 
   it("holds each key of a document's block only on the classes that carry it, configured or not", () => {
@@ -2334,17 +2351,28 @@ describe("engine protocol", () => {
     expect(() => Schema.decodeUnknownSync(json)(wire)).toThrow()
   })
 
-  it("asks approval for a run and for a credential action that uses or forgets a login, and for nothing else, through JSON", () => {
+  it("asks approval for a run, a stop, a reset and a credential action that uses or forgets a login, and for nothing else, through JSON", () => {
     const json = Schema.toCodecJson(Approval)
     const approval = Schema.decodeUnknownSync(ApprovalId)("a1")
-    for (const action of ["run", "Confirm", "SignIn", "ChooseTarget", "Switch", "SignOut"]) {
+    for (const action of [
+      "run",
+      "cancel",
+      "reset",
+      "Confirm",
+      "SignIn",
+      "ChooseTarget",
+      "Switch",
+      "SignOut",
+    ]) {
       const asked = { approval, block: greet, action }
       const decoded: unknown = Schema.decodeUnknownSync(json)(asked)
       expect(decoded).toEqual(asked)
     }
     for (const action of ["Submit", "Decline", "Cancel", "CheckAgain", "approve"])
       expect(() => Schema.decodeUnknownSync(json)({ approval, block: greet, action })).toThrow()
-    expectTypeOf<Exclude<Approval["action"], "run">>().toExtend<CredentialAction["_tag"]>()
+    expectTypeOf<Exclude<Approval["action"], "run" | "cancel" | "reset">>().toExtend<
+      CredentialAction["_tag"]
+    >()
   })
 
   it("puts each credential action in one of the lists, waits for approval or never waits, and none in both", () => {
@@ -2598,6 +2626,30 @@ describe("engine protocol", () => {
     expect(Schema.decodeUnknownSync(json)(wire)).toEqual(document)
     const { hash: _, ...unhashed } = wire
     expect(() => Schema.decodeUnknownSync(json)(unhashed)).toThrow(/at \["hash"\]/)
+  })
+
+  it("refuses a document whose blocks are not each at the place their index says", () => {
+    const start = { line: 1, column: 1 }
+    const block = (index: number): DocumentView["blocks"][number] => ({
+      _tag: "Configured",
+      index,
+      tag: "Probe",
+      block: "Probe",
+      class: "form",
+      step: true,
+      effects: [],
+      span: { start, end: start },
+    })
+    const document = (...indices: ReadonlyArray<number>) => ({
+      hash,
+      tree: { type: "root", children: [] },
+      blocks: indices.map(block),
+      warnings: [],
+    })
+    const decode = Schema.decodeUnknownSync(DocumentView)
+    expect(decode(document(0, 1)).blocks).toHaveLength(2)
+    expect(() => decode(document(0, 2))).toThrow("Expected the index of blocks[1] to be 1.")
+    expect(() => decode(document(1))).toThrow("Expected the index of blocks[0] to be 0.")
   })
 
   it("says the session reloaded its runbook, or why it holds a reload back, through JSON", () => {

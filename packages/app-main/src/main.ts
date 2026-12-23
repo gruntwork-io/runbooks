@@ -31,14 +31,11 @@ import {
   stopsEnded,
 } from "@runbooks/platform-node/layers/ChildProcessSpawner"
 import { GitCliClientLive } from "@runbooks/platform-node/layers/GitCliClient"
-import { GitHubHttpClientLive } from "@runbooks/platform-node/layers/GitHubHttpClient"
-import { GitLabHttpClientLive } from "@runbooks/platform-node/layers/GitLabHttpClient"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import {
   ProcessEnvironmentLive,
   scriptEnvironment,
 } from "@runbooks/platform-node/layers/ProcessEnvironment"
-import { VcsCredentialsLive } from "@runbooks/platform-node/layers/VcsCredentialsLive"
 import { APP_USER_DATA, TEST_PORT_VARIABLE } from "@runbooks/platform-node/mcp/contract"
 import { contentSecurityPolicy } from "./contentSecurityPolicy.ts"
 import { contextMenuTemplate } from "./contextMenu.ts"
@@ -132,18 +129,6 @@ const RemoteLive = Layer.mergeAll(
   GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive)),
   ChildProcessSpawnerLive,
   ProcessEnvironmentLive,
-  VcsCredentialsLive.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        NodeFileSystemLive,
-        ChildProcessSpawnerLive,
-        ProcessEnvironmentLive,
-        GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive)),
-        GitHubHttpClientLive,
-        GitLabHttpClientLive,
-      ),
-    ),
-  ),
 )
 
 const removeClonesFolder = removeClones(clones).pipe(
@@ -272,13 +257,11 @@ const assetHandler =
   (request: Request): Promise<Response> =>
     assetServer === undefined ? Promise.resolve(notFound()) : assetServer(request, typeOf)
 
-app.on("will-quit", (event) => {
-  if (engine === undefined || quitting === "stopped") return
-  event.preventDefault()
-  if (quitting === "stopping the engine") return
+const stopThenQuit = (running: Fiber.Fiber<void>) => {
+  if (quitting !== "no") return
   quitting = "stopping the engine"
   Effect.runFork(
-    Fiber.interrupt(engine).pipe(
+    Fiber.interrupt(running).pipe(
       Effect.andThen(stopsEnded),
       // Only once no script runs: one may still read its runbook's folder.
       Effect.andThen(removeClonesFolder),
@@ -292,12 +275,25 @@ app.on("will-quit", (event) => {
       ),
     ),
   )
+}
+
+app.on("will-quit", (event) => {
+  if (engine === undefined || quitting === "stopped") return
+  event.preventDefault()
+  stopThenQuit(engine)
 })
+
+const quitOnSignal = () => {
+  if (engine !== undefined) stopThenQuit(engine)
+  app.quit()
+}
 
 if (firstInstance)
   app
     .whenReady()
     .then(() => {
+      // Electron's own handlers, there by now, let a second signal kill the app in the middle of its stop.
+      for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"]) process.on(signal, quitOnSignal)
       const devServerUrl = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
       const devServer = devServerUrl === undefined ? undefined : new URL(devServerUrl)
       const page = devServer ?? APP_PAGE

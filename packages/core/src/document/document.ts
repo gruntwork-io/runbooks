@@ -7,6 +7,7 @@ import {
   RunbookPath,
   type RunbookTexts,
   RunEnding,
+  roleKey,
   ShowCondition,
 } from "@runbooks/blocks-core/contract"
 import { templateText } from "@runbooks/blocks-core/form"
@@ -17,7 +18,7 @@ import { ContentHash } from "./contentHash.ts"
 import { envNameProblem } from "./envName.ts"
 import type { FileFact, RunbookFolderRead } from "./files.ts"
 import { TreeNode } from "./tree.ts"
-import { ENV_POLICY, type EvaluateMode, parseTemplate } from "./valueTemplate.ts"
+import { ENV_POLICY, type EvaluateMode, holdsAction, parseTemplate } from "./valueTemplate.ts"
 
 export const DocumentHash = Schema.Struct({
   runbook: ContentHash,
@@ -57,6 +58,63 @@ const OneOrMoreIds = Schema.Union([BlockId, Schema.Array(BlockId)]).pipe(
     encode: SchemaGetter.transform((ids) => ids),
   }),
 )
+
+const TargetName = Schema.String.check(
+  Schema.makeFilter((name) =>
+    holdsAction(name)
+      ? "a name is written as it is, not as a `{{ }}`: Runbooks checks it when the runbook opens"
+      : roleKey(name) === ""
+        ? 'a name has letters or digits, such as "landing zone"'
+        : undefined,
+  ),
+)
+
+const TargetNames = Schema.Union([TargetName, Schema.Array(TargetName)]).annotate({
+  message: 'the names the script needs are a list of text, such as ["landing zone"]',
+})
+
+const EnvFromTargets = Schema.StructWithRest(Schema.Struct({ id: BlockId }), [
+  Schema.Record(Schema.String, TargetNames),
+]).check(
+  Schema.makeFilter((written: { readonly [key: string]: unknown }) => {
+    const [, more] = Object.keys(written).filter((key) => key !== "id")
+    return more === undefined
+      ? undefined
+      : { path: [more], issue: "an entry takes `id` and one list of names" }
+  }),
+)
+
+export const EnvFromEntry = Schema.Struct({
+  id: BlockId,
+  needs: Schema.optionalKey(
+    Schema.Struct({ list: Schema.String, names: Schema.Array(Schema.String) }),
+  ),
+})
+export type EnvFromEntry = typeof EnvFromEntry.Type
+
+const EnvFrom = Schema.Union([BlockId, Schema.Array(Schema.Union([BlockId, EnvFromTargets]))])
+  .annotate({
+    message:
+      'it names a block, "login", or lists blocks, ["pick", "login"], or a sign-in with the names a script needs from its list, [{ id: "login", <list>: ["<name>"] }]',
+  })
+  .pipe(
+    Schema.decodeTo(Schema.toType(Schema.Array(EnvFromEntry)), {
+      decode: SchemaGetter.transform((written) =>
+        (typeof written === "string" ? [written] : written).map((entry): EnvFromEntry => {
+          if (typeof entry === "string") return { id: entry }
+          const [list, names] = Object.entries(entry).find(([key]) => key !== "id") ?? []
+          return list === undefined || names === undefined
+            ? { id: entry.id }
+            : { id: entry.id, needs: { list, names: typeof names === "string" ? [names] : names } }
+        }),
+      ),
+      encode: SchemaGetter.transform((entries) =>
+        entries.map(({ id, needs }) =>
+          needs === undefined ? id : { id, [needs.list]: needs.names },
+        ),
+      ),
+    }),
+  )
 
 const Ending = RunEnding.annotate({
   message: 'its `status` is "success", "warn" or "fail", or a list of them',
@@ -146,9 +204,9 @@ export const SharedProps = Schema.Struct({
     }),
   ),
   envFrom: Schema.optionalKey(
-    OneOrMoreIds.annotate({
+    EnvFrom.annotate({
       description:
-        "ID of a block, or an array of IDs, whose variables a run gets: what a script wrote to `$RUNBOOK_ENV`, or a sign-in block's credentials. Later IDs override earlier ones, and each may appear once. The block can't run until each one is done.",
+        "ID of a block, or an array of IDs, whose variables a run gets: what a script wrote to `$RUNBOOK_ENV`, or a sign-in block's credentials. Later IDs override earlier ones, and each may appear once. The block can't run until each one is done. In the array, `{ id, <list>: [\"<name>\"] }` also names what the script needs from a list the sign-in block has, as that block's page shows: the block can't run until the sign-in reaches each.",
     }),
   ),
   env: Schema.optionalKey(

@@ -1,4 +1,4 @@
-import { DateTime, Effect, Layer, Option, Redacted } from "effect"
+import { Cause, DateTime, Effect, Layer, Option, Redacted } from "effect"
 import { CredentialError } from "@runbooks/blocks-core/contract"
 import type { InProcessProvider } from "../../credential/inProcess.ts"
 import { Environment } from "../../services/Environment.ts"
@@ -111,11 +111,14 @@ export const gitCredentialProvider: Effect.Effect<
                 ? detectCliCredentialsForHost(host)
                 : Effect.succeed(read),
             ),
-            Effect.map((read) => (read.kind === "token" ? read.token : undefined)),
+            Effect.flatMap((read) =>
+              read.kind === "unanswered"
+                ? Effect.fail(new Cause.TimeoutError())
+                : Effect.succeed(read.kind === "token" ? read.token : undefined),
+            ),
           )
       ).pipe(
         Effect.map((token) => Option.map(Option.fromUndefinedOr(token), Redacted.make)),
-        Effect.orElseSucceed(() => Option.none<Redacted.Redacted<string>>()),
         Effect.provide(asProvider(environment)),
       ),
     glabMaySend: (target, host, environment) =>

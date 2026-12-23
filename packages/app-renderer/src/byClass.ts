@@ -62,11 +62,11 @@ export function instructionOf(view: BlockView | undefined): Instruction | undefi
 export function approvalOf(view: BlockView | undefined): Approval | undefined {
   if (view === undefined) return undefined
   switch (view.class) {
+    case "form":
     case "task":
     case "credential":
       return view.approval
     case "display":
-    case "form":
       return undefined
     default: {
       const unhandled: never = view

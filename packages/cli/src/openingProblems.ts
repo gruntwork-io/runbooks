@@ -7,7 +7,7 @@ import { makeInProcessClient } from "@runbooks/core/inProcess"
 import { bugInRunbooks } from "@runbooks/core/errors/bug"
 import { errorMessage } from "@runbooks/core/errors/message"
 import type { Forbidden } from "@runbooks/core/protocol"
-import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { temporaryFolder } from "@runbooks/core/services/FileSystem"
 import type { CliFailure } from "./contract.ts"
 import { documentErrors } from "./documentErrors.ts"
 import { engineFor } from "./testRun.ts"
@@ -36,15 +36,11 @@ const cannotHappen = {
 // Opening trusts nothing: no script runs, no credential block signs in, no session is saved and nothing is watched.
 export const openingProblems = <R extends Registry>(options: OpeningOptions<R>) =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem
-    const folder = yield* Effect.acquireRelease(
-      fs.mkdtemp("runbooks-open-").pipe(
-        Effect.mapError(({ cause }): CliFailure => ({
-          _tag: "NoTempFolder",
-          message: errorMessage(cause),
-        })),
-      ),
-      (dir) => Effect.ignore(fs.rm(dir, { recursive: true, force: true })),
+    const folder = yield* temporaryFolder("runbooks-open-").pipe(
+      Effect.mapError(({ cause }): CliFailure => ({
+        _tag: "NoTempFolder",
+        message: errorMessage(cause),
+      })),
     )
     const engine = yield* Layer.build(
       engineFor(

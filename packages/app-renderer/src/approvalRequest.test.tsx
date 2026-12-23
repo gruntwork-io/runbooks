@@ -20,7 +20,7 @@ const { FollowingContext } = await import("./following.ts")
 const { Markdown } = await import("./markdown.tsx")
 afterEach(cleanup)
 
-const placed = (kind: "task" | "credential", fields: Record<string, unknown> = {}) =>
+const placed = (kind: "form" | "task" | "credential", fields: Record<string, unknown> = {}) =>
   Schema.decodeUnknownSync(DocumentBlock)({
     _tag: "Configured",
     index: 0,
@@ -145,6 +145,22 @@ describe("an agent's request in its block's frame", () => {
     act(() => live.set({ blocks: new Map([["deploy", viewOf({ ...RUN, approval: "a-2" })]]) }))
     await user.click(screen.getByRole("button", { name: "Deny" }))
     expect(answered.at(-1)).toEqual({ block: "deploy", approval: "a-2", approve: false })
+  })
+
+  it("shows an agent's request to stop a run or reset a task or a form, saying what stays, and answers it as the person", async () => {
+    const user = userEvent.setup()
+    const running = { status: { _tag: "Running" }, actions: ["cancel", "reset"] }
+    const { answered } = page(viewOf({ approval: "a-1", action: "cancel" }, running))
+    expect(request()?.textContent).toContain("An AI agent asks to stop this block.")
+    expect(request()?.textContent).toContain("Its run ends where it is.")
+    await user.click(screen.getByRole("button", { name: "Approve" }))
+    expect(answered).toEqual([{ block: "deploy", approval: "a-1", approve: true }])
+    for (const kind of ["task", "form"] as const) {
+      cleanup()
+      page(viewOf({ approval: "a-2", action: "reset" }, { class: kind }), { block: placed(kind) })
+      expect(request()?.textContent).toContain("An AI agent asks to reset this block.")
+      expect(request()?.textContent).toContain("wait until it runs, or is submitted, again")
+    }
   })
 
   it("says what the answer an agent's run gives its block's question does, in the block's words", () => {

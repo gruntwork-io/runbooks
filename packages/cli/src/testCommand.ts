@@ -48,8 +48,8 @@ type Services<R extends Registry> =
   | GitClient
   | Exclude<ServicesOf<R>, Scope.Scope>
 
-interface Found extends Omit<Loaded, "document" | "testFile"> {
-  readonly document: Loaded["document"] | undefined
+interface Found extends Omit<Loaded, "testFile"> {
+  readonly opens: boolean
   readonly testFile: Result.Result<TestFile, string>
   readonly errors: RunbookTestReport["errors"]
   readonly warnings: RunbookTestReport["warnings"]
@@ -175,7 +175,7 @@ export const test = <R extends Registry>(
           chosen.push({
             file,
             label: shownPath(file, options.cwd),
-            document: parsed._tag === "Parsed" ? parsed.document : undefined,
+            opens: parsed._tag === "Parsed",
             targets,
             testFile,
             errors,
@@ -201,10 +201,10 @@ export const test = <R extends Registry>(
         const run = (found: (typeof chosen)[number]) =>
           Effect.gen(function* () {
             const started = yield* Clock.monotonicTimeNanos
-            const { document, testFile } = found
+            const { testFile } = found
             const tests = Result.isFailure(testFile)
               ? [badTestFile(testFile.failure)]
-              : document === undefined
+              : !found.opens
                 ? found.tests.map((t) => notOpened(t.name))
                 : yield* runTests(
                     {
@@ -217,7 +217,7 @@ export const test = <R extends Registry>(
                       fuzzSeed,
                       credentialProviders: options.credentialProviders,
                     },
-                    { ...found, document, testFile: testFile.success },
+                    { ...found, testFile: testFile.success },
                     found.tests,
                   )
             return {

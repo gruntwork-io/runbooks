@@ -1,8 +1,6 @@
 import { Schema } from "effect"
 import { defineTask, type ScriptSource } from "@runbooks/blocks-core/contract"
 import {
-  azureTenantsNeeds,
-  azureTenantsProp,
   declaredOutputs,
   oneScript,
   runScript,
@@ -16,7 +14,6 @@ import {
 
 const CheckProps = Schema.Struct({
   ...scriptProps,
-  ...azureTenantsProp,
   successMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:
@@ -77,6 +74,5 @@ export const check = defineTask({
     failure: "failMessage",
     running: "runningMessage",
   },
-  reaches: azureTenantsNeeds,
   cosmetic: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
 })

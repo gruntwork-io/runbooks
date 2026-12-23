@@ -3,7 +3,7 @@ title: Migrating from earlier versions
 description: What changes for a runbook written for an earlier version of Runbooks, and what to write instead.
 ---
 
-This version of Runbooks is a rebuild of the app. Every block from earlier versions is still there, and every prop but DirPicker's `gitCloneId`, now `repository`. Most runbooks open unchanged. Some behavior changes, and some runbooks need edits. This page lists each change, with what to write instead.
+This version of Runbooks is a rebuild of the app. Every block from earlier versions is still there, and every prop but DirPicker's `gitCloneId`, now `repository`, and `azureTenants` on a Command or Check, now part of `envFrom`. Most runbooks open unchanged. Some behavior changes, and some runbooks need edits. This page lists each change, with what to write instead.
 
 ## Finding what to change
 
@@ -40,6 +40,7 @@ A configuration error stops one block: the runbook opens, and the block shows th
 | [A key of a field that isn't a map is an error](#a-key-of-a-field-that-isnt-a-map-is-an-error) | An error on the block |
 | [A runbook test fails on a configuration error](#a-runbook-test-fails-on-a-configuration-error) | The error itself |
 | [Some test file settings aren't built yet](#some-test-file-settings-arent-built-yet) | Nothing: `runbooks test` fails each test case that uses one |
+| [`azureTenants` is part of `envFrom`](#azuretenants-is-part-of-envfrom) | An error on the block |
 | [`envFrom` replaces the `*AuthId` props](#envfrom-replaces-the-authid-props) | A warning |
 | [A script runs as written](#a-script-runs-as-written) | A warning at each `{{ .inputs }}` or `{{ .outputs }}` reference in a script. Nothing for an escape |
 | [Credentials reach only the blocks that name them](#credentials-reach-only-the-blocks-that-name-them) | A warning on the auth block, when no block names it |
@@ -212,6 +213,26 @@ See [Configuration errors](/authoring/testing/#configuration-errors).
 
 Earlier versions ran a test file's `cleanup` steps and `script` assertions, wrote to an `output_path` other than `generated`, and with `use_temp_working_dir: false` ran in the current folder, or in `working_dir` when it was set; they ignored `working_dir` alone. This version doesn't build these yet: a test case that uses one, `working_dir` alone included, fails and says so. See [Testing](/authoring/testing/).
 
+## `azureTenants` is part of `envFrom`
+
+Earlier versions named the Azure tenants a `<Command>`'s or `<Check>`'s script needs in `azureTenants`, beside the `azureAuthId` that named the sign-in. Now the names go beside the sign-in's id, in `envFrom`. `azureTenants` is a configuration error that gives the `envFrom` to write. A `<Finish>`, `<Prerequisites>`, `<GitClone>` or pull request block gives it too, where earlier versions ignored the prop.
+
+```mdx
+{/* Earlier */}
+<Command id="create" azureAuthId="azure" azureTenants={["landing zone", "billing"]} path="scripts/create-subscriptions.sh" />
+
+{/* Now */}
+<AzureAuth
+  id="azure"
+  title="Sign in to Azure"
+  tenants={[{ role: "landing zone" }, { role: "billing", id: "billing.onmicrosoft.com" }]}
+/>
+
+<Command id="create" envFrom={[{ id: "azure", tenants: ["landing zone", "billing"] }]} path="scripts/create-subscriptions.sh" />
+```
+
+See [Tenants the runbook uses](/authoring/blocks/azureauth/#tenants-the-runbook-uses).
+
 ## `envFrom` replaces the `*AuthId` props
 
 Earlier versions named credentials with five props: `awsAuthId`, `googleAuthId`, `azureAuthId`, `githubAuthId` and `gitAuthId`. Now one ordered list, `envFrom`, names every block a script takes variables from, auth blocks and scripts alike. On a block that takes `envFrom`, which is a Command, Check, Finish, Prerequisites, GitClone or GitPullRequest (GitHubPullRequest and GitLabMergeRequest included), each `*AuthId` that isn't the block's own prop still works as one more `envFrom` source, after `envFrom`'s own, with a warning that gives the `envFrom` to write:
@@ -269,8 +290,8 @@ Earlier versions loaded a sign-in into every later script: the auth block that s
 - Runbooks leaves out every variable of each auth block in the runbook, such as `AWS_ACCESS_KEY_ID` for `<AwsAuth>`, `GOOGLE_APPLICATION_CREDENTIALS` for `<GoogleAuth>`, `ARM_CLIENT_SECRET` for `<AzureAuth>`, and `GITHUB_TOKEN`, `GH_TOKEN` and `GITLAB_TOKEN` for any of the three git auth blocks.
 - A sign-in reaches only the runs of the blocks that name its block. A block that names none gets none of those variables, whichever block signed in.
 - Runbooks removes only those variables, and no files. For AWS they are `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_SECURITY_TOKEN`, `AWS_REGION`, `AWS_DEFAULT_REGION`, `AWS_ACCOUNT_ID`, `AWS_CREDENTIAL_EXPIRATION`, `AWS_PROFILE` and `AWS_DEFAULT_PROFILE`. So in a runbook with an `<AwsAuth>`, a script that doesn't name the block and calls `aws` uses the login your machine has outside those variables, usually the default one in `~/.aws`, whatever your `AWS_PROFILE` says. `gh` and `az` still find their own logins too.
-- In a list of blocks, a sign-in's variables take the place of those from the blocks before it. With `envFrom={["target", "aws"]}`, where `target` writes `AWS_ACCOUNT_ID`, `AWS_DEFAULT_REGION` and `AWS_PROFILE` to `$RUNBOOK_ENV`, the script gets the first two from the `<AwsAuth>`, and no `AWS_PROFILE`. To keep what `target` wrote, name it last, or set the variables in the block's `env`.
-- An `<AwsAuth>` gives its region as `AWS_REGION` and as `AWS_DEFAULT_REGION`. A block that picks another region in its `env` must set both, since some tools, such as the AWS SDK for Python, read only the second.
+- In a list of blocks, a sign-in's variables take the place of those from the blocks before it. With `envFrom={["target", "aws"]}`, where `target` writes `AWS_ACCOUNT_ID`, `AWS_DEFAULT_REGION` and `AWS_PROFILE` to `$RUNBOOK_ENV`, the script gets the first two from the `<AwsAuth>`, and no `AWS_PROFILE`, and Runbooks warns of each value it replaces or leaves out. To keep what `target` wrote, name it last, or set the variables in the block's `env`.
+- A cloud sign-in gives some values under several names, such as an `<AwsAuth>`'s region, in `AWS_REGION` and `AWS_DEFAULT_REGION`. For a block that names the sign-in in `envFrom`, setting one of them in its `env`, or writing it to `$RUNBOOK_ENV` in a block named after the sign-in in `envFrom`, sets them all. The same goes for a `<GoogleAuth>`'s project, region and zone, and an `<AzureAuth>`'s subscription, and its tenant where the sign-in gives it under both names.
 
 `runbooks validate` and the app warn at an auth block no block names, when a script after it names no auth block, and say which script runs with your machine's logins, without that block's variables. A script that forgot to name an auth block another block names gets no warning.
 
@@ -451,7 +472,7 @@ See [Before a run](/authoring/blocks/command/#before-a-run).
 
 ## AI agents
 
-The ten MCP tools of earlier versions keep their names, but take the engine's arguments and give its results. An agent written against them needs changing. A run of a block that reads a form nobody has submitted is refused, where earlier versions answered `needsReview` with the form's fields. See [Changes from earlier versions](/commands/mcp/#changes-from-earlier-versions) on the MCP page.
+The ten MCP tools of earlier versions keep their names, but take the engine's arguments and give its results. An agent written against them needs changing. A run of a block that reads a form nobody has submitted is refused, where earlier versions answered `needsReview` with the form's fields. It asks before it stops a run you started, where earlier versions' `cancel_block` pressed **Stop** at once. See [Changes from earlier versions](/commands/mcp/#changes-from-earlier-versions) on the MCP page.
 
 ## Changes by block
 

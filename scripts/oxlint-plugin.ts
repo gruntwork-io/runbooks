@@ -1226,6 +1226,62 @@ const templateActionOutsideOwner = {
   },
 }
 
+const FOLDER_OWNER = "packages/core/src/services/FileSystem.ts"
+const LIST_OWNER = "packages/cli/src/atOnce.ts"
+const FOLDER_MAKERS: ReadonlySet<string> = new Set([
+  FOLDER_OWNER,
+  LIST_OWNER,
+  "packages/app-main/src/system/cliInstall.ts",
+  "packages/cli/src/mcp.ts",
+  "packages/platform-node/src/layers/NodeFileSystem.ts",
+  "packages/platform-node/src/layers/NodePluginProcess.ts",
+])
+const LAYERS = "packages/platform-node/src/layers/"
+const PLAIN_FILES = "NodeFileSystemLive"
+const PLAIN_GIT = "GitCliClientLive"
+const PLAIN_GIT_OWNER = "packages/platform-node/src/layers/GitCliClient.ts"
+
+const temporaryFolderOutsideOwner = {
+  meta: {
+    type: "problem",
+    docs: { description: "A temporary folder is made where its removal is certain" },
+    messages: {
+      made: "{{name}} makes a temporary folder that nothing is sure to remove. Make it with temporaryFolder ({{owner}}), which removes it when its scope closes.",
+      unlisted:
+        "{{name}} makes temporary folders that {{list}} doesn't list, so a second Ctrl-C leaves them. In the command take the file system from recordingNodeFiles, and in a layer it runs take FileSystem as a service.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    const { file } = fileOf(context)
+    const pkg = production(context)
+    if (pkg === undefined) return {}
+    const made = (node: Node | undefined, name: string | undefined) => {
+      if (node !== undefined && name?.startsWith("mkdtemp") === true && !FOLDER_MAKERS.has(file))
+        context.report({ node, messageId: "made", data: { name, owner: FOLDER_OWNER } })
+    }
+    const unlisted = (node: Node | undefined, name: string | undefined) => {
+      const plain =
+        (name === PLAIN_FILES && file !== PLAIN_GIT_OWNER) || (name === PLAIN_GIT && pkg === "cli")
+      if (node === undefined || name === undefined || !plain) return
+      if ((pkg === "cli" || file.startsWith(LAYERS)) && file !== LIST_OWNER)
+        context.report({ node, messageId: "unlisted", data: { name, list: LIST_OWNER } })
+    }
+    return {
+      ImportSpecifier: (node: Node) => {
+        made(node.imported, nameOf(node.imported))
+        unlisted(node.imported, nameOf(node.imported))
+      },
+      MemberExpression: (node: Node) => {
+        const name = keyName(node.property, node.computed)
+        made(node.property, name)
+        unlisted(node.property, name)
+      },
+      Property: (node: Node) => made(node.key, keyName(node.key, node.computed)),
+    }
+  },
+}
+
 function registryLines(
   program: Node,
   context: Context,
@@ -1266,5 +1322,6 @@ export default {
     "held-value-revealed-outside-engine-values": heldValueRevealedOutsideEngineValues,
     "forge-cli-outside-owner": forgeCliOutsideOwner,
     "template-action-outside-owner": templateActionOutsideOwner,
+    "temporary-folder-outside-owner": temporaryFolderOutsideOwner,
   },
 }

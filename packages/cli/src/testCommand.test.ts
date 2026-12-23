@@ -1293,7 +1293,7 @@ tests:
     expect(code).toBe(1)
     expect(Date.now() - started).toBeLessThan(5_000)
     expect(stderr).toContain("Press Ctrl-C again to stop at once.")
-    expect(stderr).toContain("Stopped by Ctrl-C or SIGTERM")
+    expect(stderr).toContain("Stopped by Ctrl-C, SIGTERM or a closed terminal")
     const report = decodeReport(JSON.parse(stdout))
     expect(report.failure).toEqual({ _tag: "Cancelled" })
     const [first, second] = report.runbooks[0]!.tests
@@ -1482,7 +1482,7 @@ tests:
     expect(report.failure).toEqual({ _tag: "Cancelled" })
     expect(report.runbooks).toEqual([])
     expect(stderr).toContain("Press Ctrl-C again to stop at once.")
-    expect(stderr).toContain("Stopped by Ctrl-C or SIGTERM")
+    expect(stderr).toContain("Stopped by Ctrl-C, SIGTERM or a closed terminal")
     expect(watch.reads.filter((at) => !at.startsWith(`a${path.sep}`))).toEqual([])
     expect(seen.runs).toBe(0)
     const opened = watch.folders.filter((made) => path.basename(made).startsWith("runbooks-open-"))
@@ -3522,7 +3522,7 @@ tests:
     ])
     expect([hidden, expected, inside, none].map((test) => test!.message)).toEqual([
       "apply: Expected success, got hidden: It shows only when check succeeds, and check ended in fail.",
-      "fix: Expected hidden, got shown: It shows only when check fails, and check ended in fail.",
+      "fix: Expected hidden, got shown: It shows only when check fails, and that holds now.",
       'inner: Expected success, got hidden: It is inside <When id="for-a">, which shows only when pick.P is "a", and it is "b".',
       "pick: Expected hidden, got shown: It has no showWhenBlock and is inside no block that hides it.",
     ])

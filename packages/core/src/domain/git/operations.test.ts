@@ -1,6 +1,6 @@
 import { describe, it, expect } from "bun:test"
 import { Effect, Layer } from "effect"
-import { isValidGitURL, deleteBranch, createPullRequest, createMergeRequest } from "./operations.ts"
+import { deleteBranch, createPullRequest, createMergeRequest } from "./operations.ts"
 import { repositoryChangeSummary } from "../files/changes.ts"
 import { makeTestLayer } from "../../test-utils/TestLayer.ts"
 import {
@@ -11,49 +11,6 @@ import {
   PullRequestAlreadyOpen,
 } from "../../errors/index.ts"
 import type { PushAuth, PushOptions } from "../../services/GitClient.ts"
-
-describe("isValidGitURL", () => {
-  it.each([
-    "https://github.com/owner/repo",
-    "https://github.com/owner/repo.git",
-    "http://github.com/owner/repo",
-    "git@github.com:owner/repo.git",
-    "git@github.com:owner/repo",
-    "git@gitlab.com:group/project",
-    "gitlab@gitlab.corp.net:group/proj.git",
-  ])("returns true for %s", (url) => {
-    expect(isValidGitURL(url)).toBe(true)
-  })
-
-  it.each([
-    "",
-    "not-a-url",
-    "https://github.com",
-    "https://github.com/owner",
-    "ftp://github.com/owner/repo",
-    "gitlab@gitlab.corp.net:proj.git",
-    "--upload-pack=x@h:a/b",
-    "-oProxyCommand=x@h:a/b",
-    "ext::sh@h:a/b",
-    "-u@github.com:owner/repo",
-    "git@-oProxyCommand=evil:owner/repo",
-    "https://-evil.example.com/owner/repo",
-    "git@github.com@evil.example:owner/repo",
-    "git@[evil:owner/repo",
-    "git@github.com]:owner/repo",
-    "github.com:owner/repo",
-  ])("returns false for %s", (url) => {
-    expect(isValidGitURL(url)).toBe(false)
-  })
-
-  it.each([
-    "git@[::1]:owner/repo.git",
-    "git@[gitlab.corp:2222]:group/project.git",
-    "https://gitlab.example.com:8443/group/sub/project.git",
-  ])("returns true for %s", (url) => {
-    expect(isValidGitURL(url)).toBe(true)
-  })
-})
 
 describe("deleteBranch", () => {
   const protectedBranches = [

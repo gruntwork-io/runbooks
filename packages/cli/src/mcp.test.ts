@@ -81,6 +81,11 @@ const SOURCE_FILES_FIXTURE = path.resolve(
   "../../../blocks/command/testdata/runbook-source-files",
 )
 
+const TENANTS_FIXTURE = path.resolve(
+  import.meta.dirname,
+  "../../../blocks/azure-auth/testdata/tenants/runbook.mdx",
+)
+
 const SECRET_DEFAULT = "s3cr3t-default-never-shown"
 const SECRET_FIELD = "s3cr3t-typed-never-shown"
 const SECRET_KEY = "fake-aws-secret-0001"
@@ -438,6 +443,79 @@ describe("runbooks mcp, headless", () => {
     expect(stderr).not.toContain("Stopped at once")
   }, 60_000)
 
+  for (const first of ["stdin", "SIGHUP"] as const)
+    it(`lets a script's processes clean up when its terminal closes, which closes stdin and sends SIGHUP, ${first} first`, async () => {
+      const pidsFile = path.join(folder.path, "pids")
+      const cleaned = path.join(folder.path, "cleaned")
+      cpSync(STOP_FIXTURE, path.join(folder.path, "stop"), { recursive: true })
+      const child = spawn(process.execPath, [MAIN, "mcp", "stop"], {
+        env: { ...ENV(), SLEEPS_PIDS_FILE: pidsFile, SLEEPS_CLEANED_FILE: cleaned },
+        cwd: folder.path,
+      })
+      const exited = new Promise<number | null>((resolve) => {
+        child.on("close", resolve)
+      })
+      let stdout = ""
+      let stderr = ""
+      child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()))
+      child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()))
+      const until = async <A>(what: string, found: () => A | undefined): Promise<A> => {
+        for (const by = Date.now() + 30_000; Date.now() < by; await Bun.sleep(10)) {
+          const value = found()
+          if (value !== undefined) return value
+        }
+        throw new Error(`Gave up after 30 s waiting for ${what}. stderr: ${stderr}`)
+      }
+      const send = (message: object) =>
+        child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`)
+      const ask = async (id: number, method: string, params: object) => {
+        send({ id, method, params })
+        return until(`${method}'s answer`, () => {
+          const answers = stdout
+            .split("\n")
+            .slice(0, -1)
+            .map((line) => JSON.parse(line))
+          return answers.find((answer) => answer.id === id)?.result
+        })
+      }
+      const pids = () =>
+        existsSync(pidsFile)
+          ? readFileSync(pidsFile, "utf8").split("\n").filter(Boolean).map(Number)
+          : []
+      const alive = (pid: number) => {
+        const stat = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" })
+        return /^[^Z\s]/u.test(stat.stdout)
+      }
+      try {
+        await ask(1, "initialize", {
+          protocolVersion: "2025-11-25",
+          capabilities: {},
+          clientInfo: { name: "test", version: "0" },
+        })
+        send({ method: "notifications/initialized" })
+        const listed = await ask(2, "tools/call", { name: "list_sessions", arguments: {} })
+        const { session } = listed.structuredContent.result[0]
+        await ask(3, "tools/call", { name: "run_block", arguments: { session, block: "sleeps" } })
+        const [script] = await until("the script", () => (pids().length === 4 ? pids() : undefined))
+
+        const closes = [() => child.stdin.end(), () => child.kill("SIGHUP")]
+        if (first === "SIGHUP") closes.reverse()
+        closes[0]!()
+        await until("the script to end", () => (alive(script!) ? undefined : true))
+        closes[1]!()
+        child.kill("SIGHUP")
+        expect(await exited).toBe(EXIT.success)
+        expect(stderr).not.toContain("Stopped at once")
+        expect(readFileSync(cleaned, "utf8")).toBe("cleaned\n")
+        expect(pids().filter(alive)).toEqual([])
+      } finally {
+        for (const pid of [...pids(), ...(child.exitCode === null ? [child.pid!] : [])])
+          try {
+            process.kill(pid, "SIGKILL")
+          } catch {}
+      }
+    }, 60_000)
+
   for (const [script, env] of [
     ["ends at the stop", {}],
     ["ignores the stop", { SLEEPS_IGNORE_STOP: "1" }],
@@ -575,42 +653,77 @@ describe("runbooks mcp, GitAuth", () => {
 })
 
 describe("runbooks mcp, AzureAuth", () => {
-  it("runs a step for a tenant a service principal can't reach, as runbooks test does and the app does not", async () => {
-    cpSync(PRINCIPAL_FIXTURE, path.join(folder.path, "principal"), { recursive: true })
+  type Ask = (name: string, args: Record<string, unknown>) => Promise<any>
+
+  const signedInAt = async (
+    name: string,
+    check: (ask: Ask, credential: any) => Promise<void>,
+  ): Promise<void> => {
     const transport = new StdioClientTransport({
       command: process.execPath,
-      args: [MAIN, "mcp", "principal"],
+      args: [MAIN, "mcp", name],
       env: { ...ENV(), ARM_CLIENT_SECRET: "fake-azure-secret-0001" },
       cwd: folder.path,
       stderr: "pipe",
     })
     const mcp = new Client({ name: "test", version: "0.0.0" })
     await mcp.connect(transport)
-    const call = async (name: string, args: Record<string, unknown>) =>
-      ((await mcp.callTool({ name, arguments: args })).structuredContent as { result: any }).result
+    const call = async (tool: string, args: Record<string, unknown>) =>
+      ((await mcp.callTool({ name: tool, arguments: args })).structuredContent as { result: any })
+        .result
     try {
-      const [listed] = await call("list_sessions", {})
-      const session: string = listed.session
+      const [{ session }] = await call("list_sessions", {})
+      const ask: Ask = (tool, args) => call(tool, { session, ...args })
       let credential: any
       for (let waited = 0; credential?._tag !== "Ready" && waited < 500; waited++) {
         await Bun.sleep(20)
-        credential = (await call("get_block", { session, block: "azure" })).credential
+        credential = (await ask("get_block", { block: "azure" })).credential
       }
       expect(credential?._tag).toBe("Ready")
+      await check(ask, credential)
+    } finally {
+      await mcp.close()
+    }
+  }
+
+  const ranWell = async (ask: Ask, block: string) => {
+    expect((await ask("run_block", { block }))._tag).toBe("Started")
+    const waited = await ask("wait_for_block", { block, timeoutMillis: 30_000 })
+    expect(waited.block.status).toEqual({ _tag: "Done", outcome: "success" })
+  }
+
+  it("runs a step for a tenant a service principal can't reach, as runbooks test does and the app does not", async () => {
+    cpSync(PRINCIPAL_FIXTURE, path.join(folder.path, "principal"), { recursive: true })
+    await signedInAt("principal", async (ask, credential) => {
       expect(credential.reach.map((row: any) => [row.role, row.status])).toEqual([
         ["landing zone", "reachable"],
         ["billing", "noAccess"],
       ])
-      expect((await call("run_block", { session, block: "billing_step" }))._tag).toBe("Started")
-      const waited = await call("wait_for_block", {
-        session,
-        block: "billing_step",
-        timeoutMillis: 30_000,
+      await ranWell(ask, "billing_step")
+    })
+  }, 60_000)
+
+  it("refuses a step whose tenant's ID an earlier step gives until that step has run", async () => {
+    const at = path.join(folder.path, "later")
+    mkdirSync(at)
+    writeFileSync(
+      path.join(at, "runbook.mdx"),
+      readFileSync(TENANTS_FIXTURE, "utf8").replace(
+        'detectCredentials={["cli"]}',
+        'detectCredentials={["env"]}',
+      ),
+    )
+    await signedInAt("later", async (ask) => {
+      expect(await ask("run_block", { block: "billing_step" })).toEqual({
+        _tag: "Refused",
+        reason: {
+          _tag: "Blocked",
+          by: [{ _tag: "WaitingFor", block: "pick", capability: "run" }],
+        },
       })
-      expect(waited.block.status).toEqual({ _tag: "Done", outcome: "success" })
-    } finally {
-      await mcp.close()
-    }
+      await ranWell(ask, "pick")
+      await ranWell(ask, "billing_step")
+    })
   }, 60_000)
 })
 

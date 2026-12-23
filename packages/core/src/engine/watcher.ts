@@ -19,7 +19,7 @@ export interface Watched {
   readonly files: () => ReadonlyMap<RunbookPath, FileFact>
   /** With `folderChanged`, a watch of the runbook's folder while this is true: the session holds a copy of the folder for scripts. */
   readonly copied?: () => boolean
-  readonly source: () => string
+  readonly lastRead: () => string | undefined
   readonly sequence: () => number | undefined
   readonly events: (after: number | undefined) => Stream.Stream<EventEnvelope, UnknownSequence>
   readonly filesChanged: (paths: ReadonlyArray<RunbookPath>) => Effect.Effect<void, UnknownSession>
@@ -119,35 +119,34 @@ export const watchSession = (
   Effect.gen(function* () {
     const fs = yield* FileSystem
     const reloads = reloadsRunbook(mode)
-    const batch = { runbook: false, folder: false, paths: new Set<RunbookPath>() }
+    const batch = { runbook: false, look: false, folder: false, paths: new Set<RunbookPath>() }
     let folderFailed = false
     const folderWatched = () =>
       mode === "runbookAndFiles" &&
       watched.copied?.() === true &&
       watched.folderChanged !== undefined
-    const take = Effect.suspend(() => {
-      const { runbook, folder } = batch
+    /** The runbook's text on disk, or undefined when it can't be read whole. */
+    const textOnDisk = Effect.suspend(() =>
+      fs.readFileUpTo(watched.runbook, MAX_RUNBOOK_BYTES),
+    ).pipe(
+      Effect.match({
+        onFailure: () => undefined,
+        onSuccess: (head) => (head.truncated ? undefined : head.text),
+      }),
+    )
+
+    const take = Effect.gen(function* () {
+      const { runbook, look, folder } = batch
       const paths = [...batch.paths]
       batch.runbook = false
+      batch.look = false
       batch.folder = false
       batch.paths.clear()
-      return Effect.andThen(
-        paths.length === 0 ? Effect.void : watched.filesChanged(paths),
-        runbook
-          ? watched.reload(mode === "runbook" ? "held" : "read")
-          : folder
-            ? (watched.folderChanged?.() ?? Effect.void)
-            : Effect.void,
-      )
+      if (paths.length > 0) yield* watched.filesChanged(paths)
+      if (runbook || (look && (yield* textOnDisk) !== watched.lastRead()))
+        yield* watched.reload(mode === "runbook" ? "held" : "read")
+      else if (folder) yield* watched.folderChanged?.() ?? Effect.void
     })
-
-    /** The runbook's text on disk, or undefined when it can't be read whole. */
-    const textOnDisk = reloads
-      ? Effect.match(fs.readFileUpTo(watched.runbook, MAX_RUNBOOK_BYTES), {
-          onFailure: () => undefined,
-          onSuccess: (head) => (head.truncated ? undefined : head.text),
-        })
-      : Effect.succeed(undefined)
 
     /** Its failure ends no other watch, and it says it is ready all the same: the first look waits for every watch. */
     const folderWatch = () => {
@@ -186,40 +185,37 @@ export const watchSession = (
         ...(set.folder && !folderFailed ? [tagged(folderWatch(), true)] : []),
       ]
       let starting = watches.length
-      let runbookReported = false
-      const ready = Deferred.makeUnsafe<string | undefined>()
-      const everyFile = (runbook: boolean) => ({
-        runbook,
+      const ready = Deferred.makeUnsafe<void>()
+      const lookAtAll = Effect.sync(() => ({
+        runbook: false,
+        look: reloads,
         paths: [...watched.files().keys()],
         folder: folderWatched(),
-      })
-      const firstLook = Effect.gen(function* () {
-        const text = yield* textOnDisk
-        yield* Deferred.succeed(ready, text)
-        return everyFile(reloads && (text === undefined || text !== watched.source()))
-      })
-      const secondLook = Effect.gen(function* () {
-        const first = yield* Deferred.await(ready)
-        yield* Effect.sleep(WATCH_SETTLES_IN)
-        const text = yield* textOnDisk
-        return everyFile(!runbookReported && text !== first)
-      })
+      }))
+      const secondLook = Effect.andThen(
+        Effect.andThen(Deferred.await(ready), Effect.sleep(WATCH_SETTLES_IN)),
+        lookAtAll,
+      )
       const reported = Stream.mergeAll(watches, { concurrency: "unbounded" }).pipe(
         Stream.mapEffect(({ event, ofFolder }) => {
-          if (event.type === "ready")
-            return --starting === 0
-              ? firstLook
-              : Effect.succeed({ runbook: false, paths: [], folder: false })
-          const news = touched(event, watched.runbook, watched.files(), ofFolder)
-          if (news.runbook) runbookReported = true
-          return Effect.succeed(news)
+          if (event.type !== "ready")
+            return Effect.succeed({
+              ...touched(event, watched.runbook, watched.files(), ofFolder),
+              look: false,
+            })
+          return --starting === 0
+            ? Effect.andThen(Deferred.succeed(ready, undefined), lookAtAll)
+            : Effect.succeed({ runbook: false, look: false, paths: [], folder: false })
         }),
       )
       const seen = Stream.merge(reported, Stream.fromEffect(secondLook)).pipe(
-        Stream.filter((news) => (reloads && news.runbook) || news.paths.length > 0 || news.folder),
+        Stream.filter(
+          (news) => (reloads && news.runbook) || news.look || news.paths.length > 0 || news.folder,
+        ),
         Stream.tap((news) =>
           Effect.sync(() => {
             if (reloads && news.runbook) batch.runbook = true
+            if (news.look) batch.look = true
             if (news.folder) batch.folder = true
             for (const named of news.paths) batch.paths.add(named)
           }),

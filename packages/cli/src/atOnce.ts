@@ -4,6 +4,7 @@ import path from "node:path"
 import { Effect, Layer } from "effect"
 import { FileWriteError } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import type { CommandName } from "./contract.ts"
 
 // No finalizer outlives a second Ctrl-C or SIGTERM, so the entry point removes these folders itself.
@@ -65,3 +66,6 @@ export const recordingFolders = (folders: Set<string>) =>
       }),
     ),
   )
+
+export const recordingNodeFiles = (folders: Set<string>): Layer.Layer<FileSystem> =>
+  recordingFolders(folders).pipe(Layer.provide(NodeFileSystemLive))

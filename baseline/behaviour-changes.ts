@@ -17,6 +17,7 @@ export type BehaviourChange =
   | "metadataElements"
   | "inlineCommandReloads"
   | "agentTools"
+  | "agentStops"
   | "unsubmittedReader"
   | "requiredTitle"
   | "templateGenerate"
@@ -71,6 +72,7 @@ export type BehaviourChange =
   | "cliTokenFiles"
   | "signInPrefix"
   | "signInIds"
+  | "envFromTargets"
 
 interface Change {
   readonly before: string
@@ -149,6 +151,13 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "The ten MCP tools take a block_id and answer today's shapes, such as { started, needsReview }",
     after:
       "They keep their names, take the engine command's payload (session, block) and answer { result }, its success",
+  },
+  agentStops: {
+    before: "An agent's cancel_block presses any block's Stop button",
+    after:
+      "It stops an agent's run at once, and waits for the person's approval to stop or reset what the person started, while Ask me before an agent runs a block, uses a login, or stops or resets what I started is on",
+    unpinned:
+      "No baseline fixture or old e2e spec has an agent stop a block. packages/core/src/engine/agentStops.test.ts and e2e/agent-access.spec.ts test the new behaviour.",
   },
   unsubmittedReader: {
     before:
@@ -503,7 +512,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after:
       "Neither takes a token from those files: Runbooks asks the tool, which must be installed, and reads the files only for the hosts they name",
     unpinned:
-      "No baseline fixture or old e2e spec has either file. packages/platform-node/src/layers/VcsCredentialsLive.test.ts and packages/core/src/domain/gitAuth/live.test.ts test it.",
+      "No baseline fixture or old e2e spec has either file. packages/core/src/domain/git/hostToken.test.ts and packages/core/src/domain/gitAuth/live.test.ts test it.",
   },
   signInPrefix: {
     before:
@@ -520,6 +529,15 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "It is a configuration error when the runbook opens: an account ID is 12 digits, and a tenant ID is a GUID or a domain name. One that reads a value is checked once it is filled",
     unpinned:
       "No baseline fixture or old e2e spec writes one: testdata/feature-demos/azure-auth fills its tenantId from a form, and nothing in testdata/ sets ssoAccountId. blocks/aws-auth/block.test.ts and blocks/azure-auth/block.test.ts test it.",
+  },
+  envFromTargets: {
+    before:
+      "A Command or Check names the Azure tenants its script needs in azureTenants, and Runbooks finds the AzureAuth in envFrom that lists them",
+    after:
+      'It names them beside the sign-in\'s id in envFrom, as envFrom={[{ id: "azure", tenants: ["billing"] }]}. azureTenants is a configuration error that gives the envFrom to write',
+    unpinned:
+      "No baseline fixture or old e2e spec writes azureTenants. blocks/azure-auth/block.test.ts tests the error and the envFrom it gives.",
+    removes: ["Command.azureTenants", "Check.azureTenants"],
   },
 }
 

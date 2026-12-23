@@ -9,7 +9,7 @@ import {
 } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { Registry } from "@runbooks/blocks-core/registry"
-import { Engine } from "../engine/engine.ts"
+import { Engine, RunbookReloads } from "../engine/engine.ts"
 import { type ApprovalId, Caller, type SessionId, type SettingsChange } from "../engine/protocol.ts"
 import { SettingsStore } from "../engine/settings.ts"
 import { FileSystem } from "../services/FileSystem.ts"
@@ -200,7 +200,7 @@ const commandsFor = (engine: Engine["Service"], session: SessionId) => {
       engine.resolveApproval({ session, approval, approve }),
     confirm: (block: string) => engine.confirmValues(target(block)),
     reset: (block: string) => engine.resetBlock(target(block)),
-    reload: engine.reloadRunbook(session, "read"),
+    reload: Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read")),
     changeSettings: (changes: SettingsChange) =>
       Effect.gen(function* () {
         return yield* (yield* SettingsStore).change(changes)
@@ -216,7 +216,7 @@ export type RootsSession = ReturnType<typeof commandsFor> & {
 
 export type UseRootsSession<A, E> = (
   rb: RootsSession,
-) => Effect.Effect<A, E, Engine | Caller | SettingsStore>
+) => Effect.Effect<A, E, Engine | RunbookReloads | Caller | SettingsStore>
 
 export const withRootsSession = <A, E>(
   setup: {

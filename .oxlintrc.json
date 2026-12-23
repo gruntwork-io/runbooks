@@ -91,7 +91,8 @@
     "runbooks/no-locale-order-in-core": "error",
     "runbooks/held-value-revealed-outside-engine-values": "error",
     "runbooks/forge-cli-outside-owner": "error",
-    "runbooks/template-action-outside-owner": "error"
+    "runbooks/template-action-outside-owner": "error",
+    "runbooks/temporary-folder-outside-owner": "error"
   },
   "overrides": [
     {
@@ -346,6 +347,46 @@
               {
                 "name": "bun",
                 "message": "Only main.ts reads the process: it hands its arguments, environment, working directory and stdio to runCli, so the rest takes them as arguments and its tests pass stand-ins."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/cli/src/testRun.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "electron",
+                "message": "Only packages/app-main imports Electron: the core, the layers and the blocks run in the CLI too (scripts/packages.ts)."
+              },
+              {
+                "name": "process",
+                "message": "Only main.ts reads the process: it hands its arguments, environment, working directory and stdio to runCli, so the rest takes them as arguments and its tests pass stand-ins."
+              },
+              {
+                "name": "node:process",
+                "message": "Only main.ts reads the process: it hands its arguments, environment, working directory and stdio to runCli, so the rest takes them as arguments and its tests pass stand-ins."
+              },
+              {
+                "name": "bun",
+                "message": "Only main.ts reads the process: it hands its arguments, environment, working directory and stdio to runCli, so the rest takes them as arguments and its tests pass stand-ins."
+              },
+              {
+                "name": "@runbooks/core/document/document",
+                "message": "A test case reads the runbook as its session holds it, in the engine's DocumentView: the file can change between the test file's check and the session that opens it."
+              },
+              {
+                "name": "@runbooks/core/document/parse",
+                "message": "A test case reads the runbook as its session holds it, in the engine's DocumentView: the file can change between the test file's check and the session that opens it."
+              },
+              {
+                "name": "@runbooks/core/document/load",
+                "message": "A test case reads the runbook as its session holds it, in the engine's DocumentView: the file can change between the test file's check and the session that opens it."
               }
             ]
           }

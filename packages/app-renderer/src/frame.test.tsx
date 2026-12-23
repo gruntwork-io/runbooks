@@ -1429,10 +1429,10 @@ describe("a block's frame, as the engine has the block", () => {
         view("deploy", {
           _tag: "Blocked",
           by: [
-            { _tag: "TenantUnreachable", block: "azure", role: "billing" },
-            { _tag: "TenantUnreachable", block: "azure", role: "audit" },
-            { _tag: "TenantUnreachable", block: "azure", role: "denied" },
-            { _tag: "TenantUnreachable", block: "azure", role: "nowhere" },
+            { _tag: "TargetUnreachable", block: "azure", role: "billing" },
+            { _tag: "TargetUnreachable", block: "azure", role: "audit" },
+            { _tag: "TargetUnreachable", block: "azure", role: "denied" },
+            { _tag: "TargetUnreachable", block: "azure", role: "nowhere" },
           ],
         }),
         view(
@@ -1440,6 +1440,7 @@ describe("a block's frame, as the engine has the block", () => {
           { _tag: "Done", outcome: "success" },
           {
             class: "credential",
+            targetNoun: { one: "tenant", many: "tenants" },
             credential: {
               _tag: "Ready",
               identity: { principal: "me", kind: "user", method: "cli", targets: {} },
@@ -4493,6 +4494,22 @@ describe("the window asking the engine for a block", () => {
       "It didn't run: the question you answered had changed or gone by then, so it asks again.",
     ],
     ["notRunning", { _tag: "CancelBlock" }, "It wasn't running, so nothing was cancelled."],
+    ["reset", { _tag: "ResetBlock" }, undefined],
+    [
+      { _tag: "AwaitingApproval", approval: "a-1" },
+      { _tag: "CancelBlock" },
+      "It stops once you approve it.",
+    ],
+    [
+      { _tag: "Refused", reason: { _tag: "Hidden" } },
+      { _tag: "ResetBlock" },
+      "It didn't reset: it was hidden by then.",
+    ],
+    [
+      { _tag: "Refused", reason: { _tag: "QuestionOpen" } },
+      { _tag: "CancelBlock" },
+      "It didn't stop: the question it asks is waiting for your answer.",
+    ],
     [
       "notAsked",
       { _tag: "CancelBlock", subject: "/work/s/infra" },

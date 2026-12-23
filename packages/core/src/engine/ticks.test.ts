@@ -15,7 +15,7 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
-import { Engine } from "./engine.ts"
+import { Engine, RunbookReloads } from "./engine.ts"
 import { Caller, type EventEnvelope, type Origin, TickKey as TickKeyOf } from "./protocol.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -29,7 +29,7 @@ const RUNBOOK_TEXT = [SETUP, DEPLOY].join("\n\n")
 
 const withEngine = <A, E>(
   runbook: string,
-  program: Effect.Effect<A, E, Engine | Caller | FileSystem>,
+  program: Effect.Effect<A, E, Engine | RunbookReloads | Caller | FileSystem>,
   database: MemorySessionDatabase = memorySessionDatabase(),
   origin: Origin = "person",
 ): Promise<A> =>
@@ -72,7 +72,10 @@ const opened = Effect.gen(function* () {
         engine.runBlock({ session, block: toBlock("config") }),
       ),
     save: (text: string) =>
-      Effect.andThen(files.writeFile(RUNBOOK, text), engine.reloadRunbook(session, "read")),
+      Effect.andThen(
+        files.writeFile(RUNBOOK, text),
+        Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read")),
+      ),
     record: Effect.forkChild(
       Stream.runCollect(engine.events({ session })).pipe(
         Effect.map((events): ReadonlyArray<EventEnvelope> => Array.from(events)),
@@ -185,34 +188,6 @@ describe("ticking an item (TickItem)", () => {
 })
 
 describe("what TickItem refuses or ignores", () => {
-  it("refuses an agent as personOnly, and leaves the session, its events and its saved state as they were", async () => {
-    const database = memorySessionDatabase()
-    const result = await withEngine(
-      RUNBOOK_TEXT,
-      Effect.gen(function* () {
-        const rb = yield* opened
-        const recording = yield* rb.record
-        const install = keyOf((yield* rb.document).tree, "Install tools")
-        const refused = yield* Effect.flip(
-          Effect.provideService(rb.tick(install, true), Caller, { origin: "agent" }),
-        )
-        const view = yield* rb.session
-        yield* rb.close
-        return { refused, view, events: yield* Fiber.join(recording) }
-      }),
-      database,
-    )
-    expect(result.refused).toMatchObject({
-      _tag: "Forbidden",
-      command: "TickItem",
-      origin: "agent",
-      reason: "personOnly",
-    })
-    expect(result.view.ticks).toBeUndefined()
-    expect(changes(result.events)).toEqual([])
-    expect(savedTicks(database)).toEqual([])
-  })
-
   it("ignores a key no item has: no event, no tick in the view, nothing saved", async () => {
     const database = memorySessionDatabase()
     const result = await withEngine(

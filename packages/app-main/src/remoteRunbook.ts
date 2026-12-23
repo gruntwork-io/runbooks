@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto"
 import path from "node:path"
-import { Effect } from "effect"
+import { Effect, Redacted } from "effect"
 import { isSafeShellWord, shellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { gitFailureOf } from "@runbooks/core/domain/git/failure"
 import { isGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
 import { githubHostKind, isGitHubHost } from "@runbooks/core/domain/git/github-host"
+import { githubHosts, providerOfHost, tokenForHost } from "@runbooks/core/domain/git/hostToken"
 import { gitCredentialUsername } from "@runbooks/core/domain/git/url"
 import { installCliNote } from "@runbooks/core/domain/gitAuth/request"
 import { redactSecrets, registerSecret } from "@runbooks/core/domain/vcs/redact"
@@ -18,8 +19,9 @@ import {
 } from "@runbooks/core/remote-source"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { GitClient } from "@runbooks/core/services/GitClient"
-import { VcsCredentials } from "@runbooks/core/services/VcsCredentials"
 import { isRunbookFile, NOT_A_RUNBOOK } from "./runbookFile.ts"
+import type { Environment } from "@runbooks/core/services/Environment"
+import type { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import { LAYOUT_FOLDER } from "./system/userData.ts"
 
 /** A GHES host can have any name: only the user's configuration, `provider`, can place it. */
@@ -170,15 +172,16 @@ const CLONE_FOLDER_MODE = 0o700
 export const resolveRemoteRunbook = (
   source: string,
   clones: string,
-): Effect.Effect<string, RemoteSourceError, VcsCredentials | GitClient | FileSystem> =>
+): Effect.Effect<
+  string,
+  RemoteSourceError,
+  Environment | FileSystem | GitClient | ProcessSpawner
+> =>
   Effect.gen(function* () {
     const shown = redactSourceCredentials(source)
-    const vcs = yield* VcsCredentials
     const fs = yield* FileSystem
-    const { configHosts, envHost } = yield* vcs.enumerateGitHubHosts()
-    let parsed = yield* parseRemoteSource(source, {
-      githubHosts: envHost ? [...configHosts, envHost] : configHosts,
-    })
+    const github = yield* githubHosts
+    let parsed = yield* parseRemoteSource(source, { githubHosts: github })
     const { host, owner, repo, cloneURL } = parsed
 
     const transport: Transport = cloneURL.startsWith("https://")
@@ -186,9 +189,13 @@ export const resolveRemoteRunbook = (
       : cloneURL.startsWith("http://")
         ? "http"
         : "ssh"
-    const provider = yield* vcs.detectProvider(host)
-    const token = transport === "https" ? yield* vcs.tokenForHost(host) : undefined
-    registerSecret(token)
+    const provider = yield* providerOfHost(host, github)
+    const token =
+      transport === "https" && provider !== undefined
+        ? yield* tokenForHost(provider, host)
+        : undefined
+    const auth = token === undefined ? {} : { token: Redacted.value(token) }
+    registerSecret(auth.token)
     const username = gitCredentialUsername(provider)
 
     const failWithHint = (failure: GitError | SpawnError) =>
@@ -209,7 +216,7 @@ export const resolveRemoteRunbook = (
 
     if (parsed.refAndPath !== undefined) {
       const resolved = yield* resolveRef(cloneURL, parsed.refAndPath, {
-        ...(token !== undefined ? { token } : {}),
+        ...auth,
         username,
       }).pipe(Effect.catch(failWithHint))
       const { refAndPath: _split, ...unsplit } = parsed
@@ -235,7 +242,7 @@ export const resolveRemoteRunbook = (
       yield* (yield* GitClient)
         .cloneSimple(cloneURL, dest, {
           ...(ref !== undefined ? { ref } : {}),
-          ...(token !== undefined ? { token } : {}),
+          ...auth,
           username,
         })
         .pipe(Effect.catch(failWithHint))

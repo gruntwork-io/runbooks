@@ -294,7 +294,7 @@ describe("an untrusted session", () => {
           FileSystemCall("readFileUpTo", runFile("output"), RUN_FILE_LIMITS.bytes),
           FileSystemCall("readFileUpTo", runFile("env"), RUN_FILE_LIMITS.bytes),
           FileSystemCall("walk", runFile("files")),
-          FileSystemCall("rm", runFolder, { recursive: true, force: true }),
+          FileSystemCall("rm", runFolder, { recursive: true, force: true, evenReadOnly: true }),
         ])
         yield* engine.closeSession({ session })
         yield* Fiber.join(events)

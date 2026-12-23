@@ -11,6 +11,7 @@ import {
   TaskFailed,
   type TaskValues,
 } from "@runbooks/blocks-core/contract"
+import type { EnvPrefix } from "@runbooks/blocks-core/given"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type {
   CredentialAction,
@@ -19,7 +20,7 @@ import type {
 } from "../credential/lifecycle.ts"
 import type { CredentialProviders } from "../credential/provider.ts"
 import type { Registry } from "@runbooks/blocks-core/registry"
-import { Engine, type LiveEnvironment } from "../engine/engine.ts"
+import { Engine, type LiveEnvironment, RunbookReloads } from "../engine/engine.ts"
 import type { FormValues } from "../engine/session.ts"
 import type { SettingsStore } from "../engine/settings.ts"
 import {
@@ -38,6 +39,7 @@ import { SystemTrust, type SystemTrustShape } from "../services/SystemTrust.ts"
 import { testCredentialProviders } from "./TestCredentialProviders.ts"
 import { testSettingsStore } from "./TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "./TestLayer.ts"
+import type { MemorySessionDatabase } from "./TestSessionDatabase.ts"
 import { testSessionStore } from "./TestSessionStore.ts"
 import { TOY_REGISTRY } from "./toyRegistry.ts"
 import { statusOf } from "./views.ts"
@@ -342,10 +344,10 @@ export const withEnvSession = <A>(
     readonly testClock?: boolean
     readonly wallClockAhead?: () => number
     readonly formValues?: FormValues
-    readonly envPrefixes?: ReadonlyMap<BlockId, string>
+    readonly envPrefixes?: ReadonlyMap<BlockId, EnvPrefix>
     readonly systemTrust?: SystemTrustShape
-    readonly secrets?: ReadonlyArray<Redacted.Redacted<string>>
     readonly blocks?: Registry
+    readonly database?: MemorySessionDatabase
   },
   use: UseEnvSession<A>,
 ): Promise<A> => {
@@ -358,6 +360,7 @@ export const withEnvSession = <A>(
   return Effect.runPromise(
     Effect.gen(function* () {
       const engine = yield* Engine
+      const reloads = yield* RunbookReloads
       const files = yield* FileSystem
       const opened = yield* engine.openSession({ path: setup.file })
       if (opened._tag !== "Opened") throw new Error(opened.errors.map((e) => e.message).join())
@@ -432,7 +435,7 @@ export const withEnvSession = <A>(
         reload: (runbook) =>
           Effect.gen(function* () {
             yield* files.writeFile(setup.file, runbook)
-            yield* engine.reloadRunbook(session, "read")
+            yield* reloads.reload(session, "read")
             const reloaded = yield* engine.getSession({ session })
             yield* engine.trustSession({ session, hash: reloaded.trust.hash })
           }),
@@ -451,7 +454,6 @@ export const withEnvSession = <A>(
             : { liveEnvironment: setup.liveEnvironment }),
           ...(setup.formValues === undefined ? {} : { formValues: setup.formValues }),
           ...(setup.envPrefixes === undefined ? {} : { envPrefixes: setup.envPrefixes }),
-          ...(setup.secrets === undefined ? {} : { secrets: setup.secrets }),
         }),
       ),
       setup.systemTrust === undefined
@@ -461,7 +463,9 @@ export const withEnvSession = <A>(
       Effect.provide(setup.settings ?? testSettingsStore()),
       Effect.provide(makeTestBoilerplate()),
       Effect.provide(makeTestGitClient()),
-      Effect.provide(testSessionStore()),
+      Effect.provide(
+        testSessionStore(setup.database === undefined ? {} : { database: setup.database }),
+      ),
       Effect.provide(Layer.merge(setup.fileSystem, setup.spawner)),
       Effect.provideService(Caller, { origin: "person" }),
       (effect) => {

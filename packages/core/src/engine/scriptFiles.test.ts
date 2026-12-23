@@ -11,7 +11,7 @@ import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { asTask } from "../test-utils/views.ts"
-import { Engine } from "./engine.ts"
+import { Engine, RunbookReloads } from "./engine.ts"
 import { Caller } from "./protocol.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -93,7 +93,7 @@ const registryWith = (stopping: Hold) => ({
 
 const withEngine = <A, E>(
   runbook: string,
-  program: Effect.Effect<A, E, Engine | Caller | FileSystem>,
+  program: Effect.Effect<A, E, Engine | RunbookReloads | Caller | FileSystem>,
   files: Readonly<Record<string, string>> = {},
   stopping: Hold = makeHold(),
 ): Promise<A> =>
@@ -139,11 +139,16 @@ const opened = Effect.gen(function* () {
     cancel: (block: string) => engine.cancelBlock(target(block)),
     write: (file: string, text: string) => files.writeFile(file, text),
     save: (text: string) =>
-      Effect.andThen(files.writeFile(RUNBOOK, text), engine.reloadRunbook(session, "read")),
+      Effect.andThen(
+        files.writeFile(RUNBOOK, text),
+        Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(session, "read")),
+      ),
     seen: (...paths: ReadonlyArray<string>) =>
-      engine.filesChanged(
-        session,
-        paths.map((path) => toPath(path)),
+      Effect.flatMap(RunbookReloads, (reloads) =>
+        reloads.filesChanged(
+          session,
+          paths.map((path) => toPath(path)),
+        ),
       ),
     reloadFiles: (block: string, hash: ContentHash) =>
       engine.reloadFiles({ ...target(block), hash }),

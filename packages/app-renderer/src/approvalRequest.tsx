@@ -1,9 +1,10 @@
 import { Effect } from "effect"
 import { type ReactNode, useContext, useId, useState } from "react"
-import type { Approval, ApprovalTarget, BlockView } from "@runbooks/core/protocol"
+import type { Approval, ApprovalTarget, BlockView, TargetNoun } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { FollowingContext } from "./following.ts"
 import { ScriptText } from "./scriptText.tsx"
+import { TARGETS } from "./targetWords.ts"
 
 type Answering = "open" | "asking" | "taken"
 
@@ -12,10 +13,12 @@ export function ApprovalRequest({
   approval,
   nextRun,
   switching,
+  noun = TARGETS,
 }: {
   readonly block: BlockView["block"]
   readonly approval: Approval
   readonly switching: boolean
+  readonly noun: TargetNoun | undefined
   readonly nextRun: ReactNode
 }) {
   const following = useContext(FollowingContext)
@@ -39,11 +42,11 @@ export function ApprovalRequest({
   return (
     <section className="block-approval" aria-label="An agent's request">
       <p>
-        <strong>{asked(approval.action, switching)}</strong>
+        <strong>{asked(approval.action, switching, noun)}</strong>
       </p>
-      {approval.action === "run" || approval.target === undefined ? null : (
+      {"target" in approval && approval.target !== undefined ? (
         <Target target={approval.target} />
-      )}
+      ) : null}
       <p>{consequence(approval.action, switching)}</p>
       {run?.answer === undefined ? null : <p>{run.answer.does}</p>}
       {run?.nextRunVersion === undefined ? null : changed ? (
@@ -126,10 +129,14 @@ function Target({ target }: { readonly target: ApprovalTarget }) {
   )
 }
 
-function asked(action: Approval["action"], switching: boolean): string {
+function asked(action: Approval["action"], switching: boolean, noun: TargetNoun): string {
   switch (action) {
     case "run":
       return "An AI agent asks to run this block."
+    case "cancel":
+      return "An AI agent asks to stop this block."
+    case "reset":
+      return "An AI agent asks to reset this block."
     case "Confirm":
       return "An AI agent asks to use the login found here."
     case "SignIn":
@@ -143,7 +150,7 @@ function asked(action: Approval["action"], switching: boolean): string {
     case "Switch":
       return "An AI agent asks to sign in somewhere else, such as another host. This login stays until the new sign-in is accepted, and the blocks that use it wait while the form is open."
     case "SignInTo":
-      return "An AI agent asks to sign in to another tenant with this login."
+      return `An AI agent asks to sign in to another ${noun.one} with this login.`
     case "SignOut":
       return "An AI agent asks to sign out of this login."
     default: {
@@ -157,6 +164,10 @@ function consequence(action: Approval["action"], switching: boolean): string {
   switch (action) {
     case "run":
       return "It runs on this machine with your credentials, and can change real things, such as a repository or a cloud account."
+    case "cancel":
+      return "Its run ends where it is. What it changed so far, such as files or cloud resources, stays."
+    case "reset":
+      return "The blocks that read its outputs or its values wait until it runs, or is submitted, again. A run in progress stops. What it changed so far, such as files or cloud resources, stays."
     case "SignIn":
       if (switching)
         return "If it works, this login is replaced: the blocks that use it then run with the new one, and can change real things, such as a repository or a cloud account. If it fails, this login stays."

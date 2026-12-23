@@ -1,3 +1,4 @@
+import { EnvPrefix } from "@runbooks/blocks-core/given"
 import { afterAll } from "bun:test"
 import { Effect, Layer, Option, Redacted } from "effect"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
@@ -201,7 +202,7 @@ const SCENARIOS: ContractScenarios = {
       },
       {
         name: "a GitLab token under a prefix, for the instance it names",
-        sources: [{ kind: "env", prefix: "CORP_" }],
+        sources: [{ kind: "env", prefix: EnvPrefix.make("CORP_") }],
         environment: {
           CORP_GITLAB_TOKEN: "fake-gitlab-token-0001",
           CORP_GITLAB_HOST: "gitlab.corp.example",
@@ -218,7 +219,7 @@ const SCENARIOS: ContractScenarios = {
       {
         name: "a block's outputs, after a source with none",
         sources: [
-          { kind: "env", prefix: "NONE_" },
+          { kind: "env", prefix: EnvPrefix.make("NONE_") },
           {
             kind: "values",
             from: "mint",

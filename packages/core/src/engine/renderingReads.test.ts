@@ -11,6 +11,7 @@ import {
   type ViewInput,
 } from "@runbooks/blocks-core/contract"
 import type { Blocker } from "@runbooks/blocks-core/status"
+import type { IdentityKind, ReachStatus } from "../credential/provider.ts"
 import { RenderError } from "../errors/index.ts"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
@@ -277,6 +278,7 @@ const reachLogin = {
   reach: {
     prop: "tenants",
     level: "account",
+    noun: { one: "tenant", many: "tenants" },
     env: "TENANT_",
     roles: (p: { readonly tenants?: ReadonlyArray<{ readonly role: string }> }) => p.tenants ?? [],
   },
@@ -286,14 +288,13 @@ const needy = defineTask({
   name: "Needy",
   since: "0.1.0",
   class: "task",
-  props: Schema.Struct({ roles: Schema.Array(Schema.String) }),
+  props: Schema.Struct({}),
   children: { kind: "none" },
   references: {},
   runbookFiles: () => [],
   provides: ["run"],
   effects: ["process"],
   outputs: () => ({}),
-  reaches: { prop: "roles", scope: "aws", roles: (p) => p.roles },
   run: (_p, input) => scripted.run({ command: "" }, input),
   instruction: () => [],
 })
@@ -357,7 +358,7 @@ interface Options {
   readonly providers?: Readonly<Record<string, () => ScriptedProvider>>
   readonly calls?: ProviderCall[]
   readonly database?: MemorySessionDatabase
-  readonly servicePrincipalTenants?: "ignore"
+  readonly machineLoginTargets?: "ignore"
 }
 
 const withEngine = <A, E>(
@@ -954,29 +955,31 @@ describe("a sign-in that renews after a run was checked", () => {
   })
 })
 
-const reaching = (kind: "user" | "servicePrincipal") => (): ScriptedProvider => ({
-  info: {
-    methods: [{ name: "sso", label: "SSO", fields: [] }],
-    levels: [{ name: "account", label: "Account", chosen: "afterSignIn", reach: true }],
-    sources: [],
-    requirements: [],
-    names: ["CLOUD_TOKEN"],
-  },
-  detect: () =>
-    Effect.succeed(
-      Option.some({
-        identity: {
-          principal: "me",
-          kind,
-          method: "sso",
-          targets: { account: { id: "own", name: "own" } },
-        },
-        source: "env",
-      }),
-    ),
-  env: Effect.succeed({ values: [], expiresAt: Option.none() }),
-  reach: (_level, ids) => Effect.succeed(ids.map((id) => ({ id, status: "reachable" }))),
-})
+const reaching =
+  (kind: IdentityKind, status: ReachStatus = "reachable") =>
+  (): ScriptedProvider => ({
+    info: {
+      methods: [{ name: "sso", label: "SSO", fields: [] }],
+      levels: [{ name: "account", label: "Account", chosen: "afterSignIn", reach: true }],
+      sources: [],
+      requirements: [],
+      names: ["CLOUD_TOKEN"],
+    },
+    detect: () =>
+      Effect.succeed(
+        Option.some({
+          identity: {
+            principal: "me",
+            kind,
+            method: "sso",
+            targets: { account: { id: "own", name: "own" } },
+          },
+          source: "env",
+        }),
+      ),
+    env: Effect.succeed({ values: [], expiresAt: Option.none() }),
+    reach: (_level, ids) => Effect.succeed(ids.map((id) => ({ id, status }))),
+  })
 
 const LABEL_ID = "{{ .outputs.src.Label }}"
 
@@ -984,12 +987,13 @@ const needsRole = (optional: boolean, id = LABEL_ID, needed = "billing") =>
   page(
     source(),
     `<ReachLogin id="cloud" tenants={[{ role: "billing", id: ${JSON.stringify(id)}, optional: ${optional} }, { role: "audit", id: "fixed" }]} />`,
-    `<Needy id="gen" envFrom={["cloud"]} roles={["${needed}"]} />`,
+    `<Needy id="gen" envFrom={[{ id: "cloud", tenants: ["${needed}"] }]} />`,
   )
 
-const roleConfirmed = Effect.gen(function* () {
+const rolesConfirmed = Effect.fnUntraced(function* (...signIns: ReadonlyArray<string>) {
   const rb = yield* opened(["src"])
-  yield* rb.engine.actOnCredential({ ...rb.target("cloud"), action: { _tag: "Confirm" } })
+  for (const signIn of signIns)
+    yield* rb.engine.actOnCredential({ ...rb.target(signIn), action: { _tag: "Confirm" } })
   yield* settle
   expect((yield* rb.run())._tag).toBe("Started")
   yield* rb.ended()
@@ -997,8 +1001,8 @@ const roleConfirmed = Effect.gen(function* () {
   return rb
 })
 
-const roleReady = Effect.gen(function* () {
-  const rb = yield* roleConfirmed
+const rolesReady = Effect.fnUntraced(function* (...signIns: ReadonlyArray<string>) {
+  const rb = yield* rolesConfirmed(...signIns)
   yield* shut
   yield* rb.set("src", { Name: "api" })
   // A sign-in reads submitted values: Submit again, which goes past a render that hasn't ended.
@@ -1015,7 +1019,7 @@ describe("a run that needs a role whose id renders", () => {
     await withEngine(
       needsRole(false),
       Effect.gen(function* () {
-        const rb = yield* roleConfirmed
+        const rb = yield* rolesConfirmed("cloud")
         yield* shut
         yield* rb.set("src", { Name: "api" })
         const running = yield* Effect.forkChild(rb.run())
@@ -1030,7 +1034,7 @@ describe("a run that needs a role whose id renders", () => {
     await withEngine(
       needsRole(false),
       Effect.gen(function* () {
-        const rb = yield* roleReady
+        const rb = yield* rolesReady("cloud")
         yield* rb.set("src", { Label: "typed" })
         const running = yield* Effect.forkChild(rb.run())
         yield* settle
@@ -1040,27 +1044,52 @@ describe("a run that needs a role whose id renders", () => {
     )
   })
 
-  for (const optional of [false, true]) {
-    it(`waits, then starts, optional ${optional}`, async () => {
+  it("waits for the id of a role of its second sign-in", async () => {
+    await withEngine(
+      page(
+        source(),
+        '<ReachLogin id="first" tenants={[{ role: "audit", id: "fixed" }]} />',
+        `<ReachLogin id="cloud" tenants={[{ role: "billing", id: ${JSON.stringify(LABEL_ID)} }]} />`,
+        '<Needy id="gen" envFrom={[{ id: "first", tenants: ["audit"] }, { id: "cloud", tenants: ["billing"] }]} />',
+      ),
+      Effect.gen(function* () {
+        const rb = yield* rolesReady("first", "cloud")
+        const running = yield* Effect.forkChild(rb.run())
+        yield* settle
+        expect([running.pollUnsafe(), ran]).toEqual([undefined, []])
+        yield* open
+        expect([(yield* Fiber.join(running))._tag, ran.length]).toEqual(["Started", 1])
+      }),
+      { providers: { cloud: reaching("user") } },
+    )
+  })
+
+  for (const [optional, kind] of [
+    [false, "user"],
+    [true, "user"],
+    [false, "servicePrincipal"],
+    [true, "servicePrincipal"],
+  ] as const) {
+    it(`waits, then starts, optional ${optional}, for a ${kind}`, async () => {
       await withEngine(
         needsRole(optional),
         Effect.gen(function* () {
-          const rb = yield* roleReady
+          const rb = yield* rolesReady("cloud")
           const running = yield* Effect.forkChild(rb.run())
           yield* settle
           expect([running.pollUnsafe(), ran]).toEqual([undefined, []])
           yield* open
           expect([(yield* Fiber.join(running))._tag, ran.length]).toEqual(["Started", 1])
         }),
-        { providers: { cloud: reaching("user") } },
+        { providers: { cloud: reaching(kind) }, machineLoginTargets: "ignore" },
       )
     })
 
-    it(`is refused past the wait, naming the field, optional ${optional}`, async () => {
+    it(`is refused past the wait, naming the field, optional ${optional}, for a ${kind}`, async () => {
       await withEngine(
         needsRole(optional),
         Effect.gen(function* () {
-          const rb = yield* roleReady
+          const rb = yield* rolesReady("cloud")
           const running = yield* Effect.forkChild(rb.run())
           yield* turns
           yield* TestClock.adjust(LIMITS.maxRenderWaitMillis)
@@ -1069,7 +1098,7 @@ describe("a run that needs a role whose id renders", () => {
             [],
           ])
         }),
-        { providers: { cloud: reaching("user") } },
+        { providers: { cloud: reaching(kind) }, machineLoginTargets: "ignore" },
       )
     })
   }
@@ -1084,20 +1113,148 @@ describe("a run that needs a role whose id renders", () => {
       ),
       "user",
     ],
-    ["a service principal whose roles aren't checked", needsRole(false), "servicePrincipal"],
   ] as const)
     it(`starts at once: ${name}`, async () => {
       await withEngine(
         runbook,
         Effect.gen(function* () {
-          const rb = yield* roleReady
+          const rb = yield* rolesReady("cloud")
           const running = yield* Effect.forkChild(rb.run())
           yield* settle
           expect([running.pollUnsafe() !== undefined, ran.length]).toEqual([true, 1])
         }),
-        { providers: { cloud: reaching(kind) }, servicePrincipalTenants: "ignore" },
+        { providers: { cloud: reaching(kind) }, machineLoginTargets: "ignore" },
       )
     })
+})
+
+describe("a run that needs a role the sign-in can't reach, where a machine login's targets are ignored", () => {
+  const pressed = async (kind: IdentityKind, options: Options) => {
+    let result: unknown
+    await withEngine(
+      needsRole(false, "111"),
+      Effect.gen(function* () {
+        const rb = yield* opened(["src"])
+        yield* rb.engine.actOnCredential({ ...rb.target("cloud"), action: { _tag: "Confirm" } })
+        yield* settle
+        result = yield* rb.run()
+      }),
+      { ...options, providers: { cloud: reaching(kind, "noAccess") } },
+    )
+    return result
+  }
+
+  const refused = {
+    _tag: "Refused",
+    reason: {
+      _tag: "Blocked",
+      by: [{ _tag: "TargetUnreachable", block: blockId("cloud"), role: "billing" }],
+    },
+  }
+
+  it.each(["servicePrincipal", "serviceAccount", "role"] as const)(
+    "starts for a %s",
+    async (kind) => {
+      expect(await pressed(kind, { machineLoginTargets: "ignore" })).toMatchObject({
+        _tag: "Started",
+      })
+    },
+  )
+
+  it("is refused for a user, whose login can sign in to the target", async () => {
+    expect(await pressed("user", { machineLoginTargets: "ignore" })).toEqual(refused)
+  })
+
+  it("is refused for a machine login where the targets are checked", async () => {
+    expect(await pressed("serviceAccount", {})).toEqual(refused)
+  })
+})
+
+describe("what a step that needs tenants is blocked by", () => {
+  const FROM_SETUP = "{{ .outputs.setup.v }}"
+  const SETUP = '<Run id="setup" outputs={["v"]} />'
+
+  const signIn = (id: string, tenants: Readonly<Record<string, string>>) => {
+    const listed = Object.entries(tenants).map(([role, tenant]) => ({ role, id: tenant }))
+    return `<ReachLogin id="${id}" tenants={${JSON.stringify(listed)}} />`
+  }
+
+  const blockedBy = async (
+    runbook: string,
+    signIns: ReadonlyArray<string>,
+    status: ReachStatus,
+  ) => {
+    let result: unknown
+    await withEngine(
+      runbook,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        for (const id of signIns)
+          yield* rb.engine.actOnCredential({ ...rb.target(id), action: { _tag: "Confirm" } })
+        yield* settle
+        const found = yield* rb.block()
+        result = "status" in found ? found.status : undefined
+      }),
+      {
+        providers: Object.fromEntries(signIns.map((id) => [id, reaching("user", status)])),
+      },
+    )
+    return result
+  }
+
+  const setup = { _tag: "WaitingFor", block: blockId("setup"), capability: "run" }
+
+  it("lists a block once that two ids of one sign-in read", async () => {
+    const runbook = page(
+      SETUP,
+      signIn("cloud", { billing: FROM_SETUP, audit: FROM_SETUP }),
+      '<Needy id="gen" envFrom={[{ id: "cloud", tenants: ["billing", "audit"] }]} />',
+    )
+    expect(await blockedBy(runbook, ["cloud"], "reachable")).toEqual({
+      _tag: "Blocked",
+      by: [setup],
+    })
+  })
+
+  it("lists a block once that the ids of two sign-ins read", async () => {
+    const runbook = page(
+      SETUP,
+      signIn("first", { audit: FROM_SETUP }),
+      signIn("cloud", { billing: FROM_SETUP }),
+      '<Needy id="gen" envFrom={[{ id: "first", tenants: ["audit"] }, { id: "cloud", tenants: ["billing"] }]} />',
+    )
+    expect(await blockedBy(runbook, ["first", "cloud"], "reachable")).toEqual({
+      _tag: "Blocked",
+      by: [setup],
+    })
+  })
+
+  it("lists each tenant of one sign-in it can't reach, in the order the step names them", async () => {
+    const runbook = page(
+      signIn("cloud", { billing: "111", audit: "222" }),
+      '<Needy id="gen" envFrom={[{ id: "cloud", tenants: ["audit", "billing"] }]} />',
+    )
+    const unreached = { _tag: "TargetUnreachable", block: blockId("cloud") }
+    expect(await blockedBy(runbook, ["cloud"], "noAccess")).toEqual({
+      _tag: "Blocked",
+      by: [
+        { ...unreached, role: "audit" },
+        { ...unreached, role: "billing" },
+      ],
+    })
+  })
+
+  it("lists a block it waits for in two ways once for each", async () => {
+    const runbook = page(
+      SETUP,
+      signIn("cloud", { billing: FROM_SETUP }),
+      '<Needy id="gen" envFrom={["setup", { id: "cloud", tenants: ["billing"] }]} />',
+    )
+    expect(await blockedBy(runbook, ["cloud"], "reachable")).toEqual({
+      _tag: "Blocked",
+      by: [{ ...setup, capability: "env" }, setup],
+    })
+  })
 })
 
 describe("a run that reads a form nobody has submitted, while a field of it renders", () => {
@@ -1893,7 +2050,7 @@ describe("a run stopped while it waits for a value that renders", () => {
             const answer = yield* rb.engine[command](rb.target("gen"))
             yield* turns
             const ended = running.pollUnsafe()
-            expect<unknown>(answer).toBe(command === "cancelBlock" ? "cancelled" : undefined)
+            expect<unknown>(answer).toBe(command === "cancelBlock" ? "cancelled" : "reset")
             expect(ended).toMatchObject(refused(way.refused))
             yield* open
             yield* settle
@@ -1971,6 +2128,58 @@ describe("a run stopped while it waits for a value that renders", () => {
         yield* open
         expect((yield* Fiber.join(running))._tag).toBe("Started")
       }),
+    )
+  })
+
+  for (const [command, again] of [
+    ["cancelBlock", "notRunning"],
+    ["resetBlock", "reset"],
+  ] as const)
+    it(`goes on over an agent's ${command}, which ends what the agent asked to run`, async () => {
+      await withEngine(
+        BY_OUTPUT.runbook(),
+        Effect.gen(function* () {
+          const { rb, running } = yield* waitingIn(BY_OUTPUT)
+          const agents = yield* Effect.forkChild(asAgent(rb.run()))
+          yield* turns
+          expect(agents.pollUnsafe()).toBeUndefined()
+          yield* asAgent(rb.engine[command](rb.target("gen")))
+          yield* turns
+          expect(agents.pollUnsafe()).toMatchObject(refused(BY_OUTPUT.refused))
+          const answer: unknown = yield* asAgent(rb.engine[command](rb.target("gen")))
+          yield* turns
+          expect([answer, running.pollUnsafe()]).toEqual([again, undefined])
+          yield* open
+          expect((yield* Fiber.join(running))._tag).toBe("Started")
+        }),
+        AGENTS,
+      )
+    })
+
+  it("ends when the person approves an agent's reset, and never starts", async () => {
+    await withEngine(
+      BY_OUTPUT.runbook(),
+      Effect.gen(function* () {
+        const rb = yield* opened(BY_OUTPUT.forms)
+        yield* rb.run()
+        yield* rb.ended()
+        const asked = yield* asAgent(rb.engine.resetBlock(rb.target("gen")))
+        if (typeof asked === "string" || asked._tag !== "AwaitingApproval")
+          throw new Error(`Not asked: ${JSON.stringify(asked)}`)
+        yield* shut
+        yield* rb.set(BY_OUTPUT.changed, { Name: "api" })
+        const running = yield* Effect.forkChild(rb.run())
+        yield* turns
+        expect(running.pollUnsafe()).toBeUndefined()
+        const { approval } = asked
+        yield* rb.engine.resolveApproval({ session: rb.session, approval, approve: true })
+        yield* turns
+        expect(running.pollUnsafe()).toMatchObject(refused(BY_OUTPUT.refused))
+        yield* open
+        yield* settle
+        expect([yield* rb.resolved, ran.length]).toEqual([[true], 1])
+      }),
+      AGENTS,
     )
   })
 

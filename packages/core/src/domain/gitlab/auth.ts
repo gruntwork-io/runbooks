@@ -1,6 +1,5 @@
-import { Effect, Option, Result, Schema } from "effect"
+import { Cause, Effect, Option, Result, Schema } from "effect"
 import { join } from "node:path"
-import type { GitLabTokenType } from "../../services/GitLabClient.ts"
 import { Environment } from "../../services/Environment.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import type { ProcessSpawner } from "../../services/ProcessSpawner.ts"
@@ -14,7 +13,7 @@ import {
 } from "../git/gitlab-host.ts"
 import { field, orAbsent } from "../git/tolerantFields.ts"
 import { type GlabPermit, runGlab, withGlab } from "../vcs/forgeCli.ts"
-import { ENV_PREFIX_PATTERN } from "@runbooks/blocks-core/given"
+import type { EnvPrefix } from "@runbooks/blocks-core/given"
 import { errorMessage } from "../../errors/message.ts"
 
 const GLAB_CLI_TIMEOUT_MS = 5_000
@@ -27,26 +26,19 @@ const OAUTH_STALENESS_MARGIN_MS = 60_000
 const isSetEnvVar = (value: string | undefined): value is string =>
   value !== undefined && value.trim().length > 0
 
-export const detectTokenType = (token: string): GitLabTokenType =>
-  token.startsWith("glpat-") ? "pat" : "unknown"
-
 export interface GitLabEnvCredential {
   readonly token: string
   readonly envVar: string
 }
 
-/** The caller checked `prefix` against ENV_PREFIX_PATTERN; an invalid one reads nothing. */
-export const detectEnvCredentials = (prefix?: string) =>
+export const detectEnvCredentials = (prefix: EnvPrefix | "" = "") =>
   Effect.gen(function* () {
     const env = yield* Environment
 
-    let envVars: readonly string[] = GITLAB_TOKEN_ENV_VARS
-    if (prefix !== undefined && prefix !== "") {
-      if (!ENV_PREFIX_PATTERN.test(prefix)) {
-        return undefined
-      }
-      envVars = PREFIXED_GITLAB_TOKEN_ENV_VARS.map((name) => `${prefix}${name}`)
-    }
+    const envVars =
+      prefix === ""
+        ? GITLAB_TOKEN_ENV_VARS
+        : PREFIXED_GITLAB_TOKEN_ENV_VARS.map((name) => `${prefix}${name}`)
 
     for (const envVar of envVars) {
       const token = yield* env.get(envVar)
@@ -64,6 +56,7 @@ export type GlabCliRead =
   /** glab exits 1 with `not found in keyring` on stderr when it can't read the OS keyring. */
   | { readonly kind: "keyring-blocked" }
   | { readonly kind: "not-installed" }
+  | { readonly kind: "unanswered" }
   | { readonly kind: "oauth-stale" }
 
 const isSpawnEnoent = (err: unknown): boolean => {
@@ -87,6 +80,7 @@ const readTokenRun = (
       runGlab(glab, ["config", "get", "token", "--host", host], GLAB_CLI_TIMEOUT_MS),
     )
     if (result._tag === "Failure") {
+      if (Cause.isTimeoutError(result.failure)) return { kind: "unanswered" } as const
       return isSpawnEnoent(result.failure)
         ? ({ kind: "not-installed" } as const)
         : ({ kind: "absent" } as const)
@@ -133,9 +127,9 @@ export const readGlabTokenForHost = (
           return { kind: "oauth-stale" } as const
         }
         const read = yield* readTokenRun(glab, host)
-        return read.kind === "token" || read.kind === "not-installed"
-          ? read
-          : ({ kind: "oauth-stale" } as const)
+        return read.kind === "absent" || read.kind === "keyring-blocked"
+          ? ({ kind: "oauth-stale" } as const)
+          : read
       }),
     )
   })
@@ -143,7 +137,7 @@ export const readGlabTokenForHost = (
 export const mayAutoSendEnvToken = (
   target: string,
   env: Record<string, string | undefined>,
-  prefix = "",
+  prefix: EnvPrefix | "" = "",
 ): boolean => {
   const bound = envTokenHost(env, prefix)
   const parsed = tryNormalizeGitLabBaseUrl(target)
@@ -183,17 +177,14 @@ export function resolveGlabConfigPaths(opts: {
 const GlabFlag = Schema.Union([Schema.Boolean, Schema.String])
 
 const GlabHost = Schema.Struct({
-  token: field(Schema.String),
   is_oauth2: field(GlabFlag),
   oauth2_expiry_date: field(Schema.Union([Schema.String, Schema.Date])),
-  use_keyring: field(GlabFlag),
   api_protocol: field(Schema.String),
 })
 
 const GlabConfig = Schema.Struct({
   host: field(Schema.String),
   hosts: field(Schema.Record(Schema.String, orAbsent(Schema.NullOr(GlabHost)))),
-  use_keyring: field(GlabFlag),
 })
 type GlabConfig = typeof GlabConfig.Type
 
@@ -206,18 +197,9 @@ const parseGlabConfig = (yamlContent: string): GlabConfig =>
     Option.getOrElse((): GlabConfig => ({})),
   )
 
-export function parseGlabToken(
-  yamlContent: string,
-  host: string = DEFAULT_GITLAB_HOST,
-): string | undefined {
-  const token = parseGlabConfig(yamlContent).hosts?.[host]?.token?.trim()
-  return token || undefined
-}
-
 export interface GlabHostMeta {
   readonly isOAuth2: boolean
   readonly oauth2ExpiryDate?: Date | "unreadable" | undefined
-  readonly useKeyring: boolean
   readonly apiProtocol?: string | undefined
 }
 
@@ -265,10 +247,6 @@ export function parseGlabExpiry(value: unknown): Date | undefined {
   return Number.isNaN(parsed.getTime()) ? undefined : parsed
 }
 
-export function readGlabHostMeta(yamlContent: string, host: string): GlabHostMeta {
-  return hostMetaFromConfig(parseGlabConfig(yamlContent), host)
-}
-
 const readExpiry = (value: string | Date | undefined): GlabHostMeta["oauth2ExpiryDate"] => {
   if (value === undefined || (typeof value === "string" && value.trim() === "")) return undefined
   return parseGlabExpiry(value) ?? "unreadable"
@@ -279,7 +257,6 @@ const hostMetaFromConfig = (parsed: GlabConfig, host: string): GlabHostMeta => {
   return {
     isOAuth2: asBool(entry?.is_oauth2),
     oauth2ExpiryDate: readExpiry(entry?.oauth2_expiry_date),
-    useKeyring: asBool(entry?.use_keyring) || asBool(parsed.use_keyring),
     apiProtocol: entry?.api_protocol?.trim().toLowerCase() || undefined,
   }
 }
@@ -317,9 +294,6 @@ const scanGlabConfigs = <T>(pick: (content: string) => T | undefined) =>
 
     return undefined
   })
-
-export const detectConfigCredentials = (host: string = DEFAULT_GITLAB_HOST) =>
-  scanGlabConfigs((content) => parseGlabToken(content, host))
 
 export const detectConfigHosts = () =>
   scanGlabConfigs((content) => {

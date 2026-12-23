@@ -439,6 +439,24 @@ describe("runbooks test, on a runbook with files of its own", () => {
     },
   )
 
+  it.skipIf(os.userInfo().uid === 0)(
+    "leaves nothing of a test case's working folder, or of a run's own files, when a script makes a folder there read-only",
+    () => {
+      const { code, out, tmp } = runbooksTest("read-only-folders", {
+        "runbook.mdx": '<Command id="module" path="module.sh" />',
+        "runbook_test.yml": ONE_TEST("module"),
+        "module.sh": [
+          'for at in . "$GENERATED_FILES" "$RUNBOOK_PLAN_DIR"; do',
+          '  mkdir -p "$at/cache/module"; touch "$at/cache/module/file"; chmod -R a-w "$at/cache"',
+          "done",
+        ].join("\n"),
+      })
+      expect(out).toContain("Results: 1 passed, 0 failed")
+      expect(code).toBe(0)
+      expect(nodeFs.readdirSync(tmp)).toEqual([])
+    },
+  )
+
   it.skipIf(!ignoresCase())(
     "runs a read-only script file whose `path` differs in case from its name on disk",
     () => {

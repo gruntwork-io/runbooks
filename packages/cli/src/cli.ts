@@ -45,7 +45,7 @@ export interface CliOptions<R extends Registry = Registry> {
   readonly cwd: string
   readonly env: Readonly<Record<string, string>>
   readonly interrupted: Effect.Effect<void>
-  readonly atOnce?: AtOnce
+  readonly atOnce: AtOnce
   readonly credentialProviders: {
     readonly test: Layer.Layer<CredentialProviders, never, FileSystem>
     readonly mcp: Layer.Layer<CredentialProviders, never, FileSystem>
@@ -200,9 +200,9 @@ const stopOnInterrupt = <R extends Registry>(options: CliOptions<R>, stopping: s
     return stop
   })
 
-const running = (atOnce: AtOnce | undefined, command: CommandName) =>
+const running = (atOnce: AtOnce, command: CommandName) =>
   Effect.sync(() => {
-    if (atOnce !== undefined) atOnce.command = command
+    atOnce.command = command
   })
 
 const testUntilInterrupted = <R extends Registry>(

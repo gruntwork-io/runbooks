@@ -9,6 +9,7 @@ import {
   MAX_CHOICE_KEY_CHARS,
   RunbookPath,
   ShowCondition,
+  TargetNoun,
   TaskLabels,
   TaskFold,
   TaskMessages,
@@ -65,7 +66,7 @@ export {
   type PlanUnit,
 } from "../domain/plan/summary.ts"
 
-export { BlockId, MachineEffect } from "@runbooks/blocks-core/contract"
+export { BlockId, MachineEffect, TargetNoun } from "@runbooks/blocks-core/contract"
 export { BlockStatus, foldedFindings } from "@runbooks/blocks-core/status"
 export { PathKind } from "@runbooks/blocks-core/form"
 
@@ -98,7 +99,13 @@ export { MAX_TYPED_TARGET } from "../credential/provider.ts"
 
 export { providerWords } from "../credential/lifecycle.ts"
 
-export { MAX_UNMET_NAME, signInFixes, unmetName, whyUnreached } from "../credential/lifecycle.ts"
+export {
+  machineLogin,
+  MAX_UNMET_NAME,
+  signInFixes,
+  unmetName,
+  whyUnreached,
+} from "../credential/lifecycle.ts"
 
 export { canSignInWith } from "../credential/lifecycle.ts"
 
@@ -156,7 +163,7 @@ export const LIMITS = {
   defaultLogLimit: 200,
   maxLogLimit: 5000,
   maxLogLineLength: 16_384,
-  maxWaitMillis: 120_000,
+  maxWaitMillis: 50_000,
   defaultWaitMillis: 30_000,
   maxRunFiles: 10_000,
   maxFindingsChars: 65_536,
@@ -436,7 +443,15 @@ export const CredentialApproval = Schema.Struct({
   target: Schema.optionalKey(ApprovalTarget),
 })
 
-export const Approval = Schema.Union([RunApproval, CredentialApproval])
+const stopApproval = <A extends "cancel" | "reset">(action: A) =>
+  Schema.Struct({ approval: ApprovalId, block: BlockId, action: Schema.Literal(action) })
+
+const CancelApproval = stopApproval("cancel")
+const ResetApproval = stopApproval("reset")
+const TaskApproval = Schema.Union([RunApproval, CancelApproval, ResetApproval])
+export const isTaskApproval = Schema.is(TaskApproval)
+
+export const Approval = Schema.Union([...TaskApproval.members, CredentialApproval])
 export type Approval = typeof Approval.Type
 
 export const BlockAction = Schema.Literals([
@@ -553,6 +568,7 @@ const needsInput = {
 const FormSummary = Schema.Struct({
   ...summaryHead("form"),
   ...lifecycle,
+  approval: Schema.optionalKey(ResetApproval),
   ...needsInput,
   ...summaryTail,
 })
@@ -560,7 +576,7 @@ const FormSummary = Schema.Struct({
 const TaskSummary = Schema.Struct({
   ...summaryHead("task"),
   ...lifecycle,
-  approval: Schema.optionalKey(RunApproval),
+  approval: Schema.optionalKey(TaskApproval),
   question: Schema.optionalKey(QuestionView),
   ...needsInput,
   ...summaryTail,
@@ -689,6 +705,8 @@ export type PlanView = typeof PlanView.Type
 
 const viewKeys = {
   sequence: Schema.optionalKey(Sequence.annotate({ identifier: "Sequence" })),
+  hiddenBy: Schema.optionalKey(Schema.String),
+  heldInView: Schema.optionalKey(Schema.Literal(true)),
   instruction: Schema.optionalKey(Instruction),
   labels: Schema.optionalKey(TaskLabels),
   log: Schema.optionalKey(LogPage),
@@ -698,6 +716,7 @@ const viewKeys = {
   fields: Schema.optionalKey(Schema.Array(FieldView)),
   sections: Schema.optionalKey(Schema.Array(Section).annotate({ identifier: "Sections" })),
   credential: Schema.optionalKey(CredentialState),
+  targetNoun: Schema.optionalKey(TargetNoun),
   credentialActions: Schema.optionalKey(
     Schema.NonEmptyArray(
       Schema.Literals([...APPROVED_CREDENTIAL_ACTIONS, ...NEVER_WAITING_CREDENTIAL_ACTIONS]),
@@ -726,12 +745,13 @@ export const BlockView = everyClass(
   Schema.Union([
     Schema.Struct({
       ...DisplaySummary.fields,
-      ...Struct.pick(viewKeys, ["sequence", "filesOnDisk", "viewData"]),
+      ...Struct.pick(viewKeys, ["sequence", "hiddenBy", "filesOnDisk", "viewData"]),
     }),
     Schema.Struct({
       ...FormSummary.fields,
       ...Struct.pick(viewKeys, [
         "sequence",
+        "hiddenBy",
         "outputs",
         "fields",
         "sections",
@@ -743,6 +763,8 @@ export const BlockView = everyClass(
       ...TaskSummary.fields,
       ...Struct.pick(viewKeys, [
         "sequence",
+        "hiddenBy",
+        "heldInView",
         "instruction",
         "labels",
         "log",
@@ -764,9 +786,11 @@ export const BlockView = everyClass(
       ...CredentialSummary.fields,
       ...Struct.pick(viewKeys, [
         "sequence",
+        "hiddenBy",
         "instruction",
         "outputs",
         "credential",
+        "targetNoun",
         "credentialActions",
         "filesOnDisk",
       ]),
@@ -1221,8 +1245,14 @@ export const DocumentView = Schema.Struct({
   hash: ContentHash,
   title: Schema.optionalKey(Schema.String),
   tree: TreeNode,
-  /** blocks[i].index is i. */
-  blocks: Schema.Array(DocumentBlock),
+  blocks: Schema.Array(DocumentBlock).check(
+    Schema.makeFilter((blocks: ReadonlyArray<{ readonly index: number }>) => {
+      const misplaced = blocks.findIndex((block, i) => block.index !== i)
+      return misplaced === -1
+        ? undefined
+        : `Expected the index of blocks[${misplaced}] to be ${misplaced}.`
+    }),
+  ),
   warnings: Schema.Array(ConfigWarning),
 })
 export type DocumentView = typeof DocumentView.Type
@@ -1246,6 +1276,9 @@ export type TrustResult = typeof TrustResult.Type
 
 const BlockedRefusal = Schema.TaggedStruct("Blocked", { by: Schema.NonEmptyArray(Blocker) })
 
+const OpenedByAgent = Schema.TaggedStruct("OpenedByAgent", { message: Schema.String })
+export type OpenedByAgent = typeof OpenedByAgent.Type
+
 export const Refusal = Schema.Union([
   BlockedRefusal,
   Schema.TaggedStruct("NeedsInput", { fields: Schema.Array(Schema.String) }),
@@ -1265,6 +1298,7 @@ export const Refusal = Schema.Union([
   Schema.TaggedStruct("ReplyOnly", {}),
   Schema.TaggedStruct("NextFilesChanged", {}),
   Schema.TaggedStruct("OutputChanged", {}),
+  OpenedByAgent,
 ])
 export type Refusal = typeof Refusal.Type
 
@@ -1301,7 +1335,7 @@ export const ActResult = Schema.Union([
   }),
   Schema.TaggedStruct("ListingFailed", { level: Schema.String, message: Schema.String }),
   Schema.TaggedStruct("InUse", { by: Schema.NonEmptyArray(BlockId) }),
-  Schema.TaggedStruct("Refused", { reason: BlockedRefusal }),
+  Schema.TaggedStruct("Refused", { reason: Schema.Union([BlockedRefusal, OpenedByAgent]) }),
 ])
 export type ActResult = typeof ActResult.Type
 
@@ -1325,8 +1359,26 @@ export const EnterOutputsResult = Schema.Struct({
 })
 export type EnterOutputsResult = typeof EnterOutputsResult.Type
 
-export const CancelResult = Schema.Literals(["cancelled", "notRunning", "notAsked"])
+const StopRefusal = Schema.Union([
+  Schema.TaggedStruct("Hidden", {}),
+  Schema.TaggedStruct("QuestionOpen", {}),
+  OpenedByAgent,
+])
+export type StopRefusal = typeof StopRefusal.Type
+
+const stopAsked = [
+  Schema.TaggedStruct("AwaitingApproval", { approval: ApprovalId }),
+  Schema.TaggedStruct("Refused", { reason: StopRefusal }),
+] as const
+
+export const CancelResult = Schema.Union([
+  Schema.Literals(["cancelled", "notRunning", "notAsked"]),
+  ...stopAsked,
+])
 export type CancelResult = typeof CancelResult.Type
+
+export const ResetResult = Schema.Union([Schema.Literal("reset"), ...stopAsked])
+export type ResetResult = typeof ResetResult.Type
 
 const StepTally = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
@@ -1540,6 +1592,11 @@ export class Forbidden extends Schema.TaggedError<Forbidden>()("Forbidden", {
   reason: ForbiddenReason,
 }) {}
 
+export class PersonOnlyMiddleware extends RpcMiddleware.Service<
+  PersonOnlyMiddleware,
+  { requires: Caller }
+>()("@runbooks/core/engine/PersonOnlyMiddleware", { error: Forbidden }) {}
+
 export class InstructionModeOn extends Schema.TaggedError<InstructionModeOn>()(
   "InstructionModeOn",
   { command: Schema.String },
@@ -1562,12 +1619,6 @@ export class SettingsNotSaved extends Schema.TaggedError<SettingsNotSaved>()("Se
 const SessionError = UnknownSession
 const BlockError = Schema.Union([UnknownSession, UnknownBlock])
 const ClassError = Schema.Union([UnknownSession, UnknownBlock, WrongClass])
-const RefusedInInstructionModeError = Schema.Union([
-  UnknownSession,
-  UnknownBlock,
-  WrongClass,
-  InstructionModeOn,
-])
 const StartError = Schema.Union([
   UnknownSession,
   UnknownBlock,
@@ -1670,7 +1721,7 @@ export class TrustSession extends Rpc.make("TrustSession", {
   payload: { ...session, hash: ContentHash, remember: Schema.optionalKey(Schema.Boolean) },
   success: TrustResult,
   error: Schema.Union([UnknownSession, Forbidden]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export class TrustNotForgotten extends Schema.TaggedError<TrustNotForgotten>()(
   "TrustNotForgotten",
@@ -1680,7 +1731,7 @@ export class TrustNotForgotten extends Schema.TaggedError<TrustNotForgotten>()(
 export class ForgetTrust extends Rpc.make("ForgetTrust", {
   payload: session,
   error: Schema.Union([UnknownSession, Forbidden, TrustNotForgotten]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export class SessionsUnreadable extends Schema.TaggedError<SessionsUnreadable>()(
   "SessionsUnreadable",
@@ -1692,7 +1743,7 @@ export class ListSavedSessions extends Rpc.make("ListSavedSessions", {
   payload: { details: Schema.optionalKey(Schema.Boolean) },
   success: SavedSessions,
   error: Schema.Union([Forbidden, SessionsUnreadable]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export class ResumeSession extends Rpc.make("ResumeSession", {
   payload: { ...session, replacing: Schema.optionalKey(SessionId) },
@@ -1704,19 +1755,19 @@ export class ResumeSession extends Rpc.make("ResumeSession", {
     Forbidden,
     SessionsUnreadable,
   ]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export class ResetSession extends Rpc.make("ResetSession", {
   payload: session,
   success: OpenResult,
   error: Schema.Union([UnknownSession, SessionBusy, RunbookUnreadable, Forbidden]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export class DeleteSavedSession extends Rpc.make("DeleteSavedSession", {
   payload: session,
   success: DeleteResult,
   error: Schema.Union([UnknownSession, Forbidden, SessionsUnreadable]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export class LaunchRunbook extends Rpc.make("LaunchRunbook", {
   payload: {
@@ -1731,7 +1782,7 @@ export class LaunchRunbook extends Rpc.make("LaunchRunbook", {
   },
   success: LaunchResult,
   error: Schema.Union([RunbookUnreadable, Forbidden]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export const SessionFolder = Schema.Struct({
   folder: AbsolutePath,
@@ -1742,23 +1793,23 @@ export class GetSessionFolder extends Rpc.make("GetSessionFolder", {
   payload: session,
   success: SessionFolder,
   error: Schema.Union([UnknownSession, Forbidden]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export class OpenSessionFolder extends Rpc.make("OpenSessionFolder", {
   payload: session,
   error: Schema.Union([UnknownSession, Forbidden, OpenFolderError]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export class ShowRunbookFile extends Rpc.make("ShowRunbookFile", {
   payload: session,
   error: Schema.Union([UnknownSession, Forbidden, OpenFolderError, RunbookFileGone]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export class RenameSession extends Rpc.make("RenameSession", {
   payload: { ...session, name: Schema.String },
   success: RenameResult,
   error: Schema.Union([UnknownSession, Forbidden]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export class Events extends Rpc.make("Events", {
   payload: { ...session, after: Schema.optionalKey(Sequence) },
@@ -1901,7 +1952,7 @@ export class GetGeneratedFiles extends Rpc.make("GetGeneratedFiles", {
   payload: session,
   success: GeneratedFiles,
   error: Schema.Union([UnknownSession, Forbidden, GeneratedFolderUnreadable]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export const ReviewedFile = Schema.Struct({
   path: GeneratedPath,
@@ -1916,7 +1967,7 @@ export class ReviewGeneratedFiles extends Rpc.make("ReviewGeneratedFiles", {
   },
   success: Schema.Void,
   error: Schema.Union([UnknownSession, Forbidden]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export const Repository = Schema.Struct({
   block: BlockId,
@@ -1928,7 +1979,7 @@ export class GetRepositories extends Rpc.make("GetRepositories", {
   payload: session,
   success: Schema.Array(Repository),
   error: Schema.Union([UnknownSession, Forbidden]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export const RepositoryPath = Schema.NonEmptyString.check(
   Schema.isPattern(new RegExp(`^${PATH_PART}(?:/${PATH_PART})*$`), {
@@ -1995,7 +2046,7 @@ export class GetRepositoryChanges extends Rpc.make("GetRepositoryChanges", {
   payload: block,
   success: RepositoryChanges,
   error: Schema.Union([UnknownSession, Forbidden, NoRepository, RepositoryUnreadable]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export const OutputPath = Schema.NonEmptyString.check(
   Schema.isPattern(new RegExp(`^${PATH_PART}(?:/${PATH_PART})*$`), {
@@ -2121,7 +2172,7 @@ export class GetNextFiles extends Rpc.make("GetNextFiles", {
   payload: block,
   success: NextFiles,
   error: Schema.Union([UnknownSession, UnknownBlock, Forbidden, NoNextFiles]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export const RepositoryInfo = Schema.Struct({
   folder: AbsolutePath,
@@ -2136,7 +2187,7 @@ export class GetRepositoryInfo extends Rpc.make("GetRepositoryInfo", {
   payload: block,
   success: RepositoryInfo,
   error: Schema.Union([UnknownSession, Forbidden, NoRepository, RepositoryUnreadable]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 const RepositoryName = Schema.NonEmptyString.check(
   Schema.isPattern(new RegExp(`^${PATH_PART}$`), { expected: "a name, with no / in it" }),
@@ -2161,7 +2212,7 @@ export class GetRepositoryFolder extends Rpc.make("GetRepositoryFolder", {
   payload: { ...block, path: Schema.optionalKey(RepositoryPath) },
   success: RepositoryFolder,
   error: Schema.Union([UnknownSession, Forbidden, NoRepository, RepositoryUnreadable]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export const RepositoryFileContent = Schema.Union([
   Schema.TaggedStruct("Text", {
@@ -2184,7 +2235,7 @@ export class GetRepositoryFile extends Rpc.make("GetRepositoryFile", {
   payload: { ...block, path: RepositoryPath },
   success: RepositoryFile,
   error: Schema.Union([UnknownSession, Forbidden, NoRepository]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export const LookupRefusal = Schema.Literals([
   "notTrusted",
@@ -2231,13 +2282,13 @@ export class Lookup extends Rpc.make("Lookup", {
     LookupRefused,
     LookupFailed,
   ]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export class PreviewMarkdown extends Rpc.make("PreviewMarkdown", {
   payload: { text: Schema.String.check(Schema.isMaxLength(LIMITS.maxPreviewMarkdownChars)) },
   success: TreeNode,
   error: Schema.Union([Forbidden, MarkdownNotPreviewed, PreviewFailed]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 const Values = Schema.Record(Schema.String, FieldValue).check(
   Schema.makeFilter((values: Readonly<Record<string, unknown>>) => {
@@ -2288,17 +2339,17 @@ export class EnterOutputs extends Rpc.make("EnterOutputs", {
   payload: { ...block, outputs: OutputValues },
   success: EnterOutputsResult,
   error: Schema.Union([UnknownSession, UnknownBlock, WrongClass, Forbidden]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export class MarkDone extends Rpc.make("MarkDone", {
   payload: { ...block, done: Schema.Boolean },
   error: Schema.Union([UnknownSession, UnknownBlock, Forbidden]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export class TickItem extends Rpc.make("TickItem", {
   payload: { ...session, tick: TickKey, ticked: Schema.Boolean },
   error: Schema.Union([UnknownSession, Forbidden]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export class ConfirmValues extends Rpc.make("ConfirmValues", {
   payload: block,
@@ -2332,13 +2383,13 @@ export class AcceptNextFiles extends Rpc.make("AcceptNextFiles", {
   payload: nextFilesNamed,
   success: RunResult,
   error: StartError,
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export class KeepNextFiles extends Rpc.make("KeepNextFiles", {
   payload: nextFilesNamed,
   success: KeepResult,
   error: Schema.Union([UnknownSession, UnknownBlock, WrongClass, Forbidden]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export class CancelBlock extends Rpc.make("CancelBlock", {
   payload: {
@@ -2351,19 +2402,20 @@ export class CancelBlock extends Rpc.make("CancelBlock", {
     ),
   },
   success: CancelResult,
-  error: RefusedInInstructionModeError,
+  error: StartError,
 }) {}
 
 export class ResetBlock extends Rpc.make("ResetBlock", {
   payload: block,
-  error: RefusedInInstructionModeError,
+  success: ResetResult,
+  error: StartError,
 }) {}
 
 export class ReloadFiles extends Rpc.make("ReloadFiles", {
   payload: { ...block, hash: ContentHash },
   success: ReloadFilesResult,
   error: Schema.Union([UnknownSession, UnknownBlock, Forbidden]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export class WaitForBlock extends Rpc.make("WaitForBlock", {
   payload: {
@@ -2396,7 +2448,7 @@ export class ActOnCredential extends Rpc.make("ActOnCredential", {
 export class ResolveApproval extends Rpc.make("ResolveApproval", {
   payload: { ...session, approval: ApprovalId, approve: Schema.Boolean },
   error: Schema.Union([UnknownSession, UnknownApproval, Forbidden, InstructionModeOn]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export class GetSettings extends Rpc.make("GetSettings", {
   success: SettingsView,
@@ -2406,13 +2458,15 @@ export class ChangeSettings extends Rpc.make("ChangeSettings", {
   payload: { changes: SettingsChange },
   success: ChangeSettingsResult,
   error: Schema.Union([Forbidden, SettingsNotSaved]),
-}).annotate(Rpc.ParseOptions, { onExcessProperty: "error", errors: "all" }) {}
+})
+  .annotate(Rpc.ParseOptions, { onExcessProperty: "error", errors: "all" })
+  .middleware(PersonOnlyMiddleware) {}
 
 export class HideInRunbook extends Rpc.make("HideInRunbook", {
   payload: { session: SessionId, key: HiddenKey },
   success: ChangeSettingsResult,
   error: Schema.Union([Forbidden, UnknownSession, SettingsNotSaved]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export class WatchSettings extends Rpc.make("WatchSettings", {
   success: SettingsView,
@@ -2439,13 +2493,13 @@ export type CustomCaView = typeof CustomCaView.Type
 export class GetCustomCa extends Rpc.make("GetCustomCa", {
   success: CustomCaView,
   error: Forbidden,
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export class WatchAgentListener extends Rpc.make("WatchAgentListener", {
   success: AgentAccessState,
   error: Forbidden,
   stream: true,
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export const LoginPathState = Schema.Union([
   Schema.TaggedStruct("Read", {}),
@@ -2460,7 +2514,7 @@ export class WatchLoginPath extends Rpc.make("WatchLoginPath", {
   success: LoginPathState,
   error: Forbidden,
   stream: true,
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export const DOCS_URL = "https://runbooks.gruntwork.io/"
 export const ISSUES_URL = "https://github.com/gruntwork-io/runbooks/issues"
@@ -2486,13 +2540,13 @@ export type WindowCommandSent = typeof WindowCommandSent.Type
 export class SendWindowCommand extends Rpc.make("SendWindowCommand", {
   payload: { command: WindowCommand },
   error: Forbidden,
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export class WatchWindowCommands extends Rpc.make("WatchWindowCommands", {
   success: WindowCommandSent,
   error: Forbidden,
   stream: true,
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export const WINDOW_COMMANDS_HELD = 16
 
@@ -2516,24 +2570,24 @@ export type AppCommandSent = typeof AppCommandSent.Type
 export class SendAppCommand extends Rpc.make("SendAppCommand", {
   payload: { command: AppCommand },
   error: Forbidden,
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export class WatchAppCommands extends Rpc.make("WatchAppCommands", {
   success: AppCommandSent,
   error: Forbidden,
   stream: true,
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export const APP_COMMANDS_HELD = 16
 
 export class OpenFromUrl extends Rpc.make("OpenFromUrl", {
   payload: { source: Schema.String.check(Schema.isMaxLength(LIMITS.maxRemoteSourceLength)) },
   error: Schema.Union([RemoteSourceError, Forbidden]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export class InstallCli extends Rpc.make("InstallCli", {
   error: Schema.Union([CliInstallError, Forbidden]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 const PickedPathText = AbsolutePath.check(Schema.isMaxLength(LIMITS.maxPickedPathLength))
 
@@ -2547,7 +2601,7 @@ export class PickPath extends Rpc.make("PickPath", {
   payload: { kind: PathKind, startIn: Schema.optionalKey(PickedPathText) },
   success: PickedPath,
   error: Schema.Union([PickPathError, Forbidden]),
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export const LaunchNotice = Schema.Struct({
   type: Schema.Literals(["error", "info"]),
@@ -2559,7 +2613,7 @@ export type LaunchNotice = typeof LaunchNotice.Type
 export class TakeLaunchNotice extends Rpc.make("TakeLaunchNotice", {
   success: Schema.NullOr(LaunchNotice),
   error: Forbidden,
-}) {}
+}).middleware(PersonOnlyMiddleware) {}
 
 export class AgentAccessMiddleware extends RpcMiddleware.Service<
   AgentAccessMiddleware,
@@ -2632,53 +2686,30 @@ export const EngineProtocol = RpcGroup.make(
   .middleware(CallerMiddleware)
 export type EngineCommand = RpcGroup.Rpcs<typeof EngineProtocol>
 
-export type EngineServed = Rpc.ToHandler<EngineCommand> | AgentAccessMiddleware
+export type EngineServed =
+  | Rpc.ToHandler<EngineCommand>
+  | AgentAccessMiddleware
+  | PersonOnlyMiddleware
 
 export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.RpcClientError>
 
-export const PERSON_ONLY = [
-  "TrustSession",
-  "ForgetTrust",
-  "RenameSession",
-  "ListSavedSessions",
-  "ResumeSession",
-  "ResetSession",
-  "DeleteSavedSession",
-  "LaunchRunbook",
-  "GetSessionFolder",
-  "OpenSessionFolder",
-  "ShowRunbookFile",
-  "ReloadFiles",
-  "GetGeneratedFiles",
-  "ReviewGeneratedFiles",
-  "GetRepositories",
-  "GetRepositoryChanges",
-  "GetRepositoryInfo",
-  "GetRepositoryFolder",
-  "GetRepositoryFile",
-  "GetNextFiles",
-  "AcceptNextFiles",
-  "KeepNextFiles",
-  "EnterOutputs",
-  "MarkDone",
-  "TickItem",
-  "Lookup",
-  "PreviewMarkdown",
-  "ResolveApproval",
-  "ChangeSettings",
-  "HideInRunbook",
-  "SendWindowCommand",
-  "WatchWindowCommands",
-  "SendAppCommand",
-  "WatchAppCommands",
-  "OpenFromUrl",
-  "InstallCli",
-  "PickPath",
-  "GetCustomCa",
-  "WatchLoginPath",
-  "TakeLaunchNotice",
-] as const satisfies ReadonlyArray<EngineCommand["_tag"]>
-export type PersonOnly = (typeof PERSON_ONLY)[number]
+type PersonOnlyTag<R> =
+  R extends Rpc.Rpc<infer Tag, infer _P, infer _S, infer _E, infer M, infer _R>
+    ? typeof PersonOnlyMiddleware extends M
+      ? Tag
+      : never
+    : never
+export type PersonOnly = PersonOnlyTag<EngineCommand>
+
+const isPersonOnly = (
+  rpc: EngineCommand,
+): rpc is Extract<EngineCommand, { readonly _tag: PersonOnly }> => {
+  const middlewares: ReadonlySet<unknown> = rpc.middlewares
+  return middlewares.has(PersonOnlyMiddleware)
+}
+export const PERSON_ONLY: ReadonlyArray<PersonOnly> = Array.from(EngineProtocol.requests.values())
+  .filter(isPersonOnly)
+  .map((rpc) => rpc._tag)
 
 export type InstructionModeRequest =
   | { readonly _tag: Exclude<EngineCommand["_tag"], "ResolveApproval"> }

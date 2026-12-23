@@ -67,9 +67,10 @@ describe("the command line reference page", () => {
     expect([...named].sort()).toEqual([...read].sort())
   })
 
-  it("gives each exit code a row: EXIT's, and 128 plus the signal for Ctrl-C and SIGTERM", () => {
+  it("gives each exit code a row: EXIT's, and 128 plus the signal for a closed terminal, Ctrl-C and SIGTERM", () => {
     const codes = [
       ...Object.values(EXIT),
+      128 + constants.signals.SIGHUP,
       128 + constants.signals.SIGINT,
       128 + constants.signals.SIGTERM,
     ]

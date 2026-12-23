@@ -1,11 +1,12 @@
 import { describe, it, expect, spyOn } from "bun:test"
-import { Effect, Result, Fiber, Layer } from "effect"
-import { RenderError, WasmError } from "@runbooks/core/errors"
+import { Deferred, Effect, Result, Fiber, Layer } from "effect"
+import { FileWriteError, RenderError, WasmError } from "@runbooks/core/errors"
 import { LIMITS } from "@runbooks/core/protocol"
 import {
   BoilerplateRenderer,
   type BoilerplateRendererShape,
 } from "@runbooks/core/services/BoilerplateRenderer"
+import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
 import { WasmRuntime, type WasmRuntimeShape } from "@runbooks/core/services/WasmRuntime"
 import { makeTestFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { ERROR_TEXT_BOUNDS, type OutputLine } from "@runbooks/core/services/ProcessSpawner"
@@ -60,6 +61,57 @@ describe("wasmBoilerplate's renderTemplate", () => {
     await interrupted
 
     expect(spawner.processes[0]!.killed()).toBe(true)
+  })
+
+  describe("the folder that holds the variables' values", () => {
+    const NAME = "boilerplate-vars-"
+
+    const rendererOver = async (over: (files: FileSystemShape) => Partial<FileSystemShape>) => {
+      const files = await Effect.runPromise(Effect.provide(FileSystem, makeTestFileSystem()))
+      const made: string[] = []
+      const recording = FileSystem.of({
+        ...files,
+        mkdtemp: (prefix) =>
+          Effect.tap(files.mkdtemp(prefix), (folder) => Effect.sync(() => made.push(folder))),
+      })
+      const layer = Layer.provide(
+        wasmBoilerplate(CLI),
+        Layer.mergeAll(
+          Layer.succeed(FileSystem, { ...recording, ...over(recording) }),
+          makeControlledSpawner().layer,
+          Layer.succeed(WasmRuntime, {} as WasmRuntimeShape),
+        ),
+      )
+      const renderer = await Effect.runPromise(Effect.provide(BoilerplateRenderer, layer))
+      const left = () => Effect.runPromise(Effect.filter(made, (folder) => files.exists(folder)))
+      return { made, renderer, left }
+    }
+
+    it("goes when the render is stopped before the folder's own making has ended", async () => {
+      const slow = Deferred.makeUnsafe<void>()
+      const { made, renderer, left } = await rendererOver(({ mkdtemp }) => ({
+        mkdtemp: (prefix) => Effect.tap(mkdtemp(prefix), () => Deferred.await(slow)),
+      }))
+      const render = Effect.runFork(renderer.renderTemplate("/tpl", "/out", { Name: "a" }))
+      await until(() => made.length === 1)
+      const stopped = Effect.runPromise(Fiber.interrupt(render))
+      Effect.runSync(Deferred.succeed(slow, undefined))
+      await stopped
+      expect(made).toEqual([expect.stringContaining(NAME)])
+      expect(await left()).toEqual([])
+    })
+
+    it("goes when the values can't be written", async () => {
+      const { made, renderer, left } = await rendererOver(() => ({
+        writeFile: (path) => Effect.fail(new FileWriteError({ path, cause: "the disk is full" })),
+      }))
+      const render = await Effect.runPromise(
+        Effect.result(renderer.renderTemplate("/tpl", "/out", { Name: "a" })),
+      )
+      expect(Result.isFailure(render)).toBe(true)
+      expect(made).toEqual([expect.stringContaining(NAME)])
+      expect(await left()).toEqual([])
+    })
   })
 
   it("spawns the vendored CLI the entry point names, never a boilerplate on PATH", async () => {

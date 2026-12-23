@@ -1,6 +1,10 @@
 import { describe, expect, it } from "bun:test"
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client"
-import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
+import {
+  Client,
+  DEFAULT_REQUEST_TIMEOUT_MSEC,
+  InMemoryTransport,
+} from "@modelcontextprotocol/client"
+import { Deferred, Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import {
   BlockId,
   CredentialError,
@@ -27,6 +31,7 @@ import {
   type ScriptedProvider,
   testCredentialProviders,
 } from "@runbooks/core/test-utils/TestCredentialProviders"
+import { CredentialProviders, type ProviderConfig } from "@runbooks/core/credential/provider"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import {
@@ -470,6 +475,19 @@ const refusingProvider = (): ScriptedProvider => ({
   env: Effect.succeed({ values: [], expiresAt: Option.none() }),
 })
 
+const RESTARTING = "/rb/restarting.mdx"
+const RESTARTING_TEXT = [
+  '<Form id="form">',
+  "```yaml",
+  "- name: region",
+  "  type: string",
+  "  default: eu-west-1",
+  "```",
+  "</Form>",
+  "",
+  '<CloudLogin id="swap" account="111" region="{{ .inputs.region }}" inputsId="form" />',
+].join("\n")
+
 const HOSTILE_RUNBOOK = "/rb/hostile-signin.mdx"
 
 const INVISIBLE = "\u202e\u200b\u0007"
@@ -521,11 +539,23 @@ const hostileProvider = (identity: typeof HOSTILE_IDENTITY): ScriptedProvider =>
   env: Effect.succeed({ values: [], expiresAt: Option.none() }),
 })
 
+const closingWith =
+  (closing: Effect.Effect<void>) =>
+  (...scripted: Parameters<typeof testCredentialProviders>) =>
+    Layer.effect(
+      CredentialProviders,
+      Effect.map(CredentialProviders, (inner) => ({
+        open: (name: string, config: ProviderConfig) =>
+          Effect.tap(inner.open(name, config), () => Effect.addFinalizer(() => closing)),
+      })),
+    ).pipe(Layer.provide(testCredentialProviders(...scripted)))
+
 const served = (
   settings: SettingsChange,
   fs: FileSystemShape,
   database = memorySessionDatabase(),
   encrypts = true,
+  closing: Effect.Effect<void> = Effect.void,
 ) =>
   serveEngine({
     registry: REGISTRY,
@@ -538,7 +568,7 @@ const served = (
     Layer.provideMerge(makeTestBoilerplate()),
     Layer.provideMerge(makeTestGitClient()),
     Layer.provide(
-      testCredentialProviders(
+      closingWith(closing)(
         {
           git: gitProvider,
           cloud: (config) => {
@@ -587,6 +617,7 @@ const FILES = () =>
       [TICKING]: TICKING_TEXT,
       [REFUSING]: '<CloudLogin id="cloud" scopes={["repo"]} />',
       [CHANGING]: '<CloudLogin id="swap" account="111" />',
+      [RESTARTING]: RESTARTING_TEXT,
       [OFFLINE]: '<CloudLogin id="offline" account="111" />',
       [HOSTILE_RUNBOOK]: '<CloudLogin id="hostile" />\n\n<CloudLogin id="huge" />',
       [PLANNING]: [
@@ -624,6 +655,7 @@ const withTools = (
   where: ToolsServed = "window",
   database?: MemorySessionDatabase,
   encrypts?: boolean,
+  closing?: Effect.Effect<void>,
 ) => {
   const fs = FILES()
   return Effect.runPromise(
@@ -640,7 +672,7 @@ const withTools = (
       yield* Effect.tryPromise(() =>
         use({ mcp, person: (command) => Effect.runPromise(command(person)), fs }),
       )
-    }).pipe(Effect.scoped, Effect.provide(served(settings, fs, database, encrypts))),
+    }).pipe(Effect.scoped, Effect.provide(served(settings, fs, database, encrypts, closing))),
   )
 }
 
@@ -682,7 +714,9 @@ describe("the MCP tools", () => {
         expect(tool.annotations?.destructiveHint).toBe(descriptor?.hints.destructiveHint)
       }
       const reset = tools.find((tool) => tool.name === "reset_block")
-      expect(reset?.outputSchema?.properties).toEqual({ result: { type: "null" } })
+      expect(JSON.stringify(reset?.outputSchema?.properties)).toContain('"enum":["reset"]')
+      for (const name of ["cancel_block", "reset_block"])
+        expect(tools.find((tool) => tool.name === name)?.annotations?.destructiveHint).toBe(true)
     })
   })
 
@@ -838,7 +872,7 @@ describe("the MCP tools", () => {
         },
       })
       expect((await call(mcp, "reset_block", { session, block: "greet" })).structured).toEqual({
-        result: null,
+        result: "reset",
       })
     })
   })
@@ -860,6 +894,30 @@ describe("the MCP tools", () => {
       const claimed = await call(mcp, "run_block", { session, block: "greet", origin: "person" })
       expect(claimed.isError).toBe(true)
       expect(claimed.text).toContain("origin")
+    })
+  })
+
+  it("refuses at once, in words that send the agent to the window, a run in a session the agent opened, and takes no approval for it", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      await person(openTrusted)
+      const opened = await call(mcp, "open_session", { path: RUNBOOK })
+      const session = opened.structured?.result.session.session
+      const listed = await call(mcp, "list_sessions", {})
+      expect(listed.structured?.result.map((s: { openedBy: string }) => s.openedBy)).toEqual([
+        "person",
+        "agent",
+      ])
+      const run = await call(mcp, "run_block", { session, block: "greet" })
+      expect(run.isError).toBe(false)
+      expect(run.structured?.result).toEqual({
+        _tag: "Refused",
+        reason: {
+          _tag: "OpenedByAgent",
+          message: expect.stringContaining("ask them to open the runbook in the window"),
+        },
+      })
+      const view = await call(mcp, "get_session", { session })
+      expect(view.text).not.toContain('"approval"')
     })
   })
 
@@ -1754,22 +1812,18 @@ describe("the MCP tools", () => {
     })
   })
 
-  it("shows an agent a signed-in block's tenant rows in get_block's answer, and a sign-in to one among act_on_block's actions, which waits for approval", async () => {
+  it("shows an agent a signed-in block's rows, and what it calls a target, in get_block's answer, and a sign-in to one among act_on_block's actions, which waits for approval", async () => {
     await withTools(AGENTS, async ({ mcp }) => {
       const { tools } = await mcp.listTools()
       const act = tools.find((tool) => tool.name === "act_on_block")
       expect(JSON.stringify(act?.inputSchema)).toContain('"SignInTo"')
       expect(act?.description).toContain("SignInTo")
       expect(act?.description).toContain("needsSignIn")
+      expect(act?.description).toContain("has a row for each: its target, which `targetNoun` names")
       expect(act?.description).toContain(
-        "has a row for each: its tenant, and whether the sign-in reaches it",
+        "SignInTo takes a role of a row that needs a sign-in or MFA, or couldn't be checked",
       )
-      expect(act?.description).toContain(
-        "SignInTo takes a role of a row that needs a sign-in or MFA, or that could not be checked",
-      )
-      expect(act?.description).toContain(
-        "It is refused (InUse) while a run that uses the login is running",
-      )
+      expect(act?.description).toContain("It is refused (InUse) while a run uses the login")
       const answer = JSON.stringify(tools.find((tool) => tool.name === "get_block")?.outputSchema)
       for (const key of [
         "reach",
@@ -1779,6 +1833,7 @@ describe("the MCP tools", () => {
         "SigningInTo",
         "needsSignIn",
         "Choice",
+        "targetNoun",
       ])
         expect([key, answer.includes(`"${key}"`)]).toEqual([key, true])
     })
@@ -2359,6 +2414,45 @@ describe("the MCP tools", () => {
       expect(entered["bucket"]?.resolvedValue).toEqual({ _tag: "Shown", value: "web-logs" })
       expect(seen.join("\n")).not.toContain(SECRET_FIELD)
     })
+  })
+
+  it("answers wait_for_block with the sign-in as it ends, when a form's Submit started it over as the agent asked", async () => {
+    const closes = Effect.runSync(Deferred.make<void>())
+    const mayClose = Effect.runSync(Deferred.make<void>())
+    await withTools(
+      AGENTS,
+      async ({ mcp, person }) => {
+        const session = await person((client) => openTrusted(client, RESTARTING))
+        const submit = (region: string) =>
+          person((client) =>
+            Effect.gen(function* () {
+              yield* client.SetValues({ session, block: blockId("form"), values: { region } })
+              yield* client.RunBlock({ session, block: blockId("form") })
+            }),
+          )
+        await submit("eu-west-1")
+        const waitFor = () => call(mcp, "wait_for_block", { session, block: "swap" })
+        const status = (await waitFor()).structured?.result.block.status
+        await submit("us-east-1")
+        await Effect.runPromise(Deferred.await(closes))
+        const waiting = waitFor()
+        await call(mcp, "get_settings", {})
+        await Effect.runPromise(Deferred.succeed(mayClose, undefined))
+        expect(status).toEqual({ _tag: "Done", outcome: "success" })
+        expect((await waiting).structured?.result).toMatchObject({
+          block: { block: "swap", status },
+          timedOut: false,
+        })
+      },
+      "window",
+      undefined,
+      undefined,
+      Effect.andThen(Deferred.succeed(closes, undefined), Deferred.await(mayClose)),
+    )
+  })
+
+  it("waits no longer than an MCP client gives a call by default", () => {
+    expect(LIMITS.maxWaitMillis).toBeLessThan(DEFAULT_REQUEST_TIMEOUT_MSEC)
   })
 
   it("stops a command when the agent cancels its call, and answers a defect as a tool error", async () => {

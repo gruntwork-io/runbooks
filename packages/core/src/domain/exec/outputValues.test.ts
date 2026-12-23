@@ -3,16 +3,14 @@ import { inspect } from "node:util"
 import {
   isSensitiveOutput,
   maskOutput,
-  maskOutputs,
   revealOutput,
-  revealOutputs,
   sensitiveOutput,
-  type OutputValues,
+  type OutputValue,
 } from "./outputValues.ts"
 
 const SECRET = "s3cr3t-value"
 
-const outputs: OutputValues = { user: "alice", token: sensitiveOutput(SECRET) }
+const outputs: Record<string, OutputValue> = { user: "alice", token: sensitiveOutput(SECRET) }
 
 describe("a sensitive output", () => {
   it("never shows its value when the outputs are printed or serialized", () => {
@@ -33,12 +31,10 @@ describe("a sensitive output", () => {
   it("is read only through revealOutput", () => {
     expect(isSensitiveOutput(outputs.token!)).toBe(true)
     expect(revealOutput(outputs.token)).toBe(SECRET)
-    expect(revealOutputs(outputs)).toEqual({ user: "alice", token: SECRET })
   })
 
   it("shows as <redacted> through maskOutput", () => {
     expect(maskOutput(outputs.token!)).toBe("<redacted>")
-    expect(maskOutputs(outputs)).toEqual({ user: "alice", token: "<redacted>" })
   })
 
   it("shows as empty through maskOutput when its value is empty", () => {
