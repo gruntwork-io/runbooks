@@ -694,7 +694,7 @@ class Parse {
           : `${blockName(first)} and ${more.length} more after it run`
       this.warn(
         "unusedSignIn",
-        `No block names ${blockName(signIn)}, so its credentials reach no script: ${after} with your own logins. To run a script with these credentials, add envFrom={["${said(signIn.idAsWritten ?? "")}"]} to its block.`,
+        `No block names ${blockName(signIn)}, so its credentials reach no script: ${after} with your machine's logins, without this sign-in's variables. To run a script with these credentials, add envFrom={["${said(signIn.idAsWritten ?? "")}"]} to its block.`,
         signIn.span,
         whereOf(signIn),
         undefined,

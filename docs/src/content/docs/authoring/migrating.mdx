@@ -268,9 +268,9 @@ Earlier versions loaded a sign-in into every later script: the auth block that s
 
 - Runbooks leaves out every variable of each auth block in the runbook, such as `AWS_ACCESS_KEY_ID` for `<AwsAuth>`, `GOOGLE_APPLICATION_CREDENTIALS` for `<GoogleAuth>`, `ARM_CLIENT_SECRET` for `<AzureAuth>`, and `GITHUB_TOKEN`, `GH_TOKEN` and `GITLAB_TOKEN` for any of the three git auth blocks.
 - A sign-in reaches only the runs of the blocks that name its block. A block that names none gets none of those variables, whichever block signed in.
-- Runbooks removes only those variables, and no files. For AWS they are `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_SECURITY_TOKEN`, `AWS_REGION`, `AWS_CREDENTIAL_EXPIRATION`, `AWS_PROFILE` and `AWS_DEFAULT_PROFILE`. So in a runbook with an `<AwsAuth>`, a script that doesn't name the block and calls `aws` uses the default login in `~/.aws`, whatever your `AWS_PROFILE` says. `gh` and `az` still find their own logins too.
+- Runbooks removes only those variables, and no files. For AWS they are `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_SECURITY_TOKEN`, `AWS_REGION`, `AWS_CREDENTIAL_EXPIRATION`, `AWS_PROFILE` and `AWS_DEFAULT_PROFILE`. So in a runbook with an `<AwsAuth>`, a script that doesn't name the block and calls `aws` uses the login your machine has outside those variables, usually the default one in `~/.aws`, whatever your `AWS_PROFILE` says. `gh` and `az` still find their own logins too.
 
-`runbooks validate` and the app warn at an auth block no block names, when a script after it names no auth block, and say which script runs with your own logins. A script that forgot to name an auth block another block names gets no warning.
+`runbooks validate` and the app warn at an auth block no block names, when a script after it names no auth block, and say which script runs with your machine's logins, without that block's variables. A script that forgot to name an auth block another block names gets no warning.
 
 To update, name the auth block in each block that needs its credentials. To run a script with the login you already have, let the auth block find it, and name the block.
 
