@@ -80,4 +80,40 @@ describe("runbooks test, on a runbook with an inline template", () => {
     expect(code).toBe(1)
     expect(took).toBeLessThan(30_000)
   }, 60_000)
+
+  it("writes the docs page's numbers as its advice says they are written", () => {
+    const page = nodeFs.readFileSync(nodePath.resolve(import.meta.dirname, "docs.mdx"), "utf8")
+    const example = [...page.matchAll(/^`````mdx\n(.*?)^`````$/gms)]
+      .map(([, source]) => source!)
+      .find((source) => source.includes("int64"))!
+    const written = [
+      "max_bytes = 1000000",
+      "port      = 8080",
+      "port      = 1000000",
+      'size      = "medium"',
+      "",
+    ].join("\n")
+    const { out } = runbooksTest(
+      {
+        "runbook.mdx": example.replace("<TemplateInline ", '<TemplateInline id="t" generateFile '),
+        "runbook_test.yml": [
+          "version: 1",
+          "tests:",
+          "  - name: numbers",
+          "    steps:",
+          "      - block: limits",
+          "        expect: success",
+          "      - block: t",
+          "        expect: success",
+          "        assertions:",
+          "          - type: file_equals",
+          "            path: limits.tf",
+          `            value: ${JSON.stringify(written)}`,
+          "",
+        ].join("\n"),
+      },
+      "numbers",
+    )
+    expect(out).toContain("Results: 1 passed, 0 failed")
+  })
 })
