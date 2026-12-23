@@ -215,6 +215,36 @@ describe("the contents list as a menu", () => {
     expect(focused()).toBe("Bravo, not done")
   })
 
+  it("goes to the ends of the list with Home and End, and to a chapter or a step as its title is typed", async () => {
+    const plan: ContentsRow = {
+      kind: "chapter",
+      key: "chapter-0",
+      page: 0,
+      noun: "Part",
+      name: "Plan",
+      done: 0,
+      total: 1,
+      failed: 0,
+      cantRun: 0,
+      current: true,
+    }
+    open({ rows: [plan, ...ROWS] })
+    await pressShortcut()
+    const user = userEvent.setup()
+    await user.keyboard("{Home}")
+    expect(focused()).toStartWith("Part 1: Plan")
+    await user.keyboard("{End}")
+    expect(focused()).toBe("Charlie, not done")
+    await user.keyboard("pl")
+    await settled()
+    expect(focused()).toStartWith("Part 1: Plan")
+    await user.keyboard("{Escape}")
+    await pressShortcut()
+    await user.keyboard("char")
+    await settled()
+    expect(focused()).toBe("Charlie, not done")
+  })
+
   it("shows the new rows of a runbook that was read again", async () => {
     const { publish } = open()
     await pressShortcut()
