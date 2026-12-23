@@ -210,6 +210,7 @@ const PAGE = pageOf(FIELDS)
 interface Page {
   readonly calls: ReadonlyArray<ProviderCall>
   readonly trust: Effect.Effect<unknown, unknown>
+  readonly close: Effect.Effect<unknown, unknown>
   readonly field: (name: string, as?: "agent") => Effect.Effect<FieldView, unknown>
   readonly block: (id: string, as?: "agent") => Effect.Effect<unknown, unknown>
   readonly asks: (field: string, query?: string, block?: string, more?: { refresh: true }) => Asked
@@ -264,6 +265,7 @@ const withPage = <A, E>(
         return yield* use({
           calls,
           trust: person.TrustSession({ session, hash: trust.hash }),
+          close: person.CloseSession({ session }),
           block: (id, as) =>
             (as === "agent" ? agent : person).GetBlock({ session, block: blockId(id) }),
           field: (name, as) =>
@@ -491,6 +493,27 @@ describe("what a field suggests from a sign-in", () => {
           })
         }),
     ))
+
+  it("cuts a long name and detail it shows, never the value the field takes", () => {
+    const long = "x".repeat(10_000)
+    return withPage(
+      {
+        ...signedInAt("111"),
+        choices: () => Effect.succeed([{ value: `v${long}`, label: `n${long}`, detail: long }]),
+      },
+      ({ asks, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          const reply = yield* asks("Region")
+          const [item] = reply._tag === "Items" ? reply.items : []
+          expect(item?.value).toBe(`v${long}`)
+          for (const shown of [item?.label, item?.detail]) {
+            expect(shown).toEndWith("…")
+            expect(shown?.length).toBeLessThan(1_000)
+          }
+        }),
+    )
+  })
 
   it("holds no more than the first 5,000 targets, and says there are more", () =>
     withPage(
@@ -992,6 +1015,199 @@ describe("a list read once", () => {
     )
   })
 
+  it("is read again once a login that was lost is found again, the same person's too", () => {
+    let lost = false
+    const unlessLost = <A>(value: A) =>
+      Effect.suspend(() => (lost ? refusal("notSignedIn") : Effect.succeed(value)))
+    return withPage(
+      {
+        ...signedInAt("111"),
+        detect: () =>
+          Effect.sync(() => {
+            lost = false
+            return Option.some({ identity: identityAt("111"), source: "sso" })
+          }),
+        env: unlessLost(envOf({ account: "111" })),
+        choices: () => unlessLost([{ value: "eu", label: "eu" }]),
+      },
+      ({ act, asks, signIn, until }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          lost = true
+          expect(yield* asks("Region")).toEqual(SIGN_IN)
+          yield* act({ _tag: "CheckAgain" })
+          yield* settle
+          yield* until("Ready")
+          expect(yield* asks("Region")).toEqual(items(["eu", "eu"]))
+        }),
+    )
+  })
+
+  it("is not kept where it was read while the login was being found again, under another target", () => {
+    const gate = Deferred.makeUnsafe<void>()
+    let at = "111"
+    let lost = false
+    return withPage(
+      {
+        ...signedInAt("111"),
+        detect: () =>
+          Effect.sync(() => {
+            lost = false
+            at = "none"
+            return Option.some({ identity: { ...identityAt("111"), targets: {} }, source: "sso" })
+          }),
+        select: () =>
+          Effect.andThen(Deferred.await(gate), () => {
+            at = "111"
+            return Effect.succeed(identityAt("111"))
+          }),
+        env: Effect.suspend(() =>
+          lost ? refusal("notSignedIn") : Effect.succeed(envOf({ account: "111" })),
+        ),
+        choices: () => Effect.sync(() => [{ value: at, label: at }]),
+      },
+      ({ act, asks, signIn, until }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          lost = true
+          const again = yield* Effect.forkChild(act({ _tag: "CheckAgain" }))
+          yield* settle
+          expect(at).toBe("none")
+          const asked = yield* Effect.forkChild(asks("Region"))
+          yield* settle
+          yield* Deferred.succeed(gate, undefined)
+          yield* Fiber.joinAll([again, asked])
+          yield* until("Ready")
+          expect(yield* asks("Region")).toEqual(items(["111", "111"]))
+        }),
+    )
+  })
+
+  const underEach = (gate: Deferred.Deferred<void>): ScriptedProvider => ({
+    ...signedInAt("111"),
+    targets: (level, parent) => {
+      if (level === "account") return Effect.succeed(ACCOUNTS)
+      const under = Option.getOrElse(parent, () => "none")
+      const read = Effect.succeed([{ id: `role of ${under}`, name: "" }])
+      return under === "111" ? Effect.andThen(Deferred.await(gate), read) : read
+    },
+  })
+
+  it("is the one under the parent the form has now, where it changed while the list was read", () => {
+    const gate = Deferred.makeUnsafe<void>()
+    return withPage(underEach(gate), ({ asks, signIn, type }) =>
+      Effect.gen(function* () {
+        yield* signIn
+        yield* type({ Account: "111" })
+        const waits = yield* Effect.forkChild(asks("RoleOf"))
+        yield* settle
+        yield* type({ Account: "222" })
+        yield* Deferred.succeed(gate, undefined)
+        expect(yield* Fiber.join(waits)).toEqual(items(["role of 222", "role of 222"]))
+      }),
+    )
+  })
+
+  it("is asked of a new login under that login's own output, never under the one before's", () => {
+    const gate = Deferred.makeUnsafe<void>()
+    let at = "111"
+    const { CloudLogin } = registry
+    const choosesAccountFirst = {
+      ...registry,
+      CloudLogin: {
+        ...CloudLogin,
+        request: (props: Parameters<typeof CloudLogin.request>[0]) => ({
+          ...CloudLogin.request(props),
+          levelLooks: { account: { label: "Account" } },
+        }),
+      },
+    }
+    return withPage(
+      {
+        ...signedInAt("111"),
+        choices: (_, parent) => {
+          const under = Option.getOrElse(parent, () => "none")
+          const read = Effect.succeed([{ value: `zone of ${under}`, label: "" }])
+          return under === "111" ? Effect.andThen(Deferred.await(gate), read) : read
+        },
+        info: { ...INFO, levels: [{ name: "account", label: "Account", chosen: "beforeSignIn" }] },
+        signIn: () => Stream.sync(() => ({ _tag: "SignedIn" as const, identity: identityAt(at) })),
+        env: Effect.sync(() => envOf({ account: at })),
+      },
+      ({ act, asks, calls, trust, until }) =>
+        Effect.gen(function* () {
+          const signInAt = (account: string) =>
+            Effect.gen(function* () {
+              at = account
+              yield* act({ _tag: "SignIn", method: "sso", fields: {}, targets: { account } })
+              yield* until("Ready")
+            })
+          yield* trust
+          yield* until("SignedOut")
+          yield* signInAt("111")
+          const waits = yield* Effect.forkChild(asks("Zone"))
+          yield* settle
+          yield* act({ _tag: "Switch", level: "account" })
+          yield* until("Switching")
+          yield* signInAt("222")
+          yield* Deferred.succeed(gate, undefined)
+          expect(yield* Fiber.join(waits)).toEqual(items(["zone of 222", "zone of 222"]))
+          expect(listCalls(calls).filter(([method]) => method === "choices")).toEqual([
+            ["choices", "zone", "111"],
+            ["choices", "zone", "222"],
+          ])
+        }),
+      {
+        registry: choosesAccountFirst,
+        page: pageOf([
+          {
+            name: "Zone",
+            type: "string",
+            suggest: suggests("zone", { parent: "{{ .outputs.cloud.account }}" }),
+          },
+        ]),
+      },
+    )
+  })
+
+  it("holds up no other list, command, sign-out or closing of the session while it never comes", () =>
+    withPage(
+      { ...signedInAt("111"), choices: () => Effect.never },
+      ({ act, asks, close, signIn, type, until }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          const waits = yield* Effect.forkChild(Effect.exit(asks("Region")))
+          yield* settle
+          expect(yield* asks("Account")).toMatchObject({ _tag: "Items" })
+          yield* type({ Plain: "typed" })
+          yield* act({ _tag: "SignOut" })
+          yield* until("SignedOut")
+          expect(yield* asks("Account")).toEqual(SIGN_IN)
+          yield* close
+          expect(yield* Fiber.join(waits)).toMatchObject({ _tag: expect.any(String) })
+        }),
+    ))
+
+  it("waits for a parent that a block has still to give, with no call", () =>
+    withPage(
+      signedInAt("111"),
+      ({ asks, calls, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          expect(yield* asks("Role")).toEqual({ _tag: "Waiting", on: ["step.account"] })
+          expect(listCalls(calls)).toEqual([])
+        }),
+      {
+        page: `<Run id="step" command="true" outputs={["account"]} />\n\n${pageOf([
+          {
+            name: "Role",
+            type: "string",
+            suggest: suggests("role", { parent: "{{ .outputs.step.account }}" }),
+          },
+        ])}`,
+      },
+    ))
+
   it("answers the ask that waits for it after 20 other lists took its place", () => {
     const { gate, script } = gated()
     return withPage(
@@ -1147,6 +1363,18 @@ describe("who may ask, and for what", () => {
           expect(listCalls(calls)).toEqual([])
         }),
       { as: "agent" },
+    ))
+
+  it("is refused to an agent in instruction mode too, whatever field it names", () =>
+    withPage(
+      signedInAt("111"),
+      ({ asks, calls }) =>
+        Effect.gen(function* () {
+          for (const field of ["Account", "Region", "Plain", "Nowhere"])
+            expect(yield* Effect.flip(asks(field))).toBeInstanceOf(Forbidden)
+          expect(calls).toEqual([])
+        }),
+      { as: "agent", instructionMode: true },
     ))
 
   it("is refused in instruction mode, and before the runbook is trusted", async () => {
