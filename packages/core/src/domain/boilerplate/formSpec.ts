@@ -1,5 +1,5 @@
 import { Array as Arr, Option, Result, Schema } from "effect"
-import type { IgnoredSetting, RunbookTexts } from "@runbooks/blocks-core/contract"
+import type { IgnoredSetting, RunbookTexts, WrittenAt } from "@runbooks/blocks-core/contract"
 import {
   ElementType,
   type ElementTypes,
@@ -17,6 +17,7 @@ import {
   ValidationKind,
 } from "@runbooks/blocks-core/form"
 import { nearest } from "../../document/nearest.ts"
+import { writtenIn } from "../../document/yamlData.ts"
 import {
   ONE_BOILERPLATE_VALUE_POLICY,
   parseTemplate,
@@ -46,7 +47,7 @@ import { parseShowWhen, showWhenProblems } from "./showWhen.ts"
 export interface ConfigRead {
   readonly spec: FormSpec
   readonly problems: ReadonlyArray<ConfigProblem>
-  readonly warnings: ReadonlyArray<ConfigProblem>
+  readonly warnings: ReadonlyArray<ConfigProblem & { readonly code?: "numberDefault" }>
 }
 
 const IGNORED_SETTING: IgnoredAs = "warnings"
@@ -88,8 +89,9 @@ function flagOf(raw: unknown, at: Path, what: string, report: Report): boolean {
 export function readBoilerplateForm(
   data: unknown,
   ignoredAs: IgnoredAs = IGNORED_SETTING,
+  written: WrittenAt = () => undefined,
 ): ConfigRead {
-  const found: Record<IgnoredAs, ConfigProblem[]> = {
+  const found: { [K in IgnoredAs]: Array<ConfigRead[K][number]> } = {
     problems: [],
     warnings: [],
   }
@@ -121,7 +123,9 @@ export function readBoilerplateForm(
         `two fields are named "${said(name)}": each field needs a name of its own`,
       )
     else indexOf.set(name, index)
-    read.push(fieldOf(raw, name, ["variables", index], report, ignored))
+    const one = fieldOf(raw, name, ["variables", index], report, ignored)
+    read.push(one)
+    found.warnings.push(...numberNotes(raw, one.field, ["variables", index], written))
   })
   const fields = [...read].sort((a, b) => a.order - b.order).map(({ field }) => field)
   for (const { variable, condition, message } of showWhenProblems(fields))
@@ -144,6 +148,28 @@ export function readBoilerplateForm(
   return { spec: { fields, sections }, ...found }
 }
 
+const variableHoldsText = (raw: Raw): boolean => {
+  const type = typeOf(raw)
+  return type === "string" || type === "enum" || (type === "list" && !isAbsent(raw["x-options"]))
+}
+
+function numberNotes(raw: Raw, field: Field, at: Path, written: WrittenAt): ConfigRead["warnings"] {
+  if (!isAbsent(raw["sensitive"]) && raw["sensitive"] !== false) return []
+  if (!variableHoldsText(raw)) return []
+  const texts: ReadonlyArray<unknown> = [field.default].flat()
+  return [raw["default"]].flat().flatMap((_, index) => {
+    const path = [...at, "default", ...(Array.isArray(raw["default"]) ? [index] : [])]
+    const source = written(path)
+    const text = texts[index]
+    if (typeof text !== "string") return []
+    if (source === undefined || source === text) return []
+    const shown = saidInCode(source)
+    const quoted = shown === source ? `"${source}"` : "it in quotes"
+    const message = `the default of the field "${said(field.name)}" is written \`${shown}\`, which YAML reads as the number ${text}. Write ${quoted} to keep it as written`
+    return [{ path, message, code: "numberDefault" as const }]
+  })
+}
+
 function fieldOf(
   raw: Raw,
   name: string,
@@ -163,7 +189,7 @@ function fieldOf(
   const type = typeOf(raw)
   const order = Result.isSuccess(typed) ? (typed.success.order ?? 0) : 0
   const description = Result.isSuccess(typed) ? typed.success.description : undefined
-  const value = defaultOf(raw["default"], of("default"), shown, report)
+  const value = defaultOf(raw["default"], of("default"), shown, variableHoldsText(raw), report)
   const options =
     type === "enum"
       ? optionsOf(raw["options"], of("options"), shown, true, report)
@@ -472,15 +498,25 @@ function schemaPlaced(
     )
 }
 
+const numberAsText = <A>(value: A): A | string =>
+  typeof value === "number" && Number.isFinite(value) && !String(value).includes("e")
+    ? String(value)
+    : value
+
 function defaultOf(
   raw: unknown,
   at: Path,
   shown: string,
+  holdsText: boolean,
   report: Report,
 ): { readonly default?: FieldValue } {
   if (isAbsent(raw)) return {}
   const value = decodeValue(raw)
-  if (Result.isSuccess(value)) return { default: value.success }
+  if (Result.isSuccess(value)) {
+    const read = value.success
+    if (!holdsText) return { default: read }
+    return { default: Array.isArray(read) ? read.map(numberAsText) : numberAsText(read) }
+  }
   report(
     at,
     `the default of the field "${shown}" must be text, a number, true or false, or a list or map of them, nested at most ${MAX_VALUE_DEPTH} levels deep`,
@@ -726,7 +762,7 @@ export function boilerplateFileIn(
 
 export interface FileRead {
   readonly spec: FormSpec
-  readonly warnings: ReadonlyArray<FileProblem>
+  readonly warnings: ReadonlyArray<FileProblem & { readonly code?: "numberDefault" }>
 }
 
 const invalidIn = (file: string, why: string) => `The YAML in ${file} isn't valid: ${why}`
@@ -737,17 +773,21 @@ export function readBoilerplateFile(
   ignoredAs: IgnoredAs = IGNORED_SETTING,
 ): Result.Result<FileRead, Arr.NonEmptyReadonlyArray<FileProblem>> {
   const invalid = (why: string) => invalidIn(file, why)
-  const ignored = (setting: string) =>
-    `The YAML in ${file} has a setting that does nothing: ${setting}`
+  const ignored = (setting: string, code?: string) =>
+    `The YAML in ${file} has ${code ? "a number to check" : "a setting that does nothing"}: ${setting}`
   const parsed = parseConfigText(text)
   if (Result.isFailure(parsed))
     return Result.fail(
       Arr.map(parsed.failure, (problem) => ({ ...problem, message: invalid(problem.message) })),
     )
-  const { data, at } = parsed.success
-  const read = readBoilerplateForm(data, ignoredAs)
-  const placed = (found: ReadonlyArray<ConfigProblem>, worded: (why: string) => string) =>
-    found.map(({ path, message }): FileProblem => ({ ...at(path), message: worded(`${message}.`) }))
+  const { doc, data, at } = parsed.success
+  const read = readBoilerplateForm(data, ignoredAs, writtenIn(doc))
+  const placed = (found: ConfigRead["warnings"], worded: typeof ignored) =>
+    found.map(({ path, message, code }) => ({
+      ...at(path),
+      message: worded(`${message}.`, code),
+      ...(code && { code }),
+    }))
   const unread = placed(read.problems, invalid)
   return Arr.isReadonlyArrayNonEmpty(unread)
     ? Result.fail(unread)
@@ -775,7 +815,8 @@ export function ignoredInFile(
   const read = readBoilerplateFile(found.file, found.text)
   return Result.isFailure(read)
     ? []
-    : read.success.warnings.map(({ line, column, message }) => ({
+    : read.success.warnings.map(({ line, column, message, code }) => ({
+        ...(code && { code }),
         _tag: "InFile",
         prop,
         at: { file: found.file, line, column },

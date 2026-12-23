@@ -14,7 +14,8 @@ import {
 import { type Document, isMap, isScalar, type LineCounter } from "yaml"
 import { oneValueOf } from "../domain/boilerplate/formSpec.ts"
 import { PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
-import { nodeAt, parseYaml, yamlData } from "./yamlData.ts"
+import { keepWholeNumbers } from "../domain/boilerplate/goYaml.ts"
+import { nodeAt, parseYaml, writtenIn, yamlData } from "./yamlData.ts"
 import {
   BlockId,
   type Capability,
@@ -1318,10 +1319,11 @@ class Parse {
     const children = walked.block.children
     const childrenProp = children.kind === "yaml" ? children.prop : undefined
     const yaml = this.yamlRead.get(walked.index)
-    for (const setting of settingsOf(readable.props, texts ?? new Map())) {
+    const written = yaml === undefined ? () => undefined : writtenIn(yaml.doc)
+    for (const setting of settingsOf(readable.props, texts ?? new Map(), written)) {
       if (setting._tag === "InFile") {
         this.warn(
-          "ignoredSetting",
+          setting.code ?? "ignoredSetting",
           setting.message,
           pointSpan(setting.at.line, setting.at.column),
           where,
@@ -1334,9 +1336,10 @@ class Parse {
       const offset =
         yaml === undefined ? undefined : nodeAt(yaml.doc.contents, setting.path)?.range?.[0]
       const at = yaml === undefined || offset === undefined ? undefined : yaml.lines.linePos(offset)
+      const has = setting.code === undefined ? "a setting that does nothing" : "a number to check"
       this.warn(
-        "ignoredSetting",
-        `The YAML in <${walked.tag}> has a setting that does nothing: ${setting.message}.`,
+        setting.code ?? "ignoredSetting",
+        `The YAML in <${walked.tag}> has ${has}: ${setting.message}.`,
         yaml === undefined || at === undefined
           ? walked.span
           : pointSpan(yaml.start.line + at.line, yaml.start.column - 1 + at.col),
@@ -2156,7 +2159,7 @@ class Parse {
       )
       return false
     }
-    const data = yamlData(doc)
+    const data = Result.flatMap(keepWholeNumbers(doc), () => yamlData(doc))
     if (Result.isFailure(data)) {
       this.error(
         "badChildren",

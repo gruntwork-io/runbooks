@@ -91,13 +91,12 @@ export const inputs = defineForm({
   children: { kind: "yaml", prop: "yaml" },
   references: {},
   runbookFiles: (p) => (p.path === undefined ? [] : [p.path]),
-  ignoredSettings: (p, files) =>
+  ignoredSettings: (p, files, written) =>
     p.path !== undefined
       ? ignoredInFile(files, p.path, "path")
-      : readBoilerplateForm(p.yaml).warnings.map(({ path, message }) => ({
+      : readBoilerplateForm(p.yaml, undefined, written).warnings.map((warning) => ({
           _tag: "InChildren",
-          path,
-          message,
+          ...warning,
         })),
   provides: ["values"],
   effects: [],

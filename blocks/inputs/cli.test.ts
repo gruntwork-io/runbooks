@@ -96,6 +96,28 @@ describe("runbooks validate, on an Inputs block whose problem only opening the r
     ])
   })
 
+  it("reports a `{{ }}` with no quotes in the file the block names, at its line", () => {
+    const { code, stdout } = runbooksValidate("unquoted", {
+      "runbook.mdx": '# Unquoted\n\n<Inputs id="where" path="where.yml" />\n',
+      "where.yml": "variables:\n  - name: Region\n    default: {{ .N }}\n",
+    })
+    expect(code).toBe(1)
+    expect(stdout).toContain(
+      'unquoted/where.yml:3:14: error badProp: The YAML in where.yml isn\'t valid: The `default` of the field "Region" is `{{ .N }}` with no quotes, which YAML reads as a map: write it in quotes, as `default: "{{ .N }}"`.',
+    )
+  })
+
+  it("warns of a number default not kept as written, and passes", () => {
+    const { code, stdout } = runbooksValidate("rewritten", {
+      "runbook.mdx": '# Rewritten\n\n<Inputs id="where" path="where.yml" />\n',
+      "where.yml": "variables:\n  - name: Version\n    default: 1.10\n",
+    })
+    expect(code).toBe(0)
+    expect(stdout).toContain(
+      'rewritten/where.yml:3:5: warning numberDefault: The YAML in where.yml has a number to check: the default of the field "Version" is written `1.10`, which YAML reads as the number 1.1. Write "1.10" to keep it as written.',
+    )
+  })
+
   it("errs at a prefilled value that reads a key of a string field of the form it names", () => {
     const { code, stdout } = runbooksValidate("key", {
       "runbook.mdx": [

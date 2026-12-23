@@ -87,6 +87,11 @@ export function nodeAt(root: Node | null, path: ReadonlyArray<PropertyKey>): Nod
   return node
 }
 
+export const writtenIn = (doc: Document) => (path: ReadonlyArray<PropertyKey>) => {
+  const node = doc.getIn(path, true)
+  return isScalar(node) && node.type === "PLAIN" ? node.source : undefined
+}
+
 export const HOLDS_ITSELF = "An alias names a node that holds it, so the data would hold itself."
 
 export const TOO_LARGE =

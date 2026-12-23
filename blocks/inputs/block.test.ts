@@ -1,6 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test"
 import path from "node:path"
-import { Deferred, Effect, Layer, Redacted, Schema, Stream } from "effect"
+import { Deferred, Effect, Layer, Redacted, Result, Schema, Stream } from "effect"
 import { RE2JS } from "re2js"
 import {
   BlockId,
@@ -16,6 +16,7 @@ import {
   MAX_WARNINGS,
 } from "@runbooks/core/document/configError"
 import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
+import { readBoilerplateFile } from "@runbooks/core/domain/boilerplate/formSpec"
 import { MAX_DOCUMENT_PROGRAM } from "@runbooks/core/domain/boilerplate/goRegex"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
@@ -422,6 +423,445 @@ describe("Inputs", () => {
         11,
         "path",
         "The YAML in vpc/boilerplate.yml isn't valid: An alias names a node that holds it, so the data would hold itself.",
+      ],
+    ])
+  })
+
+  it("starts a text or enum field with the text of the number its `path` file's default is", async () => {
+    const [errors, fields] = await withSession(
+      '<Inputs id="config" path="vpc" />',
+      (s) => Effect.all([Effect.succeed(errorsOf(s.blocks)), s.fields("config")]),
+      {
+        "vpc/boilerplate.yml": [
+          "variables:",
+          "  - name: Text",
+          "    default: 1_0",
+          "  - name: Pick",
+          "    type: enum",
+          "    options: [010, 020]",
+          "    default: 010",
+          "  - name: Count",
+          "    type: int",
+          "    default: 010",
+        ].join("\n"),
+      },
+    )
+    expect(errors).toEqual([])
+    expect(fields).toEqual([
+      ["Text", shown("10")],
+      ["Pick", shown("8")],
+      ["Count", shown(8)],
+    ])
+  })
+
+  it("starts a text or enum field of the YAML inside it with the text of a number default", async () => {
+    const [errors, fields] = await withSession(
+      fenced('<Inputs id="config">', [
+        "variables:",
+        "  - name: Text",
+        "    default: 5",
+        "  - name: Pick",
+        "    type: enum",
+        "    options: [5, 6]",
+        "    default: 5",
+      ]),
+      (s) => Effect.all([Effect.succeed(errorsOf(s.blocks)), s.fields("config")]),
+    )
+    expect(errors).toEqual([])
+    expect(fields).toEqual([
+      ["Text", shown("5")],
+      ["Pick", shown("5")],
+    ])
+  })
+
+  it("refuses a number YAML reads as one in `x-options` or a labelled value of its file", async () => {
+    const errors = await openErrors('<Inputs id="config" path="vpc" />', {
+      "vpc/boilerplate.yml": [
+        "variables:",
+        "  - { name: Some, type: list, x-options: [010] }",
+        "  - { name: Far, type: list, x-options: [1e400] }",
+        "  - { name: Pick, type: enum, options: [{ value: 5, label: x }] }",
+      ].join("\n"),
+    })
+    const refused = (line: number, key: string, field: string) => [
+      "badProp",
+      line,
+      `The YAML in vpc/boilerplate.yml isn't valid: each of the \`${key}\` of the field "${field}" must be text, or a map with a \`value\` and a \`label\`.`,
+    ]
+    expect(errors).toEqual([
+      [
+        "config",
+        [
+          refused(2, "x-options", "Some"),
+          refused(3, "x-options", "Far"),
+          refused(4, "options", "Pick"),
+        ],
+      ],
+    ])
+  })
+
+  it("gives a list with `x-options` the text of a number in its default, in its file and its YAML", async () => {
+    const lines = [
+      "variables:",
+      "  - name: Some",
+      "    type: list",
+      '    x-options: ["10", "20"]',
+      "    default: [10]",
+    ]
+    for (const [runbook, files] of [
+      ['<Inputs id="config" path="vpc" />', { "vpc/boilerplate.yml": lines.join("\n") }],
+      [fenced('<Inputs id="config">', lines), {}],
+    ] as const) {
+      const fields = await withSession(runbook, (s) => s.fields("config"), files)
+      expect(fields).toEqual([["Some", shown(["10"])]])
+    }
+  })
+
+  const asksForZ = async (field: ReadonlyArray<string>, condition: string) => {
+    const lines = [
+      "variables:",
+      "  - name: M",
+      ...field,
+      "  - name: Z",
+      "    validations: [required]",
+      `    x-show-when: { M: ${condition} }`,
+    ]
+    const asked: Array<boolean> = []
+    for (const [runbook, files] of [
+      ['<Inputs id="config" path="vpc" />', { "vpc/boilerplate.yml": lines.join("\n") }],
+      [fenced('<Inputs id="config">', lines), {}],
+    ] as const) {
+      const errors = await withSession(runbook, (s) => s.errors("config"), files)
+      asked.push("Z" in errors)
+    }
+    return asked
+  }
+
+  it.each([
+    ["9223372036854775807", "9223372036854775807", true],
+    ["9007199254740993", "9007199254740993", true],
+    ["-9007199254740993", "-9007199254740993", true],
+    ["9007199254740993", "9007199254740994", false],
+    ["9007199254740993", "9007199254740991", false],
+  ])(
+    "meets an `x-show-when` on a float or a list holding %s with %s: %p",
+    async (written, condition, met) => {
+      for (const field of [
+        ["    type: float", `    default: ${written}`],
+        ["    type: list", `    default: [${written}]`],
+      ])
+        expect(await asksForZ(field, condition)).toEqual([met, met])
+    },
+  )
+
+  it("meets an `x-show-when` on an enum only with the option's own digits", async () => {
+    const field = [
+      "    type: enum",
+      "    options: [9007199254740992, 9007199254740993]",
+      "    default: 9007199254740993",
+    ]
+    expect(await asksForZ(field, "9007199254740993")).toEqual([true, true])
+    expect(await asksForZ(field, "9007199254740992")).toEqual([false, false])
+  })
+
+  const noted = (runbook: string, files: Record<string, string>) =>
+    withSession(
+      runbook,
+      (s) =>
+        Effect.succeed(
+          s.warnings.map(({ code, location: { span }, message }) => [
+            code,
+            span.start.line,
+            message,
+          ]),
+        ),
+      files,
+    )
+
+  const NUMBERS = [
+    "variables:",
+    "  - name: Account",
+    "    default: 012345678901",
+    "  - name: Version",
+    "    type: enum",
+    "    options: [1.10]",
+    "    default: 1.10",
+    "  - name: Some",
+    "    type: list",
+    '    x-options: ["1", "2"]',
+    "    default: [1, 2.0]",
+    "  - { name: Five, default: 5 }",
+    '  - { name: Quoted, default: "010" }',
+    "  - { name: Count, type: int, default: 010 }",
+    "  - { name: Ratio, type: float, default: 1.10 }",
+    "  - { name: Plain, type: list, default: [010] }",
+    "  - { name: Secret, default: 1.10, sensitive: true }",
+    `  - { name: Long, default: 1.${"0".repeat(70)} }`,
+  ]
+
+  const note = (
+    before: string,
+    line: number,
+    name: string,
+    written: string,
+    number: string,
+    quoted = `"${written}"`,
+  ) => [
+    "numberDefault",
+    line,
+    `${before} has a number to check: the default of the field "${name}" is written \`${written}\`, which YAML reads as the number ${number}. Write ${quoted} to keep it as written.`,
+  ]
+
+  it("warns of a number default whose text isn't as written, at its line in the file its `path` names", async () => {
+    const warnings = await noted('<Inputs id="config" path="vpc" />', {
+      "vpc/boilerplate.yml": NUMBERS.join("\n"),
+    })
+    const file = "The YAML in vpc/boilerplate.yml"
+    expect(warnings).toEqual([
+      note(file, 3, "Account", "012345678901", "12345678901"),
+      note(file, 7, "Version", "1.10", "1.1"),
+      note(file, 11, "Some", "2.0", "2"),
+      note(file, 18, "Long", `1.${"0".repeat(58)}…`, "1", "it in quotes"),
+    ])
+  })
+
+  it("warns of the same in the YAML inside it, where the number is YAML's", async () => {
+    const warnings = await noted(fenced('<Inputs id="config">', NUMBERS), {})
+    const inline = "The YAML in <Inputs>"
+    expect(warnings).toEqual([
+      note(inline, 5, "Account", "012345678901", "12345678901"),
+      note(inline, 9, "Version", "1.10", "1.1"),
+      note(inline, 13, "Some", "2.0", "2"),
+      note(inline, 20, "Long", `1.${"0".repeat(58)}…`, "1", "it in quotes"),
+    ])
+  })
+
+  it("warns of a large number that starts a text field as other text than written, and of nothing written as text", async () => {
+    const hex = "0x1234567890abcdef"
+    const grouped = "1_000_000_000_000_000_000"
+    const read = "1311768467294899695"
+    const warnings = await noted('<Inputs id="config" path="vpc" />', {
+      "vpc/boilerplate.yml": [
+        "variables:",
+        `  - { name: Hex, default: ${hex} }`,
+        `  - { name: Grouped, default: ${grouped} }`,
+        `  - { name: Picked, type: list, x-options: ["${read}"], default: [${hex}] }`,
+        `  - { name: Double, default: "${hex}" }`,
+        `  - { name: Single, default: '${hex}' }`,
+        String.raw`  - { name: Escaped, default: "0x1234567890abcde\x66" }`,
+        "  - name: Literal",
+        "    default: |",
+        `      ${hex}`,
+        "  - name: Folded",
+        "    default: >",
+        `      ${hex}`,
+        "  - name: TwoLines",
+        `    default: ${hex}`,
+        "      and more",
+        "  - { name: Date, default: 2001-12-14 }",
+        `  - { name: Count, type: int, default: ${hex} }`,
+        `  - { name: Plain, type: list, default: [${hex}] }`,
+      ].join("\n"),
+    })
+    const file = "The YAML in vpc/boilerplate.yml"
+    expect(warnings).toEqual([
+      note(file, 2, "Hex", hex, read),
+      note(file, 3, "Grouped", grouped, "1000000000000000000"),
+      note(file, 4, "Picked", hex, read),
+    ])
+  })
+
+  it("keeps the digits of a large whole number in the YAML inside it, and reads 010 there as 10", async () => {
+    const exact = "9007199254740993"
+    const hex = "0x1234567890abcdef"
+    const read = "1311768467294899695"
+    const runbook = fenced('<Inputs id="config">', [
+      "variables:",
+      `  - { name: Text, default: ${exact} }`,
+      `  - { name: Hex, default: ${hex} }`,
+      `  - { name: TooLarge, type: int, default: ${exact} }`,
+      "  - { name: Large, type: int, default: 10000000000000000 }",
+      `  - { name: Items, type: list, default: [${exact}, ${hex}] }`,
+      `  - { name: Choice, type: enum, options: [${exact}], default: ${exact} }`,
+      "  - { name: Ten, default: 010 }",
+      `  - { name: Pairs, type: map, default: { ${exact}: ${exact} } }`,
+      `  - { name: Picked, type: list, x-options: ["${exact}"], default: [${exact}] }`,
+      `  - { name: Last, order: ${exact}, default: a }`,
+    ])
+    const [fields, errors] = await withSession(runbook, (s) =>
+      Effect.all([s.fields("config"), s.errors("config")]),
+    )
+    expect(fields).toEqual([
+      ["Text", shown(exact)],
+      ["Hex", shown(read)],
+      ["TooLarge", shown(exact)],
+      ["Large", shown(10000000000000000)],
+      ["Items", shown([Number(exact), Number(hex)])],
+      ["Choice", shown(exact)],
+      ["Ten", shown("10")],
+      ["Pairs", shown({ [exact]: Number(exact) })],
+      ["Picked", shown([exact])],
+      ["Last", shown("a")],
+    ])
+    expect(errors).toEqual({ TooLarge: "This number is too large for Runbooks to keep exactly." })
+    expect(await noted(runbook, {})).toEqual([
+      note("The YAML in <Inputs>", 5, "Hex", hex, read),
+      note("The YAML in <Inputs>", 10, "Ten", "010", "10"),
+    ])
+  })
+
+  it("refuses a large whole number as a `name` or a `description` in the YAML inside it, as it refuses 7", async () => {
+    const refusedAs = async (number: string) =>
+      JSON.stringify(
+        await openErrors(
+          fenced('<Inputs id="config">', [
+            "variables:",
+            `  - { name: ${number} }`,
+            `  - { name: Described, description: ${number} }`,
+          ]),
+        ),
+      ).replaceAll(String(Number(number)), "N")
+    const seven = await refusedAs("7")
+    expect(seven).toContain("name")
+    expect(seven).toContain("description")
+    expect(await refusedAs("9007199254740993")).toBe(seven)
+  })
+
+  it("keeps the digits of a large whole number in the `x-show-when` and the `x-schema` inside it", async () => {
+    const runbook = fenced('<Inputs id="config">', [
+      "variables:",
+      "  - { name: E, type: enum, options: [9007199254740993, b], default: 9007199254740993 }",
+      "  - { name: AtE, default: a, x-show-when: { E: 9007199254740993 } }",
+      "  - { name: Entry, type: map, x-schema: { 9007199254740993: int } }",
+    ])
+    expect(await openErrors(runbook)).toEqual([])
+    const [fields, view] = await withSession(runbook, (s) =>
+      Effect.all([
+        s.fields("config"),
+        s.client.GetBlock({ session: s.session, block: blockId("config") }),
+      ]),
+    )
+    expect(fields).toContainEqual(["AtE", shown("a")])
+    expect(asForm(view).fields?.at(-1)).toHaveProperty("schema", { "9007199254740993": "int" })
+  })
+
+  it("keeps the digits of a large whole number in an option's `value` and in `x-options`", () => {
+    const { spec } = Result.getOrThrow(
+      readBoilerplateFile(
+        "boilerplate.yml",
+        [
+          "variables:",
+          "  - { name: E, type: enum, options: [{ value: 9_007_199_254_740_993, label: Large }] }",
+          "  - { name: L, type: list, x-options: [9_007_199_254_740_993] }",
+        ].join("\n"),
+      ),
+    )
+    for (const field of spec.fields) expect(JSON.stringify(field)).toContain('"9007199254740993"')
+    expect(JSON.stringify(spec.fields)).not.toContain("9007199254740992")
+  })
+
+  it("starts a float field of the YAML inside it with any whole number, however large", async () => {
+    const errors = await withSession(
+      fenced('<Inputs id="config">', [
+        "variables:",
+        "  - { name: Exact, type: float, default: 10000000000000000 }",
+        "  - { name: Rounded, type: float, default: 9007199254740993 }",
+      ]),
+      (s) => s.errors("config"),
+    )
+    expect(errors).toEqual({})
+  })
+
+  it("leaves a number whose text needs an exponent as the number, in its file", () => {
+    for (const written of ["0.0000001", "1e21"]) {
+      const { spec } = Result.getOrThrow(
+        readBoilerplateFile(
+          "boilerplate.yml",
+          `variables:\n  - { name: Text, default: ${written} }\n`,
+        ),
+      )
+      expect(spec.fields[0]).toHaveProperty("default", Number(written))
+    }
+  })
+
+  it("reads a number in its `path` file's conditions, choices and schema as it reads the default they are compared with", async () => {
+    const [errors, fields] = await withSession(
+      '<Inputs id="config" path="vpc" />',
+      (s) => Effect.all([Effect.succeed(errorsOf(s.blocks)), s.fields("config")]),
+      {
+        "vpc/boilerplate.yml": [
+          "variables:",
+          "  - name: Mode",
+          "    type: enum",
+          "    options: [010, 020]",
+          "    default: 010",
+          "  - name: Shown",
+          "    default: yes it is",
+          "    x-show-when: { Mode: 010 }",
+          '  - name: "1_0"',
+          "    default: 1_0",
+          "  - name: ByName",
+          "    default: yes it is",
+          "    x-show-when: { 1_0: [1_0] }",
+          "  - name: Some",
+          "    type: list",
+          '    x-options: ["8", 1_0, { value: 0b11, label: Three }]',
+          "    default: [010, 1_0, 0b11]",
+          "  - name: Picks",
+          "    type: enum",
+          "    options: [{ value: 1_0, label: Ten }]",
+          "    default: 1_0",
+          "  - name: Entry",
+          "    type: map",
+          "    x-schema: { 1_0: int }",
+          "    default: { a: { 1_0: 010 } }",
+          "  - name: Size",
+          "    type: int",
+          "    default: 10000000000000000",
+          "  - name: AtSize",
+          "    default: yes it is",
+          "    x-show-when: { Size: 10000000000000000 }",
+        ].join("\n"),
+      },
+    )
+    expect(errors).toEqual([])
+    expect(fields).toEqual([
+      ["Mode", shown("8")],
+      ["Shown", shown("yes it is")],
+      ["1_0", shown("10")],
+      ["ByName", shown("yes it is")],
+      ["Some", shown(["8", "10", "3"])],
+      ["Picks", shown("10")],
+      ["Entry", shown({ a: { 10: 8 } })],
+      ["Size", shown(10000000000000000)],
+      ["AtSize", shown("yes it is")],
+    ])
+    const { spec } = Result.getOrThrow(
+      readBoilerplateFile(
+        "boilerplate.yml",
+        "variables:\n  - { name: E, type: map, x-schema: { 1_0: int } }\n",
+      ),
+    )
+    expect(spec.fields[0]).toHaveProperty("schema", { 10: "int" })
+  })
+
+  it("is misconfigured by each `{{ }}` with no quotes in the file its `path` names, at its place there", async () => {
+    const errors = await openErrors('<Inputs id="config" path="vpc" />', {
+      "vpc/boilerplate.yml":
+        "variables:\n  - name: Region\n    default: {{ .N }}\n  - name: Zones\n    default: [{{ .M }}]\n",
+    })
+    const wrong = (line: number, written: string, copy: string, is: string) => [
+      "badProp",
+      line,
+      `The YAML in vpc/boilerplate.yml isn't valid: ${written} \`{{ .${is} }}\` with no quotes, which YAML reads as a map: write it in quotes, as \`${copy}\`.`,
+    ]
+    expect(errors).toEqual([
+      [
+        "config",
+        [
+          wrong(3, 'The `default` of the field "Region" is', 'default: "{{ .N }}"', "N"),
+          wrong(5, 'The `default` of the field "Zones" holds', '"{{ .M }}"', "M"),
+        ],
       ],
     ])
   })
