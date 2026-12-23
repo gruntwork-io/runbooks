@@ -547,7 +547,7 @@ test.describe("Reload keeps your place", () => {
       await trustAndExpectTop()
     })
 
-    await test.step("a reload held by a running step is back at the place at once, and stays there as the step ends and trust is asked for", async () => {
+    await test.step("a reload held by a running step is back at the place at once, and stays there as the step ends and trust is asked for, and trusting leaves the page at the notice", async () => {
       await goToChapter(page, "Operate")
       await runningWait(page)
       await scrollTo(page, rollback)
@@ -564,7 +564,8 @@ test.describe("Reload keeps your place", () => {
       ).toHaveCount(1)
       await expect(rollback).toBeFocused()
       await expect(trustPrompt(page)).not.toBeInViewport()
-      await trust(page)
+      await trustAndExpectTop()
+      await expect(page.locator(".trust-after")).toBeFocused()
     })
   })
 
