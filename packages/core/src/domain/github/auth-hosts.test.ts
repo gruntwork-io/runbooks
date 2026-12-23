@@ -1,3 +1,4 @@
+import { EnvPrefix } from "@runbooks/blocks-core/given"
 import { describe, it, expect } from "bun:test"
 import { Effect } from "effect"
 import {
@@ -52,21 +53,25 @@ describe("githubEnvBindings", () => {
   })
 
   it("the prefixed variant is bound by <PREFIX>GH_HOST, never by GH_HOST", () => {
-    expect(githubEnvBindings({ GH_HOST: GHES }, "MYAPP_")).toEqual({ standard: "github.com" })
-    expect(githubEnvBindings({ MYAPP_GH_HOST: GHES }, "MYAPP_")).toEqual({
+    expect(githubEnvBindings({ GH_HOST: GHES }, EnvPrefix.make("MYAPP_"))).toEqual({
+      standard: "github.com",
+    })
+    expect(githubEnvBindings({ MYAPP_GH_HOST: GHES }, EnvPrefix.make("MYAPP_"))).toEqual({
       standard: "github.com",
       enterprise: GHES,
     })
-    expect(githubEnvBindings({ MYAPP_GH_HOST: GHEC }, "MYAPP_")).toEqual({ standard: GHEC })
-    expect(githubEnvBindings({ MYAPP_GH_HOST: "ftp://x" }, "MYAPP_")).toEqual({})
+    expect(githubEnvBindings({ MYAPP_GH_HOST: GHEC }, EnvPrefix.make("MYAPP_"))).toEqual({
+      standard: GHEC,
+    })
+    expect(githubEnvBindings({ MYAPP_GH_HOST: "ftp://x" }, EnvPrefix.make("MYAPP_"))).toEqual({})
     expect(githubEnvBindings({ MYAPP_GH_HOST: GHES })).toEqual({ standard: "github.com" })
   })
 
   it("configuredGhHost returns the raw value (prefix-aware), blank as unset", () => {
     expect(configuredGhHost({ GH_HOST: "GHES.example.com" })).toBe("GHES.example.com")
     expect(configuredGhHost({ GH_HOST: "" })).toBeUndefined()
-    expect(configuredGhHost({ GH_HOST: GHES }, "MYAPP_")).toBeUndefined()
-    expect(configuredGhHost({ MYAPP_GH_HOST: GHES }, "MYAPP_")).toBe(GHES)
+    expect(configuredGhHost({ GH_HOST: GHES }, EnvPrefix.make("MYAPP_"))).toBeUndefined()
+    expect(configuredGhHost({ MYAPP_GH_HOST: GHES }, EnvPrefix.make("MYAPP_"))).toBe(GHES)
   })
 })
 
@@ -152,23 +157,18 @@ describe("githubEnvTokenVarsForHost / githubEnvCredentialForHost — scoping mat
     expect(githubEnvTokenVarsForHost("https://u:p@github.com", ALL)).toEqual([])
   })
 
-  it("an invalid prefix yields no names", () => {
-    expect(githubEnvTokenVarsForHost("github.com", ALL, "bad-prefix")).toEqual([])
-    expect(githubEnvTokenVarsForHost("github.com", ALL, "NOUNDERSCORE")).toEqual([])
-  })
-
   describe("prefix variant (bound by <PREFIX>GH_HOST)", () => {
     it("without <PREFIX>GH_HOST, <PREFIX>GITHUB_TOKEN binds to github.com only", () => {
       const env = { MYAPP_GITHUB_TOKEN: "p_dotcom", MYAPP_GH_ENTERPRISE_TOKEN: "p_ent" }
-      expect(githubEnvTokenVarsForHost("github.com", env, "MYAPP_")).toEqual([
+      expect(githubEnvTokenVarsForHost("github.com", env, EnvPrefix.make("MYAPP_"))).toEqual([
         "MYAPP_GITHUB_TOKEN",
         "MYAPP_GH_TOKEN",
       ])
-      expect(githubEnvCredentialForHost("github.com", env, "MYAPP_")).toEqual({
+      expect(githubEnvCredentialForHost("github.com", env, EnvPrefix.make("MYAPP_"))).toEqual({
         token: "p_dotcom",
         envVar: "MYAPP_GITHUB_TOKEN",
       })
-      expect(githubEnvCredentialForHost(GHES, env, "MYAPP_")).toBeUndefined()
+      expect(githubEnvCredentialForHost(GHES, env, EnvPrefix.make("MYAPP_"))).toBeUndefined()
     })
 
     it("<PREFIX>GH_HOST=GHES binds <PREFIX>GH_ENTERPRISE_TOKEN to that host", () => {
@@ -177,20 +177,22 @@ describe("githubEnvTokenVarsForHost / githubEnvCredentialForHost — scoping mat
         MYAPP_GH_ENTERPRISE_TOKEN: "p_ent",
         MYAPP_GITHUB_TOKEN: "p_dotcom",
       }
-      expect(githubEnvTokenVarsForHost(GHES, env, "MYAPP_")).toEqual([
+      expect(githubEnvTokenVarsForHost(GHES, env, EnvPrefix.make("MYAPP_"))).toEqual([
         "MYAPP_GH_ENTERPRISE_TOKEN",
         "MYAPP_GITHUB_ENTERPRISE_TOKEN",
       ])
-      expect(githubEnvCredentialForHost(GHES, env, "MYAPP_")).toEqual({
+      expect(githubEnvCredentialForHost(GHES, env, EnvPrefix.make("MYAPP_"))).toEqual({
         token: "p_ent",
         envVar: "MYAPP_GH_ENTERPRISE_TOKEN",
       })
-      expect(githubEnvCredentialForHost("github.com", env, "MYAPP_")?.token).toBe("p_dotcom")
+      expect(githubEnvCredentialForHost("github.com", env, EnvPrefix.make("MYAPP_"))?.token).toBe(
+        "p_dotcom",
+      )
       expect(
         githubEnvCredentialForHost(
           GHES,
           { MYAPP_GH_HOST: GHES, MYAPP_GITHUB_TOKEN: "p_dotcom" },
-          "MYAPP_",
+          EnvPrefix.make("MYAPP_"),
         ),
       ).toBeUndefined()
     })
@@ -201,14 +203,18 @@ describe("githubEnvTokenVarsForHost / githubEnvCredentialForHost — scoping mat
         MYAPP_GH_ENTERPRISE_TOKEN: "p_ent",
         MYAPP_GITHUB_TOKEN: "p_dotcom",
       }
-      expect(githubEnvCredentialForHost(GHES, env, "MYAPP_")).toBeUndefined()
-      expect(githubEnvCredentialForHost("github.com", env, "MYAPP_")?.token).toBe("p_dotcom")
+      expect(githubEnvCredentialForHost(GHES, env, EnvPrefix.make("MYAPP_"))).toBeUndefined()
+      expect(githubEnvCredentialForHost("github.com", env, EnvPrefix.make("MYAPP_"))?.token).toBe(
+        "p_dotcom",
+      )
     })
 
     it("<PREFIX>GH_HOST=<ghe.com> binds <PREFIX>GITHUB_TOKEN to the tenant, not github.com", () => {
       const env = { MYAPP_GH_HOST: GHEC, MYAPP_GITHUB_TOKEN: "p" }
-      expect(githubEnvCredentialForHost(GHEC, env, "MYAPP_")?.token).toBe("p")
-      expect(githubEnvCredentialForHost("github.com", env, "MYAPP_")).toBeUndefined()
+      expect(githubEnvCredentialForHost(GHEC, env, EnvPrefix.make("MYAPP_"))?.token).toBe("p")
+      expect(
+        githubEnvCredentialForHost("github.com", env, EnvPrefix.make("MYAPP_")),
+      ).toBeUndefined()
     })
 
     it("<PREFIX>GH_HOST does not affect unprefixed tokens", () => {
@@ -219,7 +225,9 @@ describe("githubEnvTokenVarsForHost / githubEnvCredentialForHost — scoping mat
 
     it("an unparseable <PREFIX>GH_HOST binds no prefixed token", () => {
       const env = { MYAPP_GH_HOST: "ftp://x", MYAPP_GITHUB_TOKEN: "p" }
-      expect(githubEnvCredentialForHost("github.com", env, "MYAPP_")).toBeUndefined()
+      expect(
+        githubEnvCredentialForHost("github.com", env, EnvPrefix.make("MYAPP_")),
+      ).toBeUndefined()
     })
   })
 })

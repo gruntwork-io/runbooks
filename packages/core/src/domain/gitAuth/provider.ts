@@ -1,3 +1,4 @@
+import type { EnvPrefix } from "@runbooks/blocks-core/given"
 import {
   type Cause,
   Clock,
@@ -465,7 +466,7 @@ export const makeGitProvider =
 
       const fromEnv = (
         provider: GitProvider,
-        prefix: string,
+        prefix: EnvPrefix | "",
         host: string | undefined,
       ): ReadonlyArray<Candidate> => {
         if (provider === "github") {

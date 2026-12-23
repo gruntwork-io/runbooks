@@ -1,3 +1,4 @@
+import { EnvPrefix } from "@runbooks/blocks-core/given"
 import { describe, it, expect } from "bun:test"
 import { Effect, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
@@ -72,7 +73,9 @@ describe("detectEnvCredentials", () => {
       CI_GITLAB_ACCESS_TOKEN: "glpat-ci",
     })
     expect(
-      await Effect.runPromise(detectEnvCredentials("CI_").pipe(Effect.provide(prefixed))),
+      await Effect.runPromise(
+        detectEnvCredentials(EnvPrefix.make("CI_")).pipe(Effect.provide(prefixed)),
+      ),
     ).toEqual({ token: "glpat-ci", envVar: "CI_GITLAB_ACCESS_TOKEN" })
 
     const blankOnly = makeTestEnvironment({ GITLAB_TOKEN: " ", CI_GITLAB_TOKEN: " " })
@@ -80,7 +83,9 @@ describe("detectEnvCredentials", () => {
       await Effect.runPromise(detectEnvCredentials().pipe(Effect.provide(blankOnly))),
     ).toBeUndefined()
     expect(
-      await Effect.runPromise(detectEnvCredentials("CI_").pipe(Effect.provide(blankOnly))),
+      await Effect.runPromise(
+        detectEnvCredentials(EnvPrefix.make("CI_")).pipe(Effect.provide(blankOnly)),
+      ),
     ).toBeUndefined()
   })
 
@@ -95,13 +100,17 @@ describe("detectEnvCredentials", () => {
       GITLAB_TOKEN: "glpat-personal",
       CI_GITLAB_TOKEN: "glpat-ci",
     })
-    const result = await Effect.runPromise(detectEnvCredentials("CI_").pipe(Effect.provide(layer)))
+    const result = await Effect.runPromise(
+      detectEnvCredentials(EnvPrefix.make("CI_")).pipe(Effect.provide(layer)),
+    )
     expect(result).toEqual({ token: "glpat-ci", envVar: "CI_GITLAB_TOKEN" })
   })
 
   it("with a prefix, falls back to <PREFIX>GITLAB_ACCESS_TOKEN only", async () => {
     const layer = makeTestEnvironment({ CI_GITLAB_ACCESS_TOKEN: "glpat-ci-access" })
-    const result = await Effect.runPromise(detectEnvCredentials("CI_").pipe(Effect.provide(layer)))
+    const result = await Effect.runPromise(
+      detectEnvCredentials(EnvPrefix.make("CI_")).pipe(Effect.provide(layer)),
+    )
     expect(result).toEqual({ token: "glpat-ci-access", envVar: "CI_GITLAB_ACCESS_TOKEN" })
   })
 
@@ -111,22 +120,17 @@ describe("detectEnvCredentials", () => {
       GITLAB_ACCESS_TOKEN: "glpat-personal-access",
       OAUTH_TOKEN: "a".repeat(64),
     })
-    const result = await Effect.runPromise(detectEnvCredentials("CI_").pipe(Effect.provide(layer)))
+    const result = await Effect.runPromise(
+      detectEnvCredentials(EnvPrefix.make("CI_")).pipe(Effect.provide(layer)),
+    )
     expect(result).toBeUndefined()
   })
 
   it("with a prefix, does not read <PREFIX>OAUTH_TOKEN (it names no provider)", async () => {
     const layer = makeTestEnvironment({ CI_OAUTH_TOKEN: "a".repeat(64) })
-    const result = await Effect.runPromise(detectEnvCredentials("CI_").pipe(Effect.provide(layer)))
-    expect(result).toBeUndefined()
-  })
-
-  it("rejects a prefix that fails ENV_PREFIX_PATTERN (defense in depth)", async () => {
-    const layer = makeTestEnvironment({
-      GITLAB_TOKEN: "glpat-personal",
-      "ci-GITLAB_TOKEN": "glpat-ci",
-    })
-    const result = await Effect.runPromise(detectEnvCredentials("ci-").pipe(Effect.provide(layer)))
+    const result = await Effect.runPromise(
+      detectEnvCredentials(EnvPrefix.make("CI_")).pipe(Effect.provide(layer)),
+    )
     expect(result).toBeUndefined()
   })
 
@@ -197,48 +201,53 @@ describe("envTokenHost — the binding rule", () => {
           CI_GITLAB_URI: "two.example",
           CI_GL_HOST: "three.example",
         },
-        "CI_",
+        EnvPrefix.make("CI_"),
       ),
     ).toBe("one.example")
-    expect(envTokenHost({ CI_GITLAB_URI: "two.example", CI_GL_HOST: "three.example" }, "CI_")).toBe(
-      "two.example",
+    expect(
+      envTokenHost(
+        { CI_GITLAB_URI: "two.example", CI_GL_HOST: "three.example" },
+        EnvPrefix.make("CI_"),
+      ),
+    ).toBe("two.example")
+    expect(envTokenHost({ CI_GL_HOST: "three.example" }, EnvPrefix.make("CI_"))).toBe(
+      "three.example",
     )
-    expect(envTokenHost({ CI_GL_HOST: "three.example" }, "CI_")).toBe("three.example")
 
     const env = { CI_GITLAB_HOST: "git.corp.example" }
-    expect(mayAutoSendEnvToken("git.corp.example", env, "CI_")).toBe(true)
-    expect(mayAutoSendEnvToken("gitlab.com", env, "CI_")).toBe(false)
+    expect(mayAutoSendEnvToken("git.corp.example", env, EnvPrefix.make("CI_"))).toBe(true)
+    expect(mayAutoSendEnvToken("gitlab.com", env, EnvPrefix.make("CI_"))).toBe(false)
   })
 
   it("a prefixed token ignores the unprefixed host vars (defaults to gitlab.com)", () => {
     const env = { GITLAB_HOST: "git.corp.example" }
-    expect(envTokenHost(env, "CI_")).toBe("gitlab.com")
-    expect(mayAutoSendEnvToken("gitlab.com", env, "CI_")).toBe(true)
-    expect(mayAutoSendEnvToken("git.corp.example", env, "CI_")).toBe(false)
+    expect(envTokenHost(env, EnvPrefix.make("CI_"))).toBe("gitlab.com")
+    expect(mayAutoSendEnvToken("gitlab.com", env, EnvPrefix.make("CI_"))).toBe(true)
+    expect(mayAutoSendEnvToken("git.corp.example", env, EnvPrefix.make("CI_"))).toBe(false)
   })
 
   it("never over plain http, even to the bound host (prefixed or not)", () => {
     expect(mayAutoSendEnvToken("http://gitlab.com", {})).toBe(false)
-    expect(mayAutoSendEnvToken("http://gitlab.com", {}, "CI_")).toBe(false)
+    expect(mayAutoSendEnvToken("http://gitlab.com", {}, EnvPrefix.make("CI_"))).toBe(false)
     expect(mayAutoSendEnvToken("HTTP://GitLab.com/", {})).toBe(false)
     expect(mayAutoSendEnvToken("https://gitlab.com", {})).toBe(true)
-    expect(mayAutoSendEnvToken("https://gitlab.com", {}, "CI_")).toBe(true)
+    expect(mayAutoSendEnvToken("https://gitlab.com", {}, EnvPrefix.make("CI_"))).toBe(true)
 
     const env = {
       GITLAB_HOST: "http://git.corp.example",
       CI_GITLAB_HOST: "http://git.corp.example",
     }
     expect(mayAutoSendEnvToken("http://git.corp.example", env)).toBe(false)
-    expect(mayAutoSendEnvToken("http://git.corp.example", env, "CI_")).toBe(false)
+    expect(mayAutoSendEnvToken("http://git.corp.example", env, EnvPrefix.make("CI_"))).toBe(false)
     expect(mayAutoSendEnvToken("https://git.corp.example", env)).toBe(true)
-    expect(mayAutoSendEnvToken("git.corp.example", env, "CI_")).toBe(true)
+    expect(mayAutoSendEnvToken("git.corp.example", env, EnvPrefix.make("CI_"))).toBe(true)
   })
 
   it.each(["ftp://gitlab.com", "https://ho%st", "https://[fe80::1%eth0]", ""])(
     "never to a target that doesn't parse (%j), not even with a token bound to gitlab.com",
     (target) => {
       expect(mayAutoSendEnvToken(target, {})).toBe(false)
-      expect(mayAutoSendEnvToken(target, {}, "CI_")).toBe(false)
+      expect(mayAutoSendEnvToken(target, {}, EnvPrefix.make("CI_"))).toBe(false)
     },
   )
 })

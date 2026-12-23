@@ -1,3 +1,4 @@
+import { EnvPrefix } from "@runbooks/blocks-core/given"
 import { describe, it, expect } from "bun:test"
 import { Effect } from "effect"
 import {
@@ -64,7 +65,7 @@ describe("githubEnvCredentialForHost — {env:{prefix}} variant", () => {
       MYAPP_GH_TOKEN: "gho_prefixed",
       GITHUB_TOKEN: "ghp_ambient",
     }
-    const result = githubEnvCredentialForHost("github.com", env, "MYAPP_")
+    const result = githubEnvCredentialForHost("github.com", env, EnvPrefix.make("MYAPP_"))
     expect(result).toEqual({ token: "gho_prefixed", envVar: "MYAPP_GH_TOKEN" })
   })
 
@@ -73,19 +74,14 @@ describe("githubEnvCredentialForHost — {env:{prefix}} variant", () => {
       MYAPP_GITHUB_TOKEN: "ghp_first",
       MYAPP_GH_TOKEN: "gho_second",
     }
-    const result = githubEnvCredentialForHost("github.com", env, "MYAPP_")
+    const result = githubEnvCredentialForHost("github.com", env, EnvPrefix.make("MYAPP_"))
     expect(result?.envVar).toBe("MYAPP_GITHUB_TOKEN")
   })
 
   it("never falls back to the unprefixed vars", () => {
     const env = { GITHUB_TOKEN: "ghp_ambient" }
-    const result = githubEnvCredentialForHost("github.com", env, "MYAPP_")
+    const result = githubEnvCredentialForHost("github.com", env, EnvPrefix.make("MYAPP_"))
     expect(result).toBeUndefined()
-  })
-
-  it("treats an allowlist-violating prefix as absent (defense in depth)", () => {
-    const env = { lower_GITHUB_TOKEN: "ghp_x" }
-    expect(githubEnvCredentialForHost("github.com", env, "lower_")).toBeUndefined()
   })
 })
 

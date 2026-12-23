@@ -13,7 +13,7 @@ import {
 } from "../git/gitlab-host.ts"
 import { field, orAbsent } from "../git/tolerantFields.ts"
 import { type GlabPermit, runGlab, withGlab } from "../vcs/forgeCli.ts"
-import { ENV_PREFIX_PATTERN } from "@runbooks/blocks-core/given"
+import type { EnvPrefix } from "@runbooks/blocks-core/given"
 import { errorMessage } from "../../errors/message.ts"
 
 const GLAB_CLI_TIMEOUT_MS = 5_000
@@ -31,18 +31,14 @@ export interface GitLabEnvCredential {
   readonly envVar: string
 }
 
-/** The caller checked `prefix` against ENV_PREFIX_PATTERN; an invalid one reads nothing. */
-export const detectEnvCredentials = (prefix?: string) =>
+export const detectEnvCredentials = (prefix: EnvPrefix | "" = "") =>
   Effect.gen(function* () {
     const env = yield* Environment
 
-    let envVars: readonly string[] = GITLAB_TOKEN_ENV_VARS
-    if (prefix !== undefined && prefix !== "") {
-      if (!ENV_PREFIX_PATTERN.test(prefix)) {
-        return undefined
-      }
-      envVars = PREFIXED_GITLAB_TOKEN_ENV_VARS.map((name) => `${prefix}${name}`)
-    }
+    const envVars =
+      prefix === ""
+        ? GITLAB_TOKEN_ENV_VARS
+        : PREFIXED_GITLAB_TOKEN_ENV_VARS.map((name) => `${prefix}${name}`)
 
     for (const envVar of envVars) {
       const token = yield* env.get(envVar)
@@ -141,7 +137,7 @@ export const readGlabTokenForHost = (
 export const mayAutoSendEnvToken = (
   target: string,
   env: Record<string, string | undefined>,
-  prefix = "",
+  prefix: EnvPrefix | "" = "",
 ): boolean => {
   const bound = envTokenHost(env, prefix)
   const parsed = tryNormalizeGitLabBaseUrl(target)

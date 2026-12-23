@@ -13,7 +13,7 @@ import {
 } from "../git/github-host.ts"
 import { orAbsent } from "../git/tolerantFields.ts"
 import { runGh } from "../vcs/forgeCli.ts"
-import { ENV_PREFIX_PATTERN } from "@runbooks/blocks-core/given"
+import type { EnvPrefix } from "@runbooks/blocks-core/given"
 import { isSafeShellWord, shellWord } from "../exec/blockEnv.ts"
 
 export const DEFAULT_GITHUB_OAUTH_CLIENT_ID = "Ov23liDbtds8EmGws3np"
@@ -39,13 +39,11 @@ export interface GitHubEnvCredential {
 const isSetEnvVar = (value: string | undefined): value is string =>
   value !== undefined && value.trim().length > 0
 
-/** The caller checked `prefix` against ENV_PREFIX_PATTERN; an invalid one gives no names. */
 export const githubEnvTokenVarsForHost = (
   host: string,
   env: Record<string, string | undefined>,
-  prefix = "",
+  prefix: EnvPrefix | "" = "",
 ): string[] => {
-  if (prefix !== "" && !ENV_PREFIX_PATTERN.test(prefix)) return []
   const target = tryNormalizeGitHubHost(host)
   if (!target) return []
   const bindings = githubEnvBindings(env, prefix)
@@ -61,7 +59,7 @@ export const githubEnvTokenVarsForHost = (
 export const githubEnvCredentialForHost = (
   host: string,
   env: Record<string, string | undefined>,
-  prefix = "",
+  prefix: EnvPrefix | "" = "",
 ): GitHubEnvCredential | undefined => {
   for (const envVar of githubEnvTokenVarsForHost(host, env, prefix)) {
     const token = env[envVar]
