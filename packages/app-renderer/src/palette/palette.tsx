@@ -1,6 +1,14 @@
 import { defaultFilter } from "cmdk"
 import { CheckIcon, type LucideIcon } from "lucide-react"
-import { type KeyboardEvent, type ReactNode, useState, useSyncExternalStore } from "react"
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react"
 import {
   CommandDialog,
   CommandGroup,
@@ -18,6 +26,7 @@ export function CommandPalette({ commands }: { readonly commands: WindowCommands
   const open = useSyncExternalStore(commands.palette.subscribe, commands.palette.get)
   const [openings, setOpenings] = useState({ open, count: 0 })
   if (openings.open !== open) setOpenings({ open, count: openings.count + (open ? 1 : 0) })
+  const pressRevealed = useRef(false)
   return (
     <CommandDialog
       key={openings.count}
@@ -26,6 +35,10 @@ export function CommandPalette({ commands }: { readonly commands: WindowCommands
       backdrop="palette-backdrop"
       showCloseButton={false}
       shouldFilter={false}
+      onKeyDownCapture={(event) => revealBeforeRunning(event, pressRevealed)}
+      onMouseDown={(event) => {
+        if (!(event.target instanceof HTMLInputElement)) event.preventDefault()
+      }}
       {...FIND_IGNORE}
       {...FIND_BAR_WAITS}
     >
@@ -33,6 +46,35 @@ export function CommandPalette({ commands }: { readonly commands: WindowCommands
     </CommandDialog>
   )
 }
+
+// cmdk runs the highlighted row on Enter even when the list is scrolled away from it.
+function revealBeforeRunning(event: KeyboardEvent<HTMLElement>, pressRevealed: RefObject<boolean>) {
+  if (event.key !== "Enter" || event.nativeEvent.isComposing) return
+  if (!event.repeat) pressRevealed.current = false
+  else if (pressRevealed.current) {
+    event.preventDefault()
+    event.stopPropagation()
+    return
+  }
+  const list = event.currentTarget.querySelector("[cmdk-list]")
+  const row = list?.querySelector(HIGHLIGHTED)
+  if (!list || !row) return
+  const shown = list.getBoundingClientRect()
+  const { top, bottom } = row.getBoundingClientRect()
+  if (top >= shown.top && bottom <= shown.bottom) return
+  const from = list.scrollTop
+  row.scrollIntoView({ block: "nearest" })
+  // A row taller than the list is never wholly shown, so it runs once there is nowhere to scroll.
+  if (list.scrollTop === from) return
+  pressRevealed.current = true
+  event.preventDefault()
+  event.stopPropagation()
+}
+
+const HIGHLIGHTED = '[cmdk-item][aria-selected="true"]'
+
+// Letters scattered through a row score lower, as can whole words typed without its punctuation.
+const MIN_SCORE = 0.05
 
 interface Row {
   readonly key: string
@@ -56,12 +98,15 @@ function rank<T>(
   key: (entry: T) => { readonly value: string; readonly keywords?: ReadonlyArray<string> },
 ): { readonly entries: ReadonlyArray<T>; readonly best: number } {
   if (search === "") return { entries, best: 1 }
+  const words = search.toLowerCase().split(/\s+/)
   const scored = entries
     .map((entry) => {
       const { value, keywords = [] } = key(entry)
-      return { entry, score: defaultFilter(value, search, [...keywords]) }
+      const texts = [value, ...keywords].map((text) => text.toLowerCase())
+      const hasWords = words.every((word) => texts.some((text) => text.includes(word)))
+      return { entry, score: defaultFilter(value, search, [...keywords]), hasWords }
     })
-    .filter(({ score }) => score > 0)
+    .filter(({ score, hasWords }) => score >= MIN_SCORE || (hasWords && score > 0))
     .sort((a, b) => b.score - a.score)
   return { entries: scored.map(({ entry }) => entry), best: scored[0]?.score ?? 0 }
 }
@@ -82,6 +127,43 @@ function PaletteBody({ commands }: { readonly commands: WindowCommands }) {
   const [query, setQuery] = useState("")
   const all = commands.commands({ ...commands.now(), settings, ...published })
   const search = query.trim()
+  const inputRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const list = listRef.current
+    const field = inputRef.current
+    if (list === null || field === null) return
+    const attribute = "aria-activedescendant"
+    const name = () => {
+      const row = list.querySelector(HIGHLIGHTED)
+      if (row === null) field.removeAttribute(attribute)
+      // Writing the id it holds would be observed again, without end.
+      else if (field.getAttribute(attribute) !== row.id) field.setAttribute(attribute, row.id)
+    }
+    const drawn = new MutationObserver(name)
+    drawn.observe(list, { subtree: true, childList: true, attributeFilter: ["aria-selected"] })
+    drawn.observe(field, { attributeFilter: [attribute] })
+    name()
+    return () => drawn.disconnect()
+  }, [])
+
+  // cmdk can leave no row highlighted. From the input, window listeners don't read it as scrolling.
+  useEffect(() => {
+    if (listRef.current?.querySelector(HIGHLIGHTED)) return
+    inputRef.current?.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }))
+  })
+
+  // A frame later, after cmdk's own scrolling.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const element = listRef.current
+      if (element === null) return
+      element.scrollTop = 0
+      element.querySelector(HIGHLIGHTED)?.scrollIntoView({ block: "nearest" })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [query, listing])
 
   const closeThen = (action: () => void) => {
     commands.setPalette(false)
@@ -195,12 +277,13 @@ function PaletteBody({ commands }: { readonly commands: WindowCommands }) {
   return (
     <>
       <CommandInput
+        ref={inputRef}
         placeholder={list?.label ?? "Type a command or search…"}
         value={query}
         onValueChange={setQuery}
         onKeyDown={onKeyDown}
       />
-      <CommandList>
+      <CommandList ref={listRef}>
         {list === undefined ? (
           <>
             {shownGroups.length === 0 && searchRows.length === 0 ? (

@@ -2,7 +2,10 @@ import { ChevronDown, ChevronUp, X } from "lucide-react"
 import { type MouseEvent, useEffect, useEffectEvent, useRef, useState } from "react"
 import { flushSync } from "react-dom"
 import { Button } from "@runbooks/ui/button"
-import { bindFindShortcuts, type FindCommand, onFindCommand } from "./commands.ts"
+import { ignoreHeldKey } from "../heldKey.ts"
+import { lendFocus } from "../lendFocus.ts"
+import { bindFindShortcuts, type FindCommand, keepFindOnPage, onFindCommand } from "./commands.ts"
+import { focusMatch, ifStillShown } from "./focusMatch.ts"
 import {
   clearHighlights,
   FIND_IGNORE,
@@ -71,16 +74,24 @@ export function FindBar() {
     scrollRangeIntoView(ranges[current]!, bar.current?.getBoundingClientRect())
   }
 
-  const close = () => {
+  const dismiss = () => {
     setOpen(false)
     clearHighlights()
     found.current = NOTHING
     setShown({ count: 0, current: -1 })
-    const back = returnFocus.current
     returnFocus.current = null
-    if (back?.isConnected && bar.current?.contains(document.activeElement)) {
-      back.focus({ preventScroll: true })
-    }
+  }
+
+  const close = () => {
+    const hadFocus = bar.current?.contains(document.activeElement) === true
+    const match = ifStillShown(found.current.ranges[found.current.current])
+    const back = returnFocus.current
+    dismiss()
+    if (!hadFocus) return
+    ignoreHeldKey()
+    const placed =
+      (match !== undefined && focusMatch(match)) || (back?.isConnected === true && lendFocus(back))
+    if (placed) keepFindOnPage()
   }
 
   const openBar = (text: string | undefined) => {
@@ -98,7 +109,7 @@ export function FindBar() {
     field.focus()
     field.select()
     if (document.activeElement !== field) {
-      close()
+      dismiss()
       return
     }
     const searched = text ?? (open ? undefined : query)
@@ -114,7 +125,7 @@ export function FindBar() {
   useEffect(() => bindFindShortcuts(/Mac/i.test(navigator.userAgent)), [])
 
   const onModal = useEffectEvent(() => {
-    if (bar.current !== null && coveredByModal(bar.current)) close()
+    if (bar.current !== null && coveredByModal(bar.current)) dismiss()
   })
   useEffect(() => {
     if (!open) return
@@ -179,7 +190,7 @@ export function FindBar() {
       className="find-bar"
       {...FIND_IGNORE}
       onKeyDown={(event) => {
-        if (event.key !== "Escape") return
+        if (event.key !== "Escape" || event.nativeEvent.isComposing) return
         event.preventDefault()
         close()
       }}

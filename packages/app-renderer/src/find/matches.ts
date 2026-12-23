@@ -9,7 +9,7 @@ export const FIND_IGNORE = { [IGNORE_ATTRIBUTE]: "" } as const
 
 const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "TEXTAREA", "SELECT"])
 
-const BLOCK_SELECTOR = [
+export const BLOCK_SELECTOR = [
   "address",
   "article",
   "aside",

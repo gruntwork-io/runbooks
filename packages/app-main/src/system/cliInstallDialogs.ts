@@ -1,4 +1,4 @@
-import type { Dialog, MessageBoxOptions } from "electron"
+import type { BrowserWindow, Dialog, MessageBoxOptions } from "electron"
 import { Effect } from "effect"
 import { CliInstaller } from "@runbooks/core/domain/system/cliInstaller"
 import { CliInstallError } from "@runbooks/core/errors"
@@ -6,6 +6,7 @@ import { errorMessage } from "@runbooks/core/errors/message"
 import {
   type CliHost,
   checkCliInstall as checkInstall,
+  hasCliToUninstall as hasCli,
   installCli as install,
   uninstallCli as uninstall,
 } from "./cliInstall.ts"
@@ -14,10 +15,12 @@ import type { MenuEntry } from "./menu.ts"
 export interface CliInstallDialogs {
   readonly host: CliHost
   readonly dialog: Pick<Dialog, "showErrorBox" | "showMessageBox">
+  readonly window: BrowserWindow
   readonly log: (line: string) => void
   readonly checkCliInstall?: typeof checkInstall
   readonly installCli?: typeof install
   readonly uninstallCli?: typeof uninstall
+  readonly hasCliToUninstall?: typeof hasCli
 }
 
 function failureOf(error: unknown): string | undefined {
@@ -73,8 +76,29 @@ export async function installCliWithDialog(dialogs: CliInstallDialogs): Promise<
   )
 }
 
+async function confirmsUninstall({ window, dialog, log }: CliInstallDialogs): Promise<boolean> {
+  const question = "Uninstall the runbooks command?"
+  try {
+    const { response } = await dialog.showMessageBox(window, {
+      type: "warning",
+      title: question,
+      message: question,
+      detail:
+        "Terminals and AI agents that use the runbooks command can't until you install it again. This app, your runbooks and your sessions stay as they are.",
+      buttons: ["Cancel", "Uninstall"],
+      defaultId: 0,
+      cancelId: 0,
+    })
+    return response === 1
+  } catch (error: unknown) {
+    log(`The CLI uninstall's question could not be shown: ${errorMessage(error)}`)
+    return false
+  }
+}
+
 export async function uninstallCliWithDialog(dialogs: CliInstallDialogs): Promise<void> {
-  const { host, uninstallCli = uninstall } = dialogs
+  const { host, uninstallCli = uninstall, hasCliToUninstall = hasCli } = dialogs
+  if (hasCliToUninstall(host) && !(await confirmsUninstall(dialogs))) return
   try {
     const { removed } = await uninstallCli(host)
     if (!removed) {
@@ -156,7 +180,7 @@ export function cliActions(dialogs: CliInstallDialogs): {
 }
 
 export const INSTALL_CLI = "Install 'runbooks' command in PATH"
-export const UNINSTALL_CLI = "Uninstall 'runbooks' command from PATH"
+export const UNINSTALL_CLI = "Uninstall 'runbooks' command from PATH…"
 
 export function cliMenu(platform: NodeJS.Platform, actions: CliActions): MenuEntry[] {
   const items = [

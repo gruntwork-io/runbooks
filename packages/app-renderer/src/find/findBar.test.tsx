@@ -165,7 +165,7 @@ describe("the find bar", () => {
     }
   })
 
-  it("closes on Escape, taking the highlights away and giving focus back", async () => {
+  it("closes on Escape, taking the highlights away and putting the focus on the match", async () => {
     renderPage()
     const run = screen.getByRole("button", { name: "Run" })
     run.focus()
@@ -176,6 +176,23 @@ describe("the find bar", () => {
 
     expect(barDrawn()).toBe(false)
     expect(registry.size).toBe(0)
+    expect(document.activeElement).toBe(screen.getByText("alpha one"))
+  })
+
+  it.each([
+    ["nothing matches", "zzz"],
+    ["the field is empty", ""],
+  ])("gives the focus back where it was when %s", async (_, text) => {
+    renderPage()
+    const run = screen.getByRole("button", { name: "Run" })
+    run.focus()
+    await ask("open")
+    type("alpha")
+    type(text)
+
+    fireEvent.keyDown(input(), { key: "Escape" })
+
+    expect(barDrawn()).toBe(false)
     expect(document.activeElement).toBe(run)
   })
 
@@ -186,6 +203,7 @@ describe("the find bar", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close find bar" }))
     expect(barDrawn()).toBe(false)
     expect(registry.size).toBe(0)
+    expect(document.activeElement).toBe(screen.getByText("alpha one"))
   })
 
   it("opens again on the last query, selected, and searches it again", async () => {
@@ -246,6 +264,213 @@ describe("the find bar", () => {
   })
 })
 
+describe("where closing the find bar leaves the focus", () => {
+  function renderPlaces() {
+    return render(
+      <>
+        <button type="button">Before</button>
+        <h2>heading words</h2>
+        <ul>
+          <li>item words</li>
+        </ul>
+        <p data-testid="middle">
+          <a href="#first">first</a>
+          <button type="button" disabled>
+            off
+          </button>
+          <button type="button" tabIndex={-1}>
+            skipped
+          </button>
+          middle words <a href="#last">last link</a> tail
+        </p>
+        <p data-testid="off">
+          <button type="button" disabled>
+            disabled words
+          </button>
+        </p>
+        <pre data-testid="code">
+          <code>
+            <span>code words</span>
+          </code>
+        </pre>
+        <p tabIndex={0}>owned words</p>
+        <FindBar />
+      </>,
+    )
+  }
+
+  async function closeOn(text: string): Promise<HTMLElement> {
+    await ask("open")
+    type(text)
+    fireEvent.keyDown(input(), { key: "Escape" })
+    return document.activeElement as HTMLElement
+  }
+
+  const button = (name: string) => screen.getByRole("button", { name })
+  const link = (name: string) => screen.getByRole("link", { name })
+  const tab = (init: KeyboardEventInit = {}) =>
+    fireEvent.keyDown(document.activeElement!, { key: "Tab", ...init })
+
+  it("goes to the control that holds the match, else the smallest text block around it", async () => {
+    renderPlaces()
+    expect(await closeOn("last link")).toBe(link("last link"))
+    expect(await closeOn("Before")).toBe(button("Before"))
+    expect(await closeOn("heading words")).toBe(screen.getByRole("heading"))
+    expect(await closeOn("item words")).toBe(screen.getByRole("listitem"))
+    expect(await closeOn("code words")).toBe(screen.getByTestId("code"))
+    expect(await closeOn("link tail")).toBe(screen.getByTestId("middle"))
+  })
+
+  it("goes to the text block around a control that is off", async () => {
+    renderPlaces()
+    expect(await closeOn("disabled words")).toBe(screen.getByTestId("off"))
+  })
+
+  it("goes to the current match, not the first", async () => {
+    renderPage()
+    await ask("open")
+    type("alpha")
+    fireEvent.keyDown(input(), { key: "Enter" })
+    fireEvent.keyDown(input(), { key: "Escape" })
+    expect(document.activeElement).toBe(screen.getByText("alpha two"))
+  })
+
+  it("lends a text block its tabindex until the focus leaves, and leaves an element its own", async () => {
+    renderPlaces()
+    const item = await closeOn("item words")
+    expect(item.getAttribute("tabindex")).toBe("-1")
+    fireEvent.blur(item)
+    expect(item.getAttribute("tabindex")).toBe("-1")
+    button("Before").focus()
+    expect(item.hasAttribute("tabindex")).toBe(false)
+
+    const owned = await closeOn("owned words")
+    expect(owned).toBe(screen.getByText("owned words"))
+    button("Before").focus()
+    expect(owned.getAttribute("tabindex")).toBe("0")
+  })
+
+  it("lends the tabindex again when nothing matches after a close on a text block", async () => {
+    renderPlaces()
+    const item = await closeOn("item words")
+    expect(await closeOn("zzz")).toBe(item)
+    button("Before").focus()
+    expect(item.hasAttribute("tabindex")).toBe(false)
+  })
+
+  it("tabs from the match, past the controls before it in the same block", async () => {
+    renderPlaces()
+    await closeOn("middle words")
+    expect(tab()).toBe(true)
+    expect(document.activeElement).toBe(link("first"))
+
+    await closeOn("middle words")
+    expect(tab({ shiftKey: true })).toBe(false)
+    expect(document.activeElement).toBe(link("first"))
+  })
+
+  it("leaves Tab to the browser with a modifier, once another took it, and with no control before the match", async () => {
+    renderPlaces()
+    const middle = await closeOn("middle words")
+    for (const key of ["ctrlKey", "altKey", "metaKey"]) expect(tab({ [key]: true })).toBe(true)
+    expect(document.activeElement).toBe(middle)
+
+    const taken = (event: Event) => event.preventDefault()
+    document.addEventListener("keydown", taken, true)
+    try {
+      tab()
+    } finally {
+      document.removeEventListener("keydown", taken, true)
+    }
+    expect(document.activeElement).toBe(middle)
+
+    const item = await closeOn("item words")
+    expect(tab()).toBe(true)
+    expect(tab({ shiftKey: true })).toBe(true)
+    expect(document.activeElement).toBe(item)
+  })
+
+  it("leaves Tab to the browser in a block the focus left and came back to", async () => {
+    renderPlaces()
+    const middle = await closeOn("middle words")
+    button("Before").focus()
+    middle.tabIndex = -1
+    middle.focus()
+    expect(tab({ shiftKey: true })).toBe(true)
+    expect(document.activeElement).toBe(middle)
+  })
+
+  it("gives the focus back when the match's text is gone", async () => {
+    renderPlaces()
+    button("Before").focus()
+    await ask("open")
+    type("item words")
+    screen.getByRole("listitem").textContent = ""
+    fireEvent.keyDown(input(), { key: "Escape" })
+    expect(document.activeElement).toBe(button("Before"))
+  })
+
+  const closers = [
+    [
+      "Enter on its button",
+      () => {
+        const close = screen.getByRole("button", { name: "Close find bar" })
+        close.focus()
+        fireEvent.keyDown(close, { key: "Enter" })
+        fireEvent.click(close)
+      },
+    ],
+    ["Escape", () => fireEvent.keyDown(input(), { key: "Escape" })],
+  ] as const
+  const press = (init: KeyboardEventInit) => fireEvent.keyDown(document.activeElement!, init)
+
+  describe.each(closers)("closed with %s", (_name, close) => {
+    it.each([
+      ["the match", "item words"],
+      ["what had the focus", "zzz"],
+    ])("lets no repeat of the held key reach %s", async (_, text) => {
+      renderPlaces()
+      button("Before").focus()
+      await ask("open")
+      type(text)
+      close()
+      expect(document.activeElement).toBe(
+        text === "zzz" ? button("Before") : screen.getByRole("listitem"),
+      )
+
+      const reached: string[] = []
+      const hear = (event: KeyboardEvent) => reached.push(event.key)
+      document.addEventListener("keydown", hear, true)
+      try {
+        for (const key of ["Enter", "Escape", " "]) expect(press({ key, repeat: true })).toBe(false)
+        expect(reached).toEqual([])
+      } finally {
+        document.removeEventListener("keydown", hear, true)
+      }
+      press({ key: "Enter" })
+    })
+  })
+
+  it("stays open on an Escape that is composing text", async () => {
+    renderPlaces()
+    await ask("open")
+    type("item words")
+    fireEvent.keyDown(input(), { key: "Escape", isComposing: true })
+    expect(barDrawn()).toBe(true)
+    expect(document.activeElement).toBe(input())
+  })
+
+  it("stays where the person went while it was open", async () => {
+    renderPlaces()
+    await ask("open")
+    type("item words")
+    button("Before").focus()
+    fireEvent.click(button("Close find bar"))
+    expect(barDrawn()).toBe(false)
+    expect(document.activeElement).toBe(button("Before"))
+  })
+})
+
 describe("the find bar and what is over the page", () => {
   function Page({ waits = false }: { readonly waits?: boolean }) {
     const [open, setOpen] = useState(false)
@@ -285,6 +510,8 @@ describe("the find bar and what is over the page", () => {
 
     await waitFor(() => expect(barDrawn()).toBe(false))
     expect(registry.size).toBe(0)
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close" }))
+    expect(document.querySelectorAll("[tabindex]")).toHaveLength(0)
   })
 
   it("waits out a modal dialog marked FIND_BAR_WAITS, such as the command palette", async () => {
@@ -407,6 +634,108 @@ describe("a part of the page with a search of its own", () => {
     await ask("open")
     expect(barDrawn()).toBe(true)
     expect(logs.taken).toEqual([])
+  })
+
+  const logRegion = () => screen.getByRole("region", { name: "Log output" })
+
+  async function closeOnTheLog(): Promise<HTMLElement> {
+    await ask("open")
+    type("logs")
+    fireEvent.keyDown(input(), { key: "Escape" })
+    expect(document.activeElement).toBe(logRegion())
+    return logRegion()
+  }
+
+  it.each(["open", "next", "previous"] as const)(
+    "leaves %s to the find bar while the focus is where closing it left it, on a match in that part",
+    async (action) => {
+      const logs = withLogs()
+      try {
+        renderWithLogs()
+        await closeOnTheLog()
+
+        await ask(action)
+
+        expect(logs.taken).toEqual([])
+        expect(input().value).toBe("logs")
+      } finally {
+        logs.stop()
+      }
+    },
+  )
+
+  it.each(["open", "next", "previous"] as const)(
+    "leaves %s to the find bar after No results, with the focus back in that part",
+    async (action) => {
+      const logs = withLogs()
+      try {
+        renderWithLogs()
+        logRegion().focus()
+        await act(async () => {
+          findInPage()
+        })
+        type("zzz")
+        fireEvent.keyDown(input(), { key: "Escape" })
+        expect(document.activeElement).toBe(logRegion())
+
+        await ask(action)
+
+        expect(logs.taken).toEqual([])
+        expect(input().value).toBe("zzz")
+      } finally {
+        logs.stop()
+      }
+    },
+  )
+
+  it("takes them again once the pointer is pressed in it, though it keeps the focus", async () => {
+    const logs = withLogs()
+    try {
+      renderWithLogs()
+      const log = await closeOnTheLog()
+
+      fireEvent.pointerDown(log)
+      await ask("next")
+
+      expect(document.activeElement).toBe(log)
+      expect(logs.taken).toEqual(["next"])
+    } finally {
+      logs.stop()
+    }
+  })
+
+  it("takes them again once the focus has left it, also after it comes back", async () => {
+    const logs = withLogs()
+    try {
+      renderWithLogs()
+      const log = await closeOnTheLog()
+
+      log.blur()
+      log.focus()
+      await ask("previous")
+
+      expect(logs.taken).toEqual(["previous"])
+    } finally {
+      logs.stop()
+    }
+  })
+
+  it("leaves them to the find bar through a switch to another window and back", async () => {
+    const logs = withLogs()
+    try {
+      renderWithLogs()
+      const log = await closeOnTheLog()
+
+      // A window that loses the focus blurs the element, which the page keeps as its focus.
+      fireEvent.blur(log)
+      fireEvent.focus(log)
+      await ask("open")
+
+      expect(logs.taken).toEqual([])
+      expect(barDrawn()).toBe(true)
+    } finally {
+      logs.stop()
+    }
   })
 
   it("never gets the palette's find in page, which opens the find bar wherever focus is", async () => {

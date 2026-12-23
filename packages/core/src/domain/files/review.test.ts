@@ -183,3 +183,67 @@ describe("reviewing files", () => {
     expect(again.reviewed.get("a.txt")).toEqual({ hash: hashOf(next), text: next })
   })
 })
+
+describe("the lines a file changed by, between one marking and the next", () => {
+  const linesOf = (marked: ReturnType<typeof mark>, at: number) => {
+    const review = marked.generated.files[at]?.review
+    return review?._tag === "Modified" ? review.lines : undefined
+  }
+  const was = [text("a.txt", "a\n1\n"), text("b.txt", "b\n1\n")]
+  const now = [text("a.txt", "a\n2\n"), text("b.txt", "b\n2\n")]
+  const first = mark(reviewedAll(was), now)
+
+  it("are not worked out again while the file and the version reviewed hold still", () => {
+    const second = mark(first.state, now)
+    expect(linesOf(first, 0)).toBeDefined()
+    expect(linesOf(second, 0)).toBe(linesOf(first, 0)!)
+    expect(linesOf(second, 1)).toBe(linesOf(first, 1)!)
+  })
+
+  it("are worked out again for a file that changed, its size the same, and kept for the others", () => {
+    const next = mark(first.state, [text("a.txt", "3\n2\n"), now[1]!])
+    expect(linesOf(next, 0)?.changed).toEqual([{ from: 1, to: 2 }])
+    expect(linesOf(next, 1)).toBe(linesOf(first, 1)!)
+    expect(next.state.diffs.size).toBe(2)
+  })
+
+  it("are worked out again once another version is reviewed", () => {
+    const reviewed = reviewFiles(first.state, [{ path: "a.txt", hash: now[0]!.hash! }])
+    const next = mark(reviewed, [text("a.txt", "a\n2\n3\n"), now[1]!])
+    expect(linesOf(next, 0)).toEqual({
+      additions: 1,
+      deletions: 0,
+      changed: [{ from: 3, to: 3 }],
+      removedBefore: [],
+    })
+    expect(linesOf(next, 1)).toBe(linesOf(first, 1)!)
+  })
+
+  it("are each file's own where two hold the same text now and held different ones when reviewed", () => {
+    const state = reviewedAll([text("a.txt", "x\n"), text("b.txt", "x\ny\n")])
+    const same = [text("a.txt", "x\ny\nz\n"), text("b.txt", "x\ny\nz\n")]
+    const shown = mark(state, same)
+    expect(linesOf(shown, 0)?.changed).toEqual([{ from: 2, to: 3 }])
+    expect(linesOf(shown, 1)?.changed).toEqual([{ from: 3, to: 3 }])
+    expect(linesOf(mark(shown.state, same), 1)).toBe(linesOf(shown, 1)!)
+  })
+
+  it("are shown for a file whose text was not read, once it is, with the same hash", () => {
+    const skipped: GeneratedFile = {
+      path: "a.txt",
+      size: 4,
+      content: { _tag: "Skipped" },
+      hash: now[0]!.hash!,
+    }
+    const unread = mark(reviewedAll(was), [skipped])
+    expect(unread.generated.files[0]?.review).toEqual({ _tag: "Modified" })
+    expect(linesOf(mark(unread.state, [now[0]!]), 0)).toEqual(linesOf(first, 0)!)
+  })
+
+  it("are dropped once the file is reviewed, or gone", () => {
+    const reviewed = reviewFiles(first.state, [{ path: "a.txt", hash: now[0]!.hash! }])
+    expect(mark(reviewed, now).state.diffs.size).toBe(1)
+    expect(mark(first.state, [now[0]!]).state.diffs.size).toBe(1)
+    expect(mark(first.state, []).state.diffs.size).toBe(0)
+  })
+})

@@ -17,9 +17,10 @@ export interface Seen {
 export interface ReviewState {
   readonly reviewed: ReadonlyMap<string, Seen>
   readonly given: ReadonlyMap<string, Seen>
+  readonly diffs: ReadonlyMap<string, ReviewLines>
 }
 
-export const emptyReview: ReviewState = { reviewed: new Map(), given: new Map() }
+export const emptyReview: ReviewState = { reviewed: new Map(), given: new Map(), diffs: new Map() }
 
 export const MAX_REVIEWED_CHARS = LIMITS.maxGeneratedChars
 
@@ -49,11 +50,15 @@ export const reviewLines = (before: string, after: string): ReviewLines => {
   return { additions, deletions, changed, removedBefore }
 }
 
-const reviewOf = (file: GeneratedFile, reviewed: Seen | undefined): GeneratedReview | undefined => {
+const reviewOf = (
+  file: GeneratedFile,
+  reviewed: Seen | undefined,
+  linesOf: typeof reviewLines,
+): GeneratedReview | undefined => {
   if (reviewed === undefined) return { _tag: "Added" }
   if (file.hash === undefined || reviewed.hash === file.hash) return undefined
   if (reviewed.text === undefined || file.content._tag !== "Text") return { _tag: "Modified" }
-  const lines = reviewLines(reviewed.text, file.content.text)
+  const lines = linesOf(reviewed.text, file.content.text)
   return lines.additions === 0 && lines.deletions === 0 ? undefined : { _tag: "Modified", lines }
 }
 
@@ -61,8 +66,16 @@ export const markGenerated = (
   state: ReviewState,
   generated: GeneratedFiles,
 ): { readonly generated: GeneratedFiles; readonly state: ReviewState } => {
+  const diffs = new Map<string, ReviewLines>()
   const files = generated.files.map((file): GeneratedFile => {
-    const review = reviewOf(file, state.reviewed.get(file.path))
+    const reviewed = state.reviewed.get(file.path)
+    const review = reviewOf(file, reviewed, (before, after) => {
+      if (reviewed?.hash === undefined || file.hash === undefined) return reviewLines(before, after)
+      const key = `${reviewed.hash} ${file.hash}`
+      const lines = diffs.get(key) ?? state.diffs.get(key) ?? reviewLines(before, after)
+      diffs.set(key, lines)
+      return lines
+    })
     return review === undefined ? file : { ...file, review }
   })
   const given = new Map(
@@ -78,7 +91,7 @@ export const markGenerated = (
     generated.truncated === true
       ? state.reviewed
       : new Map(Array.from(state.reviewed).filter(([path]) => given.has(path)))
-  return { generated: { ...generated, files }, state: { reviewed, given } }
+  return { generated: { ...generated, files }, state: { reviewed, given, diffs } }
 }
 
 const textOf = (seen: Seen | undefined) => seen?.text?.length ?? 0
