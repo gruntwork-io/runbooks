@@ -39,6 +39,8 @@ import { Markdown } from "./markdown.tsx"
 import type { PathBrowse, Picked } from "./pickPath.ts"
 import type { Previewed } from "./previewMarkdown.ts"
 import { ScriptText } from "./scriptText.tsx"
+import type { SuggestAsk, Suggested } from "./suggest.ts"
+import { SuggestInput, type Suggesting } from "./suggestInput.tsx"
 import { ValueNote } from "./valueNote.tsx"
 import { WriteAndPreview } from "./writeAndPreview.tsx"
 
@@ -129,6 +131,11 @@ function settled(
 }
 
 const BLOCK_ACTIONS = ".block-actions"
+
+type Suggest = (ask: SuggestAsk) => Effect.Effect<Suggested>
+
+const suggests = (field: FieldView): boolean =>
+  field.type === "string" && field.suggest !== undefined
 
 type Section = NonNullable<Extract<BlockView, { readonly class: "form" }>["sections"]>[number]
 
@@ -271,6 +278,7 @@ export function FormView({
   enter,
   pick,
   preview,
+  suggest,
   runbook,
   session,
   onPage,
@@ -286,6 +294,7 @@ export function FormView({
   ) => Effect.Effect<SetValuesResult["sequence"]>
   readonly pick: (browse: PathBrowse) => Effect.Effect<Picked>
   readonly preview: (text: string) => Effect.Effect<Previewed>
+  readonly suggest?: Suggest | undefined
   readonly runbook: string
   readonly session: string
   readonly onPage: ReadonlySet<string>
@@ -375,6 +384,7 @@ export function FormView({
         onLeave={() => onLeave(field.name)}
         pick={pick}
         preview={preview}
+        suggest={suggest}
         runbook={runbook}
         session={session}
       />
@@ -461,6 +471,7 @@ interface ControlProps<Field extends FieldView = FieldView> {
   readonly onPage: ReadonlySet<string>
   readonly options?: ReadonlyArray<string>
   readonly placeholder?: string
+  readonly suggesting?: Suggesting | undefined
 }
 
 function readOnlyMark(readOnly: NonNullable<FieldView["readOnly"]>): string {
@@ -488,13 +499,15 @@ function FormField({
   onLeave,
   pick,
   preview,
+  suggest,
   runbook,
   session,
-}: Omit<ControlProps, "id" | "labelId" | "options" | "placeholder"> & {
+}: Omit<ControlProps, "id" | "labelId" | "options" | "placeholder" | "suggesting"> & {
   readonly onReset: (() => void) | undefined
   readonly onLeave: () => void
   readonly pick: (browse: PathBrowse) => Effect.Effect<Picked>
   readonly preview: (text: string) => Effect.Effect<Previewed>
+  readonly suggest: Suggest | undefined
   readonly runbook: string
   readonly session: string
 }) {
@@ -538,6 +551,13 @@ function FormField({
         onPage={onPage}
       />
     )
+  const suggesting =
+    suggest === undefined || isReadOnly(field) || !suggests(field)
+      ? undefined
+      : {
+          name: named,
+          ask: (query: string) => suggest({ field: field.name, query, refresh: false }),
+        }
   const box = waiting ?? (
     <Control
       id={id}
@@ -547,6 +567,7 @@ function FormField({
       onChange={onChange}
       onPart={onPart}
       onPage={onPage}
+      suggesting={suggesting}
       {...(field.type === "list" && options !== undefined ? { options } : {})}
       {...(field.type === "list" && placeholder !== undefined ? { placeholder } : {})}
     />
@@ -760,34 +781,46 @@ function Control(props: ControlProps) {
     onChange(text)
   }
   switch (field.type) {
-    case "string":
-      return field.multiline === true ? (
-        <textarea
-          id={id}
-          value={textOf(value)}
-          placeholder={
-            field.placeholder === undefined ? undefined : markedInvisible(field.placeholder)
-          }
-          rows={6}
+    case "string": {
+      if (field.multiline === true)
+        return (
+          <textarea
+            id={id}
+            value={textOf(value)}
+            placeholder={
+              field.placeholder === undefined ? undefined : markedInvisible(field.placeholder)
+            }
+            rows={6}
+            disabled={disabled}
+            aria-invalid={invalid}
+            onChange={(event) => typed(event.target.value)}
+            onBlur={() => setTyping(false)}
+          />
+        )
+      const box = {
+        id,
+        value: textOf(value),
+        placeholder: field.placeholder === undefined ? undefined : markedOneLine(field.placeholder),
+        "aria-invalid": invalid,
+        onBlur: () => setTyping(false),
+      }
+      return props.suggesting === undefined ? (
+        <input
+          {...box}
+          type="text"
           disabled={disabled}
-          aria-invalid={invalid}
           onChange={(event) => typed(event.target.value)}
-          onBlur={() => setTyping(false)}
         />
       ) : (
-        <input
-          type="text"
-          id={id}
-          value={textOf(value)}
-          placeholder={
-            field.placeholder === undefined ? undefined : markedOneLine(field.placeholder)
-          }
-          disabled={disabled}
-          aria-invalid={invalid}
-          onChange={(event) => typed(event.target.value)}
-          onBlur={() => setTyping(false)}
+        <SuggestInput
+          {...box}
+          suggesting={props.suggesting}
+          chosen={[value]}
+          onText={typed}
+          onPick={typed}
         />
       )
+    }
     case "int":
     case "float":
       return (
