@@ -1,7 +1,18 @@
 import { describe, expect, it } from "bun:test"
-import { DateTime, Deferred, Effect, Fiber, Layer, Option, Redacted, Schema, Stream } from "effect"
+import {
+  DateTime,
+  Deferred,
+  Effect,
+  Fiber,
+  Layer,
+  Option,
+  Redacted,
+  Result,
+  Schema,
+  Stream,
+} from "effect"
 import { TestClock } from "effect/testing"
-import { BlockId, defineTask, type TaskEvent } from "@runbooks/blocks-core/contract"
+import { BlockId, defineTask, type Question, type TaskEvent } from "@runbooks/blocks-core/contract"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
@@ -17,7 +28,7 @@ import { SettingsStore } from "./settings.ts"
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
 
-type Place = "folder" | "settings" | "question" | "render"
+type Place = "folder" | "settings" | "question" | "render" | "run"
 
 const gates = new Map<Place, Deferred.Deferred<void>>()
 let held = false
@@ -33,6 +44,7 @@ const through = (place: Place) =>
   })
 
 const renderedInto: string[] = []
+let startFails = false
 
 const writer = defineTask({
   name: "Writer",
@@ -45,6 +57,10 @@ const writer = defineTask({
   provides: ["run"],
   effects: ["files", "process"],
   outputs: () => ({}),
+  writtenNames: () => {
+    if (startFails) throw new Error("a bug in the block")
+    return Result.succeed([])
+  },
   paths: () => ({ output: { root: "generated" as const, path: "." } }),
   renderOutput: (_p, reads, into) =>
     Effect.gen(function* () {
@@ -67,6 +83,7 @@ const writer = defineTask({
         const fs = yield* FileSystem
         const { rendered } = input
         if (rendered === undefined) return yield* Effect.die("A Writer's run is given its render.")
+        yield* through("run")
         const events: TaskEvent<never>[] = []
         for (const at of rendered.files) {
           const to = `${input.paths.output}/${at}`
@@ -79,12 +96,14 @@ const writer = defineTask({
   instruction: () => [],
 })
 
+let asks: Question<"go"> | undefined
+
 const asking = defineTask({
   ...writer,
   name: "Asking",
   question: {
     choices: [{ key: "go", label: "Go", does: "goes on" }],
-    ask: () => Effect.as(through("question"), Option.none()),
+    ask: () => Effect.as(through("question"), Option.fromUndefinedOr(asks)),
   },
 })
 
@@ -199,6 +218,8 @@ const withEngine = <A, E>(
 ): Promise<A> => {
   gates.clear()
   held = false
+  asks = undefined
+  startFails = false
   renderedInto.length = 0
   account.user = "one"
   account.expiresAt = WARNING + RENEWS_AT
@@ -566,4 +587,60 @@ describe("an accept of next files that comes after the render was let go", () =>
       )
     })
   }
+})
+
+describe("the render an accept takes", () => {
+  for (const who of WHO)
+    it(`is what is written, and is there until the run ends: ${who.name}`, async () => {
+      await withEngine(
+        Effect.gen(function* () {
+          const rb = yield* changed
+          const made = renderedInto.length
+          const slow = yield* Deferred.make<void>()
+          const press = yield* who.press(rb)
+          gates.set("run", slow)
+          const pressed = yield* Effect.forkChild(press)
+          yield* settle
+          expect(yield* rb.renders).toEqual(renderedInto.slice(made - 1, made))
+          expect(renderedInto.length).toBe(made)
+          yield* Deferred.succeed(slow, undefined)
+          yield* Fiber.join(pressed)
+          yield* settle
+          expect(yield* rb.onDisk).toEqual(who.accepted)
+        }),
+      )
+    })
+
+  for (const who of WHO)
+    it(`is let go when the run can't start: ${who.name}`, async () => {
+      await withEngine(
+        Effect.gen(function* () {
+          const rb = yield* changed
+          const press = yield* who.press(rb)
+          expect(yield* rb.renders).toHaveLength(1)
+          startFails = true
+          yield* Effect.exit(press)
+          yield* settle
+          expect(yield* rb.renders).toEqual([])
+          expect(yield* rb.onDisk).toEqual(BEFORE)
+        }),
+      )
+    })
+
+  it("stays held when an approval is withdrawn for the question its run now asks", async () => {
+    await withEngine(
+      Effect.gen(function* () {
+        const rb = yield* changed
+        const approve = yield* APPROVED.press(rb)
+        asks = { subject: "s", heading: "Sure?", message: "Sure?", choices: ["go"] }
+        yield* approve
+        yield* settle
+        yield* APPROVED.refused(rb, undefined)
+        const next = yield* rb.nextFiles
+        expect(next._tag === "Success" ? next.success.version : next).toBe(rb.version)
+        expect(yield* rb.onDisk).toEqual(BEFORE)
+      }),
+      "Asking",
+    )
+  })
 })
