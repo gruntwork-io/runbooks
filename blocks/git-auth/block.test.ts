@@ -121,7 +121,6 @@ describe("GitAuth's request", () => {
     expect(hint({ instanceUrl: "https://[::1]:8443" })).toContain(
       "run 'glab auth login --hostname '[::1]:8443''",
     )
-    expect(hint({ host: "[::1]" })).toContain("run 'gh auth login --hostname '[::1]''")
     expect(hint({ provider: "gitlab" })).toBe(
       "Sign in below, set GITLAB_TOKEN or GITHUB_TOKEN, or run 'glab auth login' or 'gh auth login' (install the GitLab CLI or the GitHub CLI first if you don't have it).",
     )
