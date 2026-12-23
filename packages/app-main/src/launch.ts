@@ -4,16 +4,17 @@ import type { RpcClientError, RpcServer } from "effect/rpc"
 import { cutText } from "@runbooks/core/cut-text"
 import type { ConfigError } from "@runbooks/core/document/configError"
 import { cleanedError } from "@runbooks/core/document/foundErrors"
-import { sameProblem } from "@runbooks/core/document/issueGroups"
 import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
 import type { FileNotFoundError, FileReadError, RemoteSourceError } from "@runbooks/core/errors"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
+  eachOnce,
   type EngineServed,
   type Forbidden,
   markedOneLine,
   type NotOpenedReason,
+  runbookNameOf,
   type RunbookUnreadable,
   type SessionBusy,
   type SessionId,
@@ -21,6 +22,7 @@ import {
   shownSession,
   tallyProblems,
   type UnknownSession,
+  unreadableReason,
   type WatchMode,
 } from "@runbooks/core/protocol"
 import { RemoteRunbooks } from "@runbooks/core/domain/system/remoteRunbooks"
@@ -259,16 +261,7 @@ const failureOf = (failure: LaunchFailure): NotOpened => {
     case "RemoteSourceError":
       return failed(failure.url, failure.message, { _tag: "Remote", message: failure.message })
     case "RunbookUnreadable":
-      return failed(
-        failure.path,
-        failure.message,
-        failure.missing === true
-          ? { _tag: "Missing" }
-          : failure.said === undefined
-            ? { _tag: "Failed", message: failure.message }
-            : { _tag: "Unreadable", message: failure.said },
-        failure.path,
-      )
+      return failed(failure.path, failure.message, unreadableReason(failure), failure.path)
     case "UnknownSession":
       return failed("the session", "it is no longer saved.", { _tag: "NotSaved" })
     case "SessionBusy":
@@ -315,9 +308,6 @@ const lastPart = (url: string): string => {
   return address.replace(/\/+$/, "").split("/").at(-1) ?? ""
 }
 
-const nameOfPath = (from: string): string =>
-  path.basename(from) === RUNBOOK_FILE ? path.basename(path.dirname(from)) : path.basename(from)
-
 const NO_RETRY: ReadonlySet<NotOpenedReason["_tag"]> = new Set([
   "NotARunbook",
   "UnknownFolder",
@@ -336,9 +326,11 @@ const partsOf = (launch: Launch, notOpened: NotOpened): NotOpenedNotice => {
       given === undefined ? text : text.replaceAll(given, redactSourceCredentials(given)),
     )
   const rows = (errors: readonly [ConfigError, ...ConfigError[]]) => {
-    const unique = new Map(errors.map((error) => [sameProblem(error), error]))
-    const listed = [...unique.values()].map((error) => cleanedError(error, clean))
-    return listed as [ConfigError, ...ConfigError[]]
+    const [first, ...others] = eachOnce(errors)
+    return [
+      cleanedError(first, clean),
+      ...others.map((error) => cleanedError(error, clean)),
+    ] as const
   }
   const reason: NotOpenedReason =
     notOpened._tag === "Refused"
@@ -357,7 +349,7 @@ const partsOf = (launch: Launch, notOpened: NotOpened): NotOpenedNotice => {
   const name =
     shownFrom === undefined || gone
       ? undefined
-      : (url === undefined ? nameOfPath(shownFrom) : lastPart(shownFrom)) || shownFrom
+      : (url === undefined ? runbookNameOf(shownFrom) : lastPart(shownFrom)) || shownFrom
   const files = launch.dropped?.files ?? 1
   return {
     _tag: "NotOpened",

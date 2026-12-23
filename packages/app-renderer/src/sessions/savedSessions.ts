@@ -1,6 +1,7 @@
 import { type Duration, Effect } from "effect"
 import type {
   EngineClient,
+  NotOpenedReason,
   OpenResult,
   Origin,
   ResumeResult,
@@ -14,12 +15,16 @@ import type {
   ShellPlatform,
 } from "@runbooks/core/protocol"
 import {
+  eachOnce,
   markedInvisible,
   markedOneLine,
   runbookNameOf,
   scriptRunningIn,
+  tallyProblems,
+  unreadableReason,
 } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
+import type { NotOpened } from "../system/cannotOpen.tsx"
 import { hostPlatform } from "../system/pathCopying.ts"
 
 export interface RunbookSessions {
@@ -111,6 +116,8 @@ export function focusAfterDelete(
 export interface Said {
   readonly _tag: "Said"
   readonly message: string
+  /** Set where the runbook itself is why, for the dialog that lists its errors. */
+  readonly notOpened?: NotOpened
 }
 
 const said = (message: string): Said => ({ _tag: "Said", message })
@@ -177,11 +184,17 @@ export interface Switched {
   readonly session: SessionId
 }
 
-const opened = (result: OpenResult, so: string): Switched | Said => {
-  if (result._tag === "Opened") return { _tag: "Switched", session: result.session.session }
-  const errors = result.errors.map((error) => markedInvisible(error.message)).join(" ")
-  return said(`The runbook has errors${so}: ${errors}`)
-}
+type Invalid = Extract<OpenResult, { readonly _tag: "Invalid" }>
+
+const hasErrors = ({ errors }: Invalid, so: string) =>
+  said(
+    `The runbook has errors${so}: ${errors.map((error) => markedInvisible(error.message)).join(" ")}`,
+  )
+
+const opened = (result: OpenResult, so: string): Switched | Said =>
+  result._tag === "Opened"
+    ? { _tag: "Switched", session: result.session.session }
+    : hasErrors(result, so)
 
 const unreadable = (error: RunbookUnreadable, so: string) =>
   said(
@@ -201,17 +214,36 @@ export const resuming = (
   replacing: Shown | undefined,
 ): Effect.Effect<Switched | Said> => {
   const so = `, so ${target.name} can't be opened`
+  const because = (reason: NotOpenedReason): { readonly notOpened: NotOpened } => ({
+    notOpened: {
+      _tag: "NotOpened",
+      name: runbookNameOf(target.path),
+      from: target.path,
+      runbook: target.path,
+      reason,
+      retry: "offered",
+    },
+  })
   return engine
     .ResumeSession({
       session: target.session,
       ...(replacing === undefined ? {} : { replacing: replacing.session }),
     })
     .pipe(
-      Effect.map((result: ResumeResult) =>
-        result._tag === "SessionOpen"
-          ? said(`An agent has ${target.name} open, so it can't be opened here.`)
-          : opened(result, so),
-      ),
+      Effect.map((result: ResumeResult) => {
+        if (result._tag === "SessionOpen")
+          return said(`An agent has ${target.name} open, so it can't be opened here.`)
+        if (result._tag === "Opened") return opened(result, so)
+        const { errors } = result
+        return {
+          ...hasErrors(result, so),
+          ...because({
+            _tag: "Invalid",
+            errors: eachOnce(errors),
+            count: tallyProblems(errors).errors,
+          }),
+        }
+      }),
       Effect.catchTags({
         RpcClientError: (error) => Effect.succeed(said(NOT_SWITCHED.unanswered(error))),
         UnknownSession: (error) =>
@@ -228,7 +260,8 @@ export const resuming = (
                 : target.name,
             ),
           ),
-        RunbookUnreadable: (error) => Effect.succeed(unreadable(error, so)),
+        RunbookUnreadable: (error) =>
+          Effect.succeed({ ...unreadable(error, so), ...because(unreadableReason(error)) }),
         Forbidden: (error) => Effect.succeed(said(NOT_SWITCHED.refused(error.command))),
         SessionsUnreadable: (error) => Effect.succeed(sessionsUnreadable(error, so)),
       }),

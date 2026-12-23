@@ -9,7 +9,7 @@ import { DialogDescription, DialogHeader, DialogTitle } from "@runbooks/ui/dialo
 import { FIND_IGNORE } from "../find/matches.ts"
 import { ignoreHeldKey } from "../heldKey.ts"
 
-type NotOpened = Extract<LaunchNotice, { readonly _tag: "NotOpened" }>
+export type NotOpened = Extract<LaunchNotice, { readonly _tag: "NotOpened" }>
 type Invalid = Extract<NotOpened["reason"], { readonly _tag: "Invalid" }>
 
 const fileName = (file: string): string => file.split(/[\\/]/).at(-1) ?? file

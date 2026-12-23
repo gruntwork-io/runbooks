@@ -90,6 +90,14 @@ const firstRow = async () =>
     return first
   })
 
+const later = () => {
+  let answer: (value: unknown) => void = () => {}
+  const promise = new Promise((resolve) => {
+    answer = resolve
+  })
+  return { promise, answer }
+}
+
 describe("the welcome screen's recent sessions", () => {
   it("lists each saved session as its runbook's folder, its name and when it was used, last used first as the engine gives them", async () => {
     await draw(
@@ -199,6 +207,105 @@ describe("the welcome screen's recent sessions", () => {
     ).toHaveLength(1)
   })
 
+  const PATH = "/work/deploy/runbook.mdx"
+  const problem = (line: number, message: string) => ({
+    _tag: "ConfigError",
+    code: "badProp",
+    message,
+    location: { file: PATH, span: { start: { line, column: 1 }, end: { line, column: 2 } } },
+  })
+  const invalid = (...errors: ReadonlyArray<unknown>) => ({ _tag: "Invalid", errors, warnings: [] })
+  const cannotOpen = () => screen.findByRole("dialog", { name: "Can't open deploy" })
+  const resumes = (main: FakeMain) => main.asked.filter(({ tag }) => tag === "ResumeSession")
+
+  it("shows the errors of a session's runbook in the dialog, each once, and Try again opens the same session", async () => {
+    const answers: unknown[] = [
+      invalid(problem(3, "No `a`."), problem(3, "No `a`."), problem(7, "No `b`.")),
+      invalid(problem(7, "No `b`.")),
+      { _tag: "Opened", session: view(id(1)) },
+    ]
+    const main = listOf([saved(1, "brave-badger", PATH)], () => answers.shift())
+    let opened = 0
+    await draw(main, () => opened++)
+    const user = userEvent.setup()
+    await user.click(await firstRow())
+    const dialog = await cannotOpen()
+    expect(dialog.textContent).toContain("runbook.mdx has 2 errors. Fix them and save the file")
+    const errors = () =>
+      within(within(dialog).getByRole("list", { name: "Errors" }))
+        .getAllByRole("listitem")
+        .map((row) => row.textContent)
+    expect(errors()).toEqual(["Line 3No `a`.", "Line 7No `b`."])
+    expect(within(dialog).getByText(PATH)).toBeDefined()
+    expect(screen.queryByRole("alert")).toBeNull()
+
+    const again = within(dialog).getByRole("button", { name: "Try again" })
+    await user.click(again)
+    await waitFor(() => expect(errors()).toEqual(["Line 7No `b`."]))
+    expect(dialog.textContent).toContain("runbook.mdx has 1 error. Fix it and save the file")
+    expect(opened).toBe(0)
+
+    await user.click(again)
+    await waitFor(() => expect(opened).toBe(1))
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    expect(resumes(main).map(({ payload }) => payload)).toEqual([
+      { session: id(1) },
+      { session: id(1) },
+      { session: id(1) },
+    ])
+  })
+
+  it.each([
+    [{ path: PATH, message: "whole", said: "denied" }, `Runbooks can't read ${PATH}: denied`],
+    [
+      { path: PATH, message: "whole", missing: true },
+      `Nothing is at ${PATH}. It may have been moved, renamed or deleted.`,
+    ],
+  ])("says in the dialog why a session's runbook can't be read: %j", async (failure, text) => {
+    const main = listOf([saved(1, "brave-badger", PATH)], () =>
+      fails({ _tag: "RunbookUnreadable", ...failure }),
+    )
+    await draw(main)
+    await userEvent.setup().click(await firstRow())
+    expect((await cannotOpen()).textContent).toContain(text)
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("tries once at a time, and says under the list, without the dialog, that the session is gone", async () => {
+    const second = later()
+    const answers: unknown[] = [invalid(problem(3, "No `a`.")), second.promise]
+    const main = listOf([saved(1, "brave-badger", PATH)], () => answers.shift())
+    await draw(main)
+    const user = userEvent.setup()
+    const row = await firstRow()
+    await user.click(row)
+    const again = within(await cannotOpen()).getByRole("button", { name: "Try again" })
+    await user.click(again)
+    await user.click(again)
+    expect(again.getAttribute("aria-disabled")).toBe("true")
+    expect(resumes(main)).toHaveLength(2)
+    second.answer(fails({ _tag: "UnknownSession", session: id(1) }))
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    expect(screen.getByRole("alert").textContent).toBe(
+      "brave-badger is no longer saved, so it can't be opened.",
+    )
+    await waitFor(() => expect(document.activeElement).toBe(row))
+  })
+
+  it("shows the dialog again when it is closed while it tries, and that fails", async () => {
+    const second = later()
+    const answers: unknown[] = [invalid(problem(3, "No `a`.")), second.promise]
+    await draw(listOf([saved(1, "brave-badger", PATH)], () => answers.shift()))
+    const user = userEvent.setup()
+    await user.click(await firstRow())
+    const dialog = await cannotOpen()
+    await user.click(within(dialog).getByRole("button", { name: "Try again" }))
+    await user.click(within(dialog).getByRole("button", { name: "Close" }))
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    second.answer(invalid(problem(9, "No `c`.")))
+    expect((await cannotOpen()).textContent).toContain("Line 9No `c`.")
+  })
+
   it("says an agent has the session open when it does", async () => {
     const main = listOf([saved(1, "brave-badger", "/work/deploy/runbook.mdx")], () => ({
       _tag: "SessionOpen",
@@ -248,14 +355,6 @@ const answersArrive = () =>
       setTimeout(resolve, 10)
     })
   })
-
-const later = () => {
-  let answer: (value: unknown) => void = () => {}
-  const promise = new Promise((resolve) => {
-    answer = resolve
-  })
-  return { promise, answer }
-}
 
 describe("a session deleted in the Sessions dialog over the start screen", () => {
   const dialog = () => screen.getByRole("dialog", { name: "Sessions" })

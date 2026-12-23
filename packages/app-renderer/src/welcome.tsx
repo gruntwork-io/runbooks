@@ -3,6 +3,7 @@ import type { EngineClient } from "@runbooks/core/protocol"
 import { Logo } from "./logo.tsx"
 import { RecentSessions, useRecentSessions } from "./sessions/recentSessions.tsx"
 import type { SessionRequests } from "./sessions/requests.ts"
+import { CannotOpenDialog } from "./system/cannotOpen.tsx"
 import {
   InstallCliLine,
   InstallCliWay,
@@ -70,6 +71,11 @@ export function Welcome({
         </p>
       )}
       <p className="welcome-version">Runbooks v{version}</p>
+      <CannotOpenDialog
+        notice={sessions.notOpened}
+        onClose={sessions.close}
+        onRetry={sessions.retry}
+      />
     </section>
   )
 }

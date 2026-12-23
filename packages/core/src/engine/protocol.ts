@@ -120,6 +120,7 @@ export { markedOneLineWithin } from "../document/invisible.ts"
 export { fileIn, place } from "../document/place.ts"
 
 export {
+  eachOnce,
   groupIssues,
   type IssueGroup,
   issueSpots,
@@ -2583,6 +2584,15 @@ export const NotOpenedReason = Schema.Union([
   Schema.TaggedStruct("Failed", { message: Schema.String }),
 ])
 export type NotOpenedReason = typeof NotOpenedReason.Type
+
+export const unreadableReason = ({
+  message,
+  missing,
+  said,
+}: RunbookUnreadable): Exclude<NotOpenedReason, { readonly _tag: "Invalid" }> => {
+  if (missing === true) return { _tag: "Missing" }
+  return said === undefined ? { _tag: "Failed", message } : { _tag: "Unreadable", message: said }
+}
 
 export const LaunchNotice = Schema.Union([
   Schema.TaggedStruct("NotOpened", {

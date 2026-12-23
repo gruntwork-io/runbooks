@@ -2470,14 +2470,6 @@
   .session-notice[data-tone="warning"] .session-notice-text {
     @apply text-warning-foreground;
   }
-  .session-notice[data-tone="error"] {
-    @apply border-destructive/30 bg-destructive-muted;
-  }
-  .session-notice[data-tone="error"] > svg,
-  .session-notice[data-tone="error"] .session-notice-text,
-  .session-notice[data-tone="error"] .session-notice-title {
-    @apply text-destructive;
-  }
   .session-notice-text {
     @apply min-w-0 flex-1 break-words text-info;
   }

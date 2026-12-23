@@ -11,6 +11,7 @@ import {
 import { ignoreHeldKey } from "../heldKey.ts"
 import { savedProgressText } from "../progress.tsx"
 import { ScriptText } from "../scriptText.tsx"
+import type { NotOpened } from "../system/cannotOpen.tsx"
 import { ago } from "./ago.ts"
 import type { SessionRequests } from "./requests.ts"
 import { listingRecent, resuming } from "./savedSessions.ts"
@@ -71,6 +72,9 @@ export function useRecentSessions(
   const [said, setSaid] = useState<
     { readonly session: SessionId; readonly message: string } | undefined
   >(undefined)
+  const [failed, setFailed] = useState<
+    { readonly target: SavedSessionSummary; readonly notice: NotOpened } | undefined
+  >(undefined)
   const placeLost = useRef<number | undefined>(undefined)
   useLayoutEffect(() => {
     const place = placeLost.current
@@ -116,10 +120,7 @@ export function useRecentSessions(
       fiber.interruptUnsafe()
     }
   }, [engine, requests])
-  const open = (target: SavedSessionSummary) => {
-    if (opening !== undefined) return
-    // The row keeps the focus, where a held Enter would open it again.
-    ignoreHeldKey()
+  const resume = (target: SavedSessionSummary) => {
     setSaid(undefined)
     setOpening(target.session)
     Effect.runFork(
@@ -127,12 +128,26 @@ export function useRecentSessions(
         Effect.flatMap((result) =>
           Effect.sync(() => {
             setOpening(undefined)
+            const notice = result._tag === "Said" ? result.notOpened : undefined
+            setFailed(notice && { target, notice })
             if (result._tag === "Switched") onOpened(result.session)
-            else setSaid({ session: target.session, message: result.message })
+            else if (notice === undefined)
+              setSaid({ session: target.session, message: result.message })
           }),
         ),
       ),
     )
+  }
+  const open = (target: SavedSessionSummary) => {
+    if (opening !== undefined) return
+    // The row keeps the focus, where a held Enter would open it again.
+    ignoreHeldKey()
+    resume(target)
+  }
+  const retry = () => {
+    if (failed === undefined || opening !== undefined) return
+    setFailed({ ...failed, notice: { ...failed.notice, retry: "running" } })
+    resume(failed.target)
   }
   return {
     waiting: listed._tag === "Waiting",
@@ -142,6 +157,9 @@ export function useRecentSessions(
     opening: opening !== undefined,
     said: said?.message,
     open,
+    notOpened: failed?.notice ?? null,
+    retry,
+    close: () => setFailed(undefined),
   }
 }
 

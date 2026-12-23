@@ -1,6 +1,6 @@
 import fs from "node:fs"
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client"
-import type { Page, TestInfo } from "@playwright/test"
+import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
 import { call, saveSessions } from "./bridge.ts"
 import {
   expect,
@@ -15,7 +15,8 @@ import { runInMain } from "./main-process.ts"
 
 const LEAST_GAP = 12
 const ROOM_UNDER_VERSION = 144
-const MISSING = "/no-runbook-here"
+/** With no login shell to ask for PATH, the app says so above the start screen. */
+const NO_SHELL = { env: { SHELL: "" } }
 /** A scroll to a control stops at a whole pixel, and the control can end within one. */
 const WHOLE_WHEN_ROUNDED = 0.98
 const SHOWN = 5
@@ -49,6 +50,17 @@ async function saveTitled(page: Page, testInfo: TestInfo, count: number): Promis
   await page.reload()
   await expectFirstDraw(page)
   await expectSessions(page, count)
+}
+
+async function showPathNotice(app: ElectronApplication, page: Page): Promise<void> {
+  const notice = page.getByRole("status", { name: "Newly installed tools may not be found" })
+  await expect(page.locator(".welcome")).toBeVisible()
+  await runInMain(
+    app,
+    ({ BrowserWindow }) => void BrowserWindow.getAllWindows()[0]?.emit("focus"),
+    undefined,
+  )
+  await expect(notice).toBeInViewport({ ratio: 1 })
 }
 
 const layoutInCssPixels = (page: Page) =>
@@ -269,16 +281,16 @@ test.describe("the start screen", () => {
   })
 
   test("is centred in the space under a notice, and nothing scrolls", async ({ launch }) => {
-    const { app, page } = await launch({ args: [MISSING] })
-    await expect(page.getByRole("alert")).toBeInViewport({ ratio: 1 })
-    await sizeWindow(app, page, 1440, 900)
+    const { app, page } = await launch(NO_SHELL)
+    await showPathNotice(app, page)
+    await sizeWindow(app, page, 1440, 960)
     await expectCentred(page)
     await expectLogoClear(page)
   })
 
   test("begins below a notice in a smaller window", async ({ launch }) => {
-    const { app, page } = await launch({ args: [MISSING] })
-    await expect(page.getByRole("alert")).toBeInViewport({ ratio: 1 })
+    const { app, page } = await launch(NO_SHELL)
+    await showPathNotice(app, page)
     await sizeWindow(app, page, 1280, 900)
     await expectLogoClear(page)
     await sizeWindow(app, page, 1024, 600)
@@ -290,8 +302,8 @@ test.describe("the start screen", () => {
     await saveAndShowSessions(first.page, testInfo, 10)
     await first.app.close()
 
-    const { app, page } = await launch({ ...options, args: [MISSING] })
-    await expect(page.getByRole("alert")).toBeInViewport({ ratio: 1 })
+    const { app, page } = await launch({ env: { ...INSECURE_SESSION_KEY, ...NO_SHELL.env } })
+    await showPathNotice(app, page)
     await expectSessions(page, 10)
     await sizeWindow(app, page, 1280, 900)
     await expectLogoClear(page)
@@ -305,31 +317,29 @@ test.describe("the start screen", () => {
     await expectAllReachable(page)
   })
 
-  test("begins below the last of two notices, and neither covers the other", async ({ launch }) => {
-    const { app, page } = await launch({
-      args: [`/no-runbook-here${"/a-folder-with-a-long-name".repeat(12)}`],
-      env: { SHELL: "" },
-    })
-    await runInMain(
-      app,
-      ({ BrowserWindow }) => void BrowserWindow.getAllWindows()[0]?.emit("focus"),
-      undefined,
-    )
-    const notOpened = page.getByRole("alert")
-    const pathNotRead = page.getByRole("status", { name: "Newly installed tools may not be found" })
-    for (const [width, height] of [
-      [1280, 900],
-      [1024, 600],
-    ] as const) {
-      await sizeWindow(app, page, width, height)
-      await expect(notOpened).toBeInViewport({ ratio: 1 })
-      await expect(pathNotRead).toBeInViewport({ ratio: 1 })
-      const above = await notOpened.boundingBox()
-      const below = await pathNotRead.boundingBox()
-      if (above === null || below === null) throw new Error("A notice isn't drawn.")
-      expect(above.y + above.height).toBeLessThanOrEqual(below.y)
-      await expectLogoClear(page)
-    }
+  test("shows a chosen session's errors in a dialog, and Try again opens it once it is mended", async ({
+    launch,
+  }, testInfo) => {
+    const { page } = await launch(options)
+    await saveTitled(page, testInfo, 2)
+    const file = testInfo.outputPath("titled-1", "runbook.mdx")
+    fs.writeFileSync(file, `${titled(1)}\n<Chapter title="Open">\n`)
+    const row = recentRows(page).nth(1)
+    await row.click()
+    const dialog = page.getByRole("dialog", { name: "Can't open titled-1" })
+    await expect(dialog).toContainText("runbook.mdx has 1 error.")
+    await expect(dialog).toContainText(file)
+    await expect(page.getByRole("alert")).toHaveCount(0)
+    await dialog.getByRole("button", { name: "Close" }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(row).toBeFocused()
+
+    await row.press("Enter")
+    await expect(dialog.getByRole("button", { name: "Try again" })).toBeFocused()
+    fs.writeFileSync(file, titled(1))
+    await page.keyboard.press("Enter")
+    await expect(page.getByTestId("runbook-name")).toHaveText("Launch service 1")
+    await expect(page.getByRole("dialog")).toHaveCount(0)
   })
 
   test("shows each control whole as Tab and Shift+Tab reach it", async ({ launch }, testInfo) => {
