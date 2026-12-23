@@ -232,6 +232,15 @@ describe("the dialog for a runbook that can't be opened", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   })
 
+  it("still has Try again off, and the focus on it, on a page loaded while it tries", async () => {
+    const { sent } = await launched(notOpened({ retry: "running" }))
+    const again = button(await dialog(), "Try again")
+    await waitFor(() => expect(document.activeElement).toBe(again))
+    expect(again.getAttribute("aria-disabled")).toBe("true")
+    fireEvent.click(again)
+    expect(sent()).toEqual([])
+  })
+
   it("says it failed, with Try again, when the engine refuses the retry", async () => {
     await launched(notOpened(), true)
     const shown = await dialog()
