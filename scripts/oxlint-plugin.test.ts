@@ -1726,10 +1726,12 @@ describe(".oxlintrc.json", () => {
     expect(calls[0]?.message).toContain("useCopyToClipboard")
   })
 
-  it("keeps String.trim out of the sign-in blocks a plugin serves and their fake, and not out of git's, served in process, or a test", () => {
+  it("keeps String.trim, trimStart and trimEnd out of the sign-in blocks a plugin serves and their fake, and not out of git's, served in process, or a test", () => {
     const code = [
       "export const a = (text: string) => text.trim()",
       "export const b = (text: string) => navigator.clipboard.writeText(text)",
+      "export const c = (text: string) => text.trimStart()",
+      "export const d = (text: string) => text.trimEnd()",
     ].join("\n")
     const files = {
       "blocks/aws-auth/block.ts": code,
@@ -1744,11 +1746,18 @@ describe(".oxlintrc.json", () => {
     const found = reported("eslint(no-restricted-properties)", files)
     const at = (word: string) =>
       brief(found.filter(({ message }) => message.includes(`'${word}' is restricted`)))
-    expect(at("trim")).toEqual([
-      "eslint(no-restricted-properties) blocks/aws-auth/block.ts:1",
-      "eslint(no-restricted-properties) blocks/new-auth/View.tsx:1",
-      "eslint(no-restricted-properties) packages/core/src/credential/fake.ts:1",
-    ])
+    for (const [word, line] of [
+      ["trim", 1],
+      ["trimStart", 3],
+      ["trimEnd", 4],
+    ] as const)
+      expect(at(word)).toEqual(
+        [
+          "blocks/aws-auth/block.ts",
+          "blocks/new-auth/View.tsx",
+          "packages/core/src/credential/fake.ts",
+        ].map((file) => `eslint(no-restricted-properties) ${file}:${line}`),
+      )
     expect(at("clipboard")).toContain("eslint(no-restricted-properties) blocks/aws-auth/block.ts:2")
     expect(at("clipboard")).toContain("eslint(no-restricted-properties) blocks/git-auth/block.ts:2")
   })
