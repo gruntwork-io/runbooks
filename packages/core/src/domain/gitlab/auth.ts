@@ -38,17 +38,18 @@ export const GLAB_ENV_OVERRIDES: CliEnvOverrides = {
   },
 }
 
-// Every glab spawn for a host holds its permit: glab rewrites config.yml with no file lock.
-const glabHostSemaphores = new Map<string, Semaphore.Semaphore>()
+const glabRuns = Semaphore.makeUnsafe(1)
 
-const glabSemaphoreFor = (host: string): Semaphore.Semaphore => {
-  let semaphore = glabHostSemaphores.get(host)
-  if (!semaphore) {
-    semaphore = Semaphore.makeUnsafe(1)
-    glabHostSemaphores.set(host, semaphore)
-  }
-  return semaphore
+declare const permitted: unique symbol
+
+/** The right to run glab. One run at a time: before 1.115, glab rewrites config.yml, which holds every host's login, with no lock. */
+interface GlabPermit {
+  readonly [permitted]: true
 }
+
+const withGlab = <A, E, R>(
+  use: (permit: GlabPermit) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> => glabRuns.withPermits(1)(Effect.suspend(() => use({} as GlabPermit)))
 
 export const detectTokenType = (token: string): GitLabTokenType =>
   token.startsWith("glpat-") ? "pat" : "unknown"
@@ -96,6 +97,7 @@ interface GlabRunResult {
 }
 
 const runGlab = (
+  _: GlabPermit,
   args: string[],
   timeoutMs: number,
 ): Effect.Effect<GlabRunResult, unknown, ProcessSpawner | Environment> =>
@@ -117,14 +119,15 @@ const isSpawnEnoent = (err: unknown): boolean => {
 export const detectCliCredentialsForHost = (
   host: string,
 ): Effect.Effect<GlabCliRead, never, ProcessSpawner | Environment> =>
-  glabSemaphoreFor(host).withPermits(1)(readTokenRun(host))
+  withGlab((glab) => readTokenRun(glab, host))
 
 const readTokenRun = (
+  glab: GlabPermit,
   host: string,
 ): Effect.Effect<GlabCliRead, never, ProcessSpawner | Environment> =>
   Effect.gen(function* () {
     const result = yield* Effect.result(
-      runGlab(["config", "get", "token", "--host", host], GLAB_CLI_TIMEOUT_MS),
+      runGlab(glab, ["config", "get", "token", "--host", host], GLAB_CLI_TIMEOUT_MS),
     )
     if (result._tag === "Failure") {
       return isSpawnEnoent(result.failure)
@@ -143,10 +146,10 @@ const readTokenRun = (
   })
 
 /** `glab auth status` refreshes a stale OAuth token and rewrites config.yml. */
-const authStatusRun = (host: string) =>
+const authStatusRun = (glab: GlabPermit, host: string) =>
   Effect.gen(function* () {
     const result = yield* Effect.result(
-      runGlab(["auth", "status", "--hostname", host], GLAB_STATUS_TIMEOUT_MS),
+      runGlab(glab, ["auth", "status", "--hostname", host], GLAB_STATUS_TIMEOUT_MS),
     )
     return result._tag === "Success" && result.success.exitCode === 0
   })
@@ -166,12 +169,12 @@ export const readGlabTokenForHost = (
       return yield* detectCliCredentialsForHost(host)
     }
 
-    return yield* glabSemaphoreFor(host).withPermits(1)(
+    return yield* withGlab((glab) =>
       Effect.gen(function* () {
-        if (!(yield* authStatusRun(host))) {
+        if (!(yield* authStatusRun(glab, host))) {
           return { kind: "oauth-stale" } as const
         }
-        const read = yield* readTokenRun(host)
+        const read = yield* readTokenRun(glab, host)
         return read.kind === "token" || read.kind === "not-installed"
           ? read
           : ({ kind: "oauth-stale" } as const)

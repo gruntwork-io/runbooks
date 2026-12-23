@@ -4,13 +4,18 @@ import { resolve } from "node:path"
 import { Effect, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { cliScopes, detectCliCredentials } from "../domain/github/auth.ts"
-import { detectCliCredentialsForHost } from "../domain/gitlab/auth.ts"
+import { detectCliCredentialsForHost, readGlabTokenForHost } from "../domain/gitlab/auth.ts"
 import { MINIMUM_GIT_VERSION } from "../domain/git/env.ts"
 import { gitCliClient } from "../domain/git/gitCliClient.ts"
 import { coldReadSystemPems } from "../domain/tls/system-ca.ts"
 import { probeGhStatus, probeGlabStatus } from "../domain/vcs/cli-status.ts"
 import { makeTestEnvironment } from "../test-utils/TestEnvironment.ts"
-import { TEST_GIT_PATH, testFileSystem, withTestGit } from "../test-utils/TestFileSystem.ts"
+import {
+  makeTestFileSystem,
+  TEST_GIT_PATH,
+  testFileSystem,
+  withTestGit,
+} from "../test-utils/TestFileSystem.ts"
 import { shrinkOnly } from "../test-utils/shrinkOnly.ts"
 import { type ControlledProcess, isGit, makeControlledSpawner } from "../test-utils/TestSpawner.ts"
 import type { Environment } from "./Environment.ts"
@@ -177,6 +182,23 @@ const OTHER_CALLS: Readonly<Record<string, GivesUp>> = {
   "cliScopes (gh auth status)": givesUp(cliScopes(), "packages/core/src/domain/github/auth.ts"),
   "detectCliCredentialsForHost (glab config get token)": givesUp(
     detectCliCredentialsForHost("gitlab.com"),
+    "packages/core/src/domain/gitlab/auth.ts",
+  ),
+  "readGlabTokenForHost, its login expired (glab auth status, then glab config get token)": givesUp(
+    readGlabTokenForHost("gitlab.com").pipe(
+      Effect.provide(
+        Layer.merge(
+          makeTestEnvironment({ HOME: "/home/person" }),
+          makeTestFileSystem({
+            "/home/person/.config/glab-cli/config.yml": `hosts:
+  gitlab.com:
+    is_oauth2: "true"
+    oauth2_expiry_date: 2020-01-02 15:04:05 +0000 UTC
+`,
+          }),
+        ),
+      ),
+    ),
     "packages/core/src/domain/gitlab/auth.ts",
   ),
   "coldReadSystemPems (a fresh node reading the trust store)": givesUp(

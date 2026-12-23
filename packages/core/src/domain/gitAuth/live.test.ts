@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Layer, Option, Redacted, Stream } from "effect"
+import { Clock, Effect, Fiber, Layer, Option, Redacted, Result, Stream } from "effect"
+import { TestClock } from "effect/testing"
 import { MAX_TARGET_CHARS } from "@runbooks/blocks-core/contract"
 import type { ProviderConfig } from "../../credential/provider.ts"
 import { GitHubApiError, GitLabApiError, RetryAfterMillis } from "../../errors/index.ts"
@@ -9,7 +10,7 @@ import { GitHubClient, type GitHubClientShape } from "../../services/GitHubClien
 import { GitLabClient, type GitLabClientShape } from "../../services/GitLabClient.ts"
 import { SystemTrust, type SystemTrustShape } from "../../services/SystemTrust.ts"
 import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
-import { makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
+import { makeControlledSpawner, makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
 import { gitCredentialProvider } from "./live.ts"
 import { MinPollSeconds } from "./provider.ts"
 
@@ -37,7 +38,10 @@ const opened = (
     readonly trust?: SystemTrustShape
   },
   environment: Record<string, string> = {},
-  spawner = makeRecordingSpawner(() => ({ lines: [], exitCode: 1 })),
+  spawner: Pick<ReturnType<typeof makeRecordingSpawner>, "layer"> = makeRecordingSpawner(() => ({
+    lines: [],
+    exitCode: 1,
+  })),
   files: Record<string, string> = {},
 ) =>
   Effect.runPromise(
@@ -694,6 +698,61 @@ describe("the app's git provider, with glab logged into gitlab.com and a self-ho
       Effect.result(provider.detect([{ kind: "named", name: "cli" }], { pins, requirements: [] })),
     )
 
+  const expiredAt = async (statusExits: number) => {
+    const asked: Array<string> = []
+    let renewed = false
+    const spawner = makeRecordingSpawner((command, args) => {
+      asked.push([command, ...args].join(" "))
+      if (args[0] === "auth") {
+        renewed = statusExits === 0
+        return { lines: [], exitCode: statusExits }
+      }
+      return {
+        lines: [{ line: renewed ? CORP_TOKEN : STALE, source: "stdout" as const }],
+        exitCode: 0,
+      }
+    })
+    const client = {
+      validateToken: (token: string) =>
+        token === CORP_TOKEN
+          ? Effect.succeed({ user: { login: "tanuki" } })
+          : Effect.fail(new GitLabApiError({ status: 401, message: "401 Unauthorized" })),
+    } as unknown as GitLabClientShape
+    const provider = await opened({ gitlab: client }, { HOME: "/home/person" }, spawner, {
+      "/home/person/.config/glab-cli/config.yml": [
+        "hosts:",
+        "    gitlab.corp.example:",
+        '        is_oauth2: "true"',
+        "        oauth2_expiry_date: 2020-01-02 15:04:05 +0000 UTC",
+        "",
+      ].join("\n"),
+    })
+    const result = await detectAt(provider, { provider: "gitlab", host: CORP })
+    return { asked, result }
+  }
+
+  it("signs in with the token glab renews, when the one it holds has expired", async () => {
+    const { asked, result } = await expiredAt(0)
+    if (result._tag === "Failure") throw new Error(`detection failed: ${result.failure.message}`)
+    expect(Option.map(result.success, ({ identity }) => identity.principal)).toEqual(
+      Option.some("tanuki"),
+    )
+    expect(asked).toEqual([
+      "glab auth status --hostname gitlab.corp.example",
+      "glab config get token --host gitlab.corp.example",
+    ])
+  })
+
+  it("shows the host's refusal when glab can't renew the login", async () => {
+    const { asked, result } = await expiredAt(1)
+    if (result._tag === "Success") throw new Error("detection found a login")
+    expect(result.failure.message).toBe(`GitLab at ${CORP} refused the token.`)
+    expect(asked).toEqual([
+      "glab auth status --hostname gitlab.corp.example",
+      "glab config get token --host gitlab.corp.example",
+    ])
+  })
+
   it("asks glab only for the instance a block pins: gitlab.com's token is never read or sent", async () => {
     const { provider, checked, asked } = await withGlab({
       "gitlab.com": STALE,
@@ -774,5 +833,62 @@ describe("the app's git provider, with glab logged into gitlab.com and a self-ho
     expect(unpinned.message).toContain(CORP)
     for (const shown of [Bun.inspect(pinned), Bun.inspect(unpinned)])
       for (const token of [CORP_TOKEN, STALE, REVOKED]) expect(shown).not.toContain(token)
+  })
+})
+
+describe("two GitLab blocks and a glab that never answers", () => {
+  const HOSTS = ["gitlab.com", ...[1, 2, 3, 4].map((n) => `gitlab${n}.corp.example`)]
+  const EXPIRED = {
+    "/home/person/.config/glab-cli/config.yml": `hosts:\n${HOSTS.map(
+      (host) =>
+        `    ${host}:\n        is_oauth2: "true"\n        oauth2_expiry_date: 2020-01-02 15:04:05 +0000 UTC\n`,
+    ).join("")}`,
+  }
+
+  const bothEnd = async (pins: { readonly [level: string]: string }) => {
+    const spawner = makeControlledSpawner()
+    const block = () => opened({}, { HOME: "/home/person" }, spawner, EXPIRED)
+    const providers = [await block(), await block()]
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        const blocks = yield* Effect.forEach(providers, (provider) =>
+          Effect.forkChild(
+            Effect.gen(function* () {
+              const result = yield* Effect.result(
+                provider.detect([{ kind: "named", name: "cli" }], { pins, requirements: [] }),
+              )
+              return { result, seconds: (yield* Clock.currentTimeMillis) / 1000 }
+            }),
+            { startImmediately: true },
+          ),
+        )
+        yield* TestClock.adjust("10 minutes")
+        return yield* Effect.forEach(blocks, Fiber.join)
+      }).pipe(Effect.provide(TestClock.layer())),
+    )
+  }
+
+  it("ends each with no login, one behind the other, for blocks that pin a host", async () => {
+    const ended = await bothEnd({ provider: "gitlab", host: "https://gitlab1.corp.example" })
+    expect(ended.map((each) => each.result)).toEqual([
+      Result.succeed(Option.none()),
+      Result.succeed(Option.none()),
+    ])
+    expect(ended.map((each) => each.seconds)).toEqual([25, 30])
+  })
+
+  it("ends each at its own limit, naming what it left unchecked, for blocks that pin none", async () => {
+    const ended = await bothEnd({ provider: "gitlab" })
+    expect(ended.map((each) => each.seconds)).toEqual([120, 120])
+    const messages = ended.map(({ result }) => {
+      if (result._tag === "Success") throw new Error("detection ended without its limit")
+      return result.failure.message
+    })
+    const left = (hosts: string) =>
+      `Detection stopped at its 2-minute limit, leaving ${hosts} unchecked. To use a host it didn't check, pin the block to it with host or instanceUrl.`
+    expect(messages).toEqual([
+      left("https://gitlab4.corp.example"),
+      left("https://gitlab3.corp.example, https://gitlab4.corp.example"),
+    ])
   })
 })

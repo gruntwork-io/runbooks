@@ -1,5 +1,6 @@
 import { describe, it, expect } from "bun:test"
-import { Effect, Layer } from "effect"
+import { Effect, Fiber, Layer } from "effect"
+import { TestClock } from "effect/testing"
 import {
   detectTokenType,
   GLAB_ENV_OVERRIDES,
@@ -19,7 +20,7 @@ import {
 } from "./auth.ts"
 import { envTokenHost } from "../git/gitlab-host.ts"
 import { makeTestEnvironment } from "../../test-utils/TestEnvironment.ts"
-import { makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
+import { makeControlledSpawner, makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
 import { makeTestFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { COLLECTED_OUTPUT_BOUNDS, type OutputLine } from "../../services/ProcessSpawner.ts"
 
@@ -384,26 +385,47 @@ describe("detectCliCredentialsForHost — the three exit contracts", () => {
     expect(result).toEqual({ kind: "absent" })
   })
 
-  it("serializes concurrent reads for the same host through the per-host semaphore", async () => {
+  it("runs one glab at a time, whatever the host", async () => {
     const { layer, calls, maxConcurrent } = makeRecordingSpawner(
       () => ({ lines: [{ line: "glpat-x", source: "stdout" }], exitCode: 0 }),
       { delayMs: 15 },
     )
     const full = Layer.merge(layer, makeTestEnvironment())
-    // Use a host name unique to this test: the semaphore registry is keyed by host and shared module-wide.
-    const host = "serialize.example.com"
     await Effect.runPromise(
       Effect.all(
-        [
+        ["one.example.com", "two.example.com"].map((host) =>
           detectCliCredentialsForHost(host).pipe(Effect.provide(full)),
-          detectCliCredentialsForHost(host).pipe(Effect.provide(full)),
-        ],
+        ),
         { concurrency: "unbounded" },
       ),
     )
     expect(calls).toHaveLength(2)
-    // glab rewrites config.yml with no locking, so our spawns must never overlap.
     expect(maxConcurrent()).toBe(1)
+  })
+
+  it("gives the run back when a reader is interrupted, waiting or running", async () => {
+    const { layer, processes } = makeControlledSpawner()
+    const full = Layer.merge(layer, makeTestEnvironment())
+    const read = (host: string) =>
+      Effect.forkChild(detectCliCredentialsForHost(host).pipe(Effect.provide(full)), {
+        startImmediately: true,
+      })
+    const hosts = () => processes.map((process) => process.args.at(-1))
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const running = yield* read("running.example.com")
+        const waiting = yield* read("waiting.example.com")
+        const next = yield* read("next.example.com")
+        yield* Effect.yieldNow
+        expect(hosts()).toEqual(["running.example.com"])
+        yield* Fiber.interrupt(waiting)
+        yield* Fiber.interrupt(running)
+        yield* TestClock.adjust(1)
+        expect(hosts()).toEqual(["running.example.com", "next.example.com"])
+        processes[1]!.finish(0, [{ line: "glpat-next", source: "stdout" }])
+        expect(yield* Fiber.join(next)).toEqual({ kind: "token", token: "glpat-next" })
+      }).pipe(Effect.provide(TestClock.layer())),
+    )
   })
 })
 
@@ -826,6 +848,19 @@ describe("readGlabTokenForHost — OAuth staleness (fake clock)", () => {
       ),
     )
     expect(result).toEqual({ kind: "oauth-stale" })
+  })
+
+  it("reads the token it renewed before another glab runs", async () => {
+    const { layer, calls } = makeRecordingSpawner(
+      () => ({ lines: [{ line: "oauth-refreshed-token", source: "stdout" }], exitCode: 0 }),
+      { delayMs: 5 },
+    )
+    const full = Layer.mergeAll(layer, envLayer, fsLayer("2030-06-01 00:00:00 +0000"))
+    const read = readGlabTokenForHost(HOST, () => new Date("2030-06-01T01:00:00Z")).pipe(
+      Effect.provide(full),
+    )
+    await Effect.runPromise(Effect.all([read, read], { concurrency: "unbounded" }))
+    expect(calls.map((c) => c.args[0])).toEqual(["auth", "config", "auth", "config"])
   })
 
   it("non-OAuth host: never consults glab auth status regardless of clock", async () => {
