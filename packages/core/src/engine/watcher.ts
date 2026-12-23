@@ -1,5 +1,5 @@
 import path from "node:path"
-import { Deferred, Duration, Effect, Option, Queue, Schedule, Stream } from "effect"
+import { Deferred, Duration, Effect, Option, Queue, Stream } from "effect"
 import type { RunbookPath } from "@runbooks/blocks-core/contract"
 import { type FileFact, NOT_COPIED, RUNBOOK_FILE_LIMITS } from "../document/files.ts"
 import { MAX_RUNBOOK_BYTES } from "../document/load.ts"
@@ -281,8 +281,10 @@ export const watchSession = (
         return !gone && (lost || watched.isGone() || watched.refusedAsMissing())
       })
       const back = Stream.merge(
-        Stream.fromEffectSchedule(isBack, Schedule.spaced(LOOK_EVERY)),
-        Stream.fromEffect(Effect.andThen(Deferred.await(ready), isBack)),
+        Stream.fromEffectRepeat(Effect.andThen(Effect.sleep(LOOK_EVERY), isBack)),
+        Stream.fromEffectDrain(
+          Effect.andThen(isBack, Effect.andThen(Deferred.await(ready), isBack)),
+        ),
       ).pipe(
         Stream.filter((found) => found),
         Stream.as({ _tag: "back" } as const),

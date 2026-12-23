@@ -1715,6 +1715,33 @@ describe("a session's watcher", () => {
       expect(watching.calls.filter(({ depth }) => depth === 0)).toHaveLength(watches)
     })
 
+    it("with `--watch`, is watched again at most once each 2 seconds while its reload finds no file and a look finds one", async () => {
+      const { result } = await withWatch((watched) =>
+        Effect.gen(function* () {
+          const rb = yield* opened("runbookAndFiles")
+          yield* tick(DEBOUNCE)
+          yield* looksTwice
+          const sets = () => watched.calls.filter(({ depth }) => depth === 0).length
+          const cause = Object.assign(new Error("ENOTDIR"), { code: "ENOTDIR" })
+          watched.readFails = new FileReadError({ path: RUNBOOK, cause })
+          yield* rb.write(RUNBOOK, `${RUNBOOK_TEXT}\n\nSaved.`)
+          yield* tick(DEBOUNCE)
+          const refused = (yield* rb.session).reloadHeld?._tag
+          const again: Array<number> = []
+          for (let look = 0; look < 4; look++) {
+            const before = sets()
+            yield* tick(LOOKS_EVERY)
+            again.push(sets() - before)
+          }
+          delete watched.readFails
+          yield* tick(LOOKS_EVERY)
+          yield* tick(DEBOUNCE)
+          return { refused, again, held: (yield* rb.session).reloadHeld }
+        }),
+      )
+      expect(result).toEqual({ refused: "Unreadable", again: [1, 1, 1, 1], held: undefined })
+    })
+
     it("says what is wrong with it now when it is back and too large, not that there is no file", async () => {
       const { result } = await withWatch((watched) =>
         Effect.gen(function* () {
