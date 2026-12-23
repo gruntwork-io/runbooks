@@ -565,12 +565,24 @@ const runBlock = (
             }
           case "AlreadyRunning":
             return { actual: "fail", message: "The block is already running.", view }
+          case "Stopped":
+            return {
+              actual: "fail",
+              message: `The block was stopped before it started, by a ${reason.action}.`,
+              view,
+            }
           case "AlreadyDone":
             return endedAs(view, errors)
           case "Hidden":
             return hiddenEnd(view)
           case "NextRunChanged":
             return { actual: "fail", message: "The block's next run changed.", view }
+          case "ValueChanged":
+            return {
+              actual: "fail",
+              message: "A value the block uses changed before its run could start.",
+              view,
+            }
           case "NextFilesChanged":
             return { actual: "fail", message: "The block's next files changed.", view }
           case "OpenedByAgent":

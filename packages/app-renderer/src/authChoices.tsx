@@ -1,5 +1,6 @@
 import { RefreshCw } from "lucide-react"
 import { type BlockView, MAX_TYPED_TARGET, providerWords } from "@runbooks/core/protocol"
+import { focusUnlessTypingElsewhere } from "./lendFocus.ts"
 import { CodeMarkdown } from "./markdown.tsx"
 import { ScriptText } from "./scriptText.tsx"
 
@@ -180,6 +181,9 @@ export function ChoiceRows({
   })
 }
 
+const focusNewField = (box: HTMLDivElement | null) =>
+  focusUnlessTypingElsewhere(box?.querySelector("input") ?? null)
+
 export function ChoiceFields({
   id,
   choices,
@@ -206,7 +210,11 @@ export function ChoiceFields({
       ...(refused === undefined ? [] : [`${fieldId}-refused`]),
     ].join(" ")
     return (
-      <div key={choice.level.name} className="form-field">
+      <div
+        key={choice.level.name}
+        ref={choice.look.typed === undefined ? focusNewField : undefined}
+        className="form-field"
+      >
         <label htmlFor={fieldId} className="form-label">
           {field.label}
         </label>
@@ -218,7 +226,6 @@ export function ChoiceFields({
           maxLength={MAX_TYPED_TARGET}
           spellCheck={false}
           autoComplete="off"
-          autoFocus={choice.look.typed === undefined}
           placeholder={field.placeholder}
           aria-invalid={refused !== undefined}
           aria-describedby={describedBy === "" ? undefined : describedBy}

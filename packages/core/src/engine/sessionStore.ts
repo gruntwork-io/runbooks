@@ -916,9 +916,11 @@ const make = Effect.gen(function* () {
         put,
         drop,
         forsake: (block, kinds) =>
-          Effect.andThen(
-            markUnsaved,
-            Effect.forEach(kinds, (kind) => drop(block, kind), { discard: true }),
+          Effect.flatMap(Effect.exit(markUnsaved), (marked) =>
+            Effect.andThen(
+              Effect.forEach(kinds, (kind) => drop(block, kind), { discard: true }),
+              marked,
+            ),
           ),
         review: (saved) => put(SESSION_STATES, { kind: "review", payload: saved }, {}),
         ticks: (saved) =>

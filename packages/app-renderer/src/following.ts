@@ -1,4 +1,4 @@
-import { Effect, type Schema, Semaphore } from "effect"
+import { Deferred, Effect, Fiber, type Schema, Semaphore } from "effect"
 import { createContext, useContext, useEffect, useSyncExternalStore } from "react"
 import type { Hidden, ViewRequest } from "@runbooks/blocks/viewMap"
 import type { LookedUp } from "@runbooks/ui/lookup"
@@ -9,6 +9,7 @@ import type {
   CancelResult,
   ResetResult,
   StopRefusal,
+  DocumentBlock,
   DocumentView,
   EditedFiles,
   EngineClient,
@@ -107,6 +108,7 @@ export interface Following {
     block: BlockView["block"],
     approval: ApprovalId,
     approve: boolean,
+    stopped?: (line: string | undefined) => void,
   ) => Effect.Effect<string | undefined>
   readonly trust: (remember: boolean) => Effect.Effect<void>
   readonly forgetTrust: () => Effect.Effect<void>
@@ -335,7 +337,9 @@ export function followingOf(
   const nextFiles = makeNextFilesStore(engine, session)
   const notKept = makeNotKeptStore()
   const sessionFolder = makeSessionFolderStore()
-  const inTurn = Semaphore.makeUnsafe(1)
+  const inOrder = makeRequestOrder()
+  const classOf = (block: BlockId) =>
+    (live.get().document ?? opened.document).blocks.find(({ id }) => id === block)?.class
   const hidesInTurn = Semaphore.makeUnsafe(1)
   const widthsInTurn = Semaphore.makeUnsafe(1)
   return {
@@ -347,18 +351,21 @@ export function followingOf(
     nextFiles,
     notKept,
     sessionFolder,
-    act: (block, request) => inTurn.withPermit(ask(engine, session, block, request)),
+    act: (block, request) =>
+      inOrder(block, kindOf(request, classOf(block)), ask(engine, session, block, request)),
     enter: (block, values, parts) => {
       const long = valuesTooLong(values, parts)
       return long === undefined
-        ? inTurn.withPermit(enterValues(engine, session, block, values, parts))
+        ? inOrder(block, "entry", enterValues(engine, session, block, values, parts))
         : Effect.succeed({ said: long, sequence: undefined })
     },
     enterOutput: (block, output, value) => {
       const outputs = [{ ...output, value }]
       const long = tooLongToEnter(outputs)
       return long === undefined
-        ? inTurn.withPermit(
+        ? inOrder(
+            block,
+            "entry",
             answered(
               Effect.map(engine.EnterOutputs({ session, block, outputs }), enteredOutputs),
               block,
@@ -368,7 +375,9 @@ export function followingOf(
         : Effect.succeed(long)
     },
     markDone: (block, done) =>
-      inTurn.withPermit(
+      inOrder(
+        block,
+        "entry",
         answered(
           Effect.as(engine.MarkDone({ session, block, done }), undefined),
           block,
@@ -376,11 +385,16 @@ export function followingOf(
         ),
       ),
     tick: (tick, ticked) =>
-      inTurn.withPermit(Effect.ignore(engine.TickItem({ session, tick, ticked }))),
-    resolve: (block, approval, approve) =>
-      inTurn.withPermit(
+      inOrder(undefined, "entry", Effect.ignore(engine.TickItem({ session, tick, ticked }))),
+    resolve: (block, approval, approve, stopped) =>
+      inOrder(
+        block,
+        "run",
         answered(
-          Effect.as(engine.ResolveApproval({ session, approval, approve }), undefined),
+          Effect.map(engine.ResolveApproval({ session, approval, approve }), (result) => {
+            if (result !== undefined) stopped?.(refused(result.reason))
+            return undefined
+          }),
           block,
           (said) => said,
         ),
@@ -422,8 +436,7 @@ export function followingOf(
     previewMarkdown: (text) => previewMarkdown(engine, text),
     lookup: (block, request) => lookUp(engine, session, block, request),
     // A list may be read under a value that is still on its way to the engine.
-    suggest: (block, request) =>
-      Effect.andThen(inTurn.withPermit(Effect.void), suggest(engine, session, block, request)),
+    suggest: (block, request) => inOrder(block, "other", suggest(engine, session, block, request)),
     start: () => {
       const stopReading = scriptFiles.start()
       const fiber = Effect.runFork(
@@ -449,6 +462,81 @@ export function followingOf(
 }
 
 type BlockId = BlockView["block"]
+
+type RequestKind = "entry" | "submit" | "run" | "stop" | "other"
+
+function kindOf(request: ViewRequest, of: DocumentBlock["class"] | undefined): RequestKind {
+  switch (request._tag) {
+    case "SetValues":
+      return "entry"
+    case "RunBlock":
+      return of === "form" ? "submit" : "run"
+    case "CancelBlock":
+    case "ResetBlock":
+      return "stop"
+    case "AcceptNextFiles":
+      return "run"
+    case "ActOnCredential":
+    case "KeepNextFiles":
+      return "other"
+    default: {
+      const unhandled: never = request
+      throw new Error(`The window can't order ${JSON.stringify(unhandled)}.`)
+    }
+  }
+}
+
+interface OpenRequest {
+  readonly block: BlockId | undefined
+  readonly kind: RequestKind
+  readonly sent: Deferred.Deferred<void>
+  readonly answered: Deferred.Deferred<void>
+}
+
+/** The engine takes requests in the order they arrive. A run's answer can be 45 seconds away. */
+function makeRequestOrder() {
+  const open = new Set<OpenRequest>()
+  return <A, E>(
+    block: BlockId | undefined,
+    kind: RequestKind,
+    request: Effect.Effect<A, E>,
+  ): Effect.Effect<A, E> =>
+    Effect.suspend(() => {
+      const runs = kind === "run" || kind === "submit"
+      const waits: Array<Deferred.Deferred<void>> = []
+      for (const before of open) {
+        const same = before.block === block
+        if (before.kind === "entry") {
+          if (runs || (same && kind === "stop")) waits.push(before.sent)
+          else if (same || kind === "other") waits.push(before.answered)
+        } else if (same) waits.push(before.sent)
+        else if (before.kind === "submit" && (runs || kind === "other")) waits.push(before.answered)
+        else if (kind === "entry" && (before.kind === "run" || before.kind === "submit"))
+          waits.push(before.sent)
+      }
+      const mine: OpenRequest = {
+        block,
+        kind,
+        sent: Deferred.makeUnsafe(),
+        answered: Deferred.makeUnsafe(),
+      }
+      open.add(mine)
+      return Effect.forEach(waits, (wait) => Deferred.await(wait), { discard: true }).pipe(
+        Effect.andThen(Effect.forkChild(request, { startImmediately: true })),
+        Effect.tap(() => Deferred.succeed(mine.sent, undefined)),
+        Effect.flatMap(Fiber.join),
+        Effect.ensuring(
+          Effect.suspend(() => {
+            open.delete(mine)
+            return Effect.andThen(
+              Deferred.succeed(mine.sent, undefined),
+              Deferred.succeed(mine.answered, undefined),
+            )
+          }),
+        ),
+      )
+    })
+}
 
 const ask = (
   engine: EngineClient,
@@ -599,9 +687,11 @@ function ran(result: RunResult, naming: boolean): string | undefined {
   }
 }
 
+export const STOPPED_LINE = "It didn't run: it was stopped before it started."
+
 const named = (field: string): string => markedOneLine(fieldLabel(field))
 
-function refused(reason: Refusal): string {
+function refused(reason: Refusal): string | undefined {
   switch (reason._tag) {
     case "Blocked":
       return "It didn't run: it is waiting, as it says above."
@@ -611,6 +701,8 @@ function refused(reason: Refusal): string {
       return `It didn't run: ${reason.unreviewed.map(named).join(", ")} in ${reason.form} are not reviewed.`
     case "AlreadyRunning":
       return "It is already running."
+    case "Stopped":
+      return reason.action === "cancel" ? STOPPED_LINE : undefined
     case "AlreadyDone":
       return "It is done already: reset it to run it again."
     case "Misconfigured":
@@ -619,6 +711,8 @@ function refused(reason: Refusal): string {
       return "It didn't run: it was hidden by then."
     case "NextRunChanged":
       return "It didn't run: what it runs was drawn again before your click reached it. Read it, then run it again."
+    case "ValueChanged":
+      return "It didn't run: a value it uses changed before it could start. Check it, then run it again."
     case "QuestionGone":
       return "It didn't run: the question it asked doesn't hold any more. Run it again."
     case "QuestionUnchecked":

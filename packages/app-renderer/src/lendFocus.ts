@@ -1,3 +1,5 @@
+import { ignoreHeldKey } from "./heldKey.ts"
+
 const intoDialog = (target: EventTarget | null): boolean =>
   target instanceof Element && target.closest('[role="dialog"], [role="alertdialog"]') !== null
 
@@ -40,4 +42,17 @@ export function lendFocus(element: HTMLElement, ringed = false): boolean {
   }
   onceFocusLeaves(element, () => element.removeAttribute("tabindex"))
   return true
+}
+
+const FIELD = "input, textarea, select, iframe, [contenteditable]:not([contenteditable=false])"
+const BLOCK = "section[data-class]"
+
+/** For a move the person didn't make: leaves the focus in another block's field. */
+export function focusUnlessTypingElsewhere(element: HTMLElement | null): void {
+  if (element === null) return
+  const active = element.ownerDocument.activeElement
+  if (active?.matches(FIELD) === true && active.closest(BLOCK) !== element.closest(BLOCK)) return
+  // A held Enter would press what gets the focus.
+  ignoreHeldKey()
+  element.focus()
 }
