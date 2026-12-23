@@ -168,8 +168,11 @@ export const wasmBoilerplate = (cli: BoilerplateCli) =>
                 new RenderError({
                   message: err.message,
                   cause: err,
-                  ...(err.kind === "tookTooLong" ? { tookTooLong: true as const } : {}),
-                  ...(err.millis === undefined ? {} : { millis: err.millis }),
+                  ...(err.kind === "tookTooLong"
+                    ? { tookTooLong: true, millis: err.millis ?? bounds.timeLimitMillis }
+                    : err.millis === undefined
+                      ? {}
+                      : { millis: err.millis }),
                 }),
             ),
           ),

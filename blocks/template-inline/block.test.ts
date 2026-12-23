@@ -121,7 +121,13 @@ const renderer = () => {
                 variables: { ...variables },
                 timeLimitMillis: bounds.timeLimitMillis,
               })
-              return Effect.fail(new RenderError({ message: "took too long", tookTooLong: true }))
+              return Effect.fail(
+                new RenderError({
+                  message: "took too long",
+                  tookTooLong: true,
+                  millis: bounds.timeLimitMillis,
+                }),
+              )
             })
           : Effect.map(strict(template, { ...variables }), (text) => ({
               text: text.slice(0, bounds.maxChars),
@@ -775,7 +781,7 @@ describe("TemplateInline's render of its file", () => {
 
   it("asks the renderer to stop at `previewTimeLimitMillis` and cut at `MAX_PREVIEW_CHARS`, and shows one it stopped as one that took too long", async () => {
     const [file, asked] = await rendered("t", () =>
-      Effect.fail(new RenderError({ message: "stopped", tookTooLong: true })),
+      Effect.fail(new RenderError({ message: "stopped", tookTooLong: true, millis: 1_000 })),
     )
     expect(file).toEqual({ _tag: "TookTooLong", file: "f.txt" })
     expect(asked).toEqual([

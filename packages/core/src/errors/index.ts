@@ -106,13 +106,24 @@ export class GitError extends Data.TaggedError("GitError")<GitErrorFields> {
   }
 }
 
-export class RenderError extends Data.TaggedError("RenderError")<{
+interface RenderErrorFields {
   readonly message: string
   readonly cause?: unknown
-  /** Present only for a render stopped at the time limit its caller gave. */
   readonly tookTooLong?: true
   readonly millis?: number
-}> {}
+}
+
+export class RenderError extends Data.TaggedError("RenderError")<RenderErrorFields> {
+  constructor(
+    failure: Pick<RenderErrorFields, "message" | "cause"> &
+      (
+        | { readonly tookTooLong?: never; readonly millis?: number }
+        | { readonly tookTooLong: true; readonly millis: number }
+      ),
+  ) {
+    super(failure)
+  }
+}
 
 export class OutputFolderNotEmptyError extends Data.TaggedError("OutputFolderNotEmptyError")<{
   readonly path: string

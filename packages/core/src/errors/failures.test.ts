@@ -5,6 +5,7 @@ import {
   GitHubApiError,
   GitLabApiError,
   MAX_RETRY_AFTER_MILLIS,
+  RenderError,
   RetryAfterMillis,
 } from "./index.ts"
 
@@ -36,10 +37,13 @@ describe("a forge's failure", () => {
 })
 
 describe("a failure Runbooks makes itself", () => {
-  it("has exit code 1 when Runbooks stopped git", () => {
+  it("has exit code 1 when Runbooks stopped git, and how long a render it stopped had", () => {
     const git = { command: "git clone", stderr: "Runbooks stopped git." }
     expect(new GitError({ ...git, exitCode: 1, stoppedByRunbooks: true }).exitCode).toBe(1)
     // @ts-expect-error
     expect(new GitError({ ...git, exitCode: 128, stoppedByRunbooks: true }).exitCode).toBe(128)
+    expect(new RenderError({ message, tookTooLong: true, millis: 5_000 }).millis).toBe(5_000)
+    // @ts-expect-error
+    expect(new RenderError({ message, tookTooLong: true }).millis).toBeUndefined()
   })
 })
