@@ -344,12 +344,12 @@ jobs:
       # Ubuntu 22.04 and 24.04 name some of the app's libraries differently.
       - name: Install the .deb in bare Ubuntu containers
         if: ${{ !cancelled() }}
-        timeout-minutes: 15
+        timeout-minutes: 18
         run: |
           debs=("$PWD"/out/*.deb)
           declare -A installs
           for release in 22.04 24.04; do
-            docker run --rm -v "$PWD/.github/scripts/ci:/ci:ro" -v "${debs[0]}:/deb/runbooks.deb:ro" \
+            docker run --rm -e APT_TRY_SECONDS=300 -v "$PWD/.github/scripts/ci:/ci:ro" -v "${debs[0]}:/deb/runbooks.deb:ro" \
               "ubuntu:$release" /ci/deb-in-container.sh /deb/runbooks.deb >"$RUNNER_TEMP/deb-$release.log" 2>&1 &
             installs[$release]=$!
           done

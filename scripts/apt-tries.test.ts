@@ -204,6 +204,13 @@ describe("the CI scripts' apt installs", () => {
 })
 
 describe("the workflows' apt installs", () => {
+  it("give the container the .deb is installed in its seconds a try, which docker does not pass on", () => {
+    const commands = runs
+      .flatMap(({ run }) => run.replaceAll(/\\\n\s*/gu, "").split("\n"))
+      .filter((line) => line.includes("docker run") || line.includes("deb-in-container.sh"))
+    expect(commands).toEqual([expect.stringMatching(/docker run .*-e APT_TRY_SECONDS=300 /u)])
+  })
+
   it("each run through apt-tries.sh, and none asks Playwright for its deps with its browser", () => {
     const outside = runs.flatMap(({ file, job, run }) =>
       run

@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import os from "node:os"
 import path from "node:path"
 import { Effect, Fiber, Option, Stream } from "effect"
+import { MixedScheduler } from "effect/Scheduler"
 import { TestClock } from "effect/testing"
 import {
   collectOutput,
@@ -20,7 +21,11 @@ import {
 import { MAX_LINE_LENGTH } from "../../layers/lineSplitter.ts"
 import { STOP_WAIT_MS, stopsWithin } from "../../test-utils/stuckCommand.ts"
 
-function run(script: string, each: (line: string) => Effect.Effect<void> = () => Effect.void) {
+function run(
+  script: string,
+  each: (line: string) => Effect.Effect<void> = () => Effect.void,
+  scheduler = new MixedScheduler(),
+) {
   return Effect.runPromise(
     Effect.gen(function* () {
       const spawner = yield* ProcessSpawner
@@ -28,7 +33,17 @@ function run(script: string, each: (line: string) => Effect.Effect<void> = () =>
       yield* Stream.runForEach(proc.output, (line) => each(line.line))
       return yield* proc.exitCode
     }).pipe(Effect.scoped, Effect.provide(ChildProcessSpawnerLive)),
+    { scheduler },
   )
+}
+
+/** A fiber's operation count is 1 in the first operation after it is started or resumed. */
+class CountsWakes extends MixedScheduler {
+  wakes = 0
+  override shouldYield(...[fiber]: Parameters<MixedScheduler["shouldYield"]>) {
+    if (fiber.currentOpCount === 1) this.wakes++
+    return super.shouldYield(fiber)
+  }
 }
 
 function firstNumber(script: string, wait: "exit" | "first line") {
@@ -148,11 +163,16 @@ describe("the spawner, on real processes", () => {
     ])
   }, 5_000)
 
-  it("uses next to no processor time while it waits on a process that prints nothing after its first line", async () => {
-    const before = process.cpuUsage()
-    await run("echo started; sleep 1.5")
-    const { user, system } = process.cpuUsage(before)
-    expect((user + system) / 1_000).toBeLessThan(300)
+  it("does not wake while it waits on a process that prints nothing after its first line", async () => {
+    const counting = new CountsWakes()
+    let atFirstLine = 0
+    await run(
+      "echo started; sleep 1.5",
+      () => Effect.sync(() => void (atFirstLine = counting.wakes)),
+      counting,
+    )
+    expect(atFirstLine).toBeGreaterThan(0)
+    expect(counting.wakes - atFirstLine).toBeLessThan(10)
   })
 
   it("gives a line longer than the limit whole to collectOutput, so JSON on one line parses", async () => {
