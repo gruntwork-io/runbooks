@@ -125,6 +125,18 @@ describe("the MCP tools' contract", () => {
     }
   })
 
+  it("sends an agent beside the window to a session the person opened, and speaks of none where no window is open", () => {
+    const window = toolsFor("window")
+    const headless = toolsFor("headless")
+    expect(window.ListSessions.description).toMatch(/before open_session/)
+    expect(window.OpenSession.description).toMatch(/window doesn't show it[^]*list_sessions first/)
+    for (const tool of ["OpenSession", "RunBlock", "CancelBlock", "ResetBlock"] as const) {
+      expect(window[tool].description).toContain("OpenedByAgent")
+      expect(headless[tool].description).not.toContain("OpenedByAgent")
+    }
+    expect(headless.ListSessions.description).not.toMatch(/window/)
+  })
+
   it("says open_session is idempotent only where it answers with the session that is open", () => {
     expect(toolsFor("headless").OpenSession.hints.idempotentHint).toBe(true)
     expect(toolsFor("window").OpenSession.hints.idempotentHint).toBe(false)

@@ -794,6 +794,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           const session = yield* makeSession({
             id,
             name,
+            opener,
             runbook: loaded,
             appVersion,
             roots: sessionRoots(file, workingFolders, id),

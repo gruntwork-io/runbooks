@@ -2465,6 +2465,15 @@ type PersonRequest =
 
 const QUESTION_OPEN = { _tag: "Refused", reason: { _tag: "QuestionOpen" } } as const
 
+const OPENED_BY_AGENT = {
+  _tag: "Refused",
+  reason: {
+    _tag: "OpenedByAgent",
+    message:
+      "The window doesn't show a session that an agent opened, so the person can't approve this. Close this session, ask them to open the runbook in the window, and work in the session they opened: it goes on from what this one holds.",
+  },
+} as const
+
 const sameAsked = (held: Pending["asked"], asked: Pending["asked"]): boolean => {
   switch (held._tag) {
     case "run":
@@ -2770,6 +2779,7 @@ const openSession = Effect.fnUntraced(function* (
   options: {
     readonly id: SessionId
     readonly name: string
+    readonly opener: Origin
     readonly runbook: ParsedRunbook
     readonly appVersion: string
     readonly roots: Roots
@@ -6032,7 +6042,7 @@ const openSession = Effect.fnUntraced(function* (
   }
 
   const askToStop = (slot: Slot, action: StopAsked["action"]) =>
-    hiddenAt(slot.index)
+    options.opener === "person" && hiddenAt(slot.index)
       ? Effect.succeed({ _tag: "Refused", reason: { _tag: "Hidden" } } as const)
       : ask(slot, action, stopAsked(slot, action))
 
@@ -6217,8 +6227,9 @@ const openSession = Effect.fnUntraced(function* (
     for (const held of askingsAsked()) if (held.question.origin === "agent") emit(unasked(held))
   }
 
-  const ask = (slot: Slot, action: Approval["action"], asked: Pending["asked"]) =>
-    Effect.map(
+  const ask = (slot: Slot, action: Approval["action"], asked: Pending["asked"]) => {
+    if (options.opener === "agent") return Effect.succeed(OPENED_BY_AGENT)
+    return Effect.map(
       update((emit) => {
         const blockRecord = recordAt(slot.index)
         const request = blockRecord.request
@@ -6269,6 +6280,7 @@ const openSession = Effect.fnUntraced(function* (
       }),
       (approval) => ({ _tag: "AwaitingApproval", approval }) as const,
     )
+  }
 
   const asksApproval = (origin: Origin, command: string): Effect.Effect<boolean, Forbidden> => {
     switch (origin) {
@@ -7841,7 +7853,7 @@ const openSession = Effect.fnUntraced(function* (
     runBlock: (block, origin, nextRunVersion, answer, nextFilesVersion, accepting) =>
       Effect.gen(function* () {
         yield* lock.withPermit(takenNow({ _tag: "RunBlock" }))
-        yield* asksApproval(origin, "RunBlock")
+        const asksFirst = yield* asksApproval(origin, "RunBlock")
         const forbidsChoice = (slot: Slot) =>
           origin === "agent" && answer !== undefined && personOnly(slot, answer.choice)
             ? Effect.fail(
@@ -7850,6 +7862,8 @@ const openSession = Effect.fnUntraced(function* (
             : Effect.void
         const named = yield* byId(block)
         yield* forbidsChoice(named)
+        if (asksFirst && options.opener === "agent" && Option.isSome(named.runnable))
+          return OPENED_BY_AGENT
         const wait = waitingRunOf(named, origin)
         const stopped = () =>
           wait !== undefined && Deferred.isDoneUnsafe(wait.stopped)
@@ -8220,11 +8234,12 @@ const openSession = Effect.fnUntraced(function* (
             })
           if (!credentialSlotAt.has(slot.index))
             return { _tag: "NotAllowed", state: "Misconfigured" } as const
+          const state = credentials.stateOf(slot.index)
+          const approved = asks ? approvedAction(action, state) : undefined
+          if (approved !== undefined && options.opener === "agent") return OPENED_BY_AGENT
           if (trust._tag === "Untrusted") return { _tag: "NotAllowed", state: "Blocked" } as const
           const refused = actRefusal(slot, action, origin)
           if (refused !== undefined) return refused
-          const state = credentials.stateOf(slot.index)
-          const approved = asks ? approvedAction(action, state) : undefined
           if (approved === undefined)
             return yield* credentials.act(slot.index, action, trust.runner.openProvider, origin)
           return yield* ask(slot, approved, { _tag: "act", action, state })

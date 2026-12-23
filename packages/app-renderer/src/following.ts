@@ -603,6 +603,8 @@ function refused(reason: Refusal): string {
       return "It didn't write anything: a value it reads or a file it writes changed since the changes were shown. Check them in Pending as they are now, then accept again."
     case "OutputChanged":
       return "It didn't write anything: a file it writes changed since it last wrote it."
+    case "OpenedByAgent":
+      return reason.message
     default: {
       const unhandled: never = reason
       throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)
@@ -668,6 +670,8 @@ function whyHeldBack(reason: StopRefusal): string {
       return "it was hidden by then."
     case "QuestionOpen":
       return "the question it asks is waiting for your answer."
+    case "OpenedByAgent":
+      return reason.message
     default: {
       const unhandled: never = reason
       throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)
@@ -726,7 +730,9 @@ function acted(result: ActResult): string | undefined {
     case "InUse":
       return `It can't change this login while ${result.by.join(", ")} ${result.by.length === 1 ? "is" : "are"} running with it. Try again once ${result.by.length === 1 ? "it ends" : "they end"}.`
     case "Refused":
-      return "It didn't go ahead: a form it reads is not Submitted yet."
+      return result.reason._tag === "Blocked"
+        ? "It didn't go ahead: a form it reads is not Submitted yet."
+        : refused(result.reason)
     default: {
       const unhandled: never = result
       throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)

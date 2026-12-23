@@ -1267,6 +1267,9 @@ export type TrustResult = typeof TrustResult.Type
 
 const BlockedRefusal = Schema.TaggedStruct("Blocked", { by: Schema.NonEmptyArray(Blocker) })
 
+const OpenedByAgent = Schema.TaggedStruct("OpenedByAgent", { message: Schema.String })
+export type OpenedByAgent = typeof OpenedByAgent.Type
+
 export const Refusal = Schema.Union([
   BlockedRefusal,
   Schema.TaggedStruct("NeedsInput", { fields: Schema.Array(Schema.String) }),
@@ -1286,6 +1289,7 @@ export const Refusal = Schema.Union([
   Schema.TaggedStruct("ReplyOnly", {}),
   Schema.TaggedStruct("NextFilesChanged", {}),
   Schema.TaggedStruct("OutputChanged", {}),
+  OpenedByAgent,
 ])
 export type Refusal = typeof Refusal.Type
 
@@ -1322,7 +1326,7 @@ export const ActResult = Schema.Union([
   }),
   Schema.TaggedStruct("ListingFailed", { level: Schema.String, message: Schema.String }),
   Schema.TaggedStruct("InUse", { by: Schema.NonEmptyArray(BlockId) }),
-  Schema.TaggedStruct("Refused", { reason: BlockedRefusal }),
+  Schema.TaggedStruct("Refused", { reason: Schema.Union([BlockedRefusal, OpenedByAgent]) }),
 ])
 export type ActResult = typeof ActResult.Type
 
@@ -1349,6 +1353,7 @@ export type EnterOutputsResult = typeof EnterOutputsResult.Type
 const StopRefusal = Schema.Union([
   Schema.TaggedStruct("Hidden", {}),
   Schema.TaggedStruct("QuestionOpen", {}),
+  OpenedByAgent,
 ])
 export type StopRefusal = typeof StopRefusal.Type
 

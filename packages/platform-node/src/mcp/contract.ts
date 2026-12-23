@@ -71,7 +71,7 @@ const HIDDEN_UNTIL =
 const RUN_RESULTS = `The result's \`_tag\` is \`Started\` when a task's run began (get_block shows how it goes), \`Submitted\` for a form, or \`Refused\`, whose \`reason\` says what to do first: \`Blocked\` names what the block waits for (\`by\`), \`NeedsInput\` the \`fields\` to fill with set_inputs, and \`NeedsReview\` the \`unreviewed\` ones of \`form\` to accept with confirm_inputs. A \`Hidden\` block ${HIDDEN_UNTIL}`
 
 const ACT_RESULTS =
-  "`Accepted` means the action was taken: get_block's `credential` shows what came of it. `Refused` means the block waits for others first (`reason.by`)."
+  "`Accepted` means it was taken: get_block's `credential` shows what came of it. `Refused` means the block waits for others first (`reason.by`), or what `reason.message` says."
 
 const MARKED_DONE =
   "A block the person marked done in instruction mode has `markedDone: true`: they did its step by hand, outside Runbooks, so its status and outputs are as they were. Only the person sets or clears `markedDone`, and a reset of the block clears it."
@@ -87,7 +87,7 @@ const UPDATE =
   "A run of a block that renders files (`nextFiles` in get_session's `shown`) after its first is an Update: it writes the files rendered for the version shown. While `nextFiles` is `Rendering` or `Failed`, it is refused NextFilesChanged: run it again once `nextFiles` is `Rendered`, which a `Failed` one is only after something it reads changes. OutputChanged means nothing was written: a file it would write over or remove changed or was deleted since the block last wrote it, or the block didn't write it."
 
 const HELD_BACK =
-  "What an agent started, you stop or reset at once. Refused means the person wasn't asked: Hidden, as the block doesn't show, or QuestionOpen, as the question it asks is one the person's own run met."
+  "What an agent started, you stop or reset at once. Refused means the person wasn't asked: Hidden, as the block doesn't show, QuestionOpen, as the question it asks is one the person's own run met, or OpenedByAgent, as the window doesn't show a session an agent opened."
 
 const WORDS: {
   readonly [S in ToolsServed]: {
@@ -102,11 +102,13 @@ const WORDS: {
     readonly overChange: string
     readonly opensOnce: boolean
     readonly openAgain: string
+    readonly listFirst: string
+    readonly unapproved: string
   }
 } = {
   window: {
     trust:
-      ", in the window: one you open is untrusted, unless they chose to trust this runbook until it changes and it hasn't (its `trust` says `remembered`), or trusted it, unchanged since, in a session saved before. When it changed since they chose, its `trust` names what `changed`.",
+      ": one you open is untrusted, unless they chose to trust this runbook until it changes and it hasn't (its `trust` says `remembered`), or trusted it, unchanged since, in a session saved before. When it changed since they chose, its `trust` names what `changed`.",
     credentialWaits: ", so an agent's may await the person's approval.",
     awaitingApproval:
       "AwaitingApproval means the person approves or denies it in the window: follow with wait_for_block, or read_events for its ApprovalResolved.",
@@ -121,7 +123,11 @@ const WORDS: {
       "Only the person writes over a change, once they see it, and they can accept it in the window's Pending tab.",
     opensOnce: false,
     openAgain:
-      " It is a session of its own even when the runbook is open already: to work in that one, take its id from list_sessions.",
+      " It is a session of its own even when the runbook is open already, and the window doesn't show it, so the person can't trust the runbook or approve anything there: while `confirmAgentRuns` is on, what would wait for their approval is Refused OpenedByAgent. So call list_sessions first, and work in a session the person opened. If none has the runbook, ask them to open it in the window.",
+    listFirst:
+      " The window shows only a session the person opened: call this before open_session, and work in theirs.",
+    unapproved:
+      " Refused OpenedByAgent means nobody can approve it, as the window doesn't show a session an agent opened: its `message` says what to ask the person.",
   },
   headless: {
     trust:
@@ -141,6 +147,8 @@ const WORDS: {
     opensOnce: true,
     openAgain:
       " A runbook that is open already at the same path, as list_sessions gives it, and unchanged since, is answered with that session, finished or not, which keeps its trust and its `watch`.",
+    listFirst: "",
+    unapproved: "",
   },
 }
 
@@ -151,7 +159,8 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "list_sessions",
       title: "List sessions",
       description:
-        "The sessions open in the engine, in the order they were last opened or shown: each one's id, name, runbook path, title, number of blocks, and who opened it (`openedBy`: person or agent; an agent closes only its own). Pass a session's id as `session` to the other tools.",
+        "The sessions open in the engine, in the order they were last opened or shown: each one's id, name, runbook path, title, number of blocks, and who opened it (`openedBy`: person or agent; an agent closes only its own). Pass a session's id as `session` to the other tools." +
+        words.listFirst,
       hints: READ,
     },
     OpenSession: {
@@ -171,7 +180,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "get_session",
       title: "Show a session",
       description:
-        "A session: whether it is trusted, its `sequence` (the `after` for read_events), each block in order with its class and the `actions` you may take now, and, once a run or the person's mark finished it, which block's and when (`finished`). Each block but a display one has its `status`, and the `approval` an agent's request on it awaits. " +
+        "A session: whether it is trusted, its `sequence` (the `after` for read_events), each block in order with its class and the `actions` its state takes now, and, once a run or the person's mark finished it, which block's and when (`finished`). Each block but a display one has its `status`, and the `approval` an agent's request on it awaits. " +
         "Each action's tool: `run` run_block, `setValues` set_inputs, `confirmValues` confirm_inputs, `cancel` cancel_block, `reset` reset_block, `credential` act_on_block. " +
         `A \`hidden\` block ${HIDDEN_UNTIL} ` +
         MARKED_DONE +
@@ -226,7 +235,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
     RunBlock: {
       name: "run_block",
       title: "Run a block",
-      description: `Runs a task, or submits a form: the block's main button. ${RUNS_FOR_REAL} ${RUN_RESULTS} ${words.awaitingApproval} ${QUESTION} ${words.question} ${QUESTION_ANSWER} ${UPDATE} ${words.overChange}`,
+      description: `Runs a task, or submits a form: the block's main button. ${RUNS_FOR_REAL} ${RUN_RESULTS} ${words.awaitingApproval}${words.unapproved} ${QUESTION} ${words.question} ${QUESTION_ANSWER} ${UPDATE} ${words.overChange}`,
       hints: RUNS,
     },
     CancelBlock: {
@@ -277,7 +286,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "get_settings",
       title: "Show settings",
       description:
-        "The app's settings, among them `confirmAgentRuns` (whether your runs, and your stop or reset of what the person started, await their approval), `instructionMode` and `autoAccept` (on by default; once a template's block has run, a person's change to what it reads writes its files at once; a change of yours never does, it waits for the person to accept it; nor does a change of account, which is written with the person's next change or their Accept, and once you have been at work since the session was opened waits for their Accept) and `editedFiles` (what auto-accept and the person's Accept do with a file the person changed or deleted since the block wrote it, or that was there before it wrote one, a whole output folder that is gone not counting: `template` writes the template's file over it, the default, `mine` keeps the person's file, `ask` holds it for the person to choose; your own Update is refused over such a file, unless your runs await the person's approval: then their approval writes as this says). While `instructionMode` is on, blocks show instructions and the app runs nothing: run_block, cancel_block, reset_block and act_on_block are refused with `InstructionModeOn` at once, with no approval asked, and only the person can turn it off. A run already going goes on, and a block already signed in stays signed in. set_inputs, confirm_inputs and the reads still work. A sign-in block not yet detected, role checks and next files wait until it is off. `hiddenInRunbooks` is always an empty list to you: its paths name the runbooks the person opened.",
+        "The app's settings, among them `confirmAgentRuns` (whether your runs, and your stop or reset of what the person started, await their approval, or are Refused OpenedByAgent in a session you opened), `instructionMode` and `autoAccept` (on by default; once a template's block has run, a person's change to what it reads writes its files at once; a change of yours never does, it waits for the person to accept it; nor does a change of account, which is written with the person's next change or their Accept, and once you have been at work since the session was opened waits for their Accept) and `editedFiles` (what auto-accept and the person's Accept do with a file the person changed or deleted since the block wrote it, or that was there before it wrote one, a whole output folder that is gone not counting: `template` writes the template's file over it, the default, `mine` keeps the person's file, `ask` holds it for the person to choose; your own Update is refused over such a file, unless your runs await the person's approval: then their approval writes as this says). While `instructionMode` is on, blocks show instructions and the app runs nothing: run_block, cancel_block, reset_block and act_on_block are refused with `InstructionModeOn` at once, with no approval asked, and only the person can turn it off. A run already going goes on, and a block already signed in stays signed in. set_inputs, confirm_inputs and the reads still work. A sign-in block not yet detected, role checks and next files wait until it is off. `hiddenInRunbooks` is always an empty list to you: its paths name the runbooks the person opened.",
       hints: READ,
     },
   }

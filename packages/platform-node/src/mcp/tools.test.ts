@@ -897,6 +897,30 @@ describe("the MCP tools", () => {
     })
   })
 
+  it("refuses at once, in words that send the agent to the window, a run in a session the agent opened, and takes no approval for it", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      await person(openTrusted)
+      const opened = await call(mcp, "open_session", { path: RUNBOOK })
+      const session = opened.structured?.result.session.session
+      const listed = await call(mcp, "list_sessions", {})
+      expect(listed.structured?.result.map((s: { openedBy: string }) => s.openedBy)).toEqual([
+        "person",
+        "agent",
+      ])
+      const run = await call(mcp, "run_block", { session, block: "greet" })
+      expect(run.isError).toBe(false)
+      expect(run.structured?.result).toEqual({
+        _tag: "Refused",
+        reason: {
+          _tag: "OpenedByAgent",
+          message: expect.stringContaining("ask them to open the runbook in the window"),
+        },
+      })
+      const view = await call(mcp, "get_session", { session })
+      expect(view.text).not.toContain('"approval"')
+    })
+  })
+
   it("refuses an agent's run_block, cancel_block and reset_block in instruction mode at once, as a tool error saying it is on, and asks the person nothing", async () => {
     await withTools({ agentAccess: true, instructionMode: true }, async ({ mcp, person }) => {
       const session = await person(openTrusted)
