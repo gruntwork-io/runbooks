@@ -135,6 +135,7 @@ interface Run {
 }
 
 const opener = FolderOpener.of({
+  ...FolderOpener.none,
   open: (folder) => Effect.sync(() => void opened.push(folder)),
 })
 
@@ -601,6 +602,7 @@ describe("the sessions an earlier version saved", () => {
       writeSessions()
       const modes: number[] = []
       const looking = FolderOpener.of({
+        ...FolderOpener.none,
         open: () =>
           Effect.sync(() => {
             if (existsSync(record())) modes.push(statSync(path.dirname(record())).mode & 0o777)
@@ -615,6 +617,7 @@ describe("the sessions an earlier version saved", () => {
     it("logs why the folder could not be opened", async () => {
       writeSessions()
       const failing = FolderOpener.of({
+        ...FolderOpener.none,
         open: () => Effect.fail(new OpenFolderError({ message: "No file manager." })),
       })
 

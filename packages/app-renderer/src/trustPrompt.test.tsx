@@ -25,7 +25,8 @@ import { makeNotKeptStore } from "./hidden.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { Runbook } = await import("./runbook.tsx")
-const { act, cleanup, render, screen, within } = await import("@testing-library/react")
+const { act, cleanup, fireEvent, render, screen, within } = await import("@testing-library/react")
+const { RunbookFileContext } = await import("./runbookFile.ts")
 const { userEvent } = await import("@testing-library/user-event")
 afterEach(cleanup)
 
@@ -596,6 +597,7 @@ describe("the trust prompt", () => {
         "A runbook can run any code on this computer, with your access. Until you trust this one, nothing in it runs." +
         `If you trust it, its steps can: ${COMMANDS} (1 step)` +
         "Trust it only if you trust its author and have reviewed its code. This window doesn't show everything a runbook can run or write, so read the runbook's own files too." +
+        " Open runbook folder" +
         "I trust this runbook" +
         UNTIL +
         "If not ticked, only this session stays trusted, even after you quit.",
@@ -605,7 +607,7 @@ describe("the trust prompt", () => {
   it("says a runbook from a URL is a downloaded copy, and offers it no box", () => {
     const shown = noticeIn(page([COMMAND], { remote: true }))
     expect(shown).toContain(
-      "read the runbook's own files too. This is a downloaded copy. Runbooks deletes it when it quits.I trust this runbook",
+      "read the runbook's own files too. Open runbook folder This is a downloaded copy. Runbooks deletes it when it quits.I trust this runbook",
     )
     expect(shown).not.toContain("If not ticked")
     expect(noticeIn(page([COMMAND]))).not.toContain("downloaded copy")
@@ -851,5 +853,89 @@ describe("the trust prompt", () => {
     expect(screen.queryByRole("checkbox")).toBeNull()
     rerender(pageOf([COMMAND]))
     expect(boxed()).toBe(false)
+  })
+})
+
+describe("Open runbook folder in the trust notice", () => {
+  const stand = () => {
+    const asks: Array<(why?: string) => Promise<void>> = []
+    const show = Effect.callback<string | undefined>((resume) => {
+      asks.push((why) => act(async () => resume(Effect.succeed(why))))
+    })
+    const pageWith = (shown: Shown = {}) => (
+      <RunbookFileContext value={show}>{pageOf([COMMAND], shown)}</RunbookFileContext>
+    )
+    return { asks, pageWith }
+  }
+  const link = () => screen.getByRole<HTMLButtonElement>("button", { name: "Open runbook folder" })
+  const alerts = () => screen.queryAllByRole("alert")
+
+  it("says why the folder did not open as an alert, and the link keeps the focus and is never disabled", async () => {
+    const user = userEvent.setup()
+    const { asks, pageWith } = stand()
+    render(pageWith())
+    await user.click(link())
+    expect(link().disabled).toBe(false)
+    await asks[0]?.("Runbooks can't find it.")
+    expect(alerts().map((alert) => alert.textContent)).toEqual(["Runbooks can't find it."])
+    expect(alerts()[0]?.className).toBe("trust-failed")
+    expect(globalThis.document.activeElement).toBe(link())
+    expect(link().disabled).toBe(false)
+  })
+
+  it("takes the text away at the next press, so that the same failure again is a new alert", async () => {
+    const user = userEvent.setup()
+    const { asks, pageWith } = stand()
+    render(pageWith())
+    await user.click(link())
+    await asks[0]?.("Gone.")
+    const first = alerts()[0]
+    await user.click(link())
+    expect(alerts()).toEqual([])
+    await asks[1]?.("Gone.")
+    expect(alerts()).toHaveLength(1)
+    expect(alerts()[0]).not.toBe(first)
+  })
+
+  it("asks once at a time, and leaves no text after an ask that worked", async () => {
+    const user = userEvent.setup()
+    const { asks, pageWith } = stand()
+    render(pageWith())
+    await user.click(link())
+    await user.click(link())
+    expect(asks).toHaveLength(1)
+    await asks[0]?.()
+    expect(alerts()).toEqual([])
+    await user.click(link())
+    expect(asks).toHaveLength(2)
+  })
+
+  it("opens once for an Enter that is held", async () => {
+    const user = userEvent.setup()
+    const { asks, pageWith } = stand()
+    render(pageWith())
+    link().focus()
+    await user.keyboard("{Enter>}")
+    await asks[0]?.()
+    expect(fireEvent.keyDown(link(), { key: "Enter", repeat: true })).toBe(false)
+    await user.keyboard("{/Enter}")
+    expect(asks).toHaveLength(1)
+  })
+
+  it("keeps no text once the notice is gone, and takes none from an answer that comes then", async () => {
+    const user = userEvent.setup()
+    const { asks, pageWith } = stand()
+    const { rerender } = render(pageWith())
+    await user.click(link())
+    await asks[0]?.("Gone.")
+    rerender(pageWith({ instructionMode: true }))
+    rerender(pageWith())
+    expect(alerts()).toEqual([])
+
+    await user.click(link())
+    rerender(pageWith({ instructionMode: true }))
+    await asks[1]?.("Gone later.")
+    rerender(pageWith())
+    expect(alerts()).toEqual([])
   })
 })

@@ -338,7 +338,10 @@ if (firstInstance)
             : dialog.showMessageBox(appWindow, box).then(({ response }) => response),
         (error) => console.error("The window could not show why a runbook did not open:", error),
       )
-      const folderOpener = shellFolderOpener((folder) => shell.openPath(folder))
+      const folderOpener = shellFolderOpener(
+        (folder) => shell.openPath(folder),
+        (file) => shell.showItemInFolder(file),
+      )
       const serveTrust = Effect.gen(function* () {
         yield* serveCustomCa(trust, (line) => console.warn(line))
         const run = yield* FiberSet.makeRuntimePromise<EngineServed | FileSystem>()

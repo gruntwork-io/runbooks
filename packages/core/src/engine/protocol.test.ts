@@ -188,6 +188,7 @@ const Handlers = EngineProtocol.toLayer({
   LaunchRunbook: unused,
   GetSessionFolder: unused,
   OpenSessionFolder: unused,
+  ShowRunbookFile: unused,
   ResumeSession: unused,
   ResetSession: unused,
   DeleteSavedSession: unused,

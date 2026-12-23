@@ -25,6 +25,7 @@ import {
   useTrusting,
 } from "./following.ts"
 import { ignoreHeldKey } from "./heldKey.ts"
+import { RunbookFileContext } from "./runbookFile.ts"
 import { changeOver } from "./trust.ts"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
@@ -124,6 +125,47 @@ function Count({ steps, hidden, elsewhere }: Ability): ReactNode {
   )
 }
 
+/** A component of its own, so that why the folder did not open goes with the notice. */
+function Advice({ remote }: { readonly remote: boolean }) {
+  const show = useContext(RunbookFileContext)
+  const [failed, setFailed] = useState<string | undefined>(undefined)
+  const asking = useRef(false)
+  return (
+    <>
+      <p>
+        Trust it only if you trust its author and have reviewed its code. This window doesn't show
+        everything a runbook can run or write, so read the runbook's own files too.{" "}
+        <button
+          type="button"
+          className="trust-link"
+          onClick={() => {
+            ignoreHeldKey()
+            if (asking.current) return
+            asking.current = true
+            setFailed(undefined)
+            Effect.runFork(
+              Effect.flatMap(show, (why) =>
+                Effect.sync(() => {
+                  asking.current = false
+                  setFailed(why)
+                }),
+              ),
+            )
+          }}
+        >
+          Open runbook folder
+        </button>
+        {remote ? " This is a downloaded copy. Runbooks deletes it when it quits." : null}
+      </p>
+      {failed === undefined ? null : (
+        <p className="trust-failed" role="alert">
+          {failed}
+        </p>
+      )}
+    </>
+  )
+}
+
 export function TrustPrompt({
   document,
   remote,
@@ -185,11 +227,7 @@ export function TrustPrompt({
             </ul>
           </div>
         )}
-        <p>
-          Trust it only if you trust its author and have reviewed its code. This window doesn't show
-          everything a runbook can run or write, so read the runbook's own files too.
-          {remote ? " This is a downloaded copy. Runbooks deletes it when it quits." : null}
-        </p>
+        <Advice remote={remote} />
         {failed === undefined ? null : (
           <p className="trust-failed" role="alert">
             {failed}

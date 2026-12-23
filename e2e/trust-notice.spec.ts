@@ -13,7 +13,7 @@ import {
   trust,
 } from "./fixtures.ts"
 import { githubOnDisk } from "./github-on-disk.ts"
-import { runInMain } from "./main-process.ts"
+import { readFromMain, runInMain } from "./main-process.ts"
 
 const NEXT = process.platform === "darwin" ? "Meta+j" : "Control+j"
 
@@ -67,6 +67,40 @@ const noticeOf = (page: Page) => page.getByRole("region", { name: "Trust this ru
 const buttonOf = (page: Page) =>
   noticeOf(page).getByRole("button", { name: "I trust this runbook" })
 const boxOf = (page: Page) => noticeOf(page).getByRole("checkbox")
+const folderLinkOf = (page: Page) =>
+  noticeOf(page).getByRole("button", { name: "Open runbook folder" })
+
+/** Stands in for the file manager, before the window can be pressed: the real one takes the focus. */
+async function standInFileManager(app: ElectronApplication): Promise<void> {
+  await runInMain(
+    app,
+    ({ shell }) => {
+      const shown: string[] = []
+      const opened: string[] = []
+      const showItem = (file: string) => void shown.push(file)
+      const openPath = async (folder: string) => {
+        opened.push(folder)
+        return ""
+      }
+      Object.assign(globalThis, { shownFiles: shown, openedPaths: opened })
+      shell.showItemInFolder = showItem
+      shell.openPath = openPath
+      if (shell.showItemInFolder !== showItem || shell.openPath !== openPath)
+        throw new Error("The file manager has no stand-in.")
+    },
+    undefined,
+  )
+}
+
+const askedOfFileManager = (app: ElectronApplication) =>
+  readFromMain(
+    app,
+    () => ({
+      shown: Reflect.get(globalThis, "shownFiles") as string[],
+      opened: Reflect.get(globalThis, "openedPaths") as string[],
+    }),
+    undefined,
+  )
 const frameOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 const linkIn = (page: Page, id: string) =>
   frameOf(page, id).getByRole("button", { name: "Go to the trust notice" })
@@ -151,6 +185,8 @@ test.describe("the trust notice and the line on each step", () => {
     expect(gap).toBeGreaterThanOrEqual(0)
     expect(gap).toBeLessThanOrEqual(80)
     await page.keyboard.press("Tab")
+    await expect(folderLinkOf(page)).toBeFocused()
+    await page.keyboard.press("Tab")
     await expect(buttonOf(page)).toBeFocused()
     await page.keyboard.press("Tab")
     await expect(boxOf(page)).toBeFocused()
@@ -180,6 +216,8 @@ test.describe("the trust notice and the line on each step", () => {
     await expect(noticeOf(page)).toBeVisible()
 
     await page.keyboard.press("Tab")
+    await expect(folderLinkOf(page)).toBeFocused()
+    await page.keyboard.press("Tab")
     await expect(buttonOf(page)).toBeFocused()
     await page.keyboard.down("Enter")
     await expect(noticeOf(page)).toHaveCount(0)
@@ -204,6 +242,56 @@ test.describe("the trust notice and the line on each step", () => {
     expect(await scrolled(page)).toBe(before)
     await page.keyboard.press("Tab")
     await expect(frameOf(page, "deploy").locator("button:focus")).toHaveCount(1)
+  })
+
+  test("Open runbook folder shows the runbook's file, once for a held Enter, and says when the file is gone", async ({
+    launch,
+  }, testInfo) => {
+    const folder = written(testInfo, { "runbook.mdx": DEPLOY })
+    const file = path.join(folder, "runbook.mdx")
+    const { app, page } = await launch({ args: [folder], beforeStart: standInFileManager })
+    await expectCleanRunbook(page)
+    const link = folderLinkOf(page)
+
+    await link.click()
+    await expect.poll(() => askedOfFileManager(app)).toEqual({ shown: [file], opened: [] })
+
+    await expect(link).toBeFocused()
+    await page.keyboard.down("Enter")
+    for (let repeat = 0; repeat < 10; repeat++) await page.keyboard.down("Enter")
+    await page.keyboard.up("Enter")
+    await expect.poll(async () => (await askedOfFileManager(app)).shown.length).toBe(2)
+    await page.waitForTimeout(500)
+    expect(await askedOfFileManager(app)).toEqual({ shown: [file, file], opened: [] })
+    await expect(noticeOf(page)).toBeVisible()
+
+    fs.renameSync(file, path.join(folder, "renamed.mdx"))
+    await page.keyboard.press("Enter")
+    await expect(noticeOf(page).getByRole("alert")).toHaveText(
+      `Runbooks can't find runbook.mdx in ${folder}. It may have been moved or deleted.`,
+    )
+    await expect(link).toBeFocused()
+    await expect(link).toBeEnabled()
+    expect(await askedOfFileManager(app)).toEqual({ shown: [file, file], opened: [] })
+  })
+
+  test("Open runbook folder shows the file of a runbook from a URL", async ({
+    launch,
+  }, testInfo) => {
+    const { env } = githubOnDisk(testInfo)
+    const { app, page } = await launch({
+      env,
+      args: ["https://github.com/acme/runbooks/tree/main/walk"],
+      beforeStart: standInFileManager,
+    })
+    await expectCleanRunbook(page)
+    await folderLinkOf(page).click()
+    await expect.poll(async () => (await askedOfFileManager(app)).shown.length).toBe(1)
+    const { shown, opened } = await askedOfFileManager(app)
+    expect(shown[0]?.endsWith(path.join("walk", "runbook.mdx"))).toBe(true)
+    expect(fs.statSync(shown[0]!).isFile()).toBe(true)
+    expect(opened).toEqual([])
+    await expect(noticeOf(page)).toBeVisible()
   })
 
   test("a runbook from a URL has no box, and says it is a downloaded copy", async ({

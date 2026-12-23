@@ -22,6 +22,7 @@ import {
 } from "./palette/windowCommands.ts"
 import { type Place, takePlace } from "./place.ts"
 import { Runbook } from "./runbook.tsx"
+import { RunbookFileContext, showRunbookFile } from "./runbookFile.ts"
 import { RunbookColumn } from "./runbookColumn.tsx"
 import { OpenedNotice } from "./sessions/notices.tsx"
 import type { SessionRequests } from "./sessions/requests.ts"
@@ -275,6 +276,7 @@ function Followed({
     forget: following.forgetTrust,
   }))
   usePublished("trust", trust)
+  const [showFile] = useState(() => showRunbookFile(engine, session.session))
   useEffect(() => following.start(), [following])
   return (
     <FollowingContext value={following}>
@@ -296,7 +298,9 @@ function Followed({
               requests={requests}
             />
             {notice}
-            <Runbook session={session} document={document} place={place} />
+            <RunbookFileContext value={showFile}>
+              <Runbook session={session} document={document} place={place} />
+            </RunbookFileContext>
           </RunbookColumn>
         </FilesSplit>
       </RunLogContext>

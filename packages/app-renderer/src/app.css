@@ -417,7 +417,7 @@
     @apply rounded bg-warning/15 px-1 text-xs;
   }
   .trust-failed {
-    @apply text-destructive;
+    @apply wrap-anywhere text-destructive;
   }
   .trust button {
     @apply mt-1 cursor-pointer rounded-md bg-destructive-fill px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-destructive-fill/90;

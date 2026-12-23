@@ -34,6 +34,7 @@ import {
   PickPathError,
   PreviewFailed,
   RemoteSourceError,
+  RunbookFileGone,
 } from "../errors/index.ts"
 import { bugInRunbooksError } from "../errors/bug.ts"
 import { ContentHash } from "../document/contentHash.ts"
@@ -1746,6 +1747,11 @@ export class OpenSessionFolder extends Rpc.make("OpenSessionFolder", {
   error: Schema.Union([UnknownSession, Forbidden, OpenFolderError]),
 }) {}
 
+export class ShowRunbookFile extends Rpc.make("ShowRunbookFile", {
+  payload: session,
+  error: Schema.Union([UnknownSession, Forbidden, OpenFolderError, RunbookFileGone]),
+}) {}
+
 export class RenameSession extends Rpc.make("RenameSession", {
   payload: { ...session, name: Schema.String },
   success: RenameResult,
@@ -2574,6 +2580,7 @@ export const EngineProtocol = RpcGroup.make(
   LaunchRunbook,
   GetSessionFolder,
   OpenSessionFolder,
+  ShowRunbookFile,
   Events,
   ReadEvents,
   GetBlock,
@@ -2638,6 +2645,7 @@ export const PERSON_ONLY = [
   "LaunchRunbook",
   "GetSessionFolder",
   "OpenSessionFolder",
+  "ShowRunbookFile",
   "ReloadFiles",
   "GetGeneratedFiles",
   "ReviewGeneratedFiles",
@@ -2701,6 +2709,7 @@ export function takenInInstructionMode(request: InstructionModeRequest): boolean
     case "LaunchRunbook":
     case "GetSessionFolder":
     case "OpenSessionFolder":
+    case "ShowRunbookFile":
     case "Events":
     case "ReadEvents":
     case "GetBlock":
