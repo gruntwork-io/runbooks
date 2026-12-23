@@ -36,8 +36,16 @@ import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import {
+  type MemorySessionDatabase,
+  memorySessionDatabase,
+} from "@runbooks/core/test-utils/TestSessionDatabase"
 import { asTask, statusOf } from "@runbooks/core/test-utils/views"
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
 import { prerequisites } from "./block.ts"
+import { CheckFindings } from "./results.ts"
+import { PrerequisitesView } from "./View.tsx"
 import {
   LOOKUP_SCRIPT,
   LOOKUP_TIMEOUT_MS,
@@ -215,6 +223,7 @@ const withSession = <A>(
   on: Computer = computer(USUAL),
   live?: LiveEnvironment,
   providers: Parameters<typeof testCredentialProviders>[0] = {},
+  database: MemorySessionDatabase = memorySessionDatabase(),
 ): Promise<A> => {
   const fs = testFileSystem({ [RUNBOOK]: runbook }, ["/rb"])
   return Effect.runPromise(
@@ -260,7 +269,7 @@ const withSession = <A>(
         Effect.provide(testSettingsStore()),
         Effect.provide(makeTestBoilerplate()),
         Effect.provide(makeTestGitClient()),
-        Effect.provide(testSessionStore()),
+        Effect.provide(testSessionStore({ database })),
         Effect.provide(
           Layer.merge(Layer.succeed(FileSystem, fs), Layer.succeed(ProcessSpawner, on.spawner)),
         ),
@@ -443,6 +452,68 @@ tools:
       },
     })
     expect(JSON.stringify(status)).not.toContain("secret")
+  })
+})
+
+const drawnOf = (view: BlockView) => {
+  const { status, findings } = asTask(view)
+  const html = renderToStaticMarkup(
+    createElement(PrerequisitesView, {
+      props: { yaml: Schema.decodeUnknownSync(ToolListYaml)({ tools: ["tofu"] }) },
+      markdown: {},
+      status,
+      instructionMode: false,
+      ...(findings === undefined
+        ? {}
+        : { findings: Schema.decodeUnknownSync(CheckFindings)(findings) }),
+    }),
+  )
+  return {
+    line: /<p [^>]*>(.*?)<\/p>/.exec(html)?.[1],
+    tool: /data-status="([a-zA-Z]+)"/.exec(html)?.[1],
+  }
+}
+
+describe("a resumed session", () => {
+  const stopped = (s: Session) =>
+    Effect.andThen(s.start("tools"), Effect.andThen(s.stop("tools"), s.block("tools")))
+  const ran = (s: Session) => Effect.andThen(s.run("tools"), s.block("tools"))
+
+  it.each([
+    [
+      "a stopped check",
+      computer({ tofu: { path: "/usr/bin/tofu", hangs: true } }),
+      stopped,
+      { line: "You stopped the check, so there are no results.", tool: "unchecked" },
+    ],
+    [
+      "a check that couldn't look",
+      computer(USUAL, { bash: false }),
+      ran,
+      { line: "", tool: "unchecked" },
+    ],
+    [
+      "a missing tool",
+      computer({}),
+      ran,
+      { line: "Install or update the tools marked below, then check again.", tool: "missing" },
+    ],
+  ] as const)("shows what it showed before it closed: %s", async (_name, on, check, shown) => {
+    const database = memorySessionDatabase()
+    const runbook = block(
+      'id="tools" title="Tools"',
+      'tools:\n  - name: tofu\n    version: ">= 1.6"',
+    )
+    const inSession = <A>(use: (s: Session) => Effect.Effect<A, unknown>) =>
+      withSession(runbook, use, on, undefined, {}, database)
+
+    const before = await inSession(check)
+    const after = await inSession((s) =>
+      Effect.andThen(s.client.ResumeSession({ session: s.session }), s.block("tools")),
+    )
+
+    expect(drawnOf(before)).toEqual(shown)
+    expect(drawnOf(after)).toEqual(shown)
   })
 })
 
