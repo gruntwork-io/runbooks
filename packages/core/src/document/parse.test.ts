@@ -896,7 +896,15 @@ describe("parseRunbook", () => {
         run: () => Stream.empty,
         instruction: () => [],
       })
-      const FOLDERS = { ...SCOPED, Needs, Optional, Fetch, Copy }
+      const Titled = defineTask({
+        ...Fetch,
+        name: "Titled",
+        props: Schema.Struct({
+          title: Schema.String,
+          hidden: Schema.optionalKey(Schema.Boolean),
+        }),
+      })
+      const FOLDERS = { ...SCOPED, Needs, Optional, Fetch, Copy, Titled }
       const checked = (source: string) => {
         const result = parseRunbook(source, FOLDERS, {
           file: "demo/runbook.mdx",
@@ -998,6 +1006,16 @@ describe("parseRunbook", () => {
         )
         expect(found.errors.map((error) => [error.location.prop, error.suggestion])).toEqual([
           ["hidden", undefined],
+          ["repository", undefined],
+        ])
+      })
+
+      it("takes a clone that lacks a prop it needs for no helper either", () => {
+        const found = checked(
+          '<Fetch id="clone-repo" />\n\n<Titled id="bare" />\n\n<Needs id="n" />',
+        )
+        expect(found.errors.map((error) => [error.location.prop, error.suggestion])).toEqual([
+          ["title", undefined],
           ["repository", undefined],
         ])
       })

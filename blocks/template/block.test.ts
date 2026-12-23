@@ -2822,6 +2822,19 @@ describe("a name Template writes that reads a sensitive value", () => {
     expect(Result.isSuccess(nameLookups("t", manyFolders(400, 2)))).toBe(true)
   })
 
+  it("doesn't count what is under a folder an empty list adds either", () => {
+    const texts = new Map(manyFolders(400, 2))
+    for (const [file, text] of manyFolders(400, 0))
+      if (file.startsWith("f")) {
+        texts.set(
+          file,
+          `dependencies:\n  - name: under\n    template-url: "{{ templateFolder }}/../under-${path.dirname(file)}"\n    output-folder: under\n`,
+        )
+        texts.set(`under-${file}`, text)
+      }
+    expect(Result.isSuccess(nameLookups("t", texts))).toBe(true)
+  })
+
   it("stops, however many items of the lists around it could reach a folder through empty lists", () => {
     expect(Result.isFailure(nameLookups("t", manyFolders(450, 25)))).toBe(true)
   }, 30_000)
