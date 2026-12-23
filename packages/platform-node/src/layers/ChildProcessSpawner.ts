@@ -8,7 +8,7 @@ import {
   type WriteStream,
 } from "node:fs"
 import { constants } from "node:os"
-import { Cause, Effect, Layer, Stream } from "effect"
+import { Cause, Effect, Latch, Layer, Stream } from "effect"
 import {
   ProcessSpawner,
   scopedSpawner,
@@ -166,6 +166,7 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
       const collectedLines: Array<OutputLine | undefined> = []
       let cursor = 0
       let streamClosed = false
+      const readable = Latch.makeUnsafe(false)
       let exited = false
       let killed = false
       const groupLeft = (): boolean => {
@@ -207,6 +208,7 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
           paused = true
           for (const pipe of pipes) pipe.pause()
         }
+        readable.openUnsafe()
       }
       const taken = (line: OutputLine) => {
         pending -= line.line.length + RECORD_COST
@@ -263,6 +265,7 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
         streamClosed = true
         logFile?.end()
         resolveExit(closedWith)
+        readable.openUnsafe()
       }
       const closed = (code: number) => {
         if (closedWith !== undefined) return
@@ -293,7 +296,8 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
           if (streamClosed) {
             return yield* Cause.done()
           }
-          yield* Effect.sleep("50 millis")
+          readable.closeUnsafe()
+          yield* readable.await
         }
       })
       const output: Stream.Stream<OutputLine> = Stream.fromEffectRepeat(pullLine).pipe(

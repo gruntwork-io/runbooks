@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Effect, Fiber, Option, Stream } from "effect"
+import { TestClock } from "effect/testing"
 import {
   collectOutput,
   MAX_WHOLE_LINE_CHARS,
@@ -107,6 +108,19 @@ describe("the spawner, on real processes", () => {
     expect(lengths.every((n) => n === 1000)).toBe(true)
     expect(firsts.join("")).toBe("0123456789")
   }, 30_000)
+
+  it("hands a waiting reader each line as it comes, with the clock stopped", async () => {
+    const read = Effect.gen(function* () {
+      const spawner = yield* ProcessSpawner
+      const proc = yield* spawner.spawn("/bin/sh", ["-c", "echo one; sleep 0.2; echo two"])
+      return yield* Stream.runCollect(proc.output)
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(TestClock.layer()),
+      Effect.provide(ChildProcessSpawnerLive),
+    )
+    expect(Array.from(await Effect.runPromise(read), ({ line }) => line)).toEqual(["one", "two"])
+  }, 3_000)
 
   it("gives a line longer than the limit whole to collectOutput, so JSON on one line parses", async () => {
     // The child builds the line, since Linux caps one argument at 128K characters.
