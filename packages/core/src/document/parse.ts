@@ -106,6 +106,7 @@ import {
   type TemplateReference,
   templateReferences,
 } from "./templateReferences.ts"
+import { readsRepoFiles } from "./repoFiles.ts"
 import { holdsAction, references as mentionsIn, SHOWN_POLICY, templateOf } from "./valueTemplate.ts"
 
 export interface ParseOptions {
@@ -318,6 +319,9 @@ interface NamedFile {
   readonly noun?: string
 }
 
+/** Finds, once the runbook is read, a warning's suggestion, or what to say in place of one. */
+type Search = () => string | { readonly instead: string } | undefined
+
 interface Further {
   readonly name: (texts: RunbookTexts) => ReadonlyArray<RunbookPath>
   readonly at: Omit<NamedFile, "path" | "prop">
@@ -331,6 +335,7 @@ interface Sensitivity {
   readonly formOf: (walked: Walked) => FormAt
   readonly outputSensitive: (block: BlockId, key: string) => boolean
   readonly anyOutputSensitive: () => boolean
+  readonly namesUnsure: (walked: Walked) => boolean
 }
 
 class Parse {
@@ -339,7 +344,7 @@ class Parse {
   private readonly unbuilt = new Map<ConfigWarningCode, number>()
   private readonly scanned = new Map<string, Reads<ScriptReference>>()
   private builtForFiles = 0
-  private readonly searches = new Map<ConfigWarning, () => string | undefined>()
+  private readonly searches = new Map<ConfigWarning, Search>()
   private readonly blocks: Array<Walked | undefined> = []
   private readonly references: WrittenReference[] = []
   private readonly templateFiles: Array<{
@@ -362,6 +367,8 @@ class Parse {
   private readonly writtenAt = new Map<number, ReadonlyMap<string, Written>>()
   private readonly repoFilesIn = new Map<number, string>()
   private readonly envFromIds = new Map<number, ReadonlyArray<BlockId>>()
+  private readonly namedByUnknown = new Map<number, Set<BlockId>>()
+  private readonly wrongShared = new Map<number, ReadonlySet<string>>()
   private readonly yamlRead = new Map<
     number,
     { readonly doc: Document.Parsed; readonly lines: LineCounter; readonly start: Span["start"] }
@@ -531,7 +538,6 @@ class Parse {
     if (this.found.refuses()) return this.invalid()
     this.envNameConflicts(blocks, edges)
     this.unnamedGitCredentials(blocks, edges)
-    this.unusedSignIns(blocks)
     this.unnamedRepositories(blocks, edges)
     this.sourcesOutsideRunbook(blocks, texts)
     this.roleSources(blocks, edges)
@@ -539,6 +545,7 @@ class Parse {
     const sensitivity = this.sensitivity(blocks, texts)
     this.sensitiveNames(blocks, texts, sensitivity)
     this.suggestions(blocks, texts, sensitivity)
+    this.unusedSignIns(blocks)
     if (folder !== undefined)
       for (const message of folderWarnings(folder, this.scriptReadsCopy))
         this.warn("notCopied", message, LINE_ONE, undefined, undefined)
@@ -664,7 +671,9 @@ class Parse {
       ({ block, props, index }) =>
         block.class === "task" &&
         block.scripts !== undefined &&
-        (props === undefined || block.scripts(props).length > 0) &&
+        !this.found.hasErrorIn(index) &&
+        props !== undefined &&
+        block.scripts(props).length > 0 &&
         (this.envFromIds.get(index) ?? []).every((id) => others.has(id)),
     )
     for (const signIn of blocks) {
@@ -674,7 +683,12 @@ class Parse {
         this.found.hasErrorIn(signIn.index)
       )
         continue
-      const [first, ...more] = scripts.filter(({ index }) => index > signIn.index)
+      // A script whose unknown prop names this sign-in already has a warning about it.
+      const [first, ...more] = scripts.filter(
+        ({ index }) =>
+          index > signIn.index &&
+          (signIn.id === undefined || this.namedByUnknown.get(index)?.has(signIn.id) !== true),
+      )
       if (first === undefined) continue
       const after =
         more.length === 0
@@ -778,9 +792,9 @@ class Parse {
           : []
       })
       const [source, ...more] = sources
-      // A shared prop that is wrong leaves `envFrom` unread, so no edge says what it names.
+      // A wrong `envFrom` is left unread, so no edge says what it names.
       const unread =
-        reader.shared.envFrom === undefined &&
+        this.wrongShared.get(reader.index)?.has("envFrom") === true &&
         this.envFromIds
           .get(reader.index)
           ?.some((id) =>
@@ -791,7 +805,7 @@ class Parse {
                 other.block.scope === needs.scope,
             ),
           ) === true
-      if (source === undefined && unread) continue
+      if (unread) continue
       if (source === undefined || more.length > 0) {
         const kinds = [
           ...new Set(
@@ -927,13 +941,26 @@ class Parse {
           block.class !== "display" &&
           Object.keys(block.outputs(props)).some((key) => outputSensitive(id, key)),
       )
-    return { formOf, outputSensitive, anyOutputSensitive }
+    // Whether a file left unread, or a form `inputsId` names that can't be read, leaves open what a
+    // name reads.
+    const namesUnsure = ({ index, shared }: Walked): boolean =>
+      this.unreadFiles.has(index) ||
+      this.wrongShared.get(index)?.has("inputsId") === true ||
+      (shared.inputsId ?? []).some((id) => {
+        const named = byId.get(id)
+        return (
+          named === undefined ||
+          !provides(named.block, "values") ||
+          this.formFields(named, texts) === undefined
+        )
+      })
+    return { formOf, outputSensitive, anyOutputSensitive, namesUnsure }
   }
 
   private sensitiveNames(
     blocks: ReadonlyArray<Walked>,
     texts: ReadonlyMap<number, RunbookTexts>,
-    { formOf, outputSensitive, anyOutputSensitive }: Sensitivity,
+    { formOf, outputSensitive, anyOutputSensitive, namesUnsure }: Sensitivity,
   ): void {
     const found = blocks.flatMap((reader) => {
       const { block, props } = reader
@@ -941,7 +968,7 @@ class Parse {
         block.class !== "task" ||
         block.writtenNames === undefined ||
         props === undefined ||
-        this.found.hasErrorIn(reader.index)
+        (this.found.hasErrorIn(reader.index) && namesUnsure(reader))
       )
         return []
       const form = formOf(reader)
@@ -987,9 +1014,8 @@ class Parse {
       const written = this.suggestAt.get(reader.index)
       const listed = reader.shared.suggestFrom ?? []
       const named = [...new Set(listed)]
-      const fields = this.found.hasErrorIn(reader.index)
-        ? undefined
-        : this.formFields(reader, texts)
+      const sound = !this.found.hasErrorIn(reader.index)
+      const fields = this.formFields(reader, texts)
       const suggesting = (fields ?? []).flatMap((field) => {
         const suggest = suggestOf(field)
         return suggest === undefined ? [] : [{ field, suggest }]
@@ -1049,7 +1075,8 @@ class Parse {
         const suggests = target.props === undefined ? undefined : suggestsOf(block, target.props)
         if (suggests !== undefined) suggestsOfProvider.set(block.provider, suggests)
       }
-      if (fields !== undefined && named.length > 0 && suggesting.length === 0)
+      // A block with an error may have fields that weren't read.
+      if (sound && fields !== undefined && named.length > 0 && suggesting.length === 0)
         this.warn(
           "ignoredSetting",
           `\`suggestFrom\` on ${blockName(reader)} does nothing: none of the block's fields has an \`x-suggest\`. Remove it, or add an \`x-suggest\` to a field.`,
@@ -1061,6 +1088,7 @@ class Parse {
         const list = `${said(suggest.provider)}/${said(suggest.list)}`
         const subject = `the field "${said(field.name)}" suggests from "${list}" in its \`x-suggest\``
         if (!signsIn.has(suggest.provider)) {
+          if (!sound) continue
           this.warn(
             "ignoredSetting",
             `${subject}, but ${written === undefined ? "the block has no `suggestFrom`" : `\`suggestFrom\` names no ${said(suggest.provider)} sign-in block`}, so the field has no suggestions.`,
@@ -1158,6 +1186,7 @@ class Parse {
     walked: Walked,
     texts: ReadonlyMap<number, RunbookTexts>,
   ): ReadonlySet<string> | undefined {
+    if (this.found.hasErrorIn(walked.index)) return undefined
     const fields = this.formFields(walked, texts)
     return fields === undefined ? undefined : new Set(fields.map(({ name }) => name))
   }
@@ -1175,12 +1204,12 @@ class Parse {
     walked: Walked,
     texts: ReadonlyMap<number, RunbookTexts>,
   ): ReadonlyArray<Field> | undefined {
-    const { block, props, index } = walked
-    if (props === undefined || this.found.hasErrorIn(index)) return undefined
+    const { block, readable, index } = walked
+    if (readable === undefined || this.unreadFiles.has(index)) return undefined
     const fields = block.class === "form" || block.class === "task" ? block.fields : undefined
     if (fields === undefined) return []
     const read = Effect.runSyncExit(
-      Effect.suspend(() => fields(props, texts.get(index) ?? new Map())),
+      Effect.suspend(() => fields(readable.props, texts.get(index) ?? new Map())),
     )
     if (Exit.isSuccess(read)) return read.value.fields
     // runSyncExit leaves a fiber that waits running, and nothing reads it later: interrupt it.
@@ -1365,14 +1394,15 @@ class Parse {
   private listed(): ReadonlyArray<ConfigWarning> {
     return firstWarnings([...this.warnings].sort(byPlace(this.options.file)), this.unbuilt).map(
       (warning) => {
-        const suggestion = this.searches.get(warning)?.()
-        return suggestion === undefined
+        const found = this.searches.get(warning)?.()
+        return found === undefined
           ? warning
           : new ConfigWarning({
               code: warning.code,
-              message: warning.message,
               location: warning.location,
-              suggestion,
+              ...(typeof found === "string"
+                ? { message: warning.message, suggestion: found }
+                : { message: `${warning.message} ${found.instead}` }),
             })
       },
     )
@@ -1416,7 +1446,7 @@ class Parse {
     span: Span,
     block: { readonly tag: string; readonly id?: string } | undefined,
     prop: string | undefined,
-    suggestion?: string | (() => string | undefined),
+    suggestion?: string | Search,
     file?: string,
   ): void {
     const warning = new ConfigWarning({
@@ -1645,8 +1675,24 @@ class Parse {
           prop.span,
           where,
           key,
-          () => this.propNaming(block, written, prop.value, index) ?? near,
+          () => {
+            const naming = this.propNaming(block, written, prop.value, index)
+            if (naming === undefined) return near
+            const [name, suggestion] = naming
+            const kept = Object.fromEntries(
+              Object.entries(input).filter(([each]) => readable?.without.has(each) !== true),
+            )
+            const objections = refusalsOfAdding(asWritten, kept, name, prop.value)
+            return objections.length === 0
+              ? suggestion
+              : {
+                  instead: `With \`${suggestion}\` in its place, <${tag}> has this error: ${objections.join("; ")}`,
+                }
+          },
         )
+        const names = this.namedByUnknown.get(index) ?? new Set<BlockId>()
+        for (const each of idsAsWritten(prop).keys()) names.add(each)
+        this.namedByUnknown.set(index, names)
       }
       if (ownsKey) input[key] = prop.value
     }
@@ -1707,7 +1753,7 @@ class Parse {
       const known = readable.props as Readonly<Record<string, unknown>>
       const noun = block.runbookFileNoun === undefined ? {} : { noun: block.runbookFileNoun }
       for (const file of blockFiles(block, readable.props)) {
-        const prop = [...written].find(([, value]) => value.value === file)?.[0]
+        const prop = propNamingFile(block, readable.props, written, file)
         const at = prop === undefined ? undefined : written.get(prop)
         this.named.push({
           index,
@@ -2159,16 +2205,23 @@ class Parse {
     where: { readonly tag: string; readonly id?: string },
     own: ReadonlySet<string> | undefined,
   ): SharedProps {
-    const decoded = Schema.decodeUnknownResult(SharedProps)(shared)
-    if (Result.isFailure(decoded)) {
-      this.badProps(index, decoded.failure.issue, written, span, where, NO_CHILDREN, undefined, own)
-      return {}
+    // Each by itself, so one wrong prop leaves the others to be read and checked.
+    let decoded: SharedProps = {}
+    const wrong = new Set<string>()
+    for (const [key, value] of Object.entries(shared)) {
+      const alone = Schema.decodeUnknownResult(SharedProps)({ [key]: value })
+      if (Result.isSuccess(alone)) decoded = { ...decoded, ...alone.success }
+      else {
+        wrong.add(key)
+        this.badProps(index, alone.failure.issue, written, span, where, NO_CHILDREN, undefined, own)
+      }
     }
+    this.wrongShared.set(index, wrong)
     for (const [key, capability] of SHARED_REFERENCES) {
-      const value = decoded.success[key]
+      const value = decoded[key]
       if (value !== undefined) this.refer(index, key, capability, written.get(key), value, span)
     }
-    const listed = decoded.success.envFrom ?? []
+    const listed = decoded.envFrom ?? []
     const envFrom = [...new Set(listed)]
     const asWritten = new Map(idsAsWritten(written.get("envFrom")))
     const repeated = envFrom.filter((id) => listed.indexOf(id) !== listed.lastIndexOf(id))
@@ -2208,14 +2261,14 @@ class Parse {
     }
     const replacement = `envFrom={[${envFrom.map((id) => `"${said(asWritten.get(id) ?? id)}"`).join(", ")}]}`
     const replaced = [
-      ...(decoded.success.envFrom === undefined ? [] : ["envFrom"]),
+      ...(decoded.envFrom === undefined ? [] : ["envFrom"]),
       ...read.map(({ prop }) => prop.name),
     ].map((key) => `\`${key}\``)
     const inPlaceOf = replaced.length > 1 ? `, in place of ${andList(replaced)},` : ""
     for (const {
       prop: { name: key, newer },
       at: prop,
-    } of read) {
+    } of wrong.has("envFrom") ? [] : read) {
       const works =
         newer !== undefined
           ? `\`${key}\` still works as \`${newer}\`, its generic name, and \`envFrom\` replaces both`
@@ -2228,7 +2281,7 @@ class Parse {
         key,
       )
     }
-    return envFrom.length > 0 ? { ...decoded.success, envFrom } : decoded.success
+    return envFrom.length > 0 ? { ...decoded, envFrom } : decoded
   }
 
   private badProps(
@@ -2335,7 +2388,7 @@ class Parse {
     written: ReadonlyMap<string, Written>,
     value: PropValue,
     except: number,
-  ): string | undefined {
+  ): readonly [prop: string, suggestion: string] | undefined {
     const id = typeof value === "string" ? blockIdOf(value) : Option.none<BlockId>()
     const named = Option.isSome(id)
       ? this.blocks.find((walked) => walked?.id === id.value && walked.index !== except)
@@ -2348,9 +2401,9 @@ class Parse {
       return first === named && others.length === 0
     })
     const [only, ...more] = props
-    return only !== undefined && more.length === 0
-      ? idSuggestion(only[0], named.idAsWritten)
-      : undefined
+    if (only === undefined || more.length > 0) return undefined
+    const suggestion = idSuggestion(only[0], named.idAsWritten)
+    return suggestion === undefined ? undefined : [only[0], suggestion]
   }
 
   private duplicateIds(): void {
@@ -2426,6 +2479,23 @@ function withoutWrongScripts(
   )
 }
 
+/** What a block's checks say of its props with one added that they don't say without it. */
+function refusalsOfAdding(
+  props: AnyBlock["props"],
+  input: Readonly<Record<string, unknown>>,
+  name: string,
+  value: unknown,
+): ReadonlyArray<string> {
+  const problems = (candidate: unknown): ReadonlyArray<string> => {
+    const read = Schema.decodeUnknownResult(props)(candidate, { errors: "all" })
+    return Result.isFailure(read)
+      ? formatIssue(read.failure.issue).issues.map(({ message }) => message)
+      : []
+  }
+  const before = new Set(problems(input))
+  return problems({ ...input, [name]: value }).filter((problem) => !before.has(problem))
+}
+
 const withoutCrossChecks = (props: AnyBlock["props"]): AnyBlock["props"] => {
   const { ast } = props
   return SchemaAST.isObjects(ast) && ast.checks !== undefined
@@ -2476,6 +2546,21 @@ function blockFiles(block: AnyBlock, props: unknown): ReadonlyArray<RunbookPath>
   const scripts = block.class === "task" ? (block.scripts?.(props) ?? []) : []
   const files = scripts.flatMap((source) => (source._tag === "File" ? [source.path] : []))
   return [...new Set([...named, ...files])]
+}
+
+/** Of the props written with a file's path, the one the block takes it from: another text there changes the files it names. */
+function propNamingFile(
+  block: AnyBlock,
+  props: unknown,
+  written: ReadonlyMap<string, Written>,
+  file: RunbookPath,
+): string | undefined {
+  const holding = [...written].flatMap(([name, { value }]) => (value === file ? [name] : []))
+  if (holding.length < 2) return holding[0]
+  const files = JSON.stringify(blockFiles(block, props))
+  const changes = (name: string): boolean =>
+    JSON.stringify(blockFiles(block, { ...(props as object), [name]: `${file}_` })) !== files
+  return holding.find(changes) ?? holding[0]
 }
 
 interface ScriptReference {
@@ -2805,14 +2890,3 @@ const outsideRunbook = (why: string, instead: string, where = ""): string =>
 
 const inRepository = (from: Walked, instead: string): string =>
   outsideRunbook(`which is in the repository ${blockName(from)} makes`, instead)
-
-// These run before trust on any script, so each takes linear time: no run of spaces or lines is
-// read again from each place in it.
-const COMMENT_LINES = /^[ \t]*#.*$/gm
-const REPO_FILES_READ = /\$(?:REPO_FILES\b|\{#?REPO_FILES\b)/
-const REPO_FILES_HANDLED = /\$(?<!-z[ \t]+"?\$)\{REPO_FILES:?[-=+]|(?:^|[\s;&|(])REPO_FILES=/m
-
-function readsRepoFiles(script: string): boolean {
-  const code = script.replace(COMMENT_LINES, "")
-  return REPO_FILES_READ.test(code) && !REPO_FILES_HANDLED.test(code)
-}

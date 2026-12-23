@@ -904,7 +904,21 @@ describe("parseRunbook", () => {
           hidden: Schema.optionalKey(Schema.Boolean),
         }),
       })
-      const FOLDERS = { ...SCOPED, Needs, Optional, Fetch, Copy, Titled }
+      const Rooted = defineTask({
+        ...Optional,
+        name: "Rooted",
+        props: Schema.Struct({
+          root: Schema.optionalKey(Schema.String),
+          repository: Schema.optionalKey(BlockId),
+        }).check(
+          Schema.makeFilter((p) =>
+            p.root !== undefined && p.repository !== undefined
+              ? { path: ["repository"], issue: "set `root` or `repository`, not both" }
+              : undefined,
+          ),
+        ),
+      })
+      const FOLDERS = { ...SCOPED, Needs, Optional, Fetch, Copy, Titled, Rooted }
       const checked = (source: string) => {
         const result = parseRunbook(source, FOLDERS, {
           file: "demo/runbook.mdx",
@@ -954,6 +968,19 @@ describe("parseRunbook", () => {
         expect(rest).toEqual([])
         expect(warning).toMatchObject({ code: "unknownProp" })
         expect(warning?.suggestion).toBe('repository="infra"')
+      })
+
+      it("says what the block would say of the prop, where it can't stand beside another", () => {
+        const [warning, ...rest] = checked(
+          `${CLONE}\n\n<Rooted id="o" root="x" gitCloneId="infra" />`,
+        ).warnings
+        expect(rest).toEqual([])
+        expect(warning?.suggestion).toBeUndefined()
+        expect(warning?.message).toBe(
+          '<Rooted> has no `gitCloneId` prop, so it is ignored. With `repository="infra"` in its place, <Rooted> has this error: set `root` or `repository`, not both',
+        )
+        const alone = checked(`${CLONE}\n\n<Rooted id="o" gitCloneId="infra" />`).warnings
+        expect(alone.map(({ suggestion }) => suggestion)).toEqual(['repository="infra"'])
       })
 
       const HELPER = '<Fetch id="clone-catalog" hidden={true} />'
@@ -4197,6 +4224,22 @@ describe("a sign-in no block names", () => {
     expect(unused(`${SIGN_IN}\n\n${blocks}`)).toEqual([])
   })
 
+  it.each([
+    ["has an unknown prop that names this sign-in", script("a", 'cloudLoginID="aws"')],
+    ["has an error", script("a", "outputs={5}")],
+    ["runs no script and has a wrong prop", '<Script id="a" outputs={5} />'],
+    ["has a wrong shared prop", script("a", "title={5}")],
+  ])("is silent after a script whose block %s", (_, blocks) => {
+    expect(unused(`${SIGN_IN}\n\n${blocks}`)).toEqual([])
+  })
+
+  it("counts a script whose unknown prop names one sign-in for the other", () => {
+    const found = unused(
+      `${SIGN_IN}\n\n<GitHubLogin id="gh" />\n\n${script("a", 'cloudLoginID="aws"')}`,
+    )
+    expect(found.map(({ location }) => location.block?.id)).toEqual(["gh"])
+  })
+
   it("is silent about a sign-in every script is in front of", () => {
     expect(unused(`${script("a")}\n\n${SIGN_IN}`)).toEqual([])
   })
@@ -4256,6 +4299,22 @@ describe("a script that reads $REPO_FILES and names no repository", () => {
     '[ -z "${REPO_FILES:-}" ] && exit 1\ncd "$REPO_FILES"',
     "[[ -z ${REPO_FILES-} ]] && exit 1",
     '# REPO_FILES=here\ncd "$REPO_FILES"',
+    `echo "it's $REPO_FILES"`,
+    'echo a#b "$REPO_FILES"',
+    'echo "# $REPO_FILES"',
+    "cat <<EOF\n# $REPO_FILES\nEOF",
+    "cat <<'EOF'\nx\nEOF\nls $REPO_FILES",
+    `cat <<-"EOF" <<B\n\tx\n\tEOF\n$REPO_FILES\nB`,
+    `echo "$(echo "it's")" $REPO_FILES 'x'`,
+    "echo $'it\\'s' $REPO_FILES 'x'",
+    "echo $((1 << 2))\nls $REPO_FILES",
+    "echo \\\\$REPO_FILES",
+    '[ -z "$REPO_FILES" ] && exit 1',
+    '[ -z "${REPO_FILES:-}" ] && exit 1',
+    '[ -n "$REPO_FILES" ] || exit 1\ncd "$REPO_FILES"',
+    '[ ! -n "$REPO_FILES" ] && exit 1',
+    'echo "run test -n $REPO_FILES"',
+    "read -r NAME < list\nls $REPO_FILES",
   ])("warns for %j, in a prop and in a file", (text) => {
     expect(reading(text)).toEqual([1, 1])
   })
@@ -4268,6 +4327,23 @@ describe("a script that reads $REPO_FILES and names no repository", () => {
     '# cd "$REPO_FILES"',
     '  # cd "$REPO_FILES"\r\nls',
     "echo $REPO_FILESYSTEM",
+    "echo hi # uses $REPO_FILES",
+    "ls;# $REPO_FILES",
+    '[ -n "$REPO_FILES" ] && cd "$REPO_FILES"',
+    '[ -d "$REPO_FILES" ] && ls "$REPO_FILES"',
+    "[[ -v REPO_FILES ]] && ls $REPO_FILES",
+    'if test -n "${REPO_FILES}"; then cd "$REPO_FILES"; fi',
+    "echo '$REPO_FILES'",
+    "echo \\$REPO_FILES",
+    'echo "\\$REPO_FILES"',
+    "cat <<'EOF'\n$REPO_FILES\nEOF",
+    'cat <<"EOF"\n$REPO_FILES\nEOF',
+    "cat <<\\EOF\n$REPO_FILES\nEOF",
+    "cat <<-'EOF'\n\t$REPO_FILES\n\tEOF",
+    "cat <<EOF\n\\$REPO_FILES\nEOF",
+    'read -r REPO_FILES\ncd "$REPO_FILES"',
+    'while IFS= read -r REPO_FILES; do ls "$REPO_FILES"; done < list',
+    `read -p 'Folder: ' REPO_FILES && ls $REPO_FILES`,
   ])("is silent for %j, in a prop and in a file", (text) => {
     expect(reading(text)).toEqual([0, 0])
   })
@@ -4331,8 +4407,204 @@ describe("a script that reads $REPO_FILES and names no repository", () => {
     )
   })
 
+  it.each([
+    ["quotes", "'"],
+    ["double quotes", '"'],
+    ["backslashes", "\\"],
+    ["`<<`", "<<"],
+    ["unended heredocs", "<<E\n"],
+    ["heredocs on one line", "<<E "],
+    ["`$`", "$"],
+    ["`$(`", "$("],
+    ["`#`", "#"],
+    ["`if read`", "if read "],
+    ["`if test`", "if test -n $REPO_FILES "],
+  ])("reads a script of 1 MB of %s in a moment", (_, part) => {
+    const text = `echo $REPO_FILES\n${part.repeat(Math.ceil(1_000_000 / part.length))}`
+    const started = performance.now()
+    unnamed(`${CLONE}\n\n<Script id="a" path="run.sh" />`, fileOf(text))
+    expect(performance.now() - started).toBeLessThan(5_000)
+  })
+
   it("reads a script of many blank lines and spaces in a moment", () => {
     const text = `${"\n".repeat(200_000)}${" ".repeat(200_000)}cd "$REPO_FILES"`
     expect(unnamed(`${CLONE}\n\n<Script id="a" path="run.sh" />`, fileOf(text))).toHaveLength(1)
+  })
+})
+
+describe("a name that reads a sensitive value, in a block with an error", () => {
+  const Writer = defineTask({
+    name: "Writer",
+    since: "0.1.0",
+    class: "task",
+    props: Schema.Struct({ path: RunbookPath }),
+    children: { kind: "none" },
+    references: {},
+    runbookFiles: (p) => [p.path],
+    sourceFolders: () => [
+      {
+        folder: "https://example.com/x",
+        elsewhere: { is: "which is on the web", where: "" },
+        of: "A dependency",
+        instead: "name a folder",
+        file: "tpl/boilerplate.yml",
+        line: 1,
+        column: 1,
+      },
+    ],
+    provides: ["run"],
+    effects: ["files"],
+    outputs: () => ({}),
+    fields: () => Effect.succeed(toyFormSpec([{ name: "Token", type: "string", sensitive: true }])),
+    inheritsFields: true,
+    writtenNames: () =>
+      Result.succeed([
+        {
+          text: "{{ .Token }}",
+          prop: "path" as const,
+          reads: [{ written: ".Token", source: { _tag: "Input", name: "Token" } }],
+        },
+      ]),
+    run: () => Stream.empty,
+    instruction: () => [],
+  })
+  const codes = (source: string, found = true) =>
+    configErrors(
+      parseRunbook(
+        source,
+        { ...SCOPED, Writer },
+        { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+        new Map<RunbookPath, FileFact>(
+          found
+            ? [
+                [
+                  toPath("tpl"),
+                  { _tag: "Found", hash: toHash(`sha256:${"0".repeat(64)}`), texts: [] },
+                ],
+              ]
+            : [[toPath("tpl"), { _tag: "Missing" }]],
+        ),
+      ),
+    ).map(({ code, location }) => [code, location.prop])
+
+  it("lists the name beside an address that can't work", () => {
+    expect(codes('<Writer id="w" path="tpl" />')).toEqual(
+      expect.arrayContaining([
+        ["badProp", "path"],
+        ["badFile", undefined],
+      ]),
+    )
+  })
+
+  it.each([
+    ["its `inputsId` names no block", '<Writer id="w" path="tpl" inputsId="nope" />', true],
+    ["its `inputsId` is wrong", '<Writer id="w" path="tpl" inputsId={5} />', true],
+    ["its files weren't read", '<Writer id="w" path="tpl" title={5} />', false],
+  ])("leaves the name out when %s", (_, source, found) => {
+    expect(codes(source, found).filter(([, prop]) => prop === "path")).toEqual(
+      found ? [] : [["badFile", "path"]],
+    )
+  })
+})
+
+describe("a file's error when another prop has the file's path as its text", () => {
+  it("blames the prop the block takes the file from", () => {
+    const found = configErrors(
+      parseRunbook(
+        '<Script id="gone" path="gone" />',
+        SCOPED,
+        { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+        new Map<RunbookPath, FileFact>([[toPath("gone"), { _tag: "Missing" }]]),
+      ),
+    )
+    expect(found.map(({ location }) => location.prop)).toEqual(["path"])
+    expect(found[0]?.message).toStartWith('`path` on <Script id="gone"> names gone')
+  })
+})
+
+describe("a block with several wrong shared props", () => {
+  const listed = (source: string) =>
+    errors(source).map((error) => [error.code, error.location.prop])
+
+  it("reports each one", () => {
+    expect(
+      listed('<Run id="a" command="ls" title={5} dependsOn={5} inputsId={5} envFrom={5} />'),
+    ).toEqual([
+      ["badProp", "title"],
+      ["badProp", "dependsOn"],
+      ["badProp", "inputsId"],
+      ["badProp", "envFrom"],
+    ])
+  })
+
+  it("reads the others, and reports the block each names that isn't there", () => {
+    expect(
+      listed('<Run id="a" command="ls" title={5} dependsOn="x" inputsId="y" envFrom="z" />'),
+    ).toEqual([
+      ["badProp", "title"],
+      ["missingReference", "dependsOn"],
+      ["missingReference", "inputsId"],
+      ["missingReference", "envFrom"],
+    ])
+  })
+
+  it("offers no envFrom to write in place of an older name while envFrom is wrong", () => {
+    const result = parse(
+      '<CloudLogin id="aws" />\n\n<Run id="a" command="ls" envFrom={["aws", 5]} awsAuthId="aws" />',
+    )
+    const warnings = result._tag === "Parsed" ? result.document.warnings : result.warnings
+    expect(warnings.filter(({ code }) => code === "deprecatedProp")).toEqual([])
+  })
+})
+
+describe("a mistake in a field's `x-suggest`, in a block with a wrong prop", () => {
+  const Spots = defineCredential({
+    ...TOY_REGISTRY.CloudLogin,
+    name: "Spots",
+    suggests: () => ({ lists: { spot: { from: "targets" } } }),
+  })
+  const Suggesting = defineForm({
+    name: "Suggesting",
+    since: "0.1.0",
+    class: "form",
+    props: Schema.Struct({ list: Schema.optionalKey(Schema.String) }),
+    children: { kind: "none" },
+    references: {},
+    runbookFiles: () => [],
+    provides: ["values"],
+    effects: [],
+    outputs: () => ({}),
+    fields: (p) => {
+      const spec = toyFormSpec([{ name: "Spot", type: "string" }])
+      const suggest = { provider: "cloud", list: p.list ?? "spot", value: "id" as const }
+      return Effect.succeed({
+        ...spec,
+        fields: spec.fields.map((f) =>
+          p.list !== undefined && f.type === "string" && f.markdown === undefined
+            ? { ...f, suggest }
+            : f,
+        ),
+      })
+    },
+  })
+  const found = (props: string) => {
+    const result = parseRunbook(
+      `<Spots id="s" />\n\n<Suggesting id="f" suggestFrom="s" ${props} />`,
+      { ...SCOPED, Spots, Suggesting },
+      { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+    )
+    const warnings = result._tag === "Parsed" ? result.document.warnings : result.warnings
+    return {
+      errors: configErrors(result).map((error) => error.location.prop),
+      warnings: warnings.map((warning) => warning.code),
+    }
+  }
+
+  it("lists it beside the wrong prop", () => {
+    expect(found('list="nope" title={5}').errors).toEqual(["suggestFrom", "title"])
+  })
+
+  it("doesn't say `suggestFrom` does nothing when the fields weren't read", () => {
+    expect(found("list={5}")).toEqual({ errors: ["list"], warnings: [] })
   })
 })
