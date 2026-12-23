@@ -89,19 +89,21 @@ function DialogContent({
         {ownLayout ? (
           children
         ) : (
-          <div
-            data-slot="dialog-body"
-            tabIndex={-1}
-            onKeyUp={(event) => {
-              if (event.key === "Tab" && event.target instanceof Element)
-                event.target.scrollIntoView?.({ block: "nearest" })
-            }}
-            className={cn(
-              "grid min-h-0 scroll-pt-12 scroll-pb-4 grid-cols-[minmax(0,1fr)] gap-4 overflow-y-auto rounded-[inherit] p-6 outline-none",
-              bodyClassName,
-            )}
-          >
-            {children}
+          <div className="flex min-h-0 flex-col overflow-hidden rounded-[inherit]">
+            <div
+              data-slot="dialog-body"
+              tabIndex={-1}
+              onKeyUp={(event) => {
+                if (event.key === "Tab" && event.target instanceof Element)
+                  event.target.scrollIntoView?.({ block: "nearest" })
+              }}
+              className={cn(
+                "grid min-h-0 scroll-pt-12 scroll-pb-4 grid-cols-[minmax(0,1fr)] gap-4 overflow-y-auto rounded-[inherit] p-6 outline-none",
+                bodyClassName,
+              )}
+            >
+              {children}
+            </div>
           </div>
         )}
         {showCloseButton && (
