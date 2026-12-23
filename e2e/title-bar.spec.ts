@@ -68,11 +68,12 @@ test.describe("the window's title bar", () => {
     const header = await boxOf(page.getByRole("banner"))
     // As high as the controls Electron draws over it on Windows and Linux (TITLE_BAR_HEIGHT).
     expect({ y: header.y, height: header.height }).toEqual({ y: 0, height: 64 })
-    // Past macOS's traffic lights.
     const logo = await boxOf(
       page.getByRole("banner").getByRole("img", { name: "Gruntwork Runbooks" }),
     )
-    expect({ x: logo.x, height: logo.height }).toEqual({ x: 80, height: 32 })
+    // Past macOS's traffic lights. The window's controls are at the other end elsewhere.
+    const left = process.platform === "darwin" ? 80 : 20
+    expect({ x: logo.x, height: logo.height }).toEqual({ x: left, height: 32 })
 
     const overlay = await overlayOf(page)
     if (process.platform === "darwin") expect(overlay).toBeUndefined()
@@ -205,10 +206,11 @@ test.describe("the window's title bar", () => {
     launch,
   }, testInfo: TestInfo) => {
     const folder = testInfo.outputPath("two-steps")
+    const go = testInfo.outputPath("go")
     fs.mkdirSync(folder, { recursive: true })
     fs.writeFileSync(
       path.join(folder, "runbook.mdx"),
-      '# Two steps\n\n<Command id="first" command="true" />\n\n<Command id="second" command="true" />\n',
+      `# Two steps\n\n<Command id="first" command="true" />\n\n<Command id="second" command={\`until [ -e "${go}" ]; do sleep 0.1; done\`} />\n`,
     )
     const { app, page } = await launch({ args: [folder] })
     await expectCleanRunbook(page)
@@ -245,6 +247,7 @@ test.describe("the window's title bar", () => {
       .focus()
     await page.keyboard.press("Enter")
     await banner.getByRole("button", { name: /next step/i }).focus()
+    fs.writeFileSync(go, "")
     await expect(count).toHaveText("2 of 2 steps done")
     await expect(banner.getByRole("button", { name: /next step/i })).toHaveCount(0)
   })

@@ -448,6 +448,8 @@ test.describe("Find in page", () => {
       // Find's row takes the top of what is in view, so the last line is left below it.
       main.scrollTop += block.bottom - main.getBoundingClientRect().top - 120
     })
+    // The page hears of a scroll at its next frame, and a person can't open Find before that.
+    await nextFrame()
     const before = await scrolledTo()
     expect(Math.max(...before)).toBeGreaterThan(0)
     await closeOn("line 20.", "1 of 1")

@@ -540,9 +540,13 @@ test("a right-click, or Shift+F10, on a path's row of the session menu offers bo
 const LONG_TITLE =
   "Rotate the carrier webhook signing key in every region, and then tell everyone so"
 
-// In CSS px: the window's own buttons, which don't zoom with the page.
+// In CSS px, but for `taken`: the window's own buttons, which don't zoom with the page.
 const windowButtons = (page: Page) =>
   page.evaluate((mac) => {
+    const zoom =
+      Number(
+        getComputedStyle(document.querySelector("header")!).getPropertyValue("--zoom-percent"),
+      ) / 100
     const overlay = (
       navigator as Navigator & {
         windowControlsOverlay?: { visible: boolean; getTitlebarAreaRect(): DOMRect }
@@ -550,12 +554,10 @@ const windowButtons = (page: Page) =>
     ).windowControlsOverlay
     if (overlay?.visible) {
       const { x, width } = overlay.getTitlebarAreaRect()
-      return { left: x, right: x + width }
+      const right = x + width
+      return { left: x, right, taken: (window.innerWidth - right) * zoom }
     }
-    const zoom = Number(
-      getComputedStyle(document.querySelector("header")!).getPropertyValue("--zoom-percent"),
-    )
-    return { left: mac ? (80 * 100) / zoom : 0, right: window.innerWidth }
+    return { left: mac ? 80 / zoom : 0, right: window.innerWidth, taken: 0 }
   }, process.platform === "darwin")
 
 const layoutOf = (page: Page) =>
@@ -611,6 +613,7 @@ test("fits at every width and zoom, clear of the window's buttons, with Menu alw
   await run(page, "flaky").click()
   await expect(failed(page)).toBeVisible()
   const pictures = process.env["HEADER_PICTURES"]
+  const { taken } = await windowButtons(page)
 
   const picture = async (name: string, height: number) => {
     const png = await readFromMain(
@@ -644,6 +647,12 @@ test("fits at every width and zoom, clear of the window's buttons, with Menu alw
         ),
       )
       .toBeCloseTo(percent, -0.5)
+    // Electron tells the page of the window's new size first, and then where its buttons are.
+    await expect
+      .poll(async () => Math.abs((await windowButtons(page)).taken - taken), {
+        message: `the window's buttons where they are at ${width}px`,
+      })
+      .toBeLessThanOrEqual((2 * percent) / 100)
     const { parts, overlaps, outside, height } = await layoutOf(page)
     const buttons = await windowButtons(page)
     const at = `at ${width}px`
