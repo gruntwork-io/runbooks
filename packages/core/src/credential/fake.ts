@@ -217,6 +217,7 @@ export interface FakeScript {
     readonly warning: (refused: RefusedRead) => string
     readonly pinned: (refused: RefusedRead) => string
   }
+  readonly typedRefusal?: (input: { readonly level: string; readonly principal: string }) => string
   readonly requirements: ReadonlyArray<Wire.RequirementKind>
   readonly splitsScopes?: true
   readonly logins: ReadonlyArray<FakeLogin>
@@ -1023,6 +1024,8 @@ export const fakeCredentialPlugin =
               : script.targets[above.name]?.find((listed) => listed.id === wire.parent)
           if (login !== undefined && above !== undefined && parent !== undefined)
             yield* needsInteraction(script, login, above.name, { id: parent.id, name: parent.name })
+          if (wire.typed !== undefined)
+            return yield* typedTargets(script, signedIn, level, wire.parent, wire.typed)
           return {
             targets: (script.targets[level.name] ?? [])
               .filter((target) => target.unlisted !== true)
@@ -1612,6 +1615,33 @@ const isRefused = (script: FakeScript, level: string, id: string): boolean =>
 
 const mayReach = (script: FakeScript, login: FakeLogin, level: string, id: string) =>
   targetOf(script, level, id) !== undefined && (login.access?.[level]?.includes(id) ?? true)
+
+const typedTargets = (
+  script: FakeScript,
+  state: SignedIn | undefined,
+  level: Wire.Level,
+  parent: string | undefined,
+  typed: string,
+) => {
+  const id = trimLikeRust(typed)
+  const found = script.targets[level.name]?.find(
+    (target) => target.id === id && (parent === undefined || target.parent === parent),
+  )
+  if (
+    found === undefined ||
+    found.read === "refused" ||
+    (state !== undefined && !mayReach(script, state.login, level.name, id))
+  )
+    return invalid(
+      script.typedRefusal?.({
+        level: level.name,
+        principal: state === undefined ? "" : principalOf(script, state),
+      }) ?? `The login can read no such ${level.label}.`,
+    )
+  return Effect.succeed({
+    targets: [{ id, name: found.read === "unavailable" ? id : optionName(found) }],
+  })
+}
 
 const hasFixedTargets = (state: SignedIn): boolean =>
   state.login.fixedTargets === true ||

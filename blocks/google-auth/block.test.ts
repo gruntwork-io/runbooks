@@ -78,6 +78,7 @@ describe("GoogleAuth's request", () => {
       expect(hint).toContain("GOOGLE_CLOUD_PROJECT")
       expect(hint).toContain("CLOUDSDK_CORE_PROJECT")
       expect(hint).toContain("GOOGLE_PROJECT")
+      expect(hint).toContain("With None they aren't set, and a command that needs a project fails.")
     }
   })
 
@@ -1042,6 +1043,7 @@ describe("GoogleAuth against the fake", () => {
         GOOGLE_PROJECT: "fake-project-prod",
         CLOUDSDK_CORE_ACCOUNT: "fake-deployer@fake-project-prod.iam.gserviceaccount.com",
         GOOGLE_AUTH_TYPE: "service_account",
+        GOOGLE_CLOUD_PROJECT_NAME: "Fake Production",
       }),
     )
     expect(document.blocks[0]).toMatchObject({
@@ -1963,6 +1965,7 @@ describe("GoogleAuth against the fake", () => {
         GOOGLE_PROJECT: "fake-project-dev",
         CLOUDSDK_CORE_ACCOUNT: "fake-user@example.com",
         GOOGLE_AUTH_TYPE: "authorized_user",
+        GOOGLE_CLOUD_PROJECT_NAME: "Fake Development",
       }),
     )
     expect(chosen.signIn?.params).toMatchObject({
@@ -2016,6 +2019,7 @@ describe("GoogleAuth against the fake", () => {
         GOOGLE_PROJECT: "fake-project-prod",
         CLOUDSDK_CORE_ACCOUNT: "fake-user@example.com",
         GOOGLE_AUTH_TYPE: "authorized_user",
+        GOOGLE_CLOUD_PROJECT_NAME: "Fake Production",
       }),
     )
   })
@@ -2066,6 +2070,167 @@ describe("GoogleAuth against the fake", () => {
     expect(signedIn.ready.credential).toMatchObject({
       identity: { principal: "fake-gcloud@example.com" },
     })
+  })
+})
+
+describe("the project after Google Sign-In", () => {
+  const BLOCK =
+    '<GoogleAuth id="google" title="Sign in to Google Cloud" defaultTab="oauth" detectCredentials={false} oauthClientFile="/home/someone/fake-client.json" />'
+  const atProjects = (s: Opened) =>
+    Effect.gen(function* () {
+      yield* once(s, "google", "SignedOut")
+      yield* act(s, "google", { _tag: "SignIn", method: "oauth", fields: {} })
+      return yield* once(s, "google", "ChoosingTarget")
+    })
+  const choose = (s: Opened, id: string | null) =>
+    act(s, "google", { _tag: "ChooseTarget", level: "project", id })
+  const account = { CLOUDSDK_CORE_ACCOUNT: "fake-user@example.com" }
+  const userOutputs = { ...account, GOOGLE_AUTH_TYPE: "authorized_user" }
+  const projectOutputs = (id: string, name: string) => ({
+    ...userOutputs,
+    GOOGLE_CLOUD_PROJECT: id,
+    CLOUDSDK_CORE_PROJECT: id,
+    GOOGLE_PROJECT: id,
+    GOOGLE_CLOUD_PROJECT_NAME: name,
+  })
+
+  it("offers the listed projects, then None, and takes the ID of another", async () => {
+    const choosing = await trusted(BLOCK, atProjects)
+    expect(choosing.credential).toMatchObject({
+      level: {
+        name: "project",
+        optional: true,
+        typed: { label: "Other project…", placeholder: "my-project-123456" },
+      },
+      options: [{ id: "fake-project-dev" }, { id: "fake-project-prod" }],
+    })
+  })
+
+  it("signs in with None, and a run that names it gets the credentials and the account, and no project, the machine's own among them", async () => {
+    const { ready, run } = await trusted(
+      [BLOCK, '<Probe id="given" envFrom={["google"]} />'].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* atProjects(s)
+          yield* choose(s, null)
+          return { ready: yield* once(s, "google", "Ready"), run: yield* ran(s, "given") }
+        }),
+      {
+        GOOGLE_CLOUD_PROJECT: "fake-machine-project",
+        CLOUDSDK_CORE_PROJECT: "fake-machine-project",
+        GOOGLE_PROJECT: "fake-machine-project",
+        GCLOUD_PROJECT: "fake-machine-project",
+      },
+    )
+    expect(ready.credential).toMatchObject({ identity: { targets: { project: null } } })
+    expect(ready.status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(ready.outputs).toEqual(shown({ ...userOutputs, GOOGLE_CLOUD_PROJECT_NAME: "" }))
+    expect(run.outputs).toMatchObject(
+      shown({
+        NAMES: [
+          "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE",
+          "CLOUDSDK_CORE_ACCOUNT",
+          "GOOGLE_APPLICATION_CREDENTIALS",
+        ].join(" "),
+        ACCOUNT: "fake-user@example.com",
+        ONE_FILE: "true",
+      }),
+    )
+  })
+
+  it("takes a typed ID the login can read, spaces around it aside, and gives its name, or an empty one where Google gives none", async () => {
+    for (const [typed, id, name] of [
+      ["  fake-project-prod ", "fake-project-prod", "Fake Production"],
+      ["flaky-9999", "flaky-9999", ""],
+    ] as const) {
+      const ready = await trusted(BLOCK, (s) =>
+        Effect.gen(function* () {
+          yield* atProjects(s)
+          yield* choose(s, typed)
+          return yield* once(s, "google", "Ready")
+        }),
+      )
+      expect(ready.credential).toMatchObject({ identity: { targets: { project: { id } } } })
+      expect(ready.outputs).toEqual(shown(projectOutputs(id, name)))
+    }
+  })
+
+  it("refuses a typed ID the login can't read, and text that is no ID, in the plugin's words, and keeps asking", async () => {
+    const message =
+      'Type the ID of a project "fake-user@example.com" can read, such as my-project-123456.'
+    const { answers, after } = await trusted(BLOCK, (s) =>
+      Effect.gen(function* () {
+        yield* atProjects(s)
+        return {
+          answers: [yield* choose(s, "locked-9999"), yield* choose(s, "Not a project!")],
+          after: yield* s.view("google"),
+        }
+      }),
+    )
+    expect(answers).toMatchObject([
+      { _tag: "NotOffered", field: "id", message },
+      { _tag: "NotOffered", field: "id", message },
+    ])
+    expect(asCredential(after).credential?._tag).toBe("ChoosingTarget")
+  })
+
+  it("asks nothing where the block pins the project", async () => {
+    const { ready, methods } = await trusted(
+      BLOCK.replace(" />", ' project="fake-project-dev" />'),
+      (s) =>
+        Effect.gen(function* () {
+          yield* once(s, "google", "SignedOut")
+          yield* act(s, "google", { _tag: "SignIn", method: "oauth", fields: {} })
+          return {
+            ready: yield* once(s, "google", "Ready"),
+            methods: s.calls().map((call) => call.method),
+          }
+        }),
+    )
+    expect(ready.outputs).toEqual(shown(projectOutputs("fake-project-dev", "Fake Development")))
+    expect(methods).not.toContain("targets")
+  })
+
+  it("reopens a session signed in with None as signed in with none, and asks nothing", async () => {
+    const { before, after, asked } = await trusted(
+      '<GoogleAuth id="google" title="Sign in to Google Cloud" detectCredentials={["adc"]} />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* once(s, "google", "Found")
+          yield* act(s, "google", { _tag: "Confirm" })
+          yield* once(s, "google", "ChoosingTarget")
+          yield* choose(s, null)
+          const first = yield* once(s, "google", "Ready")
+          yield* s.client.CloseSession({ session: s.session })
+          const earlier = s.calls().length
+          const open = yield* s.client.OpenSession({ path: RUNBOOK })
+          if (open._tag !== "Opened") return yield* Effect.die(new Error("The session is gone."))
+          const { session } = open.session
+          yield* s.client.TrustSession({ session, hash: open.session.trust.hash })
+          const again = yield* once(
+            {
+              ...s,
+              session,
+              view: (block) => s.client.GetBlock({ session, block: blockId(block) }),
+            },
+            "google",
+            "Ready",
+          )
+          return {
+            before: first,
+            after: again,
+            asked: s
+              .calls()
+              .slice(earlier)
+              .map((call) => call.method),
+          }
+        }),
+    )
+    expect(after.credential).toMatchObject({ identity: { targets: { project: null } } })
+    expect(after.outputs).toEqual(before.outputs)
+    expect(after.outputs).toMatchObject(shown({ GOOGLE_CLOUD_PROJECT_NAME: "" }))
+    expect(asked).toContain("detect")
+    expect(asked).not.toContain("targets")
   })
 })
 

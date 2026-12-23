@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { debugQuoted, escapeDebug } from "./rustDebug.ts"
+import { debugQuoted, escapeDebug, quotedWithin } from "./rustDebug.ts"
 
 // The expected text is what Rust 1.100 (Unicode 18) prints for `{:?}`, the toolchain the plugins use.
 
@@ -45,6 +45,24 @@ describe("debugQuoted", () => {
   it("keeps a space, printable ASCII, letters of other scripts and an emoji", () => {
     const kept = `a Z~ é ${String.fromCodePoint(0x65e5, 0x672c, 0x1f600, 0x0905)}`
     expect(debugQuoted(kept)).toBe(`"${kept}"`)
+  })
+})
+
+describe("quotedWithin", () => {
+  it("writes what debugQuoted writes while the escaped text fits", () => {
+    const text = `it's a "b"\n`
+    expect(quotedWithin(text, 14)).toBe(debugQuoted(text))
+    expect(quotedWithin("a".repeat(256), 256)).toBe(`"${"a".repeat(256)}"`)
+  })
+
+  it("cuts the escaped text to the limit, even in the middle of an escape, and marks only a cut", () => {
+    expect(quotedWithin("a".repeat(257), 256)).toBe(`"${"a".repeat(256)}…"`)
+    expect(quotedWithin("ab\u202e", 5)).toBe('"ab\\u{…"')
+  })
+
+  it("counts an emoji as one character", () => {
+    const emoji = String.fromCodePoint(0x1f600)
+    expect(quotedWithin(emoji.repeat(3), 2)).toBe(`"${emoji.repeat(2)}…"`)
   })
 })
 

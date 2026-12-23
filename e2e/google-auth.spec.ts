@@ -212,6 +212,8 @@ test.describe("GoogleAuth in the window", () => {
     await expect(projects.getByRole("button")).toHaveText([
       "Fake Development (fake-project-dev)",
       "Fake Production (fake-project-prod)",
+      "None",
+      "Other project…",
     ])
     await projects.getByRole("button", { name: "Fake Development (fake-project-dev)" }).click()
     await expect(browser.getByText("Signed in.")).toBeVisible()

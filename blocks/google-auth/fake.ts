@@ -4,10 +4,11 @@ import {
   type DetectFailure,
   type FakeMachine,
   type FakeScript,
+  type FakeTarget,
   shownName,
 } from "@runbooks/core/credential/fake"
 import type { PluginRefusal } from "@runbooks/core/plugin/memory"
-import { debugQuoted, escapeDebug } from "@runbooks/core/credential/rustDebug"
+import { debugQuoted, escapeDebug, quotedWithin } from "@runbooks/core/credential/rustDebug"
 import { trimLikeRust } from "@runbooks/blocks-core/given"
 
 /** A copy of block.ts's DEFAULT_SCOPES. */
@@ -269,6 +270,15 @@ const gcloudMachine =
     }
   }
 
+const PROJECT_NAME = "GOOGLE_CLOUD_PROJECT_NAME"
+
+const PROJECTS: ReadonlyArray<FakeTarget> = [
+  { id: "fake-project-dev", name: "Fake Development" },
+  { id: "fake-project-prod", name: "Fake Production" },
+  { id: "locked-9999", name: "locked-9999", unlisted: true, read: "refused" },
+  { id: "flaky-9999", name: "flaky-9999", unlisted: true, read: "unavailable" },
+]
+
 export const googleFake = (machine: GcloudMachine): FakeScript => ({
   prefix: "GOOGLE",
   tokenVariable: "GOOGLE_CREDENTIALS",
@@ -280,6 +290,7 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
     defaultZone: ["CLOUDSDK_COMPUTE_ZONE", "GOOGLE_ZONE"],
     accessToken: ACCESS_TOKEN_NAMES,
     configuration: CONFIGURATION_VARIABLE,
+    projectName: PROJECT_NAME,
   },
   moreTokenVariables: ACCESS_TOKEN_NAMES,
   parts: { configuration: { to: ["env"] }, defaultZone: { settingWins: true } },
@@ -412,15 +423,27 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
       },
     },
   ],
-  levels: [{ name: "project", label: "Project", chosen: "afterSignIn" }],
-  targets: {
-    project: [
-      { id: "fake-project-dev", name: "Fake Development" },
-      { id: "fake-project-prod", name: "Fake Production" },
-      { id: "locked-9999", name: "locked-9999", unlisted: true, read: "refused" },
-      { id: "flaky-9999", name: "flaky-9999", unlisted: true, read: "unavailable" },
-    ],
-  },
+  levels: [
+    {
+      name: "project",
+      label: "Project",
+      chosen: "afterSignIn",
+      optional: true,
+      typed: { label: "Other project…", placeholder: "my-project-123456" },
+    },
+  ],
+  targets: { project: PROJECTS },
+  typedRefusal: ({ principal }) =>
+    `Type the ID of a project ${quotedWithin(principal, 256)} can read, such as my-project-123456.`,
+  identity: ({ targets }) => [
+    {
+      name: PROJECT_NAME,
+      value:
+        PROJECTS.find(({ id, unlisted }) => unlisted !== true && id === targets["project"]?.id)
+          ?.name ?? "",
+      to: ["output"],
+    },
+  ],
   refusedRead: {
     warning: ({ principal, id }) =>
       `${principal} can't read project "${id}": commands that use it may be refused.`,

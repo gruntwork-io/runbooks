@@ -346,6 +346,47 @@ describe("the fake credential plugin", () => {
     })
   })
 
+  it("answers typed text with the one target it names under the parent, named by its ID where the read can't say, and refuses any other in the script's words or its own", async () => {
+    const script: FakeScript = {
+      ...FAKE_SCRIPT,
+      targets: {
+        ...FAKE_SCRIPT.targets,
+        role: [
+          { id: "Hidden", name: "Hidden role", parent: "111111111111", unlisted: true },
+          { id: "Flaky", name: "Flaky role", parent: "111111111111", read: "unavailable" },
+        ],
+      },
+    }
+    const answers = (on: FakeScript) =>
+      withFake(
+        (provider) =>
+          Effect.gen(function* () {
+            yield* signIn(provider, "browser", {})
+            const typed = (parent: string, text: string) =>
+              provider.targets("role", Option.some(parent), Option.some(text)).pipe(
+                Effect.match({
+                  onFailure: (error) => error.message,
+                  onSuccess: (targets) => targets,
+                }),
+              )
+            return [
+              yield* typed("111111111111", " Hidden "),
+              yield* typed("111111111111", "Flaky"),
+              yield* typed("222222222222", "Hidden"),
+            ]
+          }),
+        { script: on },
+      )
+    const found = [[{ id: "Hidden", name: "Hidden role" }], [{ id: "Flaky", name: "Flaky" }]]
+    expect(await answers(script)).toEqual([...found, "The login can read no such Role."])
+    expect(
+      await answers({
+        ...script,
+        typedRefusal: ({ level, principal }) => `No ${level} of that ID for ${principal}.`,
+      }),
+    ).toEqual([...found, "No role of that ID for fake-browser@example.com."])
+  })
+
   it("expires by the clock: env refreshes a credential that can be, and answers expired for another", async () => {
     const lasting: FakeScript = {
       ...FAKE_SCRIPT,

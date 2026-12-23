@@ -25,5 +25,10 @@ const escapedChar = (char: string, escapeSingleQuote: boolean): string => {
 export const debugQuoted = (text: string): string =>
   `"${Array.from(text, (char) => escapedChar(char, false)).join("")}"`
 
+export const quotedWithin = (text: string, max: number): string => {
+  const escaped = Array.from(Array.from(text, (char) => escapedChar(char, false)).join(""))
+  return `"${escaped.slice(0, max).join("")}${escaped.length > max ? "…" : ""}"`
+}
+
 export const escapeDebug = (text: string): string =>
   Array.from(text, (char) => escapedChar(char, true)).join("")
