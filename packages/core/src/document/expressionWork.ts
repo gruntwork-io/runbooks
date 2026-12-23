@@ -7,7 +7,6 @@ type Acorn = NonNullable<NonNullable<Parameters<typeof remarkMdx>[0]>["acorn"]>
 type Program = ReturnType<Acorn["parse"]>
 type Expression = ReturnType<Acorn["parseExpressionAt"]>
 
-/** Leaves headroom over what every runbook and docs page in the repository costs to read. */
 export const MAX_EXPRESSION_WORK = 5_000_000
 
 const STEPS_PER_CHARACTER = 12
@@ -74,6 +73,7 @@ export type Unread = "tooSlow" | "tooDeep"
 export interface ExpressionReader {
   readonly acorn: Acorn
   readonly unreadAt: () => { readonly at: Position; readonly why: Unread } | undefined
+  readonly spent: () => number
 }
 
 /** MDX parses an expression again at each `}`, so `n` braces over `m` characters cost `n * m`. */
@@ -151,6 +151,7 @@ export function expressionReader(nesting: number): ExpressionReader {
 
   return {
     acorn,
+    spent: () => spent,
     // MDX counts a node's column from 0, and an expression starts one past its `{`.
     unreadAt: () => {
       const start = unread?.node.loc?.start

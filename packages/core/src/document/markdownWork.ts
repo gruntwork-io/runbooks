@@ -1,9 +1,6 @@
 import type { Position } from "./configError.ts"
 
-/** Stays far above the most list items any repository runbook or docs page holds. */
 export const MAX_LIST_ITEMS = 5_000
-
-/** Stays above the most link, emphasis and table characters any repository runbook holds. */
 export const MAX_INLINE_MARKS = 3_000
 
 /** Plain markdown reads a fence indented four spaces as code, and the lines after as markdown. */
@@ -74,12 +71,25 @@ function thematicBreakFrom(text: string): number | undefined {
   return count >= 3 ? from : undefined
 }
 
-/** micromark and mdast take quadratic time in list items, brackets, emphasis and tables, and micromark in a line's quotes. */
-export function tooMuchMarkdown(
+export interface MarkdownWork {
+  readonly items: number
+  readonly marks: number
+  readonly over: TooMuchMarkdown | NestedTooDeep | undefined
+}
+
+export const tooMuchMarkdown = (
   source: string,
   mostLevels: number,
   fencedCode: FencedCode,
-): TooMuchMarkdown | NestedTooDeep | undefined {
+): MarkdownWork["over"] => markdownWork(source, mostLevels, fencedCode).over
+
+/** micromark and mdast take quadratic time in list items, brackets, emphasis and tables, and micromark in a line's quotes. */
+export function markdownWork(
+  source: string,
+  mostLevels: number,
+  fencedCode: FencedCode,
+): MarkdownWork {
+  const ended = (over: MarkdownWork["over"]): MarkdownWork => ({ items, marks, over })
   let fence:
     | { readonly marker: string; readonly depth: number; readonly column: number }
     | undefined
@@ -109,7 +119,7 @@ export function tooMuchMarkdown(
     }
 
     const quoted = quoteMarkers(text, mostLevels + 1)
-    if (quoted.depth > mostLevels) return { of: "nesting", at: { line, column: quoted.end } }
+    if (quoted.depth > mostLevels) return ended({ of: "nesting", at: { line, column: quoted.end } })
     const rest = text.slice(quoted.end)
     const opens = FENCE.exec(rest)
     if (skipsFences && opens !== null && !(opens[1]!.startsWith("`") && opens[2]!.includes("`"))) {
@@ -139,12 +149,12 @@ export function tooMuchMarkdown(
         const marker = listMarkerLength(rest, from)
         if (marker === 0) break
         if (++items > MAX_LIST_ITEMS)
-          return { of: "listItems", at: { line, column: quoted.end + from + 1 } }
+          return ended({ of: "listItems", at: { line, column: quoted.end + from + 1 } })
         levels += 2
         from += marker
       }
       if (levels > mostLevels)
-        return { of: "nesting", at: { line, column: quoted.end + starts + 1 } }
+        return ended({ of: "nesting", at: { line, column: quoted.end + starts + 1 } })
     }
     if (thematicBreak) continue
     for (let at = from; at < rest.length; at++) {
@@ -156,8 +166,8 @@ export function tooMuchMarkdown(
         char === "|" ||
         (char === "_" && !(isWord(rest[at - 1]) && isWord(rest[at + 1])))
       if (isMark && ++marks > MAX_INLINE_MARKS)
-        return { of: "marks", at: { line, column: quoted.end + at + 1 } }
+        return ended({ of: "marks", at: { line, column: quoted.end + at + 1 } })
     }
   }
-  return undefined
+  return ended(undefined)
 }

@@ -17,6 +17,8 @@ import {
   BASE_ENV,
   enabledInTime,
   endOnStop,
+  frameIdOf,
+  ID_WORD,
   type PrivateText,
   privateTextOf,
   refuseLines,
@@ -58,11 +60,6 @@ const RENDER_HIDDEN = [
 const RUN_BUTTON = /^(Run|Check|Generate)$/
 
 export type Theme = "light" | "dark"
-
-const ID_WORD = /^[A-Za-z0-9_-]+$/
-
-/** Must equal the window's frameId for the engine's id, which writes each - as _. */
-const frameIdOf = (block: string): string => `runbook-block-${block.replaceAll("-", "_")}`
 
 type Picture =
   | { readonly _tag: "Still"; readonly file: string; readonly format: "png" | "webp" }

@@ -27,6 +27,10 @@ export type Entry = AnyBlock | Alias<any> | AnyChooser
 
 export type Registry = { readonly [tag: string]: Entry }
 
+/** A block's folder in blocks/: `DeployApp` is `deploy-app`. */
+export const folderOf = (name: string): string =>
+  name.replace(/([a-z0-9])([A-Z])/gu, "$1-$2").toLowerCase()
+
 export const isAlias = (entry: Entry): entry is Alias<Schema.Top> => "of" in entry
 
 export const isChooser = (entry: Entry): entry is AnyChooser => "variants" in entry

@@ -9,6 +9,7 @@ import {
   type AnyBlock,
   blocksOf,
   cosmeticPropsOf,
+  folderOf,
   isAlias,
   registryProblems,
 } from "@runbooks/blocks-core/registry"
@@ -42,7 +43,7 @@ describe("every block in the registry", () => {
   it("is the block.ts of the folder its name names (AwsAuth: aws-auth), and each such folder's is in it", () => {
     const folders = Object.values(registry)
       .flatMap((entry) => (isAlias(entry) ? [] : [entry.name]))
-      .map((name) => name.replace(/([a-z0-9])([A-Z])/gu, "$1-$2").toLowerCase())
+      .map(folderOf)
     expect(folders.sort()).toEqual(BLOCK_FOLDERS)
   })
 

@@ -14,6 +14,7 @@ import {
 import {
   blocksOf,
   type BlockTags,
+  folderOf,
   type PropsOf,
   providesOf,
   type Registry,
@@ -677,6 +678,17 @@ describe("registryProblems", () => {
       "Old: since next is not a version",
       "Zsh: aliases Missing, which is not in the registry",
       "Sh: aliases Zsh, which is an alias",
+    ])
+  })
+})
+
+describe("folderOf", () => {
+  it("is the block's name in kebab case, as blocks/ names its folders", () => {
+    expect(["Toy", "DeployApp", "SignInAgain", "S3Bucket"].map(folderOf)).toEqual([
+      "toy",
+      "deploy-app",
+      "sign-in-again",
+      "s3-bucket",
     ])
   })
 })

@@ -7,6 +7,7 @@ import { BlockId, type MachineEffect } from "@runbooks/blocks-core/contract"
 import {
   type AnyBlock,
   blocksOf,
+  folderOf,
   isAlias,
   type Registry,
   viewDataOf,
@@ -26,7 +27,6 @@ import {
   type NotDriven,
   STEP_3_FIXTURES,
 } from "../step3.ts"
-import { folderOf } from "../../scripts/docs/props-table.ts"
 import { LEDGER, type LedgerEntry } from "./coverageLedger.ts"
 import { playwrightRuns } from "./e2eSpecs.ts"
 import { caseFaultOf, caseIn, caseNamingFaultOf, codeOf, reachedBy } from "./fakes.ts"

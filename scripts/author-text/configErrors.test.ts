@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path"
 import { Schema } from "effect"
 import { RunbookPath } from "@runbooks/blocks-core/contract"
 import * as registry from "@runbooks/blocks"
-import { type Entry, isAlias, type Registry } from "@runbooks/blocks-core/registry"
+import { type Entry, folderOf, isAlias, type Registry } from "@runbooks/blocks-core/registry"
 import { ContentHash } from "@runbooks/core/document/contentHash"
 import type { ConfigError, ConfigWarning } from "@runbooks/core/document/configError"
 import type { ParseResult } from "@runbooks/core/document/document"
@@ -218,11 +218,9 @@ const LIST = "configErrors.dropped.txt"
 
 const BLOCKS = resolve(import.meta.dirname, "../../blocks")
 
-const kebab = (name: string): string => name.replace(/([a-z0-9])([A-Z])/gu, "$1-$2").toLowerCase()
-
-const folderOf = (entries: Registry, tag: string): string => {
+const folderOfTag = (entries: Registry, tag: string): string => {
   const entry = entries[tag]
-  return kebab(entry !== undefined && isAlias(entry) ? entry.of : tag)
+  return folderOf(entry !== undefined && isAlias(entry) ? entry.of : tag)
 }
 
 const listIn = (folder: string): ReadonlyArray<string> => {
@@ -423,10 +421,12 @@ describe("a path in a cloned repository", () => {
 })
 
 describe("cases that list no message", () => {
-  const FOLDERS = [...new Set(Object.keys(registry).map((tag) => folderOf(registry, tag)))].sort()
+  const FOLDERS = [
+    ...new Set(Object.keys(registry).map((tag) => folderOfTag(registry, tag))),
+  ].sort()
 
   it.each(FOLDERS)(`of blocks/%s are those its ${LIST} names`, (folder) => {
-    const dropped = new Map([...DROPPED].map(([name, tag]) => [name, folderOf(registry, tag)]))
+    const dropped = new Map([...DROPPED].map(([name, tag]) => [name, folderOfTag(registry, tag)]))
     const problems = listProblems(folder, listIn(folder), dropped, PROP_CASES)
     if (problems.length > 0) throw new Error(problems.join("\n"))
   })

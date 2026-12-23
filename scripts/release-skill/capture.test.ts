@@ -14,13 +14,17 @@ import {
   BASE_ENV,
   type Clock,
   enabledInTime,
+  frameIdOf,
+  ID_WORD as CAPTURED_ID,
   privateTextOf,
   refuseLines,
   removeScratch,
   requireTool,
   scratchFolder,
 } from "../../.claude/skills/release/capture-checks.ts"
-import { ID_WORD } from "@runbooks/blocks-core/contract"
+import { Schema } from "effect"
+import { frameId } from "@runbooks/app-renderer/blockLink"
+import { BlockId, ID_WORD } from "@runbooks/blocks-core/contract"
 
 const SKILL = path.join(import.meta.dir, "../../.claude/skills/release")
 const SOURCE = readFileSync(path.join(SKILL, "capture.ts"), "utf8")
@@ -70,7 +74,12 @@ describe("capture.ts's launch", () => {
   })
 
   it("names the blocks it shoots by what a block's id may hold, as the contract says", () => {
-    expect(/^const ID_WORD = (\/.*\/)$/mu.exec(SOURCE)?.[1]).toBe(String(ID_WORD))
+    expect(String(CAPTURED_ID)).toBe(String(ID_WORD))
+  })
+
+  it("finds a block's frame by the id the window gives it", () => {
+    for (const written of ["deploy-vpc", "a_b", "x-y_z"])
+      expect(frameIdOf(written)).toBe(frameId(Schema.decodeSync(BlockId)(written)))
   })
 
   it("commits as a made-up person, whom a picture of a commit may show", () => {

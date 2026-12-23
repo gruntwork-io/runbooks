@@ -16,6 +16,8 @@ import { MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
 import { blocksOf, isAlias, isChooser } from "@runbooks/blocks-core/registry"
 import * as saidModule from "../domain/boilerplate/said.ts"
 import { SAID_CHARS } from "../domain/boilerplate/said.ts"
+import { LOG_CHANNELS } from "../domain/exec/logChannels.ts"
+import { RUN_VARIABLES } from "../engine/runFiles.ts"
 import { errorsOf, propsOf } from "../test-utils/blockNode.ts"
 import { spreadLimit } from "../test-utils/spreadLimit.ts"
 import { TOY_REGISTRY, toyFormSpec } from "../test-utils/toyRegistry.ts"
@@ -767,14 +769,7 @@ describe("parseRunbook", () => {
     })
 
     it("refuses the names Runbooks sets for every run", () => {
-      for (const name of [
-        "RUNBOOK_OUTPUT",
-        "RUNBOOK_ENV",
-        "RUNBOOK_LOG",
-        "RUNBOOK_ERROR_LOG",
-        "GENERATED_FILES",
-        "REPO_FILES",
-      ]) {
+      for (const name of [...RUN_VARIABLES, ...LOG_CHANNELS.map(({ envVar }) => envVar)]) {
         const found = errors(`<Run id="a" env={{ ${name}: "/elsewhere" }} />`)
         expect(found.map((e) => [e.code, e.location.prop])).toEqual([["badProp", "env"]])
         expect(found[0]?.message).toContain("a variable Runbooks sets for every script")
