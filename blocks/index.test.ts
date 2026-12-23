@@ -556,7 +556,7 @@ describe("every credential block's detectCredentials", () => {
 
   for (const block of detecting)
     it(`${block.name}: refuses a prefix no provider reads, and a second block, and takes a good prefix`, () => {
-      for (const prefix of ["", "prod_", "PROD", "1PROD_", "MY-APP_"])
+      for (const prefix of ["", "prod_", "PROD", "1PROD_", "MY-APP_", "{{ .inputs.c }}"])
         expect({ prefix, issue: issues(block, [{ env: { prefix } }]) }).toEqual({
           prefix,
           issue: expect.stringContaining("a prefix is upper-case letters, digits and `_`"),
