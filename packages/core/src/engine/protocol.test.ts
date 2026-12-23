@@ -143,6 +143,7 @@ import {
   type WatchMode,
   CredentialApproval,
   RunApproval,
+  type RunbookOnDisk,
 } from "./protocol.ts"
 
 const session = Schema.decodeUnknownSync(SessionId)("00000000-0000-7000-8000-000000000001")
@@ -2833,6 +2834,38 @@ describe("engine protocol", () => {
     expect(Schema.decodeUnknownSync(view)(viewWire)).toEqual(unwatched)
   })
 
+  it("says what is at the runbook's path now, and that it is again what the session read, through JSON", () => {
+    const json = Schema.toCodecJson(EventEnvelope)
+    const view = Schema.toCodecJson(SessionView)
+    const onDisk: ReadonlyArray<RunbookOnDisk | undefined> = [
+      { _tag: "Changed", hash },
+      { _tag: "Gone", path: "/rb/runbook.mdx" },
+      undefined,
+    ]
+    for (const now of onDisk) {
+      const said = now === undefined ? {} : { runbookOnDisk: now }
+      const event = { _tag: "RunbookOnDiskChanged", ...said } as const
+      const envelope: EventEnvelope = { session, sequence: 0, at, event }
+      const wire = JSON.parse(JSON.stringify(Schema.encodeSync(json)(envelope)))
+      expect(wire.event).toEqual(event)
+      expect(Schema.decodeUnknownSync(json)(wire)).toEqual(envelope)
+
+      const shown: SessionView = {
+        session,
+        name: sessionName("rb"),
+        path: "/rb/runbook.mdx",
+        blocks: [],
+        shown: [],
+        trust: { trusted: true, hash },
+        warnings: [],
+        ...said,
+      }
+      const viewWire = JSON.parse(JSON.stringify(Schema.encodeSync(view)(shown)))
+      expect(viewWire.runbookOnDisk).toEqual(now)
+      expect(Schema.decodeUnknownSync(view)(viewWire)).toEqual(shown)
+    }
+  })
+
   it("says the session is not saved, and why, and that it is again, through JSON", () => {
     const message =
       "This session is not being saved. The session store could not save a session event: database is locked."
@@ -4449,6 +4482,7 @@ describe("the engine's events", () => {
       "DocumentChanged",
       "ReloadHeldChanged",
       "Unwatched",
+      "RunbookOnDiskChanged",
       "NotSavedChanged",
       "ShownChanged",
       "ApprovalRequested",
