@@ -55,6 +55,30 @@ index 0000000000000000000000000000000000000000..6bf8087d3c8cfeaaa77593fac4d68260
 +  }),
 +  instruction: () => [{ kind: "text", markdown: "Set `TOY_TOKEN` in the app's environment." }],
 +})
+diff --git a/blocks/toy-auth/configErrors.dropped.txt b/blocks/toy-auth/configErrors.dropped.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..b473fcdfc926778766ed116638d7fe3b80d5439a
+--- /dev/null
++++ b/blocks/toy-auth/configErrors.dropped.txt
+@@ -0,0 +1,18 @@
++ToyAuth shared description HTTPS
++ToyAuth shared description HTTPS titled
++ToyAuth shared description http
++ToyAuth shared description http titled
++ToyAuth shared description httpTemplateLong
++ToyAuth shared description httpTemplateLong titled
++ToyAuth shared description httpTemplateMarked
++ToyAuth shared description httpTemplateMarked titled
++ToyAuth shared description long
++ToyAuth shared description long titled
++ToyAuth shared description text
++ToyAuth shared description text titled
++ToyAuth shared title HTTPS
++ToyAuth shared title http
++ToyAuth shared title httpTemplateLong
++ToyAuth shared title httpTemplateMarked
++ToyAuth shared title long
++ToyAuth shared title text
 diff --git a/blocks/toy-auth/docs.mdx b/blocks/toy-auth/docs.mdx
 new file mode 100644
 index 0000000000000000000000000000000000000000..c285ea106766d4995795d4aa3ab3b7575482a69a

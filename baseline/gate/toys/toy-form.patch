@@ -56,6 +56,24 @@ index 0000000000000000000000000000000000000000..27d37ca5cda36a9c6a182f06101604d5
 +      sections: [],
 +    }),
 +})
+diff --git a/blocks/toy-form/configErrors.dropped.txt b/blocks/toy-form/configErrors.dropped.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..bf130a0dfd0c96b1666bd8c0791a40459a1f3afc
+--- /dev/null
++++ b/blocks/toy-form/configErrors.dropped.txt
+@@ -0,0 +1,12 @@
++ToyForm own field HTTPS
++ToyForm own field HTTPS titled
++ToyForm own field http
++ToyForm own field http titled
++ToyForm own field httpTemplateLong
++ToyForm own field httpTemplateLong titled
++ToyForm own field httpTemplateMarked
++ToyForm own field httpTemplateMarked titled
++ToyForm own field long
++ToyForm own field long titled
++ToyForm own field text
++ToyForm own field text titled
 diff --git a/blocks/toy-form/docs.mdx b/blocks/toy-form/docs.mdx
 new file mode 100644
 index 0000000000000000000000000000000000000000..1531052687df164aa8a146c8d5d4e4d664be920b

@@ -64,6 +64,24 @@ index 0000000000000000000000000000000000000000..39f0e8ed239cdc4f0a974d7b20e1b5cc
 +  instruction: (p) => [{ kind: "text", markdown: `Say ${inlineCode(p.greeting)}.` }],
 +  shown: { props: ["greeting"] },
 +})
+diff --git a/blocks/toy/configErrors.dropped.txt b/blocks/toy/configErrors.dropped.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..57cfba06b855f63d8dfc07b92552ed3b7c437526
+--- /dev/null
++++ b/blocks/toy/configErrors.dropped.txt
+@@ -0,0 +1,12 @@
++Toy own greeting HTTPS
++Toy own greeting HTTPS titled
++Toy own greeting http
++Toy own greeting http titled
++Toy own greeting httpTemplateLong
++Toy own greeting httpTemplateLong titled
++Toy own greeting httpTemplateMarked
++Toy own greeting httpTemplateMarked titled
++Toy own greeting long
++Toy own greeting long titled
++Toy own greeting text
++Toy own greeting text titled
 diff --git a/blocks/toy/docs.mdx b/blocks/toy/docs.mdx
 new file mode 100644
 index 0000000000000000000000000000000000000000..8925d4c7fc365f93898e396efa477fd3f71e7b1f

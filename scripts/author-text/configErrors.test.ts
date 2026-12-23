@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test"
-import { readFileSync } from "node:fs"
-import { resolve } from "node:path"
+import { existsSync, readFileSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
 import { Schema } from "effect"
 import { RunbookPath } from "@runbooks/blocks-core/contract"
 import * as registry from "@runbooks/blocks"
-import type { Entry, Registry } from "@runbooks/blocks-core/registry"
+import { type Entry, isAlias, type Registry } from "@runbooks/blocks-core/registry"
 import { ContentHash } from "@runbooks/core/document/contentHash"
 import type { ConfigError, ConfigWarning } from "@runbooks/core/document/configError"
 import type { ParseResult } from "@runbooks/core/document/document"
@@ -12,6 +12,7 @@ import { INVISIBLE_CHARACTER, markedOneLine } from "@runbooks/core/document/invi
 import { parseRunbook, type WrittenProp, writtenProps } from "@runbooks/core/document/parse"
 import { SAID_CHARS, SAID_PATH_CHARS } from "@runbooks/core/domain/boilerplate/said"
 import { shrinkOnly } from "@runbooks/core/test-utils/shrinkOnly"
+import frozenProps from "../../baseline/props.json"
 
 const MAX_CHARACTERS = 2_000
 
@@ -213,24 +214,53 @@ const check = (tag: string, test: Listed): void => {
 const reachesMessage = ({ problems }: Listed): boolean =>
   problems instanceof Error || problems.length > 0
 
-const DROPPED_LIST = "configErrors.dropped.txt"
+const LIST = "configErrors.dropped.txt"
 
-const TAG_LINE = "tag "
+const BLOCKS = resolve(import.meta.dirname, "../../blocks")
 
-const DROPPED_LINES: ReadonlyArray<string> = readFileSync(
-  resolve(import.meta.dirname, DROPPED_LIST),
-  "utf8",
-)
-  .split("\n")
-  .filter((line) => line !== "" && !line.startsWith("#"))
+const kebab = (name: string): string => name.replace(/([a-z0-9])([A-Z])/gu, "$1-$2").toLowerCase()
 
-const HELD_TAGS: ReadonlyArray<string> = DROPPED_LINES.filter((line) =>
-  line.startsWith(TAG_LINE),
-).map((line) => line.slice(TAG_LINE.length))
+const folderOf = (entries: Registry, tag: string): string => {
+  const entry = entries[tag]
+  return kebab(entry !== undefined && isAlias(entry) ? entry.of : tag)
+}
 
-const LISTED_DROPPED: ReadonlyArray<string> = DROPPED_LINES.filter(
-  (line) => !line.startsWith(TAG_LINE),
-)
+const listIn = (folder: string): ReadonlyArray<string> => {
+  const file = join(BLOCKS, folder, LIST)
+  return existsSync(file)
+    ? readFileSync(file, "utf8")
+        .split("\n")
+        .filter((line) => line !== "" && !line.startsWith("#"))
+    : []
+}
+
+/** What a folder's list must change to hold each case that lists no message, once, in order. */
+const listProblems = (
+  folder: string,
+  lines: ReadonlyArray<string>,
+  dropped: ReadonlySet<string>,
+  cases: ReadonlySet<string>,
+): ReadonlyArray<string> => {
+  const file = `blocks/${folder}/${LIST}`
+  return [
+    ...[...dropped]
+      .filter((name) => !lines.includes(name))
+      .map(
+        (name) =>
+          `${name} lists no message: restore the check that gave it one, or for a new block add it to ${file}`,
+      ),
+    ...lines
+      .filter((name) => !dropped.has(name))
+      .map((name) =>
+        cases.has(name)
+          ? `remove this line from ${file}: ${name} lists a message now`
+          : `remove this line from ${file}: ${name} is no longer a case`,
+      ),
+    ...([...new Set(lines)].sort().join("\n") === lines.join("\n")
+      ? []
+      : [`sort ${file}, and list each case once`]),
+  ]
+}
 
 const DROPPED = new Map<string, string>()
 
@@ -389,44 +419,30 @@ describe("a path in a cloned repository", () => {
 })
 
 describe("cases that list no message", () => {
-  it(`are no more than ${DROPPED_LIST} lists: an entry leaves with its case, and none joins`, () => {
-    shrinkOnly(LISTED_DROPPED, 290)
+  const FOLDERS = [...new Set(Object.keys(registry).map((tag) => folderOf(registry, tag)))].sort()
+
+  it.each(FOLDERS)(`of blocks/%s are those its ${LIST} names`, (folder) => {
+    const own = [...DROPPED].filter(([, tag]) => folderOf(registry, tag) === folder)
+    const problems = listProblems(
+      folder,
+      listIn(folder),
+      new Set(own.map(([name]) => name)),
+      PROP_CASES,
+    )
+    if (problems.length > 0) throw new Error(problems.join("\n"))
   })
 
-  it(`are each listed in ${DROPPED_LIST}, for each tag it names`, () => {
-    const held = new Set(HELD_TAGS)
-    const onTheList = new Set(LISTED_DROPPED)
-    const fresh = [...DROPPED]
-      .filter(([name, tag]) => held.has(tag) && !onTheList.has(name))
-      .map(([name]) => `${name} now lists no message: restore the check that gave it`)
-    if (fresh.length > 0) throw new Error(fresh.join("\n"))
+  it("are listed only in a registered block's folder", () => {
+    const lists = [...new Bun.Glob(`*/${LIST}`).scanSync(BLOCKS)].map((file) => dirname(file))
+    expect(lists.filter((folder) => !FOLDERS.includes(folder))).toEqual([])
   })
 
-  it(`are each still dropped, for each case ${DROPPED_LIST} lists`, () => {
-    const held = new Set(HELD_TAGS)
-    const registered = new Set(Object.keys(registry))
-    const stale = [
-      ...HELD_TAGS.filter((tag) => !registered.has(tag)).map(
-        (tag) =>
-          `remove this entry from ${DROPPED_LIST}: ${TAG_LINE}${tag} is no longer registered`,
-      ),
-      ...LISTED_DROPPED.filter((name) => !DROPPED.has(name)).map((name) =>
-        PROP_CASES.has(name)
-          ? `remove this entry from ${DROPPED_LIST}: ${name} lists a message now`
-          : `remove this entry from ${DROPPED_LIST}: ${name} is no longer a case`,
-      ),
-      ...LISTED_DROPPED.flatMap((name) => {
-        const tag = DROPPED.get(name)
-        return tag !== undefined && !held.has(tag)
-          ? [`add ${TAG_LINE}${tag} to ${DROPPED_LIST}, which lists ${name}`]
-          : []
-      }),
-    ]
-    const ordered = (lines: ReadonlyArray<string>) =>
-      [...new Set(lines)].sort().join("\n") === lines.join("\n")
-    if (!ordered(HELD_TAGS) || !ordered(LISTED_DROPPED))
-      stale.push(`sort the tags and the cases of ${DROPPED_LIST}, and list each once`)
-    if (stale.length > 0) throw new Error(stale.join("\n"))
+  it("are no more than they were, for the tags the baseline freezes", () => {
+    const tagOf = (line: string) => line.slice(0, line.indexOf(" "))
+    shrinkOnly(
+      FOLDERS.flatMap(listIn).filter((line) => Object.hasOwn(frozenProps, tagOf(line))),
+      290,
+    )
   })
 })
 
