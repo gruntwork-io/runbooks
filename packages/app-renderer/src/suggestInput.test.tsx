@@ -1,6 +1,6 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
-import { type ReactNode, useContext, useState } from "react"
+import { type ReactNode, useContext, useEffect, useState } from "react"
 import { BlockId, type BlockView, FieldView } from "@runbooks/core/protocol"
 import type { FieldValue } from "./formView.tsx"
 import type { SuggestAsk, Suggested } from "./suggest.ts"
@@ -114,8 +114,13 @@ function form(
       const given = answer(ask)
       return given instanceof Promise ? Effect.promise(() => given) : Effect.succeed(given)
     }).pipe(Effect.onInterrupt(() => Effect.sync(() => stopped.push(ask))))
+  let setRunning: (locked: boolean) => void = () => {}
   function Page() {
     const [values, setValues] = useState<Values>({})
+    const [locked, setLocked] = useState(false)
+    useEffect(() => {
+      setRunning = setLocked
+    }, [])
     return (
       <>
         <FormView
@@ -124,6 +129,7 @@ function form(
           fields={fields.map((field) => valued(field, values[field.name]))}
           sections={[]}
           sequence={undefined}
+          locked={locked}
           enter={(entered) =>
             Effect.sync(() => {
               sent.push(entered)
@@ -147,7 +153,8 @@ function form(
       <Page />
     </Following>,
   )
-  return { asked, stopped, sent, left, user: userEvent.setup() }
+  const lock = (locked: boolean) => act(() => setRunning(locked))
+  return { asked, stopped, sent, left, lock, user: userEvent.setup() }
 }
 
 const box = (name = "Region") => screen.getByRole<HTMLInputElement>("combobox", { name })
@@ -1237,5 +1244,83 @@ describe("an open list whose parent or sign-in changes", () => {
     await later(20)
     expect(list()).toBeNull()
     expect(asked).toHaveLength(1)
+  })
+})
+
+describe("a field with suggestions while its step runs", () => {
+  const waitForAnswer = () => later(200)
+
+  it.each([
+    ["focus", null],
+    ["a click", "click"],
+    ["Arrow Down", "{ArrowDown}"],
+    ["Alt and Arrow Down", "{Alt>}{ArrowDown}{/Alt}"],
+    ["typing", "eu"],
+  ])("opens no list, and asks for none, on %s", async (_, how) => {
+    const { asked, sent, lock, user } = form([fieldOf("Region", "string")])
+    lock(true)
+    if (how === "click") await user.click(box())
+    else {
+      act(() => box().focus())
+      if (how !== null) await user.keyboard(how)
+    }
+    await waitForAnswer()
+    expect(list()).toBeNull()
+    expect(box().getAttribute("aria-expanded")).toBe("false")
+    expect([asked.length, sent.length, box().value]).toEqual([0, 0, ""])
+  })
+
+  it("shuts the open list when the run starts, leaves it shut when it ends, then opens and picks as before", async () => {
+    const { sent, lock, user } = form([fieldOf("Region", "string")])
+    await user.click(box())
+    expect(await rows()).toHaveLength(3)
+    lock(true)
+    expect(list()).toBeNull()
+    expect(screen.queryAllByRole("option")).toEqual([])
+    expect(document.activeElement).toBe(box())
+    await user.keyboard("{ArrowDown}{Enter}")
+    expect(list()).toBeNull()
+    lock(false)
+    await waitForAnswer()
+    expect(list()).toBeNull()
+    expect(document.activeElement).toBe(box())
+    expect(sent).toEqual([])
+    await user.keyboard("{ArrowDown}")
+    await rows()
+    await user.click(row("eu-west-1"))
+    expect(sent).toEqual([{ Region: "eu-west-1" }])
+    expect(box().value).toBe("eu-west-1")
+  })
+
+  it("stops reading a list that the run started under, and draws it nowhere when the run ends", async () => {
+    let give: (reply: Suggested) => void = () => {}
+    const { asked, stopped, lock, user } = form(
+      [fieldOf("Region", "string")],
+      () =>
+        new Promise<Suggested>((resolve) => {
+          give = resolve
+        }),
+    )
+    await user.click(box())
+    await waitFor(() => expect(asked).toHaveLength(1))
+    lock(true)
+    await waitFor(() => expect(stopped).toHaveLength(1))
+    await act(async () => give(REGIONS))
+    lock(false)
+    await waitForAnswer()
+    expect(list()).toBeNull()
+    expect(popup()).toBe("")
+  })
+
+  it("keeps what was typed in a list's add box, adds nothing, and adds it after the run", async () => {
+    const { sent, lock, user } = form([fieldOf("Zones", "list")], () => listOf())
+    await user.type(box("Zones"), "mine")
+    lock(true)
+    await user.keyboard("{Enter}")
+    await user.click(screen.getByRole("button", { name: "Add" }))
+    expect([box("Zones").value, sent.length]).toEqual(["mine", 0])
+    lock(false)
+    await user.click(screen.getByRole("button", { name: "Add" }))
+    expect(sent).toEqual([{ Zones: ["mine"] }])
   })
 })

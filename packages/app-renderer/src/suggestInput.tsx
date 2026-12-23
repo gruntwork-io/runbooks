@@ -240,7 +240,10 @@ export function SuggestInput({
     setSlow(false)
     setMark(undefined)
   }
+  const { readOnly = false } = input
+  if (readOnly && asked !== undefined) close()
   const openFor = (next: Asked) => {
+    if (readOnly) return
     if (asked === undefined && field.current !== null)
       setPlace(placeAt(field.current.getBoundingClientRect()))
     setAsked(next)
@@ -274,6 +277,7 @@ export function SuggestInput({
     }
   }
   const keyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (readOnly) return
     const modified = event.metaKey || event.ctrlKey || event.shiftKey
     const adds = event.key === "Enter" && onEnter !== undefined
     if (keyed !== undefined && !event.nativeEvent.isComposing && CARET_KEYS.has(event.key))
@@ -336,6 +340,7 @@ export function SuggestInput({
             type="text"
             autoComplete="off"
             onChange={(event) => {
+              if (readOnly) return
               onText(event.target.value)
               openFor({ query: event.target.value, typed: true })
               setMark(undefined)

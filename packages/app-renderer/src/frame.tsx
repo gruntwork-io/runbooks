@@ -21,7 +21,6 @@ import {
   type ReactNode,
   type RefObject,
   useContext,
-  useEffect,
   useRef,
   useState,
 } from "react"
@@ -79,7 +78,9 @@ import {
   STOPPED_LINE,
   type Following,
   FollowingContext,
+  formLocked,
   useBlockView,
+  useFormLocked,
   useHidden,
   useInstructionMode,
   useNextFiles,
@@ -109,6 +110,7 @@ import { WindowCommandsContext } from "./palette/windowCommands.ts"
 import { landOnTrust } from "./step.ts"
 import { TrustAskedContext } from "./trustPrompt.tsx"
 import type { SuggestAsk } from "./suggest.ts"
+import { useSlow } from "./useSlow.ts"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
 type ViewOf<C extends BlockView["class"]> = Extract<BlockView, { readonly class: C }>
@@ -288,6 +290,7 @@ export function BlockFrame({
   const task = view?.class === "task" ? view : undefined
   const withForm = view?.class === "form" || view?.class === "task" ? view : undefined
   const following = useContext(FollowingContext)
+  const locked = useFormLocked(block.id)
   const instructionMode = useInstructionMode()
   const instructed = instructionMode && instructedIn(block.class)
   const hidden = useHidden(runbook)
@@ -319,6 +322,7 @@ export function BlockFrame({
       ? Effect.void
       : Effect.asVoid(sayingAnswer(block.id, read(request)))
   const act = (request: ViewRequest) => {
+    if (request._tag === "SetValues" && formLocked(following, block.id)) return
     if (request._tag === "RunBlock") {
       const held = runNeedsInputOf(view) && answeredView
       setRevealed(held ? HELD : PRESSED)
@@ -356,26 +360,27 @@ export function BlockFrame({
     const id = block.id
     if (id === undefined) return Effect.succeed(undefined)
     return Effect.suspend(() => {
+      if (formLocked(following, id)) return Effect.succeed(undefined)
       setEntering((before) => ({ ...before, waiting: before.waiting + 1 }))
-      return following.enter(id, values, parts)
-    }).pipe(
-      Effect.onExit((exit) =>
-        Effect.sync(() =>
-          setEntering((before) => ({
-            waiting: before.waiting - 1,
-            answered: Exit.isSuccess(exit)
-              ? laterOf(before.answered, exit.value.sequence)
-              : before.answered,
-          })),
+      return following.enter(id, values, parts).pipe(
+        Effect.onExit((exit) =>
+          Effect.sync(() =>
+            setEntering((before) => ({
+              waiting: before.waiting - 1,
+              answered: Exit.isSuccess(exit)
+                ? laterOf(before.answered, exit.value.sequence)
+                : before.answered,
+            })),
+          ),
         ),
-      ),
-      Effect.flatMap((entered) =>
-        Effect.sync(() => {
-          setSaid(entered.said)
-          return entered.sequence
-        }),
-      ),
-    )
+        Effect.flatMap((entered) =>
+          Effect.sync(() => {
+            setSaid(entered.said)
+            return entered.sequence
+          }),
+        ),
+      )
+    })
   }
   const foldedFor = useFoldedFor(
     block._tag === "Configured" && block.class === "task" && block.folds?.includes("form") === true,
@@ -400,6 +405,7 @@ export function BlockFrame({
           )
         }
         fields={withForm.fields}
+        locked={locked}
         sections={withForm.sections ?? []}
         sequence={withForm.sequence}
         enter={enter}
@@ -413,7 +419,7 @@ export function BlockFrame({
     )
   const id = block.id
   const onOutput =
-    id === undefined || status?._tag === "Running"
+    id === undefined || locked || status?._tag === "Running"
       ? undefined
       : (output: Parameters<Following["enterOutput"]>[1], value: string | null) => {
           Effect.runFork(
@@ -641,6 +647,7 @@ export function BlockFrame({
                     cancel={cancel}
                     hidden={hidden}
                     fields={fields}
+                    locked={locked}
                     foldedFor={foldedFor}
                     held={
                       revealed._tag === "Held" && runNeedsInputOf(view) ? (
@@ -952,21 +959,6 @@ interface Waiting {
 }
 
 type Cancel = (block: BlockView["block"]) => void
-
-const CHECK_SHOWN_AFTER_MILLIS = 300
-
-function useSlow(running: boolean): boolean {
-  const [slow, setSlow] = useState(false)
-  useEffect(() => {
-    if (!running) return
-    const timer = setTimeout(() => setSlow(true), CHECK_SHOWN_AFTER_MILLIS)
-    return () => {
-      clearTimeout(timer)
-      setSlow(false)
-    }
-  }, [running])
-  return slow
-}
 
 function TaskWaits({
   view: { status, checkingSignIns },
@@ -1296,6 +1288,7 @@ function Body({
   cancel,
   hidden,
   fields,
+  locked,
   foldedFor,
   held,
   nextRun,
@@ -1316,6 +1309,7 @@ function Body({
   readonly cancel: Cancel | undefined
   readonly hidden: Hidden
   readonly fields: ReactNode
+  readonly locked: boolean
   readonly foldedFor: Schema.Json | undefined
   readonly held: ReactNode
   readonly nextRun: ReactNode
@@ -1393,6 +1387,7 @@ function Body({
         {...(sessionFolder === undefined ? {} : { sessionFolder })}
         {...(viewData === undefined ? {} : { viewData })}
         {...(ownFields === undefined ? {} : { fields: ownFields })}
+        locked={locked}
         {...(findings === undefined ? {} : { findings })}
       >
         {children}

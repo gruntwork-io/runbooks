@@ -19,7 +19,15 @@ import {
   RotateCcw,
   X,
 } from "lucide-react"
-import { Fragment, type FocusEvent, type ReactNode, useId, useState } from "react"
+import {
+  Fragment,
+  type FocusEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+  useId,
+  useState,
+} from "react"
 import { flushSync } from "react-dom"
 import {
   type BlockView,
@@ -42,6 +50,7 @@ import type { Previewed } from "./previewMarkdown.ts"
 import { ScriptText } from "./scriptText.tsx"
 import type { SuggestAsk, Suggested } from "./suggest.ts"
 import { SuggestInput, type Suggesting } from "./suggestInput.tsx"
+import { useSlow } from "./useSlow.ts"
 import { ValueNote } from "./valueNote.tsx"
 import { WriteAndPreview } from "./writeAndPreview.tsx"
 
@@ -62,6 +71,33 @@ const isReadOnly = (field: FieldView): boolean => field.readOnly !== undefined
 
 const shownBy = (field: FieldView): FieldValue | undefined =>
   field.value?._tag === "Shown" ? field.value.value : undefined
+
+const SELECT_KEYS: ReadonlySet<string> = new Set([
+  "Enter",
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+])
+
+const lockedSelect = (locked: boolean) =>
+  locked
+    ? {
+        "aria-disabled": true,
+        onMouseDown: (event: MouseEvent<HTMLSelectElement>) => {
+          event.preventDefault()
+          event.currentTarget.focus()
+        },
+        onKeyDown: (event: KeyboardEvent<HTMLSelectElement>) => {
+          if (event.metaKey || event.ctrlKey) return
+          if (event.key.length === 1 || SELECT_KEYS.has(event.key)) event.preventDefault()
+        },
+      }
+    : {}
 
 const writesMarkdown = (field: FieldView): boolean =>
   field.type === "string" && field.multiline === true && field.markdown === true && !field.sensitive
@@ -255,6 +291,7 @@ export function FormView({
   fields,
   sections,
   sequence,
+  locked = false,
   enter,
   pick,
   preview,
@@ -268,6 +305,7 @@ export function FormView({
   readonly fields: ReadonlyArray<FieldView>
   readonly sections: ReadonlyArray<Section>
   readonly sequence: Sequence | undefined
+  readonly locked?: boolean
   readonly enter: (
     values: Readonly<Record<string, FieldValue>>,
     parts?: PartValues,
@@ -285,7 +323,9 @@ export function FormView({
   const [partDrafts, setPartDrafts] = useState<ReadonlyMap<string, PartDraft>>(new Map())
   const currentParts = settledParts(partDrafts, fields, sequence)
   if (currentParts !== partDrafts) setPartDrafts(currentParts)
+  const slow = useSlow(locked)
   const change = (name: string, value: FieldValue) => {
+    if (locked) return
     setDrafts((before) => {
       const was = before.get(name)
       return new Map(before).set(name, {
@@ -313,6 +353,7 @@ export function FormView({
     )
   }
   const changePart = (name: string, key: string, value: string | null) => {
+    if (locked) return
     const id = partDraftKey(name, key)
     setPartDrafts((before) => {
       const was = before.get(id)
@@ -357,6 +398,7 @@ export function FormView({
         key={field.name}
         field={field}
         value={value}
+        locked={locked}
         onChange={(next) => change(field.name, next)}
         onPart={(key, next) => changePart(field.name, key, next)}
         onPage={onPage}
@@ -374,7 +416,7 @@ export function FormView({
     showsError(shownErrors, field.name) ? field : withoutError(field),
   )
   return (
-    <div className="form">
+    <div className="form" data-gray={locked && slow ? true : undefined}>
       {runsOf(shown).map(({ section, fields: inRun }, index) =>
         section === undefined ? (
           inRun.map(drawn)
@@ -446,6 +488,7 @@ interface ControlProps<Field extends FieldView = FieldView> {
   readonly labelId: string
   readonly field: Field
   readonly value: FieldValue | undefined
+  readonly locked: boolean
   readonly onChange: (value: FieldValue) => void
   readonly onPart: (key: string, value: string | null) => void
   readonly onPage: ReadonlySet<string>
@@ -472,6 +515,7 @@ function readOnlyMark(readOnly: NonNullable<FieldView["readOnly"]>): string {
 function FormField({
   field: written,
   value,
+  locked,
   onChange,
   onPart,
   onPage,
@@ -548,6 +592,7 @@ function FormField({
       labelId={labelId}
       field={field}
       value={value}
+      locked={locked}
       onChange={onChange}
       onPart={onPart}
       onPage={onPage}
@@ -594,8 +639,10 @@ function FormField({
           size="sm"
           variant="outline"
           aria-label={`Browse for ${named}`}
+          aria-disabled={locked || undefined}
+          className={OFF_OUTLINE}
           disabled={isReadOnly(field) || picking}
-          onClick={() => browseFor(browse)}
+          onClick={() => (locked ? undefined : browseFor(browse))}
         >
           <FolderOpen aria-hidden="true" className="mr-1 size-4" />
           Browse…
@@ -615,6 +662,7 @@ function FormField({
         type="button"
         className="form-reset"
         aria-label={`Reset ${named} to its default`}
+        aria-disabled={locked || undefined}
         onClick={onReset}
       >
         <RotateCcw aria-hidden="true" />
@@ -637,7 +685,14 @@ function FormField({
     return (
       <div className="form-field" data-testid={`field-${markedOneLine(field.name)}`} onBlur={leave}>
         {waiting ?? (
-          <TabsControl id={id} field={field} tabs={field.tabs} value={value} onChange={onChange} />
+          <TabsControl
+            id={id}
+            field={field}
+            tabs={field.tabs}
+            value={value}
+            locked={locked}
+            onChange={onChange}
+          />
         )}
         <ValueNote value={value} />
         {field.error === undefined ? null : <p className="form-error">{field.error}</p>}
@@ -733,7 +788,7 @@ function linkedEntries(field: FieldView, value: FieldValue | undefined): Entries
 }
 
 function Control(props: ControlProps) {
-  const { id, field, onChange, onPart, onPage } = props
+  const { id, field, locked, onChange, onPart, onPage } = props
   const [typing, setTyping] = useState(false)
   if (field.sensitive) return <SecretControl {...props} />
   const disabled = isReadOnly(field)
@@ -758,9 +813,11 @@ function Control(props: ControlProps) {
               }
         }
         onPart={onPart}
+        locked={locked}
       />
     )
   const typed = (text: string) => {
+    if (locked) return
     setTyping(true)
     onChange(text)
   }
@@ -776,6 +833,7 @@ function Control(props: ControlProps) {
             }
             rows={6}
             disabled={disabled}
+            readOnly={locked}
             aria-invalid={invalid}
             onChange={(event) => typed(event.target.value)}
             onBlur={() => setTyping(false)}
@@ -786,6 +844,7 @@ function Control(props: ControlProps) {
         value: textOf(value),
         placeholder: field.placeholder === undefined ? undefined : markedOneLine(field.placeholder),
         "aria-invalid": invalid,
+        readOnly: locked,
         onBlur: () => setTyping(false),
       }
       return props.suggesting === undefined ? (
@@ -814,6 +873,7 @@ function Control(props: ControlProps) {
           parse={parseFloat}
           step={field.type === "float" ? "any" : undefined}
           disabled={disabled}
+          locked={locked}
           invalid={invalid}
           onChange={onChange}
         />
@@ -825,6 +885,7 @@ function Control(props: ControlProps) {
           id={id}
           checked={value === true}
           disabled={disabled}
+          aria-disabled={locked || undefined}
           aria-invalid={invalid}
           onChange={(event) => onChange(event.target.checked)}
         />
@@ -868,6 +929,7 @@ function NumberBox({
   parse,
   step,
   disabled,
+  locked,
   invalid,
   onChange,
 }: {
@@ -876,6 +938,7 @@ function NumberBox({
   readonly parse: (text: string) => number
   readonly step?: "any" | undefined
   readonly disabled: boolean
+  readonly locked: boolean
   readonly invalid: boolean
   readonly onChange: (value: number | "") => void
 }) {
@@ -888,6 +951,7 @@ function NumberBox({
       value={shown}
       step={step}
       disabled={disabled}
+      readOnly={locked}
       aria-invalid={invalid}
       onChange={(event) => {
         setTyped(event.target.value)
@@ -897,7 +961,7 @@ function NumberBox({
   )
 }
 
-function SecretControl({ id, field, onChange }: ControlProps) {
+function SecretControl({ id, field, locked, onChange }: ControlProps) {
   const [typed, setTyped] = useState("")
   const held = field.value?._tag === "Hidden"
   switch (field.type) {
@@ -913,8 +977,10 @@ function SecretControl({ id, field, onChange }: ControlProps) {
           placeholder={held ? "Hidden: it is sensitive." : undefined}
           autoComplete="off"
           disabled={isReadOnly(field)}
+          readOnly={locked}
           aria-invalid={field.error !== undefined}
           onChange={(event) => {
+            if (locked) return
             const text = event.target.value
             setTyped(text)
             const numeric = field.type === "int" || field.type === "float"
@@ -936,7 +1002,7 @@ function SecretControl({ id, field, onChange }: ControlProps) {
   }
 }
 
-function EnumControl({ id, field, value, onChange }: ControlProps<ViewOf<"enum">>) {
+function EnumControl({ id, field, value, locked, onChange }: ControlProps<ViewOf<"enum">>) {
   const options = field.options ?? []
   const current = textOf(value)
   const picked = (shown: string) =>
@@ -946,6 +1012,7 @@ function EnumControl({ id, field, value, onChange }: ControlProps<ViewOf<"enum">
       id={id}
       value={markedOneLine(current)}
       disabled={isReadOnly(field)}
+      {...lockedSelect(locked)}
       aria-invalid={field.error !== undefined}
       onChange={(event) => onChange(picked(event.target.value))}
     >
@@ -973,8 +1040,9 @@ function TabsControl({
   field,
   tabs,
   value,
+  locked,
   onChange,
-}: Pick<ControlProps<ViewOf<"enum">>, "id" | "field" | "value" | "onChange"> & {
+}: Pick<ControlProps<ViewOf<"enum">>, "id" | "field" | "value" | "locked" | "onChange"> & {
   readonly tabs: NonNullable<ViewOf<"enum">["tabs"]>
 }) {
   const current = textOf(value)
@@ -995,6 +1063,7 @@ function TabsControl({
             role="tab"
             aria-selected={option === current}
             disabled={isReadOnly(field)}
+            aria-disabled={locked || undefined}
             onClick={() => onChange(option)}
           >
             {Icon === undefined ? null : <Icon aria-hidden="true" />}
@@ -1013,6 +1082,7 @@ function ChoicesControl({
   shown,
   value,
   placeholder,
+  locked,
   onChange,
 }: ControlProps<ViewOf<"list">> & { readonly shown: Shown }) {
   const options = shown.options ?? []
@@ -1023,6 +1093,10 @@ function ChoicesControl({
   const unlisted = chosen.filter((each) => !listed(each))
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState("")
+  if (locked && open) {
+    setOpen(false)
+    setSearch("")
+  }
   const toggle = (option: string) =>
     onChange([
       ...options.filter((each) => (each === option) !== chosen.includes(each)),
@@ -1035,12 +1109,19 @@ function ChoicesControl({
         <Popover
           open={open}
           onOpenChange={(opened) => {
+            if (opened && locked) return
             setOpen(opened)
             if (!opened) setSearch("")
           }}
         >
           <PopoverTrigger asChild>
-            <button type="button" id={id} role="combobox" className="form-choices-picker">
+            <button
+              type="button"
+              id={id}
+              role="combobox"
+              aria-disabled={locked || undefined}
+              className="form-choices-picker"
+            >
               {chosen.length > 0
                 ? `${chosen.length} selected`
                 : placeholder === undefined
@@ -1091,6 +1172,7 @@ function ChoicesControl({
             : { name: textOf(each), shown: `${textOf(each)} (not an option)` },
         )}
         readOnly={isReadOnly(field)}
+        locked={locked}
         chips
         onRemove={(index) => onChange(chosen.filter((_, at) => at !== index))}
       />
@@ -1098,20 +1180,28 @@ function ChoicesControl({
   )
 }
 
-const ADD = "text-secondary-foreground"
+const OFF =
+  "in-data-gray:cursor-not-allowed in-data-gray:opacity-50 in-data-gray:active:translate-y-0 in-data-gray:active:shadow-none"
 
-const REMOVE =
-  "ml-2 size-8 text-muted-foreground hover:text-destructive hover:bg-destructive-muted shadow-none hover:shadow-none active:shadow-none active:translate-y-0"
+const OFF_OUTLINE = `${OFF} in-data-gray:hover:bg-background in-data-gray:hover:text-foreground dark:in-data-gray:hover:bg-input/30`
+
+const OFF_PRIMARY = `${OFF} in-data-gray:hover:bg-primary in-data-gray:active:shadow-sm`
+
+const ADD = `text-secondary-foreground ${OFF} in-data-gray:hover:bg-secondary`
+
+const REMOVE = `ml-2 size-8 text-muted-foreground hover:text-destructive hover:bg-destructive-muted shadow-none hover:shadow-none active:shadow-none active:translate-y-0 ${OFF} in-data-gray:hover:bg-transparent in-data-gray:hover:text-muted-foreground`
 
 function EntryList({
   entries,
   readOnly,
+  locked,
   none,
   chips = false,
   onRemove,
 }: {
   readonly entries: ReadonlyArray<{ readonly name: string; readonly shown: string }>
   readonly readOnly: boolean
+  readonly locked: boolean
   readonly none?: string
   readonly chips?: boolean
   readonly onRemove: (index: number) => void
@@ -1133,6 +1223,7 @@ function EntryList({
               <button
                 type="button"
                 aria-label={`Remove ${markedOneLine(name)}`}
+                aria-disabled={locked || undefined}
                 onClick={() => onRemove(index)}
               >
                 <X aria-hidden="true" />
@@ -1144,6 +1235,7 @@ function EntryList({
                 size="icon"
                 className={REMOVE}
                 aria-label={`Remove ${markedOneLine(name)}`}
+                aria-disabled={locked || undefined}
                 onClick={() => onRemove(index)}
               >
                 <X aria-hidden="true" />
@@ -1156,10 +1248,19 @@ function EntryList({
   )
 }
 
-function ListControl({ id, field, value, placeholder, suggesting, onChange }: ControlProps) {
+function ListControl({
+  id,
+  field,
+  value,
+  placeholder,
+  suggesting,
+  locked,
+  onChange,
+}: ControlProps) {
   const items = isList(value) ? value : []
   const [text, setText] = useState("")
   const add = () => {
+    if (locked) return
     const item = text.trim()
     if (item === "") return
     onChange([...items, item])
@@ -1170,6 +1271,7 @@ function ListControl({ id, field, value, placeholder, suggesting, onChange }: Co
     placeholder:
       placeholder === undefined ? "Type an entry and press Enter..." : markedOneLine(placeholder),
     value: text,
+    readOnly: locked,
   }
   return (
     <div className="form-entries">
@@ -1202,7 +1304,13 @@ function ListControl({ id, field, value, placeholder, suggesting, onChange }: Co
               onEnter={add}
             />
           )}
-          <Button type="button" variant="secondary" className={ADD} onClick={add}>
+          <Button
+            type="button"
+            variant="secondary"
+            className={ADD}
+            aria-disabled={locked || undefined}
+            onClick={add}
+          >
             Add
           </Button>
         </div>
@@ -1210,18 +1318,19 @@ function ListControl({ id, field, value, placeholder, suggesting, onChange }: Co
       <EntryList
         entries={items.map((item) => ({ name: textOf(item), shown: textOf(item) }))}
         readOnly={isReadOnly(field)}
+        locked={locked}
         onRemove={(index) => onChange(items.filter((_, at) => at !== index))}
       />
     </div>
   )
 }
 
-function MapControl({ id, field, value, onChange }: ControlProps) {
+function MapControl({ id, field, value, locked, onChange }: ControlProps) {
   const map = isEntries(value) ? value : {}
   const [key, setKey] = useState("")
   const [text, setText] = useState("")
   const add = () => {
-    if (key.trim() === "" || text.trim() === "") return
+    if (locked || key.trim() === "" || text.trim() === "") return
     onChange({ ...map, [key.trim()]: text.trim() })
     setKey("")
     setText("")
@@ -1236,15 +1345,23 @@ function MapControl({ id, field, value, onChange }: ControlProps) {
             id={id}
             placeholder="Key"
             value={key}
+            readOnly={locked}
             onChange={(event) => setKey(event.target.value)}
           />
           <input
             type="text"
             placeholder="Value"
             value={text}
+            readOnly={locked}
             onChange={(event) => setText(event.target.value)}
           />
-          <Button type="button" variant="secondary" className={ADD} onClick={add}>
+          <Button
+            type="button"
+            variant="secondary"
+            className={ADD}
+            aria-disabled={locked || undefined}
+            onClick={add}
+          >
             Add
           </Button>
         </div>
@@ -1252,6 +1369,7 @@ function MapControl({ id, field, value, onChange }: ControlProps) {
       <EntryList
         entries={entries.map(([name, entry]) => ({ name, shown: `${name}: ${textOf(entry)}` }))}
         readOnly={isReadOnly(field)}
+        locked={locked}
         none="No entries added yet. Add key-value pairs above to get started."
         onRemove={(index) => onChange(Object.fromEntries(entries.filter((_, at) => at !== index)))}
       />
@@ -1266,7 +1384,14 @@ const schemaOf = (
 const typedIn = (values: Readonly<Record<string, string>>, name: string) =>
   Object.hasOwn(values, name) ? values[name] : undefined
 
-function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<ViewOf<"map">>) {
+function EntriesControl({
+  id,
+  labelId,
+  field,
+  value,
+  locked,
+  onChange,
+}: ControlProps<ViewOf<"map">>) {
   const map = isEntries(value) ? value : {}
   const schema = schemaOf(field.schema)
   const [adding, setAdding] = useState<{
@@ -1275,6 +1400,7 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<Vi
   }>()
   const entries = Object.entries(map)
   const save = (key: string, values: Readonly<Record<string, string>>) => {
+    if (locked) return
     const entry = schema.flatMap(([name, type]) => {
       const set = typedIn(values, name) ?? (type === "bool" ? "false" : undefined)
       return set === undefined ? [] : [[name, set] as const]
@@ -1289,7 +1415,8 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<Vi
           type="button"
           variant="secondary"
           className={ADD}
-          onClick={() => setAdding({ key: "", values: {} })}
+          aria-disabled={locked || undefined}
+          onClick={() => (locked ? undefined : setAdding({ key: "", values: {} }))}
         >
           Add
         </Button>
@@ -1304,13 +1431,16 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<Vi
             type="text"
             id={`${id}-key`}
             value={adding.key}
+            readOnly={locked}
             onChange={(event) => setAdding({ ...adding, key: event.target.value })}
           />
           {schema.map(([name, type], position) => {
             const shown = typedIn(adding.values, name) ?? ""
             const fieldId = `${id}-${position}`
-            const set = (text: string) =>
+            const set = (text: string) => {
+              if (locked) return
               setAdding({ ...adding, values: { ...adding.values, [name]: text } })
+            }
             return (
               <div key={name} className="form-entry-field">
                 <label htmlFor={fieldId}>
@@ -1321,6 +1451,7 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<Vi
                   <select
                     id={fieldId}
                     value={shown === "" ? "false" : shown}
+                    {...lockedSelect(locked)}
                     onChange={(event) => set(event.target.value)}
                   >
                     <option value="true">true</option>
@@ -1331,6 +1462,7 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<Vi
                     type={isNumberElement(type) ? "number" : "text"}
                     id={fieldId}
                     value={shown}
+                    readOnly={locked}
                     onChange={(event) => set(event.target.value)}
                   />
                 )}
@@ -1340,12 +1472,20 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<Vi
           <div className="form-entry-actions">
             <Button
               type="button"
+              className={OFF_PRIMARY}
+              aria-disabled={locked || undefined}
               disabled={adding.key.trim() === ""}
               onClick={() => save(adding.key, adding.values)}
             >
               Save Entry
             </Button>
-            <Button type="button" variant="outline" onClick={() => setAdding(undefined)}>
+            <Button
+              type="button"
+              variant="outline"
+              className={OFF_OUTLINE}
+              aria-disabled={locked || undefined}
+              onClick={() => (locked ? undefined : setAdding(undefined))}
+            >
               Cancel
             </Button>
           </div>
@@ -1361,6 +1501,7 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<Vi
             : `${name}: ${textOf(entry)}`,
         }))}
         readOnly={isReadOnly(field)}
+        locked={locked}
         none='No entries added yet. Click "Add" above to get started.'
         onRemove={(index) => onChange(Object.fromEntries(entries.filter((_, at) => at !== index)))}
       />
@@ -1375,6 +1516,7 @@ function TupleControl({
   field,
   schema,
   value,
+  locked,
   onChange,
 }: ControlProps<ViewOf<"list">> & { readonly schema: ElementTypes }) {
   const elements = schemaOf(schema)
@@ -1399,6 +1541,7 @@ function TupleControl({
                 parse={type === "int" ? (text) => parseInt(text, 10) : parseFloat}
                 step={type === "int" ? undefined : "any"}
                 disabled={isReadOnly(field)}
+                locked={locked}
                 invalid={field.error !== undefined}
                 onChange={(number) => set(index, number)}
               />
@@ -1407,6 +1550,7 @@ function TupleControl({
                 id={elementId}
                 value={String(item === true)}
                 disabled={isReadOnly(field)}
+                {...lockedSelect(locked)}
                 aria-invalid={field.error !== undefined}
                 onChange={(event) => set(index, event.target.value === "true")}
               >
@@ -1419,6 +1563,7 @@ function TupleControl({
                 id={elementId}
                 value={textOf(item)}
                 disabled={isReadOnly(field)}
+                readOnly={locked}
                 aria-invalid={field.error !== undefined}
                 onChange={(event) => set(index, event.target.value)}
               />

@@ -1812,6 +1812,25 @@
   .form-field :where(input, select, textarea):disabled {
     @apply cursor-not-allowed bg-muted text-muted-foreground;
   }
+  .form[data-gray] .form-field :where(input, select, textarea),
+  .form[data-gray] .form-markdown-preview,
+  .form[data-gray] .form-choices-picker,
+  .form[data-gray] .form-entry-box .form-entry-list li {
+    @apply cursor-not-allowed bg-muted text-muted-foreground;
+  }
+  .form[data-gray] input[type="checkbox"] {
+    @apply accent-muted-foreground;
+  }
+  .form[data-gray] .form-tabs > button {
+    @apply cursor-not-allowed text-muted-foreground;
+  }
+  .form[data-gray] .form-tabs > button[aria-selected="true"] {
+    @apply border-muted-foreground;
+  }
+  .form[data-gray] .form-reset,
+  .form[data-gray] .form-chips button {
+    @apply cursor-not-allowed opacity-50 hover:text-muted-foreground;
+  }
   .form-choices,
   .form-entries,
   .form-entry-new {

@@ -11,6 +11,7 @@ import { NO_NEXT_FILES } from "./nextFiles.ts"
 import { makeReloadingStore } from "./reload.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
+import { NOTHING_PRESSED } from "./pressed.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { installDom } from "./testDom.ts"
 import { makeTrustingStore } from "./trust.ts"
@@ -113,6 +114,7 @@ async function page(live: Partial<Live> = READ, fresh = false) {
     scriptFiles: NO_SCRIPT_FILES,
     notKept: makeNotKeptStore(),
     sessionFolder: NO_SESSION_FOLDER,
+    pressed: NOTHING_PRESSED,
     nextFiles: NO_NEXT_FILES,
     act: () => Effect.succeed(undefined),
     enterOutput: () => Effect.succeed(undefined),

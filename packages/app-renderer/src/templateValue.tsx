@@ -1,7 +1,7 @@
 /** A part still rendering ends within the preview time limit, `LIMITS.previewTimeLimitMillis`. */
 import { Equal } from "effect"
 import { Link2, Pencil, RotateCcw, X } from "lucide-react"
-import { type ReactNode, useRef, useState } from "react"
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react"
 import {
   type FieldView,
   markedInvisible,
@@ -49,8 +49,10 @@ const lookOf = (state: Part["state"]): Look => {
 const CHIP =
   "mx-0.5 inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-px align-middle font-mono text-xs text-left"
 const CHIP_LOOK: Readonly<Record<Look, string>> = {
-  entered: "border-info/40 bg-info-muted text-foreground",
-  linked: "border-border bg-muted text-foreground",
+  entered:
+    "border-info/40 bg-info-muted text-foreground in-data-gray:cursor-not-allowed in-data-gray:bg-muted in-data-gray:text-muted-foreground in-data-gray:hover:border-info/40",
+  linked:
+    "border-border bg-muted text-foreground in-data-gray:cursor-not-allowed in-data-gray:text-muted-foreground in-data-gray:hover:border-border",
   waiting: "border-warning/40 bg-warning-muted text-warning-foreground",
   failed: "border-destructive/40 bg-destructive-muted text-destructive",
 }
@@ -63,7 +65,7 @@ const ICON_LOOK: Readonly<Record<Look, string>> = {
 const PRESSED =
   "cursor-pointer outline-none hover:border-ring focus-visible:ring-2 focus-visible:ring-ring"
 const ICON_BUTTON =
-  "cursor-pointer rounded-sm p-0.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+  "cursor-pointer rounded-sm p-0.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring in-data-gray:cursor-not-allowed in-data-gray:opacity-50 in-data-gray:hover:text-muted-foreground"
 
 function valueOf(state: Part["state"]): string | undefined {
   switch (state._tag) {
@@ -146,6 +148,7 @@ function describe(part: Part): string {
 export function ValueChip({
   chip: { look, label, value, secret, description, waitsFor, reset, busy },
   disabled,
+  locked = false,
   onPage,
   refuse,
   onEnter,
@@ -153,6 +156,7 @@ export function ValueChip({
 }: {
   readonly chip: Chip
   readonly disabled: boolean
+  readonly locked?: boolean
   readonly onPage: ReadonlySet<string>
   readonly refuse: (value: string) => string | undefined
   readonly onEnter: (value: string) => void
@@ -161,7 +165,34 @@ export function ValueChip({
   const [draft, setDraft] = useState<string | null>(null)
   const [refused, setRefused] = useState<string>()
   const leaving = useRef<"enter" | "escape" | null>(null)
+  const leftWhileLocked = useRef(false)
   const initial = value === undefined || secret ? "" : value
+  const leave = () => {
+    if (locked && leaving.current !== "escape") {
+      leftWhileLocked.current = true
+      return
+    }
+    const how = leaving.current
+    leaving.current = null
+    const entered = draft ?? initial
+    const keep =
+      how === "enter"
+        ? look !== "entered" || entered !== initial
+        : how !== "escape" && entered !== initial
+    const why = keep ? refuse(entered) : undefined
+    setRefused(why)
+    if (why !== undefined) return
+    setDraft(null)
+    if (keep) onEnter(entered)
+  }
+  const leaveNow = useEffectEvent(() => {
+    if (!leftWhileLocked.current) return
+    leftWhileLocked.current = false
+    leave()
+  })
+  useEffect(() => {
+    if (!locked) leaveNow()
+  }, [locked])
   const text = value === undefined ? label : value === "" ? "(empty)" : value
   const named = markedOneLine(label)
   const Icon = look === "entered" ? Pencil : Link2
@@ -198,7 +229,8 @@ export function ValueChip({
         {disabled ? null : (
           <button
             type="button"
-            onClick={() => setDraft(initial)}
+            aria-disabled={locked || undefined}
+            onClick={() => (locked ? undefined : setDraft(initial))}
             aria-label={`Enter a value in place of ${named}`}
             title={`Enter a value in place of ${named}`}
             className={ICON_BUTTON}
@@ -214,20 +246,6 @@ export function ValueChip({
         {content}
       </span>
     )
-  const leave = () => {
-    const how = leaving.current
-    leaving.current = null
-    const entered = draft ?? initial
-    const keep =
-      how === "enter"
-        ? look !== "entered" || entered !== initial
-        : how !== "escape" && entered !== initial
-    const why = keep ? refuse(entered) : undefined
-    setRefused(why)
-    if (why !== undefined) return
-    setDraft(null)
-    if (keep) onEnter(entered)
-  }
   const boxed = draft ?? initial
   return (
     <span className="inline-flex max-w-full flex-wrap items-center align-middle">
@@ -241,8 +259,11 @@ export function ValueChip({
           value={boxed}
           aria-invalid={refused === undefined ? undefined : true}
           autoFocus={look !== "entered"}
+          readOnly={locked}
           onFocus={(event) => {
-            if (draft === null) setDraft(initial)
+            leftWhileLocked.current = false
+            leaving.current = null
+            if (!locked && draft === null) setDraft(initial)
             event.currentTarget.select()
           }}
           onChange={(event) => {
@@ -256,7 +277,7 @@ export function ValueChip({
             event.currentTarget.blur()
           }}
           onBlur={leave}
-          className={`mx-0.5 field-sizing-content max-w-full min-w-[12ch] rounded border px-1.5 py-px align-middle font-mono text-xs text-foreground outline-none focus:ring-2 focus:ring-ring ${
+          className={`mx-0.5 field-sizing-content max-w-full min-w-[12ch] rounded border px-1.5 py-px align-middle font-mono text-xs text-foreground outline-none focus:ring-2 focus:ring-ring in-data-gray:cursor-not-allowed in-data-gray:bg-muted in-data-gray:text-muted-foreground ${
             look === "entered" && draft === null
               ? "border-info/40 bg-info-muted"
               : "border-input bg-card"
@@ -269,7 +290,8 @@ export function ValueChip({
           title={`${named}: ${description} Click to enter a value.`}
           aria-label={`${named}: ${value === undefined ? description : markedOneLine(text)}`}
           aria-busy={busy ? true : undefined}
-          onClick={() => setDraft(initial)}
+          aria-disabled={locked || undefined}
+          onClick={() => (locked ? undefined : setDraft(initial))}
           className={`${chip} ${PRESSED}`}
         >
           {content}
@@ -278,7 +300,8 @@ export function ValueChip({
       {look === "entered" ? (
         <button
           type="button"
-          onClick={onReset}
+          aria-disabled={locked || undefined}
+          onClick={() => (locked ? undefined : onReset())}
           aria-label={`Reset ${named}`}
           title={reset}
           className={ICON_BUTTON}
@@ -323,6 +346,7 @@ export function TemplateValue({
   onPage,
   onClear,
   onPart,
+  locked = false,
 }: {
   readonly labelId: string
   readonly field: FieldView
@@ -330,6 +354,7 @@ export function TemplateValue({
   readonly lines: ReadonlyArray<ValueLine>
   readonly onClear: (() => void) | undefined
   readonly onPart: (key: string, value: string | null) => void
+  readonly locked?: boolean
 }) {
   const disabled = onClear === undefined
   const chip = (part: Part, index: number) => (
@@ -337,6 +362,7 @@ export function TemplateValue({
       key={`${index}-${part.key}`}
       chip={chipOf(part)}
       disabled={disabled}
+      locked={locked}
       onPage={onPage}
       refuse={(value) => tooLongToEnter({ [field.name]: [{ key: part.key, value }] })}
       onEnter={(value) => onPart(part.key, value)}
@@ -355,7 +381,7 @@ export function TemplateValue({
       }
       className={`flex w-full items-center gap-2 rounded-md border px-3 py-2 ${
         field.error === undefined ? "border-input" : "border-destructive"
-      } ${disabled ? "cursor-not-allowed bg-muted text-muted-foreground" : "bg-card text-foreground"}`}
+      } ${disabled ? "cursor-not-allowed bg-muted text-muted-foreground" : "bg-card text-foreground in-data-gray:cursor-not-allowed in-data-gray:bg-muted in-data-gray:text-muted-foreground"}`}
     >
       <div className="min-w-0 flex-1 break-words">
         {lines.map((line, index) => (
@@ -375,8 +401,9 @@ export function TemplateValue({
           type="button"
           aria-label="Clear linked value"
           title="Clear linked value"
-          className="shrink-0 cursor-pointer rounded-sm text-muted-foreground outline-none hover:text-destructive focus-visible:ring-2 focus-visible:ring-ring"
-          onClick={onClear}
+          aria-disabled={locked || undefined}
+          className="shrink-0 cursor-pointer rounded-sm text-muted-foreground outline-none hover:text-destructive focus-visible:ring-2 focus-visible:ring-ring in-data-gray:cursor-not-allowed in-data-gray:opacity-50 in-data-gray:hover:text-muted-foreground"
+          onClick={() => (locked ? undefined : onClear())}
         >
           <X aria-hidden="true" className="size-4" />
         </button>
