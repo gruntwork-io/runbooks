@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication, Locator, Page, TestInfo } from "@playwright/test"
@@ -266,7 +267,117 @@ async function heldByStep(
   return { page, verify, heldFromVerify, ended }
 }
 
+const words = (count: number) =>
+  Array.from(
+    { length: count },
+    (_, at) => `Paragraph ${at + 1}. ${"words that wrap again in a narrower column ".repeat(8)}`,
+  ).join("\n\n")
+
+const panelled = (title: string, block: string) =>
+  ["# Panel runbook", block, words(30), `## ${title}`, words(30)].join("\n\n")
+
+// The panel opens when the engine answers, so a late answer is a panel that opens after the return.
+async function answerLate(app: ElectronApplication, request: string): Promise<void> {
+  await runInMain(
+    app,
+    ({ BrowserWindow }, tag) => {
+      const contents = BrowserWindow.getAllWindows()[0]!.webContents
+      const late = new Set<string>()
+      contents.ipc.on("engine:from-page", (_event, message: string) => {
+        const read = JSON.parse(message) as { _tag: string; id: string; tag: string }
+        if (read._tag === "Request" && read.tag === tag) late.add(String(read.id))
+      })
+      contents.on("did-navigate", () => late.clear())
+      const send = contents.send.bind(contents)
+      contents.send = (channel: string, message: string) => {
+        const { requestId } = JSON.parse(message) as { requestId?: string }
+        if (channel === "engine:to-page" && late.delete(String(requestId)))
+          setTimeout(() => send(channel, message), 1_000)
+        else send(channel, message)
+      }
+    },
+    request,
+  )
+}
+
+async function offBy(page: Page, target: Locator): Promise<number> {
+  await nextFrame(page)
+  return Math.round((await topOf(target)) - (await topOf(paneOf(page))) - 8)
+}
+
+async function reloadsWithPanel(app: ElectronApplication, page: Page, heading: Locator) {
+  const files = page.getByRole("complementary", { name: "Files" })
+  const wrong: number[] = []
+  for (let turn = 0; turn < 10; turn++) {
+    await scrollTo(page, heading)
+    await reload(app, page)
+    await expect(heading).toBeFocused()
+    await expect(files).toBeVisible()
+    const off = await offBy(page, heading)
+    if (Math.abs(off) > 8) wrong.push(off)
+  }
+  expect.soft(wrong, "reloads that lost the place, by how far").toEqual([])
+
+  await scrollTo(page, heading)
+  for (let turn = 0; turn < 5; turn++) {
+    await reload(app, page)
+    await expect(heading).toBeFocused()
+  }
+  await expect(files).toBeVisible()
+  await expectJustUnderTheBar(page, heading)
+}
+
 test.describe("Reload keeps your place", () => {
+  test("the Files panel opening for a generated file after the return doesn't lose the place", async ({
+    launch,
+  }, testInfo) => {
+    const made = `<Command id="make" title="Make a file" command='echo made > "$GENERATED_FILES/made.txt"' />`
+    const folder = written(testInfo.outputPath("panel"), panelled("The target", made))
+    const { app, page } = await launch({ args: [folder] })
+    await resizeMainWindow(app, 1280, 900)
+    await trust(page)
+    await frameOf(page, "make").getByRole("button", { name: "Run", exact: true }).click()
+    await expect(page.getByRole("complementary", { name: "Files" })).toBeVisible()
+    await answerLate(app, "GetGeneratedFiles")
+    await reloadsWithPanel(app, page, headingOf(page, "The target"))
+  })
+
+  test("the Files panel opening for a cloned repository after the return doesn't lose the place", async ({
+    launch,
+  }, testInfo) => {
+    const seed = testInfo.outputPath("seed")
+    fs.mkdirSync(seed, { recursive: true })
+    const bare = path.join(fs.realpathSync(testInfo.outputPath()), "infra.git")
+    const env = { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" }
+    const git = (cwd: string, ...args: ReadonlyArray<string>) =>
+      execFileSync("git", ["-c", "user.name=E2E", "-c", "user.email=e2e@example.com", ...args], {
+        cwd,
+        env: { ...process.env, ...env },
+        stdio: "pipe",
+      })
+    git(seed, "init", "-q", "-b", "main")
+    fs.writeFileSync(path.join(seed, "main.tf"), "# infra\n")
+    git(seed, "add", ".")
+    git(seed, "commit", "-q", "--no-gpg-sign", "-m", "init")
+    git(seed, "clone", "-q", "--bare", seed, bare)
+
+    const url = "https://git.example.com/acme/infra.git"
+    const clone = `<GitClone id="infra" title="Clone" prefilledUrl="${url}" env={{ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "url.file://${bare}.insteadOf", GIT_CONFIG_VALUE_0: "${url}" }} />`
+    const folder = written(testInfo.outputPath("panel"), panelled("The target", clone))
+    const { app, page } = await launch({
+      args: [folder],
+      cwd: fs.realpathSync(testInfo.outputPath()),
+      env: { ...env, TERM_PROGRAM: "runbooks-e2e" },
+    })
+    await resizeMainWindow(app, 1280, 900)
+    await trust(page)
+    await frameOf(page, "infra").getByRole("button", { name: "Clone", exact: true }).click()
+    await expect(frameOf(page, "infra")).toHaveAttribute("data-status", "Done")
+    await expect(page.getByRole("complementary", { name: "Files" })).toBeVisible()
+    await answerLate(app, "GetRepositories")
+    await reloadsWithPanel(app, page, headingOf(page, "The target"))
+  })
+
   test("Reload, Force Reload and opening the runbook on screen come back to the same chapter and place", async ({
     launch,
   }, testInfo) => {
@@ -314,6 +425,7 @@ test.describe("Reload keeps your place", () => {
     })
 
     await test.step("in the introduction, the page's top with the same chapter below", async () => {
+      await paneOf(page).dispatchEvent("wheel")
       await scrollPane(page, 60)
       await reload(app, page)
       await expect(barOf(page)).toContainText("Chapter 4 of 5")
@@ -756,6 +868,7 @@ test.describe("Reload keeps your place", () => {
     })
 
     await test.step("a heading passed", async () => {
+      await paneOf(page).dispatchEvent("wheel")
       await scrollTo(page, heading)
       await reload(app, page)
       await expectJustUnderTheBar(page, heading)
@@ -763,6 +876,7 @@ test.describe("Reload keeps your place", () => {
     })
 
     await test.step("the page's top stays the page's top", async () => {
+      await paneOf(page).dispatchEvent("wheel")
       await scrollPane(page, 0)
       await reload(app, page)
       await expect(frameOf(page, "serve").getByRole("button", { name: "Run" })).toBeEnabled()

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, it, spyOn } from "bun:test"
+import { afterAll, afterEach, describe, expect, it, jest, spyOn } from "bun:test"
 import { Effect, Schema } from "effect"
 import {
   BlockView,
@@ -25,6 +25,7 @@ const { userEvent } = await import("@testing-library/user-event")
 const { FollowingContext } = await import("./following.ts")
 const { Runbook } = await import("./runbook.tsx")
 const { onJumped, tellJumped } = await import("./jumps.ts")
+const { find, findInPage } = await import("./find/commands.ts")
 const { keepPlace, takePlace } = await import("./place.ts")
 type Place = NonNullable<ReturnType<typeof takePlace>>
 
@@ -104,8 +105,11 @@ const offsets = new Map<string, number>()
 let covered = false
 let height = 3000
 
+let rewrapped = 0
+
 const layout = () => {
   covered = false
+  rewrapped = 0
   height = 3000
   offsets.clear()
   for (const [id, offset] of [
@@ -133,7 +137,7 @@ const offsetOf = (element: Element): number =>
   element.hasAttribute("data-runbook-page") ? CHAPTER : (offsets.get(element.id) ?? 0)
 // A held reload's notice pushes what is under it down.
 const pushed = () => (pane.querySelector(".reload-held") === null ? 0 : 200)
-const topOf = (element: Element) => SCROLLER + offsetOf(element) + pushed() - scrollTop
+const topOf = (element: Element) => SCROLLER + offsetOf(element) + pushed() + rewrapped - scrollTop
 
 const resized = new Set<() => void>()
 class Resizes {
@@ -318,6 +322,7 @@ describe("a page loaded again comes back to where it was", () => {
     scroll(under(1000))
     expect(reload().place).toEqual(inChapter(titled("Notes", 1)))
     expect([scrollTop, focused()]).toEqual([under(1000), "runbook-section-2"])
+    wheel()
     scroll(1850)
     expect(reload().place).toEqual(inChapter(titled("Notes", 1, true)))
     expect([scrollTop, focused()]).toEqual([1800 - 8, "runbook-section-5"])
@@ -403,6 +408,7 @@ describe("a page loaded again comes back to where it was", () => {
     scroll(850)
     expect(reload({ document: flat }).place).toEqual(inChapter(titled("Notes")))
     expect([scrollTop, focused()]).toEqual([800 - 8, "runbook-section-1"])
+    wheel()
     scroll(20)
     expect(reload({ document: flat }).place).toEqual(inChapter(TOP))
     expect(scrollTop).toBe(0)
@@ -855,5 +861,182 @@ describe("two elements with one id", () => {
     inRunbook().insertAdjacentHTML("afterbegin", '<p id="runbook-block-outside"></p>')
     scroll(height - 500)
     expect(leave()?.at).toEqual(titled("Notes", 1, true))
+  })
+})
+
+const resize = () => act(() => resized.forEach((tell) => tell()))
+const rewrap = (by = 700) => {
+  rewrapped += by
+  height += 2 * by
+  resize()
+}
+const blur = () => act(() => (globalThis.document.activeElement as HTMLElement | null)?.blur())
+const asking = (block: string) =>
+  new Map([[block, viewOf(block, { approval: { block, approval: block, action: "run" } })]])
+
+describe("the column resized after the page has gone back", () => {
+  const flat = documentOf(...intro, first!, heading("Notes"))
+
+  it.each<[string, Opening, number]>([
+    ["a step", { place: inChapter(step("second")) }, under(1200)],
+    ["a heading", { place: inChapter(titled("Notes", 1)) }, under(1000)],
+    ["a chapter's top", { place: inChapter(AT_CHAPTER) }, CHAPTER],
+    ["a heading that is gone", { place: inChapter(titled("Gone")) }, CHAPTER],
+    ["a runbook with no chapters", { document: flat, place: inChapter(titled("Notes")) }, 792],
+  ])("keeps %s where it was put, with no focus or announcement again", (_, opening, top) => {
+    const landed: Element[] = []
+    const unfollow = onJumped((element) => landed.push(element))
+    try {
+      open(opening)
+      expect(scrollTop).toBe(top)
+      blur()
+      rewrap()
+      expect([scrollTop, focused(), landed.length]).toEqual([top + 700, undefined, 1])
+      rewrap(-300)
+      expect(scrollTop).toBe(top + 400)
+    } finally {
+      unfollow()
+    }
+  })
+
+  it("leaves the page's top at the top", () => {
+    open({ place: inChapter(TOP) })
+    rewrap()
+    expect(scrollTop).toBe(0)
+  })
+
+  it("keeps the place gone to once a notice has gone", () => {
+    const change = heldAt()
+    change({ reloadHeld: undefined })
+    rewrap()
+    expect(scrollTop).toBe(under(1200) + 700)
+  })
+
+  it("waits while something covers the runbook", () => {
+    open({ place: inChapter(step("second")) })
+    covered = true
+    rewrap()
+    covered = false
+    expect(scrollTop).toBe(under(1200))
+    resize()
+    expect(scrollTop).toBe(under(1200) + 700)
+  })
+
+  it("leaves the page be once what was returned to has left it", () => {
+    const change = open({ place: inChapter(step("second")) })
+    change({ document: documentOf(...intro, at(0, first!), chapterTwo) })
+    const before = scrollTop
+    rewrap()
+    expect(scrollTop).toBe(before)
+  })
+
+  it.each<[string, () => void]>([
+    ["the wheel in the runbook", wheel],
+    [
+      "the wheel outside it",
+      () => globalThis.document.body.dispatchEvent(new window.Event("wheel", { bubbles: true })),
+    ],
+    ["a press in the runbook", () => pointer(inRunbook())],
+    ["a press outside it", () => pointer(globalThis.document.body)],
+    ["a key", () => press({ key: "PageDown" })],
+    ["a jump", () => act(() => tellJumped(pane))],
+    ["Find from the menu", () => act(() => findInPage())],
+    ["Find Next from the menu", () => act(() => find("next"))],
+  ])("never pulls the page back after %s", (_, move) => {
+    open({ place: inChapter(step("second")) })
+    move()
+    scroll(100)
+    rewrap()
+    expect(scrollTop).toBe(100)
+    expect(leave()?.at).toEqual(TOP)
+  })
+
+  it("never pulls the page back after another chapter shows, or that one again", () => {
+    const change = open({ place: inChapter(step("second")) })
+    change({ blocks: asking("third") })
+    expect(chapter()).toBe("Part 2")
+    change({ blocks: asking("second") })
+    expect(chapter()).toBe("Part 1")
+    scroll(100)
+    rewrap()
+    expect(scrollTop).toBe(100)
+  })
+
+  it.each<[string, KeyboardEventInit]>([
+    ["Command alone", { key: "Meta", metaKey: true }],
+    ["Command R", { key: "r", metaKey: true }],
+    ["Control Shift R", { key: "R", ctrlKey: true, shiftKey: true }],
+    ["R held after Command came up", { key: "r", repeat: true }],
+    ["Enter held from a menu", { key: "Enter", repeat: true }],
+  ])("still holds the place through %s", (_, key) => {
+    open({ place: inChapter(step("second")) })
+    press(key)
+    rewrap()
+    expect(scrollTop).toBe(under(1200) + 700)
+  })
+
+  it("stops by itself after ten seconds", () => {
+    jest.useFakeTimers()
+    try {
+      open({ place: inChapter(step("second")) })
+      act(() => void jest.advanceTimersByTime(9_999))
+      rewrap()
+      expect(scrollTop).toBe(under(1200) + 700)
+      act(() => void jest.advanceTimersByTime(1))
+      rewrap()
+      expect(scrollTop).toBe(under(1200) + 700)
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  it("watches nothing once the runbook has left the page", () => {
+    open({ place: inChapter(step("second")) })
+    cleanup()
+    expect(resized.size).toBe(0)
+  })
+})
+
+describe("loaded again before the column has resized", () => {
+  const place = inChapter(step("second"))
+
+  it("keeps one place through five reloads, each followed by a resize", () => {
+    open({ place })
+    for (let turn = 0; turn < 5; turn++) {
+      expect(reload().place).toEqual(place)
+      rewrap()
+      expect(scrollTop).toBe(under(1200) + 700)
+      rewrapped = 0
+      height = 3000
+      resize()
+    }
+  })
+
+  it("keeps the place gone to near the end of the page, not the lowest thing in it", () => {
+    const flat = documentOf(...intro, first!, heading("Notes"))
+    height = 1000
+    open({ document: flat, place: inChapter(step("first")) })
+    for (let turn = 0; turn < 5; turn++) {
+      expect(scrollTop).toBe(500)
+      expect(reload({ document: flat }).place).toEqual(inChapter(step("first")))
+    }
+    rewrap()
+    expect(scrollTop).toBe(600 + 700 - 8)
+  })
+
+  it.each<[string, Place, Place]>([
+    ["a heading that is gone", inChapter(titled("Gone")), inChapter(AT_CHAPTER)],
+    ["a chapter that is gone", inChapter(step("second"), 7), inChapter(AT_CHAPTER, 2)],
+  ])("keeps what is on screen after %s", (_, gone, now) => {
+    offsets.set("runbook-block-fourth", 900)
+    open({ place: gone })
+    expect(leave()).toEqual(now)
+  })
+
+  it("measures again once the person has moved", () => {
+    open({ place })
+    wheel()
+    scroll(under(800))
+    expect(leave()?.at).toEqual(titled("Notes"))
   })
 })

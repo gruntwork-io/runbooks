@@ -2,10 +2,12 @@ import { type RefObject, useContext, useEffect, useLayoutEffect, useRef } from "
 import type { DocumentView } from "@runbooks/core/protocol"
 import { frameId } from "./blockLink.tsx"
 import { FIELDS, SCROLL_KEYS } from "./files/userScrolls.ts"
+import { onFindCommand } from "./find/commands.ts"
 import { isDrawn } from "./find/matches.ts"
 import { FollowingContext, useReloadHeld, useTrust } from "./following.ts"
 import { MODIFIERS } from "./heldKey.ts"
 import { onJumped, tellJumped } from "./jumps.ts"
+import { type KeptHeight, keepHeight } from "./keptHeight.ts"
 import { lendFocus } from "./lendFocus.ts"
 import { framedBlocksIn } from "./markdown.tsx"
 import { type PageMoves, scrollParent } from "./pages.tsx"
@@ -126,7 +128,19 @@ const focusIsFree = (): boolean => {
   return active === null || active === globalThis.document.body
 }
 
-function toChapter({ scroller, section }: Shown): void {
+interface Landing {
+  readonly element: HTMLElement
+  readonly height: number
+  readonly place: Place | undefined
+}
+
+interface Hold {
+  readonly kept: KeptHeight
+  readonly chapter: number
+  readonly place: Place | undefined
+}
+
+function toChapter({ scroller, section }: Shown): Landing | undefined {
   if (section === null) {
     scroller.scrollTop = 0
     return
@@ -134,10 +148,12 @@ function toChapter({ scroller, section }: Shown): void {
   section.scrollIntoView({ block: "start" })
   if (focusIsFree()) section.focus({ preventScroll: true })
   tellJumped(section)
+  return { element: section, height: 0, place: undefined }
 }
 
-function returnTo(shown: Shown, { page, at }: Place, current: number): void {
+function returnTo(shown: Shown, place: Place, current: number): Landing | undefined {
   const { scroller, section, landmarks } = shown
+  const { page, at } = place
   if (page > current) return toChapter(shown)
   if (at._tag === "Top") {
     scroller.scrollTop = 0
@@ -146,7 +162,10 @@ function returnTo(shown: Shown, { page, at }: Place, current: number): void {
   const found = landmarks.find(
     (landmark) => matches(at, landmark.at, section !== null) && isDrawn(landmark.element),
   )
-  if (found === undefined) return toChapter(shown)
+  if (found === undefined) {
+    const chapter = toChapter(shown)
+    return chapter && at._tag === "PageStart" ? { ...chapter, place } : chapter
+  }
   const { element } = found
   const bar = section?.contains(element)
     ? (section.querySelector(".page-bar")?.getBoundingClientRect().height ?? 0)
@@ -155,6 +174,7 @@ function returnTo(shown: Shown, { page, at }: Place, current: number): void {
   scroller.scrollTop += element.getBoundingClientRect().top - line - GAP
   if (focusIsFree()) lendFocus(element)
   tellJumped(element)
+  return { element, height: bar + GAP, place }
 }
 
 export function useReturning({
@@ -178,6 +198,7 @@ export function useReturning({
   const noticeSeen = useRef(true)
   const rested = useRef<Pick<Place, "page" | "at">>(undefined)
   const remembered = useRef<{ readonly place: Place; readonly time: number }>(undefined)
+  const hold = useRef<Hold>(undefined)
   const { live } = useContext(FollowingContext)
   const trust = useTrust()
   const held = useReloadHeld()
@@ -190,6 +211,11 @@ export function useReturning({
     const section = box.querySelector<HTMLElement>(".runbook-page:not([hidden])")
     const landmarks = landmarksOf(box, document, sections, moves, section)
     return { article: box, scroller, section, landmarks }
+  }
+
+  const letGo = () => {
+    hold.current?.kept.stop()
+    hold.current = undefined
   }
 
   const comeBack = () => {
@@ -209,9 +235,17 @@ export function useReturning({
     const now = shown()
     if (now === undefined) return
     kept.current = undefined
-    if (noticeSeen.current && !(noticed.current && typing()))
-      return returnTo(now, returning, current)
-    remembered.current = undefined
+    if (!noticeSeen.current || (noticed.current && typing())) {
+      remembered.current = undefined
+      return
+    }
+    const landing = returnTo(now, returning, current)
+    if (landing === undefined) return
+    hold.current = {
+      kept: keepHeight(now.scroller, landing.element, landing.height),
+      chapter: current,
+      place: landing.place,
+    }
   }
 
   useLayoutEffect(comeBack)
@@ -220,11 +254,15 @@ export function useReturning({
     const box = article.current
     const scroller = box === null ? null : scrollParent(box)
     if (box === null || scroller === null) return
+    if (hold.current !== undefined && hold.current.chapter !== current) letGo()
     const forget = () => {
+      letGo()
       kept.current = undefined
       remembered.current = undefined
     }
     const placeNow = (): Place | undefined => {
+      const holding = hold.current
+      if (holding?.place !== undefined && holding.kept.holds()) return holding.place
       const waiting = kept.current
       if (waiting !== undefined && (trust === undefined || noticeSeen.current)) return waiting
       const now = shown()
@@ -257,8 +295,11 @@ export function useReturning({
       remembered.current = undefined
     }
     const pressed = (event: KeyboardEvent) => {
-      if (movesOn(event)) moveOn()
+      if (!movesOn(event)) return
+      letGo()
+      moveOn()
     }
+    const unfind = onFindCommand(letGo)
     const resized = kept.current === undefined ? undefined : new ResizeObserver(comeBack)
     resized?.observe(scroller)
     const scrolled = () => {
@@ -276,6 +317,8 @@ export function useReturning({
     }
     window.addEventListener("pagehide", leaving)
     window.addEventListener("keydown", pressed, true)
+    window.addEventListener("wheel", letGo, { capture: true, passive: true })
+    window.addEventListener("pointerdown", letGo, true)
     scroller.addEventListener("wheel", moveOn, { capture: true, passive: true })
     scroller.addEventListener("pointerdown", moveOn, true)
     scroller.addEventListener("scroll", scrolled)
@@ -285,6 +328,10 @@ export function useReturning({
     return () => {
       window.removeEventListener("pagehide", leaving)
       window.removeEventListener("keydown", pressed, true)
+      window.removeEventListener("wheel", letGo, true)
+      window.removeEventListener("pointerdown", letGo, true)
+      if (!box.isConnected) letGo()
+      unfind()
       scroller.removeEventListener("wheel", moveOn, true)
       scroller.removeEventListener("pointerdown", moveOn, true)
       resized?.disconnect()
