@@ -15,7 +15,6 @@ import { SystemTrust } from "../../services/SystemTrust.ts"
 import { GitError, PullRequestAlreadyOpen } from "../../errors/index.ts"
 import { gitlabBaseUrlFromRemoteUrl } from "./gitlab-host.ts"
 import { gitCredentialUsername } from "./url.ts"
-import { gitRemoteOwnerRepo, parseGitRemoteUrl } from "./remote-url.ts"
 import { withTrustReread } from "../vcs/forge-failure.ts"
 
 const PROTECTED_BRANCHES = new Set([
@@ -392,12 +391,3 @@ export const createMergeRequest = (
       ),
     )
   })
-
-export const isValidGitURL = (url: string): boolean => {
-  const remote = parseGitRemoteUrl(url)
-  if (!remote) return false
-  const allowed = remote.scpLike
-    ? remote.user !== undefined
-    : remote.scheme === "https" || remote.scheme === "http"
-  return allowed && gitRemoteOwnerRepo(url) !== undefined
-}

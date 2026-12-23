@@ -37,8 +37,6 @@ export function githubHostKind(host: string): GitHubHostKind {
   return "ghes"
 }
 
-export const isGitHubEnterpriseHost = (host: string): boolean => !isGitHubDotCom(host)
-
 export const githubWebBase = (host: string): string => `https://${host}`
 
 export function githubApiBase(host: string): string {

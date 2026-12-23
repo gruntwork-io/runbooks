@@ -2,17 +2,13 @@ import { describe, it, expect } from "bun:test"
 import { Effect, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import {
-  detectTokenType,
   detectEnvCredentials,
   detectCliCredentialsForHost,
   readGlabTokenForHost,
-  detectConfigCredentials,
   detectConfigHosts,
   detectHostMeta,
   resolveGlabConfigPaths,
-  parseGlabToken,
   parseGlabExpiry,
-  readGlabHostMeta,
   enumerateGlabHosts,
   mayAutoSendEnvToken,
   mayAutoSendGlabToken,
@@ -23,20 +19,6 @@ import { makeTestEnvironment } from "../../test-utils/TestEnvironment.ts"
 import { makeControlledSpawner, makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
 import { makeTestFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { COLLECTED_OUTPUT_BOUNDS, type OutputLine } from "../../services/ProcessSpawner.ts"
-
-describe("detectTokenType", () => {
-  it("identifies a personal access token", () => {
-    expect(detectTokenType("glpat-abc123")).toBe("pat")
-  })
-
-  it("returns unknown for an unrecognized prefix", () => {
-    expect(detectTokenType("random_token")).toBe("unknown")
-  })
-
-  it("returns unknown for an empty string", () => {
-    expect(detectTokenType("")).toBe("unknown")
-  })
-})
 
 describe("detectEnvCredentials", () => {
   it("returns GITLAB_TOKEN when set", async () => {
@@ -472,51 +454,7 @@ describe("resolveGlabConfigPaths", () => {
   })
 })
 
-describe("parseGlabToken", () => {
-  it("extracts a !!null-tagged gitlab.com token (glab's obfuscation)", () => {
-    const yaml =
-      "host: gitlab.com\n" +
-      "hosts:\n" +
-      "  gitlab.com:\n" +
-      "    token: !!null glpat-from_config\n" +
-      "    user: tester\n"
-    expect(parseGlabToken(yaml)).toBe("glpat-from_config")
-  })
-
-  it("extracts a plain (untagged) token", () => {
-    const yaml = "hosts:\n  gitlab.com:\n    token: glpat-plain\n"
-    expect(parseGlabToken(yaml)).toBe("glpat-plain")
-  })
-
-  it("extracts an opaque OAuth token (no glpat- prefix)", () => {
-    const yaml =
-      'hosts:\n  gitlab.com:\n    token: !!null eb57f299deadbeef\n    is_oauth2: "true"\n'
-    expect(parseGlabToken(yaml)).toBe("eb57f299deadbeef")
-  })
-
-  it("returns undefined when there is no gitlab.com host", () => {
-    const yaml = "hosts:\n  gitlab.example.com:\n    token: glpat-selfmanaged\n"
-    expect(parseGlabToken(yaml)).toBeUndefined()
-  })
-
-  it("reads a self-hosted host's token when that host is passed", () => {
-    const yaml =
-      "hosts:\n" +
-      "  gitlab.com:\n" +
-      "    token: glpat-saas\n" +
-      "  gitlab.example.com:\n" +
-      "    token: !!null glpat-selfmanaged\n"
-    expect(parseGlabToken(yaml, "gitlab.example.com")).toBe("glpat-selfmanaged")
-    expect(parseGlabToken(yaml)).toBe("glpat-saas")
-  })
-
-  it("returns undefined for empty or malformed content", () => {
-    expect(parseGlabToken("")).toBeUndefined()
-    expect(parseGlabToken("not: [valid")).toBeUndefined()
-  })
-})
-
-describe("detectConfigCredentials", () => {
+describe("the config.yml glab reads", () => {
   const configYml =
     "host: gitlab.com\n" +
     "hosts:\n" +
@@ -524,7 +462,7 @@ describe("detectConfigCredentials", () => {
     "    token: !!null glpat-from_config\n" +
     "    user: tester\n"
 
-  it("reads the gitlab.com token from the legacy ~/.config path", async () => {
+  it("is the one at the legacy ~/.config path", async () => {
     const home = "/home/tester"
     const layer = Layer.merge(
       makeTestFileSystem({
@@ -533,11 +471,11 @@ describe("detectConfigCredentials", () => {
       makeTestEnvironment({ HOME: home }),
     )
 
-    const result = await Effect.runPromise(detectConfigCredentials().pipe(Effect.provide(layer)))
-    expect(result).toBe("glpat-from_config")
+    const result = await Effect.runPromise(detectConfigHosts().pipe(Effect.provide(layer)))
+    expect(result.hosts).toEqual(["gitlab.com"])
   })
 
-  it("reads glab's Windows config folder when the app runs on Windows", async () => {
+  it("is the one in glab's Windows config folder when the app runs on Windows", async () => {
     const home = "/home/tester"
     const layer = Layer.merge(
       makeTestFileSystem({
@@ -546,59 +484,18 @@ describe("detectConfigCredentials", () => {
       makeTestEnvironment({ HOME: home }, "win32"),
     )
 
-    const result = await Effect.runPromise(detectConfigCredentials().pipe(Effect.provide(layer)))
-    expect(result).toBe("glpat-from_config")
+    const result = await Effect.runPromise(detectConfigHosts().pipe(Effect.provide(layer)))
+    expect(result.hosts).toEqual(["gitlab.com"])
   })
 
-  it("reads a self-hosted host's token when that host is passed", async () => {
-    const home = "/home/tester"
-    const layer = Layer.merge(
-      makeTestFileSystem({
-        [`${home}/.config/glab-cli/config.yml`]:
-          "hosts:\n" +
-          "  gitlab.com:\n" +
-          "    token: glpat-saas\n" +
-          "  gitlab.example.com:\n" +
-          "    token: glpat-selfmanaged\n",
-      }),
-      makeTestEnvironment({ HOME: home }),
-    )
-
-    const result = await Effect.runPromise(
-      detectConfigCredentials("gitlab.example.com").pipe(Effect.provide(layer)),
-    )
-    expect(result).toBe("glpat-selfmanaged")
-  })
-
-  it("honors a GLAB_CONFIG_DIR override", async () => {
+  it("is the one GLAB_CONFIG_DIR names", async () => {
     const layer = Layer.merge(
       makeTestFileSystem({ "/custom/glab/config.yml": configYml }),
       makeTestEnvironment({ HOME: "/home/tester", GLAB_CONFIG_DIR: "/custom/glab" }),
     )
 
-    const result = await Effect.runPromise(detectConfigCredentials().pipe(Effect.provide(layer)))
-    expect(result).toBe("glpat-from_config")
-  })
-
-  it("returns undefined when no config file exists", async () => {
-    const layer = Layer.merge(makeTestFileSystem({}), makeTestEnvironment({ HOME: "/home/tester" }))
-
-    const result = await Effect.runPromise(detectConfigCredentials().pipe(Effect.provide(layer)))
-    expect(result).toBeUndefined()
-  })
-
-  it("returns undefined when the config has no gitlab.com token", async () => {
-    const home = "/home/tester"
-    const layer = Layer.merge(
-      makeTestFileSystem({
-        [`${home}/.config/glab-cli/config.yml`]:
-          "hosts:\n  gitlab.example.com:\n    token: glpat-selfmanaged\n",
-      }),
-      makeTestEnvironment({ HOME: home }),
-    )
-
-    const result = await Effect.runPromise(detectConfigCredentials().pipe(Effect.provide(layer)))
-    expect(result).toBeUndefined()
+    const result = await Effect.runPromise(detectConfigHosts().pipe(Effect.provide(layer)))
+    expect(result.hosts).toEqual(["gitlab.com"])
   })
 })
 
@@ -613,20 +510,6 @@ const multiHostYml =
   "    token: glpat-selfmanaged\n" +
   "    api_host: gitlab.gruntwork.io\n" +
   "    user: root\n"
-
-describe("parseGlabToken (multi-host)", () => {
-  it("reads the requested host's token, not just gitlab.com", () => {
-    expect(parseGlabToken(multiHostYml, "gitlab.gruntwork.io")).toBe("glpat-selfmanaged")
-  })
-
-  it("defaults to gitlab.com when no host is given", () => {
-    expect(parseGlabToken(multiHostYml)).toBe("oauthdotcom0000")
-  })
-
-  it("returns undefined for a host not present in the config", () => {
-    expect(parseGlabToken(multiHostYml, "gitlab.absent.io")).toBeUndefined()
-  })
-})
 
 describe("enumerateGlabHosts", () => {
   it("lists every host and reports glab's declared default", () => {
@@ -647,23 +530,6 @@ describe("enumerateGlabHosts", () => {
   it("returns an empty list and the gitlab.com default for empty/malformed content", () => {
     expect(enumerateGlabHosts("")).toEqual({ hosts: [], defaultHost: "gitlab.com" })
     expect(enumerateGlabHosts("not: [valid")).toEqual({ hosts: [], defaultHost: "gitlab.com" })
-  })
-})
-
-describe("detectConfigCredentials (multi-host)", () => {
-  it("reads a self-managed host's token from the config file", async () => {
-    const home = "/home/tester"
-    const layer = Layer.merge(
-      makeTestFileSystem({
-        [`${home}/.config/glab-cli/config.yml`]: multiHostYml,
-      }),
-      makeTestEnvironment({ HOME: home }),
-    )
-
-    const result = await Effect.runPromise(
-      detectConfigCredentials("gitlab.gruntwork.io").pipe(Effect.provide(layer)),
-    )
-    expect(result).toBe("glpat-selfmanaged")
   })
 })
 
@@ -692,7 +558,19 @@ describe("detectConfigHosts", () => {
   })
 })
 
-describe("readGlabHostMeta", () => {
+describe("what glab's config.yml says of a host", () => {
+  const metaOf = (content: string, host: string) =>
+    Effect.runPromise(
+      detectHostMeta(host).pipe(
+        Effect.provide(
+          Layer.merge(
+            makeTestEnvironment({ HOME: "/home/u" }),
+            makeTestFileSystem({ "/home/u/.config/glab-cli/config.yml": content }),
+          ),
+        ),
+      ),
+    )
+
   const yaml = `hosts:
     gitlab.com:
         token: !!null abc123
@@ -700,55 +578,43 @@ describe("readGlabHostMeta", () => {
         oauth2_expiry_date: 2030-01-02 15:04:05 -0700 MST
     git.corp.example:
         token: glpat-pat
-    keyringhost.example:
-        use_keyring: true
 `
 
-  it("reads is_oauth2 + expiry for an OAuth host (tolerating !!null tags)", () => {
-    const meta = readGlabHostMeta(yaml, "gitlab.com")
-    expect(meta.isOAuth2).toBe(true)
-    expect(meta.oauth2ExpiryDate).toBeInstanceOf(Date)
-    expect((meta.oauth2ExpiryDate as Date).toISOString()).toBe("2030-01-02T22:04:05.000Z")
-    expect(meta.useKeyring).toBe(false)
+  it("reads is_oauth2 + expiry for an OAuth host (tolerating !!null tags)", async () => {
+    const meta = await metaOf(yaml, "gitlab.com")
+    expect(meta?.isOAuth2).toBe(true)
+    expect(meta?.oauth2ExpiryDate).toBeInstanceOf(Date)
+    expect((meta!.oauth2ExpiryDate as Date).toISOString()).toBe("2030-01-02T22:04:05.000Z")
   })
 
-  it("reads a host with a token and no is_oauth2 as not OAuth", () => {
-    expect(readGlabHostMeta(yaml, "git.corp.example")).toEqual({
+  it("reads a host with a token and no is_oauth2 as not OAuth", async () => {
+    expect(await metaOf(yaml, "git.corp.example")).toEqual({
       isOAuth2: false,
       oauth2ExpiryDate: undefined,
-      useKeyring: false,
     })
   })
 
-  it("reads the use_keyring marker", () => {
-    expect(readGlabHostMeta(yaml, "keyringhost.example").useKeyring).toBe(true)
-  })
-
-  it("reads nothing of a host's skip_tls_verify, set or not", () => {
+  it("reads nothing of a host's skip_tls_verify, set or not", async () => {
     const skipping = "hosts:\n    git.corp.example:\n        token: glpat-pat\n"
     for (const value of ["true", "false", '"true"']) {
       expect(
-        readGlabHostMeta(`${skipping}        skip_tls_verify: ${value}\n`, "git.corp.example"),
-      ).toEqual(readGlabHostMeta(skipping, "git.corp.example"))
+        await metaOf(`${skipping}        skip_tls_verify: ${value}\n`, "git.corp.example"),
+      ).toEqual(await metaOf(skipping, "git.corp.example"))
     }
-    expect(Object.keys(readGlabHostMeta(skipping, "git.corp.example"))).not.toContain(
+    expect(Object.keys((await metaOf(skipping, "git.corp.example")) ?? {})).not.toContain(
       "skipTlsVerify",
     )
   })
 
-  it("reads api_protocol (lowercased), unset when the host has none", () => {
+  it("reads api_protocol (lowercased), unset when the host has none", async () => {
     const http = "hosts:\n    git.corp.example:\n        api_protocol: HTTP\n"
-    expect(readGlabHostMeta(http, "git.corp.example").apiProtocol).toBe("http")
-    expect(readGlabHostMeta(yaml, "gitlab.com").apiProtocol).toBeUndefined()
+    expect((await metaOf(http, "git.corp.example"))?.apiProtocol).toBe("http")
+    expect((await metaOf(yaml, "gitlab.com"))?.apiProtocol).toBeUndefined()
   })
 
-  it("returns inert defaults for unknown hosts and malformed yaml", () => {
-    expect(readGlabHostMeta(yaml, "missing.example")).toEqual({
-      isOAuth2: false,
-      oauth2ExpiryDate: undefined,
-      useKeyring: false,
-    })
-    expect(readGlabHostMeta(":::not yaml [", "gitlab.com").isOAuth2).toBe(false)
+  it("says nothing of a host it doesn't list, nor does a file that isn't YAML", async () => {
+    expect(await metaOf(yaml, "missing.example")).toBeUndefined()
+    expect(await metaOf(":::not yaml [", "gitlab.com")).toBeUndefined()
   })
 })
 
@@ -1027,6 +893,8 @@ describe("a glab config.yml of the wrong shape", () => {
   const fileAt = (path: string, content: string) =>
     Layer.merge(makeTestEnvironment({ HOME: home }), makeTestFileSystem({ [path]: content }))
   const inHome = (content: string) => fileAt(`${home}/.config/glab-cli/config.yml`, content)
+  const metaIn = (content: string, host: string) =>
+    Effect.runPromise(detectHostMeta(host).pipe(Effect.provide(inHome(content))))
   const NO_HOSTS = { hosts: [], defaultHost: "gitlab.com" }
 
   const WRONG_FILES: ReadonlyArray<readonly [string, string]> = [
@@ -1048,16 +916,12 @@ describe("a glab config.yml of the wrong shape", () => {
   ]
 
   for (const [label, content] of WRONG_FILES) {
-    it(`${label}: no hosts, no token, no meta`, async () => {
+    it(`${label}: no hosts, no meta`, async () => {
       expect(enumerateGlabHosts(content)).toEqual(NO_HOSTS)
-      expect(parseGlabToken(content, "gitlab.com")).toBeUndefined()
       const layer = inHome(content)
       expect(await Effect.runPromise(detectConfigHosts().pipe(Effect.provide(layer)))).toEqual(
         NO_HOSTS,
       )
-      expect(
-        await Effect.runPromise(detectConfigCredentials("gitlab.com").pipe(Effect.provide(layer))),
-      ).toBeUndefined()
       for (const host of ["gitlab.com", "0", "length"])
         expect(
           await Effect.runPromise(detectHostMeta(host).pipe(Effect.provide(layer))),
@@ -1082,9 +946,6 @@ describe("a glab config.yml of the wrong shape", () => {
       hosts: ["gitlab.com"],
       defaultHost: "gitlab.com",
     })
-    expect(
-      await Effect.runPromise(detectConfigCredentials("gitlab.com").pipe(Effect.provide(layer))),
-    ).toBe("glpat-next")
   })
 
   const WRONG_ENTRIES: ReadonlyArray<readonly [string, string]> = [
@@ -1105,8 +966,6 @@ describe("a glab config.yml of the wrong shape", () => {
         hosts: ["git.corp.example"],
         defaultHost: "git.corp.example",
       })
-      expect(parseGlabToken(content, "gitlab.com")).toBeUndefined()
-      expect(parseGlabToken(content, "git.corp.example")).toBe("glpat-corp")
       const layer = inHome(content)
       expect(
         await Effect.runPromise(detectHostMeta("gitlab.com").pipe(Effect.provide(layer))),
@@ -1114,9 +973,6 @@ describe("a glab config.yml of the wrong shape", () => {
       expect(
         await Effect.runPromise(detectHostMeta("git.corp.example").pipe(Effect.provide(layer))),
       ).toBeDefined()
-      expect(
-        await Effect.runPromise(detectConfigCredentials("gitlab.com").pipe(Effect.provide(layer))),
-      ).toBeUndefined()
     })
   }
 
@@ -1126,21 +982,18 @@ describe("a glab config.yml of the wrong shape", () => {
       hosts: ["gitlab.com"],
       defaultHost: "gitlab.com",
     })
-    expect(parseGlabToken(content, "gitlab.com")).toBeUndefined()
     expect(
       await Effect.runPromise(detectHostMeta("gitlab.com").pipe(Effect.provide(inHome(content)))),
     ).toEqual({
       isOAuth2: false,
       oauth2ExpiryDate: undefined,
-      useKeyring: false,
       apiProtocol: undefined,
     })
   })
 
-  it("a field of the wrong type reads as absent, and the host's other fields stay", () => {
+  it("a field of the wrong type reads as absent, and the host's other fields stay", async () => {
     const content =
       "host: 5\n" +
-      "use_keyring: true\n" +
       "hosts:\n" +
       "  git.corp.example:\n" +
       "    token: glpat-corp\n" +
@@ -1148,7 +1001,6 @@ describe("a glab config.yml of the wrong shape", () => {
       "    token: 5\n" +
       "    is_oauth2: [x]\n" +
       "    api_protocol: 5\n" +
-      "    use_keyring: {}\n" +
       "    oauth2_expiry_date: {}\n" +
       "  wrong.example:\n" +
       "    token: glpat-kept\n" +
@@ -1158,16 +1010,13 @@ describe("a glab config.yml of the wrong shape", () => {
       hosts: ["git.corp.example", "gitlab.com", "wrong.example"],
       defaultHost: "git.corp.example",
     })
-    expect(parseGlabToken(content, "gitlab.com")).toBeUndefined()
-    expect(readGlabHostMeta(content, "gitlab.com")).toEqual({
+    expect(await metaIn(content, "gitlab.com")).toEqual({
       isOAuth2: false,
       oauth2ExpiryDate: undefined,
-      useKeyring: true,
       apiProtocol: undefined,
     })
-    expect(parseGlabToken(content, "wrong.example")).toBe("glpat-kept")
-    const kept = readGlabHostMeta(content, "wrong.example")
-    expect(kept.isOAuth2).toBe(false)
-    expect(kept.apiProtocol).toBe("http")
+    const kept = await metaIn(content, "wrong.example")
+    expect(kept?.isOAuth2).toBe(false)
+    expect(kept?.apiProtocol).toBe("http")
   })
 })

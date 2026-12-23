@@ -1,6 +1,5 @@
 import { Effect, Option, Result, Schema } from "effect"
 import { join } from "node:path"
-import type { GitLabTokenType } from "../../services/GitLabClient.ts"
 import { Environment } from "../../services/Environment.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import type { ProcessSpawner } from "../../services/ProcessSpawner.ts"
@@ -26,9 +25,6 @@ const OAUTH_STALENESS_MARGIN_MS = 60_000
 /** As glab does, an empty variable counts as unset. */
 const isSetEnvVar = (value: string | undefined): value is string =>
   value !== undefined && value.trim().length > 0
-
-export const detectTokenType = (token: string): GitLabTokenType =>
-  token.startsWith("glpat-") ? "pat" : "unknown"
 
 export interface GitLabEnvCredential {
   readonly token: string
@@ -183,17 +179,14 @@ export function resolveGlabConfigPaths(opts: {
 const GlabFlag = Schema.Union([Schema.Boolean, Schema.String])
 
 const GlabHost = Schema.Struct({
-  token: field(Schema.String),
   is_oauth2: field(GlabFlag),
   oauth2_expiry_date: field(Schema.Union([Schema.String, Schema.Date])),
-  use_keyring: field(GlabFlag),
   api_protocol: field(Schema.String),
 })
 
 const GlabConfig = Schema.Struct({
   host: field(Schema.String),
   hosts: field(Schema.Record(Schema.String, orAbsent(Schema.NullOr(GlabHost)))),
-  use_keyring: field(GlabFlag),
 })
 type GlabConfig = typeof GlabConfig.Type
 
@@ -206,18 +199,9 @@ const parseGlabConfig = (yamlContent: string): GlabConfig =>
     Option.getOrElse((): GlabConfig => ({})),
   )
 
-export function parseGlabToken(
-  yamlContent: string,
-  host: string = DEFAULT_GITLAB_HOST,
-): string | undefined {
-  const token = parseGlabConfig(yamlContent).hosts?.[host]?.token?.trim()
-  return token || undefined
-}
-
 export interface GlabHostMeta {
   readonly isOAuth2: boolean
   readonly oauth2ExpiryDate?: Date | "unreadable" | undefined
-  readonly useKeyring: boolean
   readonly apiProtocol?: string | undefined
 }
 
@@ -265,10 +249,6 @@ export function parseGlabExpiry(value: unknown): Date | undefined {
   return Number.isNaN(parsed.getTime()) ? undefined : parsed
 }
 
-export function readGlabHostMeta(yamlContent: string, host: string): GlabHostMeta {
-  return hostMetaFromConfig(parseGlabConfig(yamlContent), host)
-}
-
 const readExpiry = (value: string | Date | undefined): GlabHostMeta["oauth2ExpiryDate"] => {
   if (value === undefined || (typeof value === "string" && value.trim() === "")) return undefined
   return parseGlabExpiry(value) ?? "unreadable"
@@ -279,7 +259,6 @@ const hostMetaFromConfig = (parsed: GlabConfig, host: string): GlabHostMeta => {
   return {
     isOAuth2: asBool(entry?.is_oauth2),
     oauth2ExpiryDate: readExpiry(entry?.oauth2_expiry_date),
-    useKeyring: asBool(entry?.use_keyring) || asBool(parsed.use_keyring),
     apiProtocol: entry?.api_protocol?.trim().toLowerCase() || undefined,
   }
 }
@@ -317,9 +296,6 @@ const scanGlabConfigs = <T>(pick: (content: string) => T | undefined) =>
 
     return undefined
   })
-
-export const detectConfigCredentials = (host: string = DEFAULT_GITLAB_HOST) =>
-  scanGlabConfigs((content) => parseGlabToken(content, host))
 
 export const detectConfigHosts = () =>
   scanGlabConfigs((content) => {

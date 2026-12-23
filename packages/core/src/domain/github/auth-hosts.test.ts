@@ -3,15 +3,11 @@ import { Effect } from "effect"
 import {
   DEFAULT_GITHUB_OAUTH_CLIENT_ID,
   detectCliCredentials,
-  detectEnvCredentials,
   detectGhConfigHosts,
-  detectHostsYmlCredentials,
   githubEnvCredentialForHost,
   githubEnvTokenVarsForHost,
-  githubSessionEnv,
   oauthUnavailableMessage,
   parseGhHosts,
-  parseGhHostsToken,
   resolveOAuthClientId,
 } from "./auth.ts"
 import { configuredGhHost, githubEnvBindings } from "../git/github-host.ts"
@@ -225,52 +221,6 @@ describe("githubEnvTokenVarsForHost / githubEnvCredentialForHost — scoping mat
       const env = { MYAPP_GH_HOST: "ftp://x", MYAPP_GITHUB_TOKEN: "p" }
       expect(githubEnvCredentialForHost("github.com", env, "MYAPP_")).toBeUndefined()
     })
-
-    it("never shadow-flags the prefixed pair", () => {
-      const env = { MYAPP_GITHUB_TOKEN: "a", MYAPP_GH_TOKEN: "b" }
-      expect(githubEnvCredentialForHost("github.com", env, "MYAPP_")?.shadowedVar).toBeUndefined()
-    })
-  })
-})
-
-describe("detectEnvCredentials(host, prefix)", () => {
-  const run = (env: Record<string, string>, host?: string, prefix?: string) =>
-    Effect.runPromise(
-      detectEnvCredentials(host, prefix).pipe(Effect.provide(makeTestEnvironment(env))),
-    )
-
-  it("defaults to github.com", async () => {
-    expect((await run({ GITHUB_TOKEN: "d", GH_HOST: GHES, GH_ENTERPRISE_TOKEN: "e" }))?.token).toBe(
-      "d",
-    )
-  })
-
-  it("GHES host: only GH_ENTERPRISE_TOKEN bound by GH_HOST", async () => {
-    expect(await run({ GITHUB_TOKEN: "d" }, GHES)).toBeUndefined()
-    expect(await run({ GITHUB_TOKEN: "d", GH_ENTERPRISE_TOKEN: "e" }, GHES)).toBeUndefined()
-    expect(
-      (await run({ GITHUB_TOKEN: "d", GH_ENTERPRISE_TOKEN: "e", GH_HOST: GHES }, GHES))?.token,
-    ).toBe("e")
-  })
-
-  it("ghe.com host: GITHUB_TOKEN only when GH_HOST names the tenant", async () => {
-    expect(await run({ GITHUB_TOKEN: "d" }, GHEC)).toBeUndefined()
-    expect((await run({ GITHUB_TOKEN: "d", GH_HOST: GHEC }, GHEC))?.token).toBe("d")
-  })
-
-  it("prefix variant follows <PREFIX>GH_HOST", async () => {
-    const env = {
-      MYAPP_GH_HOST: GHES,
-      MYAPP_GH_ENTERPRISE_TOKEN: "p_ent",
-      GH_ENTERPRISE_TOKEN: "ambient",
-    }
-    expect(await run(env, GHES, "MYAPP_")).toEqual({
-      token: "p_ent",
-      envVar: "MYAPP_GH_ENTERPRISE_TOKEN",
-    })
-    expect(
-      await run({ GH_HOST: GHES, MYAPP_GH_ENTERPRISE_TOKEN: "p_ent" }, GHES, "MYAPP_"),
-    ).toBeUndefined()
   })
 })
 
@@ -351,76 +301,11 @@ describe("parseGhHosts", () => {
   })
 })
 
-describe("parseGhHostsToken (per host)", () => {
-  it("reads each host's own oauth_token", () => {
-    expect(parseGhHostsToken(MULTI_HOST_YML)).toEqual({ entryExists: true, token: "gho_dotcom" })
-    expect(parseGhHostsToken(MULTI_HOST_YML, "github.com")).toEqual({
-      entryExists: true,
-      token: "gho_dotcom",
-    })
-  })
-
-  it("matches the key case-insensitively / by normalized form", () => {
-    expect(parseGhHostsToken(MULTI_HOST_YML, "ghes.example.com")).toEqual({
-      entryExists: true,
-      token: "ghp_ghes",
-    })
-    expect(parseGhHostsToken(MULTI_HOST_YML, "https://GHES.EXAMPLE.COM/o/r")).toEqual({
-      entryExists: true,
-      token: "ghp_ghes",
-    })
-  })
-
-  it("falls back to the gh ≥ 2.40 `users:` layout for the ACTIVE user", () => {
-    expect(parseGhHostsToken(MULTI_HOST_YML, "acme.ghe.com")).toEqual({
-      entryExists: true,
-      token: "gho_tenant",
-    })
-    expect(parseGhHostsToken(MULTI_HOST_YML, "api.acme.ghe.com").token).toBe("gho_tenant")
-  })
-
-  it("top-level oauth_token wins over the users: layout", () => {
-    const yml =
-      "github.com:\n  user: a\n  oauth_token: top\n  users:\n    a:\n      oauth_token: nested\n"
-    expect(parseGhHostsToken(yml).token).toBe("top")
-  })
-
-  it("users: without a matching active user yields no token (entry still exists)", () => {
-    const yml = "github.com:\n  users:\n    a:\n      oauth_token: nested\n"
-    expect(parseGhHostsToken(yml)).toEqual({ entryExists: true })
-  })
-
-  it("a keyring entry without a token → entryExists true, no token", () => {
-    expect(parseGhHostsToken(MULTI_HOST_YML, "keyring.example.com")).toEqual({ entryExists: true })
-    expect(parseGhHostsToken("github.com:\n", "github.com")).toEqual({ entryExists: true })
-  })
-
-  it("a host not in the file → entryExists false (never another host's token)", () => {
-    expect(parseGhHostsToken(MULTI_HOST_YML, "other.example.com")).toEqual({ entryExists: false })
-    expect(parseGhHostsToken("ghes.example.com:\n  oauth_token: t\n", "github.com")).toEqual({
-      entryExists: false,
-    })
-  })
-
-  it("an unparseable target host → entryExists false", () => {
-    expect(parseGhHostsToken(MULTI_HOST_YML, "ftp://github.com")).toEqual({ entryExists: false })
-  })
-})
-
-describe("detectHostsYmlCredentials / detectGhConfigHosts", () => {
+describe("detectGhConfigHosts", () => {
   const layer = Layer.mergeAll(
     makeTestEnvironment({ GH_CONFIG_DIR: "/cfg/gh" }),
     makeTestFileSystem({ "/cfg/gh/hosts.yml": MULTI_HOST_YML }),
   )
-
-  it("reads the requested host's entry from hosts.yml", async () => {
-    const ghes = await Effect.runPromise(
-      detectHostsYmlCredentials(GHES).pipe(Effect.provide(layer)),
-    )
-    expect(ghes).toEqual({ entryExists: true, token: "ghp_ghes" })
-    const dotcom = await Effect.runPromise(detectHostsYmlCredentials().pipe(Effect.provide(layer)))
-    expect(dotcom.token).toBe("gho_dotcom")
-  })
 
   it("lists all configured hosts", async () => {
     const hosts = await Effect.runPromise(detectGhConfigHosts().pipe(Effect.provide(layer)))
@@ -429,17 +314,12 @@ describe("detectHostsYmlCredentials / detectGhConfigHosts", () => {
     expect(hosts).toContain("github.com")
   })
 
-  it("no hosts.yml → no hosts, no entry", async () => {
+  it("no hosts.yml → no hosts", async () => {
     const empty = Layer.mergeAll(
       makeTestEnvironment({ GH_CONFIG_DIR: "/none" }),
       makeTestFileSystem({}),
     )
     expect(await Effect.runPromise(detectGhConfigHosts().pipe(Effect.provide(empty)))).toEqual([])
-    expect(
-      await Effect.runPromise(detectHostsYmlCredentials(GHES).pipe(Effect.provide(empty))),
-    ).toEqual({
-      entryExists: false,
-    })
   })
 })
 
@@ -476,38 +356,6 @@ describe("resolveOAuthClientId", () => {
   })
 })
 
-describe("githubSessionEnv", () => {
-  it("github.com: token, user, host vars; no GH_ENTERPRISE_TOKEN", () => {
-    expect(githubSessionEnv("github.com", "t", "octocat")).toEqual({
-      GITHUB_TOKEN: "t",
-      GITHUB_USER: "octocat",
-      GITHUB_HOST: "github.com",
-      GH_HOST: "github.com",
-    })
-  })
-
-  it("ghe.com: no GH_ENTERPRISE_TOKEN (gh reads GH_TOKEN/GITHUB_TOKEN for tenants)", () => {
-    const env = githubSessionEnv(GHEC, "t", "bob")
-    expect(env.GITHUB_HOST).toBe(GHEC)
-    expect(env.GH_HOST).toBe(GHEC)
-    expect(env.GH_ENTERPRISE_TOKEN).toBeUndefined()
-  })
-
-  it("GHES: also writes GH_ENTERPRISE_TOKEN", () => {
-    expect(githubSessionEnv(GHES, "t", "alice")).toEqual({
-      GITHUB_TOKEN: "t",
-      GITHUB_USER: "alice",
-      GITHUB_HOST: GHES,
-      GH_HOST: GHES,
-      GH_ENTERPRISE_TOKEN: "t",
-    })
-  })
-
-  it("omits GITHUB_USER without a login", () => {
-    expect("GITHUB_USER" in githubSessionEnv("github.com", "t")).toBe(false)
-  })
-})
-
 describe("a gh hosts.yml of the wrong shape", () => {
   const withHostsYml = (content: string) =>
     Layer.mergeAll(
@@ -525,17 +373,10 @@ describe("a gh hosts.yml of the wrong shape", () => {
     it(`a host whose entry is ${label} is no host, and the others stay`, async () => {
       const content = `github.com: ${entry}\n${GHES}:\n  oauth_token: ghp_ghes\n`
       expect(parseGhHosts(content)).toEqual([GHES])
-      expect(parseGhHostsToken(content, "github.com")).toEqual({ entryExists: false })
-      expect(parseGhHostsToken(content, GHES)).toEqual({ entryExists: true, token: "ghp_ghes" })
       const layer = withHostsYml(content)
       expect(await Effect.runPromise(detectGhConfigHosts().pipe(Effect.provide(layer)))).toEqual([
         GHES,
       ])
-      expect(
-        await Effect.runPromise(
-          detectHostsYmlCredentials("github.com").pipe(Effect.provide(layer)),
-        ),
-      ).toEqual({ entryExists: false })
     })
   }
 
@@ -545,36 +386,14 @@ describe("a gh hosts.yml of the wrong shape", () => {
   ]
 
   for (const [label, content] of HOLDING_ITSELF) {
-    it(`a file where an alias makes ${label} hold itself is no hosts file: no host, no token`, async () => {
+    it(`a file where an alias makes ${label} hold itself is no hosts file: no host`, async () => {
       expect(parseGhHosts(content)).toEqual([])
-      expect(parseGhHostsToken(content, "github.com")).toEqual({ entryExists: false })
       const layer = withHostsYml(content)
       expect(await Effect.runPromise(detectGhConfigHosts().pipe(Effect.provide(layer)))).toEqual([])
-      expect(
-        await Effect.runPromise(
-          detectHostsYmlCredentials("github.com").pipe(Effect.provide(layer)),
-        ),
-      ).toEqual({ entryExists: false })
     })
   }
 
-  it("a host whose entry is null is a host with no token on disk", () => {
+  it("a host whose entry is null is a host", () => {
     expect(parseGhHosts("github.com:\n")).toEqual(["github.com"])
-    expect(parseGhHostsToken("github.com:\n")).toEqual({ entryExists: true })
-  })
-
-  it("a field of the wrong type reads as absent, and the entry stays", () => {
-    expect(parseGhHostsToken("github.com:\n  oauth_token: 5\n")).toEqual({ entryExists: true })
-    expect(parseGhHostsToken("github.com:\n  user: a\n  users: [a]\n")).toEqual({
-      entryExists: true,
-    })
-    expect(parseGhHostsToken("github.com:\n  user: a\n  users:\n    a: 5\n")).toEqual({
-      entryExists: true,
-    })
-    expect(
-      parseGhHostsToken("github.com:\n  user: [a]\n  users:\n    a:\n      oauth_token: t\n"),
-    ).toEqual({
-      entryExists: true,
-    })
   })
 })
