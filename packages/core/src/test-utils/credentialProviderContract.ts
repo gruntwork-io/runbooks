@@ -28,7 +28,7 @@ import {
   type ResolvedSource,
 } from "../credential/provider.ts"
 import { stringsIn } from "../credential/plugin.ts"
-import { isOwnerOnly, prepareStateDir } from "../credential/stateDir.ts"
+import { isOwnerOnly, OWNER_ONLY_FILE_MODE, prepareStateDir } from "../credential/stateDir.ts"
 import { MIN_SECRET_LENGTH } from "../domain/vcs/redact.ts"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 
@@ -366,7 +366,7 @@ export const withCase = async <A>(
           for (const [file, content] of written) {
             const at = path.join(homeDir, file)
             yield* files.mkdir(path.dirname(at), { recursive: true, mode: 0o700 })
-            yield* files.writeFile(at, expand(content), { mode: 0o600 })
+            yield* files.writeFile(at, expand(content), { mode: OWNER_ONLY_FILE_MODE })
           }
           const homeChanged = Effect.map(
             Effect.forEach(written, ([file, content]) =>

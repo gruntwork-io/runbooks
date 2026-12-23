@@ -10,9 +10,10 @@ import {
 import { PROTOCOL_VERSION } from "../plugin/transport.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { EXPIRY_WARNING_MILLIS } from "./lifecycle.ts"
-import { pluginCredentialProviders } from "./plugin.ts"
+import { ANSWER_BEFORE_LIMIT_MILLIS, pluginCredentialProviders } from "./plugin.ts"
 import { CredentialProviders, type ReachStatus } from "./provider.ts"
 import { listed as listedUpTo } from "./rustDebug.ts"
+import { OWNER_ONLY_FILE_MODE } from "./stateDir.ts"
 import { trimLikeRust } from "@runbooks/blocks-core/given"
 
 export interface FakeLogin {
@@ -356,10 +357,6 @@ export const fakeNames = (
 ]
 
 const CREDENTIALS_FILE = "credentials.json"
-/** Owner only, as the credential client requires of a plugin's credential file. */
-const FILE_MODE = 0o600
-/** The margin before a method's limit that the plugin contract asks of every plugin. */
-const ANSWER_BEFORE_LIMIT_MILLIS = 1_000
 
 interface SignedIn {
   readonly login: FakeLogin
@@ -1300,7 +1297,7 @@ export const fakeCredentialPlugin =
                     : undefined)
               const setting = Object.hasOwn(config.given, part) ? config.given[part] : undefined
               const given =
-                spec.settingWins === true && setting !== undefined && setting.trim() !== ""
+                spec.settingWins === true && setting !== undefined && trimLikeRust(setting) !== ""
                   ? undefined
                   : (value ?? (spec.emptyTo === undefined ? undefined : ""))
               if (given !== undefined)
@@ -1337,7 +1334,7 @@ export const fakeCredentialPlugin =
             yield* files.rm(file, { force: true }).pipe(
               Effect.andThen(
                 files.writeFile(file, JSON.stringify({ token: state.login.token }), {
-                  mode: faulty("fileReadableByOthers") ? 0o644 : FILE_MODE,
+                  mode: faulty("fileReadableByOthers") ? 0o644 : OWNER_ONLY_FILE_MODE,
                 }),
               ),
               Effect.mapError(() => ({
@@ -1618,11 +1615,8 @@ const fieldUnlikePin = (
 ): PluginRefusal | undefined => {
   const { field, level } = script.reach ?? {}
   const pin = level === undefined ? undefined : wire.pins[level]
-  const typed = field === undefined ? undefined : wire.fields[field]?.trim()
-  return pin === undefined ||
-    typed === undefined ||
-    typed === "" ||
-    lowerCase(typed) === lowerCase(pin)
+  const typed = field === undefined ? "" : trimLikeRust(wire.fields[field] ?? "")
+  return pin === undefined || typed === "" || lowerCase(typed) === lowerCase(pin)
     ? undefined
     : {
         kind: "pinMismatch",

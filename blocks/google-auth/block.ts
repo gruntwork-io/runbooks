@@ -185,7 +185,7 @@ const NAMED_SOURCES = ["adc", "gcloud"] as const
 
 const DEFAULT_SOURCES = ["env", "adc"] as const
 
-const DEFAULT_SCOPES = [
+export const DEFAULT_SCOPES = [
   "https://www.googleapis.com/auth/cloud-platform",
   "https://www.googleapis.com/auth/userinfo.email",
   "openid",

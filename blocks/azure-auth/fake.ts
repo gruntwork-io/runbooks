@@ -6,8 +6,9 @@ import {
   shownName,
 } from "@runbooks/core/credential/fake"
 import { debugQuoted, listed, quotedWithin } from "@runbooks/core/credential/rustDebug"
-import { trimLikeRust } from "@runbooks/blocks-core/given"
-import { CLOUDS } from "./block.ts"
+import { EnvPrefix, trimLikeRust } from "@runbooks/blocks-core/given"
+import { Schema } from "effect"
+import { CLOUDS, isTenantId, TENANT_EXPECTED, TENANT_GUID } from "./block.ts"
 
 export const CONTOSO = "00000000-0000-0000-0000-0000000c0501"
 export const FABRIKAM = "00000000-0000-0000-0000-0000000fab01"
@@ -21,24 +22,6 @@ export const SECRET = "fake-azure-secret-0001"
 
 export const CI_CLIENT_ID = "00000000-0000-0000-0000-0000000a9902"
 export const FEDERATED_TOKEN = "fake-azure-federated-0001"
-
-const TENANT_EXPECTED = "a tenant ID (a GUID) or a domain such as contoso.onmicrosoft.com"
-
-/** A copy of block.ts's TENANT_GUID: the plugin's tenant ID rule. */
-const isGuid = (text: string): boolean =>
-  /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(text)
-
-/** A copy of block.ts's DOMAIN_LABEL and the 253-character limit: the plugin's domain rule. */
-const isDomain = (text: string): boolean => {
-  const labels = text.split(".")
-  return (
-    text.length <= 253 &&
-    labels.length >= 2 &&
-    labels.every((label) => /^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(label))
-  )
-}
-
-const isTenantRef = (text: string): boolean => isGuid(text) || isDomain(text)
 
 const MAX_QUOTED_CHARS = 64
 const MAX_LISTED_ITEMS = 10
@@ -58,7 +41,7 @@ const constraintsCheck = (
 ): string | undefined => {
   const tenant = trimLikeRust(pins["tenant"] ?? "")
   return refusalOf(call, [
-    ...(tenant === "" || isTenantRef(tenant)
+    ...(tenant === "" || isTenantId(tenant)
       ? []
       : [`pins.tenant must be ${TENANT_EXPECTED}, not ${quoted(tenant)}`]),
     ...requirements.flatMap((requirement) =>
@@ -70,6 +53,8 @@ const constraintsCheck = (
     ),
   ])
 }
+
+const isEnvPrefix = Schema.is(EnvPrefix)
 
 const sourcesCheck = (
   sources: ReadonlyArray<{
@@ -86,7 +71,7 @@ const sourcesCheck = (
           ? []
           : [`source ${quoted(source.name ?? "")} is not one this plugin names: it names "cli"`]
       const prefix = source.kind === "env" ? (source.prefix ?? "") : ""
-      return prefix === "" || /^[A-Z][A-Z0-9_]*_$/.test(prefix)
+      return prefix === "" || isEnvPrefix(prefix)
         ? []
         : [
             `the env source's prefix must be capital letters, digits and underscores, starting with a letter and ending with _, such as CI_, not ${quoted(prefix)}`,
@@ -95,7 +80,7 @@ const sourcesCheck = (
   )
 
 const badTenant = (value: string): string | undefined =>
-  value === "" || isTenantRef(value) ? undefined : `fields.tenantId must be ${TENANT_EXPECTED}`
+  value === "" || isTenantId(value) ? undefined : `fields.tenantId must be ${TENANT_EXPECTED}`
 
 const isPkcs12 = (path: string): boolean => /[^/]\.(pfx|p12)$/i.test(path)
 
@@ -120,7 +105,7 @@ const fieldProblems = ({
   const problems = [
     clientId === ""
       ? "fields.clientId is required"
-      : isGuid(clientId)
+      : TENANT_GUID.test(clientId)
         ? undefined
         : "fields.clientId must be the app's client ID, a GUID",
     tenant === "" ? "fields.tenantId is required for a service principal" : undefined,
@@ -137,6 +122,8 @@ const fieldProblems = ({
   return refusalOf("signIn", problems)
 }
 
+const CLOUD_NAMES = Object.keys(CLOUDS)
+
 const settingChecks = (settings: { readonly [setting: string]: string }): string | undefined => {
   const unknown = Object.keys(settings)
     .filter((name) => name !== "cloud")
@@ -145,9 +132,9 @@ const settingChecks = (settings: { readonly [setting: string]: string }): string
   if (unknown.length > 0)
     return `configure: Azure has no setting ${listed(unknown, ", ", MAX_LISTED_ITEMS)}: its only setting is cloud`
   const cloud = settings["cloud"]
-  return cloud === undefined || Object.hasOwn(CLOUDS, cloud)
+  return cloud === undefined || CLOUD_NAMES.includes(cloud)
     ? undefined
-    : `configure: settings.cloud must be public or usgovernment, not ${debugQuoted(shownName(cloud))}`
+    : `configure: settings.cloud must be ${CLOUD_NAMES.join(" or ")}, not ${debugQuoted(shownName(cloud))}`
 }
 
 const TENANT_ID = { name: "tenantId", label: "Tenant ID", required: false, secret: false }
@@ -289,7 +276,7 @@ export const AZURE_FAKE: FakeScript = {
     principal: "AZURE_PRINCIPAL_NAME",
     ...IDENTITY_NAMES,
   },
-  settings: { cloud: Object.keys(CLOUDS) },
+  settings: { cloud: CLOUD_NAMES },
   settingDefaults: { cloud: "public" },
   notSignedInWords: "This block isn't signed in to Azure. Sign in first.",
   settingChecks,

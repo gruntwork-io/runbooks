@@ -33,7 +33,8 @@ import {
   fakeCredentialProviders,
 } from "./fake.ts"
 import { EXPIRY_WARNING_MILLIS } from "./lifecycle.ts"
-import { CREDENTIAL_LIMITS } from "./plugin.ts"
+import { ANSWER_BEFORE_LIMIT_MILLIS, CREDENTIAL_LIMITS } from "./plugin.ts"
+import { OWNER_ONLY_FILE_MODE } from "./stateDir.ts"
 import {
   type Constraints,
   type CredentialProvider,
@@ -172,7 +173,7 @@ describe("the fake credential plugin", () => {
       ["FAKE_ACCOUNT", "111111111111", false, false],
       ["FAKE_CREDENTIALSFILE", `${STATE}/credentials.json`, false, true],
     ])
-    expect(result.mode).toBe(0o600)
+    expect(result.mode).toBe(OWNER_ONLY_FILE_MODE)
   })
 
   it("refuses a bad method, field, choice, pin or requirement with invalidParams, before anything else", async () => {
@@ -239,7 +240,7 @@ describe("the fake credential plugin", () => {
       Effect.gen(function* () {
         const browser = yield* signIn(provider, "browser", {})
         const device = yield* Effect.forkChild(Effect.flip(signIn(provider, "device", {})))
-        yield* TestClock.adjust(CREDENTIAL_LIMITS.signIn - 1_001)
+        yield* TestClock.adjust(CREDENTIAL_LIMITS.signIn - ANSWER_BEFORE_LIMIT_MILLIS - 1)
         const early = device.pollUnsafe()
         yield* TestClock.adjust(1)
         const error = yield* Fiber.join(device)
@@ -1557,6 +1558,7 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
       expect(await answer("billing.example", "Billing.Example")).toBe("signed in")
       expect(await answer(BILLING, BILLING.toUpperCase())).toBe("signed in")
       expect(await answer("billing.example", " ")).toBe("signed in")
+      expect(await answer("billing.example", "\u0085")).toBe("signed in")
     })
   })
 

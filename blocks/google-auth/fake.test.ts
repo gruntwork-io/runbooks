@@ -598,6 +598,9 @@ describe("the Google fake's project, region and zone from a source", () => {
     expect(
       zones((await foundIn(held, { settings: { defaultZone: "us-central1-a" } })).values),
     ).toEqual(Array(2).fill("us-central1-a"))
+    expect(zones((await foundIn(held, { settings: { defaultZone: "\u0085" } })).values)).toEqual(
+      Array(2).fill("europe-west1-b"),
+    )
   })
 })
 

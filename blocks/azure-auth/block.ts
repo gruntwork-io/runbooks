@@ -88,7 +88,7 @@ const OWN_TENANT_KEYS = AZURE_NAMES.flatMap((name) =>
 
 const TENANT_LEVEL = "tenant"
 
-const TENANT_EXPECTED = "a tenant ID (a GUID) or a domain such as contoso.onmicrosoft.com"
+export const TENANT_EXPECTED = "a tenant ID (a GUID) or a domain such as contoso.onmicrosoft.com"
 
 export const TENANT_GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu
 

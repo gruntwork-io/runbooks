@@ -9,14 +9,9 @@ import {
 } from "@runbooks/core/credential/fake"
 import type { PluginRefusal } from "@runbooks/core/plugin/memory"
 import { listed as listedUpTo, quotedWithin, shownPath } from "@runbooks/core/credential/rustDebug"
-import { trimLikeRust } from "@runbooks/blocks-core/given"
-
-/** A copy of block.ts's DEFAULT_SCOPES. */
-const DEFAULT_SCOPES = [
-  "https://www.googleapis.com/auth/cloud-platform",
-  "https://www.googleapis.com/auth/userinfo.email",
-  "openid",
-]
+import { EnvPrefix, trimLikeRust } from "@runbooks/blocks-core/given"
+import { Schema } from "effect"
+import { DEFAULT_SCOPES } from "./block.ts"
 
 export const ADMIN_SCOPE = "https://www.googleapis.com/auth/admin.directory.user.readonly"
 
@@ -82,6 +77,8 @@ const constraintsCheck = (
   return problems.length === 0 ? undefined : problems.join("; ")
 }
 
+const isEnvPrefix = Schema.is(EnvPrefix)
+
 const sourcesCheck = (
   sources: ReadonlyArray<{
     readonly kind: string
@@ -97,7 +94,7 @@ const sourcesCheck = (
             `this plugin has no detection source named ${shownName(source.name ?? "")}; its named sources are adc and gcloud`,
           ]
     const prefix = source.kind === "env" ? (source.prefix ?? "") : ""
-    return prefix === "" || /^[A-Z][A-Z0-9_]*_$/.test(prefix)
+    return prefix === "" || isEnvPrefix(prefix)
       ? []
       : [`env prefix ${shownName(prefix)} must match ^[A-Z][A-Z0-9_]*_$`]
   })

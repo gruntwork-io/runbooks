@@ -1,6 +1,9 @@
 /** Refuses a bad value or a missing field as the aws plugin does, in its words, and answers describe as the plugin does. */
 import { type FakeIdentityInput, type FakeScript, shownName } from "@runbooks/core/credential/fake"
 import { debugQuoted, listed, quotedWithin } from "@runbooks/core/credential/rustDebug"
+import { EnvPrefix } from "@runbooks/blocks-core/given"
+import { Schema } from "effect"
+import { isAccountId } from "./block.ts"
 
 const MAX_PROFILE_NAME_CHARS = 64
 const MAX_LISTED_PROFILES = 10
@@ -50,6 +53,8 @@ const settingChecks = (settings: { readonly [setting: string]: string }): string
   return problems.length === 0 ? undefined : problems.join("; ")
 }
 
+const isEnvPrefix = Schema.is(EnvPrefix)
+
 const sourcesCheck = (
   sources: ReadonlyArray<{
     readonly kind: string
@@ -65,14 +70,14 @@ const sourcesCheck = (
           .join(""),
       )}: it reads env and an earlier block's values`
     const prefix = source.kind === "env" ? (source.prefix ?? "") : ""
-    if (prefix !== "" && !/^[A-Z][A-Z0-9_]*_$/.test(prefix))
+    if (prefix !== "" && !isEnvPrefix(prefix))
       return `the env source's prefix ${debugQuoted(Array.from(prefix).slice(0, 64).join(""))} is invalid: use upper-case letters, digits and underscores, starting with a letter and ending with an underscore, like PROD_`
   }
   return undefined
 }
 
 const accountPinCheck = (id: string): string | undefined =>
-  /^[0-9]{12}$/.test(id)
+  isAccountId(id)
     ? undefined
     : `the account pin is invalid: ${debugQuoted(Array.from(id).slice(0, 32).join(""))} is not an AWS account id: it should be 12 digits`
 

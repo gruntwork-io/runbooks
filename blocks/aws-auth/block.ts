@@ -93,10 +93,12 @@ const LOOKS = {
 
 const US_EAST_1 = "us-east-1"
 
+export const isAccountId = (text: string): boolean => /^[0-9]{12}$/.test(text)
+
 const AccountId = Schema.String.check(
   Schema.makeFilter((id: string) => {
     const named = given(id)
-    return named === undefined || isTemplateString(id) || /^[0-9]{12}$/.test(named)
+    return named === undefined || isTemplateString(id) || isAccountId(named)
       ? undefined
       : "an AWS account ID is 12 digits, such as 111122223333"
   }),
