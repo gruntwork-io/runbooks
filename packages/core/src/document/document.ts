@@ -219,7 +219,14 @@ export type MisconfiguredNode<C extends BlockClass = BlockClass> = NodeFields &
   BoundBlock<C> & {
     readonly _tag: "Misconfigured"
     readonly errors: Arr.NonEmptyReadonlyArray<ConfigError>
+    readonly readable?: ReadableProps
   }
+
+export interface ReadableProps {
+  readonly props: unknown
+  /** The wrong props left out of `props`. Empty when the block's faults are elsewhere. */
+  readonly without: ReadonlySet<string>
+}
 
 export type BlockNode = ConfiguredNode | MisconfiguredNode
 

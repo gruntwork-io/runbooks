@@ -65,6 +65,99 @@ const runbooksTest = (runbook: string | Record<string, string>, name = "runbook"
 const testFile = (steps: string, inputs = "") =>
   `version: 1\ntests:\n  - name: one\n${inputs}    steps:\n${steps}`
 
+describe("runbooks validate, on a template wrong in more than one place", () => {
+  const WRONG_FILE = [
+    "variables:",
+    "  - name: Env",
+    "    type: Enum",
+    "    options: [dev, prod]",
+    "  - name: Size",
+    "    type: enum",
+    "",
+  ].join("\n")
+  const errorsOf = (runbook: string, files: Record<string, string>, name: string) => {
+    const { stdout } = runbooksValidate(
+      { "runbook.mdx": runbook, "templates/t/a.txt": "a\n", ...files },
+      name,
+    )
+    return stdout
+      .split("\n")
+      .filter((line) => line.includes(": error "))
+      .map((line) =>
+        line.slice(`${name}/`.length).replace(/^([^:]+:\d+):\d+: error (\w+): .*$/, "$1 $2"),
+      )
+  }
+
+  it("lists its boilerplate.yml's errors beside one of a reference", () => {
+    expect(
+      errorsOf(
+        '<Template id="t" path="templates/t" title="{{ .outputs.gone.id }}" />\n',
+        { "templates/t/boilerplate.yml": WRONG_FILE },
+        "reference-and-file",
+      ),
+    ).toEqual([
+      "runbook.mdx:1 missingReference",
+      "templates/t/boilerplate.yml:3 badProp",
+      "templates/t/boilerplate.yml:5 badProp",
+    ])
+  })
+
+  it("lists its boilerplate.yml's errors beside a prop another prop needs, and beside a prop of the wrong type", () => {
+    for (const [prop, name] of [
+      ['target="worktree"', "needs-another"],
+      ["autoCollapse={5}", "wrong-type"],
+    ] as const)
+      expect(
+        errorsOf(
+          `<Template id="t" path="templates/t" ${prop} />\n`,
+          { "templates/t/boilerplate.yml": WRONG_FILE },
+          name,
+        ),
+      ).toEqual([
+        "runbook.mdx:1 badProp",
+        "templates/t/boilerplate.yml:3 badProp",
+        "templates/t/boilerplate.yml:5 badProp",
+      ])
+  })
+
+  it("adds no error about a form it can't read: a folder or a boilerplate.yml that isn't there, or isn't YAML, is one error", () => {
+    expect(errorsOf('<Template id="t" path="templates/gone" />\n', {}, "no-folder")).toEqual([
+      "runbook.mdx:1 badFile",
+    ])
+    expect(errorsOf('<Template id="t" path="templates/t" />\n', {}, "no-file")).toHaveLength(1)
+    expect(
+      errorsOf(
+        '<Template id="t" path="templates/t" />\n',
+        { "templates/t/boilerplate.yml": "variables: [\n" },
+        "no-yaml",
+      ),
+    ).toHaveLength(1)
+  })
+
+  it("adds no error to a wrong prop when its boilerplate.yml is right", () => {
+    expect(
+      errorsOf(
+        '<Template id="t" path="templates/t" autoCollapse={5} />\n',
+        { "templates/t/boilerplate.yml": "variables:\n  - name: Env\n    type: string\n" },
+        "right-file",
+      ),
+    ).toEqual(["runbook.mdx:1 badProp"])
+  })
+
+  it("counts them all, and lists the first 100", () => {
+    const variables = Array.from({ length: 130 }, (_, i) => `  - name: V${i}\n    type: Enum\n`)
+    const { stdout } = runbooksValidate(
+      {
+        "runbook.mdx": '<Template id="t" path="templates/t" autoCollapse={5} />\n',
+        "templates/t/boilerplate.yml": `variables:\n${variables.join("")}`,
+        "templates/t/a.txt": "a\n",
+      },
+      "many-errors",
+    )
+    expect(stdout).toContain("1 invalid. 131 errors, 0 warnings.")
+  })
+})
+
 describe("runbooks test, on a runbook with a template", () => {
   it("generates the testdata's module with the values the test gives", () => {
     const { code, out, home } = runbooksTest(GENERATE)

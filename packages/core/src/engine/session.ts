@@ -107,6 +107,7 @@ import {
   type BlockNode,
   type ConfiguredNode,
   type DocumentHash,
+  type MisconfiguredNode,
   type ParseResult,
   type RunbookDocument,
   valueSources,
@@ -1100,7 +1101,11 @@ const readBlocks = Effect.fnUntraced(function* (
 ) {
   const read = yield* Effect.forEach(document.blocks, (node): Effect.Effect<BlockRead> => {
     const none: BlockRead = { node, form: Option.none(), props: Option.none(), problems: [] }
-    if (node._tag === "Misconfigured") return Effect.succeed(none)
+    if (node._tag === "Misconfigured")
+      return Effect.map(
+        stillReadForm(document, node, texts.get(node.index) ?? NO_FILES, patterns),
+        (problems) => ({ ...none, problems }),
+      )
     const { props } = node
     switch (node.class) {
       case "credential":
@@ -1159,6 +1164,31 @@ const readBlocks = Effect.fnUntraced(function* (
     ),
   }
 })
+
+const stillReadForm = (
+  document: RunbookDocument,
+  node: MisconfiguredNode,
+  texts: RunbookTexts,
+  patterns: PatternScope,
+): Effect.Effect<ReadonlyArray<FoundError>> => {
+  const { block, readable } = node
+  const fields = block.class === "form" || block.class === "task" ? block.fields : undefined
+  if (readable === undefined || fields === undefined) return Effect.succeed([])
+  return Effect.map(
+    readForm(
+      document,
+      node,
+      withPatternScope(patterns, () => fields(readable.props, texts)),
+    ),
+    ({ problems }) =>
+      readable.without.size === 0
+        ? problems
+        : problems.filter(
+            ({ location: { file, prop } }) =>
+              file !== document.file || (prop !== undefined && !readable.without.has(prop)),
+          ),
+  )
+}
 
 const readForm = (
   document: RunbookDocument,
