@@ -54,6 +54,9 @@ const watching = (
     filesChanged: (paths) => note(`files ${paths.join(" ")}`),
     folderChanged: () => note("folder"),
     reload: () => note("reload"),
+    runbookSeen: () => Effect.void,
+    isGone: () => false,
+    refusedAsMissing: () => false,
     unwatched: (message) => note(message),
   }
   const until = (expected: string) =>

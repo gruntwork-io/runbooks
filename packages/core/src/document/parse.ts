@@ -3040,8 +3040,10 @@ function overLimit(limit: RunbookFileLimit): string {
   }
 }
 
+export const runbookHash = (source: string): ContentHash => toHash(sha256(source))
+
 function documentHash(source: string, files: ReadonlyMap<RunbookPath, ContentHash>): DocumentHash {
-  const runbook = toHash(sha256(source))
+  const runbook = runbookHash(source)
   const entries = [...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
   return {
     runbook,

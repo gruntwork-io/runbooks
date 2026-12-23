@@ -1,18 +1,14 @@
 import path from "node:path"
-import { Deferred, Duration, Effect, Option, Predicate, Schedule, Stream } from "effect"
+import { Deferred, Duration, Effect, Option, Queue, Schedule, Stream } from "effect"
 import type { RunbookPath } from "@runbooks/blocks-core/contract"
 import { type FileFact, NOT_COPIED, RUNBOOK_FILE_LIMITS } from "../document/files.ts"
 import { MAX_RUNBOOK_BYTES } from "../document/load.ts"
-import type {
-  FileNotFoundError,
-  FileReadError,
-  FileWatchError,
-  FileWatchLimitError,
-} from "../errors/index.ts"
+import { runbookHash } from "../document/parse.ts"
+import { type FileWatchError, type FileWatchLimitError, isMissing } from "../errors/index.ts"
 import { isContainedIn } from "../path-validation.ts"
 import { type FileChangeEvent, FileSystem, type WatchEvent } from "../services/FileSystem.ts"
 import type { EventEnvelope, UnknownSequence, UnknownSession, WatchMode } from "./protocol.ts"
-import type { ReloadFilesFrom } from "./session.ts"
+import type { ReloadFilesFrom, RunbookSeen } from "./session.ts"
 
 export const WATCH_DEBOUNCE = Duration.millis(300)
 
@@ -21,6 +17,9 @@ const WATCH_SETTLES_IN = Duration.seconds(1)
 
 /** A watch reports nothing more once its folder has moved, even when the folder is back. */
 const LOOK_EVERY = Duration.seconds(2)
+
+/** An editor may save a file by taking it away and writing it anew. */
+const GONE_AFTER = Duration.seconds(1)
 
 export interface Watched {
   readonly runbook: string
@@ -33,7 +32,15 @@ export interface Watched {
   readonly filesChanged: (paths: ReadonlyArray<RunbookPath>) => Effect.Effect<void, UnknownSession>
   readonly folderChanged?: () => Effect.Effect<void, UnknownSession>
   readonly reload: (from: ReloadFilesFrom) => Effect.Effect<unknown, UnknownSession>
-  readonly unwatched: (message: string) => Effect.Effect<void, UnknownSession>
+  readonly runbookSeen: (
+    look: Effect.Effect<RunbookSeen | undefined>,
+  ) => Effect.Effect<void, UnknownSession>
+  readonly isGone: () => boolean
+  readonly refusedAsMissing: () => boolean
+  readonly unwatched: (
+    message: string,
+    of: "runbook" | "rest",
+  ) => Effect.Effect<void, UnknownSession>
 }
 
 interface WatchSet {
@@ -98,10 +105,6 @@ const touched = (
   }
 }
 
-const isMissing = (error: FileNotFoundError | FileReadError): boolean =>
-  error._tag === "FileNotFoundError" ||
-  (Predicate.hasProperty(error.cause, "code") && error.cause.code === "ENOTDIR")
-
 const unwatchedMessage = (runbook: string, error: FileWatchError | FileWatchLimitError): string => {
   const reason = error.cause instanceof Error ? error.cause.message : String(error.cause)
   const failed = `Runbooks could not watch ${runbook}, or the files it names, for changes (${reason}), so saving them shows nothing here.`
@@ -147,9 +150,39 @@ export const watchSession = (
       }),
     )
 
+    let lost = false
+    let unread = false
     const missing = Effect.suspend(() => fs.stat(watched.runbook)).pipe(
       Effect.match({ onFailure: isMissing, onSuccess: () => false }),
+      Effect.tap((gone) =>
+        Effect.sync(() => {
+          if (gone) lost = true
+        }),
+      ),
     )
+    const reload = Effect.suspend(() => watched.reload(mode === "runbook" ? "held" : "read"))
+
+    const seenNow = (wasMissing: boolean) =>
+      Effect.gen(function* () {
+        unread = false
+        if (yield* missing) return wasMissing ? ({ _tag: "Gone" } as const) : undefined
+        if (reloads) return { _tag: "There" } as const
+        const head = yield* Effect.option(fs.readFileUpTo(watched.runbook, MAX_RUNBOOK_BYTES))
+        unread = Option.isNone(head)
+        return Option.match(head, {
+          onNone: () => ({ _tag: "There" }) as const,
+          onSome: ({ text, truncated }) =>
+            ({ _tag: "Text", hash: runbookHash(text), cut: truncated }) as const,
+        })
+      })
+
+    const lookAtRunbook = (wasMissing: boolean) =>
+      Effect.gen(function* () {
+        const wasGone = watched.isGone()
+        if (reloads && !wasMissing && !wasGone) return
+        yield* watched.runbookSeen(seenNow(wasMissing))
+        if (reloads && !wasGone && watched.isGone() && !watched.refusedAsMissing()) yield* reload
+      })
 
     const take = Effect.gen(function* () {
       const { runbook, look, folder } = batch
@@ -159,15 +192,15 @@ export const watchSession = (
       batch.folder = false
       batch.paths.clear()
       if (paths.length > 0) yield* watched.filesChanged(paths)
-      if (runbook || (look && (yield* textOnDisk) !== watched.lastRead()))
-        yield* watched.reload(mode === "runbook" ? "held" : "read")
+      if ((runbook || look || folder) && (yield* missing)) return
+      if (runbook || (look && (yield* textOnDisk) !== watched.lastRead())) yield* reload
       else if (folder) yield* watched.folderChanged?.() ?? Effect.void
     })
 
     const takeAgain = Effect.suspend(() => {
       if (reloads) batch[watched.lastRead() === undefined ? "runbook" : "look"] = true
       if (mode === "runbookAndFiles") batch.folder = true
-      return take
+      return Effect.andThen(take, lookAtRunbook(false))
     })
 
     /** Its failure ends no other watch, and it says it is ready all the same: the first look waits for every watch. */
@@ -185,7 +218,10 @@ export const watchSession = (
           Stream.catch((error) => {
             folderFailed = true
             const message = restUnwatchedMessage(folder, error)
-            const told = Effect.andThen(Effect.logWarning(message), watched.unwatched(message))
+            const told = Effect.andThen(
+              Effect.logWarning(message),
+              watched.unwatched(message, "rest"),
+            )
             return Stream.concat(
               Stream.fromEffectDrain(told),
               ready ? Stream.empty : Stream.succeed({ type: "ready" as const }),
@@ -194,7 +230,7 @@ export const watchSession = (
         )
     }
 
-    const watchOnce = Effect.suspend(() => {
+    const watchOnce = Effect.flatMap(Queue.unbounded<void>(), (looksAsked) => {
       const after = watched.sequence()
       const set = watchSetOf(watched.runbook, watched.files(), folderWatched())
       const tagged = (
@@ -208,33 +244,55 @@ export const watchSession = (
       ]
       let starting = watches.length
       const ready = Deferred.makeUnsafe<void>()
-      const lookAtAll = Effect.sync(() => ({
-        runbook: false,
-        look: reloads,
-        paths: [...watched.files().keys()],
-        folder: folderWatched(),
-      }))
+      const lookAtAll = Effect.sync(() => {
+        lookUnlessLooking()
+        return {
+          runbook: false,
+          look: reloads,
+          paths: [...watched.files().keys()],
+          folder: folderWatched(),
+        }
+      })
       const secondLook = Effect.andThen(
         Effect.andThen(Deferred.await(ready), Effect.sleep(WATCH_SETTLES_IN)),
         lookAtAll,
       )
-      let lost = false
+      lost = false
+      let looking = false
+      const askLook = () => {
+        looking = true
+        Queue.offerUnsafe(looksAsked, undefined)
+      }
+      const lookUnlessLooking = () => {
+        if (!looking) askLook()
+      }
+      const looks = Stream.fromQueue(looksAsked).pipe(
+        Stream.switchMap(() =>
+          Stream.fromEffect(
+            Effect.andThen(Effect.sleep(WATCH_DEBOUNCE), missing).pipe(
+              Effect.tap((gone) => (gone ? Effect.sleep(GONE_AFTER) : Effect.void)),
+            ),
+          ),
+        ),
+        Stream.map((wasMissing) => ({ _tag: "look", wasMissing }) as const),
+      )
       const isBack = Effect.map(missing, (gone) => {
-        if (gone) lost = true
-        return lost && !gone
+        if (gone ? !watched.isGone() : unread) lookUnlessLooking()
+        return !gone && (lost || watched.isGone() || watched.refusedAsMissing())
       })
       const back = Stream.merge(
         Stream.fromEffectSchedule(isBack, Schedule.spaced(LOOK_EVERY)),
         Stream.fromEffect(Effect.andThen(Deferred.await(ready), isBack)),
       ).pipe(
         Stream.filter((found) => found),
-        Stream.as("back" as const),
+        Stream.as({ _tag: "back" } as const),
       )
       const reported = Stream.mergeAll(watches, { concurrency: "unbounded" }).pipe(
         Stream.mapEffect(({ event, ofFolder }) => {
           if (event.type !== "ready") {
             const news = touched(event, watched.runbook, watched.files(), ofFolder)
             if (event.type === "unlink" && news.runbook) lost = true
+            if (news.runbook) askLook()
             return Effect.succeed({ ...news, look: false })
           }
           return --starting === 0
@@ -258,7 +316,7 @@ export const watchSession = (
       const waiting = batch.runbook || batch.folder || batch.paths.size > 0
       const saves = (waiting ? Stream.concat(Stream.succeed(undefined), seen) : seen).pipe(
         Stream.debounce(WATCH_DEBOUNCE),
-        Stream.as("take" as const),
+        Stream.as({ _tag: "take" } as const),
       )
       let nextSequence = after === undefined ? 0 : after + 1
       const renamed = Stream.filter(watched.events(after), (envelope) => {
@@ -268,12 +326,15 @@ export const watchSession = (
           (dropped || envelope.event._tag === "DocumentChanged") &&
           keyOf(watchSetOf(watched.runbook, watched.files(), folderWatched())) !== keyOf(set)
         )
-      }).pipe(Stream.as("watchAgain" as const))
-      return Stream.merge(Stream.merge(saves, renamed), back).pipe(
+      }).pipe(Stream.as({ _tag: "watchAgain" } as const))
+      return Stream.merge(Stream.merge(saves, renamed), Stream.merge(back, looks)).pipe(
         Stream.mapEffect((next) => {
-          switch (next) {
+          switch (next._tag) {
             case "take":
               return Effect.as(take, false)
+            case "look":
+              looking = false
+              return Effect.as(lookAtRunbook(next.wasMissing), false)
             case "back":
               return Effect.as(takeAgain, true)
             case "watchAgain":
@@ -295,7 +356,7 @@ export const watchSession = (
   }).pipe(
     Effect.catchTag(["FileWatchError", "FileWatchLimitError"], (error) => {
       const message = unwatchedMessage(watched.runbook, error)
-      return Effect.andThen(Effect.logWarning(message), watched.unwatched(message))
+      return Effect.andThen(Effect.logWarning(message), watched.unwatched(message, "runbook"))
     }),
     Effect.catchTags({ UnknownSession: () => Effect.void, UnknownSequence: () => Effect.void }),
   )

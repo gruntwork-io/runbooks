@@ -36,6 +36,7 @@ import {
 } from "@runbooks/blocks-core/registry"
 import { CredentialProviders } from "../credential/provider.ts"
 import { bugInRunbooks } from "../errors/bug.ts"
+import { isMissing } from "../errors/index.ts"
 import { prepareStateDir } from "../credential/stateDir.ts"
 import {
   type FileFact,
@@ -696,13 +697,17 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           return value === undefined ? undefined : Redacted.value(value)
         })
 
+        const noFileAt = (file: string) =>
+          unreadable(file, `There is no file at ${saidPath(file)}.`, { missing: true })
+
         const onDisk = (file: string) =>
           readRunbook(file, registry, { appVersion, homeFolders }).pipe(
             Effect.provideContext(fileSystem),
             Effect.catchTags({
-              FileNotFoundError: () =>
-                unreadable(file, `There is no file at ${saidPath(file)}.`, { missing: true }),
-              FileReadError: ({ cause }) => {
+              FileNotFoundError: () => noFileAt(file),
+              FileReadError: (error) => {
+                if (isMissing(error)) return noFileAt(file)
+                const { cause } = error
                 const said = cause instanceof Error ? cause.message : String(cause)
                 return unreadable(file, `${saidPath(file)} could not be read: ${said}`, { said })
               },
@@ -714,10 +719,11 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         const reloadOf = (session: Session, from: ReloadFilesFrom, by?: ReloadBy) =>
           session.fromDisk.reload(
             Effect.suspend(() => onDisk(session.summary().path)).pipe(
-              Effect.catchTag("RunbookUnreadable", ({ message }) =>
+              Effect.catchTag("RunbookUnreadable", ({ message, missing }) =>
                 Effect.succeed({
                   text: undefined,
                   parsed: { _tag: "Unreadable", message } as const,
+                  ...(missing === undefined ? {} : { missing }),
                 }),
               ),
             ),
@@ -759,6 +765,9 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                         ),
                       ),
                     reload: (from) => reloadOf(session, from),
+                    runbookSeen: session.fromDisk.runbookSeen,
+                    isGone: session.fromDisk.isGone,
+                    refusedAsMissing: session.fromDisk.refusedAsMissing,
                     unwatched: session.fromDisk.unwatched,
                   }).pipe(Effect.provideContext(fileSystem)),
               }
