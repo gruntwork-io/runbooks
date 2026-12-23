@@ -13,15 +13,18 @@ import {
 } from "@runbooks/blocks-core/contract"
 import {
   blocksOf,
+  findingsSchemaOf,
   folderOf,
   isAlias,
   isChooser,
   type Registry,
+  viewDataOf,
+  viewPropsSchema,
 } from "@runbooks/blocks-core/registry"
 import type { ViewDataView } from "@runbooks/core/protocol"
 import { installDom } from "@runbooks/ui/test-dom"
 import * as registry from "./index.ts"
-import type { View, ViewRequest, ViewsFor } from "./viewMap.ts"
+import type { Shaped, View, ViewProps, ViewRequest, ViewShape, ViewsFor } from "./viewMap.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -63,6 +66,11 @@ const toy = {
   } satisfies Alias<typeof ShellProps>,
 } satisfies Registry
 
+const reading = <const L extends Shaped["shapes"], C extends object>(
+  shapes: L,
+  Own: C,
+): C & Shaped<L> => Object.assign(Own, { shapes })
+
 type Views = ViewsFor<typeof toy>
 type NoteView = View<typeof NoteProps.Type>
 type ShellView = View<typeof ShellProps.Type>
@@ -81,6 +89,24 @@ describe("the view map's type", () => {
 
   it("gives another block's view only the props it shows", () => {
     expectTypeOf<{ Note: NoteView; Shell: ShellView }>().not.toExtend<Views>()
+  })
+
+  it("refuses a view that reads a prop its shape lacks, or a finding as another type than its shape's", () => {
+    const NoteView = ({ props }: ViewProps<{ readonly title: string }>) => props.title
+    const ShowsView = ({ props }: ViewProps<{ readonly shell: string }>) => props.shell
+    const MayShow = ({ props }: ViewProps<{ readonly shell?: string }>) => props.shell
+    const Counted = ({ findings }: ViewProps<{}, { readonly count: number }>) => findings?.count
+    const Note = reading([{ class: "display", props: NoteProps }], NoteView)
+    const bare = { class: "task", props: Schema.Struct({}) } as const
+    const counts = { ...bare, findings: Schema.Struct({ count: Schema.String }) } as const
+    viewsFromJson(toy, { Note, Shows: reading([{ ...bare, props: ShellProps }], ShowsView) })
+    viewsFromJson(toy, { Note, Shows: reading([{ ...bare, props: ShellProps }], MayShow) })
+    // @ts-expect-error its shape has no shell
+    viewsFromJson(toy, { Note, Shows: reading([bare], ShowsView) })
+    // @ts-expect-error nor does it for a view that can do without
+    viewsFromJson(toy, { Note, Shows: reading([bare], MayShow) })
+    // @ts-expect-error its shape's count is text
+    viewsFromJson(toy, { Note, Shows: reading([counts], Counted) })
   })
 
   it("has no slot for an alias or a tag the registry lacks", () => {
@@ -255,7 +281,7 @@ describe("a view map drawing from the props the engine sends", () => {
       ),
     ).toBe("<p>undefined</p>")
     expectTypeOf<ViewsFor<typeof checks>["Checks"]>().toEqualTypeOf<
-      View<{}, { readonly count: number }> | undefined
+      (Partial<Shaped> & View<{}, { readonly count: number }>) | undefined
     >()
   })
 
@@ -374,7 +400,30 @@ describe("a view map drawing from the props the engine sends", () => {
   })
 })
 
+const fieldsIn = (schema: Schema.Top | undefined): Readonly<Record<string, unknown>> =>
+  schema !== undefined && "fields" in schema ? (schema.fields as Record<string, unknown>) : {}
+
 describe("the app's view map", () => {
+  it("reads of each block only what the engine sends, by the block's own schemas", () => {
+    const shapes = Object.entries(ownViews).flatMap(([tag, Own]) =>
+      ("shapes" in Own ? Own.shapes : []).map((shape: ViewShape) => ({ tag, shape })),
+    )
+    expect(shapes.length).toBeGreaterThan(0)
+    const strays = shapes.flatMap(({ tag, shape }) => {
+      const block = blocksOf(registry, tag).find((each) => each.class === shape.class)
+      if (block === undefined) return [`${tag}: no ${shape.class} block has this tag`]
+      const sent = fieldsIn(viewPropsSchema(block))
+      return [
+        ...Object.entries(fieldsIn(shape.props)).flatMap(([name, field]) =>
+          sent[name] === field ? [] : [`${tag}: ${name}`],
+        ),
+        ...(shape.findings === findingsSchemaOf(block) ? [] : [`${tag}: findings`]),
+        ...(shape.viewData === viewDataOf(block)?.schema ? [] : [`${tag}: view data`]),
+      ]
+    })
+    expect(strays).toEqual([])
+  })
+
   it("has a view for each display block in the registry, and others only for its blocks of another class", () => {
     const blocks = Object.keys(registry).flatMap((tag) => {
       const entry = (registry as Registry)[tag]!

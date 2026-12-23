@@ -11,6 +11,13 @@ import { joinedPath } from "@runbooks/core/domain/boilerplate/formSpec"
 import { RELATIVE_NO_UP_PATTERN, pathParts, staysInside } from "@runbooks/core/relative-path"
 import { MARK_PATTERN, markedInvisible, markedOneLine } from "@runbooks/core/document/invisible"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
+import {
+  DirPickerFolders,
+  dirPickerShape,
+  type FolderLevel,
+  MAX_FOLDERS_PER_LEVEL,
+  MAX_LEVELS,
+} from "./shape.ts"
 
 const PATH_FIELD = "path"
 
@@ -52,27 +59,7 @@ const DirPickerProps = Schema.Struct({
         "The root: ID of the block whose repository the block lists, such as a GitClone. The block waits until that block has made its repository. Write `rootDir` or `repository`, not both.",
     }),
   ),
-  dirLabels: Schema.optionalKey(
-    Schema.Array(Schema.String).annotate({
-      description:
-        'A label for each dropdown, in order, the root\'s first, such as `dirLabels={["Environment", "Region"]}`. A dropdown with no label is "Level 1", "Level 2" and so on. There is one dropdown per label, unless `dirLabelsExtra`.',
-    }),
-  ),
-  dirLabelsExtra: Schema.optionalKey(
-    Schema.Boolean.annotate({
-      description:
-        'Whether more dropdowns follow the labelled ones, each "Level N", as deep as the folders go. Without labels, the dropdowns always go as deep as the folders go.',
-      default: false,
-    }),
-  ),
-  pathLabel: Schema.optionalKey(
-    Schema.String.annotate({
-      description: "A caption over the Path box, such as `Target Path`.",
-    }),
-  ),
-  pathLabelDescription: Schema.optionalKey(
-    Schema.String.annotate({ description: "Text under the caption, in markdown." }),
-  ),
+  ...dirPickerShape.props.fields,
 }).check(
   Schema.makeFilter((p) =>
     p.rootDir !== undefined && p.repository !== undefined
@@ -98,10 +85,6 @@ const rootOf = (p: DirPickerProps): string =>
     : p.rootDir === undefined || isRunbookFolder(p.rootDir)
       ? "the runbook's folder"
       : `${inlineCode(p.rootDir)}, in the runbook's folder`
-
-export const MAX_LEVELS = 32
-
-export const MAX_FOLDERS_PER_LEVEL = 1_000
 
 export const MAX_LISTED_CHARS = 262_144
 
@@ -135,25 +118,6 @@ export const depthOf = (p: DirPickerProps): number =>
   p.dirLabelsExtra === true || p.dirLabels === undefined || p.dirLabels.length === 0
     ? MAX_LEVELS
     : Math.max(1, Math.min(p.dirLabels.length, MAX_LEVELS))
-
-const FolderLevel = Schema.Union([
-  Schema.TaggedStruct("Listed", {
-    folders: Schema.Array(Schema.String).check(Schema.isMaxLength(MAX_FOLDERS_PER_LEVEL)),
-    truncated: Schema.optionalKey(Schema.Literal(true)),
-  }),
-  Schema.TaggedStruct("Unreadable", { message: Schema.String }),
-  Schema.TaggedStruct("Outside", { message: Schema.String }),
-])
-export type FolderLevel = typeof FolderLevel.Type
-
-export const DirPickerFolders = Schema.Union([
-  Schema.TaggedStruct("Folders", {
-    path: Schema.String,
-    levels: Schema.NonEmptyArray(FolderLevel).check(Schema.isMaxLength(MAX_LEVELS)),
-  }),
-  Schema.TaggedStruct("NoRepository", {}),
-])
-export type DirPickerFolders = typeof DirPickerFolders.Type
 
 interface LevelRead {
   readonly level: FolderLevel

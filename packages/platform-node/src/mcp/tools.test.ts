@@ -1550,7 +1550,9 @@ describe("the MCP tools", () => {
         expect(schema).not.toContain('"preview"')
       }
       const getBlock = tools.find((tool) => tool.name === "get_block")?.description
-      expect(getBlock).toContain("has `viewData` once the session is trusted")
+      expect(getBlock).toContain(
+        "has `viewData` once the session is trusted, and the values in instruction mode too:",
+      )
       expect(getBlock).toContain(
         "the block's own, given under View data on its page: https://runbooks.gruntwork.io/authoring/blocks/ and the block's tag in lower case",
       )
@@ -1799,7 +1801,7 @@ describe("the MCP tools", () => {
         "ShownChanged gives a block's `viewData` state as get_session does, without a `Read`'s `data`.",
       )
       expect(toolOf("get_block")?.description).toContain(
-        "Each character a reader doesn't see in a string of `data`, such as U+202E, is written as its code point, `[U+202E]`, so a folder whose name holds one can't be named by it in a path. A read that kept no data says why, such as `TooLarge`, data that marks take past 524,288 characters as JSON; `SessionFull`, when the session's blocks already hold all the data it keeps; or `ReadFailed`, when the read failed.",
+        "Each character a reader doesn't see in a string of `data`, such as U+202E, is written as its code point, `[U+202E]`, so a folder whose name holds one can't be named by it in a path. A read that kept no data says why, such as `TooLarge`, data past 524,288 characters as JSON with its marks, or 1,048,576 for forms' values; `SessionFull`, when the session's blocks already hold all the data it keeps; or `ReadFailed`.",
       )
     })
   })

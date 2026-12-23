@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { ViewDataDecoded } from "@runbooks/core/protocol"
-import type { DirPickerFolders } from "./block.ts"
+import type { DirPickerFolders } from "./shape.ts"
 import { DirPickerView, type Listing, pickedPath, pickOf, shownOf, waiting } from "./View.tsx"
 
 type Props = Parameters<typeof DirPickerView>[0]["props"]
