@@ -1132,7 +1132,7 @@ describe("invisible-class-outside-owner", () => {
       (f) => f.rule === "invisible-class-outside-owner",
     )
     expect(brief(found)).toEqual(
-      [4, 7, 9].map(
+      [4, 7, 9, 19].map(
         (line) => `invisible-class-outside-owner packages/core/src/document/copy.ts:${line}`,
       ),
     )
