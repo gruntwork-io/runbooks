@@ -15,6 +15,7 @@ import {
   ONLY_MARKS_DONE,
   BlockId,
   type BlockClass,
+  defineDisplay,
   defineForm,
   defineTask,
   type OutputDecls,
@@ -212,18 +213,18 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       fields: () => Effect.succeed({ fields: [], sections: [] }),
       shown: { props: ["steps"], nestedMarkdown: { steps: stepNotes } },
     }),
-    Counted: defineForm({
-      ...TOY_REGISTRY.Picker,
+    Counted: defineDisplay({
       name: "Counted",
-      viewData: {
-        schema: Schema.Struct({}),
-        does: "count",
-        templates: () => {
-          viewDataAsks.count++
-          return []
-        },
-        read: () => Effect.succeed({}),
+      since: "0.1.0",
+      class: "display",
+      props: Schema.Struct({}),
+      children: { kind: "none" },
+      references: {},
+      get templates() {
+        viewDataAsks.count++
+        return {}
       },
+      viewData: { schema: Schema.Struct({}), does: "count", read: () => Effect.succeed({}) },
     }),
     NeedsFile: defineForm({
       name: "NeedsFile",

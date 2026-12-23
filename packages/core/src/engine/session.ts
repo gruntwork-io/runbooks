@@ -83,6 +83,8 @@ import {
   type Registry,
   scriptSourcesOf,
   shownPropsOf,
+  templatedProps,
+  templateTexts,
   staysDoneOf,
   viewDataOf,
   viewPropsSchema,
@@ -1360,10 +1362,10 @@ function viewDataReads(node: Extract<BlockNode, { readonly _tag: "Configured" }>
   readonly inputs: ReadonlyArray<string>
   readonly outputs: ReadonlyArray<{ readonly block: BlockId; readonly key: string }>
 } {
-  const declared = viewDataOf(node.block)
-  const templates = declared?.templates?.(node.props) ?? []
+  if (viewDataOf(node.block) === undefined) return { inputs: [], outputs: [] }
+  const templates = templateTexts(node.block, node.props, "boilerplate")
   const rendered = templates.flatMap(templateReferences)
-  const filled = (declared?.filledTemplates?.(node.props) ?? []).flatMap((text) =>
+  const filled = templateTexts(node.block, node.props, "runbooks").flatMap((text) =>
     references(templateOf(text, SHOWN_POLICY)),
   )
   return {
@@ -4285,7 +4287,7 @@ const openSession = Effect.fnUntraced(function* (
     const { block } = node
     const names = shownPropsOf(block)
     if (block.class === "display") {
-      const asWritten: ReadonlyArray<string> = block.asWritten ?? []
+      const asWritten = templatedProps(block, "boilerplate")
       const showing = Object.fromEntries(
         Object.entries(propsIn(sent.props)).filter(([name]) => !asWritten.includes(name)),
       )
@@ -4300,8 +4302,9 @@ const openSession = Effect.fnUntraced(function* (
     sources: FillSources,
   ): Result.Result<Schema.Json, unknown> => {
     if (block.class === "display")
-      return Result.flatMap(fillProps(block.props, props, sources, block.asWritten), ({ value }) =>
-        sentProps(block, value),
+      return Result.flatMap(
+        fillProps(block.props, props, sources, templatedProps(block, "boilerplate")),
+        ({ value }) => sentProps(block, value),
       )
     const schema = viewPropsSchema(block)
     if (schema === undefined) return Result.fail("no struct to pick its shown props from")

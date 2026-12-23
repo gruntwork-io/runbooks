@@ -46,6 +46,7 @@ import {
   SHOWN_SHARED_PROPS,
   shownPropsOf,
   suggestsOf,
+  templatedProps,
 } from "@runbooks/blocks-core/registry"
 import {
   type BlockErrorCode,
@@ -2000,9 +2001,8 @@ class Parse {
           ? {}
           : withoutWrongScripts(block, readable, input)
         : input
-    const unfilled: ReadonlyArray<string> = block.class === "display" ? (block.asWritten ?? []) : []
-    const filled: ReadonlyArray<string> =
-      block.class === "task" ? (block.filledByRunbooks ?? []) : []
+    const unfilled = templatedProps(block, "boilerplate")
+    const filled = templatedProps(block, "runbooks")
     const inputs = new Map<string, WrittenInput>()
     const templates: FilledTemplate[] = []
     const read = new Set<string>()

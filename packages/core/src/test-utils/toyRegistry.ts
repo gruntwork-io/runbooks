@@ -121,12 +121,11 @@ const snippet = defineDisplay({
   class: "display",
   props: Schema.Struct({ file: Schema.optionalKey(Schema.String), text: Schema.String }),
   children: { kind: "fence", prop: "text" },
-  asWritten: ["text"],
+  templates: { file: "runbooks", text: "boilerplate" },
   references: {},
   viewData: {
     schema: RenderedFile,
     does: "fill in a template from the runbook and show the result",
-    templates: (p) => [p.file ?? "snippet.txt", p.text],
     read: (p, input) => renderedFile(p.file ?? "snippet.txt", p.text, input),
   },
 })
@@ -145,10 +144,10 @@ const render = defineTask({
     { kind: "text", markdown: view?.viewDrawn === true ? "Save the file above." : "Save this:" },
     { kind: "code", language: "text", code: p.template },
   ],
+  templates: { file: "boilerplate", template: "boilerplate" },
   viewData: {
     schema: RenderedFile,
     does: "fill in a template from the runbook and show the result",
-    templates: (p) => [p.file, p.template],
     read: (p, input) => renderedFile(p.file, p.template, input),
   },
 })
@@ -163,7 +162,7 @@ const gauge = defineDisplay({
     fill: Schema.optionalKey(Schema.String),
   }),
   children: { kind: "none" },
-  asWritten: [],
+  templates: {},
   references: {},
   viewData: {
     schema: Schema.Struct({ value: Schema.Number, text: Schema.String }),

@@ -12,6 +12,7 @@ import type {
   ScriptSource,
   Suggests,
   TaskBlock,
+  Templates,
   ViewData,
 } from "./contract.ts"
 import { MAX_CHOICE_KEY_CHARS, ONLY_MARKS_DONE } from "./contract.ts"
@@ -237,6 +238,34 @@ export function suggestsOf(block: AnyBlock, props: unknown): Suggests | undefine
   }
 }
 
+function templatesOf(block: AnyBlock): Templates<any> {
+  switch (block.class) {
+    case "display":
+    case "task":
+      return block.templates ?? {}
+    case "form":
+    case "credential":
+      return {}
+  }
+}
+
+/** Boilerplate's are kept as written, Runbooks' are filled in. */
+export const templatedProps = (
+  block: AnyBlock,
+  by: "boilerplate" | "runbooks",
+): ReadonlyArray<string> =>
+  Object.entries(templatesOf(block)).flatMap(([prop, filler]) => (filler === by ? [prop] : []))
+
+/** The texts of a block's props that Boilerplate, or Runbooks, fills in. */
+export const templateTexts = (
+  block: AnyBlock,
+  props: any,
+  by: "boilerplate" | "runbooks",
+): ReadonlyArray<string> =>
+  templatedProps(block, by).flatMap((prop) =>
+    typeof props[prop] === "string" ? [props[prop]] : [],
+  )
+
 export const viewDataOf = (block: AnyBlock): ViewData<any, unknown, any> | undefined =>
   block.class === "credential" ? undefined : block.viewData
 
@@ -322,12 +351,12 @@ function blockProblems(tag: string, block: AnyBlock): ReadonlyArray<string> {
     if ("prop" in block.children && block.children.prop === prop)
       problems.push(`${tag}: its children fill ${prop}, so it is not cosmetic`)
   }
-  if (block.class === "display")
-    for (const prop of block.asWritten ?? [])
-      if (block.shown?.markdown?.includes(prop) === true)
-        problems.push(
-          `${tag}: keeps ${prop} as written (asWritten), but draws it filled (markdown): name it in one`,
-        )
+  const drawn = [...shownPropsOf(block), ...markdownPropsOf(block)]
+  for (const prop of templatedProps(block, "boilerplate"))
+    if (drawn.includes(prop))
+      problems.push(
+        `${tag}: leaves ${prop} to Boilerplate (templates), but draws it filled (shown or messages): name it in one`,
+      )
   return problems
 }
 

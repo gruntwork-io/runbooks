@@ -229,12 +229,11 @@ const peek = defineDisplay({
   class: "display",
   props: Schema.Struct({ text: Schema.String }),
   children: { kind: "none" },
-  asWritten: ["text"],
+  templates: { text: "boilerplate" },
   references: {},
   viewData: {
     schema: Schema.Struct({ seen: Schema.String }),
     does: "show what it reads",
-    templates: (p) => [p.text],
     read: (_p, input: ViewInput) =>
       Effect.sync(() => {
         const seen: Record<string, unknown> = Object.fromEntries([

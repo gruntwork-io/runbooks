@@ -235,11 +235,11 @@ export const renderFile = (
       )
   })
 
+const templates = { template: "boilerplate", outputPath: "runbooks" } as const
+
 const viewData = {
   schema: RenderedFile,
   does: "fill in a template from the runbook and show the result",
-  filledTemplates: (p: DisplayProps | TaskProps) => [p.outputPath ?? DEFAULT_FILE],
-  templates: (p: DisplayProps | TaskProps) => [templateOf(p)],
   read: renderFile,
 }
 
@@ -249,7 +249,7 @@ export const templateInlinePreview = defineDisplay({
   class: "display",
   props: DisplayProps,
   children: { kind: "fence", prop: "template" },
-  asWritten: ["template"],
+  templates,
   references: {},
   viewData,
 })
@@ -386,7 +386,7 @@ export const templateInlineFile = defineTask({
   children: { kind: "fence", prop: "template" },
   references: { repository: "repository" },
   effects: ["files"],
-  filledByRunbooks: ["outputPath"],
+  templates,
   outputs: () => ({}),
   paths: (p) => ({
     output:

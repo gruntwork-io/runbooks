@@ -991,10 +991,6 @@ describe("what the compiler rejects", () => {
     expectTypeOf(Schema.Struct({ at: Schema.Date })).not.toExtend<
       ViewData<object, { readonly at: Date }, never>["schema"]
     >()
-    expectTypeOf<(p: object) => ReadonlyArray<string>>().toExtend<NonNullable<Of["templates"]>>()
-    expectTypeOf<() => Effect.Effect<ReadonlyArray<string>>>().not.toExtend<
-      NonNullable<Of["templates"]>
-    >()
   })
 
   it("a value a read of view data gets in clear, a secret it could hand every client", () => {
@@ -1008,22 +1004,32 @@ describe("what the compiler rejects", () => {
 
   it("a display with view data that does not name the props it keeps as written, if only as []", () => {
     type Props = { readonly text: string; readonly file: string }
-    type Base = Omit<DisplayBlock<Props>, "viewData" | "asWritten">
+    type Base = Omit<DisplayBlock<Props>, "viewData" | "templates">
     type Reads = Base & {
       readonly viewData: ViewData<Props, { readonly text: string }, never>
     }
     expectTypeOf<Reads>().not.toExtend<DisplayBlock<Props, { readonly text: string }>>()
-    expectTypeOf<Reads & { readonly asWritten: readonly [] }>().toExtend<
+    expectTypeOf<Reads & { readonly templates: {} }>().toExtend<
       DisplayBlock<Props, { readonly text: string }>
     >()
-    expectTypeOf<Reads & { readonly asWritten: readonly ["text"] }>().toExtend<
+    expectTypeOf<Reads & { readonly templates: { readonly text: "boilerplate" } }>().toExtend<
       DisplayBlock<Props, { readonly text: string }>
     >()
-    expectTypeOf<Reads & { readonly asWritten: readonly ["nope"] }>().not.toExtend<
+    expectTypeOf<Reads & { readonly templates: { readonly nope: "boilerplate" } }>().not.toExtend<
       DisplayBlock<Props, { readonly text: string }>
     >()
     expectTypeOf<Base>().toExtend<DisplayBlock<Props>>()
-    expectTypeOf<Base & { readonly asWritten: readonly ["text"] }>().toExtend<DisplayBlock<Props>>()
+    expectTypeOf<Base & { readonly templates: { readonly text: "boilerplate" } }>().toExtend<
+      DisplayBlock<Props>
+    >()
+  })
+
+  it("a template in a prop that does not hold text, or in a form", () => {
+    type Props = { readonly text: string; readonly count: number }
+    type Declared = NonNullable<TaskBlock<Props, never, never>["templates"]>
+    expectTypeOf<{ readonly text: "runbooks" }>().toExtend<Declared>()
+    expectTypeOf<{ readonly count: "runbooks" }>().not.toExtend<Declared>()
+    expectTypeOf<"templates">().not.toExtend<keyof FormBlock<Props>>()
   })
 
   it("a script in a prop that does not hold text", () => {

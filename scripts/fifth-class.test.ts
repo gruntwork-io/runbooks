@@ -39,6 +39,7 @@ const CHOICES = [
   ["blocks/core/registry.ts", "shownPropsOf"],
   ["blocks/core/registry.ts", "markdownPropsOf"],
   ["blocks/core/registry.ts", "cosmeticPropsOf"],
+  ["blocks/core/registry.ts", "templatesOf"],
   ["blocks/core/registry.ts", "providesOf"],
   ["blocks/core/registry.ts", "effectsOf"],
   ["blocks/core/registry.ts", "suggestsOf"],

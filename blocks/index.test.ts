@@ -15,6 +15,7 @@ import {
   rolesPropOf,
   staysDoneOf,
   suggestsOf,
+  templateTexts,
 } from "@runbooks/blocks-core/registry"
 import type { ConfiguredNode } from "@runbooks/core/document/document"
 import type { TreeNode } from "@runbooks/core/document/tree"
@@ -246,7 +247,6 @@ function givenFor(block: Holding, p: unknown, files: ReadonlyMap<string, string>
       return {
         ...common,
         fields: Effect.runSyncExit(block.fields(p, files)),
-        viewDataTemplates: block.viewData?.templates?.(p),
         viewValues: block.viewValues?.(p),
       }
     case "task":
@@ -257,7 +257,8 @@ function givenFor(block: Holding, p: unknown, files: ReadonlyMap<string, string>
         scripts: block.scripts?.sources(p),
         timeLimit: block.timeLimit?.(p),
         exclusive: block.exclusive?.(p),
-        viewDataTemplates: block.viewData?.templates?.(p),
+        rendered: templateTexts(block, p, "boilerplate"),
+        filled: templateTexts(block, p, "runbooks"),
         labels: labelsOf(block, p, new Map()),
         instruction: block.instruction(p, {
           values: new Map(),

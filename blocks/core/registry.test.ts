@@ -28,6 +28,9 @@ import {
   cosmeticPropsOf,
   markdownPropsOf,
   shownPropsOf,
+  type AnyBlock,
+  templatedProps,
+  templateTexts,
 } from "./registry.ts"
 
 class Clock extends Context.Service<Clock, { readonly now: Effect.Effect<number> }>()("Clock") {}
@@ -144,11 +147,10 @@ const echo = defineDisplay({
   props: Schema.Struct({ text: Schema.String }),
   children: none,
   references: {},
-  asWritten: ["text"],
+  templates: { text: "boilerplate" },
   viewData: {
     schema: Schema.Struct({ text: Schema.String }),
     does: "show its text",
-    templates: (p) => [p.text],
     read: (p) => Effect.succeed({ text: p.text }),
   },
 })
@@ -198,9 +200,6 @@ describe("the registry's types", () => {
 describe("viewDataOf", () => {
   it("gives a display, form or task block's view data, and none for a block that reads none", () => {
     expect(viewDataOf(lister)?.does).toBe("list the folders in its root folder")
-    expect(viewDataOf(echo)?.templates?.({ text: "{{ .inputs.name }}" })).toEqual([
-      "{{ .inputs.name }}",
-    ])
     expect(viewDataOf(note)).toBeUndefined()
     expect(viewDataOf(shell)).toBeUndefined()
   })
@@ -569,7 +568,7 @@ describe("registryProblems", () => {
     ])
   })
 
-  it("names a display that keeps a prop as written and draws it as markdown", () => {
+  it("names a display or a task that leaves a prop to Boilerplate and draws it filled", () => {
     const snippet = defineDisplay({
       name: "Snippet",
       since: "0.31.0",
@@ -578,21 +577,40 @@ describe("registryProblems", () => {
       children: none,
       references: {},
       shown: { markdown: ["title"] },
-      asWritten: ["text"],
+      templates: { text: "boilerplate" },
       viewData: {
         schema: Schema.Struct({ file: Schema.String, template: Schema.String }),
         does: "fill in a template from the runbook and show the result",
-        templates: (p) => [p.text],
         read: (p) => Effect.succeed({ file: "snippet.txt", template: p.text }),
       },
     })
+    const templates = { command: "boilerplate" } as const
     const broken = {
       Snippet: snippet,
       Both: { ...snippet, name: "Both", shown: { markdown: ["title", "text"] } },
+      Writes: { ...shell, name: "Writes", templates },
+      Says: { ...shell, name: "Says", templates, messages: { success: "command" } },
+      Shows: { ...shell, name: "Shows", templates, shown: { props: ["command"] } },
     } satisfies Registry
     expect(registryProblems(broken)).toEqual([
-      "Both: keeps text as written (asWritten), but draws it filled (markdown): name it in one",
+      "Both: leaves text to Boilerplate (templates), but draws it filled (shown or messages): name it in one",
+      "Says: leaves command to Boilerplate (templates), but draws it filled (shown or messages): name it in one",
+      "Shows: leaves command to Boilerplate (templates), but draws it filled (shown or messages): name it in one",
     ])
+  })
+
+  it("reads what fills each template from one map, so a change to it moves the prop and its text together", () => {
+    const { templates: _, ...plain } = echo
+    const props = { text: "{{ .inputs.name }}" }
+    const read = (block: AnyBlock) =>
+      (["boilerplate", "runbooks"] as const).map((by) => [
+        templatedProps(block, by),
+        templateTexts(block, props, by),
+      ])
+    const [named, texts, neither] = [["text"], [props.text], [[], []]]
+    expect(read(echo)).toEqual([[named, texts], neither])
+    expect(read({ ...plain, templates: { text: "runbooks" } })).toEqual([neither, [named, texts]])
+    expect(read(note)).toEqual([neither, neither])
   })
 
   it("takes a task's messages and its own title as shown and cosmetic, with no other line that says so", () => {

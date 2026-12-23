@@ -269,7 +269,7 @@ describe("a view map drawing from the props the engine sends", () => {
         props: Schema.Struct({}),
         children: { kind: "none" },
         references: {},
-        asWritten: [],
+        templates: {},
         viewData: {
           schema: Gauged,
           does: "read its gauge",

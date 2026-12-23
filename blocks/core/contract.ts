@@ -552,12 +552,12 @@ export interface ViewInput {
   readonly repository: Option.Option<RepositoryRef>
 }
 
+/** What fills in the `{{ }}` of each prop that is a template: Boilerplate, which renders the text as a file's, so no view draws it filled, or Runbooks, which puts each value in its place. View data waits for what they read. */
+export type Templates<P> = { readonly [K in StringPropOf<P>]?: "boilerplate" | "runbooks" }
+
 export interface ViewData<P, V, R> {
   readonly schema: Schema.Codec<V, Schema.Json>
   readonly does: string
-  readonly templates?: (p: P) => ReadonlyArray<string>
-  /** The texts Runbooks fills in itself, which `templates` leaves to Boilerplate. */
-  readonly filledTemplates?: (p: P) => ReadonlyArray<string>
   readonly read: (p: P, input: ViewInput) => Effect.Effect<V, never, R>
 }
 
@@ -609,11 +609,11 @@ export type DisplayBlock<P, V = never, R = never> = DisplayBase<P> & DisplayView
 type DisplayViewData<P, V, R> =
   | {
       readonly viewData?: never
-      readonly asWritten?: ReadonlyArray<StringPropOf<P>>
+      readonly templates?: Templates<P>
     }
   | {
       readonly viewData: ViewData<P, V, R>
-      readonly asWritten: ReadonlyArray<StringPropOf<P>>
+      readonly templates: Templates<P>
     }
 
 interface DisplayBase<P> extends Omit<BlockBase<P>, "references"> {
@@ -706,7 +706,7 @@ export interface TaskBlock<
   readonly timeLimit?: (p: P) => number | undefined
   readonly exclusive?: (p: P) => boolean
   readonly freshPath?: true
-  readonly filledByRunbooks?: ReadonlyArray<StringPropOf<P>>
+  readonly templates?: Templates<P>
   readonly run: (p: P, input: TaskInput<N, C, G>) => Stream.Stream<TaskEvent<K, F>, TaskError, R>
   readonly renderOutput?: "output" extends N
     ? (p: P, reads: TaskReads, into: string) => Effect.Effect<void, TaskError, R>
@@ -1072,8 +1072,6 @@ export const BEFORE_TRUST = {
   sourceFolders: true,
   checkResumed: false,
   ask: false,
-  templates: true,
-  filledTemplates: true,
   read: false,
   answer: false,
   viewValues: true,

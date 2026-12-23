@@ -24,7 +24,7 @@ const DECLARING = {
     references: {},
     effects: [],
     outputs: () => ({}),
-    filledByRunbooks: ["out"],
+    templates: { out: "runbooks" },
     run: () => Stream.empty,
     instruction: () => [],
   }),
