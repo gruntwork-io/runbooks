@@ -214,7 +214,7 @@ Nor are the files sign-in blocks write in `sessions/state`, such as [\<GoogleAut
 
 If Runbooks can't use the operating system's credential store, it can't encrypt a session's history, so it doesn't save any. A note at the top of the runbook says "Your progress isn't being saved". You can go on using the runbook, but what you do in it is forgotten when you close it, switch to another session or quit Runbooks. The session's directory and files are kept, and so is your trust in the runbook.
 
-What was saved before is kept, and comes back once Runbooks can use the store again. A block you run or change before then is the exception: it loses what was saved for it, and comes back as new.
+What was saved before is kept, and comes back once Runbooks can use the store again. A block you run or change before then is the exception: it loses what was saved for it, and comes back as new. What you choose inside a page that an [\<Iframe\>](/authoring/blocks/iframe/) embeds doesn't count as a change, so the value saved before comes back.
 
 To have your progress saved from the next start on:
 
