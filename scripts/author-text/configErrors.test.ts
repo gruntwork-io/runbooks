@@ -389,7 +389,7 @@ describe("a path in a cloned repository", () => {
 
 describe("cases that list no message", () => {
   it(`are no more than ${DROPPED_LIST} lists: an entry leaves with its case, and none joins`, () => {
-    shrinkOnly(LISTED_DROPPED, 296)
+    shrinkOnly(LISTED_DROPPED, 293)
   })
 
   it(`are each listed in ${DROPPED_LIST}, for each tag it names`, () => {

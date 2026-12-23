@@ -21,6 +21,7 @@ import {
   openingMethod,
   requestMethods,
 } from "@runbooks/core/credential/methodTab"
+import { isTemplateString } from "@runbooks/core/domain/boilerplate/templateString"
 import { AWS_REGIONS } from "./regions.ts"
 
 const AWS_NAMES = [
@@ -74,6 +75,15 @@ const LOOKS = {
 
 const US_EAST_1 = "us-east-1"
 
+const AccountId = Schema.String.check(
+  Schema.makeFilter((id: string) => {
+    const named = given(id)
+    return named === undefined || isTemplateString(id) || /^[0-9]{12}$/.test(named)
+      ? undefined
+      : "an AWS account ID is 12 digits, such as 111122223333"
+  }),
+)
+
 const AwsAuthProps = Schema.Struct({
   title: requiredTitle('name it, such as title="Sign in to AWS"'),
   ssoStartUrl: Schema.optionalKey(
@@ -85,7 +95,7 @@ const AwsAuthProps = Schema.Struct({
     Schema.String.annotate({ description: "Fills in the SSO tab's region.", default: US_EAST_1 }),
   ),
   ssoAccountId: Schema.optionalKey(
-    Schema.String.annotate({
+    AccountId.annotate({
       description:
         "With `ssoRoleName`, the account the block signs in to: it refuses credentials that can't reach it, and after an SSO sign-in it selects it without asking. Alone, it pins nothing.",
     }),

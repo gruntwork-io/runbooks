@@ -40,11 +40,8 @@ AwsAuth own defaultTab HTTPS titled
 AwsAuth own defaultTab httpTemplateLong titled
 AwsAuth own defaultTab httpTemplateMarked titled
 AwsAuth own ssoAccountId HTTPS titled
-AwsAuth own ssoAccountId http titled
 AwsAuth own ssoAccountId httpTemplateLong titled
 AwsAuth own ssoAccountId httpTemplateMarked titled
-AwsAuth own ssoAccountId long titled
-AwsAuth own ssoAccountId text titled
 AwsAuth own ssoRegion HTTPS titled
 AwsAuth own ssoRegion http titled
 AwsAuth own ssoRegion httpTemplateLong titled

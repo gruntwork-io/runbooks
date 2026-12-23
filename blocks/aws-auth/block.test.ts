@@ -992,49 +992,34 @@ describe("AwsAuth against the fake", () => {
     expect(found.credential).toMatchObject({ _tag: "Found", source: "env" })
   })
 
-  it("refuses an account pin that is not 12 digits, in the plugin's words, with keys and with an SSO sign-in", async () => {
-    const states = await trusted(
-      [
-        '<AwsAuth title="Sign in to AWS" id="keys" ssoAccountId="1234" ssoRoleName="Admin" />',
-        '<AwsAuth title="Sign in to AWS" id="sso" detectCredentials={false} ssoAccountId="not-an-account" ssoRoleName="Admin" />',
-      ].join("\n\n"),
-      (s) =>
-        Effect.gen(function* () {
-          const keys = yield* once(s, "keys", "SignedOut")
-          yield* once(s, "sso", "SignedOut")
-          yield* s.client.ActOnCredential({
-            session: s.session,
-            block: blockId("sso"),
-            action: {
-              _tag: "SignIn",
-              method: "sso",
-              fields: { ssoStartUrl: Redacted.make("https://fake.awsapps.example/start") },
-            },
-          })
-          const sso = yield* viewWhen(
+  it("refuses an account a form gives that isn't 12 digits, and pins nothing for a blank one", async () => {
+    const withAccount = (account: string) =>
+      trusted(
+        [
+          `<Form id="where">\n\`\`\`yaml\n- name: Account\n  type: string\n  default: "${account}"\n\`\`\`\n</Form>`,
+          '<AwsAuth title="Sign in to AWS" id="aws" inputsId="where" ssoAccountId="{{ .inputs.Account }}" ssoRoleName="Admin" />',
+        ].join("\n\n"),
+        (s) =>
+          viewWhen(
             s,
-            "sso",
+            "aws",
             asCredential,
-            (view) => view.credential?._tag === "SignedOut" && "lastError" in view.credential,
-          )
-          return { keys, sso }
-        }),
-      { AWS_ACCESS_KEY_ID: KEY_ID, AWS_SECRET_ACCESS_KEY: SECRET },
-    )
-    expect(states.keys.credential).toMatchObject({
-      lastError: {
-        kind: "invalidParams",
-        message:
-          'the account pin is invalid: "1234" is not an AWS account id: it should be 12 digits',
+            (view) =>
+              view.status._tag === "Failed" ||
+              view.credential?._tag === "Found" ||
+              (view.credential?._tag === "SignedOut" && "lastError" in view.credential),
+          ),
+        { AWS_ACCESS_KEY_ID: KEY_ID, AWS_SECRET_ACCESS_KEY: SECRET },
+      )
+    expect((await withAccount("1234")).status).toMatchObject({
+      _tag: "Failed",
+      error: {
+        _tag: "PropError",
+        prop: "ssoAccountId",
+        message: "is refused once filled: an AWS account ID is 12 digits, such as 111122223333",
       },
     })
-    expect(states.sso.credential).toMatchObject({
-      lastError: {
-        kind: "invalidParams",
-        message:
-          'the account pin is invalid: "not-an-account" is not an AWS account id: it should be 12 digits',
-      },
-    })
+    expect((await withAccount("  ")).credential).toMatchObject({ _tag: "Found", source: "env" })
   })
 
   it("is Ready with keys that have no role: found in the environment and confirmed, and signed in as a profile", async () => {
@@ -1347,6 +1332,43 @@ describe("AwsAuth against the fake", () => {
         'the `title` prop of <AwsAuth>: it holds no text: name it, such as title="Sign in to AWS"',
       ],
     ])
+  })
+
+  it("refuses an ssoAccountId that isn't 12 digits, and takes a blank, padded or form-read one", async () => {
+    const account = (id: string, pin: string) =>
+      `<AwsAuth title="t" id="${id}" inputsId="where" detectCredentials={false} ${pin} />`
+    const errors = await trusted(
+      [
+        account("alone", 'ssoAccountId="1111-2222-3333"'),
+        account("pinned", 'ssoAccountId="1111-2222-3333" ssoRoleName="Admin"'),
+        account("blank", 'ssoAccountId="  "'),
+        account("padded", 'ssoAccountId=" 111122223333 "'),
+        account("filled", 'ssoAccountId="{{ .inputs.Account }}"'),
+        '<Form id="where">\n```yaml\n- name: Account\n  type: string\n```\n</Form>',
+      ].join("\n\n"),
+      (s) =>
+        Effect.map(s.document(), ({ blocks }) =>
+          blocks.flatMap((block) =>
+            block._tag === "Misconfigured"
+              ? block.errors.map(({ code, location, message }) => ({
+                  code,
+                  line: location.span.start.line,
+                  prop: location.prop,
+                  message,
+                }))
+              : [],
+          ),
+        ),
+    )
+    expect(errors).toEqual(
+      [1, 3].map((line) => ({
+        code: "badProp",
+        line,
+        prop: "ssoAccountId",
+        message:
+          "the `ssoAccountId` prop of <AwsAuth>: an AWS account ID is 12 digits, such as 111122223333",
+      })),
+    )
   })
 
   it("fills its sign-in props from the form it reads, as of its latest Submit: each tab's region, and the account and role it selects after an SSO sign-in", async () => {
