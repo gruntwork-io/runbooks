@@ -3,7 +3,7 @@ import { Effect, Exit, Fiber, Schema } from "effect"
 import { type EngineClient, SavedSessionSummary, SessionId } from "@runbooks/core/protocol"
 import { type EngineBridge, makeEngineClient } from "../engine.ts"
 import { dies, fails, fakeMain } from "../fakeMain.ts"
-import { focusAfterDelete, groupByRunbook, scriptRunning } from "./savedSessions.ts"
+import { deleting, focusAfterDelete, groupByRunbook, scriptRunning } from "./savedSessions.ts"
 
 const rowOf = (
   name: string,
@@ -12,6 +12,42 @@ const rowOf = (
   session: Schema.decodeSync(SessionId)(name),
   runbookFound: true,
   ...fields,
+})
+
+describe("what a delete that stops halfway says", () => {
+  const target = { name: "calm-cedar", session: Schema.decodeSync(SessionId)("s1") }
+  const saidFor = (answer: unknown, platform: "darwin" | "win32") =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.flatMap(makeEngineClient(fakeMain(() => answer).bridge), (client) =>
+          deleting(client, target, platform),
+        ),
+      ),
+    ).then((said) => said?.message)
+  const rowKept = { _tag: "RowKept" }
+  const folderKept = {
+    _tag: "FolderKept",
+    path: "/data/sessions/state/s\u{202e}1",
+    message: "EACCES: permission denied,\nunlink",
+  }
+
+  it("says the session couldn't be deleted when its row is kept", async () => {
+    expect(await saidFor(rowKept, "darwin")).toBe(
+      "calm-cedar's files are in the Trash, but the session couldn't be deleted, so it is still listed. Delete it again.",
+    )
+    expect(await saidFor(rowKept, "win32")).toBe(
+      "calm-cedar's files are in the Recycle Bin, but the session couldn't be deleted, so it is still listed. Delete it again.",
+    )
+  })
+
+  it("names the folder kept and why, with each character a reader doesn't see as its code point", async () => {
+    expect(await saidFor(folderKept, "darwin")).toBe(
+      "calm-cedar's files are in the Trash, but its folder /data/sessions/state/s[U+202E]1, which may hold sign-in files, couldn't be deleted: EACCES: permission denied,[U+000A]unlink. The session is still listed. Delete it again.",
+    )
+    expect(await saidFor(folderKept, "win32")).toStartWith(
+      "calm-cedar's files are in the Recycle Bin, but its folder ",
+    )
+  })
 })
 
 describe("where the focus goes after a delete", () => {

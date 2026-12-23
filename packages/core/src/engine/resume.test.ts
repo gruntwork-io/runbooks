@@ -5562,6 +5562,84 @@ describe("retention", () => {
     expect(on.database.sessions()).toEqual([])
   })
 
+  const keepingState = (on: Machine): Machine => {
+    const files = testFileSystem(on.files, ["/rb"])
+    return {
+      ...on,
+      fileSystem: Layer.succeed(FileSystem, {
+        ...files,
+        rm: (folder, options) =>
+          folder.startsWith("/state/")
+            ? Effect.fail(new FileWriteError({ path: folder, cause: new Error("Device busy") }))
+            : files.rm(folder, options),
+      }),
+    }
+  }
+
+  const deleting = (on: Machine, id: string, trash: Layer.Layer<Trash>) =>
+    start(
+      on,
+      Effect.flatMap(Engine, (engine) => engine.deleteSavedSession({ session: decodeId(id) })),
+      { trash },
+    )
+
+  it("answers FolderKept when the state folder can't be deleted, and deletes it when asked again", async () => {
+    const on = machine(FORM)
+    const row = await leftAlone(on)
+    const trash = trashOn(on)
+    expect(await deleting(keepingState(on), row.id, trash.layer)).toEqual({
+      _tag: "FolderKept",
+      path: `/state/${row.id}`,
+      message: "Device busy",
+    })
+    expect(on.database.sessions().map(({ id }) => id)).toEqual([row.id])
+    expect(on.files[`/trash/${row.id}/repo/main.tf`]).toBe("terraform {}")
+    expect(await deleting(on, row.id, trash.layer)).toEqual({ _tag: "Deleted" })
+    expect(on.database.sessions()).toEqual([])
+    expect(on.files[`/state/${row.id}/cloud/token`]).toBeUndefined()
+  })
+
+  it("answers RowKept when the database can't delete the row, and deletes it when asked again", async () => {
+    const on = machine(FORM)
+    const row = await leftAlone(on)
+    const trash = trashOn(on)
+    on.database.failing.add("deleteSession")
+    expect(await deleting(on, row.id, trash.layer)).toEqual({ _tag: "RowKept" })
+    expect(on.database.sessions().map(({ id }) => id)).toEqual([row.id])
+    on.database.failing.clear()
+    expect(await deleting(on, row.id, trash.layer)).toEqual({ _tag: "Deleted" })
+    expect(on.database.sessions()).toEqual([])
+  })
+
+  it("logs what is left of an expired session at each step that fails, and tries at the next start", async () => {
+    const on = machine(FORM_AND_DEPLOY)
+    const row = await leftAlone(on)
+    await putSession(on, { ...row, usedAt: STALE })
+    const warnings: string[] = []
+    const heard = Logger.layer([
+      Logger.make(({ logLevel, message }) => {
+        if (logLevel === "Warn") warnings.push(String(message))
+      }),
+    ])
+    const startHeard = (from: Machine, refusing = false) =>
+      start({ ...from, fileSystem: Layer.merge(from.fileSystem, heard) }, Effect.void, {
+        trash: trashOn(on, refusing).layer,
+      })
+
+    await startHeard(on, true)
+    await startHeard(keepingState(on))
+    on.database.failing.add("deleteSession")
+    await startHeard(on)
+    expect(warnings).toEqual([
+      `Session ${row.id} was kept: its folder /work/${row.id} could not be moved to the trash: The trash is full.`,
+      `Session ${row.id} is still saved: its folder /state/${row.id} could not be deleted: Device busy`,
+      `Session ${row.id} is still saved, though its folders are gone. The session store could not deleteSession: disk error`,
+    ])
+    on.database.failing.clear()
+    await startHeard(on)
+    expect(on.database.sessions()).toEqual([])
+  })
+
   it("deletes no folder for a row whose id the engine did not make", async () => {
     const on = machine(FORM_AND_DEPLOY)
     await putSession(on, {

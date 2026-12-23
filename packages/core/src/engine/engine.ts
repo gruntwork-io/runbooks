@@ -150,6 +150,7 @@ import {
   type Session,
 } from "./session.ts"
 import {
+  logStoreError,
   problemOf,
   resumeOf,
   reviewedOf,
@@ -313,24 +314,50 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         const previews = yield* PreviewParser
         const trash = yield* Effect.serviceOption(Trash)
         const recents = yield* Effect.serviceOption(RecentSessions)
+        const whyOf = ({ cause }: { readonly cause: unknown }) =>
+          cause instanceof Error ? cause.message : String(cause)
         const dropFolders = (id: SessionId) =>
           Effect.gen(function* () {
             const working = path.join(workingFolders, id)
-            if (Option.isSome(trash)) yield* trash.value.move(working)
-            else yield* files.rm(working, { recursive: true, force: true })
-            yield* files.rm(path.join(stateFolders, id), { recursive: true, force: true })
-          }).pipe(
-            Effect.as(undefined),
-            Effect.catch((error) =>
-              Effect.succeed(
-                `its folder ${error.path} could not be ${error._tag === "TrashError" ? "moved to the trash" : "deleted"}: ${error.cause instanceof Error ? error.cause.message : String(error.cause)}`,
-              ),
-            ),
-          )
+            yield* Effect.gen(function* () {
+              if (Option.isSome(trash)) yield* trash.value.move(working)
+              else yield* files.rm(working, { recursive: true, force: true })
+            }).pipe(
+              Effect.mapError((error) => ({
+                _tag: "NotTrashed" as const,
+                message: `its folder ${error.path} could not be ${error._tag === "TrashError" ? "moved to the trash" : "deleted"}: ${whyOf(error)}`,
+              })),
+            )
+            const state = path.join(stateFolders, id)
+            yield* files.rm(state, { recursive: true, force: true }).pipe(
+              Effect.mapError((error) => ({
+                _tag: "FolderKept" as const,
+                path: state,
+                message: whyOf(error),
+              })),
+            )
+          })
         for (const expired of yield* store.expired) {
-          const kept = yield* dropFolders(expired)
-          if (kept === undefined) yield* store.forget(expired)
-          else yield* Effect.logWarning(`Session ${expired} was kept: ${kept}`)
+          yield* dropFolders(expired).pipe(
+            Effect.matchEffect({
+              onFailure: (kept) =>
+                Effect.logWarning(
+                  kept._tag === "NotTrashed"
+                    ? `Session ${expired} was kept: ${kept.message}`
+                    : `Session ${expired} is still saved: its folder ${kept.path} could not be deleted: ${kept.message}`,
+                ),
+              onSuccess: () =>
+                store
+                  .forget(expired)
+                  .pipe(
+                    Effect.catch((error) =>
+                      Effect.logWarning(
+                        `Session ${expired} is still saved, though its folders are gone. ${problemOf(error)}`,
+                      ),
+                    ),
+                  ),
+            }),
+          )
         }
         const systemTrust = yield* Effect.serviceOption(SystemTrust)
         const rereadTrust = Option.match(systemTrust, {
@@ -995,7 +1022,6 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               .reverse()
               .sort((a, b) => placeAtQuit(a) - placeAtQuit(b))
             const now = yield* Clock.currentTimeMillis
-            // Each save the database refuses waits for its lock, which would hold up the quit.
             let saves = true
             for (const [place, { session }] of open.entries())
               saves = yield* session.markUsed(now + open.length - place, saves)
@@ -1294,12 +1320,24 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                   if (!taken) return { _tag: "SessionOpen" } as const
                   const row = yield* store.find(session).pipe(Effect.mapError(sessionsUnreadable))
                   if (Option.isNone(row)) return yield* new UnknownSession({ session })
-                  const kept = yield* dropFolders(row.value.id)
-                  if (kept !== undefined)
-                    return { _tag: "NotTrashed", message: `The session was kept: ${kept}` } as const
-                  yield* store.forget(row.value.id)
-                  yield* recentsChanged
-                  return { _tag: "Deleted" } as const
+                  return yield* dropFolders(row.value.id).pipe(
+                    Effect.matchEffect({
+                      onFailure: (kept) =>
+                        Effect.succeed(
+                          kept._tag === "NotTrashed"
+                            ? { ...kept, message: `The session was kept: ${kept.message}` }
+                            : kept,
+                        ),
+                      onSuccess: () =>
+                        store.forget(row.value.id).pipe(
+                          Effect.andThen(recentsChanged),
+                          Effect.as({ _tag: "Deleted" } as const),
+                          Effect.catch((error) =>
+                            Effect.as(logStoreError(error), { _tag: "RowKept" } as const),
+                          ),
+                        ),
+                    }),
+                  )
                 }),
               (taken) => (taken ? release(session, "Deleting") : Effect.void),
             )

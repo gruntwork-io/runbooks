@@ -2157,7 +2157,7 @@
     @apply w-full rounded-md border border-input px-3 py-2 text-sm placeholder:text-muted-foreground focus:border-ring focus:ring-1 focus:ring-ring focus:outline-none;
   }
   .sessions-said {
-    @apply text-sm text-destructive;
+    @apply text-sm break-words text-destructive;
   }
   .sessions-groups {
     @apply max-h-[60vh] space-y-4 overflow-y-auto;

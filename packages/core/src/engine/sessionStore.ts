@@ -600,7 +600,6 @@ export interface SessionSaver {
   readonly untrust: Effect.Effect<void, SessionDatabaseError>
   readonly runbookChanged: (hash: ContentHash) => Effect.Effect<void>
   readonly finish: (at: number) => Effect.Effect<void, SessionDatabaseError>
-  /** A close after it keeps this time, whether or not it was saved now. */
   readonly markUsed: (at: number, save: boolean) => Effect.Effect<void, SessionDatabaseError>
   readonly close: (nextSequence: number) => Effect.Effect<void, SessionDatabaseError>
   readonly rename: (name: string) => Effect.Effect<void, SessionDatabaseError>
@@ -619,7 +618,7 @@ export interface SessionStoreShape {
     readonly launchedFrom?: Option.Option<string>
   }) => Effect.Effect<SessionSaver>
   readonly expired: Effect.Effect<ReadonlyArray<SessionId>>
-  readonly forget: (id: SessionId) => Effect.Effect<void>
+  readonly forget: (id: SessionId) => Effect.Effect<void, SessionDatabaseError>
   readonly namesTaken: (names: ReadonlyArray<string>) => Effect.Effect<ReadonlyArray<string>>
   readonly list: (
     limit: number,
@@ -899,7 +898,7 @@ const make = Effect.gen(function* () {
       } satisfies SessionSaver
     })
 
-  const forget = (id: string) => db.deleteSession(id).pipe(Effect.catch(logStoreError))
+  const forget = (id: string) => db.deleteSession(id)
 
   const expired = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis

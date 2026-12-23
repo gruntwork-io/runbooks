@@ -11,9 +11,11 @@ import type {
   SessionId,
   SessionsUnreadable,
   SessionSummary,
+  ShellPlatform,
 } from "@runbooks/core/protocol"
 import { markedInvisible, markedOneLine, scriptRunningIn } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
+import { hostPlatform } from "../system/pathCopying.ts"
 
 export interface RunbookSessions {
   readonly path: string
@@ -194,10 +196,12 @@ export const resetting = (engine: EngineClient, shown: Shown): Effect.Effect<Swi
 
 export const deleting = (
   engine: EngineClient,
-  target: SavedSessionSummary,
+  target: Pick<SavedSessionSummary, "session" | "name">,
+  platform: ShellPlatform = hostPlatform(),
 ): Effect.Effect<Said | undefined> => {
   const so = `, so ${target.name} was not deleted`
   const NOT_DELETED = failureLines(so)
+  const gone = `${target.name}'s files are in ${platform === "win32" ? "the Recycle Bin" : "the Trash"}`
   return engine.DeleteSavedSession({ session: target.session }).pipe(
     Effect.map((result) => {
       switch (result._tag) {
@@ -208,7 +212,15 @@ export const deleting = (
             `${target.name} is open, so it can't be deleted. Switch to another session first.`,
           )
         case "NotTrashed":
-          return said(result.message)
+          return said(markedInvisible(result.message))
+        case "FolderKept":
+          return said(
+            `${gone}, but its folder ${markedOneLine(result.path)}, which may hold sign-in files, couldn't be deleted: ${markedOneLine(result.message)}. The session is still listed. Delete it again.`,
+          )
+        case "RowKept":
+          return said(
+            `${gone}, but the session couldn't be deleted, so it is still listed. Delete it again.`,
+          )
       }
     }),
     Effect.catchTags({

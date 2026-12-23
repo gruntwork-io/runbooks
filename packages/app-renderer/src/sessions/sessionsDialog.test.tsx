@@ -933,6 +933,31 @@ describe("the keyboard in the Sessions dialog", () => {
     expect(within(dialog()).queryByRole("alert")).toBeNull()
   })
 
+  it.each([
+    ["its row", { _tag: "RowKept" }],
+    ["its state folder", { _tag: "FolderKept", path: "/data/state/s", message: "Device busy" }],
+  ])(
+    "keeps a session whose delete left %s listed, the keyboard on its bin, to be deleted again",
+    async (_, answer) => {
+      const deletion = later()
+      const { user, confirm, requests, main } = await opening({
+        DeleteSavedSession: () => deletion.promise,
+      })
+      const deletions: SessionId[] = []
+      requests.onSessionDeleted((session) => deletions.push(session))
+      await confirm("calm-cedar")
+      deletion.answer(answer)
+      await waitFor(() => expect(focused() === bin("calm-cedar")).toBe(true))
+      expect(within(dialog()).getByRole("alert").textContent).toContain("still listed")
+      expect(deletions).toEqual([])
+      await user.keyboard("{Escape}")
+      act(() => requests.switchSession())
+      await within(dialog()).findByText("calm-cedar")
+      await confirm("calm-cedar")
+      expect(asked(main, "DeleteSavedSession")).toHaveLength(2)
+    },
+  )
+
   it("keeps why a delete failed for the next opening when the dialog is closed at that moment", async () => {
     const deletion = later()
     const { user, confirm, open } = await opening({ DeleteSavedSession: () => deletion.promise })

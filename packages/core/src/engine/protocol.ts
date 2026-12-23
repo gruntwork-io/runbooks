@@ -1331,6 +1331,8 @@ export const DeleteResult = Schema.Union([
   Schema.TaggedStruct("Deleted", {}),
   Schema.TaggedStruct("SessionOpen", {}),
   Schema.TaggedStruct("NotTrashed", { message: Schema.String }),
+  Schema.TaggedStruct("FolderKept", { path: Schema.String, message: Schema.String }),
+  Schema.TaggedStruct("RowKept", {}),
 ])
 export type DeleteResult = typeof DeleteResult.Type
 

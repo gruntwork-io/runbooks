@@ -2607,7 +2607,6 @@ export interface Session {
   readonly instructionModeChanged: Effect.Effect<void>
   readonly outputs: () => Record<string, Record<string, OutputView>>
   readonly repositories: () => ReadonlyArray<RepositoryRef>
-  /** Waits for no command and no close of the session. Answers whether the next is worth saving. */
   readonly markUsed: (at: number, save: boolean) => Effect.Effect<boolean>
   readonly close: Effect.Effect<void>
   readonly closing: () => boolean
