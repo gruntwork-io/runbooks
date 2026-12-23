@@ -162,7 +162,7 @@ const RequiredRole = Schema.Struct({
 })
 
 /** The cloud names the plugin's cloud setting takes, each with az's own spelling, copied. */
-const CLOUDS = { public: "AzureCloud", usgovernment: "AzureUSGovernment" } as const
+export const CLOUDS = { public: "AzureCloud", usgovernment: "AzureUSGovernment" } as const
 
 type AzureCloud = keyof typeof CLOUDS
 

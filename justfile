@@ -51,9 +51,9 @@ check-plugin-schemas: _bun-install
 check-plugin-pins: _bun-install
     mise x bun -- bun scripts/plugins/lock.ts pins
 
-# Run the pinned plugins, for real but offline, through the credential contract tests
+# Run the pinned plugins, for real but offline, through the credential contract tests, and hold the fakes to them
 test-plugins: _bun-install fetch-plugins
-    RUNBOOKS_PINNED_PLUGINS=1 mise x bun -- bun test packages/platform-node/src/integration/credential/contract.test.ts packages/platform-node/src/integration/credential/pinned.test.ts
+    RUNBOOKS_PINNED_PLUGINS=1 mise x bun -- bun test packages/platform-node/src/integration/credential/contract.test.ts packages/platform-node/src/integration/credential/pinned.test.ts scripts/plugins/fakes.test.ts
 
 # macOS Finder can write a .DS_Store between readdir and rmdir, failing "Directory not empty".
 # Remove build artifacts

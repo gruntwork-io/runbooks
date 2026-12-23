@@ -1,5 +1,4 @@
 /** Refuses a bad value or a missing field as the aws plugin does, in its words, and answers describe as the plugin does. */
-import { Order } from "effect"
 import { type FakeIdentityInput, type FakeScript, shownName } from "@runbooks/core/credential/fake"
 import { debugQuoted, listed, quotedWithin } from "@runbooks/core/credential/rustDebug"
 
@@ -8,13 +7,10 @@ const MAX_LISTED_PROFILES = 10
 
 const quotedProfile = (name: string): string => quotedWithin(name, MAX_PROFILE_NAME_CHARS)
 
-/** The plugin's limit on a region name, copied. */
 const MAX_REGION_LENGTH = 32
 
-/** The plugin's length past which a refused value is only counted, copied. */
 const MAX_SHOWN_LENGTH = 20
 
-/** The plugin's Region::parse, copied: lower-case letters, digits and hyphens, a letter first, a digit last, and a hyphen inside. */
 const notARegion = (value: string): string | undefined => {
   if (
     value.length <= MAX_REGION_LENGTH &&
@@ -54,7 +50,6 @@ const settingChecks = (settings: { readonly [setting: string]: string }): string
   return problems.length === 0 ? undefined : problems.join("; ")
 }
 
-/** The plugin's prefix rule, copied: upper-case letters, digits and underscores, a letter first and an underscore last. */
 const sourcesCheck = (
   sources: ReadonlyArray<{
     readonly kind: string
@@ -76,7 +71,6 @@ const sourcesCheck = (
   return undefined
 }
 
-/** The plugin's account pin rule, copied: 12 digits; a refusal shows the first 32 characters. */
 const accountPinCheck = (id: string): string | undefined =>
   /^[0-9]{12}$/.test(id)
     ? undefined
@@ -87,23 +81,18 @@ const constraintsCheck = (
   pins: { readonly [level: string]: string },
   requirements: ReadonlyArray<unknown>,
 ): string | undefined => {
-  for (const [level, value] of Object.entries(pins).sort(
-    Order.mapInput(Order.String, ([name]) => name),
-  )) {
-    if (level === "account") {
-      const refused = accountPinCheck(value)
-      if (refused !== undefined) return refused
-    } else if (level === "role" && value === "") return "the role pin is empty"
-  }
+  // The role pin first, as the plugin reads them.
+  if (pins["role"] === "") return "the role pin is empty"
+  const account = pins["account"]
+  const refused = account === undefined ? undefined : accountPinCheck(account)
+  if (refused !== undefined) return refused
   return requirements.length === 0
     ? undefined
     : "AWS sign-in takes no requirements: remove them from the request"
 }
 
-/** The plugin's limit on an SSO Start URL, copied. */
 const MAX_START_URL_BYTES = 2048
 
-/** The plugin's SSO Start URL rule, copied: https:// and a host, within MAX_START_URL_BYTES, no Unicode white space. */
 const startUrlCheck = (value: string): string | undefined =>
   value.length > "https://".length &&
   value.startsWith("https://") &&

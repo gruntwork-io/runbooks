@@ -185,7 +185,6 @@ const NAMED_SOURCES = ["adc", "gcloud"] as const
 
 const DEFAULT_SOURCES = ["env", "adc"] as const
 
-/** The scopes the plugin asks for when a block requires none, copied, as fake.ts's are. */
 const DEFAULT_SCOPES = [
   "https://www.googleapis.com/auth/cloud-platform",
   "https://www.googleapis.com/auth/userinfo.email",

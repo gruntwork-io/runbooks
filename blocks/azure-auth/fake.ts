@@ -1,4 +1,3 @@
-/** The azure plugin's describe, copied: its methods, fields, levels, named source and requirement kind. */
 import {
   type FakeIdentityInput,
   type FakeIdentityValue,
@@ -8,6 +7,7 @@ import {
 } from "@runbooks/core/credential/fake"
 import { debugQuoted, listed, quotedWithin } from "@runbooks/core/credential/rustDebug"
 import { trimLikeRust } from "@runbooks/blocks-core/given"
+import { CLOUDS } from "./block.ts"
 
 export const CONTOSO = "00000000-0000-0000-0000-0000000c0501"
 export const FABRIKAM = "00000000-0000-0000-0000-0000000fab01"
@@ -71,7 +71,6 @@ const constraintsCheck = (
   ])
 }
 
-/** The plugin's check, copied: a named source but cli and an env prefix off its rule, refused together, in the order given. */
 const sourcesCheck = (
   sources: ReadonlyArray<{
     readonly kind: string
@@ -138,7 +137,6 @@ const fieldProblems = ({
   return refusalOf("signIn", problems)
 }
 
-/** Takes the keys of block.ts's CLOUDS, as written: the plugin's cloud setting. */
 const settingChecks = (settings: { readonly [setting: string]: string }): string | undefined => {
   const unknown = Object.keys(settings)
     .filter((name) => name !== "cloud")
@@ -147,7 +145,7 @@ const settingChecks = (settings: { readonly [setting: string]: string }): string
   if (unknown.length > 0)
     return `configure: Azure has no setting ${listed(unknown, ", ", MAX_LISTED_ITEMS)}: its only setting is cloud`
   const cloud = settings["cloud"]
-  return cloud === undefined || cloud === "public" || cloud === "usgovernment"
+  return cloud === undefined || Object.hasOwn(CLOUDS, cloud)
     ? undefined
     : `configure: settings.cloud must be public or usgovernment, not ${debugQuoted(shownName(cloud))}`
 }
@@ -291,7 +289,7 @@ export const AZURE_FAKE: FakeScript = {
     principal: "AZURE_PRINCIPAL_NAME",
     ...IDENTITY_NAMES,
   },
-  settings: { cloud: ["public", "usgovernment"] },
+  settings: { cloud: Object.keys(CLOUDS) },
   settingDefaults: { cloud: "public" },
   notSignedInWords: "This block isn't signed in to Azure. Sign in first.",
   settingChecks,

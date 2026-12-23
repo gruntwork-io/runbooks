@@ -1,4 +1,3 @@
-/** The google plugin's describe, copied: its methods, fields, level and named sources. */
 import { Order } from "effect"
 import {
   type DetectFailure,
@@ -35,7 +34,6 @@ const field = (name: string, label: string, secret = false) => ({
   secret,
 })
 
-/** The plugin's rule for a region or zone name, Compute Engine's, copied. */
 const NAME_RULE =
   "up to 63 lower case letters, digits and hyphens, starting with a letter and ending with a letter or digit"
 
@@ -84,7 +82,6 @@ const constraintsCheck = (
   return problems.length === 0 ? undefined : problems.join("; ")
 }
 
-/** The plugin's check, copied: an env prefix off its rule and a named source but adc and gcloud, refused together, in the order given. */
 const sourcesCheck = (
   sources: ReadonlyArray<{
     readonly kind: string
@@ -112,6 +109,24 @@ const regionCheck = (value: string): string | undefined => {
   return trimmed === "" || isName(trimmed)
     ? undefined
     : `The defaultRegion field must be empty or a Google Cloud region, such as us-central1: ${NAME_RULE}`
+}
+
+/** The plugin reads a service account's region, then its project, ahead of its key. */
+const serviceAccountProblems = ({
+  method,
+  fields,
+}: {
+  readonly method: string
+  readonly fields: { readonly [name: string]: string }
+}): string | undefined => {
+  if (method !== "service_account") return undefined
+  const project = fields["project"] ?? ""
+  return (
+    regionCheck(fields["defaultRegion"] ?? "") ??
+    (project === "" || isProjectId(project)
+      ? undefined
+      : "The project field must be a Google Cloud project ID, such as my-project-123456.")
+  )
 }
 
 const NO_CLIENT =
@@ -377,6 +392,7 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
   fieldNames: { defaultRegion: REGION_NAMES },
   fieldDefaults: { defaultRegion: { emptyAsksForNone: true } },
   fieldChecks: { defaultRegion: regionCheck },
+  fieldProblems: serviceAccountProblems,
   settingChecks,
   constraintsCheck,
   sourcesCheck,
