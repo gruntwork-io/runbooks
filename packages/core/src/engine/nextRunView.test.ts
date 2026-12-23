@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Fiber, Layer, Logger, Redacted, Schema, Stream } from "effect"
+import { Array as Arr, Effect, Fiber, Layer, Logger, Redacted, Schema, Stream } from "effect"
 import {
+  ONLY_MARKS_DONE,
   BlockId,
   defineForm,
   defineTask,
@@ -48,11 +49,16 @@ const shell = defineTask({
   children: { kind: "none" },
   references: {},
   runbookFiles: (p) => p.paths ?? [],
-  scripts: (p) => [
-    ...(p.command === undefined ? [] : [{ _tag: "Prop", prop: "command" } as const]),
-    ...(p.paths ?? []).map((path) => ({ _tag: "File", path }) as const),
-  ],
-  scriptLanguage: () => "bash",
+  scripts: {
+    sources: (p) => {
+      const sources = [
+        ...(p.command === undefined ? [] : [{ _tag: "Prop", prop: "command" } as const]),
+        ...(p.paths ?? []).map((path) => ({ _tag: "File", path }) as const),
+      ]
+      return Arr.isReadonlyArrayNonEmpty(sources) ? sources : ONLY_MARKS_DONE
+    },
+    language: () => "bash",
+  },
   effects: ["process"],
   outputs: () => ({}),
   run: () => Stream.empty,

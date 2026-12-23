@@ -337,20 +337,14 @@ describe("registryProblems", () => {
       ...shell,
       name: "Clone",
       paths: () => ({ target: { root: "working", path: "repo" } }),
-      repository: "target",
+      repository: { path: "target" },
     } satisfies TaskBlock<typeof ShellProps.Type, "at", Clock, "target">
     expect(providesOf(clone)).toEqual(["run", "repository"])
-    expect(providesOf({ ...clone, repository: undefined })).toEqual(["run"])
+    const { repository: _, ...unmade } = clone
+    expect(providesOf(unmade)).toEqual(["run"])
     expect(providesOf(shell)).toEqual(["run"])
     expectTypeOf<readonly ["run", "repository"]>().not.toExtend<typeof shell.provides>()
     expect(registryProblems({ Clone: clone, Shell: shell })).toEqual([])
-  })
-
-  it("names a task with an output that holds its repository's folder, and no repository", () => {
-    const lost = { ...shell, name: "Lost", repositoryOutput: "at" }
-    expect(registryProblems({ Lost: lost })).toEqual([
-      "Lost: names an output that holds its repository's folder (repositoryOutput), but makes no repository",
-    ])
   })
 
   it("gives each class what it gives, a task what it provides too", () => {
@@ -637,6 +631,19 @@ describe("registryProblems", () => {
       'Loud: a page\'s noun is lower-case words, as "chapter"',
       'Blank: a page\'s noun is lower-case words, as "chapter"',
       'Mixed: a page\'s noun is lower-case words, as "chapter"',
+    ])
+  })
+
+  it("names a task that reads its own form first and has none, and one that reads the PATH anew and starts no process", () => {
+    const broken = {
+      Note: note,
+      Fills: { ...shell, name: "Fills", inheritsFields: true },
+      Fresh: { ...shell, name: "Fresh", effects: [], freshPath: true },
+      Shell: { ...shell, freshPath: true },
+    } satisfies Registry
+    expect(registryProblems(broken)).toEqual([
+      "Fills: reads its own form first (inheritsFields), but has none (fields)",
+      "Fresh: reads the PATH anew for its run (freshPath), but starts no process (effects)",
     ])
   })
 

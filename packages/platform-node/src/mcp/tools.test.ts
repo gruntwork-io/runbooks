@@ -6,6 +6,7 @@ import {
 } from "@modelcontextprotocol/client"
 import { Deferred, Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import {
+  ONLY_MARKS_DONE,
   BlockId,
   CredentialError,
   defineTask,
@@ -130,7 +131,14 @@ const REGISTRY = {
       Object.fromEntries(
         (p.outputs ?? []).map((key) => [key, { sensitive: key.startsWith("secret") }]),
       ),
-    scripts: (p) => (p.path === undefined ? [] : [{ _tag: "File", path: p.path }]),
+    scripts: {
+      sources: (p) =>
+        p.path !== undefined
+          ? [{ _tag: "File", path: p.path }]
+          : p.command === undefined
+            ? ONLY_MARKS_DONE
+            : [{ _tag: "Prop", prop: "command" }],
+    },
     run: (p) => SCRIPTS[p.command ?? ""]?.() ?? Stream.empty,
   }),
   Script: defineTask({
@@ -888,6 +896,7 @@ describe("the MCP tools", () => {
         approval: run.structured?.result.approval,
         block: "greet",
         action: "run",
+        nextRunVersion: expect.any(String),
       })
       const claimed = await call(mcp, "run_block", { session, block: "greet", origin: "person" })
       expect(claimed.isError).toBe(true)

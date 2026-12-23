@@ -178,8 +178,7 @@ const scripted = defineTask({
   props: Schema.Struct({ command: Schema.String }),
   children: { kind: "none" },
   references: {},
-  scripts: () => [{ _tag: "Prop", prop: "command" } as const],
-  scriptLanguage: () => "bash",
+  scripts: { sources: () => [{ _tag: "Prop", prop: "command" }], language: () => "bash" },
   effects: ["process"],
   outputs: () => ({}),
   run: () => Stream.empty,
@@ -214,7 +213,7 @@ const cloner = defineTask({
   references: {},
   effects: ["files"],
   outputs: () => ({}),
-  repository: "repo",
+  repository: { path: "repo" },
   paths: (_props, values) => {
     const where = values.get("where")
     const value = where === undefined ? undefined : Redacted.value(where)

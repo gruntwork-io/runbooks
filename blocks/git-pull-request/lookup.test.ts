@@ -136,7 +136,7 @@ const checkout = defineTask({
   paths: (p) => ({
     target: { root: "working", path: p.url.split("/").at(-1) ?? "repo" },
   }),
-  repository: "target",
+  repository: { path: "target" },
   outsideState: true,
   run: () => Stream.make({ _tag: "CheckedOut" as const, branch: "trunk" }),
   instruction: () => [],

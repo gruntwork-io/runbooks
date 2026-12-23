@@ -42,6 +42,7 @@ import {
   type Resolved,
   resolveTag,
   rolesPropOf,
+  scriptSourcesOf,
   shownPropsOf,
   suggestsOf,
 } from "@runbooks/blocks-core/registry"
@@ -730,11 +731,9 @@ class Parse {
     )
     const scripts = blocks.filter(
       ({ block, props, index }) =>
-        block.class === "task" &&
-        block.scripts !== undefined &&
         !this.found.hasErrorIn(index) &&
         props !== undefined &&
-        block.scripts(props).length > 0 &&
+        scriptSourcesOf(block, props).length > 0 &&
         (this.envFromIds.get(index) ?? []).every((id) => others.has(id)),
     )
     for (const signIn of blocks) {
@@ -1978,10 +1977,7 @@ class Parse {
       }
     }
     const showWhen = this.showWhen(index, block, props, decodedShared, written, span)
-    const scripts =
-      block.class === "task" && readable !== undefined
-        ? (block.scripts?.(readable.props) ?? [])
-        : []
+    const scripts = readable === undefined ? [] : scriptSourcesOf(block, readable.props)
     if (scripts.length > 0) this.scriptBlocks.add(index)
     if (scripts.some((s) => s._tag === "File")) this.scriptReadsCopy = true
     const scriptProps = new Set(scripts.flatMap((s) => (s._tag === "Prop" ? [s.prop] : [])))
@@ -1999,7 +1995,7 @@ class Parse {
       block.class === "task" && block.scripts !== undefined
         ? readable === undefined
           ? {}
-          : withoutWrongScripts(block.scripts, readable, input)
+          : withoutWrongScripts(block, readable, input)
         : input
     const unfilled: ReadonlyArray<string> = block.class === "display" ? (block.asWritten ?? []) : []
     const filled: ReadonlyArray<string> =
@@ -2593,9 +2589,8 @@ class Parse {
     const listed = providers.filter(
       ({ block, readable }) =>
         block.class !== "task" ||
-        block.listsRepository === undefined ||
         readable === undefined ||
-        block.listsRepository(readable.props),
+        block.repository?.listed?.(readable.props) !== false,
     )
     return listed.length > 0 ? listed : providers
   }
@@ -2683,14 +2678,16 @@ function withoutWrongProps(
 }
 
 function withoutWrongScripts(
-  scripts: (props: unknown) => ReadonlyArray<{ readonly _tag: string; readonly prop?: string }>,
+  block: AnyBlock,
   { props, without }: ReadableProps,
   input: Readonly<Record<string, unknown>>,
 ): Readonly<Record<string, unknown>> {
   const known = props as Readonly<Record<string, unknown>>
   // A left-out prop is a script if the block names it one once it holds a string.
   const isScript = (prop: string): boolean =>
-    scripts({ ...known, [prop]: "" }).some((s) => s._tag === "Prop" && s.prop === prop)
+    scriptSourcesOf(block, { ...known, [prop]: "" }).some(
+      (s) => s._tag === "Prop" && s.prop === prop,
+    )
   return Object.fromEntries(
     Object.entries(input).filter(([prop]) => !without.has(prop) || !isScript(prop)),
   )
@@ -2767,8 +2764,9 @@ const isBlockElement = (node: MdxNode): boolean =>
 
 function blockFiles(block: AnyBlock, props: unknown): ReadonlyArray<RunbookPath> {
   const named = block.runbookFiles?.(props) ?? []
-  const scripts = block.class === "task" ? (block.scripts?.(props) ?? []) : []
-  const files = scripts.flatMap((source) => (source._tag === "File" ? [source.path] : []))
+  const files = scriptSourcesOf(block, props).flatMap((source) =>
+    source._tag === "File" ? [source.path] : [],
+  )
   return [...new Set([...named, ...files])]
 }
 

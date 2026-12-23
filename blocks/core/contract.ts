@@ -165,6 +165,21 @@ export type ScriptSource<P> =
   | { readonly _tag: "Prop"; readonly prop: StringPropOf<P> }
   | { readonly _tag: "File"; readonly path: RunbookPath }
 
+/** What `sources` gives for props that name no script: the run then only marks the block done, so a second one is refused until a reset. */
+export const ONLY_MARKS_DONE = "onlyMarksDone"
+
+export interface TaskScripts<P> {
+  readonly sources: (p: P) => Arr.NonEmptyReadonlyArray<ScriptSource<P>> | typeof ONLY_MARKS_DONE
+  readonly language?: (p: P, text: string) => string
+}
+
+export interface TaskRepository<P, N extends string, K extends string> {
+  readonly path: N
+  /** The output that holds its folder. */
+  readonly output?: K
+  readonly listed?: (p: P) => boolean
+}
+
 export const RunEnding = Schema.Literals(["success", "warn", "fail"])
 export type RunEnding = typeof RunEnding.Type
 
@@ -683,13 +698,10 @@ export interface TaskBlock<
     p: P,
     files: RunbookTexts,
   ) => Result.Result<ReadonlyArray<WrittenName<P>>, PropError>
-  readonly repository?: N
-  readonly repositoryOutput?: K
-  readonly listsRepository?: (p: P) => boolean
+  readonly repository?: TaskRepository<NoInfer<P>, N, K>
   readonly sourceFolders?: (p: P, files: RunbookTexts) => ReadonlyArray<SourceFolder>
   readonly question?: TaskQuestion<P, N, C, R>
-  readonly scripts?: (p: P) => ReadonlyArray<ScriptSource<P>>
-  readonly scriptLanguage?: (p: P, text: string) => string
+  readonly scripts?: TaskScripts<NoInfer<P>>
   readonly timeLimit?: (p: P) => number | undefined
   readonly exclusive?: (p: P) => boolean
   readonly freshPath?: true
@@ -703,7 +715,6 @@ export interface TaskBlock<
   readonly labels?: TaskLabelsOf<P>
   readonly finishesSession?: true
   readonly folds?: ReadonlyArray<TaskFold>
-  readonly staysDone?: (p: P) => boolean
   readonly checkResumed?: (
     p: P,
     resumed: ResumedRun,
@@ -1006,6 +1017,8 @@ type EachClass =
   | FormBlock<unknown>
   | TaskBlock<unknown, string, AskedServices, string>
   | TaskQuestion<unknown, string, string, AskedServices>
+  | TaskScripts<unknown>
+  | TaskRepository<unknown, string, string>
   | ViewData<unknown, unknown, AskedServices>
   | Lookup<unknown, AskedServices>
   | CredentialBlock<unknown>
@@ -1051,12 +1064,11 @@ export const BEFORE_TRUST = {
   fields: true,
   paths: true,
   writtenNames: true,
-  scripts: true,
-  scriptLanguage: true,
+  sources: true,
+  language: true,
   timeLimit: true,
   exclusive: true,
-  staysDone: true,
-  listsRepository: true,
+  listed: true,
   sourceFolders: true,
   checkResumed: false,
   ask: false,

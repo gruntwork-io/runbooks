@@ -175,7 +175,7 @@ const scripted = defineTask({
   references: {},
   effects: ["process"],
   outputs: () => ({}),
-  scripts: () => [{ _tag: "Prop", prop: "command" }],
+  scripts: { sources: () => [{ _tag: "Prop", prop: "command" }] },
   run: (_p, input) =>
     Stream.suspend(() => {
       ran.push(seenOf(input, input.env))

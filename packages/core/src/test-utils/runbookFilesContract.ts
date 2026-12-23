@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
 import { Effect, Layer } from "effect"
-import { defineTask } from "@runbooks/blocks-core/contract"
+import { ONLY_MARKS_DONE, defineTask } from "@runbooks/blocks-core/contract"
 import { configErrors } from "./configErrors.ts"
 import {
   readRunbookFolder,
@@ -62,7 +62,14 @@ const REGISTRY = {
   Sh: defineTask({
     ...TOY_REGISTRY.Run,
     name: "Sh",
-    scripts: (p) => (p.path === undefined ? [] : [{ _tag: "File", path: p.path }]),
+    scripts: {
+      sources: (p) =>
+        p.path !== undefined
+          ? [{ _tag: "File", path: p.path }]
+          : p.command === undefined
+            ? ONLY_MARKS_DONE
+            : [{ _tag: "Prop", prop: "command" }],
+    },
   }),
 }
 

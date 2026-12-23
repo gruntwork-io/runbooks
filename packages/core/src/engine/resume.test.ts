@@ -17,6 +17,7 @@ import {
 } from "effect"
 import { TestClock } from "effect/testing"
 import {
+  ONLY_MARKS_DONE,
   BlockId,
   CredentialError,
   CredentialErrorKind,
@@ -310,7 +311,11 @@ const REGISTRY = {
   Branched: branched,
   Switches: switches,
   FailsOnBranch: failsOnBranch,
-  Unlisted: defineTask({ ...TOY_REGISTRY.Clone, name: "Unlisted", listsRepository: () => false }),
+  Unlisted: defineTask({
+    ...TOY_REGISTRY.Clone,
+    name: "Unlisted",
+    repository: { path: "target", listed: () => false },
+  }),
   Echo: echoes,
   Run: run,
   Script: defineTask({
@@ -699,9 +704,11 @@ describe("resuming a session", () => {
       ...REGISTRY,
       Run: defineTask({
         ...run,
-        scripts: (p) =>
-          p.command === undefined ? [] : [{ _tag: "Prop", prop: "command" } as const],
-        scriptLanguage: () => "bash",
+        scripts: {
+          sources: (p) =>
+            p.command === undefined ? ONLY_MARKS_DONE : [{ _tag: "Prop", prop: "command" }],
+          language: () => "bash",
+        },
       }),
     }
     const first = await start(

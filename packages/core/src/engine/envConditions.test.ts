@@ -1,6 +1,11 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Layer, Redacted, Schema, Stream } from "effect"
-import { BlockId, defineTask, type TaskEvent } from "@runbooks/blocks-core/contract"
+import {
+  ONLY_MARKS_DONE,
+  BlockId,
+  defineTask,
+  type TaskEvent,
+} from "@runbooks/blocks-core/contract"
 import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
 import { FileSystem } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
@@ -28,9 +33,13 @@ const recording = (name: string, scripted: boolean) =>
     references: {},
     ...(scripted
       ? {
-          scripts: (p: { readonly command?: string }) =>
-            p.command === undefined ? [] : [{ _tag: "Prop", prop: "command" } as const],
-          scriptLanguage: () => "bash" as const,
+          scripts: {
+            sources: (p: { readonly command?: string }) =>
+              p.command === undefined
+                ? ONLY_MARKS_DONE
+                : ([{ _tag: "Prop", prop: "command" }] as const),
+            language: () => "bash" as const,
+          },
         }
       : {}),
     provides: ["env"],

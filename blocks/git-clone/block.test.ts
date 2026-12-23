@@ -695,7 +695,7 @@ describe("GitClone's props", () => {
 
   it("makes its repository in a folder it names, as the registry asks", () => {
     expect(registryProblems(REGISTRY)).toEqual([])
-    expect(gitClone.repository).toBe("clone")
+    expect(gitClone.repository?.path).toBe("clone")
     expect(gitClone.effects).not.toContain("push")
   })
 })

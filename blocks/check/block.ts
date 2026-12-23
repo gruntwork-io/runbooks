@@ -1,14 +1,13 @@
 import { Schema } from "effect"
-import { defineTask, type ScriptSource } from "@runbooks/blocks-core/contract"
+import { defineTask } from "@runbooks/blocks-core/contract"
 import {
   declaredOutputs,
   oneScript,
   runScript,
   SCRIPT_FILE_NOUN,
   scriptInstruction,
-  scriptLanguage,
   scriptProps,
-  scriptSources,
+  scripts,
   scriptTimeLimit,
 } from "@runbooks/core/domain/exec/scriptTask"
 
@@ -50,8 +49,7 @@ export const check = defineTask({
   children: { kind: "markdown" },
   references: { repository: "repository" },
   runbookFileNoun: SCRIPT_FILE_NOUN,
-  scripts: (p: CheckProps): ReadonlyArray<ScriptSource<CheckProps>> => scriptSources(p),
-  scriptLanguage: (_p, script) => scriptLanguage(script),
+  scripts,
   timeLimit: scriptTimeLimit,
   exclusive: (p) => p.exclusive === true,
   provides: ["env"],

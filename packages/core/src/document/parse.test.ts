@@ -2,6 +2,7 @@ import { describe, expect, it, spyOn } from "bun:test"
 import { createHash } from "node:crypto"
 import { Effect, Result, Schema, Stream } from "effect"
 import {
+  ONLY_MARKS_DONE,
   type Alias,
   BlockId,
   defineCredential,
@@ -902,8 +903,7 @@ describe("parseRunbook", () => {
         effects: [],
         outputs: () => ({}),
         paths: () => ({ target: { root: "working", path: "repo" } }),
-        repository: "target",
-        listsRepository: (p) => p.hidden !== true,
+        repository: { path: "target", listed: (p) => p.hidden !== true },
         run: () => Stream.empty,
         instruction: () => [],
       })
@@ -917,7 +917,7 @@ describe("parseRunbook", () => {
         effects: [],
         outputs: () => ({}),
         paths: () => ({ target: { root: "working", path: "copy" } }),
-        repository: "target",
+        repository: { path: "target" },
         run: () => Stream.empty,
         instruction: () => [],
       })
@@ -1779,12 +1779,14 @@ describe("parseRunbook", () => {
       Sh: defineTask({
         ...TOY_REGISTRY.Run,
         name: "Sh",
-        scripts: (p) =>
-          p.command !== undefined
-            ? [{ _tag: "Prop", prop: "command" }]
-            : p.path !== undefined
-              ? [{ _tag: "File", path: p.path }]
-              : [],
+        scripts: {
+          sources: (p) =>
+            p.command !== undefined
+              ? [{ _tag: "Prop", prop: "command" }]
+              : p.path !== undefined
+                ? [{ _tag: "File", path: p.path }]
+                : ONLY_MARKS_DONE,
+        },
       }),
     }
     const found = (text: string, path = "scripts/use.sh"): FileFact => ({

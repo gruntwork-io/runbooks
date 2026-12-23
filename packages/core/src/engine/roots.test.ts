@@ -44,7 +44,7 @@ const Hollow = defineTask({
   references: {},
   effects: [],
   outputs: () => ({}),
-  repository: "target",
+  repository: { path: "target" },
   run: () => Stream.empty,
   instruction: () => [],
 })

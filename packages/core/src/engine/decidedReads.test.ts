@@ -1,6 +1,11 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
-import { BlockId, defineTask, type TaskEvent } from "@runbooks/blocks-core/contract"
+import {
+  ONLY_MARKS_DONE,
+  BlockId,
+  defineTask,
+  type TaskEvent,
+} from "@runbooks/blocks-core/contract"
 import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
 import type {
   CredentialEnv,
@@ -37,9 +42,11 @@ const shell = defineTask({
   props: Schema.Struct({ command: Schema.optionalKey(Schema.String) }),
   children: { kind: "none" },
   references: {},
-  scripts: (p: { readonly command?: string }) =>
-    p.command === undefined ? [] : [{ _tag: "Prop", prop: "command" } as const],
-  scriptLanguage: () => "bash" as const,
+  scripts: {
+    sources: (p: { readonly command?: string }) =>
+      p.command === undefined ? ONLY_MARKS_DONE : ([{ _tag: "Prop", prop: "command" }] as const),
+    language: () => "bash" as const,
+  },
   provides: ["env"],
   effects: ["process"],
   outputs: () => ({}),

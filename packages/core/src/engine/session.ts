@@ -81,7 +81,9 @@ import {
   lookupOf,
   markdownPropsOf,
   type Registry,
+  scriptSourcesOf,
   shownPropsOf,
+  staysDoneOf,
   viewDataOf,
   viewPropsSchema,
 } from "@runbooks/blocks-core/registry"
@@ -1571,25 +1573,25 @@ function heldScriptFiles(
   node: ConfiguredNode<"task">,
   files: RunbookTexts,
 ): ReadonlyArray<HeldScriptFile> {
-  if (node.block.scripts === undefined) return []
-  return node.block.scripts(node.props).flatMap((source): ReadonlyArray<HeldScriptFile> => {
-    if (source._tag !== "File") return []
-    const text = files.get(source.path)
-    return text === undefined ? [] : [{ path: source.path, text }]
-  })
+  return scriptSourcesOf(node.block, node.props).flatMap(
+    (source): ReadonlyArray<HeldScriptFile> => {
+      if (source._tag !== "File") return []
+      const text = files.get(source.path)
+      return text === undefined ? [] : [{ path: source.path, text }]
+    },
+  )
 }
 
 function scriptLanguageOf(node: ConfiguredNode<"task">, text: string): string {
-  return node.block.scriptLanguage?.(node.props, text) ?? "text"
+  return node.block.scripts?.language?.(node.props, text) ?? "text"
 }
 
 function nextRunScriptsOf(
   node: ConfiguredNode<"task">,
   files: RunbookTexts,
 ): ReadonlyArray<NextRunScript> {
-  if (node.block.scripts === undefined) return []
   const props: Readonly<Record<string, unknown>> = propsRecord(node.props)
-  return node.block.scripts(node.props).flatMap((source): ReadonlyArray<NextRunScript> => {
+  return scriptSourcesOf(node.block, node.props).flatMap((source): ReadonlyArray<NextRunScript> => {
     const text = source._tag === "File" ? files.get(source.path) : props[source.prop]
     return typeof text === "string"
       ? [nextRunScript(source, text, scriptLanguageOf(node, text))]
@@ -1966,8 +1968,8 @@ function runnableOf(node: BlockNode): Option.Option<Runnable> {
     node,
     outputs: block.outputs(props),
     exclusive: block.exclusive?.(props) ?? false,
-    staysDone: block.staysDone?.(props) ?? false,
-    listsRepository: block.listsRepository?.(props) ?? true,
+    staysDone: staysDoneOf(block, props),
+    listsRepository: block.repository?.listed?.(props) ?? true,
     runsCommands: block.effects.includes("process"),
   })
 }
@@ -5635,7 +5637,11 @@ const openSession = Effect.fnUntraced(function* (
                   : sensitiveNameRefusal(slot, asked.block, asked.props, asked.reads)
               if (refused !== undefined) return yield* refused
               const folder = yield* Scope.provide(runner.makeRenderFolder(rendersFolder), held)
-              const paths = yield* runner.resolve(asked.at, asked.named, asked.block.repository)
+              const paths = yield* runner.resolve(
+                asked.at,
+                asked.named,
+                asked.block.repository?.path,
+              )
               const output = yield* outputOf(paths)
               yield* runner.renderOutput(asked.block, asked.props, asked.reads, folder)
               const owned = ownedIn(asked.written, output)
@@ -6251,7 +6257,7 @@ const openSession = Effect.fnUntraced(function* (
         runner.resolve(
           { roots, repository: repositoryFor(slot) },
           block.paths?.(props, values) ?? {},
-          block.repository,
+          block.repository?.path,
         ),
       )
       if (Option.isNone(resolved)) return Option.none<Met>()
@@ -6801,9 +6807,9 @@ const openSession = Effect.fnUntraced(function* (
           })
         const gitCredential = yield* gitCredentialFor(run.slot)
         const named = block.paths?.(props, reads.values) ?? {}
-        const paths = yield* runner.resolve(at, named, block.repository)
+        const paths = yield* runner.resolve(at, named, block.repository?.path)
         if (block.repository !== undefined && run.state._tag === "Running")
-          run.state.repository = Option.fromUndefinedOr(paths[block.repository])
+          run.state.repository = Option.fromUndefinedOr(paths[block.repository.path])
         const files = block.effects.includes("process")
           ? yield* Scope.provide(runner.makeRunFiles, held)
           : undefined

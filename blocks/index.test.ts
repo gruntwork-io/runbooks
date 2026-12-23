@@ -12,6 +12,7 @@ import {
   folderOf,
   isAlias,
   registryProblems,
+  staysDoneOf,
   suggestsOf,
 } from "@runbooks/blocks-core/registry"
 import type { ConfiguredNode } from "@runbooks/core/document/document"
@@ -252,7 +253,7 @@ function givenFor(block: Holding, p: unknown, files: ReadonlyMap<string, string>
         ...common,
         fields: block.fields === undefined ? undefined : Effect.runSyncExit(block.fields(p, files)),
         paths: block.paths?.(p, new Map()),
-        scripts: block.scripts?.(p),
+        scripts: block.scripts?.sources(p),
         timeLimit: block.timeLimit?.(p),
         exclusive: block.exclusive?.(p),
         viewDataTemplates: block.viewData?.templates?.(p),
@@ -282,7 +283,7 @@ describe("every task a pass leaves done", () => {
   it("names the words of its reset, for each task in each block's testdata", async () => {
     const seen = new Set<string>()
     for (const { runbook, node, block } of await testdataBlocks()) {
-      if (block.class !== "task" || block.staysDone?.(node.props) !== true) continue
+      if (block.class !== "task" || !staysDoneOf(block, node.props)) continue
       seen.add(`${runbook}: ${node.tag} ${node.id}`)
       const reset = labelsOf(block, node.props, new Map())?.reset
       expect(reset?.trim() ?? "", `${runbook}: ${node.tag} ${node.id}`).not.toBe("")

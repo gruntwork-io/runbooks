@@ -1,8 +1,8 @@
 import { describe, expect, it, spyOn } from "bun:test"
 import { createHash } from "node:crypto"
-import { Effect, Schema, Stream } from "effect"
+import { Array as Arr, Effect, Schema, Stream } from "effect"
 import { RE2JS } from "re2js"
-import { defineTask, RunbookPath } from "@runbooks/blocks-core/contract"
+import { ONLY_MARKS_DONE, defineTask, RunbookPath } from "@runbooks/blocks-core/contract"
 import { goRegexRule } from "../domain/boilerplate/goRegex.ts"
 import { FileNotFoundError } from "../errors/index.ts"
 import { FileSystem } from "../services/FileSystem.ts"
@@ -735,7 +735,12 @@ const pathsToy = (
     children: { kind: "none" },
     references: {},
     runbookFiles: named,
-    scripts: (p) => runs(p).map((path) => ({ _tag: "File", path }) as const),
+    scripts: {
+      sources: (p) => {
+        const files = runs(p).map((path) => ({ _tag: "File", path }) as const)
+        return Arr.isReadonlyArrayNonEmpty(files) ? files : ONLY_MARKS_DONE
+      },
+    },
     effects: ["process"],
     outputs: () => ({}),
     run: () => Stream.empty,

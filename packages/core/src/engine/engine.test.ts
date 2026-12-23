@@ -12,6 +12,7 @@ import {
   Stream,
 } from "effect"
 import {
+  ONLY_MARKS_DONE,
   BlockId,
   type BlockClass,
   defineForm,
@@ -140,7 +141,14 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       finishesSession: true,
       timeLimit: (p) => (p.shell === "timed" ? 20 : undefined),
     }),
-    Kept: defineTask({ ...scripted, name: "Kept", staysDone: (p) => p.shell !== "again" }),
+    Kept: defineTask({
+      ...scripted,
+      name: "Kept",
+      scripts: {
+        sources: (p) =>
+          p.shell === "again" ? [{ _tag: "Prop", prop: "command" }] : ONLY_MARKS_DONE,
+      },
+    }),
     Show: defineTask({
       ...scripted,
       name: "Show",
@@ -179,7 +187,7 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
           ),
       },
     }),
-    KeptAsk: defineTask({ ...ask, name: "KeptAsk", staysDone: () => true }),
+    KeptAsk: defineTask({ ...ask, name: "KeptAsk", scripts: { sources: () => ONLY_MARKS_DONE } }),
     Steps: defineTask({
       name: "Steps",
       since: "0.1.0",

@@ -17,6 +17,7 @@ import {
   defineTask,
   endWithExitCode,
   labelsOf,
+  ONLY_MARKS_DONE,
   LookupBadRequest,
   LookupFailed,
   MAX_CHECKED_TARGETS,
@@ -323,6 +324,19 @@ describe("what the compiler rejects", () => {
     expectTypeOf<"provides">().not.toExtend<keyof FormBlock<object>>()
   })
 
+  it("a task whose scripts can be none, with no word for what its run then does", () => {
+    type Sources = NonNullable<TaskBlock<object, never, never>["scripts"]>["sources"]
+    expectTypeOf<() => []>().not.toExtend<Sources>()
+    expectTypeOf<() => typeof ONLY_MARKS_DONE>().toExtend<Sources>()
+  })
+
+  it("a repository's folder output with no repository to hold it", () => {
+    type Repository = NonNullable<TaskBlock<object, "at", never, "target">["repository"]>
+    expectTypeOf<{ readonly output: "at" }>().not.toExtend<Repository>()
+    expectTypeOf<{ readonly path: "target"; readonly output: "at" }>().toExtend<Repository>()
+    expectTypeOf<"repositoryOutput">().not.toExtend<keyof TaskBlock<object, "at", never>>()
+  })
+
   it("a prop that is a runbook file's path, in a block that never says it reads the file", () => {
     const OnePath = Schema.Struct({ path: RunbookPath })
     const WithPath = Schema.Struct({ path: Schema.optionalKey(RunbookPath) })
@@ -405,7 +419,9 @@ describe("what the compiler rejects", () => {
     const scripted = defineTask({
       ...runs,
       props: WithPath,
-      scripts: (p) => pathOf(p).map((path) => ({ _tag: "File" as const, path })),
+      scripts: {
+        sources: (p) => (p.path === undefined ? ONLY_MARKS_DONE : [{ _tag: "File", path: p.path }]),
+      },
     })
     expect(scripted.name).toBe("Runs")
   })
@@ -499,7 +515,7 @@ describe("what the compiler rejects", () => {
       effects: ["repository"],
       outputs: () => ({}),
       paths: () => ({ target: { root: "working", path: "repo" } }),
-      repository: "target",
+      repository: { path: "target" },
       run: () => Stream.empty,
       instruction: (p) => [{ kind: "code", language: "bash", code: `git clone ${p.url} repo` }],
     })

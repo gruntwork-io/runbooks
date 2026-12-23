@@ -9,11 +9,12 @@ import type {
   FormBlock,
   Lookup,
   MachineEffect,
+  ScriptSource,
   Suggests,
   TaskBlock,
   ViewData,
 } from "./contract.ts"
-import { MAX_CHOICE_KEY_CHARS } from "./contract.ts"
+import { MAX_CHOICE_KEY_CHARS, ONLY_MARKS_DONE } from "./contract.ts"
 
 export type AnyBlock =
   | DisplayBlock<any, any, any>
@@ -166,7 +167,7 @@ export const findingsSchemaOf = (block: AnyBlock): Schema.Codec<unknown, unknown
   block.class === "task" ? block.findings : undefined
 
 export const repositoryOutputOf = (block: AnyBlock): string | undefined =>
-  block.class === "task" ? block.repositoryOutput : undefined
+  block.class === "task" ? block.repository?.output : undefined
 
 export function providesOf(block: AnyBlock): ReadonlyArray<Capability> {
   switch (block.class) {
@@ -212,6 +213,16 @@ export function suggestsOf(block: AnyBlock, props: unknown): Suggests | undefine
 export const viewDataOf = (block: AnyBlock): ViewData<any, unknown, any> | undefined =>
   block.class === "credential" ? undefined : block.viewData
 
+/** Every reader of a task's scripts but the one that asks whether it stays done calls this. */
+export function scriptSourcesOf(block: AnyBlock, props: unknown): ReadonlyArray<ScriptSource<any>> {
+  if (block.class !== "task" || block.scripts === undefined) return []
+  const sources = block.scripts.sources(props)
+  return sources === ONLY_MARKS_DONE ? [] : sources
+}
+
+export const staysDoneOf = (block: AnyBlock, props: unknown): boolean =>
+  block.class === "task" && block.scripts?.sources(props) === ONLY_MARKS_DONE
+
 export const lookupOf = (block: AnyBlock): Lookup<any, any> | undefined =>
   block.class === "task" ? block.lookup : undefined
 
@@ -233,9 +244,11 @@ function blockProblems(tag: string, block: AnyBlock): ReadonlyArray<string> {
     if (!/^[a-z]+(?: [a-z]+)*$/.test(block.page.noun))
       problems.push(`${tag}: a page's noun is lower-case words, as "chapter"`)
   } else if (block.class === "task") {
-    if (block.repositoryOutput !== undefined && block.repository === undefined)
+    if (block.inheritsFields === true && block.fields === undefined)
+      problems.push(`${tag}: reads its own form first (inheritsFields), but has none (fields)`)
+    if (block.freshPath === true && !block.effects.includes("process"))
       problems.push(
-        `${tag}: names an output that holds its repository's folder (repositoryOutput), but makes no repository`,
+        `${tag}: reads the PATH anew for its run (freshPath), but starts no process (effects)`,
       )
     const keys = (block.question?.choices ?? []).map((choice) => choice.key)
     for (const twice of new Set(keys.filter((key, i) => keys.indexOf(key) !== i)))

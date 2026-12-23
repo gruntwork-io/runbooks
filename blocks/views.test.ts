@@ -396,6 +396,24 @@ describe("the app's view map", () => {
     expect(drawn.sort()).toEqual([...display, ...others.map(([tag]) => tag)].sort())
   })
 
+  it("has a view, and findings to draw, for each task whose form folds away once it is done", () => {
+    const folding = Object.keys(registry).filter((tag) =>
+      blocksOf(registry, tag).some(
+        (block) => block.class === "task" && block.folds?.includes("form") === true,
+      ),
+    )
+    expect(folding.length).toBeGreaterThan(0)
+    const unseen = folding.filter((tag) => {
+      const [block] = blocksOf(registry, tag)
+      return (
+        block?.class !== "task" ||
+        block.findings === undefined ||
+        !Object.keys(ownViews).some((name) => blocksOf(registry, name)[0] === block)
+      )
+    })
+    expect(unseen).toEqual([])
+  })
+
   it("draws each line of views.ts: each names a block in the registry, not an alias or a tag it lacks", () => {
     const strays = Object.keys(ownViews).filter((tag) => {
       const entry = Object.hasOwn(registry, tag) ? (registry as Registry)[tag] : undefined

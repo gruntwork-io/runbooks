@@ -1,14 +1,13 @@
 import { Schema, Stream } from "effect"
-import { defineTask, requiredTitle, type ScriptSource } from "@runbooks/blocks-core/contract"
+import { defineTask, requiredTitle } from "@runbooks/blocks-core/contract"
 import {
   declaredOutputs,
   runScript,
   SCRIPT_FILE_NOUN,
   scriptInstruction,
-  scriptLanguage,
   scriptProps,
   type ScriptProps,
-  scriptSources,
+  scripts,
   scriptTimeLimit,
 } from "@runbooks/core/domain/exec/scriptTask"
 
@@ -59,8 +58,7 @@ export const finish = defineTask({
   children: { kind: "markdown", ownForm: false },
   references: { repository: "repository" },
   runbookFileNoun: SCRIPT_FILE_NOUN,
-  scripts: (p: FinishProps): ReadonlyArray<ScriptSource<FinishProps>> => scriptSources(p),
-  scriptLanguage: (_p, script) => scriptLanguage(script),
+  scripts,
   timeLimit: scriptTimeLimit,
   exclusive: (p) => p.exclusive === true,
   provides: ["env"],
@@ -82,7 +80,6 @@ export const finish = defineTask({
     ...(hasFinalCheck(p) ? {} : { reset: "Reset" }),
   }),
   finishesSession: true,
-  staysDone: (p) => !hasFinalCheck(p),
   shown: {
     props: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
     markdown: ["successMessage", "warnMessage", "failMessage", "runningMessage"],

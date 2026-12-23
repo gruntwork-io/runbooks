@@ -31,7 +31,7 @@ import {
 import type { Registry } from "@runbooks/blocks-core/registry"
 import { viewTemplateVariables } from "@runbooks/blocks-core/template"
 import { fill, viewFillSources } from "../document/fill.ts"
-import { scriptSources } from "../domain/exec/scriptTask.ts"
+import { scripts } from "../domain/exec/scriptTask.ts"
 import { LIMITS } from "../engine/protocol.ts"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import { FileSystem } from "../services/FileSystem.ts"
@@ -220,7 +220,7 @@ const script = defineTask({
   }),
   children: { kind: "none" },
   references: { repository: "repository" },
-  scripts: (p) => scriptSources(p),
+  scripts: { sources: scripts.sources },
   provides: ["env"],
   effects: ["process"],
   outputs: (p) => Object.fromEntries((p.outputs ?? []).map((key) => [key, { sensitive: false }])),
@@ -441,7 +441,7 @@ const clone = defineTask({
           .at(-1) ?? "repo",
     },
   }),
-  repository: "target",
+  repository: { path: "target" },
   outsideState: true,
   run: () => Stream.empty,
   instruction: (p) => [{ kind: "code", language: "bash", code: `git clone ${p.url}` }],

@@ -166,7 +166,7 @@ const fresh = defineTask({
   effects: [],
   outputs: () => ({ answer: { sensitive: false } }),
   paths: (p) => ({ target: { root: "working", path: p.path } }),
-  repository: "target",
+  repository: { path: "target" },
   question: {
     choices: [
       { key: "delete", label: "Delete & Clone", personOnly: true, destructive: true },

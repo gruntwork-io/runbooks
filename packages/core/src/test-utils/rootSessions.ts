@@ -84,8 +84,7 @@ const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
         const localPath = field === undefined ? undefined : Redacted.value(field)
         return { target: { root: "working", path: typeof localPath === "string" ? localPath : "" } }
       },
-      repository: "target",
-      listsRepository: (p) => p.listed !== false,
+      repository: { path: "target", listed: (p) => p.listed !== false },
       question: {
         choices: CLONE_QUESTION.choices,
         ask: (p, { paths }) =>

@@ -133,8 +133,7 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
     children: { kind: "none" },
     references: {},
     runbookFiles: (p) => [p.path],
-    scripts: (p) => [{ _tag: "File", path: p.path } as const],
-    scriptLanguage: () => "bash",
+    scripts: { sources: (p) => [{ _tag: "File", path: p.path }], language: () => "bash" },
     effects: ["process"],
     outputs: () => ({}),
     run: () => Stream.empty,
@@ -151,11 +150,13 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
     children: { kind: "none" },
     references: {},
     runbookFiles: (p) => (p.path === undefined ? [] : [p.path]),
-    scripts: (p) =>
-      p.path === undefined
-        ? [{ _tag: "Prop", prop: "command" } as const]
-        : [{ _tag: "File", path: p.path } as const],
-    scriptLanguage: () => "bash",
+    scripts: {
+      sources: (p) =>
+        p.path === undefined
+          ? [{ _tag: "Prop", prop: "command" }]
+          : [{ _tag: "File", path: p.path }],
+      language: () => "bash",
+    },
     effects: ["process"],
     outputs: () => ({ out: { sensitive: false } }),
     run: (_p, input) =>

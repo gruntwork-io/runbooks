@@ -105,8 +105,7 @@ const cloner = defineTask({
   effects: [],
   outputs: () => ({ clone_path: { sensitive: false }, repo_name: { sensitive: false } }),
   paths: () => ({ target: { root: "working", path: "catalog" } }),
-  repository: "target",
-  repositoryOutput: "clone_path",
+  repository: { path: "target", output: "clone_path" },
   run: () => Stream.empty,
   instruction: () => [],
 })

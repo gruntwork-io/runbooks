@@ -1,4 +1,4 @@
-import { Effect, Option, Redacted, Schema, Stream } from "effect"
+import { type Array as Arr, Effect, Option, Redacted, Schema, Stream } from "effect"
 import {
   BlockId,
   endWithExitCode,
@@ -7,6 +7,7 @@ import {
   RunbookPath,
   type RunbookTexts,
   type RunEnv,
+  ONLY_MARKS_DONE,
   type ScriptSource,
   type TaskEvent,
   TaskFailed,
@@ -93,15 +94,20 @@ export const oneScript = Schema.makeFilter((p: ScriptProps) => {
 
 export const SCRIPT_FILE_NOUN = "script file"
 
-export const scriptSources = (p: ScriptProps): ReadonlyArray<ScriptSource<ScriptProps>> =>
-  p.command !== undefined
-    ? [{ _tag: "Prop", prop: "command" }]
-    : p.path !== undefined
-      ? [{ _tag: "File", path: p.path }]
-      : []
-
 export const scriptLanguage = (script: string): string =>
   resolveScriptRunner(script, "").interpreter
+
+export const scripts = {
+  sources: (
+    p: ScriptProps,
+  ): Arr.NonEmptyReadonlyArray<ScriptSource<ScriptProps>> | typeof ONLY_MARKS_DONE =>
+    p.command !== undefined
+      ? [{ _tag: "Prop", prop: "command" }]
+      : p.path !== undefined
+        ? [{ _tag: "File", path: p.path }]
+        : ONLY_MARKS_DONE,
+  language: (_p: ScriptProps, script: string): string => scriptLanguage(script),
+}
 
 export const scriptTimeLimit = (p: ScriptProps): number => p.timeoutMs ?? DEFAULT_TIMEOUT_MS
 
