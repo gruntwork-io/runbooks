@@ -1,6 +1,6 @@
 import { Effect } from "effect"
 import type { RpcClientError } from "effect/rpc"
-import { Download, FolderOpen, Globe, Loader2, Terminal } from "lucide-react"
+import { FolderOpen, Globe, Loader2, Terminal } from "lucide-react"
 import { type ReactNode, useState } from "react"
 import type { AppCommand, CliInstallError, EngineClient, Forbidden } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
@@ -155,11 +155,7 @@ export function InstallCliWay({
         <span>
           Install the <code>runbooks</code> command
         </span>
-        {installing ? (
-          <Loader2 className="welcome-way-mark animate-spin" />
-        ) : (
-          <Download className="welcome-way-mark" />
-        )}
+        {installing ? <Loader2 className="welcome-way-mark animate-spin" /> : null}
       </p>
       <p>Open runbooks from your terminal</p>
     </WayButton>

@@ -95,8 +95,9 @@ describe("the welcome screen's buttons", () => {
     expect(screen.getByRole("alert").textContent).toBe(DEVELOPMENT_BUILD)
   })
 
-  it("waits for main's answer: Install the runbooks command is disabled until it comes", async () => {
+  it("waits for main's answer: Install the runbooks command is disabled until it comes, with a spinner only meanwhile", async () => {
     const user = userEvent.setup()
+    const marks = () => installButton().querySelectorAll(".welcome-way-title svg").length
     let answer: (value: unknown) => void = () => {}
     const main = await welcome(
       null,
@@ -105,12 +106,15 @@ describe("the welcome screen's buttons", () => {
           answer = resolve
         }),
     )
+    expect(marks()).toBe(0)
     await user.click(installButton())
     await until(() => installs(main) === 1)
     expect(installButton().getAttribute("aria-disabled")).toBe("true")
+    expect(marks()).toBe(1)
     await user.click(installButton())
     answer(null)
     await until(() => installButton().getAttribute("aria-disabled") === "false")
+    expect(marks()).toBe(0)
     expect(installs(main)).toBe(1)
     expect(screen.queryByRole("alert")).toBeNull()
   })
