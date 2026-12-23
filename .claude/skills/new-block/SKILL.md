@@ -99,6 +99,7 @@ Outside code, a block also changes:
 - `.github/release-notes/unreleased.md`: an entry under `## ✨ New Features`, written with the block, as the file's comment says: a line under `### Also new`, or a `### ` section of its own with the smallest snippet that shows it, for a block an author will want shown. The release skill's Format section (`.claude/skills/release/SKILL.md`) gives the shape, and the entry links the docs page, `https://runbooks.gruntwork.io/authoring/blocks/<tag in lower case>/`.
 - `docs/src/content/docs/commands/watch.mdx`: a row, if it declares `messages`, or `cosmetic` props. Its own `title` and `description` need no line in `cosmetic`, and neither does a prop its `messages` names.
 - `docs/cspell.json`: new words its docs page uses.
+- `blocks/oneUserMembers.test.ts`, which lists the members of the contract one block alone sets: a line for a member the block is the first to set, with the next block to use it or why there is none, and no line any more for one it is the second to set.
 - For a plugin-served credential block, its line in `blocks/fakes.ts` and its pin in `resources/plugins.lock` (step 8).
 
 Check:
@@ -106,11 +107,12 @@ Check:
 ```bash
 bun check                               # with the view registered, blocks/viewMap.ts checks its props
 bun run lint                            # exit 0: no block-name-outside-its-folder, so the tag collides with nothing
-bun test --isolate blocks/index.test.ts blocks/views.test.ts
+bun test --isolate blocks/index.test.ts blocks/oneUserMembers.test.ts blocks/views.test.ts
                                         # fails only the tests below, each until its step
 ```
 
 - "every block in the registry > ships docs.mdx, and testdata ...": until steps 5 and 6.
+- "names each member of the block contract only one block sets ...": until its lines above are there. It prints each.
 - A task or credential block: "every block's instruction > shows no value it reads, for each task and credential block in each block's testdata": until step 6 gives it a fixture with the block written well-formed.
 - A block with `cosmetic` props: "every block's cosmetic props > change nothing its functions give, for each block in each block's testdata": until step 6 too. If they go beyond its own `title` and `description`, "every block's cosmetic props > are the watch mode page's table, but title and description ...": until the row in `watch.mdx` above is there.
 
@@ -232,7 +234,7 @@ just gate-toy-block-count         # exit 0
 just test-docs                    # spell check "Issues found: 0", the site builds, the link check passes
 just build && bunx playwright test --config e2e/playwright.config.ts e2e/<name>.spec.ts e2e/step-3-fixtures.spec.ts
                                   # every test passed
-git diff --name-only origin/main...HEAD | grep -vE '^(blocks/<name>/|e2e/<name>\.spec\.ts$|blocks/(index|views|inProcess|fakes)\.ts$|baseline/gate/coverageLedger\.ts|baseline/step3\.ts$|docs/|resources/plugins\.lock$|\.github/release-notes/unreleased\.md$)'
+git diff --name-only origin/main...HEAD | grep -vE '^(blocks/<name>/|e2e/<name>\.spec\.ts$|blocks/(index|views|inProcess|fakes|oneUserMembers\.test)\.ts$|baseline/gate/coverageLedger\.ts|baseline/step3\.ts$|docs/|resources/plugins\.lock$|\.github/release-notes/unreleased\.md$)'
                                   # prints nothing: the block changed nothing but its folder, its spec and the files above
 ```
 
