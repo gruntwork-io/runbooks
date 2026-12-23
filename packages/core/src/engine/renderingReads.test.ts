@@ -2420,14 +2420,18 @@ describe("what changes while a run waits for a value that renders", () => {
     )
   })
 
-  it("runs the newest value only, and waits no longer in all for a value that keeps changing", async () => {
+  it("refuses a run whose value was entered anew in the wait, runs the newest value when asked again, and waits no longer in all for a value that keeps changing", async () => {
     await withEngine(
       BY_OUTPUT.runbook(),
       Effect.gen(function* () {
         const { rb, running } = yield* waitingRun
         yield* rb.set("src", { Name: "bot" })
         yield* open
-        expect(yield* Fiber.join(running)).toMatchObject({ success: { _tag: "Started" } })
+        expect(yield* Fiber.join(running)).toMatchObject({
+          success: { _tag: "Refused", reason: { _tag: "ValueChanged" } },
+        })
+        expect(ran).toEqual([])
+        expect((yield* rb.run())._tag).toBe("Started")
         yield* rb.ended()
         expect(valuesAt(ran, BY_OUTPUT.key)).toEqual(["BOT"])
 

@@ -1316,6 +1316,7 @@ export const Refusal = Schema.Union([
   Schema.TaggedStruct("Misconfigured", {}),
   Schema.TaggedStruct("Hidden", {}),
   Schema.TaggedStruct("NextRunChanged", {}),
+  Schema.TaggedStruct("ValueChanged", {}),
   Schema.TaggedStruct("QuestionGone", {}),
   Schema.TaggedStruct("QuestionUnchecked", {}),
   Schema.TaggedStruct("NotOffered", { offered: Schema.Array(Schema.String) }),
@@ -1335,9 +1336,7 @@ export const RunResult = Schema.Union([
 ])
 export type RunResult = typeof RunResult.Type
 
-export const ResolveResult = Schema.UndefinedOr(
-  Schema.TaggedStruct("Refused", { reason: StoppedRefusal }),
-)
+export const ResolveResult = Schema.UndefinedOr(Schema.TaggedStruct("Refused", { reason: Refusal }))
 export type ResolveResult = typeof ResolveResult.Type
 
 export const KeepResult = Schema.Union([
