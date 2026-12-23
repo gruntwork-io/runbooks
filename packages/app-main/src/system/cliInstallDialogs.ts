@@ -45,6 +45,11 @@ function installFailureTitle(error: unknown): string {
 
 function uninstallFailureTitle(error: unknown): string {
   if (!(error instanceof PathStepFailed)) return "The runbooks command wasn't uninstalled."
+  if (error.launcher === "absent") {
+    return error.pathMayHaveChanged
+      ? "The runbooks command isn't installed, but its folder may still be on your PATH."
+      : "The runbooks command isn't installed, and your PATH wasn't changed."
+  }
   return error.pathMayHaveChanged
     ? "The runbooks command is removed, but its folder may still be on your PATH."
     : "The runbooks command is removed, but your PATH wasn't changed."
