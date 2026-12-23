@@ -1,4 +1,5 @@
 /** Reads a flood in a process of its own: a test's time limit can't fire in a starved one. */
+import { writeSync } from "node:fs"
 import { Effect, Option, Stream } from "effect"
 import { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import { ChildProcessSpawnerLive } from "../layers/ChildProcessSpawner.ts"
@@ -18,4 +19,4 @@ const report = await Effect.runPromise(
     return { timedOut: Option.isNone(ended), printed: lines > 0, timerFires }
   }).pipe(Effect.scoped, Effect.provide(ChildProcessSpawnerLive)),
 )
-process.stdout.write(`${JSON.stringify(report)}\n`, () => process.exit(0))
+writeSync(1, `${JSON.stringify(report)}\n`)
