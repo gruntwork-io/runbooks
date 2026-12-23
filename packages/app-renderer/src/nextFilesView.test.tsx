@@ -644,16 +644,23 @@ describe("the window reading a task's next files", () => {
         expect(Queue.sizeUnsafe(changes)).toBeGreaterThan(0)
       }),
     )
-    await reading(fails({ _tag: "UnknownSession", session: SESSION }), (follower, changes) =>
-      Effect.gen(function* () {
-        follower.nextFiles.open(VPC, V1)
-        while (follower.nextFiles.get(VPC, V1)?._tag !== "Failed") yield* Queue.take(changes)
-        expect(follower.nextFiles.get(VPC, V1)).toEqual({
-          _tag: "Failed",
-          line: "This session is closed, so what the template would write can't be shown. Open it again with Switch Session.",
-        })
-      }),
-    )
+    for (const [failure, line] of [
+      [
+        { _tag: "UnknownSession", session: SESSION },
+        "This session is closed, so what the template would write can't be shown. Open it again with Switch Session.",
+      ],
+      [
+        { _tag: "Forbidden", command: "GetNextFiles", origin: "person", reason: "personOnly" },
+        "Runbooks can't do that from this window, so what the template would write can't be shown. This is a fault in Runbooks: please report it. Details: GetNextFiles",
+      ],
+    ] as const)
+      await reading(fails(failure), (follower, changes) =>
+        Effect.gen(function* () {
+          follower.nextFiles.open(VPC, V1)
+          while (follower.nextFiles.get(VPC, V1)?._tag !== "Failed") yield* Queue.take(changes)
+          expect(follower.nextFiles.get(VPC, V1)).toEqual({ _tag: "Failed", line })
+        }),
+      )
   })
 
   it("sends Update's version with its run", async () => {

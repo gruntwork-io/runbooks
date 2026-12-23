@@ -207,6 +207,8 @@ describe("a key held as a dialog moves the focus", () => {
   const repeat = (on: Element) => fireEvent.keyDown(on, { key: "Enter", repeat: true })
 
   it("does nothing in the dialog it opened, nor on what the focus goes back to", async () => {
+    fireEvent.keyDown(document.body, { key: "Enter" })
+    expect(repeat(document.body)).toBe(true)
     const user = await opened()
     expect(repeat(document.activeElement!)).toBe(false)
     await user.keyboard("{Escape}")

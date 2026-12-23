@@ -172,9 +172,7 @@ test.describe("AwsAuth in the window", () => {
         .toBe(theme === "dark")
       await region.click()
       await expect(list).toBeVisible()
-      expect(await list.evaluate((element) => getComputedStyle(element).colorScheme)).toBe(
-        theme === "dark" ? "dark" : "normal",
-      )
+      await expect(list).toHaveCSS("color-scheme", theme)
       await page.keyboard.press("Escape")
       await expect(list).toHaveCount(0)
     }

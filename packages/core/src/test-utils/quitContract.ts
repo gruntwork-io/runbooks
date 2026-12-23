@@ -455,7 +455,8 @@ export function quitContract(name: string, open: () => Promise<OpenedDatabase>):
         )
         on.refusing.row = () => false
         expect({ ended, writes: on.writes }).toEqual({ ended: true, writes: [] })
-        expect(on.warnings.length).toBeGreaterThan(0)
+        const refusedOneMarkAndEachClose = 3
+        expect(on.warnings).toHaveLength(refusedOneMarkAndEachClose)
         expect(await order(on)).toEqual(["screen", "behind"])
       }))
 

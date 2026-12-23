@@ -152,7 +152,7 @@ describe("the title bar", () => {
       screen
         .getByRole("banner")
         .querySelectorAll(
-          "[role='img'], button, [data-testid='runbook-name'], span:not([aria-hidden])",
+          "[role='img'], button, [data-testid='runbook-name'], span:not([aria-hidden], button *)",
         ),
       (each) => each.getAttribute("aria-label") ?? each.textContent,
     )
@@ -169,6 +169,7 @@ describe("the title bar", () => {
       "Open session directory",
       "Menu",
     ])
+    expect(screen.getByRole("button", { name: "Rename session brave-badger" })).toBe(nameButton())
   })
 
   it("names the runbook by its folder, which a name cut short shows whole in its tooltip, on Windows too", async () => {

@@ -293,7 +293,9 @@ async function answerLate(app: ElectronApplication, request: string): Promise<vo
       contents.send = (channel: string, message: string) => {
         const { requestId } = JSON.parse(message) as { requestId?: string }
         if (channel === "engine:to-page" && late.delete(String(requestId)))
-          setTimeout(() => send(channel, message), 1_000)
+          setTimeout(() => {
+            if (!contents.isDestroyed()) send(channel, message)
+          }, 1_000)
         else send(channel, message)
       }
     },
@@ -826,9 +828,9 @@ test.describe("Reload keeps your place", () => {
     await expect(files).toBeVisible()
     const away = testInfo.outputPath("made.txt")
     fs.renameSync(path.join(generated, "made.txt"), away)
-    await expect(files).toBeHidden()
+    await expect(files).toContainText("will appear here")
     fs.renameSync(away, path.join(generated, "made.txt"))
-    await expect(files).toBeVisible()
+    await expect(files).toContainText("made.txt")
     await expectHeldAtTop(page, trustPrompt(page), "Chapter 4 of 5")
 
     await page.getByRole("button", { name: "I trust this runbook" }).focus()

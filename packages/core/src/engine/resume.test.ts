@@ -7611,6 +7611,50 @@ describe("what a session the app cannot encrypt deletes", () => {
     ])
   })
 
+  it("forsakes one value entered as the app stops encrypting before anything else changes or closes", async () => {
+    const on = await saved()
+    let available = true
+    const left = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* settle
+        available = false
+        yield* rb.set("form", { region: "us-east-2" })
+        return rows(on)
+      }),
+      { cipher: { available: () => available } },
+    )
+    expect(left).toEqual([UNSAVED, "deploy:run", "other:run"])
+  })
+
+  it("saves nothing more once the app can encrypt again, until the session is closed and opened", async () => {
+    const on = await saved()
+    let available = false
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        available = true
+        yield* rb.run("deploy")
+        yield* settle
+        const during = rows(on)
+        yield* rb.close
+        const again = yield* open
+        yield* again.run("deploy")
+        yield* settle
+        return { during, view: again.view, after: rows(on) }
+      }),
+      { cipher: { available: () => available } },
+    )
+    expect(found.during).toEqual([UNSAVED, "form:run", "form:values", "other:run"])
+    expect(found.view.notSaved).toBeUndefined()
+    expect(found.view.resumed).toMatchObject({ unsaved: true, problems: [] })
+    expect(found.after).toEqual(EVERY)
+  })
+
   it("counts a form's reset as somebody's change", async () => {
     const on = await saved()
     let available = true

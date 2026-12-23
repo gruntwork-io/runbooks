@@ -501,12 +501,18 @@ const ADDED = "Added since you last reviewed it"
 const MODIFIED = "Modified since you last reviewed it"
 const HOLDS_CHANGES = "Holds files changed since you last reviewed them"
 
-function borders(card: Locator): Promise<{ card: string; header: string; summary: string }> {
-  return card.evaluate((shown) => ({
-    card: getComputedStyle(shown).borderTopColor,
-    header: getComputedStyle(shown.querySelector("header") ?? shown).borderBottomColor,
-    summary: getComputedStyle(shown.querySelector(".files-card-summary") ?? shown).color,
-  }))
+function borders(card: Locator): Promise<{ card: string; header: string; green: string }> {
+  return card.evaluate((shown) => {
+    const sample = shown.appendChild(document.createElement("i"))
+    sample.style.color = "var(--success)"
+    const green = getComputedStyle(sample).color
+    sample.remove()
+    return {
+      card: getComputedStyle(shown).borderTopColor,
+      header: getComputedStyle(shown.querySelector("header") ?? shown).borderBottomColor,
+      green,
+    }
+  })
 }
 const CHANGED_COUNT = /^\d+ changed$/
 
@@ -522,7 +528,7 @@ test("generated files changed since the user reviewed them are marked until revi
   await expect(treeItem(page, "config")).toHaveAccessibleDescription(HOLDS_CHANGES)
   await expect(generatedFile(page, "README.md")).toContainText("Added")
   const added = await borders(generatedFile(page, "README.md"))
-  expect(added.card).toBe(added.summary)
+  expect(added.card).toBe(added.green)
   expect(added.card).not.toBe(added.header)
 
   await page.getByRole("button", { name: "Dismiss all" }).filter({ visible: true }).click()

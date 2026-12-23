@@ -201,7 +201,9 @@ async function answerLate(app: ElectronApplication, request: string): Promise<vo
       contents.send = (channel: string, message: string) => {
         const { requestId } = JSON.parse(message) as { requestId?: string }
         if (channel === "engine:to-page" && late.delete(String(requestId)))
-          setTimeout(() => send(channel, message), 3_000)
+          setTimeout(() => {
+            if (!contents.isDestroyed()) send(channel, message)
+          }, 3_000)
         else send(channel, message)
       }
     },
@@ -232,6 +234,7 @@ async function generate(page: Page) {
   await frameOf(page, "staging").getByRole("button", { name: "Generate", exact: true }).click()
   await expect(filesOf(page)).toBeVisible({ timeout: 30_000 })
   await expect(frameOf(page, "staging")).toHaveAttribute("data-status", "Done")
+  await expect(frameOf(page, "staging")).not.toContainText("Checking what the template")
 }
 
 for (const width of [1440, 1280]) {

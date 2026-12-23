@@ -186,6 +186,8 @@ test("has the Menu in view at every zoom in a 1024x600 window, the rest of the h
   await expect(menuOf(page)).toBeFocused()
 })
 
+const FITS_SEVEN_LETTERS = 68
+
 test("shows the whole field to rename the session in at 215% and at 500%, and what is wrong with a name", async ({
   launch,
 }) => {
@@ -200,7 +202,7 @@ test("shows the whole field to rename the session in at 215% and at 500%, and wh
     const field = page.getByRole("textbox", { name: "Session name" })
     await expect(field).toBeFocused()
     await expect(field).toBeInViewport({ ratio: 1 })
-    expect((await field.boundingBox())?.width).toBeGreaterThan(80)
+    expect((await field.boundingBox())?.width).toBeGreaterThan(FITS_SEVEN_LETTERS)
     expect(await menuUncovered(page)).toBe(true)
     await field.fill("-")
     await field.press("Enter")
@@ -274,23 +276,63 @@ test("zooms though a newer version's settings file can't be written, and the Men
   expect(fs.readFileSync(path.join(userDataDir, "settings.json"), "utf8")).toBe(newer)
 })
 
-test("starts at the size and the zoom it was left at", async ({ launch, userDataDir }) => {
-  const sizeOf = (app: ElectronApplication) =>
-    readFromMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getSize(), undefined)
-  const first = await launch()
-  await runInMain(
-    first.app,
-    ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1100, 700),
-    undefined,
-  )
-  await view(first.app, "Zoom In", 3)
-  await expect.poll(savedZoom(userDataDir)).toBe(1.5)
-  await first.app.close()
+const LEFT = { x: 40, y: 60, width: 1220, height: 700 }
 
-  const again = await launch()
-  expect(await sizeOf(again.app)).toEqual([1100, 700])
-  await expectZoom(again.app, 1.5)
-})
+const savedPlace = (userDataDir: string) => () => {
+  try {
+    const { left, top, right, bottom } = JSON.parse(
+      fs.readFileSync(path.join(userDataDir, "Local State"), "utf8"),
+    ).windowStates.main
+    return { x: left, y: top, width: right - left, height: bottom - top }
+  } catch {
+    return undefined
+  }
+}
+
+for (const { item, times, level } of [
+  { item: "Zoom Out", times: 7, level: -3.5 },
+  { item: "Zoom In", times: 4, level: 2 },
+  { item: "Zoom In", times: 18, level: MAX },
+])
+  test(`shows first in the place and at the zoom it was left, at ${Math.round(1.2 ** level * 100)}%`, async ({
+    launch,
+    userDataDir,
+  }) => {
+    const first = await launch()
+    await runInMain(
+      first.app,
+      ({ BrowserWindow }, place) => BrowserWindow.getAllWindows()[0]?.setBounds(place),
+      LEFT,
+    )
+    await view(first.app, item, times)
+    await expect.poll(savedZoom(userDataDir)).toBeCloseTo(level, 5)
+    await expect.poll(savedPlace(userDataDir), { timeout: 30_000 }).toEqual(LEFT)
+    await first.app.close()
+
+    const again = await launch({
+      beforeStart: (app) =>
+        runInMain(
+          app,
+          ({ app: electronApp }) =>
+            void electronApp.once("browser-window-created", (_event, win) => {
+              win.once("show", () =>
+                Object.assign(globalThis, {
+                  shownAs: { place: win.getBounds(), level: win.webContents.getZoomLevel() },
+                }),
+              )
+            }),
+          undefined,
+        ),
+    })
+    const shownAs = () =>
+      readFromMain(
+        again.app,
+        () => Reflect.get(globalThis, "shownAs") as { place: unknown; level: number } | undefined,
+        undefined,
+      )
+    await expect.poll(async () => (await shownAs())?.place).toEqual(LEFT)
+    expect((await shownAs())?.level).toBeCloseTo(level, 5)
+  })
 
 test("has a hidden item that zooms in on Cmd or Ctrl and =", async ({ launch }) => {
   const { app } = await launch()

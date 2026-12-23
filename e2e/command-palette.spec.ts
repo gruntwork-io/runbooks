@@ -750,7 +750,7 @@ test.describe("Command palette's field with no runbook open", () => {
     await openPalette(page)
     await expectNamed(page, "opened")
     const field = palette(page).getByRole("combobox")
-    for (const typed of ["z", "zz", "zzq", "zzqx"]) {
+    for (const typed of ["#", "##", "##q", "##qx"]) {
       await page.keyboard.press(typed.slice(-1))
       await expect(field).toHaveValue(typed)
       const { named, row } = await naming(page)
@@ -759,7 +759,7 @@ test.describe("Command palette's field with no runbook open", () => {
     await expect(palette(page).getByText("No matching commands.")).toBeVisible()
     expect(await naming(page)).toEqual({ named: "", row: "" })
     expect(await field.getAttribute("aria-activedescendant")).toBeNull()
-    for (const left of ["zzq", "zz", "z"]) {
+    for (const left of ["##q", "##", "#"]) {
       await page.keyboard.press("Backspace")
       await expect(field).toHaveValue(left)
       expect(await naming(page), left).toEqual({ named: "", row: "" })
