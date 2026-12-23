@@ -143,6 +143,21 @@ function ChangedSince({ changes }: { readonly changes: TrustChanges }) {
   )
 }
 
+/** What the trust notice is drawn from, while there is one. */
+export function useTrustAsked(document: DocumentView) {
+  const trust = useTrust()
+  const trusting = useTrusting()
+  const changed = changeOver(trusting, document)
+  const instructionMode = useInstructionMode()
+  const ended = useEnded()
+  if (trust === undefined || trust.trusted || instructionMode || ended !== undefined)
+    return undefined
+  const blocks = changed?.blocks ?? document.blocks
+  const configured = blocks.filter((block): block is Configured => block._tag === "Configured")
+  if (!configured.some(waitsForTrust)) return undefined
+  return { trust, trusting, changed, blocks, configured }
+}
+
 export function TrustPrompt({
   document,
   remote,
@@ -151,17 +166,11 @@ export function TrustPrompt({
   readonly remote: boolean
 }) {
   const [remember, setRemember] = useState(false)
-  const trust = useTrust()
-  const trusting = useTrusting()
-  const changed = changeOver(trusting, document)
-  const { failed } = trusting
-  const instructionMode = useInstructionMode()
-  const ended = useEnded()
+  const asked = useTrustAsked(document)
   const following = useContext(FollowingContext)
-  if (trust === undefined || trust.trusted || instructionMode || ended !== undefined) return null
-  const blocks = changed?.blocks ?? document.blocks
-  const configured = blocks.filter((block): block is Configured => block._tag === "Configured")
-  if (!configured.some(waitsForTrust)) return null
+  if (asked === undefined) return null
+  const { trust, trusting, changed, blocks, configured } = asked
+  const { failed } = trusting
   const declaring = configured.filter(
     (block) => block.effects.length > 0 || choicesAllow(block).length > 0,
   )

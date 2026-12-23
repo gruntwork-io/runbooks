@@ -1,4 +1,5 @@
 import {
+  ArrowRight,
   BookMarked,
   BookOpen,
   Bug,
@@ -70,6 +71,8 @@ export interface Action extends Listed {
   readonly unlisted?: boolean
   readonly headerMenu?: HeaderMenuSection
   readonly run: () => void
+  /** For a row of the palette, where `run` reads where the focus is and a row shouldn't. */
+  readonly fromPalette?: () => void
 }
 
 export interface Choice {
@@ -113,6 +116,7 @@ export interface Published {
   readonly logs: SessionLogs | undefined
   readonly files: GeneratedFilesShown | undefined
   readonly trust: SessionTrust | undefined
+  readonly nextStep: { readonly run: (byShortcut: boolean) => void } | undefined
 }
 
 export interface CommandWindow extends Published {
@@ -258,6 +262,21 @@ const navigationCommands: CommandSource = ({ navigation, files }) => {
   return commands
 }
 
+const nextStepCommands: CommandSource = ({ nextStep }) =>
+  nextStep === undefined
+    ? []
+    : [
+        {
+          _tag: "Action",
+          id: "nextStep",
+          group: "Navigate",
+          label: "Go to Next Step",
+          icon: ArrowRight,
+          shortcut: shortcutOf("J"),
+          run: () => nextStep.run(false),
+        },
+      ]
+
 const findCommands: CommandSource = ({ navigation }) => {
   const runbookOpen = navigation !== undefined
   const moves = (["next", "previous"] as const).map((action): Action => ({
@@ -267,25 +286,29 @@ const findCommands: CommandSource = ({ navigation }) => {
     label: `Find ${capitalized(action)}`,
     icon: SearchIcon,
     unlisted: true,
+    disabled: !runbookOpen,
     run: () => find(action),
   }))
   const open: Action = {
     _tag: "Action",
     id: "find",
     group: "Navigate",
-    label: "Find in page…",
+    label: "Find in Runbook…",
     icon: SearchIcon,
     keywords: ["search"],
     shortcut: shortcutOf("F"),
     headerMenu: "Runbook",
+    disabled: !runbookOpen,
+    unlisted: !runbookOpen,
     run: () => find("open"),
+    fromPalette: () => findInPage(),
   }
   const typed: Search = {
     _tag: "Search",
     id: "findText",
     icon: SearchIcon,
     before: "Find",
-    after: "in page",
+    after: "in runbook",
     run: (text) => findInPage(text),
   }
   return runbookOpen ? [open, ...moves, typed] : [open, ...moves]
@@ -396,6 +419,7 @@ const helpCommands: CommandSource = ({ openInBrowser }) => [
 export const COMMAND_SOURCES: ReadonlyArray<CommandSource> = [
   windowCommands,
   systemCommands,
+  nextStepCommands,
   navigationCommands,
   findCommands,
   filesCommands,

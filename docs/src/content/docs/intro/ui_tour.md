@@ -34,12 +34,14 @@ Runbooks draws in light or dark colors as your OS does. To choose one, pick **Li
 The **Template changes** section of the **Menu** sets how a [Template](/authoring/blocks/template/#generate-and-update) block writes its files again after it has generated. **Auto-accept**, on by default, writes a change you make at once. With it off, and for a change an AI agent makes, the changes wait in the Files panel's [**Pending** tab](/intro/files_workspace/#pending-changes). **For a file you changed** says what the block does with a file you edited or deleted since it wrote it: **Always use the template's**, the default, writes over it, **Always use mine** keeps it, and **Ask me** holds it in **Pending** for you to choose. The app keeps both in its [settings file](/commands/mcp/), for every runbook.
 :::
 
-:::tip[Find in page]
-Runbooks can get long. Press **Cmd+F** on macOS, or **Ctrl+F** on Windows and Linux, to search the runbook and any logs or outputs you have expanded. Press **Enter** / **Shift+Enter** (or **Cmd/Ctrl+G** / **Shift+Cmd/Ctrl+G**) to move between matches, and **Esc** to close the find bar. Closing it leaves the keyboard at the match, so **Tab** goes on from there. Collapsed sections, such as logs you haven't opened, aren't searched, and neither is the text in form fields. In a runbook split into [chapters](/authoring/blocks/chapter/), only the chapter on screen is searched. When a block's logs have focus, or are maximized, the same keys search just those logs. Where closing the find bar left you in a log, they still search the page until you click in the log or move away. See [Viewing logs](/authoring/blocks/command/#viewing-logs).
+:::tip[Find in runbook]
+Press **Cmd+F** on macOS, or **Ctrl+F** on Windows and Linux, to search the whole runbook: every [chapter](/authoring/blocks/chapter/) and its title, the logs and outputs you have open, and the Files panel while it shows. Press **Enter** / **Shift+Enter** (or **Cmd/Ctrl+G** / **Shift+Cmd/Ctrl+G**) to move between matches, and **Esc** to close the find bar. Beside the count, it names the chapter that a match is in, or **Files**.
+
+Find doesn't search logs, outputs and source code that are closed, form fields, embedded pages, or parts that a condition hides. When a block's logs have focus, or are maximized, the same keys search just those logs. See [Viewing logs](/authoring/blocks/command/#viewing-logs).
 :::
 
 :::tip[Command palette]
-Press **Cmd+K** on macOS, or **Ctrl+K** on Windows and Linux, to open the command palette, then type to filter. It holds everything in the **Menu**, and more: open, reload or close a runbook, switch, rename or reset a session, show the generated files, download logs, switch the theme, [instruction mode](/intro/instruction-mode/), **Auto-accept** or what the block does with a file you changed, open the docs, and copy the app's version for a bug report. **Jump to section** lists the runbook's headings, so you can move to any part of a long runbook without scrolling, and typing a heading's name offers it directly. In a runbook split into [chapters](/authoring/blocks/chapter/), **Go to chapter** lists its chapters the same way. Whatever you type, the last row is **Find "…" in page**, which opens the find bar on that text. Press **Backspace** in an empty search to go back to the commands, and **Esc** to close.
+Press **Cmd+K** on macOS, or **Ctrl+K** on Windows and Linux, to open the command palette, then type to filter. It holds everything in the **Menu**, and more: open, reload or close a runbook, switch, rename or reset a session, show the generated files, download logs, switch the theme, [instruction mode](/intro/instruction-mode/), **Auto-accept** or what the block does with a file you changed, open the docs, and copy the app's version for a bug report. **Jump to section** lists the runbook's headings, so you can move to any part of a long runbook without scrolling, and typing a heading's name offers it directly. In a runbook split into [chapters](/authoring/blocks/chapter/), **Go to chapter** lists its chapters the same way. Whatever you type, the last row is **Find "…" in runbook**, which opens the find bar on that text. Press **Backspace** in an empty search to go back to the commands, and **Esc** to close.
 :::
 
 :::tip[Zoom]
@@ -47,7 +49,7 @@ Press **Cmd** and **+** or **-** on macOS, or **Ctrl** and **+** or **-** on Win
 :::
 
 :::tip[Progress]
-The bar along the bottom of the title bar fills in as you work through the runbook, and the count next to the session name says how many of its steps are done. Each block you act on is a step, such as a Check that passed or an account you signed in to. See [Progress](/authoring/blocks/#progress) for when each block counts as done.
+The bar along the bottom of the title bar fills in as you work through the runbook, and the count beside the runbook's name says how many of its steps are done. Each block you act on is a step, such as a Check that passed or an account you signed in to. **Next step**, or **Cmd+J** on macOS and **Ctrl+J** on Windows and Linux, goes to the first step you can do now, and steps that failed or can't run are named beside the count. See [Progress](/authoring/blocks/#progress) for when each block counts as done.
 :::
 
 ![Runbooks Example Screenshot 2](../../../assets/screenshots/intro/runbooks-example-2.webp)

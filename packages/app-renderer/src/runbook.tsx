@@ -13,6 +13,7 @@ import { sectionsOf } from "./palette/sections.ts"
 import { usePublished, WindowCommandsContext } from "./palette/windowCommands.ts"
 import type { Place } from "./place.ts"
 import { useReturning } from "./returning.ts"
+import { runbookNameOf } from "./titleBar.tsx"
 import { TrustPrompt } from "./trustPrompt.tsx"
 import { WatchNotes } from "./watchNotes.tsx"
 
@@ -69,7 +70,7 @@ export function Runbook({
   const hidden = unknown.reduce((total, [, count]) => total + count, 0)
   const ended = useEnded()
   const instructionMode = useInstructionMode()
-  const pages = usePages(document, place?.page)
+  const pages = usePages(document, runbookNameOf(document.title, session.path)?.name, place)
   const sections = sectionsOf(document)
   const article = useReturning({
     session: session.session,
@@ -77,12 +78,14 @@ export function Runbook({
     sections,
     moves: pages.moves,
     moved: pages.moved,
+    unfolded: pages.unfolded,
     place,
   })
   usePublished("navigation", navigationOf(sections.list, pages.moves, pages.pages))
   return (
     <PagesContext value={pages.pages}>
       <article className="runbook markdown-body" ref={article}>
+        {pages.bar}
         {ended === undefined ? null : <p className="ended">{ended}</p>}
         {instructionMode ? <InstructionModeBanner /> : null}
         <WatchNotes document={document} runbook={session.path} />
@@ -104,6 +107,7 @@ export function Runbook({
               runbook={session.path}
               session={session.session}
               page={pages.draw}
+              arrange={pages.arrange}
               sections={sections.ids}
             />
           </div>

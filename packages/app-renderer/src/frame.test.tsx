@@ -513,6 +513,7 @@ describe("a block's frame", () => {
       placed({
         _tag: "Misconfigured",
         class: "display",
+        step: false,
         title: "Careful",
         description: "Read this.",
         errors: [
@@ -1666,13 +1667,12 @@ describe("a block's frame, as the engine has the block", () => {
   })
 
   it("scrolls a block's frame to the middle of the window", () => {
-    const scrolled: Array<[string, ScrollIntoViewOptions]> = []
-    scrollToBlock(
-      {
-        getElementById: (id) => ({ scrollIntoView: (options) => scrolled.push([id, options]) }),
-      },
-      "build",
-    )
+    const scrolled: Array<[string, unknown]> = []
+    const frame = document.body.appendChild(document.createElement("div"))
+    frame.id = "runbook-block-build"
+    frame.scrollIntoView = (options) => void scrolled.push([frame.id, options])
+    scrollToBlock(document, "build")
+    frame.remove()
     expect(scrolled).toEqual([["runbook-block-build", { behavior: "smooth", block: "center" }]])
   })
 
@@ -5821,7 +5821,7 @@ describe("a person's mark that a step is done, in instruction mode", () => {
   const IDLE = { _tag: "Idle" }
   const offers = (shown: string) => shown.split('aria-label="Mark as done: ').length - 1
 
-  it("offers each progress step Mark as done first in its corner, a task, a sign-in and a form alike, and none out of instruction mode, on a misconfigured block, which is no step, or on a block with no id", () => {
+  it("offers each progress step Mark as done first in its corner, a task, a sign-in and a form alike, and none out of instruction mode, on a misconfigured block, which can't be marked done, or on a block with no id", () => {
     const shown = (on: boolean) =>
       page(
         inInstructionMode(

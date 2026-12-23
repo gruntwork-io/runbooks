@@ -1631,6 +1631,14 @@ describe("engine protocol", () => {
     expectTypeOf<"page">().not.toExtend<keyof Misconfigured<"form" | "task" | "credential">>()
     expectTypeOf<"icon">().toExtend<keyof Misconfigured<"task">>()
     expectTypeOf<"icon">().not.toExtend<keyof Misconfigured<"display" | "form" | "credential">>()
+    expectTypeOf<Misconfigured<"display">["step"]>().toEqualTypeOf<false>()
+    expectTypeOf<Misconfigured<"task">["step"]>().toEqualTypeOf<true>()
+    expectTypeOf<
+      Extract<Misconfigured<"form">, { readonly step: false }>["nestedIn"]
+    >().toEqualTypeOf<number>()
+    expectTypeOf<"nestedIn">().not.toExtend<
+      keyof Extract<DocumentBlock, { readonly _tag: "Misconfigured"; readonly step: true }>
+    >()
 
     const json = Schema.toCodecJson(DocumentBlock)
     const span = { start: { line: 3, column: 1 }, end: { line: 3, column: 30 } }
@@ -1802,6 +1810,7 @@ describe("engine protocol", () => {
       class: "task",
       span,
       icon: "terminal",
+      step: true,
       errors: [
         {
           _tag: "ConfigError",
@@ -2190,6 +2199,41 @@ describe("engine protocol", () => {
     expect(Schema.decodeUnknownSync(json)({ ...placed, step: true })).not.toHaveProperty("nestedIn")
   })
 
+  it("says of a broken block whether it is a step, and which task's own form a broken one is", () => {
+    const json = Schema.toCodecJson(DocumentBlock)
+    const span = { start: { line: 4, column: 1 }, end: { line: 9, column: 10 } }
+    const errors = [
+      {
+        _tag: "ConfigError",
+        code: "badProp",
+        message: "broken",
+        location: { file: "/rb/runbook.mdx", span },
+      },
+    ]
+    const broken = { _tag: "Misconfigured", index: 1, tag: "X", block: "X", span, errors }
+    const shapes = [
+      { class: "display", step: false },
+      { class: "task", step: true },
+      { class: "form", step: true },
+      { class: "credential", step: true },
+      { class: "form", step: false, nestedIn: 0 },
+    ]
+    for (const shape of shapes) {
+      const decoded = Schema.decodeUnknownSync(json, STRICT)({ ...broken, ...shape })
+      expect(decoded).toMatchObject(shape)
+      expect(() =>
+        Schema.decodeUnknownSync(json, STRICT)({ ...broken, class: shape.class }),
+      ).toThrow()
+    }
+    for (const shape of shapes.filter(({ step }) => step))
+      expect(() =>
+        Schema.decodeUnknownSync(json, STRICT)({ ...broken, ...shape, nestedIn: 0 }),
+      ).toThrow(/nestedIn/)
+    expect(() =>
+      Schema.decodeUnknownSync(json, STRICT)({ ...broken, class: "form", step: false }),
+    ).toThrow()
+  })
+
   it("carries a block's id as written only beside an id it differs from, configured or not", () => {
     const json = Schema.toCodecJson(DocumentBlock)
     const span = { start: { line: 4, column: 1 }, end: { line: 9, column: 10 } }
@@ -2198,6 +2242,7 @@ describe("engine protocol", () => {
     const misconfigured = {
       ...placed,
       _tag: "Misconfigured",
+      step: true,
       errors: [
         {
           _tag: "ConfigError",
@@ -2453,6 +2498,7 @@ describe("engine protocol", () => {
       _tag: "Misconfigured",
       index: 1,
       ...place,
+      step: true,
       errors: [
         new ConfigError({
           code: "badProp",
@@ -2511,6 +2557,7 @@ describe("engine protocol", () => {
       index: 1,
       ...place,
       page: { noun: "part" },
+      step: false,
       errors: [
         new ConfigError({
           code: "badProp",
@@ -2531,7 +2578,7 @@ describe("engine protocol", () => {
           class: "task",
           tag: "Run",
           block: "Run",
-          ...(block._tag === "Configured" ? { step: true } : {}),
+          step: true,
         }),
       ).toThrow(/Expected no excess property\n  at \["page"\]/)
     }

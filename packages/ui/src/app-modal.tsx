@@ -35,6 +35,7 @@ function AppModal({
   onClose,
   backdrop,
   onFocusBack,
+  onClosed,
   children,
   ...props
 }: Omit<
@@ -45,6 +46,8 @@ function AppModal({
   readonly onClose: () => void
   readonly backdrop?: string
   readonly onFocusBack?: (opener: HTMLElement | null) => void
+  /** Called once the dialog is gone and the focus is back where it goes. */
+  readonly onClosed?: () => void
 }) {
   const opener = React.useRef<ReadonlyArray<Element>>([])
   const drawnOpen = React.useRef(open)
@@ -81,6 +84,7 @@ function AppModal({
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
+          if (onClosed !== undefined) queueMicrotask(onClosed)
           if (owed === opener.current) owed = null
           const focused = document.activeElement
           if (inDialog(focused) || (onThePage(focused) && !focusLeft.current)) return

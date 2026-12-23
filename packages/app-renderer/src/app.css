@@ -42,58 +42,87 @@
     @apply flex h-full flex-col;
   }
   /* Electron's drag region takes the pointer from the page, so each control in it is no-drag. */
+  /* The container queries below measure the header's content, so zoom and window buttons need no rule. */
   .app-header {
-    @apply relative z-10 flex min-h-16 w-full flex-none border-b border-border bg-bg-default p-4 font-semibold text-muted-foreground select-none;
+    @apply relative z-10 w-full flex-none border-b border-border bg-bg-default font-normal text-muted-foreground select-none;
+    container: bar / inline-size;
     -webkit-app-region: drag;
     --window-buttons: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
-    --menu-right: max(10rem, calc(var(--window-buttons) + 1rem));
+    padding: 0 calc(var(--window-buttons) + 1.25rem) 0 1.25rem;
+  }
+  .app-header[data-mac] {
+    padding: 0 1.25rem 0 max(5rem, calc(8000px / var(--zoom-percent, 100)));
   }
   .app-header :is(button, input, .title-bar-runbook-name),
   /* Electron's drag region ignores what is drawn over it: a popover over the header is no-drag. */
   [data-radix-popper-content-wrapper] {
     -webkit-app-region: no-drag;
   }
+  /* 1px under 4rem for the border: the header is as high as the window's controls. */
+  .title-bar-row {
+    @apply flex flex-wrap items-center gap-x-2.5 gap-y-2 pt-2;
+    min-height: calc(4rem - 1px);
+    padding-bottom: calc(0.5rem - 1px);
+  }
+  .title-bar-left {
+    @apply flex items-center gap-1;
+    flex: 1 1 0;
+    min-width: min-content;
+  }
+  .title-bar-right {
+    @apply ml-auto flex flex-none items-center gap-2.5;
+  }
   .app-logo {
-    @apply absolute top-1/2 left-20 h-8 w-8 -translate-y-1/2 text-[#160C56] max-[15rem]:hidden md:w-auto dark:text-white;
-  }
-  .title-bar-center {
-    @apply mr-4 ml-24 flex min-w-0 flex-1 items-center justify-end gap-1.5 max-[15rem]:ml-0 md:mr-[calc(var(--menu-right)+5rem)] md:ml-60 md:justify-center;
-  }
-  .title-bar-center > :not([role="status"], .session-name-form) {
-    @apply max-[30rem]:hidden;
-  }
-  .app-header:has(.session-name-form) > .app-logo {
-    @apply max-[30rem]:hidden;
-  }
-  .title-bar-center:has(.session-name-form) {
-    @apply max-[30rem]:ml-0;
-  }
-  .title-bar-runbook {
-    @apply hidden min-w-0 items-center gap-1.5 md:flex;
+    @apply mr-3 h-8 w-auto flex-none text-[#160C56] dark:text-white;
   }
   .title-bar-runbook-name {
-    @apply truncate text-sm text-foreground;
+    @apply mr-2 truncate text-base font-semibold text-foreground;
+    width: 5rem;
+    flex: 1000 1 5rem;
+    max-width: max-content;
   }
-  .title-bar-divider {
-    @apply mx-2 h-4 border-l border-border;
+  .title-bar-session {
+    @apply flex min-w-0 items-center gap-1.5;
+    width: 13rem;
+    flex: 1 1 13rem;
+    max-width: max-content;
   }
   .title-bar-session-label {
-    @apply hidden shrink-0 text-xs font-normal lg:inline;
+    @apply shrink-0 text-xs;
   }
-  .title-bar-steps {
-    @apply ml-1.5 hidden items-center border-l border-border pl-3 lg:flex;
+  .title-bar-session .session-name {
+    max-width: 12rem;
   }
   .progress-count {
-    @apply flex shrink-0 items-center gap-1 text-xs font-normal text-muted-foreground tabular-nums;
+    @apply flex h-8 flex-none items-center gap-1 px-2 text-xs whitespace-nowrap text-foreground tabular-nums;
   }
   .progress-count[data-finished] {
     @apply text-success-muted-foreground;
   }
-  button.progress-count {
-    @apply -mx-1 cursor-pointer rounded px-1 py-0.5 transition-colors hover:bg-accent hover:text-foreground;
-  }
   .progress-count > svg {
     @apply size-3.5;
+  }
+  .progress-spinner {
+    @apply animate-spin text-info motion-reduce:animate-none;
+  }
+  .progress-count-short {
+    display: none;
+  }
+  .title-bar-problem {
+    @apply h-8 flex-none cursor-pointer rounded-md px-1 text-xs font-medium whitespace-nowrap text-destructive tabular-nums transition-colors hover:bg-accent;
+  }
+  .title-bar-problem::before {
+    content: "·" / "";
+    @apply mr-2 text-muted-foreground;
+  }
+  .header-next {
+    @apply flex h-8 flex-none cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-3 text-sm font-medium whitespace-nowrap text-foreground transition-colors hover:bg-accent;
+  }
+  .header-next > svg {
+    @apply size-4 text-muted-foreground;
+  }
+  .header-next[aria-disabled] {
+    @apply cursor-default bg-transparent text-muted-foreground;
   }
   .progress-bar {
     @apply absolute inset-x-0 -bottom-px h-[3px];
@@ -101,15 +130,109 @@
   .progress-bar > div {
     @apply h-full bg-success transition-[width] duration-500 ease-out motion-reduce:transition-none;
   }
-  /* Clear of the window controls Electron's title bar overlay draws here on Windows and Linux. */
-  .title-bar-menu {
-    @apply mr-[max(0px,calc(var(--window-buttons)-0.5rem))] ml-auto flex-none self-center font-normal md:absolute md:top-1/2 md:right-(--menu-right) md:mr-0 md:-translate-y-1/2;
-  }
-  .title-bar-menu[data-mac] {
-    @apply md:right-5;
-  }
   .header-menu {
-    @apply flex cursor-pointer items-center gap-1 transition-colors hover:text-foreground;
+    @apply -mr-2 flex h-8 flex-none cursor-pointer items-center gap-1 rounded-md px-2 text-sm transition-colors hover:bg-accent hover:text-foreground;
+  }
+  .header-menu-icon {
+    display: none;
+  }
+  .header-menu-icon > svg {
+    @apply size-4.5;
+  }
+  /* What gives way as the header narrows, in this order. */
+  @container bar (width < 1100px) {
+    .title-bar-session-label {
+      display: none;
+    }
+    .title-bar-session {
+      width: 10rem;
+      flex-basis: 10rem;
+    }
+  }
+  @container bar (width < 1000px) {
+    .app-logo {
+      @apply mr-1 w-8;
+    }
+  }
+  @container bar (width < 940px) {
+    .title-bar-left > .session-copy,
+    .title-bar-session:not(:has(.session-name-form)),
+    .title-bar-session > :not(.session-name-form) {
+      display: none;
+    }
+    .title-bar-session {
+      width: auto;
+      flex: 0 1 auto;
+      max-width: none;
+    }
+  }
+  @container bar (width < 820px) {
+    .progress-count-long,
+    .header-menu-word,
+    .header-menu-caret {
+      display: none;
+    }
+    .progress-count-short,
+    .header-menu-icon {
+      display: block;
+    }
+  }
+  @container bar (width < 700px) {
+    .title-bar-row,
+    .title-bar-right {
+      column-gap: 0.375rem;
+    }
+    .title-bar-runbook-name {
+      width: 4rem;
+      flex-basis: 4rem;
+    }
+  }
+  /* The field to rename the session takes the place of everything on its side. */
+  @container bar (width < 480px) {
+    .title-bar-left:has(.session-name-form) > :not(.title-bar-session) {
+      display: none;
+    }
+    .title-bar-session:has(.session-name-form) {
+      flex: 1 1 8rem;
+      min-width: 6rem;
+    }
+    .title-bar-session > .session-name-form {
+      width: 100%;
+    }
+    .title-bar-session .session-name-field {
+      width: 100%;
+    }
+    .title-bar-session .session-name-problem {
+      max-width: 100cqw;
+    }
+  }
+  @container bar (width < 400px) {
+    .app-logo {
+      display: none;
+    }
+  }
+  @container bar (width < 290px) {
+    .title-bar-left:has(.title-bar-problem) > .progress-count {
+      display: none;
+    }
+    .title-bar-runbook-name {
+      @apply mr-0;
+    }
+  }
+  @container bar (width < 230px) {
+    /* Lower, so the Menu's first rows fit the window at the highest zoom. */
+    .header-menu {
+      height: 1.5rem;
+    }
+    .progress-count,
+    .title-bar-problem,
+    .header-next {
+      display: none;
+    }
+    .title-bar-runbook-name {
+      width: 3rem;
+      flex-basis: 3rem;
+    }
   }
   .palette-keys {
     @apply flex items-center gap-4 border-t px-3 py-2 text-xs text-muted-foreground;
@@ -122,6 +245,26 @@
   }
   .app-main {
     @apply flex flex-1 flex-col overflow-y-auto px-4 pt-3 pb-3;
+  }
+  .runbook-column {
+    @apply flex min-h-0 min-w-0 flex-1 flex-col;
+    container: column / inline-size;
+  }
+  .runbook-column > .app-main,
+  .runbook-column > .runbook-column-notice,
+  .runbook-column-find {
+    scrollbar-gutter: stable;
+  }
+  .runbook-column > .runbook-column-notice,
+  .runbook-column-find {
+    @apply shrink-0 overflow-hidden px-4 pt-3;
+  }
+  .runbook-column-find {
+    container: find / inline-size;
+  }
+  .runbook-column-notice:empty,
+  .runbook-column-find:empty {
+    @apply hidden;
   }
   .runbook,
   .welcome,
@@ -448,13 +591,25 @@
     @apply hidden;
   }
 
+  .page-start:focus,
   .runbook-page:focus {
     outline: none;
+  }
+  .app-main:has(> .runbook > .page-bar) {
+    --page-bar: 2.625rem;
+    --under-page-bar: calc(var(--page-bar) + 0.5rem);
+    scroll-padding-top: var(--under-page-bar);
   }
   .page-bar {
     position: sticky;
     top: calc(var(--spacing) * -3);
+    height: var(--page-bar);
+    container-type: inline-size;
     @apply z-10 mb-6 flex items-center gap-1 rounded-lg border border-border bg-bg-default/95 p-1 shadow-sm backdrop-blur-sm;
+  }
+  /* The bar is stuck over the room the padding keeps free, so a focused button would scroll the page. */
+  .page-bar > button {
+    scroll-margin-top: calc(-1 * var(--under-page-bar));
   }
   .markdown-body .page-position {
     @apply m-0 min-w-0 flex-1 truncate px-2 text-sm text-muted-foreground;
@@ -464,6 +619,41 @@
   }
   .page-position-name {
     @apply font-medium text-foreground;
+  }
+  /* A container's width leaves out its own 10px of padding and border. */
+  @container (width < 330px) {
+    .page-contents-text {
+      @apply sr-only;
+    }
+    .page-contents-chevron {
+      display: none;
+    }
+  }
+  @container (width < 150px) {
+    .markdown-body .page-position {
+      display: none;
+    }
+    .page-bar > button {
+      flex: 1 1 0;
+      min-width: 0;
+      /* A button's own side padding would count on top of its share. */
+      padding-inline: 0 !important;
+    }
+  }
+  .runbook-intro-line {
+    @apply mb-4 flex min-w-0 items-baseline gap-2 text-sm text-muted-foreground;
+  }
+  .markdown-body .runbook-intro-title {
+    @apply m-0 min-w-0 truncate border-b-0 p-0 text-sm font-semibold;
+  }
+  .runbook-intro-button {
+    @apply flex shrink-0 cursor-pointer items-center gap-1 rounded px-1 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring;
+  }
+  .runbook-intro-button > svg {
+    @apply size-3.5 self-center;
+  }
+  .runbook-intro-end {
+    @apply mb-4 border-t border-border;
   }
   .page-contents-menu {
     @apply w-80 max-w-[calc(100vw-2rem)];
@@ -569,9 +759,12 @@
   .block-bare:focus {
     outline: none;
   }
+  /* Inside the edge: a block's frame clips what is drawn outside it. */
   .block:focus-visible,
-  .block-bare:focus-visible {
-    @apply ring-2 ring-ring;
+  .block-bare:focus-visible,
+  .trust:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
   }
   .block .block-blockers code:not(.block-link) {
     @apply rounded bg-warning-muted px-1 text-xs;
@@ -2056,9 +2249,12 @@
   }
   @media (width < 1250px) {
     .files-split {
-      @apply pt-14;
+      @apply flex-col pt-14;
     }
-    .files-split[data-narrow="files"] > .app-main {
+    .files-split[data-narrow="files"] > .runbook-column {
+      @apply flex-none;
+    }
+    .files-split[data-narrow="files"] > .runbook-column > :not(.runbook-column-find) {
       @apply hidden;
     }
     .files-split[data-narrow="files"] > .files-panel {
@@ -2079,10 +2275,11 @@
       @apply flex;
       min-width: 25rem;
     }
-    .files-split[data-files="shown"] > .app-main {
-      @apply max-w-3xl min-w-xl flex-1;
+    .files-split[data-files="shown"] > .runbook-column {
+      /* The basis is the page's padding, so the runbook and Files share the width as their padded boxes do. */
+      @apply max-w-3xl min-w-xl flex-[1_1_2rem];
     }
-    .files-split[data-files="shown"][data-sized] > .app-main {
+    .files-split[data-files="shown"][data-sized] > .runbook-column {
       @apply max-w-[calc(100%-27rem)] min-w-0 flex-none;
       width: var(--runbook-width);
     }
@@ -2096,7 +2293,7 @@
     @apply rounded-full border px-2 py-0.5 font-mono text-xs font-normal text-foreground;
   }
   .session-name {
-    @apply flex min-w-0 cursor-default items-center gap-1 border-border bg-muted transition-colors hover:cursor-text hover:border-ring focus-visible:border-ring md:shrink-0;
+    @apply flex min-w-0 cursor-default items-center gap-1 border-border bg-muted transition-colors hover:cursor-text hover:border-ring focus-visible:border-ring;
   }
   .session-name > svg {
     @apply size-3 shrink-0 text-muted-foreground transition-colors;
@@ -2171,6 +2368,38 @@
   }
   .session-notice-dismiss > svg {
     @apply size-4;
+  }
+  .runbook-column-notice > .session-notice {
+    @apply mb-0;
+  }
+  .runbook-column > .runbook-column-notice .session-notice-text {
+    max-height: calc(33vh - 1.5rem);
+    overflow-y: auto;
+  }
+  .app-main > .runbook-column-notice {
+    @apply shrink-0 pb-3;
+  }
+  @container column (width < 480px) {
+    .runbook-column-notice > .session-notice {
+      @apply flex-wrap;
+    }
+    .runbook-column-notice > .session-notice > .session-notice-text {
+      flex: 1 1 60%;
+    }
+    .runbook-column-notice > .session-notice > button:not(.session-notice-dismiss) {
+      @apply order-9 ml-7;
+    }
+  }
+  @container column (width < 240px) {
+    .runbook-column-notice > .session-notice {
+      @apply gap-2 p-2;
+    }
+    .runbook-column-notice > .session-notice > svg {
+      @apply hidden;
+    }
+    .runbook-column-notice > .session-notice > button:not(.session-notice-dismiss) {
+      @apply ml-0 h-auto max-w-full whitespace-normal;
+    }
   }
 
   .sessions-filter {

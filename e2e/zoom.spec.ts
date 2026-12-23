@@ -64,10 +64,11 @@ const menuUncovered = (page: Page) =>
     const { left, top, right, bottom } = button.getBoundingClientRect()
     if (left < 0 || top < 0 || right > window.innerWidth || bottom > window.innerHeight)
       return false
+    // Inside the button's rounded corners.
     return [
       [(left + right) / 2, (top + bottom) / 2],
-      [left + 1, top + 1],
-      [right - 1, bottom - 1],
+      [left + 4, top + 4],
+      [right - 4, bottom - 4],
     ].every(([x, y]) => button.contains(document.elementFromPoint(x!, y!)))
   })
 
@@ -140,11 +141,14 @@ test("has the Menu in view at every zoom in a 1024x600 window, the rest of the h
   const check = async (level: number) => {
     await expectZoom(app, level)
     await expect.poll(() => menuUncovered(page), { message: `at level ${level}` }).toBe(true)
-    const width = await page.evaluate(() => window.innerWidth)
-    await expect(banner.getByTestId("runbook-name")).toBeVisible({ visible: width >= 768 })
-    await expect(banner.getByTestId("session-name")).toBeVisible({ visible: width >= 480 })
-    await expect(logo).toBeVisible({ visible: width >= 240 })
-    if (width >= 240 && width < 768) expect((await logo.boundingBox())?.width).toBeCloseTo(32, 0)
+    const width = await banner.evaluate((header) => {
+      const { paddingLeft, paddingRight } = getComputedStyle(header)
+      return header.clientWidth - Number.parseFloat(paddingLeft) - Number.parseFloat(paddingRight)
+    })
+    await expect(banner.getByTestId("runbook-name")).toBeVisible()
+    await expect(banner.getByTestId("session-name")).toBeVisible({ visible: width >= 940 })
+    await expect(logo).toBeVisible({ visible: width >= 400 })
+    if (width >= 400 && width < 1000) expect((await logo.boundingBox())?.width).toBeCloseTo(32, 0)
   }
 
   await check(0)

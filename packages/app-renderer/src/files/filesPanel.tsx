@@ -20,9 +20,11 @@ import {
   type SessionId,
 } from "@runbooks/core/protocol"
 import { FIND_IGNORE } from "../find/matches.ts"
+import { onCoverRunbook } from "../find/opening.ts"
 import { FollowingContext } from "../following.ts"
 import { ignoreHeldKey } from "../heldKey.ts"
 import { useKeptAcross } from "../keptHeight.ts"
+import { mediaStore } from "../mediaQuery.ts"
 import { usePublished } from "../palette/windowCommands.ts"
 import { type GeneratedRead, holdsFiles, makeGeneratedStore } from "./generatedFiles.ts"
 import {
@@ -57,17 +59,7 @@ import { Divider } from "./divider.tsx"
 import { TreeLayoutContext, TreeSplit, useTreeLayout } from "./treeSplit.tsx"
 import { clampWidth, type Held, keyedWidth, shownWidth } from "./width.ts"
 
-const WIDE = "(width >= 1250px)"
-
-const wideQuery = () => globalThis.window.matchMedia?.(WIDE)
-
-const followWidth = (changed: () => void) => {
-  const query = wideQuery()
-  query?.addEventListener("change", changed)
-  return () => query?.removeEventListener("change", changed)
-}
-
-const isWide = () => wideQuery()?.matches ?? true
+const WIDE = mediaStore("(width >= 1250px)", true)
 
 export const countText = (count: number): string =>
   `${count} ${count === 1 ? "file" : "files"} generated`
@@ -113,7 +105,7 @@ export function FilesSplit({
   const hasRepository = repositories._tag === "Read" && repositories.repositories.length > 0
   const shown = chosen ?? (hasFiles || hasRepository)
   const width = shownWidth(saved, held)
-  const wide = useSyncExternalStore(followWidth, isWide, isWide)
+  const wide = useSyncExternalStore(WIDE.subscribe, WIDE.get, WIDE.get)
   if (wide && chosen === undefined && shown) setChosen(true)
   const split = useRef<HTMLDivElement>(null)
   useKeptAcross(split, shown ? "shown" : "hidden", wide)
@@ -136,6 +128,11 @@ export function FilesSplit({
     },
     revealRunbook: () => flushSync(() => setNarrow("runbook")),
   })
+
+  useEffect(
+    () => onCoverRunbook((covered) => flushSync(() => setNarrow(covered ? "files" : "runbook"))),
+    [],
+  )
 
   const showWhenWide = useRef<HTMLButtonElement>(null)
   const showWhenNarrow = useRef<HTMLButtonElement>(null)

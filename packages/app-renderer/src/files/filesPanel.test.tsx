@@ -152,7 +152,9 @@ const shown = async (given: Main = {}) => {
             }
           >
             <FilesSplit engine={engine} session={SESSION}>
-              <main className="app-main">The runbook{given.runbook}</main>
+              <div className="runbook-column">
+                <main className="app-main">The runbook{given.runbook}</main>
+              </div>
             </FilesSplit>
           </WindowCommandsContext>
         </ColourerContext>
@@ -1638,7 +1640,7 @@ describe("scrolling down past the generated files' marks", () => {
 /** jsdom lays nothing out and has no pointer capture: this gives the split widths and the divider capture. */
 const laidOut = async (given: Main = {}, pane = 637, width = 1280) => {
   const split = await shown(given)
-  const runbook = split.split.querySelector<HTMLElement>(".app-main")
+  const runbook = split.split.querySelector<HTMLElement>(".runbook-column")
   const divider = screen.getByRole("separator", { name: "Resize the runbook" })
   if (runbook === null) throw new Error("no pane")
   runbook.getBoundingClientRect = () => {
@@ -3443,20 +3445,22 @@ const VIEW_HEIGHT = 500
 const BAR_HEIGHT = 40
 
 const laidOutRunbook = (steps = 1) => (
-  <div data-runbook-page="1" data-at="0" data-tall="4000">
+  <>
     <nav className="page-bar" />
-    <section className="block" aria-label="First step" data-at="600" data-tall="300">
-      <button type="button" data-at="640">
-        Verify
-      </button>
-      <input aria-label="Name" data-at="700" />
-    </section>
-    {Array.from({ length: steps }, (_, at) => (
-      <section key={at} className="block" data-at={1500 + at * 200} data-tall="100">
-        <p>A step</p>
+    <div data-runbook-page="1" data-at="0" data-tall="4000">
+      <section className="block" aria-label="First step" data-at="600" data-tall="300">
+        <button type="button" data-at="640">
+          Verify
+        </button>
+        <input aria-label="Name" data-at="700" />
       </section>
-    ))}
-  </div>
+      {Array.from({ length: steps }, (_, at) => (
+        <section key={at} className="block" data-at={1500 + at * 200} data-tall="100">
+          <p>A step</p>
+        </section>
+      ))}
+    </div>
+  </>
 )
 
 describe("what the person used last in the runbook, as the Files panel comes and goes", () => {
@@ -3607,6 +3611,16 @@ describe("what the person used last in the runbook, as the Files panel comes and
     expect(bottomOf(step())).toBeCloseTo(before)
   })
 
+  it("gives way to its step once it is behind the chapter bar", async () => {
+    const { runbook } = await opened()
+    scrollTo(runbook, 400)
+    await userEvent.click(check())
+    scrollTo(runbook, 620)
+    const before = bottomOf(step())
+    await show()
+    expect(bottomOf(step())).toBeCloseTo(before)
+  })
+
   describe("with neither it nor its step in view", () => {
     const LONG = "abcdefghi ".repeat(60)
     const range = window.Range.prototype
@@ -3653,10 +3667,12 @@ describe("what the person used last in the runbook, as the Files panel comes and
     )
 
     const page = (...parts: ReadonlyArray<ReactNode>) => (
-      <div data-runbook-page="1" data-at="0" data-tall="40000">
+      <>
         <nav className="page-bar">Chapter 1 of 2</nav>
-        {parts}
-      </div>
+        <div data-runbook-page="1" data-at="0" data-tall="40000">
+          {parts}
+        </div>
+      </>
     )
 
     const kept = async (label: string, offset: number) => {

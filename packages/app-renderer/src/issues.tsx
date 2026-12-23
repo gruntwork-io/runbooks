@@ -36,14 +36,14 @@ function spotsOf(group: IssueGroup, runbook: string): ReadonlyArray<Spot> {
   }))
 }
 
-function flash(element: Element, error: boolean) {
+export function flash(element: Element, tone: "info" | "destructive" | "warning") {
   if (typeof element.animate !== "function") return
-  const outline = `3px solid var(${error ? "--color-destructive" : "--color-warning"})`
+  const outline = `3px solid var(--color-${tone})`
   element.animate(
     [
-      { outline, outlineOffset: "3px" },
-      { outline, outlineOffset: "3px", offset: 0.6 },
-      { outline: "3px solid transparent", outlineOffset: "3px" },
+      { outline, outlineOffset: "-3px" },
+      { outline, outlineOffset: "-3px", offset: 0.6 },
+      { outline: "3px solid transparent", outlineOffset: "-3px" },
     ],
     { duration: 1800, easing: "ease-out" },
   )
@@ -125,7 +125,7 @@ export function IssuesBar({
     const document = window.document
     goToBlock(pages.show, document, block, "across-pages")
     const frame = document.getElementById(frameId(block))
-    if (frame !== null) flash(frame, error)
+    if (frame !== null) flash(frame, error ? "destructive" : "warning")
   }
 
   const counts = (

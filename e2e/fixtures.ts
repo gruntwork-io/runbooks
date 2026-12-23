@@ -324,7 +324,7 @@ export const runbookHeading = (page: Page, name: string): Locator =>
 
 export async function expectFirstDraw(page: Page): Promise<void> {
   await expect(
-    page.getByRole("banner").getByRole("img", { name: "Gruntwork Runbooks" }),
+    page.getByRole("banner").getByRole("button", { name: "Menu" }),
     "the window drew its title bar",
   ).toBeVisible(FIRST_DRAW)
 }

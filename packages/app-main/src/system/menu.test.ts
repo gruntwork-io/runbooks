@@ -73,7 +73,7 @@ describe("the application menu", () => {
 
   it("puts a separator between two sections with items, and keeps the list's order within one", () => {
     const entries: MenuEntry[] = [
-      { menu: "Edit", section: "find", item: { label: "Find…" } },
+      { menu: "Edit", section: "find", item: { label: "Find in Runbook…" } },
       { menu: "Edit", section: "history", item: { role: "undo" } },
       { menu: "Edit", section: "find", item: { label: "Find Next" } },
       { menu: "Edit", section: "history", item: { role: "redo" } },
@@ -85,7 +85,7 @@ describe("the application menu", () => {
       "-",
       "role:selectAll",
       "-",
-      "Find…",
+      "Find in Runbook…",
       "Find Next",
     ])
   })
@@ -217,7 +217,7 @@ describe("the system package's menu entries", () => {
     {
       platform: "linux",
       menu: "Edit",
-      label: "Find…",
+      label: "Find in Runbook…",
       id: "find",
       accelerator: "CmdOrCtrl+F",
       registered: false,
@@ -319,7 +319,7 @@ describe("the system package's menu entries", () => {
       "-",
       "role:selectAll",
       "-",
-      "Find…",
+      "Find in Runbook…",
       "Find Next",
       "Find Previous",
     ])
@@ -366,7 +366,7 @@ describe("the menu bar, from every package's entries", () => {
     "-",
     "role:selectAll",
     "-",
-    "Find… CmdOrCtrl+F",
+    "Find in Runbook… CmdOrCtrl+F",
     "Find Next CmdOrCtrl+G",
     "Find Previous Shift+CmdOrCtrl+G",
   ]
@@ -439,13 +439,13 @@ describe("an entry's window command", () => {
     const sent: string[] = []
     const clicked: string[] = []
     const entries: MenuEntry[] = [
-      { menu: "Edit", section: "find", item: { label: "Find…" }, command: "find" },
+      { menu: "Edit", section: "find", item: { label: "Find in Runbook…" }, command: "find" },
       { menu: "Edit", section: "find", item: { label: "Find Next" }, command: "findNext" },
       { menu: "File", section: "open", item: { label: "Open", click: () => clicked.push("open") } },
     ]
     const template = applicationMenu(entries, "Runbooks", (command) => sent.push(command))
     click(itemOf(template, "Edit", "Find Next"))
-    click(itemOf(template, "Edit", "Find…"))
+    click(itemOf(template, "Edit", "Find in Runbook…"))
     click(itemOf(template, "File", "Open"))
     expect(sent).toEqual(["findNext", "find"])
     expect(clicked).toEqual(["open"])

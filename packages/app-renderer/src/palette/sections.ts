@@ -31,7 +31,7 @@ function levelOf(node: TreeNode): number | undefined {
   return typeof name === "string" ? ELEMENT_LEVELS.get(name) : undefined
 }
 
-function textOf(node: TreeNode): string {
+export function textOf(node: TreeNode): string {
   const value = node["value"]
   if (
     (node.type === "text" || node.type === "inlineCode" || node.type === "html") &&

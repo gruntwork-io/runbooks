@@ -259,21 +259,21 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     before:
       "The window's title is the session's name and the app's: <session> - Gruntwork Runbooks",
     after:
-      "The runbook's name, as the title bar shows it, goes between them: <session> - <runbook> - Gruntwork Runbooks",
+      "The runbook's name, as the title bar shows it, goes first, with the session's in brackets: <runbook> (<session>) - Gruntwork Runbooks",
   },
   leastWidth: {
     before: "The window can be made as narrow as 800 pixels",
     after:
-      "As narrow as 1024 pixels: the layouts for a narrower page show only when it is zoomed in",
+      "As narrow as 1024 pixels: the layouts for a narrower page show only when it is zoomed in. The header gives way by its own width, the session's part below 940 of its pixels, and keeps the runbook's name and the Menu at every width and zoom",
     unpinned:
-      "No baseline fixture reads the window's size. The old find-in-page, long-paths and runbook-scrollbar specs size the window 900 wide for the layout below 1250px; their counterparts in e2e/ size it 1024 wide, which shows that layout too. e2e/title-bar.spec.ts asserts the least size, the title bar's layout below 1250px at it, and its layout below 768px zoomed in.",
+      "No baseline fixture reads the window's size. The old find-in-page, long-paths and runbook-scrollbar specs size the window 900 wide for the layout below 1250px; their counterparts in e2e/ size it 1024 wide, which shows that layout too. e2e/title-bar.spec.ts asserts the least size and the title bar at it, and e2e/header.spec.ts its layout at every width and zoom.",
   },
   stepCountButton: {
     before: "The title bar's count of the steps done is text",
     after:
-      "While a step is left, it is a button that scrolls to the next step not done, each click to the one after the last it went to, showing the chapter that holds it",
+      "It is text still, shown at every width, and a Next step button, also on Cmd or Ctrl and J and in the command palette, goes to the first step left that can be done, and while the trust notice shows, to it",
     unpinned:
-      "No baseline fixture or old e2e spec reads or clicks the count. packages/app-renderer/src/titleBar.test.tsx tests the button, and e2e/title-bar.spec.ts clicks it through a runbook's chapters.",
+      "No baseline fixture or old e2e spec reads or clicks the count. packages/app-renderer/src/titleBar.test.tsx and nextStep.test.tsx test the count and the button, and e2e/title-bar.spec.ts and header.spec.ts drive them.",
   },
   dirPickerAfterTrust: {
     before: "DirPicker's dropdowns list the folders under its root as the runbook opens",

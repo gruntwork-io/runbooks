@@ -176,7 +176,7 @@ describe("a dialog opened from the Header menu", () => {
 })
 
 describe("the Header menu", () => {
-  it("with no runbook open, lists each item in order with its shortcut, those for a runbook disabled, and Find in page… not", async () => {
+  it("with no runbook open, lists each item in order with its shortcut, those for a runbook disabled, Find among them", async () => {
     const user = userEvent.setup()
     await app()
     await user.click(screen.getByRole("button", { name: "Menu" }))
@@ -185,7 +185,7 @@ describe("the Header menu", () => {
       "separator",
       "Open Runbook…Ctrl+O",
       "Open from URL…Ctrl+Shift+O",
-      "Find in page…Ctrl+F",
+      "Find in Runbook…Ctrl+F (disabled)",
       "ReloadCtrl+R (disabled)",
       "Close RunbookCtrl+Shift+W (disabled)",
       "separator",
@@ -221,7 +221,7 @@ describe("the Header menu", () => {
       "separator",
       "Open Runbook…Ctrl+O",
       "Open from URL…Ctrl+Shift+O",
-      "Find in page…Ctrl+F",
+      "Find in Runbook…Ctrl+F",
       "ReloadCtrl+R",
       "Close RunbookCtrl+Shift+W",
       "separator",
@@ -279,19 +279,16 @@ describe("the Header menu", () => {
     expect(screen.queryByRole("dialog")).toBeNull()
   })
 
-  it.each([{ runbook: false }, { runbook: true }])(
-    "from Find in page…, leaves the keyboard in the find bar, where the held Enter does nothing (%j)",
-    async (shown) => {
-      await app(shown)
-      const user = await chooseWithHeldEnter("Find in page…Ctrl+F")
-      const field = screen.getByRole("textbox", { name: "Find in page" })
-      expect(globalThis.document.activeElement === field).toBe(true)
-      expect(repeatEnter()).toBe(false)
-      await user.keyboard("{/Enter}")
-      await user.keyboard("a")
-      expect((field as HTMLInputElement).value).toBe("a")
-    },
-  )
+  it("from Find in Runbook…, leaves the keyboard in the find bar, where the held Enter does nothing", async () => {
+    await app({ runbook: true })
+    const user = await chooseWithHeldEnter("Find in Runbook…Ctrl+F")
+    const field = screen.getByRole("textbox", { name: "Find in runbook" })
+    expect(globalThis.document.activeElement === field).toBe(true)
+    expect(repeatEnter()).toBe(false)
+    await user.keyboard("{/Enter}")
+    await user.keyboard("a")
+    expect((field as HTMLInputElement).value).toBe("a")
+  })
 
   it.each(["dark", "light", "system"])(
     "opened by Preferences…, has the focus on the theme in use (%s), and Down goes on to Instruction mode",

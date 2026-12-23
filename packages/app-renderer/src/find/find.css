@@ -1,21 +1,36 @@
 @layer components {
   .find-bar {
-    @apply fixed top-32 right-4 z-50 flex items-center gap-1 rounded-md border border-border bg-popover py-1 pr-1 pl-2 text-popover-foreground shadow-md lg:top-18;
+    @apply mx-auto flex w-full max-w-[55rem] items-center gap-1 rounded-lg border border-border bg-card py-1.5 pr-1.5 pl-3;
+  }
+  .find-icon {
+    @apply size-4 shrink-0 text-muted-foreground;
   }
   .find-input {
-    @apply w-48 rounded-sm bg-transparent px-1 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring;
+    @apply h-8 min-w-24 flex-1 rounded-sm bg-transparent px-1 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring;
   }
   .find-status {
-    @apply min-w-16 text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums;
+    @apply shrink-0 px-1 text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums;
   }
-  .find-divider {
-    @apply mx-1 h-4 w-px bg-border;
+  .find-status[data-none] {
+    @apply min-w-0 shrink whitespace-normal;
+  }
+  /* The numbers are never cut: the title's column is the one that gives way. */
+  .find-status:has(> .find-where) {
+    @apply grid shrink grid-cols-[max-content_minmax(0,max-content)];
+  }
+  .find-where {
+    @apply truncate;
+  }
+  .find-dot {
+    white-space: pre;
+  }
+  @container find (width < 44rem) {
+    .find-none-more {
+      @apply sr-only;
+    }
   }
   .find-step {
-    @apply size-6 text-muted-foreground hover:text-foreground;
-  }
-  .find-step > svg {
-    @apply size-3.5;
+    @apply text-muted-foreground hover:text-foreground;
   }
 }
 

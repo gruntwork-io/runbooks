@@ -25,12 +25,11 @@ describe("the window's numbers the specs copy", () => {
     expect(numberDeclared(FIXTURES, "DRAG_THRESHOLD")).toBe(numberDeclared(WIDTH, "DRAG_THRESHOLD"))
   })
 
-  it("the wide window reaches the theme's lg breakpoint, where the Files panel stands beside the runbook, and the title bar spec resizes to it", () => {
+  it("the wide window reaches the theme's lg breakpoint, where the Files panel stands beside the runbook", () => {
     const lg = numberMatching("packages/ui/src/theme.css", /--breakpoint-lg:\s*(\d+)px/)
     expect(
       numberMatching(FIXTURES, /^export const WIDE_WINDOW = \{ width: (\d+), height: \d+ \}$/),
     ).toBeGreaterThanOrEqual(lg)
-    expect(numberDeclared(spec("title-bar"), "LG_BREAKPOINT")).toBe(lg)
   })
 
   it("the Files panel specs' divider stripe and least widths, and the arrow key's step, are the window's", () => {

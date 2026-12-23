@@ -34,6 +34,7 @@ import { ContentHash } from "./contentHash.ts"
 import { type FileFact, RUNBOOK_FILE_LIMITS } from "./files.ts"
 import { MAX_NESTING } from "./mdx.ts"
 import * as nearestModule from "./nearest.ts"
+import { groupIssues } from "./issueGroups.ts"
 import { fileProblem, parseRunbook, writtenProps } from "./parse.ts"
 import * as templateReferencesModule from "./templateReferences.ts"
 
@@ -544,6 +545,46 @@ describe("parseRunbook", () => {
         ["Form", "in_outer", undefined],
       ])
       expect(doc.blocks.filter((b) => "nestedIn" in b).map((b) => b.idAsWritten)).toEqual(["first"])
+    })
+
+    const inTask = (formTag: string) =>
+      ['<Run id="deploy" command="ls">', formTag, "```yaml", "[]", "```", "</Form>", "</Run>"].join(
+        "\n",
+      )
+
+    it.each([
+      ["no id", "<Form>", "missingId" as const],
+      ["a bad id", '<Form id="a b">', "badProp" as const],
+    ])(
+      "with %s, is still marked, and its task gets the same error, listed once",
+      (_, tag, code) => {
+        const doc = parsed(inTask(tag))
+        const [task, own] = doc.blocks
+        expect([own?.nestedIn, task?.shared.inputsId, doc.edges]).toEqual([0, undefined, []])
+        expect(task?._tag).toBe("Misconfigured")
+        expect(errorsOf(task).map((error) => error.code)).toEqual([code])
+        expect(errorsOf(task)[0]).toBe(errorsOf(own)[0]!)
+        const sent = doc.blocks.flatMap(errorsOf)
+        expect(groupIssues(sent, doc.file).map((group) => group.count)).toEqual([1])
+      },
+    )
+
+    it("with only a prop it doesn't have, leaves its task configured", () => {
+      const doc = parsed(inTask('<Form id="opts" colour="red">'))
+      expect(doc.blocks.map((b) => b._tag)).toEqual(["Configured", "Configured"])
+    })
+
+    it("with no id, past the errors listed, still breaks its task, and counts no more", () => {
+      const before = Array.from(
+        { length: MAX_ERRORS + 1 },
+        (_, index) => `<Run id="b${index}" command={5} />`,
+      )
+      const doc = parsed([...before, inTask("<Form>")].join("\n\n"))
+      const [task, own] = doc.blocks.slice(-2)
+      expect(task?._tag).toBe("Misconfigured")
+      expect(errorsOf(task)).toEqual(errorsOf(own))
+      const counted = groupIssues(doc.blocks.flatMap(errorsOf), doc.file)
+      expect(counted.reduce((sum, group) => sum + group.count, 0)).toBe(MAX_ERRORS + 2)
     })
   })
 

@@ -194,8 +194,9 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/command-palette.spec.ts",
-        test: "Find in page opens the find bar with focus",
-        asserts: 'await expect(page.getByRole("textbox", { name: "Find in page" })).toBeFocused()',
+        test: "Find in Runbook… opens the find bar with focus",
+        asserts:
+          'await expect(page.getByRole("textbox", { name: "Find in runbook" })).toBeFocused()',
       },
       {
         file: "e2e/command-palette.spec.ts",
@@ -903,14 +904,14 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         change: "localCheckout",
       },
       {
-        what: "the window's title as the session's name and the app's (:205, :303), now with the runbook's name between them",
+        what: "the window's title as the session's name and the app's (:205, :303), now the runbook's name, then the session's in brackets, and the app's",
         change: "windowTitle",
         cites: [
           {
             file: "e2e/sessions.spec.ts",
             test: "renames the session from the title bar, and keeps the name and the directory on the next launch",
             asserts:
-              'await expect(first.page).toHaveTitle("prod-deploy - runbook - Gruntwork Runbooks")',
+              'await expect(first.page).toHaveTitle("runbook (prod-deploy) - Gruntwork Runbooks")',
           },
         ],
       },

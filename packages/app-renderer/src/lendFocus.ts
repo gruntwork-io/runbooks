@@ -12,17 +12,18 @@ export function onceFocusLeaves(element: Element, then: () => void): void {
   element.addEventListener("blur", blurred)
 }
 
-const takesFocus = (element: HTMLElement): boolean => {
-  element.focus({ preventScroll: true })
+const takesFocus = (element: HTMLElement, ringed: boolean): boolean => {
+  // A browser shows no ring after a key pressed with ⌘ or Ctrl unless asked.
+  element.focus({ preventScroll: true, ...(ringed ? { focusVisible: true } : {}) })
   return element.ownerDocument.activeElement === element
 }
 
 /** A tabindex makes a click anywhere inside the element focus it, so it lasts only while it has the focus. */
-export function lendFocus(element: HTMLElement): boolean {
-  if (takesFocus(element)) return true
+export function lendFocus(element: HTMLElement, ringed = false): boolean {
+  if (takesFocus(element, ringed)) return true
   if (element.hasAttribute("tabindex")) return false
   element.tabIndex = -1
-  if (!takesFocus(element)) {
+  if (!takesFocus(element, ringed)) {
     element.removeAttribute("tabindex")
     return false
   }

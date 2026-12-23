@@ -142,18 +142,18 @@ describe("Show generated files", () => {
       "Open a runbook to get started.",
     )
     await user.keyboard("{Control>}k{/Control}")
-    expect(groupRows("Navigate")).toEqual(["Find in page…Ctrl+F"])
+    expect(groupRows("Navigate")).toEqual([])
   })
 
-  it("when wide, shows the Files panel after Find in page…, and Hide generated files hides it", async () => {
+  it("when wide, shows the Files panel after Find in Runbook…, and Hide generated files hides it", async () => {
     layout(true)
     const { user, container } = await windowOver(runbookMain(), "Deploy")
     const split = () => container.querySelector<HTMLElement>(".files-split")!
     expect(split().dataset.files).toBe("hidden")
     await user.keyboard("{Control>}k{/Control}")
     const rows = groupRows("Navigate")
-    expect(rows.slice(rows.indexOf("Find in page…Ctrl+F"))).toEqual([
-      "Find in page…Ctrl+F",
+    expect(rows.slice(rows.indexOf("Find in Runbook…Ctrl+F"))).toEqual([
+      "Find in Runbook…Ctrl+F",
       "Show generated files",
     ])
     await user.keyboard("artifacts{Enter}")
@@ -223,11 +223,15 @@ describe("Show generated files", () => {
     const { user } = await windowOver(runbookMain(), "Deploy")
     expect(screen.getByRole("button", { name: "Markdown" })).toBeDefined()
     await user.keyboard("{Control>}f{/Control}")
-    const box = await screen.findByRole("textbox", { name: "Find in page" })
+    const box = await screen.findByRole("textbox", { name: "Find in runbook" })
     await waitFor(() => expect(globalThis.document.activeElement).toBe(box))
     const status = () => within(screen.getByRole("search")).getByRole("status").textContent
     await user.keyboard("markdown")
-    await waitFor(() => expect(status()).toBe("No results"))
+    await waitFor(() =>
+      expect(status()).toBe(
+        "Not found in this runbook. Some parts aren't searched, such as closed logs and form fields.",
+      ),
+    )
     await user.clear(box)
     await user.keyboard("deploy")
     await waitFor(() => expect(status()).toBe("1 of 1"))

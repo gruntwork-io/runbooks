@@ -1,80 +1,40 @@
-import {
-  type BlockView,
-  type DocumentBlock,
-  finishesSessionWith,
-  type ShownView,
-} from "@runbooks/core/protocol"
-import { statusOf } from "./byClass.ts"
+import { flushSync } from "react-dom"
+import { elementOf } from "./blockLink.tsx"
+import { flash } from "./issues.tsx"
+import { tellJumped } from "./jumps.ts"
+import { lendFocus } from "./lendFocus.ts"
+import type { Published } from "./palette/commands.ts"
+import { bringIntoView } from "./scrolling.ts"
 
-export const markedIn = (view: BlockView | undefined, instructionMode: boolean): boolean =>
-  instructionMode && view?.markedDone === true
-
-function stepDone(
-  block: DocumentBlock,
-  view: BlockView | undefined,
-  instructionMode: boolean,
-): boolean {
-  if (markedIn(view, instructionMode)) return true
-  const status = statusOf(view)
-  if (status?._tag !== "Done") return false
-  const finishes =
-    block._tag === "Configured" && block.class === "task" && block.finishesSession === true
-  return !finishes || finishesSessionWith(status.outcome)
+function land(element: HTMLElement, tone: Parameters<typeof flash>[1], byShortcut: boolean): void {
+  bringIntoView(element, "center")
+  lendFocus(element, byShortcut)
+  flash(element, tone)
 }
 
-export interface Step {
-  readonly id: string
-  readonly block: DocumentBlock
+/**
+ * Brings a step to the reader, from whatever covers or folds it, and gives it the focus. Not from a
+ * render or an effect: it draws the step's chapter with flushSync.
+ */
+export function landOnStep(
+  { files, navigation }: Published,
+  index: number,
+  tone: "info" | "destructive",
+  byShortcut = false,
+): void {
+  files?.revealRunbook()
+  flushSync(() => navigation?.showHidden(index, "center", false))
+  const step = elementOf(globalThis.document, index)
+  if (step === null) return
+  for (let at = step.parentElement; at !== null; at = at.parentElement)
+    if (at.tagName === "DETAILS") at.setAttribute("open", "")
+  land(step, tone, byShortcut)
+  tellJumped(step)
 }
 
-export const stepsAmong = (blocks: ReadonlyArray<DocumentBlock>): ReadonlyArray<Step> =>
-  blocks.flatMap((block) =>
-    block._tag === "Configured" && block.step && block.id !== undefined
-      ? [{ id: block.id, block }]
-      : [],
-  )
-
-export interface Progress {
-  readonly done: number
-  readonly total: number
-}
-
-export const countedAmong = (
-  steps: ReadonlyArray<Step>,
-  shown: ReadonlyMap<number, ShownView> | undefined,
-  instructionMode: boolean,
-): ReadonlyArray<Step> =>
-  steps.filter(({ block }) => instructionMode || shown?.get(block.index)?.hidden !== true)
-
-export function progressOf(
-  steps: ReadonlyArray<Step>,
-  views: ReadonlyMap<string, BlockView>,
-  shown: ReadonlyMap<number, ShownView> | undefined,
-  instructionMode: boolean,
-): Progress {
-  const counted = countedAmong(steps, shown, instructionMode)
-  return {
-    done: counted.filter(({ id, block }) => stepDone(block, views.get(id), instructionMode)).length,
-    total: counted.length,
-  }
-}
-
-export const stepsLeft = (
-  steps: ReadonlyArray<Step>,
-  views: ReadonlyMap<string, BlockView>,
-  shown: ReadonlyMap<number, ShownView> | undefined,
-  instructionMode: boolean,
-): ReadonlyArray<Step> =>
-  countedAmong(steps, shown, instructionMode).filter(
-    ({ id, block }) => !stepDone(block, views.get(id), instructionMode),
-  )
-
-export function nextStepAfter(
-  steps: ReadonlyArray<Step>,
-  left: ReadonlyArray<Step>,
-  last: string | undefined,
-): Step | undefined {
-  const place = new Map(steps.map(({ id }, index) => [id, index]))
-  const after = last === undefined ? -1 : (place.get(last) ?? -1)
-  return left.find(({ id }) => (place.get(id) ?? -1) > after) ?? left[0]
+/** Tells no jump: the place kept for after trust would be forgotten. */
+export function landOnTrust({ files }: Published, byShortcut = false): void {
+  files?.revealRunbook()
+  const notice = globalThis.document.querySelector<HTMLElement>(".runbook > .trust")
+  if (notice !== null) land(notice, "warning", byShortcut)
 }

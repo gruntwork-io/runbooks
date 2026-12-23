@@ -187,7 +187,7 @@ describe("the logs' Download logs items", () => {
       "Download logs (Raw) (disabled)",
       "Download logs (JSON) (disabled)",
     ])
-    expect(rows).toContain("Find in page…Ctrl+F")
+    expect(rows).toContain("Find in Runbook…Ctrl+F")
   })
 
   it("download every block's log as one zip, raw from the Header menu and structured from the palette", async () => {

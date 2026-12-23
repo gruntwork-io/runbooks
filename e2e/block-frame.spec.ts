@@ -232,7 +232,7 @@ test.describe("a block's frame", () => {
     const build = page.locator("#runbook-block-build")
     const prompt = page.getByRole("region", { name: "Trust this runbook" })
     const line = page.getByText("Waiting for you to trust this runbook.")
-    const bar = page.getByRole("navigation", { name: "Chapter bar" })
+    const bar = page.getByRole("navigation", { name: "Chapters", exact: true })
     const instructionMode = async () => {
       await page.getByRole("button", { name: "Menu" }).click()
       await page.getByRole("menuitemcheckbox", { name: "Instruction mode" }).click()
