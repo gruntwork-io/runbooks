@@ -238,24 +238,28 @@ const listIn = (folder: string): ReadonlyArray<string> => {
 const listProblems = (
   folder: string,
   lines: ReadonlyArray<string>,
-  dropped: ReadonlySet<string>,
+  /** Each case that lists no message, in any block, with its block's folder. */
+  dropped: ReadonlyMap<string, string>,
   cases: ReadonlySet<string>,
 ): ReadonlyArray<string> => {
   const file = `blocks/${folder}/${LIST}`
   return [
     ...[...dropped]
-      .filter((name) => !lines.includes(name))
+      .filter(([name, owner]) => owner === folder && !lines.includes(name))
       .map(
-        (name) =>
+        ([name]) =>
           `${name} lists no message: restore the check that gave it one, or for a new block add it to ${file}`,
       ),
     ...lines
-      .filter((name) => !dropped.has(name))
-      .map((name) =>
-        cases.has(name)
+      .filter((name) => dropped.get(name) !== folder)
+      .map((name) => {
+        const owner = dropped.get(name)
+        if (owner !== undefined)
+          return `remove this line from ${file}: ${name} belongs in blocks/${owner}/${LIST}`
+        return cases.has(name)
           ? `remove this line from ${file}: ${name} lists a message now`
-          : `remove this line from ${file}: ${name} is no longer a case`,
-      ),
+          : `remove this line from ${file}: ${name} is no longer a case`
+      }),
     ...([...new Set(lines)].sort().join("\n") === lines.join("\n")
       ? []
       : [`sort ${file}, and list each case once`]),
@@ -422,14 +426,17 @@ describe("cases that list no message", () => {
   const FOLDERS = [...new Set(Object.keys(registry).map((tag) => folderOf(registry, tag)))].sort()
 
   it.each(FOLDERS)(`of blocks/%s are those its ${LIST} names`, (folder) => {
-    const own = [...DROPPED].filter(([, tag]) => folderOf(registry, tag) === folder)
-    const problems = listProblems(
-      folder,
-      listIn(folder),
-      new Set(own.map(([name]) => name)),
-      PROP_CASES,
-    )
+    const dropped = new Map([...DROPPED].map(([name, tag]) => [name, folderOf(registry, tag)]))
+    const problems = listProblems(folder, listIn(folder), dropped, PROP_CASES)
     if (problems.length > 0) throw new Error(problems.join("\n"))
+  })
+
+  it("name the list that a line in another block's list belongs in", () => {
+    const dropped = new Map([["Command a case", "command"]])
+    const cases = new Set(dropped.keys())
+    expect(listProblems("check", ["Command a case"], dropped, cases)).toEqual([
+      `remove this line from blocks/check/${LIST}: Command a case belongs in blocks/command/${LIST}`,
+    ])
   })
 
   it("are listed only in a registered block's folder", () => {

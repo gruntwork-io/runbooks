@@ -72,6 +72,72 @@ describe("the check of what a template writes, reading its boilerplate.yml", () 
     expect(await refusal(...text, outside, ...text, inside)).toContain("outside the output folder")
   })
 
+  const eachOver = (list: string) => [
+    "dependencies:",
+    "  - name: a",
+    "    template-url: ./x",
+    '    output-folder: "envs/{{ .__each__ }}{{ lower .Name }}"',
+    `    for_each: ${list}`,
+  ]
+
+  it.each([
+    [
+      "an empty list",
+      "[]",
+      "{{ outputFolder }}, {{ templateFolder }} and",
+      ", as {{ outputFolder }}/envs does",
+    ],
+    [
+      "a list with an item",
+      "[prod]",
+      "{{ outputFolder }}, {{ templateFolder }},",
+      " and {{ .__each__ }}",
+    ],
+  ])(
+    "offers {{ .__each__ }} in an output-folder it refuses only where there is an item: %s",
+    async (_shape, list, first, last) => {
+      const result = await checked(eachOver(list).join("\n"))
+      expect(Result.isFailure(result) ? result.failure.message : "passed").toEndWith(
+        `A dependency's output-folder may use only ${first} a value by name whose text Runbooks knows before rendering${last}.`,
+      )
+    },
+  )
+
+  it.each([
+    ["the template itself", undefined, "{{ .Name }} or {{ .inputs.Name }}"],
+    ["a dependency with an empty list", "[]", "{{ .Name }} or {{ .inputs.Name }}"],
+    ["a dependency with an item", "[prod]", "{{ .Name }}, {{ .inputs.Name }} or {{ .__each__ }}"],
+  ])(
+    "offers {{ .__each__ }} in a file name it refuses only where there is an item: %s",
+    async (_shape, list, examples) => {
+      const template = path.join(root, "template")
+      mkdirSync(path.join(template, "x"), { recursive: true })
+      writeFileSync(
+        path.join(template, list === undefined ? "" : "x", "{{ lower .Name }}.txt"),
+        "x",
+      )
+      const result = await checked(
+        list === undefined
+          ? "variables: []"
+          : [...eachOver(list), "skip_files:", "  - path: x/**"]
+              .join("\n")
+              .replace("envs/{{ .__each__ }}{{ lower .Name }}", "a"),
+      )
+      expect(Result.isFailure(result) ? result.failure.message : "passed").toContain(
+        `such as ${examples}, with no trim marker`,
+      )
+    },
+  )
+
+  it("passes the output-folder it gives as an example where a list is empty", async () => {
+    const result = await checked(
+      eachOver("[]")
+        .join("\n")
+        .replace("envs/{{ .__each__ }}{{ lower .Name }}", "{{ outputFolder }}/envs"),
+    )
+    expect(Result.isSuccess(result)).toBe(true)
+  })
+
   it("refuses a config whose alias names a node that holds it, naming the file", async () => {
     const result = await checked(
       [

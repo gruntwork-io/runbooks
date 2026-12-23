@@ -110,6 +110,15 @@ describe("shownState", () => {
     expect(result.source).toBe(`named ${MASK}`)
   })
 
+  it("masks a held value in an identity's method", () => {
+    const state: CredentialState = {
+      _tag: "Found",
+      identity: identity({ method: `sso ${SECRET}` }),
+      source: "env",
+    }
+    expect(as(shown(state), "Found").identity.method).toBe(`sso ${MASK}`)
+  })
+
   it("masks a Confirming identity and keeps its expiry and the levels it has no target at", () => {
     const expiresAt = DateTime.makeUnsafe("2030-01-01T00:00:00Z")
     const state: CredentialState = {

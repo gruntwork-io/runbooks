@@ -298,6 +298,16 @@ export async function checkCliInstall(host: CliHost): Promise<CliInstallStatus> 
   }
 }
 
+/** Only the PATH edit failed: runbooks.cmd was already written, or removed. */
+export class PathStepFailed extends Error {
+  readonly pathMayHaveChanged: boolean
+
+  constructor(message: string, pathMayHaveChanged: boolean, options?: ErrorOptions) {
+    super(message, options)
+    this.pathMayHaveChanged = pathMayHaveChanged
+  }
+}
+
 const pathMayHaveChanged = (error: unknown) =>
   error instanceof PathNotEdited && !error.pathUnchanged
 
@@ -334,10 +344,12 @@ async function installWindows(
     await editPath("add", installDir, host.env)
   } catch (error) {
     const reason = errorMessage(error)
-    const outcome = pathMayHaveChanged(error)
+    const unsure = pathMayHaveChanged(error)
+    const outcome = unsure
       ? `Runbooks can't tell whether that folder was added to your user PATH: ${reason}. Try again, or look yourself: open "Edit environment variables for your account" from the Start menu, and add ${installDir} to Path if it isn't there. Then open a new terminal.`
       : `that folder could not be added to your user PATH: ${reason}. Nothing in your PATH was changed. To add it yourself, open "Edit environment variables for your account" from the Start menu, add ${installDir} to Path, and open a new terminal.`
-    throw new Error(`runbooks.cmd was written to ${installDir}, but ${outcome}`, { cause: error })
+    const message = `runbooks.cmd was written to ${installDir}, but ${outcome}`
+    throw new PathStepFailed(message, unsure, { cause: error })
   }
 
   return { ok: true as const, symlinkPath: launcherPath }
@@ -370,10 +382,12 @@ async function uninstallWindows(
     await editPath("remove", installDir, host.env)
   } catch (error) {
     const reason = errorMessage(error)
-    const outcome = pathMayHaveChanged(error)
+    const unsure = pathMayHaveChanged(error)
+    const outcome = unsure
       ? `Runbooks can't tell whether ${installDir} was taken out of your user PATH: ${reason}. Look yourself: open "Edit environment variables for your account" from the Start menu, and take ${installDir} out of Path if it is there.`
       : `${installDir} could not be taken out of your user PATH: ${reason}. Nothing in your PATH was changed. If it is there, you can take it out yourself: open "Edit environment variables for your account" from the Start menu.`
-    throw new Error(`The 'runbooks' command is removed, but ${outcome}`, { cause: error })
+    const message = `The 'runbooks' command is removed, but ${outcome}`
+    throw new PathStepFailed(message, unsure, { cause: error })
   }
 
   return { ok: true as const, removed }

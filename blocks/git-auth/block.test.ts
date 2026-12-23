@@ -1908,3 +1908,11 @@ describe("GitAuth's suggests", () => {
     expect(gitAuth.suggests).toBeUndefined()
   })
 })
+
+describe("a source `detectCredentials` doesn't know", () => {
+  it.each(["nope", 5, null, { foo: 1 }])("is refused with every form it takes: %j", (source) => {
+    expect(() => props({ detectCredentials: [source] })).toThrow(
+      'Expected "env", "cli", { env: { prefix: "PROD_" } } or { block: "some-id" }',
+    )
+  })
+})

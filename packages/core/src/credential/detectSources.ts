@@ -1,4 +1,4 @@
-import { Option, Schema } from "effect"
+import { Effect, Option, Schema, SchemaIssue } from "effect"
 import { BlockId, type DetectSource } from "@runbooks/blocks-core/contract"
 import { EnvPrefix } from "@runbooks/blocks-core/given"
 
@@ -15,18 +15,37 @@ const blocksOf = (sources: Written): ReadonlyArray<BlockId> =>
         typeof source === "object" && "block" in source ? [source.block] : [],
       )
 
+const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1()
+
+/** The problem inside the object form an item names, which leaves out what the other form lacks. */
+const insideForm = (issue: SchemaIssue.Issue): SchemaIssue.Issue | undefined =>
+  issue._tag === "AnyOf"
+    ? issue.issues.find((form) =>
+        formatIssue(form).issues.every(
+          ({ message, path = [] }) => path.length > 0 && message !== "Missing key",
+        ),
+      )
+    : undefined
+
 /** A sign-in block's `detectCredentials`: the environment, a login the provider finds by one of `named`, or a block's outputs. */
-export const detectSources = <const N extends ReadonlyArray<string>>(named: N) =>
-  Schema.Union([
+export const detectSources = <const N extends ReadonlyArray<string>>(named: N) => {
+  const words = ["env", ...named].map((word) => `"${word}"`).join(", ")
+  const forms = `Expected ${words}, { env: { prefix: "PROD_" } } or { block: "some-id" }`
+  return Schema.Union([
     Schema.Literal(false),
     Schema.Array(
       Schema.Union([
         Schema.Literals(["env", ...named]),
         Schema.Struct({ env: Schema.Struct({ prefix: Schema.optionalKey(EnvPrefix) }) }),
         Schema.Struct({ block: BlockId }),
-      ]),
+      ]).pipe(
+        Schema.catchDecoding((issue) =>
+          Effect.fail(insideForm(issue) ?? new SchemaIssue.InvalidValue({ message: forms })),
+        ),
+      ),
     ),
   ])
+}
 
 export const sourceIssues = (p: { readonly detectCredentials?: Written }) =>
   blocksOf(p.detectCredentials ?? []).length > 1

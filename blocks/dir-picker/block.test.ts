@@ -1000,9 +1000,9 @@ describe("DirPicker", () => {
     it("for a prop of another name that names it, such as `gitCloneId`", () => {
       expect(
         suggestionsOf(
-          `${CLONE}\n\n<DirPicker title="Pick a folder" id="target" rootDir="." gitCloneId="repo" />`,
+          `${CLONE}\n\n<DirPicker title="Pick a folder" id="target" gitCloneId="repo" />`,
         ),
-      ).toEqual(['repository="repo"'])
+      ).toEqual([undefined, 'repository="repo"'])
     })
 
     it("for a prop that names a block that gives no repository, none", () => {
@@ -1039,7 +1039,13 @@ describe("DirPicker", () => {
 
     it("lists its `rootDir` when it has one, with a warning and no error", async () => {
       const runbook = pickerWith('rootDir="." gitCloneId="repo"')
-      expect(found(runbook)).toEqual([UNKNOWN])
+      expect(found(runbook)).toEqual([
+        [
+          "unknownProp",
+          '<DirPicker> has no `gitCloneId` prop, so it is ignored. With `repository="repo"` in its place, <DirPicker> has this error: set `rootDir` or `repository`, not both: `repository` makes the block wait for that block\'s repository',
+          undefined,
+        ],
+      ])
       await withSession(
         runbook,
         (s) =>

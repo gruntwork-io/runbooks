@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import os from "node:os"
 import path from "node:path"
 import { Effect, Fiber, Option, Stream } from "effect"
+import { MixedScheduler } from "effect/Scheduler"
 import { TestClock } from "effect/testing"
 import {
   collectOutput,
@@ -20,7 +21,11 @@ import {
 import { MAX_LINE_LENGTH } from "../../layers/lineSplitter.ts"
 import { STOP_WAIT_MS, stopsWithin } from "../../test-utils/stuckCommand.ts"
 
-function run(script: string, each: (line: string) => Effect.Effect<void> = () => Effect.void) {
+function run(
+  script: string,
+  each: (line: string) => Effect.Effect<void> = () => Effect.void,
+  scheduler = new MixedScheduler(),
+) {
   return Effect.runPromise(
     Effect.gen(function* () {
       const spawner = yield* ProcessSpawner
@@ -28,7 +33,17 @@ function run(script: string, each: (line: string) => Effect.Effect<void> = () =>
       yield* Stream.runForEach(proc.output, (line) => each(line.line))
       return yield* proc.exitCode
     }).pipe(Effect.scoped, Effect.provide(ChildProcessSpawnerLive)),
+    { scheduler },
   )
+}
+
+/** A fiber's operation count is 1 in the first operation after it is started or resumed. */
+class CountsWakes extends MixedScheduler {
+  wakes = 0
+  override shouldYield(...[fiber]: Parameters<MixedScheduler["shouldYield"]>) {
+    if (fiber.currentOpCount === 1) this.wakes++
+    return super.shouldYield(fiber)
+  }
 }
 
 function firstNumber(script: string, wait: "exit" | "first line") {
@@ -121,6 +136,44 @@ describe("the spawner, on real processes", () => {
     )
     expect(Array.from(await Effect.runPromise(read), ({ line }) => line)).toEqual(["one", "two"])
   }, 3_000)
+
+  it("ends each reader waiting on a silent process that is stopped, and gives each line to one of two readers, with the clock stopped", async () => {
+    const both = (script: string, stop: boolean) =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          const spawner = yield* ProcessSpawner
+          const proc = yield* spawner.spawn("/bin/sh", ["-c", script])
+          const readers = yield* Effect.forEach([1, 2], () =>
+            Effect.forkChild(Stream.runCollect(proc.output), { startImmediately: true }),
+          )
+          if (stop) yield* proc.kill
+          const read = yield* Effect.forEach(readers, (reader) => Fiber.join(reader))
+          return read.flatMap((lines) => Array.from(lines, ({ line }) => line)).sort()
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(TestClock.layer()),
+          Effect.provide(ChildProcessSpawnerLive),
+        ),
+      )
+    expect(await both("exec sleep 60", true)).toEqual([])
+    expect(await both("sleep 0.2; echo a; sleep 0.1; echo b; echo c", false)).toEqual([
+      "a",
+      "b",
+      "c",
+    ])
+  }, 5_000)
+
+  it("does not wake while it waits on a process that prints nothing after its first line", async () => {
+    const counting = new CountsWakes()
+    let atFirstLine = 0
+    await run(
+      "echo started; sleep 1.5",
+      () => Effect.sync(() => void (atFirstLine = counting.wakes)),
+      counting,
+    )
+    expect(atFirstLine).toBeGreaterThan(0)
+    expect(counting.wakes - atFirstLine).toBeLessThan(10)
+  })
 
   it("gives a line longer than the limit whole to collectOutput, so JSON on one line parses", async () => {
     // The child builds the line, since Linux caps one argument at 128K characters.

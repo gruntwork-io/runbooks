@@ -180,10 +180,15 @@ export const checkWrites = (
         if (skipped.some((folder) => written.startsWith(`${folder}/`))) continue
         const of = `The name "${written}" in ${scope.templateFolder}`
         const name = filledName(written, (code) => textAt(values, code))
-        if (name === undefined)
+        if (name === undefined) {
+          const examples =
+            textAt(values, ".__each__") === undefined
+              ? "{{ .Name }} or {{ .inputs.Name }}"
+              : "{{ .Name }}, {{ .inputs.Name }} or {{ .__each__ }}"
           return yield* refused(
-            `${of} is one Runbooks cannot check before rendering. A file's or folder's name may use only a value by name whose text Runbooks knows before rendering, such as {{ .Name }}, {{ .inputs.Name }} or {{ .__each__ }}, with no trim marker: not one with no default, one a dependency's var_files may set, or one its type converts from text.`,
+            `${of} is one Runbooks cannot check before rendering. A file's or folder's name may use only a value by name whose text Runbooks knows before rendering, such as ${examples}, with no trim marker: not one with no default, one a dependency's var_files may set, or one its type converts from text.`,
           )
+        }
         if (path.isAbsolute(name))
           return yield* refused(
             `${of} is filled in to an absolute path. A file's or folder's name must stay inside the output folder.`,
@@ -239,10 +244,16 @@ export const checkWrites = (
                   ? each
                   : textAt(values, code)
           const into = filledName(folder, fills)
-          if (into === undefined)
+          if (into === undefined) {
+            const byName = "a value by name whose text Runbooks knows before rendering"
+            const may =
+              fills(".__each__") === undefined
+                ? `{{ outputFolder }}, {{ templateFolder }} and ${byName}, as {{ outputFolder }}/envs does`
+                : `{{ outputFolder }}, {{ templateFolder }}, ${byName} and {{ .__each__ }}`
             return yield* refused(
-              `${of} writes to "${folder}", which Runbooks cannot check before rendering. A dependency's output-folder may use only {{ outputFolder }}, {{ templateFolder }}, a value by name and {{ .__each__ }}.`,
+              `${of} writes to "${folder}", which Runbooks cannot check before rendering. A dependency's output-folder may use only ${may}.`,
             )
+          }
           const written = path.resolve(scope.outputFolder, into)
           if (!(yield* fs.isContainedInReal(written, root)))
             return yield* refused(

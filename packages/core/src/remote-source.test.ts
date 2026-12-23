@@ -935,6 +935,15 @@ describe("parseRemoteSource — GitHub enterprise hosts", () => {
     expect(result.repo).toBe("project")
   })
 
+  it("gives the host in lower case, however it is written, and takes github.com in capitals for GitHub", () => {
+    for (const url of [
+      "git@GitHub.COM:owner/repo.git",
+      "ssh://git@GitHub.COM/owner/repo.git",
+      "GitHub.COM/owner/repo/dir",
+    ])
+      expect(parse(url)).toMatchObject({ host: "github.com", owner: "owner", repo: "repo" })
+  })
+
   it("GitLab /-/tree/ URLs are not mistaken for GitHub tree URLs", () => {
     const result = parseWith("https://gitlab.example.com/group/project/-/tree/main/dir")
     expect(result.owner).toBe("group")

@@ -73,7 +73,12 @@ export const inheritsValues = (dependency: BoilerplateDependency): boolean =>
 
 const toBlockId = Schema.decodeSync(BlockId)
 
-type Stands = Omit<NameRead, "written">
+export interface ItemRead extends NameRead {
+  /** The lists, as each `for_each_reference` writes them, that must be empty for the lookup to read this. */
+  readonly whenEmpty?: ReadonlyArray<string>
+}
+
+type Stands = Omit<ItemRead, "written">
 
 const given = ([root, name, key]: ReadonlyArray<string>): Stands | undefined => {
   if (root === "outputs")
@@ -98,10 +103,12 @@ const eachOf = (
   if (reference === "") return [(dependency.for_each ?? []).length > 0 ? undefined : outer]
   const stands = standsFor([reference], outer)
   const referred = stands && { ...stands, from: reference }
-  return outer === undefined ? [referred] : [referred, outer]
+  if (outer === undefined) return [referred]
+  const whenEmpty = [...new Set([...(outer.whenEmpty ?? []), reference])]
+  return [referred, { ...outer, whenEmpty }]
 }
 
-function readsIn(text: string, eaches: ReadonlyArray<Stands | undefined>): ReadonlyArray<NameRead> {
+function readsIn(text: string, eaches: ReadonlyArray<Stands | undefined>): ReadonlyArray<ItemRead> {
   return Array.from(actionSpans(text), (span) => codeIn(text, span) ?? "").flatMap((written) => {
     if (!LOOKUP.test(written)) return []
     const names = written.slice(1).split(".")
@@ -132,12 +139,17 @@ export function nameLookups(
   const names: NameText[] = []
   const top = joinedPath(template, ".")
   const visits: Visit[] = []
-  const seen = new Set<string>()
+  const seen = new Map<string, number>()
+  const emptied = ({ each }: Visit) => each?.whenEmpty?.length ?? 0
   const visit = (next: Visit): void => {
-    const key = JSON.stringify([next.folder, next.each ?? null])
-    if (seen.has(key)) return
-    seen.add(key)
-    visits.push(next)
+    const each = next.each && { source: next.each.source, from: next.each.from }
+    const key = JSON.stringify([next.folder, each ?? null])
+    const known = seen.get(key)
+    if (known === undefined) {
+      seen.set(key, visits.push(next) - 1)
+    } else if (emptied(next) < emptied(visits[known]!)) {
+      visits[known] = { ...visits[known]!, each: next.each }
+    }
   }
   let renderable: ReadonlyArray<string> | undefined
   const picked = () => (renderable = renderable ?? renderableFolders(top, texts))

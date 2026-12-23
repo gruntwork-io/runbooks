@@ -323,3 +323,27 @@ describe("varFileContent", () => {
     expect(varFileContent(undefined)).toBe("{}\n")
   })
 })
+
+describe("wasmBoilerplate's renderPreview", () => {
+  it("fails a preview that took too long with the time it was given, when the runtime doesn't say", async () => {
+    const wasm: WasmRuntimeShape = {
+      renderTemplate: () => Effect.succeed(""),
+      renderPreview: () => Effect.fail(new WasmError({ message: "stopped", kind: "tookTooLong" })),
+    }
+    const layer = Layer.provide(
+      wasmBoilerplate(CLI),
+      Layer.mergeAll(
+        makeTestFileSystem({}),
+        makeControlledSpawner().layer,
+        Layer.succeed(WasmRuntime, wasm),
+      ),
+    )
+    const failure = await Effect.runPromise(
+      Effect.gen(function* () {
+        const renderer = yield* BoilerplateRenderer
+        return yield* renderer.renderPreview("{{ .a }}", {}, { timeLimitMillis: 400, maxChars: 10 })
+      }).pipe(Effect.flip, Effect.provide(layer)),
+    )
+    expect(failure).toMatchObject({ tookTooLong: true, millis: 400 })
+  })
+})

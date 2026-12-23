@@ -8,6 +8,7 @@ import {
   checkCliInstall as checkInstall,
   hasCliToUninstall as hasCli,
   installCli as install,
+  PathStepFailed,
   uninstallCli as uninstall,
 } from "./cliInstall.ts"
 import type { MenuEntry } from "./menu.ts"
@@ -23,18 +24,34 @@ export interface CliInstallDialogs {
   readonly hasCliToUninstall?: typeof hasCli
 }
 
-function failureOf(error: unknown): string | undefined {
-  const reason = errorMessage(error)
-  // A cancel: osascript says "User canceled. (-128)", pkexec "Request dismissed".
-  return reason.includes("User canceled") || reason.includes("dismissed") ? undefined : reason
+interface Failure {
+  readonly title: string
+  readonly reason: string
 }
 
-function showCliError(
-  { dialog }: CliInstallDialogs,
-  reason: string | undefined,
-  message: string,
-): void {
-  if (reason !== undefined) dialog.showErrorBox(message, reason)
+function failureOf(error: unknown, title: string): Failure | undefined {
+  const reason = errorMessage(error)
+  // A cancel: osascript says "User canceled. (-128)", pkexec "Request dismissed".
+  return reason.includes("User canceled") || reason.includes("dismissed")
+    ? undefined
+    : { title, reason }
+}
+
+function installFailureTitle(error: unknown): string {
+  return error instanceof PathStepFailed && error.pathMayHaveChanged
+    ? "The runbooks command may not be installed."
+    : "The runbooks command wasn't installed."
+}
+
+function uninstallFailureTitle(error: unknown): string {
+  if (!(error instanceof PathStepFailed)) return "The runbooks command wasn't uninstalled."
+  return error.pathMayHaveChanged
+    ? "The runbooks command is removed, but its folder may still be on your PATH."
+    : "The runbooks command is removed, but your PATH wasn't changed."
+}
+
+function showCliError({ dialog }: CliInstallDialogs, failure: Failure | undefined): void {
+  if (failure !== undefined) dialog.showErrorBox(failure.title, failure.reason)
 }
 
 function showInfo(
@@ -48,7 +65,7 @@ function showInfo(
   })
 }
 
-async function installReporting(dialogs: CliInstallDialogs): Promise<string | undefined> {
+async function installReporting(dialogs: CliInstallDialogs): Promise<Failure | undefined> {
   const { host, checkCliInstall = checkInstall, installCli = install } = dialogs
   try {
     const status = await checkCliInstall(host)
@@ -66,12 +83,12 @@ async function installReporting(dialogs: CliInstallDialogs): Promise<string | un
     })
     return undefined
   } catch (error: unknown) {
-    return failureOf(error)
+    return failureOf(error, installFailureTitle(error))
   }
 }
 
 export async function installCliWithDialog(dialogs: CliInstallDialogs): Promise<void> {
-  showCliError(dialogs, await installReporting(dialogs), "The runbooks command wasn't installed.")
+  showCliError(dialogs, await installReporting(dialogs))
 }
 
 async function confirmsUninstall({ window, dialog, log }: CliInstallDialogs): Promise<boolean> {
@@ -107,7 +124,7 @@ export async function uninstallCliWithDialog(dialogs: CliInstallDialogs): Promis
     }
     showInfo(dialogs, { message: "The runbooks command is uninstalled." })
   } catch (error: unknown) {
-    showCliError(dialogs, failureOf(error), "The runbooks command wasn't uninstalled.")
+    showCliError(dialogs, failureOf(error, uninstallFailureTitle(error)))
   }
 }
 
@@ -158,10 +175,10 @@ export function cliActions(dialogs: CliInstallDialogs): {
         const installing = runAs("installCli", () => installReporting(dialogs))
         return Effect.flatMap(
           Effect.promise(() => installing),
-          (reason) =>
-            reason === undefined
+          (failure) =>
+            failure === undefined
               ? Effect.void
-              : Effect.fail(new CliInstallError({ message: reason })),
+              : Effect.fail(new CliInstallError({ message: failure.reason })),
         )
       }),
     }),
