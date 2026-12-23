@@ -269,6 +269,7 @@ import {
   fieldOutputsOf,
   hasPrefill,
   prefillWaits,
+  reloadedValues,
   readByForm,
   sameEntered,
   linkedFieldsOf,
@@ -286,8 +287,8 @@ import {
   sectionsOf,
   outputsOf,
   type FormOutputs,
-  restoreValues,
   resumeValues,
+  samePrefills,
   savedValuesOf,
   unreviewedOf,
 } from "./form.ts"
@@ -855,9 +856,7 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
       fresh === undefined
         ? undefined
         : {
-            now:
-              kept?.form?.now ??
-              (values === undefined ? fresh : restoreValues(fresh, savedValuesOf(values))),
+            now: kept?.form?.now ?? (values === undefined ? fresh : reloadedValues(fresh, values)),
             start: fresh,
             submit: kept?.form?.submit ?? NEVER_SUBMITTED,
           },
@@ -7560,9 +7559,11 @@ const openSession = Effect.fnUntraced(function* (
           nextSlots.flatMap((slot) => {
             const was = before.get(slot.id)
             const key = keepKeyOf(slot.node)
+            const startBefore = was === undefined ? undefined : records.get(was.index)?.form?.start
             return was !== undefined &&
               key !== undefined &&
               key === keepKeyOf(was.node) &&
+              samePrefills(startBefore ?? [], read.forms.get(slot.index) ?? []) &&
               sameRecord(fileHashes.get(slot.id) ?? {}, nextFileHashes.get(slot.id) ?? {})
               ? [slot.id]
               : []

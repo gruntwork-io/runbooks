@@ -223,7 +223,7 @@ interface Credential {
   switched: boolean
   settled: Latch.Latch
   moved: Latch.Latch
-  waiting: BlockId | undefined
+  readonly waiting: BlockId | undefined
   readonly answers: Map<string, Answer>
   reachIds: ReadonlyMap<string, string>
   epoch: number
@@ -241,8 +241,8 @@ interface Credential {
   lists: LoginLists
   readonly reading: Login["reading"]
   signingOut: number
-  finding: number
-  /** Closed while the sign-in is at work by itself, when the provider may hold another account. */
+  readonly finding: number
+  /** Closed by an ask that waits, and opened by whatever may change what it was told. */
   readonly found: Latch.Latch
 }
 
@@ -692,15 +692,19 @@ const pinMismatch = (
       .join(" "),
   })
 
-const WORKS_ALONE: ReadonlyArray<CredentialStateTag> = ["Detecting", "Confirming", "SigningInTo"]
+const WORKS_ALONE: ReadonlyArray<CredentialStateTag> = ["Detecting", "Confirming"]
 
 // A sign-in that waits for a block to be run waits for a person.
 const atWork = ({ finding, state, waiting }: Credential): boolean =>
   finding > 0 || (waiting === undefined && state !== undefined && WORKS_ALONE.includes(state._tag))
 
-const letAsks = (credential: Credential): void => {
-  if (atWork(credential)) credential.found.closeUnsafe()
-  else credential.found.openUnsafe()
+// The only write of what `atWork` reads besides the state, so that no change goes unsaid.
+const change = (
+  credential: Credential,
+  to: Partial<Pick<Credential, "finding" | "waiting">>,
+): void => {
+  Object.assign(credential, to)
+  credential.found.openUnsafe()
 }
 
 const sameState = (now: CredentialState | undefined, state: CredentialState): boolean =>
@@ -1659,7 +1663,7 @@ export function makeCredentials(
     credential.moved.openUnsafe()
     announce(credential, emit)
     // Last: an ask that waits goes on at once, and reads the lists.
-    letAsks(credential)
+    credential.found.openUnsafe()
   }
 
   const keepLists = (credential: Credential, from: CredentialState | undefined) => {
@@ -2062,15 +2066,11 @@ export function makeCredentials(
       const now = host.sourceRun(from)
       if (now._tag !== "Pending") return now
       yield* host.update(() => {
-        if (credential.turn !== turn) return
-        credential.waiting = from
-        letAsks(credential)
+        if (credential.turn === turn) change(credential, { waiting: from })
       })
       const run = yield* host.sourceEnded(from)
       yield* host.update(() => {
-        if (credential.turn !== turn) return
-        credential.waiting = undefined
-        letAsks(credential)
+        if (credential.turn === turn) change(credential, { waiting: undefined })
       })
       return run
     })
@@ -2468,16 +2468,9 @@ export function makeCredentials(
       return yield* lost
     }).pipe((looked) =>
       Effect.acquireUseRelease(
-        Effect.sync(() => {
-          credential.finding++
-          letAsks(credential)
-        }),
+        Effect.sync(() => change(credential, { finding: credential.finding + 1 })),
         () => looked,
-        () =>
-          Effect.sync(() => {
-            credential.finding--
-            letAsks(credential)
-          }),
+        () => Effect.sync(() => change(credential, { finding: credential.finding - 1 })),
       ),
     )
 
@@ -3487,7 +3480,7 @@ export function makeCredentials(
       yield* stop(credential)
       yield* host.update((emit) => {
         const waited = credential.waiting !== undefined
-        credential.waiting = undefined
+        change(credential, { waiting: undefined })
         if (waited) dropSourceSecrets(credential)
         else move(credential, { _tag: "Detecting" }, emit)
       })
@@ -3539,6 +3532,10 @@ export function makeCredentials(
           Effect.catchIf(
             (error) => error.kind === "notSignedIn" || error.kind === "expired",
             (lost) => loginLost(credential, opened.value, state, turn, lost),
+          ),
+          // A sign-out ends the provider's process, and the call fails with that end.
+          Effect.mapError((error) =>
+            credential.signingOut > 0 ? noLongerReady(credential) : error,
           ),
         )
         const now = yield* Clock.currentTimeMillis
@@ -3932,7 +3929,11 @@ export function makeCredentials(
     login: (index) => {
       const credential = credentials.get(index)
       if (credential === undefined || credential.signingOut > 0) return undefined
-      if (atWork(credential)) return { settles: credential.found.await }
+      if (atWork(credential)) {
+        // In the same step as the answer, so that no change can come between the two.
+        credential.found.closeUnsafe()
+        return { settles: credential.found.await }
+      }
       if (credential.state?._tag !== "Ready" || Option.isNone(credential.opened)) return undefined
       const { lists, reading, state } = credential
       const { info, provider } = credential.opened.value

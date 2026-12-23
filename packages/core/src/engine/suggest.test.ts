@@ -43,7 +43,7 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
-import { asCredential, asForm } from "../test-utils/views.ts"
+import { asCredential, asForm, statusOf } from "../test-utils/views.ts"
 import { Engine, RunbookReloads } from "./engine.ts"
 import { EngineHandlers } from "./handlers.ts"
 import { hold } from "./held.ts"
@@ -2136,6 +2136,113 @@ describe("a sign-out while a list hangs", () => {
     )
   })
 
+  const STEP = `${PAGE}\n<Run id="deploy" command="deploy" envFrom={["cloud"]} />\n`
+  const SIGNED_OUT = {
+    _tag: "Failed",
+    error: {
+      message: "cloud could not give the run its credentials: cloud is no longer signed in.",
+      credential: { block: "cloud", kind: "notSignedIn" },
+    },
+  }
+
+  // Stopping a call ends the process, and every call behind it fails with that end.
+  const ending = () => {
+    const one = oneAtATime()
+    const plugin = { ended: false }
+    const script: ScriptedProvider = {
+      ...one.script,
+      choices: (list) =>
+        one.script.choices!(list, Option.none()).pipe(
+          Effect.onInterrupt(() => Effect.sync(() => (plugin.ended = true))),
+        ),
+      env: one.lock.withPermit(
+        Effect.suspend(() =>
+          plugin.ended
+            ? refusal("providerFailed", "The cloud credential plugin stopped with exit code 0.")
+            : Effect.succeed(envOf({ account: "111" })),
+        ),
+      ),
+    }
+    return { ...one, plugin, script }
+  }
+
+  const stepEnd = (block: Page["block"]) =>
+    Effect.gen(function* () {
+      for (let look = 0; look < 100; look++) {
+        const status = statusOf((yield* block("deploy")) as BlockView)
+        if (status?._tag === "Failed" || status?._tag === "Done") return status
+        yield* settle
+      }
+      throw new Error("the step never ended")
+    })
+
+  it("tells a step that waited for its credentials behind the list that it is signed out", () => {
+    const { script } = ending()
+    return withPage(
+      script,
+      ({ act, asks, block, run, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          yield* Effect.forkChild(asks("Region"))
+          yield* settle
+          yield* run("deploy")
+          yield* settle
+          yield* act({ _tag: "SignOut" })
+          expect(yield* stepEnd(block)).toMatchObject(SIGNED_OUT)
+        }),
+      { page: STEP },
+    )
+  })
+
+  it("tells a step run while it signs out the same", () => {
+    const { out, plugin, script } = ending()
+    return withPage(
+      {
+        ...script,
+        signOut: Effect.suspend(() => {
+          plugin.ended = true
+          return Deferred.await(out)
+        }),
+      },
+      ({ act, block, run, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          const signingOut = yield* Effect.forkChild(act({ _tag: "SignOut" }))
+          yield* settle
+          yield* run("deploy")
+          expect(yield* stepEnd(block)).toMatchObject(SIGNED_OUT)
+          yield* Deferred.succeed(out, undefined)
+          yield* Fiber.join(signingOut)
+        }),
+      { page: STEP },
+    )
+  })
+
+  it("keeps a step's own error while the sign-in is the same one", () => {
+    let fails = false
+    return withPage(
+      {
+        ...signedInAt("111"),
+        env: Effect.suspend(() =>
+          fails
+            ? refusal("providerFailed", "the plugin broke")
+            : Effect.succeed(envOf({ account: "111" })),
+        ),
+      },
+      ({ block, run, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn
+          fails = true
+          yield* run("deploy")
+          expect(yield* stepEnd(block)).toMatchObject({
+            _tag: "Failed",
+            error: { message: "cloud could not give the run its credentials: the plugin broke" },
+          })
+        }),
+      { page: STEP },
+    )
+  })
+
   it("starts no list read while it signs out", () => {
     const { cloud, out, script } = oneAtATime()
     return withPage(
@@ -2320,33 +2427,33 @@ describe("an ask while the sign-in works on its own", () => {
       yield* until("SigningInTo")
     })
 
-  it("waits through a sign-in to a target, with no call, and then gets the list", () => {
+  it("is told to sign in at once while a sign-in to a target waits for a person", () => {
     const { gate, script } = roleBehindSignIn()
     return withPage(script, (page) =>
       Effect.gen(function* () {
         yield* signingInTo(page)
         const before = listCalls(page.calls).length
-        const asked = yield* Effect.forkChild(page.asks("Region"))
-        yield* settle
-        expect(asked.pollUnsafe()).toBeUndefined()
+        expect(yield* page.asks("Region")).toEqual(SIGN_IN)
         expect(listCalls(page.calls)).toHaveLength(before)
         yield* Deferred.succeed(gate, undefined)
-        expect(yield* Fiber.join(asked)).toMatchObject({ _tag: "Items" })
+        yield* page.until("Ready")
+        expect(yield* page.asks("Region")).toMatchObject({ _tag: "Items" })
         expect(listCalls(page.calls).slice(before)).toEqual([["choices", "region", null]])
       }),
     )
   })
 
-  it("is told to sign in where the sign-in to the target fails", () => {
+  it("is told to sign in while the sign-in to the target lasts, and after it fails", () => {
     const { gate, script } = roleBehindSignIn(true)
     return withPage(script, (page) =>
       Effect.gen(function* () {
         yield* signingInTo(page)
-        const asked = yield* Effect.forkChild(page.asks("Region"))
-        yield* settle
-        expect(asked.pollUnsafe()).toBeUndefined()
+        const before = listCalls(page.calls).length
+        expect(yield* page.asks("Region")).toEqual(SIGN_IN)
         yield* Deferred.succeed(gate, undefined)
-        expect(yield* Fiber.join(asked)).toEqual(SIGN_IN)
+        yield* settle
+        expect(yield* page.asks("Region")).toEqual(SIGN_IN)
+        expect(listCalls(page.calls)).toHaveLength(before)
       }),
     )
   })

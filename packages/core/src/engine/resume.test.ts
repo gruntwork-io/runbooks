@@ -5132,6 +5132,58 @@ describe("resuming a credential", () => {
     expect(resumed.status).toEqual({ _tag: "Done", outcome: "success" })
   })
 
+  it.each([
+    ["left alone", {} as Readonly<Record<string, string>>],
+    ["with a part entered in the link", { "outputs.cloud.account": "part" }],
+  ])("links it to the sign-in the runbook names now, the field %s", async (_, entered) => {
+    const registry = {
+      ...REGISTRY,
+      CloudLogin: {
+        ...REGISTRY.CloudLogin,
+        suggests: () => ({
+          lists: { account: { from: "targets" as const, current: { id: "account" } } },
+        }),
+      },
+    }
+    const suggest = { provider: "cloud", list: "account", value: "id", prefill: "current" }
+    const fields = JSON.stringify([{ name: "Account", type: "string", suggest }])
+    const pageNaming = (id: string) =>
+      `<CloudLogin id="${id}" detect={false} />\n\n<Form id="form" suggestFrom={["${id}"]}>\n\`\`\`yaml\n${fields}\n\`\`\`\n</Form>`
+    const on = machine(pageNaming("cloud"))
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        for (const [key, value] of Object.entries(entered))
+          yield* rb.enterPart("form", "Account", key, value)
+      }),
+      { registry },
+    )
+    on.files[RUNBOOK] = pageNaming("other")
+    const resumed = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        return yield* rb.form("form")
+      }),
+      { registry },
+    )
+    expect(resumed.fields).toEqual([
+      expect.objectContaining({
+        value: { _tag: "Shown", value: "{{ .outputs.other.account }}" },
+        parts: [
+          {
+            value: [
+              expect.objectContaining({ state: expect.objectContaining({ _tag: "Waiting" }) }),
+            ],
+          },
+        ],
+      }),
+    ])
+  })
+
   it("brings back with no click a login the person confirmed for a block that pins nothing", async () => {
     const on = machine('<CloudLogin id="cloud" />')
     await start(

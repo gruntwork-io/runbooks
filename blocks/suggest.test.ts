@@ -48,6 +48,10 @@ const signInOf = (provider: string) =>
 const field = (name: string, from: string, more = "") =>
   `  - name: ${name}\n    type: string\n    x-suggest: { from: ${from}${more} }`
 
+type PartValues = Readonly<
+  Record<string, ReadonlyArray<{ readonly key: string; readonly value: string }>>
+>
+
 interface Form {
   readonly asks: (
     field: string,
@@ -59,16 +63,21 @@ interface Form {
   readonly typeIn: (
     block: string,
     values: Readonly<Record<string, string>>,
+    parts?: PartValues,
   ) => Effect.Effect<unknown, unknown>
   readonly shows: (field: string, block?: string) => Effect.Effect<FieldView | undefined, unknown>
   readonly type: (values: Readonly<Record<string, string>>) => Effect.Effect<unknown, unknown>
+  /** Writes the runbook and its templates again, and reloads it. */
+  readonly save: (
+    runbook: ReadonlyArray<string>,
+    templates?: Readonly<Record<string, string>>,
+  ) => Effect.Effect<unknown, unknown>
   readonly agentSees: (block: string) => Effect.Effect<unknown, unknown>
   readonly act: (
     action: CredentialAction,
     state: string,
     block?: string,
   ) => Effect.Effect<unknown, unknown>
-  readonly save: (runbook: string) => Effect.Effect<unknown, unknown>
   readonly trusted: TrustedSession
 }
 
@@ -90,17 +99,19 @@ const withRunbook = (
         const form = { session: session.session, block: blockId("form") }
         const files = yield* FileSystem
         const reloads = yield* RunbookReloads
+        yield* once(session, "login", "SignedOut")
         yield* use({
           trusted: session,
-          save: (runbook) =>
-            Effect.andThen(
-              files.writeFile(RUNBOOK, runbook),
-              reloads.reload(session.session, "read"),
-            ),
           run: (block) => client.RunBlock({ ...form, block: blockId(block) }),
           status: (block) =>
             Effect.map(session.view(block), (view) => ("status" in view ? view.status : undefined)),
-          typeIn: (block, values) => client.SetValues({ ...form, block: blockId(block), values }),
+          typeIn: (block, values, parts) =>
+            client.SetValues({
+              ...form,
+              block: blockId(block),
+              values,
+              ...(parts === undefined ? {} : { parts }),
+            }),
           asks: (name, query = "", block = "form") =>
             client.Suggest({ ...form, block: blockId(block), field: name, query }),
           shows: (name, block = "form") =>
@@ -108,6 +119,13 @@ const withRunbook = (
               "fields" in view ? view.fields?.find((each) => each.name === name) : undefined,
             ),
           type: (values) => client.SetValues({ ...form, values }),
+          save: (next, changed = {}) =>
+            Effect.gen(function* () {
+              yield* files.writeFile(RUNBOOK, next.join("\n\n"))
+              for (const [folder, text] of Object.entries(changed))
+                yield* files.writeFile(`/rb/${folder}/boilerplate.yml`, text)
+              return yield* reloads.reload(session.session, "read")
+            }),
           agentSees: (block) =>
             Effect.map(agent.GetBlock({ ...form, block: blockId(block) }), (view) =>
               "status" in view ? view.status : undefined,
@@ -642,7 +660,7 @@ describe("a form that suggests, among the runbook's other blocks", () => {
   it("starts what other fields, forms, conditions and scripts read from two sign-ins, and holds each until both are signed in", () =>
     withRunbook(
       [
-        signInBlock("aws", "cloud"),
+        signInBlock("aws", "login"),
         signInBlock("google", "gcp"),
         formOf(
           "form",
@@ -652,7 +670,7 @@ describe("a form that suggests, among the runbook's other blocks", () => {
             '  - name: Bucket\n    default: "{{ .Account }}-{{ .Project }}"',
             '  - name: Only\n    default: seen\n    x-show-when: { Account: "111111111111" }',
           ],
-          'suggestFrom={["cloud", "gcp"]}',
+          'suggestFrom={["login", "gcp"]}',
         ),
         formOf(
           "next",
@@ -660,7 +678,7 @@ describe("a form that suggests, among the runbook's other blocks", () => {
           'inputsId="form"',
         ),
         `<${TEMPLATE} id="inherits" path="files" inputsId="next" />`,
-        `<${RUNS} id="make" command="make" inputsId="form" envFrom={["cloud", "gcp"]} env={{ BUCKET: "{{ .inputs.Bucket }}" }} />`,
+        `<${RUNS} id="make" command="make" inputsId="form" envFrom={["login", "gcp"]} env={{ BUCKET: "{{ .inputs.Bucket }}" }} />`,
       ],
       { files: "variables:\n  - name: Path\n" },
       ({ act, run, shows, status, trusted }) =>
@@ -670,15 +688,14 @@ describe("a form that suggests, among the runbook's other blocks", () => {
             block: blockId(block),
             capability,
           })
-          yield* once(trusted, "cloud", "SignedOut")
           yield* once(trusted, "gcp", "SignedOut")
           yield* run("form")
           expect(yield* shows("Only")).toBeUndefined()
           expect(yield* status("make")).toEqual({
             _tag: "Blocked",
-            by: [waits("form", "values"), waits("cloud", "env"), waits("gcp", "env")],
+            by: [waits("form", "values"), waits("login", "env"), waits("gcp", "env")],
           })
-          yield* act(withAwsKeys, "Ready", "cloud")
+          yield* act(withAwsKeys, "Ready", "login")
           expect(yield* status("make")).toEqual({
             _tag: "Blocked",
             by: [waits("form", "values"), waits("gcp", "env")],
@@ -710,7 +727,6 @@ describe("a form that suggests, among the runbook's other blocks", () => {
       {},
       ({ act, asks, run, status, trusted, type }) =>
         Effect.gen(function* () {
-          yield* once(trusted, "login", "SignedOut")
           yield* run("form")
           expect(yield* status("second")).toMatchObject({ _tag: "Blocked" })
           yield* azureCli(act)
@@ -739,14 +755,12 @@ describe("a form that suggests, among the runbook's other blocks", () => {
     return withRunbook(page("aws"), {}, ({ act, asks, save, trusted }) =>
       Effect.gen(function* () {
         const { client, session } = trusted
-        yield* once(trusted, "login", "SignedOut")
         yield* act(withAwsKeys, "Ready")
         expect(values(yield* asks("Region", "us-east"))).toEqual(["us-east-1"])
-        yield* save(page("google").join("\n\n"))
+        yield* save(page("google"))
         expect(yield* asks("Region")).toEqual({ _tag: "SignIn", block: blockId("login") })
         const { trust } = yield* client.GetSession({ session })
         yield* client.TrustSession({ session, hash: trust.hash })
-        yield* once(trusted, "login", "SignedOut")
         yield* googleCli(act)
         expect(values(yield* asks("Region", "us-"))).toEqual(["us-central1", "us-hostile1"])
       }),
@@ -765,9 +779,8 @@ describe("a form that suggests, among the runbook's other blocks", () => {
         ),
       ],
       {},
-      ({ act, asks, run, trusted, type }) =>
+      ({ act, asks, run, type }) =>
         Effect.gen(function* () {
-          yield* once(trusted, "login", "SignedOut")
           yield* googleCli(act)
           expect(values(yield* asks("Project"))).toContain("fake-project-prod")
           expect(values(yield* asks("Region"))).toContain("europe-west1")
@@ -1138,4 +1151,176 @@ describe("`runbooks test` and a hidden field with `prefill: current`", () => {
     )
     expect(ran.status).toBe(1)
   })
+})
+
+const PREFILL = ", prefill: current"
+const AWS_ACCOUNT = field("Account", "aws/account", PREFILL)
+const BUCKET = reading("Bucket", "logs")
+
+interface Page {
+  readonly provider?: string
+  readonly signIn?: string
+  readonly fields?: ReadonlyArray<string>
+  readonly more?: ReadonlyArray<string>
+}
+
+const pageOf = ({
+  provider = "aws",
+  signIn = "login",
+  fields = [AWS_ACCOUNT, BUCKET],
+  more = [],
+}: Page = {}) => [
+  `<${signInOf(provider)} id="${signIn}" title="Sign in" detectCredentials={false} />`,
+  `<${FORM} id="form" suggestFrom={["${signIn}"]}>\n\`\`\`yaml\n${yamlOf(fields)}\`\`\`\n</${FORM}>`,
+  `<${RUNS} id="reads" inputsId="form" command="echo {{ .inputs.Account }}" />`,
+  `<${TEMPLATE} id="files" path="files" suggestFrom="${signIn}" />`,
+  ...more,
+]
+
+const heldIn = (shown: FieldView | undefined) => {
+  const held = shown?.resolvedValue ?? shown?.value
+  return held?._tag === "Shown" ? held.value : held?._tag
+}
+const linkTo = (signIn: string) => `{{ .outputs.${signIn}.AWS_ACCOUNT_ID }}`
+
+describe("a field with `prefill: current`, after a Reload", () => {
+  const onPage = (before: Page, use: (form: Form) => Effect.Effect<void, unknown>, own = [SHOW]) =>
+    withRunbook(pageOf(before), { files: yamlOf(own) }, use)
+
+  it.each([
+    ["aws", "google", undefined],
+    ["google", "aws", "111111111111"],
+  ])("starts as a fresh session does, the sign-in changed from %s to %s", (before, after, value) =>
+    onPage({ provider: before }, ({ act, run, save, shows, status }) =>
+      Effect.gen(function* () {
+        const signIn = (provider: string) => (provider === "aws" ? awsSso : googleCli)(act)
+        yield* signIn(before)
+        yield* run("form")
+        yield* save(pageOf({ provider: after }))
+        expect(yield* status("form")).toEqual(FREE)
+        yield* signIn(after)
+        expect(heldIn(yield* shows("Account"))).toBe(value)
+        expect((yield* shows("Account"))?.unresolved).toEqual([])
+      }),
+    ),
+  )
+
+  it("takes the new link where nobody edited it, and waits for the sign-in that is there", () =>
+    onPage({}, ({ act, run, save, shows, status, typeIn }) =>
+      Effect.gen(function* () {
+        yield* awsSso(act)
+        yield* run("form")
+        yield* typeIn("form", { Bucket: "mine" })
+        yield* run("form")
+        yield* save(pageOf({ signIn: "cloud" }))
+        expect((yield* shows("Account"))?.value).toEqual({ _tag: "Shown", value: linkTo("cloud") })
+        expect(heldIn(yield* shows("Bucket"))).toBe("mine")
+        expect(yield* status("form")).toEqual(FREE)
+        expect(yield* status("reads")).toEqual(heldBy(waitsFor("form", "values")))
+        yield* awsSso((action, state) => act(action, state, "cloud"))
+        expect(yield* status("reads")).toEqual(FREE)
+      }),
+    ))
+
+  it.each(["typed", ""])("keeps what a person entered: %j", (entered) =>
+    onPage({}, ({ act, save, shows, typeIn }) =>
+      Effect.gen(function* () {
+        yield* awsSso(act)
+        yield* typeIn("form", { Account: entered })
+        yield* save(pageOf({ signIn: "cloud" }))
+        expect(heldIn(yield* shows("Account"))).toBe(entered)
+      }),
+    ),
+  )
+
+  it("takes the new link where a person set it back to its default", () =>
+    onPage({}, ({ act, save, shows, typeIn }) =>
+      Effect.gen(function* () {
+        yield* awsSso(act)
+        yield* typeIn("form", { Account: "typed" })
+        yield* typeIn("form", { Account: linkTo("login") })
+        yield* save(pageOf({ signIn: "cloud" }))
+        expect((yield* shows("Account"))?.value).toEqual({ _tag: "Shown", value: linkTo("cloud") })
+      }),
+    ))
+
+  it.each([
+    ["no default", field("Account", "aws/account"), undefined],
+    ["a default", `${field("Account", "aws/account")}\n    default: "given"`, "given"],
+  ])("comes and goes with the runbook, on a field that otherwise has %s", (_, plain, start) =>
+    onPage({ fields: [plain] }, ({ act, save, shows }) =>
+      Effect.gen(function* () {
+        yield* awsSso(act)
+        yield* save(pageOf({ fields: [AWS_ACCOUNT] }))
+        expect(heldIn(yield* shows("Account"))).toBe("111111111111")
+        yield* save(pageOf({ fields: [plain] }))
+        expect(heldIn(yield* shows("Account"))).toBe(start)
+      }),
+    ),
+  )
+
+  const PART = { Account: [{ key: "outputs.login.AWS_ACCOUNT_ID", value: "part" }] }
+  const enteredIn = (shown: FieldView | undefined) =>
+    JSON.stringify(shown?.parts).includes('"Entered"')
+
+  it("keeps no part of a link that is gone, and takes the new one", () =>
+    onPage({}, ({ save, shows, typeIn }) =>
+      Effect.gen(function* () {
+        yield* typeIn("form", {}, PART)
+        expect(enteredIn(yield* shows("Account"))).toBe(true)
+        yield* save(pageOf({ signIn: "cloud" }))
+        const account = yield* shows("Account")
+        expect(account?.value).toEqual({ _tag: "Shown", value: linkTo("cloud") })
+        expect(enteredIn(account)).toBe(false)
+      }),
+    ))
+
+  it("keeps a part of a link that is still there", () =>
+    onPage(
+      {},
+      ({ save, shows, typeIn }) =>
+        Effect.gen(function* () {
+          yield* typeIn("files", {}, PART)
+          yield* save(pageOf(), { files: yamlOf([AWS_ACCOUNT, BUCKET]) })
+          expect(enteredIn(yield* shows("Account", "files"))).toBe(true)
+        }),
+      [AWS_ACCOUNT],
+    ))
+
+  it("keeps the form and its submit where the Reload changes something else", () =>
+    onPage({}, ({ act, run, save, status }) =>
+      Effect.gen(function* () {
+        yield* awsSso(act)
+        yield* run("form")
+        yield* save(pageOf({ more: ["Another paragraph."] }))
+        expect(yield* status("form")).toEqual({ _tag: "Done", outcome: "success" })
+      }),
+    ))
+
+  it("does so in a template's own form, the sign-in alone changed", () =>
+    onPage(
+      {},
+      ({ act, save, shows }) =>
+        Effect.gen(function* () {
+          yield* awsSso(act)
+          yield* save(pageOf({ signIn: "cloud" }))
+          expect((yield* shows("Account", "files"))?.value).toEqual({
+            _tag: "Shown",
+            value: linkTo("cloud"),
+          })
+        }),
+      [AWS_ACCOUNT],
+    ))
+
+  it("does so in a template's own form, its boilerplate.yml alone changed", () =>
+    onPage(
+      {},
+      ({ act, save, shows }) =>
+        Effect.gen(function* () {
+          yield* awsSso(act)
+          yield* save(pageOf(), { files: yamlOf([field("Account", "aws/account")]) })
+          expect(heldIn(yield* shows("Account", "files"))).toBeUndefined()
+        }),
+      [AWS_ACCOUNT],
+    ))
 })
