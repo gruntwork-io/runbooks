@@ -152,4 +152,4 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 - A `<Template>` may render for a minute, where a render of more than 2 seconds was stopped, so a large template generates. A `<TemplateInline>` still has 2 seconds. [Docs](https://runbooks.gruntwork.io/authoring/blocks/template/#generate-and-update)
 - A pull request block whose branch is already in the repository gives the `git switch` command only for a branch name that is safe to paste, quoted for the shell, and shows a character you can't see in the name by its code point. [Docs](https://runbooks.gruntwork.io/authoring/blocks/gitpullrequest/)
 - A script and each git command end up to 50 milliseconds sooner, so a step that runs many of them, such as a `<GitClone>`, takes less time.
-- The window, `runbooks validate` and `runbooks test` count every warning of a runbook with more than 100. In v0.36.0-beta.1 they counted those listed, 101 at most.
+- The window, `runbooks validate` and `runbooks test` count every warning of a runbook with more than 100, and the box shown when a runbook doesn't open counts every error. In v0.36.0-beta.1 they counted those listed, 101 at most.

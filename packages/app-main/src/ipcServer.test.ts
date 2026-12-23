@@ -1155,6 +1155,20 @@ describe("a runbook a later launch names", () => {
     expect(logged.filter((line) => line.startsWith(`  ${refused}:`))).toHaveLength(links)
   })
 
+  it("counts every error of a refused runbook that has more than 100, not the lines it lists", async () => {
+    const refused = path.join(folder, "refused.mdx")
+    writeFileSync(
+      refused,
+      `# Refused\n\n${Array.from({ length: 130 }, (_, i) => `[l${i}](javascript:alert(${i}))`).join("\n\n")}\n`,
+    )
+    await serveLater(
+      FIXTURE,
+      [{ argument: refused, startedIn: folder, inPlace: true }],
+      () => told.length === 1,
+    )
+    expect(told[0]?.detail.split("\n").at(-1)).toBe("…and 120 more.")
+  })
+
   it("tells the window each line cut to its first 300 characters, and how many it cut, while the log has it whole", async () => {
     // A block's name is quoted at 60 characters, so the path, with its 204-byte file name, makes the line long.
     const refused = path.join(folder, `${"r".repeat(200)}.mdx`)
