@@ -21,6 +21,7 @@ import {
   type ReactNode,
   type RefObject,
   useContext,
+  useEffect,
   useRef,
   useState,
 } from "react"
@@ -69,6 +70,7 @@ import { BlockLink, frameId } from "./blockLink.tsx"
 import { approvalOf, instructionOf, pageOf, runNeedsInputOf, viewDataDoesOf } from "./byClass.ts"
 import { EarlierRunBadge } from "./earlierRunBadge.tsx"
 import {
+  STOPPED_LINE,
   type Following,
   FollowingContext,
   useBlockView,
@@ -263,12 +265,21 @@ export function BlockFrame({
     request._tag === "RunBlock" && drawn !== undefined
       ? { ...request, nextRunVersion: drawn.version }
       : request
+  const sayingAnswer = (target: BlockId, request: ViewRequest) =>
+    Effect.suspend(() => {
+      const { _tag } = request
+      if (_tag === "RunBlock" || _tag === "CancelBlock" || _tag === "ResetBlock") setSaid(undefined)
+      return Effect.tap(following.act(target, request), (line) =>
+        Effect.sync(() => {
+          // A stopped run's line may be there before its Cancel is answered.
+          if (line !== undefined || _tag !== "CancelBlock") setSaid(line)
+        }),
+      )
+    })
   const ask = (request: ViewRequest): Effect.Effect<void> =>
     block.id === undefined || (instructionMode && !takenInInstructionMode(request))
       ? Effect.void
-      : Effect.flatMap(following.act(block.id, read(request)), (line) =>
-          Effect.sync(() => setSaid(line)),
-        )
+      : Effect.asVoid(sayingAnswer(block.id, read(request)))
   const act = (request: ViewRequest) => {
     if (request._tag === "RunBlock") {
       const held = runNeedsInputOf(view) && answeredView
@@ -291,22 +302,14 @@ export function BlockFrame({
     }
   }
   const tell = (request: ViewRequest): Effect.Effect<string | undefined> =>
-    block.id === undefined
-      ? Effect.succeed(undefined)
-      : Effect.tap(following.act(block.id, read(request)), (line) =>
-          Effect.sync(() => setSaid(line)),
-        )
+    block.id === undefined ? Effect.succeed(undefined) : sayingAnswer(block.id, read(request))
   const answer = (request: ViewRequest): Effect.Effect<string | undefined> =>
     block.id === undefined ? Effect.succeed(undefined) : following.act(block.id, request)
   const cancel: Cancel | undefined =
     instructionMode && !takenInInstructionMode({ _tag: "CancelBlock" })
       ? undefined
       : (target) => {
-          Effect.runFork(
-            Effect.flatMap(following.act(target, { _tag: "CancelBlock" }), (line) =>
-              Effect.sync(() => setSaid(line)),
-            ),
-          )
+          Effect.runFork(sayingAnswer(target, { _tag: "CancelBlock" }))
         }
   const enter = (
     values: Extract<ViewRequest, { readonly _tag: "SetValues" }>["values"],
@@ -430,9 +433,10 @@ export function BlockFrame({
     doneOrMarked &&
     !opened &&
     !(approval?.action === "run" && approval.nextFilesVersion !== undefined)
+  const stoppedSaid = said === STOPPED_LINE
   const saying =
     said === undefined ? null : (
-      <p className="block-said" role="status">
+      <p className="block-said" role={stoppedSaid ? undefined : "status"}>
         {said}
       </p>
     )
@@ -503,8 +507,10 @@ export function BlockFrame({
           }
           switching={view.class === "credential" && view.credential?._tag === "Switching"}
           noun={view.class === "credential" ? view.targetNoun : undefined}
+          say={setSaid}
         />
       )}
+      {stoppedSaid ? <Announced>{said}</Announced> : null}
       {folded ? saying : null}
       {folded ? null : (
         <>
@@ -905,11 +911,60 @@ interface Waiting {
 
 type Cancel = (block: BlockView["block"]) => void
 
-function Blockers({
-  by,
+const CHECK_SHOWN_AFTER_MILLIS = 300
+
+function useSlow(running: boolean): boolean {
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    if (!running) return
+    const timer = setTimeout(() => setSlow(true), CHECK_SHOWN_AFTER_MILLIS)
+    return () => {
+      clearTimeout(timer)
+      setSlow(false)
+    }
+  }, [running])
+  return slow
+}
+
+function TaskWaits({
+  view: { status, checkingSignIns },
   onPage,
   cancel,
 }: {
+  readonly view: ViewOf<"task">
+  readonly onPage: ReadonlySet<string>
+  readonly cancel: Cancel | undefined
+}) {
+  const slow = useSlow(checkingSignIns !== undefined)
+  return (
+    <Blockers
+      by={status._tag === "Blocked" ? status.by : []}
+      checking={slow ? checkingSignIns : undefined}
+      onPage={onPage}
+      cancel={cancel}
+    />
+  )
+}
+
+/** Says the sign-ins checked when it appears: the list getting shorter isn't news. */
+function CheckHeard({ checking }: { readonly checking: ReadonlyArray<BlockId> }) {
+  const [heard] = useState(checking)
+  return (
+    <Announced>
+      {heard.map((block) => (
+        <p key={block}>{`Waiting for ${block}, which is being checked.`}</p>
+      ))}
+    </Announced>
+  )
+}
+
+function Blockers({
+  by,
+  checking = [],
+  onPage,
+  cancel,
+}: {
+  readonly checking?: ReadonlyArray<BlockId> | undefined
   readonly by: ReadonlyArray<Blocker>
   readonly onPage: ReadonlySet<string>
   readonly cancel?: Cancel | undefined
@@ -973,8 +1028,9 @@ function Blockers({
       }
     }
   const asksForTrust = untrusted && asked
-  if (!asksForTrust && values.length === 0 && waiting.length === 0) return null
-  return (
+  const waits = waiting.length > 0 || checking.length > 0
+  if (!asksForTrust && values.length === 0 && !waits) return null
+  const strip = (
     <div className="block-blockers">
       <AlertTriangle aria-hidden="true" />
       <div>
@@ -1005,7 +1061,7 @@ function Blockers({
             <p className="block-blockers-hint">Fill them in to run this block.</p>
           </>
         )}
-        {waiting.length === 0 ? null : (
+        {!waits ? null : (
           <>
             <p>Waiting for:</p>
             <ul>
@@ -1015,11 +1071,23 @@ function Blockers({
                   {cancel === undefined ? null : <CancelWaited block={block} cancel={cancel} />}
                 </li>
               ))}
+              {checking.map((block) => (
+                <li key={`${block} checked`}>
+                  <BlockLink block={block} onPage={onPage} />
+                  {", which is being checked"}
+                </li>
+              ))}
             </ul>
           </>
         )}
       </div>
     </div>
+  )
+  return (
+    <>
+      {checking.length === 0 ? null : <CheckHeard checking={checking} />}
+      {strip}
+    </>
   )
 }
 
@@ -1307,9 +1375,9 @@ function Body({
             <TaskView
               view={task}
               blockers={
-                task?.status._tag === "Blocked" ? (
-                  <Blockers by={task.status.by} onPage={onPage} cancel={cancel} />
-                ) : null
+                task === undefined ? null : (
+                  <TaskWaits view={task} onPage={onPage} cancel={cancel} />
+                )
               }
               row={
                 task?.fields === undefined

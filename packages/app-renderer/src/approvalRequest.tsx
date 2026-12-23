@@ -14,20 +14,23 @@ export function ApprovalRequest({
   nextRun,
   switching,
   noun = TARGETS,
+  say,
 }: {
   readonly block: BlockView["block"]
   readonly approval: Approval
   readonly switching: boolean
   readonly noun: TargetNoun | undefined
   readonly nextRun: ReactNode
+  readonly say: (line: string | undefined) => void
 }) {
   const following = useContext(FollowingContext)
   const [answering, setAnswering] = useState<Answering>("open")
   const [said, setSaid] = useState<string>()
   const answer = (approve: boolean) => {
     setAnswering("asking")
+    if (approve && approval.action === "run") say(undefined)
     Effect.runFork(
-      Effect.flatMap(following.resolve(block, approval.approval, approve), (line) =>
+      Effect.flatMap(following.resolve(block, approval.approval, approve, say), (line) =>
         Effect.sync(() => {
           setSaid(line)
           setAnswering(line === undefined ? "taken" : "open")
