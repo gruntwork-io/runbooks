@@ -1,4 +1,5 @@
 import { Context, Effect, type Scope } from "effect"
+import { LIMITS } from "../engine/protocol.ts"
 import type { GitError, SpawnError } from "../errors/index.ts"
 import type { OutputBounds, SpawnedProcess } from "./ProcessSpawner.ts"
 
@@ -10,10 +11,11 @@ export interface CloneOptions {
   readonly force?: boolean
 }
 
-export const CLONE_DEADLINE_MS = 10 * 60_000
+const TRANSFER_DEADLINE_MS = 10 * 60_000
 
-/** The same 10 minutes as CLONE_DEADLINE_MS. */
-export const PUSH_DEADLINE_MS = 10 * 60_000
+export const CLONE_DEADLINE_MS = TRANSFER_DEADLINE_MS
+
+export const PUSH_DEADLINE_MS = TRANSFER_DEADLINE_MS
 
 export const CLONE_MAX_BYTES = 2 * 1024 ** 3
 
@@ -25,15 +27,15 @@ export const REF_LIST_DEADLINE_MS = 60_000
 
 export const GIT_READ_DEADLINE_MS = 60_000
 
-/** The same 10 minutes as the clone and push deadlines. */
-export const GIT_WRITE_DEADLINE_MS = 10 * 60_000
+export const GIT_WRITE_DEADLINE_MS = TRANSFER_DEADLINE_MS
 
 export const GIT_ANSWER_BOUNDS: OutputBounds = { chars: 65_536, lines: 1_000 }
 
 export const GIT_LISTING_BOUNDS: OutputBounds = { chars: 128 * 1024 ** 2, lines: 1_000_000 }
 
-/** Twice LIMITS.maxRepositoryFileBytes, held for at most LIMITS.maxRepositoryChanges files. */
-export const GIT_FILE_BOUNDS: OutputBounds = { chars: 1_048_576, lines: 1_048_576 }
+const GIT_FILE_CHARS = 2 * LIMITS.maxRepositoryFileBytes
+
+export const GIT_FILE_BOUNDS: OutputBounds = { chars: GIT_FILE_CHARS, lines: GIT_FILE_CHARS }
 
 export type RemoteAuth = Pick<CloneOptions, "token" | "username">
 
