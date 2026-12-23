@@ -1250,7 +1250,7 @@ function ChoiceList({
               <ScriptText text={row?.label ?? ""} oneLine />
             </span>
             {row?.detail === undefined ? null : (
-              <span className="auth-picker-value truncate">
+              <span className="truncate text-xs text-muted-foreground">
                 <ScriptText text={row.detail} oneLine />
               </span>
             )}
