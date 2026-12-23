@@ -92,7 +92,7 @@ describe("the updater", () => {
     expect(logged).toContain("updater: Update available: 0.32.0")
   })
 
-  it("offers to restart once downloaded: Restart installs it now, Later leaves it for the quit", async () => {
+  it("offers to restart once downloaded: Restart installs it now, Later or Esc leaves it for the quit", async () => {
     const restart = starting(true, 0)
     restart.emit("update-downloaded", { version: "0.32.0" })
     await settle()
@@ -104,6 +104,7 @@ describe("the updater", () => {
           "Runbooks 0.32.0 is ready. Restart to use it now, or choose Later and it installs when you quit.",
         buttons: ["Restart", "Later"],
         defaultId: 0,
+        cancelId: 1,
       },
     ])
     expect(restart.asked).toEqual(["quitAndInstall"])
@@ -111,6 +112,7 @@ describe("the updater", () => {
     later.emit("update-downloaded", { version: "0.32.0" })
     await settle()
     expect(later.asked).toEqual([])
+    expect(later.fake.autoInstallOnAppQuit).toBe(true)
   })
 
   it("logs each step and each failure", async () => {
