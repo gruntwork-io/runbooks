@@ -148,6 +148,13 @@ describe("the spawner, on real processes", () => {
     ])
   }, 5_000)
 
+  it("uses next to no processor time while it waits on a process that prints nothing after its first line", async () => {
+    const before = process.cpuUsage()
+    await run("echo started; sleep 1.5")
+    const { user, system } = process.cpuUsage(before)
+    expect((user + system) / 1_000).toBeLessThan(300)
+  })
+
   it("gives a line longer than the limit whole to collectOutput, so JSON on one line parses", async () => {
     // The child builds the line, since Linux caps one argument at 128K characters.
     const build = (length: number) => ({
