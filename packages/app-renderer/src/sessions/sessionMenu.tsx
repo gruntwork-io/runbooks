@@ -271,6 +271,10 @@ export function SessionMenu({
     hangsFrom(button.current)?.focus({ preventScroll: true })
   }
   const focusUnder = () => hangsFrom(button.current)?.focus({ preventScroll: true })
+  const openersUnder = () => {
+    const under = hangsFrom(button.current)
+    return under === null ? [] : [under]
+  }
   const offerBoth = (event: { readonly preventDefault: () => void }, written: string) => {
     event.preventDefault()
     ignoreHeldKey()
@@ -395,11 +399,7 @@ export function SessionMenu({
         <PopoverAnchor virtualRef={anchor} />
         <PopoverContent
           ref={(box) => {
-            if (box === null) return
-            setOpeners(box, () => {
-              const under = hangsFrom(button.current)
-              return under === null ? [] : [under]
-            })
+            if (box !== null) setOpeners(box, openersUnder)
           }}
           // Next step's shortcut and Find treat a dialog as something over the page.
           role="group"
@@ -442,6 +442,7 @@ export function SessionMenu({
             <div className="session-path-menu" {...FIND_IGNORE}>
               <PathMenu
                 place={offered}
+                openers={openersUnder}
                 onAsWritten={() => chooseOffered(() => copy(offered.path, PATH_COPIED_FOR_MS))}
                 onForShell={() => chooseOffered(() => copyPath(offered.path))}
                 onClose={closeOffered}
