@@ -1,8 +1,9 @@
+import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { readFromMain, resizeMainWindow, runInMain } from "./main-process.ts"
-import { expect, test, trust, WIDE_WINDOW } from "./fixtures.ts"
+import { expect, type Launched, test, trust, WIDE_WINDOW } from "./fixtures.ts"
 
 const PREVIEW = path.join(
   import.meta.dirname,
@@ -36,34 +37,61 @@ test.afterEach(() => {
   fs.rmSync(folder, { recursive: true, force: true })
 })
 
+const shellWord = (written: string): string =>
+  /^[\w@%+:,./-][\w@%+=:,./-]*$/.test(written) ? written : `'${written.replaceAll("'", `'\\''`)}'`
+
+async function generatedHello(launch: (options: { args: string[] }) => Promise<Launched>) {
+  const { app, page } = await launch({ args: [folder] })
+  await resizeMainWindow(app, WIDE_WINDOW.width, WIDE_WINDOW.height)
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(WIDE_WINDOW.width)
+  await trust(page)
+
+  const hello = page.locator("#runbook-block-hello")
+  await hello.getByRole("button", { name: "Generate", exact: true }).click()
+  await expect(hello).toHaveAttribute("data-status", "Done", { timeout: 30_000 })
+  await expect(hello).toHaveAttribute("data-outcome", "success")
+  const panel = page.getByRole("complementary", { name: "Files" })
+  await expect(panel.getByText("1 file generated", { exact: true })).toBeVisible({
+    timeout: 20_000,
+  })
+  const folderCopy = panel.getByRole("button", { name: "Copy folder path", exact: true })
+  const title = await folderCopy.getAttribute("title")
+  const generated = title?.replace(/^Copy folder path: /, "") ?? ""
+  expect(path.basename(generated)).toBe("generated")
+  expect(fs.readdirSync(generated)).toEqual(["hello.txt"])
+  const readClipboard = () => readFromMain(app, ({ clipboard }) => clipboard.readText(), undefined)
+  // The OS clipboard outlives a run.
+  await runInMain(app, ({ clipboard }) => clipboard.clear(), undefined)
+  return { page, panel, folderCopy, generated, readClipboard }
+}
+
 test.describe("the window's clipboard", () => {
-  test("a click on the Files panel's Copy full path puts the generated folder's path on the clipboard", async ({
+  test("a click on the Files panel's Copy folder path puts the generated folder's path on the clipboard", async ({
     launch,
   }) => {
-    const { app, page } = await launch({ args: [folder] })
-    await resizeMainWindow(app, WIDE_WINDOW.width, WIDE_WINDOW.height)
-    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(WIDE_WINDOW.width)
-    await trust(page)
-
-    const hello = page.locator("#runbook-block-hello")
-    await hello.getByRole("button", { name: "Generate", exact: true }).click()
-    await expect(hello).toHaveAttribute("data-status", "Done", { timeout: 30_000 })
-    await expect(hello).toHaveAttribute("data-outcome", "success")
-    const panel = page.getByRole("complementary", { name: "Files" })
-    await expect(panel.getByText("1 file generated", { exact: true })).toBeVisible({
-      timeout: 20_000,
-    })
-
-    // The OS clipboard outlives a run.
-    await runInMain(app, ({ clipboard }) => clipboard.clear(), undefined)
-    await panel.getByRole("button", { name: /^Copy full path: / }).click()
+    const { panel, folderCopy, generated, readClipboard } = await generatedHello(launch)
+    await folderCopy.click()
     await expect(panel.getByRole("status")).toHaveText("Copied")
-    const readClipboard = () =>
-      readFromMain(app, ({ clipboard }) => clipboard.readText(), undefined)
-    await expect.poll(readClipboard).not.toBe("")
-    const copied = await readClipboard()
-    expect(path.basename(copied)).toBe("generated")
-    expect(fs.readFileSync(path.join(copied, "hello.txt"), "utf8")).toBe("hello alpha\n")
+    await expect.poll(readClipboard).toBe(shellWord(generated))
+  })
+
+  test("a generated file's Copy full path puts a path on the clipboard that reads the file from another folder", async ({
+    launch,
+  }) => {
+    const { page, panel, generated, readClipboard } = await generatedHello(launch)
+    const full = path.join(generated, "hello.txt")
+    const copy = panel.getByRole("button", { name: "Copy full path", exact: true })
+    await copy.hover()
+    await expect(copy).toHaveAttribute("title", `Copy full path: ${full}`)
+    await copy.click()
+    await expect.poll(readClipboard).toBe(shellWord(full))
+    expect(
+      execFileSync("sh", ["-c", `cat ${shellWord(full)}`], { cwd: os.tmpdir(), encoding: "utf8" }),
+    ).toBe("hello alpha\n")
+
+    await copy.click({ button: "right" })
+    await page.getByRole("menuitem", { name: "Copy path", exact: true }).click()
+    await expect.poll(readClipboard).toBe(full)
   })
 
   test("a click on TemplateInline's Copy raw file puts the file it shows on the clipboard, and Copy local path its name", async ({

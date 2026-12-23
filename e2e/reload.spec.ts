@@ -775,10 +775,10 @@ test.describe("Reload keeps your place", () => {
     await frameOf(page, "restore").getByRole("button", { name: "Run", exact: true }).click()
     const files = page.getByRole("complementary", { name: "Files" })
     await expect(files.getByText("1 file generated", { exact: true })).toBeVisible()
-    const label = await files
-      .getByRole("button", { name: /^Copy full path/ })
-      .getAttribute("aria-label")
-    const generated = label?.replace(/^Copy full path: /, "") ?? ""
+    const title = await files
+      .getByRole("button", { name: "Copy folder path", exact: true })
+      .getAttribute("title")
+    const generated = title?.replace(/^Copy folder path: /, "") ?? ""
     expect(fs.readdirSync(generated)).toEqual(["made.txt"])
     await scrollTo(page, verify)
 

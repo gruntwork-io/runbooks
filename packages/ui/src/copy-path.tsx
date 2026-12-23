@@ -86,10 +86,10 @@ function PathMenu({
       className="fixed z-50 flex flex-col gap-0.5 rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
     >
       <button type="button" role="menuitem" className={MENU_ITEM} onClick={onAsWritten}>
-        Copy path as written
+        Copy path
       </button>
       <button type="button" role="menuitem" className={MENU_ITEM} onClick={onForShell}>
-        Copy for a shell
+        Copy path quoted for a shell
       </button>
     </div>
   )
@@ -103,6 +103,7 @@ export function CopyPath({
   path,
   shown,
   label = "Copy path",
+  tooltip,
   icon: Icon = Copy,
   onPress,
   className,
@@ -112,6 +113,7 @@ export function CopyPath({
   /** The path as the window draws one: the caller marks its invisible characters. */
   readonly shown: string
   readonly label?: string
+  readonly tooltip?: string
   readonly onPress?: () => void
   readonly icon?: LucideIcon
   readonly className?: string
@@ -141,12 +143,12 @@ export function CopyPath({
     setMenu({ top: bottom + 4, left })
   }
   const copied = result?._tag === "Copied"
-  const forShell =
-    form._tag === "Word" ? "Copy for a shell" : `Can't copy for a shell, as ${form.reason}`
+  const forClick =
+    form._tag === "Word"
+      ? (tooltip ?? `Copy for a shell. As written: ${shown}`)
+      : `Can't copy for a shell, as ${form.reason}. As written: ${shown}`
   const title =
-    onPress === undefined
-      ? `${forShell}. As written: ${shown}`
-      : `${label}. Right-click to copy it. As written: ${shown}`
+    onPress === undefined ? forClick : `${label}. Right-click to copy it. As written: ${shown}`
   return (
     <>
       <button

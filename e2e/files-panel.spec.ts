@@ -293,7 +293,7 @@ test("generated files appear in the tree as blocks write them, and match the fol
   await treeItem(page, "config").click()
   await expect(treeItem(page, "app.yaml")).toHaveCount(0)
 
-  await expect(panelText(page, "session/generated")).toBeVisible()
+  await expect(panelText(page, "Generated files folder")).toBeVisible()
   const readme = generatedFile(page, "README.md")
   const fold = readme.getByRole("button", { name: "README.md", exact: true })
   await expect(fold).toHaveAttribute("aria-expanded", "true")
@@ -326,14 +326,11 @@ test("generated files appear in the tree as blocks write them, and match the fol
   await expect(panelText(page, "5 files generated")).toBeVisible({ timeout: 20_000 })
   await expect(treeItem(page, "logs")).toBeVisible()
 
+  const outputDir = await shownFolder(page)
   await runInMain(app, ({ clipboard }) => clipboard.clear(), undefined)
-  await page
-    .getByRole("button", { name: /^Copy full path/ })
-    .filter({ visible: true })
-    .click()
+  await folderButton(page).click()
   const readClipboard = () => readFromMain(app, ({ clipboard }) => clipboard.readText(), undefined)
-  await expect.poll(readClipboard).not.toBe("")
-  const outputDir = await readClipboard()
+  await expect.poll(readClipboard).toContain(outputDir)
   const expected: Record<string, string> = {
     ...GENERATED_DEFAULT,
     "notes/inline.txt": "hello from inline",
@@ -395,7 +392,7 @@ test("a file Prism takes seconds to color leaves the window answering, and shows
 test("a changed repository file opens to its diff against the committed version", async ({
   launch,
 }) => {
-  const { page } = await open(launch)
+  const { app, page } = await open(launch)
   await useCheckout(page)
   await run(page, "edit-repo", "Edited")
 
@@ -403,6 +400,14 @@ test("a changed repository file opens to its diff against the committed version"
   await treeItem(page, "main.tf").click()
   const diff = fileDiff(page, "main.tf")
   await expect(diff).toBeVisible({ timeout: 20_000 })
+
+  const copy = diff.getByRole("button", { name: "Copy path in the repository" })
+  await expect(copy).toHaveAttribute("title", "Copy path in the repository: main.tf")
+  await runInMain(app, ({ clipboard }) => clipboard.clear(), undefined)
+  await copy.click()
+  await expect
+    .poll(() => readFromMain(app, ({ clipboard }) => clipboard.readText(), undefined))
+    .toBe("main.tf")
   await expect(diff.getByRole("row").filter({ hasText: "us-east-1" })).toHaveText(
     /-\s*region = "us-east-1"$/,
   )
@@ -627,15 +632,59 @@ test("the divider between the runbook and the panel drags, keeps its place acros
   await expect.poll(async () => Math.abs((await dividerX(page)) - defaultX)).toBeLessThan(1)
 })
 
-async function generatedFolder(page: Page): Promise<string> {
-  const label = await page
-    .getByRole("button", { name: /^Copy full path/ })
+function folderButton(page: Page): Locator {
+  return page
+    .getByRole("button", { name: "Copy folder path", exact: true })
     .filter({ visible: true })
-    .getAttribute("aria-label")
-  const folder = label?.replace(/^Copy full path: /, "") ?? ""
+}
+
+async function shownFolder(page: Page): Promise<string> {
+  const title = await folderButton(page).getAttribute("title")
+  return title?.replace(/^Copy folder path: /, "") ?? ""
+}
+
+async function generatedFolder(page: Page): Promise<string> {
+  const folder = await shownFolder(page)
   expect(filesOnDisk(folder)).toEqual(Object.keys(GENERATED_DEFAULT).sort())
   return folder
 }
+
+test("in the narrowest panel a file's card shows its name whole, and cuts the folders before it at their start", async ({
+  launch,
+}) => {
+  const { page } = await open(launch)
+  await generate(page)
+  await expect(panelText(page, "3 files generated")).toBeVisible({ timeout: 20_000 })
+  const listed = "parcel-eta-routing-service/staging-environment/deployment.yaml"
+  writeFiles(await generatedFolder(page), { [listed]: "kind: Deployment\n" })
+  await expect(panelText(page, "4 files generated")).toBeVisible({ timeout: 5_000 })
+
+  await dragBy(page, divider(page), WIDE_WINDOW.width)
+  const drawn = generatedFile(page, listed).locator(".files-card-cut")
+  await expect(drawn).toHaveAttribute("title", listed)
+  await expect
+    .poll(() =>
+      drawn.evaluate((box) => {
+        const text = box.querySelector("bdi")?.firstChild
+        if (!text?.textContent) return undefined
+        const whole = text.textContent
+        const edges = box.getBoundingClientRect()
+        const drawnAt = (from: number, to: number) => {
+          const range = document.createRange()
+          range.setStart(text, from)
+          range.setEnd(text, to)
+          return range.getBoundingClientRect()
+        }
+        const name = drawnAt(whole.lastIndexOf("/") + 1, whole.length)
+        return {
+          cut: box.scrollWidth > box.clientWidth,
+          nameWhole: name.left >= edges.left - 1 && name.right <= edges.right + 1,
+          startHidden: drawnAt(0, 1).left < edges.left,
+        }
+      }),
+    )
+    .toEqual({ cut: true, nameWhole: true, startHidden: true })
+})
 
 const ON_DISK = { timeout: 5_000 }
 const TWO_READS = 7_000
@@ -893,11 +942,7 @@ test("a session opened again, which had generated files, goes on reading a folde
   let { app, page } = await open(launch)
   await run(page, "capture", "Captured")
   await expect(panelText(page, "1 file generated")).toBeVisible({ timeout: 20_000 })
-  const label = await page
-    .getByRole("button", { name: /^Copy full path/ })
-    .filter({ visible: true })
-    .getAttribute("aria-label")
-  const folder = label?.replace(/^Copy full path: /, "") ?? ""
+  const folder = await shownFolder(page)
   expect(filesOnDisk(folder)).toEqual(["logs/run.log"])
   await app.close()
   const away = path.join(tmpDir, "away")

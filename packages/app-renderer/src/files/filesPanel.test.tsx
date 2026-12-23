@@ -1,4 +1,5 @@
 import { afterAll, afterEach, describe, expect, it, spyOn } from "bun:test"
+import { spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { type ReactNode, useContext } from "react"
 import { Effect, Exit, Schema, Scope } from "effect"
@@ -195,8 +196,8 @@ describe("the Files panel", () => {
     const { split } = await shown({ generated: { folder: FOLDER, files: TEMPLATE } })
     await screen.findByText("3 files generated")
     expect(split.dataset.files).toBe("shown")
-    expect(screen.getByRole("button", { name: `Copy full path: ${FOLDER}` })).toBeDefined()
-    expect(screen.getByTitle(FOLDER).textContent).toBe("session/generated")
+    expect(screen.getByRole("button", { name: "Copy folder path" })).toBeDefined()
+    expect(screen.getByTitle(FOLDER).textContent).toBe("Generated files folder")
     expect(items()).toEqual(["config@1", "README.md@1"])
 
     const config = screen.getByRole("treeitem", { name: "config" })
@@ -238,11 +239,11 @@ describe("the Files panel", () => {
       "lucide-chevron-right",
       "lucide-file-code",
     ])
-    const copy = within(card).getByRole("button", { name: "Copy file path" })
+    const copy = within(card).getByRole("button", { name: "Copy full path" })
     expect(copy.parentElement).toBe(fold.parentElement)
     expect(copy.parentElement?.classList.contains("files-card-name")).toBe(true)
     await userEvent.click(copy)
-    expect(written).toEqual(["README.md"])
+    expect(written).toEqual([`${FOLDER}/README.md`])
     expect(card.querySelector("header")?.textContent).toContain("3 lines")
 
     await userEvent.click(fold)
@@ -294,12 +295,12 @@ describe("the Files panel", () => {
       ["inU+202EfraU+200BxU+0009yU+000Az.sh", 4],
       ["inU+202EfraU+200BxU+0009yU+000Az.sh", "in[U+202E]fra[U+200B]x[U+0009]y[U+000A]z.sh"],
     ])
-    const copy = within(card).getByRole("button", { name: "Copy file path" })
+    const copy = within(card).getByRole("button", { name: "Copy full path" })
     await userEvent.click(copy)
     expect(written).toEqual([])
     fireEvent.contextMenu(copy)
-    await userEvent.click(screen.getByRole("menuitem", { name: "Copy path as written" }))
-    expect(written).toEqual([odd])
+    await userEvent.click(screen.getByRole("menuitem", { name: "Copy path" }))
+    expect(written).toEqual([`${FOLDER}/${odd}`])
     const longCard = screen.getByTestId(`code-file-${markedOneLine(long)}`, {
       normalizer: (id) => id,
     })
@@ -375,10 +376,10 @@ describe("the Files panel", () => {
     expect(screen.getByTestId("code-file-f08.txt").querySelector("pre")).toBeNull()
   })
 
-  it("says the generated folder is in the session's own, with a folder icon", async () => {
+  it("says the folder line is the generated files', with a folder icon", async () => {
     await shown({ generated: { folder: FOLDER, files: TEMPLATE } })
     const folder = await screen.findByTitle(FOLDER)
-    expect(folder.textContent).toBe("session/generated")
+    expect(folder.textContent).toBe("Generated files folder")
     expect(folder.previousElementSibling?.classList.contains("lucide-folder")).toBe(true)
   })
 
@@ -461,7 +462,7 @@ describe("the Files panel", () => {
       refuse ? Promise.reject(new Error("denied")) : Promise.resolve(),
     )
     await shown({ generated: { folder: FOLDER, files: TEMPLATE } })
-    const copy = await screen.findByRole("button", { name: `Copy full path: ${FOLDER}` })
+    const copy = await screen.findByRole("button", { name: "Copy folder path" })
     await userEvent.click(copy)
     expect(written).toEqual([FOLDER])
     expect((await screen.findByRole("status")).textContent).toBe("Copied")
@@ -537,7 +538,9 @@ describe("the Files panel's repository", () => {
     expect(split.dataset.files).toBe("shown")
     expect(pressed("Changed files 2")).toBe("true")
     expect(screen.getByTitle(INFRA.folder).textContent).toBe("./infra")
-    expect(screen.getByRole("button", { name: `Copy full path: ${INFRA.folder}` })).toBeDefined()
+    expect(screen.getByRole("button", { name: "Copy folder path" }).getAttribute("title")).toBe(
+      `Copy folder path: ${INFRA.folder}`,
+    )
     expect(screen.getByTestId("diff-file-main.tf")).toBeDefined()
     expect(screen.queryByRole("button", { name: "Repository" })).toBeNull()
     expect(main.asked.filter(({ tag }) => tag === "GetRepositoryChanges").at(-1)?.payload).toEqual({
@@ -989,7 +992,7 @@ describe("the Files panel as the generated folder is read again", () => {
     expect(screen.getByText(said)).toBeDefined()
     expect(screen.queryAllByRole("treeitem")).toEqual([])
     expect(screen.queryByRole("button", { name: "Dismiss all" })).toBeNull()
-    expect(screen.queryByRole("button", { name: /^Copy full path/ })).toBeNull()
+    expect(screen.queryByRole("button", { name: /^Copy (full|folder) path/ })).toBeNull()
   }
 
   it.each(aways())(
@@ -2645,6 +2648,118 @@ describe("what a card says of a file", () => {
   })
 })
 
+describe("copying from the Files panel", () => {
+  const SPACED = "/work/my data/generated"
+  const LISTED = "parcel-eta/staging/deployment.yaml"
+  const FULL = `${SPACED}/${LISTED}`
+  const INFRA = { block: "repo", folder: "/work/3fa85f64/infra" }
+  const OVERRIDE = "\u202E"
+
+  const generatedCard = async (path = LISTED) => {
+    await shown({ generated: { folder: SPACED, files: [text(path, "kind: Deployment\n")] } })
+    return screen.findByTestId(`code-file-${markedOneLine(path)}`, { normalizer: (id) => id })
+  }
+  const named = (scope: HTMLElement, name: string) => within(scope).getByRole("button", { name })
+  const offered = () => screen.getAllByRole("menuitem").map((item) => item.textContent)
+  const choose = (name: string) => userEvent.click(screen.getByRole("menuitem", { name }))
+  const shellRead = (words: string) =>
+    spawnSync("sh", ["-c", `printf %s ${words}`], { encoding: "utf8" }).stdout
+
+  it("copies a generated file's full path as a shell reads it, which its button's name and tooltip say", async () => {
+    const written = installClipboard()
+    const copy = named(await generatedCard(), "Copy full path")
+    expect(copy.getAttribute("title")).toBe(`Copy full path: ${FULL}`)
+    await userEvent.click(copy)
+    expect(written).toEqual([`'${FULL}'`])
+    expect(shellRead(written[0] ?? "")).toBe(FULL)
+  })
+
+  it("offers the path and the path quoted for a shell on a right-click, the menu key and Shift+F10", async () => {
+    const written = installClipboard()
+    const copy = named(await generatedCard(), "Copy full path")
+    fireEvent.contextMenu(copy)
+    expect(offered()).toEqual(["Copy path", "Copy path quoted for a shell"])
+    await choose("Copy path")
+    fireEvent.keyDown(copy, { key: "ContextMenu" })
+    await choose("Copy path quoted for a shell")
+    expect(written).toEqual([FULL, `'${FULL}'`])
+    fireEvent.keyDown(copy, { key: "F10", shiftKey: true })
+    expect(offered()).toEqual(["Copy path", "Copy path quoted for a shell"])
+  })
+
+  it("says why a generated file's path wasn't copied", async () => {
+    installClipboard(() => Promise.reject(new Error("Document is not focused.")))
+    const card = await generatedCard()
+    await userEvent.click(named(card, "Copy full path"))
+    expect((await within(card).findByRole("status")).textContent).toBe(
+      "Not copied: Document is not focused.",
+    )
+  })
+
+  it("keeps saying why a path can't be written for a shell, and copies it as it is from the menu", async () => {
+    const written = installClipboard()
+    const odd = `a${OVERRIDE}b.txt`
+    const copy = named(await generatedCard(odd), "Copy full path")
+    const title = copy.getAttribute("title") ?? ""
+    expect(title.startsWith("Can't copy for a shell, as it holds U+202E")).toBe(true)
+    expect(title.endsWith(`. As written: ${SPACED}/a[U+202E]b.txt`)).toBe(true)
+    await userEvent.click(copy)
+    expect(written).toEqual([])
+    fireEvent.contextMenu(copy)
+    await choose("Copy path")
+    expect(written).toEqual([`${SPACED}/${odd}`])
+  })
+
+  it("says what the generated files' folder line is, and copies the folder's full path", async () => {
+    const written = installClipboard()
+    await generatedCard()
+    const line = screen.getByTitle(SPACED)
+    expect(line.textContent).toBe("Generated files folder")
+    const copy = screen.getByRole("button", { name: "Copy folder path" })
+    expect(copy.getAttribute("title")).toBe(`Copy folder path: ${SPACED}`)
+    await userEvent.click(copy)
+    expect(written).toEqual([`'${SPACED}'`])
+  })
+
+  it("copies a repository's file by its path in the repository, and its folder line keeps its text", async () => {
+    const written = installClipboard()
+    await shown({
+      repositories: [INFRA],
+      changes: { folder: INFRA.folder, files: [], total: 0 },
+      folder: () => ({ folder: INFRA.folder, entries: [{ name: "main.tf", kind: "file" }] }),
+      file: (path) => text(path, "# main\n"),
+    })
+    await userEvent.click(await screen.findByRole("treeitem", { name: "main.tf" }))
+    const card = await screen.findByTestId("code-file-main.tf")
+    const copy = named(card, "Copy path in the repository")
+    expect(copy.getAttribute("title")).toBe("Copy path in the repository: main.tf")
+    await userEvent.click(copy)
+    expect(screen.getByTitle(INFRA.folder).textContent).toBe("./infra")
+    const folder = screen.getByRole("button", { name: "Copy folder path" })
+    expect(folder.getAttribute("title")).toBe(`Copy folder path: ${INFRA.folder}`)
+    await userEvent.click(folder)
+    expect(written).toEqual(["main.tf", INFRA.folder])
+  })
+
+  it("draws a file's path as one text, read left to right and whole in its tooltip, to be cut at its start", async () => {
+    const path = (await generatedCard()).querySelector(".files-card-path")
+    expect(path?.classList.contains("files-card-cut")).toBe(true)
+    expect(path?.getAttribute("title")).toBe(LISTED)
+    const drawn = path?.querySelector(":scope > bdi[dir=ltr]")
+    expect(Array.from(drawn?.childNodes ?? [], (node) => node.textContent)).toEqual([LISTED])
+    expect(path?.textContent).toBe(LISTED)
+  })
+
+  it("keeps each name of a right-to-left path in its own place, the text itself in the path's order", async () => {
+    const hebrew = "\u05D0/\u05D1/c.txt"
+    const path = (await generatedCard(hebrew)).querySelector(".files-card-path")
+    expect(path?.textContent).toBe(hebrew)
+    expect(Array.from(path?.querySelectorAll("bdi bdi") ?? [], (name) => name.textContent)).toEqual(
+      ["\u05D0", "\u05D1", "c.txt"],
+    )
+  })
+})
+
 describe("a folder the Files panel draws", () => {
   const ODD = "/work/s/in\u202Efra\u001B[31m\nx"
   const LAST = "in[U+202E]fra[U+001B][31m[U+000A]x"
@@ -2653,25 +2768,24 @@ describe("a folder the Files panel draws", () => {
   const hiddenIn = (html: string | undefined) =>
     Array.from(html ?? "").filter((one) => "\u202E\u001B\n".includes(one))
 
-  it("marks each hidden character in the generated files' folder, in its text, its hover and its copy button's name, and copies the path as it is", async () => {
+  it("marks each hidden character in the generated files' folder, in its hover and its copy button's tooltip, and copies the path as it is", async () => {
     const written = installClipboard()
     const { split } = await shown({ generated: { folder: ODD, files: TEMPLATE } })
     await screen.findByText("3 files generated")
     const path = split.querySelector<HTMLElement>(".files-path")
     if (path === null) throw new Error("no folder")
     const name = path.querySelector("span[title]")
-    expect([
-      name?.getAttribute("title"),
-      name?.textContent,
-      name?.querySelectorAll("mark.next-run-invisible").length,
-    ]).toEqual([MARKED, `session/${DRAWN}`, 3])
-    const copy = within(path).getByRole("button", { name: `Copy full path: ${MARKED}` })
+    expect([name?.getAttribute("title"), name?.textContent]).toEqual([
+      MARKED,
+      "Generated files folder",
+    ])
+    const copy = within(path).getByRole("button", { name: "Copy folder path" })
     expect(copy.getAttribute("title")).toContain(`As written: ${MARKED}`)
     expect(hiddenIn(path.innerHTML)).toEqual([])
     await userEvent.click(copy)
     expect(written).toEqual([])
     fireEvent.contextMenu(copy)
-    await userEvent.click(screen.getByRole("menuitem", { name: "Copy path as written" }))
+    await userEvent.click(screen.getByRole("menuitem", { name: "Copy path" }))
     expect(written).toEqual([ODD])
   })
 
@@ -2691,7 +2805,7 @@ describe("a folder the Files panel draws", () => {
       folder?.textContent,
       folder?.getAttribute("title"),
     ]).toEqual([DRAWN, "reU+202Elease", `./${DRAWN}`, MARKED])
-    expect(within(section).getByRole("button", { name: `Copy full path: ${MARKED}` })).toBeDefined()
+    expect(within(section).getByRole("button", { name: "Copy folder path" })).toBeDefined()
     expect(hiddenIn(section.querySelector(".files-checkout")?.innerHTML)).toEqual([])
     expect(hiddenIn(section.querySelector(".files-path")?.innerHTML)).toEqual([])
   })

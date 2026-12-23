@@ -23,7 +23,7 @@ Choose **File > Open Runbook…** (**Cmd/Ctrl+O**) to open another runbook, a `r
 :::
 
 :::tip[Right-click]
-Right-click a link to **Open Link** in your browser or **Copy Link**. Right-click selected text, or a text field, for **Cut**, **Copy**, **Paste** and **Select All**, as the field allows. Right-clicking a copy button for a path offers **Copy path as written** and **Copy for a shell** instead.
+Right-click a link to **Open Link** in your browser or **Copy Link**. Right-click selected text, or a text field, for **Cut**, **Copy**, **Paste** and **Select All**, as the field allows. Right-clicking a copy button for a path offers **Copy path** and **Copy path quoted for a shell** instead.
 :::
 
 :::tip[Light and dark]

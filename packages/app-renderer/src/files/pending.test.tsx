@@ -560,6 +560,8 @@ describe("a file the template changes, in the Pending tab", () => {
   it("names the block's output folder as the Files panel's Generated files names it: in the session's folder", () => {
     draw(nextOf([PROD], { waits: "autoAcceptOff", folder: ROOT }))
     expect(within(group()).getByTitle(ROOT).textContent).toBe("session/generated")
+    const copy = within(group()).getByRole("button", { name: "Copy folder path" })
+    expect(copy.getAttribute("title")).toContain(ROOT)
   })
 
   it("marks an invisible character, a tab and a line break in a file's name, as the name of a file the template made may hold them", () => {

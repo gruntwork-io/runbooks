@@ -248,7 +248,7 @@ describe("a plan whose text hides characters", () => {
     expect(await navigator.clipboard.readText()).toBe("")
     expect(await screen.findByText(/^Not copied: it holds U\+202E/u)).not.toBeNull()
     fireEvent.contextMenu(copy)
-    await user.click(screen.getByRole("menuitem", { name: "Copy path as written" }))
+    await user.click(screen.getByRole("menuitem", { name: "Copy path" }))
     expect(await navigator.clipboard.readText()).toBe(CHANGED)
     await screen.findByText("Copied")
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())

@@ -56,10 +56,7 @@ describe("TemplateInline's copy buttons", () => {
     await click("Copy local path")
     expect(written).toEqual(["'my config/edge.yaml'"])
     fireEvent.contextMenu(button("Copy local path"))
-    await act(
-      async () =>
-        void fireEvent.click(screen.getByRole("menuitem", { name: "Copy path as written" })),
-    )
+    await act(async () => void fireEvent.click(screen.getByRole("menuitem", { name: "Copy path" })))
     expect(written).toEqual(["'my config/edge.yaml'", "my config/edge.yaml"])
   })
 

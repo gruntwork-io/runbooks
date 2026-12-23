@@ -501,7 +501,7 @@ describe("the copy buttons", () => {
     await barOf(folderMain(), {}, { path: "/work/my deploy/runbook.mdx" })
     await user.click(button("Copy runbook path"))
     await waitFor(() => expect(written).toEqual(["'/work/my deploy/runbook.mdx'"]))
-    await copyAs("Copy runbook path", "Copy path as written")
+    await copyAs("Copy runbook path", "Copy path")
     await waitFor(() =>
       expect(written).toEqual(["'/work/my deploy/runbook.mdx'", "/work/my deploy/runbook.mdx"]),
     )
@@ -515,7 +515,7 @@ describe("the copy buttons", () => {
     await user.click(button("Copy runbook path"))
     await waitFor(() => expect(screen.getByText(/^Not copied: it holds U\+001B/u)).toBeDefined())
     expect(written).toEqual([])
-    await copyAs("Copy runbook path", "Copy path as written")
+    await copyAs("Copy runbook path", "Copy path")
     await waitFor(() => expect(written).toEqual([path]))
   })
 
@@ -539,9 +539,9 @@ describe("the copy buttons", () => {
     const main = folderMain()
     await barOf(main)
     await folderKnown()
-    await copyAs("Open session directory", "Copy for a shell")
+    await copyAs("Open session directory", "Copy path quoted for a shell")
     await waitFor(() => expect(written).toEqual([FOLDER]))
-    await copyAs("Open session directory", "Copy path as written")
+    await copyAs("Open session directory", "Copy path")
     await waitFor(() => expect(written).toEqual([FOLDER, FOLDER]))
     expect(asks(main, "OpenSessionFolder")).toEqual([])
   })

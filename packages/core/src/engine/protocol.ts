@@ -76,6 +76,8 @@ export { fieldLabel } from "./label.ts"
 
 export { labelInside } from "../relative-path.ts"
 
+export { fullPathIn } from "../domain/files/folderInside.ts"
+
 export type { IconName } from "@runbooks/blocks-core/form"
 
 export { SESSION_NAME_MAX_LENGTH, sessionNameProblem } from "../domain/sessions/names.ts"

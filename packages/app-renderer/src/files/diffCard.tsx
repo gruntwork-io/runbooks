@@ -15,7 +15,8 @@ import {
   type RepositoryChange,
   type RepositoryDiff,
 } from "@runbooks/core/protocol"
-import { CopyPath } from "@runbooks/ui/copy-path"
+import { CardPath } from "./cardPath.tsx"
+import { NamedCopyPath } from "./copy.tsx"
 import { type DiffSection, diffSections, type NumberedLine } from "./diff.ts"
 import { sizeText } from "./words.ts"
 
@@ -96,7 +97,7 @@ export function DiffCard({
         >
           <ChevronRight aria-hidden data-open={folded ? undefined : ""} />
           <ChangeIcon change={file.change} />
-          <span className="files-card-path">{file.path}</span>
+          <CardPath path={file.path} />
           {file.additions > 0 ? (
             <span className="files-additions">{` +${file.additions}`}</span>
           ) : null}
@@ -104,12 +105,7 @@ export function DiffCard({
             <span className="files-deletions">{` -${file.deletions}`}</span>
           ) : null}
         </button>
-        <CopyPath
-          path={file.path}
-          shown={markedOneLine(file.path)}
-          label="Copy file path"
-          className="files-copy"
-        />
+        <NamedCopyPath path={file.path} name="Copy path in the repository" />
         <Proportion additions={file.additions} deletions={file.deletions} />
       </header>
       {folded ? null : <DiffBody diff={file.diff} />}

@@ -80,7 +80,7 @@ Runbooks writes generated files to a `generated/` folder inside the runbook's [s
       - outputs.tf
 </FileTree>
 
-The files workspace shows the folder as `session/generated`, with its full path when you hover over it, and the copy button next to it copies the full path, ready to paste into a shell. At its left, a tree lists the folder's files, folders first and each folder closed until you click it, and the viewer shows each file's text. Opening the runbook again resumes the same session, so the files are still there. This holds for a [remote runbook](/commands/open/#remote-sources) too: only its clone is temporary.
+The files workspace names the folder on a line that reads **Generated files folder**, with its full path when you hover over it, and the **Copy folder path** button next to it copies that path, ready to paste into a shell. The **Copy full path** button on each file copies the file's full path the same way. At its left, a tree lists the folder's files, folders first and each folder closed until you click it, and the viewer shows each file's text. Opening the runbook again resumes the same session, so the files are still there. This holds for a [remote runbook](/commands/open/#remote-sources) too: only its clone is temporary.
 
 ### What the workspace shows of a file
 
@@ -127,7 +127,7 @@ Below that are the repository's folder, for example `./infra`, with a copy butto
 The **All files** tab shows the repository as it is on disk.
 
 - A tree lists its files and folders, folders first, each folder closed until you click it. Files and folders that git ignores are dimmed.
-- Click a file to show its text in the viewer.
+- Click a file to show its text in the viewer. The **Copy path in the repository** button on it copies the file's path in the repository.
 
 The workspace reads the open folders and the file you clicked again each time what changed in the repository changes, so an edit shows up here too. An edit only to files git ignores shows up the next time something else changes, or when you switch tabs.
 
@@ -142,7 +142,7 @@ The **Changed files** tab shows what changed in the repository since its last co
 - The top of the tab shows how many files changed, and how many lines were added and deleted across all of them.
 - A tree lists the changed files, each with an icon for whether it was added, modified or deleted. Click a file to jump to its diff.
 - Each file's diff shows its lines numbered in the committed version and in the file now. Added lines are green and start with `+`, deleted lines are red and start with `-`. Unchanged lines more than three lines from a change are folded away: click **Expand N hidden lines** to show them.
-- Click a file's header to fold its diff, and again to open it. With more than 25 changed files, every diff starts folded. The copy button in the header copies the file's path in the repository, ready to paste into a shell.
+- Click a file's header to fold its diff, and again to open it. With more than 25 changed files, every diff starts folded. The **Copy path in the repository** button in the header copies the file's path in the repository, ready to paste into a shell.
 
 A file renamed with `git mv` shows as its old path deleted and its new path added.
 

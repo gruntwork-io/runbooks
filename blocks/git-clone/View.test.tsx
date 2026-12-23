@@ -18,10 +18,7 @@ afterEach(cleanup)
 
 const copyAsWritten = async (button: HTMLElement) => {
   fireEvent.contextMenu(button)
-  await act(
-    async () =>
-      void fireEvent.click(screen.getByRole("menuitem", { name: "Copy path as written" })),
-  )
+  await act(async () => void fireEvent.click(screen.getByRole("menuitem", { name: "Copy path" })))
 }
 
 const status = Schema.decodeUnknownSync(BlockStatus)

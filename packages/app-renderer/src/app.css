@@ -1682,6 +1682,33 @@
   .files-card-name > .files-copy {
     @apply size-5 shrink-0 [&>svg]:size-3.5;
   }
+  .files-card-path.files-card-cut {
+    direction: rtl;
+  }
+  .files-card-file {
+    container-type: inline-size;
+  }
+  .files-card-file > header {
+    @apply flex-wrap;
+  }
+  @container (width < 16rem) {
+    .files-card-file > header {
+      @apply px-2;
+    }
+    .files-card-file .files-card-name {
+      display: contents;
+    }
+    .files-card-file .files-card-title {
+      flex: 1 0 100%;
+      @apply gap-1;
+    }
+    .files-card-file .files-card-title > svg.lucide-file-code {
+      display: none;
+    }
+    .files-card-file .files-card-change {
+      order: 1;
+    }
+  }
   /* Generated line numbers, which find and copy skip, stay by their lines only while none wraps. */
   .files-card > pre {
     @apply m-0 max-h-[32rem] overflow-auto p-3 font-mono text-xs leading-4 whitespace-pre;

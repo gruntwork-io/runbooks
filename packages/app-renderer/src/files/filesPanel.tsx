@@ -570,7 +570,7 @@ function Generated({
           {`The folder holds more files: the panel lists the first ${generated.files.length}.`}
         </p>
       ) : null}
-      <FolderPath folder={generated.folder} within="session" />
+      <FolderPath folder={generated.folder} text="Generated files folder" />
       <TreeSplit
         heading="Generated files"
         scrollRef={setScroller}
@@ -598,6 +598,7 @@ function Generated({
               key={path}
               id={cardId(path)}
               file={file}
+              copies={{ folder: generated.folder }}
               colour={coloured.has(path) ? { page: generated } : "plain"}
               fold={{
                 folded: folded(path),

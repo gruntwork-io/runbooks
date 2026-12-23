@@ -285,12 +285,14 @@ describe("a repository's changed files", () => {
         <ChangedFiles changes={changesOf(EDITED)} />
       </PathCopyingContext>,
     )
-    await userEvent.click(within(card("main.tf")).getByRole("button", { name: "Copy file path" }))
+    await userEvent.click(
+      within(card("main.tf")).getByRole("button", { name: "Copy path in the repository" }),
+    )
     expect(copied).toEqual(["main.tf"])
     expect((await within(card("main.tf")).findByRole("status")).textContent).toBe("Copied")
     const icon = () =>
       within(card("main.tf"))
-        .getByRole("button", { name: "Copy file path" })
+        .getByRole("button", { name: "Copy path in the repository" })
         .querySelector("svg")
         ?.getAttribute("class")
     expect(icon()).toContain("lucide-check")
@@ -306,14 +308,42 @@ describe("a repository's changed files", () => {
         <ChangedFiles changes={changesOf(spaced)} />
       </PathCopyingContext>,
     )
-    const copy = within(card("my dir/added.txt")).getByRole("button", { name: "Copy file path" })
+    const copy = within(card("my dir/added.txt")).getByRole("button", {
+      name: "Copy path in the repository",
+    })
     await userEvent.click(copy)
     expect(copied).toEqual(["'my dir/added.txt'"])
     fireEvent.contextMenu(copy)
     await act(async () => {
-      fireEvent.click(screen.getByRole("menuitem", { name: "Copy path as written" }))
+      fireEvent.click(screen.getByRole("menuitem", { name: "Copy path" }))
     })
     expect(copied).toEqual(["'my dir/added.txt'", "my dir/added.txt"])
+  })
+
+  it("copies a deleted file's path in the repository too, which the button's tooltip says", async () => {
+    const copied = installClipboard()
+    render(
+      <PathCopyingContext value={pathCopying("linux")}>
+        <ChangedFiles changes={changesOf(EDITED)} />
+      </PathCopyingContext>,
+    )
+    const copy = within(card("old.txt")).getByRole("button", {
+      name: "Copy path in the repository",
+    })
+    expect(copy.getAttribute("title")).toBe("Copy path in the repository: old.txt")
+    await userEvent.click(copy)
+    expect(copied).toEqual(["old.txt"])
+  })
+
+  it("marks an invisible character in a diff card's path, which is whole in its tooltip and cut at its start", () => {
+    const path = "dir/a\u202Eb.txt"
+    render(<ChangedFiles changes={changesOf([{ ...EDITED[0], path }])} />)
+    const drawn = card(markedOneLine(path)).querySelector(".files-card-path")
+    expect([
+      drawn?.classList.contains("files-card-cut"),
+      drawn?.getAttribute("title"),
+      drawn?.textContent,
+    ]).toEqual([true, "dir/a[U+202E]b.txt", "dir/aU+202Eb.txt"])
   })
 })
 
