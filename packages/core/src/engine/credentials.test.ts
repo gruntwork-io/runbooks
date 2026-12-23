@@ -8679,6 +8679,23 @@ describe("changing a ready block's target", () => {
     )
   })
 
+  it("names no level when the first the block does not pin offers no change, though a later one does", async () => {
+    const changeOn = (offers: string) =>
+      withCloud(
+        `<CloudLogin id="cloud" levels={{ ${offers}: { offersChange: true } }} />`,
+        { cloud: changing() },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("cloud", "Found")
+            yield* rb.act("cloud", { _tag: "Confirm" })
+            const state = yield* rb.until("cloud", "Ready")
+            return state._tag === "Ready" ? state.change : undefined
+          }),
+      )
+    expect(await changeOn("account")).toEqual({ level: "account", label: "Account" })
+    expect(await changeOn("role")).toBeUndefined()
+  })
+
   it("names the level again on the Ready that Cancel goes back to, and on the one a change makes", async () => {
     await withCloud(
       '<CloudLogin id="cloud" account="111" levels={{ account: { offersChange: true }, role: { offersChange: true } }} />',

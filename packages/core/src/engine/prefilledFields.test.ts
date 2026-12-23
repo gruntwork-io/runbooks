@@ -39,7 +39,6 @@ const probe = defineTask({
   }),
   children: { kind: "yaml", prop: "variables" },
   references: {},
-  runbookFiles: () => [],
   ignoredSettings: () => [],
   inheritsFields: true,
   effects: [],
