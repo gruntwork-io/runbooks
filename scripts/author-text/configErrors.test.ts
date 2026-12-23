@@ -111,6 +111,29 @@ const otherCases = (tag: string): ReadonlyArray<Case> => [
   },
 ]
 
+const TARGETS: ReadonlyArray<Case> = [
+  [
+    "a name in an envFrom entry",
+    `envFrom={[{ id: "az", tenants: [${JSON.stringify(marked("n"))}] }]}`,
+  ],
+  ["a long name in an envFrom entry", `envFrom={[{ id: "az", tenants: ["${long("n")}"] }]}`],
+  [
+    "the list of an envFrom entry",
+    `envFrom={[{ id: "az", ${JSON.stringify(marked("k"))}: ["billing"] }]}`,
+  ],
+  [
+    "the id of an envFrom entry",
+    `envFrom={[{ id: ${JSON.stringify(marked("i"))}, tenants: ["billing"] }]}`,
+  ],
+  ["azureTenants", `azureTenants={[${JSON.stringify(marked("n"))}, "${long("m")}"]}`],
+].map(([name, props]) => ({
+  name: name ?? "",
+  runbook: runbook(
+    `<AzureAuth id="az" title="t" tenants={[{ role: "billing" }]} />`,
+    `<Command id="a" title="t" command="ls" ${props} />`,
+  ),
+}))
+
 const DEPRECATED_IDS: ReadonlyArray<Case> = [
   {
     name: "githubAuthId names a long id",
@@ -281,6 +304,12 @@ for (const [tag, entry] of Object.entries(registry satisfies Registry)) {
     }
   })
 }
+
+describe("the names a script needs from a sign-in's list", () => {
+  for (const test of TARGETS.map(listed)) {
+    it(test.name, () => check("envFrom", test))
+  }
+})
 
 describe("deprecated ids", () => {
   for (const test of DEPRECATED_IDS.map(listed)) {
@@ -457,5 +486,26 @@ describe("the limits of a message", () => {
   it("holds a path and a name quoted, and is shorter than the values the cases write", () => {
     expect(SAID_PATH_CHARS + SAID_CHARS).toBeLessThanOrEqual(MAX_CHARACTERS)
     expect(MAX_CHARACTERS).toBeLessThan(LONG)
+  })
+})
+
+describe("a number default in the YAML inside a block", () => {
+  it("quotes it and its field's name marked and cut", () => {
+    const source = runbook(
+      [
+        '<Inputs id="b">',
+        "```yaml",
+        "variables:",
+        `  - name: ${JSON.stringify(marked("n"))}`,
+        `    default: 1.${"0".repeat(LONG)}`,
+        "```",
+        "</Inputs>",
+      ].join("\n"),
+    )
+    const problems = problemsOf(
+      parseRunbook(source, registry, { file: "/rb/runbook.mdx", appVersion: "9.9.9" }),
+    )
+    expect(problems.map((problem) => problem.code)).toContain("numberDefault")
+    check("Inputs", { name: "number default", problems })
   })
 })

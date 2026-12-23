@@ -6,6 +6,7 @@ import {
   defineCredential,
   ReachRole,
 } from "@runbooks/blocks-core/contract"
+import { givenOf } from "@runbooks/blocks-core/given"
 import type { CredentialAction, CredentialState } from "../credential/lifecycle.ts"
 import {
   type CredentialEnv,
@@ -154,7 +155,7 @@ const tenantLogin = defineCredential({
   outputs: () => ({ account: { sensitive: false }, token: { sensitive: true } }),
   request: (p) => ({
     detect: p.detect === false ? [] : [{ kind: "env", prefix: Option.none() }],
-    pins: p.account === undefined ? {} : { account: p.account },
+    pins: givenOf({ account: p.account }),
     requirements: [],
     settings: {},
     methods: Option.none(),
@@ -164,7 +165,13 @@ const tenantLogin = defineCredential({
     ...(p.levelFields === undefined ? {} : { levelFields: p.levelFields }),
   }),
   instruction: () => [],
-  reach: { prop: "tenants", level: "tenant", env: "TENANT_", roles: (p) => p.tenants ?? [] },
+  reach: {
+    prop: "tenants",
+    level: "tenant",
+    noun: { one: "tenant", many: "tenants" },
+    env: "TENANT_",
+    roles: (p) => p.tenants ?? [],
+  },
 })
 
 let calls: ProviderCall[] = []
@@ -1463,7 +1470,6 @@ describe("a credential block started with a request, then given the same request
           sourceEnded: () => Effect.never,
           scope,
           stateFolder: "/state/s1",
-          environment: () => new Map(),
           environmentNow: () => Effect.succeed(new Map()),
           secrets: [],
           store: makeCredentialStore([id]),

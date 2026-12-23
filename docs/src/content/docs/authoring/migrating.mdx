@@ -3,7 +3,7 @@ title: Migrating from earlier versions
 description: What changes for a runbook written for an earlier version of Runbooks, and what to write instead.
 ---
 
-This version of Runbooks is a rebuild of the app. Every block from earlier versions is still there, and every prop but DirPicker's `gitCloneId`, now `repository`. Most runbooks open unchanged. Some behavior changes, and some runbooks need edits. This page lists each change, with what to write instead.
+This version of Runbooks is a rebuild of the app. Every block from earlier versions is still there, and every prop but DirPicker's `gitCloneId`, now `repository`, and `azureTenants` on a Command or Check, now part of `envFrom`. Most runbooks open unchanged. Some behavior changes, and some runbooks need edits. This page lists each change, with what to write instead.
 
 ## Finding what to change
 
@@ -40,6 +40,7 @@ A configuration error stops one block: the runbook opens, and the block shows th
 | [A key of a field that isn't a map is an error](#a-key-of-a-field-that-isnt-a-map-is-an-error) | An error on the block |
 | [A runbook test fails on a configuration error](#a-runbook-test-fails-on-a-configuration-error) | The error itself |
 | [Some test file settings aren't built yet](#some-test-file-settings-arent-built-yet) | Nothing: `runbooks test` fails each test case that uses one |
+| [`azureTenants` is part of `envFrom`](#azuretenants-is-part-of-envfrom) | An error on the block |
 | [`envFrom` replaces the `*AuthId` props](#envfrom-replaces-the-authid-props) | A warning |
 | [A script runs as written](#a-script-runs-as-written) | A warning at each `{{ .inputs }}` or `{{ .outputs }}` reference in a script. Nothing for an escape |
 | [Credentials reach only the blocks that name them](#credentials-reach-only-the-blocks-that-name-them) | A warning on the auth block, when no block names it |
@@ -212,6 +213,26 @@ See [Configuration errors](/authoring/testing/#configuration-errors).
 
 Earlier versions ran a test file's `cleanup` steps and `script` assertions, wrote to an `output_path` other than `generated`, and with `use_temp_working_dir: false` ran in the current folder, or in `working_dir` when it was set; they ignored `working_dir` alone. This version doesn't build these yet: a test case that uses one, `working_dir` alone included, fails and says so. See [Testing](/authoring/testing/).
 
+## `azureTenants` is part of `envFrom`
+
+Earlier versions named the Azure tenants a `<Command>`'s or `<Check>`'s script needs in `azureTenants`, beside the `azureAuthId` that named the sign-in. Now the names go beside the sign-in's id, in `envFrom`. `azureTenants` is a configuration error that gives the `envFrom` to write. A `<Finish>`, `<Prerequisites>`, `<GitClone>` or pull request block gives it too, where earlier versions ignored the prop.
+
+```mdx
+{/* Earlier */}
+<Command id="create" azureAuthId="azure" azureTenants={["landing zone", "billing"]} path="scripts/create-subscriptions.sh" />
+
+{/* Now */}
+<AzureAuth
+  id="azure"
+  title="Sign in to Azure"
+  tenants={[{ role: "landing zone" }, { role: "billing", id: "billing.onmicrosoft.com" }]}
+/>
+
+<Command id="create" envFrom={[{ id: "azure", tenants: ["landing zone", "billing"] }]} path="scripts/create-subscriptions.sh" />
+```
+
+See [Tenants the runbook uses](/authoring/blocks/azureauth/#tenants-the-runbook-uses).
+
 ## `envFrom` replaces the `*AuthId` props
 
 Earlier versions named credentials with five props: `awsAuthId`, `googleAuthId`, `azureAuthId`, `githubAuthId` and `gitAuthId`. Now one ordered list, `envFrom`, names every block a script takes variables from, auth blocks and scripts alike. On a block that takes `envFrom`, which is a Command, Check, Finish, Prerequisites, GitClone or GitPullRequest (GitHubPullRequest and GitLabMergeRequest included), each `*AuthId` that isn't the block's own prop still works as one more `envFrom` source, after `envFrom`'s own, with a warning that gives the `envFrom` to write:
@@ -268,9 +289,10 @@ Earlier versions loaded a sign-in into every later script: the auth block that s
 
 - Runbooks leaves out every variable of each auth block in the runbook, such as `AWS_ACCESS_KEY_ID` for `<AwsAuth>`, `GOOGLE_APPLICATION_CREDENTIALS` for `<GoogleAuth>`, `ARM_CLIENT_SECRET` for `<AzureAuth>`, and `GITHUB_TOKEN`, `GH_TOKEN` and `GITLAB_TOKEN` for any of the three git auth blocks.
 - A sign-in reaches only the runs of the blocks that name its block. A block that names none gets none of those variables, whichever block signed in.
-- Runbooks removes only those variables, and no files. For AWS they are `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_SECURITY_TOKEN`, `AWS_REGION`, `AWS_DEFAULT_REGION`, `AWS_ACCOUNT_ID`, `AWS_CREDENTIAL_EXPIRATION`, `AWS_PROFILE` and `AWS_DEFAULT_PROFILE`. So in a runbook with an `<AwsAuth>`, a script that doesn't name the block and calls `aws` uses the login your machine has outside those variables, usually the default one in `~/.aws`, whatever your `AWS_PROFILE` says. `gh` and `az` still find their own logins too.
-- In a list of blocks, a sign-in's variables take the place of those from the blocks before it. With `envFrom={["target", "aws"]}`, where `target` writes `AWS_ACCOUNT_ID`, `AWS_DEFAULT_REGION` and `AWS_PROFILE` to `$RUNBOOK_ENV`, the script gets the first two from the `<AwsAuth>`, and no `AWS_PROFILE`. To keep what `target` wrote, name it last, or set the variables in the block's `env`.
-- An `<AwsAuth>` gives its region as `AWS_REGION` and as `AWS_DEFAULT_REGION`. A block that picks another region in its `env` must set both, since some tools, such as the AWS SDK for Python, read only the second.
+- Runbooks removes only those variables, and no files. For AWS they are `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_SECURITY_TOKEN`, `AWS_REGION`, `AWS_DEFAULT_REGION`, `AWS_ACCOUNT_ID`, `AWS_CREDENTIAL_EXPIRATION`, `AWS_PROFILE`, `AWS_DEFAULT_PROFILE`, `AWS_ROLE_ARN`, `AWS_WEB_IDENTITY_TOKEN_FILE` and `AWS_ROLE_SESSION_NAME`.
+- So with a cloud's sign-in block in the runbook, a tool in a script that doesn't name it looks for a login in its default place: `aws` the default profile in `~/.aws`, `az` the sign-in in `~/.azure`, and `gcloud` the configuration its own folder has active, whatever your `AWS_PROFILE`, `AZURE_CONFIG_DIR` and `CLOUDSDK_ACTIVE_CONFIG_NAME` say. `gh` and `glab` do find their own logins, and a `GH_CONFIG_DIR` or a `CLOUDSDK_CONFIG` you set stays.
+- In a list of blocks, a sign-in's variables take the place of those from the blocks before it. With `envFrom={["target", "aws"]}`, where `target` writes `AWS_ACCOUNT_ID`, `AWS_DEFAULT_REGION` and `AWS_PROFILE` to `$RUNBOOK_ENV`, the script gets the first two from the `<AwsAuth>`, and no `AWS_PROFILE`, and Runbooks warns of each value it replaces or leaves out. To keep what `target` wrote, name it last, or set the variables in the block's `env`.
+- A cloud sign-in gives some values under several names, such as an `<AwsAuth>`'s region, in `AWS_REGION` and `AWS_DEFAULT_REGION`. For a block that names the sign-in in `envFrom`, setting one of them in its `env`, or writing it to `$RUNBOOK_ENV` in a block named after the sign-in in `envFrom`, sets them all. The same goes for a `<GoogleAuth>`'s project, region and zone, and an `<AzureAuth>`'s subscription and tenant. The one exception: `AZURE_TENANT_ID` doesn't add an `ARM_TENANT_ID` that the sign-in left out, as after an `az login`.
 
 `runbooks validate` and the app warn at an auth block no block names, when a script after it names no auth block, and say which script runs with your machine's logins, without that block's variables. A script that forgot to name an auth block another block names gets no warning.
 
@@ -533,6 +555,8 @@ See [Template](/authoring/blocks/template/) and [TemplateInline](/authoring/bloc
 
 - A malformed setting in the form's YAML, such as an `order` that isn't a whole number or an `x-locked` that isn't `true` or `false`, is a configuration error at its line. Earlier versions ignored it.
 - A setting in a `boilerplate.yml` that Boilerplate refuses is a configuration error at its line, in an `<Inputs>` or `<Template>` form, and the error says what to write: a variable's `type` that isn't `string`, `int`, `float`, `bool`, `list`, `map` or `enum`, in lowercase (`Enum` says to write `enum`); a `name` or `description` that isn't text, such as a number or an unquoted date (`name: 7` says to write `name: "7"`); an `order` with no value or that isn't a whole number with no point or exponent; and, in a `<Template>`, a dependency's or a `skip_files` entry's setting of the wrong kind, and a problem in the `boilerplate.yml` of each dependency whose `template-url` names its folder without a value, such as `./shared` or `{{ templateFolder }}/../shared`. A `<Template>` reports them when the runbook opens. A dependency whose `template-url` holds a value, such as `{{ .Folder }}/shared`, is checked when the template renders, unless what is written [can never name a folder of the runbook](#a-template-comes-from-the-runbooks-folder). A variable with no `type` is still a `string`. Earlier versions read an unknown `type` as `string`, one of the seven in another case as that type, and a number or `true`/`false` name or description as its text.
+- A list or a map used as a key anywhere in a `boilerplate.yml` is a configuration error at its line, since Boilerplate refuses the whole file. The one you are likely to write is an action with no quotes, such as `default: {{ .Name }}`, which YAML reads as a map: write `default: "{{ .Name }}"`.
+- An unquoted number in the `default`, `options` or `x-show-when` of a `boilerplate.yml` file is read as Boilerplate reads it: `010` is 8, and `1_0` is the number 10. Earlier versions showed 10 for `010`, and the text `1_0`. Write `"010"` to keep it as written.
 - A setting that does nothing in an `<Inputs>` or `<Template>` block's `boilerplate.yml` shows a warning at its line, which says which key to remove: an `x-schema` on a variable that isn't a `list` or a `map`, beside a `list`'s `x-options`, or with no keys on a `list`, and an `x-schema-instance-label` on a variable that isn't a `map`. The form works without it, as before. Earlier versions ignored each without a warning: a `list` with both drew the options' picker, as this version does.
 - A default that can never render, such as one with an `if` without its `end`, or one that uses itself, is a configuration error. Earlier versions used it as written. A default whose function fails as the form reads it stays as written, as before.
 - A value typed with `{{ }}` that uses a field whose default uses it back is an error, and so is that default. Earlier versions left the value as typed.

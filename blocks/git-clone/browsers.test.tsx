@@ -930,3 +930,62 @@ describe("a browser's list, as it opens", () => {
     expect(sentValues(sent)[0]).toEqual({ gitUrl: "https://github.com/acme/empty" })
   })
 })
+
+describe("a browser's list, for the room the window has", () => {
+  const height = Object.getOwnPropertyDescriptor(window, "innerHeight") as PropertyDescriptor
+  afterEach(() => void Object.defineProperty(window, "innerHeight", height))
+
+  async function openAt(top: number, how: "click" | "ArrowDown") {
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 600 })
+    const user = userEvent.setup()
+    draw(GITHUB, {
+      urlValue: "https://github.com/acme/secrets",
+      prefilled: "https://github.com/acme/secrets",
+    })
+    await user.click(await browserButton("Browse GitHub repositories"))
+    const closed = await screen.findByRole("combobox", { name: /^Repository secrets$/ })
+    await waitFor(() => expect((closed as HTMLButtonElement).disabled).toBe(false))
+    closed.getBoundingClientRect = () => DOMRect.fromRect({ y: top, width: 350, height: 36 })
+    if (how === "click") await user.click(closed)
+    else await act(async () => void fireEvent.keyDown(closed, { key: "ArrowDown" }))
+    return user
+  }
+  const placed = () => {
+    const list = screen.getByRole("dialog")
+    return [list.getAttribute("data-side"), list.style.height, list.style.maxHeight]
+  }
+
+  describe.each(["click", "ArrowDown"] as const)("opened by %s", (how) => {
+    it.each([
+      ["room below", 100, "bottom", "", "338px"],
+      ["room only above", 500, "top", "338px", ""],
+      ["room on neither side, more above", 320, "top", "308px", ""],
+      ["room on neither side, more below", 250, "bottom", "", "302px"],
+    ])("with %s, opens on that side and fits its room", async (_room, top, side, fixed, max) => {
+      await openAt(top, how)
+      await waitFor(() => expect(placed()).toEqual([side, fixed, max]))
+    })
+  })
+
+  it.each([
+    [100, "bottom", "", "338px"],
+    [320, "top", "308px", ""],
+  ])(
+    "keeps its side and height when a search leaves one row or none, and when it's cleared (top %i)",
+    async (top, side, fixed, max) => {
+      const user = await openAt(top, "click")
+      const search = screen.getByPlaceholderText("Search repositories...")
+      const rows = () => screen.queryAllByRole("option").length
+      for (const [text, count] of [
+        ["sec", 1],
+        ["zzz", 0],
+        ["", 3],
+      ] as const) {
+        await user.clear(search)
+        if (text !== "") await user.type(search, text)
+        await waitFor(() => expect(rows()).toBe(count))
+        expect(placed()).toEqual([side, fixed, max])
+      }
+    },
+  )
+})

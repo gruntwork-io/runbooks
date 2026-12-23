@@ -1,9 +1,7 @@
 import { Brand, Schema } from "effect"
 
-export const ENV_PREFIX_PATTERN = /^[A-Z][A-Z0-9_]*_$/
-
 export const EnvPrefix = Schema.String.check(
-  Schema.isPattern(ENV_PREFIX_PATTERN, {
+  Schema.isPattern(/^[A-Z][A-Z0-9_]*_$/, {
     message:
       "a prefix is upper-case letters, digits and `_`, starting with a letter and ending with `_`, such as PROD_",
   }),

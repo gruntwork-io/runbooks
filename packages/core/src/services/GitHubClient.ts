@@ -32,13 +32,6 @@ export interface GitHubRepo {
   readonly defaultBranch: string
 }
 
-export type GitHubTokenType =
-  | "classic_pat"
-  | "fine_grained_pat"
-  | "oauth"
-  | "github_app"
-  | "unknown"
-
 export interface GitHubClientShape extends ForgeClientShape<GitHubApiError> {
   readonly startOAuthDeviceFlow: (
     clientId: string,

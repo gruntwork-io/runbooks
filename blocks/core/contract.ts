@@ -1,6 +1,7 @@
 import type { Array as Arr, Option, Redacted, Result, SchemaAST } from "effect"
 import { Effect, Predicate, Schema, SchemaGetter, Stream } from "effect"
 import type { FieldValue, FormSpec, IconName, PathKind } from "./form.ts"
+import type { EnvPrefix, GivenText } from "./given.ts"
 
 export const BlockClass = Schema.Literals(["display", "form", "task", "credential"])
 export type BlockClass = typeof BlockClass.Type
@@ -221,7 +222,11 @@ interface BlockBase<P> {
   readonly runbookFiles: (p: P) => ReadonlyArray<RunbookPath>
   /** The engine asks it again with the texts read so far, until it names no new file or the rounds run out (FURTHER_ROUNDS in parse.ts). */
   readonly runbookFilesFrom?: (p: P, texts: RunbookTexts) => ReadonlyArray<RunbookPath>
-  readonly ignoredSettings?: (p: P, texts: RunbookTexts) => ReadonlyArray<IgnoredSetting>
+  readonly ignoredSettings?: (
+    p: P,
+    texts: RunbookTexts,
+    written: WrittenAt,
+  ) => ReadonlyArray<IgnoredSetting>
   readonly runbookFileNoun?: string
   readonly outputsProp?: (p: P) => (keyof P & string) | undefined
 }
@@ -234,17 +239,21 @@ export class PropError extends Schema.TaggedError<PropError>()("PropError", {
   at: Schema.optionalKey(Schema.Struct({ file: Schema.String, line: Place, column: Place })),
 }) {}
 
+export type WrittenAt = (path: ReadonlyArray<PropertyKey>) => string | undefined
+
 export type IgnoredSetting =
   | {
       readonly _tag: "InChildren"
       readonly path: ReadonlyArray<PropertyKey>
       readonly message: string
+      readonly code?: "numberDefault"
     }
   | {
       readonly _tag: "InFile"
       readonly prop: string
       readonly at: NonNullable<PropError["at"]>
       readonly message: string
+      readonly code?: "numberDefault"
     }
 
 export type PropErrors = Arr.NonEmptyReadonlyArray<PropError>
@@ -706,7 +715,6 @@ export interface TaskBlock<
   readonly shown?: ShownProps<P, S>
   readonly messages?: TaskMessagesOf<P, NoInfer<S>>
   readonly cosmetic?: CosmeticProps<P>
-  readonly reaches?: RoleNeeds<P>
   readonly viewData?: ViewData<P, V, R>
   readonly lookup?: Lookup<P, R>
 }
@@ -714,9 +722,9 @@ export interface TaskBlock<
 export interface CredentialRequest {
   readonly detect: ReadonlyArray<DetectSource>
   /** Keyed by the target levels the provider describes. */
-  readonly pins: { readonly [level: string]: string }
+  readonly pins: { readonly [level: string]: GivenText }
   readonly requirements: ReadonlyArray<Requirement>
-  readonly settings: { readonly [name: string]: string }
+  readonly settings: { readonly [name: string]: GivenText }
   readonly methods: Option.Option<Arr.NonEmptyReadonlyArray<string>>
   readonly defaultMethod: Option.Option<string>
   readonly methodDefaults: { readonly [method: string]: { readonly [field: string]: string } }
@@ -761,7 +769,7 @@ export interface FieldPicker {
 }
 
 export type DetectSource =
-  | { readonly kind: "env"; readonly prefix: Option.Option<string> }
+  | { readonly kind: "env"; readonly prefix: Option.Option<EnvPrefix> }
   | { readonly kind: "outputs"; readonly from: BlockId }
   | { readonly kind: "named"; readonly name: string }
 
@@ -854,14 +862,19 @@ export const roleKey = (role: string): string =>
 
 export const roleEnvName = (env: string, role: string): string => `${env}${roleKey(role)}`
 
+export const TargetNoun = Schema.Struct({ one: Schema.String, many: Schema.String })
+export type TargetNoun = typeof TargetNoun.Type
+
 export const reachRoleIssues = (
   roles: ReadonlyArray<ReachRole>,
   {
     env,
+    noun,
     reserved,
     at,
   }: {
     readonly env: string
+    readonly noun: TargetNoun
     readonly reserved: ReadonlyArray<string>
     readonly at: ReadonlyArray<PropertyKey>
   },
@@ -872,7 +885,7 @@ export const reachRoleIssues = (
       ? [
           {
             path: [...at],
-            issue: `it lists ${roles.length} roles, at most ${MAX_REACH_ROLES}: each is a tenant the block checks`,
+            issue: `it lists ${roles.length} roles, at most ${MAX_REACH_ROLES}: each is a ${noun.one} the block checks`,
           },
         ]
       : []
@@ -926,15 +939,12 @@ export const reachRoleIssues = (
 export interface Reach<P> {
   readonly prop: keyof P & string
   readonly level: string
+  readonly noun: TargetNoun
   readonly env: string
   readonly roles: (p: P) => ReadonlyArray<ReachRole>
   readonly idProblem?: (id: string) => string | undefined
-}
-
-export interface RoleNeeds<P> {
-  readonly prop: keyof P & string
-  readonly scope: string
-  readonly roles: (p: P) => ReadonlyArray<string>
+  /** A task's prop that an earlier version read the names from. */
+  readonly taskPropBefore?: string
 }
 
 /** A list a credential block's sign-in offers, which a form's field may suggest from. */
@@ -962,6 +972,8 @@ export interface CredentialBlock<P> extends BlockBase<P> {
   /** A task's prop that names one block of this scope: read as an `envFrom` source, with a warning. */
   readonly taskProp?: { readonly name: string; readonly older?: string }
   readonly envNames: ReadonlyArray<string>
+  /** The groups of `envNames` that hold one value. Absent: none. */
+  readonly envGroups?: ReadonlyArray<ReadonlyArray<string>>
   readonly outputs: (p: P) => OutputDecls<string>
   readonly request: (p: P) => CredentialRequest
   readonly instruction: (p: P) => Instruction
@@ -986,6 +998,7 @@ type EachClass =
   | ViewData<unknown, unknown, AskedServices>
   | Lookup<unknown, AskedServices>
   | CredentialBlock<unknown>
+  | Reach<unknown>
 
 type IsFunction<A> = [A] extends [never]
   ? false
@@ -1045,6 +1058,8 @@ export const BEFORE_TRUST = {
   instruction: true,
   request: true,
   gitCredential: true,
+  roles: true,
+  idProblem: true,
   suggests: true,
   run: false,
   renderOutput: false,

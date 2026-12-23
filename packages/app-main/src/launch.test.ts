@@ -5,7 +5,6 @@ import path from "node:path"
 import { Effect, Layer, Queue, Result } from "effect"
 import { RemoteSourceError } from "@runbooks/core/errors"
 import type { LaunchNotice, WatchMode } from "@runbooks/core/protocol"
-import { VcsCredentials, type VcsCredentialsShape } from "@runbooks/core/services/VcsCredentials"
 import { makeTestEnvironment } from "@runbooks/core/test-utils/TestEnvironment"
 import { makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { ChildProcessSpawnerLive } from "@runbooks/platform-node/layers/ChildProcessSpawner"
@@ -279,30 +278,14 @@ describe("openFromUrl", () => {
         writeFileSync(path.join(dest, "runbooks", "vpc", "runbook.mdx"), "# VPC\n")
       }),
   })
-  const unused = () => Effect.die("not used by a clone over ssh")
-  const credentials: VcsCredentialsShape = {
-    enumerateGitHubHosts: () => Effect.succeed({ configHosts: [], defaultHost: "github.com" }),
-    detectProvider: () => Effect.succeed(undefined),
-    tokenForHost: unused,
-    detectGitHubEnv: unused,
-    detectGitHubCli: unused,
-    detectGitLabEnv: unused,
-    detectGitLabCli: unused,
-    validateDirect: unused,
-    enumerateGitLabHosts: unused,
-    cliStatus: unused,
-  }
-  const servicesOf = (vcs: VcsCredentialsShape) =>
-    Layer.mergeAll(
-      git,
-      NodeFileSystemLive,
-      ChildProcessSpawnerLive,
-      makeTestEnvironment({}),
-      Layer.succeed(VcsCredentials, vcs),
-    )
-  const services = servicesOf(credentials)
+  const services = Layer.mergeAll(
+    git,
+    NodeFileSystemLive,
+    ChildProcessSpawnerLive,
+    makeTestEnvironment({}),
+  )
 
-  const open = (source: string, on: typeof services = services) =>
+  const open = (source: string) =>
     Effect.runPromise(
       Effect.gen(function* () {
         const later = yield* makeLaterLaunches()
@@ -316,7 +299,7 @@ describe("openFromUrl", () => {
         )
         const waiting: ReadonlyArray<Launch> = yield* Queue.clear(later)
         return { result, waiting, lines }
-      }).pipe(Effect.provide(on)),
+      }).pipe(Effect.provide(services)),
     )
 
   it("clones the source's repository and has the runbook it names wait to open, in place of the shown one, as a remote runbook", async () => {
@@ -340,12 +323,10 @@ describe("openFromUrl", () => {
   })
 
   it("sends the source of a URL with credentials in it as remote, with its user name and password gone", async () => {
-    const onHttps = servicesOf({ ...credentials, tokenForHost: () => Effect.succeed(undefined) })
     // Built at runtime so secret scanners don't flag the fixture.
     const password = ["FAKE", "SECRET1234"].join("")
     const { result, waiting, lines } = await open(
       `https://someone:${password}@git.example.com/org/repo.git//runbooks/vpc`,
-      onHttps,
     )
     expect(result).toEqual(Result.succeed(undefined))
     expect(cloned).toEqual(["https://git.example.com/org/repo.git"])

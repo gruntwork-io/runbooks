@@ -4,7 +4,15 @@ import { IconName, PathKind } from "@runbooks/blocks-core/form"
 import { cutText } from "../cut-text.ts"
 import { markedOneLine, startMarkedWithin } from "../document/invisible.ts"
 import { TreeNode } from "../document/tree.ts"
-import { FieldChoices, Identity, Level, Method, ReachStatus, Target } from "./provider.ts"
+import {
+  FieldChoices,
+  Identity,
+  type IdentityKind,
+  Level,
+  Method,
+  ReachStatus,
+  Target,
+} from "./provider.ts"
 
 export const EXPIRY_WARNING_MILLIS = 5 * 60_000
 
@@ -110,6 +118,21 @@ export const signInFixes = (status: RowStatus): boolean => ROW_STATUS[status].si
 
 export function whyUnreached(status: RowStatus): string | undefined {
   return ROW_STATUS[status].why
+}
+
+/** What a login that can't sign in to another target is called, and undefined for a person's, which can. */
+export function machineLogin(kind: IdentityKind): string | undefined {
+  switch (kind) {
+    case "user":
+    case "guest":
+      return undefined
+    case "servicePrincipal":
+      return "A service principal"
+    case "serviceAccount":
+      return "A service account"
+    case "role":
+      return "A role"
+  }
 }
 
 export const MAX_ROW_NAME = 200

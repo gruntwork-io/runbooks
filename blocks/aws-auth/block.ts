@@ -35,7 +35,14 @@ const AWS_NAMES = [
   "AWS_ACCOUNT_ID",
   "AWS_PROFILE",
   "AWS_DEFAULT_PROFILE",
+  "AWS_ROLE_ARN",
+  "AWS_WEB_IDENTITY_TOKEN_FILE",
+  "AWS_ROLE_SESSION_NAME",
 ] as const
+
+const ENV_GROUPS = [["AWS_REGION", "AWS_DEFAULT_REGION"]] as const satisfies ReadonlyArray<
+  ReadonlyArray<(typeof AWS_NAMES)[number]>
+>
 
 const IDENTITY_OUTPUTS = [
   "AWS_REGION",
@@ -203,6 +210,7 @@ export const awsAuth = defineCredential({
   provider: "aws",
   taskProp: { name: "awsAuthId" },
   envNames: AWS_NAMES,
+  envGroups: ENV_GROUPS,
   outputs: () =>
     Object.fromEntries(
       [...IDENTITY_OUTPUTS, ...OUTPUT_ONLY].map((name) => [name, { sensitive: false }] as const),

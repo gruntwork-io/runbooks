@@ -940,21 +940,41 @@ describe("parseRunbook", () => {
           hidden: Schema.optionalKey(Schema.Boolean),
         }),
       })
+      const rootedProps = {
+        root: Schema.optionalKey(Schema.String),
+        repository: Schema.optionalKey(BlockId),
+      }
+      const oneRoot = Schema.makeFilter((p: { root?: string; repository?: BlockId }) =>
+        p.root !== undefined && p.repository !== undefined
+          ? { path: ["repository"], issue: "set `root` or `repository`, not both" }
+          : undefined,
+      )
       const Rooted = defineTask({
         ...Optional,
         name: "Rooted",
-        props: Schema.Struct({
-          root: Schema.optionalKey(Schema.String),
-          repository: Schema.optionalKey(BlockId),
-        }).check(
-          Schema.makeFilter((p) =>
-            p.root !== undefined && p.repository !== undefined
-              ? { path: ["repository"], issue: "set `root` or `repository`, not both" }
-              : undefined,
-          ),
-        ),
+        props: Schema.Struct(rootedProps).check(oneRoot),
       })
-      const FOLDERS = { ...SCOPED, Needs, Optional, Fetch, Copy, Titled, Rooted }
+      const Labeled = defineTask({
+        ...Optional,
+        name: "Labeled",
+        props: Schema.Struct({ label: Schema.String, ...rootedProps }).check(oneRoot),
+      })
+      const Unchecked = defineTask({
+        ...Optional,
+        name: "Unchecked",
+        props: Schema.Struct({ label: Schema.String, ...rootedProps }),
+      })
+      const FOLDERS = {
+        ...SCOPED,
+        Needs,
+        Optional,
+        Fetch,
+        Copy,
+        Titled,
+        Rooted,
+        Labeled,
+        Unchecked,
+      }
       const checked = (source: string) => {
         const result = parseRunbook(source, FOLDERS, {
           file: "demo/runbook.mdx",
@@ -1013,10 +1033,25 @@ describe("parseRunbook", () => {
         expect(rest).toEqual([])
         expect(warning?.suggestion).toBeUndefined()
         expect(warning?.message).toBe(
-          '<Rooted> has no `gitCloneId` prop, so it is ignored. With `repository="infra"` in its place, <Rooted> has this error: set `root` or `repository`, not both',
+          '<Rooted> has no `gitCloneId` prop, so it is ignored. With `repository="infra"` in its place, <Rooted> has this error: set `root` or `repository`, not both.',
         )
         const alone = checked(`${CLONE}\n\n<Rooted id="o" gitCloneId="infra" />`).warnings
         expect(alone.map(({ suggestion }) => suggestion)).toEqual(['repository="infra"'])
+      })
+
+      it.each([
+        ["a required prop is missing", 'root="x"'],
+        ["another prop is of the wrong type", 'label="l" root={5}'],
+      ])("suggests nothing where it can't ask the block's cross checks: %s", (_, props) => {
+        const { warnings } = checked(`${CLONE}\n\n<Labeled id="o" ${props} gitCloneId="infra" />`)
+        expect(warnings.map(({ message, suggestion }) => [message, suggestion])).toEqual([
+          ["<Labeled> has no `gitCloneId` prop, so it is ignored.", undefined],
+        ])
+      })
+
+      it("suggests the prop to a block with no cross checks, whatever else is wrong", () => {
+        const { warnings } = checked(`${CLONE}\n\n<Unchecked id="o" root="x" gitCloneId="infra" />`)
+        expect(warnings.map(({ suggestion }) => suggestion)).toEqual(['repository="infra"'])
       })
 
       const HELPER = '<Fetch id="clone-catalog" hidden={true} />'
@@ -3097,7 +3132,7 @@ describe("parseRunbook", () => {
       expect(doc.blocks[0]?.shared).toEqual({
         inputsId: [id("config")],
         dependsOn: [id("setup")],
-        envFrom: [id("setup")],
+        envFrom: [{ id: id("setup") }],
       })
       expect(doc.edges.filter((edge) => edge.from === 0).map((edge) => edge.to)).toEqual([2, 1, 1])
     })
@@ -3243,7 +3278,7 @@ describe("parseRunbook", () => {
         '<Run id="a" command="ls" envFrom={["one", "two", "one"]} />\n\n<GitLogin id="one" />\n\n<GitHubLogin id="two" />',
       )
       const doc = result._tag === "Parsed" ? result.document : undefined
-      expect(doc?.blocks[0]?.shared.envFrom).toEqual([id("one"), id("two")])
+      expect(doc?.blocks[0]?.shared.envFrom).toEqual([{ id: id("one") }, { id: id("two") }])
       expect(doc?.warnings.map((w) => w.message)).toEqual([
         expect.stringContaining('A run gets them from <GitHubLogin id="two">, the later one.'),
       ])
@@ -3264,7 +3299,7 @@ describe("parseRunbook", () => {
       const doc = parsed(
         '<Run id="a" command="ls" envFrom={["setup"]} awsAuthId="aws-prod" />\n\n<Run id="setup" command="make" />\n\n<CloudLogin id="aws-prod" />',
       )
-      expect(doc.blocks[0]?.shared.envFrom).toEqual([id("setup"), id("aws-prod")])
+      expect(doc.blocks[0]?.shared.envFrom).toEqual([{ id: id("setup") }, { id: id("aws-prod") }])
       expect(brief(doc.warnings)).toEqual([
         [
           "deprecatedProp",
@@ -3315,7 +3350,7 @@ describe("parseRunbook", () => {
       ] as const
       for (const [key, tag, message] of kinds) {
         const doc = parsed(`<Run id="a" command="ls" ${key}="login" />\n\n<${tag} id="login" />`)
-        expect(doc.blocks[0]?.shared.envFrom).toEqual([id("login")])
+        expect(doc.blocks[0]?.shared.envFrom).toEqual([{ id: id("login") }])
         expect(doc.edges.map((e) => [e.from, e.to, e.source])).toEqual([
           [0, 1, { _tag: "Prop", prop: key, capability: "env" }],
         ])
@@ -3349,7 +3384,7 @@ describe("parseRunbook", () => {
         '<Run id="a" command="ls" githubAuthId="git-auth" />\n\n<GitLogin id="git-auth" />',
       )
       expect(doc.blocks.flatMap(errorsOf)).toEqual([])
-      expect(doc.blocks[0]?.shared.envFrom).toEqual([id("git_auth")])
+      expect(doc.blocks[0]?.shared.envFrom).toEqual([{ id: id("git_auth") }])
       expect(doc.warnings.map((w) => [w.code, w.location.prop])).toEqual([
         ["deprecatedProp", "githubAuthId"],
       ])
@@ -3376,7 +3411,7 @@ describe("parseRunbook", () => {
       const named = read('<Run id="a" command="ls" otherAuthId="o" />\n\n<OtherLogin id="o" />')
       const unnamed = read('<Run id="a" command="ls" awsAuthId="o" />\n\n<OtherLogin id="o" />')
       if (named._tag !== "Parsed" || unnamed._tag !== "Parsed") throw new Error("not parsed")
-      expect(named.document.blocks[0]?.shared.envFrom).toEqual([id("o")])
+      expect(named.document.blocks[0]?.shared.envFrom).toEqual([{ id: id("o") }])
       expect(named.document.warnings.map((w) => [w.code, w.location.prop])).toEqual([
         ["deprecatedProp", "otherAuthId"],
       ])
@@ -3411,7 +3446,7 @@ describe("parseRunbook", () => {
         '<Run id="a" command="ls" githubAuthId="gh" gitAuthId="git" />\n\n<GitHubLogin id="gh" />\n\n<GitLogin id="git" />',
       )
       const doc = run._tag === "Parsed" ? run.document : undefined
-      expect(doc?.blocks[0]?.shared.envFrom).toEqual([id("git")])
+      expect(doc?.blocks[0]?.shared.envFrom).toEqual([{ id: id("git") }])
       expect(doc?.edges.map((e) => [e.to, e.source])).toEqual([
         [2, { _tag: "Prop", prop: "gitAuthId", capability: "env" }],
       ])
@@ -3434,7 +3469,7 @@ describe("parseRunbook", () => {
         '<Run id="a" command="ls" envFrom={["one", "two"]} gitAuthId="one" />\n\n<GitLogin id="one" />\n\n<GitHubLogin id="two" />',
       )
       expect(doc.blocks.flatMap(errorsOf)).toEqual([])
-      expect(doc.blocks[0]?.shared.envFrom).toEqual([id("one"), id("two")])
+      expect(doc.blocks[0]?.shared.envFrom).toEqual([{ id: id("one") }, { id: id("two") }])
       expect(brief(doc.warnings.filter((w) => w.code === "envConflict"))).toEqual([
         [
           "envConflict",
@@ -3445,7 +3480,7 @@ describe("parseRunbook", () => {
       const same = parsed(
         '<Run id="a" command="ls" envFrom="git_auth" githubAuthId="git-auth" />\n\n<GitLogin id="git-auth" />',
       )
-      expect(same.blocks[0]?.shared.envFrom).toEqual([id("git_auth")])
+      expect(same.blocks[0]?.shared.envFrom).toEqual([{ id: id("git_auth") }])
       expect(same.warnings.map((w) => w.code)).toEqual(["deprecatedProp"])
     })
 

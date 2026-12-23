@@ -749,14 +749,11 @@ describe("GitCliClientLive.hasLocalBranch (real repo)", () => {
     }
   })
 
-  it("configValue reads a key from the user's config, nothing for a key that isn't set, and the version check's failure for a config git can't read", async () => {
+  it("fails with the version check's failure, naming the file, for a config git can't read", async () => {
     const global = path.join(root, "global.gitconfig")
-    fs.writeFileSync(global, "[runbooks]\n\tprobed = schannel\n")
     process.env.GIT_CONFIG_GLOBAL = global
-    expect(await run((g) => g.configValue("runbooks.probed"))).toEqual(Result.succeed("schannel"))
-    expect(await run((g) => g.configValue("runbooks.unset"))).toEqual(Result.succeed(undefined))
     fs.writeFileSync(global, "[runbooks\n")
-    expect(await run((g) => g.configValue("runbooks.probed"))).toEqual(
+    expect(await run((g) => g.getCurrentBranch(work))).toEqual(
       Result.fail(
         new GitError({
           command: "git --version",
@@ -768,18 +765,18 @@ describe("GitCliClientLive.hasLocalBranch (real repo)", () => {
     )
   })
 
-  it(`configValue stops a value of more than ${COLLECTED_OUTPUT_BOUNDS.chars} characters with a GitError`, async () => {
+  it(`environmentIn stops a listing of settings of more than ${COLLECTED_OUTPUT_BOUNDS.chars} characters with a GitError`, async () => {
     const global = path.join(root, "global.gitconfig")
     fs.writeFileSync(
       global,
       `[runbooks]\n\tprobed = ${"x".repeat(COLLECTED_OUTPUT_BOUNDS.chars + 1)}\n`,
     )
-    process.env.GIT_CONFIG_GLOBAL = global
-    expect(await run((g) => g.configValue("runbooks.probed"))).toEqual(
+    const env = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: global }
+    expect(await run((g) => g.environmentIn(work, env))).toEqual(
       Result.fail(
         new GitError({
-          command: "git config --get",
-          stderr: "Runbooks stopped git config --get: it printed more than 4,194,304 characters.",
+          command: "git config --list",
+          stderr: "Runbooks stopped git config --list: it printed more than 4,194,304 characters.",
           exitCode: 1,
           stoppedByRunbooks: true,
         }),
@@ -1417,6 +1414,13 @@ describe("GitCliClientLive's git version", () => {
       ),
     )
 
+  const start = (client: GitClientShape, pathVar: string, subcommand: string) =>
+    Effect.scoped(
+      Effect.flatMap(client.environment({ PATH: pathVar, HOME: home }), (env) =>
+        Effect.flatMap(client.start([subcommand], env), (proc) => proc.exitCode),
+      ),
+    )
+
   const stderrOf = (result: Result.Result<unknown, unknown>) =>
     Result.isFailure(result) && result.failure instanceof GitError
       ? result.failure.stderr
@@ -1459,29 +1463,25 @@ describe("GitCliClientLive's git version", () => {
 
   it.each(["2.38.0", "2.54.0 (Apple Git-157)", "3.0.0"])("runs Git %s", async (version) => {
     const fresh = printing(version)
-    const value = await withClient(fresh.path, (client) => client.configValue("user.name"))
-    expect(value).toBe("")
-    expect(fresh.calls()).toEqual(["--version", "config --get user.name"])
+    const code = await withClient(fresh.path, (client) => start(client, fresh.path, "status"))
+    expect(code).toBe(0)
+    expect(fresh.calls()).toEqual(["--version", "status"])
   })
 
   it("asks a PATH whose git passed once, and one whose git it refused each time", async () => {
     const passing = printing("2.38.0")
     const refused = printing("2.37.9")
-    const twice = (client: GitClientShape) =>
+    const twice = (pathVar: string) => (client: GitClientShape) =>
       Effect.all([
-        Effect.result(client.configValue("user.name")),
-        Effect.result(client.configValue("user.email")),
+        Effect.result(start(client, pathVar, "status")),
+        Effect.result(start(client, pathVar, "diff")),
       ])
     const [passed, failed] = [
-      await withClient(passing.path, twice),
-      await withClient(refused.path, twice),
+      await withClient(passing.path, twice(passing.path)),
+      await withClient(refused.path, twice(refused.path)),
     ]
     expect(passed.map(Result.isSuccess)).toEqual([true, true])
-    expect(passing.calls()).toEqual([
-      "--version",
-      "config --get user.name",
-      "config --get user.email",
-    ])
+    expect(passing.calls()).toEqual(["--version", "status", "diff"])
     expect(failed.map(stderrOf)).toEqual([
       "Runbooks needs Git 2.38 or later, and found Git 2.37.9. Update Git and try again.",
       "Runbooks needs Git 2.38 or later, and found Git 2.37.9. Update Git and try again.",
@@ -1502,15 +1502,10 @@ describe("GitCliClientLive's git version", () => {
       )
       const results = await withClient(pathVar, (client) =>
         Effect.gen(function* () {
-          const read = (key: string) => Effect.result(client.configValue(key))
-          const before = yield* read("user.name")
+          const run = (subcommand: string) => Effect.result(start(client, pathVar, subcommand))
+          const before = yield* run("status")
           yield* Effect.sync(() => takeAway(path.join(tmp, "first", "git")))
-          return [
-            before,
-            yield* read("user.name"),
-            yield* read("user.email"),
-            yield* read("user.email"),
-          ]
+          return [before, yield* run("status"), yield* run("diff"), yield* run("diff")]
         }),
       )
       expect(results).toMatchObject([
@@ -1520,8 +1515,8 @@ describe("GitCliClientLive's git version", () => {
         { _tag: "Success" },
       ])
       expect([first.calls(), second.calls()]).toEqual([
-        ["--version", "config --get user.name"],
-        ["--version", "config --get user.email", "config --get user.email"],
+        ["--version", "status"],
+        ["--version", "diff", "diff"],
       ])
     },
   )
@@ -1535,7 +1530,7 @@ describe("GitCliClientLive's git version", () => {
         const started = yield* Effect.result(
           Effect.scoped(Effect.flatMap(client.start(["status"], env), (proc) => proc.exitCode)),
         )
-        const ownRead = yield* Effect.result(client.configValue("user.name"))
+        const ownRead = yield* Effect.result(client.status(tmp))
         return { started, ownRead }
       }),
     )
@@ -1685,12 +1680,14 @@ describe("GitCliClientLive's git version, asked of a spawner", () => {
     await Effect.runPromise(
       Effect.gen(function* () {
         const client = yield* GitClient
-        yield* Effect.all([client.configValue("user.name"), client.configValue("user.email")], {
-          concurrency: 2,
-        })
+        const env = yield* client.environment({ PATH: process.env.PATH })
+        const status = Effect.scoped(
+          Effect.flatMap(client.start(["status"], env), (proc) => proc.exitCode),
+        )
+        yield* Effect.all([status, status], { concurrency: 2 })
       }).pipe(Effect.provide(GitCliClientLive.pipe(Layer.provide(spawner.layer)))),
     )
-    expect(spawner.calls.map((call) => call.args[0])).toEqual(["--version", "config", "config"])
+    expect(spawner.calls.map((call) => call.args[0])).toEqual(["--version", "status", "status"])
   })
 })
 
@@ -1939,29 +1936,26 @@ describe("GitCliClientLive's empty folder, where a git with no repository runs",
     }))
   }
 
-  it.each([
-    ["configValue", (client: GitClientShape) => client.configValue("http.sslBackend")],
-    ["listRemoteRefs", (client: GitClientShape) => client.listRemoteRefs("https://example.test/r")],
-  ])(
-    "%s runs git in a folder that is gone once it ends, whether git succeeds or fails",
-    async (_name, operation) => {
-      for (const exitCode of [0, 1]) {
-        const folders = await foldersOf(operation, exitCode)
-        expect(folders.length).toBeGreaterThan(0)
-        expect(folders.every(({ during }) => during)).toBe(true)
-        expect(folders.filter(({ after }) => after)).toEqual([])
-      }
-    },
-  )
+  it("listRemoteRefs runs git in a folder that is gone once it ends, whether git succeeds or fails", async () => {
+    for (const exitCode of [0, 1]) {
+      const folders = await foldersOf(
+        (client) => client.listRemoteRefs("https://example.test/r"),
+        exitCode,
+      )
+      expect(folders.length).toBeGreaterThan(0)
+      expect(folders.every(({ during }) => during)).toBe(true)
+      expect(folders.filter(({ after }) => after)).toEqual([])
+    }
+  })
 })
 
-describe("GitCliClientLive.configValue's deadline", () => {
+describe("GitCliClientLive.environmentIn's deadline", () => {
   it(`stops a config read still running at ${CONFIG_READ_TIMEOUT_MS / 1000} seconds, and not before, with a GitError`, async () => {
     const spawner = makeControlledSpawner({ answersGitVersion: true })
     const outcome = await Effect.runPromise(
       Effect.gen(function* () {
         const read = yield* Effect.forkChild(
-          Effect.result((yield* GitClient).configValue("http.sslBackend")),
+          Effect.result((yield* GitClient).environmentIn(os.tmpdir(), { PATH: process.env.PATH })),
         )
         yield* waitFor(() => spawner.processes.length === 1)
         const reading = spawner.processes[0]!
@@ -1987,12 +1981,12 @@ describe("GitCliClientLive.configValue's deadline", () => {
       ),
     )
     expect(outcome).toEqual({
-      args: ["config", "--get", "http.sslBackend"],
+      args: ["config", "--list", "--show-scope", "-z"],
       before: undefined,
       after: Result.fail(
         new GitError({
-          command: "git config --get",
-          stderr: "git config --get did not finish within 5 seconds.",
+          command: "git config --list",
+          stderr: "git config --list did not finish within 5 seconds.",
           exitCode: 1,
           stoppedByRunbooks: true,
         }),

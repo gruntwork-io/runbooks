@@ -1,3 +1,4 @@
+import { EnvPrefix } from "@runbooks/blocks-core/given"
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
 import {
@@ -87,7 +88,7 @@ export const ContractSignIn = Schema.Struct({
 export type ContractSignIn = typeof ContractSignIn.Type
 
 const ContractSource = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("env"), prefix: Schema.optionalKey(Schema.String) }),
+  Schema.Struct({ kind: Schema.Literal("env"), prefix: Schema.optionalKey(EnvPrefix) }),
   Schema.Struct({
     kind: Schema.Literal("values"),
     values: Schema.Record(
@@ -1067,7 +1068,7 @@ export const FAKE_SCENARIOS: ContractScenarios = {
       },
       {
         name: "the token under a prefix",
-        sources: [{ kind: "env", prefix: "CI_" }],
+        sources: [{ kind: "env", prefix: EnvPrefix.make("CI_") }],
         environment: { CI_FAKE_TOKEN: "fake-browser-token-0001" },
         pins: { account: "111111111111" },
         expect: { source: "env" },
@@ -1080,7 +1081,7 @@ export const FAKE_SCENARIOS: ContractScenarios = {
       {
         name: "a block's outputs, after a source with none",
         sources: [
-          { kind: "env", prefix: "NONE_" },
+          { kind: "env", prefix: EnvPrefix.make("NONE_") },
           {
             kind: "values",
             from: "keys",

@@ -1,9 +1,10 @@
 import { Effect } from "effect"
 import { type ReactNode, useContext, useId, useState } from "react"
-import type { Approval, ApprovalTarget, BlockView } from "@runbooks/core/protocol"
+import type { Approval, ApprovalTarget, BlockView, TargetNoun } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { FollowingContext } from "./following.ts"
 import { ScriptText } from "./scriptText.tsx"
+import { TARGETS } from "./targetWords.ts"
 
 type Answering = "open" | "asking" | "taken"
 
@@ -12,10 +13,12 @@ export function ApprovalRequest({
   approval,
   nextRun,
   switching,
+  noun = TARGETS,
 }: {
   readonly block: BlockView["block"]
   readonly approval: Approval
   readonly switching: boolean
+  readonly noun: TargetNoun | undefined
   readonly nextRun: ReactNode
 }) {
   const following = useContext(FollowingContext)
@@ -39,7 +42,7 @@ export function ApprovalRequest({
   return (
     <section className="block-approval" aria-label="An agent's request">
       <p>
-        <strong>{asked(approval.action, switching)}</strong>
+        <strong>{asked(approval.action, switching, noun)}</strong>
       </p>
       {"target" in approval && approval.target !== undefined ? (
         <Target target={approval.target} />
@@ -126,7 +129,7 @@ function Target({ target }: { readonly target: ApprovalTarget }) {
   )
 }
 
-function asked(action: Approval["action"], switching: boolean): string {
+function asked(action: Approval["action"], switching: boolean, noun: TargetNoun): string {
   switch (action) {
     case "run":
       return "An AI agent asks to run this block."
@@ -147,7 +150,7 @@ function asked(action: Approval["action"], switching: boolean): string {
     case "Switch":
       return "An AI agent asks to sign in somewhere else, such as another host. This login stays until the new sign-in is accepted, and the blocks that use it wait while the form is open."
     case "SignInTo":
-      return "An AI agent asks to sign in to another tenant with this login."
+      return `An AI agent asks to sign in to another ${noun.one} with this login.`
     case "SignOut":
       return "An AI agent asks to sign out of this login."
     default: {

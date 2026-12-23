@@ -155,3 +155,41 @@ describe("the preview of where a clone goes", () => {
     ).toBeUndefined()
   })
 })
+
+describe("isCloneUrl", () => {
+  it.each([
+    "https://github.com/owner/repo",
+    "https://github.com/owner/repo.git",
+    "http://github.com/owner/repo",
+    "git@github.com:owner/repo.git",
+    "git@github.com:owner/repo",
+    "git@gitlab.com:group/project",
+    "gitlab@gitlab.corp.net:group/proj.git",
+    "git@[::1]:owner/repo.git",
+    "git@[gitlab.corp:2222]:group/project.git",
+    "https://gitlab.example.com:8443/group/sub/project.git",
+  ])("takes %s", (url) => {
+    expect(isCloneUrl(url)).toBe(true)
+  })
+
+  it.each([
+    "",
+    "not-a-url",
+    "https://github.com",
+    "https://github.com/owner",
+    "ftp://github.com/owner/repo",
+    "gitlab@gitlab.corp.net:proj.git",
+    "--upload-pack=x@h:a/b",
+    "-oProxyCommand=x@h:a/b",
+    "ext::sh@h:a/b",
+    "-u@github.com:owner/repo",
+    "git@-oProxyCommand=evil:owner/repo",
+    "https://-evil.example.com/owner/repo",
+    "git@github.com@evil.example:owner/repo",
+    "git@[evil:owner/repo",
+    "git@github.com]:owner/repo",
+    "github.com:owner/repo",
+  ])("refuses %s", (url) => {
+    expect(isCloneUrl(url)).toBe(false)
+  })
+})

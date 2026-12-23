@@ -37,7 +37,6 @@ Write exactly one of `command` and `path`: both, or neither, is a configuration 
 | `timeoutMs` | `number` | No | `3600000` | No | How long the script may run, in milliseconds, before it is stopped, with every process it started, and the block fails. A whole number greater than 0. Runbook tests ignore it: the test's `timeout` limits every script instead. |
 | `exclusive` | `boolean` | No | `false` | No | Whether the block runs alone: while it runs, no other block that runs commands can start, and it can't start while one is running. |
 | `repository` | `string` | No |  | No | ID of a block that gives a repository, such as a GitClone. The script starts in that repository, and `$REPO_FILES` holds its path. The block can't run until that block is done, and if that block is done but made no repository, the block fails without running its script. |
-| `azureTenants` | `string \| string[]` | No |  | No | The roles of the Azure tenants the script acts in, as an AzureAuth block's `tenants` names them: `azureTenants={["landing zone", "billing"]}`, or one name as text. The AzureAuth block must be the one in `envFrom`, and must list each role. The script waits for what each role's `id` reads, does not start if the sign-in can't get a token in that tenant, and gets each role's tenant ID in `AZURE_TENANT_<ROLE>`. |
 | `successMessage` | `string` | No |  | Yes | What the block's status line says once the script exits 0, in place of "Done". Inline markdown. |
 | `failMessage` | `string` | No |  | Yes | What the status line says once the script exits with any code but 0 or 2, in place of "Failed:" and the exit code. Inline markdown. |
 | `runningMessage` | `string` | No |  | Yes | What the status line says while the script runs, in place of "Running...". Inline markdown. |
@@ -46,7 +45,7 @@ Write exactly one of `command` and `path`: both, or neither, is a configuration 
 | `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
 | `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
 | `dependsOn` | `string \| string[]` | No |  | No | ID of a block, or an array of IDs, that must be done before this block can run. A block that ended with a warning counts. |
-| `envFrom` | `string \| string[]` | No |  | No | ID of a block, or an array of IDs, whose variables a run gets: what a script wrote to `$RUNBOOK_ENV`, or a sign-in block's credentials. Later IDs override earlier ones, and each may appear once. The block can't run until each one is done. |
+| `envFrom` | `string \| (string \| { id: string, [key: string]: string \| string[] })[]` | No |  | No | ID of a block, or an array of IDs, whose variables a run gets: what a script wrote to `$RUNBOOK_ENV`, or a sign-in block's credentials. Later IDs override earlier ones, and each may appear once. The block can't run until each one is done. In the array, `{ id, <list>: ["<name>"] }` also names what the script needs from a list the sign-in block has, as that block's page shows: the block can't run until the sign-in reaches each. |
 | `env` | `{ [key: string]: string \| number \| boolean }` | No |  | No | Variables a run gets, by name, such as `env={{ REGION: "{{ .inputs.Region }}", DEBUG: true }}`. A value is a string, a number or a boolean. A string can hold `{{ .inputs.<name> }}`, `{{ .outputs.<block>.<key> }}`, and `{{ if }}`, `{{ else if }}`, `{{ else }}` and `{{ end }}` whose condition is a value, or `eq` or `ne` of two values: no pipe or other function. The block waits for each value a condition reads and each value in the text a condition picks, and for none in the text left out. Variables `envFrom` gives are overridden. |
 | `showWhenBlock` | `{ id: string, status: "success" \| "warn" \| "fail" \| ("success" \| "warn" \| "fail")[] }` | No |  | No | Show this block only while the block `id` names last ran to `status`, one result or a list of them, such as `showWhenBlock={{ id: "check-plan", status: "fail" }}`. Nothing waits for it. While hidden, the block isn't a step of the runbook's progress, and no one can run it. |
 | `awsAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
@@ -63,7 +62,23 @@ More on [run order](#run-order) (`dependsOn`, `exclusive`), [variables from othe
 
 ### Azure tenants
 
-`azureTenants` names the [tenants](/authoring/blocks/azureauth/#tenants-the-runbook-uses) of an AzureAuth block that the script acts in, a role or a list of them: `azureTenants={["landing zone", "billing"]}`. The AzureAuth block must be the one in `envFrom`, and must list each role, or the block is a configuration error. The script waits for what each role's `id` reads, and does not start, or fail, if the sign-in can't get a token in that tenant. It gets each role's tenant ID in `AZURE_TENANT_<ROLE>`, such as `AZURE_TENANT_LANDING_ZONE`.
+A script that acts in Azure tenants names them beside the sign-in's id in `envFrom`, by their roles in the AzureAuth block's [`tenants`](/authoring/blocks/azureauth/#tenants-the-runbook-uses):
+
+```mdx
+<AzureAuth
+  id="azure"
+  title="Sign in to Azure"
+  tenants={[{ role: "landing zone" }, { role: "billing", id: "billing.onmicrosoft.com" }]}
+/>
+
+<Command
+  id="create"
+  envFrom={[{ id: "azure", tenants: ["landing zone", "billing"] }]}
+  path="./scripts/create-subscriptions.sh"
+/>
+```
+
+The AzureAuth block must list each role, or the block is a configuration error. The script waits for what each role's `id` reads, and does not start, or fail, if the sign-in can't get a token in that tenant. It gets each role's tenant ID in `AZURE_TENANT_<ROLE>`, such as `AZURE_TENANT_LANDING_ZONE`.
 
 ### Deprecated props
 
@@ -436,7 +451,7 @@ Runbooks gives the script the values as data. The shell never runs anything in t
 - **A field can stay empty if it has a default.** To let the block run with an empty field, give the field's variable a `default`, such as `default: ""`, and leave it out of `required`. The block then runs with an empty string. A default doesn't cover a key of a map field, such as `{{ .inputs.tags.env }}`: the block waits until the map has the key, with a value, unless only a condition reads it. Only a map field has keys: a key of any other field, such as `{{ .inputs.region.name }}` of a string field, is a configuration error at its line. A field its form hides with `x-show-when` doesn't hold the block either: it gives its default, or an empty string.
 - **A value that isn't there fails the run.** A field no form the block reads has, or an output its block didn't write, fails the run before the script starts. The error names the variable. `runbooks validate` and the app warn at a field no form the block reads has (`unknownField`), naming the variable. `runbooks validate` also names the nearest field the forms have, when they have at most 500 fields.
 - **A sensitive value stays hidden.** Runbooks gives the script a value that reads a [sensitive output](/authoring/inputs-and-outputs/#sensitive-outputs), and keeps it out of the block's view and the saved session. What the script prints shows in its log, so don't print it.
-- **They override other variables.** A variable in `env` replaces one of the same name from Runbooks' own environment or from an [`envFrom`](#variables-from-other-blocks) source. So `env={{ AWS_REGION: "us-west-2", AWS_DEFAULT_REGION: "us-west-2" }}` picks the region for a block that names an AwsAuth block in `envFrom`. Set both: the AwsAuth block gives its region under both names, and some tools, such as the AWS SDK for Python, read only `AWS_DEFAULT_REGION`.
+- **They override other variables.** A variable in `env` replaces one of the same name from Runbooks' own environment or from an [`envFrom`](#variables-from-other-blocks) source. So `env={{ AWS_REGION: "us-west-2" }}` picks the region for a block that names an AwsAuth block in `envFrom`. An AwsAuth, GoogleAuth or AzureAuth block gives some values under several names, such as `AWS_REGION` and `AWS_DEFAULT_REGION`, and setting one of them sets them all. The one exception is an AzureAuth's `ARM_TENANT_ID`, which `AZURE_TENANT_ID` doesn't set [where the sign-in leaves it out](/authoring/blocks/azureauth/#giving-blocks-the-sign-in). Where you set two of them to different values, each keeps its own, and a third takes the value of the first of the two, in the order the sign-in block's page lists the names. An empty value goes to all of them too, and it isn't the same as none: a tool can refuse an empty region or project.
 - **They are this block's.** Later blocks don't get them, not even through `envFrom`. To pass a variable on, write it to [`$RUNBOOK_ENV`](#variables-from-other-blocks).
 
 A value's `{{ }}` can hold:

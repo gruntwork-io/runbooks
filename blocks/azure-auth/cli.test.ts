@@ -104,4 +104,29 @@ tests:
     expect(out).toContain("Results: 1 passed, 0 failed")
     expect(code).toBe(0)
   })
+
+  const LATER = RUNBOOK.replace('detectCredentials={["cli"]}', 'detectCredentials={["env"]}')
+
+  it.each([
+    [
+      "holds a step for a tenant whose ID an earlier step gives until that step has run",
+      LATER,
+      "success",
+    ],
+    [
+      "holds a step for a tenant whose ID is none",
+      LATER.replace(/BillingTenantId=[0-9a-f-]+/, "BillingTenantId=not a tenant"),
+      "blocked",
+    ],
+  ])("%s", (title, runbook, then) => {
+    const { code, out } = runbooksTest(title.replaceAll(" ", "-"), {
+      "runbook.mdx": runbook,
+      "runbook_test.yml": TEST_FILE(then).replace(
+        "    steps:",
+        "    env:\n      ARM_CLIENT_SECRET: fake-azure-secret-0001\n    steps:",
+      ),
+    })
+    expect(out).toContain("Results: 1 passed, 0 failed")
+    expect(code).toBe(0)
+  })
 })

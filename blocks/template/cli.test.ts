@@ -68,6 +68,39 @@ const runbooksTest = (
 const testFile = (steps: string, inputs = "") =>
   `version: 1\ntests:\n  - name: one\n${inputs}    steps:\n${steps}`
 
+describe("runbooks test, on a template whose defaults are unquoted numbers", () => {
+  it("renders each as Boilerplate reads it, with no value given", () => {
+    const { out } = runbooksTest(
+      {
+        "runbook.mdx": '<Template id="t" path="t" />\n',
+        "t/boilerplate.yml": [
+          "variables:",
+          "  - { name: E, type: enum, options: [010, 020], default: 010 }",
+          "  - { name: N, default: 1_0 }",
+          "  - { name: I, type: int, default: 010 }",
+          "  - { name: M, type: map, default: { 1_0: 010 } }",
+          "  - { name: L, type: list, default: [010] }",
+          "",
+        ].join("\n"),
+        "t/a.txt": "{{ .E }} {{ .N }} {{ .I }} {{ .M }} {{ .L }}\n",
+        "runbook_test.yml": testFile(
+          [
+            "      - block: t",
+            "        expect: success",
+            "        assertions:",
+            "          - type: file_equals",
+            "            path: a.txt",
+            '            value: "8 10 8 map[10:8] [8]\\n"',
+            "",
+          ].join("\n"),
+        ),
+      },
+      "numbers",
+    )
+    expect(out).toContain("Results: 1 passed, 0 failed")
+  })
+})
+
 describe("runbooks validate, on a template wrong in more than one place", () => {
   const WRONG_FILE = [
     "variables:",

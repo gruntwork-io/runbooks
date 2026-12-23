@@ -74,7 +74,7 @@ A service principal in the environment or a block's outputs isn't tied to a tab,
 | `tenantId` | `string` | No |  | No | The tenant the block signs in to, by ID or domain, such as `contoso.onmicrosoft.com`: it refuses a sign-in in another tenant, and after an Azure CLI or Device Code sign-in it selects it without asking. It also fills in each tab's Tenant ID. |
 | `subscriptionId` | `string` | No |  | No | The subscription the block selects, by ID or name: it refuses a sign-in that can't use it, and selects it without asking. |
 | `requiredRoles` | `{ role: string, scope?: string }[]` | No |  | No | Roles the signed-in principal must hold, each at a scope: an ARM scope such as `/`, or `"subscription"`, the chosen subscription, which is the scope of a role that names none. The block refuses a sign-in that lacks one. |
-| `tenants` | `{ role: string, id?: string, label?: string, optional?: boolean, when?: string }[]` | No |  | Yes | The tenants the runbook acts in, each by what it is for: `{ role, id?, label?, optional?, when? }`. A `Command` or `Check` names the roles it needs in `azureTenants`, and gets each role's tenant ID in `AZURE_TENANT_<ROLE>`, the role in capitals with `_` between its words, such as `AZURE_TENANT_LANDING_ZONE`. A role with no `id` is the tenant the block signed in at. An `id` may read a value, `{{ .outputs.pick.BillingTenantId }}`. `optional` makes an empty `id` mean the runbook does not need the tenant, and `when` says in words when it does. The block shows each, checks the sign-in can get a token there, and offers a sign-in to one that needs it. Nothing waits for what `tenants` reads, and a change to it does not start the sign-in over; a step that needs a role waits for what that role's `id` reads. `id` and `name` are the block's own, so no role is named either. |
+| `tenants` | `{ role: string, id?: string, label?: string, optional?: boolean, when?: string }[]` | No |  | Yes | The tenants the runbook acts in, each by what it is for: `{ role, id?, label?, optional?, when? }`. A block that runs a script names the roles it needs in its `envFrom`, as `envFrom={[{ id: "azure", tenants: ["landing zone"] }]}`, and gets each role's tenant ID in `AZURE_TENANT_<ROLE>`, the role in capitals with `_` between its words, such as `AZURE_TENANT_LANDING_ZONE`. A role with no `id` is the tenant the block signed in at. An `id` may read a value, `{{ .outputs.pick.BillingTenantId }}`. `optional` makes an empty `id` mean the runbook does not need the tenant, and `when` says in words when it does. The block shows each, checks the sign-in can get a token there, and offers a sign-in to one that needs it. Nothing waits for what `tenants` reads, and a change to it does not start the sign-in over; a step that needs a role waits for what that role's `id` reads. `id` and `name` are the block's own, so no role is named either. |
 | `defaultTab` | `string` | No | `"cli"` | No | The tab the block opens on: "cli" (Azure CLI), "device_code" (Device Code) or "service_principal" (Service Principal). With `methods`, one it lists; without this prop, the first it lists. |
 | `methods` | `string[]` | No |  | No | The sign-in methods the block offers, in the order its tabs show them: "cli" (Azure CLI), "device_code" (Device Code) or "service_principal" (Service Principal). Without it, every one. |
 | `detectCredentials` | `false \| ("env" \| "cli" \| { env: { prefix?: string } } \| { block: string })[]` | No | `["env","cli"]` | No | Where the block looks for credentials before the user signs in, in order: `"env"`, a service principal in the Azure environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"cli"`, the user's own `az login`; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere. `"cli"` needs `methods` to offer Azure CLI, and a block whose `methods` leaves it out looks in `["env"]` by default. |
@@ -146,9 +146,11 @@ Its run gets the Azure variables the sign-in holds, of these:
 | `AZURE_PRINCIPAL_OBJECT_ID` | The principal's object ID in the tenant |
 | `AZURE_PRINCIPAL_TYPE` | `user`, `guest` or `servicePrincipal` |
 
-Its run button waits until the AzureAuth block is signed in. A block in the same runbook that doesn't name it gets none of these, even from the environment Runbooks started in. Runbooks removes only these variables, and no files, so `az` in a script still finds a sign-in in `~/.azure`. Nor does any run in such a runbook get a federated token from that environment: `ARM_USE_OIDC`, `ARM_OIDC_TOKEN`, `ARM_OIDC_TOKEN_FILE_PATH`, `AZURE_FEDERATED_TOKEN_FILE`, `ARM_OIDC_REQUEST_URL` and `ARM_OIDC_REQUEST_TOKEN` are taken out, so OpenTofu's azurerm provider can't prefer one to the sign-in. Nor does any run there get `ARM_USE_MSI`, `ARM_USE_AKS_WORKLOAD_IDENTITY`, `ARM_CLIENT_SECRET_FILE_PATH`, `ARM_CLIENT_CERTIFICATE`, `ARM_CLIENT_CERTIFICATE_PASSWORD` or `AZURE_CLIENT_CERTIFICATE_PASSWORD` from it, which that provider and the Azure SDK try ahead of the Azure CLI's sign-in, nor `ARM_ACCESS_KEY` or `ARM_SAS_TOKEN`, which the `azurerm` state backend uses in place of an Azure sign-in.
+Its run button waits until the AzureAuth block is signed in. A block in the same runbook that doesn't name it gets none of these, even from the environment Runbooks started in. Runbooks removes only these variables, and no files, so `az` in a script still finds a sign-in in `~/.azure`, whatever your `AZURE_CONFIG_DIR` says. Nor does any run in such a runbook get a federated token from that environment: `ARM_USE_OIDC`, `ARM_OIDC_TOKEN`, `ARM_OIDC_TOKEN_FILE_PATH`, `AZURE_FEDERATED_TOKEN_FILE`, `ARM_OIDC_REQUEST_URL` and `ARM_OIDC_REQUEST_TOKEN` are taken out, so OpenTofu's azurerm provider can't prefer one to the sign-in. Nor does any run there get `ARM_USE_MSI`, `ARM_USE_AKS_WORKLOAD_IDENTITY`, `ARM_CLIENT_SECRET_FILE_PATH`, `ARM_CLIENT_CERTIFICATE`, `ARM_CLIENT_CERTIFICATE_PASSWORD` or `AZURE_CLIENT_CERTIFICATE_PASSWORD` from it, which that provider and the Azure SDK try ahead of the Azure CLI's sign-in, nor `ARM_ACCESS_KEY` or `ARM_SAS_TOKEN`, which the `azurerm` state backend uses in place of an Azure sign-in.
 
 `ARM_TENANT_ID` isn't set when `ARM_USE_CLI` is. The `azurerm` state backend passes `ARM_TENANT_ID` to `az account get-access-token` as `--tenant`, beside its `subscription_id` as `--subscription`, and the Azure CLI refuses both together. The block's `AZURE_CONFIG_DIR` is already signed in to the tenant, with the subscription as its default, so `azurerm`, `azuread` and the backend get the tenant from the Azure CLI. Use `AZURE_TENANT_ID` in your own scripts.
+
+To run one Command in another subscription, set `AZURE_SUBSCRIPTION_ID` in its `env`: `ARM_SUBSCRIPTION_ID` gets the same value. `az` itself keeps the sign-in's default subscription, so pass it `--subscription`. The tenant's two names follow each other too, except that setting `AZURE_TENANT_ID` doesn't add an `ARM_TENANT_ID` where `ARM_USE_CLI` is set.
 
 `azureAuthId="azure"` still works, with a warning: it is `envFrom={["azure"]}`.
 
@@ -288,8 +290,7 @@ A runbook can act in more than one tenant: the landing zone's, and another that 
 
 <Command
   id="create"
-  envFrom={["azure"]}
-  azureTenants={["landing zone", "billing"]}
+  envFrom={[{ id: "azure", tenants: ["landing zone", "billing"] }]}
   path="./scripts/create-subscriptions.sh"
 />
 ```
@@ -304,7 +305,7 @@ Each role has:
 | `optional` | An empty `id` then means the runbook doesn't need the tenant this time |
 | `when` | When the runbook needs it, in words: the window says "Needed when ...". At most 200 characters |
 
-A step names the roles it needs in `azureTenants`, a name or a list, on a [Command](/authoring/blocks/command/) or a [Check](/authoring/blocks/check/). Its `envFrom` must name exactly one AzureAuth block, and that block must list each role, or the step is a configuration error at `azureTenants`. A role is the same however it is spelled: `Landing-Zone` is `landing zone`.
+A step names the roles it needs beside the sign-in's id, in its `envFrom`, on any block that takes `envFrom`, such as a [Command](/authoring/blocks/command/) or a [Check](/authoring/blocks/check/). The entry is `{ id: "azure", tenants: ["landing zone"] }`, and `tenants` also takes one name as text. It goes inside a list, even when it's the only one: `envFrom={[{ id: "azure", tenants: "billing" }]}`. A step can name roles from more than one AzureAuth block, each in its own entry. Each block must list the roles its entry names, or the step is a configuration error at `envFrom`. A role is the same however it is spelled: `Landing-Zone` is `landing zone`. A plain id, such as `"azure"`, gets the variables and waits for no tenant.
 
 ### What the window shows
 
@@ -477,7 +478,7 @@ tests:
         expect: success
 ```
 
-`runbooks test` and `runbooks mcp` don't make a step wait for a service principal's tenants, as earlier versions didn't: the rows are checked and shown, and a step that needs a tenant the service principal can't reach runs, and fails in its own log if it must. The app does hold such a step. A user's `az` login is checked in all of them, and a step that needs a tenant it can't reach is blocked.
+`runbooks test` and `runbooks mcp` run a step for a tenant the service principal can't reach, and it fails in its own log if it must. The app holds such a step. A step whose tenant ID isn't known yet, or is no tenant ID or domain, waits in all three. A user's `az` login is checked in all of them, and a step that needs a tenant it can't reach is blocked.
 
 A compiled `runbooks` runs the plugin from the folder it is in. Run from source, it runs the one in the repository's `resources/bin`, where `just fetch-plugins` puts it. If the plugin isn't there, or isn't the one `resources/plugins.lock` pins, the step fails with an error that names the file and says what to do.
 
@@ -510,8 +511,8 @@ Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own test
 - A prefix that isn't upper-case letters, digits and `_`, ending with `_`, is a configuration error when the runbook opens, not an error the block shows when it starts. An empty prefix is one too: write `'env'`.
 - The card doesn't show a guest's home tenant.
 - The tenant rows come from the engine, not from a script the window runs, so they appear once the block is signed in. A step that needs a role no longer starts for a tenant the sign-in can't reach, and nothing is recorded as its failure. See [Tenants the runbook uses](#tenants-the-runbook-uses).
-- A tenant's ID isn't a block output: a step that needs one names its role in `azureTenants` and reads `AZURE_TENANT_<ROLE>`.
-- A step that names the roles it needs in `azureTenants` names the sign-in in `envFrom`. `azureAuthId` still works, with the warning it gives anywhere, but isn't written for it.
+- A tenant's ID isn't a block output: a step that needs one names its role beside the sign-in's id in `envFrom` and reads `AZURE_TENANT_<ROLE>`.
+- `azureTenants` is part of `envFrom`: a step that writes it gets a configuration error with the `envFrom` to write. See [Migrating](/authoring/migrating/#azuretenants-is-part-of-envfrom).
 - A row shows the tenant's name and ID: its display name, else its domain.
 - A step doesn't wait for a role that hasn't been checked yet, only for one whose check said the sign-in can't reach it.
 - A role's `id` that is no tenant ID or domain name, is empty with no `optional`, or is more than 256 characters, shows **Bad ID** and holds the steps that need it. A role's name has at most 64 characters, and its `label` and `when` 200.
