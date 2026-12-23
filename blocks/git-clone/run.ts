@@ -588,6 +588,7 @@ const removedAfter = (
         new TaskFailed({
           message: `${failure.message} ${left} Delete it yourself.`,
           ...(failure.exitCode === undefined ? {} : { exitCode: failure.exitCode }),
+          ...(failure.credential === undefined ? {} : { credential: failure.credential }),
         }),
       )
     },

@@ -5510,6 +5510,7 @@ describe("a clone or a push the host refused access to", () => {
     readonly env?: Record<string, string>
     readonly credential?: { readonly provider: string; readonly host: string }
     readonly url?: string
+    readonly keepsFolder?: true
   }
 
   const failed = async (operation: "clone" | "push", stderr: string, given: Given = {}) => {
@@ -5521,6 +5522,13 @@ describe("a clone or a push the host refused access to", () => {
         ? { cloneError: stderr.split("\n") }
         : { remotes: { [url]: { commits: false } }, pushError: stderr.split("\n") },
     )
+    const served: FileSystemShape =
+      given.keepsFolder === undefined
+        ? fs
+        : {
+            ...fs,
+            rm: (at) => Effect.fail(new FileWriteError({ path: at, cause: new Error("EBUSY") })),
+          }
     const input = (answer: Option.Option<"seed">): Parameters<typeof runGitClone>[0] => ({
       env: Object.fromEntries(
         Object.entries({ PATH: TEST_GIT_PATH, ...given.env }).map(([name, value]) => [
@@ -5552,7 +5560,7 @@ describe("a clone or a push the host refused access to", () => {
       Effect.runPromiseExit(
         Stream.runCollect(runGitClone(input(answer))).pipe(
           Effect.scoped,
-          Effect.provide(withGitClient(fs, git.spawner)),
+          Effect.provide(withGitClient(served, git.spawner)),
         ),
       )
     if (operation === "push") await exit(Option.none())
@@ -5597,6 +5605,15 @@ describe("a clone or a push the host refused access to", () => {
           kind: "accessDenied",
         })
       }
+  })
+
+  it("links the sign-in of a refused clone whose folder can't be deleted too", async () => {
+    const { message, credential } = await failed("clone", BAD_LOGIN, {
+      credential: { provider: "github", host: "github.com" },
+      keepsFolder: true,
+    })
+    expect(message).toContain("so it is still there")
+    expect(credential).toEqual({ block: blockId("git"), kind: "accessDenied" })
   })
 
   it("tells a refused login to be replaced, and a repository not found to be reached by an account that has it", async () => {

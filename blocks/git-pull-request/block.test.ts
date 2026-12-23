@@ -2024,6 +2024,38 @@ describe("GitPullRequest's run", () => {
       expect(push.failure).toContain("fatal: unable to access 'https://github.com/acme/infra.git/'")
     })
 
+    it("shows it in no word of a refused push or of a merge request GitLab refuses, and links the sign-in of each", async () => {
+      const push = await run(
+        {},
+        {
+          repo: github(),
+          push: () =>
+            Effect.fail(
+              new GitError({
+                command: "git push -u origin add-vpc",
+                stderr: `fatal: Authentication failed for 'https://${SECRET}@github.com/acme/infra.git/'`,
+                exitCode: 128,
+              }),
+            ),
+        },
+        options,
+      )
+      const merge = await run(
+        {},
+        {
+          repo: { ...github(), remote: "https://gitlab.com/acme/infra.git" },
+          gitlab: () => Effect.fail(new GitLabApiError({ status: 401, message: echo })),
+        },
+        { ...options, credential: { provider: "gitlab", host: "gitlab.com", token: SECRET } },
+      )
+      expect(push.failure).toStartWith("Git could not push add-vpc to origin: ")
+      expect(merge.failure).toStartWith("GitLab at gitlab.com refused the token")
+      for (const result of [push, merge]) {
+        expect(shown(result)).not.toContain(SECRET)
+        expect(result.failedFor).toEqual({ block: blockId("signin"), kind: "accessDenied" })
+      }
+    })
+
     it("gives the card, the log and the outputs the request's URL without a credential the provider wrote in it", async () => {
       const OTHER = "hunter2hunter2"
       const result = await run(
