@@ -6,7 +6,7 @@ import { readFromMain, runInMain } from "./main-process.ts"
 import { clickMenuItem, expect, runbookHeading, test, trust, dialogPicks } from "./fixtures.ts"
 
 const UNIX_LAUNCHER_PATH = "/usr/local/bin/runbooks"
-const INSTALL_CLI = "Install 'runbooks' command in PATH"
+const INSTALL_CLI = "Install 'runbooks' Command in PATH"
 
 const ISSUES_URL = "https://github.com/gruntwork-io/runbooks/issues"
 const DOCS_URL = "https://runbooks.gruntwork.io/"

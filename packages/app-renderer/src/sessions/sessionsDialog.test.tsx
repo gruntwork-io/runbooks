@@ -517,7 +517,7 @@ describe("the Sessions dialog", () => {
     expect(opened).toEqual([])
   })
 
-  it("says which session is being opened or closed elsewhere when a switch finds one busy, and keeps the shown one", async () => {
+  it("says which session is still opening or closing when a switch finds one busy, and keeps the shown one", async () => {
     const user = userEvent.setup()
     const answers: Record<string, unknown> = {
       [OLDER]: fails({ _tag: "SessionBusy", session: OLDER }),
@@ -530,9 +530,9 @@ describe("the Sessions dialog", () => {
     const says = (sentence: string) =>
       waitFor(() => expect(within(dialog()).getByRole("alert").textContent).toBe(sentence))
     await user.click(row("quiet-otter"))
-    await says("quiet-otter is being opened or closed elsewhere. Try again.")
+    await says("quiet-otter is still opening or closing. Try again in a moment.")
     await user.click(row("calm-cedar"))
-    await says("brave-badger is being opened or closed elsewhere. Try again.")
+    await says("brave-badger is still opening or closing. Try again in a moment.")
     expect(opened).toEqual([])
   })
 
@@ -1102,13 +1102,13 @@ describe("Reset Session", () => {
     )
   })
 
-  it("says the session is being opened or closed elsewhere when a reset finds it busy", async () => {
+  it("says the session is still opening or closing when a reset finds it busy", async () => {
     const { opened, requests } = await sessionsOf({
       ResetSession: () => fails({ _tag: "SessionBusy", session: SHOWN }),
     })
     act(() => requests.resetSession())
     expect((await screen.findByRole("alert")).textContent).toBe(
-      "brave-badger is being opened or closed elsewhere. Try again.",
+      "brave-badger is still opening or closing. Try again in a moment.",
     )
     expect(opened).toEqual([])
   })

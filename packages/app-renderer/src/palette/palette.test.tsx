@@ -291,8 +291,8 @@ describe("the palette's commands with no runbook open", () => {
       "For a file you changed: Always use the template's",
       "For a file you changed: Always use mine",
       "For a file you changed: Ask me",
-      "Install 'runbooks' command in PATH",
-      "Uninstall 'runbooks' command from PATH…",
+      "Install 'runbooks' Command in PATH",
+      "Uninstall 'runbooks' Command from PATH…",
       "Open documentation",
       "Report an issue",
     ])
@@ -1314,8 +1314,8 @@ const PUNCTUATED = Schema.decodeUnknownSync(DocumentView)({
   blocks: [],
   warnings: [],
 })
-const INSTALL = "Install 'runbooks' command in PATH"
-const UNINSTALL = "Uninstall 'runbooks' command from PATH…"
+const INSTALL = "Install 'runbooks' Command in PATH"
+const UNINSTALL = "Uninstall 'runbooks' Command from PATH…"
 
 describe("a row that has every typed word, however low it scores", () => {
   it.each([

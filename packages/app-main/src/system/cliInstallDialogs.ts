@@ -168,8 +168,8 @@ export function cliActions(dialogs: CliInstallDialogs): {
   }
 }
 
-export const INSTALL_CLI = "Install 'runbooks' command in PATH"
-export const UNINSTALL_CLI = "Uninstall 'runbooks' command from PATH…"
+export const INSTALL_CLI = "Install 'runbooks' Command in PATH"
+export const UNINSTALL_CLI = "Uninstall 'runbooks' Command from PATH…"
 
 export function cliMenu(platform: NodeJS.Platform, actions: CliActions): MenuEntry[] {
   const items = [

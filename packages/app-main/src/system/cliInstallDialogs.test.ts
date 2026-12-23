@@ -384,8 +384,8 @@ describe("the CLI menu items", () => {
   it.each(["darwin", "linux", "win32"] as const)("are named for what they do on %s", (platform) => {
     const actions = { installCli: () => {}, uninstallCli: () => {} }
     expect(cliMenu(platform, actions).map(({ item }) => item.label)).toEqual([
-      "Install 'runbooks' command in PATH",
-      "Uninstall 'runbooks' command from PATH…",
+      "Install 'runbooks' Command in PATH",
+      "Uninstall 'runbooks' Command from PATH…",
     ])
   })
 

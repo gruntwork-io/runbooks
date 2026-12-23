@@ -133,7 +133,7 @@ const unreadable = (error: RunbookUnreadable, so: string) =>
 type Shown = Pick<SessionSummary, "session" | "name">
 
 /** A session's name holds only lowercase letters, digits and hyphens, so it is said unmarked. */
-const busy = (name: string) => said(`${name} is being opened or closed elsewhere. Try again.`)
+const busy = (name: string) => said(`${name} is still opening or closing. Try again in a moment.`)
 
 const NOT_SWITCHED = failureLines(", so the window shows the session it had")
 

@@ -48,14 +48,14 @@ const SENT: ReadonlyArray<{
   {
     command: "installCli",
     group: "Command line",
-    label: "Install 'runbooks' command in PATH",
+    label: "Install 'runbooks' Command in PATH",
     icon: SquareTerminal,
     keywords: ["cli", "terminal", "shell"],
   },
   {
     command: "uninstallCli",
     group: "Command line",
-    label: "Uninstall 'runbooks' command from PATH…",
+    label: "Uninstall 'runbooks' Command from PATH…",
     icon: Trash2,
     keywords: ["cli", "terminal", "shell", "remove"],
   },
