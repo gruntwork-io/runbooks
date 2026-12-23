@@ -65,7 +65,7 @@ export function ApprovalRequest({
         <Button
           type="button"
           size="sm"
-          className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+          className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:focus-visible:opacity-100"
           disabled={off}
           aria-disabled={changed ? true : undefined}
           aria-describedby={changed ? changedId : undefined}

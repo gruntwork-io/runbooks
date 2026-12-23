@@ -172,7 +172,7 @@ export function LogBody({
           ref={bodyRef}
           // Inset, because the block around an inline log clips what is drawn outside it.
           className={cn(
-            "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring/50",
+            "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
             variant === "inline"
               ? ["block-log", !wrap && "block-log-nowrap"]
               : [
