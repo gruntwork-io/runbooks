@@ -3,6 +3,9 @@ interface View {
   readonly bottom: number
 }
 
+// Below this, measured in turn: a child out of the flow or beside another can end above earlier ones.
+const BISECTED_FROM = 16
+
 export type TopText = (scroller: HTMLElement) => Range | undefined
 
 function boxOf(node: Node): DOMRect | undefined {
@@ -47,7 +50,7 @@ function firstTextIn(node: Node, view: View): Range | undefined {
   if (node instanceof Text) return firstCharacter(node, view)
   const nodes = node.childNodes
   let low = 0
-  let high = nodes.length
+  let high = nodes.length < BISECTED_FROM ? 0 : nodes.length
   while (low < high) {
     const middle = (low + high) >> 1
     let at = middle

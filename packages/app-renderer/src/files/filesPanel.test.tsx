@@ -3709,6 +3709,17 @@ describe("what the person used last in the runbook, as the Files panel comes and
         </table>,
       ],
       [
+        "a code block whose copy button, after the code, is above the view",
+        <div key="code" data-at="300" data-tall="900">
+          <pre data-at="300" data-tall="900">
+            {paragraph("found", 300)}
+          </pre>
+          <button type="button" data-at="300" data-tall="28">
+            Copy
+          </button>
+        </div>,
+      ],
+      [
         "a part that has no box of its own",
         <div key="contents" data-tall="0">
           {paragraph("found", 300)}
