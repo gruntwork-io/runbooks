@@ -330,8 +330,8 @@ The block isn't signed in while it signs in to a tenant, so the steps that need 
 When the sign-in ends, the block is one of three ways:
 
 - **Signed in as before.** The tenant and subscription it had are still az's default, and the rows are checked again.
-- **Asking for the choice again.** The sign-in worked, but az couldn't go back to the subscription you had chosen. The block first looks for its sign-in and its choice again, as when you reopen a session. If it finds neither, it says "What you had chosen is gone from the sign-in: choose again." and lists the tenants. The steps that need it wait until you choose.
-- **Signed in as before, saying why.** The sign-in to the tenant failed, or you gave it up. The block keeps its choice, and the row says "Signing in to it did not finish", with the reason.
+- **Asking for the choice again.** az couldn't go back to the subscription you had chosen, whether the sign-in to the tenant worked or not. The block first looks for its sign-in and its choice again, as when you reopen a session. If it finds neither, it says "What you had chosen is gone from the sign-in: choose again." and lists the tenants. The steps that need it wait until you choose.
+- **Signed in as before, saying why.** The sign-in to the tenant failed, or you gave it up, and az went back to the subscription you had chosen. The block keeps its choice, and the row says "Signing in to it did not finish", with the reason.
 
 #### What a check can and can't tell
 

@@ -152,7 +152,7 @@ The block publishes identity, not keys. Its outputs are the values the signed-in
 | `AWS_ROLE_NAME` | The AWS SSO role, or the name of the role the credentials assume. Empty for an IAM user's keys and for root keys |
 | `AWS_AUTH_TYPE` | How the block signed in: `credentials` for keys, typed in or found, and for a session that resumes; `sso`; `profile`; or `web_identity` for a web identity found, as EKS sets it |
 
-Reference them with `{{ .outputs.aws.AWS_ACCOUNT_ID }}`. A run gets `AWS_DEFAULT_REGION` and `AWS_ACCOUNT_ID` too, and none of the other identity outputs: the account's name, the principal, the role and the auth type are outputs only. An output is empty when the credentials give none. The block shows who signed in, and the account and the role, on its own card. Keys that have no role, an IAM user's, show no role.
+Reference them with `{{ .outputs.aws.AWS_ACCOUNT_ID }}`. A run gets `AWS_DEFAULT_REGION` and `AWS_ACCOUNT_ID` too, and none of the other identity outputs: the account's name, the principal, the role and the auth type are outputs only. An output is empty when the credentials give none, except `AWS_CREDENTIAL_EXPIRATION`: keys that don't expire, such as an IAM user's, don't give it at all, and a Command that reads it then fails before its script starts. The block shows who signed in, and the account and the role, on its own card. Keys that have no role, an IAM user's, show no role.
 
 ## Pre-selecting the account and role
 
