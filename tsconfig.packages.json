@@ -81,7 +81,6 @@
       "@runbooks/ui/clipboard": ["./packages/ui/src/clipboard.ts"],
       "@runbooks/ui/cn": ["./packages/ui/src/cn.ts"],
       "@runbooks/ui/command": ["./packages/ui/src/command.tsx"],
-      "@runbooks/ui/composing": ["./packages/ui/src/composing.ts"],
       "@runbooks/ui/copy-path": ["./packages/ui/src/copy-path.tsx"],
       "@runbooks/ui/dialog": ["./packages/ui/src/dialog.tsx"],
       "@runbooks/ui/held-key": ["./packages/ui/src/held-key.ts"],

@@ -1414,6 +1414,10 @@ describe("FormView's lists and maps", () => {
 
     await user.click(picker)
     const dialog = screen.getByRole("dialog", { name: "Allowed Regions" })
+    expect(dialog.className.split(" ").filter((each) => each.includes(":animate-"))).toEqual([
+      "data-[state=closed]:animate-none",
+      "data-[state=open]:animate-none",
+    ])
     const search = screen.getByRole("combobox", { name: "Search Allowed Regions" })
     expect(document.activeElement).toBe(search)
     expect(search.getAttribute("placeholder")).toBe("Search options...")

@@ -1,4 +1,3 @@
-import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from "@radix-ui/react-popover"
 import { SectionMount, SlotMount, useOptions, usePlaceholder } from "./fieldSlots.tsx"
 import {
   Tooltip,
@@ -30,8 +29,9 @@ import {
   type SetValuesResult,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
-import { unlessComposing } from "@runbooks/ui/composing"
+import { Popover, PopoverTrigger } from "@runbooks/ui/popover"
 import { ignoreStillPointer } from "@runbooks/ui/still-pointer"
+import { ChoicesContent } from "./choicesPopover.tsx"
 import { EarlierRunHint } from "./earlierRun.tsx"
 import { OptionsWaiting } from "./optionsWaiting.tsx"
 import { holdsEnteredPart, holdsLinkedDefault, TemplateValue } from "./templateValue.tsx"
@@ -1070,40 +1070,32 @@ function ChoicesControl({
               <ChevronsUpDown aria-hidden="true" />
             </button>
           </PopoverTrigger>
-          <PopoverPortal>
-            <PopoverContent
-              className="form-choices-popover"
-              align="start"
-              sideOffset={4}
-              aria-label={name}
-              onEscapeKeyDown={unlessComposing()}
-            >
-              <CommandRoot label={`Search ${name}`}>
-                <CommandInput
-                  placeholder="Search options..."
-                  value={search}
-                  onValueChange={setSearch}
-                />
-                <CommandList label={name} onPointerMoveCapture={ignoreStillPointer()}>
-                  <CommandEmpty>No match found.</CommandEmpty>
-                  {options.map((option) => (
-                    <CommandItem
-                      key={option}
-                      value={markedOneLine(option)}
-                      keywords={[labelOf(option)]}
-                      aria-checked={chosen.includes(option)}
-                      onSelect={() => toggle(option)}
-                    >
-                      <span className="form-choices-mark" aria-hidden="true">
-                        {chosen.includes(option) ? "✓" : ""}
-                      </span>
-                      <ScriptText text={labelOf(option)} oneLine />
-                    </CommandItem>
-                  ))}
-                </CommandList>
-              </CommandRoot>
-            </PopoverContent>
-          </PopoverPortal>
+          <ChoicesContent aria-label={name}>
+            <CommandRoot label={`Search ${name}`}>
+              <CommandInput
+                placeholder="Search options..."
+                value={search}
+                onValueChange={setSearch}
+              />
+              <CommandList label={name} onPointerMoveCapture={ignoreStillPointer()}>
+                <CommandEmpty>No match found.</CommandEmpty>
+                {options.map((option) => (
+                  <CommandItem
+                    key={option}
+                    value={markedOneLine(option)}
+                    keywords={[labelOf(option)]}
+                    aria-checked={chosen.includes(option)}
+                    onSelect={() => toggle(option)}
+                  >
+                    <span className="form-choices-mark" aria-hidden="true">
+                      {chosen.includes(option) ? "✓" : ""}
+                    </span>
+                    <ScriptText text={labelOf(option)} oneLine />
+                  </CommandItem>
+                ))}
+              </CommandList>
+            </CommandRoot>
+          </ChoicesContent>
         </Popover>
       )}
       <EntryList
