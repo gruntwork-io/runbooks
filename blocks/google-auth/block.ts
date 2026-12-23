@@ -412,5 +412,4 @@ export const googleAuth = defineCredential({
   request,
   alwaysFindsSignIns: true,
   instruction,
-  cosmetic: ["title"],
 })

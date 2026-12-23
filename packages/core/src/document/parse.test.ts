@@ -3079,7 +3079,10 @@ describe("parseRunbook", () => {
         description: "For {{ .inputs.team }}",
         inputsId: [id("config")],
       })
-      expect(propsOf(doc.blocks[0])).toEqual({ account: "{{ .inputs.account }}" })
+      expect(propsOf(doc.blocks[0])).toEqual({
+        account: "{{ .inputs.account }}",
+        title: "Sign in as {{ .inputs.name }}",
+      })
       expect(doc.blocks[0]?.inputs.map(({ path }) => path)).toEqual(["account"])
     })
 

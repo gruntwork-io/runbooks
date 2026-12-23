@@ -229,7 +229,6 @@ export const gitPullRequest = defineTask({
     return { run: `Create ${title}`, running: `Creating ${title}` }
   },
   shown: { props: ["provider"] },
-  cosmetic: ["title"],
 })
 
 export const gitHubPullRequest: Alias<typeof GitPullRequestProps> = {

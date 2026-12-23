@@ -222,5 +222,4 @@ export const awsAuth = defineCredential({
   }),
   request,
   instruction,
-  cosmetic: ["title"],
 })

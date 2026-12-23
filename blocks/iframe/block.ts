@@ -187,7 +187,6 @@ export const iframeForm = defineForm({
   outputs: (p) => Object.fromEntries(p.outputs.map((name) => [name, { field: name }])),
   fields: (p) => Effect.succeed(formOf(p)),
   shown: { props: ["src", "title", "height", "outputs"] },
-  cosmetic: ["title"],
   viewValues: () => true,
 })
 

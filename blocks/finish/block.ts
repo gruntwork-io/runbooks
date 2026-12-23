@@ -3,7 +3,6 @@ import { defineTask, requiredTitle } from "@runbooks/blocks-core/contract"
 import {
   declaredOutputs,
   runScript,
-  SCRIPT_FILE_NOUN,
   scriptInstruction,
   scriptProps,
   type ScriptProps,
@@ -57,7 +56,6 @@ export const finish = defineTask({
   props: FinishProps,
   children: { kind: "markdown", ownForm: false },
   references: { repository: "repository" },
-  runbookFileNoun: SCRIPT_FILE_NOUN,
   scripts,
   timeLimit: scriptTimeLimit,
   exclusive: (p) => p.exclusive === true,
@@ -80,10 +78,7 @@ export const finish = defineTask({
     ...(hasFinalCheck(p) ? {} : { reset: "Reset" }),
   }),
   finishesSession: true,
-  shown: {
-    props: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
-    markdown: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
-  },
+  shown: { props: ["successMessage"], markdown: ["successMessage"] },
   messages: { warning: "warnMessage", failure: "failMessage", running: "runningMessage" },
-  cosmetic: ["title", "successMessage", "warnMessage", "failMessage", "runningMessage"],
+  cosmetic: ["successMessage"],
 })

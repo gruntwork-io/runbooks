@@ -349,7 +349,6 @@ export const azureAuth = defineCredential({
   }),
   request,
   instruction,
-  cosmetic: ["title"],
   reach: {
     prop: "tenants",
     level: TENANT_LEVEL,

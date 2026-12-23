@@ -4,7 +4,6 @@ import {
   declaredOutputs,
   oneScript,
   runScript,
-  SCRIPT_FILE_NOUN,
   scriptInstruction,
   scriptProps,
   scripts,
@@ -48,7 +47,6 @@ export const check = defineTask({
   props: CheckProps,
   children: { kind: "markdown" },
   references: { repository: "repository" },
-  runbookFileNoun: SCRIPT_FILE_NOUN,
   scripts,
   timeLimit: scriptTimeLimit,
   exclusive: (p) => p.exclusive === true,
@@ -61,15 +59,10 @@ export const check = defineTask({
   instruction: (p, reads) =>
     scriptInstruction(p, reads, { inline: "Run this check:", file: "Run this check script:" }),
   labels: { run: "Check", running: "Checking", reset: "Reset" },
-  shown: {
-    props: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
-    markdown: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
-  },
   messages: {
     success: "successMessage",
     warning: "warnMessage",
     failure: "failMessage",
     running: "runningMessage",
   },
-  cosmetic: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
 })

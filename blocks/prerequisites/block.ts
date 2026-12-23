@@ -90,15 +90,13 @@ export const prerequisites = defineTask({
   },
   folds: ["log", "outputs"],
   shown: {
-    props: ["yaml", "successMessage", "warnMessage", "failMessage", "runningMessage"],
-    markdown: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
+    props: ["yaml"],
     nestedMarkdown: { yaml: listTexts },
   },
   messages: {
-    running: "runningMessage",
     success: "successMessage",
     warning: "warnMessage",
     failure: "failMessage",
+    running: "runningMessage",
   },
-  cosmetic: ["title", "successMessage", "warnMessage", "failMessage", "runningMessage"],
 })

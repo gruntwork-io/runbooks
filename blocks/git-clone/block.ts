@@ -381,5 +381,4 @@ export const gitClone = defineTask({
     sourceOf(values) === "local"
       ? { run: "Use This Repo", running: "Selecting", reset: "Stop using this repo" }
       : { run: "Clone", running: "Cloning", reset: "Clone again" },
-  cosmetic: ["title"],
 })

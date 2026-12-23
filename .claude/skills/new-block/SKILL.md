@@ -94,7 +94,7 @@ Outside code, a block also changes:
 
 - `docs/src/content/docs/authoring/blocks.md`: its line in the hand-kept list of blocks, in its group, and in the Progress section. A block the user acts on is a step, and gets a row in the "Done when" table. A block with nothing in it for the user to do, such as a display block, isn't: it goes in the sentence under the table that lists the blocks that aren't steps. No check covers either.
 - `.github/release-notes/unreleased.md`: an entry under `## ✨ New Features`, written with the block, as the file's comment says: a line under `### Also new`, or a `### ` section of its own with the smallest snippet that shows it, for a block an author will want shown. The release skill's Format section (`.claude/skills/release/SKILL.md`) gives the shape, and the entry links the docs page, `https://runbooks.gruntwork.io/authoring/blocks/<tag in lower case>/`.
-- `docs/src/content/docs/commands/watch.mdx`: a row, if it declares `cosmetic` props other than `title` and `description`.
+- `docs/src/content/docs/commands/watch.mdx`: a row, if it declares `messages`, or `cosmetic` props. Its own `title` and `description` need no line in `cosmetic`, and neither does a prop its `messages` names.
 - `docs/cspell.json`: new words its docs page uses.
 - For a plugin-served credential block, its line in `blocks/fakes.ts` and its pin in `resources/plugins.lock` (step 8).
 
@@ -109,7 +109,7 @@ bun test --isolate blocks/index.test.ts blocks/views.test.ts
 
 - "every block in the registry > ships docs.mdx, and testdata ...": until steps 5 and 6.
 - A task or credential block: "every block's instruction > shows no value it reads, for each task and credential block in each block's testdata": until step 6 gives it a fixture with the block written well-formed.
-- A block with `cosmetic` props: "every block's cosmetic props > change nothing its functions give, for each block in each block's testdata": until step 6 too. If they go beyond `title` and `description`, "every block's cosmetic props > are the watch mode page's table, but title and description ...": until the row in `watch.mdx` above is there.
+- A block with `cosmetic` props: "every block's cosmetic props > change nothing its functions give, for each block in each block's testdata": until step 6 too. If they go beyond its own `title` and `description`, "every block's cosmetic props > are the watch mode page's table, but title and description ...": until the row in `watch.mdx` above is there.
 
 ## 5. Write the docs page
 

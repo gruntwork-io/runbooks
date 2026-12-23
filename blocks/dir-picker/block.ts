@@ -273,7 +273,7 @@ export const dirPicker = defineForm({
     props: ["dirLabels", "dirLabelsExtra", "pathLabel", "pathLabelDescription"],
     markdown: ["pathLabelDescription"],
   },
-  cosmetic: ["title", "pathLabel", "pathLabelDescription"],
+  cosmetic: ["pathLabel", "pathLabelDescription"],
   viewData: {
     schema: DirPickerFolders,
     does: "list folders in the runbook's folder, or in a repository it uses",

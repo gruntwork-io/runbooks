@@ -334,6 +334,16 @@ describe("loadRunbook", () => {
     ])
   })
 
+  it("refuses a script file in a folder git reads as a repository's own", async () => {
+    const found = await refused({
+      [RUNBOOK]: '<Run id="a" path=".git/hooks/pre-commit" />',
+      "/rb/.git/hooks/pre-commit": "x",
+    })
+    expect(found.map(({ message }) => message)).toEqual([
+      "`path` on <Run id=\"a\"> names .git/hooks/pre-commit, which is in a folder git reads as a repository's own (.git). A block can't name a file or folder there.",
+    ])
+  })
+
   it("refuses a runbook file over 256 KiB at its first line, naming its size and the cap, before reading a file its blocks name", async () => {
     const block = '<Run id="a" path="a.sh" />\n\n'
     const over = `${block}${"a".repeat(CAP + 1 - block.length)}`

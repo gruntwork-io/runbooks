@@ -131,11 +131,22 @@ const isStruct = (
 ): schema is Schema.Struct<{ readonly [name: string]: Schema.Codec<unknown, unknown> }> =>
   "fields" in schema && "mapFields" in schema
 
+/** The shared props every block with a header draws; core checks that each is one of its shared props. */
+export const SHOWN_SHARED_PROPS = ["title", "description"] as const
+
+const messagePropsOf = (block: AnyBlock): ReadonlyArray<string> =>
+  block.class === "task" ? Object.values(block.messages ?? {}) : []
+
+const withMessages = (props: ReadonlyArray<string>, block: AnyBlock): ReadonlyArray<string> => [
+  ...new Set([...props, ...messagePropsOf(block)]),
+]
+
 export function shownPropsOf(block: AnyBlock): ReadonlyArray<string> {
   switch (block.class) {
     case "form":
-    case "task":
       return block.shown?.props ?? []
+    case "task":
+      return withMessages(block.shown?.props ?? [], block)
     case "display":
     case "credential":
       return []
@@ -145,19 +156,35 @@ export function shownPropsOf(block: AnyBlock): ReadonlyArray<string> {
 export const rolesPropOf = (block: AnyBlock): string | undefined =>
   block.class === "credential" ? block.reach?.prop : undefined
 
-export const cosmeticPropsOf = (block: AnyBlock): ReadonlyArray<string> => {
-  if (block.class === "display") return []
-  const roles = rolesPropOf(block)
-  return roles === undefined ? (block.cosmetic ?? []) : [...(block.cosmetic ?? []), roles]
+const ownShownSharedProps = (block: AnyBlock): ReadonlyArray<string> => {
+  const { props } = block
+  return isStruct(props)
+    ? SHOWN_SHARED_PROPS.filter((prop) => Object.hasOwn(props.fields, prop))
+    : []
+}
+
+export function cosmeticPropsOf(block: AnyBlock): ReadonlyArray<string> {
+  switch (block.class) {
+    case "display":
+      return []
+    case "form":
+      return [...ownShownSharedProps(block), ...(block.cosmetic ?? [])]
+    case "task":
+      return withMessages([...ownShownSharedProps(block), ...(block.cosmetic ?? [])], block)
+    case "credential": {
+      const roles = rolesPropOf(block)
+      return [...ownShownSharedProps(block), ...(roles === undefined ? [] : [roles])]
+    }
+  }
 }
 
 export function markdownPropsOf(block: AnyBlock): ReadonlyArray<string> {
   switch (block.class) {
     case "display":
-      return block.markdown ?? []
     case "form":
-    case "task":
       return block.shown?.markdown ?? []
+    case "task":
+      return withMessages(block.shown?.markdown ?? [], block)
     case "credential":
       return []
   }
@@ -297,7 +324,7 @@ function blockProblems(tag: string, block: AnyBlock): ReadonlyArray<string> {
   }
   if (block.class === "display")
     for (const prop of block.asWritten ?? [])
-      if (block.markdown?.includes(prop) === true)
+      if (block.shown?.markdown?.includes(prop) === true)
         problems.push(
           `${tag}: keeps ${prop} as written (asWritten), but draws it filled (markdown): name it in one`,
         )

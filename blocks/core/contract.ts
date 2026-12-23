@@ -61,8 +61,9 @@ export type TaskMessages = typeof TaskMessages.Type
 export const TaskFold = Schema.Literals(["form", "outputs", "log"])
 export type TaskFold = typeof TaskFold.Type
 
-export type TaskMessagesOf<P, S extends keyof P & string> = {
-  readonly [K in keyof TaskMessages]?: StringPropOf<P> & S
+/** Each prop here is drawn, as markdown, and cosmetic: shownPropsOf, markdownPropsOf and cosmeticPropsOf add it. */
+export type TaskMessagesOf<P> = {
+  readonly [K in keyof TaskMessages]?: StringPropOf<P>
 }
 
 /** A Go template's field name can't hold a hyphen, so `.outputs.a_b` names the block `a-b`. */
@@ -618,7 +619,7 @@ type DisplayViewData<P, V, R> =
 interface DisplayBase<P> extends Omit<BlockBase<P>, "references"> {
   readonly class: "display"
   readonly references: OptionalReferences<P>
-  readonly markdown?: ReadonlyArray<StringPropOf<P>>
+  readonly shown?: { readonly markdown?: ReadonlyArray<StringPropOf<P>> }
   readonly page?: { readonly noun: string }
   readonly viewValues?: (p: P) => boolean
   readonly showWhen?: (p: P) => ShowCondition
@@ -721,7 +722,7 @@ export interface TaskBlock<
   ) => Effect.Effect<Option.Option<ResumedCheck>, never, R>
   readonly outsideState?: true
   readonly shown?: ShownProps<P, S>
-  readonly messages?: TaskMessagesOf<P, NoInfer<S>>
+  readonly messages?: TaskMessagesOf<P>
   readonly cosmetic?: CosmeticProps<P>
   readonly viewData?: ViewData<P, V, R>
   readonly lookup?: Lookup<P, R>
@@ -986,7 +987,6 @@ export interface CredentialBlock<P> extends BlockBase<P> {
   /** Its provider uses a login already on this computer as the block opens, whatever `request` asks it to look for. */
   readonly alwaysFindsSignIns?: true
   readonly instruction: (p: P) => Instruction
-  readonly cosmetic?: CosmeticProps<P>
   readonly reach?: Reach<P>
   readonly gitCredential?: (
     values: ReadonlyMap<string, Redacted.Redacted<string>>,

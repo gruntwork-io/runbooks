@@ -25,6 +25,9 @@ import {
   type TagsOfClass,
   type ViewDataOf,
   viewDataOf,
+  cosmeticPropsOf,
+  markdownPropsOf,
+  shownPropsOf,
 } from "./registry.ts"
 
 class Clock extends Context.Service<Clock, { readonly now: Effect.Effect<number> }>()("Clock") {}
@@ -574,7 +577,7 @@ describe("registryProblems", () => {
       props: Schema.Struct({ title: Schema.String, text: Schema.String }),
       children: none,
       references: {},
-      markdown: ["title"],
+      shown: { markdown: ["title"] },
       asWritten: ["text"],
       viewData: {
         schema: Schema.Struct({ file: Schema.String, template: Schema.String }),
@@ -585,10 +588,33 @@ describe("registryProblems", () => {
     })
     const broken = {
       Snippet: snippet,
-      Both: { ...snippet, name: "Both", markdown: ["title", "text"] },
+      Both: { ...snippet, name: "Both", shown: { markdown: ["title", "text"] } },
     } satisfies Registry
     expect(registryProblems(broken)).toEqual([
       "Both: keeps text as written (asWritten), but draws it filled (markdown): name it in one",
+    ])
+  })
+
+  it("takes a task's messages and its own title as shown and cosmetic, with no other line that says so", () => {
+    const says = defineTask({
+      name: "Says",
+      since: "0.31.0",
+      class: "task",
+      props: Schema.Struct({ title: Schema.String, done: Schema.String, command: Schema.String }),
+      children: none,
+      references: {},
+      effects: ["process"],
+      outputs: () => ({}),
+      run: () => Stream.empty,
+      instruction: () => [],
+      messages: { success: "done" },
+    })
+    expect(shownPropsOf(says)).toEqual(["done"])
+    expect(markdownPropsOf(says)).toEqual(["done"])
+    expect(cosmeticPropsOf(says)).toEqual(["title", "done"])
+    expect(shownPropsOf({ ...says, shown: { props: ["done", "command"] } })).toEqual([
+      "done",
+      "command",
     ])
   })
 

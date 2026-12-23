@@ -49,7 +49,7 @@ const note = defineDisplay({
   }),
   children: { kind: "markdown" },
   references: {},
-  markdown: ["title", "description"],
+  shown: { markdown: ["title", "description"] },
 })
 
 const part = defineDisplay({
@@ -590,6 +590,7 @@ const cloudLogin = defineCredential({
     ),
     levelFields: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
     note: Schema.optionalKey(Schema.String),
+    title: Schema.optionalKey(Schema.String),
     looks: Schema.optionalKey(Schema.Boolean),
     offersChange: Schema.optionalKey(Schema.Boolean),
     changeFixedFor: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
@@ -645,7 +646,6 @@ const cloudLogin = defineCredential({
   }),
   instruction: (p) =>
     p.region === undefined ? [] : [{ kind: "text", markdown: `Signs in to ${p.region}.` }],
-  cosmetic: ["note"],
 })
 
 const gitHubLogin: Alias<typeof GitLoginProps> = {

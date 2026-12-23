@@ -92,8 +92,6 @@ export const oneScript = Schema.makeFilter((p: ScriptProps) => {
   return undefined
 })
 
-export const SCRIPT_FILE_NOUN = "script file"
-
 export const scriptLanguage = (script: string): string =>
   resolveScriptRunner(script, "").interpreter
 

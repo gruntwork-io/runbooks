@@ -154,7 +154,7 @@ import {
   namedFileLocation,
   onlyShows,
   pointSpan,
-  SHOWN_SHARED_PROPS,
+  isShownShared,
   startParse,
 } from "../document/parse.ts"
 import { outputsRead, templateReferences } from "../document/templateReferences.ts"
@@ -2449,7 +2449,7 @@ function keepKeyOf(node: BlockNode): string | undefined {
   const { block } = node
   const cosmetic = new Set(cosmeticPropsOf(block))
   const shared = Object.entries(node.shared)
-    .filter(([prop]) => !SHOWN_SHARED_PROPS.has(prop))
+    .filter(([prop]) => !isShownShared(prop))
     .sort(([a], [b]) => (a < b ? -1 : 1))
   const encoded = Result.flatMap(Schema.encodeUnknownResult(block.props)(node.props), (props) =>
     Schema.decodeUnknownResult(Schema.Record(Schema.String, Schema.Json))(props),

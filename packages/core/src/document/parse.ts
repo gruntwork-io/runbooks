@@ -43,6 +43,7 @@ import {
   resolveTag,
   rolesPropOf,
   scriptSourcesOf,
+  SHOWN_SHARED_PROPS,
   shownPropsOf,
   suggestsOf,
 } from "@runbooks/blocks-core/registry"
@@ -232,14 +233,15 @@ type SharedKey = keyof typeof SharedProps.fields
 const SHARED_KEYS: ReadonlySet<string> = new Set(Object.keys(SharedProps.fields))
 const isShared = (key: string): key is SharedKey => SHARED_KEYS.has(key)
 
-export const SHOWN_SHARED_PROPS: ReadonlySet<string> = new Set([
-  "title",
-  "description",
-] satisfies ReadonlyArray<SharedKey>)
+const SHOWN_SHARED: ReadonlySet<string> = new Set(
+  SHOWN_SHARED_PROPS satisfies ReadonlyArray<SharedKey>,
+)
+
+export const isShownShared = (prop: string): boolean => SHOWN_SHARED.has(prop)
 
 export const onlyShows = (block: AnyBlock, prop: string): boolean =>
   block.class === "display" ||
-  SHOWN_SHARED_PROPS.has(prop) ||
+  isShownShared(prop) ||
   shownPropsOf(block).includes(prop) ||
   rolesPropOf(block) === prop
 
@@ -1948,6 +1950,7 @@ class Parse {
     if (readable !== undefined) {
       const known = readable.props as Readonly<Record<string, unknown>>
       const noun = block.runbookFileNoun === undefined ? {} : { noun: block.runbookFileNoun }
+      const scriptPaths = scriptPathsOf(block, readable.props)
       for (const file of blockFiles(block, readable.props)) {
         const prop = propNamingFile(block, readable.props, written, file)
         const at = prop === undefined ? undefined : written.get(prop)
@@ -1957,7 +1960,7 @@ class Parse {
           where,
           span: at?.span ?? span,
           ...(prop ? { prop } : {}),
-          ...noun,
+          ...(scriptPaths.includes(file) ? { noun: "script file" } : noun),
         })
       }
       const furtherOf = block.runbookFilesFrom
@@ -2762,13 +2765,12 @@ const isBlockElement = (node: MdxNode): boolean =>
   typeof node.name === "string" &&
   isBlockTag(node.name)
 
-function blockFiles(block: AnyBlock, props: unknown): ReadonlyArray<RunbookPath> {
-  const named = block.runbookFiles?.(props) ?? []
-  const files = scriptSourcesOf(block, props).flatMap((source) =>
-    source._tag === "File" ? [source.path] : [],
-  )
-  return [...new Set([...named, ...files])]
-}
+const scriptPathsOf = (block: AnyBlock, props: unknown): ReadonlyArray<RunbookPath> =>
+  scriptSourcesOf(block, props).flatMap((source) => (source._tag === "File" ? [source.path] : []))
+
+const blockFiles = (block: AnyBlock, props: unknown): ReadonlyArray<RunbookPath> => [
+  ...new Set([...(block.runbookFiles?.(props) ?? []), ...scriptPathsOf(block, props)]),
+]
 
 /** Of the props written with a file's path, the one the block takes it from: another text there changes the files it names. */
 function propNamingFile(

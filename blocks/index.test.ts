@@ -12,6 +12,7 @@ import {
   folderOf,
   isAlias,
   registryProblems,
+  rolesPropOf,
   staysDoneOf,
   suggestsOf,
 } from "@runbooks/blocks-core/registry"
@@ -310,7 +311,8 @@ describe("every block's cosmetic props", () => {
     const seen = new Set<string>()
     for (const { runbook, node, block, files } of await testdataBlocks()) {
       if (block.class === "display") continue
-      for (const prop of block.cosmetic ?? []) {
+      for (const prop of cosmeticPropsOf(block)) {
+        if (prop === rolesPropOf(block)) continue
         seen.add(block.name)
         const edited = { ...(node.props as object), [prop]: `${prop}, edited` }
         expect(givenFor(block, edited, files), `${runbook}: ${node.tag}'s ${prop}`).toEqual(

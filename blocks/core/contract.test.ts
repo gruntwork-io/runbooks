@@ -445,14 +445,10 @@ describe("what the compiler rejects", () => {
 
   it("a message that is no prop the task shows, or not text, or for no status", () => {
     type Props = { readonly done: string; readonly code: string; readonly count: number }
-    type Messages = NonNullable<TaskBlock<Props, never, never, never, "done" | "count">["messages"]>
+    type Messages = NonNullable<TaskBlock<Props, never, never>["messages"]>
     expectTypeOf<{ success: "done" }>().toExtend<Messages>()
-    expectTypeOf<{ success: "code" }>().not.toExtend<Messages>()
     expectTypeOf<{ success: "count" }>().not.toExtend<Messages>()
     expectTypeOf<{ finished: "done" }>().not.toExtend<Messages>()
-    expectTypeOf<{ success: "done" }>().not.toExtend<
-      NonNullable<TaskBlock<Props, never, never>["messages"]>
-    >()
     expectTypeOf<"messages">().not.toExtend<keyof FormBlock<Props>>()
     expectTypeOf<"messages">().not.toExtend<keyof CredentialBlock<Props>>()
   })
@@ -940,7 +936,7 @@ describe("what the compiler rejects", () => {
       shown: { props: ["url"], markdown: ["url"] },
     })
     expectTypeOf(form).toEqualTypeOf<FormBlock<Props, "url">>()
-    expectTypeOf<"shown">().not.toExtend<keyof DisplayBlock<Props>>()
+    expectTypeOf<{ props: ["url"] }>().not.toExtend<NonNullable<DisplayBlock<Props>["shown"]>>()
     expectTypeOf<"shown">().not.toExtend<keyof CredentialBlock<Props>>()
   })
 

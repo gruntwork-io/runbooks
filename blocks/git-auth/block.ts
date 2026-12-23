@@ -725,7 +725,6 @@ export const gitAuth = defineCredential({
   request,
   instruction,
   gitCredential,
-  cosmetic: ["title"],
 })
 
 export const gitHubAuth: Alias<typeof GitAuthProps> = {
