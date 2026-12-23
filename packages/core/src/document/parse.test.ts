@@ -2817,6 +2817,23 @@ describe("parseRunbook", () => {
       expect(doc.warnings[0]?.suggestion).toBe("command")
     })
 
+    it("suggests, for a mistyped older name, the prop that replaces it", () => {
+      const Clone = defineTask({ ...TOY_REGISTRY.Clone, effects: ["process", "network"] })
+      const suggested = (props: string) => {
+        const source = `<Clone id="c" url="u" ${props} />\n\n<GitHubLogin id="gh" />`
+        const result = parseRunbook(
+          source,
+          { ...SCOPED, Clone },
+          { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+        )
+        const found = result._tag === "Parsed" ? result.document.warnings : result.warnings
+        return found.flatMap(({ code, suggestion }) => (code === "unknownProp" ? [suggestion] : []))
+      }
+      expect(suggested('awsAuthID="aws"')).toEqual(["envFrom"])
+      expect(suggested('gitHubAuthId="none"')).toEqual(["gitAuthId"])
+      expect(suggested('gitHubAuthId="gh"')).toEqual(['gitAuthId="gh"'])
+    })
+
     it("holds at most 60 characters of a block's id in the location of its warnings and errors, as its message quotes it", () => {
       const longId = "i".repeat(100_000)
       const warned = parsed(`<Run id="${longId}" command="ls" comand="pwd" />`).warnings
@@ -4225,7 +4242,7 @@ describe("a sign-in no block names", () => {
   })
 
   it.each([
-    ["has an unknown prop that names this sign-in", script("a", 'cloudLoginID="aws"')],
+    ["has an unknown prop that names this sign-in", script("a", 'env_from="aws"')],
     ["has an error", script("a", "outputs={5}")],
     ["runs no script and has a wrong prop", '<Script id="a" outputs={5} />'],
     ["has a wrong shared prop", script("a", "title={5}")],
@@ -4235,9 +4252,36 @@ describe("a sign-in no block names", () => {
 
   it("counts a script whose unknown prop names one sign-in for the other", () => {
     const found = unused(
-      `${SIGN_IN}\n\n<GitHubLogin id="gh" />\n\n${script("a", 'cloudLoginID="aws"')}`,
+      `${SIGN_IN}\n\n<GitHubLogin id="gh" />\n\n${script("a", 'awsAuthID="aws"')}`,
     )
     expect(found.map(({ location }) => location.block?.id)).toEqual(["gh"])
+  })
+
+  it.each(['envfrom="aws"', 'envFrm={["aws"]}', 'gitHubAuthId="aws"', 'awsAuthID="aws"'])(
+    "leaves it to the warning about %s, which suggests envFrom",
+    (props) => {
+      const found = parsed(`${SIGN_IN}\n\n${script("a", props)}`).warnings
+      expect(found.filter(({ code }) => code === "unusedSignIn")).toEqual([])
+      expect(found.map(({ code, suggestion }) => [code, suggestion])).toEqual([
+        ["unknownProp", "envFrom"],
+      ])
+    },
+  )
+
+  it.each([
+    ['label="aws"', script("a", 'label="aws"'), undefined],
+    ['foo="aws"', script("a", 'foo="aws"'), undefined],
+    ['inputId="aws"', script("a", 'inputId="aws"'), "inputsId"],
+    [
+      "envfrom beside an envFrom",
+      `<Script id="pick" />\n\n${script("a", 'envFrom="pick" envfrom="aws"')}`,
+      "envFrom",
+    ],
+  ])("warns too when the warning about %s doesn't say how to name it", (_, blocks, suggested) => {
+    const found = parse(`${SIGN_IN}\n\n${blocks}`)
+    const warnings = found._tag === "Parsed" ? found.document.warnings : found.warnings
+    expect(warnings.map(({ code }) => code)).toEqual(["unusedSignIn", "unknownProp"])
+    expect(warnings[1]?.suggestion).toBe(suggested)
   })
 
   it("is silent about a sign-in every script is in front of", () => {

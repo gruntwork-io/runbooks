@@ -366,7 +366,7 @@ class Parse {
   private readonly writtenAt = new Map<number, ReadonlyMap<string, Written>>()
   private readonly repoFilesIn = new Map<number, string>()
   private readonly envFromIds = new Map<number, ReadonlyArray<BlockId>>()
-  private readonly namedByUnknown = new Map<number, Set<BlockId>>()
+  private readonly envFromSuggested = new Map<number, Set<BlockId>>()
   private readonly wrongShared = new Map<number, ReadonlySet<string>>()
   private readonly yamlRead = new Map<
     number,
@@ -682,11 +682,10 @@ class Parse {
         this.found.hasErrorIn(signIn.index)
       )
         continue
-      // A script whose unknown prop names this sign-in already has a warning about it.
       const [first, ...more] = scripts.filter(
         ({ index }) =>
           index > signIn.index &&
-          (signIn.id === undefined || this.namedByUnknown.get(index)?.has(signIn.id) !== true),
+          (signIn.id === undefined || this.envFromSuggested.get(index)?.has(signIn.id) !== true),
       )
       if (first === undefined) continue
       const after =
@@ -1664,10 +1663,14 @@ class Parse {
           key,
         )
       } else if (!ownsKey) {
-        const known = writtenProps(this.registry, block).flatMap((p) =>
-          p.kind === "own" || p.kind === "shared" ? [p.name] : [],
+        const known = new Map(
+          writtenProps(this.registry, block).flatMap((p): Array<[string, string]> => {
+            if (p.kind === "id") return []
+            return [[p.name, p.kind === "deprecated" ? p.readAs : p.name]]
+          }),
         )
-        const near = nearest(key, known)
+        const closest = nearest(key, known.keys())
+        const near = closest === undefined ? undefined : known.get(closest)
         this.warn(
           "unknownProp",
           `<${tag}> has no \`${said(key)}\` prop, so it is ignored.`,
@@ -1689,9 +1692,11 @@ class Parse {
                 }
           },
         )
-        const names = this.namedByUnknown.get(index) ?? new Set<BlockId>()
-        for (const each of idsAsWritten(prop).keys()) names.add(each)
-        this.namedByUnknown.set(index, names)
+        if (near === "envFrom" && !written.has("envFrom")) {
+          const names = this.envFromSuggested.get(index) ?? new Set<BlockId>()
+          for (const each of idsAsWritten(prop).keys()) names.add(each)
+          this.envFromSuggested.set(index, names)
+        }
       }
       if (ownsKey) input[key] = prop.value
     }
