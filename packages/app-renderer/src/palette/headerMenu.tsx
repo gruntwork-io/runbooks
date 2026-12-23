@@ -26,8 +26,11 @@ import { shortcutOf } from "./shortcut.ts"
 import type { WindowCommands } from "./windowCommands.ts"
 
 /** A row's command runs once its menu has closed and the focus is back on the menu's button. */
-export function useAfterClose(button: RefObject<HTMLButtonElement | null>) {
+export function useAfterClose(button: RefObject<HTMLButtonElement | null>, open: boolean) {
   const then = useRef<(() => void) | undefined>(undefined)
+  useEffect(() => {
+    if (open) then.current = undefined
+  }, [open])
   return {
     later: (run: () => void) => {
       then.current = run
@@ -48,7 +51,7 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
   const settings = useSyncExternalStore(commands.settings.subscribe, commands.settings.get)
   const published = useSyncExternalStore(commands.published.subscribe, commands.published.get)
   const button = useRef<HTMLButtonElement>(null)
-  const after = useAfterClose(button)
+  const after = useAfterClose(button, open)
   const themes = useRef<HTMLDivElement>(null)
   const themeAsked = useSyncExternalStore(commands.themeAsked.subscribe, commands.themeAsked.get)
   const theme = settings?.theme

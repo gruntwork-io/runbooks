@@ -181,9 +181,12 @@ test.describe("the trust notice and the line on each step", () => {
     await expect(noticeOf(page)).toBeFocused()
     await expect(noticeOf(page)).toBeInViewport()
     expect(await flashOf(noticeOf(page))).toContain("--color-warning")
-    const gap = await underTheBar(page, noticeOf(page))
-    expect(gap).toBeGreaterThanOrEqual(0)
-    expect(gap).toBeLessThanOrEqual(80)
+    await expect
+      .poll(async () => {
+        const gap = await underTheBar(page, noticeOf(page))
+        return gap >= 0 && gap <= 80 ? "under the bar" : gap
+      })
+      .toBe("under the bar")
     await page.keyboard.press("Tab")
     await expect(folderLinkOf(page)).toBeFocused()
     await page.keyboard.press("Tab")

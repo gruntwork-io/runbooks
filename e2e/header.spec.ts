@@ -322,7 +322,7 @@ test.describe("what failed or runs", () => {
     await expect(failed(page)).toHaveCount(0)
   })
 
-  test("leaves four stops of Tab before the page, and one for each problem", async ({
+  test("leaves five stops of Tab before the page, and one for each problem", async ({
     launch,
   }, testInfo) => {
     const { app, page } = await opened(
@@ -347,6 +347,7 @@ test.describe("what failed or runs", () => {
       stops.push(stop)
     }
     expect(stops).toEqual([
+      "0 of 2 steps done. Show contents",
       "1 failed. Go to that step.",
       "1 can't run. Go to that step.",
       expect.stringMatching(/^Session /),
@@ -716,4 +717,65 @@ test("fits at every width and zoom, clear of the window's buttons, with Menu alw
   }
   await banner(page).getByRole("button", { name: "Menu" }).click()
   await expect(page.getByRole("menu")).toBeVisible()
+})
+
+test("Next step, the failed count, Contents and a link put a step in one place, and bring it back from under the files", async ({
+  launch,
+}, testInfo) => {
+  const { app, page } = await opened(
+    launch,
+    testInfo,
+    [
+      "# One place\n\n",
+      '<Chapter title="Prepare">\n\nGo to [the flaky one](#flaky).\n\n</Chapter>\n\n',
+      `<Chapter title="Build">\n\n${filler(30)}${command("flaky", "Flaky", "exit 1")}${filler(30)}</Chapter>\n`,
+    ].join(""),
+  )
+  await sizeWindow(app, page, 1024, 600)
+  const chapters = page.getByRole("navigation", { name: "Chapters", exact: true })
+  const back = () => chapters.getByRole("button", { name: /^Previous chapter/ }).click()
+  const files = () => page.locator(".header-files").click()
+  const step = frame(page, "flaky")
+  await chapters.getByRole("button", { name: /^Next chapter/ }).click()
+  await run(page, "flaky").click()
+  await expect(failed(page)).toHaveText("1 failed")
+
+  const offCentre = () =>
+    step.evaluate((element) => {
+      const { top, bottom } = element.getBoundingClientRect()
+      const bar = document.querySelector(".page-bar")!.getBoundingClientRect().bottom
+      const pane = document.querySelector(".app-main")!.getBoundingClientRect().bottom
+      return Math.abs(top - bar - 8 - (pane - bottom))
+    })
+  const landed = async (color: string) => {
+    await expect(step).toBeFocused()
+    expect(await flashOf(step)).toContain(color)
+    await expect.poll(offCentre).toBeLessThanOrEqual(2)
+    await expect(chapters).toContainText("Chapter 2 of 2")
+    await expect(banner(page).getByRole("status").filter({ hasText: "At step" })).toHaveText(
+      "At step 1 of 1: Flaky",
+    )
+  }
+  const contents = async () => {
+    await count(page).click()
+    await page.getByRole("menuitem", { name: /^Flaky/ }).click()
+  }
+
+  await back()
+  await page.getByRole("link", { name: "the flaky one" }).click()
+  await landed("--color-info")
+  for (const covered of [false, true])
+    for (const [go, color] of [
+      [() => page.keyboard.press(NEXT), "--color-info"],
+      [() => failed(page).click(), "--color-destructive"],
+      [contents, "--color-info"],
+    ] as const) {
+      await back()
+      if (covered) {
+        await files()
+        await expect(step).toBeHidden()
+      }
+      await go()
+      await landed(color)
+    }
 })

@@ -1440,7 +1440,7 @@ export const checkResumed = (
           current === ""
             ? `This repository is no longer on ${was}`
             : `This repository is on ${namedPath(current)}, not ${was}`,
-        message: `It was on ${was} when this session was last saved. ${isSafeShellWord(saved) ? `Run git checkout ${shellWord(saved)}` : `Check out ${was}`} in the repository, or clone again.`,
+        message: `When last saved, this session had checked out ${was}. ${isSafeShellWord(saved) ? `Run git checkout ${shellWord(saved)}` : `Check out ${was}`} in the repository, or clone again.`,
       },
     })
   }).pipe(Effect.orElseSucceed(() => Option.none()))

@@ -1,9 +1,8 @@
-import { ChevronDown, ChevronLeft, ChevronRight, CircleCheck, List } from "lucide-react"
+import { ChevronDown, ChevronLeft, ChevronRight, List } from "lucide-react"
 import { flushSync } from "react-dom"
 import {
   type Dispatch,
   type Key,
-  type MouseEvent,
   type ReactNode,
   type Ref,
   type SetStateAction,
@@ -12,24 +11,15 @@ import {
   useRef,
   useState,
 } from "react"
-import {
-  countSteps,
-  type DocumentView,
-  framedBlocksIn,
-  markedOneLine,
-} from "@runbooks/core/protocol"
+import { type DocumentView, framedBlocksIn, markedOneLine } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@runbooks/ui/dropdown-menu"
 import { elementOf, frameId, type Pages, type Target } from "./blockLink.tsx"
 import { approvalOf, pageOf } from "./byClass.ts"
+import { ContentsMenu } from "./contents/contentsMenu.tsx"
+import { capitalized, pageNameOf } from "./contents/rows.ts"
 import { FIND_IGNORE } from "./find/matches.ts"
 import { onShowChapter, onShowIntroduction } from "./find/opening.ts"
-import { useBlockViews, useInstructionMode, useShownViews } from "./following.ts"
+import { useBlockViews, useShownViews } from "./following.ts"
 import { ignoreHeldKey } from "./heldKey.ts"
 import { arrangeIntroduction, foldedAround } from "./introduction.tsx"
 import { tellJumped } from "./jumps.ts"
@@ -72,9 +62,6 @@ interface Entry {
   readonly name: string
   /** Whether the name is the page's own title. */
   readonly titled: boolean
-  readonly done: number
-  readonly total: number
-  readonly cantRun: number
 }
 
 export interface PageMoves {
@@ -82,10 +69,10 @@ export interface PageMoves {
   readonly names: ReadonlyArray<string>
   readonly current: number
   readonly shown: number
+  /** Each page's block, in the order of `names`. */
+  readonly indices: ReadonlyArray<number>
   readonly goTo: (page: number) => void
 }
-
-const capitalized = (noun: string): string => noun.charAt(0).toUpperCase() + noun.slice(1)
 
 // A later chapter with less than this between the bar and its start opens at the page's top.
 const NEAR_TOP = 100
@@ -150,7 +137,6 @@ export function usePages(
   const pages = pagesOf(document)
   const views = useBlockViews()
   const shownViews = useShownViews()
-  const instructionMode = useInstructionMode()
   const [at, setAt] = useState<At>({ page: place?.page ?? 0 })
   const [unfolded, setUnfolded] = useState(place?.introduction === true)
   const [linked] = useState<Pages>(() => ({
@@ -209,21 +195,10 @@ export function usePages(
     tellJumped(landed)
   }, [at])
 
-  const entries = pages.map((page, number): Entry => {
-    const title = (shownViews?.get(page.index)?.title ?? page.title)?.trim()
-    const titled = title !== undefined && title !== ""
-    return {
-      noun: page.noun,
-      name: titled ? title : `${capitalized(page.noun)} ${number + 1}`,
-      titled,
-      ...countSteps(
-        { tree: page.tree, blocks: document.blocks },
-        views,
-        (index) => shownViews?.get(index)?.hidden === true,
-        instructionMode,
-      ),
-    }
-  })
+  const entries = pages.map((page, number): Entry => ({
+    noun: page.noun,
+    ...pageNameOf(page, shownViews?.get(page.index), number),
+  }))
   const goTo = (page: number) => {
     ignoreHeldKey()
     setAt({ page, move: { _tag: "Page" } })
@@ -272,19 +247,6 @@ export function usePages(
     )
   }
 
-  const onClick = (event: MouseEvent) => {
-    if (!paged || event.defaultPrevented || !(event.target instanceof Element)) return
-    const href = event.target.closest("a[href^='#']")?.getAttribute("href")
-    if (href == null) return
-    let id: string
-    try {
-      id = decodeURIComponent(href.slice(1))
-    } catch {
-      return
-    }
-    if (linked.show(id, "start", false)) event.preventDefault()
-  }
-
   const shown = pages[current]
   const moves: PageMoves | undefined =
     paged && shown !== undefined
@@ -293,20 +255,15 @@ export function usePages(
           names: entries.map(({ name }) => name),
           current,
           shown: shown.index,
+          indices: pages.map((page) => page.index),
           goTo,
         }
       : undefined
 
-  // Called once Contents has closed: on its way out, its menu can take the focus back.
-  const refocus = () => {
-    const active = globalThis.document.activeElement
-    if (active === null || active === globalThis.document.body)
-      (current > 0 ? shownRef : startRef).current?.focus({ preventScroll: true })
-  }
   const moved = at.move !== undefined
   const bar = paged ? (
     <>
-      <PageBar entries={entries} current={current} goTo={goTo} refocus={refocus} />
+      <PageBar entries={entries} current={current} goTo={goTo} />
       <div
         className="page-start"
         tabIndex={-1}
@@ -324,7 +281,6 @@ export function usePages(
     unfolded,
     moves,
     moved,
-    onClick,
   }
 }
 
@@ -366,12 +322,10 @@ function PageBar({
   entries,
   current,
   goTo,
-  refocus,
 }: {
   readonly entries: ReadonlyArray<Entry>
   readonly current: number
   readonly goTo: (page: number) => void
-  readonly refocus: () => void
 }) {
   const shown = entries[current]
   if (shown === undefined) return null
@@ -385,7 +339,7 @@ function PageBar({
   const on = next === undefined ? undefined : `Next ${next.noun}: ${markedOneLine(next.name)}`
   return (
     <nav className="page-bar" aria-label={`${noun}s`} {...FIND_IGNORE}>
-      <Contents entries={entries} current={current} goTo={goTo} refocus={refocus} />
+      <ContentsButton />
       <p
         className="page-position"
         onPointerEnter={({ currentTarget }) => {
@@ -427,76 +381,18 @@ function PageBar({
   )
 }
 
-function Contents({
-  entries,
-  current,
-  goTo,
-  refocus,
-}: {
-  readonly entries: ReadonlyArray<Entry>
-  readonly current: number
-  readonly goTo: (page: number) => void
-  readonly refocus: () => void
-}) {
-  const chose = useRef(false)
+function ContentsButton() {
   return (
-    <DropdownMenu modal={false}>
-      <DropdownMenuTrigger asChild>
-        <Button type="button" variant="ghost" size="sm" className="page-contents h-8 gap-1.5">
-          <List aria-hidden="true" />
-          <span className="page-contents-text">Contents</span>
-          <ChevronDown
-            aria-hidden="true"
-            className="page-contents-chevron size-3.5 text-muted-foreground"
-          />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        className="page-contents-menu"
-        align="start"
-        onCloseAutoFocus={(event) => {
-          if (!chose.current) return
-          chose.current = false
-          event.preventDefault()
-          refocus()
-        }}
-      >
-        {entries.map((entry, number) => {
-          const done = entry.total > 0 && entry.done === entry.total
-          return (
-            <DropdownMenuItem
-              key={number}
-              className="page-contents-item"
-              data-done={done ? "" : undefined}
-              aria-current={number === current ? "page" : undefined}
-              onSelect={() => {
-                chose.current = true
-                goTo(number)
-              }}
-            >
-              {done ? (
-                <span className="page-done" role="img" aria-label="Done">
-                  <CircleCheck aria-hidden="true" />
-                </span>
-              ) : (
-                <span className="page-number">{number + 1}</span>
-              )}
-              <span className="page-name">
-                <ScriptText text={entry.name} oneLine />
-              </span>
-              {entry.total === 0 ? null : (
-                <span className="page-steps">
-                  {`${entry.done}/${entry.total}`}
-                  {entry.cantRun === 0 ? null : (
-                    <span className="sr-only">{`, ${entry.cantRun} can't run`}</span>
-                  )}
-                </span>
-              )}
-            </DropdownMenuItem>
-          )
-        })}
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <ContentsMenu place="bar">
+      <Button type="button" variant="ghost" size="sm" className="page-contents h-8 gap-1.5">
+        <List aria-hidden="true" />
+        <span className="page-contents-text">Contents</span>
+        <ChevronDown
+          aria-hidden="true"
+          className="page-contents-chevron size-3.5 text-muted-foreground"
+        />
+      </Button>
+    </ContentsMenu>
   )
 }
 

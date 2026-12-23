@@ -237,9 +237,9 @@ export function TrustPrompt({
           <button
             type="button"
             className="trust-yes"
-            onClick={() => {
-              if (trusting.asking === true) return
+            onClick={(event) => {
               ignoreHeldKey()
+              if (trusting.asking === true || event.detail > 1) return
               Effect.runFork(following.trust(remember && !remote))
             }}
           >

@@ -560,9 +560,12 @@ test("generated files changed since the user reviewed them are marked until revi
   await expect(treeItem(page, "app.yaml")).toHaveAccessibleDescription(MODIFIED)
   await expect(panelText(page, "1 not reviewed")).toBeVisible()
 
-  await generatedFile(page, "config/app.yaml")
-    .getByRole("button", { name: "Mark as reviewed: config/app.yaml", exact: true })
-    .click()
+  const markReviewed = generatedFile(page, "config/app.yaml").getByRole("button", {
+    name: "Mark as reviewed: config/app.yaml",
+    exact: true,
+  })
+  await expect(markReviewed.locator("svg")).toHaveCSS("width", "12px")
+  await markReviewed.click()
   await expect(treeItem(page, "app.yaml")).toHaveAccessibleDescription("")
   await expect(treeItem(page, "config")).toHaveAccessibleDescription("")
   await expect(panelText(page, UNREVIEWED_COUNT)).toHaveCount(0)
@@ -1108,7 +1111,10 @@ test("in a narrow window, new files put a blue number on the Files button, which
   await widthTo(launched, NARROW.width, NARROW.height)
   await says(page, "Show files")
   await expect(badgeOf(page)).toHaveCount(0)
-  await page.getByRole("button", { name: "Contents" }).click()
+  await page
+    .getByRole("navigation", { name: "Chapters", exact: true })
+    .getByRole("button", { name: "Contents" })
+    .click()
   await page.getByRole("menuitem").filter({ hasText: "Build" }).click()
   const button = block(page, "app").getByRole("button", { name: "Generate", exact: true })
   await button.scrollIntoViewIfNeeded()
@@ -1254,7 +1260,9 @@ test("a step's Changed files link covers a narrow window with the repository, an
   await expect(link).toBeFocused()
 })
 
-test("Next step and Find bring the runbook back from under Files", async ({ launch }) => {
+test("Next step, a row in Contents and Find bring the runbook back from under Files", async ({
+  launch,
+}) => {
   const launched = await open(launch)
   const { page } = launched
   await widthTo(launched, NARROW.width, NARROW.height)
@@ -1263,6 +1271,17 @@ test("Next step and Find bring the runbook back from under Files", async ({ laun
   await page.keyboard.press(NEXT_STEP)
   await expect(runbookPane(page)).toBeVisible()
   await expect(filesPanel(page)).toBeHidden()
+
+  await filesButton(page).click()
+  await expect(runbookPane(page)).toBeHidden()
+  await page.keyboard.press("ControlOrMeta+b")
+  await page
+    .getByRole("menu", { name: "Contents" })
+    .getByRole("menuitem", { name: /^app, not done/ })
+    .click()
+  await expect(filesPanel(page)).toBeHidden()
+  await expect(block(page, "app")).toBeFocused()
+  await expect(block(page, "app")).toBeInViewport()
 
   await filesButton(page).click()
   await page.keyboard.press("ControlOrMeta+f")

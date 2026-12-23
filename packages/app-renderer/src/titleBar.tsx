@@ -5,6 +5,7 @@ import {
   markedOneLine,
   type SessionSummary,
 } from "@runbooks/core/protocol"
+import { ContentsShortcut, HeaderContents, HeaderContentsButton } from "./contents/contentsMenu.tsx"
 import { FilesButton } from "./files/filesButton.tsx"
 import { FIND_IGNORE } from "./find/matches.ts"
 import { useDocument } from "./following.ts"
@@ -112,6 +113,7 @@ export function RunbookTitle({
         <>
           <NextStep document={document} progress={progress} />
           <FilesButton commands={commands} />
+          <ContentsShortcut />
         </>
       }
       below={
@@ -126,7 +128,11 @@ export function RunbookTitle({
           <ScriptText text={runbook.name} oneLine />
         </span>
       )}
-      {progress.total === 0 ? null : <ProgressCount progress={progress} />}
+      {progress.total === 0 ? (
+        <HeaderContentsButton />
+      ) : (
+        <ProgressCount progress={progress} within={HeaderContents} />
+      )}
       <Problems progress={progress} />
       <SessionMenu
         commands={commands}

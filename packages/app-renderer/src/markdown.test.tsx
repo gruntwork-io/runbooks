@@ -1,17 +1,29 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { Schema } from "effect"
-import { isValidElement, type ReactNode } from "react"
+import { isValidElement, type ReactNode, useContext } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { DocumentBlock, type DocumentView, MAX_MARKS, TickKey } from "@runbooks/core/protocol"
+import {
+  DocumentBlock,
+  type DocumentView,
+  type EngineClient,
+  MAX_MARKS,
+  TickKey,
+} from "@runbooks/core/protocol"
 import { copyFired } from "./test-utils/copy.ts"
 import { installClipboard, installDom } from "./testDom.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
 const { BlockFrame } = await import("./frame.tsx")
-const { CodeMarkdown, drawMarkdown, framedIn, linkTarget, Markdown, unknownParts } =
+const { CodeMarkdown, drawMarkdown, framedIn, InlineMarkdown, linkTarget, Markdown, unknownParts } =
   await import("./markdown.tsx")
-const { cleanup, fireEvent, render, screen } = await import("@testing-library/react")
+const { placesOf } = await import("./links/names.ts")
+const { PlacesContext } = await import("./links/placeLink.tsx")
+const { sectionsOf } = await import("./palette/sections.ts")
+const { FollowingContext } = await import("./following.ts")
+const { makeLiveStore } = await import("./live.ts")
+const { makeWindowCommands, WindowCommandsContext } = await import("./palette/windowCommands.ts")
+const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 afterEach(cleanup)
 
@@ -154,7 +166,9 @@ describe("the walk", () => {
     expect(html(p(link("mailto:ops@example.com")))).toBe(
       '<p><a href="mailto:ops@example.com">go</a></p>',
     )
-    expect(html(p(link("#setup")))).toBe('<p><a href="#setup">go</a></p>')
+    expect(html(p(link("#setup")))).toBe(
+      '<p><span class="unlinked">go<span class="unlinked-url"> (#setup)</span></span></p>',
+    )
     for (const url of [
       "javascript:alert(1)",
       " JaVaScRiPt:alert(1)",
@@ -899,6 +913,149 @@ describe("a task list's ticks", () => {
       true,
       true,
     ])
+  })
+})
+
+describe("a link to a place in the runbook", () => {
+  const heading = (words: string): TreeNode => ({
+    type: "heading",
+    depth: 2,
+    children: [text(words)],
+  })
+  const link = (url: string, words = "go"): TreeNode => ({
+    type: "link",
+    url,
+    children: [text(words)],
+  })
+  const footnote = (...children: TreeNode[]): TreeNode => ({
+    type: "footnoteDefinition",
+    identifier: "1",
+    label: "1",
+    children,
+  })
+  const number: TreeNode = { type: "footnoteReference", identifier: "1", label: "1" }
+  const part = block({ class: "display", step: false })
+  const TREE = root(heading("Rollback plan"), {
+    type: "block",
+    index: 0,
+    children: [heading("Only here")],
+  })
+  const DOCUMENT = { tree: TREE, blocks: [part] }
+
+  function within(children: ReactNode, document = DOCUMENT) {
+    const live = makeLiveStore()
+    const sections = sectionsOf(document)
+    const Around = () => (
+      <FollowingContext value={{ ...useContext(FollowingContext), live }}>
+        <WindowCommandsContext value={makeWindowCommands({} as EngineClient, [])}>
+          <PlacesContext value={{ find: placesOf(document, sections), sections }}>
+            {children}
+          </PlacesContext>
+        </WindowCommandsContext>
+      </FollowingContext>
+    )
+    const shown = render(<Around />)
+    const hide = (hidden: boolean) =>
+      act(() =>
+        live.set({ ...live.get(), shown: new Map(hidden ? [[0, { index: 0, hidden }]] : []) }),
+      )
+    return { ...shown, hide }
+  }
+  const drawn = (tree: TreeNode) => (
+    <Markdown document={{ tree, blocks: [] }} runbook={RUNBOOK} session={SESSION} />
+  )
+  const links = () => screen.queryAllByRole("link").map((each) => each.getAttribute("href"))
+
+  it("is a link however it is written, in a footnote and in a description too", () => {
+    within(
+      <>
+        {drawn(
+          root(
+            p(link("#rollback-plan")),
+            p({ type: "linkReference", identifier: "plan", children: [text("go")] }),
+            { type: "definition", identifier: "plan", url: "#Rollback-Plan" },
+            el("a", { href: "#top" }, text("go")),
+            footnote(p(link("#"))),
+          ),
+        )}
+        <InlineMarkdown tree={root(p(link("#only-here")))} runbook={RUNBOOK} session={SESSION} />
+      </>,
+    )
+    expect(links()).toEqual(["#rollback-plan", "#Rollback-Plan", "#top", "#", "#only-here"])
+  })
+
+  it("is text with its reason where nothing has the name, or a part hides the place, and a link once the part shows", () => {
+    const { container, hide } = within(
+      drawn(root(p(link("#rollbck-plan", "Plan")), p(link("#only-here", "Here")))),
+    )
+    expect(container.textContent).toBe("Plan (#rollbck-plan)Here")
+    hide(true)
+    expect(container.textContent).toBe("Plan (#rollbck-plan)Here (not shown right now)")
+    expect(links()).toEqual([])
+    hide(false)
+    expect(links()).toEqual(["#only-here"])
+  })
+
+  it("is plain text, as a footnote's number, while a part hides its note, but not in a text with that note of its own", () => {
+    const tree = root({ type: "block", index: 0, children: [footnote(p(text("Hidden.")))] })
+    const document = { tree, blocks: [part] }
+    const { container, hide } = within(
+      <>
+        {drawn(root(p(text("Note"), number)))}
+        <InlineMarkdown
+          tree={root(p(text("Own"), number), footnote(p(text("Shown."))))}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </>,
+      document,
+    )
+    const all = ["#user-content-fn-1", "#user-content-fn-1"]
+    expect(links()).toEqual(all)
+    hide(true)
+    expect(links()).toEqual(["#user-content-fn-1"])
+    expect(container.textContent).toStartWith("Note1Own1")
+    expect(container.querySelector("sup a")?.parentElement?.previousSibling?.textContent).toBe(
+      "Own",
+    )
+    hide(false)
+    expect(links()).toEqual(all)
+  })
+
+  it("shows a hidden character in its text and in its address by the code point", () => {
+    const { container } = within(drawn(root(p(link("#no\u200Bne", "Pl\u200Ban")))))
+    expect(container.textContent).not.toContain("\u200B")
+    expect(container.textContent?.match(/200B/g)).toHaveLength(2)
+  })
+
+  it("stays as it was written in a block's own words, the sign-in help and a preview", () => {
+    within(<CodeMarkdown tree={root(p(link("#nothing")))} />)
+    expect(links()).toEqual(["#nothing"])
+  })
+
+  it("takes each press for itself, the middle button's too and not the right one's, and holds back the key's repeats", () => {
+    within(drawn(root(p(link("#top")))))
+    const anchor = screen.getByRole("link")
+    const press = (type: string, init: MouseEventInit) =>
+      fireEvent(anchor, new MouseEvent(type, { bubbles: true, cancelable: true, ...init }))
+    for (const held of [{}, { metaKey: true }, { ctrlKey: true }, { shiftKey: true }])
+      expect(press("click", held)).toBe(false)
+    expect(press("auxclick", { button: 1 })).toBe(false)
+    expect(press("auxclick", { button: 2 })).toBe(true)
+    expect(fireEvent.keyDown(window, { key: "Enter", repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(window, { key: "Enter" })).toBe(true)
+  })
+
+  it("goes, from a footnote's number, to the footnote of its own text before the runbook's", async () => {
+    within(
+      <>
+        <div>{drawn(root(p(number), footnote(p(text("Outer.")))))}</div>
+        <div>{drawn(root(p(number), footnote(p(text("Own.")))))}</div>
+      </>,
+    )
+    const [, own] = screen.getAllByRole("link", { name: "1" })
+    await userEvent.setup().click(own!)
+    expect(document.activeElement?.textContent).toBe("1Own.")
   })
 })
 

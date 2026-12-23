@@ -1614,7 +1614,7 @@ describe("engine protocol", () => {
       | "showWhen"
       | "icon"
     >()
-    expectTypeOf<Keys<Configured<"credential">>>().toEqualTypeOf<Head>()
+    expectTypeOf<Keys<Configured<"credential">>>().toEqualTypeOf<Head | "findsSignIns">()
     expectTypeOf<Configured<"display" | "form">["effects"]>().toEqualTypeOf<readonly []>()
     expectTypeOf<Configured<"display">["step"]>().toEqualTypeOf<false>()
     expectTypeOf<Configured<"task" | "credential">["step"]>().toEqualTypeOf<true>()

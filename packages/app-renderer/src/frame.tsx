@@ -66,7 +66,7 @@ import { ApprovalRequest } from "./approvalRequest.tsx"
 import { AuthView } from "./authView.tsx"
 import { BlockIdBadge } from "./blockIdBadge.tsx"
 import { BlockLink, frameId } from "./blockLink.tsx"
-import { approvalOf, instructionOf, runNeedsInputOf, viewDataDoesOf } from "./byClass.ts"
+import { approvalOf, instructionOf, pageOf, runNeedsInputOf, viewDataDoesOf } from "./byClass.ts"
 import { EarlierRunBadge } from "./earlierRunBadge.tsx"
 import {
   type Following,
@@ -447,7 +447,7 @@ export function BlockFrame({
       hidden={shown?.hidden === true && !instructionMode}
       aria-label={`<${block.tag}> block`}
       id={block.id === undefined ? undefined : frameId(block.id)}
-      data-block-index={block.step ? block.index : undefined}
+      data-block-index={block.step || pageOf(block) !== undefined ? block.index : undefined}
       data-folded={folded}
       data-class={block.class}
       data-status={status?._tag}

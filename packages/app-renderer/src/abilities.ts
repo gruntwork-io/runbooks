@@ -19,7 +19,24 @@ function allows(effect: MachineEffect): string {
       return "open your web browser"
     default: {
       const unhandled: never = effect
-      throw new Error(`The trust prompt has no words for the effect ${String(unhandled)}.`)
+      throw new Error(`The trust notice has no words for the effect ${String(unhandled)}.`)
+    }
+  }
+}
+
+const FINDS_SIGN_INS = "look for sign-ins already on this computer, and use them"
+
+const findsSignIns = (block: Configured): boolean => {
+  switch (block.class) {
+    case "credential":
+      return block.findsSignIns === true
+    case "display":
+    case "form":
+    case "task":
+      return false
+    default: {
+      const unhandled: never = block
+      throw new Error(`The trust notice has no reading of ${JSON.stringify(unhandled)}.`)
     }
   }
 }
@@ -36,7 +53,7 @@ export function choicesAllow(block: Configured): ReadonlyArray<string> {
       return []
     default: {
       const unhandled: never = block
-      throw new Error(`The trust prompt has no reading of ${JSON.stringify(unhandled)}.`)
+      throw new Error(`The trust notice has no reading of ${JSON.stringify(unhandled)}.`)
     }
   }
 }
@@ -59,6 +76,7 @@ export function abilitiesOf(
     const does = viewDataDoesOf(block)
     const step = "nestedIn" in block ? block.nestedIn : block.step ? block.index : undefined
     for (const words of [
+      ...(findsSignIns(block) ? [FINDS_SIGN_INS] : []),
       ...block.effects.map(allows),
       ...(does === undefined ? [] : [does]),
       ...choicesAllow(block),
@@ -69,9 +87,9 @@ export function abilitiesOf(
       else ability.steps.add(step)
     }
   }
-  const effects = MachineEffect.literals.map(allows)
-  const others = [...found.keys()].filter((words) => !effects.includes(words)).sort()
-  return [...effects, ...others].flatMap((words) => {
+  const first = [FINDS_SIGN_INS, ...MachineEffect.literals.map(allows)]
+  const others = [...found.keys()].filter((words) => !first.includes(words)).sort()
+  return [...first, ...others].flatMap((words) => {
     const ability = found.get(words)
     if (ability === undefined) return []
     return [

@@ -194,7 +194,7 @@ describe("the notice of how the session opened", () => {
       },
     })
     expect(paragraph()).toBe(
-      "Last used 3 hours ago. 0 of 4 steps done. You finished this runbook 4 days ago. Next time you open it, it starts a new session.",
+      "Last used 3 hours ago. 0 of 4 steps done. You finished this runbook 4 days ago. Next time you open the runbook, it won't come back to this session.",
     )
   })
 

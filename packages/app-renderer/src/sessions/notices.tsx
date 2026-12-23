@@ -92,7 +92,7 @@ function wordsOf(
         ...(finishedAt === undefined
           ? []
           : [
-              `You finished this runbook ${when(finishedAt)}. Next time you open it, it starts a new session.`,
+              `You finished this runbook ${when(finishedAt)}. Next time you open the runbook, it won't come back to this session.`,
             ]),
       ].join(" "),
       stamp: String(DateTime.toEpochMillis(resumed.lastUsed)),

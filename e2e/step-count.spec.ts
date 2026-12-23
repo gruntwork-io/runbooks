@@ -1,7 +1,14 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Page, TestInfo } from "@playwright/test"
-import { expect, type Launched, runbookHeading, test, trust } from "./fixtures.ts"
+import {
+  chooseInSessionMenu,
+  expect,
+  type Launched,
+  runbookHeading,
+  test,
+  trust,
+} from "./fixtures.ts"
 import { resizeMainWindow } from "./main-process.ts"
 
 const filler = Array.from({ length: 30 }, (_, line) => `Line ${line + 1}.\n\n`).join("")
@@ -122,4 +129,85 @@ test.describe("the steps that can't run", () => {
     await cantRun(page).click()
     await expect(frame(page, "Publish the new key")).toBeInViewport()
   })
+})
+
+const COUNTED = [
+  "# Counted",
+  '<Chapter title="Prepare">',
+  '<Inputs id="pick" title="Pick">\n\n```yaml\nvariables:\n  - name: Side\n    type: enum\n    options: [left, right]\n    default: left\n```\n\n</Inputs>',
+  `<Command id="choose" title="Choose" inputsId="pick" outputs={["SIDE"]} env={{ SIDE: "{{ .inputs.Side }}" }} command='echo "SIDE=$SIDE" >> "$RUNBOOK_OUTPUT"' />`,
+  '<ShowWhen output="choose.SIDE" equals="left" whenUnknown="hide">',
+  '<Command id="one" title="Left one" command="true" />',
+  '<Command id="two" title="Left two" command="true" />',
+  "</ShowWhen>",
+  "</Chapter>",
+  '<Chapter title="Build">',
+  '<Command id="fails" title="Fails" command="exit 1" />',
+  '<Check id="broken" title="Broken" path="checks/missing.sh" />',
+  "</Chapter>",
+].join("\n\n")
+
+test("the header, Contents and the Sessions dialog give one count as steps show, fail, hide and start over", async ({
+  launch,
+}, testInfo) => {
+  const folder = testInfo.outputPath("counted")
+  fs.mkdirSync(folder, { recursive: true })
+  fs.writeFileSync(path.join(folder, "runbook.mdx"), COUNTED)
+  const { page } = await launch({ args: [folder] })
+  await expect(runbookHeading(page, "Counted")).toBeVisible()
+  const banner = page.getByRole("banner")
+  const step = (id: string) => page.locator(`#runbook-block-${id}`)
+  const chapterNamed = (name: string) =>
+    page.getByRole("navigation", { name: "Chapters", exact: true }).getByRole("button", { name })
+
+  const counts = async (done: number, total: number, chapters: ReadonlyArray<string>) => {
+    await expect(banner.getByTestId("runbook-progress-count").locator(".sr-only")).toHaveText(
+      `${done} of ${total} steps done`,
+    )
+    await page.keyboard.press("ControlOrMeta+b")
+    const contents = page.getByRole("menu", { name: "Contents" })
+    await expect(contents.locator('[data-kind="chapter"]')).toHaveText(
+      chapters.map((tally) => new RegExp(`${tally}$`)),
+    )
+    await page.keyboard.press("Escape")
+    await expect(contents).toHaveCount(0)
+    await banner.getByRole("button", { name: "Menu", exact: true }).click()
+    await page.getByRole("menuitem", { name: "Switch Session…" }).click()
+    const dialog = page.getByRole("dialog", { name: "Sessions" })
+    await expect(dialog).toContainText(`${done} of ${total} steps done · 1 can't run`)
+    await page.keyboard.press("Escape")
+    await expect(dialog).toHaveCount(0)
+  }
+  const run = async (id: string, status: string) => {
+    await step(id).getByRole("button", { name: "Run", exact: true }).click()
+    await expect(step(id)).toHaveAttribute("data-status", status)
+  }
+  const pick = async (button: string) => {
+    await step("pick").getByRole("button", { name: button, exact: true }).click()
+  }
+
+  await counts(0, 4, ["0/2", "0/2"])
+  await trust(page)
+  await pick("Submit")
+  await run("choose", "Done")
+  await expect(step("one")).toBeVisible()
+  await run("one", "Done")
+  await counts(3, 6, ["3/4", "0/2"])
+
+  await chapterNamed("Next chapter").click()
+  await run("fails", "Failed")
+  await counts(3, 6, ["3/4", "0/2"])
+
+  await chapterNamed("Previous chapter").click()
+  await step("pick").getByRole("combobox").selectOption("right")
+  await pick("Submit")
+  await step("choose")
+    .getByRole("button", { name: /^(Run|Run again)$/ })
+    .click()
+  await expect(step("one")).toBeHidden()
+  await counts(2, 4, ["2/2", "0/2"])
+
+  await chooseInSessionMenu(page, "Start New Session")
+  await expect(page.getByRole("region", { name: "Trust this runbook" })).toBeVisible()
+  await counts(0, 4, ["0/2", "0/2"])
 })

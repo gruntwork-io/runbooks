@@ -273,8 +273,12 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/custom-ca.spec.ts",
         test: "trusts a custom CA chosen from the menu, keeps it across a relaunch, and removes it",
-        asserts:
-          "expect(await mainTrust(second.app)).toEqual({ trusted: true, gitCaInfo: bundle })",
+        asserts: "expect(await trusted(second.app)).toBe(true)",
+      },
+      {
+        file: "e2e/custom-ca.spec.ts",
+        test: "trusts a custom CA chosen from the menu, keeps it across a relaunch, and removes it",
+        asserts: "expect(await gitCaInfo(second.page, file)).toBe(bundle)",
       },
       {
         file: "e2e/custom-ca.spec.ts",
@@ -855,7 +859,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "finishing the runbook ends its session: the next launch starts a new one, which can switch back",
         asserts: [
           'await expect(second.page.locator(".session-notice")).toContainText(',
-          "/Last used .+\\. 2 of 4 steps done\\. You finished this runbook .+\\. Next time you open it, it starts a new session\\./,",
+          "/Last used .+\\. 2 of 4 steps done\\. You finished this runbook .+\\. Next time you open the runbook, it won't come back to this session\\./,",
           ")",
         ].join("\n"),
       },

@@ -4342,6 +4342,16 @@ describe("the Files button's badge, and where it opens Files", () => {
     expect(said()).toBe("Hide files. 3 files")
   })
 
+  it("says there are more files than it read, and stays blue once those are reviewed", async () => {
+    await shown({ generated: { ...UNREVIEWED, truncated: true } })
+    await screen.findByText("3 not reviewed")
+    expect(drawn()).toEqual(["3+", "unreviewed"])
+    expect(said()).toBe("Hide files. 3 of more than 3 not reviewed")
+    await userEvent.click(screen.getByRole("button", { name: "Mark all as reviewed" }))
+    expect(drawn()).toEqual(["3+", "unreviewed"])
+    expect(said()).toBe("Hide files. more than 3 files")
+  })
+
   it("keeps what waits while the template works out its next files, and a press still opens Pending", async () => {
     const { live } = await hidden({ generated: UNREVIEWED, next: WAITING })
     act(() => live.set(template(RENDERED)))

@@ -196,7 +196,7 @@ const zoom = (app: ElectronApplication, factor: number) =>
 
 const contents = async (page: Page) => {
   await barOf(page).getByRole("button", { name: "Contents" }).click()
-  return page.getByRole("menu", { name: "Contents" }).getByRole("menuitem")
+  return page.getByRole("menu", { name: "Contents" }).locator('[data-kind="chapter"]')
 }
 
 test.describe("Chapter in the window", () => {
@@ -240,7 +240,7 @@ test.describe("Chapter in the window", () => {
       /Verify\s*0\/2/,
     ])
     await expect(
-      page.getByRole("menuitem", { name: /Set up/ }).getByRole("img", { name: "Done" }),
+      page.getByRole("menuitem", { name: /Set up/ }).locator(".contents-tick"),
     ).toBeVisible()
     await page.keyboard.press("Escape")
 
@@ -495,7 +495,16 @@ test.describe("Chapter in the window", () => {
 
     await goToChapter(page, "Operate")
     await shown.getByRole("link", { name: "the sign-off" }).click()
-    await expect.poll(() => belowBar(page, frameOf(page, "signoff"))).toBe(8)
+    const signoff = frameOf(page, "signoff")
+    await expect(signoff).toBeFocused()
+    // A step lands in the middle of what is left 8 px under the bar.
+    const offCentre = async () => {
+      const framed = await boxOf(signoff)
+      const pane = await boxOf(paneOf(page))
+      const after = pane.y + pane.height - (framed.y + framed.height)
+      return Math.abs(Math.round((await belowBar(page, signoff)) - 8 - after))
+    }
+    await expect.poll(offCentre).toBeLessThanOrEqual(2)
 
     await test.step("Shift+Tab back to the bar leaves nothing focused behind it", async () => {
       await frameOf(page, "signoff").getByRole("button", { name: "Run", exact: true }).focus()
@@ -638,7 +647,7 @@ test.describe("Chapter in the window", () => {
         await expect(runbookHeading(page, heading)).toBeVisible()
         await expect(barOf(page)).toHaveCount(0)
         await expect(page.locator(".page-start")).toHaveCount(0)
-        await expect(paneOf(page)).toHaveCSS("scroll-padding-top", "auto")
+        await expect(paneOf(page)).toHaveCSS("scroll-padding-top", "8px")
         await app.close()
       })
   })
@@ -682,13 +691,16 @@ test.describe("Chapter in the window", () => {
         .toBe(true)
       await expect(contentsWords).toHaveCSS("position", "absolute")
       await expect(bar.getByRole("button", { name: "Contents" })).toBeVisible()
+      // The buttons ease into a new size, from none at all under 160px.
+      await expect
+        .poll(() => bar.evaluate((each) => each.getAnimations({ subtree: true }).length))
+        .toBe(0)
       expect(await unreachable(page)).toEqual([])
       expect(await bar.evaluate((each) => each.scrollWidth <= each.clientWidth)).toBe(true)
     }
     const sharing = async () => {
       await narrow(160)
       await expect(position).toBeHidden()
-      // The buttons ease into a new size.
       await expect
         .poll(async () => {
           const widths = await bar

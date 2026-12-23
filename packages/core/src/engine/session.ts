@@ -1776,6 +1776,9 @@ function documentViewOf(
             class: "credential",
             step: true,
             effects: node.block.effects,
+            ...(node.block.request(node.props).detect.some(({ kind }) => kind !== "outputs")
+              ? { findsSignIns: true }
+              : {}),
             ...content,
           }
       }
@@ -3143,7 +3146,6 @@ const openSession = Effect.fnUntraced(function* (
   let savedTicks: ReadonlyMap<TickKey, boolean> = resume?.ticks ?? new Map()
   let ticks = savedTicks
   let savedOverview: SavedOverview = resume?.overview ?? {}
-  const cameBackCounted = savedOverview.progress !== undefined
   let savedRunbook = document.hash.runbook
   let sessionName = options.name
   let savedName = sessionName
@@ -3219,14 +3221,14 @@ const openSession = Effect.fnUntraced(function* (
   }
 
   /** Reads what the last update logged, so a save draws no view again. */
-  const overviewNow = (): SavedOverview => {
+  const overviewNow = (statusAt?: ReadonlyMap<number, BlockStatus | undefined>): SavedOverview => {
     const { title } = document.frontMatter
     const views = new Map(
       slots.map((slot) => {
         const blockRecord = records.get(slot.index)
         const view = {
           class: slot.node.class,
-          status: blockRecord?.status,
+          status: statusAt === undefined ? blockRecord?.status : statusAt.get(slot.index),
           markedDone: blockRecord?.markedDone,
         }
         return [slot.id, view] as const
@@ -3246,6 +3248,10 @@ const openSession = Effect.fnUntraced(function* (
       ...(total === 0 ? {} : { progress: { done, total, cantRun, ...following } }),
     }
   }
+
+  /** Until trust, what the session shows once it is trusted: trust comes back after it opens. */
+  const overviewToSave = () =>
+    overviewNow(trust._tag === "Trusted" ? undefined : statusesOnceTrusted())
 
   const forsakeState = (kind: SavedKind) => {
     forsaken.set("", Array.from(new Set([...(forsaken.get("") ?? []), kind])))
@@ -3430,10 +3436,8 @@ const openSession = Effect.fnUntraced(function* (
           else writeState(loginWrite, marked)
         }
       }
-      const overview = overviewNow()
-      // Until trust, a task that ran doesn't count as done.
-      const waitsForTrust = trust._tag === "Untrusted" && !instructionMode
-      if (!(waitsForTrust && cameBackCounted) && !sameOverview(overview, savedOverview))
+      const overview = overviewToSave()
+      if (!sameOverview(overview, savedOverview))
         writeState(saver.overview(overview), () => {
           savedOverview = overview
         })
@@ -3478,6 +3482,7 @@ const openSession = Effect.fnUntraced(function* (
   let readSoFar: ReadSoFar | undefined
 
   let currentPass: Pass | undefined
+  let decidingAsTrusted = false
 
   const inOnePass = <A>(work: (pass: Pass) => A): A => {
     if (currentPass !== undefined) return work(currentPass)
@@ -3492,6 +3497,18 @@ const openSession = Effect.fnUntraced(function* (
       return work(pass)
     } finally {
       currentPass = undefined
+    }
+  }
+
+  const statusesOnceTrusted = (): ReadonlyMap<number, BlockStatus | undefined> => {
+    const held = currentPass
+    currentPass = undefined
+    decidingAsTrusted = true
+    try {
+      return inOnePass(() => new Map(slots.map((slot) => [slot.index, statusOf(slot)])))
+    } finally {
+      decidingAsTrusted = false
+      currentPass = held
     }
   }
 
@@ -3745,7 +3762,7 @@ const openSession = Effect.fnUntraced(function* (
         ),
     )
     return [
-      ...(trust._tag === "Trusted" ? [] : [{ _tag: "Untrusted" as const }]),
+      ...(trust._tag === "Trusted" || decidingAsTrusted ? [] : [{ _tag: "Untrusted" as const }]),
       ...waiting,
       ...emptyInputsOf(slot),
       ...tenants,
@@ -4848,6 +4865,8 @@ const openSession = Effect.fnUntraced(function* (
         : [{ _tag: "WaitingFor" as const, block: waiting, capability: "run" as const }]),
     ]
     if (Arr.isReadonlyArrayNonEmpty(by)) return { _tag: "Blocked", by }
+    if (decidingAsTrusted && credentials.comesBack(slot.index))
+      return { _tag: "Done", outcome: "success" }
     const state = credentials.shown(slot.index, credentials.stateOf(slot.index))
     if (state !== undefined) return credentialStatus(state)
     const request = credentialRequestOf(slot)

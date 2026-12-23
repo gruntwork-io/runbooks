@@ -1,4 +1,5 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import type { ReactNode } from "react"
 import { installDom } from "./test-utils/test-dom.ts"
 
 const uninstall = installDom()
@@ -10,6 +11,10 @@ const { flushSync } = await import("react-dom")
 const { AppModal } = await import("./app-modal.tsx")
 const { DialogTitle } = await import("./dialog.tsx")
 const { CommandDialog } = await import("./command.tsx")
+const { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } =
+  await import("./dropdown-menu.tsx")
+const { Popover, PopoverContent, PopoverTrigger } = await import("./popover.tsx")
+const { KEEPS_FOCUS, setOpeners } = await import("./openers.ts")
 afterEach(cleanup)
 
 const BACKDROP = "modal-backdrop"
@@ -147,6 +152,25 @@ describe("the window's dialog", () => {
     }
   })
 
+  it.each([
+    ["a menu", { role: "menu" }],
+    ["what says that it keeps it", KEEPS_FOCUS],
+  ])("closes when %s takes focus, and leaves focus there", async (_, attributes) => {
+    await opened(
+      <>
+        <Page />
+        <div {...attributes}>
+          <input aria-label="Taker" />
+        </div>
+      </>,
+    )
+    const taker = screen.getByLabelText("Taker")
+    act(() => taker.focus())
+    expect(dialog()).toBeNull()
+    await settle()
+    expect(document.activeElement).toBe(taker)
+  })
+
   it("gives focus back as onFocusBack says, in place of its opener", async () => {
     let backs = 0
     const user = await opened(<Page onFocusBack={() => backs++} />)
@@ -262,6 +286,101 @@ describe("a dialog opened over another", () => {
     await user.keyboard("{Escape}")
     await settle()
     expect(document.activeElement?.textContent).toBe("Over First")
+  })
+})
+
+const HOLDERS = {
+  "a menu": (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger>Holder</DropdownMenuTrigger>
+      <DropdownMenuContent>
+        <DropdownMenuItem>Inside</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  ),
+  "a popover": (
+    <Popover>
+      <PopoverTrigger>Holder</PopoverTrigger>
+      <PopoverContent>
+        <input aria-label="Inside" />
+      </PopoverContent>
+    </Popover>
+  ),
+}
+
+function Over({ holder }: { readonly holder: ReactNode }) {
+  const [shown, setShown] = useState<ReadonlyArray<string>>([])
+  const close = (name: string) => setShown((all) => all.filter((each) => each !== name))
+  return (
+    <div onKeyDown={({ key }) => key === "F2" && setShown((all) => [...all, "Top"])}>
+      <button type="button" onClick={() => setShown(["Under"])}>
+        Open
+      </button>
+      {holder}
+      {["Under", "Top"].map((name) => (
+        <AppModal
+          key={name}
+          open={shown.includes(name)}
+          onClose={() => close(name)}
+          aria-describedby={undefined}
+          showCloseButton={false}
+        >
+          <DialogTitle>{name}</DialogTitle>
+          {name === "Under" ? holder : <button type="button">In it</button>}
+        </AppModal>
+      ))}
+    </div>
+  )
+}
+
+describe("a dialog opened over what closes with it", () => {
+  const holderIn = (box: Element) =>
+    [...box.querySelectorAll("button")].find((each) => each.textContent === "Holder")!
+  const topOpenedAndClosed = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.keyboard("{F2}")
+    await settle()
+    expect(screen.getByRole("dialog", { name: "Top" }).contains(document.activeElement)).toBe(true)
+    await user.keyboard("{Escape}")
+    await settle()
+    expect(screen.queryByRole("dialog", { name: "Top" })).toBeNull()
+  }
+
+  it.each(Object.entries(HOLDERS))("gives the focus to the button of %s", async (_, holder) => {
+    render(<Over holder={holder} />)
+    const user = userEvent.setup()
+    await user.click(button("Holder"))
+    act(() => (screen.queryByRole("menuitem") ?? screen.getByLabelText("Inside")).focus())
+    await topOpenedAndClosed(user)
+    expect(document.activeElement).toBe(button("Holder"))
+  })
+
+  it.each(Object.entries(HOLDERS))(
+    "gives the focus to what the dialog that held the button of %s was opened from, as that dialog has closed too",
+    async (_, holder) => {
+      render(<Over holder={holder} />)
+      const user = userEvent.setup()
+      await user.click(button("Open"))
+      await user.click(holderIn(screen.getByRole("dialog", { name: "Under" })))
+      act(() => (screen.queryByRole("menuitem") ?? screen.getByLabelText("Inside")).focus())
+      await topOpenedAndClosed(user)
+      expect(screen.queryByRole("dialog", { name: "Under" })).toBeNull()
+      expect(document.activeElement).toBe(button("Open"))
+    },
+  )
+
+  it("gives the focus to what a box without a button of its own says", async () => {
+    function Box() {
+      const [shown, setShown] = useState(true)
+      return shown ? (
+        <div ref={(box) => void (box && setOpeners(box, () => [button("Open")]))}>
+          <input aria-label="Inside" onBlur={() => setShown(false)} />
+        </div>
+      ) : null
+    }
+    render(<Over holder={<Box />} />)
+    act(() => screen.getByLabelText("Inside").focus())
+    await topOpenedAndClosed(userEvent.setup())
+    expect(document.activeElement).toBe(button("Open"))
   })
 })
 

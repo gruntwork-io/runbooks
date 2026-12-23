@@ -6,6 +6,7 @@ import {
   Clock,
   FileCode,
   Hash,
+  List,
   ListChecks,
   type LucideIcon,
   Monitor,
@@ -29,10 +30,12 @@ import {
   type SettingsChange,
 } from "@runbooks/core/protocol"
 import type { Pages } from "../blockLink.tsx"
+import type { Contents } from "../contents/rows.ts"
 import { filesCommands, type GeneratedFilesShown } from "../files/commands.ts"
 import { find, findInPage } from "../find/commands.ts"
 import { logsCommands, type SessionLogs } from "../logs/commands.ts"
 import type { PageMoves } from "../pages.tsx"
+import type { Destination } from "../step.ts"
 import type { SessionRequests } from "../sessions/requests.ts"
 import { sessionCommands } from "../sessions/windowCommands.ts"
 import { sendAppCommand, systemCommands } from "../system/commands.ts"
@@ -109,6 +112,8 @@ export interface Navigation {
   readonly jump: (section: Section) => void
   readonly pages: PageMoves | undefined
   readonly showHidden: Pages["show"]
+  /** Where a block is, to land on it. */
+  readonly blockAt?: (index: number) => Destination
 }
 
 export interface Published {
@@ -118,6 +123,7 @@ export interface Published {
   readonly trust: SessionTrust | undefined
   readonly nextStep: { readonly run: (byShortcut: boolean) => void } | undefined
   readonly sessionFolder: string | undefined
+  readonly contents: Contents | undefined
 }
 
 export interface CommandWindow extends Published {
@@ -128,6 +134,7 @@ export interface CommandWindow extends Published {
   readonly setPalette: (open: boolean) => void
   readonly togglePalette: () => void
   readonly openMenu: () => void
+  readonly showContents: () => void
   readonly setOpenFromUrl: (open: boolean) => void
   readonly openInBrowser: (url: string) => void
   readonly sessions: SessionRequests
@@ -278,6 +285,22 @@ const nextStepCommands: CommandSource = ({ nextStep }) =>
         },
       ]
 
+const contentsCommands: CommandSource = ({ contents, showContents }) =>
+  contents === undefined
+    ? []
+    : [
+        {
+          _tag: "Action",
+          id: "showContents",
+          group: "Navigate",
+          label: "Show Contents",
+          icon: List,
+          keywords: ["table of contents", "outline"],
+          shortcut: shortcutOf("B"),
+          run: showContents,
+        },
+      ]
+
 const findCommands: CommandSource = ({ navigation }) => {
   const runbookOpen = navigation !== undefined
   const moves = (["next", "previous"] as const).map((action): Action => ({
@@ -422,6 +445,7 @@ export const COMMAND_SOURCES: ReadonlyArray<CommandSource> = [
   systemCommands,
   nextStepCommands,
   navigationCommands,
+  contentsCommands,
   findCommands,
   filesCommands,
   logsCommands,

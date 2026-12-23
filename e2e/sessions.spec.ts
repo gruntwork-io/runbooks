@@ -555,7 +555,7 @@ test.describe("Saved sessions", () => {
       const notice = block.getByRole("region", { name: "This repository is on feature, not main" })
       await expect(notice).toBeVisible({ timeout: 30_000 })
       await expect(notice).toContainText(
-        "It was on main when this session was last saved. Run git checkout main in the repository, or clone again.",
+        "When last saved, this session had checked out main. Run git checkout main in the repository, or clone again.",
       )
       await expect(block.locator(".block-status")).toHaveText("Done")
       await expect(
@@ -968,7 +968,7 @@ test.describe("Saved sessions", () => {
         second.page.getByText(`Resumed session ${finishedName}`, { exact: true }),
       ).toBeVisible()
       await expect(second.page.locator(".session-notice")).toContainText(
-        /Last used .+\. 2 of 4 steps done\. You finished this runbook .+\. Next time you open it, it starts a new session\./,
+        /Last used .+\. 2 of 4 steps done\. You finished this runbook .+\. Next time you open the runbook, it won't come back to this session\./,
       )
       const finish = finishBlock(second.page)
       await expect(finish.locator(".block-status")).toHaveText("Done")
@@ -1166,6 +1166,57 @@ test.describe("Saved sessions", () => {
         )
         .map((element) => element.className),
     )
+
+  test("a launch to the start screen decrypts no saved session before its window has been shown", async ({
+    launch,
+  }) => {
+    const service = folderOf("new-service-launch", LAUNCH_RUNBOOK)
+    const launchApp = launcher(launch)
+    const first = await launchApp(terminalDir("project"), [service])
+    try {
+      await expectRunbook(first.page, "Steps")
+      await clickMenuItem(first.app, ["File", "Close Runbook"])
+      await expect(first.page.getByRole("region", { name: "Recent sessions" })).toBeVisible()
+    } finally {
+      await first.app.close()
+    }
+    fs.renameSync(service, `${service}-moved`)
+
+    const second = await launch({
+      defaultUserData: { env: { RUNBOOKS_TEST_TRASH_DIR: trashDir, ...INSECURE_SESSION_KEY } },
+      args: [`--user-data-dir=${userDataDir}`],
+      cwd: terminalDir("project"),
+      beforeStart: (app) =>
+        runInMain(
+          app,
+          ({ BrowserWindow, safeStorage }) => {
+            const drawn: boolean[] = []
+            Object.assign(globalThis, { windowShownAtDecrypt: drawn })
+            const decrypt = safeStorage.decryptString.bind(safeStorage)
+            safeStorage.decryptString = (saved) => {
+              drawn.push(BrowserWindow.getAllWindows().some((window) => window.isVisible()))
+              return decrypt(saved)
+            }
+          },
+          undefined,
+        ),
+    })
+    try {
+      await expect(
+        second.page.getByRole("region", { name: "Open a runbook to get started." }),
+      ).toBeVisible()
+      const shownAtDecrypt = () =>
+        readFromMain(
+          second.app,
+          () => Reflect.get(globalThis, "windowShownAtDecrypt") as boolean[],
+          undefined,
+        )
+      await expect.poll(async () => (await shownAtDecrypt()).length).toBeGreaterThan(0)
+      expect(await shownAtDecrypt()).not.toContain(false)
+    } finally {
+      await second.app.close()
+    }
+  })
 
   test("Switch Session says each runbook's title and how far each session is, also after a restart, and filters by them", async ({
     launch,

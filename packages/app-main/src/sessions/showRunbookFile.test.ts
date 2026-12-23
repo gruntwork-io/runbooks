@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Effect, Layer, Schema, type Scope } from "effect"
@@ -49,9 +49,9 @@ const withEngine = <A>(
     ),
   )
 
-const openedSession = (client: EngineClient) =>
+const openedSession = (client: EngineClient, at = runbook) =>
   Effect.gen(function* () {
-    const opened = yield* client.OpenSession({ path: runbook })
+    const opened = yield* client.OpenSession({ path: at })
     if (opened._tag !== "Opened") throw new Error("The runbook did not open.")
     return opened.session.session
   })
@@ -72,6 +72,23 @@ describe("ShowRunbookFile", () => {
     expect(shown).toEqual([runbook])
     expect(opened).toEqual([])
     expect(trust).toEqual({ before: false, after: false })
+  })
+
+  it("shows the link a runbook was opened by, not the file or the folder it leads to", async () => {
+    const linkedFile = path.join(folder, "linked.mdx")
+    symlinkSync(runbook, linkedFile)
+    symlinkSync(path.dirname(runbook), path.join(folder, "linked"))
+    const inLinkedFolder = path.join(folder, "linked", "runbook.mdx")
+    for (const link of [linkedFile, inLinkedFolder]) {
+      const { shown, opened, opener } = recording()
+      await withEngine({ folderOpener: opener }, (person) =>
+        Effect.gen(function* () {
+          yield* person.ShowRunbookFile({ session: yield* openedSession(person, link) })
+        }),
+      )
+      expect(shown).toEqual([link])
+      expect(opened).toEqual([])
+    }
   })
 
   it("shows it in instruction mode too", async () => {

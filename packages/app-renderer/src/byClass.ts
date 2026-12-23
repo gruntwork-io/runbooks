@@ -90,6 +90,22 @@ export function pageOf(block: DocumentBlock): Page | undefined {
   }
 }
 
+/** Whether a heading inside the block is the runbook's own, not a part of a step. */
+export function holdsSections(block: DocumentBlock): boolean {
+  switch (block.class) {
+    case "display":
+      return true
+    case "form":
+    case "task":
+    case "credential":
+      return false
+    default: {
+      const unhandled: never = block
+      throw new Error(`The window has no sections of ${JSON.stringify(unhandled)}.`)
+    }
+  }
+}
+
 export function viewDataDoesOf(block: Configured): string | undefined {
   switch (block.class) {
     case "display":

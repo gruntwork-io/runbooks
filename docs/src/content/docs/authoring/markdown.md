@@ -62,6 +62,31 @@ A tick you make on a task-list item is saved with the [session](/commands/sessio
 [Link with title](https://example.com "Title text")
 ```
 
+### Links inside the runbook
+
+To link to another place in the runbook, write `#` and its name:
+
+```markdown
+If it fails, follow the [Rollback plan](#rollback-plan).
+Go back to [the change](#open-change).
+```
+
+- **A heading:** its text in lower case, with hyphens for spaces, as on GitHub. Hyphens and underscores in the heading stay, and other punctuation goes. "Run create_key" is `#run-create_key`, and "What's new & why?" is `#whats-new--why`. If the same heading comes again, the second is `#check-it-1` and the third `#check-it-2`, counted through the whole runbook, other chapters and hidden parts included.
+- **A step:** its `id`, such as `#open-change`.
+- **A chapter:** its `id`, or its title written like a heading's. If the title shows a value, such as `Deploy {{ .inputs.AppName }}`, give the chapter an `id` and link to that: the title's name comes from what you wrote, not from what shows.
+- **The top of the page:** `#top`.
+
+A link to another chapter opens that chapter. If a heading and an `id` have the same name, the link goes to the heading. To go to the block instead, write `#runbook-block-` and its `id`, such as `#runbook-block-deploy`. If a heading or a block is inside a step and isn't on the page yet, such as in a `<Finish>` before it is done, the link goes to the step.
+
+An `id` or `name` on an HTML element, such as `<a id="rollback">`, isn't a place you can link to, though it is on GitHub.
+
+If two parts that show at different times have the same heading, such as one [ShowWhen](/authoring/blocks/showwhen/) for GitHub and one for GitLab, give the headings different words, and link to each inside its own part. With the same words, `#create-the-token` always means the first one, even while only the second shows.
+
+A link that can't go anywhere shows as plain text:
+
+- "Rollback plan (#rollbck-plan)": nothing in the runbook has that name. Look for these when you check your runbook: `runbooks validate` doesn't report them.
+- "Rollback plan (not shown right now)": the place is in a part that a condition hides, such as a `<ShowWhen>`. It becomes a link when that part shows.
+
 ### Autolinks
 
 URLs and email addresses are automatically converted to clickable links:

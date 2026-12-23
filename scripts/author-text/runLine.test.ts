@@ -231,10 +231,10 @@ describe("how a run went, in the window", () => {
               '[aria-live], [role="status"], [role="alert"], [role="log"]',
             ),
           )
-        const counter = () =>
-          globalThis.document.querySelector('[data-testid="runbook-progress-count"]')
-        yield* until(() => counter() !== null)
-        fireEvent.click(counter()!)
+        const nextStep = () =>
+          globalThis.document.querySelector('[aria-label="Go to next step: Tools first"]')
+        yield* until(() => nextStep() !== null)
+        fireEvent.click(nextStep()!)
         const atStep = () =>
           regions().some((region) => region.textContent?.startsWith("At step 1 of 2") === true)
         yield* until(atStep)

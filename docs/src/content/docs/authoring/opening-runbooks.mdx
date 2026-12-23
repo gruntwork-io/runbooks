@@ -34,6 +34,7 @@ The trust notice, "Make sure you trust this runbook", stands above the runbook's
 
 | The notice says a runbook can | Blocks |
 |-------------------------------|--------|
+| look for sign-ins already on this computer, and use them | The sign-in blocks, unless `detectCredentials` is `false` or names only another block's outputs |
 | run commands and scripts on this computer | `<Command>`, `<Check>`, `<Finish>`, `<Prerequisites>`, `<GitClone>`, `<GitPullRequest>` |
 | create and change files | `<Template>`, and `<TemplateInline>` with `generateFile` |
 | clone and change git repositories | `<GitClone>`, `<GitPullRequest>` |
@@ -43,12 +44,19 @@ The trust notice, "Make sure you trust this runbook", stands above the runbook's
 | list folders in the runbook's folder, or in a repository it uses | `<DirPicker>` |
 | fill in a template from the runbook and show the result | `<TemplateInline>`, with or without `generateFile` |
 
-Each of these stands in the notice once, however many blocks can do it, with the number of steps that can, such as "run commands and scripts on this computer (11 steps)". The six effects come first, in the table's order, then the rest. The notice names no tag, `id` or `title`.
+Each of these stands in the notice once, however many blocks can do it, with the number of steps that can, such as "run commands and scripts on this computer (11 steps)". The look for sign-ins comes first and then the six effects, in the table's order, then the rest. The notice names no tag, `id` or `title`.
 
 - **Every step counts, hidden or not.** A step that a [`showWhen`](/authoring/blocks/showwhen/) hides for now is counted too, and the notice says how many are hidden: "(6 steps, 2 hidden for now)", "(3 steps, all hidden for now)" or "(1 step, hidden for now)".
 - **An ability has no number when a block that isn't a step has it too**, such as a `<TemplateInline>` that only shows its file.
 - **A choice that does more than its block** is an ability of its own, with its name: "push changes to remote repositories if you choose Create default branch (1 step)".
 - **A block with a configuration error isn't counted**, as it can't run.
+
+A sign-in block looks for a login once you trust the runbook, in the places its `detectCredentials` lists or, without it, its default ones, such as the environment, `gh`, `glab`, `az login` or Google's Application Default Credentials. What it does with a login it finds depends on the block:
+
+- **It uses it at once** when the block pins where it signs in: `<GitHubAuth>`, `<GitLabAuth>` and a `<GitAuth>` with a host or `hideProviderSelect`, an `<AwsAuth>` with both `ssoAccountId` and `ssoRoleName`, an `<AzureAuth>` with `tenantId` or `subscriptionId`, and a `<GoogleAuth>` with `project`.
+- **It shows it and waits for you to choose Use this login** otherwise. Until then, no block gets it.
+
+`<GitClone>` and `<GitPullRequest>` can use what is on this computer too, and the notice doesn't say so. They do it only when the step runs: with no sign-in block, they send a GitHub or GitLab token from the environment to the host it is for, and for an SSH URL git uses your SSH keys.
 
 A runbook whose steps declare none of the six effects says "None of its steps says that it changes this computer or uses the network." Below the list, the notice says: "Trust it only if you trust its author and have reviewed its code. This window doesn't show everything a runbook can run or write, so read the runbook's own files too." For a runbook opened from a URL it adds: "This is a downloaded copy. Runbooks deletes it when it quits."
 

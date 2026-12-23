@@ -368,15 +368,16 @@ describe("the introduction of a runbook with chapters", () => {
       navigation()
         .sections()
         .map((section) => section.text),
-    ).toEqual(["Launch it", "Who to ask", "Build"])
+    ).toEqual(["Launch it", "Shut away", "Who to ask", "Build"])
 
     const asked = await scrolls(() =>
       act(() => {
-        navigation().jump(navigation().sections()[1]!)
+        navigation().jump(navigation().sections()[2]!)
       }),
     )
     expect(folded()).toEqual([false, false])
-    expect(asked).toEqual(["Who to ask"])
+    // As the introduction unfolds, and again by the landing.
+    expect(asked).toEqual(["Who to ask", "Who to ask"])
     expect(screen.getByText("Part 2 of 2")).toBeDefined()
   })
 
@@ -387,7 +388,8 @@ describe("the introduction of a runbook with chapters", () => {
       fireEvent.click(screen.getByRole("link", { name: "Ask again" }))
     })
     expect(folded()).toEqual([false, false])
-    expect(asked).toEqual(["Who to ask"])
+    // As the introduction unfolds, and again by the landing.
+    expect(asked).toEqual(["Who to ask", "Who to ask"])
     expect(screen.getByText("Part 2 of 2")).toBeDefined()
   })
 

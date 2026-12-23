@@ -127,6 +127,7 @@ test.describe("the window's title bar", () => {
       header: "drag",
       controls: [
         "Walk the document: no-drag",
+        "0 of 1 step done. Show contents: no-drag",
         expect.stringMatching(/^Session [a-z-]+: no-drag$/),
         "Next step: go to the trust notice: no-drag",
         "Show files: no-drag",

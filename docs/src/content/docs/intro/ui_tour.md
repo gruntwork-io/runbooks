@@ -41,7 +41,7 @@ Find doesn't search logs, outputs and source code that are closed, form fields, 
 :::
 
 :::tip[Command palette]
-Press **Cmd+K** on macOS, or **Ctrl+K** on Windows and Linux, to open the command palette, then type to filter. It holds everything in the **Menu**, and more: open, reload or close a runbook, switch, rename or start a session, show the generated files, download logs, switch the theme, [instruction mode](/intro/instruction-mode/), **Auto-accept** or what the block does with a file you changed, open the docs, and copy the app's version for a bug report. **Jump to section** lists the runbook's headings, so you can move to any part of a long runbook without scrolling, and typing a heading's name offers it directly. In a runbook split into [chapters](/authoring/blocks/chapter/), **Go to chapter** lists its chapters the same way. Whatever you type, the last row is **Find "…" in runbook**, which opens the find bar on that text. Press **Backspace** in an empty search to go back to the commands, and **Esc** to close.
+Press **Cmd+K** on macOS, or **Ctrl+K** on Windows and Linux, to open the command palette, then type to filter. It holds everything in the **Menu**, and more: open, reload or close a runbook, switch, rename or start a session, show the generated files, download logs, switch the theme, [instruction mode](/intro/instruction-mode/), **Auto-accept** or what the block does with a file you changed, open the docs, and copy the app's version for a bug report. **Jump to section** lists the runbook's headings, those in notes, conditional parts that show and closed `<details>` too, so you can move to any part of a long runbook without scrolling, and typing a heading's name offers it directly. In a runbook split into [chapters](/authoring/blocks/chapter/), **Go to chapter** lists its chapters the same way. Whatever you type, the last row is **Find "…" in runbook**, which opens the find bar on that text. Press **Backspace** in an empty search to go back to the commands, and **Esc** to close.
 :::
 
 :::tip[Zoom]
@@ -49,7 +49,7 @@ Press **Cmd** and **+** or **-** on macOS, or **Ctrl** and **+** or **-** on Win
 :::
 
 :::tip[Progress]
-The bar along the bottom of the title bar fills in as you work through the runbook, and the count beside the runbook's name says how many of its steps are done. Each block you act on is a step, such as a Check that passed or an account you signed in to. **Next step**, or **Cmd+J** on macOS and **Ctrl+J** on Windows and Linux, goes to the first step you can do now, and steps that failed or can't run are named beside the count. See [Progress](/authoring/blocks/#progress) for when each block counts as done.
+The bar along the bottom of the title bar fills in as you work through the runbook, and the count beside the runbook's name says how many of its steps are done. Click the count, or press **Cmd+B** on macOS and **Ctrl+B** on Windows and Linux, to open **Contents**. Each block you act on is a step, such as a Check that passed or an account you signed in to. **Next step**, or **Cmd+J** on macOS and **Ctrl+J** on Windows and Linux, goes to the first step you can do now, and steps that failed or can't run are named beside the count. See [Progress](/authoring/blocks/#progress) for when each block counts as done.
 :::
 
 ![Runbooks Example Screenshot 2](../../../assets/screenshots/intro/runbooks-example-2.webp)

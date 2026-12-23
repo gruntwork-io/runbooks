@@ -20,14 +20,20 @@ export type GeneratedRead =
 export interface GeneratedCounts {
   readonly files: number
   readonly unreviewed: number
+  /** The folder holds more files than were read. */
+  readonly more?: true
 }
 
 /** What is there, or what was as of the last good read. */
 export const countsOf = (read: GeneratedRead): GeneratedCounts | undefined => {
   if (read._tag === "Failed") return read.had
   if (read._tag !== "Read" || read.generated.files.length === 0) return undefined
-  const { files } = read.generated
-  return { files: files.length, unreviewed: files.filter(({ review }) => review).length }
+  const { files, truncated } = read.generated
+  return {
+    files: files.length,
+    unreviewed: files.filter(({ review }) => review).length,
+    ...(truncated === true ? { more: true } : {}),
+  }
 }
 
 export const holdsFiles = (read: GeneratedRead): boolean => countsOf(read) !== undefined
@@ -49,7 +55,8 @@ const sameRead = (shown: GeneratedRead, next: GeneratedRead): boolean => {
     next._tag === "Failed" &&
     shown.message === next.message &&
     shown.had?.files === next.had?.files &&
-    shown.had?.unreviewed === next.had?.unreviewed
+    shown.had?.unreviewed === next.had?.unreviewed &&
+    shown.had?.more === next.had?.more
   )
 }
 

@@ -71,7 +71,11 @@
     min-width: min-content;
   }
   .title-bar-right {
-    @apply ml-auto flex flex-none items-center gap-2.5;
+    @apply relative ml-auto flex flex-none items-center gap-2.5;
+  }
+  /* Over the Menu, where the contents list opens when its own buttons aren't drawn. */
+  .contents-anchor {
+    @apply pointer-events-none absolute inset-y-0 -right-2 w-8 opacity-0;
   }
   .app-logo {
     @apply mr-3 h-8 w-auto flex-none text-[#160C56] dark:text-white;
@@ -108,6 +112,15 @@
   }
   .progress-count > svg {
     @apply size-3.5;
+  }
+  .header-contents {
+    @apply cursor-pointer rounded-md transition-colors hover:bg-accent;
+  }
+  .header-contents[aria-expanded="true"] {
+    @apply bg-accent;
+  }
+  .progress-count > .progress-count-arrow {
+    @apply size-3 text-muted-foreground;
   }
   .progress-spinner {
     @apply animate-spin text-info motion-reduce:animate-none;
@@ -198,6 +211,7 @@
   }
   @container bar (width < 820px) {
     .progress-count-long,
+    .header-contents-word,
     .header-menu-word,
     .header-menu-caret {
       display: none;
@@ -704,6 +718,23 @@
     --under-page-bar: calc(var(--page-bar) + 0.5rem);
     scroll-padding-top: var(--under-page-bar);
   }
+  .app-main:has(> .runbook):not(:has(> .runbook > .page-bar)) {
+    scroll-padding-top: 0.5rem;
+  }
+  /* Room beside the words, so the ring and the flash drawn inside the edge don't cover them. */
+  .runbook-body :is(h1, h2, h3, h4, h5, h6):focus {
+    margin-inline: -0.375rem;
+    padding-inline: 0.375rem;
+    outline: none;
+  }
+  .runbook-body :is(h1, h2, h3, h4, h5, h6):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+  /* The smaller headings have no padding below, where the edge would cross their descenders. */
+  .runbook-body :is(h3, h4, h5, h6):focus-visible {
+    outline-offset: -1px;
+  }
   .page-bar {
     position: sticky;
     top: calc(var(--spacing) * -3);
@@ -759,33 +790,8 @@
   .runbook-intro-end {
     @apply mb-4 border-t border-border;
   }
-  .page-contents-menu {
-    @apply w-80 max-w-[calc(100vw-2rem)];
-  }
-  .page-contents-item {
-    @apply gap-3;
-  }
-  .page-contents-item[aria-current="page"] {
-    @apply bg-accent/60 font-medium;
-  }
-  .page-number,
-  .page-done {
-    @apply flex w-4 shrink-0 justify-center text-center tabular-nums;
-  }
-  .page-number {
-    @apply text-xs text-muted-foreground;
-  }
-  .page-done > svg {
-    @apply text-success;
-  }
-  .page-name {
-    @apply min-w-0 flex-1 truncate;
-  }
-  .page-steps {
-    @apply text-xs text-muted-foreground tabular-nums;
-  }
-  .page-contents-item[data-done] .page-steps {
-    @apply text-success-muted-foreground;
+  .page-contents[aria-expanded="true"] {
+    @apply bg-accent;
   }
   .page-links {
     @apply mt-10 mb-10 flex gap-3 border-t border-border pt-6;
@@ -2565,4 +2571,98 @@
   .sessions-reset-problem > p {
     @apply min-w-0 flex-1;
   }
+}
+
+/* Outside the layers, over what the kit's menu item gives its rows. */
+.contents-menu {
+  width: 21.25rem;
+  max-width: calc(100vw - 1rem);
+  padding: 0.375rem;
+}
+.contents-row {
+  position: relative;
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.1875rem 0.5rem;
+  border-radius: 0.25rem;
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+  text-align: left;
+  cursor: pointer;
+  color: var(--foreground);
+}
+.contents-row[data-kind="chapter"] {
+  padding-block: 0.3125rem;
+  font-weight: 600;
+}
+.contents-row[data-kind="chapter"]:not(:first-child) {
+  margin-top: 0.25rem;
+}
+.contents-row[data-kind="section"] {
+  padding-left: 2rem;
+  color: var(--muted-foreground);
+}
+.contents-row[data-kind="section"][data-deep] {
+  padding-left: 2.75rem;
+}
+.contents-row[data-kind="step"] {
+  padding-left: 2rem;
+}
+.contents-row[data-outside] {
+  padding-left: 0.5rem;
+}
+.contents-row[data-outside][data-deep] {
+  padding-left: 1.25rem;
+}
+.contents-row[data-state-mark="waiting"] {
+  color: var(--muted-foreground);
+}
+.contents-row[data-here] {
+  background: var(--accent);
+}
+.contents-row[data-here=""] {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  box-shadow: inset 2px 0 0 var(--info);
+}
+.contents-row:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.contents-title {
+  @apply line-clamp-2 min-w-0 flex-1 wrap-anywhere;
+}
+.contents-number {
+  @apply flex w-4 flex-none justify-center text-center font-medium text-muted-foreground tabular-nums;
+}
+.contents-number > .contents-tick {
+  @apply my-0.5 text-success-muted-foreground;
+}
+.contents-row > .contents-mark {
+  @apply mx-px my-0.5 text-muted-foreground;
+}
+.contents-row > .contents-mark[data-mark="done"] {
+  @apply text-success-muted-foreground;
+}
+.contents-row > .contents-mark[data-mark="warnings"] {
+  @apply text-warning-foreground;
+}
+.contents-row > .contents-mark[data-mark="running"] {
+  @apply animate-spin text-info motion-reduce:animate-none;
+}
+.contents-row > .contents-mark[data-mark="failed"],
+.contents-row > .contents-mark[data-mark="cantRun"] {
+  @apply text-destructive;
+}
+.contents-tally {
+  @apply flex-none text-xs font-normal text-muted-foreground tabular-nums;
+}
+.contents-tally[data-done] {
+  @apply text-success-muted-foreground;
+}
+.contents-next {
+  @apply flex-none rounded px-1.5 text-xs font-semibold text-panel-info;
+  background: color-mix(in oklab, var(--info) 12%, transparent);
 }

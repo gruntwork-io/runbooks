@@ -80,6 +80,17 @@ const BLOCKS = [
     step: true,
     effects: ["process"],
   })),
+  {
+    _tag: "Configured",
+    index: 8,
+    tag: "Note",
+    block: "Note",
+    class: "display",
+    span: SPAN,
+    step: false,
+    effects: [],
+    props: {},
+  },
 ]
 const [first, second, third, fourth, outside] = [3, 4, 5, 6, 7].map((index) => at(index))
 
@@ -91,7 +102,7 @@ const documentOf = (...children: TreeNode[]) =>
     warnings: [],
   })
 
-const intro = [heading("Welcome"), { type: "link", url: "#nowhere", children: [text("Elsewhere")] }]
+const intro = [heading("Welcome"), { type: "link", url: "#welcome", children: [text("Elsewhere")] }]
 const after = [heading("Notes"), heading("Notes"), outside!]
 const chapterOne = at(0, first!, heading("Notes"), heading("Notes"), second!)
 const chapterTwo = at(1, heading("Rollback plan"), third!)
@@ -177,7 +188,7 @@ Object.assign(prototype, {
     moveTo(offsetOf(this) - (pane.querySelector(".page-bar") === null ? 0 : BAR + 8))
   },
   checkVisibility(this: Element) {
-    return !covered && this.closest("[hidden]") === null
+    return !covered && this.closest("[hidden], details:not([open]) > :not(summary)") === null
   },
 })
 afterAll(() => void Object.assign(prototype, own))
@@ -467,6 +478,41 @@ describe("what changed meanwhile", () => {
       place: inChapter(titled("Rollback plan"), 2),
     })
     expect([chapter(), scrollTop, focused()]).toEqual(["Part 2", under(CHAPTER), "1"])
+  })
+
+  const parted = documentOf(at(8, heading("In the part")), first!)
+  const inPart = inChapter(titled("In the part"))
+  const hiddenPart = new Map<number, ShownView>([[8, { index: 8, hidden: true }]])
+
+  it("comes back to a heading in a part once the session says that the part shows", () => {
+    offsets.set("runbook-section-part-0", 700)
+    const change = open({ document: parted, place: inPart, live: {} })
+    expect([scrollTop, focused()]).toEqual([0, undefined])
+    change({ trust: trusted, shown: new Map() })
+    expect([scrollTop, focused()]).toEqual([700 - 8, "runbook-section-part-0"])
+    expect(leave()).toEqual(inPart)
+  })
+
+  it("gives the page's top for a heading in a part that is hidden now", () => {
+    offsets.set("runbook-section-part-0", 700)
+    open({ document: parted, place: inPart, live: { trust: trusted, shown: hiddenPart } })
+    expect([scrollTop, focused()]).toEqual([0, undefined])
+  })
+
+  it("opens a closed <details> around the heading it comes back to", () => {
+    const folded = documentOf(
+      {
+        type: "mdxJsxFlowElement",
+        name: "details",
+        props: {},
+        children: [heading("Folded away")],
+      },
+      first!,
+    )
+    offsets.set("runbook-section-0", 700)
+    open({ document: folded, place: inChapter(titled("Folded away")) })
+    expect(pane.querySelector("details")?.open).toBe(true)
+    expect([scrollTop, focused()]).toEqual([700 - 8, "runbook-section-0"])
   })
 
   it("gives the page's top when the chapters are gone altogether", () => {

@@ -85,7 +85,7 @@ export function FileCard({
                 onClick={onDismiss}
               >
                 <span title="Mark as reviewed. Stops highlighting these changes.">
-                  <CheckIcon aria-hidden />
+                  <CheckIcon aria-hidden className="size-3" />
                 </span>
                 <span className="files-mark-word">Mark as reviewed</span>
               </button>
