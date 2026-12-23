@@ -5,7 +5,7 @@ import {
   DEFAULT_VERSION_ARGS,
   listTexts,
   textKey,
-  type ToolList,
+  ToolList,
   ToolListYaml,
   toolOutputKey,
   toolOutputs,
@@ -263,6 +263,33 @@ describe("a tool list that cannot be read", () => {
       ["tools.0.anyOf.0.optional", expect.stringContaining("set `optional` on its `anyOf` list")],
       ["tools.0.anyOf.1", expect.stringContaining("They can't be nested")],
     ])
+  })
+})
+
+describe("a tool list's schema, without the YAML reader", () => {
+  const named = (name: string) => ({ name, optional: false })
+  const one = (tool: object) => ({ requirements: [{ _tag: "Tool", tool }] })
+  const decodes = (list: unknown) => Result.isSuccess(Schema.decodeUnknownResult(ToolList)(list))
+
+  it.each([
+    ["no requirement", { requirements: [] }],
+    [
+      "an anyOf list of one tool",
+      { requirements: [{ _tag: "AnyOf", tools: [named("gh")], optional: false }] },
+    ],
+    ["a version and no version arguments", one({ ...named("tofu"), version: ">= 1.6" })],
+  ])("refuses a list with %s", (_name, list) => {
+    expect(decodes(list)).toBe(false)
+  })
+
+  it("takes the least of each: one requirement, two tools in an anyOf list, a version with its arguments", () => {
+    expect(
+      [
+        one(named("git")),
+        { requirements: [{ _tag: "AnyOf", tools: [named("gh"), named("glab")], optional: false }] },
+        one({ ...named("tofu"), version: ">= 1.6", versionArgs: ["--version"] }),
+      ].map(decodes),
+    ).toEqual([true, true, true])
   })
 })
 
