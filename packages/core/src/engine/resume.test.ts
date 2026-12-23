@@ -2289,6 +2289,31 @@ describe("the saved sessions", () => {
   const opens = engineDo((engine) => engine.listSessions)
   const FINISHING = `${FORM}\n\n<Wrap id="done" />`
 
+  it("lists only the LIMITS.maxSavedSessions used last, and says when there are more", async () => {
+    const on = machine(FORM)
+    const row = (n: number) => ({
+      ...savedRow(`0199a5c2-7e3b-7c4d-9a1f-${String(n).padStart(12, "0")}`, `saved-${n}`),
+      usedAt: Date.now() - n * 1_000,
+    })
+    const read = Effect.map(list, ({ sessions, more }) => ({
+      names: sessions.map(({ name }): string => name),
+      more,
+    }))
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        for (let n = 0; n < LIMITS.maxSavedSessions; n++)
+          yield* Effect.promise(() => putSession(on, row(n)))
+        const full = yield* read
+        yield* Effect.promise(() => putSession(on, row(LIMITS.maxSavedSessions)))
+        return { full, over: yield* read }
+      }),
+    )
+    const names = Array.from({ length: LIMITS.maxSavedSessions }, (_, n) => `saved-${n}`)
+    expect(found.full).toEqual({ names, more: false })
+    expect(found.over).toEqual({ names, more: true })
+  })
+
   it("lists every runbook's, the most recently used first, saying which is open, finished, or has no runbook", async () => {
     const on = machine(FINISHING)
     await putSession(on, {
@@ -5420,7 +5445,6 @@ describe("resuming a credential", () => {
           props: Schema.Struct({ variables: Schema.Array(ToyField) }),
           children: { kind: "yaml", prop: "variables" },
           references: {},
-          runbookFiles: () => [],
           ignoredSettings: () => [],
           effects: [],
           outputs: () => ({}),
@@ -8906,6 +8930,200 @@ describe("a saved sign-in, in a session the app cannot encrypt", () => {
         }),
       ),
     ).toEqual(KEPT_AFTER_CHANGE)
+  })
+
+  describe("a saved login and saved steps, when the act on them may not get to finish", () => {
+    const RUNBOOK_TWO = [
+      FORM,
+      PINNED,
+      '<CloudLogin id="other" account="111" role="Admin" />',
+      DEPLOY,
+    ].join("\n\n")
+    const EVERY = ["cloud:credential", "deploy:run", "form:run", "form:values", "other:credential"]
+    const without = (...gone: ReadonlyArray<string>) => EVERY.filter((row) => !gone.includes(row))
+    const SIGNED_OUT = [":unsaved", ...without("cloud:credential")]
+    const rows = (on: Machine) =>
+      on.database
+        .events()
+        .filter(({ kind }) => kind !== "owned" && kind !== "overview")
+        .map(({ block, kind }) => `${block}:${kind}`)
+        .sort()
+    const signingOutBy = (signOut: NonNullable<ScriptedProvider["signOut"]>) => ({
+      cloud: provider({ signOut }),
+      other: provider(),
+    })
+    const heldSignOut = () => {
+      const asked = Deferred.makeUnsafe<void>()
+      const answered = Deferred.makeUnsafe<void>()
+      return {
+        asked,
+        answered,
+        providers: signingOutBy(
+          Effect.andThen(Deferred.succeed(asked, undefined), Deferred.await(answered)),
+        ),
+      }
+    }
+
+    const savedEarlier = async () => {
+      const on = machine(RUNBOOK_TWO)
+      await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* rb.until("cloud", "Ready")
+          yield* rb.set("form", { region: "eu-west-1", token: "form-SECRET" })
+          yield* rb.run("form")
+          yield* rb.run("deploy")
+          yield* settle
+        }),
+        { providers: { cloud: inEnvironment, other: inEnvironment } },
+      )
+      expect(rows(on)).toEqual(EVERY)
+      return on
+    }
+    const lockedly = <A, E>(
+      on: Machine,
+      providers: Readonly<Record<string, () => ScriptedProvider>>,
+      act: (rb: Rb) => Effect.Effect<A, E, Engine | RunbookReloads | Caller>,
+    ) =>
+      start(
+        on,
+        warned(
+          Effect.gen(function* () {
+            const rb = yield* open
+            yield* rb.trust
+            yield* rb.until("cloud", "Ready")
+            yield* settle
+            const result = yield* act(rb)
+            yield* rb.close
+            return result
+          }),
+        ),
+        { cipher: { available: false }, providers },
+      )
+    const nextStart = (on: Machine) => {
+      on.database.failing.clear()
+      on.files[RUNBOOK] = RUNBOOK_TWO
+      return start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* settle
+          return {
+            cloud: (yield* rb.credential("cloud")).credential?._tag,
+            form: (yield* rb.form("form")).status?._tag,
+            deploy: (yield* rb.task("deploy")).status?._tag,
+          }
+        }),
+        { providers: { cloud: inSavedValues, other: inSavedValues } },
+      )
+    }
+    const save = (rb: Rb, on: Machine, text: string) =>
+      Effect.gen(function* () {
+        const reloads = yield* RunbookReloads
+        on.files[RUNBOOK] = text
+        yield* reloads.reload(rb.view.session, "read")
+        yield* settle
+      })
+
+    it("is signed in on the next start when nobody signed out", async () => {
+      const on = await savedEarlier()
+      await lockedly(on, signingOutBy(Effect.void), () => Effect.void)
+      expect(rows(on)).toEqual(EVERY)
+      expect(await nextStart(on)).toEqual({ cloud: "Ready", form: "Done", deploy: "Done" })
+    })
+
+    it("loses the login as a sign-out starts, while the provider still signs out", async () => {
+      const on = await savedEarlier()
+      const held = heldSignOut()
+      const { result } = await lockedly(on, held.providers, (rb) =>
+        Effect.gen(function* () {
+          yield* Effect.forkChild(rb.act("cloud", { _tag: "SignOut" }))
+          yield* Deferred.await(held.asked)
+          yield* settle
+          return rows(on)
+        }),
+      )
+      expect(result).toEqual(SIGNED_OUT)
+      expect(rows(on)).toEqual(SIGNED_OUT)
+      expect((await nextStart(on)).cloud).toBe("SignedOut")
+    })
+
+    it("loses the login when the session closes at once on a sign-out that is never answered", async () => {
+      const on = await savedEarlier()
+      const held = heldSignOut()
+      await lockedly(on, held.providers, (rb) =>
+        Effect.andThen(
+          Effect.forkChild(rb.act("cloud", { _tag: "SignOut" })),
+          Deferred.await(held.asked),
+        ),
+      )
+      expect(rows(on)).toEqual(SIGNED_OUT)
+      expect((await nextStart(on)).cloud).toBe("SignedOut")
+    })
+
+    it.each([
+      [
+        "starts the block over",
+        RUNBOOK_TWO.replace(PINNED, '<CloudLogin id="cloud" account="222" />'),
+      ],
+      ["takes the block away", RUNBOOK_TWO.replace(PINNED, "")],
+    ])("loses the login when a save %s during the sign-out", async (_, saved) => {
+      const on = await savedEarlier()
+      const held = heldSignOut()
+      await lockedly(on, held.providers, (rb) =>
+        Effect.gen(function* () {
+          const signingOut = yield* Effect.forkChild(rb.act("cloud", { _tag: "SignOut" }))
+          yield* Deferred.await(held.asked)
+          yield* save(rb, on, saved)
+          yield* Deferred.succeed(held.answered, undefined)
+          yield* Fiber.join(signingOut)
+          yield* settle
+        }),
+      )
+      expect(rows(on)).toEqual(SIGNED_OUT)
+      expect((await nextStart(on)).cloud).toBe("SignedOut")
+    })
+
+    it.each<
+      [string, (rb: Rb) => Effect.Effect<unknown, unknown, Engine | Caller>, string[], object]
+    >([
+      [
+        "a sign-out",
+        (rb) => rb.act("cloud", { _tag: "SignOut" }),
+        without("cloud:credential"),
+        { cloud: "SignedOut", form: "Done", deploy: "Done" },
+      ],
+      [
+        "a reset of a step with a run",
+        (rb) => rb.reset("deploy"),
+        without("deploy:run"),
+        { cloud: "Ready", form: "Done", deploy: "Idle" },
+      ],
+      [
+        "a reset of a submitted form",
+        (rb) => rb.reset("form"),
+        without("form:run", "form:values"),
+        { cloud: "Ready", form: "Idle" },
+      ],
+    ])(
+      "deletes what %s does away with, though the note that it isn't saved is refused",
+      async (_, act, left, next) => {
+        const on = await savedEarlier()
+        const { warnings } = await lockedly(on, signingOutBy(Effect.void), (rb) =>
+          Effect.gen(function* () {
+            on.database.failing.add("putEvent")
+            yield* act(rb)
+            yield* settle
+          }),
+        )
+        expect(rows(on)).toEqual(left)
+        expect(warnings.filter((warning) => warning.includes("disk error"))).not.toEqual([])
+        expect(await nextStart(on)).toMatchObject(next)
+      },
+    )
   })
 })
 

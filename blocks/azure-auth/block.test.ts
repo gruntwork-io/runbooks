@@ -429,7 +429,7 @@ describe("AzureAuth's props, as the parser reports them", () => {
         '<AzureAuth id="adc" title="t" detectCredentials={["adc"]} />',
         '<AzureAuth id="unnamed" title="t" requiredRoles={[{ scope: "/" }]} />',
         '<AzureAuth id="fine" title="t" detectCredentials={[{ block: "a" }, "env", "cli"]} requiredRoles={[{ role: "Owner" }]} />',
-        '<Run id="a" />',
+        '<Run id="a" outputs={["AZURE_CONFIG_DIR"]} />',
       ).map(({ line, prop }) => [line, prop]),
     ).toEqual([
       [1, "requiredRoles"],
@@ -2508,10 +2508,18 @@ const createSp = defineTask({
   children: { kind: "none" },
   references: {},
   effects: ["process"],
-  outputs: () => ({ ARM_CLIENT_SECRET: { sensitive: true } }),
+  outputs: () => ({
+    ARM_CLIENT_ID: { sensitive: false },
+    ARM_TENANT_ID: { sensitive: false },
+    ARM_CLIENT_SECRET: { sensitive: true },
+  }),
   run: (p) =>
     p.exitCode === undefined
-      ? Stream.make({ _tag: "Output", key: "ARM_CLIENT_SECRET", value: SECRET } as const)
+      ? Stream.fromIterable([
+          { _tag: "Output", key: "ARM_CLIENT_ID", value: CLIENT_ID },
+          { _tag: "Output", key: "ARM_TENANT_ID", value: CONTOSO },
+          { _tag: "Output", key: "ARM_CLIENT_SECRET", value: SECRET },
+        ] as const)
       : endWithExitCode(p.exitCode),
   instruction: () => [],
 })
@@ -2680,6 +2688,12 @@ interface Opened extends TrustedSession {
   readonly calls: () => ReadonlyArray<Call>
   readonly started: () => ReadonlyArray<{ readonly [name: string]: string }>
 }
+
+const inVariables = (secret: string, prefix = "") => ({
+  [`${prefix}ARM_CLIENT_ID`]: CLIENT_ID,
+  [`${prefix}ARM_TENANT_ID`]: CONTOSO,
+  [`${prefix}ARM_CLIENT_SECRET`]: secret,
+})
 
 const trusted = <A>(
   runbook: string,
@@ -3061,7 +3075,7 @@ describe("AzureAuth against the fake", () => {
             pinned: yield* once(s, "pinned", "Ready"),
           }
         }),
-      { ARM_CLIENT_SECRET: SECRET, CI_ARM_CLIENT_SECRET: FEDERATED_TOKEN },
+      { ...inVariables(SECRET), ...inVariables(FEDERATED_TOKEN, "CI_") },
     )
     expect(states.env.credential).toMatchObject({
       _tag: "Found",
@@ -3108,7 +3122,7 @@ describe("AzureAuth against the fake", () => {
               .map((call) => call.params),
           }
         }),
-      { ARM_CLIENT_SECRET: SECRET },
+      inVariables(SECRET),
     )
     expect(states.owner.credential).toMatchObject({
       _tag: "Found",
@@ -3316,7 +3330,7 @@ describe("AzureAuth against the fake", () => {
             .map((call) => call.params["settings"])
           return { refused, configuredBefore, ready, run, configures }
         }),
-      { ARM_CLIENT_SECRET: SECRET },
+      inVariables(SECRET),
     )
     expect(seen.refused.status).toMatchObject({
       _tag: "Failed",
@@ -3603,9 +3617,7 @@ describe("AzureAuth, when the login it detects is in a tenant that wants the per
   const DETECTING = '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} />'
 
   it("is signed out with the plugin's refusal, in az's own words, naming the tenant it wants the person to sign in to", async () => {
-    const view = await trusted(DETECTING, (s) => once(s, "azure", "SignedOut"), {
-      ARM_CLIENT_SECRET: MFA,
-    })
+    const view = await trusted(DETECTING, (s) => once(s, "azure", "SignedOut"), inVariables(MFA))
     expect(view.credential).toMatchObject({
       _tag: "SignedOut",
       lastError: {
@@ -3621,7 +3633,7 @@ describe("AzureAuth, when the login it detects is in a tenant that wants the per
     const view = await trusted(
       `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} tenantId="fakefabrikam.onmicrosoft.com" />`,
       (s) => once(s, "azure", "SignedOut"),
-      { ARM_CLIENT_SECRET: MFA },
+      inVariables(MFA),
     )
     expect(view.credential).toMatchObject({
       _tag: "SignedOut",
@@ -3636,7 +3648,7 @@ describe("AzureAuth, when the login it detects is in a tenant that wants the per
     const view = await trusted(
       `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} tenantId="fakefabrikam.onmicrosoft.com" />`,
       (s) => once(s, "azure", "SignedOut"),
-      { ARM_CLIENT_SECRET: "fake-azure-user-0001" },
+      inVariables("fake-azure-user-0001"),
     )
     expect(view.credential).toMatchObject({
       _tag: "SignedOut",
@@ -3653,7 +3665,7 @@ describe("AzureAuth, when the login it detects is in a tenant that wants the per
     const view = await trusted(
       `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} tenantId="${CONTOSO}" />`,
       (s) => once(s, "azure", "SignedOut"),
-      { ARM_CLIENT_SECRET: MFA },
+      inVariables(MFA),
     )
     expect(view.credential).toMatchObject({
       _tag: "SignedOut",
@@ -3669,7 +3681,7 @@ describe("AzureAuth, when the login it detects is in a tenant that wants the per
       const view = await trusted(
         `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} tenantId="${pinned}" />`,
         (s) => once(s, "azure", "SignedOut"),
-        { ARM_CLIENT_SECRET: MFA },
+        inVariables(MFA),
       )
       expect(view.credential).toMatchObject({
         lastError: { interaction: { level: "tenant", id: FABRIKAM, name: "Fake Fabrikam" } },
@@ -3699,7 +3711,7 @@ describe("AzureAuth, when the login it detects is in a tenant that wants the per
             )
             return { asked, after }
           }),
-        { ARM_CLIENT_SECRET: MFA },
+        inVariables(MFA),
       )
       expect(seen.after.credential).toMatchObject({
         _tag: "ChoosingTarget",
@@ -3716,9 +3728,7 @@ describe("AzureAuth, when the login it detects is in a tenant that wants the per
   })
 
   it("fills each tab's Tenant ID with that tenant's id, where the person signs in to it", async () => {
-    const view = await trusted(DETECTING, (s) => once(s, "azure", "SignedOut"), {
-      ARM_CLIENT_SECRET: MFA,
-    })
+    const view = await trusted(DETECTING, (s) => once(s, "azure", "SignedOut"), inVariables(MFA))
     expect(view.credential?._tag === "SignedOut" && view.credential.methods).toMatchObject([
       { name: "cli", defaults: { tenantId: FABRIKAM } },
       { name: "device_code", defaults: { tenantId: FABRIKAM } },
@@ -3896,7 +3906,7 @@ describe("AzureAuth, pinned to a tenant by its domain or by its id in capitals",
             yield* choose(s, "azure", "subscription", FABRIKAM_PROD)
             return yield* readyOrRefused(s)
           }),
-        { ARM_CLIENT_SECRET: MFA },
+        inVariables(MFA),
       )
       expect(seen.credential).toMatchObject({
         _tag: "Ready",
@@ -3922,7 +3932,7 @@ describe("AzureAuth, pinned to a tenant by its domain or by its id in capitals",
           yield* choose(s, "azure", "subscription", FABRIKAM_PROD)
           return yield* readyOrRefused(s)
         }),
-      { ARM_CLIENT_SECRET: "fake-azure-user-0001" },
+      inVariables("fake-azure-user-0001"),
     )
     expect(seen.credential).toMatchObject({
       _tag: "Ready",
@@ -3949,7 +3959,7 @@ describe("AzureAuth, pinned to a subscription by its name", () => {
       const seen = await trusted(
         `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} tenantId="${CONTOSO}" subscriptionId="${name}" />`,
         readyOrRefused,
-        { ARM_CLIENT_SECRET: SECRET },
+        inVariables(SECRET),
       )
       expect(seen.credential).toMatchObject({
         _tag: "Ready",
@@ -3980,7 +3990,7 @@ describe("AzureAuth, pinned to a subscription by its name", () => {
     const seen = await trusted(
       `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} tenantId="${CONTOSO}" subscriptionId="Fake Nothing" />`,
       readyOrRefused,
-      { ARM_CLIENT_SECRET: SECRET },
+      inVariables(SECRET),
     )
     expect(seen.credential).toMatchObject({
       _tag: "SignedOut",
@@ -4912,5 +4922,60 @@ describe("a source `detectCredentials` doesn't know", () => {
     expect(() => props({ detectCredentials: [source] })).toThrow(
       'Expected "env", "cli", { env: { prefix: "PROD_" } } or { block: "some-id" }',
     )
+  })
+})
+
+describe("AzureAuth, on a source block that doesn't declare a login's outputs", () => {
+  const DECLARING = {
+    ...REGISTRY,
+    Run: defineTask({ ...TOY_REGISTRY.Run, outputsProp: () => "outputs" }),
+  }
+  const errorsFor = (outputs: ReadonlyArray<string>) =>
+    configErrors(
+      parseRunbook(
+        [
+          `<Run id="keys" command="keys" outputs={${JSON.stringify(outputs)}} />`,
+          '<AzureAuth title="t" id="azure" detectCredentials={[{ block: "keys" }]} />',
+        ].join("\n\n"),
+        DECLARING,
+        { file: RUNBOOK, appVersion: "0.31.0" },
+      ),
+    ).map(({ code, location, message }) => [code, location.prop, message])
+
+  it("is an error that names what to declare, and leaves the other ways to the docs", () => {
+    expect(errorsFor([])).toStrictEqual([
+      [
+        "undeclaredOutput",
+        "detectCredentials",
+        '<Run id="keys"> doesn\'t declare `ARM_CLIENT_ID`, `ARM_TENANT_ID`, `ARM_CLIENT_SECRET`, which <AzureAuth id="azure"> needs to sign in. It declares no outputs. To declare them, add `outputs={["ARM_CLIENT_ID", "ARM_TENANT_ID", "ARM_CLIENT_SECRET"]}` to <Run id="keys">. The docs page of <AzureAuth> lists the other outputs it can sign in with.',
+      ],
+    ])
+  })
+
+  it("counts a client secret without its client and tenant as no login", () => {
+    expect(errorsFor(["ARM_CLIENT_SECRET"])).toStrictEqual([
+      [
+        "undeclaredOutput",
+        "detectCredentials",
+        '<Run id="keys"> doesn\'t declare `ARM_CLIENT_ID`, `ARM_TENANT_ID`, which <AzureAuth id="azure"> needs to sign in. It declares: `ARM_CLIENT_SECRET`. To declare them, write `outputs={["ARM_CLIENT_SECRET", "ARM_CLIENT_ID", "ARM_TENANT_ID"]}` on <Run id="keys">.',
+      ],
+    ])
+  })
+
+  it.each([
+    "ARM_CLIENT_ID ARM_TENANT_ID ARM_CLIENT_SECRET",
+    "AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_CLIENT_SECRET",
+    "ARM_CLIENT_ID ARM_TENANT_ID ARM_CLIENT_CERTIFICATE_PATH",
+    "AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_CLIENT_CERTIFICATE_PATH",
+    "AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_FEDERATED_TOKEN_FILE",
+    "ARM_CLIENT_ID ARM_TENANT_ID ARM_USE_OIDC ARM_OIDC_TOKEN_FILE_PATH",
+    "ARM_CLIENT_ID ARM_TENANT_ID ARM_USE_OIDC ARM_OIDC_TOKEN",
+    "ARM_CLIENT_ID ARM_TENANT_ID ARM_USE_OIDC ARM_OIDC_REQUEST_URL ARM_OIDC_REQUEST_TOKEN",
+    "ARM_CLIENT_ID ARM_TENANT_ID ARM_USE_OIDC ARM_OIDC_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+    "ARM_CLIENT_ID ARM_TENANT_ID ARM_USE_OIDC ACTIONS_ID_TOKEN_REQUEST_URL ARM_OIDC_REQUEST_TOKEN",
+    "ARM_CLIENT_ID ARM_TENANT_ID ARM_USE_OIDC ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+    "AZURE_CONFIG_DIR",
+  ])("takes %s", (outputs) => {
+    expect(errorsFor(outputs.split(" "))).toStrictEqual([])
   })
 })

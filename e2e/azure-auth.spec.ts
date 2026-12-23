@@ -29,6 +29,17 @@ const WRONG_SECRET = "fake-azure-wrong-secret-7c2d"
 
 const DEV_MODE = { RUNBOOKS_FAKE_CREDENTIALS: "1" }
 
+const SERVICE_PRINCIPAL = {
+  ARM_CLIENT_ID: CLIENT_ID,
+  ARM_TENANT_ID: CONTOSO,
+  ARM_CLIENT_SECRET: SECRET,
+}
+const CI_SERVICE_PRINCIPAL = {
+  CI_ARM_CLIENT_ID: CLIENT_ID,
+  CI_ARM_TENANT_ID: CONTOSO,
+  CI_ARM_CLIENT_SECRET: SECRET,
+}
+
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 
 const named = (name: string, id: string) => `${name} (${id})`
@@ -361,7 +372,7 @@ test.describe("AzureAuth in the window", () => {
   }) => {
     const { page } = await launch({
       args: [testdata("service-principal-tenants")],
-      env: { ...DEV_MODE, ARM_CLIENT_SECRET: SECRET },
+      env: { ...DEV_MODE, ...SERVICE_PRINCIPAL },
     })
     await trust(page)
     const azure = blockOf(page, "azure")
@@ -387,7 +398,7 @@ test.describe("AzureAuth in the window", () => {
   }) => {
     const { page } = await launch({
       args: [testdata("detect")],
-      env: { ...DEV_MODE, CI_ARM_CLIENT_SECRET: SECRET },
+      env: { ...DEV_MODE, ...CI_SERVICE_PRINCIPAL },
     })
     await expectCleanRunbook(page, {
       warnings: [
@@ -424,7 +435,7 @@ test.describe("AzureAuth in the window", () => {
   }) => {
     const { page } = await launch({
       args: [testdata("values")],
-      env: { ...DEV_MODE, ARM_CLIENT_SECRET: SECRET },
+      env: { ...DEV_MODE, ...SERVICE_PRINCIPAL },
     })
     await expectCleanRunbook(page)
     await trust(page)

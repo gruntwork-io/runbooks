@@ -472,6 +472,7 @@ function RunLog({
       className="block-logs"
       onKeyDown={(event) => {
         if (event.key !== "Escape" || event.defaultPrevented || !find.open) return
+        if (event.nativeEvent.isComposing) return
         event.preventDefault()
         closeSearch(true)
       }}

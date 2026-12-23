@@ -275,10 +275,16 @@ const INITIALIZE = `${JSON.stringify({
 
 const ENDINGS: ReadonlyArray<{
   readonly when: string
-  readonly end: (server: ChildProcess) => void | Promise<void>
+  readonly end: (server: ChildProcess, typed: string) => void | Promise<void>
   readonly code?: number
+  readonly on?: "windows" | "every system"
 }> = [
-  { when: "its input closes", end: (server) => void server.stdin?.end(), code: 0 },
+  {
+    when: "its input closes",
+    end: (server) => void server.stdin?.end(),
+    code: 0,
+    on: "every system",
+  },
   { when: "it gets SIGTERM", end: (server) => void server.kill("SIGTERM") },
   { when: "its group gets SIGINT", end: (server) => signalGroup(server, "SIGINT") },
   { when: "its group gets SIGKILL", end: (server) => signalGroup(server, "SIGKILL") },
@@ -292,14 +298,34 @@ const ENDINGS: ReadonlyArray<{
       server.kill("SIGKILL")
     },
   },
+  {
+    when: "its input closes after an update replaced the command's file",
+    end: (server, typed) => {
+      writeFileSync(typed, "@exit /b 99\r\n".repeat(1000))
+      server.stdin?.end()
+    },
+    code: 0,
+    on: "windows",
+  },
 ]
 
-async function ends(ending: (typeof ENDINGS)[number], env: Record<string, string>, cwd: string) {
-  const server = spawn(NAME, ["mcp"], {
+const COMMAND: readonly [string, ...string[]] = WINDOWS
+  ? ["cmd.exe", "/d", "/s", "/c", NAME]
+  : [NAME]
+
+async function ends(
+  ending: (typeof ENDINGS)[number],
+  typed: string,
+  env: Record<string, string>,
+  cwd: string,
+) {
+  const [command, ...args] = COMMAND
+  const server = spawn(command, [...args, "mcp"], {
     env,
     cwd,
-    detached: true,
+    detached: !WINDOWS,
     stdio: ["pipe", "pipe", "pipe"],
+    windowsHide: true,
   })
   const ended = exited(server)
   let stderr = ""
@@ -318,12 +344,13 @@ async function ends(ending: (typeof ENDINGS)[number], env: Record<string, string
     })
     server.stdin.write(INITIALIZE)
     await within(answered, "an answer to initialize")
-    await ending.end(server)
+    await ending.end(server, typed)
     const code = await within(ended, `runbooks mcp to end when ${ending.when}`)
     if (ending.code !== undefined && code !== ending.code)
       throw expected(`exit code ${ending.code} when ${ending.when}`, code)
   } catch (error) {
-    signalGroup(server, "SIGKILL")
+    if (WINDOWS) server.kill()
+    else signalGroup(server, "SIGKILL")
     const why = error instanceof Error ? error.message : String(error)
     throw new Failed(stderr === "" ? why : `${why}\nIts errors:\n${stderr}`)
   }
@@ -385,15 +412,28 @@ async function check(target: string, scratch: string) {
   await passed("runbooks mcp --app says AppUnavailable with no app running")
 
   const failing = failingRunbook(path.join(scratch, "failing"))
-  for (const { verb, runbook, code, summary } of [
+  const marked = failingRunbook(path.join(scratch, "marked!"))
+  for (const { verb, runbook, code, summary, delayed = false } of [
     { verb: "test", runbook: PASSING, code: 0, summary: "1 passed, 0 failed" },
     { verb: "test", runbook: failing, code: 1, summary: "1 failed" },
     { verb: "validate", runbook: PASSING, code: 0, summary: "1 checked: 1 valid, 0 invalid" },
+    {
+      verb: "validate",
+      runbook: marked,
+      code: 0,
+      summary: "1 checked: 1 valid, 0 invalid",
+      delayed: WINDOWS,
+    },
   ]) {
-    const args = [verb, runbook]
-    const run = WINDOWS
-      ? await ran("cmd.exe", ["/d", "/s", "/c", NAME, ...args], env, scratch)
-      : await ran(NAME, args, env, scratch)
+    const [starts, ...args] = COMMAND
+    const run = delayed
+      ? await ran(
+          starts,
+          ["/v:on", ...args, verb, "!MARKED!"],
+          { ...env, MARKED: runbook },
+          scratch,
+        )
+      : await ran(starts, [...args, verb, runbook], env, scratch)
     if (run.code !== code || !run.out.includes(summary))
       throw expected(
         `exit code ${code} and "${summary}" from runbooks ${verb} ${runbook}`,
@@ -402,9 +442,10 @@ async function check(target: string, scratch: string) {
     await passed(`runbooks ${verb} ends with ${code} and prints "${summary}"`)
   }
 
-  if (WINDOWS) return
   for (const ending of ENDINGS) {
-    await ends(ending, env, scratch)
+    const { on = "all but windows" } = ending
+    if (on !== "every system" && WINDOWS !== (on === "windows")) continue
+    await ends(ending, typed, env, scratch)
     await passed(`runbooks mcp ends when ${ending.when}`)
   }
 }

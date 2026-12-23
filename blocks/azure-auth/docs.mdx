@@ -68,7 +68,7 @@ A service principal in the environment or a block's outputs isn't tied to a tab,
 
 | Prop | Type | Required | Default | Shown | Description |
 | --- | --- | --- | --- | --- | --- |
-| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `id` | `string` | Yes |  | No | The block's id: at most 100 letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
 | `title` | `string` | Yes |  | Yes | The block's heading, which it must have: one without it, or with a blank one, is a configuration error. It can read inputs and outputs, as `{{ .inputs.name }}`. |
 | `cloud` | `string` | No |  | No | The Azure cloud the block signs in to: `"public"` or `"usgovernment"` (Azure Government). The block sets it in its own Azure CLI folder before it signs in, and in its copy of a detected `az login`, so it finds only a login in that cloud. Without it, a new sign-in is to the public cloud, and a detected `az login` keeps its own. |
 | `tenantId` | `string` | No |  | No | The tenant the block signs in to, by ID or domain, such as `contoso.onmicrosoft.com`: it refuses a sign-in in another tenant, and after an Azure CLI or Device Code sign-in it selects it without asking. It also fills in each tab's Tenant ID. |
@@ -422,6 +422,7 @@ Each of these is a configuration error, which shows in the block's place:
 
 - a `{ block }` source whose id no block has, such as a misspelled one. The error names the nearest id.
 - a `{ block }` source that names a block that doesn't run, such as an Inputs form or a sign-in block. See [A source must run](#a-source-must-run).
+- a `{ block }` source that names a block that doesn't declare the outputs the sign-in needs. See [A source must run](#a-source-must-run).
 - two `{ block }` sources.
 - `'cli'` when `methods` leaves out `"cli"`. See [Choosing which methods to offer](#choosing-which-methods-to-offer).
 
@@ -445,6 +446,27 @@ The script writes the secret as a sensitive output:
 ```bash
 echo "sensitive:ARM_CLIENT_SECRET=$SECRET" >> "$RUNBOOK_OUTPUT"
 ```
+
+#### What the source block declares
+
+The source block lists in `outputs` the names its script writes, and Runbooks keeps only those. It must declare one of these sets in full. The names in a set go together: `ARM_CLIENT_ID` with `AZURE_TENANT_ID` is no set.
+
+| The block declares | The sign-in |
+|--------------------|-------------|
+| `ARM_CLIENT_ID`, `ARM_TENANT_ID`, and `ARM_CLIENT_SECRET` or `ARM_CLIENT_CERTIFICATE_PATH` | A service principal with a client secret or a certificate |
+| `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_CLIENT_SECRET` or `AZURE_CLIENT_CERTIFICATE_PATH` | The same, in the `AZURE_*` names |
+| `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_FEDERATED_TOKEN_FILE` | A service principal with a federated token in a file |
+| `ARM_CLIENT_ID`, `ARM_TENANT_ID`, `ARM_USE_OIDC`, and `ARM_OIDC_TOKEN_FILE_PATH` or `ARM_OIDC_TOKEN` | A service principal with a federated token from a file or a variable |
+| `ARM_CLIENT_ID`, `ARM_TENANT_ID`, `ARM_USE_OIDC`, one of `ARM_OIDC_REQUEST_URL` or `ACTIONS_ID_TOKEN_REQUEST_URL`, and one of `ARM_OIDC_REQUEST_TOKEN` or `ACTIONS_ID_TOKEN_REQUEST_TOKEN` | A service principal with a federated token the block requests from the URL |
+| `AZURE_CONFIG_DIR` | The `az` login in that directory, given by its absolute path |
+
+See [Workload identity federation](#workload-identity-federation) for the federated tokens.
+
+A source block that declares none of these sets in full is a configuration error when the runbook opens. So is a block that runs but has no `outputs` prop to declare them in, such as a `<GitClone>` or a `<Template>`.
+
+The subscription is optional: `ARM_SUBSCRIPTION_ID` beside the `ARM_*` names, `AZURE_SUBSCRIPTION_ID` beside the `AZURE_*` names. The block's `subscriptionId` comes before it. With neither, a service principal that has one subscription uses it, and with several the user chooses one.
+
+An optional name that the script writes and the block doesn't declare is dropped, with a line in the run's log.
 
 ### Confirming a detected sign-in
 
@@ -495,7 +517,7 @@ tests:
 
 A compiled `runbooks` runs the plugin from the folder it is in. Run from source, it runs the one in the repository's `resources/bin`, where `just fetch-plugins` puts it. If the plugin isn't there, or isn't the one `resources/plugins.lock` pins, the step fails with an error that names the file and says what to do.
 
-Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own tests are, `runbooks` signs AzureAuth blocks in against a fake Azure provider instead, which never contacts Azure. Its service principal's client secret is `fake-azure-secret-0001`, in the tenant `00000000-0000-0000-0000-0000000c0501`, with the Owner and Reader roles: set it in a test's `env` as `ARM_CLIENT_SECRET`, or under the prefix the block reads, such as `CI_ARM_CLIENT_SECRET`, and the block finds it. It also knows a CI app's federated token, `fake-azure-federated-0001`, in the same tenant, with the Contributor and Reader roles. Set it as `ARM_CLIENT_SECRET` too: the fake reads no `ARM_OIDC_*` name. The fake always finds an `az login` with the Reader role only, in that tenant and its subscription `00000000-0000-0000-0000-00000000a001`. It gives a run the cloud a block's `cloud` names in `ARM_ENVIRONMENT`, and `public` for a block without `cloud`, as its `az` is in the public cloud. For [tenants](#tenants-the-runbook-uses), it answers that Fake Contoso is reachable, and that a user's `az` login can't get a token for the tenant `00000000-0000-0000-0000-0000000fab01`, Fake Fabrikam, until the user signs in to it, which a test can't do: a step that needs Fabrikam is blocked, with the sign-in named and why, as it is for the real plugin. A user's login that chooses Fabrikam is asked to sign in to it first. A service principal has no access to Fabrikam. The fake answers at once: it has no 30-second limit for a check, nor `az` to ask, so it sorts none of the text `az` gives, and it cuts no message. It answers a tenant by its domain as the plugin does, with its name only when it was reachable. The fake differs from the plugin where a test could see it. It refuses a requirement the login does not meet (the plugin names the missing roles) in its own words. A login an env source finds has the method `env`, where the plugin's is `service_principal`. A compiled `runbooks` ignores `RUNBOOKS_FAKE_CREDENTIALS`.
+Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own tests are, `runbooks` signs AzureAuth blocks in against a fake Azure provider instead, which never contacts Azure. Its service principal's client secret is `fake-azure-secret-0001`, in the tenant `00000000-0000-0000-0000-0000000c0501`, with the Owner and Reader roles: set it in a test's `env` as `ARM_CLIENT_SECRET`, with any `ARM_CLIENT_ID` and `ARM_TENANT_ID` beside it, or the three under the prefix the block reads, such as `CI_ARM_CLIENT_SECRET`, and the block finds it. Without either ID it finds nothing, as with the real plugin. It also knows a CI app's federated token, `fake-azure-federated-0001`, in the same tenant, with the Contributor and Reader roles. Set it as `ARM_CLIENT_SECRET` too, with the same two IDs: the fake reads no `ARM_OIDC_*` name. The fake always finds an `az login` with the Reader role only, in that tenant and its subscription `00000000-0000-0000-0000-00000000a001`. It gives a run the cloud a block's `cloud` names in `ARM_ENVIRONMENT`, and `public` for a block without `cloud`, as its `az` is in the public cloud. For [tenants](#tenants-the-runbook-uses), it answers that Fake Contoso is reachable, and that a user's `az` login can't get a token for the tenant `00000000-0000-0000-0000-0000000fab01`, Fake Fabrikam, until the user signs in to it, which a test can't do: a step that needs Fabrikam is blocked, with the sign-in named and why, as it is for the real plugin. A user's login that chooses Fabrikam is asked to sign in to it first. A service principal has no access to Fabrikam. The fake answers at once: it has no 30-second limit for a check, nor `az` to ask, so it sorts none of the text `az` gives, and it cuts no message. It answers a tenant by its domain as the plugin does, with its name only when it was reachable. The fake differs from the plugin where a test could see it. It refuses a requirement the login does not meet (the plugin names the missing roles) in its own words. A login an env source finds has the method `env`, where the plugin's is `service_principal`. A compiled `runbooks` ignores `RUNBOOKS_FAKE_CREDENTIALS`.
 
 ## Security
 

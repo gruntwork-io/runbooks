@@ -678,6 +678,17 @@ describe("a session that says why it holds back a reload, isn't watching and isn
   )
 })
 
+describe("the notice that a runbook's file is gone, with a path that hides characters", () => {
+  it("draws none of them as they are", async () => {
+    const { raw, shown } = await drawn(PROSE_DOCUMENT, false, undefined, (view) => ({
+      ...view,
+      runbookOnDisk: { _tag: "Gone", path: `/rb/${h("file.path")}.mdx` },
+    }))
+    expect(raw).toEqual([])
+    expect(shown).toContain("file.path[U+")
+  }, 60_000)
+})
+
 const RESUMED = `# Resumed
 
 <Command id="one" command="true" />

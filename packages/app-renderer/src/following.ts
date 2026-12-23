@@ -19,6 +19,7 @@ import type {
   NotSaved,
   Refusal,
   ReloadHeld,
+  RunbookOnDisk,
   RunResult,
   SessionId,
   Settings,
@@ -240,6 +241,12 @@ export function useReloadsOnSave(): boolean {
   return useSyncExternalStore(live.subscribe, select, select)
 }
 
+export function useRunbookOnDisk(): RunbookOnDisk | undefined {
+  const { live } = useContext(FollowingContext)
+  const select = () => live.get().runbookOnDisk
+  return useSyncExternalStore(live.subscribe, select, select)
+}
+
 export function useUnwatched(): Unwatched | undefined {
   const { live } = useContext(FollowingContext)
   const select = () => live.get().unwatched
@@ -382,7 +389,7 @@ export function followingOf(
     resolve: (block, approval, approve, stopped) =>
       inOrder(
         block,
-        "other",
+        "run",
         answered(
           Effect.map(engine.ResolveApproval({ session, approval, approve }), (result) => {
             if (result !== undefined) stopped?.(refused(result.reason))
@@ -456,7 +463,7 @@ export function followingOf(
 
 type BlockId = BlockView["block"]
 
-type RequestKind = "entry" | "submit" | "stop" | "other"
+type RequestKind = "entry" | "submit" | "run" | "stop" | "other"
 
 function runKindOf(blockClass: DocumentBlock["class"] | undefined): RequestKind {
   switch (blockClass) {
@@ -466,7 +473,7 @@ function runKindOf(blockClass: DocumentBlock["class"] | undefined): RequestKind 
     case "task":
     case "credential":
     case undefined:
-      return "other"
+      return "run"
   }
 }
 
@@ -479,8 +486,9 @@ function kindOf(request: ViewRequest, of: DocumentBlock["class"] | undefined): R
     case "CancelBlock":
     case "ResetBlock":
       return "stop"
-    case "ActOnCredential":
     case "AcceptNextFiles":
+      return "run"
+    case "ActOnCredential":
     case "KeepNextFiles":
       return "other"
     default: {
@@ -506,13 +514,18 @@ function makeRequestOrder() {
     request: Effect.Effect<A, E>,
   ): Effect.Effect<A, E> =>
     Effect.suspend(() => {
-      const readsEntries = kind === "submit" || kind === "other"
+      const runs = kind === "run" || kind === "submit"
       const waits: Array<Deferred.Deferred<void>> = []
-      for (const before of open)
-        if (before.block === block)
-          waits.push(before.kind === "entry" ? before.answered : before.sent)
-        else if (readsEntries && (before.kind === "entry" || before.kind === "submit"))
-          waits.push(before.answered)
+      for (const before of open) {
+        const same = before.block === block
+        if (before.kind === "entry") {
+          if (runs || (same && kind === "stop")) waits.push(before.sent)
+          else if (same || kind === "other") waits.push(before.answered)
+        } else if (same) waits.push(before.sent)
+        else if (before.kind === "submit" && (runs || kind === "other")) waits.push(before.answered)
+        else if (kind === "entry" && (before.kind === "run" || before.kind === "submit"))
+          waits.push(before.sent)
+      }
       const mine: OpenRequest = {
         block,
         kind,
@@ -710,6 +723,8 @@ function refused(reason: Refusal): string | undefined {
       return "It didn't run: it was hidden by then."
     case "NextRunChanged":
       return "It didn't run: what it runs was drawn again before your click reached it. Read it, then run it again."
+    case "ValueChanged":
+      return "It didn't run: a value it uses changed before it could start. Check it, then run it again."
     case "QuestionGone":
       return "It didn't run: the question it asked doesn't hold any more. Run it again."
     case "QuestionUnchecked":

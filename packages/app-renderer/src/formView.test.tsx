@@ -1363,7 +1363,10 @@ describe("FormView's lists and maps", () => {
     engine.page()
     const entry = screen.getByPlaceholderText("Type an entry and press Enter...")
     expect(screen.getByLabelText("Allowed IPs")).toBe(entry)
-    await user.type(entry, " 10.1.0.0/16 {Enter}")
+    await user.type(entry, " 10.1.0.0/16 ")
+    fireEvent.keyDown(entry, { key: "Enter", isComposing: true })
+    expect(engine.sent).toEqual([])
+    await user.keyboard("{Enter}")
     expect(engine.sent).toEqual([{ AllowedIPs: ["10.0.0.0/8", "10.1.0.0/16"] }])
     await user.type(entry, "   ")
     await user.click(screen.getByRole("button", { name: "Add" }))
@@ -1411,6 +1414,10 @@ describe("FormView's lists and maps", () => {
 
     await user.click(picker)
     const dialog = screen.getByRole("dialog", { name: "Allowed Regions" })
+    expect(dialog.className.split(" ").filter((each) => each.includes(":animate-"))).toEqual([
+      "data-[state=closed]:animate-none",
+      "data-[state=open]:animate-none",
+    ])
     const search = screen.getByRole("combobox", { name: "Search Allowed Regions" })
     expect(document.activeElement).toBe(search)
     expect(search.getAttribute("placeholder")).toBe("Search options...")
@@ -1490,6 +1497,11 @@ describe("FormView's lists and maps", () => {
     expect(screen.getByRole("option", { name: "eu-west-1" }).getAttribute("aria-checked")).toBe(
       "true",
     )
+    const search = screen.getByRole("combobox", { name: "Search Allowed Regions" })
+    fireEvent.keyDown(search, { key: "Escape", isComposing: true })
+    expect(screen.getByRole("combobox", { name: "Search Allowed Regions" })).toBe(search)
+    await user.keyboard("{Escape}")
+    expect(screen.queryByRole("dialog")).toBeNull()
   })
 
   it("stores an option that holds invisible characters as it is written when it is picked, in a list with x-options", async () => {
@@ -2460,6 +2472,32 @@ describe("FormView's templates as chips", () => {
     await engine.show([bucket(typedIn("web"))], 2)
     await user.click(fieldReset()!)
     expect(engine.sent.at(-1)).toEqual({ BucketName: BUCKET })
+  })
+
+  it("keeps what is typed over a part on the Escape or the Enter of an unfinished composition", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([bucket(ready("acme"))])
+    engine.page()
+    await user.click(
+      inside(group("Bucket Name")).getByRole("button", { name: "Project Name: acme" }),
+    )
+    const typing = box("Value for Project Name")
+    await user.keyboard("web")
+    for (const key of ["Escape", "Enter"]) {
+      fireEvent.keyDown(typing, { key, isComposing: true })
+      expect(document.activeElement).toBe(typing)
+      expect(typing).toHaveProperty("value", "web")
+    }
+    expect(engine.partsSent).toEqual([])
+    await user.keyboard("{Enter}")
+    expect(engine.partsSent).toEqual([
+      { BucketName: [{ key: "inputs.ProjectName", value: "web" }] },
+    ])
+    const again = box("Value for Project Name")
+    await user.clear(again)
+    await user.keyboard("api{Escape}")
+    expect(engine.partsSent).toHaveLength(1)
+    expect(document.activeElement).not.toBe(again)
   })
 
   it("draws a list's items and a map's entries a line each, and a part that reads a secret as its label, typed over in a box that starts empty", async () => {

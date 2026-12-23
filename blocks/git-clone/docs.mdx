@@ -294,7 +294,7 @@ For an [adopted checkout](#adopting-a-checkout), the block does the same for eac
 
 | Prop | Type | Required | Default | Shown | Description |
 | --- | --- | --- | --- | --- | --- |
-| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `id` | `string` | Yes |  | No | The block's id: at most 100 letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
 | `title` | `string` | Yes |  | Yes | The block's heading, which it must have: one without it, or with a blank one, is a configuration error. It can read inputs and outputs, as `{{ .inputs.name }}`. |
 | `gitAuthId` | `string` | No |  | No | ID of a git credential block, such as a GitAuth, whose token the clone sends when it signed in to the URL's host: only to that host, and only over HTTPS. The block can't run until that block is done. |
 | `prefilledUrl` | `string` | No |  | No | The form's starting Git URL: the repository to clone, such as `https://github.com/acme/infra` or `git@github.com:acme/infra.git`. |

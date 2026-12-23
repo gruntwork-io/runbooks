@@ -1013,14 +1013,28 @@ describe("Inputs", () => {
     ).toEqual([["config", [["badProp", 1, said]]]])
   })
 
-  // A suggestion compares the two names letter by letter: two this long would take minutes.
   it("opens at once with a long `prefilledVariables` name beside a long field's, suggesting none", async () => {
+    const opened = (field: string) =>
+      openErrors(
+        `<Inputs id="config" path="vars.yml" prefilledVariables={{ "${"a".repeat(250_000)}": "v" }} />`,
+        { "vars.yml": `variables: [{ name: ${field} }]` },
+      )
     const started = performance.now()
-    const errors = await openErrors(
-      `<Inputs id="config" path="vars.yml" prefilledVariables={{ "${"a".repeat(250_000)}": "v" }} />`,
-      { "vars.yml": `variables: [{ name: ${"b".repeat(250_000)} }]` },
-    )
+    const errors = await opened("b".repeat(100))
+    const refused = await opened("b".repeat(250_000))
     const took = performance.now() - started
+    expect(refused).toEqual([
+      [
+        "config",
+        [
+          [
+            "badProp",
+            1,
+            `The YAML in vars.yml isn't valid: the name of the field "${"b".repeat(60)}…" is 250000 characters long, and can have at most 100.`,
+          ],
+        ],
+      ],
+    ])
     expect(errors).toEqual([
       [
         "config",
@@ -1034,6 +1048,25 @@ describe("Inputs", () => {
       ],
     ])
     expect(took).toBeLessThan(1_000)
+  })
+
+  it("refuses a field whose name has more than 100 characters, at its line, inline and in a file", async () => {
+    const yaml = (name: string) => ["variables:", "  - name: Region", `  - name: ${name}`]
+    const inline = (name: string) => openErrors(fenced('<Inputs id="config">', yaml(name)))
+    const inFile = (name: string) =>
+      openErrors('<Inputs id="config" path="vars.yml" />', { "vars.yml": yaml(name).join("\n") })
+    const problem = `the name of the field "${"n".repeat(60)}…" is 101 characters long, and can have at most 100`
+    expect(await inline("n".repeat(100))).toEqual([])
+    expect(await inFile("n".repeat(100))).toEqual([])
+    expect(await inline("n".repeat(101))).toEqual([
+      [
+        "config",
+        [["badChildren", 5, `The YAML in <Inputs> isn't valid: ${problem} (at variables.1.name).`]],
+      ],
+    ])
+    expect(await inFile("n".repeat(101))).toEqual([
+      ["config", [["badProp", 3, `The YAML in vars.yml isn't valid: ${problem}.`]]],
+    ])
   })
 
   it("refuses each malformed setting, at its own line, naming the field", async () => {

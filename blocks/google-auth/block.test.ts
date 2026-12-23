@@ -487,7 +487,7 @@ describe("GoogleAuth's props, as the parser reports them", () => {
         '<GoogleAuth id="other_half" title="t" oauthClientSecret="fake-not-secret" />',
         '<GoogleAuth id="both" title="t" oauthClientId="fake-client.example" oauthClientSecret="fake-not-secret" oauthClientFile="~/client.json" />',
         '<GoogleAuth id="fine" title="t" oauthClientId="fake-client.example" oauthClientSecret="fake-not-secret" detectCredentials={[{ block: "a" }, "env", "adc", "gcloud"]} />',
-        '<Run id="a" />',
+        '<Run id="a" outputs={["GOOGLE_CREDENTIALS"]} />',
       ).map(({ line, prop, message }) => [line, prop, message.replace(/^.*: /, "")]),
     ).toEqual([
       [1, "detectCredentials", "a sign-in block reads one block's outputs at most"],
@@ -3005,5 +3005,42 @@ describe("a source `detectCredentials` doesn't know", () => {
     expect(() => props({ detectCredentials: [source] })).toThrow(
       'Expected "env", "adc", "gcloud", { env: { prefix: "PROD_" } } or { block: "some-id" }',
     )
+  })
+})
+
+describe("GoogleAuth, on a source block that doesn't declare a login's outputs", () => {
+  const DECLARING = {
+    ...REGISTRY,
+    Run: defineTask({ ...TOY_REGISTRY.Run, outputsProp: () => "outputs" }),
+  }
+  const errorsFor = (outputs: ReadonlyArray<string>) =>
+    configErrors(
+      parseRunbook(
+        [
+          `<Run id="keys" command="keys" outputs={${JSON.stringify(outputs)}} />`,
+          '<GoogleAuth title="t" id="google" detectCredentials={[{ block: "keys" }]} />',
+        ].join("\n\n"),
+        DECLARING,
+        { file: RUNBOOK, appVersion: "0.31.0" },
+      ),
+    ).map(({ code, location, message }) => [code, location.prop, message])
+
+  it("is an error that names what to declare, and leaves the other ways to the docs", () => {
+    expect(errorsFor(["GOOGLE_CLOUD_PROJECT"])).toStrictEqual([
+      [
+        "undeclaredOutput",
+        "detectCredentials",
+        '<Run id="keys"> doesn\'t declare `GOOGLE_APPLICATION_CREDENTIALS`, which <GoogleAuth id="google"> needs to sign in. It declares: `GOOGLE_CLOUD_PROJECT`. To declare it, write `outputs={["GOOGLE_CLOUD_PROJECT", "GOOGLE_APPLICATION_CREDENTIALS"]}` on <Run id="keys">. The docs page of <GoogleAuth> lists the other outputs it can sign in with.',
+      ],
+    ])
+  })
+
+  it.each([
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GOOGLE_CREDENTIALS",
+    "GOOGLE_OAUTH_ACCESS_TOKEN",
+    "CLOUDSDK_AUTH_ACCESS_TOKEN",
+  ])("takes %s alone", (output) => {
+    expect(errorsFor([output])).toStrictEqual([])
   })
 })

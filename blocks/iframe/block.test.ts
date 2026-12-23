@@ -322,6 +322,21 @@ describe("Iframe", () => {
       ])
   })
 
+  it("refuses an output's name of more than 100 characters", async () => {
+    const named = (length: number) =>
+      errorsIn(
+        `<Iframe\n  id="picker"\n  src="./assets/p.html"\n  outputs={["${"n".repeat(length)}"]}\n/>`,
+      )
+    expect(await named(100)).toEqual([])
+    expect(await named(101)).toEqual([
+      [
+        "badProp",
+        4,
+        `the name of the output "${"n".repeat(60)}…" of <Iframe> is 101 characters long, and can have at most 100.`,
+      ],
+    ])
+  })
+
   describe("an output another block reads that it doesn't declare", () => {
     const reading = async (iframeTag: string) =>
       (

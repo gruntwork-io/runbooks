@@ -153,7 +153,7 @@ export const mcp = <R extends Registry>(
       options.atOnce.folders.add(path.join(folder, "state"))
       options.atOnce.folders.delete(folder)
       options.atOnce.mcpFolder = folder
-      yield* Console.error(`Working folders, kept: ${path.join(folder, "working")}`)
+      yield* Console.error(`Working folders: ${path.join(folder, "working")}`)
       yield* Console.error("Serving the Runbooks MCP tools on stdio.")
       return yield* servedUntil(
         serveOnStdio(agent, options.appVersion, "headless", options.stdio),

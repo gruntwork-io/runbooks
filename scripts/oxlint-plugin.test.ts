@@ -1871,6 +1871,30 @@ describe(".oxlintrc.json", () => {
     )
   })
 
+  it("keeps the window and the blocks to the kit's popover and menu, their tests too, and not ui, which draws them", () => {
+    const code = [
+      'import { Root } from "@radix-ui/react-popover"',
+      'import * as Menu from "@radix-ui/react-dropdown-menu"',
+      'import { Popover } from "@runbooks/ui/popover"',
+      'import { DropdownMenu } from "@runbooks/ui/dropdown-menu"',
+      "export const x = [Root, Menu, Popover, DropdownMenu]",
+    ].join("\n")
+    const files = {
+      "packages/app-renderer/src/list.tsx": code,
+      "packages/app-renderer/src/list.test.tsx": code,
+      "blocks/command/View.tsx": code,
+      "blocks/command/View.test.tsx": code,
+      "packages/ui/src/list.tsx": code,
+    }
+    const found = reported("eslint(no-restricted-imports)", files)
+    expect(brief(found)).toEqual(
+      Object.keys(files)
+        .filter((file) => !file.startsWith("packages/ui/"))
+        .sort()
+        .flatMap((file) => [1, 2].map((line) => `eslint(no-restricted-imports) ${file}:${line}`)),
+    )
+  })
+
   it("keeps the window, the blocks and the kit off the clipboard but through the kit's clipboard.ts, and not the window's tests", () => {
     const code = [
       "export const a = (text: string) => navigator.clipboard.writeText(text)",

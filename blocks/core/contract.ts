@@ -144,9 +144,12 @@ export interface WrittenName<P> extends NameText {
 
 export type ReferenceValue = BlockId | ReadonlyArray<BlockId>
 
-export interface NestedReference<V> {
+export type OutputNames = readonly [string, ...ReadonlyArray<string>]
+
+export interface NestedReference<V, P = any> {
   readonly capability: Exclude<Capability, ResolvedCapability>
   readonly ids: (value: V) => ReadonlyArray<BlockId>
+  readonly needsOneOf?: (props: P) => ReadonlyArray<OutputNames>
 }
 
 type ReferenceValueProps<P> = {
@@ -164,13 +167,13 @@ type CapabilityFor<V extends ReferenceValue> = V extends BlockId
 type OptionalReferences<P> = {
   readonly [K in keyof P & string]?:
     | (NonNullable<P[K]> extends ReferenceValue ? CapabilityFor<NonNullable<P[K]>> : never)
-    | NestedReference<NonNullable<P[K]>>
+    | NestedReference<NonNullable<P[K]>, P>
 }
 
 export type References<P> = {
   readonly [K in ReferenceValueProps<P>]:
     | CapabilityFor<NonNullable<P[K]> & ReferenceValue>
-    | NestedReference<NonNullable<P[K]>>
+    | NestedReference<NonNullable<P[K]>, P>
 } & OptionalReferences<P>
 
 export type ScriptSource<P> =
@@ -1154,7 +1157,7 @@ type BlockTaking<P> =
   | TaskBlock<P, any, any, any, any, any, any, any, any>
   | CredentialBlock<P>
 
-/** Another tag of a block, with some of its props fixed. `S` is that block's props schema, so an alias of another block's props fails the typecheck. */
+/** Another tag of a block, with some of its props fixed. `S` is that block's props schema: props that conflict with the block's own fail the typecheck. */
 export interface Alias<S extends Schema.Top> {
   readonly name: string
   readonly since: string

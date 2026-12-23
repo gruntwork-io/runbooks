@@ -4,6 +4,7 @@ import { Effect, Layer, Option, Result, Schema } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import { FileSystem } from "../services/FileSystem.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
+import { MAX_NAME_CHARS } from "../document/nameLimit.ts"
 import { isOwnerOnly, OWNER_ONLY_FILE_MODE, prepareStateDir, stateDirOf } from "./stateDir.ts"
 
 const DIR = "/state/s1/cloud"
@@ -40,6 +41,11 @@ describe("a credential block's state folder", () => {
       expect(path.dirname(dir)).toBe("/state/s1")
       expect(path.basename(dir)).toMatch(/^[a-z0-9_]+-[0-9a-f]{12}$/)
     }
+  })
+
+  it("has a name that a file system takes, for the longest id a runbook may give", () => {
+    const id = "x".repeat(MAX_NAME_CHARS)
+    expect(path.basename(stateDirOf("/state/s1", blockId(id))).length).toBeLessThanOrEqual(255)
   })
 
   it("is made readable by its owner only", async () => {

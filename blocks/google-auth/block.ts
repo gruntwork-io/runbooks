@@ -65,6 +65,13 @@ const ENV_GROUPS = [
   ["CLOUDSDK_COMPUTE_ZONE", "GOOGLE_ZONE"],
 ] as const satisfies ReadonlyArray<ReadonlyArray<(typeof GOOGLE_NAMES)[number]>>
 
+const NEEDS_ONE_OF = [
+  ["GOOGLE_APPLICATION_CREDENTIALS"],
+  ["GOOGLE_CREDENTIALS"],
+  ["GOOGLE_OAUTH_ACCESS_TOKEN"],
+  ["CLOUDSDK_AUTH_ACCESS_TOKEN"],
+] as const satisfies ReadonlyArray<ReadonlyArray<(typeof GOOGLE_NAMES)[number]>>
+
 const IDENTITY_OUTPUTS = [
   "GOOGLE_CLOUD_PROJECT",
   "CLOUDSDK_CORE_PROJECT",
@@ -387,7 +394,7 @@ export const googleAuth = defineCredential({
   class: "credential",
   props: GoogleAuthProps,
   children: { kind: "none" },
-  references: { detectCredentials: sourceBlocks },
+  references: { detectCredentials: sourceBlocks(() => NEEDS_ONE_OF) },
   effects: ["network", "browser"],
   scope: "google",
   provider: "google",

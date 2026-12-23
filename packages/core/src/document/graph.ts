@@ -1,4 +1,9 @@
-import { type BlockId, type Capability, ifClass } from "@runbooks/blocks-core/contract"
+import {
+  type BlockId,
+  type Capability,
+  ifClass,
+  type OutputNames,
+} from "@runbooks/blocks-core/contract"
 import {
   type AnyBlock,
   blocksOf,
@@ -28,6 +33,7 @@ export interface WrittenReference {
   readonly condition?: true
   readonly loopsOnly?: true
   readonly scope?: string
+  readonly needsOneOf?: ReadonlyArray<OutputNames> | undefined
   readonly inFile?: {
     readonly path: string
     readonly location: string
@@ -190,7 +196,7 @@ function fits(
       )
       return false
     }
-    if (provides(block, capability)) return true
+    if (provides(block, capability)) return declaresALogin(reference, from, target, report)
     const providers = tagsWhere(registry, (each) => provides(each, capability))
     report(
       "missingCapability",
@@ -226,9 +232,50 @@ function fits(
   return false
 }
 
+function declaresALogin(
+  reference: WrittenReference,
+  from: GraphBlock,
+  target: GraphBlock,
+  report: Report,
+): boolean {
+  const { needsOneOf } = reference
+  if (needsOneOf === undefined || target.props === undefined) return true
+  const declared = Object.keys(outputDeclsOf(target.block, target.props))
+  const sets = needsOneOf.map((names) => {
+    const missing = names.filter((name) => !declared.includes(name))
+    return { names, missing, held: names.length - missing.length }
+  })
+  const [first] = sets
+  if (first === undefined || sets.some(({ missing }) => missing.length === 0)) return true
+  const [closest] = sets
+    .filter(({ held }) => held > 0)
+    .sort((a, b) => a.missing.length - b.missing.length || b.held - a.held)
+  report(
+    "undeclaredOutput",
+    () =>
+      undeclaredMessage(
+        target,
+        declared,
+        (closest ?? first).missing,
+        `${blockName(from)} needs to sign in`,
+        closest === undefined ? () => otherLogins(from, needsOneOf.slice(1)) : undefined,
+      ),
+    reference.span,
+    at(reference, from),
+  )
+  return false
+}
+
+function otherLogins(from: GraphBlock, others: ReadonlyArray<OutputNames>): string {
+  if (others.length === 0) return ""
+  if (others.length > 2)
+    return ` The docs page of <${from.tag}> lists the other outputs it can sign in with.`
+  return ` ${blockName(from)} can also sign in with ${others.map(listed).join(", or with ")}.`
+}
+
 function reportUndeclared(unread: ReadonlyMap<number, Unread>, report: Report): void {
   for (const { target, declared, keys, readers } of unread.values()) {
-    const message = undeclaredMessage(target, declared, keys)
+    const message = undeclaredMessage(target, declared, keys, "other blocks read")
     const [only, ...more] = keys
     for (const { reference, from } of readers) {
       report("undeclaredOutput", () => message, reference.span, {
@@ -248,10 +295,13 @@ function undeclaredMessage(
   target: GraphBlock,
   declared: ReadonlyArray<string>,
   keys: ReadonlyArray<string>,
+  neededBy: string,
+  afterDeclaring?: () => string,
 ): string {
-  return `${blockName(target)} doesn't declare ${listed(keys)}, which other blocks read. ${
+  const how = declareIt(target, declared, keys)
+  return `${blockName(target)} doesn't declare ${listed(keys)}, which ${neededBy}. ${
     declared.length > 0 ? `It declares: ${listed(declared)}.` : "It declares no outputs."
-  }${declareIt(target, declared, keys)}`
+  }${how}${how === "" ? "" : (afterDeclaring?.() ?? "")}`
 }
 
 function listed(keys: ReadonlyArray<string>): string {

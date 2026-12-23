@@ -449,7 +449,6 @@
   .unknown-parts,
   .not-saved,
   .unwatched,
-  .reload-held,
   .trust,
   .unsaved,
   .failed {
@@ -465,9 +464,6 @@
     @apply font-semibold;
   }
 
-  .reload-held > button {
-    @apply mt-2 cursor-pointer;
-  }
   .trust,
   .unsaved {
     @apply flex items-start gap-2;
@@ -1890,9 +1886,6 @@
   }
   .form-entry-list.form-chips button > svg {
     @apply size-3;
-  }
-  .form-choices-popover {
-    @apply z-50 w-[400px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-md outline-hidden;
   }
   .form-choices-popover [cmdk-input] {
     @apply flex h-10 w-full border-b border-border bg-transparent px-3 py-3 text-sm outline-hidden placeholder:text-muted-foreground;

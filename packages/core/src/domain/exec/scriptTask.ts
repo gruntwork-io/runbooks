@@ -15,6 +15,7 @@ import {
   type TaskReads,
 } from "@runbooks/blocks-core/contract"
 import { IDENTIFIER } from "../../document/envName.ts"
+import { MAX_NAME_CHARS } from "../../document/nameLimit.ts"
 import { LIMITS } from "../../engine/protocol.ts"
 import { joinedPath } from "../boilerplate/formSpec.ts"
 import { FileSystem, temporaryFolder } from "../../services/FileSystem.ts"
@@ -46,8 +47,7 @@ export const scriptProps = {
         }),
       ),
     ).annotate({
-      description:
-        'The names of the outputs the script writes to `$RUNBOOK_OUTPUT`, such as `outputs={["account_id"]}`. Runbooks keeps only these, and other blocks can read only these. A name is letters, digits and `_`, and doesn\'t start with a digit.',
+      description: `The names of the outputs the script writes to \`$RUNBOOK_OUTPUT\`, such as \`outputs={["account_id"]}\`. Runbooks keeps only these, and other blocks can read only these. A name is at most ${MAX_NAME_CHARS} letters, digits and \`_\`, and doesn't start with a digit.`,
     }),
   ),
   timeoutMs: Schema.optionalKey(

@@ -125,6 +125,7 @@ import { cutText, withFullStop } from "../cut-text.ts"
 import { nearest } from "./nearest.ts"
 import { noListOf, parentsIn, splitParents } from "./suggestParents.ts"
 import { prefillOf } from "./suggestFrom.ts"
+import { nameTooLong } from "./nameLimit.ts"
 import { REQUIREMENT_KEY, versionProblem } from "./runbooksVersion.ts"
 import { type FormAt, anyFieldSensitive, fieldSensitive, refusedName } from "./writtenNames.ts"
 import {
@@ -2016,6 +2017,7 @@ class Parse {
       ? { props: props.success, without: new Set() }
       : withoutWrongProps(block, input, props.failure.issue)
     if (readable !== undefined) {
+      this.longOutputs(index, block, readable.props, written, span, where)
       const known = readable.props as Readonly<Record<string, unknown>>
       const noun = block.runbookFileNoun === undefined ? {} : { noun: block.runbookFileNoun }
       const scriptPaths = scriptPathsOf(block, readable.props)
@@ -2044,7 +2046,11 @@ class Parse {
         if (named === undefined) continue
         const alias = prop === credentialProp && !written.has(prop) ? credentialAlias : undefined
         const as = alias?.prop.name ?? prop
-        this.refer(index, as, named.capability, alias?.at ?? written.get(prop), named.ids, span)
+        const needsOneOf =
+          typeof entry === "string" ? undefined : entry?.needsOneOf?.(readable.props)
+        this.refer(index, as, named.capability, alias?.at ?? written.get(prop), named.ids, span, {
+          needsOneOf,
+        })
       }
     }
     const showWhen = this.showWhen(index, block, props, decodedShared, written, span)
@@ -2254,6 +2260,13 @@ class Parse {
     if (prop !== undefined) {
       const id = blockIdOf(prop.value)
       if (Option.isSome(id) && typeof prop.value === "string") {
+        const tooLong = nameTooLong(prop.value)
+        if (tooLong !== undefined)
+          this.error("badProp", `the id "${said(prop.value)}" of <${tag}> ${tooLong}.`, prop.span, {
+            block: { tag, id: prop.value },
+            prop: "id",
+            index,
+          })
         return { id: id.value, asWritten: prop.value }
       }
       this.error(
@@ -2279,6 +2292,27 @@ class Parse {
       )
     }
     return undefined
+  }
+
+  private longOutputs(
+    index: number,
+    block: AnyBlock,
+    props: unknown,
+    written: ReadonlyMap<string, Written>,
+    span: Span,
+    where: Where,
+  ): void {
+    const prop = block.outputsProp?.(props)
+    for (const name of Object.keys(outputDeclsOf(block, props))) {
+      const tooLong = nameTooLong(name)
+      if (tooLong === undefined) continue
+      this.error(
+        "badProp",
+        `the name of the output "${said(name)}" of <${where.tag}> ${tooLong}.`,
+        (prop === undefined ? undefined : written.get(prop)?.span) ?? span,
+        { block: where, ...(prop === undefined ? {} : { prop }), index },
+      )
+    }
   }
 
   private yamlChildren(
@@ -2366,7 +2400,7 @@ class Parse {
     at: Written | undefined,
     value: ReferenceValue,
     fallback: Span,
-    more: Pick<WrittenReference, "scope" | "shown"> = {},
+    more: Pick<WrittenReference, "scope" | "shown" | "needsOneOf"> = {},
   ): void {
     const targets = typeof value === "string" ? [value] : value
     const asWritten = idsAsWritten(at)
@@ -3217,8 +3251,10 @@ function overLimit(limit: RunbookFileLimit): string {
   }
 }
 
+export const runbookHash = (source: string): ContentHash => toHash(sha256(source))
+
 function documentHash(source: string, files: ReadonlyMap<RunbookPath, ContentHash>): DocumentHash {
-  const runbook = toHash(sha256(source))
+  const runbook = runbookHash(source)
   const entries = [...files].sort(Order.mapInput(Order.String, ([file]) => file))
   return {
     runbook,

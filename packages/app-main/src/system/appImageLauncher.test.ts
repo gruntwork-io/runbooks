@@ -204,6 +204,25 @@ describe.skipIf(process.platform === "win32")("the AppImage's launcher", () => {
     20_000,
   )
 
+  it("leaves a second command its mount when the first one ends", async () => {
+    const first = start(["mcp", "wait"])
+    expect(await first.ready()).toBe(true)
+    const firstImage = imagePid()!
+    fs.rmSync(path.join(here, "mounter.pid"))
+    const second = start(["mcp", "wait"])
+    expect(await second.ready()).toBe(true)
+    const secondImage = imagePid()!
+
+    first.child.kill("SIGTERM")
+    expect((await first.end()).signal).toBe("SIGTERM")
+    expect(await until(() => !running(firstImage))).toBe(true)
+    expect([running(secondImage), second.child.exitCode]).toEqual([true, null])
+
+    fs.writeFileSync(path.join(here, "go"), "")
+    expect((await second.end()).code).toBe(0)
+    await expectNothingLeft()
+  }, 20_000)
+
   it("runs the program even when APPIMAGE_EXTRACT_AND_RUN is set", async () => {
     const run = start(["validate"], { APPIMAGE_EXTRACT_AND_RUN: "1" })
     run.child.stdin.end()

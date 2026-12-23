@@ -76,7 +76,7 @@ On a laptop, which is none of those places, a profile with `Ec2InstanceMetadata`
 
 | Prop | Type | Required | Default | Shown | Description |
 | --- | --- | --- | --- | --- | --- |
-| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `id` | `string` | Yes |  | No | The block's id: at most 100 letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
 | `title` | `string` | Yes |  | Yes | The block's heading, which it must have: one without it, or with a blank one, is a configuration error. It can read inputs and outputs, as `{{ .inputs.name }}`. |
 | `ssoStartUrl` | `string` | No |  | No | Fills in the SSO tab's start URL, such as `https://my-org.awsapps.com/start`. |
 | `ssoRegion` | `string` | No | `"us-east-1"` | No | Fills in the SSO tab's region. |
@@ -212,6 +212,7 @@ Each of these is a configuration error, which shows in the block's place:
 
 - a `{ block }` source whose id no block has, such as a misspelled one. The error names the nearest id.
 - a `{ block }` source that names a block that doesn't run, such as an Inputs form or a sign-in block. See [A source must run](#a-source-must-run).
+- a `{ block }` source that names a block that doesn't declare the outputs the sign-in needs. See [A source must run](#a-source-must-run).
 - two `{ block }` sources.
 
 ### A source must run
@@ -228,6 +229,25 @@ A `{ block }` source names a block that runs a script, such as a Command, and th
 
 <AwsAuth title="Sign in to AWS" id="prod" detectCredentials={[{ block: "assume-role" }]} />
 ```
+
+#### What the source block declares
+
+The source block lists in `outputs` the names its script writes, and Runbooks keeps only those. It must declare one of these sets in full:
+
+| The block declares | The sign-in |
+|--------------------|-------------|
+| `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` | Keys |
+| `AWS_ROLE_ARN` and `AWS_WEB_IDENTITY_TOKEN_FILE` | A web identity: the block assumes the role with the token in the file |
+
+A source block that declares none of these sets in full is a configuration error when the runbook opens. So is a block that runs but has no `outputs` prop to declare them in, such as a `<GitClone>` or a `<Template>`.
+
+These names are optional:
+
+- `AWS_SESSION_TOKEN`: temporary keys, such as an assumed role's, need it. Without it, AWS refuses them.
+- `AWS_REGION`: without it, a run gets the block's `defaultRegion`, or `us-east-1`. The block doesn't read `AWS_DEFAULT_REGION` from a source block.
+- `AWS_CREDENTIAL_EXPIRATION`: without it, the block doesn't know when keys expire.
+
+An optional name that the script writes and the block doesn't declare is dropped, with a line in the run's log.
 
 ### Confirming detected credentials
 

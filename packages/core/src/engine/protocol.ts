@@ -1129,6 +1129,12 @@ export type ReloadHeld = typeof ReloadHeld.Type
 export const Unwatched = Schema.Struct({ message: Schema.String })
 export type Unwatched = typeof Unwatched.Type
 
+export const RunbookOnDisk = Schema.Union([
+  Schema.TaggedStruct("Changed", { hash: ContentHash }),
+  Schema.TaggedStruct("Gone", { path: Schema.String }),
+])
+export type RunbookOnDisk = typeof RunbookOnDisk.Type
+
 export const NotSaved = Schema.Struct({
   message: Schema.String,
   unencrypted: Schema.optionalKey(Schema.Literal(true)),
@@ -1146,6 +1152,7 @@ export const SessionView = Schema.Struct({
   previousFinished: Schema.optionalKey(PreviousFinished),
   reloadHeld: Schema.optionalKey(ReloadHeld),
   reloadsOnSave: Schema.optionalKey(Schema.Literal(true)),
+  runbookOnDisk: Schema.optionalKey(RunbookOnDisk),
   unwatched: Schema.optionalKey(Unwatched),
   notSaved: Schema.optionalKey(NotSaved),
   finished: Schema.optionalKey(Finished),
@@ -1368,6 +1375,7 @@ export const Refusal = Schema.Union([
   Schema.TaggedStruct("Misconfigured", {}),
   Schema.TaggedStruct("Hidden", {}),
   Schema.TaggedStruct("NextRunChanged", {}),
+  Schema.TaggedStruct("ValueChanged", {}),
   Schema.TaggedStruct("QuestionGone", {}),
   Schema.TaggedStruct("QuestionUnchecked", {}),
   Schema.TaggedStruct("NotOffered", { offered: Schema.Array(Schema.String) }),
@@ -1387,9 +1395,7 @@ export const RunResult = Schema.Union([
 ])
 export type RunResult = typeof RunResult.Type
 
-export const ResolveResult = Schema.UndefinedOr(
-  Schema.TaggedStruct("Refused", { reason: StoppedRefusal }),
-)
+export const ResolveResult = Schema.UndefinedOr(Schema.TaggedStruct("Refused", { reason: Refusal }))
 export type ResolveResult = typeof ResolveResult.Type
 
 export const KeepResult = Schema.Union([
@@ -1720,6 +1726,7 @@ export const EngineEvent = Schema.Union([
   Schema.TaggedStruct("DocumentChanged", { hash: ContentHash }),
   Schema.TaggedStruct("ReloadHeldChanged", { held: Schema.optionalKey(ReloadHeld) }),
   Schema.TaggedStruct("Unwatched", { message: Schema.String }),
+  Schema.TaggedStruct("RunbookOnDiskChanged", { runbookOnDisk: Schema.optionalKey(RunbookOnDisk) }),
   Schema.TaggedStruct("NotSavedChanged", { notSaved: Schema.optionalKey(NotSaved) }),
   Schema.TaggedStruct("BlockStatusChanged", { block: BlockId, status: BlockStatus }),
   Schema.TaggedStruct("BlockActionsChanged", {

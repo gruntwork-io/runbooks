@@ -13,6 +13,7 @@ import path from "node:path"
 import { Context, Effect, Layer, Option, Redacted, Schema, type Scope, Stream } from "effect"
 import * as blocks from "@runbooks/blocks"
 import * as fakes from "@runbooks/blocks/fakes"
+import type { NestedReference } from "@runbooks/blocks-core/contract"
 import { fakeCredentialPlugin, type FakeScript } from "@runbooks/core/credential/fake"
 import { memoryPluginProcess } from "@runbooks/core/plugin/memory"
 import {
@@ -80,6 +81,11 @@ const PROTOCOL: PluginProtocol<string, Sent, unknown> = {
   errorKinds: [],
   configure: CONFIGURE,
   methods: [SIGN_IN, ...OTHERS],
+}
+/** A plugin answers a `detect` that waits just before the limit it was told of. */
+const IMPATIENT: typeof PROTOCOL = {
+  ...PROTOCOL,
+  methods: [SIGN_IN, method("detect", SIGN_IN_LIMIT_MILLIS)],
 }
 
 type Session = PluginSession<string, unknown>
@@ -160,6 +166,8 @@ const withBoth = async <A>(
   pin: PluginEntry,
   variables: Variables,
   check: (sides: Sides) => Effect.Effect<A, unknown, Scope.Scope>,
+  fakeFiles: Variables = {},
+  protocol = PROTOCOL,
 ): Promise<A> => {
   pinnedPlugin(pin)
   const script = (fakes as { readonly [plugin: string]: FakeScript })[pin.name]
@@ -197,7 +205,7 @@ const withBoth = async <A>(
     }),
     fake: memoryPluginProcess("runbooks/test", {
       [`credential/${pin.name}`]: fakeCredentialPlugin(() => script),
-    }).pipe(Layer.provide(Layer.succeed(FileSystem, testFileSystem({}, [stateDir])))),
+    }).pipe(Layer.provide(Layer.succeed(FileSystem, testFileSystem({ ...fakeFiles }, [stateDir])))),
   }
   try {
     const answered = await Effect.runPromise(
@@ -205,7 +213,7 @@ const withBoth = async <A>(
         const real = Context.get(yield* Layer.build(layers.real), PluginProcess)
         const fake = Context.get(yield* Layer.build(layers.fake), PluginProcess)
         const openOn = (processes: typeof real, settings: Variables) =>
-          processes.open(PROTOCOL, pin.name, environment, (fields) => ({
+          processes.open(protocol, pin.name, environment, (fields) => ({
             ...fields,
             stateDir,
             proxy: CLOSED_PORT,
@@ -610,4 +618,264 @@ describe.if(PINNED)("what a block copies from its plugin", () => {
     },
     TEST_MILLIS,
   )
+})
+
+const NOTHING_FOUND = "nothing found"
+
+const TOOK_IT = [
+  /^(signed in|waits)$/,
+  /^refused as (network|timedOut): /,
+  // The stand-in `az` answers `{}` to what it doesn't know, once the plugin has the login's copy.
+  /^refused as internal: az account get-access-token printed something other than/,
+]
+
+const detectedFrom = (session: Session, values: Variables) =>
+  session
+    .call(method("detect", SIGN_IN_LIMIT_MILLIS), {
+      sources: [{ kind: "values", from: "mint", values }],
+      pins: {},
+      requirements: [],
+    })
+    .pipe(
+      Effect.map((result) => ((result as { found: boolean }).found ? "signed in" : NOTHING_FOUND)),
+      Effect.catch((error) => {
+        const { _tag, rawKind, message } = error as Partial<PluginRemoteError<string>>
+        if ((_tag as string) === "PluginTimedOut") return Effect.succeed("waits")
+        return _tag === "PluginRemoteError"
+          ? Effect.succeed(`refused as ${rawKind}: ${message}`)
+          : Effect.fail(error)
+      }),
+    )
+
+const GUID_A = "00000000-0000-0000-0000-00000000c11e"
+const GUID_B = "00000000-0000-0000-0000-00000000e4a4"
+
+/** Made up, of the shape a plugin takes, with the files in `folder`. */
+const madeUp = (folder: string): Variables => {
+  const file = (name: string) => path.join(folder, name)
+  return {
+    AWS_ACCESS_KEY_ID: "AKIAMADEUPMADEUPMADE",
+    AWS_ACCOUNT_ID: "000000000000",
+    AWS_ACCOUNT_NAME: "made-up-account",
+    AWS_AUTH_TYPE: "credentials",
+    AWS_CREDENTIAL_EXPIRATION: "2099-01-01T00:00:00Z",
+    AWS_DEFAULT_PROFILE: "made-up",
+    AWS_DEFAULT_REGION: "us-east-1",
+    AWS_PRINCIPAL_ARN: "arn:aws:iam::000000000000:user/made-up",
+    AWS_PROFILE: "made-up",
+    AWS_REGION: "us-east-1",
+    AWS_ROLE_ARN: "arn:aws:iam::000000000000:role/made-up",
+    AWS_ROLE_NAME: "made-up",
+    AWS_ROLE_SESSION_NAME: "made-up",
+    AWS_SECRET_ACCESS_KEY: "made-up-secret",
+    AWS_SECURITY_TOKEN: "made-up-token",
+    AWS_SESSION_TOKEN: "made-up-token",
+    AWS_WEB_IDENTITY_TOKEN_FILE: file("token"),
+    CLOUDSDK_ACTIVE_CONFIG_NAME: "default",
+    CLOUDSDK_AUTH_ACCESS_TOKEN: "made-up-token",
+    CLOUDSDK_AUTH_ACCESS_TOKEN_FILE: file("token"),
+    CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE: file("key.json"),
+    CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT: "made-up@made-up.iam.gserviceaccount.com",
+    CLOUDSDK_COMPUTE_REGION: "us-central1",
+    CLOUDSDK_COMPUTE_ZONE: "us-central1-a",
+    CLOUDSDK_CORE_ACCOUNT: "made-up@example.com",
+    CLOUDSDK_CORE_PROJECT: "made-up-project",
+    GCLOUD_KEYFILE_JSON: file("key.json"),
+    GCLOUD_PROJECT: "made-up-project",
+    GOOGLE_APPLICATION_CREDENTIALS: file("key.json"),
+    GOOGLE_AUTH_TYPE: "service_account",
+    GOOGLE_BACKEND_CREDENTIALS: file("key.json"),
+    GOOGLE_BACKEND_IMPERSONATE_SERVICE_ACCOUNT: "made-up@made-up.iam.gserviceaccount.com",
+    GOOGLE_CLOUD_KEYFILE_JSON: file("key.json"),
+    GOOGLE_CLOUD_PROJECT: "made-up-project",
+    GOOGLE_CLOUD_PROJECT_NAME: "Made up",
+    GOOGLE_CLOUD_REGION: "us-central1",
+    GOOGLE_CREDENTIALS:
+      '{"type":"authorized_user","client_id":"a","client_secret":"b","refresh_token":"c"}',
+    GOOGLE_IMPERSONATE_SERVICE_ACCOUNT: "made-up@made-up.iam.gserviceaccount.com",
+    GOOGLE_OAUTH_ACCESS_TOKEN: "made-up-token",
+    GOOGLE_PROJECT: "made-up-project",
+    GOOGLE_REGION: "us-central1",
+    GOOGLE_ZONE: "us-central1-a",
+    ACTIONS_ID_TOKEN_REQUEST_TOKEN: "made-up-token",
+    ACTIONS_ID_TOKEN_REQUEST_URL: "https://example.com/token",
+    ARM_ACCESS_KEY: "made-up-key",
+    ARM_CLIENT_CERTIFICATE: "made-up-certificate",
+    ARM_CLIENT_CERTIFICATE_PASSWORD: "made-up-password",
+    ARM_CLIENT_CERTIFICATE_PATH: file("cert.pem"),
+    ARM_CLIENT_ID: GUID_A,
+    ARM_CLIENT_SECRET: "made-up-secret",
+    ARM_CLIENT_SECRET_FILE_PATH: file("token"),
+    ARM_ENVIRONMENT: "public",
+    ARM_OIDC_REQUEST_TOKEN: "made-up-token",
+    ARM_OIDC_REQUEST_URL: "https://example.com/token",
+    ARM_OIDC_TOKEN: "made-up-token",
+    ARM_OIDC_TOKEN_FILE_PATH: file("token"),
+    ARM_SAS_TOKEN: "made-up-token",
+    ARM_SUBSCRIPTION_ID: GUID_B,
+    ARM_TENANT_ID: GUID_B,
+    ARM_USE_AKS_WORKLOAD_IDENTITY: "true",
+    ARM_USE_CLI: "true",
+    ARM_USE_MSI: "true",
+    ARM_USE_OIDC: "true",
+    AZURE_AUTH_TYPE: "cli",
+    AZURE_CLIENT_CERTIFICATE_PASSWORD: "made-up-password",
+    AZURE_CLIENT_CERTIFICATE_PATH: file("cert.pem"),
+    AZURE_CLIENT_ID: GUID_A,
+    AZURE_CLIENT_SECRET: "made-up-secret",
+    AZURE_CONFIG_DIR: file("azure"),
+    AZURE_EXTENSION_DIR: file("azure"),
+    AZURE_FEDERATED_TOKEN_FILE: file("token"),
+    AZURE_PRINCIPAL_NAME: "made-up@example.com",
+    AZURE_PRINCIPAL_OBJECT_ID: GUID_A,
+    AZURE_PRINCIPAL_TYPE: "user",
+    AZURE_SUBSCRIPTION_ID: GUID_B,
+    AZURE_SUBSCRIPTION_NAME: "Made up",
+    AZURE_TENANT_ID: GUID_B,
+    AZURE_TENANT_NAME: "Made up",
+  }
+}
+
+const FAKE_KEY_FILE = "/fake-keys/key.json"
+
+const OF_THE_FAKE: Variables = {
+  AWS_ACCESS_KEY_ID: "ASIAFAKE0001",
+  AWS_SECRET_ACCESS_KEY: "fake-aws-role-0001",
+  GOOGLE_APPLICATION_CREDENTIALS: FAKE_KEY_FILE,
+  GOOGLE_CREDENTIALS: "fake-google-key-0001",
+  GOOGLE_OAUTH_ACCESS_TOKEN: "fake-google-access-0001",
+  CLOUDSDK_AUTH_ACCESS_TOKEN: "fake-google-access-0001",
+  ARM_CLIENT_ID: "00000000-0000-0000-0000-0000000a9901",
+  ARM_TENANT_ID: "00000000-0000-0000-0000-0000000c0501",
+  ARM_CLIENT_SECRET: "fake-azure-secret-0001",
+}
+
+const setsOf = (plugin: string) => {
+  const block = credentialBlock(plugin)
+  const props = Schema.decodeUnknownSync(block.props as Schema.Codec<unknown, unknown>)({
+    title: "Sign in",
+  })
+  const reference = (
+    block.references as unknown as {
+      readonly detectCredentials: NestedReference<unknown, unknown>
+    }
+  ).detectCredentials
+  const outputs = (block.outputs as (p: unknown) => object)(props)
+  return {
+    sets: reference.needsOneOf?.(props) ?? [],
+    known: [...block.envNames, ...Object.keys(outputs)],
+  }
+}
+
+const picked = (values: Variables, names: ReadonlyArray<string>): Variables =>
+  Object.fromEntries(
+    names.map((name) => {
+      const value = values[name]
+      if (value === undefined) throw new Error(`The test makes up no value for ${name}.`)
+      return [name, value]
+    }),
+  )
+
+describe.if(PINNED)("the names a block says its sign-in needs from another block", () => {
+  for (const pin of pins) {
+    it(
+      `are what the ${pin.name} plugin takes, no more and no less`,
+      async () => {
+        const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "runbooks-needs-")))
+        const values = madeUp(folder)
+        writeFileSync(path.join(folder, "token"), "made-up-token")
+        writeFileSync(path.join(folder, "key.json"), values["GOOGLE_CREDENTIALS"] ?? "")
+        writeFileSync(
+          path.join(folder, "cert.pem"),
+          "-----BEGIN CERTIFICATE-----\nbWFkZSB1cA==\n-----END CERTIFICATE-----\n",
+        )
+        mkdirSync(path.join(folder, "azure"))
+        writeFileSync(path.join(folder, "azure", "azureProfile.json"), '{"subscriptions":[]}')
+        const { sets, known } = setsOf(pin.name)
+        expect(sets.length).toBeGreaterThan(0)
+        const whole = (names: ReadonlyArray<string>) =>
+          sets.some((set) => set.every((name) => names.includes(name)))
+        const oneShort = sets.flatMap((set) =>
+          set.map((left) => set.filter((name) => name !== left)).filter((names) => !whole(names)),
+        )
+        try {
+          await withBoth(
+            pin,
+            {},
+            ({ open }) =>
+              Effect.gen(function* () {
+                const { real, fake } = yield* open()
+                const offered = (real.configured as Offered).names
+                const fakeSets = (fake.configured as Offered).names
+                const everyName = [...new Set([...offered, ...known, ...sets.flat()])]
+                const asked = (names: ReadonlyArray<string>) =>
+                  Effect.scoped(
+                    Effect.flatMap(open(), (sides) =>
+                      Effect.map(detectedFrom(sides.real, picked(values, names)), (answer) => ({
+                        plugin: pin.name,
+                        given: names,
+                        answer,
+                      })),
+                    ),
+                  )
+                const askedFake = (given: Variables) =>
+                  Effect.scoped(
+                    Effect.flatMap(open(), (sides) =>
+                      Effect.map(detectedFrom(sides.fake, given), (answer) => ({
+                        plugin: pin.name,
+                        given: Object.keys(given),
+                        answer,
+                      })),
+                    ),
+                  )
+                const atOnce = { concurrency: 8 }
+
+                const taken = yield* Effect.forEach(sets, asked, atOnce)
+                expect(
+                  taken.filter(({ answer }) => !TOOK_IT.some((took) => took.test(answer))),
+                ).toEqual([])
+
+                const short = yield* Effect.forEach(oneShort, asked, atOnce)
+                const shortInTheFake = yield* Effect.forEach(
+                  oneShort,
+                  (names) => askedFake(picked(values, names)),
+                  atOnce,
+                )
+                expect(
+                  [...short, ...shortInTheFake].filter(({ answer }) => answer !== NOTHING_FOUND),
+                ).toEqual([])
+
+                const outside = [0, -1].map((which) => {
+                  const leftOut = new Set<string>(sets.map((set) => set.at(which) ?? ""))
+                  return everyName.filter((name) => !leftOut.has(name))
+                })
+                const beyond = yield* Effect.forEach(outside, asked, atOnce)
+                expect(
+                  beyond
+                    .filter(({ answer }) => answer !== NOTHING_FOUND)
+                    .map((found) => ({
+                      ...found,
+                      leftOut: everyName.filter((name) => !found.given.includes(name)),
+                    })),
+                ).toEqual([])
+
+                const readable = sets.filter((set) => set.every((name) => fakeSets.includes(name)))
+                expect(readable.length).toBeGreaterThan(0)
+                const inTheFake = yield* Effect.forEach(
+                  readable,
+                  (set) => askedFake(picked(OF_THE_FAKE, set)),
+                  atOnce,
+                )
+                expect(inTheFake.filter(({ answer }) => answer !== "signed in")).toEqual([])
+              }),
+            { [FAKE_KEY_FILE]: JSON.stringify({ token: "fake-google-key-0001" }) },
+            IMPATIENT,
+          )
+        } finally {
+          rmSync(folder, { recursive: true, force: true })
+        }
+      },
+      TEST_MILLIS,
+    )
+  }
 })

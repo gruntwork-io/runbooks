@@ -48,6 +48,7 @@ export const PACKAGES: Record<PackageName, Package> = {
         "document/fill",
         "document/invisible",
         "document/markdown",
+        "document/nameLimit",
         "document/valueTemplate",
         "domain/boilerplate/boilerplateOptions",
         "domain/boilerplate/config",
