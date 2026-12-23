@@ -162,13 +162,13 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "get_session",
       title: "Show a session",
       description:
-        "A session: whether it is trusted, its `sequence` (the `after` for read_events), each block in order with its class and the `actions` you may take on it now, and, once a run or the person's mark finished the session, which block's and when (`finished`). A form, task or credential block has its `status`, and a display block none; a task or credential block has the `approval` its run or action awaits. " +
+        "A session: whether it is trusted, its `sequence` (the `after` for read_events), each block in order with its class and the `actions` you may take on it now, and, once a run or the person's mark finished the session, which block's and when (`finished`). Each block but a display block has its `status`, and a task or credential block has the `approval` its run or action awaits. " +
         "Each action's tool: `run` run_block, `setValues` set_inputs, `confirmValues` confirm_inputs, `cancel` cancel_block, `reset` reset_block, `credential` act_on_block. " +
         `A \`hidden\` block ${HIDDEN_UNTIL} ` +
         MARKED_DONE +
         " " +
         TICKS +
-        " Present only while it holds: why the session is not being saved (`notSaved`), why it holds back a reload of its runbook (`reloadHeld`), and why it watches nothing (`unwatched`). A task's `question` is the question it asks before its run, which run_block answers and cancel_block withdraws; the warnings under its description, its `notices`, show in get_block. A block that reads data for its view has its `viewData` state here: a `Read` without its `data`, which get_block gives, or why its latest read kept none, such as `TooLarge`, `SessionFull` or `ReadFailed`.",
+        " Present only while it holds: why the session is not being saved (`notSaved`), why it holds back a reload of its runbook (`reloadHeld`), and why it watches nothing, or not every file (`unwatched`). A task's `question` is the question it asks before its run, which run_block answers and cancel_block withdraws; the warnings under its description, its `notices`, show in get_block. A block that reads data for its view has its `viewData` state here: a `Read` without its `data`, which get_block gives, or why its latest read kept none, such as `TooLarge`, `SessionFull` or `ReadFailed`.",
       hints: READ,
     },
     GetDocument: {

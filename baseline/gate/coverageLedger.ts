@@ -90,7 +90,7 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
   of(["Command"])(
     ["trust"],
     "blocks/command/block.test.ts",
-    "is refused before the session is trusted, having read nothing but the runbook",
+    "is refused before the session is trusted, having written and spawned nothing, and read only inside the runbook's folder, but for the home folder's real path, which it compares the folder with",
   ),
   of(["Command"])(
     ["trust"],

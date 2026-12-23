@@ -20,6 +20,20 @@ const drawn = (page: Page) =>
   )
 
 test.describe("Finish in the window", () => {
+  test("runs runbook-source-files' final checks with Finish: one that sources the runbook's helper from its copy, and a check file that sources the helper beside it", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("runbook-source-files")] })
+    await expectCleanRunbook(page)
+    await trust(page)
+    for (const id of ["inline", "sibling"]) {
+      const block = page.locator(`#runbook-block-${id}`)
+      await block.getByRole("button", { name: "Finish", exact: true }).click()
+      await expect(block).toHaveAttribute("data-status", "Done")
+      await expect(block).toHaveAttribute("data-outcome", "success")
+    }
+  })
+
   test("runs end-to-end's finishes with Finish: none with no check, a pass that gives its output, a warning and a fail", async ({
     launch,
   }) => {

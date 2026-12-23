@@ -1,0 +1,59 @@
+# Runbook source files
+
+Scripts start in the session's directory, not in the runbook's folder. `$RUNBOOK_SOURCE_FILES` names a copy of the runbook's folder, made for each run and deleted after it, so a script can read the files that ship with the runbook, such as a helper library its scripts share. A script file runs from its own place in that copy.
+
+`inline` sources `scripts/lib.sh`, which no block names, and gives what the helper prints, and where its copy was.
+
+<Command
+  id="inline"
+  title="Source a shared helper"
+  outputs={["message", "copy"]}
+  command={`set -euo pipefail
+source "$RUNBOOK_SOURCE_FILES/scripts/lib.sh"
+echo "message=$(greeting)" >> "$RUNBOOK_OUTPUT"
+echo "copy=$RUNBOOK_SOURCE_FILES" >> "$RUNBOOK_OUTPUT"`}
+/>
+
+`sibling` runs `scripts/greet.sh` from its place in the copy, so the script finds the helper beside it, and the script keeps its execute bit.
+
+<Command
+  id="sibling"
+  title="Source a helper beside the script"
+  path="scripts/greet.sh"
+  outputs={["message", "executable"]}
+/>
+
+`scribble` changes the helper in its copy and adds a folder to it. The next run gets a copy of its own, without either.
+
+<Command
+  id="scribble"
+  title="Write into the copy"
+  command={`set -euo pipefail
+echo 'greeting() { echo scribbled; }' > "$RUNBOOK_SOURCE_FILES/scripts/lib.sh"
+mkdir "$RUNBOOK_SOURCE_FILES/added"`}
+/>
+
+`fresh` checks the copy `inline` ran with is gone, and that its own copy holds the helper as the runbook ships it.
+
+<Command
+  id="fresh"
+  title="Read a fresh copy"
+  outputs={["message"]}
+  env={{ OLD_COPY: "{{ .outputs.inline.copy }}" }}
+  command={`set -euo pipefail
+test -n "$OLD_COPY"
+test "$RUNBOOK_SOURCE_FILES" = "$OLD_COPY" || test ! -e "$OLD_COPY"
+test ! -e "$RUNBOOK_SOURCE_FILES/added"
+source "$RUNBOOK_SOURCE_FILES/scripts/lib.sh"
+echo "message=$(greeting)" >> "$RUNBOOK_OUTPUT"`}
+/>
+
+`where` checks that a script still starts in the session's directory, outside the copy.
+
+<Command
+  id="where"
+  title="Start in the session's directory"
+  command={`set -euo pipefail
+test -d "$RUNBOOK_SOURCE_FILES"
+case "$PWD/" in "$RUNBOOK_SOURCE_FILES"/*) exit 9 ;; esac`}
+/>

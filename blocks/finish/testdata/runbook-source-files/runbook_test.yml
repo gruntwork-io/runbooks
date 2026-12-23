@@ -1,0 +1,11 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: finishes with the shared helper
+    steps:
+      - block: inline
+  - name: finishes with the check beside it
+    steps:
+      - block: sibling
