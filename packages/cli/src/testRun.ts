@@ -723,6 +723,15 @@ function verdict(
 
 const OUTPUT_REFERENCE = /^outputs\.([^.]+)\.(.+)$/u
 
+function outputOf<A>(
+  outputs: Readonly<Record<string, Readonly<Record<string, A>>>>,
+  block: string,
+  key: string,
+): A | undefined {
+  const written = Object.hasOwn(outputs, block) ? outputs[block] : undefined
+  return written !== undefined && Object.hasOwn(written, key) ? written[key] : undefined
+}
+
 const nodeNamed = (document: DocumentView, written: string): DocumentBlock | undefined => {
   const id = decodeBlockId(written)
   return Option.isNone(id) ? undefined : document.blocks.find((b) => b.id === id.value)
@@ -794,7 +803,7 @@ const runStep = (
       const present = step.missing_outputs.filter((reference) => {
         const [, block, key] = OUTPUT_REFERENCE.exec(reference) ?? []
         const id = block === undefined ? undefined : Option.getOrUndefined(decodeBlockId(block))
-        return id !== undefined && key !== undefined && outputs[id]?.[key] !== undefined
+        return id !== undefined && key !== undefined && outputOf(outputs, id, key) !== undefined
       })
       if (present.length > 0) {
         passed = false
@@ -835,7 +844,9 @@ const check = (s: Session, a: Assertion) =>
         }),
       )
     const output = (block: string, key: string) =>
-      Effect.map(s.client.GetOutputs({ session: s.session }), (all) => all[toBlockId(block)]?.[key])
+      Effect.map(s.client.GetOutputs({ session: s.session }), (all) =>
+        outputOf(all, toBlockId(block), key),
+      )
     switch (a.type) {
       case "file_exists": {
         const found = yield* statOf(a.path)

@@ -514,6 +514,43 @@ ${step("{ type: output_equals, block: mint, output: name, value: dev }")}
     expect(stdout).not.toContain("s3cret-token")
   })
 
+  it("finds an output named `constructor` only where a step wrote it, and none of a block named `constructor` that isn't there", async () => {
+    const reads = (name: string, block: string, output: string) => `  - name: ${name}
+    steps:
+      - block: ${block}
+        assertions:
+          - { type: output_exists, block: ${output} }
+`
+    runbook(
+      [
+        '<Script id="mint" outputs={["name=dev"]} />',
+        '<Script id="wrote" outputs={["constructor=here"]} />',
+        '<Script id="never" outputs={["ran=yes"]} />',
+        '<Script id="needs" env={{ A: "{{ .outputs.never.ran }}" }} />',
+      ].join("\n\n"),
+      `version: 1
+tests:
+${reads("not written", "mint", "mint, output: constructor")}${reads("no such block", "mint", "constructor, output: name")}${reads("written", "wrote", "wrote, output: constructor")}  - name: expected missing
+    steps:
+      - block: mint
+      - block: needs
+        expect: blocked
+        missing_outputs: [outputs.mint.constructor, outputs.constructor.name]
+`,
+    )
+    const { code, stdout } = await runTest(["rb", "--output", "json"])
+    expect(code).toBe(1)
+    const tests = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+    expect(
+      tests.map((test) => [test.name, test.outcome, test.steps[0]!.assertions[0]?.message]),
+    ).toEqual([
+      ["not written", "failed", "mint has no output constructor."],
+      ["no such block", "failed", "constructor has no output name."],
+      ["written", "passed", undefined],
+      ["expected missing", "passed", undefined],
+    ])
+  })
+
   it("counts for files_generated only the files the named block generated", async () => {
     runbook(
       `${BUILD}\n\n<Script id="clean" write="new.txt" removes="old.txt" />`,
