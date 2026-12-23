@@ -106,7 +106,6 @@ import {
   type TemplateReference,
   templateReferences,
 } from "./templateReferences.ts"
-import { readsRepoFiles } from "./repoFiles.ts"
 import { holdsAction, references as mentionsIn, SHOWN_POLICY, templateOf } from "./valueTemplate.ts"
 
 export interface ParseOptions {
@@ -2890,3 +2889,14 @@ const outsideRunbook = (why: string, instead: string, where = ""): string =>
 
 const inRepository = (from: Walked, instead: string): string =>
   outsideRunbook(`which is in the repository ${blockName(from)} makes`, instead)
+
+// These run before trust on any script, so each takes linear time: no run of spaces or lines is
+// read again from each place in it.
+const COMMENT_LINES = /^[ \t]*#.*$/gm
+const REPO_FILES_READ = /\$(?:REPO_FILES\b|\{#?REPO_FILES\b)/
+const REPO_FILES_HANDLED = /\$(?<!-z[ \t]+"?\$)\{REPO_FILES:?[-=+]|(?:^|[\s;&|(])REPO_FILES=/m
+
+function readsRepoFiles(script: string): boolean {
+  const code = script.replace(COMMENT_LINES, "")
+  return REPO_FILES_READ.test(code) && !REPO_FILES_HANDLED.test(code)
+}

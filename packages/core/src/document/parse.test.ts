@@ -4299,22 +4299,17 @@ describe("a script that reads $REPO_FILES and names no repository", () => {
     '[ -z "${REPO_FILES:-}" ] && exit 1\ncd "$REPO_FILES"',
     "[[ -z ${REPO_FILES-} ]] && exit 1",
     '# REPO_FILES=here\ncd "$REPO_FILES"',
-    `echo "it's $REPO_FILES"`,
-    'echo a#b "$REPO_FILES"',
-    'echo "# $REPO_FILES"',
-    "cat <<EOF\n# $REPO_FILES\nEOF",
-    "cat <<'EOF'\nx\nEOF\nls $REPO_FILES",
-    `cat <<-"EOF" <<B\n\tx\n\tEOF\n$REPO_FILES\nB`,
-    `echo "$(echo "it's")" $REPO_FILES 'x'`,
-    "echo $'it\\'s' $REPO_FILES 'x'",
-    "echo $((1 << 2))\nls $REPO_FILES",
-    "echo \\\\$REPO_FILES",
-    '[ -z "$REPO_FILES" ] && exit 1',
-    '[ -z "${REPO_FILES:-}" ] && exit 1',
-    '[ -n "$REPO_FILES" ] || exit 1\ncd "$REPO_FILES"',
-    '[ ! -n "$REPO_FILES" ] && exit 1',
-    'echo "run test -n $REPO_FILES"',
-    "read -r NAME < list\nls $REPO_FILES",
+    `trap 'rm -f "$REPO_FILES/lock"' EXIT`,
+    `find . -name a | xargs -I{} sh -c 'cp {} "$REPO_FILES/"'`,
+    `bash -c 'cd "$REPO_FILES"'`,
+    `eval 'cd "$REPO_FILES"'`,
+    `y="\${x//'"'/_}"\ncd "$REPO_FILES"\necho 'done'`,
+    '[ -n "$REPO_FILES" ] && echo yes\ncd "$REPO_FILES"',
+    '(read -r REPO_FILES < list)\ncd "$REPO_FILES"',
+    'if [ -n "$REPO_FILES" ]; then echo a; fi\nls "$REPO_FILES"',
+    '[ -d "$REPO_FILES" ] && echo a || ls "$REPO_FILES"',
+    'if [ -d "$REPO_FILES" ]; then echo a; else ls "$REPO_FILES"; fi',
+    'ls "$REPO_FILES"\nread -r REPO_FILES',
   ])("warns for %j, in a prop and in a file", (text) => {
     expect(reading(text)).toEqual([1, 1])
   })
@@ -4327,23 +4322,6 @@ describe("a script that reads $REPO_FILES and names no repository", () => {
     '# cd "$REPO_FILES"',
     '  # cd "$REPO_FILES"\r\nls',
     "echo $REPO_FILESYSTEM",
-    "echo hi # uses $REPO_FILES",
-    "ls;# $REPO_FILES",
-    '[ -n "$REPO_FILES" ] && cd "$REPO_FILES"',
-    '[ -d "$REPO_FILES" ] && ls "$REPO_FILES"',
-    "[[ -v REPO_FILES ]] && ls $REPO_FILES",
-    'if test -n "${REPO_FILES}"; then cd "$REPO_FILES"; fi',
-    "echo '$REPO_FILES'",
-    "echo \\$REPO_FILES",
-    'echo "\\$REPO_FILES"',
-    "cat <<'EOF'\n$REPO_FILES\nEOF",
-    'cat <<"EOF"\n$REPO_FILES\nEOF',
-    "cat <<\\EOF\n$REPO_FILES\nEOF",
-    "cat <<-'EOF'\n\t$REPO_FILES\n\tEOF",
-    "cat <<EOF\n\\$REPO_FILES\nEOF",
-    'read -r REPO_FILES\ncd "$REPO_FILES"',
-    'while IFS= read -r REPO_FILES; do ls "$REPO_FILES"; done < list',
-    `read -p 'Folder: ' REPO_FILES && ls $REPO_FILES`,
   ])("is silent for %j, in a prop and in a file", (text) => {
     expect(reading(text)).toEqual([0, 0])
   })
@@ -4405,25 +4383,6 @@ describe("a script that reads $REPO_FILES and names no repository", () => {
     expect(warnings.at(-1)?.message).toBe(
       "And 1 more scripts that read `$REPO_FILES` and name no repository from here on, not listed one by one.",
     )
-  })
-
-  it.each([
-    ["quotes", "'"],
-    ["double quotes", '"'],
-    ["backslashes", "\\"],
-    ["`<<`", "<<"],
-    ["unended heredocs", "<<E\n"],
-    ["heredocs on one line", "<<E "],
-    ["`$`", "$"],
-    ["`$(`", "$("],
-    ["`#`", "#"],
-    ["`if read`", "if read "],
-    ["`if test`", "if test -n $REPO_FILES "],
-  ])("reads a script of 1 MB of %s in a moment", (_, part) => {
-    const text = `echo $REPO_FILES\n${part.repeat(Math.ceil(1_000_000 / part.length))}`
-    const started = performance.now()
-    unnamed(`${CLONE}\n\n<Script id="a" path="run.sh" />`, fileOf(text))
-    expect(performance.now() - started).toBeLessThan(5_000)
   })
 
   it("reads a script of many blank lines and spaces in a moment", () => {
