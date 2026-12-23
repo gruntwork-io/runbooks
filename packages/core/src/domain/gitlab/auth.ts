@@ -161,10 +161,11 @@ export const readGlabTokenForHost = (
 ): Effect.Effect<GlabCliRead, never, ProcessSpawner | Environment | FileSystem> =>
   Effect.gen(function* () {
     const meta = yield* detectHostMeta(host)
+    const expiry = meta?.oauth2ExpiryDate
     const stale =
       meta?.isOAuth2 === true &&
-      meta.oauth2ExpiryDate !== undefined &&
-      meta.oauth2ExpiryDate.getTime() < now().getTime() + OAUTH_STALENESS_MARGIN_MS
+      expiry !== undefined &&
+      (expiry === "unreadable" || expiry.getTime() < now().getTime() + OAUTH_STALENESS_MARGIN_MS)
 
     if (!stale) {
       return yield* detectCliCredentialsForHost(host)
@@ -259,7 +260,7 @@ export function parseGlabToken(
 
 export interface GlabHostMeta {
   readonly isOAuth2: boolean
-  readonly oauth2ExpiryDate?: Date | undefined
+  readonly oauth2ExpiryDate?: Date | "unreadable" | undefined
   readonly useKeyring: boolean
   readonly apiProtocol?: string | undefined
 }
@@ -267,11 +268,39 @@ export interface GlabHostMeta {
 const asBool = (value: boolean | string | undefined): boolean =>
   value === true || (typeof value === "string" && value.trim().toLowerCase() === "true")
 
-/** glab writes the expiry as Go's time.Time.String(): `2006-01-02 15:04:05.999999999 -0700 MST`. */
+const RFC822 =
+  /^(\d{2}) ([A-Za-z]{3}) (\d{2}) (\d{2}):(\d{2}) (?:([+-])(\d{2})(\d{2})?|([A-Za-z]+))$/
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+const UTC_ZONES: ReadonlySet<string> = new Set(["UTC", "GMT", "UT", "Z"])
+
+/** glab writes this machine's own zone abbreviation, so any but UTC's is local time: Date reads CST as America's only. */
+const parseRfc822 = (match: RegExpMatchArray): Date | undefined => {
+  const [, dd, mon = "", yy, hh, mm, sign, offsetHours, offsetMinutes = "0", zone] = match
+  const month = MONTHS.indexOf(mon)
+  const [year, day, hour, minute] = [2000 + Number(yy), Number(dd), Number(hh), Number(mm)]
+  const utc = new Date(Date.UTC(year, month, day, hour, minute))
+  const rolledOver =
+    utc.getUTCMonth() !== month ||
+    utc.getUTCDate() !== day ||
+    utc.getUTCHours() !== hour ||
+    utc.getUTCMinutes() !== minute
+  if (rolledOver) return undefined
+  if (sign !== undefined) {
+    const offset = Number(offsetHours) * 60 + Number(offsetMinutes)
+    return new Date(utc.getTime() - (sign === "-" ? -offset : offset) * 60_000)
+  }
+  return UTC_ZONES.has(zone!) ? utc : new Date(year, month, day, hour, minute)
+}
+
+/** glab writes RFC 3339, or RFC 822 up to 1.91; Go's `time.Time.String()` is read too. */
 export function parseGlabExpiry(value: unknown): Date | undefined {
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? undefined : value
   if (typeof value !== "string" || value.trim().length === 0) return undefined
   const raw = value.trim()
+  const rfc822 = raw.match(RFC822)
+  if (rfc822) return parseRfc822(rfc822)
   const goMatch = raw.match(
     /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.\d+)?\s*([+-]\d{2}):?(\d{2})?(?:\s+\S+)?$/,
   )
@@ -284,11 +313,16 @@ export function readGlabHostMeta(yamlContent: string, host: string): GlabHostMet
   return hostMetaFromConfig(parseGlabConfig(yamlContent), host)
 }
 
+const readExpiry = (value: string | Date | undefined): GlabHostMeta["oauth2ExpiryDate"] => {
+  if (value === undefined || (typeof value === "string" && value.trim() === "")) return undefined
+  return parseGlabExpiry(value) ?? "unreadable"
+}
+
 const hostMetaFromConfig = (parsed: GlabConfig, host: string): GlabHostMeta => {
   const entry = parsed.hosts?.[host]
   return {
     isOAuth2: asBool(entry?.is_oauth2),
-    oauth2ExpiryDate: parseGlabExpiry(entry?.oauth2_expiry_date),
+    oauth2ExpiryDate: readExpiry(entry?.oauth2_expiry_date),
     useKeyring: asBool(entry?.use_keyring) || asBool(parsed.use_keyring),
     apiProtocol: entry?.api_protocol?.trim().toLowerCase() || undefined,
   }
