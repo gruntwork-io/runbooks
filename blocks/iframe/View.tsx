@@ -96,19 +96,18 @@ export function IframeView({
   const named = props.title !== undefined && props.title !== ""
   // The frame decodes the props and the view data anew, so the effects key on their text.
   const names = outputsOf(props).join("\n")
-  const values = viewData?._tag === "Read" ? JSON.stringify(viewData.data) : undefined
+  const inputs =
+    viewData?._tag === "Read" ? JSON.stringify(inputsMessage(viewData.data)) : undefined
   const form = names !== ""
   const page = source.kind === "assets" ? url : undefined
 
   useEffect(() => {
-    if (webview === null || page === undefined || values === undefined) return
+    if (webview === null || page === undefined || inputs === undefined) return
     const send = () => {
       if (!showsPage(urlOf(webview), page)) return
-      webview
-        .send(VIEW_MESSAGE_CHANNEL, inputsMessage(JSON.parse(values)))
-        .catch((error: unknown) => {
-          setRefused(`Couldn't send the values to the page: ${String(error)}`)
-        })
+      webview.send(VIEW_MESSAGE_CHANNEL, JSON.parse(inputs)).catch((error: unknown) => {
+        setRefused(`Couldn't send the values to the page: ${String(error)}`)
+      })
     }
     send()
     webview.addEventListener("dom-ready", send)
@@ -123,7 +122,7 @@ export function IframeView({
       webview.removeEventListener("dom-ready", send)
       webview.removeEventListener("ipc-message", onMessage)
     }
-  }, [webview, page, values, names])
+  }, [webview, page, inputs, names])
 
   useEffect(() => {
     if (webview === null || page === undefined) return
