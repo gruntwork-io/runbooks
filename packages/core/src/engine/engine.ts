@@ -27,6 +27,7 @@ import {
   TaskFailed,
   TaskTimedOut,
 } from "@runbooks/blocks-core/contract"
+import type { EnvPrefix } from "@runbooks/blocks-core/given"
 import {
   lookupOf,
   type Registry,
@@ -132,6 +133,7 @@ import { RANDOM_BYTES, sessionIdAt } from "../domain/sessions/ids.ts"
 import { resolvePaths, sessionRoots } from "./roots.ts"
 import { copyGenerated, makeRunFiles, readRunFiles } from "./runFiles.ts"
 import { readPlanDir } from "../domain/plan/planDir.ts"
+import { secretValues } from "../domain/vcs/redact.ts"
 import {
   type FormValues,
   makeSession,
@@ -241,13 +243,12 @@ export interface EngineOptions<R extends Registry> {
   readonly workingFolders: string
   readonly stateFolders: string
   readonly processEnvironment: Readonly<Record<string, string>>
-  readonly secrets?: ReadonlyArray<Redacted.Redacted<string>>
   readonly liveEnvironment?: LiveEnvironment
   readonly watch?: WatchMode
   readonly blockTimeLimits?: "apply" | "ignore"
   readonly formValues?: FormValues
-  readonly envPrefixes?: ReadonlyMap<BlockId, string>
-  readonly servicePrincipalTenants?: "check" | "ignore"
+  readonly envPrefixes?: ReadonlyMap<BlockId, EnvPrefix>
+  readonly machineLoginTargets?: "check" | "ignore"
   /** What an agent opening a runbook that is open already gets: a session of its own, or that one. */
   readonly agentOpens?: "apart" | "shared"
 }
@@ -805,8 +806,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             freshPath: options.liveEnvironment?.freshPath ?? Effect.succeedNone,
             registry,
             stateFolder: path.join(stateFolders, id),
-            baseAtStart: base,
-            secrets: options.secrets ?? [],
+            secrets: secretValues(options.processEnvironment).map((value) => Redacted.make(value)),
             network,
             rereadTrust,
             agents,
@@ -824,7 +824,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             reloadsOnSave: reloadsRunbook(watch),
             formValues: options.formValues ?? "afterSubmit",
             envPrefixes: options.envPrefixes ?? new Map(),
-            servicePrincipalTenants: options.servicePrincipalTenants ?? "check",
+            machineLoginTargets: options.machineLoginTargets ?? "check",
             renderValue: (template, variables, timeLimitMillis) =>
               renderer
                 .renderPreview(template, variables, {

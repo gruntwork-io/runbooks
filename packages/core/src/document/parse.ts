@@ -1,6 +1,16 @@
 import { createHash } from "node:crypto"
 import { posix } from "node:path"
-import { Cause, Effect, Exit, Option, Result, Schema, SchemaAST, SchemaIssue } from "effect"
+import {
+  Cause,
+  Effect,
+  Exit,
+  Option,
+  Predicate,
+  Result,
+  Schema,
+  SchemaAST,
+  SchemaIssue,
+} from "effect"
 import { type Document, isMap, isScalar, type LineCounter } from "yaml"
 import { oneValueOf } from "../domain/boilerplate/formSpec.ts"
 import { PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
@@ -8,7 +18,10 @@ import { nodeAt, parseYaml, yamlData } from "./yamlData.ts"
 import {
   BlockId,
   type Capability,
+  MAX_REACH_ROLE_NAME,
+  MAX_REACH_ROLES,
   type NestedReference,
+  type Reach,
   type ReferenceValue,
   type RunbookFile,
   type RunbookPath,
@@ -46,6 +59,7 @@ import {
   type BoundBlock,
   type DocumentHash,
   type Edge,
+  type EnvFromEntry,
   type FilledTemplate,
   type FrontMatter,
   type NodeFields,
@@ -95,6 +109,8 @@ import {
 import { MAX_INLINE_MARKS, MAX_LIST_ITEMS } from "./markdownWork.ts"
 import { redactedUrl } from "../domain/boilerplate/redactedUrl.ts"
 import { saidBlock, saidPath } from "../domain/boilerplate/said.ts"
+import { markedOneLine, ONE_LINE_CHARACTER } from "./invisible.ts"
+import { cutText } from "../cut-text.ts"
 import { nearest } from "./nearest.ts"
 import { REQUIREMENT_KEY, versionProblem } from "./runbooksVersion.ts"
 import { type FormAt, anyFieldSensitive, fieldSensitive, refusedName } from "./writtenNames.ts"
@@ -168,6 +184,22 @@ function taskPropsOf(registry: Registry): ReadonlyMap<string, TaskProp> {
       return [...(older === undefined ? [] : [{ ...prop, name: older, newer: name }]), prop]
     })
   return new Map(declared.map((prop) => [prop.name, prop]))
+}
+
+interface TargetList {
+  readonly tag: string
+  readonly list: string
+  readonly before: string | undefined
+}
+
+function targetListsOf(registry: Registry): ReadonlyArray<TargetList> {
+  const blocks = new Set(Object.keys(registry).flatMap((tag) => blocksOf(registry, tag)))
+  return [...blocks].flatMap((block) => {
+    const reach = reachOf(block)
+    return reach === undefined
+      ? []
+      : [{ tag: block.name, list: reach.prop, before: reach.taskPropBefore }]
+  })
 }
 
 /** The prop a block reads an older name as: its own git credential prop, or else the newer name among its `envFrom` sources. */
@@ -359,7 +391,7 @@ class Parse {
   private readonly scriptFiles = new Map<number, ReadonlySet<string>>()
   private readonly scriptBlocks = new Set<number>()
   private scriptReadsCopy = false
-  private readonly rolesAt = new Map<number, Span>()
+  private readonly envFromAt = new Map<number, Span>()
   private readonly envAt = new Map<number, Span>()
   private readonly suggestAt = new Map<number, Written>()
   private readonly formsRead = new Map<number, ReadonlyArray<Field> | undefined>()
@@ -381,11 +413,13 @@ class Parse {
   private readonly registry: Registry
   private readonly options: ParseOptions
   private readonly taskProps: ReadonlyMap<string, TaskProp>
+  private readonly targetLists: ReadonlyArray<TargetList>
 
   constructor(source: string, registry: Registry, options: ParseOptions) {
     this.source = source
     this.registry = registry
     this.taskProps = taskPropsOf(registry)
+    this.targetLists = targetListsOf(registry)
     this.options = options
     this.found = new FoundErrors(options.file)
   }
@@ -539,7 +573,7 @@ class Parse {
     this.unnamedGitCredentials(blocks, edges)
     this.unnamedRepositories(blocks, edges)
     this.sourcesOutsideRunbook(blocks, texts)
-    this.roleSources(blocks, edges)
+    this.unlistedTargets(blocks, edges)
     this.unknownFields(blocks, texts)
     const sensitivity = this.sensitivity(blocks, texts)
     this.sensitiveNames(blocks, texts, sensitivity)
@@ -763,96 +797,123 @@ class Parse {
     }
   }
 
-  private roleSources(blocks: ReadonlyArray<Walked>, edges: ReadonlyArray<Edge>): void {
-    const byIndex = new Map(blocks.map((node) => [node.index, node]))
+  private unlistedTargets(blocks: ReadonlyArray<Walked>, edges: ReadonlyArray<Edge>): void {
+    const byId = new Map(blocks.map((walked) => [walked.id, walked]))
     for (const reader of blocks) {
-      const { block, readable } = reader
-      if (block.class !== "task" || block.reaches === undefined || readable === undefined) continue
-      const needs = block.reaches
-      const wanted = needs.roles(readable.props)
-      if (wanted.length === 0) continue
-      const span = this.rolesAt.get(reader.index) ?? reader.span
-      const where = {
-        index: reader.index,
-        block: {
-          tag: reader.tag,
-          ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
-        },
-        prop: needs.prop,
-      }
-      const sources = edges.flatMap((edge) => {
-        const target = byIndex.get(edge.to)
-        if (
-          edge.from !== reader.index ||
-          edge.source._tag !== "Prop" ||
-          edge.source.capability !== "env" ||
-          target === undefined
+      const where = { index: reader.index, block: whereOf(reader), prop: "envFrom" }
+      const span = this.envFromAt.get(reader.index) ?? reader.span
+      for (const { id, needs } of reader.shared.envFrom ?? []) {
+        const source = byId.get(id)
+        if (needs === undefined || source === undefined) continue
+        const read = edges.some(
+          (edge) =>
+            edge.from === reader.index &&
+            edge.to === source.index &&
+            edge.source._tag === "Prop" &&
+            edge.source.capability === "env",
         )
-          return []
-        const { block: candidate } = target
-        return candidate.class === "credential" &&
-          candidate.scope === needs.scope &&
-          candidate.reach !== undefined
-          ? [{ node: target, reach: candidate.reach }]
-          : []
-      })
-      const [source, ...more] = sources
-      // A wrong `envFrom` is left unread, so no edge says what it names.
-      const unread =
-        this.wrongShared.get(reader.index)?.has("envFrom") === true &&
-        this.envFromIds
-          .get(reader.index)
-          ?.some((id) =>
-            blocks.some(
-              (other) =>
-                other.id === id &&
-                other.block.class === "credential" &&
-                other.block.scope === needs.scope,
-            ),
-          ) === true
-      if (unread) continue
-      if (source === undefined || more.length > 0) {
-        const kinds = [
-          ...new Set(
-            Object.keys(this.registry)
-              .flatMap((tag) => blocksOf(this.registry, tag))
-              .flatMap((candidate) =>
-                candidate.class === "credential" &&
-                candidate.scope === needs.scope &&
-                candidate.reach !== undefined
-                  ? [`<${candidate.name}>`]
-                  : [],
-              ),
-          ),
-        ].join(" or ")
-        this.error(
-          "noRoleSource",
-          source === undefined
-            ? `${blockName(reader)} names roles in \`${needs.prop}\` (${saidList(wanted)}), but its \`envFrom\` names no ${kinds} block to list them. Name one in \`envFrom\`.`
-            : `${blockName(reader)} names roles in \`${needs.prop}\`, which belong to one block, but its \`envFrom\` names ${sources.map(({ node }) => blockName(node)).join(" and ")}. Name one of them in \`envFrom\`.`,
-          span,
-          where,
-        )
-        continue
-      }
-      const { node, reach } = source
-      if (node.readable === undefined || node.readable.without.has(reach.prop)) continue
-      const listed = reach.roles(node.readable.props).map(({ role }) => role)
-      for (const role of wanted) {
-        if (listed.some((name) => roleKey(name) === roleKey(role))) continue
-        const suggestion = nearest(role, listed)
-        this.error(
-          "unknownRole",
-          `${blockName(reader)} names the role "${said(role)}" in \`${needs.prop}\`, which ${blockName(node)} ${
-            listed.length === 0
-              ? `lists no ${reach.prop}. Add the role to its \`${reach.prop}\`.`
-              : `does not list. It lists: ${saidList(listed)}.`
-          }`,
-          span,
-          { ...where, ...(suggestion === undefined ? {} : { suggestion }) },
-        )
+        if (!read) continue
+        const names = `\`envFrom\` on ${blockName(reader)} names`
+        const reach = reachOf(source.block)
+        if (reach === undefined) {
+          const kinds = this.targetLists.map(({ tag, list }) => `<${tag}>'s \`${list}\``)
+          this.error(
+            "badProp",
+            `${names} \`${saidInCode(needs.list)}\` for ${blockName(source)}, which has no list of its own to name from. Only a sign-in block with one has: ${kinds.join(", ")}. Name ${blockName(source)} by its id alone.`,
+            span,
+            where,
+          )
+          continue
+        }
+        if (reach.prop !== needs.list) {
+          this.error(
+            "badProp",
+            `${names} \`${saidInCode(needs.list)}\` for ${blockName(source)}, whose list is \`${reach.prop}\`.`,
+            span,
+            { ...where, suggestion: reach.prop },
+          )
+          continue
+        }
+        if (source.readable === undefined || source.readable.without.has(reach.prop)) continue
+        const listed = reach.roles(source.readable.props).map(({ role }) => role)
+        for (const name of needs.names) {
+          if (listed.some((role) => roleKey(role) === roleKey(name))) continue
+          const suggestion = nearest(name, listed)
+          this.error(
+            "unknownRole",
+            `${names} "${said(name)}" in \`${reach.prop}\`, ${
+              listed.length === 0
+                ? `but ${blockName(source)} has no \`${reach.prop}\`. List it there first.`
+                : `which ${blockName(source)} doesn't list. It lists: ${saidList(listed)}.`
+            }`,
+            span,
+            { ...where, ...(suggestion === undefined ? {} : { suggestion }) },
+          )
+        }
       }
     }
+  }
+
+  private movedTargets(
+    index: number,
+    key: string,
+    written: ReadonlyMap<string, Written>,
+    aliases: ReadonlyArray<WrittenTaskProp>,
+  ): string {
+    const names = strings(written.get(key)?.value)
+    const moved = this.targetLists.find(({ before }) => before === key)
+    if (names.length === 0 || moved === undefined)
+      return `\`${key}\` is part of \`envFrom\` now, and this one names nothing. Remove it.`
+    const at = (id: BlockId) => this.blocks.find((walked) => walked?.id === id)
+    const lists = (walked: Walked | undefined): boolean =>
+      walked !== undefined && reachOf(walked.block)?.taskPropBefore === key
+    const entries = this.blocks[index]?.shared.envFrom
+    const replaced = [...written.keys()].filter(
+      (prop) =>
+        prop === "envFrom" || prop === key || aliases.some((alias) => alias.prop.name === prop),
+    )
+    const named = (entries ?? []).flatMap(({ id }) => (lists(at(id)) ? [id] : []))
+    const page = this.blocks.flatMap((walked) =>
+      lists(walked) && walked?.id !== undefined ? [walked.id] : [],
+    )
+    const [only, ...others] = named.length > 0 ? named : page
+    const ids = idTexts(written.get("envFrom")?.value).map((id) =>
+      Option.getOrUndefined(blockIdOf(id)),
+    )
+    // A replacement for a prop that wasn't read whole would lose what it names.
+    const unread =
+      this.wrongShared.get(index)?.has("envFrom") === true ||
+      new Set(ids).size < ids.length ||
+      aliases.some(
+        ({ at: { value } }) => typeof value !== "string" || Option.isNone(blockIdOf(value)),
+      )
+    const moving = `\`${key}\` is part of \`envFrom\` now.`
+    const nameIt = (wanted: ReadonlyArray<string>): string =>
+      `${moving} Name the <${moved.tag}> block that lists them in an entry of \`envFrom\`, with the names beside its id: ${entryText('"<its id>"', { list: moved.list, names: wanted })}.`
+    const inGeneral = (): string => {
+      const message = nameIt(names)
+      return message.length < MAX_MOVED_MESSAGE ? message : nameIt(["<name>"])
+    }
+    if (only === undefined || others.length > 0 || unread) return inGeneral()
+    const all = named.length > 0 ? (entries ?? []) : [...(entries ?? []), { id: only }]
+    // A list `said` would cut or mark can't be printed to be pasted.
+    if (all.some(({ needs }) => needs !== undefined && said(needs.list) !== needs.list))
+      return inGeneral()
+    const asWritten = new Map(
+      [written.get("envFrom"), ...aliases.map((alias) => alias.at)].flatMap((from) => [
+        ...idsAsWritten(from),
+      ]),
+    )
+    const texts = all.map(({ id, needs }: EnvFromEntry) =>
+      entryText(
+        literalOf(asWritten.get(id) ?? at(id)?.idAsWritten ?? id),
+        id === only
+          ? { list: moved.list, names: [...new Set([...(needs?.names ?? []), ...names])] }
+          : needs,
+      ),
+    )
+    const message = `${moving} In place of ${andList(replaced.map((prop) => `\`${prop}\``))}, write envFrom={[${texts.join(", ")}]}.`
+    return message.length < MAX_MOVED_MESSAGE ? message : inGeneral()
   }
 
   private unknownFields(
@@ -1630,6 +1691,7 @@ class Parse {
     const aliases: WrittenTaskProp[] = []
     const input: Record<string, unknown> = {}
     let credentialAlias: WrittenTaskProp | undefined
+    let moved = false
     for (const [key, prop] of written) {
       if (key === "id") continue
       const taskProp = this.taskProps.get(key)
@@ -1669,6 +1731,17 @@ class Parse {
           where,
           key,
         )
+      } else if (
+        !ownsKey &&
+        takes(block, "envFrom") &&
+        this.targetLists.some(({ before }) => before === key)
+      ) {
+        moved = strings(prop.value).length > 0
+        this.error("badProp", () => this.movedTargets(index, key, written, aliases), prop.span, {
+          block: where,
+          prop: key,
+          index,
+        })
       } else if (!ownsKey) {
         const known = new Map(
           writtenProps(this.registry, block).flatMap((p): Array<[string, string]> => {
@@ -1737,7 +1810,7 @@ class Parse {
       index,
       block,
       children,
-      this.decodeShared(index, shared, aliases, written, span, where, own),
+      this.decodeShared(index, shared, aliases, written, span, where, own, moved),
     )
     const checks = block.writtenChecks
     const asWritten = checks === undefined ? block.props : block.props.check(...checks)
@@ -1871,8 +1944,8 @@ class Parse {
       }
     }
 
-    if (block.class === "task" && block.reaches !== undefined && readable !== undefined)
-      this.rolesAt.set(index, written.get(block.reaches.prop)?.span ?? span)
+    const envFromAt = written.get("envFrom")?.span
+    if (envFromAt !== undefined) this.envFromAt.set(index, envFromAt)
     this.blocks[index] = {
       index,
       tag,
@@ -2216,6 +2289,7 @@ class Parse {
     span: Span,
     where: { readonly tag: string; readonly id?: string },
     own: ReadonlySet<string> | undefined,
+    moved: boolean,
   ): SharedProps {
     // Each by itself, so one wrong prop leaves the others to be read and checked.
     let decoded: SharedProps = {}
@@ -2229,14 +2303,22 @@ class Parse {
       }
     }
     this.wrongShared.set(index, wrong)
+    const listed = decoded.envFrom ?? []
+    const ids = {
+      inputsId: decoded.inputsId,
+      dependsOn: decoded.dependsOn,
+      envFrom: decoded.envFrom?.map((entry) => entry.id),
+    }
     for (const [key, capability] of SHARED_REFERENCES) {
-      const value = decoded[key]
+      const value = ids[key]
       if (value !== undefined) this.refer(index, key, capability, written.get(key), value, span)
     }
-    const listed = decoded.envFrom ?? []
-    const envFrom = [...new Set(listed)]
+    const first = new Map(listed.map((entry) => [entry.id, entry] as const).reverse())
+    const envFrom = listed.filter((entry) => first.get(entry.id) === entry)
+    const repeated = [
+      ...new Set(listed.filter((entry) => first.get(entry.id) !== entry).map(({ id }) => id)),
+    ]
     const asWritten = new Map(idsAsWritten(written.get("envFrom")))
-    const repeated = envFrom.filter((id) => listed.indexOf(id) !== listed.lastIndexOf(id))
     if (repeated.length > 0) {
       this.error(
         "badProp",
@@ -2264,14 +2346,15 @@ class Parse {
       }
       read.push(alias)
       if (!asWritten.has(id.value)) asWritten.set(id.value, named)
-      const already = envFrom.includes(id.value)
-      if (!already) envFrom.push(id.value)
+      const already = envFrom.some((entry) => entry.id === id.value)
+      if (!already) envFrom.push({ id: id.value })
       this.refer(index, key, "env", prop, id.value, span, {
         scope,
         ...(already ? { shown: true } : {}),
       })
     }
-    const replacement = `envFrom={[${envFrom.map((id) => `"${said(asWritten.get(id) ?? id)}"`).join(", ")}]}`
+    if (moved) return envFrom.length > 0 ? { ...decoded, envFrom } : decoded
+    const replacement = `envFrom={[${envFrom.map(({ id, needs }) => entryText(`"${said(asWritten.get(id) ?? id)}"`, cutNames(needs))).join(", ")}]}`
     const replaced = [
       ...(decoded.envFrom === undefined ? [] : ["envFrom"]),
       ...read.map(({ prop }) => prop.name),
@@ -2311,7 +2394,8 @@ class Parse {
       children.kind === "yaml" || children.kind === "fence" ? children.prop : undefined
     const byProp = new Map<string, string[]>()
     const yaml = this.yamlRead.get(index)
-    for (const { message, path = [] } of formatIssue(issue).issues) {
+    for (const { message: words, path = [] } of formatIssue(issue).issues) {
+      const message = markedOneLine(words)
       const keys = path.map((segment) => (typeof segment === "object" ? segment.key : segment))
       const [head, ...rest] = keys.map(String)
       const prop = head ?? ""
@@ -2672,12 +2756,53 @@ function namedBy(
 const placeOf = (prop: string, span: Span): string =>
   `${prop} ${span.start.line}:${span.start.column}`
 
+const reachOf = (block: AnyBlock): Reach<any> | undefined =>
+  block.class === "credential" ? block.reach : undefined
+
+/** A replacement that would take a message this far isn't printed: a cut one can't be pasted. */
+const MAX_MOVED_MESSAGE = 2_000
+
+const UNSEEN = new RegExp(ONE_LINE_CHARACTER.source, "gu")
+
+const escaped = (character: string): string =>
+  character
+    .split("")
+    .map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`)
+    .join("")
+
+/** A JavaScript string that reads back as the text, with each character a reader doesn't see as its escape. */
+const literalOf = (text: string): string => JSON.stringify(text).replace(UNSEEN, escaped)
+
+/** An entry of an `envFrom` to write, from its id as it is quoted there. */
+const entryText = (id: string, needs: EnvFromEntry["needs"]): string =>
+  needs === undefined
+    ? id
+    : `{ id: ${id}, ${said(needs.list)}: [${needs.names.map(literalOf).join(", ")}] }`
+
+/** The names a warning quotes, cut as a message cuts the author's words. */
+const cutNames = (needs: EnvFromEntry["needs"]): EnvFromEntry["needs"] => {
+  if (needs === undefined) return undefined
+  const names = needs.names
+    .slice(0, MAX_REACH_ROLES)
+    .map((name) =>
+      name.length <= MAX_REACH_ROLE_NAME ? name : `${cutText(name, MAX_REACH_ROLE_NAME)}…`,
+    )
+  return { list: needs.list, names: needs.names.length > names.length ? [...names, "…"] : names }
+}
+
 const andList = (items: ReadonlyArray<string>): string =>
   items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : (items[0] ?? "")
 
+function idTexts(value: unknown): ReadonlyArray<string> {
+  if (Array.isArray(value)) return value.flatMap(idTexts)
+  return Predicate.hasProperty(value, "id") && typeof value.id === "string"
+    ? [value.id]
+    : strings(value)
+}
+
 function idsAsWritten(at: Written | undefined): ReadonlyMap<BlockId, string> {
   const asWritten = new Map<BlockId, string>()
-  for (const text of at === undefined ? [] : strings(at.value)) {
+  for (const text of at === undefined ? [] : idTexts(at.value)) {
     const id = Option.getOrUndefined(blockIdOf(text))
     if (id !== undefined && !asWritten.has(id)) asWritten.set(id, text)
   }

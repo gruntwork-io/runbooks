@@ -1,3 +1,4 @@
+import type { EnvPrefix } from "@runbooks/blocks-core/given"
 import { hostAsWritten, isDnsHost } from "./host-shape.ts"
 
 export const DEFAULT_GITHUB_HOST = "github.com"
@@ -36,8 +37,6 @@ export function githubHostKind(host: string): GitHubHostKind {
   if (isGheCloudHost(host)) return "ghe-cloud"
   return "ghes"
 }
-
-export const isGitHubEnterpriseHost = (host: string): boolean => !isGitHubDotCom(host)
 
 export const githubWebBase = (host: string): string => `https://${host}`
 
@@ -86,7 +85,7 @@ const isSetEnvVar = (value: string | undefined): value is string =>
 
 export const configuredGhHost = (
   env: Record<string, string | undefined>,
-  prefix = "",
+  prefix: EnvPrefix | "" = "",
 ): string | undefined => {
   const value = env[`${prefix}GH_HOST`]
   return isSetEnvVar(value) ? value : undefined
@@ -99,7 +98,7 @@ export interface GitHubEnvBindings {
 
 export const githubEnvBindings = (
   env: Record<string, string | undefined>,
-  prefix = "",
+  prefix: EnvPrefix | "" = "",
 ): GitHubEnvBindings => {
   const raw = configuredGhHost(env, prefix)
   if (raw === undefined) return { standard: DEFAULT_GITHUB_HOST }

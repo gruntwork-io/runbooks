@@ -43,7 +43,6 @@ export const BlockErrorCode = Schema.Literals([
   "undeclaredOutput",
   "cycle",
   "badFile",
-  "noRoleSource",
   "unknownRole",
 ])
 export type BlockErrorCode = typeof BlockErrorCode.Type

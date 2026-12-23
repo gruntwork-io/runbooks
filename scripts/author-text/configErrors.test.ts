@@ -111,6 +111,29 @@ const otherCases = (tag: string): ReadonlyArray<Case> => [
   },
 ]
 
+const TARGETS: ReadonlyArray<Case> = [
+  [
+    "a name in an envFrom entry",
+    `envFrom={[{ id: "az", tenants: [${JSON.stringify(marked("n"))}] }]}`,
+  ],
+  ["a long name in an envFrom entry", `envFrom={[{ id: "az", tenants: ["${long("n")}"] }]}`],
+  [
+    "the list of an envFrom entry",
+    `envFrom={[{ id: "az", ${JSON.stringify(marked("k"))}: ["billing"] }]}`,
+  ],
+  [
+    "the id of an envFrom entry",
+    `envFrom={[{ id: ${JSON.stringify(marked("i"))}, tenants: ["billing"] }]}`,
+  ],
+  ["azureTenants", `azureTenants={[${JSON.stringify(marked("n"))}, "${long("m")}"]}`],
+].map(([name, props]) => ({
+  name: name ?? "",
+  runbook: runbook(
+    `<AzureAuth id="az" title="t" tenants={[{ role: "billing" }]} />`,
+    `<Command id="a" title="t" command="ls" ${props} />`,
+  ),
+}))
+
 const DEPRECATED_IDS: ReadonlyArray<Case> = [
   {
     name: "githubAuthId names a long id",
@@ -281,6 +304,12 @@ for (const [tag, entry] of Object.entries(registry satisfies Registry)) {
     }
   })
 }
+
+describe("the names a script needs from a sign-in's list", () => {
+  for (const test of TARGETS.map(listed)) {
+    it(test.name, () => check("envFrom", test))
+  }
+})
 
 describe("deprecated ids", () => {
   for (const test of DEPRECATED_IDS.map(listed)) {

@@ -81,6 +81,11 @@ const SOURCE_FILES_FIXTURE = path.resolve(
   "../../../blocks/command/testdata/runbook-source-files",
 )
 
+const TENANTS_FIXTURE = path.resolve(
+  import.meta.dirname,
+  "../../../blocks/azure-auth/testdata/tenants/runbook.mdx",
+)
+
 const SECRET_DEFAULT = "s3cr3t-default-never-shown"
 const SECRET_FIELD = "s3cr3t-typed-never-shown"
 const SECRET_KEY = "fake-aws-secret-0001"
@@ -648,42 +653,77 @@ describe("runbooks mcp, GitAuth", () => {
 })
 
 describe("runbooks mcp, AzureAuth", () => {
-  it("runs a step for a tenant a service principal can't reach, as runbooks test does and the app does not", async () => {
-    cpSync(PRINCIPAL_FIXTURE, path.join(folder.path, "principal"), { recursive: true })
+  type Ask = (name: string, args: Record<string, unknown>) => Promise<any>
+
+  const signedInAt = async (
+    name: string,
+    check: (ask: Ask, credential: any) => Promise<void>,
+  ): Promise<void> => {
     const transport = new StdioClientTransport({
       command: process.execPath,
-      args: [MAIN, "mcp", "principal"],
+      args: [MAIN, "mcp", name],
       env: { ...ENV(), ARM_CLIENT_SECRET: "fake-azure-secret-0001" },
       cwd: folder.path,
       stderr: "pipe",
     })
     const mcp = new Client({ name: "test", version: "0.0.0" })
     await mcp.connect(transport)
-    const call = async (name: string, args: Record<string, unknown>) =>
-      ((await mcp.callTool({ name, arguments: args })).structuredContent as { result: any }).result
+    const call = async (tool: string, args: Record<string, unknown>) =>
+      ((await mcp.callTool({ name: tool, arguments: args })).structuredContent as { result: any })
+        .result
     try {
-      const [listed] = await call("list_sessions", {})
-      const session: string = listed.session
+      const [{ session }] = await call("list_sessions", {})
+      const ask: Ask = (tool, args) => call(tool, { session, ...args })
       let credential: any
       for (let waited = 0; credential?._tag !== "Ready" && waited < 500; waited++) {
         await Bun.sleep(20)
-        credential = (await call("get_block", { session, block: "azure" })).credential
+        credential = (await ask("get_block", { block: "azure" })).credential
       }
       expect(credential?._tag).toBe("Ready")
+      await check(ask, credential)
+    } finally {
+      await mcp.close()
+    }
+  }
+
+  const ranWell = async (ask: Ask, block: string) => {
+    expect((await ask("run_block", { block }))._tag).toBe("Started")
+    const waited = await ask("wait_for_block", { block, timeoutMillis: 30_000 })
+    expect(waited.block.status).toEqual({ _tag: "Done", outcome: "success" })
+  }
+
+  it("runs a step for a tenant a service principal can't reach, as runbooks test does and the app does not", async () => {
+    cpSync(PRINCIPAL_FIXTURE, path.join(folder.path, "principal"), { recursive: true })
+    await signedInAt("principal", async (ask, credential) => {
       expect(credential.reach.map((row: any) => [row.role, row.status])).toEqual([
         ["landing zone", "reachable"],
         ["billing", "noAccess"],
       ])
-      expect((await call("run_block", { session, block: "billing_step" }))._tag).toBe("Started")
-      const waited = await call("wait_for_block", {
-        session,
-        block: "billing_step",
-        timeoutMillis: 30_000,
+      await ranWell(ask, "billing_step")
+    })
+  }, 60_000)
+
+  it("refuses a step whose tenant's ID an earlier step gives until that step has run", async () => {
+    const at = path.join(folder.path, "later")
+    mkdirSync(at)
+    writeFileSync(
+      path.join(at, "runbook.mdx"),
+      readFileSync(TENANTS_FIXTURE, "utf8").replace(
+        'detectCredentials={["cli"]}',
+        'detectCredentials={["env"]}',
+      ),
+    )
+    await signedInAt("later", async (ask) => {
+      expect(await ask("run_block", { block: "billing_step" })).toEqual({
+        _tag: "Refused",
+        reason: {
+          _tag: "Blocked",
+          by: [{ _tag: "WaitingFor", block: "pick", capability: "run" }],
+        },
       })
-      expect(waited.block.status).toEqual({ _tag: "Done", outcome: "success" })
-    } finally {
-      await mcp.close()
-    }
+      await ranWell(ask, "pick")
+      await ranWell(ask, "billing_step")
+    })
   }, 60_000)
 })
 

@@ -3,7 +3,7 @@ title: Migrating from earlier versions
 description: What changes for a runbook written for an earlier version of Runbooks, and what to write instead.
 ---
 
-This version of Runbooks is a rebuild of the app. Every block from earlier versions is still there, and every prop but DirPicker's `gitCloneId`, now `repository`. Most runbooks open unchanged. Some behavior changes, and some runbooks need edits. This page lists each change, with what to write instead.
+This version of Runbooks is a rebuild of the app. Every block from earlier versions is still there, and every prop but DirPicker's `gitCloneId`, now `repository`, and `azureTenants` on a Command or Check, now part of `envFrom`. Most runbooks open unchanged. Some behavior changes, and some runbooks need edits. This page lists each change, with what to write instead.
 
 ## Finding what to change
 
@@ -40,6 +40,7 @@ A configuration error stops one block: the runbook opens, and the block shows th
 | [A key of a field that isn't a map is an error](#a-key-of-a-field-that-isnt-a-map-is-an-error) | An error on the block |
 | [A runbook test fails on a configuration error](#a-runbook-test-fails-on-a-configuration-error) | The error itself |
 | [Some test file settings aren't built yet](#some-test-file-settings-arent-built-yet) | Nothing: `runbooks test` fails each test case that uses one |
+| [`azureTenants` is part of `envFrom`](#azuretenants-is-part-of-envfrom) | An error on the block |
 | [`envFrom` replaces the `*AuthId` props](#envfrom-replaces-the-authid-props) | A warning |
 | [A script runs as written](#a-script-runs-as-written) | A warning at each `{{ .inputs }}` or `{{ .outputs }}` reference in a script. Nothing for an escape |
 | [Credentials reach only the blocks that name them](#credentials-reach-only-the-blocks-that-name-them) | A warning on the auth block, when no block names it |
@@ -211,6 +212,26 @@ See [Configuration errors](/authoring/testing/#configuration-errors).
 ## Some test file settings aren't built yet
 
 Earlier versions ran a test file's `cleanup` steps and `script` assertions, wrote to an `output_path` other than `generated`, and with `use_temp_working_dir: false` ran in the current folder, or in `working_dir` when it was set; they ignored `working_dir` alone. This version doesn't build these yet: a test case that uses one, `working_dir` alone included, fails and says so. See [Testing](/authoring/testing/).
+
+## `azureTenants` is part of `envFrom`
+
+Earlier versions named the Azure tenants a `<Command>`'s or `<Check>`'s script needs in `azureTenants`, beside the `azureAuthId` that named the sign-in. Now the names go beside the sign-in's id, in `envFrom`. `azureTenants` is a configuration error that gives the `envFrom` to write. A `<Finish>`, `<Prerequisites>`, `<GitClone>` or pull request block gives it too, where earlier versions ignored the prop.
+
+```mdx
+{/* Earlier */}
+<Command id="create" azureAuthId="azure" azureTenants={["landing zone", "billing"]} path="scripts/create-subscriptions.sh" />
+
+{/* Now */}
+<AzureAuth
+  id="azure"
+  title="Sign in to Azure"
+  tenants={[{ role: "landing zone" }, { role: "billing", id: "billing.onmicrosoft.com" }]}
+/>
+
+<Command id="create" envFrom={[{ id: "azure", tenants: ["landing zone", "billing"] }]} path="scripts/create-subscriptions.sh" />
+```
+
+See [Tenants the runbook uses](/authoring/blocks/azureauth/#tenants-the-runbook-uses).
 
 ## `envFrom` replaces the `*AuthId` props
 

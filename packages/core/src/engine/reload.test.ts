@@ -14,6 +14,7 @@ import {
 } from "effect"
 import {
   BlockId,
+  defineCredential,
   defineTask,
   RunbookPath,
   type TaskError,
@@ -98,6 +99,17 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
   Run: defineTask({
     ...TOY_REGISTRY.Run,
     run: (p, input) => scripts[p.command ?? ""]?.(input) ?? Stream.empty,
+  }),
+  ListLogin: defineCredential({
+    ...TOY_REGISTRY.CloudLogin,
+    name: "ListLogin",
+    reach: {
+      prop: "note",
+      level: "account",
+      noun: { one: "account", many: "accounts" },
+      env: "ACCOUNT_",
+      roles: () => [{ role: "dev" }, { role: "prod" }],
+    },
   }),
   Show: defineTask({
     ...TOY_REGISTRY.Run,
@@ -1001,6 +1013,36 @@ describe("reloading a session's runbook", () => {
       }),
       { scripts: SCRIPTS },
     ))
+
+  it("starts a block over when the names it needs from a sign-in's list change", () => {
+    const reaching = (config: ProviderConfig): ScriptedProvider => ({
+      ...finds(config),
+      info: {
+        ...CLOUD_INFO,
+        levels: [{ name: "account", label: "Account", chosen: "afterSignIn", reach: true }],
+      },
+      reach: (_level, ids) => Effect.succeed(ids.map((id) => ({ id, status: "reachable" }))),
+    })
+    const needing = (name: string) =>
+      runbookOf(
+        '<ListLogin id="cloud" account="111" />',
+        `<Run id="step" command="kept" envFrom={[{ id: "cloud", note: ["${name}"] }]} outputs={["out"]} />`,
+      )
+    return withEngine(
+      needing("dev"),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        yield* rb.wait("cloud")
+        yield* eventually(rb.status("step"), (status) => status?._tag === "Idle")
+        yield* rb.run("step")
+        expect(yield* rb.status("step")).toEqual(DONE)
+        expect(yield* rb.save(needing("prod"))).toEqual({ _tag: "Reloaded" })
+        expect(yield* rb.status("step")).toEqual({ _tag: "Idle" })
+      }),
+      { providers: providersOf({ cloud: reaching }), scripts: SCRIPTS },
+    )
+  })
 
   const withCosmetic = (text: (prop: string) => string, account = "111") =>
     runbookOf(

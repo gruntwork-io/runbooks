@@ -1,5 +1,3 @@
-import { Order } from "effect"
-
 export type LogLevel = "INFO" | "WARN" | "ERROR" | "DEBUG"
 
 export interface LogChannel {
@@ -38,33 +36,4 @@ export function tagLogLine(line: string, level: LogLevel, at?: Date): string {
   if (line.trim() === "" || HELPER_PREFIX.test(line)) return line
   const tag = `[${level}]`.padEnd("[ERROR] ".length)
   return at ? `[${logTimestamp(at)}] ${tag}${line}` : `${tag}${line}`
-}
-
-export function orderLogChannelLines(
-  files: ReadonlyArray<{
-    readonly level: LogLevel
-    readonly text: string
-    readonly lastWritten?: Date
-  }>,
-): string[] {
-  const entries: { key: string; line: string }[] = []
-  for (const { level, text, lastWritten } of files) {
-    const lines = text.split("\n").map((line) => line.replace(/\r$/, ""))
-    if (lines.at(-1) === "") lines.pop()
-    const stamps = lines.map((line) => HELPER_PREFIX.exec(line)?.[1] ?? "")
-
-    const keys: string[] = []
-    let next = ""
-    for (let i = lines.length - 1; i >= 0; i--) {
-      next = stamps[i] || next
-      keys[i] = next
-    }
-    let previous = ""
-    for (const [i, line] of lines.entries()) {
-      previous = stamps[i] || previous
-      const key = keys[i] || (lastWritten ? logTimestamp(lastWritten) : previous)
-      entries.push({ key, line: tagLogLine(line, level) })
-    }
-  }
-  return entries.sort(Order.mapInput(Order.String, ({ key }) => key)).map((entry) => entry.line)
 }

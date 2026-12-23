@@ -1,3 +1,4 @@
+import { EnvPrefix } from "@runbooks/blocks-core/given"
 import { describe, expect, it } from "bun:test"
 import { readFileSync } from "node:fs"
 import path from "node:path"
@@ -261,7 +262,7 @@ describe("the fake credential plugin", () => {
           provider.detect([{ kind: "env", prefix: Option.none() }], NONE),
           provider.detect(
             [
-              { kind: "env", prefix: Option.some("OTHER_") },
+              { kind: "env", prefix: Option.some(EnvPrefix.make("OTHER_")) },
               {
                 kind: "values",
                 from: "keys",
@@ -271,7 +272,7 @@ describe("the fake credential plugin", () => {
             NONE,
           ),
           provider.detect([{ kind: "named", name: "cli" }], NONE),
-          provider.detect([{ kind: "env", prefix: Option.some("OTHER_") }], NONE),
+          provider.detect([{ kind: "env", prefix: Option.some(EnvPrefix.make("OTHER_")) }], NONE),
         ]),
       { environment: { FAKE_TOKEN: "fake-browser-token-0001" } },
     )
@@ -289,13 +290,15 @@ describe("the fake credential plugin", () => {
 
   it("detects a login in the file the environment names under the token's name with _FILE, after the token itself", async () => {
     const env = { kind: "env", prefix: Option.none() } as const
-    const prefixed = { kind: "env", prefix: Option.some("CI_") } as const
+    const prefixed = { kind: "env", prefix: Option.some(EnvPrefix.make("CI_")) } as const
     const found = await withFake(
       (provider) =>
         Effect.all([
           provider.detect([env], NONE),
           provider.detect([prefixed], NONE),
-          kindOf(provider.detect([{ kind: "env", prefix: Option.some("GONE_") }], NONE)),
+          kindOf(
+            provider.detect([{ kind: "env", prefix: Option.some(EnvPrefix.make("GONE_")) }], NONE),
+          ),
         ]),
       {
         environment: {
@@ -501,7 +504,7 @@ describe("the fake credential plugin", () => {
           const names = (yield* provider.describe).names
           const detected = yield* provider.detect(
             [
-              { kind: "env", prefix: Option.some("TEST_") },
+              { kind: "env", prefix: Option.some(EnvPrefix.make("TEST_")) },
               {
                 kind: "values",
                 from: "keys",

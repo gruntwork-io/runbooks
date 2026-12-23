@@ -186,7 +186,9 @@ describe("propRows", () => {
       required: false,
       shown: false,
     })
-    expect(row(rows, "envFrom")).toMatchObject({ type: "string | string[]" })
+    expect(row(rows, "envFrom")).toMatchObject({
+      type: "string | (string | { id: string, [key: string]: string | string[] })[]",
+    })
     expect(row(rows, "title")).toMatchObject({ shown: true })
     expect(row(rows, "autoCollapse")).toMatchObject({ type: "boolean", default: "false" })
     expect(row(rows, "signInId")).toMatchObject({
@@ -381,7 +383,7 @@ describe("propsTable", () => {
     expect(table.rows.slice(1).map((cells) => cells[0])).toEqual(rows.map((r) => r.name))
     expect(table.rows.find((cells) => cells[0] === "envFrom")).toEqual([
       "envFrom",
-      "string | string[]",
+      "string | (string | { id: string, [key: string]: string | string[] })[]",
       "No",
       "",
       "No",
@@ -451,7 +453,6 @@ describe("the registry's tables", () => {
       "timeoutMs",
       "exclusive",
       "repository",
-      "azureTenants",
       "successMessage",
       "failMessage",
       "runningMessage",
@@ -474,7 +475,6 @@ describe("the registry's tables", () => {
     expect(row(rows, "timeoutMs")).toMatchObject({ type: "number", default: "3600000" })
     expect(row(rows, "exclusive")).toMatchObject({ type: "boolean", default: "false" })
     expect(row(rows, "outputs")).toMatchObject({ type: "string[]" })
-    expect(row(rows, "azureTenants")).toMatchObject({ type: "string | string[]", required: false })
     for (const message of ["successMessage", "failMessage", "runningMessage"])
       expect(row(rows, message)).toMatchObject({ type: "string", shown: true })
     expect(row(rows, "title")).toMatchObject({ required: false, shown: true })

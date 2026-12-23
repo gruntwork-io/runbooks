@@ -2,8 +2,6 @@ import { Redacted } from "effect"
 
 export type OutputValue = string | Redacted.Redacted<string>
 
-export type OutputValues = Record<string, OutputValue>
-
 export function sensitiveOutput(value: string): Redacted.Redacted<string> {
   return Redacted.make(value)
 }
@@ -24,16 +22,4 @@ export const MASK = "<redacted>"
 export function maskOutput(value: OutputValue): string {
   if (!isSensitiveOutput(value)) return value
   return revealOutput(value) === "" ? "" : MASK
-}
-
-export function revealOutputs(values: OutputValues): Record<string, string> {
-  return mapValues(values, (value) => revealOutput(value))
-}
-
-export function maskOutputs(values: OutputValues): Record<string, string> {
-  return mapValues(values, maskOutput)
-}
-
-function mapValues<A, B>(record: Record<string, A>, f: (value: A) => B): Record<string, B> {
-  return Object.fromEntries(Object.entries(record).map(([key, value]) => [key, f(value)]))
 }

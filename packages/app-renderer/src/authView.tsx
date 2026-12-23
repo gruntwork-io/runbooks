@@ -30,11 +30,13 @@ import type { ViewRequest } from "@runbooks/blocks/viewMap"
 import {
   type BlockView,
   canSignInWith,
+  machineLogin,
   MAX_FORM_TARGETS,
   MAX_TYPED_TARGET,
   markedOneLine,
   providerWords,
   signInFixes,
+  type TargetNoun,
   unmetName,
   whyUnreached,
 } from "@runbooks/core/protocol"
@@ -54,6 +56,7 @@ import { ICONS } from "./icons.ts"
 import { CodeMarkdown, linkTarget } from "./markdown.tsx"
 import type { PathBrowse, Picked as PathPicked } from "./pickPath.ts"
 import { ScriptText } from "./scriptText.tsx"
+import { TARGETS } from "./targetWords.ts"
 import { ValueNote } from "./valueNote.tsx"
 
 type State = NonNullable<Extract<BlockView, { readonly class: "credential" }>["credential"]>
@@ -72,6 +75,7 @@ export function AuthView({
   pickPath,
   block,
   onPage,
+  noun = TARGETS,
 }: {
   readonly state: State | undefined
   readonly takes: ReadonlyArray<Action["_tag"]>
@@ -80,6 +84,7 @@ export function AuthView({
   readonly pickPath: (browse: PathBrowse) => Effect.Effect<PathPicked>
   readonly block: string | undefined
   readonly onPage: ReadonlySet<string>
+  readonly noun?: TargetNoun | undefined
 }) {
   const [chosen, choose] = useState<string>()
   const [typed, setTyped] = useState<Typed>(() => new Map())
@@ -343,23 +348,23 @@ export function AuthView({
         </>
       )
     case "Ready": {
-      const person = state.identity.kind !== "servicePrincipal"
+      const machine = machineLogin(state.identity.kind)
       const signInTo = (state.reach ?? []).flatMap((row) =>
-        person && row.id !== undefined && signInFixes(row.status)
+        machine === undefined && row.id !== undefined && signInFixes(row.status)
           ? [
               [
-                `Sign in to ${tenantName(row)}`,
+                `Sign in to ${rowName(row)}`,
                 { _tag: "SignInTo", role: row.role },
                 <>
                   {"Sign in to "}
-                  <ScriptText text={tenantName(row)} oneLine />
+                  <ScriptText text={rowName(row)} oneLine />
                 </>,
               ] as const,
             ]
           : [],
       )
       const cannotSignIn =
-        !person &&
+        machine !== undefined &&
         (state.reach ?? []).some(
           (row) => row.status !== "invalid" && whyUnreached(row.status) !== undefined,
         )
@@ -367,11 +372,12 @@ export function AuthView({
         <>
           <p className="block-status">Signed in.</p>
           <IdentityCard identity={state.identity} />
-          {state.reach === undefined ? null : <TenantRows rows={state.reach} onPage={onPage} />}
+          {state.reach === undefined ? null : (
+            <ReachRows rows={state.reach} noun={noun} onPage={onPage} />
+          )}
           {cannotSignIn ? (
             <p className="block-status">
-              A service principal can&apos;t sign in to another tenant here. Give it access to the
-              tenants it needs, then Check again.
+              {`${machine} can't sign in to another ${noun.one} here. Give it access to the ${noun.many} it needs, then Check again.`}
             </p>
           ) : null}
           <Buttons
@@ -1502,27 +1508,29 @@ const ROW_STATUS = {
   invalid: { words: "Bad ID", icon: XCircle, tone: "text-destructive" },
 } satisfies Record<Row["status"], { words: string; icon: typeof CheckCircle2; tone: string }>
 
-const tenantName = (row: Row): string => row.name ?? row.id ?? row.label ?? row.role
+const rowName = (row: Row): string => row.name ?? row.id ?? row.label ?? row.role
 
 const signingInTo = (state: Extract<State, { readonly _tag: "SigningInTo" }>): string =>
   state.purpose._tag === "Role"
-    ? tenantOfRole(state.reach, state.purpose.role)
+    ? targetOfRole(state.reach, state.purpose.role)
     : state.purpose.target.name
 
-const tenantOfRole = (rows: ReadonlyArray<Row> | undefined, role: string): string => {
+const targetOfRole = (rows: ReadonlyArray<Row> | undefined, role: string): string => {
   const row = rows?.find((candidate) => candidate.role === role)
-  return row === undefined ? role : tenantName(row)
+  return row === undefined ? role : rowName(row)
 }
 
-function TenantRows({
+function ReachRows({
   rows,
+  noun,
   onPage,
 }: {
   readonly rows: ReadonlyArray<Row>
+  readonly noun: TargetNoun
   readonly onPage: ReadonlySet<string>
 }) {
   return (
-    <ul className="auth-tenants" aria-label="Tenants this runbook uses">
+    <ul className="auth-tenants" aria-label={`${capitalized(noun.many)} this runbook uses`}>
       {rows.map((row) => {
         const { words, icon: Icon, tone } = ROW_STATUS[row.status]
         const pending = row.pendingOn ?? []
@@ -1639,6 +1647,8 @@ const labelOf = (method: Method, name: string) =>
 
 const targetName = (target: { readonly id: string; readonly name: string }) =>
   target.name === target.id ? target.id : `${target.name} (${target.id})`
+
+const capitalized = (word: string) => word.charAt(0).toUpperCase() + word.slice(1)
 
 const inSentence = (label: string) =>
   /^[A-Z]{2}/.test(label) ? label : label.charAt(0).toLowerCase() + label.slice(1)
