@@ -4739,7 +4739,7 @@ describe("the token a clone sends", () => {
     )
     expect(server.sent).toBeUndefined()
     expect(server.logs).toContain(
-      "The clone sends no token: GITHUB_TOKEN is for no host, as script gave GH_HOST and no block gave GITHUB_TOKEN.",
+      "The clone sends no token: GITHUB_TOKEN is for no host, as script gave GH_HOST and no block gave GITHUB_TOKEN. To clone a private repository, give this block a token for github.com, with GITHUB_HOST=github.com, then run it again.",
     )
     const gitlab = await cloneOf(
       EVIL,
@@ -4753,6 +4753,29 @@ describe("the token a clone sends", () => {
       { sources: { GITHUB_TOKEN: "github", GITHUB_HOST: "github" } },
     )
     expect(one.sent).toEqual({ header: `x-access-token:${TOKEN}`, helper: "" })
+  })
+
+  it("says what to give the block when the person's own token goes to no host, leaving out the other provider's on its own host", async () => {
+    const note = async (url: string, env: Record<string, string>) => {
+      const sources = { GH_HOST: "script", GITLAB_HOST: "script" }
+      const cloned = await cloneOf(url, env, { sources })
+      expect(cloned.sent).toBeUndefined()
+      return cloned.logs.find((line) => line.startsWith("The clone sends no token"))
+    }
+    const hosts = { GH_HOST: "ghe.acme.dev", GITLAB_HOST: "gitlab.acme.dev" }
+    const both = { GITHUB_TOKEN: TOKEN, GITLAB_TOKEN: TOKEN, ...hosts }
+    const give = (host: string, named: string) =>
+      ` To clone a private repository, give this block a token for ${host}, with ${named}, then run it again.`
+    expect(await note("https://git.acme.dev/acme/infra", both)).toEndWith(
+      give("git.acme.dev", "GITHUB_HOST=git.acme.dev or GITLAB_HOST=git.acme.dev"),
+    )
+    expect(await note(REPO_URL, both)).toEndWith(give("github.com", "GITHUB_HOST=github.com"))
+    expect(await note("https://gitlab.com/acme/infra", both)).toEndWith(
+      give("gitlab.com", "GITLAB_HOST=gitlab.com"),
+    )
+    expect(await note("https://gitlab.com/acme/infra", { GITHUB_TOKEN: TOKEN, ...hosts })).toBe(
+      "The clone sends no token: GITHUB_TOKEN is for no host, as script gave GH_HOST and no block gave GITHUB_TOKEN.",
+    )
   })
 
   it("sends no login's token from its variables when another block, or its own env, set a variable that would name the host blank", async () => {
@@ -5915,7 +5938,7 @@ describe("a clone or a push the host refused access to", () => {
   it("tells a refused login to be replaced, and a repository not found to be reached by an account that has it", async () => {
     const login = await failed("clone", BAD_LOGIN, { env: { GITHUB_TOKEN: TOKEN } })
     expect(login.message).toContain(
-      "refused access with this block's token. Give this block a new GITHUB_TOKEN",
+      "GitHub at github.com refused the token in GITHUB_TOKEN, which is set where Runbooks started.",
     )
     const missing = await failed("clone", NOT_FOUND, { env: { GITHUB_TOKEN: TOKEN } })
     expect(missing.message).toContain("answered that the repository wasn't found")
@@ -5945,6 +5968,22 @@ describe("a clone or a push the host refused access to", () => {
     for (const each of await refused(BAD_LOGIN, blockId("github"))) {
       expect(each.message).toContain("Sign in again")
       expect(each.credential).toEqual({ block: blockId("github"), kind: "accessDenied" })
+    }
+  })
+
+  it("says of the person's own refused token where it is set, for a clone and a push, and never the token", async () => {
+    const env = { GITHUB_TOKEN: TOKEN }
+    const clone = await failed("clone", BAD_LOGIN, { env })
+    const push = await failed("push", BAD_LOGIN, { env })
+    const refused =
+      "GitHub at github.com refused the token in GITHUB_TOKEN, which is set where Runbooks started. Set a new one there"
+    const then = ". Then start Runbooks again and run this block again."
+    expect(clone.message).toEndWith(`${refused}, or none if the repository is public${then}`)
+    expect(push.message).toEndWith(`${refused}${then}`)
+    for (const each of [clone, push]) {
+      expect(each.message).not.toContain("this block's token")
+      expect(each.message).not.toContain(TOKEN)
+      expect(each.credential).toBeUndefined()
     }
   })
 

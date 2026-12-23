@@ -21,8 +21,8 @@ import { labelInside } from "@runbooks/core/relative-path"
 import { GIT_VERSION_CHECK } from "@runbooks/core/domain/git/env"
 import { type AccessRefusal, accessRefusal } from "@runbooks/core/domain/git/accessRefusal"
 import { ended, type GitFailure, gitFailureOf, lastLineOf } from "@runbooks/core/domain/git/failure"
-import { tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
-import { tryNormalizeGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
+import { DEFAULT_GITHUB_HOST, tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
+import { DEFAULT_GITLAB_HOST, tryNormalizeGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
 import {
   type GitRemoteUrl,
   gitRemoteOwnerRepo,
@@ -31,7 +31,10 @@ import {
 } from "@runbooks/core/domain/git/remote-url"
 import {
   FORGE_TOKEN_ENV_VARS,
+  HOST_VARIABLE,
+  type TokenProvider,
   tokensFor,
+  type VariablesToken,
   variablesTokens,
 } from "@runbooks/core/domain/git/token-host"
 import { gitCredentialUsername, stripUrlCredentials } from "@runbooks/core/domain/git/url"
@@ -323,6 +326,7 @@ interface CloneAuth {
   readonly provider: "github" | "gitlab"
   readonly source: BlockId | undefined
   readonly variable: string | undefined
+  readonly own: boolean
 }
 
 const AGAIN = "run this block again"
@@ -331,6 +335,21 @@ const refusalOf =
   (auth: CloneAuth | undefined, operation: "clone" | "push") =>
   (failure: GitFailure): AccessRefusal | undefined =>
     auth === undefined ? undefined : accessRefusal(failure, auth, AGAIN, operation)
+
+const OTHERS_HOST = { github: DEFAULT_GITLAB_HOST, gitlab: DEFAULT_GITHUB_HOST } as const
+
+const ownTokenHint = (tokens: ReadonlyArray<VariablesToken>, host: string): string => {
+  const providers = new Set<TokenProvider>(
+    tokens
+      .filter((token) => token.own && token.host === undefined)
+      .map((token) => token.provider)
+      .filter((provider) => host !== OTHERS_HOST[provider]),
+  )
+  if (providers.size === 0) return ""
+  const at = quoted(host, undefined)
+  const named = [...providers].map((provider) => `${HOST_VARIABLE[provider]}=${at}`).join(" or ")
+  return ` To clone a private repository, give this block a token for ${at}, with ${named}, then run it again.`
+}
 
 const tokenFor = (
   url: string,
@@ -360,6 +379,7 @@ const tokenFor = (
           provider,
           source: named.block,
           variable: undefined,
+          own: false,
         },
       })
     return Effect.succeed({
@@ -384,13 +404,14 @@ const tokenFor = (
         provider: one.provider,
         source: one.source,
         variable: one.variable,
+        own: one.own,
       },
     })
   return Effect.succeed(
     tokens.length === 0
       ? {}
       : {
-          note: `The clone sends no token: ${tokens.map((token) => `${token.variable} is ${token.isFor}`).join(", and ")}.`,
+          note: `The clone sends no token: ${tokens.map((token) => `${token.variable} is ${token.isFor}`).join(", and ")}.${ownTokenHint(tokens, host)}`,
         },
   )
 }

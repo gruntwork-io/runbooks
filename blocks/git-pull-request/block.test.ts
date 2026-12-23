@@ -1333,7 +1333,7 @@ describe("GitPullRequest's run", () => {
         },
         { values: { branchName: "add-vpc" } },
       )
-      expect(result.failure).toContain(`: ${"a".repeat(200)}… Give this block a new `)
+      expect(result.failure).toContain(`: ${"a".repeat(200)}… Where Runbooks started, set a new `)
     })
 
     it("says the same of GitLab's 403, and that a rate limit takes no more requests for now, naming no block", async () => {
@@ -1473,7 +1473,33 @@ describe("GitPullRequest's run", () => {
       }
     })
 
-    it("names no block for a token no block gave, and says to give the block another, nor for a failure that isn't the token's", async () => {
+    it("says of a refused push where the person's own token is set, and of the block env's to give the block another", async () => {
+      const push = () =>
+        Effect.fail(
+          new GitError({
+            command: "git push -u origin add-vpc",
+            stderr: "fatal: Authentication failed for 'https://github.com/acme/infra.git/'",
+            exitCode: 128,
+          }),
+        )
+      const pushed = (envSources: Record<string, string>) =>
+        run(
+          { provider: "github" },
+          { repo: github(), push },
+          { envSources, values: { branchName: "add-vpc" } },
+        )
+      const own = await pushed({})
+      const env = await pushed({ GITHUB_TOKEN: BLOCK_ENV })
+      expect(own.failure).toEndWith(
+        "GitHub at github.com refused the token in GITHUB_TOKEN, which is set where Runbooks started. Set a new one there. Then start Runbooks again and run this block again with Branch Name add-vpc.",
+      )
+      expect(env.failure).toEndWith(
+        "GitHub at github.com refused access with this block's token. Give this block a new GITHUB_TOKEN, then run this block again with Branch Name add-vpc.",
+      )
+      expect([own, env].map((r) => r.failedFor)).toEqual([undefined, undefined])
+    })
+
+    it("names no block for a token no block gave, and says where to set another, nor for a failure that isn't the token's", async () => {
       const ownToken = await Promise.all(
         [401, 403].map((status) =>
           run(
@@ -1484,10 +1510,24 @@ describe("GitPullRequest's run", () => {
         ),
       )
       expect(ownToken.map((r) => r.failure)).toEqual([
+        "GitHub at github.com refused the token, so the pull request was not opened: Bad credentials. Where Runbooks started, set a new GITHUB_TOKEN. Then start Runbooks again and run this block again with Branch Name add-vpc.",
+        "GitHub at github.com refused the request, so the pull request was not opened: the token may not open one in acme/infra, or lacks a permission or scope it needs. GitHub said: Bad credentials. Where Runbooks started, set a GITHUB_TOKEN that may. Then start Runbooks again and run this block again with Branch Name add-vpc.",
+      ])
+      expect(ownToken.map((r) => r.failedFor)).toEqual([undefined, undefined])
+      const fromEnv = await Promise.all(
+        [401, 403].map((status) =>
+          run(
+            { provider: "github" },
+            { repo: github(), github: refusing(status) },
+            { envSources: { GITHUB_TOKEN: BLOCK_ENV }, values: { branchName: "add-vpc" } },
+          ),
+        ),
+      )
+      expect(fromEnv.map((r) => r.failure)).toEqual([
         "GitHub at github.com refused the token, so the pull request was not opened: Bad credentials. Give this block a new GITHUB_TOKEN, then run it again with Branch Name add-vpc.",
         "GitHub at github.com refused the request, so the pull request was not opened: the token may not open one in acme/infra, or lacks a permission or scope it needs. GitHub said: Bad credentials. Give this block a GITHUB_TOKEN that may, then run it again with Branch Name add-vpc.",
       ])
-      expect(ownToken.map((r) => r.failedFor)).toEqual([undefined, undefined])
+      expect(fromEnv.map((r) => r.failedFor)).toEqual([undefined, undefined])
       const notFound = await run(
         { provider: "github" },
         { repo: github(), github: refusing(404) },

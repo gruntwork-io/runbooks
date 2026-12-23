@@ -296,6 +296,24 @@ describe("variablesTokens", () => {
   })
 })
 
+describe("whose a variable's token is", () => {
+  const own = (source: string | undefined) =>
+    variablesTokens(
+      { GITHUB_TOKEN: Redacted.make("a") },
+      new Map(
+        source === undefined
+          ? []
+          : [["GITHUB_TOKEN", source === BLOCK_ENV ? BLOCK_ENV : blockId(source)]],
+      ),
+    ).map((token) => [token.own, token.source])
+
+  it("is the person's own only when neither a block nor the block's env gave the variable", () => {
+    expect(own(undefined)).toEqual([[true, undefined]])
+    expect(own(BLOCK_ENV)).toEqual([[false, undefined]])
+    expect(own("github")).toEqual([[false, blockId("github")]])
+  })
+})
+
 describe("tokensFor", () => {
   const tokens = variablesTokens(
     {
