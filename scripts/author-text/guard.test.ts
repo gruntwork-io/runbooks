@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test"
-import { Effect, Layer, Stream } from "effect"
+import { DateTime, Effect, Layer, Stream } from "effect"
 import * as registry from "@runbooks/blocks"
 import * as fakeScripts from "@runbooks/blocks/fakes"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
@@ -247,6 +247,7 @@ function drawn(
   instructionMode: boolean,
   provider?: Hostility,
   altered?: (view: SessionView) => SessionView,
+  ranBefore?: SessionView["blocks"][number]["block"],
 ): Promise<{ raw: ReadonlyArray<string>; shown: string }> {
   const files = testFileSystem({ ...document.files }, ["/rb", ...document.folders])
   const ending: { exit: number | "never" } = { exit: 1 }
@@ -310,6 +311,13 @@ function drawn(
         session: session.session.session,
         hash: session.session.trust.hash,
       })
+      if (ranBefore !== undefined) {
+        const run = { session: session.session.session, block: ranBefore }
+        ending.exit = 0
+        yield* client.RunBlock(run)
+        yield* client.WaitForBlock(run)
+        ending.exit = 1
+      }
       const commands = makeWindowCommands(client)
       render(createElement(App, { engine: client, commands, version: "0.0.0" }))
       const user = userEvent.setup()
@@ -603,6 +611,34 @@ describe("a session that says why it holds back a reload, isn't watching and isn
     },
     60_000,
   )
+})
+
+const RESUMED = `# Resumed
+
+<Command id="one" command="true" />
+
+<Command id="two" title="${h("next.title")}" command="true" />
+`
+
+describe("the notice of a resumed session, above the page, with a next step that hides characters", () => {
+  it("names the step with each of them shown", async () => {
+    const { raw, shown } = await drawn(
+      {
+        ...PROSE_DOCUMENT,
+        fixture: "next step",
+        files: { [RUNBOOK]: RESUMED },
+        plain: { [RUNBOOK]: RESUMED },
+        labels: ["next.title"],
+        ownLabels: 1,
+      },
+      false,
+      undefined,
+      (view) => ({ ...view, resumed: { lastUsed: DateTime.nowUnsafe(), problems: [] } }),
+      "one" as SessionView["blocks"][number]["block"],
+    )
+    expect(raw).toEqual([])
+    expect(shown).toContain(`Next: ${markedOneLine(h("next.title"))}.`)
+  }, 60_000)
 })
 
 describe("a runbook that hides characters in every text a block takes", () => {

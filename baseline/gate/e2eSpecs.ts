@@ -816,8 +816,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/sessions.spec.ts",
         test: "runs scripts in a directory of the session's own, and resumes it on the next launch",
-        asserts:
-          "await expect(second.page.getByText(`Resumed session ${name}`, { exact: true })).toBeVisible()",
+        asserts: 'await expect(resumedAs).toHaveText("Resumed at your next step")',
       },
       {
         file: "e2e/sessions.spec.ts",

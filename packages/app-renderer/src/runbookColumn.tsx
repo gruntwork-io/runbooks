@@ -8,6 +8,7 @@ import {
 } from "react"
 import { FindBar } from "./find/findBar.tsx"
 import { onRunbookShown } from "./find/opening.ts"
+import { useOpening } from "./following.ts"
 import { shiftHold } from "./keptHeight.ts"
 import { mediaStore } from "./mediaQuery.ts"
 import type { makeStore } from "./store.ts"
@@ -28,6 +29,7 @@ export function RunbookColumn({
   readonly children: ReactNode
 }) {
   const low = useSyncExternalStore(LOW.subscribe, LOW.get, LOW.get)
+  const { known, late } = useOpening()
   const page = useRef<HTMLElement>(null)
   const above = useRef(0)
   // The browser may move the scroll as the page's height changes, before this can measure.
@@ -66,7 +68,7 @@ export function RunbookColumn({
   }, [low])
 
   return (
-    <div className="runbook-column">
+    <div className="runbook-column" data-opening={known || late ? undefined : ""}>
       {low ? null : noticeBox}
       <div className="runbook-column-find">
         <FindBar words={findWords} onRow={follow} />

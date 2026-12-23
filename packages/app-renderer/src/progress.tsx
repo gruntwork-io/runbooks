@@ -190,7 +190,8 @@ export function StepPlace({ progress }: { readonly progress: StepCount }) {
   )
   useEffect(
     () =>
-      onJumped((landed, before) => {
+      onJumped((landed, before, quiet) => {
+        if (quiet) return
         const steps: ReadonlyArray<Named> = JSON.parse(counted)
         const at = steps.length > 0 ? stepPlaceOf(landed, steps) : undefined
         const words = [before, at].filter((part) => part !== undefined).join(". ")

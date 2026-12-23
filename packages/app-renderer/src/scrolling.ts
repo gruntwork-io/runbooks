@@ -39,11 +39,17 @@ export function placeAtOnce(place: () => void): void {
 }
 
 /** Centring what is taller than the room there is would put its top out of view. */
-export function bringIntoView(element: HTMLElement, position: ScrollLogicalPosition): void {
+export function bringIntoView(
+  element: HTMLElement,
+  position: ScrollLogicalPosition,
+  atOnce = false,
+): void {
   const scroller = position === "center" ? scrollParent(element) : null
   const tall =
     scroller !== null &&
     element.getBoundingClientRect().height > scroller.clientHeight - scrollPaddingTopOf(scroller)
+  const block = tall ? "start" : position
+  if (atOnce) return placeAtOnce(() => element.scrollIntoView({ behavior: "instant", block }))
   cancelAnimationFrame(again)
-  element.scrollIntoView({ behavior: "smooth", block: tall ? "start" : position })
+  element.scrollIntoView({ behavior: "smooth", block })
 }
