@@ -647,6 +647,48 @@ test("Find Next closes the contents over the page and shows its match; a dialog 
   await expect(count(page)).toBeFocused()
 })
 
+test("a window dragged across the widths where the panel comes and goes loses no focus and no letter, and saves no choice", async ({
+  launch,
+  userDataDir,
+}, testInfo) => {
+  const { app, page } = await opened(launch, written(testInfo, "dragged", FORM), { width: 1400 })
+  const field = page.getByRole("textbox", { name: "Name" })
+  const saved = () => {
+    const file = path.join(userDataDir, "settings.json")
+    return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined
+  }
+  const before = saved()
+  for (const { roomy, tight, files } of [
+    { roomy: 1250, tight: 1249, files: false },
+    { roomy: 1600, tight: 1599, files: true },
+  ]) {
+    await sizeWindow(app, page, roomy, 900)
+    if (files) await filesButton(page).click()
+    await expect(filesPanel(page)).toBeVisible({ visible: files })
+    await expect(panel(page)).toBeVisible()
+
+    await row(page, "Rollback plan").focus()
+    await sizeWindow(app, page, tight, 900)
+    await expect(panel(page)).toHaveCount(0)
+    await expect(showIcon(page)).toBeFocused()
+    await sizeWindow(app, page, roomy, 900)
+    await expect(panel(page)).toBeVisible()
+    await expect(count(page)).toBeFocused()
+
+    await field.fill("")
+    await page.keyboard.type("par")
+    await sizeWindow(app, page, tight, 900)
+    await expect(panel(page)).toHaveCount(0)
+    await page.keyboard.type("cel")
+    await sizeWindow(app, page, roomy, 900)
+    await expect(panel(page)).toBeVisible()
+    await page.keyboard.type("-eta")
+    await expect(field).toHaveValue("parcel-eta")
+    await expect(field).toBeFocused()
+  }
+  expect(saved()).toBe(before)
+})
+
 /** What of the page, the notice and Find's row is drawn as far left as the icon, at any height. */
 const besideIcon = (page: Page) =>
   page.evaluate(() => {

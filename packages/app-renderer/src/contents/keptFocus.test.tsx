@@ -75,6 +75,31 @@ describe("the focus in the contents", () => {
     expect(focused()).toBe(null)
   })
 
+  it("goes to the title that is typed, or to the next with that letter, and Space alone presses the row", async () => {
+    const publish = open()
+    publish([step(4, "Set up"), step(5, "Ship it"), step(6, "Ship now")])
+    const user = userEvent.setup()
+    const pause = () =>
+      act(
+        () =>
+          new Promise<void>((resolve) => {
+            setTimeout(resolve, 1050)
+          }),
+      )
+    act(() => screen.getByRole("button", { name: "Set up, not done" }).focus())
+    await user.keyboard("s")
+    expect(focused()).toBe("Ship it, not done")
+    await user.keyboard("s")
+    expect(focused()).toBe("Ship now, not done")
+    await pause()
+    await user.keyboard("ship n")
+    expect(focused()).toBe("Ship now, not done")
+    await pause()
+    expect(fireEvent.keyDown(document.activeElement!, { key: " " })).toBe(true)
+    await user.keyboard("s")
+    expect(focused()).toBe("Set up, not done")
+  })
+
   it("goes to the new rows of a runbook that was read again", () => {
     open()([step(7, "Delta")])
     expect(document.querySelectorAll("[data-key]")).toHaveLength(1)

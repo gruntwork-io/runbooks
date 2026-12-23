@@ -17,6 +17,7 @@ const { agentAccessOf } = await import("../agentAccess/control.ts")
 const { makeWindowCommands } = await import("../palette/windowCommands.ts")
 const { onMac } = await import("../palette/shortcut.ts")
 const { find: findCommand } = await import("../find/commands.ts")
+const { tellJumped } = await import("../jumps.ts")
 
 // Radix keeps a closing menu on the page until its animation ends, which jsdom never runs.
 const computed = getComputedStyle
@@ -122,6 +123,12 @@ const CHAPTERS = {
   warnings: [],
 }
 
+const ONE_CHAPTER = {
+  ...CHAPTERS,
+  tree: { type: "root", children: CHAPTERS.tree.children.slice(0, 1) },
+  blocks: CHAPTERS.blocks.slice(0, 2),
+}
+
 const SHORT = {
   hash: HASH,
   tree: { type: "root", children: [heading("Look around"), heading("Roll back")] },
@@ -144,6 +151,8 @@ const FILES = {
   files: [{ path: "a.txt", size: 1, content: { _tag: "Text", text: "a" } }],
 }
 
+const NO_LIST = { ...SHORT, tree: { type: "root", children: [heading("Alone")] } }
+
 interface Given {
   readonly document?: typeof CHAPTERS | typeof SHORT
   readonly settings?: Partial<Settings>
@@ -155,7 +164,7 @@ interface Given {
 
 async function opened(given: Given = {}) {
   windowOfWidth()
-  const document = given.document ?? CHAPTERS
+  let document = given.document ?? CHAPTERS
   const settings = { ...SETTINGS, ...given.settings }
   const session = "00000000-0000-7000-8000-000000000001"
   const summary = {
@@ -234,7 +243,19 @@ async function opened(given: Given = {}) {
     main.asked.flatMap(({ tag, payload }) =>
       tag === "ChangeSettings" ? [(payload as { changes: unknown }).changes] : [],
     )
-  return { user, commands, main, changes, unmount: rendered.unmount }
+  const readAgain = async (next: typeof document) => {
+    document = next
+    main.stream("Events", [
+      {
+        session,
+        sequence: 1,
+        at: "2026-12-23T12:00:00.000Z",
+        event: { _tag: "DocumentChanged", hash: HASH },
+      },
+    ])
+    await later()
+  }
+  return { user, commands, main, changes, readAgain, unmount: rendered.unmount }
 }
 
 const panel = () => screen.queryByRole("navigation", { name: "Contents" })
@@ -303,6 +324,11 @@ describe("when the panel shows", () => {
     expect(second.changes()).toEqual([{ contentsWithChapters: false }])
     await leave()
 
+    await opened({ document: ONE_CHAPTER })
+    expect(panel()).toBeNull()
+    expect(icon()).not.toBeNull()
+    await leave()
+
     await opened({ settings: { contentsWithChapters: false, contentsWithoutChapters: true } })
     expect(panel()).toBeNull()
     await leave()
@@ -311,6 +337,17 @@ describe("when the panel shows", () => {
       settings: { contentsWithChapters: false, contentsWithoutChapters: true },
     })
     expect(panel()).not.toBeNull()
+  })
+
+  it("goes by the choice for the runbook as it was read again", async () => {
+    width = 1280
+    const { user, changes, readAgain } = await opened({ document: ONE_CHAPTER })
+    expect(panel()).toBeNull()
+    await readAgain(CHAPTERS)
+    expect(panel()).not.toBeNull()
+    expect(rows().map(({ dataset }) => dataset["kind"])).toContain("chapter")
+    await user.click(hide())
+    expect(changes()).toEqual([{ contentsWithChapters: false }])
   })
 
   it("keeps a choice that couldn't be saved until the window is loaded again", async () => {
@@ -322,6 +359,8 @@ describe("when the panel shows", () => {
     await later()
     expect(panel()).toBeNull()
     expect(commands.contentsChoice.get()).toEqual({ contentsWithChapters: false })
+    act(() => commands.chooseContents({ contentsWithoutChapters: true }))
+    expect(panel()).toBeNull()
     await leave()
     await opened()
     expect(panel()).not.toBeNull()
@@ -346,7 +385,7 @@ describe("the icon in the panel's place", () => {
 
   it("has none without a list, nor room for one", async () => {
     width = 1280
-    await opened({ document: { ...SHORT, tree: { type: "root", children: [heading("Alone")] } } })
+    await opened({ document: NO_LIST })
     expect(columns().hasAttribute("data-listed")).toBe(false)
     expect(icon()).toBeNull()
   })
@@ -365,6 +404,24 @@ describe("the icon in the panel's place", () => {
     expect(signs(barButton()!)).toEqual([false])
     expect(barButton()!.hasAttribute("aria-haspopup")).toBe(false)
     expect(barButton()!.hasAttribute("aria-expanded")).toBe(false)
+  })
+
+  it("says in a tooltip what a press on each button does, with the keys only where they do the same", async () => {
+    width = 1100
+    const { user } = await opened()
+    const keys = `(${onMac() ? "⌘" : "Ctrl+"}B)`
+    const says = async (button: HTMLElement, tip: string) => {
+      await user.hover(button)
+      expect((await screen.findByRole("tooltip")).textContent).toBe(tip)
+      await user.keyboard("{Escape}")
+      await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull())
+    }
+    for (const button of [count, () => barButton()!]) await says(button(), `Show contents ${keys}`)
+    for (const button of [count, () => barButton()!]) {
+      if (panel() === null) await commandB()
+      expect(hide().title).toBe(`Hide contents ${keys}`)
+      await says(button(), "Go to contents")
+    }
   })
 })
 
@@ -390,9 +447,15 @@ describe("Files and the panel", () => {
   it.each([
     { name: "the panel isn't wanted", wide: 1280, settings: { contentsWithChapters: false } },
     { name: "there is room for both", wide: 1600, settings: {} },
-  ])("opens Files as before where $name", async ({ wide, settings }) => {
+    {
+      name: "there is no list",
+      wide: 1280,
+      settings: { contentsWithoutChapters: true },
+      document: NO_LIST,
+    },
+  ])("opens Files as before where $name", async ({ wide, settings, document = CHAPTERS }) => {
     width = wide
-    await opened({ generated: FILES, settings })
+    await opened({ document, generated: FILES, settings })
     expect(split().dataset.files).toBe("shown")
   })
 
@@ -500,6 +563,33 @@ describe("opening and closing it", () => {
     expect(active()).toBe(icon()!)
   })
 
+  it("holds back the repeats of a key that opened it, went into it or was down as it folded", async () => {
+    width = 1280
+    await opened({ settings: { contentsWithChapters: false } })
+    const repeats = () => fireEvent.keyDown(active(), { key: "Enter", repeat: true })
+    const letGo = () => void fireEvent.keyDown(globalThis.document.body, { key: "x" })
+    for (const change of [
+      async () => fireEvent.click(icon()!),
+      async () => fireEvent.click(count()),
+      () => resize(1100),
+    ]) {
+      letGo()
+      expect(repeats()).toBe(true)
+      await change()
+      expect(repeats()).toBe(false)
+    }
+    expect(active()).toBe(icon()!)
+  })
+
+  it("takes the focus to a row as it is back, where there is no count", async () => {
+    width = 1100
+    await opened({ document: SHORT, settings: { contentsWithoutChapters: true } })
+    act(() => icon()!.focus())
+    await resize(1280)
+    expect(isOver()).toBe(false)
+    expect(rows()).toContain(active())
+  })
+
   it("does one thing for a double or triple click, and hears the next click and every key", async () => {
     width = 1100
     const { user } = await opened()
@@ -584,6 +674,30 @@ describe("opening and closing it", () => {
     await resize(1100)
     await resize(1280)
     expect(active()).toBe(place)
+  })
+})
+
+describe("the page beside it", () => {
+  it("keeps what was used last at its height as the panel comes and goes beside Files", async () => {
+    width = 1700
+    const { user } = await opened()
+    await user.click(filesButton())
+    await user.click(row("Hand over"))
+    const place = active()
+    const main = globalThis.document.querySelector<HTMLElement>(".app-main")!
+    main.scrollTop = 400
+    fireEvent.scroll(main)
+    main.getBoundingClientRect = () => DOMRect.fromRect({ y: 100, height: 600 })
+    place.getBoundingClientRect = () => {
+      const wrapped = columns().dataset.contents === "shown" ? 900 : 700
+      return DOMRect.fromRect({ y: wrapped - main.scrollTop, height: 20 })
+    }
+    const before = place.getBoundingClientRect().top
+    await user.click(hide())
+    expect(main.scrollTop).toBe(200)
+    expect(place.getBoundingClientRect().top).toBe(before)
+    await commandB()
+    expect(place.getBoundingClientRect().top).toBe(before)
   })
 })
 
@@ -681,6 +795,24 @@ describe("over the page", () => {
     expect(active()).toBe(icon()!)
   })
 
+  it("gives the focus to the bar's button, the count or the Menu where the ways before it aren't drawn", async () => {
+    const { user } = await roomless(ROOMLESS[0]!)
+    let gone = icon()!
+    for (const way of [
+      () => barButton()!,
+      count,
+      () => screen.getByRole("button", { name: "Menu" }),
+    ]) {
+      gone.style.display = "none"
+      act(() => active().blur())
+      await commandB()
+      expect(isOver()).toBe(true)
+      await user.keyboard("{Escape}")
+      expect(active()).toBe(way())
+      gone = way()
+    }
+  })
+
   it("closes on a press beside it, which does what it presses, and stays on one on the count or the bar's button", async () => {
     const { user } = await roomless(ROOMLESS[0]!)
     await commandB()
@@ -708,6 +840,20 @@ describe("over the page", () => {
     await user.click(row("Hand over"))
     expect(panel()).toBeNull()
     expect(split().dataset.narrow).toBe("runbook")
+  })
+
+  it("closes on a press where nothing takes the focus, and as the runbook has no list any more", async () => {
+    const { user, commands } = await roomless(ROOMLESS[0]!)
+    await commandB()
+    await user.click(globalThis.document.querySelector(".app-main")!)
+    expect(panel()).toBeNull()
+    expect(active()).toBe(globalThis.document.body)
+
+    await commandB()
+    expect(isOver()).toBe(true)
+    act(() => commands.publish("contents", undefined))
+    expect(panel()).toBeNull()
+    expect(icon()).toBeNull()
   })
 
   it("closes as the focus leaves it, and not as another app comes to the front", async () => {
@@ -889,16 +1035,16 @@ describe("the panel's rows", () => {
     const { user } = await opened()
     const names = rows().map((each) => each.textContent)
     expect(names.length).toBeGreaterThan(4)
-    const stops = () => rows().filter((each) => each.tabIndex === 0)
-    expect(stops()).toHaveLength(1)
-    act(() => stops()[0]!.focus())
+    const stops = () => rows().flatMap((each) => (each.tabIndex === 0 ? [each.textContent] : []))
+    expect(stops()).toEqual([marked()!.textContent])
+    act(() => marked()!.focus())
     await user.keyboard("{Home}")
     expect(active()).toBe(rows()[0]!)
     await user.keyboard("{ArrowUp}")
     expect(active()).toBe(rows()[0]!)
     await user.keyboard("{ArrowDown}{ArrowDown}")
     expect(active()).toBe(rows()[2]!)
-    expect(stops()).toEqual([rows()[2]!])
+    expect(stops()).toEqual([names[2]!])
     await user.keyboard("{End}")
     expect(active()).toBe(rows().at(-1)!)
     await user.keyboard("roll")
@@ -908,6 +1054,7 @@ describe("the panel's rows", () => {
     expect(active()).toBe(row("Roll back"))
     await user.keyboard("{Tab}")
     expect(thePanel().contains(active())).toBe(false)
+    expect(stops()).toEqual([marked()!.textContent])
   })
 
   it("goes to a row that is pressed, marks it, and stays", async () => {
@@ -921,6 +1068,41 @@ describe("the panel's rows", () => {
     expect(row("Chapter 2: Ship").getAttribute("aria-current")).toBe("page")
     // The row the focus left is the one the reader is at again.
     expect(rows().find((each) => each.tabIndex === 0)).toBe(marked()!)
+    await commandB()
+    await commandB()
+    expect(active()).toBe(row("Hand over"))
+  })
+
+  it("marks a row of the same chapter, and scrolls to it, but not under the focus or the pointer", async () => {
+    width = 1280
+    await opened()
+    const list = thePanel().querySelector<HTMLElement>(".contents-list")!
+    const size = (box: HTMLElement, sizes: Record<string, number>) => {
+      for (const [name, value] of Object.entries(sizes))
+        Object.defineProperty(box, name, { configurable: true, value })
+    }
+    size(list, { clientHeight: 60 })
+    for (const [at, each] of rows().entries()) size(each, { offsetTop: at * 30, offsetHeight: 30 })
+    fireEvent.click(row("Hand over"))
+    await later()
+    expect(list.scrollTop).toBe(rows().length * 30 - 60)
+
+    const goTo = async (name: string) => {
+      list.scrollTop = 0
+      act(() => tellJumped(screen.getByRole("heading", { name })))
+      await later()
+      expect(marked()?.textContent).toBe(name)
+    }
+    act(() => rows()[0]!.focus())
+    await goTo("Roll back")
+    expect(list.scrollTop).toBe(0)
+    act(() => active().blur())
+    fireEvent.pointerEnter(list)
+    await goTo("Hand over")
+    expect(list.scrollTop).toBe(0)
+    fireEvent.pointerLeave(list)
+    await goTo("Roll back")
+    expect(list.scrollTop).toBeGreaterThan(0)
   })
 
   it("opened with ⌘B while the session opens, shows its rows at once and takes the focus", async () => {

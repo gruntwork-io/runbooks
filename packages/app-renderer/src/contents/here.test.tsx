@@ -1,4 +1,13 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test"
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  spyOn,
+} from "bun:test"
 import { useEffect, useRef } from "react"
 import { installDom } from "../testDom.ts"
 import type { Contents, ContentsRow } from "./rows.ts"
@@ -188,7 +197,17 @@ describe("the row the reader is at", () => {
     }
   })
 
-  it("tells what may have moved it: a scroll of the reader's, a jump, Find and work in a step", async () => {
+  it("tells what may have moved it: a scroll of the reader's, a jump, Find, work in a step and another height", async () => {
+    const { ResizeObserver } = globalThis
+    let resized = () => {}
+    class Sizes extends ResizeObserver {
+      constructor(changed: ResizeObserverCallback) {
+        super(changed)
+        resized = () => changed([], this)
+      }
+    }
+    Reflect.set(globalThis, "ResizeObserver", Sizes)
+    onTestFinished(() => void Reflect.set(globalThis, "ResizeObserver", ResizeObserver))
     const pane = await open()
     let told = 0
     const stop = hook.onMoved!(() => void told++)
@@ -206,6 +225,7 @@ describe("the row the reader is at", () => {
       true,
     )
     expect(after(() => void fireEvent.click(screen.getByTestId("after")))).toBe(false)
+    expect(after(() => resized())).toBe(true)
     stop()
     expect(after(() => act(() => tellJumped(frame(2))))).toBe(false)
   })
