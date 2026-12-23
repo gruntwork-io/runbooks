@@ -89,6 +89,14 @@ const asText = (node: unknown): void => {
 const asInteger = (node: unknown): void =>
   reread(node, (source) => integerIn(source) ?? new Unquoted(source))
 
+const goValue = (source: string, value: unknown): unknown => {
+  if (isDate(source)) return source
+  const plain = source.replaceAll("_", "")
+  const whole = wholeNumber(plain)
+  if (whole === undefined) return FLOAT.test(plain) ? Number(plain) : value
+  return Number.isSafeInteger(Number(whole)) ? Number(whole) : String(whole)
+}
+
 const asValue = (node: unknown): void => {
   if (isSeq(node)) return node.items.forEach(asValue)
   if (isMap(node))
@@ -96,13 +104,25 @@ const asValue = (node: unknown): void => {
       asValue(key)
       asValue(value)
     })
-  reread(node, (source, value) => {
-    if (isDate(source)) return source
-    const plain = source.replaceAll("_", "")
-    const whole = wholeNumber(plain)
-    if (whole === undefined) return FLOAT.test(plain) ? Number(plain) : value
-    return Number.isSafeInteger(Number(whole)) ? Number(whole) : String(whole)
-  })
+  reread(node, goValue)
+}
+
+const renumberText = (node: unknown): void => {
+  if (isScalar(node) && typeof node.value === "string")
+    reread(node, (source, value) => String(goValue(source, value)))
+}
+
+const choices =
+  (item: (node: unknown) => void) =>
+  (list: unknown): void => {
+    if (!isSeq(list)) return
+    for (const each of list.items)
+      if (isMap(each) && each.has("value")) renumberText(each.get("value", true))
+      else item(each)
+  }
+
+const asConditions = (node: unknown): void => {
+  if (isMap(node)) for (const { value } of node.items) asValue(value)
 }
 
 type Reading = (node: unknown) => void
@@ -111,7 +131,11 @@ const VARIABLE: Readonly<Record<string, Reading>> = {
   name: asText,
   description: asText,
   order: asInteger,
-  options: asValue,
+  options: choices(asValue),
+  default: asValue,
+  "x-options": choices(renumberText),
+  "x-schema": asValue,
+  "x-show-when": asConditions,
 }
 
 const eachOf =

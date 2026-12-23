@@ -1,6 +1,14 @@
 import { afterAll, describe, expect, it } from "bun:test"
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Effect, Result } from "effect"
@@ -858,4 +866,81 @@ describe("an enum's unquoted options, as the form offers them", () => {
         const takes = (value: string) => rendered(dir, [`Value=${JSON.stringify(value)}`])
         expect([...offered, refused].map(takes)).toEqual([...offered.map(() => true), false])
       })
+})
+
+const DEFAULTS = [
+  [undefined, "1_0", "10"],
+  [undefined, "010", "8"],
+  ["string", "1_000.5", "1000.5"],
+  ["string", "1e400", "1e400"],
+  ["string", "1000000.0", "1000000"],
+  ["string", "12345678901", "12345678901"],
+  ["string", "1.10", "1.1"],
+  ["int", "010", "8"],
+  ["int", "9007199254740993", "9007199254740993"],
+  ["float", "1_000.5", "1000.5"],
+  ["list", "[010, 1_0]", "[8 10]"],
+  ["map", "{a: 010, b: 1_0}", "map[a:8 b:10]"],
+] as const
+
+const asGoPrints = (value: unknown): string => {
+  if (Array.isArray(value)) return `[${value.map(asGoPrints).join(" ")}]`
+  if (typeof value !== "object" || value === null) return String(value)
+  const entries = Object.entries(value).map(([key, item]) => `${key}:${asGoPrints(item)}`)
+  return `map[${entries.join(" ")}]`
+}
+
+const startOf = (config: string) => {
+  const [field] = Result.getOrThrow(readBoilerplateFile("boilerplate.yml", config)).spec.fields
+  return field?.default
+}
+
+const printed = (config: string, vars: ReadonlyArray<string> = []) => {
+  const dir = template({ "boilerplate.yml": config, "out.txt": "{{ .Value }}" })
+  if (!rendered(dir, vars)) return undefined
+  return readFileSync(path.join(folder, `cli-${path.basename(dir)}`, "out.txt"), "utf8")
+}
+
+describe("an unquoted default, as the form starts with it", () => {
+  const LABELLED = [
+    "- name: L",
+    "  type: enum",
+    "  options: [{value: a, label: A}]",
+    "  default: a",
+  ]
+
+  const configOf = (lines: ReadonlyArray<string>, rewritten: boolean) => {
+    const config = [
+      "variables:",
+      ...["- name: Value", ...lines, ...(rewritten ? LABELLED : [])].map((line) => `  ${line}`),
+      "",
+    ].join("\n")
+    return { config, read: rewritten ? (boilerplateOptionsConfig(config) ?? "") : config }
+  }
+
+  for (const rewritten of [false, true]) {
+    const where = rewritten ? ", in a file Runbooks rewrites" : ""
+
+    for (const [type, written, text] of DEFAULTS)
+      it(`${type ?? "no type"} ${written}${where}: the CLI renders what the form shows`, () => {
+        const { config, read } = configOf(
+          [...(type === undefined ? [] : [`  type: ${type}`]), `  default: ${written}`],
+          rewritten,
+        )
+        const start = startOf(config)
+        expect([
+          typeof start === "object" ? asGoPrints(start) : String(start),
+          printed(read),
+        ]).toEqual([text, text])
+      })
+
+    it(`an enum's 010 among [010, 020]${where}: the form starts with an option the CLI takes`, () => {
+      const { config, read } = configOf(
+        ["  type: enum", "  options: [010, 020]", "  default: 010"],
+        rewritten,
+      )
+      expect(startOf(config)).toBe("8")
+      expect([printed(read), printed(read, ['Value="8"'])]).toEqual([undefined, "8"])
+    })
+  }
 })

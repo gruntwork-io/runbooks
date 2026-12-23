@@ -1,6 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test"
 import path from "node:path"
-import { Deferred, Effect, Layer, Redacted, Schema, Stream } from "effect"
+import { Deferred, Effect, Layer, Redacted, Result, Schema, Stream } from "effect"
 import { RE2JS } from "re2js"
 import {
   BlockId,
@@ -16,6 +16,7 @@ import {
   MAX_WARNINGS,
 } from "@runbooks/core/document/configError"
 import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
+import { readBoilerplateFile } from "@runbooks/core/domain/boilerplate/formSpec"
 import { MAX_DOCUMENT_PROGRAM } from "@runbooks/core/domain/boilerplate/goRegex"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
@@ -424,6 +425,161 @@ describe("Inputs", () => {
         "The YAML in vpc/boilerplate.yml isn't valid: An alias names a node that holds it, so the data would hold itself.",
       ],
     ])
+  })
+
+  it("starts a text or enum field with the text of the number its `path` file's default is", async () => {
+    const [errors, fields] = await withSession(
+      '<Inputs id="config" path="vpc" />',
+      (s) => Effect.all([Effect.succeed(errorsOf(s.blocks)), s.fields("config")]),
+      {
+        "vpc/boilerplate.yml": [
+          "variables:",
+          "  - name: Text",
+          "    default: 1_0",
+          "  - name: Pick",
+          "    type: enum",
+          "    options: [010, 020]",
+          "    default: 010",
+          "  - name: Count",
+          "    type: int",
+          "    default: 010",
+        ].join("\n"),
+      },
+    )
+    expect(errors).toEqual([])
+    expect(fields).toEqual([
+      ["Text", shown("10")],
+      ["Pick", shown("8")],
+      ["Count", shown(8)],
+    ])
+  })
+
+  it("starts a text or enum field of the YAML inside it with the text of a number default", async () => {
+    const [errors, fields] = await withSession(
+      fenced('<Inputs id="config">', [
+        "variables:",
+        "  - name: Text",
+        "    default: 5",
+        "  - name: Pick",
+        "    type: enum",
+        "    options: [5, 6]",
+        "    default: 5",
+      ]),
+      (s) => Effect.all([Effect.succeed(errorsOf(s.blocks)), s.fields("config")]),
+    )
+    expect(errors).toEqual([])
+    expect(fields).toEqual([
+      ["Text", shown("5")],
+      ["Pick", shown("5")],
+    ])
+  })
+
+  it("refuses a number YAML reads as one in `x-options` or a labelled value of its file", async () => {
+    const errors = await openErrors('<Inputs id="config" path="vpc" />', {
+      "vpc/boilerplate.yml": [
+        "variables:",
+        "  - { name: Some, type: list, x-options: [010] }",
+        "  - { name: Far, type: list, x-options: [1e400] }",
+        "  - { name: Pick, type: enum, options: [{ value: 5, label: x }] }",
+      ].join("\n"),
+    })
+    const refused = (line: number, key: string, field: string) => [
+      "badProp",
+      line,
+      `The YAML in vpc/boilerplate.yml isn't valid: each of the \`${key}\` of the field "${field}" must be text, or a map with a \`value\` and a \`label\`.`,
+    ]
+    expect(errors).toEqual([
+      [
+        "config",
+        [
+          refused(2, "x-options", "Some"),
+          refused(3, "x-options", "Far"),
+          refused(4, "options", "Pick"),
+        ],
+      ],
+    ])
+  })
+
+  it("gives a list with `x-options` the text of a number in its default, in its file and its YAML", async () => {
+    const lines = [
+      "variables:",
+      "  - name: Some",
+      "    type: list",
+      '    x-options: ["10", "20"]',
+      "    default: [10]",
+    ]
+    for (const [runbook, files] of [
+      ['<Inputs id="config" path="vpc" />', { "vpc/boilerplate.yml": lines.join("\n") }],
+      [fenced('<Inputs id="config">', lines), {}],
+    ] as const) {
+      const fields = await withSession(runbook, (s) => s.fields("config"), files)
+      expect(fields).toEqual([["Some", shown(["10"])]])
+    }
+  })
+
+  it("leaves a number whose text needs an exponent as the number, in its file", () => {
+    for (const written of ["0.0000001", "1e21"]) {
+      const { spec } = Result.getOrThrow(
+        readBoilerplateFile(
+          "boilerplate.yml",
+          `variables:\n  - { name: Text, default: ${written} }\n`,
+        ),
+      )
+      expect(spec.fields[0]).toHaveProperty("default", Number(written))
+    }
+  })
+
+  it("reads a number in its `path` file's conditions, choices and schema as it reads the default they are compared with", async () => {
+    const [errors, fields] = await withSession(
+      '<Inputs id="config" path="vpc" />',
+      (s) => Effect.all([Effect.succeed(errorsOf(s.blocks)), s.fields("config")]),
+      {
+        "vpc/boilerplate.yml": [
+          "variables:",
+          "  - name: Mode",
+          "    type: enum",
+          "    options: [010, 020]",
+          "    default: 010",
+          "  - name: Shown",
+          "    default: yes it is",
+          "    x-show-when: { Mode: 010 }",
+          '  - name: "1_0"',
+          "    default: 1_0",
+          "  - name: ByName",
+          "    default: yes it is",
+          "    x-show-when: { 1_0: [1_0] }",
+          "  - name: Some",
+          "    type: list",
+          '    x-options: ["8", 1_0, { value: 0b11, label: Three }]',
+          "    default: [010, 1_0, 0b11]",
+          "  - name: Picks",
+          "    type: enum",
+          "    options: [{ value: 1_0, label: Ten }]",
+          "    default: 1_0",
+          "  - name: Entry",
+          "    type: map",
+          "    x-schema: { 1_0: int }",
+          "    default: { a: { 1_0: 010 } }",
+        ].join("\n"),
+      },
+    )
+    expect(errors).toEqual([])
+    expect(fields).toEqual([
+      ["Mode", shown("8")],
+      ["Shown", shown("yes it is")],
+      ["1_0", shown("10")],
+      ["ByName", shown("yes it is")],
+      ["Some", shown(["8", "10", "3"])],
+      ["Picks", shown("10")],
+      ["Entry", shown({ a: { 10: 8 } })],
+    ])
+    const { spec } = Result.getOrThrow(
+      readBoilerplateFile(
+        "boilerplate.yml",
+        "variables:\n  - { name: E, type: map, x-schema: { 1_0: int } }\n",
+      ),
+    )
+    expect(spec.fields[0]).toHaveProperty("schema", { 10: "int" })
   })
 
   it("is misconfigured by each `{{ }}` with no quotes in the file its `path` names, at its place there", async () => {

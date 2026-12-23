@@ -163,7 +163,13 @@ function fieldOf(
   const type = typeOf(raw)
   const order = Result.isSuccess(typed) ? (typed.success.order ?? 0) : 0
   const description = Result.isSuccess(typed) ? typed.success.description : undefined
-  const value = defaultOf(raw["default"], of("default"), shown, report)
+  const value = defaultOf(
+    raw["default"],
+    of("default"),
+    shown,
+    type === "string" || type === "enum" || (type === "list" && !isAbsent(raw["x-options"])),
+    report,
+  )
   const options =
     type === "enum"
       ? optionsOf(raw["options"], of("options"), shown, true, report)
@@ -472,15 +478,25 @@ function schemaPlaced(
     )
 }
 
+const numberAsText = <A>(value: A): A | string =>
+  typeof value === "number" && Number.isFinite(value) && !String(value).includes("e")
+    ? String(value)
+    : value
+
 function defaultOf(
   raw: unknown,
   at: Path,
   shown: string,
+  holdsText: boolean,
   report: Report,
 ): { readonly default?: FieldValue } {
   if (isAbsent(raw)) return {}
   const value = decodeValue(raw)
-  if (Result.isSuccess(value)) return { default: value.success }
+  if (Result.isSuccess(value)) {
+    const read = value.success
+    if (!holdsText) return { default: read }
+    return { default: Array.isArray(read) ? read.map(numberAsText) : numberAsText(read) }
+  }
   report(
     at,
     `the default of the field "${shown}" must be text, a number, true or false, or a list or map of them, nested at most ${MAX_VALUE_DEPTH} levels deep`,

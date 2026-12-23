@@ -156,3 +156,25 @@ describe("an enum's options as Boilerplate reads them", () => {
     ])
   })
 })
+
+describe("a default as Boilerplate reads it", () => {
+  it("is read as an option is, in the config's variables and in a dependency's", () => {
+    const read = readConfigFile(
+      [
+        "variables:",
+        "  - { name: A, default: 1_0 }",
+        "dependencies:",
+        "  - name: d",
+        "    template-url: ./d",
+        "    output-folder: ./o",
+        "    variables:",
+        "      - { name: B, type: map, default: { 1_0: [010, 2001-12-14] } }",
+      ].join("\n"),
+    )
+    const config = Result.getOrThrow(read)
+    expect(config.variables?.[0]).toHaveProperty("default", 10)
+    expect(config.dependencies?.[0]?.variables?.[0]).toHaveProperty("default", {
+      10: [8, "2001-12-14"],
+    })
+  })
+})
