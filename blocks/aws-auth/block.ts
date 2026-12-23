@@ -210,6 +210,13 @@ export const awsAuth = defineCredential({
     AWS_REGION: { sensitive: false },
     AWS_CREDENTIAL_EXPIRATION: { sensitive: false },
   }),
+  suggests: () => ({
+    lists: {
+      account: { from: "targets" },
+      role: { from: "targets", under: "account" },
+      region: { from: "choices", under: "account", current: { id: "AWS_REGION" } },
+    },
+  }),
   request,
   instruction,
   cosmetic: ["title"],

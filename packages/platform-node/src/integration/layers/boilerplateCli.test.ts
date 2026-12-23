@@ -503,6 +503,14 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
       return files
     }
 
+    it("says how to name a dependency whose template-url it cannot fill in", async () => {
+      const { out, result } = await render(fromUrl("./{{ lower .Name }}"), { Name: "SRC" })
+      expect(Result.isFailure(result) ? result.failure.message : "rendered").toContain(
+        'renders "./{{ lower .Name }}", which Runbooks cannot check before rendering. Keep the dependency in the runbook\'s folder, and name it by its path, as "../shared" or "{{ templateFolder }}/../shared".',
+      )
+      expect(existsSync(out)).toBe(false)
+    })
+
     it.each([
       [
         "git::https://example.invalid/templates.git//dep?ref=v1",

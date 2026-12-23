@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { posix } from "node:path"
 import { Cause, Effect, Exit, Option, Result, Schema, SchemaAST, SchemaIssue } from "effect"
 import { type Document, isMap, isScalar, type LineCounter } from "yaml"
+import { oneValueOf } from "../domain/boilerplate/formSpec.ts"
 import { PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
 import { nodeAt, parseYaml, yamlData } from "./yamlData.ts"
 import {
@@ -14,8 +15,9 @@ import {
   type RunbookTexts,
   roleKey,
   type ShowCondition,
+  type Suggests,
 } from "@runbooks/blocks-core/contract"
-import type { Field } from "@runbooks/blocks-core/form"
+import { type Field, SUGGEST_PRINCIPAL, type Suggest, suggestOf } from "@runbooks/blocks-core/form"
 import {
   type AnyBlock,
   blocksOf,
@@ -26,6 +28,7 @@ import {
   resolveTag,
   rolesPropOf,
   shownPropsOf,
+  suggestsOf,
 } from "@runbooks/blocks-core/registry"
 import {
   type BlockErrorCode,
@@ -72,7 +75,7 @@ import {
   referenceGraph,
   type WrittenReference,
 } from "./graph.ts"
-import { said } from "../domain/boilerplate/said.ts"
+import { said, saidInCode } from "../domain/boilerplate/said.ts"
 import { bugInRunbooksError } from "../errors/bug.ts"
 import { refusals } from "./literalOnly.ts"
 import {
@@ -190,6 +193,8 @@ function takes(block: AnyBlock, key: SharedKey): boolean {
     case "envFrom":
     case "env":
       return classTakes(block).run && block.effects.some((effect) => effect === "process")
+    case "suggestFrom":
+      return classTakes(block).fields
   }
 }
 
@@ -197,15 +202,17 @@ function classTakes(block: AnyBlock): {
   readonly header: boolean
   readonly run: boolean
   readonly id: boolean
+  readonly fields: boolean
 } {
   switch (block.class) {
     case "display":
-      return { header: false, run: false, id: false }
+      return { header: false, run: false, id: false, fields: false }
     case "form":
+      return { header: true, run: false, id: true, fields: true }
     case "credential":
-      return { header: true, run: false, id: true }
+      return { header: true, run: false, id: true, fields: false }
     case "task":
-      return { header: true, run: true, id: true }
+      return { header: true, run: true, id: true, fields: block.fields !== undefined }
   }
 }
 
@@ -293,6 +300,12 @@ interface Further {
 
 type Walked = Omit<NodeFields, "files"> & GraphBlock
 
+interface Sensitivity {
+  readonly formOf: (walked: Walked) => FormAt
+  readonly outputSensitive: (block: BlockId, key: string) => boolean
+  readonly anyOutputSensitive: () => boolean
+}
+
 class Parse {
   private readonly found: FoundErrors
   private warnings: ConfigWarning[] = []
@@ -317,6 +330,8 @@ class Parse {
   private scriptReadsCopy = false
   private readonly rolesAt = new Map<number, Span>()
   private readonly envAt = new Map<number, Span>()
+  private readonly suggestAt = new Map<number, Written>()
+  private readonly formsRead = new Map<number, ReadonlyArray<Field> | undefined>()
   private readonly writtenAt = new Map<number, ReadonlyMap<string, Written>>()
   private readonly repoFilesIn = new Map<number, string>()
   private readonly envFromIds = new Map<number, ReadonlyArray<BlockId>>()
@@ -492,7 +507,9 @@ class Parse {
     this.sourcesOutsideRunbook(blocks, texts)
     this.roleSources(blocks, edges)
     this.unknownFields(blocks, texts)
-    this.sensitiveNames(blocks, texts)
+    const sensitivity = this.sensitivity(blocks, texts)
+    this.sensitiveNames(blocks, texts, sensitivity)
+    this.suggestions(blocks, texts, sensitivity)
     if (folder !== undefined)
       for (const message of folderWarnings(folder, this.scriptReadsCopy))
         this.warn("notCopied", message, LINE_ONE, undefined, undefined)
@@ -825,10 +842,10 @@ class Parse {
     }
   }
 
-  private sensitiveNames(
+  private sensitivity(
     blocks: ReadonlyArray<Walked>,
     texts: ReadonlyMap<number, RunbookTexts>,
-  ): void {
+  ): Sensitivity {
     const byId = new Map<BlockId, Walked>()
     for (const walked of blocks)
       if (walked.id !== undefined && !byId.has(walked.id)) byId.set(walked.id, walked)
@@ -867,6 +884,14 @@ class Parse {
           block.class !== "display" &&
           Object.keys(block.outputs(props)).some((key) => outputSensitive(id, key)),
       )
+    return { formOf, outputSensitive, anyOutputSensitive }
+  }
+
+  private sensitiveNames(
+    blocks: ReadonlyArray<Walked>,
+    texts: ReadonlyMap<number, RunbookTexts>,
+    { formOf, outputSensitive, anyOutputSensitive }: Sensitivity,
+  ): void {
     const found = blocks.flatMap((reader) => {
       const { block, props } = reader
       if (
@@ -904,6 +929,188 @@ class Parse {
     }
   }
 
+  private suggestions(
+    blocks: ReadonlyArray<Walked>,
+    texts: ReadonlyMap<number, RunbookTexts>,
+    { formOf, outputSensitive }: Sensitivity,
+  ): void {
+    const byId = new Map<BlockId, Walked>()
+    for (const walked of blocks)
+      if (walked.id !== undefined && !byId.has(walked.id)) byId.set(walked.id, walked)
+    const ids = blocks.flatMap((walked) =>
+      walked.idAsWritten === undefined ? [] : [walked.idAsWritten],
+    )
+    for (const reader of blocks) {
+      const written = this.suggestAt.get(reader.index)
+      const listed = reader.shared.suggestFrom ?? []
+      const named = [...new Set(listed)]
+      const fields = this.found.hasErrorIn(reader.index)
+        ? undefined
+        : this.formFields(reader, texts)
+      const suggesting = (fields ?? []).flatMap((field) => {
+        const suggest = suggestOf(field)
+        return suggest === undefined ? [] : [{ field, suggest }]
+      })
+      const where = {
+        tag: reader.tag,
+        ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
+      }
+      const span = written?.span ?? reader.span
+      const detail = { block: where, prop: "suggestFrom", index: reader.index }
+      const asWritten = idsAsWritten(written)
+      const providers = new Map<string, Walked>()
+      const suggestsOfProvider = new Map<string, Suggests>()
+      const signsIn = new Set<string>()
+      const repeated = named.filter((id) => listed.indexOf(id) !== listed.lastIndexOf(id))
+      if (repeated.length > 0)
+        this.error(
+          "badProp",
+          `\`suggestFrom\` on ${blockName(reader)} names ${andList(repeated.map((id) => `"${said(asWritten.get(id) ?? id)}"`))} more than once. Name each block once.`,
+          span,
+          detail,
+        )
+      for (const id of named) {
+        const target = byId.get(id)
+        const shown = said(asWritten.get(id) ?? id)
+        if (target === undefined) {
+          this.error(
+            "missingReference",
+            `\`suggestFrom\` on ${blockName(reader)} names "${shown}", and no block has that id.`,
+            span,
+            { ...detail, suggestion: () => nearest(asWritten.get(id) ?? id, ids) },
+          )
+          continue
+        }
+        const { block } = target
+        if (block.class === "credential") signsIn.add(block.provider)
+        if (block.class !== "credential" || block.suggests === undefined) {
+          this.error(
+            "badProp",
+            `\`suggestFrom\` on ${blockName(reader)} names ${blockName(target)}, which ${block.class === "credential" ? "offers nothing for a form to suggest" : "is not a sign-in block"}. A form can suggest from: ${this.suggestingKinds()}.`,
+            span,
+            detail,
+          )
+          continue
+        }
+        const earlier = providers.get(block.provider)
+        if (earlier !== undefined) {
+          this.error(
+            "badProp",
+            `\`suggestFrom\` on ${blockName(reader)} names ${blockName(earlier)} and ${blockName(target)}, which both sign in to ${said(block.provider)}. Name one block for each provider.`,
+            span,
+            detail,
+          )
+          continue
+        }
+        providers.set(block.provider, target)
+        const suggests = target.props === undefined ? undefined : suggestsOf(block, target.props)
+        if (suggests !== undefined) suggestsOfProvider.set(block.provider, suggests)
+      }
+      if (fields !== undefined && named.length > 0 && suggesting.length === 0)
+        this.warn(
+          "ignoredSetting",
+          `\`suggestFrom\` on ${blockName(reader)} does nothing: none of the block's fields has an \`x-suggest\`. Remove it, or add an \`x-suggest\` to a field.`,
+          span,
+          where,
+          "suggestFrom",
+        )
+      for (const { field, suggest } of suggesting) {
+        const list = `${said(suggest.provider)}/${said(suggest.list)}`
+        const subject = `the field "${said(field.name)}" suggests from "${list}" in its \`x-suggest\``
+        if (!signsIn.has(suggest.provider)) {
+          this.warn(
+            "ignoredSetting",
+            `${subject}, but ${written === undefined ? "the block has no `suggestFrom`" : `\`suggestFrom\` names no ${said(suggest.provider)} sign-in block`}, so the field has no suggestions.`,
+            span,
+            where,
+            written === undefined ? undefined : "suggestFrom",
+          )
+          continue
+        }
+        const suggests = suggestsOfProvider.get(suggest.provider)
+        if (suggests === undefined) continue
+        const problem = this.suggestProblem(subject, suggest, suggests, () => {
+          const parent = suggest.parent === undefined ? undefined : oneValueOf(suggest.parent)
+          if (parent === undefined) return undefined
+          const sensitive =
+            parent._tag === "Input"
+              ? fieldSensitive(formOf(reader), parent.path[0] ?? "", outputSensitive)
+              : outputSensitive(parent.block, parent.key)
+          return sensitive ? suggest.parent : undefined
+        })
+        if (problem !== undefined)
+          this.error("badProp", problem.message, span, {
+            ...detail,
+            ...(problem.suggestion === undefined ? {} : { suggestion: problem.suggestion }),
+          })
+      }
+    }
+  }
+
+  private suggestProblem(
+    subject: string,
+    suggest: Suggest,
+    suggests: Suggests,
+    sensitiveParent: () => string | undefined,
+  ): { readonly message: string; readonly suggestion?: string } | undefined {
+    const { provider, list: named } = suggest
+    const list = said(`${provider}/${named}`)
+    const principal = named === SUGGEST_PRINCIPAL
+    const declared = Object.hasOwn(suggests.lists, named) ? suggests.lists[named] : undefined
+    if (principal ? suggests.principal === undefined : declared === undefined) {
+      const offered = [
+        ...Object.keys(suggests.lists),
+        ...(suggests.principal === undefined ? [] : [SUGGEST_PRINCIPAL]),
+      ]
+      const near = nearest(named, offered)
+      return {
+        message: `${subject}, but the ${said(provider)} sign-in block offers no such list. It offers: ${offered.map((offer) => `"${said(provider)}/${offer}"`).join(", ")}.`,
+        ...(near === undefined ? {} : { suggestion: `${provider}/${near}` }),
+      }
+    }
+    if (suggest.parent !== undefined && declared !== undefined) {
+      const above = declared.under === undefined ? undefined : suggests.lists[declared.under]
+      if (declared.under === undefined)
+        return {
+          message: `${subject}, with a \`parent\`, but "${list}" is a top-level list, which takes none.`,
+        }
+      if (declared.from === "choices" && above?.from === "targets")
+        return {
+          message: `${subject}, with a \`parent\`, but "${list}" is read under the sign-in's current ${said(declared.under)}, so it takes none.`,
+        }
+    }
+    const sensitive = sensitiveParent()
+    if (sensitive !== undefined)
+      return {
+        message: `${subject}, with a \`parent\` that reads \`${saidInCode(sensitive)}\`, which is sensitive: a sensitive value can't pick what a list suggests.`,
+      }
+    if (suggest.prefill === "current" && declared !== undefined) {
+      if (declared.current === undefined)
+        return {
+          message: `${subject}, with \`prefill: current\`, but the sign-in has no current item of "${list}" to start the field with.`,
+        }
+      if (suggest.value === "name" && declared.current.name === undefined)
+        return {
+          message: `${subject}, with \`prefill: current\` and \`value: name\`, but the sign-in has the current id of "${list}" and no name. Write \`value: id\`.`,
+        }
+    }
+    return undefined
+  }
+
+  private suggestingKinds(): string {
+    return [
+      ...new Set(
+        Object.keys(this.registry)
+          .flatMap((tag) => blocksOf(this.registry, tag))
+          .flatMap((candidate) =>
+            candidate.class === "credential" && candidate.suggests !== undefined
+              ? [`<${candidate.name}>`]
+              : [],
+          ),
+      ),
+    ].join(", ")
+  }
+
   private fieldNames(
     walked: Walked,
     texts: ReadonlyMap<number, RunbookTexts>,
@@ -913,6 +1120,15 @@ class Parse {
   }
 
   private formFields(
+    walked: Walked,
+    texts: ReadonlyMap<number, RunbookTexts>,
+  ): ReadonlyArray<Field> | undefined {
+    if (!this.formsRead.has(walked.index))
+      this.formsRead.set(walked.index, this.readFormFields(walked, texts))
+    return this.formsRead.get(walked.index)
+  }
+
+  private readFormFields(
     walked: Walked,
     texts: ReadonlyMap<number, RunbookTexts>,
   ): ReadonlyArray<Field> | undefined {
@@ -1479,6 +1695,8 @@ class Parse {
     )
     const envAt = written.get("env")?.span
     if (envAt !== undefined) this.envAt.set(index, envAt)
+    const suggestAt = written.get("suggestFrom")
+    if (suggestAt !== undefined && takes(block, "suggestFrom")) this.suggestAt.set(index, suggestAt)
     if (block.class === "task" && block.writtenNames !== undefined)
       this.writtenAt.set(index, written)
     const ownRead =

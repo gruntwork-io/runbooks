@@ -68,6 +68,8 @@ const IDENTITY_OUTPUTS = [
   "GOOGLE_AUTH_TYPE",
 ] as const satisfies ReadonlyArray<(typeof GOOGLE_NAMES)[number]>
 
+const OUTPUT_ONLY = ["GOOGLE_CLOUD_PROJECT_NAME"] as const
+
 const METHODS = ["service_account", "oauth", "gcloud"] as const
 
 const DEFAULT_TAB: (typeof METHODS)[number] = "service_account"
@@ -445,7 +447,20 @@ export const googleAuth = defineCredential({
   provider: "google",
   envNames: GOOGLE_NAMES,
   outputs: () =>
-    Object.fromEntries(IDENTITY_OUTPUTS.map((name) => [name, { sensitive: false }] as const)),
+    Object.fromEntries(
+      [...IDENTITY_OUTPUTS, ...OUTPUT_ONLY].map((name) => [name, { sensitive: false }] as const),
+    ),
+  suggests: () => ({
+    principal: "CLOUDSDK_CORE_ACCOUNT",
+    lists: {
+      project: {
+        from: "targets",
+        current: { id: "GOOGLE_CLOUD_PROJECT", name: "GOOGLE_CLOUD_PROJECT_NAME" },
+      },
+      region: { from: "choices", under: "project", current: { id: "GOOGLE_CLOUD_REGION" } },
+      zone: { from: "choices", under: "region", current: { id: "CLOUDSDK_COMPUTE_ZONE" } },
+    },
+  }),
   request,
   instruction,
   cosmetic: ["title"],

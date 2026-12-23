@@ -871,7 +871,23 @@ describe("parseRunbook", () => {
         run: () => Stream.empty,
         instruction: () => [],
       })
-      const FOLDERS = { ...SCOPED, Needs, Optional, Fetch }
+      const Copy = defineTask({
+        name: "Copy",
+        since: "0.1.0",
+        class: "task",
+        props: Schema.Struct({ repository: BlockId }),
+        children: { kind: "none" },
+        references: { repository: "repository" },
+        runbookFiles: () => [],
+        provides: ["run"],
+        effects: [],
+        outputs: () => ({}),
+        paths: () => ({ target: { root: "working", path: "copy" } }),
+        repository: "target",
+        run: () => Stream.empty,
+        instruction: () => [],
+      })
+      const FOLDERS = { ...SCOPED, Needs, Optional, Fetch, Copy }
       const checked = (source: string) => {
         const result = parseRunbook(source, FOLDERS, {
           file: "demo/runbook.mdx",
@@ -898,6 +914,12 @@ describe("parseRunbook", () => {
           `${CLONE}\n\n<Clone id="other" url="https://example.com/other.git" />\n\n<Needs id="n" />`,
         ).errors
         expect(two.map((error) => error.suggestion)).toEqual([undefined])
+      })
+
+      it("suggests to a block that gives a repository too the one another block gives, not itself", () => {
+        const [error, ...rest] = checked(`${CLONE}\n\n<Copy id="c" />`).errors
+        expect(rest).toEqual([])
+        expect(error?.suggestion).toBe('repository="infra"')
       })
 
       it("suggests nothing for an id too long to say whole", () => {
@@ -950,6 +972,16 @@ describe("parseRunbook", () => {
           expect(found.errors.map((error) => error.suggestion)).toEqual([suggestion(refused)])
         },
       )
+
+      it("takes a clone with a mistake in its props for no helper, so two clones leave no suggestion", () => {
+        const found = checked(
+          '<Fetch id="clone-repo" />\n\n<Fetch id="broken" hidden="yes" />\n\n<Needs id="n" />',
+        )
+        expect(found.errors.map((error) => [error.location.prop, error.suggestion])).toEqual([
+          ["hidden", undefined],
+          ["repository", undefined],
+        ])
+      })
 
       it("suggests a form any repository, a helper too", () => {
         const { warnings } = checked(
@@ -3858,10 +3890,10 @@ describe("writtenProps", () => {
     ])
   })
 
-  it("leaves out the prop a block's children fill", () => {
+  it("leaves out the prop a block's children fill, and lists suggestFrom on a block with fields", () => {
     expect(writtenProps(TOY_REGISTRY.Form)).toEqual([
       { kind: "id", required: true },
-      ...shared("title", "description", "autoCollapse", "inputsId"),
+      ...shared("title", "description", "autoCollapse", "inputsId", "suggestFrom"),
     ])
   })
 
@@ -3882,7 +3914,7 @@ describe("writtenProps", () => {
     gitAuthId: "GitLogin",
   }
 
-  it("names each prop the parser takes: each own or shared one draws no warning, and each deprecated one a deprecatedProp", () => {
+  it("names each prop the parser takes: each own or shared one draws no warning, but suggestFrom on a form whose fields suggest nothing, and each deprecated one a deprecatedProp", () => {
     let checked = 0
     for (const [tag, entry] of Object.entries(SCOPED)) {
       if (isAlias(entry) || isChooser(entry)) continue
@@ -3894,7 +3926,13 @@ describe("writtenProps", () => {
         expect(
           warnings.filter((w) => w.location.prop === prop.name).map((w) => w.code),
           `<${tag}> ${prop.name}`,
-        ).toEqual(prop.kind === "deprecated" ? ["deprecatedProp"] : [])
+        ).toEqual(
+          prop.kind === "deprecated"
+            ? ["deprecatedProp"]
+            : prop.name === "suggestFrom" && tag === "Picker"
+              ? ["ignoredSetting"]
+              : [],
+        )
         checked++
       }
       const result = parse(`<${tag} id="a" notAProp="x" />`)

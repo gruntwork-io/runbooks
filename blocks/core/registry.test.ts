@@ -20,6 +20,7 @@ import {
   registryProblems,
   resolveTag,
   type ServicesOf,
+  suggestsOf,
   type TagsOfClass,
   type ViewDataOf,
   viewDataOf,
@@ -478,6 +479,43 @@ describe("registryProblems", () => {
     expect(registryProblems({ Login: login, Unmapped: { ...unmapped, name: "Unmapped" } })).toEqual(
       [],
     )
+  })
+
+  it("gives what a form may suggest from a credential block with `suggests`, read from its props, and nothing from any other block", () => {
+    const login = defineCredential({
+      name: "Login",
+      since: "0.31.0",
+      class: "credential",
+      props: Schema.Struct({ list: Schema.String }),
+      children: none,
+      references: {},
+      runbookFiles: () => [],
+      provides: ["env"],
+      effects: ["network"],
+      scope: "git",
+      provider: "git",
+      envNames: ["TOKEN"],
+      outputs: () => ({}),
+      request: () => ({
+        detect: [],
+        pins: {},
+        requirements: [],
+        settings: {},
+        methods: Option.none(),
+        defaultMethod: Option.none(),
+        methodDefaults: {},
+      }),
+      instruction: () => [],
+    })
+    const suggesting = {
+      ...login,
+      suggests: (p: { readonly list: string }) => ({
+        lists: { [p.list]: { from: "targets" as const } },
+      }),
+    }
+    expect(suggestsOf(suggesting, { list: "org" })).toEqual({ lists: { org: { from: "targets" } } })
+    expect(suggestsOf(login, { list: "org" })).toBeUndefined()
+    expect(suggestsOf(shell, { list: "org" })).toBeUndefined()
   })
 
   it("names a block that shows props from a schema that is no struct, which a view's are picked from", () => {

@@ -69,9 +69,10 @@ test: test-unit test-e2e test-docs
     skipped="$(mise x bun -- bun baseline/gate/fixtures.ts --skipped-line)"
     if [ -z "$skipped" ]; then just test-runbooks; else echo "$skipped"; fi
 
-[doc("Run the unit tests: every bun test file but docs/'s and Playwright's specs")]
-test-unit: _no-nested-node-modules _bun-install fetch-boilerplate
-    mise x bun -- bun test --isolate --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts'
+[positional-arguments]
+[doc("Run the unit tests: every bun test file but docs/'s and Playwright's specs; arguments go to bun test, such as --shard=1/3")]
+test-unit *args: _no-nested-node-modules _bun-install fetch-boilerplate
+    mise x bun -- bun test --isolate --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts' "$@"
 
 # Map each e2e spec of 0.35 and earlier to the specs in e2e/ that cover it; exits 1 on a gap
 gate-e2e-specs: _bun-install

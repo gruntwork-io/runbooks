@@ -152,7 +152,7 @@ const textField = (
   name: string,
   description: string,
   start: string | undefined,
-  more: Partial<TextField>,
+  more: Partial<Extract<TextField, { readonly markdown?: never }>>,
 ): TextField => ({
   name,
   type: "string",

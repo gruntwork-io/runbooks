@@ -10,10 +10,18 @@ import {
   LengthRule,
   MAX_VALUE_DEPTH,
   type Options,
+  SUGGEST_PRINCIPAL,
+  type Suggest,
+  suggestOf,
   type Validation,
   ValidationKind,
 } from "@runbooks/blocks-core/form"
 import { nearest } from "../../document/nearest.ts"
+import {
+  ONE_BOILERPLATE_VALUE_POLICY,
+  parseTemplate,
+  type Reference,
+} from "../../document/valueTemplate.ts"
 import {
   type ConfigOf,
   type ConfigProblem,
@@ -59,6 +67,8 @@ const VALIDATION_KINDS: ReadonlySet<string> = new Set(ValidationKind.literals)
 const decodeValue = Schema.decodeUnknownResult(FieldValue)
 
 type Report = (path: Path, message: string) => void
+
+const SUGGEST_KEYS = ["from", "parent", "value", "prefill"] as const
 
 function textOf(raw: unknown, at: Path, what: string, report: Report): string | undefined {
   if (isAbsent(raw)) return undefined
@@ -124,6 +134,8 @@ export function readBoilerplateForm(
       ],
       message,
     )
+  for (const { name, message } of parentProblems(fields))
+    report(["variables", indexOf.get(name) ?? 0, "x-suggest", "parent"], message)
   const folded = foldedOf(isMap(data) ? data["x-sections"] : undefined, fields, report)
   const sections = [...new Set(fields.flatMap((field) => field.section ?? []))].map((name) => ({
     name,
@@ -178,6 +190,21 @@ function fieldOf(
   const showWhen = parseShowWhen(raw["x-show-when"])
   if (showWhen.problem !== undefined)
     report(of("x-show-when"), `on the field "${shown}", ${showWhen.problem}`)
+  const suggest = readSuggest(
+    raw,
+    of("x-suggest"),
+    {
+      shown,
+      type,
+      sensitive: !isAbsent(raw["sensitive"]) && raw["sensitive"] !== false,
+      defaulted: value.default !== undefined,
+      fixes: [
+        ...(options === undefined ? [] : ["x-options"]),
+        ...(schema === undefined ? [] : ["x-schema"]),
+      ],
+    },
+    report,
+  )
   const common = {
     name,
     description: description ?? "",
@@ -190,11 +217,12 @@ function fieldOf(
     hidden,
     ...(showWhen.showWhen === undefined ? {} : { showWhen: showWhen.showWhen }),
   }
+  const suggested = suggest === undefined ? {} : { suggest }
   const field = ((): Field => {
     switch (type) {
       case undefined:
       case "string":
-        return { ...common, type: "string" }
+        return { ...common, type: "string", ...suggested }
       case "int":
       case "float":
       case "bool":
@@ -210,6 +238,7 @@ function fieldOf(
             : schema !== undefined
               ? { items: { _tag: "Tuple", schema } }
               : {}),
+          ...suggested,
         }
       case "map":
         return {
@@ -221,6 +250,176 @@ function fieldOf(
     }
   })()
   return { field, order }
+}
+
+interface SuggestSite {
+  readonly shown: string
+  readonly type: FieldType | undefined
+  readonly sensitive: boolean
+  readonly defaulted: boolean
+  readonly fixes: ReadonlyArray<string>
+}
+
+function readSuggest(raw: Raw, at: Path, site: SuggestSite, report: Report): Suggest | undefined {
+  const written = raw["x-suggest"]
+  if (isAbsent(written)) return undefined
+  const { shown, type } = site
+  if (site.sensitive) {
+    report(
+      at,
+      `\`x-suggest\` can't go on the sensitive field "${shown}", whose value is never offered back: remove \`x-suggest\`, or \`sensitive\``,
+    )
+    return undefined
+  }
+  const of = `\`x-suggest\` of the field "${shown}"`
+  if (!isMap(written)) {
+    report(at, `the ${of} must be a map with a \`from\`, such as { from: aws/region }`)
+    return undefined
+  }
+  for (const key of Object.keys(written)) {
+    if (SUGGEST_KEYS.some((known) => known === key)) continue
+    const near = nearest(key, SUGGEST_KEYS)
+    report(
+      [...at, key],
+      `the ${of} has no \`${saidInCode(key)}\` setting${near === undefined ? "" : ` (did you mean "${near}"?)`}: it takes ${SUGGEST_KEYS.join(", ")}`,
+    )
+  }
+  const named = fromOf(written["from"], at, of, report)
+  const allowed = type === undefined || type === "string" || type === "list"
+  if (!allowed)
+    report(
+      at,
+      `\`x-suggest\` is only for a string or list field, and "${shown}" has the type ${type}`,
+    )
+  if (type === "list" && site.fixes.length > 0)
+    report(
+      at,
+      `\`x-suggest\` can't go on the list "${shown}", which fixes its items with its \`${site.fixes.join("` and `")}\`: remove \`x-suggest\`, or the \`${site.fixes.join("` and `")}\``,
+    )
+  const value = settingOf(
+    written["value"],
+    [...at, "value"],
+    `the \`value\` of the ${of} must be`,
+    ["id", "name"],
+    report,
+  )
+  const prefill = settingOf(
+    written["prefill"],
+    [...at, "prefill"],
+    `the \`prefill\` of the ${of} must be`,
+    ["current"],
+    report,
+  )
+  const parent = written["parent"]
+  if (!isAbsent(parent) && typeof parent !== "string")
+    report(
+      [...at, "parent"],
+      `the \`parent\` of the ${of} must be text, one value alone, such as "{{ .Region }}"`,
+    )
+  if (prefill !== undefined && site.defaulted)
+    report(
+      [...at, "prefill"],
+      `the field "${shown}" has a \`default\` and a \`prefill\`: \`prefill\` is the field's default, so write one of them`,
+    )
+  if (prefill !== undefined && type === "list")
+    report(
+      [...at, "prefill"],
+      `\`prefill\` is only for a string field, and "${shown}" is a list, which starts empty`,
+    )
+  if (named?.list === SUGGEST_PRINCIPAL)
+    for (const key of ["value", "parent"])
+      if (!isAbsent(written[key]))
+        report(
+          [...at, key],
+          `\`${key}\` does nothing on "${said(`${named.provider}/${named.list}`)}": it names who signed in, one value`,
+        )
+  if (named === undefined || !allowed) return undefined
+  return {
+    ...named,
+    ...(typeof parent === "string" ? { parent } : {}),
+    value: value ?? "id",
+    ...(prefill === undefined ? {} : { prefill }),
+  }
+}
+
+function fromOf(
+  raw: unknown,
+  at: Path,
+  of: string,
+  report: Report,
+): { readonly provider: string; readonly list: string } | undefined {
+  const hint = "written <provider>/<list>, such as aws/region"
+  if (isAbsent(raw)) {
+    report(at, `the ${of} needs a \`from\`, ${hint}`)
+    return undefined
+  }
+  const [provider, list, ...more] = typeof raw === "string" ? raw.split("/") : []
+  if (
+    provider !== undefined &&
+    provider !== "" &&
+    list !== undefined &&
+    list !== "" &&
+    more.length === 0
+  )
+    return { provider, list }
+  report(
+    [...at, "from"],
+    `the \`from\` of the ${of} must be ${hint}${typeof raw === "string" ? `, not "${said(raw)}"` : ""}`,
+  )
+  return undefined
+}
+
+function settingOf<T extends string>(
+  raw: unknown,
+  at: Path,
+  what: string,
+  allowed: ReadonlyArray<T>,
+  report: Report,
+): T | undefined {
+  if (isAbsent(raw)) return undefined
+  const found = allowed.find((name) => name === raw)
+  if (found !== undefined) return found
+  report(
+    at,
+    `${what} ${allowed.map((name) => `\`${name}\``).join(" or ")}${typeof raw === "string" ? `, not \`${saidInCode(raw)}\`` : ""}`,
+  )
+  return undefined
+}
+
+export function oneValueOf(text: string): Reference | undefined {
+  const parsed = parseTemplate(text, ONE_BOILERPLATE_VALUE_POLICY)
+  if (Result.isFailure(parsed)) return undefined
+  const nodes = parsed.success.nodes.filter((node) => node._tag !== "Text" || node.text !== "")
+  const [only] = nodes
+  return nodes.length === 1 && only?._tag === "Ref" ? only.source : undefined
+}
+
+function parentProblems(
+  fields: ReadonlyArray<Field>,
+): ReadonlyArray<{ readonly name: string; readonly message: string }> {
+  return fields.flatMap((field) => {
+    const parent = suggestOf(field)?.parent
+    if (parent === undefined) return []
+    const of = `the \`parent\` of the \`x-suggest\` of the field "${said(field.name)}"`
+    const read = oneValueOf(parent)
+    if (read === undefined)
+      return [
+        {
+          name: field.name,
+          message: `${of} is \`${saidInCode(parent)}\`, which is not one value alone: write one \`{{ .Field }}\` or \`{{ .outputs.<block>.<key> }}\`, with no condition, function or other text`,
+        },
+      ]
+    const named =
+      read._tag === "Input" ? fields.find(({ name }) => name === read.path[0]) : undefined
+    return named?.sensitive === true
+      ? [
+          {
+            name: field.name,
+            message: `${of} reads the sensitive field "${said(named.name)}": a sensitive value can't pick what a list suggests`,
+          },
+        ]
+      : []
+  })
 }
 
 function optionsPlaced(
