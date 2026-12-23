@@ -600,6 +600,8 @@ export interface SessionSaver {
   readonly untrust: Effect.Effect<void, SessionDatabaseError>
   readonly runbookChanged: (hash: ContentHash) => Effect.Effect<void>
   readonly finish: (at: number) => Effect.Effect<void, SessionDatabaseError>
+  /** A close after it keeps this time, whether or not it was saved now. */
+  readonly markUsed: (at: number, save: boolean) => Effect.Effect<void, SessionDatabaseError>
   readonly close: (nextSequence: number) => Effect.Effect<void, SessionDatabaseError>
   readonly rename: (name: string) => Effect.Effect<void, SessionDatabaseError>
 }
@@ -770,6 +772,7 @@ const make = Effect.gen(function* () {
         launchedFrom,
       }
       let rowSaved = false
+      let markedUsed: number | undefined
       const rowWrites = yield* Semaphore.make(1)
       const changeRow = (change: (saved: SessionRow) => SessionRow) =>
         rowWrites.withPermit(
@@ -880,9 +883,17 @@ const make = Effect.gen(function* () {
                   finishedAt: Option.orElse(saved.finishedAt, () => Option.some(at)),
                 })),
           ),
+        markUsed: (at, save) =>
+          rowWrites.withPermit(
+            Effect.suspend(() => {
+              markedUsed = at
+              row = { ...row, usedAt: at }
+              return save && rowSaved ? db.putSession(row) : Effect.void
+            }),
+          ),
         close: (nextSequence) =>
-          Effect.flatMap(Clock.currentTimeMillis, (usedAt) =>
-            changeRow((saved) => ({ ...saved, usedAt, nextSequence })),
+          Effect.flatMap(Clock.currentTimeMillis, (now) =>
+            changeRow((saved) => ({ ...saved, usedAt: markedUsed ?? now, nextSequence })),
           ),
         rename: (next) => changeRow((saved) => ({ ...saved, name: next })),
       } satisfies SessionSaver
@@ -1019,6 +1030,7 @@ export const NoSavedSessions: Layer.Layer<SessionStore> = Layer.succeed(SessionS
       untrust: Effect.void,
       runbookChanged: () => Effect.void,
       finish: () => Effect.void,
+      markUsed: () => Effect.void,
       close: () => Effect.void,
       rename: () => Effect.void,
     }),

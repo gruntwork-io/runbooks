@@ -2607,6 +2607,8 @@ export interface Session {
   readonly instructionModeChanged: Effect.Effect<void>
   readonly outputs: () => Record<string, Record<string, OutputView>>
   readonly repositories: () => ReadonlyArray<RepositoryRef>
+  /** Waits for no command and no close of the session. Answers whether the next is worth saving. */
+  readonly markUsed: (at: number, save: boolean) => Effect.Effect<boolean>
   readonly close: Effect.Effect<void>
   readonly closing: () => boolean
   /** Told who asks for each step that changes the session, before anything judges it. */
@@ -8029,6 +8031,11 @@ const openSession = Effect.fnUntraced(function* (
     },
 
     closing,
+    markUsed: (at, save) =>
+      saver.markUsed(at, save).pipe(
+        Effect.as(save),
+        Effect.catch((error) => Effect.as(logStoreError(error), false)),
+      ),
     close: lock.withPermit(
       Effect.uninterruptible(
         Effect.gen(function* () {

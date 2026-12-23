@@ -980,10 +980,23 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           )
         })
 
+        const placeAtQuit = ({ session, opener }: OpenEntry): number =>
+          session.closing() ? 2 : opener === "person" ? 0 : 1
+
         yield* Effect.addFinalizer(() =>
-          Effect.forEach(openEntries(), ({ session }) => session.close, {
-            concurrency: "unbounded",
-            discard: true,
+          Effect.gen(function* () {
+            const open = Array.from(openEntries())
+              .reverse()
+              .sort((a, b) => placeAtQuit(a) - placeAtQuit(b))
+            const now = yield* Clock.currentTimeMillis
+            // Each save the database refuses waits for its lock, which would hold up the quit.
+            let saves = true
+            for (const [place, { session }] of open.entries())
+              saves = yield* session.markUsed(now + open.length - place, saves)
+            yield* Effect.forEach(open, ({ session }) => session.close, {
+              concurrency: "unbounded",
+              discard: true,
+            })
           }),
         )
 
