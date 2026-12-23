@@ -3821,3 +3821,127 @@ describe("a Files panel that opened by itself", () => {
     expect(split.dataset.files).toBe("hidden")
   })
 })
+
+describe("hiding the Files panel", () => {
+  const matchMedia = window.matchMedia
+  const followers = new Set<() => void>()
+  let wide = true
+
+  beforeEach(() => {
+    wide = true
+    window.matchMedia = () =>
+      ({
+        get matches() {
+          return wide
+        },
+        addEventListener: (_: string, changed: () => void) => followers.add(changed),
+        removeEventListener: (_: string, changed: () => void) => followers.delete(changed),
+      }) as unknown as MediaQueryList
+  })
+
+  afterEach(() => {
+    window.matchMedia = matchMedia
+  })
+
+  const resize = (to: "wide" | "narrow") =>
+    act(() => {
+      wide = to === "wide"
+      for (const changed of followers) changed()
+    })
+  const button = (name: string) => screen.getByRole("button", { name })
+  const press = (name: string) => userEvent.click(button(name))
+  const opened = async (given: Main = {}) => {
+    const panel = await shown({ generated: { folder: FOLDER, files: TEMPLATE }, ...given })
+    await screen.findByText("3 files generated")
+    return panel
+  }
+  const at = (split: HTMLElement) => [split.dataset.files, split.dataset.narrow]
+  const focused = () =>
+    document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent
+
+  it("takes the narrow window back to the runbook, the keyboard on Code", async () => {
+    wide = false
+    const { split } = await opened()
+    await press("Code")
+    await press("Hide files workspace")
+    expect(split.dataset.narrow).toBe("runbook")
+    expect(focused()).toBe("Code")
+  })
+
+  it("closes the wide window's panel, the keyboard on the button that shows it", async () => {
+    const { split } = await opened()
+    await press("Hide files workspace")
+    expect(split.dataset.files).toBe("hidden")
+    expect(focused()).toBe("Show generated files")
+  })
+
+  it.each([
+    ["shown", "files"],
+    ["shown", "runbook"],
+    ["hidden", "files"],
+    ["hidden", "runbook"],
+  ] as const)("keeps %s when wide and %s when narrow across 1250 px", async (files, view) => {
+    const { split } = await opened()
+    if (files === "hidden") await press("Hide files workspace")
+    resize("narrow")
+    await press("Code")
+    if (view === "runbook") await press("Hide files workspace")
+    for (const width of ["wide", "narrow", "wide"] as const) {
+      resize(width)
+      expect(at(split)).toEqual([files, view])
+    }
+  })
+
+  it.each(["shown", "hidden"] as const)(
+    "leaves a narrow window on what it showed, with the wide one then %s",
+    async (files) => {
+      wide = false
+      const { split } = await opened()
+      await press("Code")
+      resize("wide")
+      if (files === "hidden") await press("Hide files workspace")
+      resize("narrow")
+      expect(at(split)).toEqual([files, "files"])
+    },
+  )
+
+  it("in a window that was never wide, leaves the wide one to open by itself", async () => {
+    wide = false
+    const { split } = await opened()
+    await press("Code")
+    await press("Hide files workspace")
+    resize("wide")
+    expect(split.dataset.files).toBe("shown")
+  })
+
+  it("leaves the keyboard where it was when the palette hides it", async () => {
+    let palette: GeneratedFilesShown | undefined
+    await opened({ palette: (published) => (palette = published) })
+    const hide = button("Hide files workspace")
+    hide.focus()
+    act(() => palette?.toggle())
+    expect(focused()).toBe("Hide files workspace")
+  })
+
+  it.each(["wide", "narrow"] as const)("does one thing while Enter is held, %s", async (width) => {
+    wide = width === "wide"
+    const { split } = await opened()
+    if (width === "narrow") await press("Code")
+    button("Hide files workspace").focus()
+    await userEvent.keyboard("{Enter>3/}")
+    expect(width === "wide" ? split.dataset.files : split.dataset.narrow).toBe(
+      width === "wide" ? "hidden" : "runbook",
+    )
+  })
+
+  it.each([
+    ["Hide the file tree", "Show the file tree"],
+    ["Show the file tree", "Hide the file tree"],
+  ])("does one thing while Enter is held on %s", async (held, after) => {
+    await opened()
+    if (held === "Show the file tree") await press("Hide the file tree")
+    button(held).focus()
+    await userEvent.keyboard("{Enter>2/}")
+    expect(focused()).toBe(after)
+  })
+})

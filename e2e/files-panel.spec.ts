@@ -632,6 +632,74 @@ test("the divider between the runbook and the panel drags, keeps its place acros
   await expect.poll(async () => Math.abs((await dividerX(page)) - defaultX)).toBeLessThan(1)
 })
 
+async function widthTo(launched: Launched, width: number, height: number): Promise<void> {
+  await resizeMainWindow(launched.app, width, height)
+  await expect.poll(() => launched.page.evaluate(() => window.innerWidth)).toBe(width)
+}
+
+const filesPanel = (page: Page) => page.getByRole("complementary", { name: "Files" })
+const codeButton = (page: Page) => page.getByRole("button", { name: "Code", exact: true })
+const hideButton = (page: Page) => page.getByRole("button", { name: "Hide files workspace" })
+
+test("in a narrow window, hiding Files brings the runbook back where it was, and leaves a wide window's Files open", async ({
+  launch,
+}) => {
+  const launched = await open(launch)
+  const { page } = launched
+  await widthTo(launched, 1024, 600)
+  await generate(page)
+  await expect(block(page, "app")).toHaveAttribute("data-status", "Done", { timeout: 30_000 })
+  const runbook = page.locator(".app-main")
+  const scrolled = () => runbook.evaluate((pane) => pane.scrollTop)
+  await runbook.evaluate((pane) => {
+    pane.scrollTop = 300
+  })
+  const before = await scrolled()
+  expect(before).toBeGreaterThan(0)
+
+  await codeButton(page).click()
+  await expect(panelText(page, "3 files generated")).toBeVisible({ timeout: 20_000 })
+  await expect(runbook).toBeHidden()
+  await hideButton(page).click()
+
+  await expect(runbook).toBeVisible()
+  await expect(filesPanel(page)).toBeHidden()
+  await expect(codeButton(page)).toBeFocused()
+  expect(await scrolled()).toBe(before)
+
+  await widthTo(launched, WIDE_WINDOW.width, WIDE_WINDOW.height)
+  await expect(filesPanel(page)).toBeVisible()
+})
+
+test("Files hidden in a wide window still shows from Code in a narrow one", async ({ launch }) => {
+  const launched = await open(launch)
+  const { page } = launched
+  await generate(page)
+  await expect(panelText(page, "3 files generated")).toBeVisible({ timeout: 20_000 })
+  await hideButton(page).click()
+  await expect(filesPanel(page)).toBeHidden()
+
+  await widthTo(launched, 1024, 600)
+  await codeButton(page).click()
+
+  await expect(filesPanel(page)).toBeVisible()
+})
+
+test("Files hidden with the keyboard leaves it on Show generated files, which shows Files again", async ({
+  launch,
+}) => {
+  const { page } = await open(launch)
+  await generate(page)
+  await expect(panelText(page, "3 files generated")).toBeVisible({ timeout: 20_000 })
+
+  await hideButton(page).focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("button", { name: "Show generated files" })).toBeFocused()
+  await page.keyboard.press("Enter")
+
+  await expect(filesPanel(page)).toBeVisible()
+})
+
 function folderButton(page: Page): Locator {
   return page
     .getByRole("button", { name: "Copy folder path", exact: true })

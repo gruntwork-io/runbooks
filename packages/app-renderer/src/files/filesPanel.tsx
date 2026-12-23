@@ -21,6 +21,7 @@ import {
 } from "@runbooks/core/protocol"
 import { FIND_IGNORE } from "../find/matches.ts"
 import { FollowingContext } from "../following.ts"
+import { ignoreHeldKey } from "../heldKey.ts"
 import { useKeptAcross } from "../keptHeight.ts"
 import { usePublished } from "../palette/windowCommands.ts"
 import { type GeneratedRead, holdsFiles, makeGeneratedStore } from "./generatedFiles.ts"
@@ -136,6 +137,15 @@ export function FilesSplit({
     revealRunbook: () => flushSync(() => setNarrow("runbook")),
   })
 
+  const showWhenWide = useRef<HTMLButtonElement>(null)
+  const showWhenNarrow = useRef<HTMLButtonElement>(null)
+  const hide = () => {
+    ignoreHeldKey()
+    flushSync(() => (wide ? setChosen(false) : setNarrow("runbook")))
+    const show = wide ? showWhenWide : showWhenNarrow
+    show.current?.focus()
+  }
+
   const save = (next: number | null) => {
     const asked: Held = { _tag: "Asked", width: next }
     setHeld(asked)
@@ -179,9 +189,10 @@ export function FilesSplit({
               onReview={store.review}
               repositories={repositories}
               onChoose={repositoriesStore.choose}
-              onHide={() => setChosen(false)}
+              onHide={hide}
             />
             <button
+              ref={showWhenWide}
               type="button"
               className="files-show"
               title="Show generated files"
@@ -204,6 +215,7 @@ export function FilesSplit({
                 Markdown
               </button>
               <button
+                ref={showWhenNarrow}
                 type="button"
                 aria-pressed={narrow === "files"}
                 onClick={() => setNarrow("files")}
