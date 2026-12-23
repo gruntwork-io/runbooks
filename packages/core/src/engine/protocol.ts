@@ -1507,6 +1507,8 @@ export const Settings = Schema.Struct({
   confirmAgentRuns: Schema.Boolean,
   hiddenInRunbooks: HiddenInRunbooks,
   zoom: Schema.Finite,
+  contentsWithChapters: Schema.Boolean,
+  contentsWithoutChapters: Schema.Boolean,
 })
 export type Settings = typeof Settings.Type
 

@@ -146,7 +146,9 @@ const shown = async (given: Main = {}) => {
   const published = makeStore<{ files: GeneratedFilesShown | undefined }>({ files: undefined })
   const commands = {
     published,
-    publish: (_: string, files: GeneratedFilesShown | undefined) => {
+    contentsChoice: makeStore({}),
+    publish: (key: string, files: GeneratedFilesShown | undefined) => {
+      if (key !== "files") return
       published.set({ files })
       if (files !== undefined) given.palette?.(files)
     },
@@ -158,7 +160,7 @@ const shown = async (given: Main = {}) => {
           <WindowCommandsContext value={commands}>
             <FilesButton commands={commands} />
             <OpeningContext value={given.opening ?? SETTLED}>
-              <FilesSplit engine={engine} session={SESSION}>
+              <FilesSplit engine={engine} session={SESSION} document={OPENED}>
                 <div className="runbook-column">
                   <main className="app-main">The runbook{given.runbook}</main>
                 </div>

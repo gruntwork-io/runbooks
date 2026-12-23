@@ -1912,6 +1912,30 @@
     @apply w-4 shrink-0;
   }
 
+  .app-columns {
+    @apply relative flex min-h-0 flex-1 flex-col;
+  }
+  .app-columns[data-contents="shown"] {
+    padding-left: 16rem;
+  }
+  .contents-panel {
+    @apply absolute inset-y-0 left-0 flex w-64 flex-col border-r border-border;
+  }
+  .contents-panel-header {
+    @apply flex items-center justify-between pt-3 pr-2 pb-2 pl-3.5;
+  }
+  .contents-panel-header > h2 {
+    @apply m-0 text-sm font-semibold text-foreground;
+  }
+  .contents-panel-header > button {
+    @apply inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground [&>svg]:size-4;
+  }
+  .contents-list {
+    @apply relative m-0 min-h-0 flex-1 list-none overflow-y-auto overscroll-contain px-1.5 pt-0 pb-2;
+  }
+  .contents-foot:not(:empty) {
+    @apply p-2;
+  }
   .files-split {
     @apply relative flex min-h-0 flex-1;
   }
@@ -2664,6 +2688,13 @@
 .contents-row:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
+}
+/* Each row is the only child of its item. */
+.contents-list > li:not(:first-child) > .contents-row[data-kind="chapter"] {
+  margin-top: 0.25rem;
+}
+.contents-list .contents-row:hover {
+  background: var(--accent);
 }
 .contents-title {
   @apply line-clamp-2 min-w-0 flex-1 wrap-anywhere;

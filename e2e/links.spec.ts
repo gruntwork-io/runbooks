@@ -232,7 +232,7 @@ test.describe("links inside a runbook", () => {
     launch,
   }, testInfo) => {
     const { app, page } = await opened(launch, testInfo, LAUNCH, { trusted: false })
-    await sizeWindow(app, page, 1440, 900)
+    await sizeWindow(app, page, 1240, 900)
     const next = bar(page).getByRole("button", { name: /^Next chapter/ })
     await next.click()
     await next.click()

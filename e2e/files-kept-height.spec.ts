@@ -397,7 +397,7 @@ for (const width of [1440, 1280]) {
       }
     })
 
-    test("after a reload and scrolling on, the text keeps its height as Files opens", async ({
+    test("after a reload and scrolling on, Files is open at once and the text keeps its height as its files come", async ({
       launch,
     }, testInfo) => {
       const { app, page } = await opened(launch, testInfo, width)
@@ -419,21 +419,20 @@ for (const width of [1440, 1280]) {
           return scrolled > 1000 && scrolled === before
         })
         .toBe(true)
+      await expect(filesOf(page)).toBeVisible()
+      const files = filesOf(page).getByRole("treeitem")
+      await expect(files).toHaveCount(0)
       const text = await textAtTop(page)
       const before = await textHeight(text)
-      await expect(filesOf(page)).toBeHidden()
-      const drawn = await firstPicture(page, text)
 
-      await expect(filesOf(page)).toBeVisible({ timeout: 30_000 })
-      const first = await drawn()
+      await expect(files.first()).toBeVisible({ timeout: 30_000 })
       await nextFrame(page)
       const settled = await textHeight(text)
 
       testInfo.annotations.push({
         type: "heights",
-        description: `after a reload: ${before} ${first} ${settled}`,
+        description: `after a reload: ${before} ${settled}`,
       })
-      expect(Math.abs(first - before)).toBeLessThanOrEqual(1)
       expect(Math.abs(settled - before)).toBeLessThanOrEqual(1)
     })
   })

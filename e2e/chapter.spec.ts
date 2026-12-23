@@ -9,6 +9,7 @@ import {
   runbookHeading,
   test,
   trust,
+  sizeWindow,
 } from "./fixtures.ts"
 
 const testdata = (name: string) =>
@@ -148,7 +149,11 @@ function writtenIn(folder: string, ...parts: ReadonlyArray<string>): string {
 }
 
 async function goToChapter(page: Page, title: string) {
-  await (await contents(page)).filter({ hasText: title }).click()
+  const button = barOf(page).getByRole("button", { name: "Contents" })
+  const listed = page.locator('.contents-panel [data-kind="chapter"]')
+  await expect(button.or(listed).first()).toBeVisible()
+  const chapters = (await button.isVisible()) ? await contents(page) : listed
+  await chapters.filter({ hasText: title }).click()
   await expect(page.getByRole("menu")).toHaveCount(0)
   await expect(barOf(page)).toContainText(title)
 }
@@ -205,6 +210,7 @@ test.describe("Chapter in the window", () => {
   }) => {
     const { app, page } = await launch({ args: [testdata("chapters")] })
     await expectCleanRunbook(page)
+    await sizeWindow(app, page, 1240, 900)
     await trust(page)
     const bar = barOf(page)
 
@@ -386,7 +392,8 @@ test.describe("Chapter in the window", () => {
   test("misconfigured: each error with its line, and its content under it, in a chapter of its own", async ({
     launch,
   }) => {
-    const { page } = await launch({ args: [testdata("misconfigured")] })
+    const { app, page } = await launch({ args: [testdata("misconfigured")] })
+    await sizeWindow(app, page, 1240, 900)
     const bar = barOf(page)
     const next = bar.getByRole("button", { name: /^Next chapter/ })
 

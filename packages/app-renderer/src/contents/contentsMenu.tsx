@@ -1,10 +1,11 @@
 import { List } from "lucide-react"
 import {
+  cloneElement,
+  type ComponentProps,
+  type KeyboardEvent,
   type ReactElement,
-  type RefObject,
   useContext,
   useEffect,
-  useLayoutEffect,
   useRef,
   useSyncExternalStore,
 } from "react"
@@ -22,8 +23,14 @@ import { shortcutOf, useShortcut } from "../palette/shortcut.ts"
 import { type WindowCommands, WindowCommandsContext } from "../palette/windowCommands.ts"
 import { Tipped } from "../progress.tsx"
 import { ContentsRows, type RowProps } from "./contentsRows.tsx"
-import { buttonAt, closeContents, type ContentsPlace, openContents, showContents } from "./open.ts"
-import type { ContentsRow } from "./rows.ts"
+import { rowIn, useKeptFocus } from "./keptFocus.ts"
+import {
+  buttonAt,
+  closeContents,
+  type ContentsPlace,
+  toggleContents,
+  useContentsPanel,
+} from "./open.ts"
 
 export const contentsTip = (open: boolean): string =>
   `${open ? "Hide" : "Show"} contents (${shortcutOf("B")})`
@@ -56,6 +63,8 @@ function Menu({
 }) {
   const store = commands.contentsMenu
   const open = useSyncExternalStore(store.subscribe, store.get).place === place
+  const panel = useContentsPanel(commands.published)
+  const shown = panel?.shown === true
   useEffect(
     () => () => {
       if (store.get().place === place) closeContents(store)
@@ -64,7 +73,16 @@ function Menu({
   )
   const trigger = (
     <DropdownMenuTrigger asChild data-contents={place}>
-      {children}
+      {panel?.fits === true && place !== "menu"
+        ? cloneElement(children as ReactElement<ComponentProps<"button">>, {
+            "aria-haspopup": undefined,
+            "aria-expanded": shown,
+            // The down arrow opens, and never closes.
+            onKeyDown: (event: KeyboardEvent) => {
+              if (shown && event.key === "ArrowDown") event.preventDefault()
+            },
+          })
+        : children}
     </DropdownMenuTrigger>
   )
   return (
@@ -72,7 +90,7 @@ function Menu({
       modal={false}
       open={open}
       onOpenChange={(next) => {
-        if (next) openContents(store, commands.published.get().contents, place)
+        if (next) toggleContents(commands, place)
         // Another button's press can have opened it there before this one hears of the press.
         else if (store.get().place === place) closeContents(store)
       }}
@@ -81,7 +99,7 @@ function Menu({
         trigger
       ) : (
         // Beside its button while the list is open under it.
-        <Tipped tip={contentsTip(open)} side={open ? "right" : "bottom"}>
+        <Tipped tip={contentsTip(open || shown)} side={open ? "right" : "bottom"}>
           {trigger}
         </Tipped>
       )}
@@ -90,9 +108,6 @@ function Menu({
   )
 }
 
-const rowIn = (menu: HTMLElement, key: string | undefined): HTMLElement | undefined =>
-  [...menu.querySelectorAll<HTMLElement>("[data-key]")].find((row) => row.dataset["key"] === key)
-
 /** Centres the row once the menu has its height, which is set after it is placed. */
 function centre(menu: HTMLElement, row: HTMLElement, frames = 10): void {
   requestAnimationFrame(() => {
@@ -100,32 +115,6 @@ function centre(menu: HTMLElement, row: HTMLElement, frames = 10): void {
       menu.scrollTop = row.offsetTop - (menu.clientHeight - row.offsetHeight) / 2
     else if (frames > 0) centre(menu, row, frames - 1)
   })
-}
-
-interface Focused {
-  readonly key: string
-  readonly keys: ReadonlyArray<string>
-}
-
-/** A row that goes while it has the focus gives it to the nearest one above, or the first. */
-function useKeptFocus(
-  menu: RefObject<HTMLDivElement | null>,
-  rows: ReadonlyArray<ContentsRow> | undefined,
-): RefObject<Focused | undefined> {
-  const focusedRef = useRef<Focused>(undefined)
-  useLayoutEffect(() => {
-    const box = menu.current
-    const last = focusedRef.current
-    if (box === null || last === undefined || rows === undefined) return
-    const keys = rows.map(({ key }) => key)
-    focusedRef.current = { key: last.key, keys }
-    const active = box.ownerDocument.activeElement
-    if (keys.includes(last.key) || (active !== box.ownerDocument.body && active !== box)) return
-    const gone = last.keys.slice(0, last.keys.indexOf(last.key))
-    const above = gone.reverse().find((key) => keys.includes(key))
-    rowIn(box, above ?? keys[0])?.focus()
-  }, [menu, rows])
-  return focusedRef
 }
 
 function MenuRow({ onChoose, ...props }: RowProps) {
@@ -186,6 +175,8 @@ function Listing({
       onCloseAutoFocus={(event) => {
         event.preventDefault()
         focusedRef.current = undefined
+        // The panel came back and took the menu's place, and the focus with it.
+        if (published.get().contentsPanel?.shown === true) return
         const state = contentsMenu.get()
         if (state.chosen !== undefined) {
           contentsMenu.set({ ...state, chosen: undefined })
@@ -247,12 +238,14 @@ export function ContentsShortcut() {
   const commands = useContext(WindowCommandsContext)
   useShortcut("B", () => {
     if (commands === undefined) return
-    const { contentsMenu, published } = commands
+    const { contentsMenu } = commands
     // A "b" still down after ⌘ came up would type into the list.
     ignoreHeldKey()
-    if (contentsMenu.get().place !== undefined) closeContents(contentsMenu, true)
-    else if (globalThis.document.querySelector(OVER_THE_PAGE) === null)
-      showContents(contentsMenu, published.get().contents)
+    if (
+      contentsMenu.get().place !== undefined ||
+      globalThis.document.querySelector(OVER_THE_PAGE) === null
+    )
+      toggleContents(commands)
   })
   const listed = () => commands?.published.get().contents !== undefined
   const shown = useSyncExternalStore(commands?.published.subscribe ?? NEVER, listed)

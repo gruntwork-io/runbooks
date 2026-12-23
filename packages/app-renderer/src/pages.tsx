@@ -6,6 +6,7 @@ import {
   type ReactNode,
   type Ref,
   type SetStateAction,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -16,6 +17,7 @@ import { Button } from "@runbooks/ui/button"
 import { elementOf, frameId, type Pages, type Target } from "./blockLink.tsx"
 import { pageOf } from "./byClass.ts"
 import { ContentsMenu } from "./contents/contentsMenu.tsx"
+import { PanelShownContext } from "./contents/open.ts"
 import { capitalized, pageNameOf } from "./contents/rows.ts"
 import { FIND_IGNORE } from "./find/matches.ts"
 import { onShowChapter, onShowIntroduction } from "./find/opening.ts"
@@ -376,6 +378,7 @@ function PageBar({
 }
 
 function ContentsButton() {
+  if (useContext(PanelShownContext)) return null
   return (
     <ContentsMenu place="bar">
       <Button type="button" variant="ghost" size="sm" className="page-contents h-8 gap-1.5">

@@ -21,7 +21,11 @@ import { useNext } from "./nextStep.tsx"
 import { usePages } from "./pages.tsx"
 import { navigationOf } from "./palette/navigation.ts"
 import { sectionsOf, shownSections } from "./palette/sections.ts"
-import { usePublished, WindowCommandsContext } from "./palette/windowCommands.ts"
+import {
+  usePublished,
+  usePublishedBeforePaint,
+  WindowCommandsContext,
+} from "./palette/windowCommands.ts"
 import type { Place } from "./place.ts"
 import { useProgress } from "./progress.tsx"
 import { useReturning } from "./returning.ts"
@@ -111,8 +115,8 @@ export function Runbook({
   }
   const rows = contentsRowsOf(rowsSource)
   usePublished("allRows", () => allRowsOf(rowsSource))
-  const here = useHere(article, rows)
-  usePublished("contents", rows === undefined ? undefined : { rows, here })
+  const { here, onMoved } = useHere(article, rows)
+  usePublishedBeforePaint("contents", rows === undefined ? undefined : { rows, here, onMoved })
   return (
     <PagesContext value={pages.pages}>
       <article className="runbook markdown-body" ref={article}>

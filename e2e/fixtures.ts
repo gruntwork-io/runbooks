@@ -533,6 +533,25 @@ export async function zoomTo200(app: ElectronApplication, page: Page) {
   await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width / 2)
 }
 
+/** Once the page is at rest, how far the step is from where a landing on it ends. */
+export const offItsPlace = (step: Locator) =>
+  step.evaluate(
+    (element) =>
+      new Promise<number>((done) => {
+        let top = element.getBoundingClientRect().top
+        let still = 0
+        const look = () => {
+          const now = element.getBoundingClientRect().top
+          still = now === top ? still + 1 : 0
+          top = now
+          if (still < 30) return void requestAnimationFrame(look)
+          element.scrollIntoView({ block: "center", behavior: "instant" })
+          done(Math.abs(element.getBoundingClientRect().top - top))
+        }
+        requestAnimationFrame(look)
+      }),
+  )
+
 const DRAG_THRESHOLD = 4
 
 /** How far inside the handle's edge `dragBy` presses: past any rounding of the point to a whole pixel. */

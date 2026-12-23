@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, it, spyOn } from "bun:test"
+import { afterAll, afterEach, describe, expect, it, spyOn, onTestFinished } from "bun:test"
 import { Effect, Schema, Scope } from "effect"
 import { Search as SearchIcon } from "lucide-react"
 import type { View } from "@runbooks/blocks/viewMap"
@@ -1244,6 +1244,13 @@ describe("the palette opened over what closes", () => {
     ["the Menu", () => screen.getByRole("button", { name: "Menu" })],
     ["Contents", () => screen.getByRole("button", { name: "Contents" })],
   ])("gives the focus back to the button of %s", async (_, button) => {
+    // Under 1250 px there is no contents panel, so Contents is the menu's button.
+    Reflect.set(window, "matchMedia", () => ({
+      matches: false,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    onTestFinished(() => void Reflect.deleteProperty(window, "matchMedia"))
     const user = userEvent.setup()
     await chaptersWindow()
     await user.click(button())

@@ -57,7 +57,7 @@ function open({ rows = ROWS as ReadonlyArray<ContentsRow>, button = true } = {})
   const publish = (next: ReadonlyArray<ContentsRow> | undefined) =>
     commands.publish(
       "contents",
-      next === undefined ? undefined : { rows: next, here: () => "step-2" },
+      next === undefined ? undefined : { rows: next, here: () => "step-2", onMoved: NO_MOVES },
     )
   publish(rows)
   render(
@@ -101,6 +101,8 @@ async function pressShortcut() {
   shortcut()
   await settled()
 }
+
+const NO_MOVES = () => () => {}
 
 describe("the contents list as a menu", () => {
   it("opens from a field with ⌘B on the row the reader is at, and gives the field back", async () => {
@@ -267,7 +269,7 @@ describe("the contents list as a menu", () => {
       </WindowCommandsContext>,
     )
     const publish = (rows: ReadonlyArray<ContentsRow>) =>
-      act(() => commands.publish("contents", { rows, here: () => undefined }))
+      act(() => commands.publish("contents", { rows, here: () => undefined, onMoved: NO_MOVES }))
     expect(screen.queryByRole("button", { name: "Contents" })).toBeNull()
     publish(ROWS)
     const button = screen.getByRole("button", { name: "Contents" })
@@ -296,7 +298,7 @@ describe("the contents list as a menu", () => {
       commands.commands(commands.now()).find((command) => command.id === "showContents")
     render(<input aria-label="Field" />)
     expect(found()).toBeUndefined()
-    commands.publish("contents", { rows: ROWS, here: () => undefined })
+    commands.publish("contents", { rows: ROWS, here: () => undefined, onMoved: NO_MOVES })
     expect(found()).toMatchObject({ label: "Show Contents" })
     commands.run("showContents")
     expect(commands.contentsMenu.get().place).toBe("menu")

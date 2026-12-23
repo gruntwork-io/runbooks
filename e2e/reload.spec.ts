@@ -233,8 +233,13 @@ async function open(
 }
 
 async function goToChapter(page: Page, title: string): Promise<void> {
-  await barOf(page).getByRole("button", { name: "Contents" }).click()
-  await page.getByRole("menuitem", { name: new RegExp(title) }).click()
+  const button = barOf(page).getByRole("button", { name: "Contents" })
+  const listed = page.locator('.contents-panel [data-kind="chapter"]')
+  await expect(button.or(listed).first()).toBeVisible()
+  if (await button.isVisible()) {
+    await button.click()
+    await page.getByRole("menuitem", { name: new RegExp(title) }).click()
+  } else await listed.filter({ hasText: title }).click()
   await expect(barOf(page)).toContainText(title)
   // The choice runs once the menu has closed, and would undo a scroll made before it.
   await expect(shownChapter(page)).toBeFocused()

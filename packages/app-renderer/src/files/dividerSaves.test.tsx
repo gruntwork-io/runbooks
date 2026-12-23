@@ -197,7 +197,7 @@ async function play(seed: number, newestFirst = false): Promise<Played> {
   const following: Following = { ...followed, live: makeLiveStore() }
   const { container } = render(
     <FollowingContext value={following}>
-      <FilesSplit engine={engine} session={SESSION}>
+      <FilesSplit engine={engine} session={SESSION} document={OPENED}>
         <main className="app-main">The runbook</main>
       </FilesSplit>
     </FollowingContext>,

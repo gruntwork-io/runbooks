@@ -60,6 +60,8 @@ export interface Contents {
   readonly rows: ReadonlyArray<ContentsRow>
   /** The key of the row the reader is at. Reads the page, so not for a render. */
   readonly here: () => string | undefined
+  /** Calls when that row may be another one. Gives what stops it. */
+  readonly onMoved: (moved: () => void) => () => void
 }
 
 export const capitalized = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1)

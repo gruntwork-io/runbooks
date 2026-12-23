@@ -108,6 +108,8 @@ async function opened(
   if (broken) await expect(launched.page.locator("article.runbook")).toBeVisible()
   else await expectCleanRunbook(launched.page)
   if (trusted) await trust(launched.page)
+  // At the window's own width these runbooks would have the contents panel.
+  await sizeWindow(launched.app, launched.page, 1240, 900)
   return launched
 }
 
@@ -152,9 +154,7 @@ test.describe("Contents", () => {
   test("lists the runbook in its order before trust, and goes to a typed heading, to below the chapter bar", async ({
     launch,
   }, testInfo) => {
-    const { app, page } = await opened(launch, testInfo, PLANNED, { trusted: false })
-    await sizeWindow(app, page, 1440, 900)
-
+    const { page } = await opened(launch, testInfo, PLANNED, { trusted: false })
     await count(page).click()
     await expect(rows(page)).toHaveText([
       /^Before you start$/,

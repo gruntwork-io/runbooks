@@ -17,7 +17,7 @@ import {
 } from "@runbooks/core/protocol"
 import { type Said, StatusRegion } from "./announced.tsx"
 import { elementOf } from "./blockLink.tsx"
-import { useContentsOpen } from "./contents/open.ts"
+import { useContentsOpen, useContentsPanel } from "./contents/open.ts"
 import { useBlockViews, useDocument, useInstructionMode, useShownViews } from "./following.ts"
 import { usePassesFocusOn } from "./headerFocus.ts"
 import { ignoreHeldKey } from "./heldKey.ts"
@@ -79,7 +79,9 @@ export function ProgressCount({
   const { done, total, running } = progress
   const finished = done === total
   const commands = useContext(WindowCommandsContext)
-  const open = useContentsOpen(commands?.contentsMenu, "header")
+  const menu = useContentsOpen(commands?.contentsMenu, "header")
+  const panel = useContentsPanel(commands?.published)
+  const open = menu || panel?.shown === true
   const button = usePassesFocusOn(".header-contents")
   const words =
     running > 0 ? `${progressText(progress)}, ${running} running` : progressText(progress)

@@ -30,6 +30,7 @@ import {
   type SettingsChange,
 } from "@runbooks/core/protocol"
 import type { Pages } from "../blockLink.tsx"
+import type { PanelState } from "../contents/open.ts"
 import { capitalized, type Contents, type ContentsRow } from "../contents/rows.ts"
 import { filesCommands, type GeneratedFilesShown } from "../files/commands.ts"
 import { find, findInPage } from "../find/commands.ts"
@@ -120,6 +121,7 @@ export interface Published {
   readonly nextStep: { readonly run: (byShortcut: boolean) => void } | undefined
   readonly sessionFolder: string | undefined
   readonly contents: Contents | undefined
+  readonly contentsPanel: PanelState | undefined
   /** A function, so that no row is made while the palette is closed. */
   readonly allRows: (() => ReadonlyArray<ContentsRow>) | undefined
 }
@@ -132,7 +134,7 @@ export interface CommandWindow extends Published {
   readonly setPalette: (open: boolean) => void
   readonly togglePalette: () => void
   readonly openMenu: () => void
-  readonly showContents: () => void
+  readonly toggleContents: () => void
   readonly setOpenFromUrl: (open: boolean) => void
   readonly openInBrowser: (url: string) => void
   readonly sessions: SessionRequests
@@ -271,7 +273,7 @@ const nextStepCommands: CommandSource = ({ nextStep }) =>
         },
       ]
 
-const contentsCommands: CommandSource = ({ contents, showContents }) =>
+const contentsCommands: CommandSource = ({ contents, contentsPanel, toggleContents }) =>
   contents === undefined
     ? []
     : [
@@ -279,11 +281,11 @@ const contentsCommands: CommandSource = ({ contents, showContents }) =>
           _tag: "Action",
           id: "showContents",
           group: "Navigate",
-          label: "Show Contents",
+          label: contentsPanel?.shown === true ? "Hide Contents" : "Show Contents",
           icon: List,
           keywords: ["table of contents", "outline"],
           shortcut: shortcutOf("B"),
-          run: showContents,
+          run: toggleContents,
         },
       ]
 
