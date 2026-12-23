@@ -6510,12 +6510,7 @@ const openSession = Effect.fnUntraced(function* (
       const roles = roleIds.get(block)
       if (target !== undefined && credential !== undefined && roles !== undefined)
         return Effect.succeed(
-          credentialSource(
-            block,
-            credential.block.envNames,
-            credentials.handle(target.index),
-            roles,
-          ),
+          credentialSource(block, credential.block, credentials.handle(target.index), roles),
         )
       const state = target === undefined ? undefined : runAt(target.index)?.state
       return state?._tag === "Done"
@@ -6544,10 +6539,12 @@ const openSession = Effect.fnUntraced(function* (
     )
   }
 
-  const conflictWarning = (slot: Slot, { name, earlier, later }: EnvConflict) =>
+  const conflictWarning = (slot: Slot, { name, earlier, later, removed }: EnvConflict) =>
     new ConfigWarning({
       code: "envConflict",
-      message: `${name} is set by both ${earlier} and ${later} in envFrom. The run gets ${later}'s, the later one.`,
+      message: removed
+        ? `${name} from ${earlier} is left out, as ${later}, later in envFrom, sets its own login and gives no ${name}.`
+        : `${name} is set by both ${earlier} and ${later} in envFrom. The run gets ${later}'s, the later one.`,
       location: {
         file: document.file,
         span: slot.node.span,

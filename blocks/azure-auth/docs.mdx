@@ -150,6 +150,8 @@ Its run button waits until the AzureAuth block is signed in. A block in the same
 
 `ARM_TENANT_ID` isn't set when `ARM_USE_CLI` is. The `azurerm` state backend passes `ARM_TENANT_ID` to `az account get-access-token` as `--tenant`, beside its `subscription_id` as `--subscription`, and the Azure CLI refuses both together. The block's `AZURE_CONFIG_DIR` is already signed in to the tenant, with the subscription as its default, so `azurerm`, `azuread` and the backend get the tenant from the Azure CLI. Use `AZURE_TENANT_ID` in your own scripts.
 
+To run one Command in another subscription, set `AZURE_SUBSCRIPTION_ID` in its `env`: `ARM_SUBSCRIPTION_ID` gets the same value. `az` itself keeps the sign-in's default subscription, so pass it `--subscription`. The tenant's two names follow each other too, except that setting `AZURE_TENANT_ID` doesn't add an `ARM_TENANT_ID` where `ARM_USE_CLI` is set.
+
 `azureAuthId="azure"` still works, with a warning: it is `envFrom={["azure"]}`.
 
 <Aside type="caution">

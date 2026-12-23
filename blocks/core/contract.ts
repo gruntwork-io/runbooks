@@ -964,6 +964,8 @@ export interface CredentialBlock<P> extends BlockBase<P> {
   /** A task's prop that names one block of this scope: read as an `envFrom` source, with a warning. */
   readonly taskProp?: { readonly name: string; readonly older?: string }
   readonly envNames: ReadonlyArray<string>
+  /** The groups of `envNames` that hold one value. Absent: none. */
+  readonly envGroups?: ReadonlyArray<ReadonlyArray<string>>
   readonly outputs: (p: P) => OutputDecls<string>
   readonly request: (p: P) => CredentialRequest
   readonly instruction: (p: P) => Instruction

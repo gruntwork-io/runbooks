@@ -109,7 +109,7 @@ export class ConfigWarning extends Schema.TaggedClass<ConfigWarning>()("ConfigWa
 
 const MORE_OF: Readonly<Record<ConfigWarningCode, string>> = {
   deprecatedProp: "props `envFrom` replaces",
-  envConflict: "variables two `envFrom` sources set",
+  envConflict: "variables an `envFrom` source replaces or leaves out",
   unknownProp: "props a block doesn't take",
   ignoredSetting: "ignored settings",
   referenceInScript: "references in scripts",
