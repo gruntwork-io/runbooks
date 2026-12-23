@@ -6972,7 +6972,12 @@ const openSession = Effect.fnUntraced(function* (
       if (reason !== undefined) return { _tag: "Refused", reason } as const
       yield* update(() => {
         const { form } = recordAt(slot.index)
-        if (form !== undefined) form.submit = { state: "submitted", last: form.now, by: origin }
+        if (form === undefined) return
+        const held = form.submit
+        // An agent's submit over a person's leaves the form theirs.
+        const by =
+          origin === "agent" && held.state === "submitted" && held.by !== "agent" ? held.by : origin
+        form.submit = { state: "submitted", last: form.now, by }
       }, origin)
       return { _tag: "Submitted" } as const
     })

@@ -118,7 +118,7 @@ const WORDS: {
       "The person may answer in the window: follow with wait_for_block. Or answer it yourself: run it again with `answer: { choice, subject }`, the key of a choice that isn't personOnly and the subject the block asks about, or withdraw the question with cancel_block.",
     heldQuestion: "",
     stopWaits: ` AwaitingApproval means a person started the run: it goes on until they approve the stop in the window, or it ends. A person's run that still waits for a value goes on too, and isn't yours to end. ${HELD_BACK}`,
-    resetWaits: ` AwaitingApproval means the reset would drop what a person did: their run and its outputs, the form they submitted, or their mark that it is done. The block stays as it is until they approve the reset in the window. ${HELD_BACK}`,
+    resetWaits: ` AwaitingApproval means the reset would drop what a person did: their run and its outputs, the form they submitted, even if you submitted it again, or their mark that it is done. The block stays as it is until they approve the reset in the window. ${HELD_BACK}`,
     overChange:
       "Only the person writes over a change, once they see it, and they can accept it in the window's Pending tab.",
     opensOnce: false,

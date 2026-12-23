@@ -167,6 +167,7 @@ const session = Effect.gen(function* () {
     settings: (change: SettingsChange) =>
       Effect.flatMap(SettingsStore, (settings) => settings.change(change)),
     reload: Effect.flatMap(RunbookReloads, (reloads) => reloads.reload(id, "read")),
+    close: engine.closeSession({ session: id }),
     /** The questions and approvals as they came and went, in order. */
     asks: Effect.map(engine.readEvents({ session: id, timeoutMillis: 0 }), (page) =>
       page.events.flatMap(({ event }): ReadonlyArray<string> => {
@@ -1123,6 +1124,69 @@ describe("the person's question, after an agent's request for the same run", () 
         }).pipe(Effect.provide(TestClock.layer())),
       { agentAccess: true },
       check,
+    )
+  })
+})
+
+describe("a form the person submitted, once an agent submits it again", () => {
+  const submits = [
+    ["with the values it has", (rb: Session) => asAgent(rb.confirm("form"))],
+    [
+      "with other values",
+      (rb: Session) => Effect.andThen(asAgent(rb.set("eu")), asAgent(rb.confirm("form"))),
+    ],
+  ] as const
+
+  it.each(submits)("is still the person's to reset, submitted %s", async (_, enter) => {
+    const on = machine(FORM)
+    const reset = (rb: Session) =>
+      Effect.gen(function* () {
+        waiting(yield* asAgent(rb.reset("form")))
+        expect((yield* rb.form).status).toEqual(DONE)
+      })
+    await withSession(on, {}, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.set("us")
+        yield* rb.run("form")
+        yield* enter(rb)
+        expect(yield* asAgent(rb.run("form"))).toEqual({ _tag: "Submitted" })
+        yield* reset(rb)
+      }),
+    )
+    await withSession(on, {}, reset)
+  })
+
+  it("is the agent's once the person has reset it", async () => {
+    await withSession(FORM, {}, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.set("us")
+        yield* rb.run("form")
+        yield* rb.reset("form")
+        yield* asAgent(rb.confirm("form"))
+        yield* asAgent(rb.run("form"))
+        expect(yield* asAgent(rb.reset("form"))).toBe("reset")
+      }),
+    )
+  })
+
+  it("is still the person's in a session an agent takes up after they closed theirs", async () => {
+    await withSession(FORM, {}, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.set("us")
+        yield* rb.run("form")
+        yield* rb.close
+        const engine = yield* Engine
+        const opened = yield* asAgent(engine.openSession({ path: RUNBOOK }))
+        if (opened._tag !== "Opened") throw new Error("Not opened")
+        const form = { session: opened.session.session, block: blockId("form") }
+        yield* asAgent(engine.confirmValues(form))
+        expect(yield* asAgent(engine.runBlock(form))).toEqual({ _tag: "Submitted" })
+        expect(yield* asAgent(engine.resetBlock(form))).toMatchObject({
+          _tag: "Refused",
+          reason: { _tag: "OpenedByAgent" },
+        })
+        expect(asForm(yield* engine.getBlock(form)).status).toEqual(DONE)
+      }),
     )
   })
 })
