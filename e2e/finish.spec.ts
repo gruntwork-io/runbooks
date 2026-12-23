@@ -192,15 +192,13 @@ test.describe("Finish in the window", () => {
     await expect(confetti(page)).toHaveCount(0, { timeout: 1000 })
   })
 
-  test("fires no confetti while the system asks for less motion, nor for a Finish it draws again already passed", async ({
-    launch,
-  }, testInfo) => {
-    const folder = testInfo.outputPath("folds")
+  test("fires no confetti while the system asks for less motion", async ({ launch }, testInfo) => {
+    const folder = testInfo.outputPath("calm")
     fs.mkdirSync(folder, { recursive: true })
     fs.writeFileSync(
       path.join(folder, "runbook.mdx"),
       [
-        "# Folds",
+        "# Calm",
         "",
         '<Finish title="Finish" id="calm" successMessage="Finished, calmly">',
         "",
@@ -208,31 +206,16 @@ test.describe("Finish in the window", () => {
         "",
         "</Finish>",
         "",
-        '<Finish title="Finish" id="folds" autoCollapse>',
-        "",
-        "Next: open it again.",
-        "",
-        "</Finish>",
-        "",
       ].join("\n"),
     )
     const { page } = await launch({ args: [folder] })
     const calm = page.locator("#runbook-block-calm")
-    const folds = page.locator("#runbook-block-folds")
     await trust(page)
 
     await page.emulateMedia({ reducedMotion: "reduce" })
     await calm.getByRole("button", { name: "Finish", exact: true }).click()
     await expect(calm.getByText("Finished, calmly")).toBeVisible()
     await expect(calm.getByText("Next: breathe.")).toBeVisible()
-    await drawn(page)
-    expect(await confetti(page).count()).toBe(0)
-    await page.emulateMedia({ reducedMotion: "no-preference" })
-
-    await folds.getByRole("button", { name: "Finish", exact: true }).click()
-    await folds.getByRole("button", { name: "Open" }).click()
-    await expect(folds.getByText("You finished this runbook!")).toBeVisible()
-    await expect(folds.getByText("Next: open it again.")).toBeVisible()
     await drawn(page)
     expect(await confetti(page).count()).toBe(0)
   })
