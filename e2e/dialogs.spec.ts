@@ -153,7 +153,7 @@ async function expectTabOrder(page: Page, order: ReadonlyArray<string>) {
 
 const AGENT_ORDER = [
   "Allow AI agents to connect",
-  "Ask me before an agent runs a block or uses a login",
+  "Ask me before an agent runs a block, uses a login, or stops or resets what I started",
   "Copy Claude Code command",
   "Copy HTTP configuration",
   "Done",
