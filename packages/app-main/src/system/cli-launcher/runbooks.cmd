@@ -11,8 +11,9 @@
 ::
 :: {{marker}} is LAUNCHER_MARKER, which marks the file as written by Runbooks.
 rem {{marker}}
-:: Keeps ELECTRON_NO_ATTACH_CONSOLE, set below, out of the caller's shell.
-setlocal
+:: Keeps ELECTRON_NO_ATTACH_CONSOLE, set below, out of the caller's shell, and
+:: a ! in an argument as it is where the caller has delayed expansion on.
+setlocal DisableDelayedExpansion
 :: `mcp`, `test` and `validate`, as the first word and exactly as written, run
 :: the program that ships in the app, here in the console.
 if "%~1"=="mcp" goto program
@@ -30,9 +31,15 @@ shift
 goto scan
 :: {{exe}} is the app's executable, escaped for cmd.exe by
 :: renderWindowsLauncher.
+::
+:: cmd.exe reads this file line by line as it runs, and an update may replace it
+:: while the app or the program runs, so the exit is on the line that starts it.
+:: `exit /b` alone gives back the last result, where %ERRORLEVEL% would be read
+:: before the start. A quote left open in the arguments takes in the rest of the
+:: line, and then the next one exits.
 :verbose
-"{{exe}}" %*
-exit /b %ERRORLEVEL%
+"{{exe}}" %* & exit /b
+exit /b
 :: {{program}} is that program, escaped as {{exe}} is. Every path stays in quotes
 :: and outside any ( ) block, for folders such as `Program Files (x86)` or `R&D`.
 :program
@@ -40,8 +47,8 @@ if exist "{{program}}" goto run
 >&2 echo runbooks: Runbooks was not found at "{{program}}". If you moved or reinstalled it, open Runbooks and install the 'runbooks' command again.
 exit /b 127
 :run
-"{{program}}" %*
-exit /b %ERRORLEVEL%
+"{{program}}" %* & exit /b
+exit /b
 :: `start` keeps the caller's working directory and environment.
 :: ELECTRON_NO_ATTACH_CONSOLE stops Electron from attaching to the caller's
 :: console and printing the app's logs there.
