@@ -13,7 +13,7 @@ export const PLATFORM = Schema.decodeUnknownSync(Platform)(
   `${process.platform}-${process.arch === "x64" ? "amd64" : process.arch}`,
 )
 
-const FAKE = path.join(import.meta.dirname, "..", "..", "fixtures", "credentialFake.ts")
+const FAKE = path.join(import.meta.dirname, "..", "..", "test-utils", "credentialFake.ts")
 
 export const WHEN_MISSING = "Install the test's plugin again."
 

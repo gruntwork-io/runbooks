@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
-import { installDom } from "./test-dom.ts"
+import { installDom } from "./test-utils/test-dom.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)

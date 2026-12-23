@@ -14,9 +14,9 @@
     "packages/cli/src/contract.ts",
     "packages/core/src/plugin/transport.ts",
     "blocks/fakes.ts",
-    "packages/platform-node/src/fixtures/*.ts",
+    "packages/platform-node/src/test-utils/{credentialFake,pluginStub,previewParserUnderNode}.ts",
     "packages/ui/src/{app-modal,command,copy-path,dialog,dropdown-menu,markdown-children,popover}.tsx",
-    "packages/ui/src/{celebrate,clipboard,cn,button/index,lookup,test-dom}.ts",
+    "packages/ui/src/{celebrate,clipboard,cn,button/index,lookup,test-utils/test-dom}.ts",
     ".claude/skills/release/capture.ts"
   ],
   "project": [

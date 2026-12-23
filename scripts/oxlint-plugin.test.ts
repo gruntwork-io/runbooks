@@ -1559,22 +1559,22 @@ describe(".oxlintrc.json", () => {
         imports: CONSOLE_IMPORTED,
       },
       "packages/cli/src/out.ts": { console: CONSOLE, properties: STDOUT, imports: IMPORTED },
-      "packages/platform-node/src/fixtures/out.ts": {
+      "packages/platform-node/src/test-utils/out.ts": {
         console: CONSOLE,
         properties: [...STDOUT, ...EFFECT_CONSOLE],
         imports: CONSOLE_IMPORTED,
       },
-      "packages/platform-node/src/fixtures/previewParserUnderNode.ts": {
+      "packages/platform-node/src/test-utils/previewParserUnderNode.ts": {
         console: [],
         properties: [...STDOUT, ...EFFECT_CONSOLE],
         imports: CONSOLE_IMPORTED,
       },
-      "packages/platform-node/src/fixtures/credentialFake.ts": {
+      "packages/platform-node/src/test-utils/credentialFake.ts": {
         console: CONSOLE,
         properties: [],
         imports: [],
       },
-      "packages/platform-node/src/fixtures/pluginStub.ts": {
+      "packages/platform-node/src/test-utils/pluginStub.ts": {
         console: CONSOLE,
         properties: [],
         imports: [],
@@ -1627,7 +1627,7 @@ describe(".oxlintrc.json", () => {
         ...refused,
         "packages/app-renderer/src/testDom.ts",
         "packages/app-renderer/src/x.test.tsx",
-        "packages/ui/src/test-dom.test.ts",
+        "packages/ui/src/test-utils/test-dom.test.ts",
       ].map((file) => [file, code]),
     )
     expect(brief(reported("eslint(no-restricted-imports)", files))).toEqual(
@@ -1640,13 +1640,13 @@ describe(".oxlintrc.json", () => {
   it("keeps the test DOM out of the window and the kit by a relative path too, and not out of their tests or the window's testDom.ts", () => {
     const window = [
       'import a from "../testDom.ts"',
-      'import b from "./test-dom.ts"',
-      'import c from "../../../ui/src/test-dom.ts"',
+      'import b from "./test-utils/test-dom.ts"',
+      'import c from "../../../ui/src/test-utils/test-dom.ts"',
       'export { d } from "../testDom"',
       "export const e = [a, b, c]",
     ].join("\n")
     const kit = [
-      'import a from "./test-dom.ts"',
+      'import a from "./test-utils/test-dom.ts"',
       'import b from "./testDom"',
       "export const c = [a, b]",
     ].join("\n")
