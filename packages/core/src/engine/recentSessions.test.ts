@@ -122,6 +122,18 @@ describe("what the recent sessions are told", () => {
     expect(lists).toEqual([["prod-deploy@0"]])
   })
 
+  it("is told of a session an agent opens, once it is saved", async () => {
+    const { got, lists } = await told(
+      Effect.gen(function* () {
+        const mine = yield* open
+        const agents = yield* Effect.provideService(open, Caller, { origin: "agent" })
+        return [yield* nameOf(mine), yield* nameOf(agents)]
+      }),
+    )
+    const [mine = "", agents = ""] = got
+    expect(lists).toEqual([[`${agents}@1`, `${mine}@0`]])
+  })
+
   it("is told nothing as the app quits", async () => {
     const { lists, after } = await told(Effect.andThen(open, open))
     expect(after).toHaveLength(2)

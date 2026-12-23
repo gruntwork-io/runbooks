@@ -888,8 +888,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             ? Option.some(held)
             : Option.flatMap(saved, (found) => found.trusted)
           if (Option.isSome(trusted)) yield* session.trust(trusted.value, runner)
-          if (opener === "person" && Option.isSome(recents) && !remoteRunbooks.has(file))
-            yield* recents.value.opened(file)
+          if (Option.isSome(recents))
+            yield* opener === "person" && !remoteRunbooks.has(file)
+              ? recents.value.opened(file)
+              : recents.value.changed
           return { _tag: "Opened", session: session.view() } as const
         })
 
