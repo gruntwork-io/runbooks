@@ -21,6 +21,7 @@ import {
   copiedBy,
   standInForClipboard,
 } from "./fixtures.ts"
+import { sizeForNextStart } from "./window-state.ts"
 
 const RUNBOOK = `# Session runbook
 
@@ -1896,7 +1897,7 @@ test.describe("Saved sessions", () => {
     launch,
   }) => {
     const { name } = await fourStepsDone(launch, ({ app, page }) =>
-      sizeWindow(app, page, 1024, 600),
+      sizeForNextStart(app, page, userDataDir, 1024, 600),
     )
     const first = await launcher(launch)(terminalDir("project"))
     try {
