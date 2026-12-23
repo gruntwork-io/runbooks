@@ -39,7 +39,7 @@ Download the latest version of Runbooks from the [GitHub releases page](https://
       ```
       `apt` installs what Runbooks needs with it, Git included. Ubuntu 22.04's Git is [too old for Runbooks](/security/execution-model/#the-git-version-runbooks-needs). Keep the `./`: without it, `apt` looks for a package of that name. If you already ran `dpkg -i` on the file, `sudo apt install -f` finishes the installation.
 
-    After installing the `.deb` package, launch Runbooks from your application menu or by running `runbooks` in a terminal. The `.deb` package's `runbooks` command runs the app itself, so it holds the terminal and prints the app's logs until you quit Runbooks. For a `runbooks` command that gives you your prompt back right away, [install the command](#installing-the-runbooks-command) from Runbooks, then open a new terminal.
+    After installing the `.deb` package, launch Runbooks from your application menu or by running `runbooks` in a terminal. The package installs that [command](#installing-the-runbooks-command), so you don't need to install it from Runbooks.
   </TabItem>
 
   <TabItem label="Windows">
@@ -60,7 +60,7 @@ To open runbooks from a terminal with the [`runbooks` command](/commands/overvie
 
 Runbooks tells you once the command is installed. If it can't install the command, it says why: under the button on the welcome screen, or in an error dialog when you used the command palette or the **Runbooks** menu.
 
-The `runbooks` command starts Runbooks and gives you your prompt back right away. If yours holds the terminal and prints the app's logs until you quit Runbooks, it is an outdated launcher. Install the command again to replace it.
+The `runbooks` command starts Runbooks and gives you your prompt back right away, and closing that terminal leaves Runbooks running. To keep the terminal and see the app's logs, run `runbooks --verbose`. If yours holds the terminal without `--verbose`, it is an outdated launcher. Install the command again to replace it.
 
 The launcher records where the app is installed. If you move Runbooks, or switch to a different AppImage file, install the command again to update it. On macOS, move Runbooks to your **Applications** folder before you install the command.
 

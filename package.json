@@ -199,6 +199,11 @@
       ],
       "recommends": [
         "gnome-keyring | kwalletmanager | org.freedesktop.secrets"
+      ],
+      "afterInstall": "build/deb/after-install.sh",
+      "afterRemove": "build/deb/after-remove.sh",
+      "fpm": [
+        "build/deb/runbooks=/opt/Runbooks/resources/runbooks-command"
       ]
     },
     "win": {
